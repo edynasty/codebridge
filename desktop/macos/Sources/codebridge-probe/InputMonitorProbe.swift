@@ -7,13 +7,16 @@ import Foundation
 /// conservative origin classification and by preemption decision.
 final class TapObservationCounter {
     private(set) var originCounts: [String: Int] = [:]
+    private(set) var trustCounts: [String: Int] = [:]
     private(set) var decisionCounts: [String: Int] = [:]
     private(set) var disabledEvents = 0
     var secureInputObserved = false
     let engineProcessID: Int32
+    let selfMarker: SelfInputMarker
 
-    init(engineProcessID: Int32) {
+    init(engineProcessID: Int32, selfMarker: SelfInputMarker = SelfInputMarker()) {
         self.engineProcessID = engineProcessID
+        self.selfMarker = selfMarker
     }
 
     func recordDisabled() {
@@ -22,20 +25,33 @@ final class TapObservationCounter {
 
     func record(type: CGEventType, event: CGEvent) {
         let sourceProcessID = Int32(truncatingIfNeeded: event.getIntegerValueField(.eventSourceUnixProcessID))
-        let sample = InputEventSample(
+        // Two-class trust model: also read the per-session self marker the engine writes to
+        // kCGEventSourceUserData on its own injected events.
+        let sourceUserData = event.getIntegerValueField(.eventSourceUserData)
+        let trustSample = InputTrustSample(
             sourceProcessID: sourceProcessID,
-            eventTypeRawValue: type.rawValue,
+            sourceUserData: sourceUserData,
             secureInputEnabled: IsSecureEventInputEnabled()
         )
-        let origin = PhysicalInputClassifier.origin(sample: sample, engineProcessID: engineProcessID)
-        secureInputObserved = secureInputObserved || sample.secureInputEnabled
+        let trust = InputTrustClassifier.classify(
+            sample: trustSample, engineProcessID: engineProcessID, marker: selfMarker
+        )
+        secureInputObserved = secureInputObserved || trustSample.secureInputEnabled
+        trustCounts[trust.rawValue, default: 0] += 1
+
+        // Retain the legacy four-way origin view for evidence comparison only.
+        let legacySample = InputEventSample(
+            sourceProcessID: sourceProcessID,
+            eventTypeRawValue: type.rawValue,
+            secureInputEnabled: trustSample.secureInputEnabled
+        )
+        let origin = PhysicalInputClassifier.origin(sample: legacySample, engineProcessID: engineProcessID)
         originCounts[origin.rawValue, default: 0] += 1
 
-        let decision = PhysicalInputClassifier.decision(origin: origin)
-        switch decision {
-        case .ignoreEngineEvent:
-            decisionCounts["ignore_engine_event", default: 0] += 1
-        case .preempt(let reason):
+        switch InputTrustClassifier.decision(trust) {
+        case .trustedSelfSynthetic:
+            decisionCounts["trusted_self_synthetic", default: 0] += 1
+        case .preemptNonSelf(let reason):
             decisionCounts["preempt:\(reason)", default: 0] += 1
         }
     }
@@ -47,13 +63,12 @@ final class TapObservationCounter {
 /// requested window, and reports whether the monitor is verifiably running. Input is reported
 /// available only in that case (`docs/v2/architecture.md` §11.6).
 enum InputMonitorProbe {
-    static func run(duration: TimeInterval) -> InputMonitorSection {
+    static func run(duration: TimeInterval, selfInject: Bool = false) -> InputMonitorSection {
         let preflight = InputMonitoringPreflightReport(
             preflight_listen_access: CGPreflightListenEventAccess(),
             preflight_post_access: CGPreflightPostEventAccess(),
             secure_input_enabled: IsSecureEventInputEnabled()
         )
-
         let counter = TapObservationCounter(engineProcessID: getpid())
         let mask = eventMask()
         let callback: CGEventTapCallBack = { _, type, event, userInfo in
@@ -83,6 +98,7 @@ enum InputMonitorProbe {
                 tap_disabled_count: 0,
                 observation_seconds: 0,
                 event_counts_by_origin: [:],
+                event_counts_by_trust: [:],
                 preemption_decisions: [:],
                 monitor_state: InputMonitorState.unavailable.rawValue,
                 input_available: false,
@@ -100,7 +116,28 @@ enum InputMonitorProbe {
         CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
         let deadline = Date().addingTimeInterval(max(0, duration))
-        counter.secureInputObserved = preflight.secure_input_enabled
+        // Acceptance-only: mid-window the process posts marker-carrying mouseMoved events at the
+        // current cursor (±1px). These must classify as selfSynthetic in THIS process's counts —
+        // proving self events are not misread as human input. Harmless: no click/key/scroll.
+        var selfInjected = 0
+        if selfInject {
+            if let source = CGEventSource(stateID: .combinedSessionState),
+               let probe = CGEvent(source: nil) {
+                let location = probe.location
+                for i in 0..<4 {
+                    let dx: CGFloat = i % 2 == 0 ? 1 : -1
+                    guard let event = CGEvent(
+                        mouseEventSource: source,
+                        mouseType: .mouseMoved,
+                        mouseCursorPosition: CGPoint(x: location.x + dx, y: location.y),
+                        mouseButton: .left
+                    ) else { continue }
+                    event.setIntegerValueField(.eventSourceUserData, value: counter.selfMarker.value)
+                    event.post(tap: .cghidEventTap)
+                    selfInjected += 1
+                }
+            }
+        }
         while Date() < deadline {
             RunLoop.current.run(mode: .default, before: min(deadline, Date().addingTimeInterval(0.1)))
             counter.secureInputObserved = counter.secureInputObserved || IsSecureEventInputEnabled()
@@ -137,6 +174,7 @@ enum InputMonitorProbe {
             tap_disabled_count: counter.disabledEvents,
             observation_seconds: max(0, duration),
             event_counts_by_origin: counter.originCounts,
+            event_counts_by_trust: counter.trustCounts,
             preemption_decisions: counter.decisionCounts,
             monitor_state: state.rawValue,
             input_available: InputAvailabilityPolicy.inputIsAvailable(

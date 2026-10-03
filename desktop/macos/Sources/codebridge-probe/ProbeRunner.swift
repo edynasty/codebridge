@@ -176,7 +176,7 @@ enum ProbeRunner {
 
         if selection.contains(.inputMonitor) {
             let duration = options.duration ?? ProbeOptions.defaultObservationSeconds
-            let section = InputMonitorProbe.run(duration: duration)
+            let section = InputMonitorProbe.run(duration: duration, selfInject: options.selfInject)
             inputMonitor = section
             observed.append(
                 "input_monitor: tap_created=\(section.tap_created) monitor_state=\(section.monitor_state) "

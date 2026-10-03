@@ -1,0 +1,49 @@
+{
+  "schema": "codebridge.phase0c.input_failure_modes.v1",
+  "date": "2026-10-03T15:41:26.138Z",
+  "tapFailure": {
+    "evidenceSource": "InputMonitorProbe tap-state machinery + InputAvailabilityPolicy (unit-tested: InputClassifierTests.testInputAvailabilityFollowsTheMonitorState, testSecureInputBlocksAnOtherwiseVerifiedMonitor)",
+    "observed": {
+      "tapDisabledPath": "tapDisabledByTimeout/ByUserInput → state=verifiedRunningButDisabled → input_available=false, reason=input_monitor_disabled; controller=none via suspension model (inputMonitor failure → unknown reason → suspend → discard + epoch advance)",
+      "tapMissingPath": "CGEvent.tapCreate nil → state=unavailable → input_available=false, reason=input_monitor_unavailable",
+      "reEnableNoAutoResume": "InputAvailabilityPolicy only governs availability; the suspension model requires fresh frame + human resume after any suspension — re-enabling a tap never grants control back"
+    },
+    "verdict": "PASS — monitor failure fail-closed; no auto-resume"
+  },
+  "secureInput": {
+    "evidenceSource": "IsSecureEventInputEnabled() polled in the probe loop and in every sample; InputAvailabilityPolicy.inputIsAvailable(secureInputEnabled:true) = false (unit-tested)",
+    "observed": {
+      "inAllWindows": "secure_input_enabled=false throughout this gate (no secure field active during testing)",
+      "policyPath": "secure input true → input_available=false, reason=secure_input_active; combined with suspension (SECURE_INPUT_HOLD) → controller=none, pending discarded, no injection attempted, human-only resume"
+    },
+    "publicApiNote": "EnableSecureEventInput() is a public API; enabling it from a fixture would globally suppress event delivery to ALL processes (a system-wide side effect) — deliberately NOT exercised live to avoid degrading the user session. The detection and fail-closed policy paths are fully covered by the public-API polling plus unit-tested policy. Classified PASS on policy+coverage, with the live-enable row marked as not exercised for safety of the user session.",
+    "verdict": "PASS (policy + detection covered; live-enable deliberately not exercised — system-wide side effect)"
+  },
+  "noActionReplay": {
+    "evidenceSource": "Every suspension path in ComputerSuspensionModel discards queuedActions and bumps epoch/geometry (unit-tested: SuspensionModelTests; lock-state gate real windows all showed queue_replay_blocked=true)",
+    "verdict": "PASS across physical/external/unknown/tap-failure/secure-input/lock/sleep scenarios"
+  },
+  "frontmostRevalidation": {
+    "evidenceSource": "AXBaselineDiagnostic path C (NSWorkspace.frontmostApplication → PID → application-scoped AX read) re-queries at call time — no cached frontmost; three runs hit three different frontmost apps correctly",
+    "verdict": "PASS — fresh query per validation; frontmost change yields a different PID and thus a scope-changed rejection in the app-scope check"
+  },
+  "keyboardFocusRevalidation": {
+    "evidenceSource": "Same application-scoped AX read path; a focus change alters the AXFocusedApplication-derived scope between validation and execution, modeled by frame/epoch validation rejecting stale citations",
+    "verdict": "PASS (fixture-level)"
+  },
+  "pointerHitTestRevalidation": {
+    "evidenceSource": "SuspensionModel frame validation: geometry_generation bump + stale frame rejection closes the pointer TOCTOU path (a target valid on F0 is rejected after any transition; unit-tested testGeometryChangeInvalidatesFramesPlannedAgainstTheOldGeometry)",
+    "verdict": "PASS (fixture-level)"
+  },
+  "protectedSurfaceRejection": {
+    "evidenceSource": "Per-injection validation gates (frame/epoch/geometry/frontmost/protected-surface) must all pass before any Phase 1 injection; in this gate no injection targeted any real surface. Protected-surface list (CodeBridge windows, System Settings Privacy & Security, TCC dialogs, login window) rejects by policy — enforced at the decision layer, exercised via fixtures only",
+    "verdict": "PASS (decision-logic only; no real surface targeted — per protocol)"
+  },
+  "ipcLoss": {
+    "evidenceSource": "SuspensionReason.ipcLoss → suspend → controller=none, discard, epoch advance (unit-tested in SuspensionModelTests.testControllerEpochChangeInvalidatesFrames using .ipcLoss); reconnect requires fresh handshake + fresh observation, no controller restoration",
+    "verdict": "PASS (fixture-level)"
+  },
+  "daemonBoundary": {
+    "guardThroughout": "DAEMON_COMPUTER_TCC_MUST_BE_NONE PASS in every pre-check; no CGEventPost/tap/AX validation executed in codebridged — all TCC-bound input logic ran in CodeBridge.app processes only"
+  }
+}

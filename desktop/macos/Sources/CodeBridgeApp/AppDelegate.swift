@@ -8,9 +8,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.install()
         menuBarController = controller
 
-        if CommandLine.arguments.contains("--phase0b-ax-diagnostic") {
+        if CommandLine.arguments.contains("--phase0b-self-synthetic") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                Self.runAXBaselineDiagnostic()
+                Self.runSelfSyntheticInjection()
             }
         }
         if CommandLine.arguments.contains("--phase0b-request-permission") {
@@ -48,6 +48,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         } else {
             FileHandle.standardError.write(Data("CodeBridge AX diagnostic: --output missing\n".utf8))
+        }
+        NSApplication.shared.terminate(nil)
+    }
+
+    /// Acceptance-only: injects marker-carrying mouseMoved round trips at the current cursor,
+    /// then reports classification evidence. Never remote-callable; debug flag only.
+    private static func runSelfSyntheticInjection() {
+        let arguments = CommandLine.arguments
+        let result = SelfSyntheticInjector.injectRoundTrips(count: 4)
+        if let index = arguments.firstIndex(of: "--output"), index + 1 < arguments.count {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            if let data = try? encoder.encode(result) {
+                try? data.write(to: URL(fileURLWithPath: arguments[index + 1]), options: .atomic)
+                FileHandle.standardOutput.write(data)
+                FileHandle.standardOutput.write(Data("\n".utf8))
+            }
         }
         NSApplication.shared.terminate(nil)
     }

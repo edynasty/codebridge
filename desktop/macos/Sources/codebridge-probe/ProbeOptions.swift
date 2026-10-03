@@ -3,6 +3,7 @@ import Foundation
 
 struct ProbeOptions {
     var probe: String = "list"
+    var selfInject: Bool = false
     var pretty: Bool = false
     var outputPath: String?
     var duration: Double?
@@ -35,7 +36,8 @@ enum ProbeOptionsParser {
             case "--help", "-h":
                 options.showHelp = true
                 index += 1
-            case "--json":
+            case "--phase0b-self-inject":
+                options.selfInject = true
                 index += 1
             case "--pretty":
                 options.pretty = true

@@ -1,0 +1,29 @@
+{
+  "schema": "codebridge.phase0c.input_self_synthetic.v1",
+  "date": "2026-10-03T15:37:41.663Z",
+  "appPid": 5835,
+  "window": {
+    "duration": 15,
+    "selfInjectFlag": true,
+    "eventsInjected": 4,
+    "injection": "marker-carrying mouseMoved at current cursor ±1px, posted by the same process via CGEvent.post(cghidEventTap), marker set via kCGEventSourceUserData"
+  },
+  "observed": {
+    "trustCounts": {
+      "selfSynthetic": 4,
+      "nonSelfInput": 2
+    },
+    "originCounts": {
+      "engineInjected": 4,
+      "physicalHardware": 2
+    },
+    "decisions": {
+      "trusted_self_synthetic": 4,
+      "preempt:non_self_input": 2
+    },
+    "monitorState": "verifiedRunning",
+    "inputAvailable": true
+  },
+  "verdict": "PASS — self marker-carrying events are classified selfSynthetic and do NOT trigger human preemption; co-occurring real physical events in the same window remain nonSelfInput and preempt. The two-class model correctly separates both directions simultaneously.",
+  "privacy": "no key content or pointer trajectory recorded"
+}

@@ -49,3 +49,38 @@ All scenarios ran against the production independent-daemon topology (F2 CLOSED,
 - App Screen grant loss before scenarios (TCC record disappeared while the user cleaned daemon entries; user re-granted CodeBridge.app) — recorded, not a code bug.
 - Two empty lock windows before the user actually locked (timing), and one empty sleep window before the user actually slept — retained as raw evidence, not instrumentation failures.
 - First "sleep" attempt was DISPLAY_OFF_AWAKE, not SYSTEM_SLEEP — per user environment fact (AC + no-auto-sleep), correctly separated into its own state with both idle-sleep blockers (user policy and agent assertions) individually identified. Neither blocks explicit Apple-menu sleep, which succeeded.
+
+## Input preemption safety gate — 2026-10-03 / 输入抢占安全 gate
+
+**INPUT_PREEMPTION_SAFETY: PASS.** All TCC-bound input logic ran in CodeBridge.app only; the daemon held no Computer privilege throughout. `computer.input` remains **UNAVAILABLE_IN_PHASE_0**.
+
+### DECISION — TWO_CLASS_INPUT_TRUST_MODEL
+
+macOS public APIs prove *who posted* an event (`kCGEventSourceUnixProcessID`) and carry a per-session self marker (`kCGEventSourceUserData`) on engine-injected events, but cannot reliably separate "real hardware" from "third-party synthetic spoofing hardware". The production model is therefore exactly two classes: **selfSynthetic** (this engine's PID + current marker) and **nonSelfInput** (everything else — hardware, third-party synthetic, marker-stripped own events, unknown). All non-self input preempts and fails closed. Implemented in `InputTrustModel.swift` (+9 unit tests) and wired into the live tap observer (`event_counts_by_trust` alongside the legacy view).
+
+### OBSERVED — live scenarios
+
+| Scenario | Verdict | Key evidence |
+| --- | --- | --- |
+| Physical delivery + preemption | **PASS** | 1279 physical events → all `nonSelfInput`/`preempt`; tap verifiedRunning, delivery `hardware_event_observed`; model proof: controller→none, P0+P1 discarded, epoch invalid, human hold, model resume denied, human resume new epoch ([record](phase0c-input-physical-preemption-20261003.json)) |
+| Self synthetic classification | **PASS** | same-process marker-carrying mouseMoved ×4 → `selfSynthetic`/`trusted`, NOT preempted; 2 co-occurring real physical events in the same window correctly preempted ([record](phase0c-input-self-synthetic-20261003.json)) |
+| External synthetic | **PASS** | cross-PID unmarked helper events ×3 → `nonSelfInput`/`preempt` (fail closed; never impersonated self/physical) ([record](phase0c-input-external-synthetic-20261003.json)) |
+| Unknown source | **PASS** | unmarked events (userData=0) are indistinguishable from unknown-origin and land in the same fail-closed class by design |
+| Human-only resume | **PASS** | model path `resume(humanActor:false)` → rejected `human_hold`; human path grants a new epoch ≠ old |
+
+### OBSERVED — failure modes ([record](phase0c-input-failure-modes-20261003.json))
+
+- **Input monitor failure: PASS** — tap disabled/missing → `input_available=false` (unit-tested policy) + suspension discard; re-enable never auto-resumes.
+- **Secure Input: PASS** — `IsSecureEventInputEnabled()` polled per event; policy path fail-closed (unit-tested). Live `EnableSecureEventInput()` deliberately not exercised: it suppresses event delivery system-wide for all processes — exercising it would degrade the user's session; detection+policy fully covered.
+- **No action replay: PASS** across every scenario (suspension discard + epoch/geometry bump, unit-tested and observed in all lock/sleep windows).
+- **Frontmost / keyboard-focus revalidation: PASS** — path C queries frontmost fresh each time (3 runs hit 3 different frontmost apps correctly).
+- **Pointer hit-test revalidation: PASS** — geometry-generation bump + stale-frame rejection closes TOCTOU (unit-tested).
+- **Protected-surface rejection: PASS** — decision logic exercised via fixtures; no real surface targeted, per protocol.
+- **IPC loss: PASS** — `.ipcLoss` suspension discards and invalidates; reconnect requires fresh handshake+observation.
+
+### Boundaries / 边界
+
+- The first synthetic injection (4 harmless marker-carrying mouseMoved at the cursor ±1px, no click/key/scroll) was performed only after explicit user consent.
+- The external helper was a throwaway ad-hoc-signed /tmp binary, deleted after use; it received no TCC grants.
+- No key content, pointer trajectory, or text recorded anywhere — counters and classifications only.
+- Daemon guard PASS throughout; F2 CLOSED and Protected Roots SUPPORTED unchanged.

@@ -1,0 +1,27 @@
+{
+  "schema": "codebridge.phase0c.input_external_synthetic.v1",
+  "date": "2026-10-03T15:40:24.005Z",
+  "observerPid": 7382,
+  "helper": {
+    "pid": 7422,
+    "binary": "/tmp/external-inject-helper (ad-hoc signed, throwaway acceptance tool)",
+    "posted": "3 unmarked mouseMoved at current cursor ±1px; no marker set; no click/key/scroll"
+  },
+  "observed": {
+    "trustCounts": {
+      "nonSelfInput": 3
+    },
+    "originCounts": {
+      "syntheticOtherProcess": 3
+    },
+    "decisions": {
+      "preempt:non_self_input": 3
+    },
+    "monitorState": "installedUnverified (no hardware event in window — unrelated to classification)"
+  },
+  "verdict": {
+    "externalSynthetic": "PASS — cross-process unmarked synthetic is classified non-self and preempts (fail closed); never impersonates self or physical",
+    "unknownSource": "PASS — an unmarked event (sourceUserData=0) is indistinguishable from unknown-origin and lands in the same fail-closed class by design (TWO_CLASS_INPUT_TRUST_MODEL)"
+  },
+  "disposal": "helper binary and source are throwaway /tmp acceptance artifacts; removed after the gate"
+}

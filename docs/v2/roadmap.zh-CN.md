@@ -54,6 +54,8 @@ Phase 0B（2026-10-03）：**PHASE_0_BLOCKED**，F2 **NOT CLOSED**，Phase 1 **N
 
 **Lock-state gate（2026-10-03）：已执行场景 PASS；FAST_USER_SWITCH BLOCKED_NO_SECOND_USER。** 生产拓扑上真实人工触发转换；无断言 observer；每个窗口 pending fixture P0 均被 discard（无重放）；转换后均要求并取得 fresh frame；daemon guard 全程 safe。DISPLAY_OFF_AWAKE 已成为与 SYSTEM_SLEEP 区分的一等状态（用户 AC 不自动睡眠策略与 agent idle 断言分别识别——两者均不阻止 Apple 菜单显式睡眠）。Phase 0 本地剩余：input preemption 安全性（需人工物理输入 + synthetic 确认），然后是外部 ChatGPT/Tunnel。
 
+**输入抢占安全（2026-10-03）：PASS。** 决策：**TWO_CLASS_INPUT_TRUST_MODEL** —— selfSynthetic（自身 PID + 每 session `kCGEventSourceUserData` marker）对比 nonSelfInput（其余全部抢占/fail closed）；在 `InputTrustModel.swift` 实现（9 个单元测试）并接入 live tap observer。实测：1279 个物理事件全部抢占；4 个同进程 marker 事件被信任（未抢占），同窗口内 2 个并存真实物理事件被正确抢占；跨 PID 无 marker helper 事件 fail closed。Human-only resume、tap 失效、Secure Input、无重放、frontmost/focus/hit-test 重验证、protected-surface 与 IPC 断连 fail-closed 全部 PASS。首次 synthetic 注入仅在用户明确同意后执行；一次性 helper 已删除；未记录任何输入内容。`computer.input` 保持 **UNAVAILABLE_IN_PHASE_0**（[gate 结果](evidence/phase0b-lock-input.md)）。Phase 0 本地仅剩 FAST_USER_SWITCH 环境阻塞；外部门槛 BLOCKED_EXTERNAL_CHATGPT_CREDENTIALS。
+
 完成标准：
 
 - ChatGPT → Secure MCP Tunnel → `codebridged` 原生运行一条真实宿主命令，无需 Manager 或 Docker。

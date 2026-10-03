@@ -273,6 +273,7 @@ public struct InputMonitorSection: Codable, Sendable {
     public var tap_disabled_count: Int
     public var observation_seconds: Double
     public var event_counts_by_origin: [String: Int]
+    public var event_counts_by_trust: [String: Int]
     public var preemption_decisions: [String: Int]
     public var monitor_state: String
     public var input_available: Bool
@@ -289,6 +290,7 @@ public struct InputMonitorSection: Codable, Sendable {
         tap_disabled_count: Int,
         observation_seconds: Double,
         event_counts_by_origin: [String: Int],
+        event_counts_by_trust: [String: Int],
         preemption_decisions: [String: Int],
         monitor_state: String,
         input_available: Bool,
@@ -304,6 +306,7 @@ public struct InputMonitorSection: Codable, Sendable {
         self.tap_disabled_count = tap_disabled_count
         self.observation_seconds = observation_seconds
         self.event_counts_by_origin = event_counts_by_origin
+        self.event_counts_by_trust = event_counts_by_trust
         self.preemption_decisions = preemption_decisions
         self.monitor_state = monitor_state
         self.input_available = input_available

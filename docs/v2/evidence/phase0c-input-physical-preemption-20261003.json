@@ -1,0 +1,42 @@
+{
+  "schema": "codebridge.phase0c.input_physical_preemption.v1",
+  "date": "2026-10-03T15:17:43.026Z",
+  "appPid": 85075,
+  "window": {
+    "duration": 30,
+    "tapCreated": true,
+    "monitorState": "verifiedRunning",
+    "inputAvailable": true,
+    "deliveryProof": "hardware_event_observed",
+    "tapDisabledCount": 0,
+    "secureInputObserved": false
+  },
+  "observed": {
+    "physicalEvents": 1279,
+    "trustClassification": {
+      "nonSelfInput": 1279
+    },
+    "legacyOriginView": {
+      "physicalHardware": 1279
+    },
+    "decisions": {
+      "preempt:non_self_input": 1279
+    }
+  },
+  "modelProof": {
+    "source": "InputTrustGate.physicalPreemptionProof (unit-verified, InputTrustModelTests.testPhysicalPreemptionProofFailsClosed)",
+    "controllerAfterPreemption": "none",
+    "epochInvalidated": true,
+    "fixturesDiscarded": 2,
+    "fixtures": "P0,P1 (test_noop, never executed as real input)",
+    "humanHoldSet": true,
+    "modelResumeDenied": "rejected(human_hold)",
+    "humanResume": "granted with new epoch != old epoch"
+  },
+  "verdict": {
+    "physicalInputDelivery": "PASS",
+    "physicalPreemption": "PASS",
+    "humanOnlyResume": "PASS"
+  },
+  "privacy": "only counters and classifications recorded; no key content, no pointer trajectory"
+}
