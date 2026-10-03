@@ -71,12 +71,12 @@ macOS public APIs prove *who posted* an event (`kCGEventSourceUnixProcessID`) an
 ### OBSERVED — failure modes ([record](phase0c-input-failure-modes-20261003.json))
 
 - **Input monitor failure: PASS** — tap disabled/missing → `input_available=false` (unit-tested policy) + suspension discard; re-enable never auto-resumes.
-- **Secure Input: PASS** — `IsSecureEventInputEnabled()` polled per event; policy path fail-closed (unit-tested). Live `EnableSecureEventInput()` deliberately not exercised: it suppresses event delivery system-wide for all processes — exercising it would degrade the user's session; detection+policy fully covered.
+- **Secure Input: POLICY_GATE PASS + PUBLIC_DETECTION_PATH PASS; LIVE_ENABLE_SECURE_EVENT_INPUT: NOT_RUN_BY_DESIGN** — `IsSecureEventInputEnabled()` polled per event (public detection); policy path fail-closed (unit-tested). Live `EnableSecureEventInput()` deliberately not exercised: it suppresses event delivery system-wide for all processes — exercising it would degrade the user's session.
 - **No action replay: PASS** across every scenario (suspension discard + epoch/geometry bump, unit-tested and observed in all lock/sleep windows).
-- **Frontmost / keyboard-focus revalidation: PASS** — path C queries frontmost fresh each time (3 runs hit 3 different frontmost apps correctly).
-- **Pointer hit-test revalidation: PASS** — geometry-generation bump + stale-frame rejection closes TOCTOU (unit-tested).
-- **Protected-surface rejection: PASS** — decision logic exercised via fixtures; no real surface targeted, per protocol.
-- **IPC loss: PASS** — `.ipcLoss` suspension discards and invalidates; reconnect requires fresh handshake+observation.
+- **Frontmost / keyboard-focus revalidation: LIVE_API PASS** (path C application-scoped AX reads query fresh each time — 3 live runs hit 3 different frontmost apps) + **STATE-FIXTURE PASS** for the stale-citation rejection.
+- **Pointer hit-test revalidation: STATE-FIXTURE PASS** — geometry-generation bump + stale-frame rejection closes TOCTOU (unit-tested); no live click was performed on any surface.
+- **Protected-surface rejection: STATE-FIXTURE PASS** — decision logic exercised via fixtures only; no real surface targeted, per protocol.
+- **IPC loss: STATE-FIXTURE PASS** — `.ipcLoss` suspension discards and invalidates; reconnect requires fresh handshake+observation (unit-tested).
 
 ### Boundaries / 边界
 

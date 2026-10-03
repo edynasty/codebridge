@@ -1,6 +1,6 @@
 # Phase 0B — Protected roots / 保护目录
 
-Result: **SIGNED_TCC_BLOCKED_EXTERNAL**. V1 protected-root outcome: **UNDETERMINED**, not SUPPORTED and not UNSUPPORTED_IN_V1. Missing signing identity is an external prerequisite, not a root-permission architecture failure.
+> **The header row above is HISTORICAL (pre-identity, pre-external-daemon). SUPERSEDED by the 2026-10-03 final verdict below: PROTECTED_ROOTS: SUPPORTED.**
 
 结论：缺真实签名；v1 保护目录支持结果仍未确定，不能因缺证书宣布不支持。
 

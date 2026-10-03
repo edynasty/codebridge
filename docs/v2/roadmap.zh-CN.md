@@ -1,6 +1,6 @@
 # CodeBridge V2 开发路线
 
-状态：**实现路线 —— PHASE_0_BLOCKED；Phase 1 NOT READY**。**F2：ARCHITECTURE_AMENDMENT_REQUIRED**（2026-10-03，见下方最新状态）；冻结架构决策等待用户选择，保持不变。
+状态：**实现路线 —— Phase 0 BLOCKED（仅外部门槛）；Phase 1 NOT READY。** 本地工程 PASS；FUS 环境阻塞；外部 ChatGPT 门槛阻塞。**当前状态唯一入口：[Phase 0 最终收尾](evidence/phase0-final-closeout.zh-CN.md)。**
 
 架构是 Bridge-first；开发路线是 Computer-first。**Computer Use 是 V2 的第一个重大功能。**
 

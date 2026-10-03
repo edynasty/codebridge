@@ -135,7 +135,7 @@ func (d *Daemon) handleHostHealth(_ context.Context, c *hostipc.Conn, _ json.Raw
 		mode = fi.Mode().Perm().String()
 	}
 	status := "ok"
-	if guard := d.computerTCCGuard(); guard != nil && !guard.Safe {
+	if guard := d.ComputerTCCBoundaryCheck(); guard != nil && !guard.Safe {
 		status = "degraded"
 	}
 	if th := d.tunnel.Health(); th.Configured && th.State == TunnelFailed {

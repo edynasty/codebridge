@@ -1,6 +1,6 @@
 # Phase 0 收尾 — 2026-10-02
 
-**PHASE_0_BLOCKED — Phase 1 NOT READY。** 架构冻结于 `8d1fcdf`；未修改冻结的拓扑与信任决策。[English](phase0-closeout.md)。
+> **已失效（SUPERSEDED）——当前状态见 [phase0-final-closeout.zh-CN.md](phase0-final-closeout.zh-CN.md)。** HISTORICAL 2026-10-02 收尾；其中的阻塞项（签名 identity、F2）后续已解决。
 
 ## Phase 0 Summary
 

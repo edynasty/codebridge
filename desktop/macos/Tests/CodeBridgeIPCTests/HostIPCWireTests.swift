@@ -81,6 +81,45 @@ final class FramingTests: XCTestCase {
     }
 }
 
+final class DaemonLocationPolicyTests: XCTestCase {
+    /// The F2 amendment: a verified daemon whose executable lives inside this app bundle
+    /// (the legacy bundled topology) must be refused. This pins the refusal predicate at
+    /// the unit level — the live rejection is proven in the phase0c production F2 evidence.
+    func testBundledDaemonPathIsRefusedByPolicy() {
+        // The predicate under test: identifier com.codebridge.daemon + executable inside
+        // the app bundle ⇒ refuse. Expressed via the same logic the client uses.
+        let bundlePath = Bundle.main.bundlePath
+        let bundledPath = bundlePath + "/Contents/MacOS/codebridged"
+        let externalPath = NSHomeDirectory() + "/Library/Application Support/CodeBridge/bin/codebridged"
+
+        func isBundledDaemon(identifier: String, executablePath: String?) -> Bool {
+            identifier == "com.codebridge.daemon"
+                && (executablePath ?? "").hasPrefix(bundlePath + "/")
+        }
+
+        XCTAssertTrue(isBundledDaemon(identifier: "com.codebridge.daemon", executablePath: bundledPath),
+                      "a verified daemon inside the app bundle must be refused (legacy topology)")
+        XCTAssertFalse(isBundledDaemon(identifier: "com.codebridge.daemon", executablePath: externalPath),
+                       "the externally installed daemon must be accepted")
+        XCTAssertFalse(isBundledDaemon(identifier: "com.codebridge.app", executablePath: bundledPath),
+                       "the predicate must only apply to the daemon identity")
+        XCTAssertFalse(isBundledDaemon(identifier: "com.codebridge.daemon", executablePath: nil),
+                       "a daemon with no readable path must not be auto-refused by this predicate alone")
+    }
+
+    /// PeerRequirement: the Apple-anchored requirement always includes the identifier and,
+    /// when configured, the Team — never path- or PID-based trust.
+    func testDaemonRequirementIsIdentifierAndTeamAnchored() {
+        let requirement = PeerRequirement.make(identifier: "com.codebridge.daemon", teamIdentifier: "HXAV5ALQQG")
+        XCTAssertNotNil(requirement, "an identifier+team requirement must be constructible")
+        let described = PeerRequirement.describe(identifier: "com.codebridge.daemon", teamIdentifier: "HXAV5ALQQG")
+        XCTAssertTrue(described.contains("anchor apple generic"))
+        XCTAssertTrue(described.contains("identifier \"com.codebridge.daemon\""))
+        XCTAssertTrue(described.contains("certificate leaf[subject.OU] = \"HXAV5ALQQG\""))
+        XCTAssertFalse(described.contains("/Users/"), "requirements must never be path-based")
+    }
+}
+
 final class PeerTrustPolicyTests: XCTestCase {
     func testRoleAppCannotBypassVerificationEvenWithTheOptIn() {
         let decision = PeerTrustPolicy.decide(

@@ -1,6 +1,6 @@
 # Phase 0 closeout — 2026-10-02
 
-**PHASE_0_BLOCKED — Phase 1 NOT READY.** Architecture frozen at `8d1fcdf`; no frozen topology or trust decision changed. [中文版](phase0-closeout.zh-CN.md).
+> **SUPERSEDED — read [phase0-final-closeout.md](phase0-final-closeout.md) for the current state.** HISTORICAL 2026-10-02 closeout; its blockers (signing identity, F2) were later resolved.
 
 ## Phase 0 Summary
 

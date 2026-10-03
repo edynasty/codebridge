@@ -60,6 +60,13 @@ func (d *Daemon) ProbeBinary(probe string) string {
 // exact configured harness with fixed argv. Callers cannot supply executable
 // paths or extra argv; native calls never spawn a permission-test child.
 func (d *Daemon) RunPhase0Probe(ctx context.Context, probe string, timeoutMS int) (ProbeResult, error) {
+	// DAEMON_COMPUTER_TCC_MUST_BE_NONE: fail closed at this execution boundary. A daemon
+	// holding any Computer privilege must not run diagnostics that could exercise it.
+	if d.guardAllowForTests != true && d.GuardUnsafe() {
+		return ProbeResult{}, fmt.Errorf(
+			"host_permission_conflict: daemon holds a Computer TCC privilege; remove Screen Recording / Accessibility / Input Monitoring grants for the daemon and restart",
+		)
+	}
 	native := probe == "daemon-permissions" || probe == "daemon-files-folders"
 	if !probeBinaryProbes[probe] && !native {
 		return ProbeResult{}, fmt.Errorf("unknown probe %q", probe)

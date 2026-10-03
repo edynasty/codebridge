@@ -1,6 +1,6 @@
 # CodeBridge V2 Roadmap
 
-Status: **implementation roadmap — PHASE_0_BLOCKED (external credentials only); Phase 1 NOT READY**. **F2: CLOSED** (2026-10-03, independent-daemon production topology; see latest state below). Frozen decisions amended per the verified external-daemon invariant.
+Status: **implementation roadmap — Phase 0 BLOCKED (external gates only); Phase 1 NOT READY.** Local engineering PASS; FUS environment-blocked; external ChatGPT gates blocked. **Single current-state entry: [Phase 0 final closeout](evidence/phase0-final-closeout.md).**
 
 The architecture is Bridge-first; the roadmap is Computer-first. **Computer Use is the first major V2 feature.**
 

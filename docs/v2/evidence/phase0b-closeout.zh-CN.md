@@ -1,6 +1,6 @@
 # Phase 0B — 阻塞关闭 / 真实签名原生验收
 
-日期：2026-10-03。实际主机：macOS 27.0（26A428），arm64。基线：`702bca2`；架构冻结：`8d1fcdf`。
+> **已失效（SUPERSEDED）——当前状态见 [phase0-final-closeout.zh-CN.md](phase0-final-closeout.zh-CN.md)。** 本文档全部为保留的 HISTORICAL 证据：下文状态（PHASE_0_BLOCKED、F2 NOT CLOSED、APP_TCC_BASELINE FAIL……）描述各自旧轮次，已被外部 daemon 生产拓扑（F2 CLOSED、APP_TCC_BASELINE PASS）取代。
 
 **PHASE_0_BLOCKED**
 

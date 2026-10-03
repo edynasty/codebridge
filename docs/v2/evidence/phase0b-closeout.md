@@ -1,6 +1,6 @@
 # Phase 0B — Blocker Closure / Signed Native Acceptance
 
-Date: 2026-10-03. Host: actual macOS 27.0 (26A428), arm64. Baseline: `702bca2`; architecture freeze: `8d1fcdf`.
+> **SUPERSEDED — read [phase0-final-closeout.md](phase0-final-closeout.md) for the current state.** Everything in this document is preserved HISTORICAL evidence: the statuses below (PHASE_0_BLOCKED, F2 NOT CLOSED, APP_TCC_BASELINE FAIL …) describe their own runs and were later superseded by the external-daemon production topology (F2 CLOSED, APP_TCC_BASELINE PASS).
 
 **PHASE_0_BLOCKED**
 

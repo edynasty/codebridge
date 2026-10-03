@@ -192,6 +192,83 @@ final class SuspensionModelTests: XCTestCase {
     }
 }
 
+final class FastUserSwitchFailClosedTests: XCTestCase {
+    /// FUS live test is BLOCKED_NO_SECOND_USER on this host; the fail-closed model path must
+    /// still be proven: on_console=false → fastUserSwitch suspension → controller none,
+    /// pending discarded, frames invalid, no auto-resume, fresh observation + human resume only.
+    func testConsoleUserChangeSuspendsAndRequiresFreshObservation() {
+        let model = ComputerSuspensionModel(arbiterInstance: "fus-test", maxFrameAge: 30)
+        let t0: TimeInterval = 9_000
+        _ = model.activate(frame: FrameStamp(
+            frameID: "f0", arbiterInstance: "fus-test",
+            controllerEpoch: 0, geometryGeneration: 1, capturedAt: t0
+        ))
+        _ = model.acquireAgentControl(frameID: "f0", now: t0)
+        // Plan against the post-acquisition epoch so enqueue is admitted.
+        let planFrame = FrameStamp(
+            frameID: "f0-plan", arbiterInstance: "fus-test",
+            controllerEpoch: model.controllerEpoch,
+            geometryGeneration: model.geometryGeneration, capturedAt: t0
+        )
+        _ = model.recordFrame(planFrame)
+        _ = model.enqueue(QueuedInputAction(actionID: "pending-click", frameID: "f0-plan", kind: "click"), now: t0)
+
+        // on_console=false observed (LockStateProbe.suspensionReason maps it to fastUserSwitch).
+        let transition = model.suspend(reason: .fastUserSwitch)
+        XCTAssertEqual(transition.controller, .none)
+        XCTAssertEqual(transition.discardedActions, 1)
+        XCTAssertGreaterThan(transition.controllerEpoch, 0)
+        XCTAssertGreaterThan(transition.geometryGeneration, 1)
+
+        // Suspension clears all recorded frames: the old plan is unknown/stale — a stronger
+        // invalidation than geometry-changed alone.
+        XCTAssertEqual(model.validate(frameID: "f0-plan", now: t0 + 1), .unknownFrame)
+
+        // No auto-resume on system return; a fresh observation is required first.
+        XCTAssertEqual(model.noteSystemReturn(), .stillSuspendedAwaitingFreshObservation)
+
+        // Leaving suspension first (resumeAfterFreshObservation — no human actor needed for a
+        // non-human-originated suspension), then acquiring control on the fresh frame.
+        let fresh = FrameStamp(
+            frameID: "f1", arbiterInstance: "fus-test",
+            controllerEpoch: model.controllerEpoch,
+            geometryGeneration: model.geometryGeneration, capturedAt: t0 + 5
+        )
+        _ = model.recordFrame(fresh)
+        guard case .granted = model.resumeAfterFreshObservation(frame: fresh, humanActor: false, now: t0 + 5) else {
+            return XCTFail("fresh observation must allow leaving suspension")
+        }
+        guard case .granted(let epoch) = model.acquireAgentControl(frameID: "f1", now: t0 + 5) else {
+            return XCTFail("fresh observation must allow re-acquiring control")
+        }
+        XCTAssertNotEqual(epoch, transition.controllerEpoch - 1)
+    }
+
+    func testSessionResignActiveMapsToFastUserSwitchSuspension() {
+        // LockStateProbe.suspensionReason maps sessionDidResignActive → .fastUserSwitch.
+        // This pins the mapping indirectly through the human-hold semantics: FUS is NOT
+        // human-originated, so resume needs fresh observation but not a human actor.
+        let model = ComputerSuspensionModel(arbiterInstance: "fus-map", maxFrameAge: 30)
+        let t0: TimeInterval = 9_500
+        _ = model.activate(frame: FrameStamp(
+            frameID: "f0", arbiterInstance: "fus-map",
+            controllerEpoch: 0, geometryGeneration: 1, capturedAt: t0
+        ))
+        _ = model.acquireAgentControl(frameID: "f0", now: t0)
+        let transition = model.suspend(reason: .fastUserSwitch)
+        XCTAssertFalse(transition.requiresHumanResume)
+        let fresh = FrameStamp(
+            frameID: "f1", arbiterInstance: "fus-map",
+            controllerEpoch: model.controllerEpoch,
+            geometryGeneration: model.geometryGeneration, capturedAt: t0 + 2
+        )
+        _ = model.recordFrame(fresh)
+        guard case .granted = model.resumeAfterFreshObservation(frame: fresh, humanActor: false, now: t0 + 2) else {
+            return XCTFail("non-human-originated suspension resumes on fresh observation without a human actor")
+        }
+    }
+}
+
 final class InputClassifierTests: XCTestCase {
     func testOnlyEngineOriginatedEventsAreIgnored() {
         let engine: Int32 = 4_242

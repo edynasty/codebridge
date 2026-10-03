@@ -23,8 +23,12 @@ type Daemon struct {
 	started          time.Time
 	computerTCCOnce  sync.Once
 	computerTCCState *ComputerTCCGuardState
-	token            string
-	tunnel           *TunnelSupervisor
+	// guardAllowForTests lets unit tests bypass the passive TCC guard boundary check when
+	// the test process runs in a TCC-inheriting context (e.g. a developer shell).
+	// Production never sets it.
+	guardAllowForTests bool
+	token              string
+	tunnel             *TunnelSupervisor
 
 	servers map[CallerClass]*mcp.Server
 	hostSrv *hostipc.Server

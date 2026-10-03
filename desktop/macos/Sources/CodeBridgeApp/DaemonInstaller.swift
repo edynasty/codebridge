@@ -153,27 +153,45 @@ final class DaemonInstaller {
         _ = try verifySignature(at: payloadURL)
 
         // 1. directories
-        try fm.createDirectory(at: binDirectory, withIntermediateDirectories: true)
-        try fm.createDirectory(at: stagingDirectory, withIntermediateDirectories: true)
+        try fm.createDirectory(at: binDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        try fm.createDirectory(at: stagingDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let hadPrevious = fm.fileExists(atPath: daemonURL.path)
 
-        // 2. stage the payload copy on the same filesystem
+        // 2. stage the payload copy on the same filesystem. The staging directory is
+        // 0700 and freshly re-created so a pre-planted symlink cannot survive (the
+        // removeItem of the whole staging dir destroys any symlink an attacker left).
+        try? fm.removeItem(at: stagingDirectory)
+        try fm.createDirectory(at: stagingDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let stagingBinary = stagingDirectory.appendingPathComponent(HostIPCPaths.daemonExecutableName)
-        try? fm.removeItem(at: stagingBinary)
         try fm.copyItem(at: payloadURL, to: stagingBinary)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stagingBinary.path)
 
-        // 3. verify staged signature
+        // 3. verify staged signature (closes the payload→destination TOCTOU: what lands on
+        // the stable path is exactly what was verified).
         let staged = try verifySignature(at: stagingBinary)
 
-        // 4. atomic replace into the stable path
+        // 4. atomic replace into the stable path. If a previous binary exists, keep a
+        // rollback copy first; removeItem+moveItem is same-filesystem and atomic-enough,
+        // and the stable path is only ever written through this staging flow.
+        var rollbackBinary: URL?
+        if hadPrevious {
+            let backup = stagingDirectory.appendingPathComponent(HostIPCPaths.daemonExecutableName + ".previous")
+            try? fm.removeItem(at: backup)
+            try fm.copyItem(at: daemonURL, to: backup)
+            rollbackBinary = backup
+        }
         try fm.removeItem(at: daemonURL) // no-op when absent
         try fm.moveItem(at: stagingBinary, to: daemonURL)
         do {
             try writeLaunchAgentPlist()
         } catch {
-            // rollback binary
-            try? fm.removeItem(at: daemonURL)
+            // rollback binary to the previous version
+            if let backup = rollbackBinary, fm.fileExists(atPath: backup.path) {
+                try? fm.removeItem(at: daemonURL)
+                try? fm.moveItem(at: backup, to: daemonURL)
+            } else {
+                try? fm.removeItem(at: daemonURL)
+            }
             throw error
         }
 
@@ -181,8 +199,22 @@ final class DaemonInstaller {
         do {
             try launchctl(["bootout", "gui/\(getuid())/\(label)"])
         } catch DaemonInstallerError.launchctlFailed(_, let code, _) where code == 5 { /* not loaded */ }
-        try launchctl(["bootstrap", "gui/\(String(getuid()))", plistURL.path])
-        try launchctl(["kickstart", "-k", "gui/\(getuid())/\(label)"])
+        do {
+            try launchctl(["bootstrap", "gui/\(String(getuid()))", plistURL.path])
+            try launchctl(["kickstart", "-k", "gui/\(getuid())/\(label)"])
+        } catch {
+            // rollback: restore previous binary (or remove) and re-bootstrap it
+            if let backup = rollbackBinary, fm.fileExists(atPath: backup.path) {
+                try? fm.removeItem(at: daemonURL)
+                try? fm.moveItem(at: backup, to: daemonURL)
+                try? launchctl(["bootstrap", "gui/\(String(getuid()))", plistURL.path])
+            } else if !hadPrevious {
+                try? launchctl(["bootout", "gui/\(getuid())/\(label)"])
+                try? fm.removeItem(at: plistURL)
+                try? fm.removeItem(at: daemonURL)
+            }
+            throw error
+        }
 
         // 6. verify the daemon actually runs under launchd
         let info = try DaemonLaunchctl.inspect(label: label)
