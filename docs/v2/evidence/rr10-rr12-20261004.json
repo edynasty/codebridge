@@ -1,0 +1,35 @@
+{
+  "record": "rr10-rr12-20261004",
+  "date": "2026-10-04T19:25+08:00",
+  "title": "RR10 CLOSED for the exposed action surface (defect found live and fixed) and RR12 IMPLEMENTED (live lock/saver transitions remain human-gated)",
+  "rr10": {
+    "classification_before": "PARTIAL — production validator exercised by one real move in the Phase 1 live acceptance; no per-event live scope campaign",
+    "campaign": "isolated live topology (launchd daemon -computer-policy allow + signed App from this tree): fresh computer sessions, observe -> act sequences driven over the MCP ingress as remote_ai; operator hands-off during each window (physical input preempts the agent by design and was observed doing exactly that between calls — preemption itself re-confirmed)",
+    "defect_found": {
+      "id": "RR10-D1",
+      "symptom": "computer_action move x=99999 y=99999 citing a VALID fresh frame at agent epoch was ACCEPTED with events_posted=1 and the system cursor moved to global (99999,99999) — far outside every display",
+      "root_cause": "CitedFrame.globalPoint maps image-space to logical without bounding the result to the display; AXUIElementCopyElementAtPosition resolves SOME app for off-display points (SystemWide path and the app-scoped fallback), and with empty app_selectors (wildcard) the scope check passed, so the event was injected off-display",
+      "fix": "ActionValidator.validatePointerEvent now rejects a mapped point outside the half-open live display rectangle [origin, origin+logical size) with out_of_scope 'mapped point lies outside the target display'; the drag end point (previously neither mapped nor validated) gets the same check; fix is in the pure CodeBridgeComputer model and unit-tested (6 new tests incl. edge-pixel exclusivity and origin offsets)",
+      "fix_verification_live": "App rebuilt signed from the fixed tree and relaunched on the same topology: the identical defect input now returns accepted=false/out_of_scope with no cursor movement; x=-50 likewise refused; an in-bounds move (700,400) accepted with real cursor displacement to (700,400) — regression proof before/after on the same engine"
+    },
+    "campaign_results": {
+      "stale_frame": "act citing an unknown frame id -> refused stale_frame (per-batch)",
+      "first_frame_after_acquire": "act citing the pre-acquisition frame -> refused controller_changed (epoch discipline; the acceptance-documented semantics)",
+      "fresh_frame_act": "act citing a fresh post-acquisition frame -> accepted, events_posted=1, cursor displacement verified by re-observation",
+      "protected_surface": "with System Settings frontmost, a move over its window -> refused protected_surface 'pointer target com.apple.systempreferences is a protected surface' (live, public APIs only)",
+      "physical_preemption": "operator input between calls suspended the session and cleared frames (controller none) exactly as designed — the agent never regained control without a fresh human-visible path",
+      "unsupported_kind": "click remains unexposed by this build (exposure discipline unchanged)"
+    },
+    "status_after": "RR10 = CLOSED for the exposed action surface (move/wait): per-event live scope campaign executed, a real defect found and fixed with before/after live proof, protected-surface and frame/epoch disciplines re-proven live. Keyboard-action per-event validation remains UNEXPOSED BY DESIGN (no type/keypress/click/drag/scroll exposure in this build) and will carry its own acceptance when exposure widens.",
+    "unit_tests": "ActionModelTests: 19 tests (13 pre-existing + 6 new), 0 failures"
+  },
+  "rr12": {
+    "classification_before": "OPEN — the production HostEnvironmentObserver had no lock/saver latches and no FUS discrimination",
+    "implementation": "HostEnvironmentModel (pure, in CodeBridgeComputer): HostEnvironmentConditions with screenLocked/screenSaver latches; precedence systemSleep > screenLocked > screenSaver > offConsole > displayOffAwake > unknown > available; DistributedNotificationCenter public observers (com.apple.screenIsLocked/Unlocked, com.apple.screensaver.didstart/didstop) wired in the production observer; CGSessionCopyCurrentDictionary reconciliation may only SET the lock latch (fail toward locked), never clear it; resignActive emits .screenLock when lock is proven, .fastUserSwitch only on real off-console evidence, else conservative .suspension (FUS live remains environment-blocked, single-user host)",
+    "tests": "HostEnvironmentModelTests: 17 pure-logic tests (precedence ladder, dict set/never-clear, unlock-keeps-saver, resignActive branches), 0 failures",
+    "live_status": "the rebuilt production App runs the new monitor (reporting live); an attempted automated screen-saver start via ScreenSaverEngine did not launch in the active session (no idle context), so the live lock/saver transition proof remains HUMAN_ACTION_REQUIRED (lock/unlock needs the user's password; no fake substitute is counted)",
+    "status_after": "RR12 = IMPLEMENTED + UNIT-PROVEN + deployed in the production App; the live transition observation is the remaining human action, tracked explicitly"
+  },
+  "cleanup": "the isolated acceptance topology (/tmp/cb-live daemon with -computer-policy allow, its App and scratch stores) was stopped and removed after the campaign — no permissive daemon left running; production retains ask policies and the new foundation",
+  "classification": "LIVE_API (real engine, real injection attempts, real refusals) + UNIT for the pure-model tests"
+}

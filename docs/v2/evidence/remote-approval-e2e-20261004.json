@@ -1,0 +1,40 @@
+{
+  "record": "remote-approval-e2e-20261004",
+  "date": "2026-10-04T19:00+08:00",
+  "title": "REMOTE_APPROVAL_MODEL: LIVE_LOCAL end-to-end PASS — approval_required with token-only-in-_meta, UI-only remote decide, once-grant consumption, replay/expiry/session/scope negative paths, startup fail-closed expiry",
+  "scope": "The production approval integration exercised against a real daemon (launchd GUI context, isolated store, default ask policies) over the real UDS Streamable-HTTP MCP ingress as the remote_ai caller class. This is LIVE_LOCAL engineering acceptance; it is NOT the real-ChatGPT remote gate (credentials absent).",
+  "environment": {
+    "daemon": "release binary from this tree, isolated run/data dirs under /tmp, launched as a per-user launchd LaunchAgent (com.codebridge.approvale2e) in the GUI session so the passive TCC guard reads a clean subject (the developer-shell context inherits ax/input=true and the guard correctly fails the broker closed there — that refusal was itself re-observed as the guard working)",
+    "policies": "computer ask, browser ask (defaults)",
+    "caller": "bin/codebridged probe ingress with the per-launch bearer token = the remote_ai caller class through the exact tunnel-client code path (UDS Streamable HTTP, loopback URL, bearer header)"
+  },
+  "executed": {
+    "step1_browser_start_ask": "approval_required/policy_ask result: IsError=true, structured {error{category,reason}, approval{approval_id, expires_at, instructions}}, TEXT names the approval id and human action but NOT the token; _meta carries {codebridge/approval:{approval_id, token, expires_at}}; durable pending Approval apr_405ee684da96 (verb browser.browse, channel remote_human, session ses_remote_e2e) + journal policy.approval.requested",
+    "step2_ui_listing": "approvals_pending (UI-only tool, remote_ai server only) lists the pending approval token-free",
+    "step3_local_mcp_isolation": "the same call WITHOUT the bearer token (local_mcp class) cannot see the approval tools at all (unknown tool)",
+    "step4_wrong_token": "approval_decide with a wrong token -> permission_denied/approval_token_invalid (token unknown)",
+    "step5_decide_allow_once": "approval_decide with the correct token, allow, scope once -> {approval_id, status approved}; durable approval approved + grant grt_e023d8b4e7b6 (browser.browse, once, remote_human) + journal policy.approval.decided, all in one store transaction",
+    "step6_token_replay": "the same token again -> approval_token_invalid (single-use: consumed on any decision attempt)",
+    "step7_operation_resumes": "browser_start re-issued -> SUCCEEDS (bws_9e367447ab3bf69b2cb55b35 active) — the approved operation proceeds through the same Policy/store path; no second approval demanded",
+    "step8_once_consumed": "a further browser_start -> approval_required again with a NEW approval (apr_b3f83a00c883) — the once grant was consumed atomically by step7",
+    "step9_hostipc_role_gate": "approval.decision over Host IPC as the diagnostics role -> role_forbidden (-32011); only a signature-verified app-role connection may decide locally",
+    "step10_health": "host.health reports tunnel state and store v3 throughout",
+    "step11_daemon_restart_fail_closed": "launchd bootout/bootstrap -> the stale pending approval apr_b3f83a00c883 became EXPIRED (journal policy.approval.expired); the earlier live browser session failed (engine gone) — a restart never executes a stale pending approval",
+    "step12_journal": "policy.approval.requested x2, decided x1, expired x1 in the journal; token string absent from every journal payload (grep 0)",
+    "step13_secret_boundaries": "token absent from daemon log, launchd stdout/stderr (grep 0); token never in tool TEXT or StructuredContent (asserted)"
+  },
+  "negative_paths_proven_unit_level": "wrong/mismatched/empty token, replay after decision, expiry (10-min TTL), wrong session binding, remote scope widening (always/project -> permission_denied/approval_scope_widening, approval stays pending, no grant), pending overflow cap (3/session), computer ask path fails closed before any durable session exists, local decide limited to app role, UI-only tools never registered on the local_mcp server, startup expiry — internal/daemon/approvalservice_test.go (15 tests)",
+  "local_ui_channel": "the App menu-bar Approvals surface + Host IPC approval.decision (local_ui channel) are implemented and wire-tested; driving a real human click in the production App is part of the widget/local-UI acceptance that remains HUMAN_ACTION_REQUIRED",
+  "production_rollout": {
+    "daemon": "new foundation rolled to the production service (bootout, atomic binary swap, strict codesign verify com.codebridge.daemon/HXAV5ALQQG, bootstrap; store untouched at schema v3 — no migration); PID verified, host.health ok, guard safe, protocol 1.1",
+    "app": "production App rebuilt signed from the same tree and relaunched (reporting=true, all three permissions granted)",
+    "production_smoke": "browser_start over the production MCP -> approval_required with token in _meta only; approvals_pending lists it; Host IPC approval.decision refused for the diagnostics role; approval left PENDING (fail-closed default, no auto-approval)",
+    "incident_note": "during the swap, a launchctl-setenv CODEBRIDGE_HOSTIPC_SOCKET used for the isolated App briefly leaked into the launchd user domain and the production daemon bound its Host IPC socket to the scratch path; detected via hostipc.sock missing at the production run dir, unsetenv + restart restored the production socket; lesson recorded: launchctl setenv is user-domain-global and must not be used for per-app overrides in future acceptance runs"
+  },
+  "classification": "LIVE_LOCAL (engineering acceptance of the remote approval contract); PHASE_1_REMOTE_E2E remains BLOCKED_EXTERNAL_CHATGPT_CREDENTIALS_OR_UI",
+  "not_claimed": [
+    "real ChatGPT widget receiving _meta (needs the real surface)",
+    "a human clicking approve in the real widget",
+    "tunnel transport under a valid control-plane credential"
+  ]
+}

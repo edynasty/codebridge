@@ -1,6 +1,6 @@
 # CodeBridge V2 开发路线
 
-状态：**实现路线 —— Phase 0 BLOCKED（仅外部门槛）；Phase 1 NOT READY。** 本地工程 PASS；FUS 环境阻塞；外部 ChatGPT 门槛阻塞。**当前状态唯一入口：[Phase 0 最终收尾](evidence/phase0-final-closeout.zh-CN.md)。**
+状态：**实现路线 —— Phase 0 BLOCKED（仅外部门槛）；Phase 1 LOCAL E2E PASS（2026-10-04，观察 → 一次无害移动 → 再观察）；Phase 1.5 执行模型基础已实现并已在生产运行（2026-10-04，store v1→v3 迁移、后台浏览器生产冒烟 PASS）；远程工程 READY（2026-10-04：审批集成 LIVE_LOCAL PASS、token 仅经 `_meta` 投递、UI-only 远程决策、tunnel-client v0.0.15 已获取并受监管、RR10 对已暴露动作面关闭（实测发现并修复越屏注入缺陷）、RR12 监控已实现并部署 —— [远程审批证据](evidence/remote-approval-e2e-20261004.json)、[tunnel 就绪](evidence/remote-readiness-20261004.json)、[RR10/RR12](evidence/rr10-rr12-20261004.json)）。** `PHASE_1_REMOTE_E2E` 仍为 **BLOCKED_EXTERNAL_CHATGPT_CREDENTIALS_OR_UI**（无 tunnel 凭证、无已认证 developer-mode 界面）。本地工程 PASS；FUS 环境阻塞；外部 ChatGPT 门槛阻塞。
 
 架构是 Bridge-first；开发路线是 Computer-first。**Computer Use 是 V2 的第一个重大功能。**
 
@@ -274,4 +274,4 @@ Phase 1 退出评审：对照第一方 ChatGPT Computer Use 重新检查定位�
 
 明确**未**执行：输入、截屏、权限请求、TCC-db 变更、锁定/睡眠/切换用户、远程 ChatGPT。临时 App 的被动 Screen 检查被拒绝，而 AX 与 Input 已授权 —— **不是**完整的 App 三项全允许复验，也未回退历史 F2 证据。实时 smoke 中不存在 ComputerSession。未做菜单栏视觉检查。本记录**未运行** `git diff --check`；最终 staging 只包含任务文件。
 
-仍待完成（未覆盖）：Phase 1 注入作用域 gate（RR10）；host 监控覆盖（RR12）；生产级 `observe`/`act`。
+仍待完成（未覆盖）：Phase 1 注入作用域 gate（RR10）—— **2026-10-04 已对已暴露动作面（move/wait）关闭：实测活动发现缺陷 RR10-D1（越屏指针事件被接受并注入）并以修复前后实测证明修复；键盘类动作仍未按设计暴露**；host 监控覆盖（RR12）—— **已实现、单元验证并部署到生产 App；实测 lock/saver 迁移观察是仅剩的人工动作**；生产 `observe`/`act` —— 由 live acceptance 与生产 ask-gate 冒烟覆盖；**远程 E2E 仍阻塞于外部 ChatGPT 凭证/UI；审批 widget 路径等待真实界面（[远程审批证据](evidence/remote-approval-e2e-20261004.json)）**。
