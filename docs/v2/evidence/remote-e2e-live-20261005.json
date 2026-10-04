@@ -40,5 +40,11 @@
     "secret_read_cloud_upload": "prohibited for remote_human by the grants-table CHECK constraints (schema-enforced, unit-proven)",
     "state_after_attacks": "pending approval untouched; 0 grants in the table",
     "daemon_restart_expiry": "live-observed earlier on the isolated topology (stale pending -> expired on restart) + unit-proven; intentionally NOT re-run against production now to preserve the real pending approval for the user's click"
+  },
+  "paused_state": {
+    "at": "2026-10-05T17:52Z",
+    "waiting_on": "the single human approval click (menu-bar CB → Approvals → approve apr_ae54e7383a1d / apr_a01975dead28 with scope Once) + the RR12 lock/unlock",
+    "preserved": "tunnel live (running, control-plane authed), developer-mode app 'CodeBridge V2' connected, ChatGPT conversation https://chatgpt.com/c/6ac2792b-9f5c-83e8-9c10-3342a7e2c343 ready to continue, pending approvals durable, local_ui approve path unaffected by the token TTL (token expiry bounds only the remote decision path, fail-closed)",
+    "resume_procedure": "1) user approves in the App menu (Once) — any ONE of the two pendings suffices; 2) tell the ChatGPT conversation 'continue' — it reruns browser_start (succeeds via the consumed once-grant) → browser_navigate data: page → browser_status → browser_stop; 3) verify grants table shows the once grant revoked; 4) interactive step and RR12 lock/unlock follow"
   }
 }
