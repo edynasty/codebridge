@@ -38,11 +38,11 @@ func (t *Tx) AppendEvent(ev Event) (Event, error) {
 		return Event{}, fmt.Errorf("runtime: allocate event seq: %w", err)
 	}
 	res, err := t.tx.Exec(`INSERT INTO events
-		(stream, seq, at_ms, session_id, project_id, source, kind, turn_ref, correlation_id,
-		 payload, raw_ref)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		(stream, seq, at_ms, session_id, project_id, source, kind, channel, turn_ref,
+		 correlation_id, payload, raw_ref)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		ev.Stream, seq, ms(ev.At), ev.SessionID, ev.ProjectID, string(ev.Source), ev.Kind,
-		ev.TurnRef, ev.CorrelationID, ev.Payload, ev.RawRef)
+		string(ev.Channel), ev.TurnRef, ev.CorrelationID, ev.Payload, ev.RawRef)
 	if err != nil {
 		return Event{}, fmt.Errorf("runtime: append event: %w", err)
 	}
@@ -61,7 +61,7 @@ func (t *Tx) AppendEvent(ev Event) (Event, error) {
 	return ev, nil
 }
 
-const eventColumns = `pos, stream, seq, at_ms, session_id, project_id, source, kind, turn_ref,
+const eventColumns = `pos, stream, seq, at_ms, session_id, project_id, source, kind, channel, turn_ref,
 	correlation_id, payload, raw_ref`
 
 func scanEvents(rows *sql.Rows) ([]Event, error) {
@@ -73,7 +73,7 @@ func scanEvents(rows *sql.Rows) ([]Event, error) {
 			atMS int64
 		)
 		if err := rows.Scan(&ev.Pos, &ev.Stream, &ev.Seq, &atMS, &ev.SessionID, &ev.ProjectID,
-			&ev.Source, &ev.Kind, &ev.TurnRef, &ev.CorrelationID, &ev.Payload, &ev.RawRef); err != nil {
+			&ev.Source, &ev.Kind, &ev.Channel, &ev.TurnRef, &ev.CorrelationID, &ev.Payload, &ev.RawRef); err != nil {
 			return nil, err
 		}
 		ev.At = timeFromMS(atMS)

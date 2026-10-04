@@ -8,6 +8,7 @@ import (
 
 	storev1 "github.com/edynasty/codebridge/schema/store/v1"
 	storev2 "github.com/edynasty/codebridge/schema/store/v2"
+	storev3 "github.com/edynasty/codebridge/schema/store/v3"
 )
 
 // migration is one forward-only step. apply receives a transaction already
@@ -26,6 +27,7 @@ const ledgerTable = "schema_version"
 var migrations = []migration{
 	{version: 1, apply: schemaV1},
 	{version: 2, apply: schemaV2},
+	{version: 3, apply: schemaV3},
 }
 
 func schemaV1(tx *sql.Tx) error {
@@ -38,6 +40,14 @@ func schemaV1(tx *sql.Tx) error {
 // edited: a v1 store migrates by adding only what v2 introduces.
 func schemaV2(tx *sql.Tx) error {
 	_, err := tx.Exec(storev2.SQL())
+	return err
+}
+
+// schemaV3 adds the execution-model foundation (events.channel and the
+// browser_sessions table) on top of v2. v2's DDL is never edited: a v2 store
+// migrates by adding only what v3 introduces.
+func schemaV3(tx *sql.Tx) error {
+	_, err := tx.Exec(storev3.SQL())
 	return err
 }
 

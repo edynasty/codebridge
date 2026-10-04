@@ -15,6 +15,7 @@ type JournalEvent struct {
 	Seq           int64           `json:"seq"`
 	Kind          string          `json:"kind"`
 	Source        string          `json:"source"`
+	Channel       string          `json:"channel,omitempty"`
 	At            time.Time       `json:"at"`
 	SessionID     string          `json:"session_id,omitempty"`
 	ProjectID     string          `json:"project_id,omitempty"`
@@ -177,6 +178,63 @@ type ComputerBrokerStore interface {
 	RecordComputerSessionEvent(id string, kind string, payload string) error
 	// CloseComputerSession terminates the session conservatively and journals.
 	CloseComputerSession(id string) (ComputerSessionRecord, error)
+}
+
+// BrowserBrokerStore is the optional durable port for the background browser
+// broker (architecture §5.8, F19). Separate from ComputerBrokerStore so a
+// store that lacks it makes the browser MCP tools answer unavailable instead
+// of faking persistence.
+type BrowserBrokerStore interface {
+	// ResolveSession returns the parent Session, creating it open under the
+	// caller class when missing.
+	ResolveSession(id, callerClass string) error
+	// CreateBrowserSession records a new session (state starting) and
+	// journals browser.session.opened (channel background) atomically.
+	CreateBrowserSession(spec BrowserSessionSpec) (BrowserSessionRecord, error)
+	// GetBrowserSession returns one durable session record.
+	// UpdateBrowserSessionEngine attaches the engine pid (state active) and
+	// journals browser.session.active.
+	GetBrowserSession(id string) (BrowserSessionRecord, error)
+	UpdateBrowserSessionEngine(id string, pid int) (BrowserSessionRecord, error)
+	// BrowserPageEvent journals one navigation (metadata only).
+	BrowserPageEvent(id, url, title string) error
+	// TransitionBrowserSession terminates the session (closed or failed) and
+	// journals; terminal sessions are sticky.
+	TransitionBrowserSession(id string, state string, reason string) (BrowserSessionRecord, error)
+	// RecoverBrowserSessionsOnStartup fails-closes every nonterminal session
+	// left by a previous daemon life.
+	RecoverBrowserSessionsOnStartup() (int, error)
+	// ListBrowserSessions lists sessions; nonterminalOnly matches the
+	// "what is running" view.
+	ListBrowserSessions(nonterminalOnly bool) ([]BrowserSessionRecord, error)
+}
+
+// BrowserSessionSpec is the browser broker's creation input on the daemon port.
+type BrowserSessionSpec struct {
+	ID          string
+	SessionID   string
+	ProfilePath string
+}
+
+// BrowserSessionRecord is the durable browser session projection exposed to
+// the broker and runtime.health. It carries no authorization state.
+type BrowserSessionRecord struct {
+	ID          string
+	SessionID   string
+	ProfilePath string
+	State       string
+	PID         int
+}
+
+// browserBrokerStore returns s as a BrowserBrokerStore, or nil.
+func browserBrokerStore(s Store) BrowserBrokerStore {
+	if s == nil {
+		return nil
+	}
+	if b, ok := s.(BrowserBrokerStore); ok {
+		return b
+	}
+	return nil
 }
 
 // ComputerSessionSpec is the broker's creation input on the daemon port.

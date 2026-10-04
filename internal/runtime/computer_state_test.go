@@ -145,7 +145,7 @@ func TestComputerStateSchemaV2MigratesV1StoreForward(t *testing.T) {
 		t.Fatalf("readVersion: %v", err)
 	}
 	if version != SchemaVersion {
-		t.Fatalf("schema version: want 2, got %d", version)
+		t.Fatalf("schema version: want %d, got %d", SchemaVersion, version)
 	}
 	// The singleton host row is seeded by the migration, so the read-model is
 	// always present and reporting starts false.
@@ -171,8 +171,8 @@ func TestComputerStateSchemaV2MigratesV1StoreForward(t *testing.T) {
 	if err != nil {
 		t.Fatalf("readVersion after migration: %v", err)
 	}
-	if version != 2 {
-		t.Fatalf("migrated version: want 2, got %d", version)
+	if version != SchemaVersion {
+		t.Fatalf("migrated version: want %d, got %d", SchemaVersion, version)
 	}
 	if backups := backupsOf(v1Path); len(backups) != 1 {
 		t.Fatalf("v1 -> v2 migration backups: want 1, got %v", backups)

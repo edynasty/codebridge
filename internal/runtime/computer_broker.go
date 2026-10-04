@@ -126,6 +126,7 @@ func (s *Store) CreateComputerSession(spec ComputerSessionSpec) (ComputerSession
 			SessionID: spec.SessionID,
 			Source:    SourceComputer,
 			Kind:      "computer.session.opened",
+			Channel:   ExecutionInteractive,
 			Payload:   computerBrokerPayload(created, "opened"),
 		})
 		return err
@@ -169,6 +170,7 @@ func (s *Store) RecordComputerSessionEvent(id string, kind ComputerSessionEventK
 			SessionID: session.SessionID,
 			Source:    SourceComputer,
 			Kind:      string(kind),
+			Channel:   ExecutionInteractive,
 			Payload:   payload,
 		})
 		return err
@@ -209,6 +211,7 @@ func (s *Store) CloseComputerSession(id string) (ComputerSession, error) {
 			SessionID: updated.SessionID,
 			Source:    SourceComputer,
 			Kind:      "computer.session.closed",
+			Channel:   ExecutionInteractive,
 			Payload:   computerBrokerPayload(updated, "closed"),
 		}); err != nil {
 			return err

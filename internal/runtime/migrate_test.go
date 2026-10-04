@@ -51,11 +51,11 @@ func backupsOf(path string) []string {
 }
 
 // syntheticMigrations builds a migration list that still ends at the binary's
-// SchemaVersion: the test's own v1 step plus the real v2 step. The migration
-// runner refuses a list that does not reach SchemaVersion, so a test that
-// injects a v1 step must include every later step too.
+// SchemaVersion: the test's own v1 step plus every real later step. The
+// migration runner refuses a list that does not reach SchemaVersion, so a test
+// that injects a v1 step must include every later step too.
 func syntheticMigrations(v1 func(*sql.Tx) error) []migration {
-	return []migration{{version: 1, apply: v1}, {version: 2, apply: schemaV2}}
+	return []migration{{version: 1, apply: v1}, {version: 2, apply: schemaV2}, {version: 3, apply: schemaV3}}
 }
 
 func TestMigrateBacksUpBeforeMigrating(t *testing.T) {

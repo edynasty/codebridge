@@ -16,6 +16,7 @@ const (
 	idRun             = "run_"
 	idProviderSession = "psn_"
 	idComputerSession = "cmp_"
+	idBrowserSession  = "bws_"
 	idArtifact        = "art_"
 )
 
@@ -109,6 +110,54 @@ const (
 	ChannelRemote ControllerChannel = "remote"
 )
 
+// ExecutionChannel is the execution channel of a capability (architecture
+// §5.8, frozen decision F18). It is a property of capabilities, recorded per
+// journal event; it is never per-Run state and there is no routing component.
+type ExecutionChannel string
+
+const (
+	// ExecutionBackground: capabilities that execute in the daemon's own
+	// process domain with no Computer-TCC privileges and no visible desktop
+	// occupation (host shell, managed background browser, agent harnesses).
+	ExecutionBackground ExecutionChannel = "background"
+	// ExecutionInteractive: the computer.* capability family through the
+	// Computer engine against the real desktop.
+	ExecutionInteractive ExecutionChannel = "interactive"
+)
+
+// BrowserSessionState is the background browser session state machine. It
+// mirrors the ComputerSession lifecycle shape but is deliberately its own
+// machine: a browser session is not a leased desktop resource, so it has no
+// controller, no arbiter and no human hold.
+type BrowserSessionState string
+
+const (
+	BrowserStarting BrowserSessionState = "starting"
+	BrowserActive   BrowserSessionState = "active"
+	BrowserClosed   BrowserSessionState = "closed"
+	BrowserFailed   BrowserSessionState = "failed"
+)
+
+// Terminal reports whether the state ends the browser session.
+func (s BrowserSessionState) Terminal() bool {
+	switch s {
+	case BrowserClosed, BrowserFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+// valid reports whether the state is part of the browser state machine.
+func (s BrowserSessionState) valid() bool {
+	switch s {
+	case BrowserStarting, BrowserActive, BrowserClosed, BrowserFailed:
+		return true
+	default:
+		return false
+	}
+}
+
 // EventSource is the event-emission contract's source field (§8).
 type EventSource string
 
@@ -176,6 +225,7 @@ const (
 	VerbCloudUpload     Verb = "cloud.upload"
 	VerbCloudExecute    Verb = "cloud.execute"
 	VerbNetworkConnect  Verb = "network.connect"
+	VerbBrowserBrowse   Verb = "browser.browse"
 	VerbSecretRead      Verb = "secret.read"
 )
 
@@ -207,6 +257,7 @@ const (
 const (
 	streamRunPrefix      = "run:"
 	streamComputerPrefix = "computer:"
+	streamBrowserPrefix  = "browser:"
 	streamSessionPrefix  = "session:"
 
 	// StreamSystem is the daemon-wide journal stream.
@@ -219,8 +270,8 @@ func StreamRun(id string) string { return streamRunPrefix + id }
 // StreamComputer returns the journal stream of one ComputerSession.
 func StreamComputer(id string) string { return streamComputerPrefix + id }
 
-// StreamSession returns the journal stream of one Session.
-func StreamSession(id string) string { return streamSessionPrefix + id }
+// StreamBrowser returns the journal stream of one BrowserSession.
+func StreamBrowser(id string) string { return streamBrowserPrefix + id }
 
 func runIDFromStream(stream string) (string, bool) {
 	if id, ok := strings.CutPrefix(stream, streamRunPrefix); ok && id != "" {
@@ -228,6 +279,9 @@ func runIDFromStream(stream string) (string, bool) {
 	}
 	return "", false
 }
+
+// StreamSession returns the journal stream of one Session.
+func StreamSession(id string) string { return streamSessionPrefix + id }
 
 // Project is the authorization boundary for files, shell and agents. Roots and
 // sensitive paths are ordered typed lists, stored in child tables.
@@ -324,6 +378,20 @@ type ComputerSession struct {
 	UpdatedAt time.Time
 }
 
+// BrowserSession is one managed background browser instance (architecture
+// §5.8, F19). It is not a ComputerSession: no controller, no arbiter, no
+// human hold — the browser never owns the desktop. The durable record exists
+// for visibility, recovery and journal correlation, not for authorization.
+type BrowserSession struct {
+	ID          string
+	SessionID   string
+	ProfilePath string
+	State       BrowserSessionState
+	PID         int
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
 // Controller is who holds input for a ComputerSession.
 type Controller struct {
 	Kind    ControllerKind
@@ -389,14 +457,17 @@ type Approval struct {
 
 // Event is one journal entry (architecture §8).
 type Event struct {
-	Pos           int64
-	Stream        string
-	Seq           int64
-	At            time.Time
-	SessionID     string
-	ProjectID     string
-	Source        EventSource
-	Kind          string
+	Pos       int64
+	Stream    string
+	Seq       int64
+	At        time.Time
+	SessionID string
+	ProjectID string
+	Source    EventSource
+	Kind      string
+	// Channel records which execution channel the capability ran on
+	// (schema v3); lifecycle and host-safety events carry none.
+	Channel       ExecutionChannel
 	TurnRef       string
 	CorrelationID string
 	Payload       string

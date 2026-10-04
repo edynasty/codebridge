@@ -172,6 +172,7 @@ func toJournalEvents(events []runtime.Event) []JournalEvent {
 			Seq:           ev.Seq,
 			Kind:          ev.Kind,
 			Source:        string(ev.Source),
+			Channel:       string(ev.Channel),
 			At:            ev.At,
 			SessionID:     ev.SessionID,
 			ProjectID:     ev.ProjectID,
@@ -277,4 +278,79 @@ func verbsToStrings(verbs []runtime.Verb) []string {
 		out = append(out, string(v))
 	}
 	return out
+}
+
+// --- Browser broker port ---
+
+// CreateBrowserSession adapts the daemon port onto runtime.
+func (a *runtimeStoreAdapter) CreateBrowserSession(spec BrowserSessionSpec) (BrowserSessionRecord, error) {
+	created, err := a.store.CreateBrowserSession(runtime.BrowserSession{
+		ID:          spec.ID,
+		SessionID:   spec.SessionID,
+		ProfilePath: spec.ProfilePath,
+	})
+	if err != nil {
+		return BrowserSessionRecord{}, err
+	}
+	return toBrowserSessionRecord(created), nil
+}
+
+// GetBrowserSession adapts the read path.
+func (a *runtimeStoreAdapter) GetBrowserSession(id string) (BrowserSessionRecord, error) {
+	b, err := a.store.GetBrowserSession(id)
+	if err != nil {
+		return BrowserSessionRecord{}, err
+	}
+	return toBrowserSessionRecord(*b), nil
+}
+
+// UpdateBrowserSessionEngine adapts the engine attachment.
+func (a *runtimeStoreAdapter) UpdateBrowserSessionEngine(id string, pid int) (BrowserSessionRecord, error) {
+	b, err := a.store.UpdateBrowserSessionEngine(id, pid)
+	if err != nil {
+		return BrowserSessionRecord{}, err
+	}
+	return toBrowserSessionRecord(b), nil
+}
+
+// BrowserPageEvent adapts the navigation journal append.
+func (a *runtimeStoreAdapter) BrowserPageEvent(id, url, title string) error {
+	return a.store.BrowserPageEvent(id, url, title)
+}
+
+// TransitionBrowserSession adapts the terminal transition.
+func (a *runtimeStoreAdapter) TransitionBrowserSession(id string, state string, reason string) (BrowserSessionRecord, error) {
+	b, err := a.store.TransitionBrowserSession(id, runtime.BrowserSessionState(state), reason)
+	if err != nil {
+		return BrowserSessionRecord{}, err
+	}
+	return toBrowserSessionRecord(b), nil
+}
+
+// RecoverBrowserSessionsOnStartup adapts startup recovery.
+func (a *runtimeStoreAdapter) RecoverBrowserSessionsOnStartup() (int, error) {
+	return a.store.RecoverBrowserSessionsOnStartup()
+}
+
+// ListBrowserSessions adapts the listing.
+func (a *runtimeStoreAdapter) ListBrowserSessions(nonterminalOnly bool) ([]BrowserSessionRecord, error) {
+	sessions, err := a.store.ListBrowserSessions(!nonterminalOnly)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]BrowserSessionRecord, 0, len(sessions))
+	for _, b := range sessions {
+		out = append(out, toBrowserSessionRecord(b))
+	}
+	return out, nil
+}
+
+func toBrowserSessionRecord(b runtime.BrowserSession) BrowserSessionRecord {
+	return BrowserSessionRecord{
+		ID:          b.ID,
+		SessionID:   b.SessionID,
+		ProfilePath: b.ProfilePath,
+		State:       string(b.State),
+		PID:         b.PID,
+	}
 }
