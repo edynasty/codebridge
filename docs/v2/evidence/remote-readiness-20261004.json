@@ -1,0 +1,125 @@
+{
+  "record": "remote-readiness-20261004",
+  "date": "2026-10-04T18:30+08:00",
+  "title": "REMOTE_READINESS: tunnel-client binary acquired and control-plane configuration wired; credentials and ChatGPT developer-mode surface ABSENT",
+  "scope": "Phase 1 remote E2E engineering: tunnel-client binary acquisition, the control-plane configuration surface, and supervision stability. Real ChatGPT acceptance remains externally blocked and is not claimed.",
+  "binary_acquisition": {
+    "artifact": "tunnel-client-runtime-cloudflared-v0.0.15-darwin-arm64.zip",
+    "product": "Secure MCP Tunnel client (customer runtime with bundled cloudflared) v0.0.15",
+    "platform": "darwin-arm64",
+    "sha256": "7257632a8fb8685a5561d1c03e868b153543c51bbc38c0d3af4074e0aa46b197",
+    "sha256_source": "verified byte-for-byte against the upstream SHA256SUMS entry for tunnel-client-runtime-cloudflared-v0.0.15-darwin-arm64.zip",
+    "sha256sums_retrieved": true,
+    "extracted_contents": [
+      "tunnel-client-runtime-cloudflared (the tunnel client executable)",
+      "cloudflared (bundled tunnel runtime)",
+      "cloudflared-manifest.json",
+      "LICENSE",
+      "NOTICE",
+      "tunnel-client-runtime-cloudflared-v0.0.15-darwin-arm64-licenses.txt",
+      "tunnel-client-runtime-cloudflared-v0.0.15-darwin-arm64.spdx.json"
+    ],
+    "flag_surface_confirmed": [
+      "--control-plane.tunnel-id string (env CONTROL_PLANE_TUNNEL_ID) - identifier for this client/tunnel",
+      "--control-plane.api-key string - reference to an environment variable or file holding the control-plane API key (format env:VARNAME or file:/path/to/secret)"
+    ],
+    "classification": "LIVE_API (downloaded artifact hashed and its --help / run --help surface executed)"
+  },
+  "credentials": {
+    "result": "ABSENT",
+    "checks": [
+      "environment: no CONTROL_PLANE_API_KEY, OPENAI_API_KEY, CONTROL_PLANE_TUNNEL_ID or TUNNEL_* variables set (count 0)",
+      "profile: no ~/.config/tunnel-client, no ~/Library/Application Support/tunnel-client, no ~/.tunnel-client; XDG_CONFIG_HOME unset",
+      "no workspace-associated tunnel id or runtime API key material found anywhere in the environment"
+    ],
+    "classification": "LIVE_API"
+  },
+  "chatgpt_developer_mode_surface": {
+    "result": "ABSENT",
+    "checks": [
+      "no authenticated developer-mode ChatGPT conversation is available in this environment",
+      "prior managed-Chromium checks (phase0-widget-approval.md, phase0b-tunnel-widget.md, phase0b-closeout.md) reached only Log in / Sign up; the platform tunnel settings URL redirected to platform.openai.com/login",
+      "no tunnel id / runtime API key environment variables and no local tunnel profile directory"
+    ],
+    "classification": "LIVE_API + prior evidence",
+    "note": "BLOCKED_EXTERNAL_CHATGPT_CREDENTIALS_OR_UI - unchanged; no local substitute is counted."
+  },
+  "control_plane_configuration": {
+    "daemon_fields": "TunnelConfig.ControlPlaneTunnelID (non-secret), TunnelConfig.ControlPlaneAPIKeyFile (path reference only)",
+    "env": [
+      "CODEBRIDGE_TUNNEL_CONTROL_PLANE_TUNNEL_ID",
+      "CODEBRIDGE_TUNNEL_CONTROL_PLANE_API_KEY_FILE"
+    ],
+    "flags": [
+      "-tunnel-control-plane-tunnel-id",
+      "-tunnel-control-plane-api-key-file"
+    ],
+    "argv_shape": [
+      "--control-plane.tunnel-id <id>",
+      "--control-plane.api-key file:<path>"
+    ],
+    "secret_handling": "the daemon never reads, logs or places the key value anywhere; only the path reference is rendered (argv and doctor report)."
+  },
+  "doctor_validation": {
+    "status": "PASS",
+    "command": "go run ./cmd/codebridged tunnel doctor -tunnel-control-plane-tunnel-id <id> -tunnel-control-plane-api-key-file <0600 file>",
+    "expectation": "tunnel_id_present true; api_key_file (path) echoed; api_key_file_exists true; api_key_file_mode 0600; api_key_file_error empty; the key content never appears in the output",
+    "observed": {
+      "classification": "LIVE_API (daemon built from this working tree, run against a temp config)",
+      "tunnel_id_present": true,
+      "api_key_file_echoed": "path only",
+      "api_key_file_exists": true,
+      "api_key_file_mode": "0600",
+      "api_key_file_error": "",
+      "args_tail": [
+        "--control-plane.tunnel-id <id>",
+        "--control-plane.api-key file:<path>"
+      ],
+      "secret_echo_check": "grep -c <key content> over stdout and stderr = 0 (the file content is never read or echoed)",
+      "negative_cases": {
+        "mode_0644": "api_key_file_exists true, api_key_file_mode 0644, api_key_file_error 'mode 0644 is not 0600'",
+        "missing_file": "api_key_file_exists false, api_key_file_error 'stat: ... no such file or directory'",
+        "unset": "tunnel_id_present false, api_key_file absent, api_key_file_exists false"
+      }
+    }
+  },
+  "supervision_validation": {
+    "status": "PASS_LIVE_LOCAL (no credentials — control-plane auth expectedly refused; supervision, argv and secret boundaries observed live)",
+    "date": "2026-10-04T19:04+08:00",
+    "stable_run_window": "5m",
+    "reset_semantics": "a child that stays up for >= 5m resets the consecutive-restart counter; a tight crash loop still reaches MaxRestarts and goes failed",
+    "unit_test": "internal/daemon/tunnel_test.go (TestTunnelStableRunResetsRestartCounter, TestTunnelTightCrashLoopGoesFailed)",
+    "live_fields_filled": {
+      "binary_path": "/tmp scratch copy of the verified v0.0.15 artifact (cleaned after the run)",
+      "tunnel_id_configured": true,
+      "api_key_file_configured": true,
+      "malformed_id_case": "tunnel_local_validation -> child exits 1 with its own validation error 'invalid tunnel ID ... must match tunnel_<32>' (flags accepted, bounded restart to MaxRestarts=2, then failed; only the non-secret tunnel-id string appeared in child output)",
+      "wellformed_id_case": "tunnel_aaa...a (32 a's) with a 0600 dummy api-key file -> child reached the REAL control plane: 'controlplane client: unexpected status 401: 401: Unauthorized' with backoff retry_in_ms=10000 — proving argv/env/UDS wiring and that only the missing valid credential blocks the remote path; the api-key value appeared in NO daemon log, NO child output and NO argv",
+      "mcp_route_resolution": "child log: 'mcp channel route resolved ... channel=main transport=http-streamable ... target_host=localhost:80 unix-socket=<run>/mcp.sock' — the Streamable HTTP over UDS target bound exactly as designed, no TCP listener",
+      "observed_state_sequence": "starting -> running(pid) -> exited(restarts=1) -> starting -> running(pid) -> exited(restarts=2) -> failed (malformed-id case, MaxRestarts=2)",
+      "host_health_tunnel_block": "host.health tunnel.state reflects disabled/not_configured/running/restarting/failed across the runs; health degraded on failed",
+      "secret_boundary": "grep for the dummy key value over daemon log + child stdout = 0 matches; the bearer token env reference and the file: api-key reference never expand a value into argv"
+    },
+    "stable_run_reset_live": "not observable in a credential-less window shorter than 5m; covered by unit test (fake binary sleeps past a 20ms window -> counter resets, never failed)"
+  },
+  "local_verification": {
+    "date": "2026-10-04T18:38+08:00",
+    "go_build": "go build ./... GREEN",
+    "go_test": "go test -count=1 ./internal/daemon ./internal/runtime PASS",
+    "new_tests": [
+      "TestTunnelArgsControlPlanePresenceOnly",
+      "TestControlPlaneKeyFileValidation",
+      "TestControlPlaneConfigFlagsAndEnv",
+      "TestTunnelStableRunResetsRestartCounter",
+      "TestTunnelTightCrashLoopGoesFailed",
+      "TestRuntimeHealthRemoteMarkerAbsent"
+    ],
+    "doctor": "go run ./cmd/codebridged tunnel doctor PASS (see doctor_validation); secret echo count 0; the four control-plane fields are always present (unset renders empty/false)",
+    "classification": "LIVE_API (local build/test/doctor against this working tree)"
+  },
+  "not_claimed": [
+    "real ChatGPT developer-mode acceptance (credentials/UI absent)",
+    "live control-plane authentication (no key material)",
+    "live tunnel E2E against the OpenAI control plane"
+  ]
+}

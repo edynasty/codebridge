@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/edynasty/codebridge/internal/hostipc"
@@ -35,15 +36,20 @@ const (
 	EnvTunnelBinary    = "CODEBRIDGE_TUNNEL_BINARY"
 	EnvTunnelTokenEnv  = "CODEBRIDGE_TUNNEL_TOKEN_ENV"
 	EnvTunnelTokenFile = "CODEBRIDGE_TUNNEL_TOKEN_FILE"
-	EnvDisableTunnel   = "CODEBRIDGE_DISABLE_TUNNEL"
-	EnvRuntimeDB       = "CODEBRIDGE_RUNTIME_DB"
-	EnvNoStore         = "CODEBRIDGE_NO_STORE"
-	EnvWidgetSpike     = "CODEBRIDGE_WIDGET_SPIKE"
-	EnvPhase0Debug     = "CODEBRIDGE_PHASE0_DEBUG"
-	EnvPhase0Probe     = "CODEBRIDGE_PHASE0_PROBE"
-	EnvPhase0Harness   = "CODEBRIDGE_PHASE0_HARNESS"
-	EnvBrowserPolicy   = "CODEBRIDGE_BROWSER_POLICY"
-	EnvBrowserBinary   = "CODEBRIDGE_BROWSER_BINARY"
+	// EnvTunnelControlPlaneTunnelID carries the non-secret tunnel identifier;
+	// EnvTunnelControlPlaneAPIKeyFile carries a path reference to the 0600 file
+	// holding the control-plane API key (never the key value itself).
+	EnvTunnelControlPlaneTunnelID   = "CODEBRIDGE_TUNNEL_CONTROL_PLANE_TUNNEL_ID"
+	EnvTunnelControlPlaneAPIKeyFile = "CODEBRIDGE_TUNNEL_CONTROL_PLANE_API_KEY_FILE"
+	EnvDisableTunnel                = "CODEBRIDGE_DISABLE_TUNNEL"
+	EnvRuntimeDB                    = "CODEBRIDGE_RUNTIME_DB"
+	EnvNoStore                      = "CODEBRIDGE_NO_STORE"
+	EnvWidgetSpike                  = "CODEBRIDGE_WIDGET_SPIKE"
+	EnvPhase0Debug                  = "CODEBRIDGE_PHASE0_DEBUG"
+	EnvPhase0Probe                  = "CODEBRIDGE_PHASE0_PROBE"
+	EnvPhase0Harness                = "CODEBRIDGE_PHASE0_HARNESS"
+	EnvBrowserPolicy                = "CODEBRIDGE_BROWSER_POLICY"
+	EnvBrowserBinary                = "CODEBRIDGE_BROWSER_BINARY"
 	// DefaultTunnelTokenEnv is the environment variable the daemon fills with
 	// the per-launch tunnel bearer secret for its tunnel-client child.
 	DefaultTunnelTokenEnv = "CODEBRIDGE_TUNNEL_TOKEN"
@@ -123,6 +129,15 @@ type TunnelConfig struct {
 	TokenEnv     string
 	TokenFile    string
 	HealthSocket string
+	// ControlPlaneTunnelID is the non-secret tunnel identifier passed to
+	// tunnel-client as --control-plane.tunnel-id. Empty leaves the control
+	// plane unconfigured.
+	ControlPlaneTunnelID string
+	// ControlPlaneAPIKeyFile is a path reference to a 0600 file holding the
+	// control-plane API key. Only the path is ever rendered (as
+	// --control-plane.api-key file:<path>); the daemon never reads, logs or
+	// otherwise places the key value anywhere.
+	ControlPlaneAPIKeyFile string
 	// RestartBackoff is the initial delay between restarts; it doubles up to
 	// RestartBackoffMax.
 	RestartBackoff    time.Duration
@@ -197,6 +212,8 @@ func (c *Config) RegisterFlags(fs *flag.FlagSet) {
 	fs.StringVar(&c.Tunnel.TokenEnv, "tunnel-token-env", c.Tunnel.TokenEnv, "environment variable name carrying the per-launch bearer secret")
 	fs.StringVar(&c.Tunnel.TokenFile, "tunnel-token-file", c.Tunnel.TokenFile, "0600 file receiving the per-launch secret for local probes (empty disables)")
 	fs.StringVar(&c.Tunnel.HealthSocket, "tunnel-health-socket", c.Tunnel.HealthSocket, "tunnel-client --health.unix-socket path (never a TCP port)")
+	fs.StringVar(&c.Tunnel.ControlPlaneTunnelID, "tunnel-control-plane-tunnel-id", c.Tunnel.ControlPlaneTunnelID, "non-secret control-plane tunnel identifier (--control-plane.tunnel-id)")
+	fs.StringVar(&c.Tunnel.ControlPlaneAPIKeyFile, "tunnel-control-plane-api-key-file", c.Tunnel.ControlPlaneAPIKeyFile, "0600 file holding the control-plane API key; only the path is passed (--control-plane.api-key file:<path>)")
 	fs.IntVar(&c.Tunnel.MaxRestarts, "tunnel-max-restarts", c.Tunnel.MaxRestarts, "stop supervising after N consecutive restarts (0 = unlimited)")
 	fs.Var(&stringList{&c.PingCommand}, "ping-command", "fixed command the ping tool runs (space separated, no shell)")
 	fs.StringVar(&c.RuntimeDB, "runtime-db", c.RuntimeDB, "durable runtime database path (default <data-dir>/runtime.db)")
@@ -224,6 +241,8 @@ func (c *Config) ApplyEnv() {
 	setIf(&c.Tunnel.Binary, EnvTunnelBinary)
 	setIf(&c.Tunnel.TokenEnv, EnvTunnelTokenEnv)
 	setIf(&c.Tunnel.TokenFile, EnvTunnelTokenFile)
+	setIf(&c.Tunnel.ControlPlaneTunnelID, EnvTunnelControlPlaneTunnelID)
+	setIf(&c.Tunnel.ControlPlaneAPIKeyFile, EnvTunnelControlPlaneAPIKeyFile)
 	setIf(&c.RuntimeDB, EnvRuntimeDB)
 	setIf(&c.Phase0ProbePath, EnvPhase0Probe)
 	setIf(&c.Phase0HarnessPath, EnvPhase0Harness)
@@ -324,6 +343,66 @@ func (c *Config) Validate() error {
 // AppSigningConfigured reports whether an app-role peer can ever be verified.
 func (c *Config) AppSigningConfigured() bool {
 	return strings.TrimSpace(c.AppTeamID) != "" && strings.TrimSpace(c.AppBundleID) != ""
+}
+
+// ControlPlaneKeyFileStatus reports the presence and mode posture of the
+// configured control-plane API key file. It never carries the file's content:
+// the doctor surface prints presence only.
+type ControlPlaneKeyFileStatus struct {
+	// Configured is true when a path reference is set.
+	Configured bool `json:"configured"`
+	// Path is the configured reference; empty when unset.
+	Path string `json:"path,omitempty"`
+	// Exists is true when Path is an existing file.
+	Exists bool `json:"exists"`
+	// Mode is the octal permission string (e.g. "0600") when the file exists.
+	Mode string `json:"mode,omitempty"`
+	// OK is true when the file exists, is a regular readable file with mode
+	// 0600 owned by the daemon user.
+	OK bool `json:"ok"`
+	// Error explains the first violation in words; it never contains content.
+	Error string `json:"error,omitempty"`
+}
+
+// ControlPlaneKeyFile inspects the configured control-plane API key file
+// without reading its content. When a file is set it must exist as a regular
+// file, be mode 0600, be owned by the current user and be readable. This is
+// the doctor-time validation: the daemon reports a bad key file rather than
+// refusing to start, matching the tunnel-binary prerequisite-gap convention.
+func (c *Config) ControlPlaneKeyFile() ControlPlaneKeyFileStatus {
+	path := strings.TrimSpace(c.Tunnel.ControlPlaneAPIKeyFile)
+	status := ControlPlaneKeyFileStatus{Path: path}
+	if path == "" {
+		return status
+	}
+	status.Configured = true
+	fi, err := os.Stat(path)
+	if err != nil {
+		status.Error = "stat: " + err.Error()
+		return status
+	}
+	status.Exists = true
+	status.Mode = fmt.Sprintf("%04o", fi.Mode().Perm())
+	if fi.IsDir() {
+		status.Error = "not a regular file"
+		return status
+	}
+	if fi.Mode().Perm() != 0o600 {
+		status.Error = fmt.Sprintf("mode %s is not 0600", status.Mode)
+		return status
+	}
+	if sys, ok := fi.Sys().(*syscall.Stat_t); ok && sys.Uid != uint32(os.Getuid()) {
+		status.Error = fmt.Sprintf("owner uid %d is not %d", sys.Uid, os.Getuid())
+		return status
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		status.Error = "not readable: " + err.Error()
+		return status
+	}
+	_ = f.Close()
+	status.OK = true
+	return status
 }
 
 // stringList is a repeatable string flag that also accepts a single

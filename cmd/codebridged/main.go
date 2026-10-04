@@ -62,7 +62,7 @@ func usage() {
 Usage:
   codebridged run [flags]                 run the daemon in the foreground (launchd authority)
   codebridged smoke native-host [flags]   run the daemon's fixed harmless host checks, print the JSON report
-  codebridged probe ingress [flags]       call the MCP ingress over its Unix socket (bearer-auth smoke)
+  codebridged probe ingress [flags]       call any MCP tool on the ingress over its Unix socket (-tool/-args, bearer auth)
   codebridged ctl health [flags]          ask a RUNNING daemon over Host IPC (role diagnostics)
   codebridged ctl smoke [flags]           ask a RUNNING daemon to run its native-host smoke
   codebridged ctl probe [flags]           ask a RUNNING daemon to run a fixed harness or native probe
@@ -199,10 +199,16 @@ func runProbe(args []string) int {
 	fs.SetOutput(os.Stderr)
 	socket := fs.String("socket", cfg.MCPSocket, "MCP ingress Unix socket")
 	tokenFile := fs.String("token-file", cfg.Tunnel.TokenFile, "file holding the per-launch bearer secret (0600)")
-	tool := fs.String("tool", "ping", "tool to call: ping|health")
+	tool := fs.String("tool", "ping", "tool to call (e.g. ping, health, browser_start, computer_start, approval_decide, approvals_pending)")
+	argsRaw := fs.String("args", "", "JSON object of tool arguments, e.g. '{\"session_id\":\"ses_x\"}'")
 	expect := fs.String("expect", "authorized", "expected outcome: authorized|unauthorized")
 	noToken := fs.Bool("no-token", false, "send no Authorization header (local_mcp path)")
 	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	toolArgs, err := parseProbeArgs(*argsRaw)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "codebridged probe: %v\n", err)
 		return 2
 	}
 	token := ""
@@ -216,7 +222,7 @@ func runProbe(args []string) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	res, err := daemon.ProbeMCP(ctx, *socket, token, *tool, nil)
+	res, err := daemon.ProbeMCP(ctx, *socket, token, *tool, toolArgs)
 	observed := "authorized"
 	if err != nil {
 		observed = "unauthorized"
@@ -233,12 +239,41 @@ func runProbe(args []string) int {
 	if err != nil {
 		return printJSON(map[string]any{"tool": *tool, "observed": observed, "expected": *expect})
 	}
-	return printJSON(map[string]any{
+	out := map[string]any{
 		"tool":     *tool,
 		"observed": observed,
 		"expected": *expect,
-		"result":   json.RawMessage(res.Structured),
-	})
+		"is_error": res.IsError,
+	}
+	if len(res.Structured) > 0 {
+		out["result"] = json.RawMessage(res.Structured)
+	}
+	// The tool result _meta verbatim: for an approval_required result this is
+	// where the approval token arrives (the local operator's stand-in for the
+	// approval widget). The bearer secret is never printed.
+	if len(res.Meta) > 0 {
+		out["meta"] = json.RawMessage(res.Meta)
+	}
+	if res.Text != "" {
+		out["text"] = res.Text
+	}
+	return printJSON(out)
+}
+
+// parseProbeArgs decodes the probe's -args JSON object. An empty string means
+// no arguments; anything that is not a single JSON object is refused.
+func parseProbeArgs(raw string) (map[string]any, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	var args map[string]any
+	if err := json.Unmarshal([]byte(raw), &args); err != nil {
+		return nil, fmt.Errorf("-args must be a single JSON object: %w", err)
+	}
+	if args == nil {
+		return nil, fmt.Errorf("-args must be a JSON object, got %q", raw)
+	}
+	return args, nil
 }
 
 func runCtl(args []string) int {
@@ -353,26 +388,39 @@ func runTunnel(args []string) int {
 	sup := daemon.NewTunnelSupervisor(cfg, "", logger)
 
 	type doctorReport struct {
-		Binary       string   `json:"binary"`
-		BinaryExists bool     `json:"binary_exists"`
-		Executable   bool     `json:"binary_executable"`
-		ServerURL    string   `json:"server_url"`
-		HealthSocket string   `json:"health_socket"`
-		TokenEnv     string   `json:"token_env"`
-		TokenFile    string   `json:"token_file"`
-		Args         []string `json:"args"`
-		ExecError    string   `json:"exec_error,omitempty"`
-		ExecExit     *int     `json:"exec_exit_code,omitempty"`
-		ExecStdout   string   `json:"exec_stdout,omitempty"`
-		ExecStderr   string   `json:"exec_stderr,omitempty"`
+		Binary       string `json:"binary"`
+		BinaryExists bool   `json:"binary_exists"`
+		Executable   bool   `json:"binary_executable"`
+		ServerURL    string `json:"server_url"`
+		HealthSocket string `json:"health_socket"`
+		TokenEnv     string `json:"token_env"`
+		TokenFile    string `json:"token_file"`
+		// Control-plane posture: presence only. The API key value is never
+		// read, rendered or logged — only the configured path reference.
+		TunnelIDPresent  bool     `json:"tunnel_id_present"`
+		APIKeyFile       string   `json:"api_key_file"`
+		APIKeyFileExists bool     `json:"api_key_file_exists"`
+		APIKeyFileMode   string   `json:"api_key_file_mode"`
+		APIKeyFileError  string   `json:"api_key_file_error,omitempty"`
+		Args             []string `json:"args"`
+		ExecError        string   `json:"exec_error,omitempty"`
+		ExecExit         *int     `json:"exec_exit_code,omitempty"`
+		ExecStdout       string   `json:"exec_stdout,omitempty"`
+		ExecStderr       string   `json:"exec_stderr,omitempty"`
 	}
+	keyFile := cfg.ControlPlaneKeyFile()
 	report := doctorReport{
-		Binary:       cfg.Tunnel.Binary,
-		ServerURL:    sup.ServerURL(),
-		HealthSocket: cfg.Tunnel.HealthSocket,
-		TokenEnv:     cfg.Tunnel.TokenEnv,
-		TokenFile:    cfg.Tunnel.TokenFile,
-		Args:         sup.BuildArgs(),
+		Binary:           cfg.Tunnel.Binary,
+		ServerURL:        sup.ServerURL(),
+		HealthSocket:     cfg.Tunnel.HealthSocket,
+		TokenEnv:         cfg.Tunnel.TokenEnv,
+		TokenFile:        cfg.Tunnel.TokenFile,
+		TunnelIDPresent:  strings.TrimSpace(cfg.Tunnel.ControlPlaneTunnelID) != "",
+		APIKeyFile:       keyFile.Path,
+		APIKeyFileExists: keyFile.Exists,
+		APIKeyFileMode:   keyFile.Mode,
+		APIKeyFileError:  keyFile.Error,
+		Args:             sup.BuildArgs(),
 	}
 	if cfg.Tunnel.Binary != "" {
 		if fi, err := os.Stat(cfg.Tunnel.Binary); err == nil {

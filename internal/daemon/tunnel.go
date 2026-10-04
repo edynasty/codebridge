@@ -21,6 +21,12 @@ const (
 	TunnelStopped       = "stopped"
 )
 
+// tunnelStableRunWindow is how long a tunnel-client child must stay up before
+// its run counts as stable and the consecutive-restart counter is reset. A
+// tunnel that runs for days with occasional restarts therefore never exhausts
+// MaxRestarts, while a tight crash loop still does.
+const tunnelStableRunWindow = 5 * time.Minute
+
 // TunnelHealth is the read model for tunnel supervision.
 type TunnelHealth struct {
 	Configured   bool   `json:"configured"`
@@ -35,6 +41,11 @@ type TunnelHealth struct {
 	HealthSocket string `json:"health_socket,omitempty"`
 	TokenEnv     string `json:"token_env,omitempty"`
 	TokenFile    string `json:"token_file,omitempty"`
+	// ControlPlaneConfigured is true when a control-plane tunnel id is set;
+	// APIKeyFileConfigured is true when a key-file path reference is set.
+	// Neither field ever carries a secret value.
+	ControlPlaneConfigured bool `json:"control_plane_configured"`
+	APIKeyFileConfigured   bool `json:"api_key_file_configured"`
 }
 
 // TunnelSupervisor owns the tunnel-client child process. The per-launch bearer
@@ -53,11 +64,14 @@ type TunnelSupervisor struct {
 	cancel   context.CancelFunc
 	stopped  chan struct{}
 	stopOnce sync.Once
+	// stableRunWindow overrides tunnelStableRunWindow; tests set it small.
+	stableRunWindow time.Duration
 }
 
 // NewTunnelSupervisor builds a supervisor for cfg.
 func NewTunnelSupervisor(cfg Config, token string, log *slog.Logger) *TunnelSupervisor {
-	return &TunnelSupervisor{cfg: cfg, token: token, log: log, state: TunnelDisabled, stopped: make(chan struct{})}
+	return &TunnelSupervisor{cfg: cfg, token: token, log: log, state: TunnelDisabled,
+		stopped: make(chan struct{}), stableRunWindow: tunnelStableRunWindow}
 }
 
 // ServerURL is the value passed to tunnel-client's --mcp.server-url: the
@@ -70,7 +84,7 @@ func (t *TunnelSupervisor) ServerURL() string {
 // BuildArgs renders the tunnel-client argument vector. The flags live on the
 // "run" subcommand upstream, so that is always argv[1].
 func (t *TunnelSupervisor) BuildArgs() []string {
-	args := make([]string, 0, 11)
+	args := make([]string, 0, 15)
 	if sub := strings.TrimSpace(t.cfg.Tunnel.Subcommand); sub != "" {
 		args = append(args, sub)
 	}
@@ -84,6 +98,15 @@ func (t *TunnelSupervisor) BuildArgs() []string {
 			"--mcp.extra-headers", header,
 			"--mcp.discovery-extra-headers", header,
 		)
+	}
+	// The control-plane tunnel id is non-secret; the API key is passed as a
+	// file reference only (file:<path>). The key value is never read by the
+	// daemon and never appears in an argument or a log line.
+	if id := strings.TrimSpace(t.cfg.Tunnel.ControlPlaneTunnelID); id != "" {
+		args = append(args, "--control-plane.tunnel-id", id)
+	}
+	if file := strings.TrimSpace(t.cfg.Tunnel.ControlPlaneAPIKeyFile); file != "" {
+		args = append(args, "--control-plane.api-key", "file:"+file)
 	}
 	args = append(args, t.cfg.Tunnel.ExtraArgs...)
 	return args
@@ -176,10 +199,19 @@ func (t *TunnelSupervisor) loop(ctx context.Context) {
 		t.lastErr = ""
 		t.mu.Unlock()
 		t.log.Info("tunnel running", "pid", pid)
+		started := time.Now()
 
 		err := cmd.Wait()
+		ranFor := time.Since(started)
 		t.mu.Lock()
 		t.cmd = nil
+		// A child that stayed up for the stable-run window resets the
+		// consecutive-restart counter: a tunnel that crashes once a day must
+		// not exhaust MaxRestarts over days, while a tight crash loop still
+		// accumulates restarts and goes failed.
+		if t.stableRunWindow > 0 && ranFor >= t.stableRunWindow {
+			t.restarts = 0
+		}
 		t.mu.Unlock()
 		if ctx.Err() != nil {
 			t.setState(TunnelStopped, 0, "supervisor stopped")
@@ -266,17 +298,19 @@ func (t *TunnelSupervisor) Health() TunnelHealth {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	h := TunnelHealth{
-		Configured:   t.cfg.Tunnel.Enabled && t.cfg.Tunnel.Binary != "",
-		Supervised:   t.cancel != nil,
-		State:        t.state,
-		Restarts:     t.restarts,
-		MaxRestarts:  t.cfg.Tunnel.MaxRestarts,
-		LastError:    t.lastErr,
-		Binary:       t.cfg.Tunnel.Binary,
-		ServerURL:    t.ServerURL(),
-		HealthSocket: t.cfg.Tunnel.HealthSocket,
-		TokenEnv:     t.cfg.Tunnel.TokenEnv,
-		TokenFile:    t.cfg.Tunnel.TokenFile,
+		Configured:             t.cfg.Tunnel.Enabled && t.cfg.Tunnel.Binary != "",
+		Supervised:             t.cancel != nil,
+		State:                  t.state,
+		Restarts:               t.restarts,
+		MaxRestarts:            t.cfg.Tunnel.MaxRestarts,
+		LastError:              t.lastErr,
+		Binary:                 t.cfg.Tunnel.Binary,
+		ServerURL:              t.ServerURL(),
+		HealthSocket:           t.cfg.Tunnel.HealthSocket,
+		TokenEnv:               t.cfg.Tunnel.TokenEnv,
+		TokenFile:              t.cfg.Tunnel.TokenFile,
+		ControlPlaneConfigured: strings.TrimSpace(t.cfg.Tunnel.ControlPlaneTunnelID) != "",
+		APIKeyFileConfigured:   strings.TrimSpace(t.cfg.Tunnel.ControlPlaneAPIKeyFile) != "",
 	}
 	if t.cmd != nil && t.cmd.Process != nil {
 		h.PID = t.cmd.Process.Pid

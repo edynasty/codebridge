@@ -18,7 +18,11 @@ type MCPProbeResult struct {
 	Tool       string          `json:"tool"`
 	IsError    bool            `json:"is_error"`
 	Structured json.RawMessage `json:"structured,omitempty"`
-	Text       string          `json:"text,omitempty"`
+	// Meta is the tool result _meta verbatim. It is the local operator's
+	// stand-in for the approval widget: it carries the approval token for an
+	// approval_required result and nothing else sensitive.
+	Meta json.RawMessage `json:"meta,omitempty"`
+	Text string          `json:"text,omitempty"`
 }
 
 // headerTransport injects a fixed header into every request.
@@ -80,6 +84,11 @@ func ProbeMCP(ctx context.Context, socketPath, token, tool string, args map[stri
 	if res.StructuredContent != nil {
 		if raw, merr := json.Marshal(res.StructuredContent); merr == nil {
 			out.Structured = raw
+		}
+	}
+	if len(res.Meta) > 0 {
+		if raw, merr := json.Marshal(res.Meta); merr == nil {
+			out.Meta = raw
 		}
 	}
 	for _, c := range res.Content {
