@@ -169,14 +169,18 @@ func (b *cdpBrowser) Launch(ctx context.Context, profileDir string) error {
 	}
 	// fd 3 carries daemon -> browser commands; fd 4 carries browser -> daemon
 	// output. Chrome exits when the command pipe closes (daemon death).
-	rIn, wIn, err := os.Pipe()
+	// cmdIn/w: the daemon writes commands; the child READS them on fd 3, so
+	// the child's dup is the read end cmdInR and the parent keeps cmdInW.
+	cmdInR, cmdInW, err := os.Pipe()
 	if err != nil {
 		return fmt.Errorf("browser: command pipe: %w", err)
 	}
-	rOut, wOut, err := os.Pipe()
+	// outR/w: the daemon reads output; the child WRITES it on fd 4, so the
+	// child's dup is the write end outW and the parent keeps outR.
+	outR, outW, err := os.Pipe()
 	if err != nil {
-		rIn.Close()
-		wIn.Close()
+		cmdInR.Close()
+		cmdInW.Close()
 		return fmt.Errorf("browser: output pipe: %w", err)
 	}
 	cmd := exec.Command(binary,
@@ -189,22 +193,22 @@ func (b *cdpBrowser) Launch(ctx context.Context, profileDir string) error {
 		"--disable-extensions",
 		"about:blank",
 	)
-	cmd.ExtraFiles = []*os.File{wIn, rOut}
-	cmd.Env = append(os.Environ(), "HOME="+profileDir)
+	cmd.ExtraFiles = []*os.File{cmdInR, outW}
 	if err := cmd.Start(); err != nil {
-		rIn.Close()
-		wIn.Close()
-		rOut.Close()
-		wOut.Close()
+		cmdInR.Close()
+		cmdInW.Close()
+		outR.Close()
+		outW.Close()
 		return fmt.Errorf("browser: start %s: %w", binary, err)
 	}
-	// The parent holds the child-facing ends through the child's lifetime;
-	// close our copies of the child ends immediately.
-	wIn.Close()
-	rOut.Close()
+	// The child holds its own duplicates from Start; close the parent's
+	// copies of the child ends so the only paths left are the parent's
+	// writer (cmdInW) and reader (outR).
+	cmdInR.Close()
+	outW.Close()
 	b.cmd = cmd
-	b.writer = rIn
-	b.reader = wOut
+	b.writer = cmdInW
+	b.reader = outR
 	b.pending = make(map[int64]chan cdpMessage)
 	go b.readLoop()
 	return nil
