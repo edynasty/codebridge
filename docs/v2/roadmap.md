@@ -1,8 +1,8 @@
 # CodeBridge V2 Roadmap
 
-Status: **implementation roadmap — Phase 0 BLOCKED (external gates only); Phase 1 LOCAL ENGINE IMPLEMENTED (observe blocked on a human-only Screen Recording grant).** Local engineering PASS; FUS environment-blocked; external ChatGPT gates blocked. Phase 0 entry: [Phase 0 final closeout](evidence/phase0-final-closeout.md); Phase 1 engine entry: [Phase 1 local engine evidence](evidence/phase1-local-engine-20261004.json).**
+Status: **implementation roadmap — Phase 0 BLOCKED (external gates only); Phase 1 LOCAL ENGINE IMPLEMENTED (observe blocked on a human-only Screen Recording grant); Phase 1.5 EXECUTION-MODEL FOUNDATION IMPLEMENTED (2026-10-04).** Local engineering PASS; FUS environment-blocked; external ChatGPT gates blocked. Phase 0 entry: [Phase 0 final closeout](evidence/phase0-final-closeout.md); Phase 1 engine entry: [Phase 1 local engine evidence](evidence/phase1-local-engine-20261004.json); execution-model decision: [execution model review](reviews/2026-10-04-execution-model-review.md).**
 
-The architecture is Bridge-first; the roadmap is Computer-first. **Computer Use is the first major V2 feature.**
+The architecture is Bridge-first with **Background-by-default execution and Desktop-on-demand** ([Architecture](architecture.md) §5.8). Computer Use is the first major interactive feature; the background channel (managed browser, host shell) is its counterpart so long-running agents do not occupy the visible desktop by default.
 
 Each phase builds the long-term skeleton it needs and nothing more. Phase 1 builds the daemon, policy and journal foundation that Computer Use itself requires, so Computer Use never ships through a temporary architecture.
 
@@ -131,6 +131,30 @@ Exit:
 > A real ChatGPT conversation can observe, click, type, scroll and drag on the user's Mac through Secure MCP Tunnel — without Manager, Docker Client or public MCP infrastructure — and every negative path above fails closed.
 
 Phase 1 exit review: re-check positioning against first-party ChatGPT Computer Use ([Architecture](architecture.md) §1.1).
+
+## Phase 1.5 — Execution model foundation (background channel, Client visibility)
+
+Goal: make the background/interactive execution model concrete without forking the runtime. Decision record: [execution model review](reviews/2026-10-04-execution-model-review.md); rules: [Architecture](architecture.md) §5.8.
+
+Implemented (2026-10-04):
+
+- [x] Store schema v3: `events.channel` (`background` | `interactive`) and `browser_sessions`; forward-only migration.
+- [x] Channel-annotated journal: computer session events `interactive`, browser events `background`; no per-Run channel state.
+- [x] Background browser: daemon-internal CDP-pipe engine (dedicated managed profile, `file:` refused), broker with `ask`-default fail-closed policy gate, `browser_start/navigate/status/stop` MCP tools, startup recovery and shutdown cleanup.
+- [x] `runtime.health` channel-aware summaries (nonterminal ComputerSessions with controller/hold, browser sessions, guard, host reporting) + App menu-bar runtime status.
+
+Deferred:
+
+- [ ] Policy v2 verbs (`browser.browse`) replacing the computer-style `ask`/`allow` flag gate.
+- [ ] Managed-profile human login (visible login window) for SSO/MFA.
+- [ ] Browser downloads/uploads/clipboard/file-chooser handling; anti-bot/fingerprint considerations.
+- [ ] Managed-profile data retention/clearing controls in the Client.
+- [ ] Installer first-run permission guide UI (design recorded in the review; TCC is never automated).
+- [ ] Usage statistics beyond journal-derived counts (provider-supplied token/cost metadata lands with Phase 3).
+
+Exit:
+
+> An agent can browse headlessly through the daemon with its own managed profile while a ComputerSession on the same Run still obeys every Phase 1 safety rule — one Run, one Journal, one Policy, two channels.
 
 ## Phase 2 — Live preview and remote takeover
 

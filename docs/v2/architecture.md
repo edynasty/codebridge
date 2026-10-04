@@ -1,6 +1,6 @@
 # CodeBridge V2 Architecture
 
-Status: **ARCHITECTURE FROZEN — 2026-10-02; amended 2026-10-03 (F2 external-daemon install) and 2026-10-04 (Computer state reporting, two-class input trust; Phase 1 LOCAL engine implemented). Phase 0 local gates PASS; external gates BLOCKED; Phase 1 LOCAL ENGINE IMPLEMENTED — observe blocked on a human-only Screen Recording grant, see [Phase 1 engine evidence](evidence/phase1-local-engine-20261004.json).**
+Status: **ARCHITECTURE FROZEN — 2026-10-02; amended 2026-10-03 (F2 external-daemon install) and 2026-10-04 (Computer state reporting, two-class input trust; Phase 1 LOCAL engine implemented; execution model F18/F19 — background/interactive channels and the background browser, see [execution model review](reviews/2026-10-04-execution-model-review.md)). Phase 0 local gates PASS; external gates BLOCKED; Phase 1 LOCAL ENGINE IMPLEMENTED — observe blocked on a human-only Screen Recording grant, see [Phase 1 engine evidence](evidence/phase1-local-engine-20261004.json).**
 
 Code baseline: `d251a3c Build durable runtime and harness session foundation`. Document baseline: `8bcc5ba Define CodeBridge V2 architecture and migration plan`.
 
@@ -18,9 +18,11 @@ Three first-class domains:
 - **Runtime** — durable ownership of work: sessions, runs, provider sessions, the event journal, artifacts, recovery and notification.
 - **Computer** — the real desktop as a controlled resource: observation, input, exclusive control, live preview and human takeover.
 
-> **Bridge-first architecture, Computer-first roadmap.**
+> **Bridge-first architecture, Background-by-default execution, Desktop-on-demand.**
 
-The Bridge is the long-term center of the architecture. Computer Use is the highest current feature priority. Runtime provides reliable lifecycle for agents, computer sessions and future cloud continuation.
+The Bridge is the long-term center of the architecture. Capabilities execute on the **background channel** by default (host shell, the managed background browser, agent harnesses); the visible desktop is a leased resource acquired on demand through Policy. Runtime provides reliable lifecycle for agents, browser and computer sessions and future cloud continuation.
+
+The execution model — channels, transitions and why there is no AUTO mode — is specified in §5.8 and was decided in the [2026-10-04 execution model review](reviews/2026-10-04-execution-model-review.md).
 
 CodeBridge V2 is **not**:
 
@@ -256,6 +258,18 @@ CodeBridge.app keeps UI preferences only.
 - **Observer scope.** The App's passive observer uses public APIs only (`kCGSessionOnConsoleKey` plus `NSWorkspace`/`NSApplication` notifications; no private `kCGSSession*` keys) and treats initial console presence as `unknown`. Condition changes are queued on a bounded FIFO (128) and are not coalesced; an overflow forces disconnect/reset. It reports `sessions: []` because no production engine exists — it never fabricates a session and does not revoke local input (there is no injection path; a future engine revokes locally before reporting). Full screen-lock / screen-saver / fast-user-switch discrimination from public notifications remains a Phase 1 gate.
 - **Contract limits.** No pixels, frame ids, actor, grants or approval tokens cross this path. The payload is bounded (≤128 complete session snapshots) and unknown fields are ignored. The durable receipt is the single head row; `host.health`'s `computer` block is diagnostics only and never authority. Detailed params/result are in [Provider Contracts](provider-contracts.md) §6.
 
+### 5.8 Execution model: background and interactive channels
+
+Decided in the [2026-10-04 execution model review](reviews/2026-10-04-execution-model-review.md); this section states the rules.
+
+- **Two execution channels, defined as properties of capabilities, not modes.** `interactive` is the `computer.*` capability family through the Computer engine; **everything else is `background`** — capabilities that execute in the daemon's own process domain with no Computer-TCC privileges, no arbiter and no visible desktop occupation (host shell, the managed background browser, agent harnesses). A capability's channel is declarative and total; there is no per-application routing.
+- **No AUTO mode, no router.** "Automatic escalation" is the agent's own tool choice, visible in the journal and gated by Policy: acquiring the desktop is `computer_start`, which fails closed to `approval_required` under the default `ask` gate. Background-first is the default shape of the tool surface, not a runtime state.
+- **No per-Run channel state.** A Run may use both channels concurrently (e.g. a browser session and a ComputerSession). The channel is recorded **per journal event** (schema v3); Run, Session, Policy, Journal, artifacts and recovery stay channel-agnostic. There is exactly one runtime — no `BackgroundAgentRuntime`.
+- **Transitions.** background → interactive is `computer_start` (policy-gated, visible, preemptible — never silent). interactive → background is `computer_stop` or any existing automatic suspension (lock, sleep, display change, IPC loss, human preemption); de-escalation is always automatic and never requires approval.
+- **HUMAN_HOLD scope.** Human hold applies to the ComputerSession (the desktop lease), never to the Run: background work in the same Run continues while desktop control is held. Desktop ownership remains the durable ComputerSession projection + the App arbiter, reconciled by `computer.state` — an active ComputerSession with `controller = agent` **is** the desktop lease; no separate lease concept exists.
+- **Background browser (daemon-internal engine).** A daemon-spawned headless Chromium/Chrome with a dedicated profile under the daemon data dir, driven over CDP on `--remote-debugging-pipe`. Trust rules: the managed profile is a distinct trust domain that must never read, import or attach to the user's daily-browser state; allowed URL schemes are `http`, `https`, `about`, `data` (`file:` is refused — a filesystem-read bypass); the policy gate follows the computer pattern (`ask` default fail-closed, `allow` explicit local opt-in) until Policy v2; daemon death closes the pipe and Chrome exits (no orphans). Human login in the managed profile is deferred; escalation to INTERACTIVE for login is policy-gated like any desktop use.
+- **Client visibility.** The App pulls read-only `host.health` / `runtime.health` (channel-aware summaries: nonterminal ComputerSessions with controller/hold, browser sessions, guard state, host reporting); it never becomes a second authority.
+
 ## 6. Ingress and caller identity
 
 Every request becomes a transport-neutral envelope:
@@ -350,7 +364,9 @@ RuntimeEvent
   at
   session_id    project_id?
   source        bridge | runtime | agent | computer | policy | system
-  kind
+  channel?      background | interactive — the execution channel of the
+                capability the event records (schema v3); lifecycle and host
+                safety events carry none
   turn_ref?     correlation_id?
   payload       bounded, metadata first
   raw_ref?      local locator of a provider raw record
@@ -374,7 +390,7 @@ Never journaled: pixels, video, secrets, full file contents, hidden model reason
 
 Retention: lifecycle and policy events are retained; `harness.raw` and verbose provider events are subject to retention limits (V1 retains them forever).
 
-Initial kinds: `run.*`, `agent.message`, `agent.tool.*`, `provider_session.bound`, `policy.approval.requested`, `policy.approval.decided`, `computer.session.*`, `computer.observed`, `computer.action`, `computer.controller.changed`, `computer.state.reported`, `computer.state.disconnected`, `computer.state.recovered`, `computer.state.updated`, `computer.session.suspended`, `artifact.created`, `host.health`.
+Initial kinds: `run.*`, `agent.message`, `agent.tool.*`, `provider_session.bound`, `policy.approval.requested`, `policy.approval.decided`, `computer.session.*`, `computer.observed`, `computer.action`, `computer.controller.changed`, `computer.state.reported`, `computer.state.disconnected`, `computer.state.recovered`, `computer.state.updated`, `computer.session.suspended`, `browser.session.*`, `browser.page.navigated`, `artifact.created`, `host.health`.
 
 ## 9. Providers
 
@@ -648,6 +664,8 @@ CodexBridge is an implementation source, not an owner. Phase 0 pinned `7844bb608
 | F15 | `computer.state`: a narrow, capability-negotiated, acknowledged App→daemon report of observed host/session state; never input, never a grant, never authorization; ordered per `arbiter_instance` with a single reporting connection |
 | F16 | `TWO_CLASS_INPUT_TRUST_MODEL`: only selfSynthetic (engine PID + per-session marker) is trusted; all other input preempts and fails closed, with the documented non-cryptographic-marker limitation |
 | F17 | Phase 1 has two gates: `PHASE_1_LOCAL_E2E` (local MCP/UI through the same Policy and Computer semantics) and the mandatory final `PHASE_1_REMOTE_E2E` (real ChatGPT → Tunnel → daemon → App → operation → real remote human approval); neither is claimed by this checkpoint |
+| F18 | Execution model: two channels (`background`, `interactive`) as properties of capabilities, recorded per journal event; no AUTO mode, no router, no per-Run channel state; HUMAN_HOLD scopes to the ComputerSession, never the Run |
+| F19 | Background browser: daemon-internal CDP-pipe engine with a dedicated managed profile; the managed profile is a distinct trust domain (never read/import/attach the user's daily browser); `file:` scheme refused; `ask` default policy gate |
 
 ### 19.2 Deferred
 
@@ -681,7 +699,10 @@ CodexBridge is an implementation source, not an owner. Phase 0 pinned `7844bb608
 12. Host state reporting is an observation, never an authorization; the daemon never derives input, a grant or an approval from it.
 13. Capability negotiation is fail-closed: an unnegotiated capability or an unsupported minor disables that feature instead of degrading it silently.
 14. `DISPLAY_OFF_AWAKE` and system sleep are distinct states; neither may be used to keep an agent lease alive after a fail-closed transition.
+15. An execution channel is a property of a capability; the only interactive capability family is `computer.*`, and acquiring it always passes Policy. Background capabilities never acquire Computer-TCC privileges or desktop ownership, and no component may route around this on the agent's behalf.
 
 ## 21. Adversarial review and residual risk
 
 The 2026-10-04 [architectural closure review](reviews/2026-10-04-architecture-closure-review.md) challenges the current design across authority, crash/restart, replay, IPC/install and remote-ingress risks, records accepted/rejected/revised/new findings, and lists residual risks with their owners. It is the register of record; this document states the resulting rules, not the argument.
+
+The 2026-10-04 [execution model review](reviews/2026-10-04-execution-model-review.md) is the adversarial register for the background/interactive execution model, the background browser trust model, Client scope, installer lifecycle and statistics.

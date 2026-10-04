@@ -263,6 +263,10 @@ Phase 7. Expressed as an autonomy/environment capability of AgentProvider and of
 
 Removed. MCP transports and `tunnel-client` already are the transport; CodeBridge needs only ingress adapters (§8). A non-MCP transport would be a new ingress adapter, not a provider family.
 
+### 14.8 Background browser
+
+Not a provider family. The managed background browser is a **daemon-internal engine** (2026-10-04, [execution model review](reviews/2026-10-04-execution-model-review.md) §4): a daemon-spawned headless Chromium/Chrome over CDP `--remote-debugging-pipe` with a dedicated managed profile. It crosses no process boundary that needs a port — no Host IPC, no TCC surface, no capability negotiation — so it is specified in [Architecture](architecture.md) §5.8 (F19) instead of here. Binding constraints if a second implementation ever appears: the managed profile is a distinct trust domain (never read/import/attach the user's daily browser), `file:` scheme refused, policy gate before any navigation, and browser sessions journal through the same Runtime events with `channel = background`.
+
 ## 15. Architectural constraints
 
 1. Providers cannot bypass Policy for externally initiated operations.

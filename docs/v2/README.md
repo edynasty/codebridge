@@ -1,6 +1,6 @@
 # CodeBridge V2 Design
 
-Status: **ARCHITECTURE FROZEN — 2026-10-02; amended 2026-10-03 (F2 external-daemon install) and 2026-10-04 (Computer state reporting, two-class input trust). Phase 0 local gates PASS; external gates BLOCKED; Phase 1 NOT READY.**
+Status: **ARCHITECTURE FROZEN — 2026-10-02; amended 2026-10-03 (F2 external-daemon install) and 2026-10-04 (Computer state reporting, two-class input trust; execution model F18/F19 — background/interactive channels and the background browser). Phase 0 local gates PASS; external gates BLOCKED; Phase 1 local engine implemented; Phase 1.5 execution-model foundation implemented.**
 
 CodeBridge V2 connects AI clients to the user's real development environment through three first-class domains:
 
@@ -8,15 +8,16 @@ CodeBridge V2 connects AI clients to the user's real development environment thr
 2. **Runtime** — durable sessions, runs, provider sessions, event journal, artifacts and recovery.
 3. **Computer** — observation and control of the real desktop with exclusive control and human takeover.
 
-> **Bridge-first architecture, Computer-first roadmap.**
+> **Bridge-first architecture, Background-by-default execution, Desktop-on-demand.**
 
-Computer Use is the highest feature priority, and it ships through the same Bridge, Policy and Journal used by files, shell and agents.
+Computer Use is the highest interactive feature priority, and it ships through the same Bridge, Policy and Journal used by files, shell, the background browser and agents. Execution channels and their rules: [Architecture](architecture.md) §5.8; decision rationale: [execution model review](reviews/2026-10-04-execution-model-review.md).
 
 ## Documents
 
 Current state:
 
 - [Phase 0 final closeout](evidence/phase0-final-closeout.md) — **single current-state entry**: local gates PASS, F2 CLOSED, remaining external/environment blockers.
+- [2026-10-04 execution model review](reviews/2026-10-04-execution-model-review.md) — adversarial rationale for the background/interactive execution model, background-browser trust model, Client scope, installer lifecycle and statistics.
 - [Architecture closure local smoke — 2026-10-04](evidence/architecture-closure-local-20261004.json) — executed verification for `computer.state` / store v2 / installer / trust precedence, with its explicit limits.
 - [2026-10-04 architectural closure review](reviews/2026-10-04-architecture-closure-review.md) — adversarial rationale (authority/crash/replay/IPC install/remote), accepted/rejected/revised/new findings, residual-risk register, verification record.
 
