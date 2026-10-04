@@ -1,6 +1,6 @@
 # CodeBridge V2 Design
 
-Status: **ARCHITECTURE FROZEN — 2026-10-02; amended 2026-10-03 (F2 external-daemon install) and 2026-10-04 (Computer state reporting, two-class input trust; execution model F18/F19 — background/interactive channels and the background browser). Phase 0 local gates PASS; external gates BLOCKED; Phase 1 local engine implemented; Phase 1.5 execution-model foundation implemented.**
+Status: **ARCHITECTURE FROZEN — 2026-10-02; amended 2026-10-03 (F2 external-daemon install) and 2026-10-04 (Computer state reporting, two-class input trust; execution model F18/F19 — background/interactive channels and the background browser). Phase 0 local gates PASS; external gates BLOCKED; Phase 1 local engine implemented and live-accepted; Phase 1.5 execution-model foundation implemented and rolled out to the production service 2026-10-04.**
 
 CodeBridge V2 connects AI clients to the user's real development environment through three first-class domains:
 

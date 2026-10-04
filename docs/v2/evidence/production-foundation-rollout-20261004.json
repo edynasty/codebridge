@@ -1,0 +1,79 @@
+{
+  "record": "production-foundation-rollout-20261004",
+  "date": "2026-10-04T18:00+08:00",
+  "title": "PRODUCTION_FOUNDATION_ROLLOUT: PASS — execution-model foundation build 9ca9881 activated on the real production service",
+  "design": "docs/v2/reviews/2026-10-04-production-rollout-transaction.md",
+  "pre_rollout_state": {
+    "daemon": "PID 75517, launchd com.codebridge.daemon, external path ~/Library/Application Support/CodeBridge/bin/codebridged, pre-foundation build (protocol 1.0, schema v1), signed com.codebridge.daemon/HXAV5ALQQG strict-verified",
+    "store": "runtime.db ledger v1 (applied 2026-10-02), integrity ok, journal empty (pos 0), 0 runs/sessions/computer_sessions, WAL 0 bytes (quiescent)",
+    "app": "no App connected to the production daemon (installed-era process predates the reporter); production plist lacked app-signing env",
+    "guard": "DAEMON_COMPUTER_TCC_MUST_BE_NONE PASS (screen/ax/listen false under own path subject)",
+    "quiescence": "no active work to interrupt"
+  },
+  "migration_facts_proven": {
+    "old_binary_vs_v3_store": "LIVE_API refusal: 'runtime: store schema is newer than this binary: store is v3, this binary supports v1' exit 1 — binary-only rollback after migration is a crash-loop, not a rollback",
+    "single_transaction": "v1→v2→v3 applies inside one SQLite transaction (ledger rows included); interrupted migration leaves the store at v1",
+    "backup": "VACUUM INTO standalone snapshot before migration (includes committed WAL); restore rehearsed: old binary opened the restored copy as v1",
+    "idempotency": "reopening a v3 store with the new binary is a no-op (rehearsed twice)",
+    "destructive_transforms": "none — all steps additive (ALTER ADD COLUMN with default, CREATE TABLE/INDEX)",
+    "shadow_rehearsal": "full-dress rehearsal on a copy of the real production store: v1 → v3 with backup, PASS before touching production"
+  },
+  "transaction": {
+    "model": "PREPARED -> ACTIVATING -> COMMITTED",
+    "prepared": [
+      "release binary rebuilt at HEAD 9ca9881; signed App built with embedded DaemonPayload (both strict/test-requirement verified, identifiers com.codebridge.daemon + com.codebridge.app, Team HXAV5ALQQG)",
+      "pre-rollout store snapshot: rollout-20261004/runtime.db.prerollout-v1 (VACUUM INTO, integrity ok, ledger v1)",
+      "rollback artifacts staged: codebridged.pre-foundation, com.codebridge.daemon.plist.pre-foundation",
+      "new binary staged 0755 same-filesystem, signature-verified in staging"
+    ],
+    "activating": [
+      "launchctl bootout (KeepAlive cannot race a booted-out job)",
+      "atomic rename: staged binary -> bin/codebridged; staged plist -> ~/Library/LaunchAgents/com.codebridge.daemon.plist (adds CODEBRIDGE_APP_TEAM_ID/AppBundleID — required for the app role to be accepted at all — plus CODEBRIDGE_BROWSER_POLICY=allow for the smoke window only)",
+      "destination re-verified strict against the pinned requirement",
+      "launchctl bootstrap: PID 9851 at 17:55:52",
+      "store migration committed: ledger [1,2,3], daemon's own backup runtime.db.backup-v1-20261004T095554Z"
+    ],
+    "committed": [
+      "host.health via Host IPC 1.1 diagnostics: status ok, store schema 3, protocol 1.1, tcp_listeners 0, app signing configured",
+      "store: integrity ok, v2/v3 tables present (host_state, host_instances, browser_sessions), journal coherent",
+      "guard: computer_tcc.safe=true (screen/ax/listen false) — F2 unchanged, daemon denied under own path subject",
+      "background production smoke: PASS (below)",
+      "interactive production smoke: PASS (below)",
+      "final activation: plist with CODEBRIDGE_BROWSER_POLICY removed (safe default ask), bootout/bootstrap, PID 12685 at 18:00:04, App reconnected signature_verified at 1.1"
+    ]
+  },
+  "background_production_smoke": {
+    "classification": "LIVE_PRODUCTION",
+    "flow": "production MCP (Unix socket, local_mcp) -> browser_start ses_prod_rollout -> real headless Chrome PID 10916 via CDP pipe with dedicated managed profile -> browser_navigate data: page (title 'Production Rollout Smoke', text 'background channel live in production' extracted) -> browser_status live -> file:///etc/passwd refused invalid_state -> browser_stop closed; Chrome exited (pipe close)",
+    "journal": "browser.session.opened/active, browser.page.navigated, browser.session.closed — all channel=background on the production store"
+  },
+  "interactive_production_smoke": {
+    "classification": "LIVE_PRODUCTION (non-destructive by design)",
+    "flow": "production App (PID 11744, Launch Services, new foundation build) connected to the production daemon: handshake role=app protocol=1.1 signature_verified=true; computer.state reset report committed: environment=available, screen/ax/input all granted, reporting=1",
+    "policy_gate": "computer_start (input=true) -> 'computer approval_required: policy_ask' with ZERO durable side effects (0 computer sessions, 0 computer.session events) — the production escalation gate fails closed exactly as designed",
+    "scope_note": "observation-level interactive proof (real SCK frame + one harmless move) was accepted LIVE_API on the same binary in the isolated live environment (phase1-live-acceptance-20261004.json); production intentionally keeps the ask gate, so observe was not rerun against the user's real desktop"
+  },
+  "final_production_state": {
+    "daemon": "PID 12685, launchd com.codebridge.daemon, external path, foundation build 9ca9881, protocol 1.1, app-signing configured",
+    "store": "schema 3, integrity ok, journal pos 9 (host reports + browser smoke events + recovery), browser session closed/terminal, no nonterminal computer sessions",
+    "posture": "computer policy ask (default), browser policy ask (default) — both escalation gates fail closed in production",
+    "app": "foundation App connected and reporting; Runtime status menu item renders the channel-aware runtime.health pull"
+  },
+  "rollback_model_final": {
+    "point_of_no_return": "the v1→v3 migration transaction commit at 17:55:54 (crossed; documented, not hidden)",
+    "pre_commit": "binary+plist restore from rollout-20261004 staging (store untouched)",
+    "post_commit": [
+      "preferred: forward-fix (new binary stays; fix+rebuild+resign+swap; store untouched)",
+      "coordinated restore: bootout; restore codebridged.pre-foundation; restore runtime.db.prerollout-v1 over runtime.db WITH -wal/-shm removed; restore plist.pre-foundation; bootstrap. Reverts to the exact pre-rollout durable state; loses journal events written after 17:55:54 (none today beyond host/browser smoke records)"
+    ]
+  },
+  "client_status": {
+    "result": "the App pulls the real production truth (daemon ok, schema 3, guard safe, signing configured, host reporting, browser session closed); the store remains the single authority — the Client added no authority of its own"
+  },
+  "research_risks_untouched": {
+    "RR10": "PARTIAL — per-event scope revalidation ran through the production validator in the live acceptance; a full per-event live injection campaign was not rerun and is not claimed",
+    "RR12": "OPEN — no new lock/saver/FUS discrimination evidence",
+    "REMOTE_E2E": "BLOCKED on real ChatGPT/Secure MCP Tunnel credentials and the approval widget; no local substitute counted"
+  },
+  "not_exercised": ["click/type/scroll/drag exposure", "production desktop observation (kept at the ask gate by design)", "tunnel supervision (not configured on this host)"]
+}
