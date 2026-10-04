@@ -9,6 +9,76 @@ enum DaemonClient {
         var body: String
     }
 
+    /// Pulls the daemon's read-only runtime.health over an app-role
+    /// connection and renders it for the menu bar. Observer only: the store
+    /// stays the single authority (execution model §5.8).
+    static func runtimeStatus(socketPath: String = HostIPCPaths.socketPath) -> Outcome {
+        let configuration = HostIPCClient.Configuration(
+            socketPath: socketPath,
+            role: HostIPCRole.app,
+            capabilities: ["host", "runtime"]
+        )
+        let client = HostIPCClient(configuration: configuration)
+        var lines: [String] = []
+        do {
+            _ = try client.connect()
+            let health = try client.runtimeHealth()
+            lines.append("store: wired=\(health["store_wired"]?.boolValue.map { String($0) } ?? "?") "
+                + "schema=\(health["schema_version"]?.intValue.map { String($0) } ?? "?")")
+            lines.append("runs active: \(health["runs_active"]?.intValue.map { String($0) } ?? "0") · "
+                + "sessions open: \(health["sessions_open"]?.intValue.map { String($0) } ?? "0")")
+
+            var channelLines: [String] = []
+            let computerSessions = health["computer_sessions"]?.arrayValue ?? []
+            if computerSessions.isEmpty {
+                channelLines.append("interactive: no computer sessions (desktop is not leased)")
+            } else {
+                for session in computerSessions {
+                    let controller = session["controller_kind"]?.stringValue ?? "?"
+                    let hold = session["human_hold"]?.boolValue ?? false
+                    channelLines.append("interactive: \(session["id"]?.stringValue ?? "?") "
+                        + "state=\(session["state"]?.stringValue ?? "?") "
+                        + "controller=\(controller)\(hold ? " · HUMAN_HOLD" : "")")
+                }
+            }
+            let browserSessions = health["browser_sessions"]?.arrayValue ?? []
+            if browserSessions.isEmpty {
+                channelLines.append("background: no browser sessions")
+            } else {
+                for session in browserSessions {
+                    channelLines.append("background: \(session["id"]?.stringValue ?? "?") "
+                        + "state=\(session["state"]?.stringValue ?? "?")")
+                }
+            }
+            lines.append(contentsOf: channelLines)
+
+            if let host = health["host"] {
+                let reporting = host["reporting"]?.boolValue ?? false
+                lines.append("host: reporting=\(reporting) environment=\(host["environment"]?.stringValue ?? "?")")
+                lines.append("host permissions: screen=\(host["perm_screen_recording"]?.stringValue ?? "?") "
+                    + "ax=\(host["perm_accessibility"]?.stringValue ?? "?") "
+                    + "input=\(host["perm_input_monitoring"]?.stringValue ?? "?")")
+            } else {
+                lines.append("host: no report received (Computer posture unknown)")
+            }
+            if let guardState = health["computer_tcc_guard"] {
+                let safe = guardState["safe"]?.boolValue ?? false
+                lines.append("daemon TCC guard: \(safe ? "safe (daemon holds no Computer grants)" : "SECURITY CONFLICT: daemon holds Computer grants — Computer execution disabled")")
+            }
+            client.close()
+            return Outcome(ok: true, body: lines.joined(separator: "\n"))
+        } catch let error as HostIPCError {
+            lines.append("runtime status failed: \(error)")
+            if let code = error.rpcCode {
+                lines.append("error code: \(code) (\(HostIPCErrorCode.name(for: code)))")
+            }
+            return Outcome(ok: false, body: lines.joined(separator: "\n"))
+        } catch {
+            lines.append("runtime status failed: \(error)")
+            return Outcome(ok: false, body: lines.joined(separator: "\n"))
+        }
+    }
+
     static func handshake(role: String, socketPath: String = HostIPCPaths.socketPath) -> Outcome {
         var configuration = HostIPCClient.Configuration(
             socketPath: socketPath,

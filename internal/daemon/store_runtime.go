@@ -248,6 +248,19 @@ func (a *runtimeStoreAdapter) CloseComputerSession(id string) (ComputerSessionRe
 	return toComputerSessionRecord(c), nil
 }
 
+// ListNonTerminalComputerSessions adapts the Client visibility listing.
+func (a *runtimeStoreAdapter) ListNonTerminalComputerSessions() ([]ComputerSessionRecord, error) {
+	sessions, err := a.store.ListNonTerminalComputerSessions()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ComputerSessionRecord, 0, len(sessions))
+	for _, c := range sessions {
+		out = append(out, toComputerSessionRecord(c))
+	}
+	return out, nil
+}
+
 func toComputerSessionRecord(c runtime.ComputerSession) ComputerSessionRecord {
 	return ComputerSessionRecord{
 		ID:                 c.ID,

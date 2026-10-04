@@ -55,6 +55,15 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         alert(title: "Computer sessions", message: lines.joined(separator: "\n"))
     }
 
+    /// Execution-model Client visibility (§5.8): pulls the daemon's read-only
+    /// runtime.health — daemon health, what runs on which channel, desktop
+    /// ownership, host reporting and the TCC guard. Observer only.
+    @objc private func showRuntimeStatus() {
+        runAsync(title: "Runtime status (runs · channels · desktop)") {
+            DaemonClient.runtimeStatus(socketPath: HostIPCPaths.socketPath)
+        }
+    }
+
     private func alert(title: String, message: String) {
         let alert = NSAlert()
         alert.messageText = title
@@ -81,6 +90,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         emergency.keyEquivalentModifierMask = [.command, .shift]
         menu.addItem(emergency)
         menu.addItem(withTitle: "Computer: sessions + status", action: #selector(showEngineStatus), keyEquivalent: "")
+        menu.addItem(withTitle: "Runtime: status (runs · channels · desktop)", action: #selector(showRuntimeStatus), keyEquivalent: "")
         menu.addItem(NSMenuItem.separator())
         menu.addItem(withTitle: "Host IPC: handshake as app", action: #selector(handshakeAsApp), keyEquivalent: "")
         menu.addItem(withTitle: "Host IPC: handshake as diagnostics", action: #selector(handshakeAsDiagnostics), keyEquivalent: "")

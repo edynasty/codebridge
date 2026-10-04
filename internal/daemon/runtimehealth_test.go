@@ -1,0 +1,82 @@
+package daemon
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/edynasty/codebridge/internal/runtime"
+)
+
+// TestRuntimeHealthChannelSummaries verifies the execution-model Client
+// visibility surface: runtime.health reports desktop ownership (interactive
+// channel), background browser sessions, the host reporting posture and the
+// guard state.
+func TestRuntimeHealthChannelSummaries(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "runtime.db")
+	seed, err := runtime.Open(path)
+	if err != nil {
+		t.Fatalf("runtime.Open: %v", err)
+	}
+	now := time.Now().UTC()
+	if err := seed.Update(func(tx *runtime.Tx) error {
+		return tx.PutSession(runtime.Session{
+			ID: "ses_rh", CallerClass: runtime.CallerLocalMCP, Status: runtime.SessionOpen,
+			CreatedAt: now, UpdatedAt: now,
+		})
+	}); err != nil {
+		t.Fatalf("seed session: %v", err)
+	}
+	if _, err := seed.CreateComputerSession(runtime.ComputerSessionSpec{
+		ID: "cmp_rh", SessionID: "ses_rh", Target: "main", CanObserve: true, CanInput: true,
+	}); err != nil {
+		t.Fatalf("CreateComputerSession: %v", err)
+	}
+	if _, err := seed.CreateBrowserSession(runtime.BrowserSession{ID: "bws_rh", SessionID: "ses_rh"}); err != nil {
+		t.Fatalf("CreateBrowserSession: %v", err)
+	}
+	if _, err := seed.UpdateBrowserSessionEngine("bws_rh", 4321); err != nil {
+		t.Fatalf("UpdateBrowserSessionEngine: %v", err)
+	}
+	if err := seed.Close(); err != nil {
+		t.Fatalf("close seed: %v", err)
+	}
+
+	store, err := OpenRuntimeStore(path)
+	if err != nil {
+		t.Fatalf("OpenRuntimeStore: %v", err)
+	}
+	d := testDaemon(t, func(cfg *Config) { cfg.Store = store })
+	d.guardAllowForTests = true
+
+	res, herr := d.handleRuntimeHealth(context.Background(), nil, nil)
+	if herr != nil {
+		t.Fatalf("runtime.health: %v", herr)
+	}
+	out, ok := res.(runtimeHealthResult)
+	if !ok || !out.StoreWired || out.SchemaVersion != 3 {
+		t.Fatalf("runtime.health base = %#v", res)
+	}
+	if len(out.ComputerSessions) != 1 {
+		t.Fatalf("computer summaries: %+v", out.ComputerSessions)
+	}
+	cmp := out.ComputerSessions[0]
+	if cmp.ID != "cmp_rh" || cmp.State != "starting" || cmp.ControllerKind != "none" {
+		t.Fatalf("computer summary: %+v", cmp)
+	}
+	if len(out.BrowserSessions) != 1 {
+		t.Fatalf("browser summaries: %+v", out.BrowserSessions)
+	}
+	bws := out.BrowserSessions[0]
+	if bws.ID != "bws_rh" || bws.State != "active" || bws.PID != 4321 {
+		t.Fatalf("browser summary: %+v", bws)
+	}
+	// No app has ever reported: the host posture must read unknown/not reporting.
+	if out.Host == nil || out.Host.Reporting || out.Host.Environment != "unknown" {
+		t.Fatalf("host summary: %+v", out.Host)
+	}
+	if out.Host.ScreenRecording != "unknown" || out.Host.Accessibility != "unknown" || out.Host.InputMonitoring != "unknown" {
+		t.Fatalf("host permissions: %+v", out.Host)
+	}
+}

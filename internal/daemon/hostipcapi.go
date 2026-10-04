@@ -90,6 +90,41 @@ type runtimeHealthResult struct {
 	SchemaVersion int  `json:"schema_version,omitempty"`
 	RunsActive    int  `json:"runs_active"`
 	SessionsOpen  int  `json:"sessions_open"`
+	// Channel-aware summaries (execution model §5.8): what is running on
+	// which channel, desktop ownership and the guard posture. Read-only
+	// diagnostics; never authority.
+	ComputerSessions []runtimeComputerSummary `json:"computer_sessions,omitempty"`
+	BrowserSessions  []runtimeBrowserSummary  `json:"browser_sessions,omitempty"`
+	Host             *runtimeHostSummary      `json:"host,omitempty"`
+	Guard            *ComputerTCCGuardState   `json:"computer_tcc_guard,omitempty"`
+}
+
+// runtimeComputerSummary is the Client's desktop-ownership view of one
+// nonterminal ComputerSession.
+type runtimeComputerSummary struct {
+	ID               string `json:"id"`
+	State            string `json:"state"`
+	ControllerKind   string `json:"controller_kind"`
+	ControllerHolder string `json:"controller_holder,omitempty"`
+	ControllerEpoch  int64  `json:"controller_epoch"`
+	HumanHold        bool   `json:"human_hold"`
+	FreshObservation bool   `json:"fresh_observation_required"`
+}
+
+// runtimeBrowserSummary is one nonterminal background browser session.
+type runtimeBrowserSummary struct {
+	ID    string `json:"id"`
+	State string `json:"state"`
+	PID   int    `json:"pid,omitempty"`
+}
+
+// runtimeHostSummary is the durable host reporting posture.
+type runtimeHostSummary struct {
+	Reporting       bool   `json:"reporting"`
+	Environment     string `json:"environment"`
+	ScreenRecording string `json:"perm_screen_recording"`
+	Accessibility   string `json:"perm_accessibility"`
+	InputMonitoring string `json:"perm_input_monitoring"`
 }
 
 type runtimeEventsParams struct {
@@ -220,12 +255,56 @@ func (d *Daemon) handleRuntimeHealth(_ context.Context, _ *hostipc.Conn, _ json.
 	if err != nil {
 		return nil, hostipc.NewError(hostipc.CodeInternal, "internal", err.Error())
 	}
-	return runtimeHealthResult{
+	out := runtimeHealthResult{
 		StoreWired:    true,
 		SchemaVersion: stats.SchemaVersion,
 		RunsActive:    stats.RunsActive,
 		SessionsOpen:  stats.SessionsOpen,
-	}, nil
+	}
+	// Desktop ownership (interactive channel): nonterminal ComputerSessions.
+	if broker := computerBrokerStore(d.cfg.Store); broker != nil {
+		sessions, err := broker.ListNonTerminalComputerSessions()
+		if err != nil {
+			return nil, hostipc.NewError(hostipc.CodeInternal, "internal", err.Error())
+		}
+		for _, c := range sessions {
+			out.ComputerSessions = append(out.ComputerSessions, runtimeComputerSummary{
+				ID:               c.ID,
+				State:            c.State,
+				ControllerKind:   c.ControllerKind,
+				ControllerHolder: c.ControllerHolder,
+				ControllerEpoch:  c.ControllerEpoch,
+				HumanHold:        c.HumanHold,
+				FreshObservation: c.State != "active" || c.ControllerKind != "agent",
+			})
+		}
+	}
+	// Background channel: nonterminal browser sessions.
+	if browsers := browserBrokerStore(d.cfg.Store); browsers != nil {
+		sessions, err := browsers.ListBrowserSessions(true)
+		if err != nil {
+			return nil, hostipc.NewError(hostipc.CodeInternal, "internal", err.Error())
+		}
+		for _, b := range sessions {
+			out.BrowserSessions = append(out.BrowserSessions, runtimeBrowserSummary{
+				ID: b.ID, State: b.State, PID: b.PID,
+			})
+		}
+	}
+	// Host reporting posture (read-model, never authority).
+	if state := computerStateStore(d.cfg.Store); state != nil {
+		if host, err := state.ComputerHostState(); err == nil {
+			out.Host = &runtimeHostSummary{
+				Reporting:       host.Reporting,
+				Environment:     host.Environment,
+				ScreenRecording: string(host.Permissions.ScreenRecording),
+				Accessibility:   string(host.Permissions.Accessibility),
+				InputMonitoring: string(host.Permissions.InputMonitoring),
+			}
+		}
+	}
+	out.Guard = d.ComputerTCCBoundaryCheck()
+	return out, nil
 }
 
 func (d *Daemon) handleRuntimeEvents(_ context.Context, _ *hostipc.Conn, params json.RawMessage) (any, *hostipc.Error) {

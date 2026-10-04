@@ -178,6 +178,9 @@ type ComputerBrokerStore interface {
 	RecordComputerSessionEvent(id string, kind string, payload string) error
 	// CloseComputerSession terminates the session conservatively and journals.
 	CloseComputerSession(id string) (ComputerSessionRecord, error)
+	// ListNonTerminalComputerSessions lists starting/active/suspended
+	// sessions for the Client's desktop-ownership view.
+	ListNonTerminalComputerSessions() ([]ComputerSessionRecord, error)
 }
 
 // BrowserBrokerStore is the optional durable port for the background browser

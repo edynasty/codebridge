@@ -349,6 +349,13 @@ public final class HostIPCClient {
         try call(method: HostIPCMethod.health, params: nil, timeout: configuration.timeout)
     }
 
+    /// Runtime visibility pull (execution model §5.8): runs, channel summaries
+    /// (desktop ownership, background browser sessions), host reporting posture
+    /// and the guard. Read-only diagnostics; never authority.
+    public func runtimeHealth() throws -> JSONValue {
+        try call(method: "runtime.health", params: nil, timeout: configuration.timeout)
+    }
+
     public func prepareRestart() throws -> JSONValue {
         try call(method: HostIPCMethod.prepareRestart, params: nil, timeout: configuration.timeout)
     }
