@@ -661,13 +661,13 @@ func TestProbeMCPPassesArgsAndReturnsMeta(t *testing.T) {
 	if len(res.Meta) == 0 {
 		t.Fatal("ProbeMCP dropped the tool result _meta")
 	}
-	var meta map[string]map[string]any
+	var meta map[string]json.RawMessage
 	if err := json.Unmarshal(res.Meta, &meta); err != nil {
 		t.Fatalf("decode probe meta: %v (%s)", err, res.Meta)
 	}
-	approval, ok := meta["codebridge/approval"]
-	if !ok {
-		t.Fatalf("meta = %s, want a codebridge/approval block (text=%q structured=%s)", res.Meta, res.Text, res.Structured)
+	var approval map[string]any
+	if err := json.Unmarshal(meta["codebridge/approval"], &approval); err != nil {
+		t.Fatalf("decode approval meta: %v (%s)", err, string(meta["codebridge/approval"]))
 	}
 	rawToken, _ := approval["token"].(string)
 	approvalID, _ := approval["approval_id"].(string)

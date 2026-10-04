@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CodeBridge approval</title>
+<style>body{font:15px system-ui;margin:20px;color:#20252b;background:#f5f7fa}section{max-width:560px;padding:22px;background:white;border:1px solid #d6dce3;border-radius:12px}button,select{font:inherit;padding:8px;margin:6px 8px 6px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}button:disabled{opacity:.5}</style>
+<section><h1>CodeBridge approval</h1>
+<p id="request">Waiting for ChatGPT widget metadata. Approval is unavailable outside its host.</p>
+<label>Scope <select id="scope"><option value="once">Once</option><option value="session">Session</option></select></label>
+<div><button id="allow" disabled>Approve</button><button id="deny" disabled>Deny</button></div>
+<pre id="result" aria-live="polite"></pre></section>
+<script>
+let active=false;
+const el=id=>document.getElementById(id);
+function state(){
+ const host=window.openai;
+ const envelope=host?.toolResponseMetadata;
+ const meta=envelope?.mcp_tool_result?._meta??envelope?.call_tool_result?._meta??envelope?._meta??envelope;
+ const approval=(meta&&(meta["codebridge/approval"]))||meta||{};
+ const out=host?.toolOutput;
+ return {host,token:approval.token,id:out?.approval_id??approval.approval_id,out};
+}
+function render(){const s=state();active=!!(s.token&&s.id&&s.host?.callTool);el('allow').disabled=!active;el('deny').disabled=!active;if(active)el('request').textContent=`${s.out.verb}: ${s.out.status??'pending'}; expires ${s.out.expires_at??''}`;}
+async function decide(decision){
+ const s=state(); if(!active)return;
+ el('allow').disabled=el('deny').disabled=true;
+ try{const r=await s.host.callTool('approval_decide',{approval_id:s.id,token:s.token,decision,scope:el('scope').value});
+ const out=r.structuredContent;el('result').textContent=r.isError?('Refused: '+(out&&out.status||'server')):JSON.stringify(out,null,2);if(!r.isError)active=false;
+ }catch{el('result').textContent='Approval transport failed; no permission was granted.';}
+ if(active){el('allow').disabled=el('deny').disabled=false;}
+}
+el('allow').onclick=()=>decide('allow');el('deny').onclick=()=>decide('deny');
+window.addEventListener('openai:set_globals',render);render();
+</script></html>

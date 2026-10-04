@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	_ "embed"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -61,11 +62,16 @@ func approvalRequiredResult[Out any](out Out, req ApprovalRequest) (*mcp.CallToo
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{Text: approvalRequiredText(req)}},
 		IsError: true,
-		Meta: mcp.Meta{"codebridge/approval": map[string]any{
-			"approval_id": req.ApprovalID,
-			"token":       req.Token,
-			"expires_at":  req.ExpiresAt.UTC().Format(time.RFC3339),
-		}},
+		Meta: mcp.Meta{
+			"codebridge/approval": map[string]any{
+				"approval_id": req.ApprovalID,
+				"token":       req.Token,
+				"expires_at":  req.ExpiresAt.UTC().Format(time.RFC3339),
+			},
+			// Bind the result to the approval-only widget template so a
+			// supporting ChatGPT surface renders the decision UI.
+			"openai/outputTemplate": approvalWidgetURI,
+		},
 	}, out, nil
 }
 
@@ -87,12 +93,39 @@ type approvalsPendingOutput struct {
 	Approvals []ApprovalSummary `json:"approvals"`
 }
 
-// registerApprovalTools installs the UI-only approval tools on the remote_ai
-// server. It is a no-op without a durable approval store.
+// approvalWidgetURI is the MCP resource ChatGPT renders as the approval-only
+// widget. Its HTML never carries a token: the token arrives per-result in
+// _meta.
+const approvalWidgetURI = "ui://codebridge/approval.html"
+
+//go:embed approvalwidget.html
+var approvalWidgetHTML string
+
+// registerApprovalTools installs the UI-only approval tools and the
+// approval-only widget resource on the remote_ai server. It is a no-op
+// without a durable approval store.
 func (d *Daemon) registerApprovalTools(s *mcp.Server) {
 	if approvalStore(d.cfg.Store) == nil {
 		return
 	}
+	// The approval-only widget resource (MIME per the Apps SDK widget
+	// contract; connectDomains empty: the widget only calls approval_decide
+	// through the host bridge, never the network).
+	s.AddResource(&mcp.Resource{
+		URI:      approvalWidgetURI,
+		Name:     "CodeBridge approval",
+		MIMEType: "text/html;profile=mcp-app",
+	}, func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+		return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{
+			URI:      approvalWidgetURI,
+			MIMEType: "text/html;profile=mcp-app",
+			Text:     approvalWidgetHTML,
+			Meta: mcp.Meta{"ui": map[string]any{
+				"csp":           map[string]any{"connectDomains": []string{}, "resourceDomains": []string{}},
+				"prefersBorder": true,
+			}},
+		}}}, nil
+	})
 	decisionSchema := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
@@ -103,13 +136,20 @@ func (d *Daemon) registerApprovalTools(s *mcp.Server) {
 		},
 		"required": []string{"approval_id", "token", "decision", "scope"},
 	}
+	widgetMeta := func() mcp.Meta {
+		return mcp.Meta{
+			"ui":                      map[string]any{"visibility": []string{"app"}, "resourceUri": approvalWidgetURI},
+			"openai/widgetAccessible": true,
+			"openai/outputTemplate":   approvalWidgetURI,
+		}
+	}
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "approval_decide",
 		Description: "UI-only: decide a pending CodeBridge approval using the token delivered in the " +
 			"approval_required _meta. The verb and selector come from the stored pending approval, never from " +
 			"this call. Remote decisions are limited to once or session scope.",
 		InputSchema: decisionSchema,
-		Meta:        mcp.Meta{"ui": map[string]any{"visibility": []string{"app"}}, "openai/widgetAccessible": true},
+		Meta:        widgetMeta(),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(false)},
 	}, func(_ context.Context, _ *mcp.CallToolRequest, in approvalDecideInput) (*mcp.CallToolResult, approvalDecideOutput, error) {
 		rec, err := d.approvals.decideRemote(in.ApprovalID, in.Token, in.Decision, in.Scope)
@@ -120,10 +160,9 @@ func (d *Daemon) registerApprovalTools(s *mcp.Server) {
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
-		Name: "approvals_pending",
-		Description: "UI-only: list the pending CodeBridge approvals (id, verb, selector, session, summary, " +
-			"expiry). Never returns approval tokens.",
-		Meta:        mcp.Meta{"ui": map[string]any{"visibility": []string{"app"}}, "openai/widgetAccessible": true},
+		Name:        "approvals_pending",
+		Description: "UI-only: list the pending CodeBridge approvals (id, verb, selector, session, summary, expiry). Never returns approval tokens.",
+		Meta:        widgetMeta(),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)},
 	}, func(_ context.Context, _ *mcp.CallToolRequest, _ emptyInput) (*mcp.CallToolResult, approvalsPendingOutput, error) {
 		return nil, approvalsPendingOutput{Approvals: d.ApprovalSummaries()}, nil

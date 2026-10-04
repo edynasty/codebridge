@@ -46,5 +46,13 @@
     "waiting_on": "the single human approval click (menu-bar CB → Approvals → approve apr_ae54e7383a1d / apr_a01975dead28 with scope Once) + the RR12 lock/unlock",
     "preserved": "tunnel live (running, control-plane authed), developer-mode app 'CodeBridge V2' connected, ChatGPT conversation https://chatgpt.com/c/6ac2792b-9f5c-83e8-9c10-3342a7e2c343 ready to continue, pending approvals durable, local_ui approve path unaffected by the token TTL (token expiry bounds only the remote decision path, fail-closed)",
     "resume_procedure": "1) user approves in the App menu (Once) — any ONE of the two pendings suffices; 2) tell the ChatGPT conversation 'continue' — it reruns browser_start (succeeds via the consumed once-grant) → browser_navigate data: page → browser_status → browser_stop; 3) verify grants table shows the once grant revoked; 4) interactive step and RR12 lock/unlock follow"
+  },
+  "widget_attempt_live": {
+    "date": "2026-10-05T02:08+08:00",
+    "engineering": "the approval-only widget was productized from the Phase 0 spike: ui://codebridge/approval.html resource (connectDomains empty) + openai/outputTemplate on the approval tools and the approval_required result Meta, rolled to production (restart expired stale pendings fail-closed as designed)",
+    "live_result": "ChatGPT re-issued browser_start through the tunnel; a fresh pending approval apr_a1277bf1d30c was created (fail-closed gate still live after restart); the platform's own tool-result wrapper showed meta=None and treated the IsError approval_required result as an MCP-level error — the custom MCP server surface does NOT render tool-result _meta into a widget",
+    "classification": "widget_rendered=false; approval_UI_unavailable for the in-conversation widget on this app type",
+    "secret_boundary": "the model saw the approval_required text WITHOUT any token even through the platform's error wrapping",
+    "consequence": "the real human decision surface is the CodeBridge.app menu-bar Approvals (local_ui channel) — implemented and live; the widget path remains a platform capability gap for custom MCP server apps (Apps SDK-built apps with registered UI may render it; out of scope for the acceptance)"
   }
 }
