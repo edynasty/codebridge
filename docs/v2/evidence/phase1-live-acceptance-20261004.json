@@ -1,0 +1,72 @@
+{
+  "record": "phase1-live-acceptance-20261004-execution-model",
+  "date": "2026-10-04T17:16+08:00",
+  "title": "Phase 1 LOCAL live acceptance PASS (observe -> one harmless move -> re-observe) on the execution-model foundation build; five production defects found and fixed by the acceptance itself",
+  "environment": {
+    "topology": "isolated launchd daemon com.codebridge.live at /tmp/cb-live (schema v3, -computer-policy allow) + signed CodeBridge.app (Apple Development, Team HXAV5ALQQG, com.codebridge.app) launched via Launch Services with CODEBRIDGE_HOSTIPC_SOCKET, + local MCP client over the daemon's Unix-socket Streamable HTTP ingress",
+    "binary": "codebridged built from the execution-model foundation tree (schema v3, browser tools registered) and signed com.codebridge.daemon/HXAV5ALQQG; App built from the same tree",
+    "production_service_unchanged": true
+  },
+  "bounded_run": {
+    "rules_followed": [
+      "exactly ONE harmless pointer move; no click, no type, no scroll, no drag",
+      "no TCC reset of any kind; no permission request",
+      "stop at any unsafe refusal"
+    ]
+  },
+  "executed": {
+    "pre_verification": "App (Launch Services, PPID 1) reports environment=available, screen_recording/accessibility/input_monitoring all granted; daemon TCC guard safe (screen/ax/input false under its own path subject); store schema v3 (live v2->v3 forward migration PASS)",
+    "computer_start": "durable cmp_2bfb489febc2a1777a4072ac created (state starting, controller none), engine open_session accepted over the signature-verified reporting connection",
+    "observe_1": "real SCK capture 1800x1169 (Retina scale 2), frame frm_08A37A8E-C867-44C9-BF35-827380CF3C1C, image attachment delivered over Host IPC, cursor (661.7, 628.1)",
+    "act_attempt_1": "move refused controller_changed ('controller epoch advanced since the frame') — correct fail-closed semantics: the broker's acquire_agent advanced the epoch after this frame was cited",
+    "observe_2": "fresh frame frm_37EDE25F-3FF7-4949-AA67-09A98F8101F5 at epoch 1, cursor (661.7, 628.1)",
+    "the_move": "move to (900,500) citing the fresh frame: accepted=true, events_posted=1 (single CGEvent mouseMoved)",
+    "re_observe": "frame frm_5276F348-C7A9-4FBB-9C76-60CC0E05B0A6, cursor now (901.0, 514.6) — the pointer displacement is observable proof the injection landed",
+    "computer_stop": "session closed, controller none (epoch 2), human hold set; journal computer.session.closed"
+  },
+  "journal": "computer.session.opened[interactive], computer.observed x3[interactive], computer.action x2[interactive], computer.session.closed[interactive] on stream computer:cmp_2bfb... — every capability event carries channel=interactive (schema v3 verified live)",
+  "defects_found_and_fixed_by_this_acceptance": [
+    {
+      "id": "LAD-1",
+      "symptom": "every live computer_observe failed unavailable/attachment_missing and the App connection closed",
+      "root_cause": "Host IPC reverse-attachment race: deliverResponse armed awaitAttachment and woke the broker goroutine, whose LatestAttachment() cleared the armed flag before the read loop accepted the attachment frame; the frame then arrived as 'unsolicited' -> protocol error -> connection closed",
+      "fix": "internal/hostipc/server.go: a response whose result references an attachment_id is HELD until the attachment frame arrives; only then is the response delivered (both atomically in hand). Unit tests unchanged-passing"
+    },
+    {
+      "id": "LAD-2",
+      "symptom": "computer_action refused not_active forever: the engine session stayed .starting",
+      "root_cause": "handleObserve called recordFrame (record only) instead of activate (starting -> active observation transition), so acquireAgentControl's state==.active guard never passed",
+      "fix": "ComputerEngine.handleObserve now calls model.activate(frame: stamp)"
+    },
+    {
+      "id": "LAD-3",
+      "symptom": "the durable session lost can_input after the first computer.state report; the broker acquire-on-input path never fired",
+      "root_cause": "clearComputerAuthority cleared CanObserve/CanInput/CanPreview — broker-set capability grants, not volatile authority; every safety transition revoked the session's grants",
+      "fix": "internal/runtime/computer_state.go: clearComputerAuthority now clears only the volatile frame/lease projection. Tests that pinned the old grant-clearing updated accordingly"
+    },
+    {
+      "id": "LAD-4",
+      "symptom": "acquire rejected with not_active when the ENGINE already held agent control (durable projection lags one report)",
+      "root_cause": "the broker treated any acquire failure as fatal",
+      "fix": "computerbroker.go actComputer: acquire failure with controller-already-held semantics (invalid_state/not_active) proceeds to the act request, which revalidates controller and frame inside the engine"
+    },
+    {
+      "id": "LAD-5",
+      "symptom": "move refused out_of_scope 'no application under the pointer (unknown fails closed)' at points clearly inside windows",
+      "root_cause": "two stacked defects: (a) the live hit-test was probed into a stale conditions snapshot only AFTER validatePointerEvent had already refused on the nil value; (b) the SystemWide AXUIElementCopyElementAtPosition path is the documented intermittently-failing API (phase0b TEST_GATE_REFINEMENT)",
+      "fix": "ActionModel.validatePointerEvent takes an appUnderPointerProvider and probes the mapped point inside validation; ScopeProbe falls back to app-scoped AXUIElementCopyElementAtPosition over running applications (public APIs only)"
+    }
+  ],
+  "regression_value": "the acceptance ran on the execution-model foundation build and exercised both channels: the same tree served the background browser smoke (below) and this interactive acceptance with zero regression of the fail-closed paths",
+  "still_not_exercised": [
+    "human preemption during live control (no human input occurred during the window by design; preemption remains unit- and Phase 0-live-proven)",
+    "click/type/scroll/drag (exposure discipline unchanged)",
+    "REMOTE E2E (unchanged gate)"
+  ],
+  "background_browser_smoke_same_tree": {
+    "environment": "isolated launchd daemon com.codebridge.browsersmoke at /tmp/cb-browser-smoke, -browser-policy allow",
+    "flow": "browser_start -> real headless Google Chrome 154 via --remote-debugging-pipe (no TCP port) with dedicated profile under the data dir; browser_navigate data: URL -> title + body text extracted; browser_navigate https://example.com -> real page text; file:///etc/passwd -> refused invalid_state; browser_status live; browser_stop -> Chrome exited (pipe close)",
+    "journal": "browser.session.opened/active, browser.page.navigated x2, browser.session.closed — all channel=background; store migrated v1->v2->v3 on first open",
+    "classification": "LIVE_API PASS (real Chrome, real CDP pipe, real network fetch, real scheme refusal)"
+  }
+}
