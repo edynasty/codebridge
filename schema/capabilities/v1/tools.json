@@ -3,7 +3,7 @@
     "major": 1,
     "minor": 0
   },
-  "phase": "Phase 1 contract definitions only; not available in Phase 0",
+  "phase": "Phase 1 LOCAL: computer_start/observe/action/status/stop implemented; exposed action kinds are move and wait only (observe after every batch); click/drag/scroll/type/keypress are refused unsupported until their live injection acceptance lands",
   "provider_capability_schema": "provider.schema.json",
   "tools": [
     {
@@ -1088,7 +1088,9 @@
     "valid policy and lease",
     "fresh frame and geometry",
     "per-event app scope and protected surface checks",
-    "unknown state fails closed"
+    "unknown state fails closed",
+    "daemon computer policy gate (ask by default; allow is the explicit local opt-in)",
+    "engine requests ride the signature-verified reporting connection only"
   ],
   "agent_flags": "Every provider explicitly declares all six flags; no inference from name/OS; legacy adapters not upgraded in Phase 0"
 }

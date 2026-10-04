@@ -1,172 +1,500 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://codebridge.local/schema/hostipc/v1/computer.json",
-  "title": "Host IPC v1 Computer operation service (unimplemented at architectural closure)",
-  "description": "Operations are daemon -> App. Acknowledged reverse state reports use computer-state.json (v1.1). These operation methods remain unsupported; definitions do not advertise execution capability.",
+  "title": "Host IPC v1 Computer operation service (Phase 1 LOCAL engine: open_session/observe/act/control/close_session implemented)",
+  "description": "Operations are daemon -> App over the single signature-verified app connection that owns computer.state reporting; requires the negotiated `computer` capability. Phase 1 exposes observe + pointer move + wait; other action kinds are refused `unsupported_action_kind` by the daemon before they reach the App. resume_agent accepts a human actor only (local UI); the App refuses the model path with `human_hold`.",
   "$defs": {
-    "describeParams": { "type": "object", "additionalProperties": true },
-    "permissionState": { "type": "string", "enum": ["granted", "denied", "unknown", "not_applicable"] },
+    "describeParams": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "permissionState": {
+      "type": "string",
+      "enum": [
+        "granted",
+        "denied",
+        "unknown",
+        "not_applicable"
+      ]
+    },
     "describeResult": {
       "type": "object",
-      "required": ["platform", "capabilities", "permissions"],
+      "required": [
+        "platform",
+        "capabilities",
+        "permissions"
+      ],
       "properties": {
-        "platform": { "type": "string" },
+        "platform": {
+          "type": "string"
+        },
         "capabilities": {
           "type": "object",
           "properties": {
-            "observe": { "type": "boolean" },
-            "input": { "type": "boolean" },
-            "preview": { "type": "boolean" },
-            "ax_tree": { "type": "boolean" },
-            "targets": { "type": "array", "items": { "type": "string" } }
+            "observe": {
+              "type": "boolean"
+            },
+            "input": {
+              "type": "boolean"
+            },
+            "preview": {
+              "type": "boolean"
+            },
+            "ax_tree": {
+              "type": "boolean"
+            },
+            "targets": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
           }
         },
         "permissions": {
           "type": "object",
           "properties": {
-            "screen_recording": { "$ref": "#/$defs/permissionState" },
-            "accessibility": { "$ref": "#/$defs/permissionState" },
-            "input_monitoring": { "$ref": "#/$defs/permissionState" }
+            "screen_recording": {
+              "$ref": "#/$defs/permissionState"
+            },
+            "accessibility": {
+              "$ref": "#/$defs/permissionState"
+            },
+            "input_monitoring": {
+              "$ref": "#/$defs/permissionState"
+            }
           }
         },
-        "arbiter_instance": { "type": "string" }
+        "arbiter_instance": {
+          "type": "string"
+        }
       }
     },
     "targetsResult": {
       "type": "object",
-      "required": ["targets"],
+      "required": [
+        "targets"
+      ],
       "properties": {
         "targets": {
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["target_id", "kind"],
+            "required": [
+              "target_id",
+              "kind"
+            ],
             "properties": {
-              "target_id": { "type": "string" },
-              "kind": { "type": "string", "enum": ["display", "window", "application"] },
-              "label": { "type": "string" },
+              "target_id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "display",
+                  "window",
+                  "application"
+                ]
+              },
+              "label": {
+                "type": "string"
+              },
               "geometry": {
                 "type": "object",
                 "properties": {
-                  "width": { "type": "integer" },
-                  "height": { "type": "integer" },
-                  "scale": { "type": "number" },
-                  "origin_x": { "type": "number" },
-                  "origin_y": { "type": "number" }
+                  "width": {
+                    "type": "integer"
+                  },
+                  "height": {
+                    "type": "integer"
+                  },
+                  "scale": {
+                    "type": "number"
+                  },
+                  "origin_x": {
+                    "type": "number"
+                  },
+                  "origin_y": {
+                    "type": "number"
+                  }
                 }
               }
             }
           }
         },
-        "geometry_generation": { "type": "integer", "minimum": 0 }
+        "geometry_generation": {
+          "type": "integer",
+          "minimum": 0
+        }
       }
     },
     "openSessionParams": {
       "type": "object",
-      "required": ["computer_session_id"],
+      "required": [
+        "computer_session_id"
+      ],
       "properties": {
-        "computer_session_id": { "type": "string" },
-        "session_id": { "type": "string" },
-        "run_id": { "type": "string" },
-        "target_id": { "type": "string" },
+        "computer_session_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "target_id": {
+          "type": "string"
+        },
         "grants": {
           "type": "object",
           "properties": {
-            "verbs": { "type": "array", "items": { "type": "string" } },
-            "app_selectors": { "type": "array", "items": { "type": "string" } }
+            "verbs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "computer.observe",
+                  "computer.input"
+                ]
+              }
+            },
+            "app_selectors": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
           }
         },
         "lease": {
           "type": "object",
           "properties": {
-            "holder": { "type": "string" },
-            "expires_at": { "type": "string", "format": "date-time" }
+            "holder": {
+              "type": "string"
+            },
+            "expires_at": {
+              "type": "string",
+              "format": "date-time"
+            }
           }
         }
       }
     },
     "sessionState": {
       "type": "object",
-      "required": ["computer_session_id", "state", "controller"],
+      "required": [
+        "computer_session_id",
+        "state",
+        "controller"
+      ],
       "properties": {
-        "computer_session_id": { "type": "string" },
-        "state": { "type": "string", "enum": ["starting", "active", "suspended", "closed", "failed"] },
-        "controller": { "type": "string", "enum": ["none", "agent", "human"] },
-        "controller_epoch": { "type": "integer", "minimum": 0 },
-        "arbiter_instance": { "type": "string" },
-        "geometry_generation": { "type": "integer", "minimum": 0 },
-        "human_hold": { "type": "boolean" }
+        "computer_session_id": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "starting",
+            "active",
+            "suspended",
+            "closed",
+            "failed"
+          ]
+        },
+        "controller": {
+          "type": "string",
+          "enum": [
+            "none",
+            "agent",
+            "human"
+          ]
+        },
+        "controller_epoch": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "arbiter_instance": {
+          "type": "string"
+        },
+        "geometry_generation": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "human_hold": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        }
       }
     },
     "observeParams": {
       "type": "object",
-      "required": ["computer_session_id"],
-      "properties": { "computer_session_id": { "type": "string" } }
+      "required": [
+        "computer_session_id"
+      ],
+      "properties": {
+        "computer_session_id": {
+          "type": "string"
+        }
+      }
     },
     "observeResult": {
       "type": "object",
-      "required": ["frame_id", "geometry_generation", "controller_epoch", "attachment_id"],
+      "required": [
+        "frame_id",
+        "geometry_generation",
+        "controller_epoch",
+        "attachment_id"
+      ],
       "properties": {
-        "frame_id": { "type": "string" },
-        "geometry_generation": { "type": "integer", "minimum": 0 },
-        "controller_epoch": { "type": "integer", "minimum": 0 },
-        "arbiter_instance": { "type": "string" },
-        "attachment_id": { "type": "string", "description": "attachment_id of the image frame that follows as a binary attachment frame." },
+        "frame_id": {
+          "type": "string"
+        },
+        "geometry_generation": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "controller_epoch": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "arbiter_instance": {
+          "type": "string"
+        },
+        "attachment_id": {
+          "type": "string",
+          "description": "attachment_id of the image frame that follows as a binary attachment frame."
+        },
         "image": {
           "type": "object",
           "properties": {
-            "mime": { "type": "string" },
-            "width": { "type": "integer" },
-            "height": { "type": "integer" },
-            "bytes": { "type": "integer" }
+            "mime": {
+              "type": "string"
+            },
+            "width": {
+              "type": "integer"
+            },
+            "height": {
+              "type": "integer"
+            },
+            "bytes": {
+              "type": "integer"
+            }
           }
         },
-        "cursors": { "type": "array" }
+        "cursors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "kind",
+              "x",
+              "y"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "display": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "display_id": {
+          "type": "string"
+        },
+        "logical_width": {
+          "type": "number"
+        },
+        "logical_height": {
+          "type": "number"
+        },
+        "scale_factor": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "origin_x": {
+          "type": "number"
+        },
+        "origin_y": {
+          "type": "number"
+        },
+        "captured_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "excluded_windows": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "reason": {
+          "type": "string"
+        }
       }
     },
     "actParams": {
       "type": "object",
-      "required": ["computer_session_id", "frame_id", "actions"],
+      "required": [
+        "computer_session_id",
+        "frame_id",
+        "actions"
+      ],
       "properties": {
-        "computer_session_id": { "type": "string" },
-        "frame_id": { "type": "string" },
-        "observe_after": { "type": "boolean" },
+        "computer_session_id": {
+          "type": "string"
+        },
+        "frame_id": {
+          "type": "string"
+        },
+        "observe_after": {
+          "type": "boolean"
+        },
         "actions": {
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["kind"],
+            "required": [
+              "kind"
+            ],
             "properties": {
               "kind": {
                 "type": "string",
-                "enum": ["move", "click", "double_click", "drag", "scroll", "type", "keypress", "wait"]
+                "enum": [
+                  "move",
+                  "click",
+                  "double_click",
+                  "drag",
+                  "scroll",
+                  "type",
+                  "keypress",
+                  "wait"
+                ]
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "button": {
+                "type": "string",
+                "enum": [
+                  "left",
+                  "right",
+                  "middle"
+                ]
+              },
+              "from_x": {
+                "type": "number"
+              },
+              "from_y": {
+                "type": "number"
+              },
+              "to_x": {
+                "type": "number"
+              },
+              "to_y": {
+                "type": "number"
+              },
+              "dx": {
+                "type": "integer"
+              },
+              "dy": {
+                "type": "integer"
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 4096
+              },
+              "keys": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 32
+              },
+              "duration_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000
               }
-            }
+            },
+            "additionalProperties": false
           }
         }
       }
     },
     "actResult": {
       "type": "object",
-      "required": ["results"],
+      "required": [
+        "results"
+      ],
       "properties": {
-        "results": { "type": "array", "items": { "type": "object" } },
-        "frame": { "$ref": "#/$defs/observeResult" }
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "frame": {
+          "$ref": "#/$defs/observeResult"
+        }
       }
     },
     "controlParams": {
       "type": "object",
-      "required": ["computer_session_id", "op"],
+      "required": [
+        "computer_session_id",
+        "op"
+      ],
       "properties": {
-        "computer_session_id": { "type": "string" },
-        "op": { "type": "string", "enum": ["acquire_agent", "pause", "takeover", "resume_agent", "release"] },
-        "actor": { "type": "object" }
-      }
+        "computer_session_id": {
+          "type": "string"
+        },
+        "op": {
+          "type": "string",
+          "enum": [
+            "acquire_agent",
+            "pause",
+            "takeover",
+            "resume_agent",
+            "release"
+          ]
+        },
+        "actor": {
+          "type": "string",
+          "enum": [
+            "agent",
+            "human"
+          ]
+        },
+        "frame_id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
     },
     "closeSessionParams": {
       "type": "object",
-      "required": ["computer_session_id"],
-      "properties": { "computer_session_id": { "type": "string" } }
+      "required": [
+        "computer_session_id"
+      ],
+      "properties": {
+        "computer_session_id": {
+          "type": "string"
+        }
+      }
     }
   }
 }

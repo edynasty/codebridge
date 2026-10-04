@@ -272,6 +272,9 @@ type computerStatePeer interface {
 	signatureVerified() bool
 	minor() int
 	capabilities() []hostipc.Capability
+	// conn returns the live connection when the peer is a real connPeer;
+	// the test seam returns nil and the broker treats that as "no engine".
+	conn() *hostipc.Conn
 }
 
 // connPeer adapts a live Host IPC connection onto computerStatePeer. The struct
@@ -294,6 +297,11 @@ func (p connPeer) minor() int {
 func (p connPeer) capabilities() []hostipc.Capability {
 	return p.c.Capabilities()
 }
+
+// conn returns the live connection this peer wraps, or nil for the test
+// seam. The broker uses it to issue daemon -> app operation requests on the
+// same verified connection that owns computer.state reporting.
+func (p connPeer) conn() *hostipc.Conn { return p.c }
 
 // computerStateGate owns the single reporting connection, the in-memory report
 // ordering and the fault latch. Its mutex spans the ownership decision AND the

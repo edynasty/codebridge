@@ -93,6 +93,34 @@ func ProbeMCP(ctx context.Context, socketPath, token, tool string, args map[stri
 	return out, nil
 }
 
+// ListMCPTools connects to the ingress and lists tool names. token is sent
+// as the Authorization header when non-empty.
+func ListMCPTools(ctx context.Context, socketPath, token string) ([]string, error) {
+	auth := ""
+	if token != "" {
+		auth = "Bearer " + token
+	}
+	httpClient := dialUnixClient(socketPath, auth)
+	client := mcp.NewClient(&mcp.Implementation{Name: "codebridged-probe", Version: Version}, nil)
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint:   "http://localhost/mcp",
+		HTTPClient: httpClient,
+	}, nil)
+	if err != nil {
+		return nil, fmt.Errorf("mcp connect over %s: %w", socketPath, err)
+	}
+	defer func() { _ = session.Close() }()
+	res, err := session.ListTools(ctx, &mcp.ListToolsParams{})
+	if err != nil {
+		return nil, fmt.Errorf("mcp list tools: %w", err)
+	}
+	names := make([]string, 0, len(res.Tools))
+	for _, tool := range res.Tools {
+		names = append(names, tool.Name)
+	}
+	return names, nil
+}
+
 // ReadTokenFile reads the per-launch bearer secret for local probes. The value
 // is returned to the caller and must not be printed.
 func ReadTokenFile(path string) (string, error) {

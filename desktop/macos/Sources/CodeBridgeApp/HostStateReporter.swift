@@ -2,87 +2,108 @@ import CodeBridgeIPC
 import Dispatch
 import Foundation
 
-/// Passive production Computer state reporter.
+/// Production Computer state reporter + engine request server (Phase 1).
 ///
-/// The signed App tells the daemon what it observes about host safety state over an authenticated,
-/// persistent `computer.state` connection. Contract (architectural closure, 2026-10-04):
+/// The signed App tells the daemon what it observes about host safety state
+/// and serves the daemon's computer.* operation requests over ONE
+/// authenticated persistent connection (HostIPCSession, full-duplex).
 ///
-/// - role `app`, negotiated capability `computer_state`, protocol minor >= 1. If the handshake,
-///   capability or any report fails, the app has **no Computer capability**: it revokes local
-///   state and reports nothing (fail closed).
-/// - A new `arbiter_instance` per connection; the first report of every connection is `reset`
-///   (sequence 1), then contiguous acknowledged sequence numbers on one serial queue.
-/// - The passive observer applies host conditions before publishing each transition.
-///   This checkpoint has no native Computer sessions or injection authority.
-/// - The idle socket is watched with a public-API read for EOF. The daemon is never polled for
-///   authority and no lease/health request is used as a liveness signal.
-/// - `sessions` stays empty: no Computer session capability exists in this checkpoint, so the App
-///   must not fabricate an active session, controller or operation support.
+/// Contract (architectural closure 2026-10-04 + Phase 1 LOCAL):
 ///
-/// Threading: one reporter queue owns IPC; a separate observer queue applies host events.
-/// A bounded FIFO preserves detected safety transitions. Overflow disconnects and reconciles
-/// through a new conservative reset rather than silently coalescing away lock/wake events.
-final class HostStateReporter {
-    /// Observed environment + permission preflight. Produced on the observer queue.
-    typealias Observation = HostEnvironmentObserver.Observation
-
-    private let queue = DispatchQueue(label: "com.codebridge.app.host-state", qos: .utility)
-    private let observerQueue = DispatchQueue(label: "com.codebridge.app.host-observer", qos: .utility)
+/// - role `app`, negotiated capability `computer_state` (and `computer`
+///   when the daemon offers the operation service); minor >= 1. Any
+///   handshake, capability or report failure means no Computer capability:
+///   the engine drops agent control locally and reporting restarts fail
+///   closed.
+/// - A new `arbiter_instance` per connection; the first report of every
+///   connection is `reset` (sequence 1), then contiguous acknowledged
+///   sequence numbers.
+/// - The passive observer applies host conditions before publishing each
+///   transition. Engine transitions (controller changes, preemption,
+///   suspension, close) are reported with the complete session snapshot
+///   set: the App never invents a session id the daemon did not create.
+/// - The idle socket is watched by the session reader; the daemon is never
+///   polled for authority.
+///
+/// Threading: the reporter owns its serial queue; the session's reader
+/// thread dispatches daemon -> app engine requests into the engine. Both
+/// directions share the one connection.
+/// Thread-safe result box for the reporter's synchronous send bridge.
+final class LockedResultBox {
     private let lock = NSLock()
+    private(set) var error: Error?
+    private var done = false
+
+    func succeed() {
+        lock.lock()
+        done = true
+        lock.unlock()
+    }
+
+    func fail(_ err: Error) {
+        lock.lock()
+        if !done {
+            error = err
+            done = true
+        }
+        lock.unlock()
+    }
+}
+
+final class HostStateReporter {
+    private let queue = DispatchQueue(label: "com.codebridge.app.host-state", qos: .utility)
     private let socketPath: String
-    private let idleReadTimeout: TimeInterval = 0.5
     private let reconnectDelay: TimeInterval = 5
+    private let engine: ComputerEngine
 
     // Reporter-queue state.
-    private var client: HostIPCClient?
-    private var observer: HostEnvironmentObserver?
+    private var session: HostIPCSession?
     private var arbiterInstance = ""
     private var sequence = 0
     private var lastSent: ComputerStateParams?
-    private var lastLoggedDetail: String?
+    private var observer: HostEnvironmentObserver?
     private var detail = "not started"
     private var running = false
 
-    // Cross-queue state (lock-protected).
-    private var pending: [Observation] = []
-    private var pendingIndex = 0
-    private var pendingOverflow = false
-    private let pendingLimit = 128
+    private let lock = NSLock()
     private var stopRequested = false
+    // Engine transitions that still need a report.
+    private var engineDirty = false
 
-    init(socketPath: String = HostIPCPaths.socketPath) {
+    init(socketPath: String = HostIPCPaths.socketPath, engine: ComputerEngine) {
         self.socketPath = socketPath
-    }
-
-    /// Starts reporting. Idempotent; must be called from the main thread.
-    func start() {
-        queue.async { [self] in
-            guard !self.running else { return }
-            self.running = true
-            self.setStopRequested(false)
-            let observer = HostEnvironmentObserver(queue: self.observerQueue) { [weak self] observation in
-                self?.record(observation)
-            }
-            self.observer = observer
-            self.observerQueue.sync { observer.start() }
-            self.runLoop()
+        self.engine = engine
+        engine.setReportListener { [weak self] in
+            self?.markEngineDirty()
         }
     }
 
-    /// Requests a graceful stop without blocking the main thread. This reporter has no
-    /// injection authority. Process exit also closes the socket, firing daemon recovery.
+    /// Starts reporting. Idempotent.
+    func start() {
+        queue.async { [self] in
+            guard !running else { return }
+            running = true
+            setStopRequested(false)
+            let observer = HostEnvironmentObserver.shared
+            self.observer = observer
+            observer.setEnvironmentListener { [weak self] observation in
+                self?.queue.async { self?.handleObservation(observation) }
+            }
+            runLoop()
+        }
+    }
+
+    /// Requests a graceful stop. Process exit also closes the socket, firing
+    /// daemon recovery.
     func stop() {
         setStopRequested(true)
-        queue.async {
-            if let observer = self.observer {
-                self.observerQueue.sync { observer.stop() }
-            }
-            self.observer = nil
-            self.discardPendingObservations()
-            self.client?.close()
-            self.client = nil
-            self.running = false
-            self.log("stopped")
+        queue.async { [self] in
+            observer?.setEnvironmentListener(nil)
+            observer = nil
+            session?.shutdown()
+            session = nil
+            running = false
+            log("stopped")
         }
     }
 
@@ -90,89 +111,74 @@ final class HostStateReporter {
 
     private func runLoop() {
         while !isStopRequested {
-            guard let connection = connectAndHandshake() else {
-                discardPendingObservations()
+            guard let established = connectAndHandshake() else {
                 log("Computer reporting unavailable: \(detail)")
                 waitBeforeRetry()
                 continue
             }
-            client = connection
-            arbiterInstance = UUID().uuidString
-            sequence = 0
-            lastSent = nil
-            log("connected to \(socketPath); arbiter \(arbiterInstance)")
+            log("connected to \(socketPath); arbiter \(arbiterInstance); capabilities \(established.grantedCapabilities)")
 
-            // First report of every connection: reset with the currently observed snapshot.
-            discardPendingObservations()
-            let observation = currentObservation()
+            // First report of every connection: reset with the currently
+            // observed snapshot. The engine reports only sessions the daemon
+            // created (ids from computer.open_session); a fresh connection
+            // restarts the engine's arbiter identity.
+            let observation = HostEnvironmentObserver.shared.currentObservation()
             guard sendReset(observation) else {
                 disconnect(detail: "reset report failed: \(detail)")
                 waitBeforeRetry()
                 continue
             }
 
-            idle: while !isStopRequested {
-                if takeOverflow() {
-                    disconnect(detail: "host observation queue overflow; resetting fail closed")
-                    break idle
-                }
-                if let observation = takePendingObservation() {
-                    if let next = params(for: observation) {
-                        if !send(next) {
-                            disconnect(detail: "state report failed: \(detail)")
-                            break idle
-                        }
-                    }
-                    continue
-                }
-                do {
-                    switch try connection.receiveInbound(timeout: idleReadTimeout) {
-                    case .peerClosed:
-                        disconnect(detail: "peer closed the connection")
-                        break idle
-                    case .idle:
-                        continue
-                    case .frame:
-                        // Daemon→app traffic is not an authority source for this reporter; it is
-                        // ignored rather than treated as a liveness or grant signal.
-                        continue
-                    }
-                } catch {
-                    disconnect(detail: "receive failed: \(error)")
-                    break idle
-                }
+            // Serve engine requests when the daemon negotiated the computer
+            // operation capability.
+            if established.grantedCapabilities.contains(HostIPCCapabilityName.computer) {
+                registerEngineHandlers(on: session!)
+            } else {
+                log("daemon did not grant the computer operation capability; engine requests are not served")
             }
-            // A dropped or rejected connection reconnects with a fresh arbiter instance and reset,
-            // after a bounded backoff so a rejecting daemon is never hammered.
+
+            idle: while !isStopRequested {
+                // The session reader delivers responses and disconnects on its
+                // own thread; this loop only observes liveness and paces engine
+                // transitions (it must not block the reporter queue with
+                // long sleeps that starve queue.async work).
+                if let session, !session.isConnected {
+                    disconnect(detail: "peer closed the connection")
+                    break idle
+                }
+                if isEngineDirty {
+                    if !sendEngineSnapshot(reason: .controllerChanged) {
+                        disconnect(detail: "engine state report failed: \(detail)")
+                        break idle
+                    }
+                }
+                Thread.sleep(forTimeInterval: 0.1)
+            }
             if !isStopRequested {
                 waitBeforeRetry()
             }
         }
     }
 
-    private func connectAndHandshake() -> HostIPCClient? {
-        let configuration = HostIPCClient.Configuration(
+    private func connectAndHandshake() -> HostIPCSession.Established? {
+        let configuration = HostIPCSession.Configuration(
             socketPath: socketPath,
             role: HostIPCRole.app,
-            capabilities: [HostIPCCapability.computerState]
+            capabilities: [HostIPCCapability.computerState, HostIPCCapabilityName.computer]
         )
-        let client = HostIPCClient(configuration: configuration)
+        let session = HostIPCSession(configuration: configuration)
+        arbiterInstance = UUID().uuidString
+        sequence = 0
+        lastSent = nil
         do {
-            let hello = try client.connect()
-            guard let negotiated = client.negotiatedProtocol, negotiated.minor >= 1 else {
-                client.close()
-                detail = "daemon negotiated \(client.negotiatedProtocol.map { "\($0)" } ?? "unknown"); "
-                    + "computer.state requires minor >= 1"
-                return nil
-            }
-            guard (hello.capabilities ?? []).contains(HostIPCCapability.computerState) else {
-                client.close()
-                detail = "daemon did not grant \(HostIPCCapability.computerState)"
-                return nil
-            }
-            return client
+            let established = try session.connect(arbiterInstance: arbiterInstance)
+            self.session = session
+            // Disconnect observation is liveness polling in the idle loop: the
+            // session reader thread cannot hand work to this serial queue while
+            // runLoop occupies it.
+            return established
         } catch {
-            client.close()
+            session.shutdown()
             detail = "connect failed: \(error)"
             return nil
         }
@@ -180,130 +186,159 @@ final class HostStateReporter {
 
     private func disconnect(detail: String) {
         self.detail = detail
-        client?.close()
-        client = nil
+        session?.shutdown()
+        session = nil
         log(detail)
-        // Reconciliation never carries an old instance or queued observation forward.
-        // The daemon revokes durable authority on this close before accepting a reset.
-        discardPendingObservations()
+        // The engine drops all local authority on IPC loss; a new connection
+        // re-binds with a fresh arbiter instance.
+        engine.handleConnectionLoss()
     }
 
     private func waitBeforeRetry() {
-        // Reconnect backoff, not authority polling: the daemon is only asked to accept a fresh
-        // connection, and every reconnect starts with a new arbiter instance and a reset.
         let deadline = Date().addingTimeInterval(reconnectDelay)
         while !isStopRequested, Date() < deadline {
             Thread.sleep(forTimeInterval: 0.25)
         }
     }
 
-    // MARK: - Observations
+    // MARK: - Observations and engine transitions
 
-    /// Called after conditions have been applied on the observer queue.
-    private func record(_ observation: Observation) {
-        lock.lock()
-        defer { lock.unlock() }
-        guard !pendingOverflow else { return }
-        if pending.count >= pendingLimit {
-            pendingOverflow = true
-            return
-        }
-        pending.append(observation)
-    }
-
-    private func takePendingObservation() -> Observation? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard pendingIndex < pending.count else { return nil }
-        let value = pending[pendingIndex]
-        pendingIndex += 1
-        if pendingIndex == pending.count {
-            pending.removeAll(keepingCapacity: true)
-            pendingIndex = 0
-        }
-        return value
-    }
-
-    private func takeOverflow() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return pendingOverflow
-    }
-
-    private func currentObservation() -> Observation {
-        guard let observer else {
-            return Observation(environment: .unknown, permissions: .unknown, reason: .reset)
-        }
-        return observerQueue.sync { observer.currentObservation() }
-    }
-
-    private func discardPendingObservations() {
-        lock.lock()
-        pending.removeAll(keepingCapacity: true)
-        pendingIndex = 0
-        pendingOverflow = false
-        lock.unlock()
-    }
-
-    private func params(for observation: Observation) -> ComputerStateParams? {
+    private func handleObservation(_ observation: HostEnvironmentObserver.Observation) {
+        guard session != nil else { return }
         let environmentChanged = lastSent?.environment != observation.environment
         let permissionsChanged = lastSent?.permissions != observation.permissions
         let geometryChanged = observation.reason == .geometryChanged
-        guard environmentChanged || permissionsChanged || geometryChanged else { return nil }
+        guard environmentChanged || permissionsChanged || geometryChanged else { return }
         let reason: ComputerStateReason = permissionsChanged && !environmentChanged && !geometryChanged
             ? .permissionChanged : observation.reason
-        return makeParams(
-            reason: reason,
+        if !send(reason: reason, environment: observation.environment, permissions: observation.permissions) {
+            disconnect(detail: "state report failed: \(detail)")
+        }
+    }
+
+    private func markEngineDirty() {
+        lock.lock()
+        engineDirty = true
+        lock.unlock()
+    }
+
+    private var isEngineDirty: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return engineDirty
+    }
+
+    private func clearEngineDirty() {
+        lock.lock()
+        engineDirty = false
+        lock.unlock()
+    }
+
+    private func sendEngineSnapshot(reason: ComputerStateReason) -> Bool {
+        clearEngineDirty()
+        let observation = HostEnvironmentObserver.shared.currentObservation()
+        return send(reason: reason, environment: observation.environment, permissions: observation.permissions)
+    }
+
+    private func sendReset(_ observation: HostEnvironmentObserver.Observation) -> Bool {
+        send(
+            reason: .reset,
             environment: observation.environment,
-            permissions: observation.permissions
+            permissions: observation.permissions,
+            force: true
         )
     }
 
-    private func makeParams(
+    private func send(
         reason: ComputerStateReason,
         environment: ComputerStateEnvironment,
-        permissions: ComputerStatePermissions
-    ) -> ComputerStateParams {
-        ComputerStateParams(
+        permissions: ComputerStatePermissions,
+        force: Bool = false
+    ) -> Bool {
+        guard let session else {
+            detail = "not connected"
+            return false
+        }
+        let params = ComputerStateParams(
             arbiterInstance: arbiterInstance,
             sequence: sequence + 1,
             reason: reason,
             environment: environment,
             permissions: permissions,
-            // No Computer session capability exists in this checkpoint: never fabricate a session.
-            sessions: []
+            sessions: engine.sessionSnapshots()
         )
+        if case .invalid(let invalidReason) = params.validation() {
+            detail = "refusing to send invalid params: \(invalidReason)"
+            return false
+        }
+        // Synchronous bridge: the reporter queue owns ordering; the session
+        // demuxes the ACK onto its pending map. A timeout IS a failure: an
+        // ACK that never arrived must never be treated as committed.
+        let semaphore = DispatchSemaphore(value: 0)
+        let sendBox = LockedResultBox()
+        Task { [session] in
+            do {
+                _ = try await session.computerState(params)
+                sendBox.succeed()
+                semaphore.signal()
+            } catch {
+                sendBox.fail(error)
+                semaphore.signal()
+            }
+        }
+        if semaphore.wait(timeout: .now() + 10) == .timedOut {
+            detail = "computer.state timed out waiting for the ACK"
+            return false
+        }
+        if let sendError = sendBox.error {
+            detail = "computer.state failed: \(sendError)"
+            return false
+        }
+        sequence = params.sequence
+        lastSent = params
+        detail = "acknowledged sequence \(sequence)"
+        log("\(params.reason.rawValue) -> \(params.environment.rawValue) ack seq \(sequence)")
+        return true
     }
 
-    private func sendReset(_ observation: Observation) -> Bool {
-        send(
-            ComputerStateParams.reset(
-                arbiterInstance: arbiterInstance,
-                environment: observation.environment,
-                permissions: observation.permissions
+    // MARK: - Engine request serving
+
+    private func registerEngineHandlers(on session: HostIPCSession) {
+        session.serve(HostIPCComputerMethod.openSession) { [engine] params in
+            guard let params else { throw ComputerEngineError.invalidParams("missing params") }
+            let decoded = try JSONDecoder().decode(ComputerOpenSessionParams.self, from: try JSONEncoder().encode(params))
+            let result = try engine.handleOpenSession(decoded)
+            return (try JSONValue.from(result), nil)
+        }
+        session.serve(HostIPCComputerMethod.observe) { [engine] params in
+            guard let params else { throw ComputerEngineError.invalidParams("missing params") }
+            let decoded = try JSONDecoder().decode(ComputerObserveParams.self, from: try JSONEncoder().encode(params))
+            let outcome = try engine.handleObserve(decoded)
+            let value = try JSONValue.from(outcome.result)
+            let attachment = AttachmentMeta(
+                attachmentID: outcome.result.attachment_id ?? "att",
+                mime: "image/png",
+                bytes: outcome.png.count
             )
-        )
-    }
-
-    private func send(_ params: ComputerStateParams) -> Bool {
-        guard let client else {
-            detail = "not connected"
-            return false
+            return (value, (attachment, outcome.png))
         }
-        if case .invalid(let reason) = params.validation() {
-            detail = "refusing to send invalid params: \(reason)"
-            return false
+        session.serve(HostIPCComputerMethod.act) { [engine] params in
+            guard let params else { throw ComputerEngineError.invalidParams("missing params") }
+            let decoded = try JSONDecoder().decode(ComputerActParams.self, from: try JSONEncoder().encode(params))
+            let result = try engine.handleAct(decoded)
+            return (try JSONValue.from(result), nil)
         }
-        do {
-            let result = try client.computerState(params)
-            sequence = params.sequence
-            lastSent = params
-            detail = "acknowledged sequence \(sequence) at journal \(result.journal_pos)"
-            log("\(params.reason.rawValue) -> \(params.environment.rawValue) ack seq \(sequence)")
-            return true
-        } catch {
-            detail = "computer.state failed: \(error)"
-            return false
+        session.serve(HostIPCComputerMethod.control) { [engine] params in
+            guard let params else { throw ComputerEngineError.invalidParams("missing params") }
+            let decoded = try JSONDecoder().decode(ComputerControlParams.self, from: try JSONEncoder().encode(params))
+            let result = try engine.handleControl(decoded)
+            return (try JSONValue.from(result), nil)
+        }
+        session.serve(HostIPCComputerMethod.closeSession) { [engine] params in
+            guard let params else { throw ComputerEngineError.invalidParams("missing params") }
+            let decoded = try JSONDecoder().decode(ComputerCloseSessionParams.self, from: try JSONEncoder().encode(params))
+            let result = try engine.handleCloseSession(decoded)
+            return (try JSONValue.from(result), nil)
         }
     }
 
@@ -323,10 +358,11 @@ final class HostStateReporter {
 
     // MARK: - Diagnostics
 
+    private var lastLoggedDetail: String?
+
     private func log(_ message: String) {
         guard message != lastLoggedDetail else { return }
         lastLoggedDetail = message
         FileHandle.standardError.write(Data("CodeBridge host-state: \(message)\n".utf8))
     }
-
 }

@@ -111,6 +111,10 @@ func (d *Daemon) newMCPServer(class CallerClass, widgetSpike bool) *mcp.Server {
 		// connection can never see or drive approval surfaces.
 		registerWidgetSpike(s)
 	}
+	// Phase 1 LOCAL Computer tools: registered only when the durable broker
+	// store is wired; both caller classes see them, gated per call by the
+	// policy gate and the engine connection.
+	d.registerComputerTools(s, class)
 	return s
 }
 

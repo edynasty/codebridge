@@ -46,6 +46,9 @@ type ServerOptions struct {
 	// OnDisconnect runs after closing the socket, before removing the connection.
 	// It must revoke any durable Computer projection owned by this connection.
 	OnDisconnect func(*Conn)
+	// OnConnAccepted, when set, is invoked for every accepted connection
+	// before it starts serving (tests and engine wiring; never authority).
+	OnConnAccepted func(*Conn)
 }
 
 // Server is a Host IPC v1 listener. codebridged listens; CodeBridge.app
@@ -260,6 +263,9 @@ func (s *Server) serveConn(nc *net.UnixConn) {
 		c.Close()
 		return
 	}
+	if s.opt.OnConnAccepted != nil {
+		s.opt.OnConnAccepted(c)
+	}
 	s.log.Info("hostipc connection accepted", "peer_uid", cred.UID, "peer_pid", cred.PID)
 	defer func() {
 		c.Close()
@@ -274,7 +280,7 @@ func (s *Server) serveConn(nc *net.UnixConn) {
 		_ = nc.SetReadDeadline(time.Now().Add(s.opt.HelloTimeout))
 	}
 	for {
-		kind, payload, _, err := ReadFrame(nc, s.opt.Limits)
+		kind, payload, data, err := ReadFrame(nc, s.opt.Limits)
 		if err != nil {
 			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) {
 				return
@@ -289,10 +295,15 @@ func (s *Server) serveConn(nc *net.UnixConn) {
 			return
 		}
 		if kind == FrameAttachment {
-			// No Phase 0 method carries attachments; an unsolicited attachment
-			// frame is a protocol error rather than silent data loss.
-			c.respondError(nil, NewError(CodeInvalidRequest, "invalid_request", "unsolicited attachment frame"))
-			return
+			// A binary attachment always follows the control message that
+			// references its attachment_id (README §2). The daemon's reverse
+			// request path is the only user: the App's observe result names the
+			// attachment. An unsolicited attachment is still a protocol error.
+			if !c.acceptAttachment(payload, data) {
+				c.respondError(nil, NewError(CodeInvalidRequest, "invalid_request", "unsolicited attachment frame"))
+				return
+			}
+			continue
 		}
 		msg, derr := DecodeMessage(payload)
 		if derr != nil {
@@ -354,6 +365,12 @@ func (s *Server) handleRequest(c *Conn, msg *Message) (closeAfter bool) {
 	if err := c.respond(msg.ID, result); err != nil {
 		s.log.Warn("hostipc response write failed", "method", msg.Method, "error", err.Error())
 		return true
+	}
+	if after := c.takeAfterResponse(); after != nil {
+		if err := after(); err != nil {
+			s.log.Warn("hostipc post-response attachment failed", "method", msg.Method, "error", err.Error())
+			return true
+		}
 	}
 	return false
 }
@@ -447,6 +464,11 @@ func (s *Server) handleHello(c *Conn, msg *Message) (closeAfter bool) {
 	if err := c.respond(msg.ID, result); err != nil {
 		return true
 	}
+	if after := c.takeAfterResponse(); after != nil {
+		if err := after(); err != nil {
+			return true
+		}
+	}
 	return false
 }
 
@@ -467,6 +489,9 @@ type Conn struct {
 	done              chan struct{}
 	pendSeq           uint64
 	pending           map[string]chan *Message
+	awaitAttachment   bool
+	attachment        *Attachment
+	afterResponse     func() error
 }
 
 func newConn(s *Server, nc *net.UnixConn, cred PeerCred) *Conn {
@@ -619,6 +644,11 @@ func (c *Conn) send(msg *Message) error {
 func (c *Conn) deliverResponse(msg *Message) {
 	c.mu.Lock()
 	ch, ok := c.pending[string(msg.ID)]
+	// A response may be followed by the binary attachment frame it
+	// references (computer.observe). Arm the slot before delivery so the
+	// attachment frame that follows on this read loop is accepted; the
+	// requesting goroutine clears it via LatestAttachment.
+	c.awaitAttachment = ok
 	c.mu.Unlock()
 	if !ok {
 		c.srv.log.Warn("hostipc response for unknown request", "id", string(msg.ID))
@@ -628,4 +658,63 @@ func (c *Conn) deliverResponse(msg *Message) {
 	case ch <- msg:
 	default:
 	}
+}
+
+// acceptAttachment stores one inbound attachment frame when the preceding
+// response announced it. It runs on the read loop right after the response
+// frame was decoded and delivered, so ordering is guaranteed.
+func (c *Conn) acceptAttachment(metaPayload, data []byte) bool {
+	meta, err := DecodeAttachmentMeta(metaPayload)
+	if err != nil || meta.AttachmentID == "" || meta.Bytes != len(data) {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.awaitAttachment {
+		return false
+	}
+	c.awaitAttachment = false
+	c.attachment = &Attachment{ID: meta.AttachmentID, MIMEType: meta.MIME, Data: data}
+	return true
+}
+
+// LatestAttachment returns and clears the last accepted attachment. It is
+// read by the goroutine whose reverse request produced the response that
+// referenced the attachment, after Request returns.
+func (c *Conn) LatestAttachment() *Attachment {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	a := c.attachment
+	c.attachment = nil
+	c.awaitAttachment = false
+	return a
+}
+
+// SendAttachment writes one binary attachment frame (README §2: an
+// attachment always follows the control message that references its
+// attachment_id). Used by the App-side engine after its observe response.
+func (c *Conn) SendAttachment(meta AttachmentMeta, data []byte) error {
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	return WriteAttachmentFrame(c.nc, meta, data, c.srv.opt.Limits)
+}
+
+// SendAfterResponse registers a writer that runs immediately after the
+// response to the current handler is flushed. The server's response write
+// happens outside the handler, so a handler that needs to follow its own
+// response with an attachment frame uses this hook; the ordering (response
+// first, attachment after) is what the framing contract requires.
+func (c *Conn) SendAfterResponse(fn func() error) {
+	c.mu.Lock()
+	c.afterResponse = fn
+	c.mu.Unlock()
+}
+
+// takeAfterResponse claims the pending post-response writer.
+func (c *Conn) takeAfterResponse() func() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	fn := c.afterResponse
+	c.afterResponse = nil
+	return fn
 }

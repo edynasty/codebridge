@@ -64,17 +64,23 @@ type ClientOptions struct {
 	OnNotification func(method string, params json.RawMessage)
 }
 
+// ClientHandler answers one daemon-initiated request on a client connection
+// (the App side of daemon -> app methods in tests and tooling).
+type ClientHandler func(ctx context.Context, params json.RawMessage) (any, *Error)
+
 // Client is a Host IPC v1 client.
 type Client struct {
 	nc  *net.UnixConn
 	opt ClientOptions
 
-	mu      sync.Mutex
-	wmu     sync.Mutex
-	pending map[string]chan *Message
-	seq     uint64
-	hello   HelloResult
-	readErr error
+	mu            sync.Mutex
+	wmu           sync.Mutex
+	pending       map[string]chan *Message
+	handlers      map[string]ClientHandler
+	seq           uint64
+	hello         HelloResult
+	readErr       error
+	afterResponse func() error
 
 	closeOne sync.Once
 	done     chan struct{}
@@ -116,6 +122,47 @@ func (c *Client) Close() error {
 		_ = c.nc.Close()
 	})
 	return nil
+}
+
+// SendAfterResponse registers a writer that runs immediately after the
+// client-side handler's own response is flushed (the App engine uses it to
+// send the observe image as the attachment frame that follows the response).
+func (c *Client) SendAfterResponse(fn func() error) {
+	c.mu.Lock()
+	c.afterResponse = fn
+	c.mu.Unlock()
+}
+
+// takeAfterResponse claims the pending post-response writer.
+func (c *Client) takeAfterResponse() func() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	fn := c.afterResponse
+	c.afterResponse = nil
+	return fn
+}
+
+// SendAttachment writes one binary attachment frame on this client
+// connection.
+func (c *Client) SendAttachment(meta AttachmentMeta, data []byte) error {
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	return WriteAttachmentFrame(c.nc, meta, data, c.opt.Limits)
+}
+
+// Handle registers a handler for one daemon-initiated method, letting a
+// client answer daemon -> app requests (test and tooling use). Registering
+// an unknown method panics like Server.Handle.
+func (c *Client) Handle(method string, h ClientHandler) {
+	if _, ok := LookupMethod(method); !ok {
+		panic("hostipc: Handle for unknown method " + method)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.handlers == nil {
+		c.handlers = map[string]ClientHandler{}
+	}
+	c.handlers[method] = h
 }
 
 // Call performs one request and decodes the result into out.
@@ -232,8 +279,29 @@ func (c *Client) readLoop() {
 				c.opt.OnNotification(msg.Method, msg.Params)
 			}
 		case KindRequest:
-			// The daemon does not issue requests the CLI must answer in Phase 0.
-			_ = c.write(NewErrorResponse(msg.ID, errUnsupported(msg.Method)))
+			c.mu.Lock()
+			handler := c.handlers[msg.Method]
+			c.mu.Unlock()
+			if handler == nil {
+				_ = c.write(NewErrorResponse(msg.ID, errUnsupported(msg.Method)))
+				continue
+			}
+			go func(msg *Message) {
+				result, herr := handler(context.Background(), msg.Params)
+				if herr != nil {
+					_ = c.write(NewErrorResponse(msg.ID, herr))
+					return
+				}
+				response, rerr := NewResponse(msg.ID, result)
+				if rerr != nil {
+					_ = c.write(NewErrorResponse(msg.ID, errInternal(rerr.Error())))
+					return
+				}
+				_ = c.write(response)
+				if after := c.takeAfterResponse(); after != nil {
+					_ = after()
+				}
+			}(msg)
 		}
 	}
 }

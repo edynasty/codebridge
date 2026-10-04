@@ -159,6 +159,76 @@ const (
 	ComputerSuspendOnDisconnect = "disconnect"
 )
 
+// ComputerBrokerStore is the optional durable port for the Computer broker:
+// session creation, broker lifecycle events and terminal close. Like
+// ComputerStateStore it is deliberately separate so a test store that lacks
+// it makes the computer MCP tools answer unavailable instead of faking
+// persistence.
+type ComputerBrokerStore interface {
+	// ResolveSession returns the parent Session, creating it open under the
+	// caller class when missing.
+	ResolveSession(id, callerClass string) error
+	// CreateComputerSession creates the durable session (state starting,
+	// controller none) and journals computer.session.opened atomically.
+	CreateComputerSession(spec ComputerSessionSpec) (ComputerSessionRecord, error)
+	// GetComputerSession returns one durable session record.
+	GetComputerSession(id string) (ComputerSessionRecord, error)
+	// RecordComputerSessionEvent appends a broker lifecycle event.
+	RecordComputerSessionEvent(id string, kind string, payload string) error
+	// CloseComputerSession terminates the session conservatively and journals.
+	CloseComputerSession(id string) (ComputerSessionRecord, error)
+}
+
+// ComputerSessionSpec is the broker's creation input on the daemon port.
+type ComputerSessionSpec struct {
+	ID           string
+	SessionID    string
+	RunID        string
+	Target       string
+	CanObserve   bool
+	CanInput     bool
+	GrantedVerbs []string
+	AppSelectors []string
+	LeaseHolder  string
+	LeaseExpires time.Time
+}
+
+// ComputerSessionRecord is the durable ComputerSession projection exposed to
+// the broker. It carries the same fields as the report-path session snapshot
+// plus the broker-owned grants and lease.
+type ComputerSessionRecord struct {
+	ID                 string
+	SessionID          string
+	RunID              string
+	Target             string
+	State              string
+	ControllerKind     string
+	ControllerHolder   string
+	ControllerChannel  string
+	ControllerEpoch    int64
+	ArbiterInstance    string
+	GeometryGeneration int64
+	HumanHold          bool
+	CanObserve         bool
+	CanInput           bool
+	LeaseHolder        string
+	LeaseExpiresAt     time.Time
+	GrantedVerbs       []string
+	AppSelectors       []string
+	LastFrameID        string
+}
+
+// computerBrokerStore returns s as a ComputerBrokerStore, or nil.
+func computerBrokerStore(s Store) ComputerBrokerStore {
+	if s == nil {
+		return nil
+	}
+	if b, ok := s.(ComputerBrokerStore); ok {
+		return b
+	}
+	return nil
+}
+
 // computerStateStore returns s as a ComputerStateStore, or nil when the store
 // does not persist Computer state.
 func computerStateStore(s Store) ComputerStateStore {

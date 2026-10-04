@@ -123,13 +123,13 @@ Machine-readable table: `methods.json`. Directions:
 | `runtime.command` | app → daemon | app | `-32601 unsupported` (frozen, no fake no-op) |
 | `approval.decision` | app → daemon | app | `-32601 unsupported` |
 | `computer.state` | app → daemon | app | added in 1.1; store + capability gated (§10) |
-| `computer.describe` | **daemon → app** | app | `-32601 unsupported` |
-| `computer.targets` | **daemon → app** | app | `-32601 unsupported` |
-| `computer.open_session` | **daemon → app** | app | `-32601 unsupported` |
-| `computer.observe` | **daemon → app** | app | `-32601 unsupported` |
-| `computer.act` | **daemon → app** | app | `-32601 unsupported` |
-| `computer.control` | **daemon → app** | app | `-32601 unsupported` |
-| `computer.close_session` | **daemon → app** | app | `-32601 unsupported` |
+| `computer.describe` | **daemon → app** | app | `-32601 unsupported` (Phase 1 does not issue it) |
+| `computer.targets` | **daemon → app** | app | `-32601 unsupported` (Phase 1 does not issue it) |
+| `computer.open_session` | **daemon → app** | app | **implemented (Phase 1 LOCAL)** |
+| `computer.observe` | **daemon → app** | app | **implemented (Phase 1 LOCAL)**; the result references `attachment_id` and the image follows as a binary attachment frame |
+| `computer.act` | **daemon → app** | app | **implemented (Phase 1 LOCAL)**; the daemon exposes `move` and `wait` only and refuses other kinds `unsupported_action_kind` before the App |
+| `computer.control` | **daemon → app** | app | **implemented (Phase 1 LOCAL)**; `resume_agent` accepts a human actor only, the App refuses the model path with `human_hold` |
+| `computer.close_session` | **daemon → app** | app | **implemented (Phase 1 LOCAL)** |
 | `approval.present` | **daemon → app** | app | `-32601 unsupported` |
 | `approval.cancel` | **daemon → app** | app | `-32601 unsupported` |
 | `notify.post` | **daemon → app** (notification) | app | implemented (daemon sends) |
@@ -141,6 +141,20 @@ Authorization order for an inbound request: unknown method or non-`app_to_daemon
 A `diagnostics` or `harness` connection never receives `local_ui` or Computer powers: it can call
 `host.hello`, `host.health` and `host.native_host_smoke` only, and gets `-32601` for every method the
 daemon issues to the app.
+
+### 6.1 Computer operations (Phase 1 LOCAL)
+
+The daemon issues `computer.*` operation requests only on the single signature-verified app
+connection that owns `computer.state` reporting AND negotiated the `computer` capability
+(capability-only gating, additive inside 1.1: a peer that does not request `computer` never gets
+it, and an older daemon never advertises it). Binding operations to the reporting connection is
+deliberate: the daemon drives only a host whose engine it has an acknowledged reporting
+relationship with, and losing that connection suspends the durable projection.
+
+`computer.observe` results reference an image by `attachment_id`; the bytes follow immediately as
+one binary attachment frame (§2). The daemon's read loop accepts exactly one attachment after the
+response that armed it; an unsolicited attachment frame is still `-32600 invalid_request` and the
+connection closes.
 
 ## 7. `host.phase0_probe` (debug only)
 

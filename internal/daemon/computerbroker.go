@@ -1,0 +1,460 @@
+package daemon
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/edynasty/codebridge/internal/hostipc"
+)
+
+// Computer broker: the daemon-side Phase 1 LOCAL engine coordinator.
+//
+// Authority split (architecture §5.7, §11): the broker owns domain identity
+// (cmp_ ids), durable ComputerSession records, the policy gate and the
+// journal. The App's arbiter owns volatile control; the broker reconciles it
+// exclusively through the acknowledged computer.state path. The broker never
+// validates pointers, focus or protected surfaces: it forwards daemon -> app
+// operation requests over the single live signature-verified app connection
+// and maps the App's stable refusals onto MCP error categories.
+//
+// Exposure discipline: the MCP tools are registered only when the broker is
+// complete (durable store + engine connection policy + signed app). Verb
+// exposure starts at observe + move + wait; every other primitive stays
+// unsupported until its production path is accepted.
+
+// computerRequestTimeout bounds one daemon -> app operation request.
+const computerRequestTimeout = 20 * time.Second
+
+// computerLeaseDuration bounds an agent input lease; observe-only sessions
+// get no lease.
+const computerLeaseDuration = 60 * time.Second
+
+// ComputerPolicy is the configured policy gate for computer verbs.
+type ComputerPolicy string
+
+const (
+	// ComputerPolicyAsk is the default: the policy engine is not wired yet,
+	// so computer operations fail closed with approval_required.
+	ComputerPolicyAsk ComputerPolicy = "ask"
+	// ComputerPolicyAllow is the explicit local opt-in (flag -computer-policy
+	// allow): the durable boundary (peer-verified App + session + lease +
+	// per-event App validation) replaces the not-yet-built approval presenter.
+	ComputerPolicyAllow ComputerPolicy = "allow"
+)
+
+// computerError is the broker's stable failure for MCP tool surfaces.
+type computerError struct {
+	Category string // unavailable | permission_denied | approval_required | unsupported | invalid_state
+	Reason   string
+	Detail   string
+}
+
+func (e *computerError) Error() string {
+	if e.Detail == "" {
+		return "computer: " + e.Reason
+	}
+	return "computer: " + e.Reason + ": " + e.Detail
+}
+
+func computerErr(category, reason, detail string) *computerError {
+	return &computerError{Category: category, Reason: reason, Detail: detail}
+}
+
+// computerVerbAllowed reports whether a verb is exposed by this build.
+func computerVerbAllowed(verb string) bool {
+	switch verb {
+	case "computer.observe", "computer.input":
+		return true
+	default:
+		return false
+	}
+}
+
+// computerActionKindAllowed reports which action kinds the broker forwards.
+// Exposure sequencing: move + wait first; click/drag/scroll/type/keypress
+// stay refused until their production injection path is accepted live.
+func computerActionKindAllowed(kind string) bool {
+	switch kind {
+	case "move", "wait":
+		return true
+	default:
+		return false
+	}
+}
+
+// engineConn resolves the live connection the broker may drive: the
+// signature-verified app connection that owns computer.state reporting AND
+// negotiated the computer capability. Tying operations to the reporting
+// connection is deliberate: the daemon only drives a host whose engine it
+// has a bound, acknowledged reporting relationship with, and disconnect of
+// that connection suspends the durable projection (fail closed).
+func (d *Daemon) engineConn() *hostipc.Conn {
+	d.computerState.mu.Lock()
+	defer d.computerState.mu.Unlock()
+	if d.computerState.peer == nil {
+		return nil
+	}
+	conn := d.computerState.peer.conn()
+	if conn == nil {
+		return nil
+	}
+	if conn.Role() != hostipc.RoleApp || !conn.SignatureVerified() {
+		return nil
+	}
+	for _, cap := range conn.Capabilities() {
+		if cap == hostipc.CapComputer {
+			return conn
+		}
+	}
+	return nil
+}
+
+// computerReady reports why the broker is unavailable, or nil when ready.
+// The daemon TCC guard is a hard precondition: a daemon that holds any
+// Computer privilege (DAEMON_COMPUTER_TCC_MUST_BE_NONE) must never serve
+// Computer operations, whatever the configuration says.
+func (d *Daemon) computerReady() *computerError {
+	if d.GuardUnsafe() {
+		return computerErr("permission_denied", "daemon_tcc_unsafe",
+			"DAEMON_COMPUTER_TCC_MUST_BE_NONE violated: the daemon process holds a Computer privilege; remove it in System Settings")
+	}
+	if computerBrokerStore(d.cfg.Store) == nil {
+		return computerErr("unavailable", "store_unavailable", "the durable Computer store is not wired")
+	}
+	if d.cfg.ComputerPolicy != ComputerPolicyAllow {
+		return computerErr("approval_required", "policy_ask", "computer verbs default to ask; the approval presenter is not built yet; start the daemon with -computer-policy allow for the explicit local opt-in")
+	}
+	if d.engineConn() == nil {
+		return computerErr("unavailable", "engine_unavailable", "no signed CodeBridge.app engine connection with the computer capability")
+	}
+	return nil
+}
+
+// newComputerSessionID mints a cmp_ id.
+func newComputerSessionID() string {
+	var b [12]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("cmp_%d", time.Now().UnixNano())
+	}
+	return "cmp_" + hex.EncodeToString(b[:])
+}
+
+// startComputerSession is computer_start: policy gate -> durable creation ->
+// computer.open_session (engine session, controller none) -> optional agent
+// acquisition. The App reports the resulting volatile state through
+// computer.state; the broker returns the engine's authoritative session
+// snapshot from the operation result itself.
+func (d *Daemon) startComputerSession(
+	ctx context.Context,
+	callerClass string,
+	sessionID string,
+	targetDisplayID string,
+	input bool,
+	appSelectors []string,
+	idempotencyKey string,
+) (hostipc.ComputerSessionStateResult, *computerError) {
+	if err := d.computerReady(); err != nil {
+		return hostipc.ComputerSessionStateResult{}, err
+	}
+	if strings.TrimSpace(sessionID) == "" {
+		return hostipc.ComputerSessionStateResult{}, computerErr("invalid_state", "invalid_params", "session_id is required")
+	}
+	if strings.TrimSpace(idempotencyKey) == "" {
+		return hostipc.ComputerSessionStateResult{}, computerErr("invalid_state", "invalid_params", "idempotency_key is required")
+	}
+	store := computerBrokerStore(d.cfg.Store)
+
+	// Policy ceiling for caller classes: remote_ai through the tunnel is the
+	// production remote path (future); local_mcp is the Phase 1 local path.
+	// No caller class bypasses the gate.
+	verbs := []string{"computer.observe"}
+	if input {
+		verbs = append(verbs, "computer.input")
+	}
+
+	lease := hostipc.ComputerLease{Holder: "caller:" + callerClass, ExpiresAt: time.Now().Add(computerLeaseDuration).UTC().Format(time.RFC3339Nano)}
+	spec := ComputerSessionSpec{
+		ID:           newComputerSessionID(),
+		SessionID:    sessionID,
+		Target:       "display:" + targetDisplayID,
+		CanObserve:   true,
+		CanInput:     input,
+		GrantedVerbs: verbs,
+		AppSelectors: appSelectors,
+		LeaseHolder:  lease.Holder,
+		LeaseExpires: time.Now().Add(computerLeaseDuration),
+	}
+	if err := store.ResolveSession(sessionID, callerClass); err != nil {
+		return hostipc.ComputerSessionStateResult{}, computerErr("unavailable", "store_failure", err.Error())
+	}
+	created, err := store.CreateComputerSession(spec)
+	if err != nil {
+		return hostipc.ComputerSessionStateResult{}, computerErr("unavailable", "store_failure", err.Error())
+	}
+
+	conn := d.engineConn()
+	if conn == nil {
+		return hostipc.ComputerSessionStateResult{}, computerErr("unavailable", "engine_unavailable", "the engine connection disappeared")
+	}
+	params := hostipc.ComputerOpenSessionParams{
+		ComputerSessionID: created.ID,
+		SessionID:         sessionID,
+		TargetID:          targetDisplayID,
+		Grants: hostipc.ComputerGrant{
+			Verbs:        verbs,
+			AppSelectors: appSelectors,
+		},
+		Lease: &lease,
+	}
+	var result hostipc.ComputerSessionStateResult
+	if rerr := d.engineRequest(ctx, conn, hostipc.MethodComputerOpenSession, params, &result); rerr != nil {
+		// The engine refused: the durable session must not linger as
+		// "starting" forever; close it conservatively (journal-only, the
+		// App never saw it).
+		_, _ = store.CloseComputerSession(created.ID)
+		return hostipc.ComputerSessionStateResult{}, rerr
+	}
+	return result, nil
+}
+
+// observeComputer is computer_observe: engine frame + image attachment.
+// The frame metadata is journaled (metadata only, never pixels).
+func (d *Daemon) observeComputer(ctx context.Context, computerSessionID string) (hostipc.ComputerObserveResult, []byte, *computerError) {
+	if err := d.computerReady(); err != nil {
+		return hostipc.ComputerObserveResult{}, nil, err
+	}
+	if strings.TrimSpace(computerSessionID) == "" {
+		return hostipc.ComputerObserveResult{}, nil, computerErr("invalid_state", "invalid_params", "computer_session_id is required")
+	}
+	store := computerBrokerStore(d.cfg.Store)
+	record, err := store.GetComputerSession(computerSessionID)
+	if err != nil {
+		return hostipc.ComputerObserveResult{}, nil, computerErr("invalid_state", "unknown_session", "no such durable computer session")
+	}
+	if record.State == "closed" || record.State == "failed" {
+		return hostipc.ComputerObserveResult{}, nil, computerErr("invalid_state", "session_terminal", "session is "+record.State)
+	}
+	conn := d.engineConn()
+	if conn == nil {
+		return hostipc.ComputerObserveResult{}, nil, computerErr("unavailable", "engine_unavailable", "no engine connection")
+	}
+	var result hostipc.ComputerObserveResult
+	if rerr := d.engineRequest(ctx, conn, hostipc.MethodComputerObserve, hostipc.ComputerObserveParams{ComputerSessionID: computerSessionID}, &result); rerr != nil {
+		return hostipc.ComputerObserveResult{}, nil, rerr
+	}
+	image := conn.LatestAttachment()
+	var data []byte
+	if image != nil && image.ID == result.AttachmentID {
+		data = image.Data
+	} else if result.AttachmentID != "" {
+		return hostipc.ComputerObserveResult{}, nil, computerErr("unavailable", "attachment_missing", "the frame image attachment did not arrive")
+	}
+	payload := fmt.Sprintf(
+		`{"frame_id":%q,"geometry_generation":%d,"controller_epoch":%d,"display_id":%q,"width":%d,"height":%d,"bytes":%d}`,
+		result.FrameID, result.GeometryGeneration, result.ControllerEpoch, result.DisplayID,
+		int(result.Image.Width), int(result.Image.Height), len(data),
+	)
+	_ = store.RecordComputerSessionEvent(computerSessionID, "computer.observed", payload)
+	return result, data, nil
+}
+
+// actComputer is computer_action: forward the batch to the engine, map
+// refusals, journal a metadata-only action event.
+func (d *Daemon) actComputer(ctx context.Context, computerSessionID, frameID string, actions []hostipc.ComputerAction, observeAfter bool) (hostipc.ComputerActResult, []byte, *computerError) {
+	if err := d.computerReady(); err != nil {
+		return hostipc.ComputerActResult{}, nil, err
+	}
+	if strings.TrimSpace(computerSessionID) == "" || strings.TrimSpace(frameID) == "" || len(actions) == 0 {
+		return hostipc.ComputerActResult{}, nil, computerErr("invalid_state", "invalid_params", "computer_session_id, frame_id and at least one action are required")
+	}
+	for i, a := range actions {
+		if !computerActionKindAllowed(a.Kind) {
+			return hostipc.ComputerActResult{}, nil, computerErr("unsupported", "unsupported_action_kind",
+				fmt.Sprintf("action %d kind %q is not exposed in this build; exposed kinds: move, wait", i, a.Kind))
+		}
+	}
+	store := computerBrokerStore(d.cfg.Store)
+	record, err := store.GetComputerSession(computerSessionID)
+	if err != nil {
+		return hostipc.ComputerActResult{}, nil, computerErr("invalid_state", "unknown_session", "no such durable computer session")
+	}
+	if record.State == "closed" || record.State == "failed" {
+		return hostipc.ComputerActResult{}, nil, computerErr("invalid_state", "session_terminal", "session is "+record.State)
+	}
+	conn := d.engineConn()
+	if conn == nil {
+		return hostipc.ComputerActResult{}, nil, computerErr("unavailable", "engine_unavailable", "no engine connection")
+	}
+	var result hostipc.ComputerActResult
+	params := hostipc.ComputerActParams{
+		ComputerSessionID: computerSessionID,
+		FrameID:           frameID,
+		Actions:           actions,
+		ObserveAfter:      observeAfter,
+	}
+	if rerr := d.engineRequest(ctx, conn, hostipc.MethodComputerAct, params, &result); rerr != nil {
+		return hostipc.ComputerActResult{}, nil, rerr
+	}
+	accepted := 0
+	for _, r := range result.Results {
+		if r.Accepted {
+			accepted++
+		}
+	}
+	payload := fmt.Sprintf(
+		`{"frame_id":%q,"actions":%d,"accepted":%d,"first_refusal":%q}`,
+		frameID, len(result.Results), accepted, firstRefusal(result.Results),
+	)
+	_ = store.RecordComputerSessionEvent(computerSessionID, "computer.action", payload)
+	var image []byte
+	if result.Frame != nil && result.Frame.AttachmentID != "" {
+		if a := conn.LatestAttachment(); a != nil && a.ID == result.Frame.AttachmentID {
+			image = a.Data
+		}
+	}
+	return result, image, nil
+}
+
+// stopComputer is computer_stop: engine close (held-input release) then
+// durable terminal close.
+func (d *Daemon) stopComputer(ctx context.Context, computerSessionID string) (ComputerSessionRecord, *computerError) {
+	store := computerBrokerStore(d.cfg.Store)
+	if store == nil {
+		return ComputerSessionRecord{}, computerErr("unavailable", "store_unavailable", "the durable Computer store is not wired")
+	}
+	if _, err := store.GetComputerSession(computerSessionID); err != nil {
+		return ComputerSessionRecord{}, computerErr("invalid_state", "unknown_session", "no such durable computer session")
+	}
+	// Best-effort engine close: if the App is gone the durable close still
+	// happens and the projection was already suspended on disconnect.
+	if conn := d.engineConn(); conn != nil {
+		_ = d.engineRequest(ctx, conn, hostipc.MethodComputerCloseSession, hostipc.ComputerCloseSessionParams{ComputerSessionID: computerSessionID}, nil)
+	}
+	closed, cerr := store.CloseComputerSession(computerSessionID)
+	if cerr != nil {
+		return ComputerSessionRecord{}, computerErr("unavailable", "store_failure", cerr.Error())
+	}
+	return closed, nil
+}
+
+// statusComputer is computer_status: durable projection read + fresh
+// human-hold/epoch semantics. The read-model is diagnostics; the MCP result
+// reflects the durable record.
+func (d *Daemon) statusComputer(computerSessionID string) (ComputerSessionRecord, *computerError) {
+	store := computerBrokerStore(d.cfg.Store)
+	if store == nil {
+		return ComputerSessionRecord{}, computerErr("unavailable", "store_unavailable", "the durable Computer store is not wired")
+	}
+	record, err := store.GetComputerSession(computerSessionID)
+	if err != nil {
+		return ComputerSessionRecord{}, computerErr("invalid_state", "unknown_session", "no such durable computer session")
+	}
+	return record, nil
+}
+
+// acquireAgentControl is the model path into controller = agent: acquire
+// requires a fresh cited frame (frame_id from a prior observe) and is
+// forwarded only when the session is durable and not terminal. resume_agent
+// from the model path is refused here: only a human actor may leave human
+// hold, and that path is local UI only.
+func (d *Daemon) acquireAgentControl(ctx context.Context, computerSessionID, frameID string) (hostipc.ComputerSessionStateResult, *computerError) {
+	if err := d.computerReady(); err != nil {
+		return hostipc.ComputerSessionStateResult{}, err
+	}
+	if strings.TrimSpace(frameID) == "" {
+		return hostipc.ComputerSessionStateResult{}, computerErr("invalid_state", "invalid_params", "frame_id is required to acquire control")
+	}
+	store := computerBrokerStore(d.cfg.Store)
+	if _, err := store.GetComputerSession(computerSessionID); err != nil {
+		return hostipc.ComputerSessionStateResult{}, computerErr("invalid_state", "unknown_session", "no such durable computer session")
+	}
+	conn := d.engineConn()
+	if conn == nil {
+		return hostipc.ComputerSessionStateResult{}, computerErr("unavailable", "engine_unavailable", "no engine connection")
+	}
+	params := hostipc.ComputerControlParams{
+		ComputerSessionID: computerSessionID,
+		Op:                "acquire_agent",
+		Actor:             "agent",
+		FrameID:           frameID,
+	}
+	var result hostipc.ComputerSessionStateResult
+	if rerr := d.engineRequest(ctx, conn, hostipc.MethodComputerControl, params, &result); rerr != nil {
+		return hostipc.ComputerSessionStateResult{}, rerr
+	}
+	return result, nil
+}
+
+// engineRequest issues one daemon -> app request with the fixed timeout and
+// maps Host IPC errors onto the broker's stable MCP categories. It never
+// runs on the Host IPC reader goroutine.
+func (d *Daemon) engineRequest(ctx context.Context, conn *hostipc.Conn, method string, params any, out any) *computerError {
+	rctx, cancel := context.WithTimeout(ctx, computerRequestTimeout)
+	defer cancel()
+	rerr := conn.Request(rctx, method, params, out)
+	if rerr == nil {
+		return nil
+	}
+	d.log.Warn("computer engine request failed",
+		"method", method, "code", rerr.Code, "message", rerr.Message,
+		"reason", hostipc.ErrorReason(rerr))
+	reason := hostipc.ErrorReason(rerr)
+	switch rerr.Code {
+	case -32601:
+		return computerErr("unavailable", "engine_method_unsupported", "the App does not serve "+method)
+	case -32602:
+		return computerErr("invalid_state", orDefault(reason, "invalid_params"), rerr.Message)
+	case -32603:
+		return computerErr("unavailable", orDefault(reason, "engine_internal"), rerr.Message)
+	default:
+		category := mapEngineCategory(reason)
+		return computerErr(category, orDefault(reason, "engine_error"), rerr.Message)
+	}
+}
+
+// mapEngineCategory maps the App's stable refusal reasons onto MCP error
+// categories (provider-contracts.md §11).
+func mapEngineCategory(reason string) string {
+	switch reason {
+	case hostipc.ComputerReasonStaleFrame, hostipc.ComputerReasonFrameExpired:
+		return "invalid_state"
+	case hostipc.ComputerReasonControllerChanged, hostipc.ComputerReasonFocusChanged, hostipc.ComputerReasonGeometryChanged:
+		return "invalid_state"
+	case hostipc.ComputerReasonProtectedSurface, hostipc.ComputerReasonOutOfScope:
+		return "permission_denied"
+	case hostipc.ComputerReasonHumanHold:
+		return "invalid_state"
+	case hostipc.ComputerReasonNotActive, hostipc.ComputerReasonTerminalSession:
+		return "invalid_state"
+	case hostipc.ComputerReasonInputUnavailable, hostipc.ComputerReasonPermissionDenied, hostipc.ComputerReasonEnvironmentUnsafe:
+		return "permission_denied"
+	case hostipc.ComputerReasonEngineUnavailable, hostipc.ComputerReasonDisplayUnavailable:
+		return "unavailable"
+	case hostipc.ComputerReasonUnsupportedAction:
+		return "unsupported"
+	case hostipc.ComputerReasonInvalidParams:
+		return "invalid_state"
+	default:
+		return "invalid_state"
+	}
+}
+
+func orDefault(v, def string) string {
+	if strings.TrimSpace(v) == "" {
+		return def
+	}
+	return v
+}
+
+func firstRefusal(results []hostipc.ComputerActionResult) string {
+	for _, r := range results {
+		if !r.Accepted {
+			return r.Reason
+		}
+	}
+	return ""
+}

@@ -497,7 +497,7 @@ public final class HostIPCClient {
                 guard let response = try? JSONDecoder().decode(JSONRPCResponse.self, from: frame.payload) else {
                     continue
                 }
-                guard response.id == identifier else {
+                guard response.idKey == String(identifier) else {
                     continue
                 }
                 if let error = response.error {

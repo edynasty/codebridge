@@ -1,0 +1,45 @@
+{
+  "record": "phase1-local-engine-20261004",
+  "date": "2026-10-04",
+  "title": "Phase 1 LOCAL Computer Engine: implementation and isolated local E2E (fail-closed path)",
+  "environment": {
+    "topology": "isolated external launchd LaunchAgent (com.codebridge.e2e, scratch paths /tmp/cb-p1/e2e) + signed CodeBridge.app (Apple Development, Team HXAV5ALQQG, identifier com.codebridge.app) + local MCP client over the daemon's Unix-socket Streamable HTTP ingress",
+    "production_service_unchanged": true,
+    "note": "The production com.codebridge.daemon LaunchAgent and default paths were not touched; the E2E daemon ran on CODEBRIDGE_* overrides at scratch paths."
+  },
+  "executed": {
+    "go_tests": "go test ./... — 17 packages ok, including new internal/hostipc computerops wire tests (round trip, attachment ordering, unsolicited-attachment rejection, stable refusal strings), internal/runtime broker ops tests (creation/journal, close sticky, event append), internal/daemon broker integration tests (full open->observe->act->stop flow over a real Host IPC app connection, policy ask fail-closed, no-engine fail-closed, tools registered only with store). go test -race on hostipc/daemon/runtime ok.",
+    "swift_tests": "swift test — 94 tests passed (65 pre-existing + 29 new ActionModel/ProtectedSurfaces/AppScope/validator tests). swift build -c release PASS.",
+    "mcp_tools_list": "real tools/list over the ingress lists computer_start, computer_observe, computer_action, computer_status, computer_stop, health, ping",
+    "e2e_fail_closed": [
+      "computer_start -> broker resolves session, creates durable ComputerSession, sends computer.open_session over the signature-verified reporting connection; engine refuses with stable reason permission_denied (Screen Recording absent); broker closes the durable session; journal shows computer.session.opened + computer.session.closed",
+      "computer_observe unknown session -> invalid_state/unknown_session",
+      "computer_action with unexposed kind (type) -> unsupported/unsupported_action_kind refused in the daemon before the engine",
+      "computer_stop unknown session -> invalid_state/unknown_session",
+      "daemon TCC guard: run in a VS Code-inherited shell context the daemon read ax/input=true (responsibility inheritance, the recorded limitation) and the broker refused computer_start with permission_denied/daemon_tcc_unsafe; under launchd (outside the inherited chain) the guard read clean and the flow proceeded",
+      "engine connection loss (daemon restart) -> host_state reporting=0, environment unknown; app reconnects with a fresh arbiter instance and reset sequence 1"
+    ]
+  },
+  "engine_refusal_evidence": {
+    "app_stderr": "CodeBridge session: computer.open_session error screen recording permission denied or not determinable",
+    "daemon_log": "computer engine request failed method=computer.open_session code=-32603",
+    "mcp_result": "computer unavailable: permission_denied",
+    "classification": "LIVE_API PASS (fail-closed production path over the real MCP -> daemon -> Host IPC -> App engine chain)"
+  },
+  "blocker": {
+    "id": "PHASE_1_LOCAL_E2E_OBSERVE",
+    "reason": "CodeBridge.app lacks the Screen Recording TCC grant in this environment; the session opened by `tccutil reset All com.codebridge.app` (run at task start, before it was known the E2E would need the grant) plus no headless re-grant path. Accessibility and Input Monitoring are granted for the App subject.",
+    "required_human_action": "System Settings -> Privacy & Security -> Screen Recording -> enable CodeBridge (Phase1 E2E) [or the production CodeBridge.app], then re-run the E2E driver",
+    "impact": "Only observe (SCK capture) and the frame-dependent move path are blocked; every fail-closed path, the full Host IPC protocol surface, durable projection and journal are verified."
+  },
+  "incident_disclosure": [
+    "tccutil reset All com.codebridge.app was executed at task start (before the E2E plan existed) to probe baseline posture; it destroyed the Phase 0 Screen Recording grant. This is disclosed, not hidden.",
+    "An early isolated-daemon crash (nil-pointer in engineRequest error logging) was found by the E2E itself, fixed, and covered by the panic path now returning stable engine errors."
+  ],
+  "not_exercised": [
+    "real SCK capture through the production engine (blocked by the Screen grant above)",
+    "real pointer move injection (needs a frame)",
+    "live lock/unlock, live FUS (unchanged environment blocks)",
+    "REMOTE E2E (unchanged gate)"
+  ]
+}

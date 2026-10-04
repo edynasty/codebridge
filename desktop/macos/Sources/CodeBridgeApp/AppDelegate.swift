@@ -1,18 +1,38 @@
 import AppKit
+import CodeBridgeIPC
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBarController: MenuBarController?
-    private let hostStateReporter = HostStateReporter()
+    private let engine: ComputerEngine
+    private let hostStateReporter: HostStateReporter
+
+    override init() {
+        // One engine per App process: the volatile controller authority.
+        // The environment provider reads the shared passive observer's
+        // current environment (available/locked/...); the engine suspends
+        // sessions on unsafe transitions.
+        let observer = HostEnvironmentObserver.shared
+        engine = ComputerEngine(environmentProvider: {
+            observer.currentEnvironment()
+        })
+        hostStateReporter = HostStateReporter(engine: engine)
+        super.init()
+        observer.setSuspensionSink { [engine] reason in
+            engine.applyEnvironmentTransition(reason)
+        }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let controller = MenuBarController()
+        let controller = MenuBarController(engine: engine)
         controller.install()
         menuBarController = controller
 
-        // Passive Computer state reporting: the signed App publishes host safety state to the
-        // daemon on an authenticated persistent connection. It never requests a permission,
-        // installs a tap or injects input, and it fails closed (no Computer capability) when the
-        // daemon does not grant `computer_state`.
+        // Phase 1 LOCAL engine: the listen-only preemption tap and the
+        // daemon -> app computer.* handlers live on the same authenticated
+        // reporting connection. No permission is ever requested; the engine
+        // fails closed when the daemon does not negotiate the computer
+        // capability or the grants are absent.
+        engine.startMonitor()
         hostStateReporter.start()
 
         if CommandLine.arguments.contains("--phase0b-self-synthetic") {
@@ -25,7 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 do {
                     try Phase0BAcceptance.requestComputerPermission(arguments: CommandLine.arguments)
                 } catch {
-                    FileHandle.standardError.write(Data(("CodeBridge permission request: \(error)\n").utf8))
+                    FileHandle.standardError.write(Data("CodeBridge permission request: \(error)\n".utf8))
                     NSApplication.shared.terminate(nil)
                 }
             }
@@ -34,8 +54,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         // Close reporting first; EOF suspends the daemon's durable projection.
-        // No final-message delivery or native injection capability is assumed.
+        // The engine releases held input and drops every session.
         hostStateReporter.stop()
+        engine.handleConnectionLoss()
+        engine.stopMonitor()
         menuBarController?.shutdown()
     }
 

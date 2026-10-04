@@ -85,11 +85,11 @@ var methodTable = []MethodSpec{
 
 	{Name: MethodComputerDescribe, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: false},
 	{Name: MethodComputerTargets, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: false},
-	{Name: MethodComputerOpenSession, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: false},
-	{Name: MethodComputerObserve, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: false},
-	{Name: MethodComputerAct, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: false},
-	{Name: MethodComputerControl, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: false},
-	{Name: MethodComputerCloseSession, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: false},
+	{Name: MethodComputerOpenSession, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: true},
+	{Name: MethodComputerObserve, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: true},
+	{Name: MethodComputerAct, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: true},
+	{Name: MethodComputerControl, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: true},
+	{Name: MethodComputerCloseSession, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodApprovalPresent, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: false},
 	{Name: MethodApprovalCancel, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: false},
 

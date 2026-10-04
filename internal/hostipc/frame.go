@@ -221,3 +221,10 @@ func DecodeAttachmentMeta(payload []byte) (AttachmentMeta, error) {
 	}
 	return meta, nil
 }
+
+// Attachment is one decoded binary attachment with its meta.
+type Attachment struct {
+	ID       string
+	MIMEType string
+	Data     []byte
+}

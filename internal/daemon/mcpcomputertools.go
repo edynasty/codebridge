@@ -1,0 +1,369 @@
+package daemon
+
+import (
+	"context"
+	"encoding/base64"
+	"fmt"
+	"strings"
+
+	"github.com/edynasty/codebridge/internal/hostipc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// MCP Computer tools (Phase 1 LOCAL). Registration reflects reality: the
+// tools are registered only when the durable broker store is wired, so a
+// daemon without a store lists none rather than advertising dead entries.
+// The tool result carries either the success shape or an {error:{category,
+// reason}} object and IsError=true, so the model sees the refusal and can
+// self-correct. Verb exposure is observe + pointer move + wait only.
+
+type computerStartInput struct {
+	SessionID      string   `json:"session_id"`
+	TargetDisplay  string   `json:"target_display_id"`
+	Input          bool     `json:"input"`
+	AppSelectors   []string `json:"app_selectors,omitempty"`
+	IdempotencyKey string   `json:"idempotency_key"`
+}
+
+type computerControllerOutput struct {
+	Kind    string `json:"kind"`
+	Holder  string `json:"holder"`
+	Channel string `json:"channel"`
+	Epoch   int64  `json:"epoch"`
+}
+
+type computerSessionOutput struct {
+	ComputerSessionID        string                   `json:"computer_session_id"`
+	State                    string                   `json:"state"`
+	Controller               computerControllerOutput `json:"controller"`
+	FreshObservationRequired bool                     `json:"fresh_observation_required"`
+	HumanHold                bool                     `json:"human_hold,omitempty"`
+	ArbiterInstance          string                   `json:"arbiter_instance,omitempty"`
+	Error                    *computerErrorOutput     `json:"error,omitempty"`
+}
+
+type computerErrorOutput struct {
+	Category string `json:"category"`
+	Reason   string `json:"reason"`
+	Detail   string `json:"detail,omitempty"`
+}
+
+type computerObserveInput struct {
+	ComputerSessionID string `json:"computer_session_id"`
+}
+
+type computerFrameOutput struct {
+	FrameID            string   `json:"frame_id"`
+	DisplayID          string   `json:"display_id"`
+	ImageWidth         int      `json:"image_width"`
+	ImageHeight        int      `json:"image_height"`
+	LogicalWidth       int      `json:"logical_width"`
+	LogicalHeight      int      `json:"logical_height"`
+	ScaleFactor        float64  `json:"scale_factor"`
+	OriginX            float64  `json:"origin_x"`
+	OriginY            float64  `json:"origin_y"`
+	CapturedAt         string   `json:"captured_at"`
+	ArbiterInstance    string   `json:"arbiter_instance"`
+	ControllerEpoch    int64    `json:"controller_epoch"`
+	GeometryGeneration int64    `json:"geometry_generation"`
+	ExcludedWindows    []string `json:"excluded_windows"`
+}
+
+type computerCursorOutput struct {
+	Kind string  `json:"kind"`
+	X    float64 `json:"x"`
+	Y    float64 `json:"y"`
+}
+
+type computerObserveOutput struct {
+	ComputerSessionID string                 `json:"computer_session_id"`
+	Frame             *computerFrameOutput   `json:"frame,omitempty"`
+	Cursors           []computerCursorOutput `json:"cursors,omitempty"`
+	Error             *computerErrorOutput   `json:"error,omitempty"`
+}
+
+type computerActionInput struct {
+	ComputerSessionID string               `json:"computer_session_id"`
+	FrameID           string               `json:"frame_id"`
+	ObserveAfter      bool                 `json:"observe_after,omitempty"`
+	Actions           []computerActionWire `json:"actions"`
+}
+
+type computerActionWire struct {
+	Kind       string   `json:"kind"`
+	X          *float64 `json:"x,omitempty"`
+	Y          *float64 `json:"y,omitempty"`
+	Button     string   `json:"button,omitempty"`
+	FromX      *float64 `json:"from_x,omitempty"`
+	FromY      *float64 `json:"from_y,omitempty"`
+	ToX        *float64 `json:"to_x,omitempty"`
+	ToY        *float64 `json:"to_y,omitempty"`
+	DeltaX     *int64   `json:"dx,omitempty"`
+	DeltaY     *int64   `json:"dy,omitempty"`
+	Text       string   `json:"text,omitempty"`
+	Keys       []string `json:"keys,omitempty"`
+	DurationMS *int64   `json:"duration_ms,omitempty"`
+}
+
+type computerActionResultOutput struct {
+	Index        int    `json:"index"`
+	Kind         string `json:"kind"`
+	Accepted     bool   `json:"accepted"`
+	Reason       string `json:"reason,omitempty"`
+	Detail       string `json:"detail,omitempty"`
+	EventsPosted int    `json:"events_posted,omitempty"`
+}
+
+type computerActionOutput struct {
+	ComputerSessionID string                       `json:"computer_session_id"`
+	FrameID           string                       `json:"frame_id,omitempty"`
+	Results           []computerActionResultOutput `json:"results"`
+	Frame             *computerFrameOutput         `json:"frame,omitempty"`
+	Error             *computerErrorOutput         `json:"error,omitempty"`
+}
+
+type computerStatusInput struct {
+	ComputerSessionID string `json:"computer_session_id"`
+}
+
+type computerStatusOutput struct {
+	ComputerSessionID        string                   `json:"computer_session_id"`
+	State                    string                   `json:"state"`
+	Controller               computerControllerOutput `json:"controller"`
+	FreshObservationRequired bool                     `json:"fresh_observation_required"`
+	HumanHold                bool                     `json:"human_hold,omitempty"`
+	Error                    *computerErrorOutput     `json:"error,omitempty"`
+}
+
+type computerStopInput struct {
+	ComputerSessionID string `json:"computer_session_id"`
+	IdempotencyKey    string `json:"idempotency_key"`
+}
+
+type computerStopOutput struct {
+	ComputerSessionID        string                   `json:"computer_session_id"`
+	State                    string                   `json:"state"`
+	Controller               computerControllerOutput `json:"controller"`
+	FreshObservationRequired bool                     `json:"fresh_observation_required"`
+	Error                    *computerErrorOutput     `json:"error,omitempty"`
+}
+
+// registerComputerTools installs the Phase 1 LOCAL Computer MCP tools.
+func (d *Daemon) registerComputerTools(s *mcp.Server, class CallerClass) {
+	if computerBrokerStore(d.cfg.Store) == nil {
+		return
+	}
+	d.registerComputerStart(s, class)
+	d.registerComputerObserve(s, class)
+	d.registerComputerAction(s, class)
+	d.registerComputerStatus(s, class)
+	d.registerComputerStop(s, class)
+}
+
+// toolErrorResult renders a broker refusal as a model-visible error result:
+// the typed output is produced by the generic wrapper with the error struct
+// embedded, and IsError is set so the model can self-correct.
+func toolErrorResult[Out any](err *computerError) (*mcp.CallToolResult, Out, error) {
+	var zero Out
+	msg := fmt.Sprintf("computer error %s: %s", err.Category, err.Reason)
+	if err.Detail != "" {
+		msg += " (" + err.Detail + ")"
+	}
+	return &mcp.CallToolResult{
+		Content: []mcp.Content{&mcp.TextContent{Text: msg}},
+		IsError: true,
+	}, zero, fmt.Errorf("computer %s: %s", err.Category, err.Reason)
+}
+
+func sessionOutput(r hostipc.ComputerSessionStateResult, freshRequired bool) computerSessionOutput {
+	return computerSessionOutput{
+		ComputerSessionID:        r.ComputerSessionID,
+		State:                    r.State,
+		Controller:               computerControllerOutput{Kind: r.Controller, Holder: "engine", Channel: controllerChannel(r.Controller), Epoch: r.ControllerEpoch},
+		FreshObservationRequired: freshRequired,
+		HumanHold:                r.HumanHold,
+		ArbiterInstance:          r.ArbiterInstance,
+	}
+}
+
+func recordOutput(r ComputerSessionRecord) computerSessionOutput {
+	return computerSessionOutput{
+		ComputerSessionID:        r.ID,
+		State:                    r.State,
+		Controller:               computerControllerOutput{Kind: r.ControllerKind, Holder: r.ControllerHolder, Channel: r.ControllerChannel, Epoch: r.ControllerEpoch},
+		FreshObservationRequired: r.State != "active" || r.ControllerKind != "agent",
+		HumanHold:                r.HumanHold,
+	}
+}
+
+func controllerChannel(kind string) string {
+	if kind == "human" {
+		return "local"
+	}
+	return "none"
+}
+
+func frameOutput(f *hostipc.ComputerObserveResult) *computerFrameOutput {
+	if f == nil {
+		return nil
+	}
+	w, h := 0, 0
+	if f.Image != nil {
+		w, h = f.Image.Width, f.Image.Height
+	}
+	return &computerFrameOutput{
+		FrameID:            f.FrameID,
+		DisplayID:          f.DisplayID,
+		ImageWidth:         w,
+		ImageHeight:        h,
+		LogicalWidth:       int(f.LogicalWidth),
+		LogicalHeight:      int(f.LogicalHeight),
+		ScaleFactor:        f.ScaleFactor,
+		OriginX:            f.OriginX,
+		OriginY:            f.OriginY,
+		CapturedAt:         f.CapturedAt,
+		ArbiterInstance:    f.ArbiterInstance,
+		ControllerEpoch:    f.ControllerEpoch,
+		GeometryGeneration: f.GeometryGeneration,
+		ExcludedWindows:    f.ExcludedWindows,
+	}
+}
+
+func (d *Daemon) registerComputerStart(s *mcp.Server, class CallerClass) {
+	tool := &mcp.Tool{
+		Name: "computer_start",
+		Description: "Open a ComputerSession on the real display, driven through CodeBridge.app. " +
+			"The session starts with controller none; observe and then acquire control are required before any input. " +
+			"Phase 1 local engine exposes observe and safe pointer movement only.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), OpenWorldHint: new(false)},
+	}
+	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in computerStartInput) (*mcp.CallToolResult, computerSessionOutput, error) {
+		display := strings.TrimSpace(in.TargetDisplay)
+		if display == "" {
+			display = "main"
+		}
+		result, cerr := d.startComputerSession(ctx, string(class), strings.TrimSpace(in.SessionID), display, in.Input, in.AppSelectors, strings.TrimSpace(in.IdempotencyKey))
+		if cerr != nil {
+			return toolErrorResult[computerSessionOutput](cerr)
+		}
+		return nil, sessionOutput(result, true), nil
+	})
+}
+
+func (d *Daemon) registerComputerObserve(s *mcp.Server, _ CallerClass) {
+	tool := &mcp.Tool{
+		Name: "computer_observe",
+		Description: "Capture one fresh frame of the display bound to the ComputerSession. " +
+			"Returns the image plus frame metadata (frame_id, geometry, epoch) that computer_action must cite.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)},
+	}
+	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in computerObserveInput) (*mcp.CallToolResult, computerObserveOutput, error) {
+		frame, image, cerr := d.observeComputer(ctx, strings.TrimSpace(in.ComputerSessionID))
+		if cerr != nil {
+			return toolErrorResult[computerObserveOutput](cerr)
+		}
+		out := computerObserveOutput{
+			ComputerSessionID: in.ComputerSessionID,
+			Frame:             frameOutput(&frame),
+		}
+		for _, c := range frame.Cursors {
+			out.Cursors = append(out.Cursors, computerCursorOutput{Kind: c.Kind, X: c.X, Y: c.Y})
+		}
+		var result *mcp.CallToolResult
+		if len(image) > 0 && frame.Image != nil {
+			result = &mcp.CallToolResult{Content: []mcp.Content{
+				&mcp.ImageContent{Data: []byte(base64.StdEncoding.EncodeToString(image)), MIMEType: frame.Image.MIME},
+			}}
+		}
+		return result, out, nil
+	})
+}
+
+func (d *Daemon) registerComputerAction(s *mcp.Server, _ CallerClass) {
+	tool := &mcp.Tool{
+		Name: "computer_action",
+		Description: "Execute an ordered input batch against the cited frame through CodeBridge.app. " +
+			"Every action is revalidated per event (frame freshness, controller epoch, geometry, scope, protected surfaces) " +
+			"inside the App before injection; the batch stops at the first refusal. Exposed kinds: move, wait.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), OpenWorldHint: new(false)},
+	}
+	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in computerActionInput) (*mcp.CallToolResult, computerActionOutput, error) {
+		if len(in.Actions) == 0 {
+			return toolErrorResult[computerActionOutput](computerErr("invalid_state", "invalid_params", "at least one action is required"))
+		}
+		actions := make([]hostipc.ComputerAction, 0, len(in.Actions))
+		for _, a := range in.Actions {
+			actions = append(actions, hostipc.ComputerAction{
+				Kind: a.Kind, X: a.X, Y: a.Y, Button: a.Button,
+				FromX: a.FromX, FromY: a.FromY, ToX: a.ToX, ToY: a.ToY,
+				DeltaX: a.DeltaX, DeltaY: a.DeltaY, Text: a.Text, Keys: a.Keys,
+				DurationMS: a.DurationMS,
+			})
+		}
+		result, image, cerr := d.actComputer(ctx, strings.TrimSpace(in.ComputerSessionID), strings.TrimSpace(in.FrameID), actions, in.ObserveAfter)
+		if cerr != nil {
+			return toolErrorResult[computerActionOutput](cerr)
+		}
+		out := computerActionOutput{
+			ComputerSessionID: in.ComputerSessionID,
+			FrameID:           in.FrameID,
+			Results:           make([]computerActionResultOutput, 0, len(result.Results)),
+			Frame:             frameOutput(result.Frame),
+		}
+		for _, r := range result.Results {
+			out.Results = append(out.Results, computerActionResultOutput{
+				Index: r.Index, Kind: r.Kind, Accepted: r.Accepted,
+				Reason: r.Reason, Detail: r.Detail, EventsPosted: r.EventsPosted,
+			})
+		}
+		var res *mcp.CallToolResult
+		if len(image) > 0 && result.Frame != nil && result.Frame.Image != nil {
+			res = &mcp.CallToolResult{Content: []mcp.Content{
+				&mcp.ImageContent{Data: []byte(base64.StdEncoding.EncodeToString(image)), MIMEType: result.Frame.Image.MIME},
+			}}
+		}
+		return res, out, nil
+	})
+}
+
+func (d *Daemon) registerComputerStatus(s *mcp.Server, _ CallerClass) {
+	tool := &mcp.Tool{
+		Name:        "computer_status",
+		Description: "Read the durable ComputerSession projection: state, controller, epoch, human hold.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)},
+	}
+	mcp.AddTool(s, tool, func(_ context.Context, _ *mcp.CallToolRequest, in computerStatusInput) (*mcp.CallToolResult, computerStatusOutput, error) {
+		record, cerr := d.statusComputer(strings.TrimSpace(in.ComputerSessionID))
+		if cerr != nil {
+			return toolErrorResult[computerStatusOutput](cerr)
+		}
+		return nil, computerStatusOutput{
+			ComputerSessionID:        record.ID,
+			State:                    record.State,
+			Controller:               computerControllerOutput{Kind: record.ControllerKind, Holder: record.ControllerHolder, Channel: record.ControllerChannel, Epoch: record.ControllerEpoch},
+			FreshObservationRequired: record.State != "active" || record.ControllerKind != "agent",
+			HumanHold:                record.HumanHold,
+		}, nil
+	})
+}
+
+func (d *Daemon) registerComputerStop(s *mcp.Server, _ CallerClass) {
+	tool := &mcp.Tool{
+		Name:        "computer_stop",
+		Description: "Close the ComputerSession: the App releases any held input and the durable session goes terminal (controller none).",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), OpenWorldHint: new(false)},
+	}
+	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in computerStopInput) (*mcp.CallToolResult, computerStopOutput, error) {
+		record, cerr := d.stopComputer(ctx, strings.TrimSpace(in.ComputerSessionID))
+		if cerr != nil {
+			return toolErrorResult[computerStopOutput](cerr)
+		}
+		out := computerStopOutput{
+			ComputerSessionID:        record.ID,
+			State:                    record.State,
+			Controller:               computerControllerOutput{Kind: record.ControllerKind, Holder: record.ControllerHolder, Channel: record.ControllerChannel, Epoch: record.ControllerEpoch},
+			FreshObservationRequired: true,
+		}
+		return nil, out, nil
+	})
+}

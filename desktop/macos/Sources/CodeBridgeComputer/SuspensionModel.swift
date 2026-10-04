@@ -166,6 +166,13 @@ public final class ComputerSuspensionModel {
         return validate(frameID: stamp.frameID, now: stamp.capturedAt)
     }
 
+    /// Returns the recorded stamp for a frame id, without validation. The
+    /// production engine uses this to rebuild the cited frame's geometry; all
+    /// validity conditions are re-checked by the caller at use time.
+    public func recordedStamp(frameID: String) -> FrameStamp? {
+        frames[frameID]
+    }
+
     public func validate(frameID: String, now: TimeInterval) -> FrameValidation {
         guard let stamp = frames[frameID] else { return .unknownFrame }
         guard stamp.arbiterInstance == arbiterInstance else { return .arbiterRestarted }

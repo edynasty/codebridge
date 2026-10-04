@@ -32,7 +32,12 @@ func (d *Daemon) ComputerTCCBoundaryCheck() *ComputerTCCGuardState {
 }
 
 // GuardUnsafe reports whether the daemon must fail closed right now.
+// guardAllowForTests lets unit tests bypass the check when the test process
+// runs in a TCC-inheriting developer-shell context; production never sets it.
 func (d *Daemon) GuardUnsafe() bool {
+	if d.guardAllowForTests {
+		return false
+	}
 	if g := d.ComputerTCCBoundaryCheck(); g != nil && !g.Safe {
 		return true
 	}

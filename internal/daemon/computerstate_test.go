@@ -44,6 +44,8 @@ func (p *fakePeer) capabilities() []hostipc.Capability {
 	return p.caps
 }
 
+func (p *fakePeer) conn() *hostipc.Conn { return nil }
+
 func appPeer() *fakePeer {
 	return &fakePeer{
 		roleValue: hostipc.RoleApp, signed: true, minorValue: computerStateMinMinor,

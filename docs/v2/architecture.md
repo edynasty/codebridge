@@ -1,6 +1,6 @@
 # CodeBridge V2 Architecture
 
-Status: **ARCHITECTURE FROZEN — 2026-10-02; amended 2026-10-03 (F2 external-daemon install) and 2026-10-04 (Computer state reporting, two-class input trust). Phase 0 local gates PASS; external gates BLOCKED; Phase 1 NOT READY.**
+Status: **ARCHITECTURE FROZEN — 2026-10-02; amended 2026-10-03 (F2 external-daemon install) and 2026-10-04 (Computer state reporting, two-class input trust; Phase 1 LOCAL engine implemented). Phase 0 local gates PASS; external gates BLOCKED; Phase 1 LOCAL ENGINE IMPLEMENTED — observe blocked on a human-only Screen Recording grant, see [Phase 1 engine evidence](evidence/phase1-local-engine-20261004.json).**
 
 Code baseline: `d251a3c Build durable runtime and harness session foundation`. Document baseline: `8bcc5ba Define CodeBridge V2 architecture and migration plan`.
 
@@ -407,8 +407,8 @@ Dependency rules:
 
 ### 11.1 Components
 
-- **Computer broker** (daemon): ComputerSession records, policy binding, MCP tools, journaling.
-- **Computer engine** (CodeBridge.app): ScreenCaptureKit capture, CGEvent injection, Accessibility queries and the **InputArbiter**. The engine is the only component that posts input events.
+- **Computer broker** (daemon): ComputerSession records, policy binding, MCP tools, journaling. **Implemented (2026-10-04)**: `computer_start/observe/action/status/stop` MCP tools over the real ingress, daemon-issued `computer.open_session/observe/act/control/close_session` Host IPC requests on the signature-verified reporting connection, a fail-closed policy gate (`-computer-policy allow` is the explicit local opt-in; default `ask` refuses until the approval presenter exists), the TCC guard as a hard broker precondition, and durable session lifecycle + journal.
+- **Computer engine** (CodeBridge.app): ScreenCaptureKit capture, CGEvent injection, Accessibility queries and the **InputArbiter**. The engine is the only component that posts input events. **Implemented (2026-10-04)**: production `ComputerEngine` (sessions over the promoted `ComputerSuspensionModel`, per-event `ActionValidator` revalidation, protected-surface and scope checks), production listen-only `TapMonitor` preemption (TWO_CLASS_INPUT_TRUST_MODEL), serialized `CGEventInjector` with held-input cleanup, `ScreenCapture` (SCK stills, own windows excluded), `ScreenGeometry` (display topology + geometry generation), and a full-duplex `HostIPCSession` serving daemon→app requests on the reporting connection. Action exposure is `move` + `wait` only; click/drag/scroll/type/keypress are refused `unsupported_action_kind` by the daemon until their live injection acceptance lands. Live capture/move execution is blocked on the App's Screen Recording grant ([evidence](evidence/phase1-local-engine-20261004.json)).
 
 ### 11.2 Targets
 

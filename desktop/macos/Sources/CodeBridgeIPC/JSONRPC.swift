@@ -63,15 +63,26 @@ public struct JSONRPCRequest: Codable, Equatable, Sendable {
 
 public struct JSONRPCResponse: Codable, Equatable, Sendable {
     public var jsonrpc: String
-    public var id: Int?
+    /// The request id: JSON-RPC allows string or number. The daemon's
+    /// reverse requests use string ids ("d-N"); app requests use numbers.
+    public var id: JSONValue?
     public var result: JSONValue?
     public var error: JSONRPCError?
 
-    public init(id: Int?, result: JSONValue? = nil, error: JSONRPCError? = nil) {
+    public init(id: JSONValue?, result: JSONValue? = nil, error: JSONRPCError? = nil) {
         self.jsonrpc = "2.0"
         self.id = id
         self.result = result
         self.error = error
+    }
+
+    /// Canonical correlation key for this response's id.
+    public var idKey: String? {
+        switch id {
+        case .int(let n): return String(n)
+        case .string(let s): return s
+        default: return nil
+        }
     }
 
     /// Lenient decoding: unknown fields are ignored (additive minor changes) and a missing
@@ -79,7 +90,7 @@ public struct JSONRPCResponse: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.jsonrpc = (try? container.decodeIfPresent(String.self, forKey: .jsonrpc)) ?? "2.0"
-        self.id = try? container.decodeIfPresent(Int.self, forKey: .id)
+        self.id = try? container.decodeIfPresent(JSONValue.self, forKey: .id)
         self.result = try? container.decodeIfPresent(JSONValue.self, forKey: .result)
         self.error = try? container.decodeIfPresent(JSONRPCError.self, forKey: .error)
     }

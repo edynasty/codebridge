@@ -10,12 +10,56 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let statusItem: NSStatusItem
     private let installer = DaemonInstaller.shared
     private let worker = DispatchQueue(label: "com.codebridge.app.worker", qos: .userInitiated)
+    private weak var engine: ComputerEngine?
+
+    /// The engine is optional so diagnostics builds without a Computer engine
+    /// still get the menu (emergency stop simply reports no session).
+    convenience init(engine: ComputerEngine? = nil) {
+        self.init()
+        self.engine = engine
+    }
 
     override init() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
         statusItem.button?.title = "CB"
         statusItem.menu = buildMenu()
+    }
+
+    /// Human-originated emergency stop: agent input is dropped immediately,
+    /// held input released and every session goes to human hold. Resume is a
+    /// separate explicit human action (never automatic).
+    @objc private func emergencyStop() {
+        engine?.emergencyStop()
+        alert(
+            title: "CodeBridge Computer stopped",
+            message: "Agent input has been dropped and held buttons/keys released. Every session is on human hold; resuming agent control requires an explicit human action."
+        )
+    }
+
+    @objc private func showEngineStatus() {
+        guard let engine else {
+            alert(title: "No Computer engine", message: "This build has no engine wired.")
+            return
+        }
+        let ids = engine.sessionIDs
+        guard !ids.isEmpty else {
+            alert(title: "No Computer sessions", message: "No engine sessions are open.")
+            return
+        }
+        let lines = ids.compactMap { id -> String? in
+            guard let snapshot = engine.snapshot(for: id) else { return nil }
+            return "\(id): state=\(snapshot.state.rawValue) controller=\(snapshot.controller.rawValue) "
+                + "epoch=\(snapshot.controller_epoch) human_hold=\(snapshot.human_hold)"
+        }
+        alert(title: "Computer sessions", message: lines.joined(separator: "\n"))
+    }
+
+    private func alert(title: String, message: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.runModal()
     }
 
     func shutdown() {
@@ -33,6 +77,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
 
+        let emergency = NSMenuItem(title: "Computer: EMERGENCY STOP (drop agent input)", action: #selector(emergencyStop), keyEquivalent: "\u{1b}")
+        emergency.keyEquivalentModifierMask = [.command, .shift]
+        menu.addItem(emergency)
+        menu.addItem(withTitle: "Computer: sessions + status", action: #selector(showEngineStatus), keyEquivalent: "")
+        menu.addItem(NSMenuItem.separator())
         menu.addItem(withTitle: "Host IPC: handshake as app", action: #selector(handshakeAsApp), keyEquivalent: "")
         menu.addItem(withTitle: "Host IPC: handshake as diagnostics", action: #selector(handshakeAsDiagnostics), keyEquivalent: "")
         menu.addItem(NSMenuItem.separator())

@@ -72,6 +72,10 @@ type Config struct {
 
 	// WidgetSpike registers the opt-in Phase 0 widget/approval spike tools.
 	WidgetSpike bool
+	// ComputerPolicy is the Phase 1 local policy gate for computer verbs:
+	// "ask" (default, fails closed until the approval presenter exists) or
+	// "allow" (explicit local opt-in; the local E2E path).
+	ComputerPolicy ComputerPolicy
 
 	// Phase0Debug enables fixed harness and same-process native diagnostics.
 	Phase0Debug bool
@@ -141,11 +145,12 @@ func DefaultConfig() Config {
 		// Minor 1 is the Host IPC version that defines the acknowledged
 		// computer.state reporting path; the daemon must negotiate it for the
 		// App to be able to report.
-		ProtocolMinor: hostipc.DefaultProtocolMinor,
-		PingCommand:   []string{"/usr/bin/printf", "codebridge-native-host"},
-		SmokeTimeout:  10 * time.Second,
-		ProbeTimeout:  60 * time.Second,
-		ShutdownGrace: 5 * time.Second,
+		ProtocolMinor:  hostipc.DefaultProtocolMinor,
+		ComputerPolicy: ComputerPolicyAsk,
+		PingCommand:    []string{"/usr/bin/printf", "codebridge-native-host"},
+		SmokeTimeout:   10 * time.Second,
+		ProbeTimeout:   60 * time.Second,
+		ShutdownGrace:  5 * time.Second,
 		Tunnel: TunnelConfig{
 			Enabled:           true,
 			Subcommand:        "run",
@@ -170,6 +175,7 @@ func (c *Config) RegisterFlags(fs *flag.FlagSet) {
 	fs.StringVar(&c.HostSocket, "host-socket", c.HostSocket, "Host IPC Unix socket for CodeBridge.app")
 	fs.StringVar(&c.LogFile, "log", c.LogFile, "log file path (empty logs to stderr only)")
 	fs.IntVar(&c.ProtocolMinor, "protocol-minor", c.ProtocolMinor, "Host IPC protocol minor version")
+	fs.StringVar((*string)(&c.ComputerPolicy), "computer-policy", string(c.ComputerPolicy), "Computer verb policy gate: ask (default, fail closed) or allow (explicit local opt-in)")
 	fs.StringVar(&c.AppTeamID, "app-team-id", c.AppTeamID, "Apple Team ID required of an app-role peer (empty refuses the app role)")
 	fs.StringVar(&c.AppBundleID, "app-bundle-id", c.AppBundleID, "bundle identifier required of an app-role peer (empty refuses the app role)")
 	fs.BoolVar(&c.Tunnel.Enabled, "tunnel", c.Tunnel.Enabled, "supervise tunnel-client")
@@ -279,6 +285,9 @@ func (c *Config) Validate() error {
 	}
 	if len(c.PingCommand) == 0 {
 		return errors.New("daemon: ping command must not be empty")
+	}
+	if c.ComputerPolicy != ComputerPolicyAsk && c.ComputerPolicy != ComputerPolicyAllow {
+		return fmt.Errorf("daemon: computer policy must be ask or allow, got %q", c.ComputerPolicy)
 	}
 	if c.ProtocolMinor < 0 {
 		return errors.New("daemon: protocol minor must not be negative")

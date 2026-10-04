@@ -191,3 +191,90 @@ func toJournalEvents(events []runtime.Event) []JournalEvent {
 	}
 	return out
 }
+
+// --- Computer broker port ---
+
+// ResolveSession adapts the session resolution onto runtime.
+func (a *runtimeStoreAdapter) ResolveSession(id, callerClass string) error {
+	_, err := a.store.ResolveSession(id, callerClass)
+	return err
+}
+
+// CreateComputerSession adapts the daemon port onto runtime.
+func (a *runtimeStoreAdapter) CreateComputerSession(spec ComputerSessionSpec) (ComputerSessionRecord, error) {
+	verbs := make([]runtime.Verb, 0, len(spec.GrantedVerbs))
+	for _, v := range spec.GrantedVerbs {
+		verbs = append(verbs, runtime.Verb(v))
+	}
+	created, err := a.store.CreateComputerSession(runtime.ComputerSessionSpec{
+		ID:           spec.ID,
+		SessionID:    spec.SessionID,
+		RunID:        spec.RunID,
+		Target:       spec.Target,
+		CanObserve:   spec.CanObserve,
+		CanInput:     spec.CanInput,
+		GrantedVerbs: verbs,
+		AppSelectors: spec.AppSelectors,
+		LeaseHolder:  spec.LeaseHolder,
+		LeaseExpires: spec.LeaseExpires,
+	})
+	if err != nil {
+		return ComputerSessionRecord{}, err
+	}
+	return toComputerSessionRecord(created), nil
+}
+
+// GetComputerSession adapts the read path.
+func (a *runtimeStoreAdapter) GetComputerSession(id string) (ComputerSessionRecord, error) {
+	c, err := a.store.GetComputerSession(id)
+	if err != nil {
+		return ComputerSessionRecord{}, err
+	}
+	return toComputerSessionRecord(*c), nil
+}
+
+// RecordComputerSessionEvent adapts the journal append.
+func (a *runtimeStoreAdapter) RecordComputerSessionEvent(id string, kind string, payload string) error {
+	return a.store.RecordComputerSessionEvent(id, runtime.ComputerSessionEventKind(kind), payload)
+}
+
+// CloseComputerSession adapts the terminal close.
+func (a *runtimeStoreAdapter) CloseComputerSession(id string) (ComputerSessionRecord, error) {
+	c, err := a.store.CloseComputerSession(id)
+	if err != nil {
+		return ComputerSessionRecord{}, err
+	}
+	return toComputerSessionRecord(c), nil
+}
+
+func toComputerSessionRecord(c runtime.ComputerSession) ComputerSessionRecord {
+	return ComputerSessionRecord{
+		ID:                 c.ID,
+		SessionID:          c.SessionID,
+		RunID:              c.RunID,
+		Target:             c.Target,
+		State:              string(c.State),
+		ControllerKind:     string(c.Controller.Kind),
+		ControllerHolder:   c.Controller.Holder,
+		ControllerChannel:  string(c.Controller.Channel),
+		ControllerEpoch:    c.ControllerEpoch,
+		ArbiterInstance:    c.ArbiterInstance,
+		GeometryGeneration: c.GeometryGeneration,
+		HumanHold:          c.HumanHold,
+		CanObserve:         c.CanObserve,
+		CanInput:           c.CanInput,
+		LeaseHolder:        c.LeaseHolder,
+		LeaseExpiresAt:     c.LeaseExpiresAt,
+		GrantedVerbs:       verbsToStrings(c.GrantedVerbs),
+		AppSelectors:       c.AppSelectors,
+		LastFrameID:        c.LastFrameID,
+	}
+}
+
+func verbsToStrings(verbs []runtime.Verb) []string {
+	out := make([]string, 0, len(verbs))
+	for _, v := range verbs {
+		out = append(out, string(v))
+	}
+	return out
+}

@@ -218,7 +218,7 @@ Agent:     resume=true   history=true  reattach=true  approval_routing=false
 
 Unsupported high-impact capabilities fail explicitly; they never silently downgrade.
 
-The Computer row states the declared Phase 1 contract, not current availability: in this checkpoint the engine declares only `state_report` (the narrow `computer.state` path), and `observe` / `input` / `act` remain unavailable (fail closed) until Phase 1 implements them.
+Current availability (2026-10-04, Phase 1 LOCAL engine): the engine serves `computer.open_session/observe/act/control/close_session` over the signature-verified reporting connection (capability `computer`), the daemon exposes `computer_start/observe/action/status/stop` MCP tools, and the broker accepts only `move` + `wait` action kinds (others: `unsupported`). Live capture/injection is blocked on the App's Screen Recording grant; every fail-closed path is verified ([evidence](evidence/phase1-local-engine-20261004.json)). `preview` / `ax_tree` remain unavailable.
 
 ## 13. Versioning
 

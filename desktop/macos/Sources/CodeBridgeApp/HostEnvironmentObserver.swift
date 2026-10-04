@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import CodeBridgeComputer
 import CodeBridgeIPC
 import CoreGraphics
 import Foundation
@@ -24,6 +25,37 @@ final class HostEnvironmentObserver {
         var environment: ComputerStateEnvironment
         var permissions: ComputerStatePermissions
         var reason: ComputerStateReason
+    }
+
+    /// The process-wide passive observer. The Phase 1 engine and the
+    /// reporter share one host observation source (no parallel truths).
+    static let shared = HostEnvironmentObserver(
+        queue: DispatchQueue(label: "com.codebridge.app.host-observer", qos: .utility),
+        deliver: { _ in }
+    )
+
+    private var suspensionSink: ((SuspensionReason) -> Void)?
+    private var environmentListener: ((Observation) -> Void)?
+    private let stateLock = NSLock()
+
+    /// The engine installs this sink to receive lock/sleep/display/off-console
+    /// transitions as suspension reasons (fail closed).
+    func setSuspensionSink(_ sink: ((SuspensionReason) -> Void)?) {
+        stateLock.lock()
+        suspensionSink = sink
+        stateLock.unlock()
+    }
+
+    /// The reporter installs this listener for environment/permission changes.
+    func setEnvironmentListener(_ listener: ((Observation) -> Void)?) {
+        stateLock.lock()
+        environmentListener = listener
+        stateLock.unlock()
+    }
+
+    /// Current environment projection (thread-safe read for the engine).
+    func currentEnvironment() -> ComputerStateEnvironment {
+        queue.sync { conditions.environment }
     }
 
     private struct Conditions {
@@ -129,14 +161,17 @@ final class HostEnvironmentObserver {
     }
 
     private func publish(reason: ComputerStateReason) {
-        let environment = conditions.environment
-        deliver(
-            Observation(
-                environment: environment,
-                permissions: Self.preflightPermissions(),
-                reason: Self.reason(reason, for: environment)
-            )
-        )
+        let observation = Observation(environment: conditions.environment, permissions: Self.preflightPermissions(), reason: reason)
+        stateLock.lock()
+        let listener = environmentListener
+        let sink = suspensionSink
+        stateLock.unlock()
+        // The engine learns the suspension-class reason (fail closed).
+        if let suspensionReason = Self.suspensionReason(for: reason, environment: observation.environment) {
+            sink?(suspensionReason)
+        }
+        listener?(observation)
+        deliver(observation)
     }
 
     /// The environment determines the reason when the environment itself is the cause.
@@ -151,6 +186,23 @@ final class HostEnvironmentObserver {
         case .systemSleep: return .systemSleep
         case .screenSaver: return .screenSaver
         case .available, .unknown: return requested
+        }
+    }
+
+    /// Maps an observation reason + environment onto the engine suspension
+    /// reason (fail closed). nil = not a suspension-class transition.
+    private static func suspensionReason(
+        for requested: ComputerStateReason,
+        environment: ComputerStateEnvironment
+    ) -> SuspensionReason? {
+        switch environment {
+        case .systemSleep: return .sleep
+        case .offConsole: return .fastUserSwitch
+        case .screenLocked: return .screenLock
+        case .screenSaver: return .screenSaver
+        case .displayOffAwake: return .displayChange
+        case .available, .unknown:
+            return requested == .geometryChanged ? .displayChange : nil
         }
     }
 

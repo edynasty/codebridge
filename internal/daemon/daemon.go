@@ -27,8 +27,12 @@ type Daemon struct {
 	// the test process runs in a TCC-inheriting context (e.g. a developer shell).
 	// Production never sets it.
 	guardAllowForTests bool
-	token              string
-	tunnel             *TunnelSupervisor
+	// verifyAppPeerForTests substitutes the live signature check in tests.
+	// Production never sets it; the production verifier is the real Security
+	// framework requirement check.
+	verifyAppPeerForTests func(pid int) error
+	token                 string
+	tunnel                *TunnelSupervisor
 
 	servers map[CallerClass]*mcp.Server
 	hostSrv *hostipc.Server
@@ -232,6 +236,12 @@ func (d *Daemon) hostCapabilities() []hostipc.Capability {
 	if d.cfg.Store != nil {
 		caps = append(caps, hostipc.CapRuntime)
 	}
+	if computerBrokerStore(d.cfg.Store) != nil {
+		// Phase 1 LOCAL engine: the daemon can issue the computer operation
+		// requests. A peer that does not request the capability never gets it
+		// (fail closed per feature).
+		caps = append(caps, hostipc.CapComputer)
+	}
 	if computerStateStore(d.cfg.Store) != nil {
 		caps = append(caps, hostipc.CapComputerState)
 	}
@@ -240,7 +250,13 @@ func (d *Daemon) hostCapabilities() []hostipc.Capability {
 
 // verifyAppPeer validates the live app process against the configured signing
 // identity. A missing identity is a refusal, never a bypass.
+//
+// verifyAppPeerForTests lets integration tests substitute a deterministic
+// verifier; production never sets it.
 func (d *Daemon) verifyAppPeer(pid int) error {
+	if d.verifyAppPeerForTests != nil {
+		return d.verifyAppPeerForTests(pid)
+	}
 	if !d.cfg.AppSigningConfigured() {
 		return &hostipc.SignatureError{PID: pid, Reason: "signing_identity_not_configured",
 			Detail: "no -app-team-id/-app-bundle-id configured"}
