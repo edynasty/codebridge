@@ -1,0 +1,58 @@
+{
+  "record": "phase1-live-acceptance-blocked-20261004",
+  "date": "2026-10-04T05:13Z",
+  "title": "Phase 1 LOCAL live acceptance leg: STOPPED at pre-verification - App Screen Recording reads denied",
+  "contract": {
+    "bounded_run": true,
+    "rules_followed": [
+      "no architecture redesign",
+      "no TCC reset of any kind",
+      "no Accessibility/Input Monitoring re-request",
+      "no production daemon configuration change",
+      "stop the acceptance leg if Screen Recording is unavailable"
+    ]
+  },
+  "pre_verification": {
+    "app_screen_recording": {
+      "result": "DENIED",
+      "classification": "LIVE_API",
+      "readings": [
+        "app-child permissions probe (fresh signed CodeBridge.app, team HXAV5ALQQG, identifier com.codebridge.app): preflight=false, SCShareableContent error -3801 (TCC 用户拒绝)",
+        "same identity re-checked after a 45s delay: identical denial",
+        "in-process probe path of the pre-existing production app bundle at desktop/macos/build: identical denial"
+      ],
+      "note": "The user reported manually restoring the grant, but the App TCC subject (com.codebridge.app + team, path-independent for signed binaries) reads Screen Recording denied at every check in this run. macOS may require the System Settings toggle to be re-applied or finalized; no reset or request was attempted from here."
+    },
+    "app_accessibility": { "result": "GRANTED (trusted=true)", "classification": "LIVE_API" },
+    "app_input_monitoring": { "result": "GRANTED (listen=true, post=true)", "classification": "LIVE_API" },
+    "daemon_tcc_none": {
+      "result": "PASS",
+      "classification": "LIVE_API",
+      "reading": "production external daemon (installed Oct 3, binary unchanged, launchd-owned): computer_tcc safe=true, screen=false, ax=false, listen=false under its own path subject"
+    },
+    "f2": {
+      "result": "CLOSED (no regression)",
+      "classification": "LIVE_API + historical evidence",
+      "reading": "only the App holds Computer grants (AX, Input Monitoring); the daemon holds none. The App's missing Screen Recording is the observe blocker, not an F2 property."
+    },
+    "production_path": {
+      "result": "CONFIRMED",
+      "note": "The acceptance would drive computer.observe through MCP ingress -> codebridged broker -> Host IPC -> signed App ComputerEngine (ScreenCapture/CGEventInjector/ComputerEngine in the App target). The permissions probes used for pre-verification are read-only diagnostics, not part of the acceptance path."
+    }
+  },
+  "not_run": {
+    "live_sck_observe": "blocked by Screen Recording denial",
+    "live_pointer_move": "blocked (needs a frame)",
+    "reobservation": "blocked",
+    "live_preemption_and_marker_tests": "blocked",
+    "live_stale_frame / geometry invalidation / restart authority tests": "blocked",
+    "rr10": "remains OPEN (unit-proven only)",
+    "rr12": "remains OPEN (no live observation this run)"
+  },
+  "code_change_in_this_run": {
+    "fix": "ProbeChildRunner passed a stale '--json' argv that ProbeOptionsParser rejects (unknown option), breaking every menu 'probe as app child' run. Now runs the probe with its name only (JSON is the default output). Required for this run's pre-verification; also unblocks the menu probe items generally.",
+    "tests": "swift test 94 passed after the change; go suite unaffected"
+  },
+  "next_required_human_action": "In System Settings -> Privacy & Security -> Screen Recording, ensure the CodeBridge entry is toggled ON and System Settings is closed (grant finalized). If it already appears ON, toggle it OFF and back ON. Then re-run this bounded acceptance.",
+  "remote_e2e": "BLOCKED as before (unchanged gate)"
+}

@@ -24,7 +24,9 @@ enum ProbeChildRunner {
                     + "and \(HostIPCPaths.phase0ProbePathEnvironmentKey) is unset"
             )
         }
-        let result = ShellCommand.run(executable: executable, arguments: [probe, "--json"], timeout: timeout)
+        // The probe CLI emits JSON by default; the stale "--json" flag was rejected by
+        // ProbeOptionsParser (unknown option) and broke every menu probe run.
+        let result = ShellCommand.run(executable: executable, arguments: [probe], timeout: timeout)
         var lines: [String] = [
             "probe binary: \(executable)",
             "probe pid tree: probe is a child of this CodeBridge.app process (pid \(getpid()))",
