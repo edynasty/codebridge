@@ -1,6 +1,6 @@
 import XCTest
 
-@testable import CodeBridgeComputerSpike
+@testable import CodeBridgeComputer
 
 final class InputTrustModelTests: XCTestCase {
     private let engine: Int32 = 4_242

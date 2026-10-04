@@ -1,16 +1,15 @@
 import Foundation
 
-/// Input-free suspension spike for the Computer engine.
+/// Production suspension / controller state machine for the Computer engine.
 ///
-/// This models the load-bearing Phase 0 question — *can queued input replay after the machine comes
-/// back?* — without any input injection, without ScreenCaptureKit and without a GUI session.
+/// Promoted from the Phase 0 spike (2026-10-04) into the `CodeBridgeComputer` module: these are the
+/// pure safety primitives the production arbiter uses. They are **not** an injector — this module
+/// never posts input events, captures pixels, installs a tap or reads the OS. Phase 1 actual
+/// local/remote operation is still not implemented and is not claimed by this module.
 ///
 /// Contract: `docs/v2/architecture.md` §5.5 (sleep / screen lock / screen saver / fast user switch →
 /// Computer `suspended`, `controller = none`, frames/geometry invalidated, queued input discarded,
 /// fresh observation before resume) and §11.4–§11.5 (controller epoch, frame citation, fail closed).
-///
-/// This is a state-machine spike: it proves the intended decisions are expressible and testable. It
-/// is **not** OS evidence about what macOS does during a lock, and it never posts input events.
 public enum ComputerSessionState: String, Codable, Equatable, Sendable {
     case starting
     case active
@@ -77,6 +76,9 @@ public enum FrameValidation: Equatable, Sendable {
     case staleController
     case geometryChanged
     case expired(age: TimeInterval)
+    /// The frame's capture time is in the future relative to the validation clock (`now`), so its
+    /// age is negative. Clock skew is never treated as freshness: fail closed like a stale frame.
+    case invalidCaptureTime(age: TimeInterval)
 
     public var rejectionReason: String? {
         switch self {
@@ -86,6 +88,7 @@ public enum FrameValidation: Equatable, Sendable {
         case .staleController: return "controller_changed"
         case .geometryChanged: return "geometry_changed"
         case .expired: return "stale_frame"
+        case .invalidCaptureTime: return "stale_frame"
         }
     }
 }
@@ -157,7 +160,7 @@ public final class ComputerSuspensionModel {
 
     @discardableResult
     public func recordFrame(_ stamp: FrameStamp) -> FrameValidation {
-        guard state != .closed else { return .unknownFrame }
+        guard !isTerminal else { return .unknownFrame }
         frames[stamp.frameID] = stamp
         lastFrameID = stamp.frameID
         return validate(frameID: stamp.frameID, now: stamp.capturedAt)
@@ -169,29 +172,39 @@ public final class ComputerSuspensionModel {
         guard stamp.controllerEpoch == controllerEpoch else { return .staleController }
         guard stamp.geometryGeneration == geometryGeneration else { return .geometryChanged }
         let age = now - stamp.capturedAt
+        // A negative age means the frame claims to have been captured after `now`. Clock skew is
+        // never freshness: reject instead of letting `age <= maxFrameAge` pass.
+        guard age >= 0 else { return .invalidCaptureTime(age: age) }
         guard age <= maxFrameAge else { return .expired(age: age) }
         return .valid
     }
 
     // MARK: - Lifecycle
 
+    /// Activation is `starting → active` (or a re-validation while already active). It never
+    /// resurrects a terminal session and never clears human hold: activation is an observation
+    /// transition, not an authority reset.
     @discardableResult
     public func activate(frame: FrameStamp) -> FrameValidation {
+        guard state == .starting || state == .active else { return .unknownFrame }
         let validation = recordFrame(frame)
         guard validation == .valid else { return validation }
         state = .active
-        controller = .none
-        humanHold = false
         return validation
     }
 
     /// Initial acquisition `none → agent` requires an active session and a valid cited frame.
+    /// A repeated acquisition while a controller is already held is rejected: re-granting would
+    /// advance the epoch and silently invalidate the holder's frames (stale authorization).
     public func acquireAgentControl(frameID: String, now: TimeInterval) -> ControlRequestOutcome {
         guard state == .active else {
             return .rejected(reason: "not_active")
         }
         if humanHold {
             return .rejected(reason: "human_hold")
+        }
+        guard controller == .none else {
+            return .rejected(reason: "controller_held")
         }
         let validation = validate(frameID: frameID, now: now)
         guard validation == .valid else {
@@ -242,7 +255,7 @@ public final class ComputerSuspensionModel {
         if reason.isHumanOriginated || previous == .human {
             humanHold = true
         }
-        if state != .closed {
+        if !isTerminal {
             state = .suspended
         }
         let transition = ControllerTransition(
@@ -296,13 +309,24 @@ public final class ComputerSuspensionModel {
         return .granted(epoch: controllerEpoch)
     }
 
+    /// Terminal close. All authority is invalidated: controller `none`, the epoch advances so every
+    /// previously valid frame and authorization is stale, recorded frames are dropped, queued input
+    /// is discarded, and human hold is set — a closed session can never silently resurrect.
     public func close() {
+        guard !isTerminal else { return }
         discardQueue()
+        frames.removeAll()
+        lastFrameID = nil
         controller = .none
+        controllerEpoch += 1
+        humanHold = true
         state = .closed
     }
 
     public var pendingActionCount: Int { queuedActions.count }
+
+    /// `closed` and `failed` are terminal: no transition may reopen them.
+    public var isTerminal: Bool { state == .closed || state == .failed }
 
     private func discardQueue() {
         discardedActionCount += queuedActions.count

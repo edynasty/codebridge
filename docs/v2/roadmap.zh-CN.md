@@ -29,8 +29,8 @@
 技术验证（spike）：
 
 - [ ] 入口（ingress）：`tunnel-client` → Streamable HTTP MCP over Unix-domain socket → `codebridged` → 在一个真实的 ChatGPT developer-mode 会话中应答的 `ping` 工具。
-- [x] 生命周期：带 `KeepAlive` 的 `SMAppService` LaunchAgent；退出 App 后 daemon 仍在运行；daemon 崩溃后自动重启 —— **真实签名验收 PASS**（[生命周期](evidence/phase0b-launchagent.md)）。2026-10-03 顺带复核：App register 启动了 launchd 持有的 daemon PID 38655。
-- [x] TCC 归属 —— **已有结论，为否定**：bundle 内 daemon **会**被归属到 CodeBridge.app 的授权。真实 daemon 进程内 C probe（launchd 持有 PID 38655，`com.codebridge.daemon`）在仅 App 授权前提下取得**真实 SCK 截图成功**（`Allowed (System Set)`，subject `com.codebridge.app`），AX trusted 与 Input listen preflight 同样泄漏 → **ARCHITECTURE_AMENDMENT_REQUIRED**；persistence/受保护目录/lock 阶段全部暂停（[F2 泄漏](evidence/phase0b-f2-matrix-20261003T083256604Z.json)、[TCC](evidence/phase0b-tcc.md)）。
+- [x] 生命周期：带 `KeepAlive` 的 `SMAppService` LaunchAgent；退出 App 后 daemon 仍在运行；daemon 崩溃后自动重启 —— **真实签名验收 PASS**（[生命周期](evidence/phase0b-launchagent.md)）。这是 bundle 内拓扑的证据，现为 **HISTORICAL_PASS_FOR_BUNDLED_TOPOLOGY**；生产生命周期是外部 `DaemonInstaller` + launchd LaunchAgent（[生产 F2](evidence/phase0c-production-f2.md)）。2026-10-03 顺带复核：App register 启动了 launchd 持有的 daemon PID 38655。
+- [x] TCC 归属 —— **已通过独立 daemon 拓扑 CLOSED**：生产 daemon 安装在 App bundle 之外、由 launchd 拥有，在自身路径 TCC subject 下被三个 Computer 服务全部拒绝，而 App 持有授权；D（daemon 子进程）同样被拒绝。完整生命周期 + 干净 A/C/D 矩阵 + persistence PASS（[生产 F2](evidence/phase0c-production-f2.md)、[记录](evidence/phase0c-production-f2-20261003T104731270Z.json)）。
 - [x] Daemon 受保护 Root TCC —— **SUPPORTED**：生产外部 daemon（launchd 持有、自身 TCC subject）以归属 daemon 自身的 `Allowed (User Consent)` 授权读取 ~/Documents、~/Desktop、~/Downloads；SIGKILL 重启与同身份更新后保持可读；已定义 `permission_denied: host_permission_required` 指引（[保护目录](evidence/phase0b-protected-roots.md)、[记录](evidence/phase0c-protected-roots-20261003T125243Z.json)）。
 - [x] 原生宿主：真实 launchd daemon 执行 shell、git、Docker Desktop **Server**、SSH 和 kubectl（[父进程冒烟证据](evidence/phase0-parent-smoke.json)）；cwd `/`，记录真实 PATH/HOME，未经过 Manager 或容器执行。
 - [x] 锁定状态行为 —— **已执行场景全部 PASS**（2026-10-03）：LOCK_UNLOCK PASS、SCREEN_SAVER PASS_AS_LOCK_COUPLED、DISPLAY_OFF_AWAKE 作为独立 awake 状态建模（Run/daemon 不中断；Computer 经 lock 路径 fail-closed）、SYSTEM_SLEEP PASS（willSleep/didWake + pmset 交叉证据，daemon 跨睡眠存活，wake 后须 fresh frame）、FAST_USER_SWITCH **BLOCKED_NO_SECOND_USER**（单用户主机；on_console=false fail-closed 路径在每个窗口经模型验证）。所有场景下 stale-frame 失效、pending action 不重放、controller epoch 与 geometry 重验证均 PASS（[状态转换结果](evidence/phase0b-lock-input.md)）。FUS 因环境阻塞，未自行 waiver。
@@ -39,22 +39,28 @@
 
 定义：
 
-- [x] App 身份：稳定的 bundle/signing identifier 与真实 Team ID；开发优先 Apple Development，也接受 Developer ID Application。签名已按用户确认的 Team `HXAV5ALQQG` 验证通过；TCC 授权在重新构建后保持有效仍未证实（[签名验收](evidence/phase0b-signing.md)）。**2026-10-03 已建立 A 正向 Computer 基线**：真实 SCK 截图（1800×1169）、经 NSWorkspace frontmost 的 application-scoped AX 真实读取（TEST_GATE_REFINEMENT）、1488 个真实硬件输入事件 —— [基线证据](evidence/phase0b-tcc.md)。同身份重建后的授权保持已有部分佐证（授权在 AX 诊断重建后仍有效），但正式 persistence 矩阵被 F2 泄漏暂停。
+- [x] App 身份：稳定的 bundle/signing identifier 与真实 Team ID；开发优先 Apple Development，也接受 Developer ID Application。签名已按用户确认的 Team `HXAV5ALQQG` 验证通过（[签名验收](evidence/phase0b-signing.md)）。**F2 persistence PASS（2026-10-03）：** App 重建、daemon SIGKILL 重启与同身份 daemon 更新后，App 授权与 daemon 拒绝均保持（[生产 F2](evidence/phase0c-production-f2.md)）。**2026-10-03 已建立 A 正向 Computer 基线**：真实 SCK 截图（1800×1169）、经 NSWorkspace frontmost 的 application-scoped AX 真实读取（TEST_GATE_REFINEMENT）、1488 个真实硬件输入事件 —— [基线证据](evidence/phase0b-tcc.md)。
 - [x] Host IPC v1 schema：`host`、`computer`、`approval`、`notify`；真实 Go/Swift UDS 握手及版本/安全负路径通过（[IPC](evidence/phase0-ipc.md)）；Phase 0 只实现 hello/health 最小面。
 - [x] Store schema v1：projects、sessions、runs、provider_sessions、computer_sessions、events（`stream`、`seq`、`pos`）、artifacts、policy rules、grants、approvals、`schema_version`（[事务与重启冒烟证据](evidence/phase0-store.md)）。
 - [x] Phase 1 工具的能力描述符（[Schema 冒烟证据](evidence/phase0-capabilities.md)）；仅完成定义，Phase 0 不提供 Computer 工具。
 
-Phase 0 结果：上游审计、原生宿主、IPC、Store 和能力定义通过。手动 LaunchAgent 重启及本地 MCP/widget 冒烟**不能**替代签名 SMAppService 或真实 ChatGPT 验收。F2 是架构阻塞：真实 daemon harness 已在 daemon 归属的 TCC 授权下截图；原始 App 授权因果关系未知（[TCC](evidence/phase0-tcc.md) §7）。签名受保护目录授权保持、真实 lock/saver/sleep/FUS 切换及可靠物理输入抢占仍未验证；输入保持 unavailable。Widget 媒体仅因 **Phase 2 门槛**而 DEFERRED，不阻塞 Phase 1。见[完整逐项结果与前置条件](evidence/phase0-closeout.zh-CN.md)。
+**Phase 0 结果（当前，2026-10-04）：** 本地可执行 gate 全部 PASS —— 上游审计、原生宿主、Host IPC、store schema、能力定义、签名、外部 daemon 安装器与 launchd 生命周期、peer 认证、`DAEMON_COMPUTER_TCC_MUST_BE_NONE`、App TCC 基线、**F2 CLOSED** 及其持久性、保护 Root SUPPORTED、锁定 / screen saver / DISPLAY_OFF_AWAKE / 睡眠，以及带 `TWO_CLASS_INPUT_TRUST_MODEL` 的输入抢占安全。`FAST_USER_SWITCH` 实测为 `BLOCKED_NO_SECOND_USER`；Secure Input 实测启用为 `NOT_RUN_BY_DESIGN`（会系统级抑制事件投递）。Phase 0 整体仍 **BLOCKED**，仅剩外部 gate：真实 Secure MCP Tunnel / ChatGPT 凭证与真实审批 widget 需要已认证的人工界面。生产级 `computer.input` 与 `computer.observe`/`computer.act` 仍**未实现**；输入保持 Fail-Closed 不可用。Widget 媒体仅因 **Phase 2 门槛**而 DEFERRED。唯一当前状态入口：[Phase 0 最终收尾](evidence/phase0-final-closeout.zh-CN.md)。
 
-Phase 0B（2026-10-03）：**PHASE_0_BLOCKED**，F2 **NOT CLOSED**，Phase 1 **NOT READY**。导入 Apple 官方 WWDR G3 中间证书后，原 Apple Development identity 已 valid；签名 App/daemon/probe 和真实 SMAppService 生命周期验收按用户确认的 Team `HXAV5ALQQG` 通过。真实 A/B/C/D/E 矩阵已执行，但 App ScreenCaptureKit 被拒绝，AX 返回 `kAXErrorCannotComplete`，listen-only 输入事件交付未证实。C/D 请求的 TCC subject 为 `com.codebridge.app`；不同签名 identifier 不代表独立授权主体。未观察到签名 daemon/harness 的 Computer API 成功，故尚未成立签名授权泄漏或 **ARCHITECTURE_AMENDMENT_REQUIRED**。有效的 App-only 授权及其持久性仍阻塞；真实 ChatGPT/Tunnel 验收仍为 **BLOCKED_EXTERNAL_CHATGPT_CREDENTIALS**。未重新设计架构，也未实现 responsibility disclaimer。[当前证据与后续验收步骤](evidence/phase0b-closeout.zh-CN.md) 保留历史 daemon 截图发现，但不把它当作真实签名下 App 授权继承的证明。
+**历史（Phase 0/0B，已被取代）：** 以下段落保留为那几次运行的记录；其中的 `PHASE_0_BLOCKED`、`F2 NOT CLOSED`、`ARCHITECTURE_AMENDMENT_REQUIRED` 已被外部 daemon 生产拓扑解决，不再是当前状态。
 
-**最新状态（2026-10-03，连续执行收尾）：** APP_TCC_BASELINE **PASS** —— Screen（真实 1800×1169 截图，`Allowed`，authValue=2）、Accessibility（**TEST_GATE_REFINEMENT**：NSWorkspace frontmost → application-scoped AXRole/AXTitle 读取 3/3；SystemWide AXFocusedApplication 在完全可信时仍间歇 −25204/−25212，属 instrumentation 生命周期与 API 路径特异问题，非授权失败）、Input Monitoring（listen-only tap，1488 个物理硬件事件，0 注入，preflight true）。F2 矩阵：**观察到 C daemon 泄漏** → **ARCHITECTURE_AMENDMENT_REQUIRED**；bundle 内 daemon（位于 CodeBridge.app 内，签名 identifier `com.codebridge.daemon`，launchd 持有，parent 1）获得 ScreenCapture `Allowed (System Set)`，授权 **subject 为 com.codebridge.app**，并完成真实截图。AX trusted 与 Input listen preflight 同样泄漏。persistence 矩阵、受保护目录、lock/input 切换与 Phase 1 **全部暂停，等待用户架构决策**（接受 bundle subject 共享并重设安全边界 / 独立 daemon bundle / 已受支持的公开 responsibility disclaimer）。外部门槛：tunnel 未配置（二进制缺失，token 文件存在但无已认证 ChatGPT surface）→ BLOCKED_EXTERNAL_CHATGPT_CREDENTIALS。未 commit、未 push；证据只追加不覆盖。
+**历史（2026-10-02 结果）：** 上游审计、原生宿主、IPC、Store 和能力定义通过。手动 LaunchAgent 重启及本地 MCP/widget 冒烟**不能**替代签名 SMAppService 或真实 ChatGPT 验收。F2 当时是架构阻塞：真实 daemon harness 已在 daemon 归属的 TCC 授权下截图；原始 App 授权因果关系未知（[TCC](evidence/phase0-tcc.md) §7）。签名受保护目录授权保持、真实 lock/saver/sleep/FUS 切换及可靠物理输入抢占当时仍未验证；输入保持 unavailable。Widget 媒体仅因 **Phase 2 门槛**而 DEFERRED，不阻塞 Phase 1。见[完整逐项结果与前置条件](evidence/phase0-closeout.zh-CN.md)。
 
-**受保护目录（2026-10-03）：SUPPORTED。** Documents/Desktop/Downloads 三项均可被外部 daemon 读取（逐 root Files & Folders 授权，归属 daemon 自身）；重启与更新后保持；`DAEMON_COMPUTER_TCC_MUST_BE_NONE` guard 在 gate 期间真实捕获到一次用户误授的 Screen 权限（用户已移除），并暴露其缓存显示 bug——已修复并重新部署（health 现每次执行全新 passive 边界检查）。Phase 0 本地剩余：lock/saver/sleep/FUS 状态转换、input preemption 安全性（均需人工动作）；外部门槛仍为 BLOCKED_EXTERNAL_CHATGPT_CREDENTIALS。
+**历史（Phase 0B，2026-10-03）：** **PHASE_0_BLOCKED**，F2 **NOT CLOSED**，Phase 1 **NOT READY**。导入 Apple 官方 WWDR G3 中间证书后，原 Apple Development identity 已 valid；签名 App/daemon/probe 和真实 SMAppService 生命周期验收按用户确认的 Team `HXAV5ALQQG` 通过。真实 A/B/C/D/E 矩阵已执行，但 App ScreenCaptureKit 被拒绝，AX 返回 `kAXErrorCannotComplete`，listen-only 输入事件交付未证实。C/D 请求的 TCC subject 为 `com.codebridge.app`；不同签名 identifier 不代表独立授权主体。未观察到签名 daemon/harness 的 Computer API 成功，故尚未成立签名授权泄漏或 **ARCHITECTURE_AMENDMENT_REQUIRED**。有效的 App-only 授权及其持久性仍阻塞；真实 ChatGPT/Tunnel 验收仍为 **BLOCKED_EXTERNAL_CHATGPT_CREDENTIALS**。未重新设计架构，也未实现 responsibility disclaimer。[当前证据与后续验收步骤](evidence/phase0b-closeout.zh-CN.md) 保留历史 daemon 截图发现，但不把它当作真实签名下 App 授权继承的证明。
 
-**Lock-state gate（2026-10-03）：已执行场景 PASS；FAST_USER_SWITCH BLOCKED_NO_SECOND_USER。** 生产拓扑上真实人工触发转换；无断言 observer；每个窗口 pending fixture P0 均被 discard（无重放）；转换后均要求并取得 fresh frame；daemon guard 全程 safe。DISPLAY_OFF_AWAKE 已成为与 SYSTEM_SLEEP 区分的一等状态（用户 AC 不自动睡眠策略与 agent idle 断言分别识别——两者均不阻止 Apple 菜单显式睡眠）。Phase 0 本地剩余：input preemption 安全性（需人工物理输入 + synthetic 确认），然后是外部 ChatGPT/Tunnel。
+**历史（2026-10-03，连续执行收尾）：** APP_TCC_BASELINE **PASS** —— Screen（真实 1800×1169 截图，`Allowed`，authValue=2）、Accessibility（**TEST_GATE_REFINEMENT**：NSWorkspace frontmost → application-scoped AXRole/AXTitle 读取 3/3；SystemWide AXFocusedApplication 在完全可信时仍间歇 −25204/−25212，属 instrumentation 生命周期与 API 路径特异问题，非授权失败）、Input Monitoring（listen-only tap，1488 个物理硬件事件，0 注入，preflight true）。F2 矩阵：**观察到 C daemon 泄漏** → **ARCHITECTURE_AMENDMENT_REQUIRED**；bundle 内 daemon（位于 CodeBridge.app 内，签名 identifier `com.codebridge.daemon`，launchd 持有，parent 1）获得 ScreenCapture `Allowed (System Set)`，授权 **subject 为 com.codebridge.app**，并完成真实截图。AX trusted 与 Input listen preflight 同样泄漏。persistence 矩阵、受保护目录、lock/input 切换与 Phase 1 **全部暂停，等待用户架构决策**。外部门槛：tunnel 未配置（二进制缺失，token 文件存在但无已认证 ChatGPT surface）→ BLOCKED_EXTERNAL_CHATGPT_CREDENTIALS。未 commit、未 push；证据只追加不覆盖。
 
-**输入抢占安全（2026-10-03）：PASS。** 决策：**TWO_CLASS_INPUT_TRUST_MODEL** —— selfSynthetic（自身 PID + 每 session `kCGEventSourceUserData` marker）对比 nonSelfInput（其余全部抢占/fail closed）；在 `InputTrustModel.swift` 实现（9 个单元测试）并接入 live tap observer。实测：1279 个物理事件全部抢占；4 个同进程 marker 事件被信任（未抢占），同窗口内 2 个并存真实物理事件被正确抢占；跨 PID 无 marker helper 事件 fail closed。Human-only resume、tap 失效、Secure Input、无重放、frontmost/focus/hit-test 重验证、protected-surface 与 IPC 断连 fail-closed 全部 PASS。首次 synthetic 注入仅在用户明确同意后执行；一次性 helper 已删除；未记录任何输入内容。`computer.input` 保持 **UNAVAILABLE_IN_PHASE_0**（[gate 结果](evidence/phase0b-lock-input.md)）。Phase 0 本地仅剩 FAST_USER_SWITCH 环境阻塞；外部门槛 BLOCKED_EXTERNAL_CHATGPT_CREDENTIALS。
+**生产 F2（2026-10-03）：F2 CLOSED。** 已实现并验收 `INDEPENDENT_DAEMON_PRODUCTION`：载荷签名安装（SecStaticCode 校验、原子）、`com.codebridge.daemon` LaunchAgent 位于 `~/Library/Application Support/CodeBridge/bin/codebridged`（PPID 1）、SIGKILL/重启/更新/卸载生命周期 PASS、`DAEMON_COMPUTER_TCC_MUST_BE_NONE` 守卫在 daemon health 中生效（仅被动、Fail Closed）、生产 debug gate 已验证、peer 认证拒绝 bundle 内拓扑 daemon。干净矩阵：A ALLOW/ALLOW/ALLOW；C DENY/DENY/DENY（自身路径 subject）；**D DENY/DENY/DENY（干净 Screen-DENY 恢复）**。持久性：App 重建 + daemon 更新 + 重启后拒绝/授权均保持。SMAppService 验收保留为 HISTORICAL_PASS_FOR_BUNDLED_TOPOLOGY。当时仍开放的 gate（保护 Root、lock/saver/sleep/FUS、input preemption）随后均已关闭；剩余为 `FAST_USER_SWITCH`（环境）与外部 ChatGPT/Tunnel + 审批 widget gate（**BLOCKED_EXTERNAL_CHATGPT_CREDENTIALS**）。检查点 commit `83d2419`。
+
+**受保护目录（2026-10-03）：SUPPORTED。** Documents/Desktop/Downloads 三项均可被外部 daemon 读取（逐 root Files & Folders 授权，归属 daemon 自身）；重启与更新后保持；`DAEMON_COMPUTER_TCC_MUST_BE_NONE` guard 在 gate 期间真实捕获到一次用户误授的 Screen 权限（用户已移除），并暴露其缓存显示 bug——已修复并重新部署（health 现每次执行全新 passive 边界检查）。这些剩余本地 gate 随后均已执行并通过（lock-state、input preemption）；外部门槛仍为 **BLOCKED_EXTERNAL_CHATGPT_CREDENTIALS**。
+
+**Lock-state gate（2026-10-03）：已执行场景 PASS；FAST_USER_SWITCH BLOCKED_NO_SECOND_USER。** 生产拓扑上真实人工触发转换；无断言 observer；每个窗口 pending fixture P0 均被 discard（无重放）；转换后均要求并取得 fresh frame；daemon guard 全程 safe。DISPLAY_OFF_AWAKE 已成为与 SYSTEM_SLEEP 区分的一等状态（用户 AC 不自动睡眠策略与 agent idle 断言分别识别——两者均不阻止 Apple 菜单显式睡眠）。随后由下方的 input preemption gate 关闭；外部 ChatGPT/Tunnel 门槛仍在。
+
+**输入抢占安全（2026-10-03）：PASS。** 决策：**TWO_CLASS_INPUT_TRUST_MODEL** —— selfSynthetic（自身 PID + 每 session `kCGEventSourceUserData` marker）对比 nonSelfInput（其余全部抢占/fail closed）；在 `InputTrustModel.swift` 实现（9 个单元测试）并接入 live tap observer。实测：1279 个物理事件全部抢占；4 个同进程 marker 事件被信任（未抢占），同窗口内 2 个并存真实物理事件被正确抢占；跨 PID 无 marker helper 事件 fail closed。Human-only resume、tap 失效、Secure Input、无重放、frontmost/focus/hit-test 重验证、protected-surface 与 IPC 断连 fail-closed 全部 PASS。*（这些重验证结果是 fixture 级与实时读取级的；生产 injector 内的逐事件重校验是 Phase 1 gate，不由此满足 —— 见[收口评审](reviews/2026-10-04-architecture-closure-review.zh-CN.md) R5。）*首次 synthetic 注入仅在用户明确同意后执行；一次性 helper 已删除；未记录任何输入内容。`computer.input` 保持 **UNAVAILABLE_IN_PHASE_0**（[gate 结果](evidence/phase0b-lock-input.md)）。Phase 0 本地仅剩 FAST_USER_SWITCH 环境阻塞；外部门槛 BLOCKED_EXTERNAL_CHATGPT_CREDENTIALS。
 
 完成标准：
 
@@ -65,6 +71,17 @@ Phase 0B（2026-10-03）：**PHASE_0_BLOCKED**，F2 **NOT CLOSED**，Phase 1 **N
 ## Phase 1 — Computer Use MVP（**最高功能优先级**）
 
 目标：ChatGPT 能安全地观察和控制真实的 Mac。
+
+### Phase 1 的两个 gate —— 本地 vs 远程
+
+Phase 1 是一个里程碑，但有两个分别报告的 gate。**本 checkpoint 不声称达成其中任何一个。**
+
+- **`PHASE_1_LOCAL_E2E`**（工程 gate）：`local_mcp` 与 `local_ui` 调用方走与远程路径完全相同的 Policy 和 Computer 语义 —— 在真实 Mac 上经 daemon 与 CodeBridge.app 完成 observe → act → observe，所有负路径 Fail Closed。它不需要 ChatGPT 凭证，是工程推进所依据的 gate。
+- **`PHASE_1_REMOTE_E2E`**（强制性的最终验收 gate）：真实 ChatGPT 会话经 Secure MCP Tunnel 到达 daemon，并完成 `computer_observe` → `computer_action` → `computer_observe`，其中包含一次 policy-ask，由真实远程人工通过需显式启用的、仅用于审批的 widget 批准，并恢复原始操作。**该 gate 不能用本地替代品满足，也不能被本地 PASS 免除。**
+
+当前状态：`PHASE_1_LOCAL_E2E` **NOT READY** —— 生产级 `observe`/`act` 尚不存在（只有狭窄的 host 状态上报器）。`PHASE_1_REMOTE_E2E` **BLOCKED** —— `tunnel-client` 二进制与 ChatGPT 凭证/已认证界面缺失，审批 widget 需要人工 UI。`FAST_USER_SWITCH` 实测仍为 `BLOCKED_NO_SECOND_USER`；该环境阻塞已记录，绝不得被弱化或静默跳过。
+
+同样仍未关闭：**生产 host 监控覆盖**（RR12）—— 被动 observer 使用的公开通知本身不能建立完整的屏幕锁定 / screen saver / fast user switch 判别，因此这些转换的生产监控器是 Phase 1 gate。
 
 ### 1A. Daemon 基础（只做 Computer Use 需要的部分）
 
@@ -77,6 +94,8 @@ Phase 0B（2026-10-03）：**PHASE_0_BLOCKED**，F2 **NOT CLOSED**，Phase 1 **N
 
 ### 1B. 原生 computer engine（CodeBridge.app）
 
+- [ ] 生产 `CodeBridgeComputer` 模块：把纯 `SuspensionModel` / `InputTrustModel` / `InputClassifier` 原语连同其测试移出 Spike target，且不保留兼容性 re-export；`ProbeReport` 与 tap/AX 注入 observer 保持仅验收。*（已在[收口 smoke](evidence/architecture-closure-local-20261004.json) 中验证。）*
+- [ ] 被动 host observer + `computer.state` 上报器：只使用 `NSWorkspace`/`NSApplication` 通知加 `kCGSessionOnConsoleKey`（不使用私有 key；初始 console presence 为 `unknown`），进入有界 FIFO 128 队列且不合并，溢出 → disconnect/reset；上报 `sessions: []`（绝不捏造 session；不撤销本地输入，因为不存在注入路径）—— 不请求新权限、不安装输入 tap、不注入 —— 串行上报、有序回执、丢失即挂起。*（已在[收口 smoke](evidence/architecture-closure-local-20261004.json) 中验证。）*
 - [ ] 菜单栏 App 骨架与 Host IPC client。
 - [ ] 权限检测：屏幕录制、辅助功能、输入监控；在使用时重新检查。
 - [ ] 显示器枚举与几何信息；`geometry_generation` 由显示器重配置、睡眠和锁屏驱动。
@@ -95,7 +114,7 @@ Phase 0B（2026-10-03）：**PHASE_0_BLOCKED**，F2 **NOT CLOSED**，Phase 1 **N
 - [ ] Action 原语：move、click、double_click、drag、scroll、type、keypress、wait；有序批次在首个失败处停止；每个批次都引用 `frame_id`。
 - [ ] Journal 中只记录 metadata 的 computer 事件。
 
-必须通过的真实 E2E（真实 ChatGPT 通过 tunnel）：
+必须通过的真实 E2E（真实 ChatGPT 通过 tunnel）—— 这些即 `PHASE_1_REMOTE_E2E` 标准：
 
 - [ ] 在真实 Mac 上 observe → act → observe。
 - [ ] permission denied 与 approval-required 路径；审批只能来自本地 UI 的显式操作，或需显式启用的 `remote_human` widget；模型不能审批。
@@ -237,3 +256,22 @@ Phase 1 退出评审：对照第一方 ChatGPT Computer Use 重新检查定位�
 7. 云端接力；
 8. 其他平台；
 9. Fleet。
+
+## 验证
+
+父级验证已记录在 [architecture-closure-local-20261004.json](evidence/architecture-closure-local-20261004.json)（2026-10-04；临时签名 App + 隔离的外部 LaunchAgent；**生产服务未改动**）。
+
+已执行 PASS：
+
+- `make fmt-check`；`go test ./...`（17 个 package + 9 个无测试）；`go vet ./...`；`go build ./...`；`make build-daemon`；`go run ./cmd/store-smoke`（v2 + 上报/去重/丢失）；`go test -race ./internal/hostipc ./internal/daemon ./internal/runtime`。
+- `swift test` —— 35 个 IPC + 30 个 Computer = 65 个测试，零失败；显式 `swift build -c release` 与 `build-app.sh` release 构建 PASS；签名 App + 载荷（Apple Development，Team `HXAV5ALQQG`）strict/deep 校验；`bash -n` 脚本。（仍存在两个既有的 `AXBaselineDiagnostic` 警告。）
+- 隔离安装器：全新安装与更新 PASS，daemon `PPID 1` 且位于真实外部路径；在 binary/plist 交换**之后**注入 logs 路径为普通文件的失败，清理了 binary、plist 与 job —— PASS。（**未执行：** 旧版本回滚、bootstrap 失败、崩溃时多文件原子安装。）
+- 签名 App 携带敌意环境身份覆盖（`hostile.invalid`/`BADTEAM`）—— 覆盖被忽略，真实 App 上报被接受并持久化（RR11 运行时已解决）。
+- EOF → host 挂起且 permissions 为 `unknown`；App 重启 → 新 UUID、`seq 1`；自身外部 daemon SIGKILL → launchd `KeepAlive` 重启且 App EOF/重连 → 新 UUID、`seq 1`；外部 daemon 三项 TCC preflight 在多次重启间均为 false。
+- Host Journal 连续（3 个上报 UUID + disconnect/recovery）；state 参数以真实 Swift 上报按 Draft 2020-12 + UUID 格式校验通过。
+- 本地 MCP 通过 Unix HTTP socket 以 `local_mcp` 身份实际完成 initialize / tools/list / health —— PASS。**这不是 `PHASE_1_LOCAL_E2E`。**
+- 清理：本次运行自有的验收 App/helper/脚本/db/日志/基线复现物已移除；提交的 JSON 保留实际证据。生产服务/job 未改动。
+
+明确**未**执行：输入、截屏、权限请求、TCC-db 变更、锁定/睡眠/切换用户、远程 ChatGPT。临时 App 的被动 Screen 检查被拒绝，而 AX 与 Input 已授权 —— **不是**完整的 App 三项全允许复验，也未回退历史 F2 证据。实时 smoke 中不存在 ComputerSession。未做菜单栏视觉检查。本记录**未运行** `git diff --check`；最终 staging 只包含任务文件。
+
+仍待完成（未覆盖）：Phase 1 注入作用域 gate（RR10）；host 监控覆盖（RR12）；生产级 `observe`/`act`。

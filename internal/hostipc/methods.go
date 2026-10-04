@@ -2,11 +2,9 @@ package hostipc
 
 // Direction describes who issues a method and who implements it.
 //
-// The frozen ComputerProvider lives INSIDE CodeBridge.app: the app is the
-// provider, the daemon is a broker. So `computer.*` and the approval
-// presentation calls are requests the DAEMON sends to the app, and the app
-// answers. The daemon never serves them, and a peer sending one as a request
-// gets "unsupported".
+// The ComputerProvider lives INSIDE CodeBridge.app: the app implements the
+// operation requests issued by the daemon. computer.state is the sole reverse
+// path: an acknowledged state report, never an input or grant command.
 type Direction string
 
 const (
@@ -48,6 +46,7 @@ const (
 	MethodComputerAct          = "computer.act"
 	MethodComputerControl      = "computer.control"
 	MethodComputerCloseSession = "computer.close_session"
+	MethodComputerState        = "computer.state"
 
 	MethodApprovalPresent  = "approval.present"
 	MethodApprovalDecision = "approval.decision"
@@ -82,6 +81,7 @@ var methodTable = []MethodSpec{
 	{Name: MethodRuntimeEvents, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: false},
 	{Name: MethodRuntimeCommand, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: false},
 	{Name: MethodApprovalDecision, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: false},
+	{Name: MethodComputerState, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: false},
 
 	{Name: MethodComputerDescribe, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: false},
 	{Name: MethodComputerTargets, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: false},

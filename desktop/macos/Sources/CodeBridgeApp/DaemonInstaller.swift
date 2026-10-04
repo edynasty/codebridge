@@ -1,3 +1,4 @@
+import Darwin
 import CodeBridgeIPC
 import Foundation
 import Security
@@ -61,16 +62,18 @@ final class DaemonInstaller {
 
     init(supportDirectory: URL = FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("CodeBridge", isDirectory: true)) {
+            .appendingPathComponent("CodeBridge", isDirectory: true),
+         launchAgentsDirectory: URL? = nil,
+         label: String = HostIPCPaths.daemonLaunchAgentLabel) {
         self.supportDirectory = supportDirectory
         self.binDirectory = supportDirectory.appendingPathComponent("bin", isDirectory: true)
         self.daemonURL = binDirectory.appendingPathComponent(HostIPCPaths.daemonExecutableName)
         self.stagingDirectory = supportDirectory.appendingPathComponent(".install-staging", isDirectory: true)
         let home = FileManager.default.homeDirectoryForCurrentUser
-        self.plistURL = home
-            .appendingPathComponent("Library/LaunchAgents", isDirectory: true)
-            .appendingPathComponent(HostIPCPaths.daemonLaunchAgentPlistName)
-        self.label = HostIPCPaths.daemonLaunchAgentLabel
+        self.plistURL = (launchAgentsDirectory ?? home
+            .appendingPathComponent("Library/LaunchAgents", isDirectory: true))
+            .appendingPathComponent(label + ".plist")
+        self.label = label
     }
 
     /// Shared production installer (stable user-level paths).
@@ -88,11 +91,9 @@ final class DaemonInstaller {
 
     /// The production daemon must live outside the app bundle (F2 topology invariant).
     func verifyExternalLocation(_ url: URL) throws {
-        let bundlePath = Bundle.main.bundlePath
-        let standardized = url.standardizedFileURL.path
-        guard !standardized.hasPrefix(bundlePath + "/") else {
+        guard DaemonLocationPolicy.isExternal(url) else {
             throw DaemonInstallerError.externalLocationPolicyFailed(
-                "daemon path \(standardized) is inside the app bundle"
+                "daemon realpath \(url.resolvingSymlinksInPath().path) is inside an app bundle"
             )
         }
     }
@@ -111,6 +112,9 @@ final class DaemonInstaller {
         }
 
         let expectedTeam = (Bundle.main.object(forInfoDictionaryKey: "CodeBridgeExpectedTeamIdentifier") as? String) ?? ""
+        guard !expectedTeam.isEmpty else {
+            throw DaemonInstallerError.signatureVerificationFailed("missing sealed App Team ID")
+        }
         guard let requirement = PeerRequirement.make(
             identifier: DaemonInstaller.daemonSigningIdentifier, teamIdentifier: expectedTeam
         ) else {
@@ -149,84 +153,71 @@ final class DaemonInstaller {
         guard fm.fileExists(atPath: payloadURL.path) else {
             throw DaemonInstallerError.payloadMissing(payloadURL.path)
         }
-        // Verify the source payload before copying.
         _ = try verifySignature(at: payloadURL)
+        try verifyExternalLocation(daemonURL)
+        try fm.createDirectory(at: binDirectory, withIntermediateDirectories: true,
+                               attributes: [.posixPermissions: 0o755])
+        try verifyExternalLocation(daemonURL)
 
-        // 1. directories
-        try fm.createDirectory(at: binDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
-        try fm.createDirectory(at: stagingDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let hadPrevious = fm.fileExists(atPath: daemonURL.path)
-
-        // 2. stage the payload copy on the same filesystem. The staging directory is
-        // 0700 and freshly re-created so a pre-planted symlink cannot survive (the
-        // removeItem of the whole staging dir destroys any symlink an attacker left).
-        try? fm.removeItem(at: stagingDirectory)
-        try fm.createDirectory(at: stagingDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        // A fresh private stage destroys old symlinks. The staged bytes, not merely
+        // their source, are signature-verified before atomic same-filesystem rename.
+        if fm.fileExists(atPath: stagingDirectory.path) { try fm.removeItem(at: stagingDirectory) }
+        try fm.createDirectory(at: stagingDirectory, withIntermediateDirectories: true,
+                               attributes: [.posixPermissions: 0o700])
+        defer { try? fm.removeItem(at: stagingDirectory) }
         let stagingBinary = stagingDirectory.appendingPathComponent(HostIPCPaths.daemonExecutableName)
         try fm.copyItem(at: payloadURL, to: stagingBinary)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stagingBinary.path)
+        _ = try verifySignature(at: stagingBinary)
 
-        // 3. verify staged signature (closes the payload→destination TOCTOU: what lands on
-        // the stable path is exactly what was verified).
-        let staged = try verifySignature(at: stagingBinary)
-
-        // 4. atomic replace into the stable path. If a previous binary exists, keep a
-        // rollback copy first; removeItem+moveItem is same-filesystem and atomic-enough,
-        // and the stable path is only ever written through this staging flow.
-        var rollbackBinary: URL?
-        if hadPrevious {
-            let backup = stagingDirectory.appendingPathComponent(HostIPCPaths.daemonExecutableName + ".previous")
-            try? fm.removeItem(at: backup)
-            try fm.copyItem(at: daemonURL, to: backup)
-            rollbackBinary = backup
-        }
-        try fm.removeItem(at: daemonURL) // no-op when absent
-        try fm.moveItem(at: stagingBinary, to: daemonURL)
+        let previousBinary = stagingDirectory.appendingPathComponent("codebridged.previous")
+        let hadPrevious = fm.fileExists(atPath: daemonURL.path)
+        if hadPrevious { try fm.copyItem(at: daemonURL, to: previousBinary) }
+        let previousPlist = fm.fileExists(atPath: plistURL.path) ? try Data(contentsOf: plistURL) : nil
+        let wasLoaded = (try? DaemonLaunchctl.inspect(label: label)) != nil
+        var swapped = false
         do {
+            try atomicRename(stagingBinary, to: daemonURL)
+            swapped = true
             try writeLaunchAgentPlist()
-        } catch {
-            // rollback binary to the previous version
-            if let backup = rollbackBinary, fm.fileExists(atPath: backup.path) {
-                try? fm.removeItem(at: daemonURL)
-                try? fm.moveItem(at: backup, to: daemonURL)
-            } else {
-                try? fm.removeItem(at: daemonURL)
-            }
-            throw error
-        }
-
-        // 5. launchd bootstrap (idempotent: bootout stale job first)
-        do {
-            try launchctl(["bootout", "gui/\(getuid())/\(label)"])
-        } catch DaemonInstallerError.launchctlFailed(_, let code, _) where code == 5 { /* not loaded */ }
-        do {
-            try launchctl(["bootstrap", "gui/\(String(getuid()))", plistURL.path])
+            if wasLoaded { try launchctl(["bootout", "gui/\(getuid())/\(label)"]) }
+            try launchctl(["bootstrap", "gui/\(getuid())", plistURL.path])
             try launchctl(["kickstart", "-k", "gui/\(getuid())/\(label)"])
+            let info = try DaemonLaunchctl.inspect(label: label)
+            guard let pid = info.pid, pid > 0 else { throw DaemonInstallerError.daemonNotRunning }
+            return try verifySignature(at: daemonURL)
         } catch {
-            // rollback: restore previous binary (or remove) and re-bootstrap it
-            if let backup = rollbackBinary, fm.fileExists(atPath: backup.path) {
-                try? fm.removeItem(at: daemonURL)
-                try? fm.moveItem(at: backup, to: daemonURL)
-                try? launchctl(["bootstrap", "gui/\(String(getuid()))", plistURL.path])
-            } else if !hadPrevious {
-                try? launchctl(["bootout", "gui/\(getuid())/\(label)"])
-                try? fm.removeItem(at: plistURL)
-                try? fm.removeItem(at: daemonURL)
+            guard swapped else { throw error }
+            // Restore the binary AND launch configuration, not a previous binary
+            // under the new release's arguments. Store migrations remain forward-only.
+            do {
+                if (try? DaemonLaunchctl.inspect(label: label)) != nil {
+                    try launchctl(["bootout", "gui/\(getuid())/\(label)"])
+                }
+                if hadPrevious {
+                    try atomicRename(previousBinary, to: daemonURL)
+                } else if fm.fileExists(atPath: daemonURL.path) {
+                    try fm.removeItem(at: daemonURL)
+                }
+                if let previousPlist {
+                    try previousPlist.write(to: plistURL, options: .atomic)
+                } else if fm.fileExists(atPath: plistURL.path) {
+                    try fm.removeItem(at: plistURL)
+                }
+                if wasLoaded {
+                    try launchctl(["bootstrap", "gui/\(getuid())", plistURL.path])
+                }
+            } catch let rollbackError {
+                throw DaemonInstallerError.rollback("\(error); recovery failed: \(rollbackError)")
             }
             throw error
         }
+    }
 
-        // 6. verify the daemon actually runs under launchd
-        let info = try DaemonLaunchctl.inspect(label: label)
-        guard let pid = info.pid, pid > 0 else {
-            if !hadPrevious {
-                try? launchctl(["bootout", "gui/\(getuid())/\(label)"])
-                try? fm.removeItem(at: plistURL)
-                try? fm.removeItem(at: daemonURL)
-            }
-            throw DaemonInstallerError.daemonNotRunning
+    private func atomicRename(_ source: URL, to destination: URL) throws {
+        guard Darwin.rename(source.path, destination.path) == 0 else {
+            throw DaemonInstallerError.stagingFailed("rename failed: \(String(cString: strerror(errno)))")
         }
-        return staged
     }
 
     /// Uninstalls the external daemon: bootout, remove plist and binary, keep runtime data.
@@ -245,10 +236,23 @@ final class DaemonInstaller {
         let agentsDirectory = plistURL.deletingLastPathComponent()
         try fm.createDirectory(at: agentsDirectory, withIntermediateDirectories: true)
 
-        let programArguments = [daemonURL.path, "run"]
+        let programArguments = [daemonURL.path, "run",
+                                "-data-dir", supportDirectory.path,
+                                "-run-dir", supportDirectory.appendingPathComponent("run").path,
+                                "-log", supportDirectory.appendingPathComponent("logs/daemon.log").path]
+        let team = (Bundle.main.object(forInfoDictionaryKey: "CodeBridgeExpectedTeamIdentifier") as? String) ?? ""
+        guard !team.isEmpty else {
+            throw DaemonInstallerError.signatureVerificationFailed("missing sealed App Team ID")
+        }
+        var environment = ["CODEBRIDGE_APP_TEAM_ID": team, "CODEBRIDGE_APP_BUNDLE_ID": "com.codebridge.app"]
+        if Bundle.main.object(forInfoDictionaryKey: "CodeBridgePhase0Debug") as? Bool == true {
+            environment["CODEBRIDGE_PHASE0_DEBUG"] = "1"
+            environment["CODEBRIDGE_PHASE0_PROBE"] = Bundle.main.bundlePath + "/Contents/MacOS/codebridge-probe"
+        }
         let plist: [String: Any] = [
             "Label": label,
             "ProgramArguments": programArguments,
+            "EnvironmentVariables": environment,
             "RunAtLoad": true,
             "KeepAlive": ["SuccessfulExit": false],
             "ThrottleInterval": 5,
@@ -261,8 +265,7 @@ final class DaemonInstaller {
         guard (try? stagedPlistIsValid(stagingPlist)) == true else {
             throw DaemonInstallerError.plistWriteFailed("generated plist failed plutil -lint")
         }
-        if fm.fileExists(atPath: plistURL.path) { try fm.removeItem(at: plistURL) }
-        try fm.moveItem(at: stagingPlist, to: plistURL)
+        try atomicRename(stagingPlist, to: plistURL)
         try fm.createDirectory(
             at: supportDirectory.appendingPathComponent("logs", isDirectory: true),
             withIntermediateDirectories: true

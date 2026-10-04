@@ -100,8 +100,8 @@ func putComputerSession(q querier, c ComputerSession) error {
 		(id, session_id, run_id, target, state, controller_kind, controller_holder,
 		 controller_channel, controller_epoch, arbiter_instance, lease_holder,
 		 lease_expires_at, can_observe, can_input, can_preview, last_frame_id,
-		 geometry_generation, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 geometry_generation, human_hold, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			session_id = excluded.session_id,
 			run_id = excluded.run_id,
@@ -119,12 +119,13 @@ func putComputerSession(q querier, c ComputerSession) error {
 			can_preview = excluded.can_preview,
 			last_frame_id = excluded.last_frame_id,
 			geometry_generation = excluded.geometry_generation,
+			human_hold = excluded.human_hold,
 			updated_at = excluded.updated_at`,
 		c.ID, c.SessionID, nullText(c.RunID), c.Target, string(c.State), string(c.Controller.Kind),
 		c.Controller.Holder, string(c.Controller.Channel), c.ControllerEpoch, c.ArbiterInstance,
 		c.LeaseHolder, ms(c.LeaseExpiresAt), boolInt(c.CanObserve), boolInt(c.CanInput),
-		boolInt(c.CanPreview), c.LastFrameID, c.GeometryGeneration, ms(c.CreatedAt),
-		ms(c.UpdatedAt)); err != nil {
+		boolInt(c.CanPreview), c.LastFrameID, c.GeometryGeneration, boolInt(c.HumanHold),
+		ms(c.CreatedAt), ms(c.UpdatedAt)); err != nil {
 		return fmt.Errorf("runtime: put computer session: %w", err)
 	}
 	if _, err := q.Exec(`DELETE FROM computer_session_verbs WHERE computer_session_id = ?`, c.ID); err != nil {
@@ -150,20 +151,25 @@ func putComputerSession(q querier, c ComputerSession) error {
 
 func getComputerSession(q querier, id string) (*ComputerSession, error) {
 	var (
-		c                                    ComputerSession
-		runID                                sql.NullString
-		canObserve, canInput, canPreview     int
-		leaseExpiresAt, createdAt, updatedAt int64
+		c              ComputerSession
+		runID          sql.NullString
+		canObserve     int
+		canInput       int
+		canPreview     int
+		humanHold      int
+		leaseExpiresAt int64
+		createdAt      int64
+		updatedAt      int64
 	)
 	err := q.QueryRow(`SELECT id, session_id, run_id, target, state, controller_kind,
 		controller_holder, controller_channel, controller_epoch, arbiter_instance, lease_holder,
 		lease_expires_at, can_observe, can_input, can_preview, last_frame_id,
-		geometry_generation, created_at, updated_at
+		geometry_generation, human_hold, created_at, updated_at
 		FROM computer_sessions WHERE id = ?`, id).
 		Scan(&c.ID, &c.SessionID, &runID, &c.Target, &c.State, &c.Controller.Kind,
 			&c.Controller.Holder, &c.Controller.Channel, &c.ControllerEpoch, &c.ArbiterInstance,
 			&c.LeaseHolder, &leaseExpiresAt, &canObserve, &canInput, &canPreview, &c.LastFrameID,
-			&c.GeometryGeneration, &createdAt, &updatedAt)
+			&c.GeometryGeneration, &humanHold, &createdAt, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: computer session %s", ErrNotFound, id)
 	}
@@ -172,6 +178,7 @@ func getComputerSession(q querier, id string) (*ComputerSession, error) {
 	}
 	c.RunID = text(runID)
 	c.CanObserve, c.CanInput, c.CanPreview = canObserve != 0, canInput != 0, canPreview != 0
+	c.HumanHold = humanHold != 0
 	c.LeaseExpiresAt, c.CreatedAt, c.UpdatedAt = timeFromMS(leaseExpiresAt), timeFromMS(createdAt), timeFromMS(updatedAt)
 
 	verbs, err := orderedText(q,

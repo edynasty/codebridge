@@ -1,9 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  Per-user LaunchAgent for codebridged (CodeBridge V2 Phase 0).
+  ACCEPTANCE/DEVELOPMENT ONLY: manual external-daemon LaunchAgent example.
+  Production uses CodeBridge.app's DaemonInstaller and com.codebridge.daemon.
+  Do not load this example alongside production (the default sockets collide).
+  __CODEBRIDGED_PATH__ MUST resolve outside every .app bundle; PPID 1 or a
+  separate signing identifier alone does not isolate Computer TCC responsibility.
 
-  Install (per user, no root):
+  Install (per user, no root, on an isolated acceptance runtime):
     cp deploy/launchd/io.github.edynasty.codebridged.plist.example \
        ~/Library/LaunchAgents/io.github.edynasty.codebridged.plist
     # replace __CODEBRIDGED_PATH__ with the absolute binary path
@@ -39,8 +43,8 @@
         <false/>
     </dict>
 
-    <!-- Interactive: the daemon must be able to reach the login keychain and
-         the user's TCC-attributed capabilities when it launches children. -->
+    <!-- Interactive permits login-session services, NOT Computer TCC inheritance.
+         The external daemon must remain denied Screen Recording/AX/Input Monitoring. -->
     <key>ProcessType</key>
     <string>Interactive</string>
 

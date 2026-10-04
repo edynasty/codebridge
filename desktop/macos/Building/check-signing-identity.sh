@@ -51,7 +51,7 @@ if [[ $# -gt 0 ]]; then
 fi
 
 cat <<'EOF'
-Reminder: with zero valid code-signing identities, every TCC / SMAppService / LaunchAgent /
-protected-root outcome stays BLOCKED (missing prerequisite). That is not architecture evidence
-that protected roots are unsupported.
+Reminder: with zero valid code-signing identities, TCC / external LaunchAgent /
+protected-root acceptance stays BLOCKED (missing prerequisite). Legacy SMAppService
+results are historical only; PPID 1 alone does not establish Computer TCC isolation.
 EOF

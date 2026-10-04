@@ -15,7 +15,7 @@ import CodeBridgeNativeProbe
 ///
 /// The raw probe JSON is written under `~/Library/Logs/CodeBridge/`.
 let arguments = CommandLine.arguments
-if arguments.contains("--phase0b-probe") || arguments.contains("--phase0b-service") {
+if arguments.contains("--phase0b-probe") {
     do {
         exit(try Phase0BAcceptance.run(arguments: arguments))
     } catch let error as ProbeCLIError {

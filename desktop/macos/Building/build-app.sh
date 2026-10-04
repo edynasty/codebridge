@@ -2,7 +2,7 @@
 # Builds and assembles CodeBridge.app (Phase 0 host adapter).
 #
 # Signing policy: a genuine signing identity and Team ID are REQUIRED for any bundle that is used
-# for TCC, SMAppService or LaunchAgent evidence. `--unsigned-dev` produces a bundle that is
+# for TCC or LaunchAgent evidence. `--unsigned-dev` produces a bundle that is
 # explicitly marked as not valid for that evidence; it never signs with an ad-hoc identity to
 # pretend a TCC-valid artifact exists.
 set -euo pipefail
@@ -32,13 +32,13 @@ usage: build-app.sh [options]
                            (or CODEBRIDGE_SIGNING_IDENTITY); defaults to an available identity
   --team-id <TEAMID>       optional expected Team ID; actual Team is read from a signed executable
                            (or CODEBRIDGE_TEAM_ID); a mismatch is refused before assembly
-  --daemon <path>          codebridged binary to embed at Contents/MacOS/codebridged
-  --embed-phase0-env       bake CODEBRIDGE_PHASE0_DEBUG/CODEBRIDGE_PHASE0_PROBE/HOSTIPC socket into
-                           the LaunchAgent plist (development/attribution builds only)
+  --daemon <path>          codebridged install payload at Contents/Resources/DaemonPayload
+  --embed-phase0-env       enable sealed acceptance-only metadata; DaemonInstaller passes debug
+                           settings to the external LaunchAgent (never a bundled launch job)
   --display-name <name>    override App UI name only for signed --embed-phase0-env acceptance;
                            product default, bundle path, executable and identities stay unchanged
   --unsigned-dev           assemble without a signing identity; the bundle is marked and is NOT
-                           valid for TCC / SMAppService / LaunchAgent evidence
+                           valid for TCC / LaunchAgent evidence
   --bundle-id <id>         default com.codebridge.app
   --version <v>            default 0.1.0
   --build-number <n>       default phase0
@@ -79,8 +79,7 @@ if [[ -n "${DAEMON_BINARY}" && ! -x "${DAEMON_BINARY}" ]]; then
 fi
 
 IDENTITY_WORK=""
-ENV_FILE=""
-trap '[[ -z "${IDENTITY_WORK}" ]] || rm -rf "${IDENTITY_WORK}"; [[ -z "${ENV_FILE}" ]] || rm -f "${ENV_FILE}"' EXIT
+trap '[[ -z "${IDENTITY_WORK}" ]] || rm -rf "${IDENTITY_WORK}"' EXIT
 echo "== observed code-signing identities =="
 IDENTITIES="$(security find-identity -v -p codesigning 2>&1)" || {
   echo "${IDENTITIES}" >&2
@@ -140,7 +139,6 @@ APP_BUNDLE="${OUTPUT_DIR}/${APP_NAME}.app"
 rm -rf "${APP_BUNDLE}"
 mkdir -p "${APP_BUNDLE}/Contents/MacOS"
 mkdir -p "${APP_BUNDLE}/Contents/Resources"
-mkdir -p "${APP_BUNDLE}/Contents/Library/LaunchAgents"
 
 cp "${BIN_DIR}/CodeBridge" "${APP_BUNDLE}/Contents/MacOS/CodeBridge"
 cp "${BIN_DIR}/codebridge-probe" "${APP_BUNDLE}/Contents/MacOS/codebridge-probe"
@@ -148,17 +146,12 @@ chmod +x "${APP_BUNDLE}/Contents/MacOS/CodeBridge" "${APP_BUNDLE}/Contents/MacOS
 
 DAEMON_EMBEDDED="false"
 if [[ -n "${DAEMON_BINARY}" ]]; then
-  # Executability was checked before assembly.
-  cp "${DAEMON_BINARY}" "${APP_BUNDLE}/Contents/MacOS/codebridged"
-  chmod +x "${APP_BUNDLE}/Contents/MacOS/codebridged"
+  # Install source only: no daemon executable or launch job under Contents/MacOS/Library.
+  mkdir -p "${APP_BUNDLE}/Contents/Resources/DaemonPayload"
+  cp "${DAEMON_BINARY}" "${APP_BUNDLE}/Contents/Resources/DaemonPayload/codebridged"
+  chmod +x "${APP_BUNDLE}/Contents/Resources/DaemonPayload/codebridged"
   DAEMON_EMBEDDED="true"
 fi
-
-# Daemon payload (2026-10-03 architecture amendment): the app carries the signed daemon purely
-# as an install source artifact. launchd must only execute the externally installed copy at
-# ~/Library/Application Support/CodeBridge/bin/codebridged (installed by DaemonInstaller).
-# The copy is made from the ALREADY-SIGNED nested binary after the signing step below, so the
-# payload carries the genuine com.codebridge.daemon signature (never the unsigned Go output).
 
 UNSIGNED_MARKER="false"
 if [[ "${UNSIGNED_DEV}" -eq 1 ]]; then
@@ -168,7 +161,7 @@ UNSIGNED DEV BUILD
 This bundle was assembled without a Developer ID / Apple Development identity. No trusted Team ID
 is configured. Binaries may carry the toolchain's automatic ad-hoc signature, which is NOT a
 genuine identity and is NOT valid for:
-  - SMAppService / LaunchAgent registration evidence
+  - LaunchAgent registration evidence
   - Screen Recording / Accessibility / Input Monitoring attribution evidence
   - Files and Folders (protected root) authorization evidence
 Do not cite this build as TCC, LaunchAgent or attribution evidence.
@@ -191,40 +184,10 @@ if [[ -n "${DISPLAY_NAME}" ]]; then
   plutil -insert CFBundleDisplayName -string "${DISPLAY_NAME}" "${APP_BUNDLE}/Contents/Info.plist"
 fi
 
-ENV_FILE="$(mktemp)"
-cat > "${ENV_FILE}" <<EOF
-	<key>EnvironmentVariables</key>
-	<dict>
-		<key>CODEBRIDGE_APP_TEAM_ID</key>
-		<string>${TEAM_ID}</string>
-		<key>CODEBRIDGE_APP_BUNDLE_ID</key>
-		<string>${BUNDLE_ID}</string>
-EOF
-if [[ "${EMBED_PHASE0_ENV}" -eq 1 ]]; then
-  cat >> "${ENV_FILE}" <<EOF
-		<key>CODEBRIDGE_DAEMON_VERSION</key>
-		<string>phase0b</string>
-		<key>CODEBRIDGE_PHASE0_DEBUG</key>
-		<string>1</string>
-		<key>CODEBRIDGE_PHASE0_PROBE</key>
-		<string>${APP_BUNDLE}/Contents/MacOS/codebridge-probe</string>
-		<key>CODEBRIDGE_HOSTIPC_SOCKET</key>
-		<string>${HOME}/Library/Application Support/CodeBridge/run/hostipc.sock</string>
-EOF
-fi
-printf '\t</dict>\n' >> "${ENV_FILE}"
-
-awk -v envfile="${ENV_FILE}" '{
-  if ($0 == "__ENVIRONMENT_SECTION__") {
-    while ((getline line < envfile) > 0) { print line }
-  } else { print }
-}' "${SCRIPT_DIR}/com.codebridge.daemon.plist.in" \
-  | sed -e "s|__LABEL__|com.codebridge.daemon|g" \
-  > "${APP_BUNDLE}/Contents/Library/LaunchAgents/com.codebridge.daemon.plist"
-rm -f "${ENV_FILE}"
+plutil -insert CodeBridgePhase0Debug -bool "$([[ "${EMBED_PHASE0_ENV}" -eq 1 ]] && echo true || echo false)" \
+  "${APP_BUNDLE}/Contents/Info.plist"
 
 plutil -lint "${APP_BUNDLE}/Contents/Info.plist"
-plutil -lint "${APP_BUNDLE}/Contents/Library/LaunchAgents/com.codebridge.daemon.plist"
 
 SIGNING_MODE="unsigned-dev"
 if [[ "${UNSIGNED_DEV}" -eq 0 ]]; then
@@ -235,11 +198,7 @@ if [[ "${UNSIGNED_DEV}" -eq 0 ]]; then
     --identifier "com.codebridge.probe" "${APP_BUNDLE}/Contents/MacOS/codebridge-probe"
   if [[ "${DAEMON_EMBEDDED}" == "true" ]]; then
     codesign --force --options runtime --timestamp --sign "${SIGN_IDENTITY}" \
-      --identifier "com.codebridge.daemon" "${APP_BUNDLE}/Contents/MacOS/codebridged"
-    # Payload copy made from the signed nested daemon (see comment above the assembly section).
-    mkdir -p "${APP_BUNDLE}/Contents/Resources/DaemonPayload"
-    cp "${APP_BUNDLE}/Contents/MacOS/codebridged" "${APP_BUNDLE}/Contents/Resources/DaemonPayload/codebridged"
-    chmod +x "${APP_BUNDLE}/Contents/Resources/DaemonPayload/codebridged"
+      --identifier "com.codebridge.daemon" "${APP_BUNDLE}/Contents/Resources/DaemonPayload/codebridged"
   fi
   codesign --force --options runtime --timestamp --sign "${SIGN_IDENTITY}" \
     --identifier "${BUNDLE_ID}" "${APP_BUNDLE}"
@@ -248,7 +207,7 @@ fi
 echo
 echo "== signing tree (observed) =="
 for binary in "${APP_BUNDLE}/Contents/MacOS/codebridge-probe" \
-              "${APP_BUNDLE}/Contents/MacOS/codebridged" \
+              "${APP_BUNDLE}/Contents/Resources/DaemonPayload/codebridged" \
               "${APP_BUNDLE}"; do
   if [[ -e "${binary}" ]]; then
     echo "-- ${binary}"
@@ -277,7 +236,7 @@ if [[ "${UNSIGNED_DEV}" -eq 1 ]]; then
   cat <<'EOF'
 
 WARNING: unsigned development build.
-  It is NOT valid for TCC, SMAppService or LaunchAgent evidence.
+  It is NOT valid for TCC or LaunchAgent evidence.
   Rebuild with --sign-identity "<genuine identity>" --team-id <TEAMID> for those spikes.
 EOF
 fi

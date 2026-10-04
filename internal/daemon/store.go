@@ -56,6 +56,119 @@ type Store interface {
 	Stats() (StoreStats, error)
 }
 
+// ComputerPermission is one macOS privacy permission posture reported by the
+// App. Unknown and denied both fail closed.
+type ComputerPermission string
+
+const (
+	ComputerPermissionGranted ComputerPermission = "granted"
+	ComputerPermissionDenied  ComputerPermission = "denied"
+	ComputerPermissionUnknown ComputerPermission = "unknown"
+)
+
+// ComputerPermissions is the passive permission preflight carried by a report.
+type ComputerPermissions struct {
+	ScreenRecording ComputerPermission
+	Accessibility   ComputerPermission
+	InputMonitoring ComputerPermission
+}
+
+// AllGranted reports whether every Computer permission is explicitly granted.
+func (p ComputerPermissions) AllGranted() bool {
+	return p.ScreenRecording == ComputerPermissionGranted &&
+		p.Accessibility == ComputerPermissionGranted &&
+		p.InputMonitoring == ComputerPermissionGranted
+}
+
+// ComputerStateSession is one session snapshot in a report. It carries no
+// authority: it can never create a ComputerSession, grant input or approve.
+type ComputerStateSession struct {
+	ComputerSessionID  string
+	State              string
+	Controller         string
+	ControllerEpoch    int64
+	GeometryGeneration int64
+	HumanHold          bool
+}
+
+// ComputerStateUpdate is one validated report to persist.
+type ComputerStateUpdate struct {
+	ArbiterInstance string
+	Sequence        int64
+	Reason          string
+	Environment     string
+	Permissions     ComputerPermissions
+	Sessions        []ComputerStateSession
+	At              time.Time
+}
+
+// ComputerStateReceipt acknowledges one report. Duplicate is true when a
+// semantically identical retransmission was answered from durable state with
+// the original JournalPos and no new journal entry.
+type ComputerStateReceipt struct {
+	ArbiterInstance string
+	Sequence        int64
+	JournalPos      int64
+	Duplicate       bool
+}
+
+// ComputerHostState is the durable host safety read-model.
+type ComputerHostState struct {
+	ArbiterInstance string
+	Sequence        int64
+	Reason          string
+	Environment     string
+	Permissions     ComputerPermissions
+	Reporting       bool
+	JournalPos      int64
+	UpdatedAt       time.Time
+}
+
+// ComputerStateRejection is a stable, machine-readable refusal from the
+// durable store. The daemon maps Reason onto the Host IPC error data.
+type ComputerStateRejection struct {
+	Reason string
+	Detail string
+}
+
+func (e *ComputerStateRejection) Error() string {
+	if e.Detail == "" {
+		return "computer state rejected: " + e.Reason
+	}
+	return "computer state rejected: " + e.Reason + ": " + e.Detail
+}
+
+// ComputerStateStore is the optional durable Computer-state port. It is
+// deliberately separate from Store: a test store that does not persist Computer
+// state simply does not implement it, and computer.state then answers
+// unsupported instead of faking persistence.
+type ComputerStateStore interface {
+	// ApplyComputerState commits the host read-model, the session projections and
+	// the journal in one transaction and returns the receipt.
+	ApplyComputerState(update ComputerStateUpdate) (ComputerStateReceipt, error)
+	// SuspendComputerStateOnLoss marks the host unavailable and suspends every
+	// nonterminal ComputerSession after a connection loss or daemon restart.
+	SuspendComputerStateOnLoss(trigger string, at time.Time) (ComputerStateReceipt, error)
+	// ComputerHostState returns the durable host safety read-model.
+	ComputerHostState() (ComputerHostState, error)
+}
+
+// ComputerStateTriggers are the accepted loss triggers.
+const (
+	ComputerSuspendOnStartup    = "startup"
+	ComputerSuspendOnDisconnect = "disconnect"
+)
+
+// computerStateStore returns s as a ComputerStateStore, or nil when the store
+// does not persist Computer state.
+func computerStateStore(s Store) ComputerStateStore {
+	if s == nil {
+		return nil
+	}
+	cs, _ := s.(ComputerStateStore)
+	return cs
+}
+
 // storeHealth renders the store block shared by both health surfaces.
 func storeHealth(store Store) map[string]any {
 	out := map[string]any{"wired": store != nil}

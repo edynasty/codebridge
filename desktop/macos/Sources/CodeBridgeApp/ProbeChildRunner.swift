@@ -6,7 +6,7 @@ import Foundation
 /// This is the app-attributed half of the TCC attribution spike: comparing this run with the
 /// daemon-attributed run (`DaemonClient.daemonAttributedProbe`) shows whether a child inherits the
 /// app's Screen Recording / Accessibility / Input Monitoring grants. The durable daemon is never
-/// spawned from here — only launchd starts it (`SMAppService`).
+/// spawned from here — launchd starts the separately installed external executable.
 enum ProbeChildRunner {
     static func bundledProbePath() -> String? {
         if let override = HostIPCPaths.expectedProbePath() {

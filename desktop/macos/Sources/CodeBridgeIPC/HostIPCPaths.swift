@@ -19,6 +19,10 @@ public enum HostIPCPaths {
     public static let expectedDaemonSigningIdentifierKey = "CODEBRIDGE_EXPECT_DAEMON_SIGNING_ID"
     public static let expectedAppSigningIdentifierKey = "CODEBRIDGE_EXPECT_APP_SIGNING_ID"
     public static let expectedTeamIdentifierKey = "CODEBRIDGE_EXPECT_TEAM_ID"
+    /// Sealed Info.plist keys a **signed** bundle uses for its expected daemon peer. Environment
+    /// identity overrides are deliberately ignored once the bundle is signed.
+    public static let sealedDaemonSigningIdentifierInfoKey = "CodeBridgeExpectedDaemonSigningIdentifier"
+    public static let sealedTeamIdentifierInfoKey = "CodeBridgeExpectedTeamIdentifier"
 
     public static let daemonLaunchAgentLabel = "com.codebridge.daemon"
     public static let daemonLaunchAgentPlistName = "com.codebridge.daemon.plist"
@@ -61,18 +65,54 @@ public enum HostIPCPaths {
         ProcessInfo.processInfo.environment[phase0DebugEnvironmentKey] == "1"
     }
 
-    /// Environment overrides are for development; signed bundles seal their expected peer identity.
+    /// Expected daemon peer identity for this process.
+    ///
+    /// Precedence is deliberately asymmetric:
+    /// - a **signed** bundle (`CodeBridgeBuildKind == "signed"` and
+    ///   `CodeBridgeUnsignedDevBuild == false`) trusts **only** its sealed Info.plist identity
+    ///   (`CodeBridgeExpectedDaemonSigningIdentifier` / `CodeBridgeExpectedTeamIdentifier`).
+    ///   Environment identity overrides exist for unsigned diagnostics/development and must never
+    ///   widen a signed app's peer trust;
+    /// - an unsigned build may use the `CODEBRIDGE_EXPECT_*` environment overrides (Phase 0
+    ///   diagnostics), and gets no expectation otherwise.
+    ///
+    /// The socket path override (`CODEBRIDGE_HOSTIPC_SOCKET`) is orthogonal and still applies to
+    /// signed bundles: it selects where to connect, never whom to trust.
     public static func expectedDaemonSignature() -> ExpectedPeerSignature? {
-        let environment = ProcessInfo.processInfo.environment
         let info = Bundle.main.infoDictionary ?? [:]
-        let signedBundle = info["CodeBridgeBuildKind"] as? String == "signed"
+        return resolveExpectedDaemonSignature(
+            signedBundle: isSignedBundle(info),
+            environment: ProcessInfo.processInfo.environment,
+            info: info
+        )
+    }
+
+    /// Pure trust-resolution helper (parameterized so precedence is regression-testable without
+    /// mutating the process environment).
+    public static func resolveExpectedDaemonSignature(
+        signedBundle: Bool,
+        environment: [String: String],
+        info: [String: Any]
+    ) -> ExpectedPeerSignature? {
+        let identifier: String?
+        let team: String?
+        if signedBundle {
+            identifier = info[sealedDaemonSigningIdentifierInfoKey] as? String
+            team = info[sealedTeamIdentifierInfoKey] as? String
+        } else {
+            identifier = environment[expectedDaemonSigningIdentifierKey]
+            team = environment[expectedTeamIdentifierKey]
+        }
+        guard let identifier = identifier?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !identifier.isEmpty else { return nil }
+        let resolvedTeam = team?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ExpectedPeerSignature(signingIdentifier: identifier,
+                                     teamIdentifier: resolvedTeam?.isEmpty == false ? resolvedTeam : nil)
+    }
+
+    private static func isSignedBundle(_ info: [String: Any]) -> Bool {
+        info["CodeBridgeBuildKind"] as? String == "signed"
             && info["CodeBridgeUnsignedDevBuild"] as? Bool == false
-        guard let identifier = environment[expectedDaemonSigningIdentifierKey]
-            ?? (signedBundle ? info["CodeBridgeExpectedDaemonSigningIdentifier"] as? String : nil),
-            !identifier.isEmpty else { return nil }
-        let team = (environment[expectedTeamIdentifierKey]
-            ?? (signedBundle ? info["CodeBridgeExpectedTeamIdentifier"] as? String : nil)).flatMap { $0.isEmpty ? nil : $0 }
-        return ExpectedPeerSignature(signingIdentifier: identifier, teamIdentifier: team)
     }
 
     public static func expectedProbePath() -> String? {

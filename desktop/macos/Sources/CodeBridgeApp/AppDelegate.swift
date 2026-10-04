@@ -2,11 +2,18 @@ import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBarController: MenuBarController?
+    private let hostStateReporter = HostStateReporter()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let controller = MenuBarController()
         controller.install()
         menuBarController = controller
+
+        // Passive Computer state reporting: the signed App publishes host safety state to the
+        // daemon on an authenticated persistent connection. It never requests a permission,
+        // installs a tap or injects input, and it fails closed (no Computer capability) when the
+        // daemon does not grant `computer_state`.
+        hostStateReporter.start()
 
         if CommandLine.arguments.contains("--phase0b-self-synthetic") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
@@ -26,6 +33,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        // Close reporting first; EOF suspends the daemon's durable projection.
+        // No final-message delivery or native injection capability is assumed.
+        hostStateReporter.stop()
         menuBarController?.shutdown()
     }
 

@@ -1,8 +1,10 @@
 # CodeBridge V2 Architecture
 
-Status: **ARCHITECTURE FROZEN — 2026-10-02**
+Status: **ARCHITECTURE FROZEN — 2026-10-02; amended 2026-10-03 (F2 external-daemon install) and 2026-10-04 (Computer state reporting, two-class input trust). Phase 0 local gates PASS; external gates BLOCKED; Phase 1 NOT READY.**
 
 Code baseline: `d251a3c Build durable runtime and harness session foundation`. Document baseline: `8bcc5ba Define CodeBridge V2 architecture and migration plan`.
+
+Current architectural review, adversarial rationale and residual-risk register: [2026-10-04 architectural closure review](reviews/2026-10-04-architecture-closure-review.md). Phase 0 current-state entry: [Phase 0 final closeout](evidence/phase0-final-closeout.md).
 
 For V2, this document supersedes conflicting statements in [`docs/runtime.md`](../runtime.md) and [`docs/computer-use.md`](../computer-use.md). Those files remain the V1 design record; in particular their Manager/gRPC control plane and Manager-owned signaling are not part of V2.
 
@@ -73,7 +75,11 @@ The review judged the design against code and external facts, not against the V2
 
 #### 3.1.1 Phase 0 implementation update
 
-The baseline above remains a record of V1 at `d251a3c`. Phase 0 adds an independent Go daemon, a minimal Swift app/probe, language-neutral Host IPC/capability/store contracts and an Application Support SQLite WAL store. V1 remains unchanged. [Implementation closeout](evidence/phase0-closeout.md) records **PHASE_0_BLOCKED**: signed TCC isolation, protected-root grant persistence and real ChatGPT/Tunnel approval evidence are not established.
+The baseline above remains a record of V1 at `d251a3c`. Phase 0 adds an independent Go daemon, a minimal Swift app/probe, language-neutral Host IPC/capability/store contracts and an Application Support SQLite WAL store. V1 remains unchanged.
+
+**Current Phase 0 state** ([final closeout](evidence/phase0-final-closeout.md), 2026-10-04): local executable gates PASS — code signing, external-daemon installer, launchd lifecycle, peer authentication, the `DAEMON_COMPUTER_TCC_MUST_BE_NONE` guard, App TCC baseline, **F2 CLOSED** (the external daemon is denied on all three Computer services under its own path-based subject while only the App holds grants) with persistence, protected roots SUPPORTED, and lock / screen-saver / display-off-awake / sleep / input-preemption safety PASS with `TWO_CLASS_INPUT_TRUST_MODEL` frozen. Phase 0 remains **BLOCKED** on external gates only: a real Secure MCP Tunnel / ChatGPT developer-mode surface and the real approval widget need credentials and human UI; `FAST_USER_SWITCH` live is `BLOCKED_NO_SECOND_USER` (its fail-closed model path is unit-proven). Production `computer.input`, `computer.observe` and `computer.act` are **not implemented**; **Phase 1 is NOT READY**.
+
+The earlier [Phase 0 closeout](evidence/phase0-closeout.md) and [Phase 0B closeout](evidence/phase0b-closeout.md) are HISTORICAL. Their `PHASE_0_BLOCKED`, `F2 NOT CLOSED` and `ARCHITECTURE_AMENDMENT_REQUIRED` findings were superseded by the external-daemon topology (F2 CLOSED) and are preserved unrewritten.
 
 ### 3.2 Verified externally (2026-10-02)
 
@@ -88,14 +94,15 @@ The baseline above remains a record of V1 at `d251a3c`. Phase 0 adds an independ
 | Gap | Blocks | Closure |
 | --- | --- | --- |
 | CodexBridge upstream commit/module boundaries | Concrete upstream reuse | **CLOSED** by the [Phase 0 source/build audit and capability/reuse matrix](evidence/phase0-upstream.md); no upstream source or types imported |
-| WebRTC inside the ChatGPT widget sandbox (web, desktop, mobile) and its CSP interaction | Phase 2 | Phase 0 spike |
-| TCC attribution of the LaunchAgent daemon and its harness subprocesses; they must **not** inherit CodeBridge.app grants | Phase 1 security | Phase 0 spike. If attribution leaks, the daemon ships under a separate signing identity and/or spawns harnesses with disclaimed responsibility, before any `computer.input` ships |
-| `tunnel-client` supervised-runtime lifecycle and restart behavior with a Streamable HTTP MCP target over a Unix-domain socket | Phase 1 ingress | Phase 0 spike |
+| WebRTC inside the ChatGPT widget sandbox (web, desktop, mobile) and its CSP interaction | Phase 2 | Phase 0 local HTML-surface spike PASS; real ChatGPT-surface media is the **Phase 2 gate** ([media evidence](evidence/phase0-webrtc.md)) |
+| TCC attribution of the launchd daemon and its harness subprocesses; they must **not** inherit CodeBridge.app grants | Phase 1 security | **CLOSED** — the daemon is installed outside the app bundle, launchd-owned, and denied on Screen Recording, Accessibility and Input Monitoring under its own path-based TCC subject; harness children are likewise denied ([production F2](evidence/phase0c-production-f2.md)) |
+| Stable per-user daemon Files-and-Folders authorization for TCC-protected project roots | Phase 1 Project | **CLOSED — SUPPORTED**: the external daemon holds its own Documents/Desktop/Downloads grants that survive restart and same-identity update; missing access maps to `permission_denied: host_permission_required` ([protected roots](evidence/phase0b-protected-roots.md)) |
+| `tunnel-client` supervised-runtime lifecycle and restart behavior with a Streamable HTTP MCP target over a Unix-domain socket | Phase 1 ingress | **BLOCKED_EXTERNAL_CHATGPT_CREDENTIALS**: local UDS supervision and MCP round trips PASS; a real ChatGPT developer-mode conversation and tunnel credentials are absent ([tunnel/widget](evidence/phase0b-tunnel-widget.md)) |
 | Programmatic Codex Cloud handoff | Phase 5 | Re-evaluate at Phase 5 |
 
 No architecture rule in this document depends on unverified CodexBridge internals.
 
-Phase 0B qualification of the disclaimer contingency above: **CONTINGENCY_NOT_PUBLICLY_SUPPORTED** ([public API investigation](evidence/phase0b-responsibility.md)). Launch environment constraints validate the responsible process; they do not disclaim it. `ppid = 1` is not TCC isolation proof. No private API/SPI or entitlement workaround is implemented. F2 stays frozen and **NOT CLOSED**. First test independent, genuinely signed launchd identities; only a reproducible signed isolation failure warrants a minimal architecture amendment. Missing certificates alone do not warrant one. [Current blockers](evidence/phase0b-closeout.md).
+**Historical (Phase 0B, superseded):** the responsibility-disclaimer contingency was qualified **CONTINGENCY_NOT_PUBLICLY_SUPPORTED** ([public API investigation](evidence/phase0b-responsibility.md)) — launch environment constraints validate the responsible process, they do not disclaim it, and `ppid = 1` is not TCC isolation proof. No private API/SPI or entitlement workaround was implemented. The observed leak was instead resolved by the topology amendment in §5.3 (external-daemon install), which is the accepted F2 mechanism; the disclaimer contingency is not part of the current design.
 
 ## 4. Domain decomposition
 
@@ -172,7 +179,7 @@ tunnel-client (OpenAI binary, supervised by daemon)    |
 Reasons, in priority order:
 
 1. **Lifecycle.** Runs must survive UI quit, crash and update. A user can quit an app at any time; a launchd-owned daemon satisfies "UI restart does not end work".
-2. **TCC isolation.** Screen Recording, Accessibility and Input Monitoring are separate macOS privacy boundaries associated with app/process responsibility. Agents run arbitrary shell commands, so the process that launches harnesses must not be attributed the app's Computer privileges. Keeping TCC-bound operations inside CodeBridge.app and launching harnesses from an independently managed daemon creates the intended privilege boundary, but Phase 0 must verify the actual TCC attribution on supported macOS versions (§3.3) before `computer.input` ships.
+2. **TCC isolation.** Screen Recording, Accessibility and Input Monitoring are separate macOS privacy boundaries associated with app/process responsibility. Agents run arbitrary shell commands, so the process that launches harnesses must not be attributed the app's Computer privileges. Keeping TCC-bound operations inside CodeBridge.app and launching harnesses from an independently managed daemon creates the intended privilege boundary. Phase 0 verified that the boundary is **physical, not merely signing-identifier-based**: a daemon inside the app bundle was attributed the App's TCC subject and captured the screen under the App's grants, so the production daemon is installed at an external path, launchd-owned, where macOS assigns it its own path-based subject and denies all Computer services (§5.3). The daemon additionally enforces `DAEMON_COMPUTER_TCC_MUST_BE_NONE` at startup and at every runtime boundary.
 3. **Platform split.** The Go daemon is cross-platform and already carries the Runtime; the computer engine is per-OS by nature (Swift on macOS).
 
 Rejected alternatives:
@@ -195,6 +202,8 @@ Accepted cost: a versioned Host IPC and a second toolchain. Mitigation: the Host
 ### 5.3 Lifecycle ownership
 
 - **launchd owns `codebridged`, installed OUTSIDE CodeBridge.app** (2026-10-03 amendment, Phase 0C spike-verified): the daemon is a separately installed, separately signed per-user LaunchAgent at a path physically outside the app bundle. Rationale (OBSERVED, not theoretical): in the bundled topology, TCC resolved the daemon's Computer-permission authorization subject to `com.codebridge.app`, letting the daemon capture the screen under the App's grants ([Phase 0C evidence](evidence/phase0c-independent-daemon-tcc.md)). With the daemon at an external path, launchd-owned, TCC assigns it its own path-based subject and denies all Computer services by default ([spike](evidence/phase0c-independent-daemon-tcc.md)). The prior `SMAppService.agent` lifecycle acceptance remains recorded as **HISTORICAL_PASS_FOR_BUNDLED_TOPOLOGY**; the external topology requires a new lifecycle acceptance. Same product/version and release transaction as the App; no "same physical bundle" requirement. `SMAppService` may still be used for the App's own login-item registration.
+- **The daemon ships as an install payload, not a bundled executable**: CodeBridge.app carries a signed `codebridged` under `Contents/Resources/DaemonPayload/`; `DaemonInstaller` verifies payload, staging and destination with `SecStaticCode`/`SecCodeCheckValidity`, installs atomically with rollback, writes `~/Library/LaunchAgents/com.codebridge.daemon.plist` and bootstraps it through `launchctl`. The legacy bundled-executable and daemon `SMAppService` lifecycles are removed; launchd owns execution from the external path (`~/Library/Application Support/CodeBridge/bin/codebridged`).
+- **`DAEMON_COMPUTER_TCC_MUST_BE_NONE`** (frozen invariant): the daemon MUST hold no Screen Recording, Accessibility or Input Monitoring authorization. It checks this with passive preflight APIs only — never requesting or prompting — at startup and at every execution boundary, fails closed on violation, and reports `computer_tcc.safe` in `host.health`. Host IPC peer authentication additionally refuses a verified daemon whose executable still lives inside the app bundle.
 - **`codebridged` supervises `tunnel-client`**, because the tunnel must outlive the UI.
 - **CodeBridge.app is a login item.** Quitting it removes Computer and approval-UI capabilities (fail closed) and leaves runs untouched.
 - **Development mode**: `codebridged` may run in a foreground terminal with the same store and IPC.
@@ -204,6 +213,7 @@ Accepted cost: a versioned Host IPC and a second toolchain. Mitigation: the Host
 | Data | Authority |
 | --- | --- |
 | projects, sessions, runs, provider-session bindings, computer-session records, events, artifact metadata, policy rules, grants, approvals | `codebridged` store (`runtime.db`), exclusively |
+| host safety read-model (last reported environment, permission states, session safety projection) and its receipts | `codebridged` store, written only from acknowledged App `computer.state` reports (§5.7); the App observes, the daemon owns the durable projection |
 | secrets | Keychain; the store holds references only |
 | who may inject input right now | InputArbiter inside CodeBridge.app; volatile; starts with `controller = none` after any restart |
 | conversation content of harness sessions | provider-native stores (OMP JSONL, Codex rollouts, OpenCode DB); CodeBridge keeps locators and projections |
@@ -216,18 +226,35 @@ CodeBridge.app keeps UI preferences only.
 | Event | Runs | Computer | Recovery |
 | --- | --- | --- | --- |
 | `codebridged` crash | harness processes lose their supervisor; on restart non-terminal runs become `interrupted`; orphaned process groups are found by recorded process identity and terminated, or reattached where a provider supports it (Phase 3) | engine drops agent control when IPC drops (`controller = none`) | launchd restarts the daemon; callers resume from journal cursors |
-| CodeBridge.app crash or quit | unaffected | every ComputerSession becomes `suspended`; controller `none`; all frames invalid | app restart re-handshakes; the agent must observe again |
+| CodeBridge.app crash or quit | unaffected | the reporting connection closes (read EOF); the daemon immediately marks the host unavailable and suspends every nonterminal ComputerSession — controller `none`, human hold true, frames and lease cleared — without inventing a new arbiter epoch | app restart re-handshakes and restores persisted hold or conservatively resets; the agent must observe again |
 | tunnel or `tunnel-client` down | unaffected | in-flight model actions fail; agent lease expires per policy | supervisor restarts `tunnel-client`; callers query state |
 | ChatGPT closes | unaffected | lease expiry → controller `none` | — |
-| update | updater asks the daemon to prepare; restart is deferred while runs are active unless the user forces it (forced → `interrupted`, resumable in Phase 3) | sessions end | forward-only store migration with automatic backup |
-| sleep / screen lock / screen saver / fast user switch | Run behavior follows the OS/provider; Phase 0 records any provider-specific interruption behavior | Computer must move to `suspended`, set `controller = none`, invalidate frames/geometry and discard queued input on the detected transition; no input may replay after return | Phase 0 verifies the actual ScreenCaptureKit/CGEvent behavior; resume requires a fresh observation |
+| update | updater asks the daemon to prepare; restart is deferred while runs are active unless the user forces it (forced → `interrupted`, resumable in Phase 3) | sessions end; a capability that is not negotiated after the upgrade is unavailable (fail closed), never assumed | forward-only store migration with automatic backup |
+| screen lock / screen saver / fast user switch | Run behavior follows the OS/provider; Phase 0 recorded it | suspend, controller `none`, invalidate frames/geometry and discard queued input; a fast user switch suspends sessions owned by the non-console session and never auto-resumes them | fresh observation after return; resume is a human action; no queued input replays |
+| display off while awake (`DISPLAY_OFF_AWAKE`) | unaffected — runs and the daemon continue | a distinct state, **not** system sleep: Computer fails closed (on hosts that couple display-off with lock, through the lock path; otherwise through the arbiter's display/geometry check) | display-on requires a fresh observation; no replay |
+| system sleep | Run behavior follows the OS/provider; Phase 0 recorded it | suspend, controller `none`, invalidate frames/geometry, discard queued input | fresh observation after wake; no replay |
 
 ### 5.6 Version skew
 
 - Daemon and app share one product version and one release transaction, but the daemon is a separately signed component installed outside the app bundle and owned by launchd, to preserve the Computer TCC responsibility boundary (2026-10-03 amendment, see §5.3).
-- Host IPC handshake carries protocol `major.minor` and capability flags. A major mismatch disables Computer and UI services (fail closed). Minor versions N and N-1 interoperate to cover update windows.
+- Host IPC handshake carries protocol `major.minor` and capability flags. A major mismatch disables Computer and UI services (fail closed). Minor versions N and N-1 interoperate to cover update windows. **Capability negotiation is fail-closed per feature**: a peer that does not negotiate `computer_state` (or negotiates a minor below 1) receives `unsupported` for `computer.state`, and a peer that does not negotiate `computer` or `approval` simply loses those services. A capability is never inferred from version or role alone.
 - The store carries `schema_version`; migrations are forward-only, preceded by a backup; downgrade is unsupported.
 - MCP tools change additively inside V2; a breaking change gets a new tool name.
+
+### 5.7 Computer state reporting (App → daemon)
+
+`computer.state` is the only **reverse** Host IPC path: an App→daemon JSON-RPC **request** that the daemon acknowledges after committing. It is not a notification bus and not a command channel: it reports what the App has already observed and applied locally, never commands input and never grants permission.
+
+- **Authority.** The App owns the volatile controller, validation and injection; the daemon owns the durable ComputerSession projection, the host safety read-model and the journal. A report is a *reconciliation input*, never an authorization: clearing human hold in a report is allowed only as a native App observation, and the daemon MUST NOT treat any report as human authorization for an operation.
+- **Negotiation.** Requires the `computer_state` capability and negotiated minor ≥ 1; otherwise `unsupported`. Authenticated `app` role only.
+- **Ownership.** A single reporting connection is bound at the first valid `reset` report; a concurrent second owner is rejected (it is refused until the previous owner's disconnect hook has released the path and committed the suspension). Ownership is fenced by connection identity, never by a peer-supplied PID, and instance-reuse fencing lives in the durable store rather than an in-memory list.
+- **Ordering and receipts.** Reports carry `arbiter_instance` (new on every App engine/connection restart, never reusable) and a contiguous `sequence` starting at 1. The daemon rejects gaps, rejects older or same-sequence changed payloads, and may return the original ACK for a byte-equivalent duplicate without duplicating the journal. Every accepted report commits the read-model, a receipt and the journal entry in **one transaction**, and returns `{arbiter_instance, sequence, journal_pos}`.
+- **Reset and disconnect.** The first report of an instance is a `reset` with all sessions `controller = none` and non-active. On connection close (read EOF), and again on daemon startup recovery, the daemon revokes/suspends the durable Computer projection immediately: host unavailable, every nonterminal ComputerSession `suspended` with controller `none` and human hold true, frames and leases cleared — without inventing a new arbiter epoch. The reported environment and all three permission states are also set to `unknown`, because a host we cannot hear from has no verifiable posture. Persistent idle sockets are detected by read EOF, not by lease polling.
+- **Hold.** `human_hold` is persisted and never cleared by restart or reset; a terminal session cannot resurrect, and an unknown session id cannot create a durable record.
+- **No exact-once across crashes.** Restart and reconnect reconcile a safe snapshot; discarded volatile transitions may be represented by disconnect/reset journal events.
+- **Fault latch.** A failed durable suspension on disconnect or shutdown is latched, not logged away: the read-model reports degraded, every report is refused (`computer_state_faulted`) until a suspension commits, and a failed startup recovery stops daemon startup. A host whose safety projection could not be committed is never treated as safe.
+- **Observer scope.** The App's passive observer uses public APIs only (`kCGSessionOnConsoleKey` plus `NSWorkspace`/`NSApplication` notifications; no private `kCGSSession*` keys) and treats initial console presence as `unknown`. Condition changes are queued on a bounded FIFO (128) and are not coalesced; an overflow forces disconnect/reset. It reports `sessions: []` because no production engine exists — it never fabricates a session and does not revoke local input (there is no injection path; a future engine revokes locally before reporting). Full screen-lock / screen-saver / fast-user-switch discrimination from public notifications remains a Phase 1 gate.
+- **Contract limits.** No pixels, frame ids, actor, grants or approval tokens cross this path. The payload is bounded (≤128 complete session snapshots) and unknown fields are ignored. The durable receipt is the single head row; `host.health`'s `computer` block is diagnostics only and never authority. Detailed params/result are in [Provider Contracts](provider-contracts.md) §6.
 
 ## 6. Ingress and caller identity
 
@@ -318,7 +345,7 @@ An explicit `session_id` must belong to the caller's principal. Otherwise the Br
 ```text
 RuntimeEvent
   pos           global monotonic journal position (local subscription cursor)
-  stream        run:<id> | computer:<id> | session:<id> | system
+  stream        run:<id> | computer:<id> | session:<id> | host | system
   seq           contiguous per stream (gap detection, idempotent replay)
   at
   session_id    project_id?
@@ -337,8 +364,8 @@ Sequence decision:
 
 Authority and durability:
 
-- The journal is authoritative for CodeBridge lifecycle facts: run state, approvals and grants, controller changes, artifact creation.
-- A state change and its event commit in **one transaction** (V1 writes them separately).
+- The journal is authoritative for CodeBridge lifecycle facts: run state, approvals and grants, controller changes, host safety reports, artifact creation.
+- A state change and its event commit in **one transaction** (V1 writes them separately). A `computer.state` report is acknowledged only after its read-model update, receipt and journal entry commit together.
 - Terminal run transitions and approval decisions are durable before they are acknowledged.
 - Live delivery is a notification after commit; subscribers recover by cursor.
 - Provider-native history remains authoritative for conversation content.
@@ -347,7 +374,7 @@ Never journaled: pixels, video, secrets, full file contents, hidden model reason
 
 Retention: lifecycle and policy events are retained; `harness.raw` and verbose provider events are subject to retention limits (V1 retains them forever).
 
-Initial kinds: `run.*`, `agent.message`, `agent.tool.*`, `provider_session.bound`, `policy.approval.requested`, `policy.approval.decided`, `computer.session.*`, `computer.observed`, `computer.action`, `computer.controller.changed`, `artifact.created`, `host.health`.
+Initial kinds: `run.*`, `agent.message`, `agent.tool.*`, `provider_session.bound`, `policy.approval.requested`, `policy.approval.decided`, `computer.session.*`, `computer.observed`, `computer.action`, `computer.controller.changed`, `computer.state.reported`, `computer.state.disconnected`, `computer.state.recovered`, `computer.state.updated`, `computer.session.suspended`, `artifact.created`, `host.health`.
 
 ## 9. Providers
 
@@ -427,13 +454,17 @@ Checks 1–5 repeat immediately before every low-level event post on a single se
 
 macOS can still change focus/window ordering between the final OS query and CGEvent delivery. CodeBridge cannot prove delivery to the originally intended window against an adversarial or concurrent window-manager change; this is a documented residual race. Any observable focus, scope or protected-surface change causes immediate abort.
 
+**Phase 0 validation of this rule is fixture-level, not production injection acceptance.** Pointer hit-test revalidation, protected-surface rejection and IPC-loss suspension were exercised through state fixtures, and the frontmost/focus check was validated as a live read path — not as a per-event check inside a production injector. `geometry_generation` closes the stale-frame TOCTOU but cannot prove that frontmost/window ordering is unchanged at injection time. Promoting those results into production injection acceptance is explicitly rejected; per-event scope revalidation inside the real serialized injector remains a **Phase 1 safety gate** (see the [closure review](reviews/2026-10-04-architecture-closure-review.md) R5/N5).
+
 Validation and injection run in the same process. Validating in the daemon and injecting in the app would leave a cross-process time-of-check/time-of-use window.
 
 ### 11.6 Human/agent exclusivity
 
 Invariant: **CodeBridge never injects agent input while a human controls the machine or is physically using it.**
 
-- **Local input preemption.** A listen-only event tap detects hardware input not originated by the engine. While `controller = agent`, it preempts to `none` (epoch++) before the next agent event. If the monitor cannot be installed (permission missing), `computer.input` is unavailable — fail closed.
+- **Local input preemption.** A listen-only event tap detects input not originated by the engine. While `controller = agent`, it preempts to `none` (epoch++) before the next agent event. If the monitor cannot be installed (permission missing), `computer.input` is unavailable — fail closed.
+- **`TWO_CLASS_INPUT_TRUST_MODEL` (frozen).** macOS public APIs can prove *which process* posted an event and can carry a per-session self marker on engine-injected events, but they cannot reliably separate real hardware from a third-party synthetic source. The production model is therefore exactly two classes: **selfSynthetic** (this engine's PID plus the current per-session marker) is trusted; **nonSelfInput** (everything else — hardware, third-party synthetic, marker-stripped own events, unknown) preempts and fails closed. Unknown origin is never treated as safe.
+  - **Limitation, stated not hidden:** the self marker is an anti-confusion signal, not cryptographic protection. A same-user malicious process that can read the marker and impersonate the App's posting PID is outside what this model proves; such a process already needs the same TCC grants and is covered by the same-user residual risk in §13.2/§13.5. The model deliberately prefers false preemption over false trust.
 - **Emergency stop.** Menu-bar control and a global shortcut, handled in-process by the arbiter.
 - **Remote human input** (Phase 2) enters the engine through the preview data channel only while `controller = human(remote)`.
 
@@ -454,7 +485,8 @@ Grants are bounded by the ComputerSession lease. TCC permissions are checked at 
 - Phase 1 binds a session to one display; input outside it is rejected.
 - Display reconfiguration increments `geometry_generation`; if the target display disappears the session is suspended.
 - Switching apps or windows is allowed inside the app scope; input that would land outside it is rejected.
-- Sleep or screen lock suspends the session.
+- Screen lock or system sleep suspends the session.
+- **`DISPLAY_OFF_AWAKE` is a distinct state, not system sleep.** Turning the display off while the machine stays awake does not stop runs or the daemon (Phase 0 observed the daemon and runs continuing across a lid-close on AC power). Computer control still fails closed: on hosts that couple display-off with lock this happens through the lock path, otherwise through the arbiter's display/geometry check. It MUST NOT be reported or journaled as `system_sleep`, and it MUST NOT be treated as a reason to keep an agent lease alive.
 
 ### 11.10 Action model
 
@@ -467,6 +499,18 @@ Not computer actions:
 - `workflow` is a Runtime concern (a Run or orchestration) composed of primitives.
 
 A future observation mode may return an accessibility tree (`observe.ax_tree` capability).
+
+### 11.11 Host state reporting
+
+The engine is the only component that can observe the real host environment and permission state. It reports them to the daemon over the narrow `computer.state` request (§5.7), which the daemon acknowledges after committing a receipt. Rules:
+
+- the report is App→daemon only, requires the negotiated `computer_state` capability, and is accepted only from the authenticated `app` role;
+- it never commands input, never grants, and never carries pixels, frame ids, grants or approval tokens;
+- the App applies transitions locally first and sends on a serialized background queue; the daemon does not poll the App as authority;
+- on report failure or connection loss the daemon suspends the durable projection rather than assuming the last state still holds;
+- the daemon MUST NOT treat any report as human authorization; a cleared `human_hold` is a native observation, and the daemon still requires an explicit human resume to return control to the agent.
+
+This checkpoint implements the passive host observer and reporting client, the durable projection with ordered receipts, and suspend-on-loss; **verified in the isolated closure smoke** ([record](evidence/architecture-closure-local-20261004.json); limits in the [closure review](reviews/2026-10-04-architecture-closure-review.md) §6). The reporter currently reports no sessions (`sessions: []`) because no production engine exists; it must not fabricate one, and it does not revoke local input — revocation is a future engine behavior applied locally before reporting. **Not implemented:** production `observe`/`act` and any input injection — see [Provider Contracts](provider-contracts.md) §6.
 
 ## 12. Data planes
 
@@ -527,12 +571,13 @@ Stated, not hidden:
 
 - Secrets live in Keychain; the store keeps references. Secrets never enter the journal, MCP results or model context, and are injected only into the provider that owns them.
 - Frames are memory-only; preview is never recorded; raw harness events are retention-limited; every artifact has a retention class.
-- Host IPC uses a socket in a `0700` per-user directory, checks peer UID, verifies the code signature of a peer claiming the app role, and negotiates versions.
-- Project roots under macOS TCC-protected locations are never assumed accessible. Phase 0 must establish whether `codebridged` can hold a stable per-user Files-and-Folders authorization across rebuilds/updates. Project registration probes the root: if the required host permission is missing, it fails with `permission_denied` reason `host_permission_required`; if stable daemon authorization is not viable, protected roots are explicitly unsupported in v1 rather than failing later as opaque I/O errors.
+- Host IPC uses a socket in a `0700` per-user directory, checks peer UID, verifies the code signature of a peer claiming the app role, and negotiates versions. It also refuses a verified daemon whose executable still lives inside the app bundle, because that topology shares the App's TCC subject. **Peer trust derives from the sealed signed App metadata** (identifier + Team); an environment-provided identity override is diagnostics/development only and MUST NOT be honored in production, and a socket-path override stays fenced by the same signature check.
+- `computer.state` reporting is not authorization: the daemon never derives a grant, an approval or an input command from it (§5.7). A reporting connection is fenced by connection identity, and its loss suspends the durable Computer projection.
+- Project roots under macOS TCC-protected locations are never assumed accessible. Phase 0 established that `codebridged` **can** hold a stable per-user Files-and-Folders authorization: the external daemon reads `~/Documents`, `~/Desktop` and `~/Downloads` under grants attributed to the daemon itself, and access survives restart and same-identity updates ([protected roots](evidence/phase0b-protected-roots.md)). Project registration still probes the root and fails with `permission_denied` reason `host_permission_required` if the grant is missing or revoked.
 
 ### 13.6 Computer fails closed
 
-Input stops on any of: missing or revoked TCC permission; IPC loss; daemon restart; lease expiry; unknown arbiter state; failed local-input monitor; display change; protected-surface hit.
+Input stops on any of: missing or revoked TCC permission; IPC loss; daemon restart; lease expiry; unknown arbiter state; failed local-input monitor; display change; protected-surface hit; host environment not `available`; a required permission not `granted`; unavailable or stale host state reporting; App reporting-connection close.
 
 ### 13.7 Upstream code
 
@@ -587,7 +632,7 @@ CodexBridge is an implementation source, not an owner. Phase 0 pinned `7844bb608
 | ID | Decision |
 | --- | --- |
 | F1 | `codebridged` is the single authority; CodeBridge.app is a host adapter without durable domain state |
-| F2 | Two processes; launchd owns the daemon; only the app holds TCC grants; harnesses never inherit them |
+| F2 | Two processes; launchd owns the daemon installed **outside** the app bundle; only the app holds Computer TCC grants; the daemon and its children never inherit them, enforced by `DAEMON_COMPUTER_TCC_MUST_BE_NONE` |
 | F3 | MCP ingress terminates in the daemon; `tunnel-client` is transport only; no unauthenticated loopback TCP |
 | F4 | Caller classes, approval channels and attenuation; no model-visible path creates or widens grants |
 | F5 | Entities: Project, Session, Run, ProviderSession, ComputerSession, Event, Artifact; Turn is not an entity |
@@ -599,6 +644,10 @@ CodexBridge is an implementation source, not an owner. Phase 0 pinned `7844bb608
 | F11 | Handoff = new Run + continuation relation; local authority; explicit apply |
 | F12 | No ControlPlane interface; a future fleet can only restrict |
 | F13 | Upstream behind CodeBridge-owned adapters; upstream never imports CodeBridge, CodeBridge domain never imports upstream types |
+| F14 | External-daemon production topology: the App ships a signed install payload under `Contents/Resources/DaemonPayload/`, `DaemonInstaller` verifies and atomically installs it, and the external launchd LaunchAgent owns execution; no bundled daemon executable and no daemon `SMAppService` lifecycle |
+| F15 | `computer.state`: a narrow, capability-negotiated, acknowledged App→daemon report of observed host/session state; never input, never a grant, never authorization; ordered per `arbiter_instance` with a single reporting connection |
+| F16 | `TWO_CLASS_INPUT_TRUST_MODEL`: only selfSynthetic (engine PID + per-session marker) is trusted; all other input preempts and fails closed, with the documented non-cryptographic-marker limitation |
+| F17 | Phase 1 has two gates: `PHASE_1_LOCAL_E2E` (local MCP/UI through the same Policy and Computer semantics) and the mandatory final `PHASE_1_REMOTE_E2E` (real ChatGPT → Tunnel → daemon → App → operation → real remote human approval); neither is claimed by this checkpoint |
 
 ### 19.2 Deferred
 
@@ -626,6 +675,13 @@ CodexBridge is an implementation source, not an owner. Phase 0 pinned `7844bb608
 6. No model-visible path can create or widen a permission.
 7. Agent input is never injected while a human controls or touches the machine; Computer fails closed.
 8. Model observation and human media remain separate planes.
-9. Agent subprocesses never hold the app's TCC grants.
+9. Agent subprocesses never hold the app's TCC grants, and the daemon never holds any Computer TCC grant (`DAEMON_COMPUTER_TCC_MUST_BE_NONE`).
 10. CodexBridge is an implementation source behind adapters, never the owner of CodeBridge's domain or MCP surface.
 11. Fleet, cloud and media infrastructure stay optional; only a TURN relay may sit in the default personal path, and only when direct media fails.
+12. Host state reporting is an observation, never an authorization; the daemon never derives input, a grant or an approval from it.
+13. Capability negotiation is fail-closed: an unnegotiated capability or an unsupported minor disables that feature instead of degrading it silently.
+14. `DISPLAY_OFF_AWAKE` and system sleep are distinct states; neither may be used to keep an agent lease alive after a fail-closed transition.
+
+## 21. Adversarial review and residual risk
+
+The 2026-10-04 [architectural closure review](reviews/2026-10-04-architecture-closure-review.md) challenges the current design across authority, crash/restart, replay, IPC/install and remote-ingress risks, records accepted/rejected/revised/new findings, and lists residual risks with their owners. It is the register of record; this document states the resulting rules, not the argument.

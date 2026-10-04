@@ -1,5 +1,8 @@
 import Foundation
 
+/// Conservative physical-input classification (production `CodeBridgeComputer` module, promoted
+/// from the Phase 0 spike 2026-10-04). Pure classification only: no tap is installed here.
+///
 /// Where an observed input event came from, as far as this engine can prove.
 public enum InputEventOrigin: String, Codable, Equatable, Sendable {
     case engineInjected

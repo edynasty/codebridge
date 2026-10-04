@@ -1,6 +1,6 @@
 # Host IPC v1 — language-neutral schema
 
-Contract version: `1.0` (Phase 0, CodeBridge V2). Frozen envelope (Provider Contracts §7).
+Contract version: `1.1` (architectural closure). Frozen JSON-RPC envelope unchanged; `1.0` remains supported for diagnostics/UI services, not Computer authority.
 This directory is the source of truth for the `codebridged` ↔ `CodeBridge.app` wire. Go and
 Swift bindings are hand-written against these files; the schema is never generated from Go or
 Swift structs.
@@ -58,9 +58,9 @@ The first message from a connecting app MUST be `host.hello`
 `-32002 not_initialized`.
 
 ```
-host.hello  params {protocol:{major:1,minor:0}, app_version, role:"app",
-                    capabilities:["computer","approval","notify","runtime"], bundle_id?, pid?}
-            result {accepted:true, protocol:{major:1,minor:0}, daemon_version:"0.1.0-phase0",
+host.hello  params {protocol:{major:1,minor:1}, app_version, role:"app",
+                    capabilities:["computer_state","notify","runtime"], bundle_id?, pid?}
+            result {accepted:true, protocol:{major:1,minor:1}, daemon_version,
                     capabilities:[...], role:"app"}
 ```
 
@@ -68,8 +68,8 @@ Version rule:
 
 - `major` MUST equal `1`. Any other value is `-32000 protocol_major_mismatch` and the connection is
   closed — a major mismatch disables the app's services (fail closed).
-- Supported client minors are `{daemonMinor, daemonMinor-1}`. The daemon minor is `0` in Phase 0, so
-  the only supported client minor is `0`. Outside that set: `-32001 protocol_minor_unsupported`, close.
+- Supported client minors are `{daemonMinor, daemonMinor-1}`. The daemon minor is `1`, supporting
+  clients `1` and `0`. Outside that set: `-32001 protocol_minor_unsupported`, close.
 - On acceptance the negotiated minor is `min(client, daemon)`.
 - Unknown fields in any message are ignored. Unknown `capabilities` entries are ignored.
 
@@ -97,11 +97,11 @@ Roles other than `app` (`diagnostics`, `harness`) never require a code signature
 
 ## 6. Services, roles, direction and Phase 0 availability
 
-The frozen ComputerProvider lives **inside CodeBridge.app**: the app is the provider and the daemon is
-a broker. So, **over Host IPC**, `computer.*` (and the approval *presentation* calls) are requests the
-**daemon sends to the app**, and the app answers. (The MCP ingress separately exposes that surface to
-`remote_ai` callers; that is a different wire, see `docs/v2/architecture.md` §9.) The daemon never serves them, and a peer that sends one as a request
-receives `-32601 unsupported` whatever its role.
+The ComputerProvider lives **inside CodeBridge.app**: operation requests (`computer.describe`,
+`targets`, `open_session`, `observe`, `act`, `control`, `close_session`) go **daemon → app**.
+The sole reverse Computer method is `computer.state`, an acknowledged safety-state report
+added in 1.1, never an operation/grant command. Operation methods remain unavailable at this
+checkpoint; MCP does not expose Computer tools merely because reporting is supported.
 
 Machine-readable table: `methods.json`. Directions:
 
@@ -122,6 +122,7 @@ Machine-readable table: `methods.json`. Directions:
 | `runtime.events` | app → daemon | app | served only when a runtime store is wired |
 | `runtime.command` | app → daemon | app | `-32601 unsupported` (frozen, no fake no-op) |
 | `approval.decision` | app → daemon | app | `-32601 unsupported` |
+| `computer.state` | app → daemon | app | added in 1.1; store + capability gated (§10) |
 | `computer.describe` | **daemon → app** | app | `-32601 unsupported` |
 | `computer.targets` | **daemon → app** | app | `-32601 unsupported` |
 | `computer.open_session` | **daemon → app** | app | `-32601 unsupported` |
@@ -184,8 +185,62 @@ There is no general argv exec method and no computer injection method in Host IP
 | `envelope.json` | JSON-RPC 2.0 envelope, error, attachment |
 | `hello.json` | `host.hello` params/result, protocol, capabilities, roles |
 | `host.json` | `host.*` params/results |
-| `computer.json` | `computer.*` params/results (frozen contract, unimplemented in Phase 0) |
+| `computer.json` | Computer operation params/results (unimplemented at this checkpoint) |
+| `computer-state.json` | acknowledged App → daemon safety-state snapshots (1.1) |
 | `approval.json` | `approval.*` params/results |
 | `notify.json` | `notify.post` params |
 | `runtime.json` | `runtime.*` params/results |
 | `methods.json` | method → request/result schema, direction, roles, Phase 0 availability |
+
+## 10. Computer safety state reporting (1.1)
+
+`computer.state` is a JSON-RPC **request**, not a notification. The reply means Runtime has
+committed the host projection, ComputerSession changes and journal entries in one SQLite
+transaction. The App reports locally applied transitions; it never waits for daemon approval
+to stop input. No polling is used as controller authority. A lost ACK does not authorize input.
+
+### Ownership and ordering
+
+- Only a signature-verified `app` connection with minor ≥1 and negotiated `computer_state`
+  may report. No diagnostic/harness/model route can call this method as an App.
+- The first accepted report binds one live socket as the reporting owner; competing sockets
+  are rejected, not silently elected. The owner's first report is `sequence=1`, `reason=reset`.
+- `arbiter_instance` is a fresh UUID per engine/connection lifetime. Reconnect uses a NEW
+  instance, controller `none`, no active sessions, invalid frames/queued input, and conservative
+  human hold for every surviving session. An instance already retired cannot be reused.
+- Subsequent sequence numbers are contiguous, scoped to that instance, and bounded to JSON's
+  exact integer range. Runtime's own journal `seq`/`pos` are separate daemon-assigned cursors.
+- A duplicate of the latest semantically identical decoded snapshot returns its original ACK
+  without journal duplication. Older sequence, gap, changed duplicate and wrong instance fail
+  closed. Unknown fields are ignored, not included in replay identity. Retransmission cannot
+  overwrite newer state. No durable provider outbox or exactly-once claim across App crashes.
+
+### Projection and safety
+
+The bounded snapshot carries host environment/permission states and the complete set of native
+session states: id, state, controller, epoch, geometry generation and human hold. No pixels,
+frames, grants, approval tokens, input actions or human actor credentials cross this method.
+The daemon owns domain IDs, grants and journal; reporting cannot create sessions or widen policy.
+Unknown session IDs are rejected. Missing nonterminal domain sessions are suspended, not closed.
+Within an instance epochs/geometry cannot decrease, safety transitions advance epoch, and
+terminal sessions never resurrect. Invalidating transitions clear stored frame/lease projections.
+Non-available environment or missing Computer permission cannot support active/agent state.
+
+Human hold is durable and survives omission, reset, disconnect and daemon restart. A native
+report is a state observation, never a human authorization token for a future operation. Phase 1
+must route verified human actions separately; model-supplied `actor` metadata is not proof.
+
+### Failure and upgrade
+
+On reporting-socket EOF, Runtime journals loss and atomically suspends all nonterminal Computer
+sessions, controller `none`, human hold true, frame/lease invalid. Startup performs the same
+recovery before serving clients. A persistence error blocks readiness rather than acknowledging
+a fictitious commit. The App independently revokes local authority before reconnect/reset.
+Unknown methods/capability or a 1.0 peer disable Computer use; ordinary diagnostics/UI may still
+interoperate. A stuck/unreadable transport cannot permit injection: local input validation is
+always authoritative. No report ACK is a control lease. Future reverse operation dispatch must
+not synchronously wait on the socket reader that delivers its own response.
+
+`display_off_awake` is distinct from `system_sleep`; both suspend Computer and invalidate
+authority, but display-off does not assert that daemon work or the OS slept. Permission readings
+are observations only: the OS must be queried again at actual capture/input boundaries.

@@ -50,6 +50,14 @@ func backupsOf(path string) []string {
 	return matches
 }
 
+// syntheticMigrations builds a migration list that still ends at the binary's
+// SchemaVersion: the test's own v1 step plus the real v2 step. The migration
+// runner refuses a list that does not reach SchemaVersion, so a test that
+// injects a v1 step must include every later step too.
+func syntheticMigrations(v1 func(*sql.Tx) error) []migration {
+	return []migration{{version: 1, apply: v1}, {version: 2, apply: schemaV2}}
+}
+
 func TestMigrateBacksUpBeforeMigrating(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "runtime.db")
 	writeLegacyStore(t, path)
@@ -57,13 +65,13 @@ func TestMigrateBacksUpBeforeMigrating(t *testing.T) {
 	// A synthetic v1 step that leaves a canary row after the real DDL, so the
 	// backup's contents prove whether it was taken before or after the
 	// migration wrote.
-	migs := []migration{{version: 1, apply: func(tx *sql.Tx) error {
+	migs := syntheticMigrations(func(tx *sql.Tx) error {
 		if _, err := tx.Exec(storev1.SQL()); err != nil {
 			return err
 		}
 		_, err := tx.Exec(`INSERT INTO legacy_marker (msg) VALUES ('post-migration')`)
 		return err
-	}}}
+	})
 
 	s, err := openStore(path, migs)
 	if err != nil {
@@ -137,12 +145,12 @@ func TestMigrateRollsBackOnFailure(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "runtime.db")
 	writeLegacyStore(t, path)
 
-	migs := []migration{{version: 1, apply: func(tx *sql.Tx) error {
+	migs := syntheticMigrations(func(tx *sql.Tx) error {
 		if _, err := tx.Exec(storev1.SQL()); err != nil {
 			return err
 		}
 		return errors.New("migration step failed")
-	}}}
+	})
 
 	if _, err := openStore(path, migs); err == nil || !strings.Contains(err.Error(), "migration step failed") {
 		t.Fatalf("openStore error: want the step failure, got %v", err)

@@ -1,4 +1,4 @@
-import CodeBridgeComputerSpike
+import CodeBridgeComputer
 import CoreGraphics
 import Foundation
 

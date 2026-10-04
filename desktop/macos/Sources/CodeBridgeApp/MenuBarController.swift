@@ -4,11 +4,10 @@ import CodeBridgeIPC
 /// Menu-bar UI for the Phase 0 host adapter.
 ///
 /// Deliberately contains **no** Computer Use implementation: no capture, no `CGEvent` injection, no
-/// approval flow, no InputArbiter. It registers the LaunchAgent, exercises the Host IPC handshake
-/// and runs permission probes.
+/// approval flow or injector. It installs the external LaunchAgent, exercises Host IPC
+/// and runs acceptance-only permission probes.
 final class MenuBarController: NSObject, NSMenuDelegate {
     private let statusItem: NSStatusItem
-    private let launchAgent = LaunchAgentController()
     private let installer = DaemonInstaller.shared
     private let worker = DispatchQueue(label: "com.codebridge.app.worker", qos: .userInitiated)
 
@@ -68,8 +67,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         } else {
             lines.append("unsigned: no code-signing identity (TCC evidence blocked)")
         }
-        lines.append("LaunchAgent: \(launchAgent.statusDescription)")
-        lines.append("plist present: \(launchAgent.plistIsPresent), daemon binary present: \(launchAgent.daemonBinaryIsPresent)")
+        lines.append("external daemon installed: \(installer.isInstalled)")
+        lines.append("daemon: \(installer.daemonURL.path)")
         statusItem.button?.toolTip = lines.joined(separator: "\n")
     }
 
@@ -87,53 +86,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
     }
 
-    @objc private func registerAgent() {
-        var lines: [String] = []
-        lines.append("bundled plist: \(launchAgent.bundledPlistPath) (present: \(launchAgent.plistIsPresent))")
-        lines.append("bundled daemon: \(launchAgent.bundledDaemonPath) (present: \(launchAgent.daemonBinaryIsPresent))")
-        guard launchAgent.plistIsPresent else {
-            present(title: "LaunchAgent register", body: lines.joined(separator: "\n") + "\n\nrefused: bundled plist missing")
-            return
-        }
-        do {
-            try launchAgent.register()
-            lines.append("SMAppService.register() returned without error")
-        } catch {
-            lines.append("SMAppService.register() failed: \(error)")
-        }
-        lines.append("status after register: \(launchAgent.statusDescription)")
-        let info = launchAgent.daemonJobInfo()
-        lines.append("launchctl available: \(info.available), running: \(info.running), pid: \(info.pid.map { String($0) } ?? "none"), ppid: \(info.parentPID.map { String($0) } ?? "none")")
-        lines.append(info.detail)
-        present(title: "LaunchAgent register", body: lines.joined(separator: "\n"))
-    }
-
-    @objc private func unregisterAgent() {
-        var lines: [String] = []
-        do {
-            try launchAgent.unregister()
-            lines.append("SMAppService.unregister() returned without error")
-        } catch {
-            lines.append("SMAppService.unregister() failed: \(error)")
-        }
-        lines.append("status after unregister: \(launchAgent.statusDescription)")
-        present(title: "LaunchAgent unregister", body: lines.joined(separator: "\n"))
-    }
-
-    @objc private func showDaemonStatus() {
-        let info = launchAgent.daemonJobInfo()
-        let body = [
-            "LaunchAgent status: \(info.status)",
-            "launchctl job available: \(info.available)",
-            "running: \(info.running)",
-            "pid: \(info.pid.map { String($0) } ?? "none")",
-            "ppid: \(info.parentPID.map { String($0) } ?? "none")",
-            "state: \(info.state ?? "unknown")",
-            "program: \(info.program ?? "unknown")",
-            info.detail,
-        ].joined(separator: "\n")
-        present(title: "Daemon (launchd view)", body: body)
-    }
 
     @objc private func installExternalDaemon() {
         runAsync(title: "Install external daemon") {
@@ -199,8 +151,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let body = [
             "bundle: \(Bundle.main.bundlePath)",
             "executable: \(ProcessIdentityReader.executablePath(pid: getpid()) ?? "unknown")",
-            "plist: \(launchAgent.bundledPlistPath)",
-            "daemon: \(launchAgent.bundledDaemonPath)",
+            "external plist: \(installer.plistURL.path)",
+            "external daemon: \(installer.daemonURL.path)",
+            "install payload: \(installer.payloadURL.path)",
             "probe: \(ProbeChildRunner.bundledProbePath() ?? "not bundled")",
             "host IPC socket: \(HostIPCPaths.socketPath)",
             "socket exists: \(FileManager.default.fileExists(atPath: HostIPCPaths.socketPath))",

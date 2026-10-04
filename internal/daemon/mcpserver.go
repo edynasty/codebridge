@@ -78,6 +78,7 @@ type healthOutput struct {
 	DaemonPID     int              `json:"daemon_pid"`
 	CallerClass   string           `json:"caller_class"`
 	Store         healthStore      `json:"store"`
+	Computer      computerHealth   `json:"computer"`
 	Tunnel        TunnelHealth     `json:"tunnel"`
 	Listeners     healthListeners  `json:"listeners"`
 	NativeHost    healthNativeHost `json:"native_host"`
@@ -176,6 +177,7 @@ func (d *Daemon) registerHealth(s *mcp.Server, class CallerClass) {
 			DaemonPID:     os.Getpid(),
 			CallerClass:   string(class),
 			Store:         healthStore{Wired: d.cfg.Store != nil},
+			Computer:      d.computerHealth(),
 			Tunnel:        d.tunnel.Health(),
 			Listeners: healthListeners{
 				MCPSocket:    d.cfg.MCPSocket,
@@ -200,6 +202,9 @@ func (d *Daemon) registerHealth(s *mcp.Server, class CallerClass) {
 			}
 		}
 		if d.tunnel.Health().Configured && d.tunnel.Health().State == TunnelFailed {
+			out.Status = "degraded"
+		}
+		if out.Computer.Error != "" {
 			out.Status = "degraded"
 		}
 		return nil, out, nil

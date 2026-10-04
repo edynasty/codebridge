@@ -4,8 +4,9 @@
 //
 // Targets:
 //   CodeBridgeIPC            language-neutral Host IPC client (framing + JSON-RPC 2.0 + handshake)
-//   CodeBridgeComputerSpike  input-free suspension / conservative-input models (spike, no injection)
-//   CodeBridgeApp            menu-bar app: LaunchAgent registration + Host IPC handshake + probes
+//   CodeBridgeComputer       production pure safety primitives (suspension / input trust models)
+//   CodeBridgeComputerSpike  acceptance-only Phase 0 probe report schema
+//   CodeBridgeApp            menu-bar app: daemon lifecycle + Host IPC + Computer state reporter
 //   codebridge-probe         standalone permission/lock/input harness, runnable from the app,
 //                            from the daemon as its child, or from a shell
 //
@@ -20,6 +21,7 @@ let package = Package(
     ],
     products: [
         .library(name: "CodeBridgeIPC", targets: ["CodeBridgeIPC"]),
+        .library(name: "CodeBridgeComputer", targets: ["CodeBridgeComputer"]),
         .library(name: "CodeBridgeComputerSpike", targets: ["CodeBridgeComputerSpike"]),
         .executable(name: "codebridge-probe", targets: ["codebridge-probe"]),
         .executable(name: "CodeBridge", targets: ["CodeBridgeApp"]),
@@ -30,13 +32,17 @@ let package = Package(
             path: "Sources/CodeBridgeIPC"
         ),
         .target(
+            name: "CodeBridgeComputer",
+            path: "Sources/CodeBridgeComputer"
+        ),
+        .target(
             name: "CodeBridgeComputerSpike",
-            dependencies: ["CodeBridgeIPC"],
+            dependencies: ["CodeBridgeIPC", "CodeBridgeComputer"],
             path: "Sources/CodeBridgeComputerSpike"
         ),
         .target(
             name: "CodeBridgeNativeProbe",
-            dependencies: ["CodeBridgeIPC", "CodeBridgeComputerSpike"],
+            dependencies: ["CodeBridgeIPC", "CodeBridgeComputer", "CodeBridgeComputerSpike"],
             path: "Sources/codebridge-probe",
             exclude: ["main.swift"]
         ),
@@ -54,7 +60,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "CodeBridgeApp",
-            dependencies: ["CodeBridgeIPC", "CodeBridgeComputerSpike", "CodeBridgeNativeProbe"],
+            dependencies: ["CodeBridgeIPC", "CodeBridgeComputer", "CodeBridgeComputerSpike", "CodeBridgeNativeProbe"],
             path: "Sources/CodeBridgeApp"
         ),
         .testTarget(
@@ -63,9 +69,9 @@ let package = Package(
             path: "Tests/CodeBridgeIPCTests"
         ),
         .testTarget(
-            name: "CodeBridgeComputerSpikeTests",
-            dependencies: ["CodeBridgeComputerSpike"],
-            path: "Tests/CodeBridgeComputerSpikeTests"
+            name: "CodeBridgeComputerTests",
+            dependencies: ["CodeBridgeComputer"],
+            path: "Tests/CodeBridgeComputerTests"
         ),
     ]
 )

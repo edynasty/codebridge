@@ -5,8 +5,8 @@ import "fmt"
 // ProtocolMajor is the only Host IPC protocol major this daemon speaks.
 const ProtocolMajor = 1
 
-// DefaultProtocolMinor is the daemon's minor version in Phase 0.
-const DefaultProtocolMinor = 0
+// DefaultProtocolMinor adds acknowledged Computer state reporting to v1.0.
+const DefaultProtocolMinor = 1
 
 // Protocol is the negotiated wire version.
 type Protocol struct {
@@ -60,6 +60,7 @@ const (
 	CapNotify          Capability = "notify"
 	CapRuntime         Capability = "runtime"
 	CapNativeHostSmoke Capability = "native_host_smoke"
+	CapComputerState   Capability = "computer_state"
 )
 
 // HelloParams is the host.hello request params.

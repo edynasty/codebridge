@@ -52,6 +52,26 @@ Do not carry V1 security shortcuts into V2.
 
 V1 已支持原生客户端（`deploy/launchd`、`deploy/systemd`）；V2 放弃的是作为默认的 Docker，而不是原生执行。
 
+### 2.4 原生资产处置（Phase 0 收口）
+
+Phase 0 的原生代码树被诚实分类，而不是整体提升。
+
+**daemon 安装来源（当前）：** App 只在 `Contents/Resources/DaemonPayload/` 下携带已签名的 `codebridged`；`DaemonInstaller` 校验载荷、暂存副本与目标文件的签名，原子安装并可回滚，然后 bootstrap 外部 `~/Library/LaunchAgents/com.codebridge.daemon.plist`。bundle 内 daemon 可执行文件与 daemon `SMAppService` 生命周期已废弃并移除；SMAppService 验收仅作为 `HISTORICAL_PASS_FOR_BUNDLED_TOPOLOGY` 证据保留。launchd 从 `~/Library/Application Support/CodeBridge/bin/codebridged` 拥有执行权。
+
+**已提升的纯安全原语**（从 `CodeBridgeComputerSpike` 移入生产 `CodeBridgeComputer` 模块，连同其测试，且不保留兼容性 re-export）：
+
+- `SuspensionModel.swift` —— session 状态、controller 类型、挂起原因、帧标记/校验、排队输入准入、controller 转换；
+- `InputTrustModel.swift` —— 双类信任模型（`selfSynthetic` / `nonSelfInput`）、self marker 与 gate；
+- `InputClassifier.swift` —— 物理输入来源/决策与保守的可用性策略。
+
+**仅验收（绝不进入生产 engine）：**
+
+- `ProbeReport.swift`（Phase 0 探测报告 schema）留在 Spike target；
+- 只监听事件 tap observer（`InputMonitorProbe`）与 AX 读取诊断留在 `codebridge-probe` / App 验收路径；
+- self-synthetic injector 与 Phase 0B 验收钩子保持仅验收。
+
+生产 engine 仍**不**实现 `observe`、`act` 或输入注入。不要把已提升的原语描述成生产 injector 或完整 engine。
+
 ## 3. 停止在主路径上继续扩展
 
 冻结而不是删除：
@@ -155,8 +175,11 @@ codebridge/
 │   ├── computer/             # ComputerSession broker; Host IPC client of the engine
 │   ├── hostipc/              # Host IPC bindings
 │   └── agentops/ manager/ …  # V1, frozen
-├── schema/hostipc/v1/        # language-neutral Host IPC schema
+├── schema/hostipc/v1/        # language-neutral Host IPC schema（契约 1.1）
+├── schema/store/v2/          # host 安全读模型 + 回执（从 v1 只向前迁移）
 ├── desktop/macos/            # CodeBridge.app: UI, computer engine, media, adapters
+│   ├── Sources/CodeBridgeComputer/       # 已提升的纯原语（挂起、输入信任）
+│   ├── Sources/CodeBridgeComputerSpike/  # 仅验收的 ProbeReport + fixtures
 │   └── ThirdParty/           # upstream-derived code + UPSTREAM.md
 └── docs/v2/
 ```
@@ -169,8 +192,8 @@ codebridge/
 
 | 阶段 | 内容 |
 | --- | --- |
-| A —— 基线（Phase 0） | 固定或否决上游；技术验证（spike）（ingress、生命周期、TCC 归因、原生宿主、小组件媒体）；Host IPC v1 与 store schema v1 |
-| B —— 基础（Phase 1A） | `codebridged`、Bridge 内核、Policy v2、V2 store 与 Journal、Tunnel 监管 |
+| A —— 基线（Phase 0） | 固定或否决上游；技术验证（spike）（ingress、生命周期、TCC 归因、原生宿主、小组件媒体）；Host IPC v1 与 store schema v1；外部 daemon 安装 + launchd 生命周期 + `DAEMON_COMPUTER_TCC_MUST_BE_NONE`；F2 关闭；原生资产分类（§2.4） |
+| B —— 基础（Phase 1A） | `codebridged`、Bridge 内核、Policy v2、V2 store 与 Journal、Tunnel 监管、`computer.state` 上报路径与 store v2 |
 | C —— Computer（Phase 1B–2） | computer engine、tools、E2E；随后是预览与远程接管 |
 | D —— Runtime（Phase 3） | RunManager 上提、AgentProviders、ProviderSession、通知、V1 历史导入 |
 | E —— 编排 / 云（Phase 4–5） | 仅在 Computer 与 Runtime 稳定之后 |
@@ -239,6 +262,7 @@ ChatGPT -> agent_start -> durable local run -> disconnect / app quit / daemon re
 - V1 从冻结的检查点（checkpoint）保持可构建；
 - 不对 Manager 或 Client 代码做破坏性删除；
 - V2 的改动可按分支或提交回滚；
-- 上游同步彼此隔离。
+- 上游同步彼此隔离；
+- **二进制回滚不会降级已迁移的 store。** 迁移只向前：一旦 daemon 把 `runtime.db` 迁移到 `v2`，把二进制回滚到仅支持 v1 的构建会留下它读不了的 store。请用 store 备份回滚，或向前修复；绝不假定旧二进制能打开新 schema（RR13）。
 
 在 V2 证明替代路径可行之后，V1 的部署组件将在专门的清理里程碑中归档或移除。

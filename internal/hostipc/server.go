@@ -43,6 +43,9 @@ type ServerOptions struct {
 	AppRequirement string
 	// HelloTimeout bounds how long an unauthenticated connection may stay open.
 	HelloTimeout time.Duration
+	// OnDisconnect runs after closing the socket, before removing the connection.
+	// It must revoke any durable Computer projection owned by this connection.
+	OnDisconnect func(*Conn)
 }
 
 // Server is a Host IPC v1 listener. codebridged listens; CodeBridge.app
@@ -137,7 +140,16 @@ func (s *Server) Serve(ln net.Listener) error {
 			_ = nc.Close()
 			continue
 		}
+		s.mu.Lock()
+		select {
+		case <-s.closed:
+			s.mu.Unlock()
+			_ = nc.Close()
+			return nil
+		default:
+		}
 		s.wg.Add(1)
+		s.mu.Unlock()
 		go func() {
 			defer s.wg.Done()
 			s.serveConn(unixConn)
@@ -164,6 +176,7 @@ func (s *Server) Close() error {
 			c.Close()
 		}
 	})
+	s.wg.Wait()
 	return nil
 }
 
@@ -191,7 +204,7 @@ func (s *Server) Broadcast(method string, params any) error {
 	s.mu.Lock()
 	targets := make([]*Conn, 0, len(s.conns))
 	for c := range s.conns {
-		if c.handshaken() {
+		if c.handshaken() && c.Role() == RoleApp {
 			targets = append(targets, c)
 		}
 	}
@@ -204,10 +217,16 @@ func (s *Server) Broadcast(method string, params any) error {
 	return nil
 }
 
-func (s *Server) addConn(c *Conn) {
+func (s *Server) addConn(c *Conn) bool {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	select {
+	case <-s.closed:
+		return false
+	default:
+	}
 	s.conns[c] = struct{}{}
-	s.mu.Unlock()
+	return true
 }
 
 func (s *Server) removeConn(c *Conn) {
@@ -237,11 +256,17 @@ func (s *Server) serveConn(nc *net.UnixConn) {
 		return
 	}
 	c := newConn(s, nc, cred)
-	s.addConn(c)
+	if !s.addConn(c) {
+		c.Close()
+		return
+	}
 	s.log.Info("hostipc connection accepted", "peer_uid", cred.UID, "peer_pid", cred.PID)
 	defer func() {
-		s.removeConn(c)
 		c.Close()
+		if s.opt.OnDisconnect != nil {
+			s.opt.OnDisconnect(c)
+		}
+		s.removeConn(c)
 		s.log.Info("hostipc connection closed", "peer_uid", cred.UID, "peer_pid", cred.PID, "role", string(c.role))
 	}()
 
@@ -281,6 +306,12 @@ func (s *Server) serveConn(nc *net.UnixConn) {
 				return
 			}
 		case KindNotification:
+			if msg.Method == MethodComputerState {
+				// Safety reports require commit acknowledgement; silent loss
+				// would leave a stale durable controller projection.
+				s.log.Warn("hostipc unacknowledged safety report", "peer_pid", cred.PID)
+				return
+			}
 			s.log.Warn("hostipc ignoring client notification", "method", msg.Method, "peer_pid", cred.PID)
 		case KindResponse:
 			c.deliverResponse(msg)
@@ -387,7 +418,17 @@ func (s *Server) handleHello(c *Conn, msg *Message) (closeAfter bool) {
 		verified = true
 	}
 
-	c.setHandshaken(params.Role, neg, NegotiateCapabilities(s.opt.Capabilities, params.Capabilities), verified)
+	capabilities := NegotiateCapabilities(s.opt.Capabilities, params.Capabilities)
+	if params.Role != RoleApp {
+		allowed := capabilities[:0]
+		for _, capability := range capabilities {
+			if capability == CapHost || capability == CapNativeHostSmoke {
+				allowed = append(allowed, capability)
+			}
+		}
+		capabilities = allowed
+	}
+	c.setHandshaken(params.Role, neg, capabilities, verified)
 	if s.opt.HelloTimeout > 0 {
 		_ = c.nc.SetReadDeadline(time.Time{})
 	}
@@ -423,12 +464,13 @@ type Conn struct {
 	helloSeen         bool
 	signatureVerified bool
 	closed            bool
+	done              chan struct{}
 	pendSeq           uint64
 	pending           map[string]chan *Message
 }
 
 func newConn(s *Server, nc *net.UnixConn, cred PeerCred) *Conn {
-	return &Conn{srv: s, nc: nc, cred: cred, pending: map[string]chan *Message{}}
+	return &Conn{srv: s, nc: nc, cred: cred, pending: map[string]chan *Message{}, done: make(chan struct{})}
 }
 
 func (c *Conn) handshaken() bool {
@@ -491,9 +533,14 @@ func (c *Conn) Close() error {
 		return nil
 	}
 	c.closed = true
+	close(c.done)
 	c.mu.Unlock()
 	return c.nc.Close()
 }
+
+// Done closes as soon as the connection is closed; pending reverse requests
+// must not wait until server shutdown when the App disappears.
+func (c *Conn) Done() <-chan struct{} { return c.done }
 
 // Notify sends a notification to this connection.
 func (c *Conn) Notify(method string, params any) error {
@@ -529,6 +576,8 @@ func (c *Conn) Request(ctx context.Context, method string, params any, out any) 
 		return errInternal("request cancelled")
 	case <-c.srv.closed:
 		return errInternal("server shutting down")
+	case <-c.done:
+		return errInternal("connection closed")
 	case resp := <-ch:
 		if resp.Error != nil {
 			return resp.Error

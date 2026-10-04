@@ -1,0 +1,543 @@
+{
+  "schema": "codebridge.v2.architecture-closure.acceptance.v1",
+  "date": "2026-10-04",
+  "scope": "temporary signed App and isolated external LaunchAgent; production service unchanged",
+  "checks": {
+    "make fmt-check": "PASS",
+    "go test ./...": "PASS (17 packages; 9 no-test packages)",
+    "go vet ./...": "PASS",
+    "go build ./...": "PASS",
+    "make build-daemon": "PASS",
+    "go run ./cmd/store-smoke": "PASS",
+    "go test -race ./internal/hostipc ./internal/daemon ./internal/runtime": "PASS",
+    "swift test --package-path desktop/macos": "PASS (35 IPC + 30 Computer tests)",
+    "swift build -c release --package-path desktop/macos": "PASS",
+    "signed build-app.sh and strict/deep code-sign verification": "PASS",
+    "bash -n build-app.sh check-signing-identity.sh": "PASS",
+    "warnings": "Two existing AXBaselineDiagnostic Swift warnings remain; no reporter capture warning."
+  },
+  "cleanup": "Own App stopped, isolated LaunchAgent/binary/plist uninstalled; owned temporary Apps, scripts, data and logs removed after evidence recording.",
+  "identity": {
+    "team": "HXAV5ALQQG",
+    "app": "com.codebridge.app",
+    "daemon": "com.codebridge.daemon"
+  },
+  "job": "com.codebridge.acceptance.closure1004",
+  "daemon_path": "/tmp/cb-v2-live-1004/bin/codebridged",
+  "daemon_parent_pid": 1,
+  "fresh_install": "PASS",
+  "update_install": "PASS",
+  "failed_fresh_install_after_binary_plist_swap_cleanup": "PASS",
+  "uninstall": "PASS",
+  "packaging": {
+    "legacy_bundled_daemon": false,
+    "bundled_launchagent": false,
+    "signed_payload": "Contents/Resources/DaemonPayload/codebridged"
+  },
+  "signed_app_env_identity_override": "hostile.invalid/BADTEAM ignored; real App report accepted",
+  "first_report": {
+    "status": "ok",
+    "daemon_version": "dev",
+    "protocol": {
+      "major": 1,
+      "minor": 1
+    },
+    "uptime_ms": 18491,
+    "pid": 41882,
+    "caller": {
+      "role": "diagnostics",
+      "class": "local_mcp",
+      "peer_uid": 501,
+      "peer_pid": 42091,
+      "signature_verified": false
+    },
+    "store": {
+      "schema_version": 2,
+      "stats": {
+        "schema_version": 2,
+        "runs_active": 0,
+        "runs_total": 0,
+        "sessions_open": 0,
+        "computer_sessions_open": 0,
+        "pending_approvals": 0,
+        "journal_pos": 3
+      },
+      "wired": true
+    },
+    "computer": {
+      "wired": true,
+      "reporting": true,
+      "faulted": false,
+      "arbiter_instance": "28EE833D-C32B-4A54-A237-9C6A6ABE9AA8",
+      "sequence": 1,
+      "reason": "reset",
+      "environment": "unknown",
+      "permissions": {
+        "screen_recording": "denied",
+        "accessibility": "granted",
+        "input_monitoring": "granted"
+      },
+      "journal_pos": 3,
+      "updated_at": "2026-10-04T01:00:33.085Z"
+    },
+    "tunnel": {
+      "configured": false,
+      "supervised": false,
+      "state": "not_configured",
+      "restarts": 0,
+      "last_error": "tunnel binary not configured",
+      "server_url": "url=http://localhost/mcp,unix-socket=/tmp/cb-v2-live-1004/run/mcp.sock",
+      "health_socket": "/tmp/cb-v2-live-1004/run/tunnel-health.sock",
+      "token_env": "CODEBRIDGE_TUNNEL_TOKEN",
+      "token_file": "/tmp/cb-v2-live-1004/run/tunnel-token"
+    },
+    "listeners": {
+      "mcp_socket": "/tmp/cb-v2-live-1004/run/mcp.sock",
+      "mcp_socket_mode": "-rw-------",
+      "host_socket": "/tmp/cb-v2-live-1004/run/hostipc.sock",
+      "tcp_listeners": 0
+    },
+    "signing": {
+      "app_role_configured": true,
+      "team_id": "HXAV5ALQQG",
+      "bundle_id": "com.codebridge.app"
+    },
+    "probe_enabled": false,
+    "computer_tcc": {
+      "safe": true,
+      "screen_preflight_granted": false,
+      "ax_trusted": false,
+      "listen_preflight_granted": false,
+      "checked_at": "2026-10-04T01:00:33Z"
+    }
+  },
+  "after_app_eof": {
+    "status": "ok",
+    "daemon_version": "dev",
+    "protocol": {
+      "major": 1,
+      "minor": 1
+    },
+    "uptime_ms": 18513,
+    "pid": 41882,
+    "caller": {
+      "role": "diagnostics",
+      "class": "local_mcp",
+      "peer_uid": 501,
+      "peer_pid": 42092,
+      "signature_verified": false
+    },
+    "store": {
+      "schema_version": 2,
+      "stats": {
+        "schema_version": 2,
+        "runs_active": 0,
+        "runs_total": 0,
+        "sessions_open": 0,
+        "computer_sessions_open": 0,
+        "pending_approvals": 0,
+        "journal_pos": 4
+      },
+      "wired": true
+    },
+    "computer": {
+      "wired": true,
+      "reporting": false,
+      "faulted": false,
+      "arbiter_instance": "28EE833D-C32B-4A54-A237-9C6A6ABE9AA8",
+      "sequence": 1,
+      "reason": "reset",
+      "environment": "unknown",
+      "permissions": {
+        "screen_recording": "unknown",
+        "accessibility": "unknown",
+        "input_monitoring": "unknown"
+      },
+      "journal_pos": 4,
+      "updated_at": "2026-10-04T01:00:33.169Z"
+    },
+    "tunnel": {
+      "configured": false,
+      "supervised": false,
+      "state": "not_configured",
+      "restarts": 0,
+      "last_error": "tunnel binary not configured",
+      "server_url": "url=http://localhost/mcp,unix-socket=/tmp/cb-v2-live-1004/run/mcp.sock",
+      "health_socket": "/tmp/cb-v2-live-1004/run/tunnel-health.sock",
+      "token_env": "CODEBRIDGE_TUNNEL_TOKEN",
+      "token_file": "/tmp/cb-v2-live-1004/run/tunnel-token"
+    },
+    "listeners": {
+      "mcp_socket": "/tmp/cb-v2-live-1004/run/mcp.sock",
+      "mcp_socket_mode": "-rw-------",
+      "host_socket": "/tmp/cb-v2-live-1004/run/hostipc.sock",
+      "tcp_listeners": 0
+    },
+    "signing": {
+      "app_role_configured": true,
+      "team_id": "HXAV5ALQQG",
+      "bundle_id": "com.codebridge.app"
+    },
+    "probe_enabled": false,
+    "computer_tcc": {
+      "safe": true,
+      "screen_preflight_granted": false,
+      "ax_trusted": false,
+      "listen_preflight_granted": false,
+      "checked_at": "2026-10-04T01:00:33Z"
+    }
+  },
+  "after_app_restart": {
+    "status": "ok",
+    "daemon_version": "dev",
+    "protocol": {
+      "major": 1,
+      "minor": 1
+    },
+    "uptime_ms": 19015,
+    "pid": 41882,
+    "caller": {
+      "role": "diagnostics",
+      "class": "local_mcp",
+      "peer_uid": 501,
+      "peer_pid": 42102,
+      "signature_verified": false
+    },
+    "store": {
+      "schema_version": 2,
+      "stats": {
+        "schema_version": 2,
+        "runs_active": 0,
+        "runs_total": 0,
+        "sessions_open": 0,
+        "computer_sessions_open": 0,
+        "pending_approvals": 0,
+        "journal_pos": 5
+      },
+      "wired": true
+    },
+    "computer": {
+      "wired": true,
+      "reporting": true,
+      "faulted": false,
+      "arbiter_instance": "4841845F-8D87-4543-ABFA-4B32A4E6FF77",
+      "sequence": 1,
+      "reason": "reset",
+      "environment": "unknown",
+      "permissions": {
+        "screen_recording": "denied",
+        "accessibility": "granted",
+        "input_monitoring": "granted"
+      },
+      "journal_pos": 5,
+      "updated_at": "2026-10-04T01:00:33.534Z"
+    },
+    "tunnel": {
+      "configured": false,
+      "supervised": false,
+      "state": "not_configured",
+      "restarts": 0,
+      "last_error": "tunnel binary not configured",
+      "server_url": "url=http://localhost/mcp,unix-socket=/tmp/cb-v2-live-1004/run/mcp.sock",
+      "health_socket": "/tmp/cb-v2-live-1004/run/tunnel-health.sock",
+      "token_env": "CODEBRIDGE_TUNNEL_TOKEN",
+      "token_file": "/tmp/cb-v2-live-1004/run/tunnel-token"
+    },
+    "listeners": {
+      "mcp_socket": "/tmp/cb-v2-live-1004/run/mcp.sock",
+      "mcp_socket_mode": "-rw-------",
+      "host_socket": "/tmp/cb-v2-live-1004/run/hostipc.sock",
+      "tcp_listeners": 0
+    },
+    "signing": {
+      "app_role_configured": true,
+      "team_id": "HXAV5ALQQG",
+      "bundle_id": "com.codebridge.app"
+    },
+    "probe_enabled": false,
+    "computer_tcc": {
+      "safe": true,
+      "screen_preflight_granted": false,
+      "ax_trusted": false,
+      "listen_preflight_granted": false,
+      "checked_at": "2026-10-04T01:00:33Z"
+    }
+  },
+  "after_daemon_sigkill_restart": {
+    "status": "ok",
+    "daemon_version": "dev",
+    "protocol": {
+      "major": 1,
+      "minor": 1
+    },
+    "uptime_ms": 5508,
+    "pid": 42105,
+    "caller": {
+      "role": "diagnostics",
+      "class": "local_mcp",
+      "peer_uid": 501,
+      "peer_pid": 42204,
+      "signature_verified": false
+    },
+    "store": {
+      "schema_version": 2,
+      "stats": {
+        "schema_version": 2,
+        "runs_active": 0,
+        "runs_total": 0,
+        "sessions_open": 0,
+        "computer_sessions_open": 0,
+        "pending_approvals": 0,
+        "journal_pos": 7
+      },
+      "wired": true
+    },
+    "computer": {
+      "wired": true,
+      "reporting": true,
+      "faulted": false,
+      "arbiter_instance": "5C458871-7428-47E6-9E63-9788B20675DC",
+      "sequence": 1,
+      "reason": "reset",
+      "environment": "unknown",
+      "permissions": {
+        "screen_recording": "denied",
+        "accessibility": "granted",
+        "input_monitoring": "granted"
+      },
+      "journal_pos": 7,
+      "updated_at": "2026-10-04T01:00:39.051Z"
+    },
+    "tunnel": {
+      "configured": false,
+      "supervised": false,
+      "state": "not_configured",
+      "restarts": 0,
+      "last_error": "tunnel binary not configured",
+      "server_url": "url=http://localhost/mcp,unix-socket=/tmp/cb-v2-live-1004/run/mcp.sock",
+      "health_socket": "/tmp/cb-v2-live-1004/run/tunnel-health.sock",
+      "token_env": "CODEBRIDGE_TUNNEL_TOKEN",
+      "token_file": "/tmp/cb-v2-live-1004/run/tunnel-token"
+    },
+    "listeners": {
+      "mcp_socket": "/tmp/cb-v2-live-1004/run/mcp.sock",
+      "mcp_socket_mode": "-rw-------",
+      "host_socket": "/tmp/cb-v2-live-1004/run/hostipc.sock",
+      "tcp_listeners": 0
+    },
+    "signing": {
+      "app_role_configured": true,
+      "team_id": "HXAV5ALQQG",
+      "bundle_id": "com.codebridge.app"
+    },
+    "probe_enabled": false,
+    "computer_tcc": {
+      "safe": true,
+      "screen_preflight_granted": false,
+      "ax_trusted": false,
+      "listen_preflight_granted": false,
+      "checked_at": "2026-10-04T01:00:39Z"
+    }
+  },
+  "final_eof": {
+    "status": "ok",
+    "daemon_version": "dev",
+    "protocol": {
+      "major": 1,
+      "minor": 1
+    },
+    "uptime_ms": 174348,
+    "pid": 42105,
+    "caller": {
+      "role": "diagnostics",
+      "class": "local_mcp",
+      "peer_uid": 501,
+      "peer_pid": 44580,
+      "signature_verified": false
+    },
+    "store": {
+      "schema_version": 2,
+      "stats": {
+        "schema_version": 2,
+        "runs_active": 0,
+        "runs_total": 0,
+        "sessions_open": 0,
+        "computer_sessions_open": 0,
+        "pending_approvals": 0,
+        "journal_pos": 8
+      },
+      "wired": true
+    },
+    "computer": {
+      "wired": true,
+      "reporting": false,
+      "faulted": false,
+      "arbiter_instance": "5C458871-7428-47E6-9E63-9788B20675DC",
+      "sequence": 1,
+      "reason": "reset",
+      "environment": "unknown",
+      "permissions": {
+        "screen_recording": "unknown",
+        "accessibility": "unknown",
+        "input_monitoring": "unknown"
+      },
+      "journal_pos": 8,
+      "updated_at": "2026-10-04T01:03:28.043Z"
+    },
+    "tunnel": {
+      "configured": false,
+      "supervised": false,
+      "state": "not_configured",
+      "restarts": 0,
+      "last_error": "tunnel binary not configured",
+      "server_url": "url=http://localhost/mcp,unix-socket=/tmp/cb-v2-live-1004/run/mcp.sock",
+      "health_socket": "/tmp/cb-v2-live-1004/run/tunnel-health.sock",
+      "token_env": "CODEBRIDGE_TUNNEL_TOKEN",
+      "token_file": "/tmp/cb-v2-live-1004/run/tunnel-token"
+    },
+    "listeners": {
+      "mcp_socket": "/tmp/cb-v2-live-1004/run/mcp.sock",
+      "mcp_socket_mode": "-rw-------",
+      "host_socket": "/tmp/cb-v2-live-1004/run/hostipc.sock",
+      "tcp_listeners": 0
+    },
+    "signing": {
+      "app_role_configured": true,
+      "team_id": "HXAV5ALQQG",
+      "bundle_id": "com.codebridge.app"
+    },
+    "probe_enabled": false,
+    "computer_tcc": {
+      "safe": true,
+      "screen_preflight_granted": false,
+      "ax_trusted": false,
+      "listen_preflight_granted": false,
+      "checked_at": "2026-10-04T01:03:28Z"
+    }
+  },
+  "old_client_hello": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": {
+      "accepted": true,
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "daemon_version": "dev",
+      "capabilities": [
+        "host"
+      ],
+      "role": "diagnostics",
+      "signature_verified": false,
+      "peer_uid": 501
+    }
+  },
+  "major_mismatch": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "error": {
+      "code": -32000,
+      "message": "protocol major 2 is not supported (daemon major 1)",
+      "data": {
+        "reason": "protocol_major_mismatch"
+      }
+    }
+  },
+  "state_notification": "EOF",
+  "local_mcp": "initialize, tools/list, health called via actual Unix HTTP socket; caller_class local_mcp",
+  "state_params_schema": "validated actual Swift report stored by Go with Draft202012 and UUID format checker",
+  "host_events": [
+    {
+      "pos": 1,
+      "seq": 1,
+      "kind": "computer.state.recovered",
+      "payload": {
+        "trigger": "startup"
+      }
+    },
+    {
+      "pos": 2,
+      "seq": 2,
+      "kind": "computer.state.recovered",
+      "payload": {
+        "trigger": "startup"
+      }
+    },
+    {
+      "pos": 3,
+      "seq": 3,
+      "kind": "computer.state.reported",
+      "payload": {
+        "arbiter_instance": "28EE833D-C32B-4A54-A237-9C6A6ABE9AA8",
+        "sequence": 1,
+        "reason": "reset",
+        "environment": "unknown",
+        "permissions": {
+          "screen_recording": "denied",
+          "accessibility": "granted",
+          "input_monitoring": "granted"
+        },
+        "sessions": 0
+      }
+    },
+    {
+      "pos": 4,
+      "seq": 4,
+      "kind": "computer.state.disconnected",
+      "payload": {
+        "trigger": "disconnect"
+      }
+    },
+    {
+      "pos": 5,
+      "seq": 5,
+      "kind": "computer.state.reported",
+      "payload": {
+        "arbiter_instance": "4841845F-8D87-4543-ABFA-4B32A4E6FF77",
+        "sequence": 1,
+        "reason": "reset",
+        "environment": "unknown",
+        "permissions": {
+          "screen_recording": "denied",
+          "accessibility": "granted",
+          "input_monitoring": "granted"
+        },
+        "sessions": 0
+      }
+    },
+    {
+      "pos": 6,
+      "seq": 6,
+      "kind": "computer.state.recovered",
+      "payload": {
+        "trigger": "startup"
+      }
+    },
+    {
+      "pos": 7,
+      "seq": 7,
+      "kind": "computer.state.reported",
+      "payload": {
+        "arbiter_instance": "5C458871-7428-47E6-9E63-9788B20675DC",
+        "sequence": 1,
+        "reason": "reset",
+        "environment": "unknown",
+        "permissions": {
+          "screen_recording": "denied",
+          "accessibility": "granted",
+          "input_monitoring": "granted"
+        },
+        "sessions": 0
+      }
+    }
+  ],
+  "limits": [
+    "No input, capture, permission requests, TCC.db mutation, lock/sleep/user switching or remote ChatGPT exercised",
+    "Temporary App passive Screen Recording check denied; AX and Input Monitoring granted. Historical F2 evidence is preserved; this is not full App allow-three reacceptance.",
+    "No ComputerSession existed in live smoke; nonterminal session safety, replay and epoch behavior verified by isolated store and daemon regressions.",
+    "No menu-bar visual inspection; actual signed App process and reporting surface exercised.",
+    "Existing-binary rollback after a failed bootstrap and crash-atomic multi-file install not exercised.",
+    "No PHASE_1_LOCAL_E2E or PHASE_1_REMOTE_E2E PASS claim."
+  ]
+}

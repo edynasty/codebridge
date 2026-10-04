@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://codebridge.local/schema/hostipc/v1/computer.json",
-  "title": "Host IPC v1 computer service (frozen contract, unimplemented in Phase 0)",
-  "description": "Mirrors Provider Contracts §6. Phase 0 returns -32601 unsupported for every method; the shapes are fixed now so Phase 1 does not renegotiate the wire.",
+  "title": "Host IPC v1 Computer operation service (unimplemented at architectural closure)",
+  "description": "Operations are daemon -> App. Acknowledged reverse state reports use computer-state.json (v1.1). These operation methods remain unsupported; definitions do not advertise execution capability.",
   "$defs": {
     "describeParams": { "type": "object", "additionalProperties": true },
     "permissionState": { "type": "string", "enum": ["granted", "denied", "unknown", "not_applicable"] },
@@ -58,7 +58,7 @@
             }
           }
         },
-        "geometry_generation": { "type": "string" }
+        "geometry_generation": { "type": "integer", "minimum": 0 }
       }
     },
     "openSessionParams": {
@@ -90,11 +90,12 @@
       "required": ["computer_session_id", "state", "controller"],
       "properties": {
         "computer_session_id": { "type": "string" },
-        "state": { "type": "string", "enum": ["open", "suspended", "closed"] },
+        "state": { "type": "string", "enum": ["starting", "active", "suspended", "closed", "failed"] },
         "controller": { "type": "string", "enum": ["none", "agent", "human"] },
-        "controller_epoch": { "type": "integer" },
+        "controller_epoch": { "type": "integer", "minimum": 0 },
         "arbiter_instance": { "type": "string" },
-        "geometry_generation": { "type": "string" }
+        "geometry_generation": { "type": "integer", "minimum": 0 },
+        "human_hold": { "type": "boolean" }
       }
     },
     "observeParams": {
@@ -107,8 +108,8 @@
       "required": ["frame_id", "geometry_generation", "controller_epoch", "attachment_id"],
       "properties": {
         "frame_id": { "type": "string" },
-        "geometry_generation": { "type": "string" },
-        "controller_epoch": { "type": "integer" },
+        "geometry_generation": { "type": "integer", "minimum": 0 },
+        "controller_epoch": { "type": "integer", "minimum": 0 },
         "arbiter_instance": { "type": "string" },
         "attachment_id": { "type": "string", "description": "attachment_id of the image frame that follows as a binary attachment frame." },
         "image": {

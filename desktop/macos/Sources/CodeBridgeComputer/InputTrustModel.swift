@@ -1,6 +1,11 @@
 import Foundation
 
-/// Two-class input trust model (DECISION: TWO_CLASS_INPUT_TRUST_MODEL, Phase 0C 2026-10-03).
+/// Two-class input trust model (DECISION: TWO_CLASS_INPUT_TRUST_MODEL, Phase 0C 2026-10-03;
+/// promoted into the production `CodeBridgeComputer` module 2026-10-04).
+///
+/// This is a pure classifier: it decides how an already-observed sample must be treated. The
+/// listen-only event tap that produces samples (and all injection) stays acceptance-only in the
+/// `codebridge-probe` target; this module never observes or posts events.
 ///
 /// macOS public APIs can prove *who posted* an event (`kCGEventSourceUnixProcessID`, plus the
 /// per-session self marker written to `kCGEventSourceUserData` on every engine-injected event).
@@ -84,7 +89,8 @@ public enum InputTrustClassifier {
     }
 }
 
-/// Debug-only acceptance surface for the input-trust gate. Not exposed to any MCP caller.
+/// Pure proof surface for the input-trust gate, used by the module's tests and by the Phase 0C
+/// acceptance evidence. Not exposed to any MCP caller; it never observes or posts an event.
 public enum InputTrustGate {
     /// Simulates the full physical-preemption sequence against the suspension model:
     /// agent control on a fresh frame, two queued no-op fixtures, a non-self event observed →

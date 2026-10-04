@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"time"
@@ -76,6 +77,90 @@ func (a *runtimeStoreAdapter) Stats() (StoreStats, error) {
 		PendingApprovals:     stats.PendingApprovals,
 		JournalPos:           stats.JournalPos,
 	}, nil
+}
+
+// ApplyComputerState adapts the daemon port onto runtime.ApplyComputerState and
+// translates a stable store rejection into the daemon-local rejection type.
+func (a *runtimeStoreAdapter) ApplyComputerState(u ComputerStateUpdate) (ComputerStateReceipt, error) {
+	sessions := make([]runtime.ComputerStateSession, 0, len(u.Sessions))
+	for _, s := range u.Sessions {
+		sessions = append(sessions, runtime.ComputerStateSession{
+			ComputerSessionID:  s.ComputerSessionID,
+			State:              runtime.ComputerSessionState(s.State),
+			Controller:         runtime.ControllerKind(s.Controller),
+			ControllerEpoch:    s.ControllerEpoch,
+			GeometryGeneration: s.GeometryGeneration,
+			HumanHold:          s.HumanHold,
+		})
+	}
+	receipt, err := a.store.ApplyComputerState(runtime.ComputerStateUpdate{
+		ArbiterInstance: u.ArbiterInstance,
+		Sequence:        u.Sequence,
+		Reason:          u.Reason,
+		Environment:     u.Environment,
+		Permissions: runtime.ComputerPermissions{
+			ScreenRecording: runtime.ComputerPermissionPosture(u.Permissions.ScreenRecording),
+			Accessibility:   runtime.ComputerPermissionPosture(u.Permissions.Accessibility),
+			InputMonitoring: runtime.ComputerPermissionPosture(u.Permissions.InputMonitoring),
+		},
+		Sessions: sessions,
+		At:       u.At,
+	})
+	if err != nil {
+		return ComputerStateReceipt{}, translateComputerStateError(err)
+	}
+	return ComputerStateReceipt{
+		ArbiterInstance: receipt.ArbiterInstance,
+		Sequence:        receipt.Sequence,
+		JournalPos:      receipt.JournalPos,
+		Duplicate:       receipt.Duplicate,
+	}, nil
+}
+
+// SuspendComputerStateOnLoss adapts the daemon port onto the runtime recovery.
+func (a *runtimeStoreAdapter) SuspendComputerStateOnLoss(trigger string, at time.Time) (ComputerStateReceipt, error) {
+	receipt, err := a.store.SuspendComputerStateOnLoss(trigger, at)
+	if err != nil {
+		return ComputerStateReceipt{}, translateComputerStateError(err)
+	}
+	return ComputerStateReceipt{
+		ArbiterInstance: receipt.ArbiterInstance,
+		Sequence:        receipt.Sequence,
+		JournalPos:      receipt.JournalPos,
+		Duplicate:       receipt.Duplicate,
+	}, nil
+}
+
+// ComputerHostState adapts the durable host read-model onto the daemon port.
+func (a *runtimeStoreAdapter) ComputerHostState() (ComputerHostState, error) {
+	state, err := a.store.ComputerHostState()
+	if err != nil {
+		return ComputerHostState{}, err
+	}
+	return ComputerHostState{
+		ArbiterInstance: state.ArbiterInstance,
+		Sequence:        state.Sequence,
+		Reason:          state.Reason,
+		Environment:     state.Environment,
+		Permissions: ComputerPermissions{
+			ScreenRecording: ComputerPermission(state.Permissions.ScreenRecording),
+			Accessibility:   ComputerPermission(state.Permissions.Accessibility),
+			InputMonitoring: ComputerPermission(state.Permissions.InputMonitoring),
+		},
+		Reporting:  state.Reporting,
+		JournalPos: state.JournalPos,
+		UpdatedAt:  state.UpdatedAt,
+	}, nil
+}
+
+// translateComputerStateError keeps the stable rejection reason across the port
+// boundary without the daemon importing the store package.
+func translateComputerStateError(err error) error {
+	var rejection *runtime.ComputerStateError
+	if errors.As(err, &rejection) {
+		return &ComputerStateRejection{Reason: rejection.Reason, Detail: rejection.Detail}
+	}
+	return err
 }
 
 func toJournalEvents(events []runtime.Event) []JournalEvent {

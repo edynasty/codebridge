@@ -43,6 +43,7 @@ type hostHealthResult struct {
 	PID           int                    `json:"pid"`
 	Caller        hostCaller             `json:"caller"`
 	Store         map[string]any         `json:"store"`
+	Computer      computerHealth         `json:"computer"`
 	Tunnel        TunnelHealth           `json:"tunnel"`
 	Listeners     hostListeners          `json:"listeners"`
 	Signing       hostSigning            `json:"signing"`
@@ -116,6 +117,11 @@ func (d *Daemon) registerHostServices(s *hostipc.Server) {
 		s.Handle(hostipc.MethodRuntimeHealth, d.handleRuntimeHealth)
 		s.Handle(hostipc.MethodRuntimeEvents, d.handleRuntimeEvents)
 	}
+	if computerStateStore(d.cfg.Store) != nil {
+		// computer.state is app-only in the frozen table; registering it here is
+		// what makes the acknowledged reporting path live.
+		s.Handle(hostipc.MethodComputerState, d.handleComputerState)
+	}
 }
 
 func (d *Daemon) callerOf(c *hostipc.Conn) hostCaller {
@@ -145,6 +151,10 @@ func (d *Daemon) handleHostHealth(_ context.Context, c *hostipc.Conn, _ json.Raw
 	if err, ok := store["error"]; ok && err != nil {
 		status = "degraded"
 	}
+	computer := d.computerHealth()
+	if computer.Error != "" {
+		status = "degraded"
+	}
 	return hostHealthResult{
 		Status:        status,
 		DaemonVersion: d.cfg.Version,
@@ -153,6 +163,7 @@ func (d *Daemon) handleHostHealth(_ context.Context, c *hostipc.Conn, _ json.Raw
 		PID:           os.Getpid(),
 		Caller:        d.callerOf(c),
 		Store:         store,
+		Computer:      computer,
 		Tunnel:        d.tunnel.Health(),
 		Listeners: hostListeners{
 			MCPSocket:     d.cfg.MCPSocket,

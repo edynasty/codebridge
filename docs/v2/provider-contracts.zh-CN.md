@@ -115,16 +115,60 @@ Preview（Phase 2）是同一服务的可选 capability：`preview.start`、`pre
 - 遇到未知状态时 Fail Closed（失败即关闭）；重启后是新的 `arbiter_instance`，且 `controller = none`；
 - 绝不持久化帧（frame）。
 
+**反向路径 —— `computer.state`（App → daemon）。** Provider 还会把已经在本地观察并应用的状态*上报*出来，形式是一个带确认的请求：daemon 先提交，再应答。
+
+```text
+report_state(report) -> {arbiter_instance, sequence, journal_pos}
+report
+  arbiter_instance  非空 UUID；每次 App engine/连接重启都新建；绝不复用
+  sequence          正整数 ≤ 2^53-1；首条必须为 1；连续，无缺口
+  reason            reset | local_input_preemption | suspension | controller_changed |
+                    geometry_changed | permission_changed | screen_lock | screen_saver |
+                    display_off_awake | system_sleep | fast_user_switch | emergency_stop |
+                    session_closed | unknown
+  environment       unknown | available | screen_locked | screen_saver | display_off_awake |
+                    system_sleep | off_console
+  permissions       {screen_recording, accessibility, input_monitoring}，各为 granted|denied|unknown
+  sessions[]        ≤128 个完整快照 {computer_session_id, state, controller,
+                    controller_epoch, geometry_generation, human_hold}
+```
+
+规则：
+
+- 它是**带 ACK 的请求**，不是通知：绝不命令输入、绝不授予；未知字段忽略；
+- daemon 要求协商到能力 `computer_state` 且 minor ≥ 1，并且是已认证的 `app` 角色；
+- 该路径由唯一的上报连接拥有，在第一条有效 `reset` 时绑定；并发的第二个 owner 被拒绝；归属由连接身份界定，绝不采信对端自报 PID。竞争连接会被拒绝（`computer_state_owned`），直到前一个 owner 的断开钩子释放并提交挂起；实例复用围栏位于持久 store，而不是内存列表；
+- 一个实例的第一条上报是 `reset`，所有 session 的 `controller = none` 且非 active；更旧或同序号但内容不同的载荷与缺口被拒绝；字节等价的解码重复可返回原 ACK 而不重复写 Journal；
+- 同一实例内 session 的 `controller_epoch` 与 `geometry_generation` 绝不减小；终态（`closed`/`failed`）session 不能复活；未知 session id 不能创建记录；
+- 未出现在上报中的非终态持久 session 变为 `suspended`、controller `none`（绝不是 `closed`）；`human_hold` 持久化，绝不因重启或 reset 被清除，而在上报中清除它只是一次原生观察 —— daemon 绝不把上报当作人工授权；
+- 连接关闭与 daemon 启动恢复会挂起持久投影：controller `none`、human hold 为真、清空帧与租约，且不臆造新的 arbiter epoch；
+- 跨崩溃不承诺 exact-once；重启/重连只对账一个安全快照。
+
+已实现的补充接口面：
+
+- **回执模型。** 回执就是 `host_state` 的那一行（head）：`journal_pos` 加上解码后的规范载荷（sessions 按 id 排序、不含时间戳）。只有**当前序号语义等价的排序快照**才算重复 —— 不是字节等价。更旧的序号一律作为 stale 拒绝。
+- **丢失姿态。** 连接丢失与启动恢复时，daemon 还会把 `environment` 与三项 permission 状态一并置为 `unknown` —— 听不到的宿主没有可验证的姿态；`reporting` 是可用性标志。
+- **故障锁存（fault latch）。** 断开或关闭时若持久挂起失败，会被**锁存**而不是只记日志：锁存期间 health 块强制 `reporting=false` 并带 `error`（status degraded），且每条 `computer.state` 上报都被拒绝（`-32603`，reason `computer_state_faulted`），直到某次挂起成功提交；修复在任何上报被接受之前执行。关闭之后 daemon 不再接受新上报。启动恢复失败同样锁存并停止 daemon 启动。
+- **Epoch 规则。** 在同一个 `arbiter_instance` 内计数器绝不减小，且任何安全相关状态变更 —— session state、controller、human hold、geometry、environment 或 permissions —— 都要求 `controller_epoch` 严格增大；新的 `arbiter_instance` 会重设计数器空间。失效会清空持久 frame 与 lease 投影；断开保留 epoch。
+- **校验一致性。** 上报必须内部自洽：`controller = agent` 要求 `state = active` 且 `human_hold = false`，并且至多一个 session 持有非 `none` controller。
+- **复用台账。** 一个持久化的 `host_instances` UUID 台账会拒绝复用旧的 `arbiter_instance`，即使 daemon 重新打开或重启之后也是如此，因此陈旧实例绝不可能重新拥有该路径。
+- **Observer 约束。** App 的被动 observer 只使用公开 API —— `kCGSessionOnConsoleKey` 加 `NSWorkspace`/`NSApplication` 通知 —— 不使用任何私有 `kCGSSession*` key。初始 console presence 为 `unknown`，不是解锁的证明。条件变化进入有界 FIFO（128）队列，且**不做合并**；溢出强制 disconnect/reset，而不是丢弃一次安全转换。
+- **不捏造 session。** 上报器当前上报 `sessions: []`，因为尚不存在生产 Computer engine；它绝不捏造 session，也不撤销本地输入（不存在注入路径）。未来 engine 会在上报之前于本地应用撤销。
+- **Phase 1 覆盖 gate。** 公开通知本身不能建立完整的屏幕锁定 / screen saver / fast user switch 判别；生产监控覆盖仍是 **Phase 1 gate**（RR12），不是本 checkpoint 的结论。
+- **稳定错误**（未注明时属 `invalid_params`）：`missing_field`、`reset_required`、`reset_invalid`、`stale_sequence`、`sequence_gap`、`duplicate_conflict`、`duplicate_session`、`unknown_session`、`session_terminal`、`epoch_regression`、`geometry_regression`、`host_unsafe`，以及实例复用拒绝（经既有 `invalid_params` 映射暴露；`arbiter_instance_reused` 为暂定字符串 —— 最终运行时命名由父级决定）；另有 `computer_state_not_negotiated` / `computer_state_owned`（`invalid_request`）、`computer_state_app_only`（`role_forbidden`）、`computer_state_faulted`（`internal`），以及未接入持久 store 时的 `unsupported`。
+- **仅诊断。** `host.health` 与 MCP health 工具暴露一个 `computer` 读模型块（wired、reporting、`faulted`、`arbiter_instance`、`sequence`、`reason`、`environment`、`permissions`、`journal_pos`、`updated_at`、`error`）。绝不从中推断任何权威。
+
 实现：MacComputerProvider（Swift，位于 CodeBridge.app）在 Phase 1；Windows 与 Linux 后续，可用任何语言，只要位于同一 IPC 契约之后。
 
 ## 7. Host IPC v1（冻结的 envelope）
 
 - **Transport:** 位于 `0700` 每用户目录中的 Unix domain socket（Windows 上为 named pipe）。`codebridged` 监听；CodeBridge.app 连接。
 - **Framing:** 长度前缀的 JSON-RPC 2.0，双向，图像走二进制 attachment frame。控制消息保持 JSON。
-- **Handshake:** `host.hello {protocol: {major, minor}, app_version, role, capabilities[]}` → `{accepted, protocol, daemon_version}`。
-- **Services:** `host`（hello、health、prepare_restart）、`computer`（§6）、`approval`（present、decision）、`notify`（post）、`runtime`（按 cursor 读取读模型，以及用户命令，以 `local_ui` 调用方身份发出）。
-- **Compatibility:** minor 版本只做加法式变更；N 与 N-1 两个 minor 版本可互操作；未知字段被忽略；未知方法返回 `unsupported`；major 版本不匹配会禁用 app 的各项服务。
-- **Authentication:** 对端 UID 校验；对声称 app role 的对端做代码签名校验。
+- **Handshake:** `host.hello {protocol: {major, minor}, app_version, role, capabilities[]}` → `{accepted, protocol, daemon_version}`。当前契约为 `1.1`：minor `1` 增加带确认的 `computer_state` 能力；minor `0` 对端在其缺席的情况下互操作。
+- **Services:** `host`（hello、health、prepare_restart）、`computer`（§6）、`approval`（present、decision）、`notify`（post）、`runtime`（按 cursor 读取读模型，以及用户命令，以 `local_ui` 调用方身份发出）。`computer.state` 是唯一的 `app → daemon` Computer 方法（§6）；其余 `computer.*` 方法都是 `daemon → app`。
+- **Compatibility:** minor 版本只做加法式变更；N 与 N-1 两个 minor 版本可互操作；未知字段被忽略；未知方法返回 `unsupported`；major 版本不匹配会禁用 app 的各项服务。未协商到能力的方法返回 `unsupported` —— 绝不静默降级。
+- **Authentication:** 对端 UID 校验；对声称 app role 的对端做代码签名校验；可执行文件仍位于 App bundle 内的、签名有效的 daemon 会被拒绝。peer 信任使用**封装的已签名 App 元数据**（identifier + Team）；环境提供的身份覆盖仅供诊断/开发，**生产环境绝不得采用**。socket 路径覆盖仍由同一签名检查围栏。
+- **Lifecycle:** 服务端暴露连接关闭钩子，使 daemon 能撤销该连接拥有的持久 Computer 投影；挂起的反向请求在对端断开时结束，而不是等到服务端关闭。
 - **Schema location:** 语言无关的 schema 存放在仓库中（由 Phase 0 决定格式）；Go 与 Swift 绑定由它生成，或按它手写。
 
 ## 8. 内部端口
@@ -139,7 +183,7 @@ Preview（Phase 2）是同一服务的可选 capability：`preview.start`、`pre
 
 ## 9. Event emission（冻结 v1）
 
-Provider 发出 Event；由 Runtime 分配 `stream`、`seq` 和 `pos` 并提交。跨进程 Provider 通过 IPC notification 发出 Event，由 daemon 记入 Journal（日志）。任何 Provider 都不得维护与权威相竞争的 history。envelope 定义见 [Architecture](architecture.zh-CN.md) §8。
+Provider 发出 Event；由 Runtime 分配 `stream`、`seq` 和 `pos` 并提交。跨进程 Provider 通过 IPC notification 发出 Event，由 daemon 记入 Journal（日志）。任何 Provider 都不得维护与权威相竞争的 history。envelope 定义见 [Architecture](architecture.zh-CN.md) §8。唯一的带确认例外是 `computer.state`（§6）：它是一个由 daemon 先提交（读模型 + 回执 + Journal）再应答的请求，因为 App 的易失状态必须与持久投影对账，而不是从旁边流过。
 
 ## 10. Artifact 契约（冻结 v1）
 
@@ -168,16 +212,18 @@ Provider 发出 Event；由 Runtime 分配 `stream`、`seq` 和 `pos` 并提交�
 每个 Provider 都返回显式 capability flags。Core 绝不从 Provider 类型或操作系统推断 capability，因为权限可能在运行时禁用截屏或输入。
 
 ```text
-Computer:  observe=true  input=true  preview=false  ax_tree=false  input_monitor=true
-Agent:     resume=true   history=true  reattach=false  approval_routing=false
+Computer:  observe=true  input=true  preview=false  ax_tree=false  input_monitor=true  state_report=true
+Agent:     resume=true   history=true  reattach=true  approval_routing=false
 ```
 
 不受支持的高影响 capability 会显式失败；绝不静默降级。
 
+Computer 一行陈述的是 Phase 1 已声明的契约，而不是当前可用性：在本 checkpoint 中 engine 只声明 `state_report`（狭窄的 `computer.state` 路径），`observe` / `input` / `act` 在 Phase 1 实现之前保持不可用（Fail Closed）。
+
 ## 13. 版本管理
 
-- Provider 契约带有契约版本。
-- Host IPC 协商 `major.minor` 与 capability flags（§7）。
+- Provider 契约带有契约版本。Host IPC 当前契约为 `1.1`；envelope 与每个方法在 major `1` 内保持加法式演进。
+- Host IPC 协商 `major.minor` 与 capability flags（§7）；未协商到的能力即不可用，绝不降级。
 - store 携带 `schema_version`，迁移只向前。
 - 可选字段向后兼容；必填字段的变更需要新的 major 版本。
 
@@ -226,3 +272,4 @@ Phase 7。以 AgentProvider 以及 shell 工具（container 或 VM）的 autonom
 5. cloud provider 绝不成为一个 run 的本地真相来源；它只返回 artifact。
 6. Provider 原始数据可以本地保留；Core 只依赖归一化字段。
 7. 源自上游（upstream）的代码通过 adapters 实现 CodeBridge 的 port；绝不定义它们。
+8. `computer.state` 只是观察：它绝不命令输入、绝不授予，也绝不授权人工 Resume。

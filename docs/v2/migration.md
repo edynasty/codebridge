@@ -52,6 +52,26 @@ Facts from the 2026-10-02 code review ([Architecture](architecture.md) §3.1).
 
 V1 already supports a native client (`deploy/launchd`, `deploy/systemd`); V2 drops Docker as the default, not native execution.
 
+### 2.4 Native asset disposition (Phase 0 closure)
+
+The Phase 0 native tree is classified honestly, not promoted wholesale.
+
+**Daemon install source (current):** the App ships a signed `codebridged` only as `Contents/Resources/DaemonPayload/`; `DaemonInstaller` verifies payload, staging and destination signatures, installs atomically with rollback, and bootstraps the external `~/Library/LaunchAgents/com.codebridge.daemon.plist`. The bundled daemon executable and the daemon `SMAppService` lifecycle are dead and removed; SMAppService acceptance is retained only as `HISTORICAL_PASS_FOR_BUNDLED_TOPOLOGY` evidence. launchd owns execution from `~/Library/Application Support/CodeBridge/bin/codebridged`.
+
+**Promoted pure safety primitives** (moved out of `CodeBridgeComputerSpike` into the production `CodeBridgeComputer` module with their tests, no compatibility re-exports):
+
+- `SuspensionModel.swift` — session state, controller kind, suspension reasons, frame stamp/validation, queued-input admission, controller transitions;
+- `InputTrustModel.swift` — the two-class trust model (`selfSynthetic` / `nonSelfInput`), self marker and gate;
+- `InputClassifier.swift` — physical-input origin/decision and the conservative availability policy.
+
+**Acceptance-only (never part of the production engine):**
+
+- `ProbeReport.swift` (Phase 0 probe report schema) stays in the Spike target;
+- the listen-only event-tap observer (`InputMonitorProbe`) and the AX read diagnostic stay in the `codebridge-probe` / App acceptance paths;
+- the self-synthetic injector and the Phase 0B acceptance hooks remain acceptance-only.
+
+The production engine still does **not** implement `observe`, `act` or input injection. Do not describe the promoted primitives as a production injector or a complete engine.
+
 ## 3. Stop extending on the main path
 
 Freeze rather than delete:
@@ -155,8 +175,11 @@ codebridge/
 │   ├── computer/             # ComputerSession broker; Host IPC client of the engine
 │   ├── hostipc/              # Host IPC bindings
 │   └── agentops/ manager/ …  # V1, frozen
-├── schema/hostipc/v1/        # language-neutral Host IPC schema
+├── schema/hostipc/v1/        # language-neutral Host IPC schema (contract 1.1)
+├── schema/store/v2/          # host safety read-model + receipts (forward-only from v1)
 ├── desktop/macos/            # CodeBridge.app: UI, computer engine, media, adapters
+│   ├── Sources/CodeBridgeComputer/       # promoted pure primitives (suspension, input trust)
+│   ├── Sources/CodeBridgeComputerSpike/  # acceptance-only ProbeReport + fixtures
 │   └── ThirdParty/           # upstream-derived code + UPSTREAM.md
 └── docs/v2/
 ```
@@ -169,8 +192,8 @@ Aligned with the [Roadmap](roadmap.md).
 
 | Stage | Content |
 | --- | --- |
-| A — Baseline (Phase 0) | pin or reject upstream; spikes (ingress, lifecycle, TCC attribution, native host, widget media); Host IPC v1 and store schema v1 |
-| B — Foundation (Phase 1A) | `codebridged`, Bridge kernel, Policy v2, V2 store and journal, tunnel supervision |
+| A — Baseline (Phase 0) | pin or reject upstream; spikes (ingress, lifecycle, TCC attribution, native host, widget media); Host IPC v1 and store schema v1; external-daemon install + launchd lifecycle + `DAEMON_COMPUTER_TCC_MUST_BE_NONE`; F2 closure; native-asset classification (§2.4) |
+| B — Foundation (Phase 1A) | `codebridged`, Bridge kernel, Policy v2, V2 store and journal, tunnel supervision, `computer.state` reporting path and store v2 |
 | C — Computer (Phase 1B–2) | computer engine, tools, E2E; then preview and remote takeover |
 | D — Runtime (Phase 3) | RunManager lift, AgentProviders, ProviderSession, notifications, V1 history import |
 | E — Orchestration / cloud (Phases 4–5) | only after Computer and Runtime are stable |
@@ -239,6 +262,7 @@ Until V2 reaches the Phase 1 exit:
 - V1 stays buildable from the frozen checkpoint;
 - no destructive deletion of Manager or Client code;
 - V2 changes are reversible by branch or commit;
-- upstream syncs are isolated.
+- upstream syncs are isolated;
+- **a binary rollback does not downgrade a migrated store.** Migrations are forward-only: once the daemon has migrated `runtime.db` to `v2`, rolling the binary back to a v1-only build leaves a store it cannot read. Roll back with a store backup, or forward-fix; never assume the old binary can open the new schema (RR13).
 
 After V2 proves the replacement path, V1 deployment components are archived or removed in a dedicated cleanup milestone.

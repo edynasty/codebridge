@@ -1,6 +1,6 @@
 import XCTest
 
-@testable import CodeBridgeComputerSpike
+@testable import CodeBridgeComputer
 
 final class SuspensionModelTests: XCTestCase {
     private let arbiter = "arb-1"
@@ -315,5 +315,147 @@ final class InputClassifierTests: XCTestCase {
 
     func testSecureInputBlocksAnOtherwiseVerifiedMonitor() {
         XCTAssertFalse(InputAvailabilityPolicy.inputIsAvailable(monitor: .verifiedRunning, secureInputEnabled: true))
+    }
+}
+
+/// Regression coverage for the hardened production holes (2026-10-04 promotion): activation must
+/// not clear human hold or resurrect a terminal session, close must invalidate all authority, a
+/// repeated acquisition must not re-grant, and a future-dated frame must never validate as fresh.
+final class SuspensionModelHardeningTests: XCTestCase {
+    private let arbiter = "arb-harden"
+
+    private func makeModel() -> ComputerSuspensionModel {
+        ComputerSuspensionModel(arbiterInstance: arbiter, maxFrameAge: 30)
+    }
+
+    private func frame(id: String, epoch: Int, geometry: Int, capturedAt: TimeInterval) -> FrameStamp {
+        FrameStamp(
+            frameID: id,
+            arbiterInstance: arbiter,
+            controllerEpoch: epoch,
+            geometryGeneration: geometry,
+            capturedAt: capturedAt
+        )
+    }
+
+    func testActivationCannotBypassSuspensionOrHumanHold() {
+        let model = makeModel()
+        let t0: TimeInterval = 20_000
+        _ = model.activate(frame: frame(id: "f1", epoch: 0, geometry: 1, capturedAt: t0))
+        _ = model.acquireAgentControl(frameID: "f1", now: t0)
+        _ = model.suspend(reason: .emergencyStop)
+        XCTAssertTrue(model.humanHold)
+        XCTAssertEqual(model.state, .suspended)
+
+        // Activation is an observation transition, not an authority reset: it must not jump out of
+        // suspension or clear human hold.
+        let fresh = frame(id: "f2", epoch: model.controllerEpoch, geometry: model.geometryGeneration, capturedAt: t0 + 1)
+        XCTAssertEqual(model.activate(frame: fresh), .unknownFrame)
+        XCTAssertEqual(model.state, .suspended)
+        XCTAssertTrue(model.humanHold, "activation must never clear human hold")
+        XCTAssertEqual(model.acquireAgentControl(frameID: "f2", now: t0 + 1), .rejected(reason: "not_active"))
+
+        // Only the human path may leave the hold, and it needs a fresh observation.
+        guard case .granted = model.resumeAfterFreshObservation(frame: fresh, humanActor: true, now: t0 + 1) else {
+            return XCTFail("a human actor must be able to leave the hold")
+        }
+        XCTAssertFalse(model.humanHold)
+        XCTAssertEqual(model.state, .active)
+    }
+
+    func testHumanHoldSurvivesAdditionalSuspensions() {
+        let model = makeModel()
+        let t0: TimeInterval = 20_500
+        _ = model.activate(frame: frame(id: "f1", epoch: 0, geometry: 1, capturedAt: t0))
+        _ = model.acquireAgentControl(frameID: "f1", now: t0)
+        _ = model.suspend(reason: .localInputPreemption)
+        XCTAssertTrue(model.humanHold)
+        let transition = model.suspend(reason: .sleep)
+        XCTAssertTrue(model.humanHold, "a later suspension must not clear a persisted hold")
+        XCTAssertTrue(transition.requiresHumanResume)
+        XCTAssertEqual(model.noteSystemReturn(), .requiresHumanResume)
+    }
+
+    func testActivationDoesNotReopenATerminalSession() {
+        let model = makeModel()
+        let t0: TimeInterval = 21_000
+        _ = model.activate(frame: frame(id: "f1", epoch: 0, geometry: 1, capturedAt: t0))
+        model.close()
+        XCTAssertEqual(model.state, .closed)
+
+        let reopen = frame(id: "f2", epoch: model.controllerEpoch, geometry: model.geometryGeneration, capturedAt: t0 + 1)
+        XCTAssertEqual(model.activate(frame: reopen), .unknownFrame)
+        XCTAssertEqual(model.state, .closed)
+        XCTAssertEqual(model.acquireAgentControl(frameID: "f2", now: t0 + 1), .rejected(reason: "not_active"))
+        XCTAssertEqual(
+            model.resumeAfterFreshObservation(frame: reopen, humanActor: true, now: t0 + 1),
+            .rejected(reason: "not_suspended")
+        )
+        XCTAssertEqual(model.recordFrame(reopen), .unknownFrame)
+    }
+
+    func testCloseInvalidatesFramesQueueAndAuthority() {
+        let model = makeModel()
+        let t0: TimeInterval = 22_000
+        _ = model.activate(frame: frame(id: "f1", epoch: 0, geometry: 1, capturedAt: t0))
+        _ = model.acquireAgentControl(frameID: "f1", now: t0)
+        let planned = frame(id: "f2", epoch: model.controllerEpoch, geometry: model.geometryGeneration, capturedAt: t0)
+        XCTAssertEqual(model.recordFrame(planned), .valid)
+        XCTAssertEqual(model.enqueue(QueuedInputAction(actionID: "a1", frameID: "f2", kind: "click"), now: t0), .queued)
+        let epochBefore = model.controllerEpoch
+
+        model.close()
+
+        XCTAssertEqual(model.state, .closed)
+        XCTAssertEqual(model.controller, .none)
+        XCTAssertGreaterThan(model.controllerEpoch, epochBefore, "close must advance the epoch")
+        XCTAssertTrue(model.humanHold, "close must leave the session on human hold")
+        XCTAssertEqual(model.pendingActionCount, 0)
+        XCTAssertNil(model.lastFrameID)
+        XCTAssertEqual(model.validate(frameID: "f2", now: t0), .unknownFrame)
+        XCTAssertTrue(model.drainForExecution(frameID: "f2", now: t0).isEmpty)
+        XCTAssertEqual(model.discardedActionCount, 1)
+
+        // Close is idempotent: a second close must not keep advancing authority.
+        let epochAfterClose = model.controllerEpoch
+        model.close()
+        XCTAssertEqual(model.controllerEpoch, epochAfterClose)
+    }
+
+    func testRepeatedAcquisitionWhileControllerIsHeldIsRejected() {
+        let model = makeModel()
+        let t0: TimeInterval = 23_000
+        _ = model.activate(frame: frame(id: "f1", epoch: 0, geometry: 1, capturedAt: t0))
+        XCTAssertEqual(model.acquireAgentControl(frameID: "f1", now: t0), .granted(epoch: 1))
+        let epochAfterFirst = model.controllerEpoch
+        // The holder observes under the post-acquisition epoch.
+        XCTAssertEqual(
+            model.recordFrame(frame(id: "f2", epoch: epochAfterFirst, geometry: model.geometryGeneration, capturedAt: t0)),
+            .valid
+        )
+
+        XCTAssertEqual(model.acquireAgentControl(frameID: "f2", now: t0), .rejected(reason: "controller_held"))
+        XCTAssertEqual(model.controllerEpoch, epochAfterFirst, "a refused re-acquisition must not advance the epoch")
+        XCTAssertEqual(model.controller, .agent)
+        // The holder's frame is still valid: the refusal did not invalidate it.
+        XCTAssertEqual(model.validate(frameID: "f2", now: t0), .valid)
+    }
+
+    func testFutureDatedFrameIsRejectedAsStale() {
+        let model = makeModel()
+        let t0: TimeInterval = 24_000
+        _ = model.activate(frame: frame(id: "f1", epoch: 0, geometry: 1, capturedAt: t0))
+        _ = model.acquireAgentControl(frameID: "f1", now: t0)
+        let future = frame(id: "f2", epoch: model.controllerEpoch, geometry: model.geometryGeneration, capturedAt: t0 + 5)
+
+        // recordFrame validates against the frame's own timestamp, so it is recorded…
+        XCTAssertEqual(model.recordFrame(future), .valid)
+        // …but any real clock earlier than the capture time rejects it: skew is never freshness.
+        XCTAssertEqual(model.validate(frameID: "f2", now: t0), .invalidCaptureTime(age: -5))
+        XCTAssertEqual(model.validate(frameID: "f2", now: t0).rejectionReason, "stale_frame")
+        XCTAssertEqual(
+            model.enqueue(QueuedInputAction(actionID: "a1", frameID: "f2", kind: "click"), now: t0),
+            .rejectedFrameInvalid(.invalidCaptureTime(age: -5))
+        )
     }
 }

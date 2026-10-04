@@ -25,9 +25,9 @@ enum Phase0BAcceptance {
               SecCodeCheckValidity(code, [], requirement) == errSecSuccess
         else { throw ProbeCLIError.internalFailure("SIGNED_TCC_BLOCKED_EXTERNAL: live Apple-anchored App verification failed") }
 
-        for (name, identifier) in [("codebridged", "com.codebridge.daemon"),
-                                   ("codebridge-probe", "com.codebridge.probe")] {
-            let url = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/" + name)
+        for (path, identifier) in [("Contents/Resources/DaemonPayload/codebridged", "com.codebridge.daemon"),
+                                   ("Contents/MacOS/codebridge-probe", "com.codebridge.probe")] {
+            let url = Bundle.main.bundleURL.appendingPathComponent(path)
             var nested: SecStaticCode?
             guard let expected = PeerRequirement.make(identifier: identifier, teamIdentifier: team),
                   SecStaticCodeCreateWithPath(url as CFURL, [], &nested) == errSecSuccess,
@@ -110,21 +110,6 @@ enum Phase0BAcceptance {
             if probe != "signing" && probe != "list" { try requireSignedBundle() }
             return try ProbeCLI.run(arguments: probeArguments, commandLine: arguments)
         }
-        guard let index = arguments.firstIndex(of: "--phase0b-service"), index + 1 < arguments.count
-        else { throw ProbeCLIError.usage("--phase0b-service requires status|register|unregister") }
-        let service = LaunchAgentController()
-        switch arguments[index + 1] {
-        case "status": break
-        case "register": try service.register()
-        case "unregister":
-            try requireSignedBundle()
-            try service.unregister()
-        default: throw ProbeCLIError.usage("--phase0b-service requires status|register|unregister")
-        }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        FileHandle.standardOutput.write(try encoder.encode(service.daemonJobInfo()))
-        FileHandle.standardOutput.write(Data("\n".utf8))
-        return 0
+        throw ProbeCLIError.usage("--phase0b-probe requires a probe name")
     }
 }

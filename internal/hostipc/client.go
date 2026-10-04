@@ -56,6 +56,8 @@ type ClientOptions struct {
 	AppVersion   string
 	Capabilities []Capability
 	Limits       Limits
+	// Protocol selects the client version; a zero major selects the current version.
+	Protocol Protocol
 	// Timeout bounds the handshake and each Call. Zero selects 5s.
 	Timeout time.Duration
 	// OnNotification receives daemon-initiated notifications.
@@ -169,8 +171,12 @@ func (c *Client) Notify(method string, params any) error {
 }
 
 func (c *Client) helloHandshake(ctx context.Context) (HelloResult, *Error) {
+	protocol := c.opt.Protocol
+	if protocol.Major == 0 {
+		protocol = Protocol{Major: ProtocolMajor, Minor: DefaultProtocolMinor}
+	}
 	params := HelloParams{
-		Protocol:     Protocol{Major: ProtocolMajor, Minor: DefaultProtocolMinor},
+		Protocol:     protocol,
 		AppVersion:   c.opt.AppVersion,
 		Role:         c.opt.Role,
 		Capabilities: c.opt.Capabilities,

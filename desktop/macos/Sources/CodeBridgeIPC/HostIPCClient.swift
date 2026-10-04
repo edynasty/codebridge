@@ -7,6 +7,15 @@ public enum HostIPCMethod {
     public static let prepareRestart = "host.prepare_restart"
     public static let phase0Probe = "host.phase0_probe"
     public static let nativeHostSmoke = "host.native_host_smoke"
+    /// App→daemon acknowledged Computer state reporting (requires capability `computer_state`
+    /// and negotiated minor >= 1). Reports state only; it never commands input or grants.
+    public static let computerState = "computer.state"
+}
+
+/// Capability names advertised in `host.hello` (frozen with `codebridged`).
+public enum HostIPCCapability {
+    /// Adds the `computer.state` App→daemon reporting method (protocol minor 1).
+    public static let computerState = "computer_state"
 }
 
 public enum HostIPCRole {
@@ -101,6 +110,7 @@ public enum HostIPCError: Error, CustomStringConvertible, Equatable {
     case timedOut(method: String)
     case malformedResponse(String)
     case unexpectedBinaryFrame
+    case invalidParams(String)
 
     public var description: String {
         switch self {
@@ -124,6 +134,8 @@ public enum HostIPCError: Error, CustomStringConvertible, Equatable {
             return "malformed response: \(detail)"
         case .unexpectedBinaryFrame:
             return "unexpected binary attachment frame in Phase 0"
+        case .invalidParams(let detail):
+            return "invalid params: \(detail)"
         }
     }
 
@@ -131,6 +143,16 @@ public enum HostIPCError: Error, CustomStringConvertible, Equatable {
         if case .rpc(let code, _, _) = self { return code }
         return nil
     }
+}
+
+/// An inbound event observed on a persistent Host IPC connection.
+public enum HostIPCInbound: Equatable, Sendable {
+    /// A complete JSON frame (a response, or a daemon→app request/notification).
+    case frame(JSONValue)
+    /// The peer closed the connection (read EOF on the public socket path).
+    case peerClosed
+    /// Nothing arrived within the requested window.
+    case idle
 }
 
 /// Synchronous Host IPC client (framing + JSON-RPC 2.0 `host` service).
@@ -262,16 +284,23 @@ public final class HostIPCClient {
                 close()
                 throw HostIPCError.unverifiedPeer(verification.summary)
             }
-            // 2026-10-03 amendment: the daemon must be the EXTERNALLY INSTALLED copy
-            // (F2 topology). A verified daemon whose executable still lives inside this
-            // app bundle is the legacy bundled topology and must be refused.
-            if expected.signingIdentifier == "com.codebridge.daemon",
-               let path = verification.verifiedIdentity?.executablePath,
-               path.hasPrefix(Bundle.main.bundlePath + "/") {
-                close()
-                throw HostIPCError.unverifiedPeer(
-                    "daemon peer is the bundled legacy copy; production topology requires the external install"
-                )
+            // 2026-10-03/04 amendment: the daemon must be the EXTERNALLY INSTALLED copy
+            // (F2 topology). A verified daemon whose executable still lives inside any `.app`
+            // bundle — this one or another — is the legacy bundled topology and must be refused.
+            // An unknown executable path cannot prove the external topology, so it is refused too.
+            if expected.signingIdentifier == "com.codebridge.daemon" {
+                guard let path = verification.verifiedIdentity?.executablePath else {
+                    close()
+                    throw HostIPCError.unverifiedPeer(
+                        "daemon peer executable path is unknown; the external-install topology cannot be verified"
+                    )
+                }
+                guard DaemonLocationPolicy.isExternal(URL(fileURLWithPath: path)) else {
+                    close()
+                    throw HostIPCError.unverifiedPeer(
+                        "daemon peer is not a physically external binary (inside an .app bundle or unresolvable): \(path)"
+                    )
+                }
             }
         }
 
@@ -351,6 +380,71 @@ public final class HostIPCClient {
             params: try JSONValue.from(params),
             timeout: configuration.timeout + 15
         )
+    }
+
+    /// Acknowledged Computer state report (`computer.state`; requires protocol minor >= 1 and the
+    /// negotiated `computer_state` capability). State only: it never commands input or grants.
+    /// The params are validated locally before anything is sent, and the ACK must echo this
+    /// report's identity.
+    public func computerState(
+        _ params: ComputerStateParams,
+        timeout: TimeInterval? = nil
+    ) throws -> ComputerStateResult {
+        if case .invalid(let reason) = params.validation() {
+            throw HostIPCError.invalidParams(reason)
+        }
+        let value = try call(
+            method: HostIPCMethod.computerState,
+            params: try JSONValue.from(params),
+            timeout: timeout ?? configuration.timeout
+        )
+        let result: ComputerStateResult
+        do {
+            result = try value.decoded(as: ComputerStateResult.self)
+        } catch {
+            throw HostIPCError.malformedResponse("computer.state result: \(error)")
+        }
+        guard result.acknowledges(params) else {
+            throw HostIPCError.malformedResponse(
+                "computer.state ack mismatch (arbiter \(result.arbiter_instance), sequence \(result.sequence))"
+            )
+        }
+        return result
+    }
+
+    /// Reads the next inbound JSON frame, or reports peer EOF through the public socket read path.
+    ///
+    /// This exists for the persistent `computer.state` reporting connection: between acknowledged
+    /// updates the socket is idle and a disconnect must be noticed without polling the daemon for
+    /// authority. It shares this client's connection and frame decoder, so it MUST NOT run
+    /// concurrently with `call(...)` — the reporter serializes both on a single queue.
+    public func receiveInbound(timeout: TimeInterval) throws -> HostIPCInbound {
+        guard let connection = connection, connection.isOpen else { throw HostIPCError.notConnected }
+        while let frame = try decoder.nextFrame() {
+            guard frame.kind == .json else { throw HostIPCError.unexpectedBinaryFrame }
+            if let value = try? JSONValue.decode(from: frame.payload) { return .frame(value) }
+        }
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining <= 0 { return .idle }
+            let chunk: Data
+            do {
+                chunk = try connection.readSome(timeout: min(remaining, 2))
+            } catch let error as UnixSocketError {
+                switch error {
+                case .timedOut: return .idle
+                case .closed: return .peerClosed
+                default: throw HostIPCError.transport(error.description)
+                }
+            }
+            guard !chunk.isEmpty else { continue }
+            decoder.append(chunk)
+            while let frame = try decoder.nextFrame() {
+                guard frame.kind == .json else { throw HostIPCError.unexpectedBinaryFrame }
+                if let value = try? JSONValue.decode(from: frame.payload) { return .frame(value) }
+            }
+        }
     }
 
     public func close() {

@@ -6,8 +6,11 @@ import Foundation
 /// socket in a 0700 per-user directory, `major.minor` handshake, N and N-1 minor interop) and
 /// `docs/v2/architecture.md` §5.6 (version skew: a major mismatch disables the app's services).
 public struct ProtocolVersion: Hashable, Codable, Sendable, Comparable, CustomStringConvertible {
-    /// Protocol version this build speaks.
-    public static let current = ProtocolVersion(major: 1, minor: 0)
+    /// Protocol version this build speaks. Minor 1 adds the acknowledged `computer.state`
+    /// App→daemon reporting method (capability `computer_state`). Version skew follows the frozen
+    /// N / N-1 rule with no silent downgrade: a daemon at minor 1 accepts this client, a daemon at
+    /// minor 0 rejects it, which disables the app's Computer services.
+    public static let current = ProtocolVersion(major: 1, minor: 1)
 
     public var major: Int
     public var minor: Int

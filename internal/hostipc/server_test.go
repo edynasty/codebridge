@@ -56,6 +56,7 @@ func dialTest(t *testing.T, sock string, role Role) (*Client, error) {
 		SocketPath: sock,
 		Role:       role,
 		AppVersion: "test",
+		Protocol:   Protocol{Major: 1, Minor: 0},
 		Capabilities: []Capability{
 			CapHost, CapComputer, CapApproval, CapRuntime, CapNativeHostSmoke,
 		},

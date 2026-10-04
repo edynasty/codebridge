@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	storev1 "github.com/edynasty/codebridge/schema/store/v1"
+	storev2 "github.com/edynasty/codebridge/schema/store/v2"
 )
 
 // migration is one forward-only step. apply receives a transaction already
@@ -24,10 +25,19 @@ const ledgerTable = "schema_version"
 // one entry per schema version; there is no down migration.
 var migrations = []migration{
 	{version: 1, apply: schemaV1},
+	{version: 2, apply: schemaV2},
 }
 
 func schemaV1(tx *sql.Tx) error {
 	_, err := tx.Exec(storev1.SQL())
+	return err
+}
+
+// schemaV2 adds the durable Computer safety state (host read-model + receipts
+// and the sticky ComputerSession human_hold) on top of v1. v1's DDL is never
+// edited: a v1 store migrates by adding only what v2 introduces.
+func schemaV2(tx *sql.Tx) error {
+	_, err := tx.Exec(storev2.SQL())
 	return err
 }
 

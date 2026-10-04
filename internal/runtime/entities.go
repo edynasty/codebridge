@@ -317,8 +317,11 @@ type ComputerSession struct {
 	AppSelectors       []string
 	LastFrameID        string
 	GeometryGeneration int64
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
+	// HumanHold is durable, sticky-across-reset human hold (architecture §11.4,
+	// store schema v2). Only an explicit App report that releases it clears it.
+	HumanHold bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // Controller is who holds input for a ComputerSession.

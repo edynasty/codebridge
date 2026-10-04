@@ -115,16 +115,60 @@ Every implementation must:
 - fail closed on unknown state; a restart is a new `arbiter_instance` with `controller = none`;
 - never persist frames.
 
+**Reverse path — `computer.state` (App → daemon).** The provider also *reports* what it has already observed and applied locally, as an acknowledged request the daemon commits before answering:
+
+```text
+report_state(report) -> {arbiter_instance, sequence, journal_pos}
+report
+  arbiter_instance  nonempty UUID; new on every App engine/connection restart; never reused
+  sequence          positive integer ≤ 2^53-1; first MUST be 1; contiguous, no gaps
+  reason            reset | local_input_preemption | suspension | controller_changed |
+                    geometry_changed | permission_changed | screen_lock | screen_saver |
+                    display_off_awake | system_sleep | fast_user_switch | emergency_stop |
+                    session_closed | unknown
+  environment       unknown | available | screen_locked | screen_saver | display_off_awake |
+                    system_sleep | off_console
+  permissions       {screen_recording, accessibility, input_monitoring} each granted|denied|unknown
+  sessions[]        ≤128 complete snapshots {computer_session_id, state, controller,
+                    controller_epoch, geometry_generation, human_hold}
+```
+
+Rules:
+
+- it is a **request with an ACK**, not a notification: it never commands input and never grants; unknown fields are ignored;
+- the daemon requires negotiated capability `computer_state` and minor ≥ 1, and the authenticated `app` role;
+- one reporting connection owns the path, bound at the first valid `reset`; a concurrent second owner is rejected; ownership is fenced by connection identity, not by a peer-supplied PID. A competing connection is refused with `computer_state_owned` until the previous owner's disconnect hook has released it and committed the suspension, and instance-reuse fencing lives in the durable store, not in an in-memory list;
+- the first report of an instance is a `reset` with every session `controller = none` and non-active; older or same-sequence changed payloads and gaps are rejected; a byte-equivalent decoded duplicate may return the original ACK without duplicating the journal;
+- same-instance session `controller_epoch` and `geometry_generation` never decrease; terminal (`closed`/`failed`) sessions cannot resurrect; an unknown session id cannot create a record;
+- a nonterminal durable session absent from the report becomes `suspended` with controller `none` (never `closed`); `human_hold` is persisted and never cleared by restart or reset, and clearing it in a report is only a native observation — the daemon never treats a report as human authorization;
+- connection close and daemon startup recovery suspend the durable projection, controller `none`, human hold true, frames and lease cleared, without inventing a new arbiter epoch;
+- no exact-once guarantee across crashes; restart/reconnect reconciles a safe snapshot.
+
+Additional implemented surface:
+
+- **Receipt model.** The receipt is the single `host_state` head row: `journal_pos` plus the canonical decoded payload (sessions sorted by id, timestamp excluded). Only the **current sequence's semantically equivalent sorted snapshots** count as a duplicate — not byte equivalence. Older sequences are refused as stale.
+- **Loss posture.** On connection loss and on startup recovery the daemon also sets `environment` and all three permission states to `unknown` — a host we cannot hear from has no verifiable posture; `reporting` is the availability flag.
+- **Fault latch.** A failed durable suspension on disconnect or shutdown is **latched**, not logged away: while latched the health block forces `reporting=false` with `error` (status degraded) and every `computer.state` report is refused with `-32603` reason `computer_state_faulted` until a suspension commits; the repair runs before any report is accepted. After shutdown the daemon accepts no new reports. A failed startup recovery latches and stops daemon startup.
+- **Epoch rule.** Within one `arbiter_instance` counters never decrease, and any change to safety-relevant state — session state, controller, human hold, geometry, environment or permissions — requires a strictly greater `controller_epoch`; a new `arbiter_instance` rebases the counter space. Invalidation clears the durable frame and lease projection; disconnect preserves the epoch.
+- **Validation coherence.** A report must be internally coherent: `controller = agent` requires `state = active` and `human_hold = false`, and at most one session may hold a non-`none` controller.
+- **Reuse ledger.** A persisted `host_instances` UUID ledger rejects reuse of an old `arbiter_instance` even after daemon reopen or restart, so a stale instance can never re-own the path.
+- **Observer constraints.** The App's passive observer uses only public APIs — `kCGSessionOnConsoleKey` plus `NSWorkspace`/`NSApplication` notifications — and no private `kCGSSession*` keys. Initial console presence is `unknown`, not proof of an unlocked session. Condition changes are queued on a bounded FIFO (128) and are **not** coalesced; an overflow forces disconnect/reset rather than dropping a safety transition.
+- **No fabricated sessions.** The reporter currently reports `sessions: []` because no production Computer engine exists; it must never invent a session, and it does not revoke local input (there is no injection path). A future engine applies revocation locally before reporting.
+- **Phase 1 coverage gate.** Public notifications do not by themselves establish a full screen-lock / screen-saver / fast-user-switch discriminator; production monitor coverage remains a **Phase 1 gate** (RR12), not a claim of this checkpoint.
+- **Stable errors** (category `invalid_params` unless noted): `missing_field`, `reset_required`, `reset_invalid`, `stale_sequence`, `sequence_gap`, `duplicate_conflict`, `duplicate_session`, `unknown_session`, `session_terminal`, `epoch_regression`, `geometry_regression`, `host_unsafe`, and the instance-reuse refusal (surfaced through the existing `invalid_params` mapping; `arbiter_instance_reused` is a provisional string — the parent owns the final runtime name); plus `computer_state_not_negotiated` / `computer_state_owned` (`invalid_request`), `computer_state_app_only` (`role_forbidden`), `computer_state_faulted` (`internal`), and `unsupported` when no durable store is wired.
+- **Diagnostics only.** `host.health` and the MCP health tool expose a `computer` read-model block (wired, reporting, `faulted`, `arbiter_instance`, `sequence`, `reason`, `environment`, `permissions`, `journal_pos`, `updated_at`, `error`). No authority is inferred from it.
+
 Implementations: MacComputerProvider (Swift, in CodeBridge.app) in Phase 1; Windows and Linux later, in any language, behind the same IPC contract.
 
 ## 7. Host IPC v1 (frozen envelope)
 
 - **Transport:** Unix domain socket (named pipe on Windows) in a `0700` per-user directory. `codebridged` listens; CodeBridge.app connects.
 - **Framing:** length-prefixed JSON-RPC 2.0, bidirectional, with binary attachment frames for images. Control messages stay JSON.
-- **Handshake:** `host.hello {protocol: {major, minor}, app_version, role, capabilities[]}` → `{accepted, protocol, daemon_version}`.
-- **Services:** `host` (hello, health, prepare_restart), `computer` (§6), `approval` (present, decision), `notify` (post), `runtime` (read models by cursor and user commands, issued as `local_ui` caller).
-- **Compatibility:** additive minor changes; N and N-1 minor versions interoperate; unknown fields are ignored; unknown methods return `unsupported`; a major mismatch disables the app's services.
-- **Authentication:** peer UID check; code-signature verification of a peer claiming the app role.
+- **Handshake:** `host.hello {protocol: {major, minor}, app_version, role, capabilities[]}` → `{accepted, protocol, daemon_version}`. The current contract is `1.1`: minor `1` adds the acknowledged `computer_state` capability; minor `0` peers interoperate with it absent.
+- **Services:** `host` (hello, health, prepare_restart), `computer` (§6), `approval` (present, decision), `notify` (post), `runtime` (read models by cursor and user commands, issued as `local_ui` caller). `computer.state` is the one `app → daemon` Computer method (§6); every other `computer.*` method is `daemon → app`.
+- **Compatibility:** additive minor changes; N and N-1 minor versions interoperate; unknown fields are ignored; unknown methods return `unsupported`; a major mismatch disables the app's services. A method whose capability was not negotiated returns `unsupported` — never a silent downgrade.
+- **Authentication:** peer UID check; code-signature verification of a peer claiming the app role; a verified daemon whose executable lives inside the app bundle is refused. Peer trust uses the **sealed signed App metadata** (identifier + Team); an environment-provided identity override is diagnostics/development only and MUST NOT be honored in production. A socket-path override remains fenced by the same signature check.
+- **Lifecycle:** the server exposes a connection-close hook so the daemon revokes the durable Computer projection owned by that connection; pending reverse requests end when the peer disconnects instead of waiting for server shutdown.
 - **Schema location:** language-neutral schema in the repository (Phase 0 decides the format); Go and Swift bindings are generated from it or hand-written against it.
 
 ## 8. Internal ports
@@ -139,7 +183,7 @@ These are Go interfaces inside `codebridged`, not public extension points:
 
 ## 9. Event emission (frozen v1)
 
-Providers emit events; Runtime assigns `stream`, `seq` and `pos` and commits them. Out-of-process providers emit through IPC notifications, which the daemon journals. No provider maintains a competing history. The envelope is defined in [Architecture](architecture.md) §8.
+Providers emit events; Runtime assigns `stream`, `seq` and `pos` and commits them. Out-of-process providers emit through IPC notifications, which the daemon journals. No provider maintains a competing history. The envelope is defined in [Architecture](architecture.md) §8. The one acknowledged exception is `computer.state` (§6): it is a request the daemon commits (read-model + receipt + journal) before answering, because the App's volatile state must reconcile with the durable projection rather than stream past it.
 
 ## 10. Artifact contract (frozen v1)
 
@@ -168,16 +212,18 @@ Core decides retry and recovery. Providers do not run hidden infinite retry loop
 Every provider returns explicit capability flags. Core never infers capability from provider type or operating system, because permissions can disable capture or input at runtime.
 
 ```text
-Computer:  observe=true  input=true  preview=false  ax_tree=false  input_monitor=true
-Agent:     resume=true   history=true  reattach=false  approval_routing=false
+Computer:  observe=true  input=true  preview=false  ax_tree=false  input_monitor=true  state_report=true
+Agent:     resume=true   history=true  reattach=true  approval_routing=false
 ```
 
 Unsupported high-impact capabilities fail explicitly; they never silently downgrade.
 
+The Computer row states the declared Phase 1 contract, not current availability: in this checkpoint the engine declares only `state_report` (the narrow `computer.state` path), and `observe` / `input` / `act` remain unavailable (fail closed) until Phase 1 implements them.
+
 ## 13. Versioning
 
-- Provider contracts carry a contract version.
-- Host IPC negotiates `major.minor` and capability flags (§7).
+- Provider contracts carry a contract version. Host IPC's current contract is `1.1`; the envelope and every method remain additive inside major `1`.
+- Host IPC negotiates `major.minor` and capability flags (§7); a capability that is not negotiated is unavailable, not degraded.
 - The store carries `schema_version` with forward-only migrations.
 - Optional fields are backward compatible; required-field changes need a new major version.
 
@@ -226,3 +272,4 @@ Removed. MCP transports and `tunnel-client` already are the transport; CodeBridg
 5. A cloud provider never becomes the local source of truth for a run; it returns artifacts.
 6. Provider raw data may be retained locally; Core relies only on normalized fields.
 7. Upstream-derived code implements CodeBridge ports through adapters; it never defines them.
+8. `computer.state` is observation only: it never commands input, never grants, and never authorizes a human-resume.

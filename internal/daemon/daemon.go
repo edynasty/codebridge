@@ -36,6 +36,10 @@ type Daemon struct {
 	mcpSrv  *http.Server
 	mcpLn   net.Listener
 
+	// computerState owns the single computer.state reporting connection, the
+	// report ordering and the fault latch; its mutex spans the durable commit.
+	computerState *computerStateGate
+
 	errCh    chan error
 	errOnce  sync.Once
 	stopOnce sync.Once
@@ -54,11 +58,12 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 		return nil, err
 	}
 	d := &Daemon{
-		cfg:     cfg,
-		log:     log,
-		started: time.Now(),
-		token:   token,
-		errCh:   make(chan error, 4),
+		cfg:           cfg,
+		log:           log,
+		started:       time.Now(),
+		token:         token,
+		errCh:         make(chan error, 4),
+		computerState: &computerStateGate{},
 	}
 	d.tunnel = NewTunnelSupervisor(cfg, token, log)
 	// DAEMON_COMPUTER_TCC_MUST_BE_NONE: passive startup check. If the daemon
@@ -107,6 +112,13 @@ func (d *Daemon) Run(ctx context.Context) error {
 		defer func() { _ = os.Remove(d.cfg.Tunnel.TokenFile) }()
 	}
 
+	// Fail-closed Computer recovery: a daemon that starts must not trust the
+	// projection it left behind. Mark the host unavailable and suspend every
+	// nonterminal ComputerSession before any connection can be accepted.
+	if err := d.recoverComputerStateOnStartup(); err != nil {
+		return err
+	}
+
 	// Host IPC listener (CodeBridge.app side).
 	hostSrv := hostipc.NewServer(hostipc.ServerOptions{
 		SocketPath:     d.cfg.HostSocket,
@@ -117,6 +129,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 		VerifyAppPeer:  d.verifyAppPeer,
 		AppRequirement: hostipc.AppRequirement(d.cfg.AppTeamID, d.cfg.AppBundleID),
 		HelloTimeout:   10 * time.Second,
+		// A reporting connection that disappears suspends durable Computer
+		// authority immediately; the hook runs after the socket is closed.
+		OnDisconnect: d.handleHostDisconnect,
 	})
 	d.registerHostServices(hostSrv)
 	hostLn, err := hostipc.ListenUnix(d.cfg.HostSocket)
@@ -174,6 +189,9 @@ func (d *Daemon) shutdown(parent context.Context) {
 		defer cancel()
 		d.tunnel.Stop()
 		d.stopMCPIngress(ctx)
+		// Suspend durable Computer authority before the store closes, so the
+		// shutdown path does not race the per-connection teardown hook.
+		d.suspendComputerStateOnShutdown()
 		if d.hostSrv != nil {
 			_ = d.hostSrv.Close()
 		}
@@ -204,13 +222,18 @@ func (d *Daemon) reportErr(err error) {
 	})
 }
 
-// hostCapabilities lists what the daemon can actually offer in Phase 0. computer
-// and approval are deliberately absent: the frozen contract declares them, but
-// nothing is implemented, so no client is told they are available.
+// hostCapabilities lists what the daemon can actually offer. computer and
+// approval are deliberately absent: the frozen contract declares them, but no
+// operation is implemented, so no client is told they are available.
+// computer_state is advertised only when a durable Computer-state store is
+// wired: it is the acknowledged reporting path, never an operation capability.
 func (d *Daemon) hostCapabilities() []hostipc.Capability {
 	caps := []hostipc.Capability{hostipc.CapHost, hostipc.CapNativeHostSmoke}
 	if d.cfg.Store != nil {
 		caps = append(caps, hostipc.CapRuntime)
+	}
+	if computerStateStore(d.cfg.Store) != nil {
+		caps = append(caps, hostipc.CapComputerState)
 	}
 	return caps
 }

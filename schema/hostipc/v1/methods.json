@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://codebridge.local/schema/hostipc/v1/methods.json",
   "title": "Host IPC v1 method table",
-  "description": "Frozen method table: existence, direction, allowed roles and Phase 0 availability. The ComputerProvider lives INSIDE CodeBridge.app, so computer.* and approval.present/approval.cancel are requests the daemon sends to the app; the daemon never serves them. See README.md §6.",
+  "description": "Method existence, direction, role and Phase 0 availability. Operation calls go daemon -> App; computer.state is the sole acknowledged App -> daemon Computer state-reporting path added in 1.1. See README sections 6 and 10.",
   "$defs": {
     "direction": {
       "type": "string",
@@ -111,6 +111,15 @@
       "result": "approval.json#/$defs/decisionResult",
       "phase0": "unsupported",
       "note": "The human decision is made in the app and reported to the daemon."
+    },
+    {
+      "name": "computer.state",
+      "direction": "app_to_daemon",
+      "roles": ["app"],
+      "request": "computer-state.json#/$defs/stateParams",
+      "result": "computer-state.json#/$defs/stateResult",
+      "phase0": "unsupported",
+      "note": "Added in 1.1 architectural closure; served only with a Computer state store, minor >=1 and negotiated computer_state capability. Not a Computer operation. ACK follows durable commit."
     },
     {
       "name": "computer.describe",

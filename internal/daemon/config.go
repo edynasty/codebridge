@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/edynasty/codebridge/internal/hostipc"
 )
 
 // Version is the Phase 0 daemon version reported over both wires. It can be
@@ -132,11 +134,14 @@ func DefaultConfig() Config {
 		logDir = filepath.Join(home, "Library", "Logs", "CodeBridge")
 	}
 	cfg := Config{
-		Version:       Version,
-		DataDir:       base,
-		RunDir:        filepath.Join(base, "run"),
-		LogFile:       filepath.Join(logDir, "codebridged.log"),
-		ProtocolMinor: 0,
+		Version: Version,
+		DataDir: base,
+		RunDir:  filepath.Join(base, "run"),
+		LogFile: filepath.Join(logDir, "codebridged.log"),
+		// Minor 1 is the Host IPC version that defines the acknowledged
+		// computer.state reporting path; the daemon must negotiate it for the
+		// App to be able to report.
+		ProtocolMinor: hostipc.DefaultProtocolMinor,
 		PingCommand:   []string{"/usr/bin/printf", "codebridge-native-host"},
 		SmokeTimeout:  10 * time.Second,
 		ProbeTimeout:  60 * time.Second,

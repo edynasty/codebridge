@@ -1,8 +1,10 @@
 # CodeBridge V2 总体架构
 
-状态：**ARCHITECTURE FROZEN —— 2026-10-02**
+状态：**ARCHITECTURE FROZEN —— 2026-10-02；2026-10-03 修订（F2 外部 daemon 安装）、2026-10-04 修订（Computer 状态上报、双类输入信任）。Phase 0 本地 gate PASS；外部 gate BLOCKED；Phase 1 NOT READY。**
 
 代码基线：`d251a3c Build durable runtime and harness session foundation`。文档基线：`8bcc5ba Define CodeBridge V2 architecture and migration plan`。
+
+当前架构评审、对抗性论证与残余风险登记：[2026-10-04 架构收口评审](reviews/2026-10-04-architecture-closure-review.zh-CN.md)。Phase 0 当前状态入口：[Phase 0 最终收尾](evidence/phase0-final-closeout.zh-CN.md)。
 
 对于 V2，本文档取代 [`docs/runtime.md`](../runtime.md) 与 [`docs/computer-use.md`](../computer-use.md) 中相冲突的表述。这些文件仍是 V1 的设计记录；特别是其中的 Manager/gRPC 控制面以及由 Manager 持有的信令，都不属于 V2。
 
@@ -73,7 +75,11 @@ V2 必须做到：
 
 #### 3.1.1 Phase 0 实施更新
 
-上面的基线保留为 `d251a3c` 时的 V1 记录。Phase 0 新增独立 Go daemon、最小 Swift App/probe、语言中立的 Host IPC/能力/Store 契约，以及 Application Support 下的 SQLite WAL Store。V1 保持不变。[实施收尾](evidence/phase0-closeout.zh-CN.md) 记录 **PHASE_0_BLOCKED**：真实签名下的 TCC 隔离、保护 Root 授权持久性与真实 ChatGPT/Tunnel 审批证据尚未建立。
+上面的基线保留为 `d251a3c` 时的 V1 记录。Phase 0 新增独立 Go daemon、最小 Swift App/probe、语言中立的 Host IPC/能力/Store 契约，以及 Application Support 下的 SQLite WAL Store。V1 保持不变。
+
+**Phase 0 当前状态**（[最终收尾](evidence/phase0-final-closeout.zh-CN.md)，2026-10-04）：本地可执行 gate 全部 PASS —— 代码签名、外部 daemon 安装器、launchd 生命周期、peer 认证、`DAEMON_COMPUTER_TCC_MUST_BE_NONE` 守卫、App TCC 基线、**F2 CLOSED**（外部 daemon 在自身路径 subject 下被三个 Computer 服务全部拒绝，只有 App 持有授权）及其持久性、保护 Root SUPPORTED，以及锁定 / screen saver / DISPLAY_OFF_AWAKE / 睡眠 / 输入抢占安全 PASS，`TWO_CLASS_INPUT_TRUST_MODEL` 冻结。Phase 0 仍 **BLOCKED**，仅剩外部 gate：真实 Secure MCP Tunnel / ChatGPT 开发者模式界面与真实审批 widget 需要凭证和人工 UI；`FAST_USER_SWITCH` 实测为 `BLOCKED_NO_SECOND_USER`（其 Fail-Closed 模型路径已有单元证明）。生产级 `computer.input`、`computer.observe`、`computer.act` **尚未实现**；**Phase 1 NOT READY**。
+
+此前的 [Phase 0 收尾](evidence/phase0-closeout.zh-CN.md) 与 [Phase 0B 收尾](evidence/phase0b-closeout.zh-CN.md) 属于历史记录。其中的 `PHASE_0_BLOCKED`、`F2 NOT CLOSED`、`ARCHITECTURE_AMENDMENT_REQUIRED` 结论已被外部 daemon 拓扑（F2 CLOSED）取代，原文不改写、仅标注历史。
 
 ### 3.2 外部验证（2026-10-02）
 
@@ -88,14 +94,15 @@ V2 必须做到：
 | 缺口 | 阻塞 | 关闭方式 |
 | --- | --- | --- |
 | CodexBridge 上游 commit 与模块边界 | 具体上游复用 | **CLOSED**：[Phase 0 源码/构建审计与 capability/reuse matrix](evidence/phase0-upstream.md)；未导入上游源码或类型 |
-| ChatGPT widget 沙箱（web、桌面、移动端）内的 WebRTC 及其 CSP 交互 | Phase 2 | Phase 0 技术验证（spike） |
-| LaunchAgent daemon 及其 harness 子进程的 TCC 归属；它们**不得**继承 CodeBridge.app 的授权（grant） | Phase 1 安全 | Phase 0 技术验证（spike）。如果归属发生泄漏，则在发布任何 `computer.input` 之前，让 daemon 以独立的签名身份发布，和/或以声明免责（disclaimed responsibility）的方式启动 harness |
-| `tunnel-client` 在 Streamable HTTP + Unix-domain socket MCP 目标模式下的受监管生命周期与重启行为 | Phase 1 入口（ingress） | Phase 0 技术验证（spike） |
+| ChatGPT widget 沙箱（web、桌面、移动端）内的 WebRTC 及其 CSP 交互 | Phase 2 | Phase 0 本地 HTML 界面 spike PASS；真实 ChatGPT 界面的媒体能力属于 **Phase 2 gate**（[媒体证据](evidence/phase0-webrtc.md)） |
+| launchd daemon 及其 harness 子进程的 TCC 归属；它们**不得**继承 CodeBridge.app 的授权（grant） | Phase 1 安全 | **CLOSED** —— daemon 安装在 App bundle 之外、由 launchd 拥有，在自身路径 subject 下被屏幕录制、辅助功能与输入监控三项全部拒绝；harness 子进程同样被拒绝（[生产 F2](evidence/phase0c-production-f2.md)） |
+| daemon 对受 TCC 保护项目 Root 的稳定按用户 Files-and-Folders 授权 | Phase 1 Project | **CLOSED —— SUPPORTED**：外部 daemon 持有自身名下的 Documents/Desktop/Downloads 授权，重启与同身份更新后仍然有效；缺权限时映射为 `permission_denied: host_permission_required`（[保护 Root](evidence/phase0b-protected-roots.md)） |
+| `tunnel-client` 在 Streamable HTTP + Unix-domain socket MCP 目标模式下的受监管生命周期与重启行为 | Phase 1 入口（ingress） | **BLOCKED_EXTERNAL_CHATGPT_CREDENTIALS**：本地 UDS 监管与 MCP 往返 PASS；缺少真实 ChatGPT 开发者模式会话与 Tunnel 凭证（[tunnel/widget](evidence/phase0b-tunnel-widget.md)） |
 | 以编程方式进行的 Codex Cloud 交接 | Phase 5 | 在 Phase 5 重新评估 |
 
 本文档中没有任何架构规则依赖于未经验证的 CodexBridge 内部实现。
 
-Phase 0B 对上面 disclaimer 备用方案的证据限定：**CONTINGENCY_NOT_PUBLICLY_SUPPORTED**（[公开 API 调研](evidence/phase0b-responsibility.zh-CN.md)）。Launch environment constraints 校验 responsible process，不会让进程声明免责；`ppid = 1` 不是 TCC 隔离证明。未实现私有 API/SPI 或 entitlement 绕过。F2 保持冻结且 **NOT CLOSED**。先实测独立、真实签名的 launchd 身份；只有可复现的签名隔离失败才需要最小架构修订，缺少证书本身不构成修订理由。[当前阻塞](evidence/phase0b-closeout.zh-CN.md)。
+**历史（Phase 0B，已被取代）：** responsibility disclaimer 备用方案当时被判定为 **CONTINGENCY_NOT_PUBLICLY_SUPPORTED**（[公开 API 调研](evidence/phase0b-responsibility.zh-CN.md)）—— launch environment constraints 只能校验 responsible process，不能声明免责，`ppid = 1` 也不是 TCC 隔离证明；未实现私有 API/SPI 或 entitlement 绕过。实际泄漏改由 §5.3 的拓扑修订（外部 daemon 安装）解决，这才是当前采用的 F2 机制；disclaimer 备用方案不属于当前设计。
 
 ## 4. 领域分解
 
@@ -172,7 +179,7 @@ tunnel-client (OpenAI binary, supervised by daemon)    |
 原因按优先级排序：
 
 1. **生命周期。** Run 必须在 UI 退出、崩溃和更新后存活。用户随时可能退出应用；由 launchd 拥有的 daemon 满足“UI 重启不结束工作”。
-2. **TCC 隔离。** 屏幕录制、辅助功能和输入监控是独立的 macOS 隐私边界，与应用/进程责任归属有关。Agent 会执行任意 shell 命令，因此启动 harness 的进程绝不能被归属到 CodeBridge.app 的 Computer 权限。把所有受 TCC 约束的操作保留在 CodeBridge.app 中，并由独立管理的 daemon 启动 harness，可以形成我们需要的权限边界；但在发布 `computer.input` 前，Phase 0 必须在支持的 macOS 版本上实测 TCC attribution（§3.3）。
+2. **TCC 隔离。** 屏幕录制、辅助功能和输入监控是独立的 macOS 隐私边界，与应用/进程责任归属有关。Agent 会执行任意 shell 命令，因此启动 harness 的进程绝不能被归属到 CodeBridge.app 的 Computer 权限。把所有受 TCC 约束的操作保留在 CodeBridge.app 中，并由独立管理的 daemon 启动 harness，可以形成我们需要的权限边界。Phase 0 已实证这条边界是**物理层面的，而不仅是签名标识层面的**：位于 App bundle 内的 daemon 会被归属到 App 的 TCC subject，并以 App 的授权真实截屏；因此生产 daemon 安装在外部路径、由 launchd 拥有，macOS 会为其分配自身路径的独立 subject 并拒绝全部 Computer 服务（§5.3）。daemon 还在启动时与每个运行边界强制执行 `DAEMON_COMPUTER_TCC_MUST_BE_NONE`。
 3. **平台划分。** Go daemon 跨平台，并且已经承载了 Runtime；computer engine 天然是按操作系统区分的（macOS 上用 Swift）。
 
 被否决的替代方案：
@@ -195,6 +202,8 @@ tunnel-client (OpenAI binary, supervised by daemon)    |
 ### 5.3 生命周期归属
 
 - **launchd 拥有 `codebridged`，且安装在 CodeBridge.app 之外**（2026-10-03 修订，Phase 0C spike 已实证）：daemon 是独立安装、独立签名的按用户 LaunchAgent，路径物理上位于 App bundle 外。修订依据（实测，非理论风险）：bundle 内拓扑中，TCC 把 daemon 的 Computer 权限授权 subject 解析为 `com.codebridge.app`，daemon 因此能以 App 的授权真实截屏（[Phase 0C 证据](evidence/phase0c-independent-daemon-tcc.zh-CN.md)）；daemon 位于外部路径且由 launchd 持有时，TCC 为其分配自身路径的独立 subject，默认拒绝全部 Computer 服务（[spike](evidence/phase0c-independent-daemon-tcc.zh-CN.md)）。原 `SMAppService.agent` 生命周期验收保留为 **HISTORICAL_PASS_FOR_BUNDLED_TOPOLOGY**；外部拓扑需要重新验收生命周期。与 App 保持同一产品版本、同一发布事务；不再要求“同一物理 bundle”。App 自身的登录项注册仍可使用 `SMAppService`。
+- **daemon 以安装载荷（install payload）而非 bundle 内可执行文件的形式发布**：CodeBridge.app 在 `Contents/Resources/DaemonPayload/` 下携带已签名的 `codebridged`；`DaemonInstaller` 用 `SecStaticCode`/`SecCodeCheckValidity` 校验载荷、暂存副本与目标文件，原子安装并可回滚，写入 `~/Library/LaunchAgents/com.codebridge.daemon.plist` 并通过 `launchctl` bootstrap。旧的 bundle 内可执行文件与 daemon `SMAppService` 生命周期已移除；launchd 从外部路径（`~/Library/Application Support/CodeBridge/bin/codebridged`）拥有执行权。
+- **`DAEMON_COMPUTER_TCC_MUST_BE_NONE`**（冻结不变量）：daemon 绝不得持有屏幕录制、辅助功能或输入监控授权。它只使用被动 preflight API 检查（绝不请求、绝不弹窗），在启动时与每个运行边界执行，违规即 Fail Closed，并在 `host.health` 中上报 `computer_tcc.safe`。Host IPC peer 认证还会拒绝可执行文件仍位于 App bundle 内的、签名有效的 daemon。
 - **`codebridged` 监管 `tunnel-client`**，因为 tunnel 必须比 UI 活得更久。
 - **CodeBridge.app 是一个登录项。** 退出它会移除 Computer 与审批 UI 能力（Fail Closed），但 Run 不受影响。
 - **开发模式**：`codebridged` 可以在前台终端中运行，使用同一个存储与 IPC。
@@ -204,6 +213,7 @@ tunnel-client (OpenAI binary, supervised by daemon)    |
 | 数据 | 权威 |
 | --- | --- |
 | projects、sessions、runs、provider-session 绑定、computer-session 记录、events、artifact 元数据、policy 规则、授权（grant）、审批 | 排他地归 `codebridged` 存储（`runtime.db`） |
+| host 安全读模型（最近上报的环境、权限状态、会话安全投影）及其回执（receipt） | `codebridged` 存储，且只能由已确认的 App `computer.state` 上报写入（§5.7）；App 负责观察，daemon 拥有持久投影 |
 | 密钥 | Keychain；存储中只保存引用 |
 | 当前谁可以注入输入 | CodeBridge.app 内的 InputArbiter；易失；任何重启后都以 `controller = none` 开始 |
 | harness 会话的对话内容 | provider 原生存储（OMP JSONL、Codex rollouts、OpenCode DB）；CodeBridge 只保留 locator 与投影 |
@@ -216,18 +226,35 @@ CodeBridge.app 只保存 UI 偏好设置。
 | 事件 | Run | Computer | 恢复 |
 | --- | --- | --- | --- |
 | `codebridged` 崩溃 | harness 进程失去监管者；重启后非终态 Run 变为 `interrupted`；孤儿进程组通过记录下来的进程身份被找到并终止，或在 provider 支持时进行 reattach（Phase 3） | IPC 断开时 engine 放弃 agent 控制（`controller = none`） | launchd 重启 daemon；调用方从 Journal 游标处继续 |
-| CodeBridge.app 崩溃或退出 | 不受影响 | 每个 ComputerSession 变为 `suspended`；controller 为 `none`；所有帧（frame）失效 | 应用重启后重新握手；agent 必须重新观察 |
+| CodeBridge.app 崩溃或退出 | 不受影响 | 上报连接关闭（read EOF）；daemon 立即把 host 标记为不可用，并把所有非终态 ComputerSession 置为 `suspended` —— controller 为 `none`、human hold 为真、清空帧与租约 —— 且不臆造新的 arbiter epoch | App 重启后重新握手，恢复已持久化的 hold 或保守地重置；agent 必须重新观察 |
 | tunnel 或 `tunnel-client` 挂掉 | 不受影响 | 进行中的模型动作失败；agent 租约（lease）按 policy 过期 | 监管者重启 `tunnel-client`；调用方查询状态 |
 | ChatGPT 关闭 | 不受影响 | 租约过期 → controller 为 `none` | — |
-| 更新 | 更新器请求 daemon 做准备；只要还有活跃 Run 就推迟重启，除非用户强制重启（强制 → `interrupted`，Phase 3 可恢复） | 会话结束 | 只向前的存储迁移，并自动备份 |
-| 睡眠 / 屏幕锁定 / screen saver / fast user switching | Run 行为跟随 OS / provider；Phase 0 记录任何 provider-specific 的中断行为 | 检测到状态切换时，Computer 必须进入 `suspended`、令 `controller = none`、使 frame/geometry 失效并丢弃排队输入；返回后禁止重放输入 | Phase 0 实测 ScreenCaptureKit / CGEvent 的真实行为；恢复前必须重新观察 |
+| 更新 | 更新器请求 daemon 做准备；只要还有活跃 Run 就推迟重启，除非用户强制重启（强制 → `interrupted`，Phase 3 可恢复） | 会话结束；升级后未协商到的能力即不可用（Fail Closed），绝不假定其存在 | 只向前的存储迁移，并自动备份 |
+| 屏幕锁定 / screen saver / fast user switching | Run 行为跟随 OS / provider；Phase 0 已记录 | 进入 `suspended`、`controller = none`、使 frame/geometry 失效并丢弃排队输入；fast user switch 会挂起非 console 会话拥有的 session，且绝不自动恢复 | 返回后必须重新观察；恢复是人工动作；不得重放排队输入 |
+| 显示器关闭但仍唤醒（`DISPLAY_OFF_AWAKE`） | 不受影响 —— Run 与 daemon 继续 | 一个**不同于系统睡眠**的独立状态：Computer 仍然 Fail Closed（在显示器关闭与锁定耦合的机器上走锁定路径，否则走 arbiter 的 display/geometry 检查） | 显示器重新点亮后必须重新观察；不得重放 |
+| 系统睡眠 | Run 行为跟随 OS / provider；Phase 0 已记录 | 进入 `suspended`、`controller = none`、使 frame/geometry 失效并丢弃排队输入 | 唤醒后必须重新观察；不得重放 |
 
 ### 5.6 版本偏差
 
 - Daemon 与 App 使用同一产品版本和同一发布事务；daemon 作为独立签名组件安装在 App bundle 之外、由 launchd 独立拥有，以维持 Computer TCC responsibility boundary（2026-10-03 修订，见 §5.3）。
-- Host IPC 握手携带协议 `major.minor` 与能力标志。主版本不匹配会禁用 Computer 与 UI 服务（Fail Closed）。次版本 N 与 N-1 可互操作，以覆盖更新窗口期。
+- Host IPC 握手携带协议 `major.minor` 与能力标志。主版本不匹配会禁用 Computer 与 UI 服务（Fail Closed）。次版本 N 与 N-1 可互操作，以覆盖更新窗口期。**能力协商按特性 Fail Closed**：未协商到 `computer_state`（或次版本低于 1）的对端，`computer.state` 返回 `unsupported`；未协商到 `computer`/`approval` 的对端则失去对应服务。绝不根据版本或角色臆断能力。
 - 存储携带 `schema_version`；迁移只向前，且迁移前先做备份；不支持降级。
 - 在 V2 内部，MCP 工具只做增量变更；破坏性变更会得到一个新的工具名。
+
+### 5.7 Computer 状态上报（App → daemon）
+
+`computer.state` 是唯一的**反向** Host IPC 路径：一个 App→daemon 的 JSON-RPC **请求**，daemon 在提交后才确认。它不是通知总线，也不是命令通道：它只上报 App 已经在本地观察并应用的状态，绝不命令输入、绝不授予权限。
+
+- **权威归属。** App 拥有易失的 controller、校验与注入；daemon 拥有持久 ComputerSession 投影、host 安全读模型与 Journal。上报是*对账输入*，绝非授权：上报中清除 human hold 仅允许作为 App 的原生观察，daemon 绝不得把任何上报当作某次操作的人工授权。
+- **协商。** 需要 `computer_state` 能力且协商次版本 ≥ 1，否则 `unsupported`；只接受已认证的 `app` 角色。
+- **归属。** 在第一条有效 `reset` 上报时绑定唯一的上报连接；并发的第二个 owner 会被拒绝（在被拒绝期间，需等待前一个 owner 的断开钩子释放该路径并提交挂起）。归属由连接身份界定，绝不采信对端自报的 PID；实例复用围栏位于持久 store，而不是内存列表。
+- **顺序与回执。** 上报携带 `arbiter_instance`（每次 App engine/连接重启都新建、绝不复用）与从 1 开始、连续的 `sequence`。daemon 拒绝缺口、拒绝更旧或同序号但内容不同的载荷，对字节等价的重复可返回原 ACK 而不重复写 Journal。每条被接受的上报都在**一个事务**中提交读模型、回执与 Journal 条目，并返回 `{arbiter_instance, sequence, journal_pos}`。
+- **Reset 与断开。** 一个实例的第一条上报是 `reset`，所有 session 的 `controller = none` 且非 active。连接关闭（read EOF）时，以及 daemon 启动恢复时，daemon 立即撤销/挂起持久 Computer 投影：host 不可用、每个非终态 ComputerSession `suspended`、controller `none`、human hold 为真、清空帧与租约 —— 且不臆造新的 arbiter epoch。上报的 environment 与三项 permission 状态也一并置为 `unknown`，因为听不到的宿主没有可验证的姿态。空闲长连接靠 read EOF 检测，不靠租约轮询。
+- **Hold。** `human_hold` 被持久化，绝不因重启或 reset 被清除；终态 session 不能复活，未知 session id 不能创建持久记录。
+- **跨崩溃不承诺 exact-once。** 重启与重连只对账一个安全快照；被丢弃的易失转换可以由 disconnect/reset 的 Journal 事件表示。
+- **故障锁存。** 断开或关闭时若持久挂起失败，会被锁存而不是只记日志：读模型报告 degraded，每条上报都被拒绝（`computer_state_faulted`）直到某次挂起成功提交；启动恢复失败会停止 daemon 启动。安全投影未能提交的宿主，绝不视为安全。
+- **Observer 范围。** App 的被动 observer 只使用公开 API（`kCGSessionOnConsoleKey` 加 `NSWorkspace`/`NSApplication` 通知；不使用私有 `kCGSSession*` key），并把初始 console presence 视为 `unknown`。条件变化进入有界 FIFO（128）队列且不做合并；溢出强制 disconnect/reset。它上报 `sessions: []`，因为尚不存在生产 engine —— 绝不捏造 session，也不撤销本地输入（不存在注入路径；未来 engine 会在上报前于本地撤销）。由公开通知建立完整的屏幕锁定 / screen saver / fast user switch 判别仍是 Phase 1 gate。
+- **契约边界。** 这条路径不携带像素、frame id、actor、grant 或审批 token。载荷有界（≤128 个完整 session 快照），未知字段忽略。持久回执是那一行 head；`host.health` 的 `computer` 块仅用于诊断，绝不构成权威。参数/结果详见 [Provider 接口](provider-contracts.zh-CN.md) §6。
 
 ## 6. 入口（ingress）与调用方身份
 
@@ -318,7 +345,7 @@ Artifact           metadata for a durable output
 ```text
 RuntimeEvent
   pos           global monotonic journal position (local subscription cursor)
-  stream        run:<id> | computer:<id> | session:<id> | system
+  stream        run:<id> | computer:<id> | session:<id> | host | system
   seq           contiguous per stream (gap detection, idempotent replay)
   at
   session_id    project_id?
@@ -337,8 +364,8 @@ RuntimeEvent
 
 权威性与持久性：
 
-- Journal 对 CodeBridge 的生命周期事实具有权威：Run 状态、审批与授权（grant）、controller 变更、Artifact 创建。
-- 状态变更与其事件在**一个事务**中提交（V1 是分开写的）。
+- Journal 对 CodeBridge 的生命周期事实具有权威：Run 状态、审批与授权（grant）、controller 变更、host 安全上报、Artifact 创建。
+- 状态变更与其事件在**一个事务**中提交（V1 是分开写的）。`computer.state` 上报只有在读模型更新、回执与 Journal 条目一起提交之后才会被确认。
 - Run 的终态转换与审批决策在被确认之前就已持久化。
 - 实时投递只是提交之后的通知；订阅者通过游标恢复。
 - 对话内容的权威仍然是 provider 原生历史。
@@ -347,7 +374,7 @@ RuntimeEvent
 
 保留策略：生命周期与 policy 事件予以保留；`harness.raw` 与啰嗦的 provider 事件受保留上限约束（V1 会永远保留它们）。
 
-初始 kind：`run.*`、`agent.message`、`agent.tool.*`、`provider_session.bound`、`policy.approval.requested`、`policy.approval.decided`、`computer.session.*`、`computer.observed`、`computer.action`、`computer.controller.changed`、`artifact.created`、`host.health`。
+初始 kind：`run.*`、`agent.message`、`agent.tool.*`、`provider_session.bound`、`policy.approval.requested`、`policy.approval.decided`、`computer.session.*`、`computer.observed`、`computer.action`、`computer.controller.changed`、`computer.state.reported`、`computer.state.disconnected`、`computer.state.recovered`、`computer.state.updated`、`computer.session.suspended`、`artifact.created`、`host.health`。
 
 ## 9. Provider
 
@@ -427,13 +454,17 @@ ComputerSession 的状态：`starting → active ⇄ suspended → closed`，或
 
 macOS 仍可能在最后一次 OS 查询与 CGEvent 真正投递之间改变焦点或窗口层级。CodeBridge 无法在存在并发/对抗性窗口变化时证明事件一定落到最初预期的窗口；这是明确记录的残余竞态。只要能够观察到焦点、作用域或受保护界面发生变化，就必须立即中止。
 
+**Phase 0 对该规则的验证属于 fixture 级，不是生产注入验收。** 指针 hit-test 重校验、受保护界面拒绝与 IPC 丢失挂起是通过状态 fixture 演练的，最前台/焦点检查验证的是一条实时读取路径 —— 都不是生产 injector 内部的逐事件检查。`geometry_generation` 关闭了 stale-frame 的 TOCTOU，但不能证明投递瞬间最前台/窗口顺序未变。把这些结果提升为生产注入验收被明确否决；真实串行 injector 内的逐事件作用域重校验仍是 **Phase 1 安全 gate**（见[收口评审](reviews/2026-10-04-architecture-closure-review.zh-CN.md) R5/N5）。
+
 校验与注入在同一进程内完成。如果在 daemon 中校验、在 app 中注入，就会留下一个跨进程的检查时刻/使用时刻（time-of-check/time-of-use）窗口。
 
 ### 11.6 人工/agent 互斥
 
 不变量：**当人类控制机器或正在物理使用机器时，CodeBridge 绝不注入 agent 输入。**
 
-- **本地输入抢占。** 一个只监听的事件 tap 检测并非由 engine 发起的硬件输入。当 `controller = agent` 时，它会在下一个 agent 事件之前抢占为 `none`（epoch++）。如果无法安装该监控（缺少权限），`computer.input` 不可用 —— Fail Closed。
+- **本地输入抢占。** 一个只监听的事件 tap 检测并非由 engine 发起的输入。当 `controller = agent` 时，它会在下一个 agent 事件之前抢占为 `none`（epoch++）。如果无法安装该监控（缺少权限），`computer.input` 不可用 —— Fail Closed。
+- **`TWO_CLASS_INPUT_TRUST_MODEL`（冻结）。** macOS 公开 API 可以证明事件*由哪个进程*投递，并能在 engine 注入的事件上携带按 session 的自有标记（self marker），但无法可靠区分真实硬件与第三方 synthetic 来源。因此生产模型只有两类：**selfSynthetic**（本 engine 的 PID 加当前 per-session 标记）受信任；**nonSelfInput**（其余一切 —— 硬件、第三方 synthetic、被剥离标记的自身事件、来源未知）一律抢占并 Fail Closed。来源未知绝不视为安全。
+  - **明确说明的限制：** self marker 是防混淆信号，不是密码学保护。能读取该标记并伪装成 App 投递 PID 的同用户恶意进程，不在本模型能证明的范围内；这类进程本身已需要相同的 TCC 授权，并由 §13.2/§13.5 的同用户残余风险覆盖。本模型刻意选择“宁可误抢占，不可误信任”。
 - **紧急停止。** 菜单栏控制项与全局快捷键，由 arbiter 在进程内处理。
 - **远程人工输入**（Phase 2）仅在 `controller = human(remote)` 时通过预览数据通道进入 engine。
 
@@ -454,7 +485,8 @@ macOS 仍可能在最后一次 OS 查询与 CGEvent 真正投递之间改变焦�
 - Phase 1 把 session 绑定到单个 display；落在它之外的输入会被拒绝。
 - Display 重新配置会递增 `geometry_generation`；如果目标 display 消失，session 会被挂起。
 - 在应用作用域内允许切换应用或窗口；会落到作用域之外的输入会被拒绝。
-- 睡眠或屏幕锁定会挂起 session。
+- 屏幕锁定或系统睡眠会挂起 session。
+- **`DISPLAY_OFF_AWAKE` 是独立状态，不是系统睡眠。** 机器保持唤醒时关闭显示器不会停止 Run 或 daemon（Phase 0 实测：AC 供电下合盖后 daemon 与 Run 均继续）。Computer 控制仍然 Fail Closed：在显示器关闭与锁定耦合的机器上走锁定路径，否则走 arbiter 的 display/geometry 检查。它绝不能被上报或记为 `system_sleep`，也绝不能成为让 agent 租约继续存活的原因。
 
 ### 11.10 动作模型
 
@@ -467,6 +499,18 @@ macOS 仍可能在最后一次 OS 查询与 CGEvent 真正投递之间改变焦�
 - `workflow` 是 Runtime 关注的事（一个 Run 或编排），由原语组合而成。
 
 未来的观察模式可能返回 accessibility tree（`observe.ax_tree` 能力）。
+
+### 11.11 Host 状态上报
+
+engine 是唯一能够观察真实宿主环境与权限状态的组件。它通过狭窄的 `computer.state` 请求（§5.7）上报给 daemon，daemon 在提交回执后才确认。规则：
+
+- 上报只能 App→daemon，需要协商到 `computer_state` 能力，且只接受已认证的 `app` 角色；
+- 它绝不命令输入、绝不授予，也绝不携带像素、frame id、grant 或审批 token；
+- App 先在本地应用状态转换，再通过串行后台队列发送；daemon 不把轮询 App 当作权威；
+- 上报失败或连接断开时，daemon 挂起持久投影，而不是假定最后状态仍然成立；
+- daemon 绝不得把任何上报当作人工授权；`human_hold` 被清除只是一次原生观察，要把控制权交还 agent，daemon 仍要求显式的人工 Resume。
+
+本 checkpoint 实现了被动 host observer 与上报客户端、带有序回执的持久投影以及 suspend-on-loss；**已在隔离收口 smoke 中验证**（[记录](evidence/architecture-closure-local-20261004.json)；限制见[收口评审](reviews/2026-10-04-architecture-closure-review.zh-CN.md) §6）。上报器当前上报 `sessions: []`，因为尚不存在生产 engine；它绝不捏造 session，也不撤销本地输入 —— 撤销是未来 engine 在上报前于本地应用的行为。**尚未实现：** 生产级 `observe`/`act` 以及任何输入注入 —— 见 [Provider 接口](provider-contracts.zh-CN.md) §6。
 
 ## 12. 数据面
 
@@ -527,12 +571,13 @@ V1 的 harness 带着各自的自动审批标志运行，因此 `agent.start` �
 
 - 密钥存放在 Keychain 中；存储只保存引用。密钥绝不进入 Journal、MCP 结果或模型上下文，并且只注入到拥有它们的那一个 provider。
 - 帧（frame）只存在于内存；预览绝不录制；原始 harness 事件受保留上限约束；每个 Artifact 都有 retention class。
-- Host IPC 使用 `0700` 按用户目录下的 socket，校验 peer UID，验证声明为 app 角色的对端代码签名，并协商版本。
-- 位于 macOS TCC 保护目录下的 Project Root 绝不默认可访问。Phase 0 必须验证 `codebridged` 能否在重建/更新后保持稳定的按用户 Files-and-Folders 授权。注册 Project 时必须探测 Root：缺少宿主权限时返回 `permission_denied`，reason 为 `host_permission_required`；如果无法为 daemon 建立稳定授权，则 v1 明确不支持这些受保护 Root，而不是等到运行时才表现为不透明的 I/O 错误。
+- Host IPC 使用 `0700` 按用户目录下的 socket，校验 peer UID，验证声明为 app 角色的对端代码签名，并协商版本。它还会拒绝可执行文件仍位于 App bundle 内、签名有效的 daemon，因为该拓扑会共享 App 的 TCC subject。**peer 信任来自封装的已签名 App 元数据**（identifier + Team）；环境提供的身份覆盖仅供诊断/开发，**生产环境绝不得采用**，socket 路径覆盖仍由同一签名检查围栏。
+- `computer.state` 上报不是授权：daemon 绝不从中推导 grant、审批或输入命令（§5.7）。上报连接由连接身份界定，其丢失会挂起持久 Computer 投影。
+- 位于 macOS TCC 保护目录下的 Project Root 绝不默认可访问。Phase 0 已确立 `codebridged` **可以**持有稳定的按用户 Files-and-Folders 授权：外部 daemon 在自身名下的授权下可读取 `~/Documents`、`~/Desktop`、`~/Downloads`，且重启与同身份更新后仍然有效（[保护 Root](evidence/phase0b-protected-roots.md)）。注册 Project 时仍会探测 Root：授权缺失或被撤销时返回 `permission_denied`，reason 为 `host_permission_required`。
 
 ### 13.6 Computer Fail Closed
 
-出现以下任一情况时输入即停止：TCC 权限缺失或被撤销；IPC 丢失；daemon 重启；租约过期；arbiter 状态未知；本地输入监控失败；display 变更；命中受保护界面。
+出现以下任一情况时输入即停止：TCC 权限缺失或被撤销；IPC 丢失；daemon 重启；租约过期；arbiter 状态未知；本地输入监控失败；display 变更；命中受保护界面；host 环境不是 `available`；所需权限不是 `granted`；host 状态上报不可用或过期；App 上报连接关闭。
 
 ### 13.7 上游代码
 
@@ -587,7 +632,7 @@ CodexBridge 是实现来源，而不是拥有者。Phase 0 已固定 `7844bb608a
 | ID | 决策 |
 | --- | --- |
 | F1 | `codebridged` 是唯一权威；CodeBridge.app 是不持有持久领域状态的宿主适配层 |
-| F2 | 两个进程；launchd 拥有 daemon；只有 app 持有 TCC 授权；harness 绝不继承它们 |
+| F2 | 两个进程；launchd 拥有安装在 app bundle **之外**的 daemon；只有 app 持有 Computer TCC 授权；daemon 及其子进程绝不继承它们，由 `DAEMON_COMPUTER_TCC_MUST_BE_NONE` 强制 |
 | F3 | MCP 入口（ingress）终止于 daemon；`tunnel-client` 只是传输；没有未认证的 loopback TCP |
 | F4 | 调用方类别、审批通道与权限衰减（attenuation）；没有任何模型可见的路径能创建或放宽授权（grant） |
 | F5 | 实体：Project、Session、Run、ProviderSession、ComputerSession、Event、Artifact；Turn 不是实体 |
@@ -599,6 +644,10 @@ CodexBridge 是实现来源，而不是拥有者。Phase 0 已固定 `7844bb608a
 | F11 | 交接 = 新 Run + 接续关系；本地权威；显式应用 |
 | F12 | 没有 ControlPlane 接口；未来的 fleet 只能收紧 |
 | F13 | 上游位于 CodeBridge 自有的适配层之后；上游绝不导入 CodeBridge，CodeBridge 领域绝不导入上游类型 |
+| F14 | 外部 daemon 生产拓扑：App 只携带 `Contents/Resources/DaemonPayload/` 下的已签名安装载荷，`DaemonInstaller` 校验并原子安装，外部 launchd LaunchAgent 拥有执行权；不再有 bundle 内 daemon 可执行文件，也没有 daemon `SMAppService` 生命周期 |
+| F15 | `computer.state`：狭窄、经能力协商、带确认的 App→daemon 上报，只报告已观察到的 host/session 状态；绝不命令输入、绝不授予、绝不构成授权；按 `arbiter_instance` 有序，且只有一个上报连接 |
+| F16 | `TWO_CLASS_INPUT_TRUST_MODEL`：只有 selfSynthetic（engine PID + per-session 标记）受信任；其余输入一律抢占并 Fail Closed，并明确记录“标记非密码学保护”的限制 |
+| F17 | Phase 1 有两个 gate：`PHASE_1_LOCAL_E2E`（本地 MCP/UI，走同一套 Policy 与 Computer 语义）与强制性的最终 `PHASE_1_REMOTE_E2E`（真实 ChatGPT → Tunnel → daemon → App → 操作 → 真实远程人工审批）；本 checkpoint 不声称达成其中任何一个 |
 
 ### 19.2 延后（Deferred）
 
@@ -626,6 +675,13 @@ CodexBridge 是实现来源，而不是拥有者。Phase 0 已固定 `7844bb608a
 6. 没有任何模型可见的路径能创建或放宽权限。
 7. 当人类控制或触碰机器时绝不注入 agent 输入；Computer Fail Closed。
 8. 模型观察与人工媒体保持为相互分离的平面。
-9. agent 子进程绝不持有 app 的 TCC 授权。
+9. agent 子进程绝不持有 app 的 TCC 授权，daemon 也绝不持有任何 Computer TCC 授权（`DAEMON_COMPUTER_TCC_MUST_BE_NONE`）。
 10. CodexBridge 是位于适配层之后的实现来源，绝不是 CodeBridge 领域或 MCP 接口面的拥有者。
 11. Fleet、cloud 与媒体基础设施保持可选；只有 TURN 中继可以位于默认个人路径上，且仅在直连媒体失败时使用。
+12. host 状态上报只是观察，绝不是授权；daemon 绝不从中推导输入、grant 或审批。
+13. 能力协商 Fail Closed：未协商到的能力或不受支持的次版本只会禁用该特性，绝不静默降级。
+14. `DISPLAY_OFF_AWAKE` 与系统睡眠是不同状态；Fail Closed 转换之后，任何一方都不得被用来让 agent 租约继续存活。
+
+## 21. 对抗性评审与残余风险
+
+2026-10-04 的[架构收口评审](reviews/2026-10-04-architecture-closure-review.zh-CN.md)从权威归属、崩溃/重启、重放、IPC/安装与远程入口五个方面挑战当前设计，记录被接受/被否决/被修订/新增的发现，并列出残余风险及其归属。它是记录的权威登记处；本文档只陈述由此得出的规则，不复述论证过程。

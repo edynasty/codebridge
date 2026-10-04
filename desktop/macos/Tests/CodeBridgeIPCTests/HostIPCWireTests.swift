@@ -82,41 +82,52 @@ final class FramingTests: XCTestCase {
 }
 
 final class DaemonLocationPolicyTests: XCTestCase {
-    /// The F2 amendment: a verified daemon whose executable lives inside this app bundle
-    /// (the legacy bundled topology) must be refused. This pins the refusal predicate at
-    /// the unit level — the live rejection is proven in the phase0c production F2 evidence.
+    /// The F2 amendment, expressed through the production predicate (not a test-local copy): a
+    /// daemon executable physically inside any `.app` bundle — or reachable only through a symlink
+    /// that resolves into one — must be refused; an external binary is accepted. An unknown path
+    /// cannot prove the external topology and is refused as well.
     func testBundledDaemonPathIsRefusedByPolicy() {
-        // The predicate under test: identifier com.codebridge.daemon + executable inside
-        // the app bundle ⇒ refuse. Expressed via the same logic the client uses.
-        let bundlePath = Bundle.main.bundlePath
-        let bundledPath = bundlePath + "/Contents/MacOS/codebridged"
-        let externalPath = NSHomeDirectory() + "/Library/Application Support/CodeBridge/bin/codebridged"
+        let bundled = URL(fileURLWithPath: "/Applications/CodeBridge.app/Contents/MacOS/codebridged")
+        XCTAssertFalse(DaemonLocationPolicy.isExternal(bundled), "a daemon inside the app bundle must be refused")
 
-        func isBundledDaemon(identifier: String, executablePath: String?) -> Bool {
-            identifier == "com.codebridge.daemon"
-                && (executablePath ?? "").hasPrefix(bundlePath + "/")
-        }
+        let otherApp = URL(fileURLWithPath: "/Applications/Other.app/Contents/MacOS/codebridged")
+        XCTAssertFalse(DaemonLocationPolicy.isExternal(otherApp), "any .app bundle is the bundled topology")
 
-        XCTAssertTrue(isBundledDaemon(identifier: "com.codebridge.daemon", executablePath: bundledPath),
-                      "a verified daemon inside the app bundle must be refused (legacy topology)")
-        XCTAssertFalse(isBundledDaemon(identifier: "com.codebridge.daemon", executablePath: externalPath),
-                       "the externally installed daemon must be accepted")
-        XCTAssertFalse(isBundledDaemon(identifier: "com.codebridge.app", executablePath: bundledPath),
-                       "the predicate must only apply to the daemon identity")
-        XCTAssertFalse(isBundledDaemon(identifier: "com.codebridge.daemon", executablePath: nil),
-                       "a daemon with no readable path must not be auto-refused by this predicate alone")
+        let external = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support/CodeBridge/bin/codebridged")
+        XCTAssertTrue(DaemonLocationPolicy.isExternal(external), "the externally installed daemon must be accepted")
+
+        XCTAssertFalse(DaemonLocationPolicy.isExternal(URL(fileURLWithPath: "/")), "a component-less path is refused")
     }
 
-    /// PeerRequirement: the Apple-anchored requirement always includes the identifier and,
-    /// when configured, the Team — never path- or PID-based trust.
-    func testDaemonRequirementIsIdentifierAndTeamAnchored() {
-        let requirement = PeerRequirement.make(identifier: "com.codebridge.daemon", teamIdentifier: "HXAV5ALQQG")
-        XCTAssertNotNil(requirement, "an identifier+team requirement must be constructible")
-        let described = PeerRequirement.describe(identifier: "com.codebridge.daemon", teamIdentifier: "HXAV5ALQQG")
-        XCTAssertTrue(described.contains("anchor apple generic"))
-        XCTAssertTrue(described.contains("identifier \"com.codebridge.daemon\""))
-        XCTAssertTrue(described.contains("certificate leaf[subject.OU] = \"HXAV5ALQQG\""))
-        XCTAssertFalse(described.contains("/Users/"), "requirements must never be path-based")
+    func testBundleComponentMatchIsCaseInsensitive() {
+        XCTAssertFalse(
+            DaemonLocationPolicy.isExternal(URL(fileURLWithPath: "/Applications/Foo.APP/Contents/MacOS/codebridged")),
+            "a differently-cased bundle component must still be refused"
+        )
+        XCTAssertTrue(DaemonLocationPolicy.isExternal(URL(fileURLWithPath: "/opt/codebridge/bin/codebridged")))
+    }
+
+    func testSymlinkResolvingIntoABundleIsRefused() throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("codebridge-location-\(UUID().uuidString)")
+        let insideBundle = root.appendingPathComponent("Bundled.app/Contents/MacOS")
+        try FileManager.default.createDirectory(at: insideBundle, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let bundledBinary = insideBundle.appendingPathComponent("codebridged")
+        try Data().write(to: bundledBinary)
+        let link = root.appendingPathComponent("codebridged")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: bundledBinary)
+        XCTAssertFalse(
+            DaemonLocationPolicy.isExternal(link),
+            "a symlink resolving into an .app bundle must be refused"
+        )
+
+        let external = root.appendingPathComponent("external-bin")
+        try Data().write(to: external)
+        let externalLink = root.appendingPathComponent("external-codebridged")
+        try FileManager.default.createSymbolicLink(at: externalLink, withDestinationURL: external)
+        XCTAssertTrue(DaemonLocationPolicy.isExternal(externalLink), "a symlink to an external binary is accepted")
     }
 }
 
@@ -266,4 +277,93 @@ final class ProtocolNegotiationTests: XCTestCase {
         XCTAssertEqual(decoded["capabilities"]?.arrayValue?.count, 2)
     }
 
+}
+
+/// Trust-resolution precedence for the expected daemon peer identity. A signed bundle must use its
+/// sealed Info.plist identity exclusively; environment identity overrides are for unsigned
+/// diagnostics/development and must never widen a signed app's peer trust. Uses the pure resolver
+/// (no process-environment mutation, no suite-wide races).
+final class ExpectedDaemonSignaturePrecedenceTests: XCTestCase {
+    private let sealedIdentifier = "com.codebridge.daemon"
+    private let sealedTeam = "SEALEDTEAM1"
+    private let envIdentifier = "com.evil.daemon"
+    private let envTeam = "ENVTEAM1234"
+
+    private func signedInfo(
+        daemonIdentifier: String? = nil,
+        team: String? = nil
+    ) -> [String: Any] {
+        var info: [String: Any] = [
+            "CodeBridgeBuildKind": "signed",
+            "CodeBridgeUnsignedDevBuild": false,
+        ]
+        if let daemonIdentifier {
+            info[HostIPCPaths.sealedDaemonSigningIdentifierInfoKey] = daemonIdentifier
+        }
+        if let team {
+            info[HostIPCPaths.sealedTeamIdentifierInfoKey] = team
+        }
+        return info
+    }
+
+    private var hostileEnvironment: [String: String] {
+        [
+            HostIPCPaths.expectedDaemonSigningIdentifierKey: envIdentifier,
+            HostIPCPaths.expectedTeamIdentifierKey: envTeam,
+        ]
+    }
+
+    func testSignedBundleIgnoresEnvironmentIdentityOverrides() {
+        let resolved = HostIPCPaths.resolveExpectedDaemonSignature(
+            signedBundle: true,
+            environment: hostileEnvironment,
+            info: signedInfo(daemonIdentifier: sealedIdentifier, team: sealedTeam)
+        )
+        XCTAssertEqual(resolved?.signingIdentifier, sealedIdentifier, "the sealed identity must win")
+        XCTAssertEqual(resolved?.teamIdentifier, sealedTeam, "an env Team override must not apply")
+        XCTAssertNotEqual(resolved?.signingIdentifier, envIdentifier)
+    }
+
+    func testSignedBundleWithoutSealedIdentityRefusesEvenWithEnvironmentOverrides() {
+        let resolved = HostIPCPaths.resolveExpectedDaemonSignature(
+            signedBundle: true,
+            environment: hostileEnvironment,
+            info: signedInfo()
+        )
+        XCTAssertNil(resolved, "a signed bundle with no sealed identity must refuse, never fall back to env")
+    }
+
+    func testUnsignedBuildUsesEnvironmentOverrides() {
+        let resolved = HostIPCPaths.resolveExpectedDaemonSignature(
+            signedBundle: false,
+            environment: hostileEnvironment,
+            info: [:]
+        )
+        XCTAssertEqual(resolved?.signingIdentifier, envIdentifier)
+        XCTAssertEqual(resolved?.teamIdentifier, envTeam)
+    }
+
+    func testUnsignedBuildWithoutEnvironmentHasNoExpectation() {
+        XCTAssertNil(
+            HostIPCPaths.resolveExpectedDaemonSignature(signedBundle: false, environment: [:], info: [:])
+        )
+        XCTAssertNil(
+            HostIPCPaths.resolveExpectedDaemonSignature(
+                signedBundle: false,
+                environment: [HostIPCPaths.expectedDaemonSigningIdentifierKey: "   "],
+                info: [:]
+            ),
+            "a blank identifier must not produce a requirement"
+        )
+    }
+
+    func testSignedBundleWithBlankSealedIdentityRefuses() {
+        XCTAssertNil(
+            HostIPCPaths.resolveExpectedDaemonSignature(
+                signedBundle: true,
+                environment: hostileEnvironment,
+                info: signedInfo(daemonIdentifier: "", team: sealedTeam)
+            )
+        )
+    }
 }

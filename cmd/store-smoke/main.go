@@ -95,6 +95,11 @@ func run(path string, keep bool) error {
 	}
 	step("computer session: controller change journaled with controller_epoch 1")
 
+	if err := computerState(s, now); err != nil {
+		return err
+	}
+	step("computer state: report committed, replay deduplicated, loss suspended authority")
+
 	if err := stats(s); err != nil {
 		return err
 	}
@@ -329,6 +334,82 @@ func computerSession(s *runtime.Store, now time.Time) error {
 	}
 	if event.Kind != "computer.controller.changed" || event.Seq != 1 {
 		return fmt.Errorf("controller event: got kind %q seq %d", event.Kind, event.Seq)
+	}
+	return nil
+}
+
+// computerState exercises the v2 durable Computer safety state end to end: an
+// accepted report commits the host read-model and the session projection with
+// its journal entries in one transaction, a semantic retransmission is
+// acknowledged without a second journal entry, and a lost connection suspends
+// the projected authority.
+func computerState(s *runtime.Store, now time.Time) error {
+	const arbiter = "11111111-1111-4111-8111-111111111111"
+	report := runtime.ComputerStateUpdate{
+		ArbiterInstance: arbiter,
+		Sequence:        1,
+		Reason:          runtime.ComputerReasonReset,
+		Environment:     runtime.ComputerEnvAvailable,
+		Permissions: runtime.ComputerPermissions{
+			ScreenRecording: runtime.ComputerPermissionGranted,
+			Accessibility:   runtime.ComputerPermissionGranted,
+			InputMonitoring: runtime.ComputerPermissionGranted,
+		},
+		Sessions: []runtime.ComputerStateSession{{
+			ComputerSessionID: "cmp_smoke",
+			State:             runtime.ComputerSuspended,
+			Controller:        runtime.ControllerNone,
+		}},
+		At: now,
+	}
+	receipt, err := s.ApplyComputerState(report)
+	if err != nil {
+		return err
+	}
+	if receipt.Sequence != 1 || receipt.JournalPos == 0 || receipt.Duplicate {
+		return fmt.Errorf("computer.state receipt: %+v", receipt)
+	}
+	head, err := s.JournalHead()
+	if err != nil {
+		return err
+	}
+	dup, err := s.ApplyComputerState(report)
+	if err != nil {
+		return err
+	}
+	if !dup.Duplicate || dup.JournalPos != receipt.JournalPos {
+		return fmt.Errorf("replayed report: %+v, want duplicate of %+v", dup, receipt)
+	}
+	again, err := s.JournalHead()
+	if err != nil {
+		return err
+	}
+	if again != head {
+		return fmt.Errorf("replayed report appended a journal entry: %d -> %d", head, again)
+	}
+	state, err := s.ComputerHostState()
+	if err != nil {
+		return err
+	}
+	if !state.Reporting || state.Sequence != 1 || state.ArbiterInstance != arbiter {
+		return fmt.Errorf("host state: %+v", state)
+	}
+	session, err := s.GetComputerSession("cmp_smoke")
+	if err != nil {
+		return err
+	}
+	if session.State != runtime.ComputerSuspended || session.Controller.Kind != runtime.ControllerNone || !session.HumanHold {
+		return fmt.Errorf("session projection: %+v", session)
+	}
+	if _, err := s.SuspendComputerStateOnLoss(runtime.ComputerSuspendOnStartup, now); err != nil {
+		return err
+	}
+	state, err = s.ComputerHostState()
+	if err != nil {
+		return err
+	}
+	if state.Reporting || state.ArbiterInstance != arbiter || state.Sequence != 1 {
+		return fmt.Errorf("loss did not suspend the host read-model: %+v", state)
 	}
 	return nil
 }

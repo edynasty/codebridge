@@ -211,6 +211,8 @@ public enum PeerIdentity {
         let cdhash = (dictionary[kSecCodeInfoUnique as String] as? Data).map { data in
             data.map { String(format: "%02x", $0) }.joined()
         }
+        var executableURL: CFURL?
+        let pathStatus = SecCodeCopyPath(staticCode, [], &executableURL)
         return SigningIdentity(
             pid: pid,
             signingIdentifier: dictionary[kSecCodeInfoIdentifier as String] as? String,
@@ -218,7 +220,7 @@ public enum PeerIdentity {
             cdhashHex: cdhash,
             isAdHoc: isAdHoc,
             isValid: valid,
-            executablePath: nil,
+            executablePath: pathStatus == errSecSuccess ? (executableURL as URL?)?.path : nil,
             entitlements: entitlements(from: dictionary)
         )
     }
