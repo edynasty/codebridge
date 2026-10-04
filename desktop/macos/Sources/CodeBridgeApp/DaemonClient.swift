@@ -65,6 +65,15 @@ enum DaemonClient {
                 let safe = guardState["safe"]?.boolValue ?? false
                 lines.append("daemon TCC guard: \(safe ? "safe (daemon holds no Computer grants)" : "SECURITY CONFLICT: daemon holds Computer grants — Computer execution disabled")")
             }
+            if let tunnel = health["tunnel"] {
+                let state = tunnel["state"]?.stringValue ?? "?"
+                let configured = tunnel["configured"]?.boolValue ?? false
+                let restarts = tunnel["restarts"]?.intValue ?? 0
+                lines.append("tunnel: state=\(state) configured=\(configured) restarts=\(restarts)")
+            } else {
+                lines.append("tunnel: not reported")
+            }
+            lines.append("approvals pending: \(health["approvals_pending"]?.intValue ?? 0)")
             client.close()
             return Outcome(ok: true, body: lines.joined(separator: "\n"))
         } catch let error as HostIPCError {
@@ -76,6 +85,69 @@ enum DaemonClient {
         } catch {
             lines.append("runtime status failed: \(error)")
             return Outcome(ok: false, body: lines.joined(separator: "\n"))
+        }
+    }
+
+    /// Read-only pull of the daemon's pending approvals for the menu. Observer only:
+    /// the daemon's store stays the single authority. The list is decoded leniently
+    /// from `runtime.health`; an unreachable daemon yields an empty list.
+    static func pendingApprovals(
+        socketPath: String = HostIPCPaths.socketPath,
+        timeout: TimeInterval = 2
+    ) -> [PendingApproval] {
+        let configuration = HostIPCClient.Configuration(
+            socketPath: socketPath,
+            role: HostIPCRole.app,
+            capabilities: ["host", "runtime"],
+            timeout: timeout
+        )
+        let client = HostIPCClient(configuration: configuration)
+        defer { client.close() }
+        do {
+            _ = try client.connect()
+            let health = try client.runtimeHealth()
+            return (health["approvals"]?.arrayValue ?? []).compactMap(PendingApproval.decode)
+        } catch {
+            return []
+        }
+    }
+
+    /// Human-originated approval decision (`approval.decision`). Transport only: the
+    /// daemon validates the decision against its store and remains the authority.
+    static func decide(
+        approvalID: String,
+        decision: ApprovalDecision,
+        scope: ApprovalScope,
+        socketPath: String = HostIPCPaths.socketPath
+    ) -> Outcome {
+        let configuration = HostIPCClient.Configuration(
+            socketPath: socketPath,
+            role: HostIPCRole.app,
+            capabilities: ["host", "runtime"]
+        )
+        let client = HostIPCClient(configuration: configuration)
+        defer { client.close() }
+        do {
+            _ = try client.connect()
+            let result = try client.approvalDecision(
+                approvalID: approvalID,
+                decision: decision,
+                scope: scope
+            )
+            return Outcome(
+                ok: true,
+                body: "approval \(result.approval_id): \(result.decision.rawValue) "
+                    + "(scope \(result.scope?.rawValue ?? "-")"
+                    + (result.status.map { ", status \($0)" } ?? "") + ")"
+            )
+        } catch let error as HostIPCError {
+            var body = "approval decision failed: \(error)"
+            if let code = error.rpcCode {
+                body += "\nerror code: \(code) (\(HostIPCErrorCode.name(for: code)))"
+            }
+            return Outcome(ok: false, body: body)
+        } catch {
+            return Outcome(ok: false, body: "approval decision failed: \(error)")
         }
     }
 

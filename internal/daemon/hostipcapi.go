@@ -97,6 +97,15 @@ type runtimeHealthResult struct {
 	BrowserSessions  []runtimeBrowserSummary  `json:"browser_sessions,omitempty"`
 	Host             *runtimeHostSummary      `json:"host,omitempty"`
 	Guard            *ComputerTCCGuardState   `json:"computer_tcc_guard,omitempty"`
+	// Tunnel is the tunnel-client supervision read model (presence only).
+	Tunnel TunnelHealth `json:"tunnel"`
+	// ApprovalsPending is the post-expiry count of pending approvals;
+	// Approvals carries non-secret summaries for the App surface.
+	ApprovalsPending int               `json:"approvals_pending"`
+	Approvals        []ApprovalSummary `json:"approvals,omitempty"`
+	// Remote is true when any open session was created by the remote_ai
+	// caller class (a live tunnel-driven conversation).
+	Remote bool `json:"remote"`
 }
 
 // runtimeComputerSummary is the Client's desktop-ownership view of one
@@ -156,6 +165,11 @@ func (d *Daemon) registerHostServices(s *hostipc.Server) {
 		// computer.state is app-only in the frozen table; registering it here is
 		// what makes the acknowledged reporting path live.
 		s.Handle(hostipc.MethodComputerState, d.handleComputerState)
+	}
+	if approvalStore(d.cfg.Store) != nil {
+		// approval.decision is app-only in the frozen table; registering it here
+		// is what makes the local-UI approval path live.
+		s.Handle(hostipc.MethodApprovalDecision, d.handleApprovalDecision)
 	}
 }
 
@@ -304,6 +318,18 @@ func (d *Daemon) handleRuntimeHealth(_ context.Context, _ *hostipc.Conn, _ json.
 		}
 	}
 	out.Guard = d.ComputerTCCBoundaryCheck()
+	// Tunnel supervision and remote/approval visibility (read-only, presence
+	// only — never a secret value).
+	out.Tunnel = d.tunnel.Health()
+	out.ApprovalsPending = d.PendingApprovals()
+	out.Approvals = d.ApprovalSummaries()
+	if rs := remoteSessionStore(d.cfg.Store); rs != nil {
+		n, err := rs.RemoteSessionsOpen()
+		if err != nil {
+			return nil, hostipc.NewError(hostipc.CodeInternal, "internal", err.Error())
+		}
+		out.Remote = n > 0
+	}
 	return out, nil
 }
 

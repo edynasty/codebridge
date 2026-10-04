@@ -100,7 +100,8 @@ public struct JSONRPCResponse: Codable, Equatable, Sendable {
     }
 }
 
-/// Daemon → app notification (no `id`). Phase 0: declared, not yet produced.
+/// Daemon → app notification (no `id`). Delivered to a `HostIPCSession`
+/// notification sink when one is registered; never an authority source.
 public struct JSONRPCNotification: Codable, Equatable, Sendable {
     public var jsonrpc: String
     public var method: String

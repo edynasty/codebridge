@@ -12,6 +12,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let worker = DispatchQueue(label: "com.codebridge.app.worker", qos: .userInitiated)
     private weak var engine: ComputerEngine?
 
+    // Approvals surface (human-in-the-loop). The list is a read-only pull of
+    // runtime.health; the daemon's store stays the single authority.
+    private var pendingApprovals: [PendingApproval] = []
+    private weak var approvalsMenu: NSMenu?
+    private var approvalsUnseen = false
+    private var approvalsRefreshInFlight = false
+
     /// The engine is optional so diagnostics builds without a Computer engine
     /// still get the menu (emergency stop simply reports no session).
     convenience init(engine: ComputerEngine? = nil) {
@@ -86,6 +93,17 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
 
+        // Top-level Approvals section: the human-in-the-loop surface. It lists
+        // the daemon's pending approvals and lets a human click Approve/Deny;
+        // the daemon validates every decision and remains the authority.
+        let approvalsItem = NSMenuItem(title: "Approvals", action: nil, keyEquivalent: "")
+        let approvals = NSMenu(title: "Approvals")
+        approvalsItem.submenu = approvals
+        menu.addItem(approvalsItem)
+        approvalsMenu = approvals
+        rebuildApprovalsMenu()
+        menu.addItem(NSMenuItem.separator())
+
         let emergency = NSMenuItem(title: "Computer: EMERGENCY STOP (drop agent input)", action: #selector(emergencyStop), keyEquivalent: "\u{1b}")
         emergency.keyEquivalentModifierMask = [.command, .shift]
         menu.addItem(emergency)
@@ -117,9 +135,130 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         refreshStatusItem()
     }
 
+    /// Called by AppKit right before the menu is displayed: pull the daemon's
+    /// read-only pending-approval list (never polling, only on open) and rebuild
+    /// the section from the current cache.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu == statusItem.menu else { return }
+        approvalsUnseen = false
+        rebuildApprovalsMenu()
+        refreshApprovals()
+    }
+
+    /// Marks the approval view stale after a `notify.post` kind=approval
+    /// notification. Never opens UI: the section refreshes on the next menu open.
+    func markApprovalsUnseen() {
+        approvalsUnseen = true
+        refreshStatusItem()
+    }
+
+    /// Pulls pending approvals on the worker queue and updates the menu in place
+    /// when it lands. A pull is already in flight → coalesce.
+    private func refreshApprovals() {
+        guard !approvalsRefreshInFlight else { return }
+        approvalsRefreshInFlight = true
+        worker.async { [weak self] in
+            let list = DaemonClient.pendingApprovals()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.approvalsRefreshInFlight = false
+                self.pendingApprovals = list
+                self.rebuildApprovalsMenu()
+                self.approvalsMenu?.update()
+            }
+        }
+    }
+
+    private func rebuildApprovalsMenu() {
+        guard let approvals = approvalsMenu else { return }
+        approvals.removeAllItems()
+        if pendingApprovals.isEmpty {
+            let empty = NSMenuItem(title: "No pending approvals", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            approvals.addItem(empty)
+        } else {
+            for approval in pendingApprovals {
+                let header = NSMenuItem(title: headerText(for: approval), action: nil, keyEquivalent: "")
+                header.isEnabled = false
+                approvals.addItem(header)
+
+                let approve = NSMenuItem(
+                    title: "    Approve…",
+                    action: #selector(approvePendingApproval(_:)),
+                    keyEquivalent: ""
+                )
+                approve.target = self
+                approve.representedObject = approval.approvalID
+                approvals.addItem(approve)
+
+                let deny = NSMenuItem(
+                    title: "    Deny",
+                    action: #selector(denyPendingApproval(_:)),
+                    keyEquivalent: ""
+                )
+                deny.target = self
+                deny.representedObject = approval.approvalID
+                approvals.addItem(deny)
+            }
+        }
+        approvals.addItem(NSMenuItem.separator())
+        let refresh = NSMenuItem(title: "Refresh", action: #selector(refreshApprovalsAction), keyEquivalent: "")
+        refresh.target = self
+        approvals.addItem(refresh)
+    }
+
+    private func headerText(for approval: PendingApproval) -> String {
+        let selector = approval.selector.flatMap { $0.isEmpty ? nil : $0 } ?? "-"
+        let expires = approval.expiresAt ?? "-"
+        return "\(approval.shortID) · \(approval.verb) · \(selector) · expires \(expires)"
+    }
+
+    @objc private func refreshApprovalsAction() {
+        approvalsUnseen = false
+        refreshApprovals()
+    }
+
+    /// Human click: pick a scope, then send the allow decision. The daemon
+    /// validates the scope against its policy and remains the authority.
+    @objc private func approvePendingApproval(_ sender: NSMenuItem) {
+        guard let approvalID = sender.representedObject as? String else { return }
+        let picker = NSAlert()
+        picker.messageText = "Approve \(String(approvalID.prefix(8)))"
+        picker.informativeText = "Choose the grant scope. The daemon validates it and remains the authority."
+        picker.addButton(withTitle: "Once")
+        picker.addButton(withTitle: "Session")
+        picker.addButton(withTitle: "Always")
+        picker.addButton(withTitle: "Cancel")
+        let scope: ApprovalScope
+        switch picker.runModal() {
+        case .alertFirstButtonReturn: scope = .once
+        case .alertSecondButtonReturn: scope = .session
+        case .alertThirdButtonReturn: scope = .always
+        default: return
+        }
+        decide(approvalID: approvalID, decision: .allow, scope: scope)
+    }
+
+    @objc private func denyPendingApproval(_ sender: NSMenuItem) {
+        guard let approvalID = sender.representedObject as? String else { return }
+        decide(approvalID: approvalID, decision: .deny, scope: .once)
+    }
+
+    private func decide(approvalID: String, decision: ApprovalDecision, scope: ApprovalScope) {
+        worker.async { [weak self] in
+            let outcome = DaemonClient.decide(approvalID: approvalID, decision: decision, scope: scope)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.present(title: "Approval \(String(approvalID.prefix(8)))", body: outcome.body)
+                self.refreshApprovals()
+            }
+        }
+    }
+
     private func refreshStatusItem() {
         let sign = PeerIdentity.signingIdentity(pid: getpid())?.teamIdentifier
-        statusItem.button?.title = sign == nil ? "CB (unsigned)" : "CB"
+        let base = sign == nil ? "CB (unsigned)" : "CB"
+        statusItem.button?.title = approvalsUnseen ? base + " •" : base
         var lines: [String] = ["CodeBridge.app pid \(getpid())"]
         if let identity = PeerIdentity.signingIdentity(pid: getpid()) {
             lines.append(identity.description)

@@ -27,6 +27,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.install()
         menuBarController = controller
 
+        // A daemon approval post only marks the read-only menu view stale; it
+        // never opens UI and never grants anything. The human decides on the
+        // next menu open.
+        hostStateReporter.setApprovalNotificationListener { [weak controller] in
+            DispatchQueue.main.async {
+                controller?.markApprovalsUnseen()
+            }
+        }
+
         // Phase 1 LOCAL engine: the listen-only preemption tap and the
         // daemon -> app computer.* handlers live on the same authenticated
         // reporting connection. No permission is ever requested; the engine

@@ -69,6 +69,8 @@ final class HostStateReporter {
     private var stopRequested = false
     // Engine transitions that still need a report.
     private var engineDirty = false
+    // Human-visible approval hook (menu refresh only; never authority).
+    private var approvalNotificationListener: (() -> Void)?
 
     init(socketPath: String = HostIPCPaths.socketPath, engine: ComputerEngine) {
         self.socketPath = socketPath
@@ -105,6 +107,28 @@ final class HostStateReporter {
             running = false
             log("stopped")
         }
+    }
+
+    // MARK: - Approval notifications
+
+    /// Registers a hook invoked when the daemon posts a `notify.post` kind=approval
+    /// notification. The hook runs on the session's reader thread; the app only marks
+    /// its read-only approval view stale — no authority is ever derived from a
+    /// notification (the daemon's store stays the single authority).
+    func setApprovalNotificationListener(_ listener: (() -> Void)?) {
+        lock.lock()
+        approvalNotificationListener = listener
+        lock.unlock()
+    }
+
+    private func handleNotification(_ notification: JSONRPCNotification) {
+        guard let post = NotifyPostParams.decode(notification),
+              post.kind == HostIPCNotificationKind.approval
+        else { return }
+        lock.lock()
+        let listener = approvalNotificationListener
+        lock.unlock()
+        listener?()
     }
 
     // MARK: - Connection lifecycle
@@ -161,11 +185,16 @@ final class HostStateReporter {
     }
 
     private func connectAndHandshake() -> HostIPCSession.Established? {
-        let configuration = HostIPCSession.Configuration(
+        var configuration = HostIPCSession.Configuration(
             socketPath: socketPath,
             role: HostIPCRole.app,
             capabilities: [HostIPCCapability.computerState, HostIPCCapabilityName.computer]
         )
+        // Daemon -> app notifications (notify.post): refresh the app's read-only
+        // approval view. A notification is never an authority source.
+        configuration.onNotification = { [weak self] notification in
+            self?.handleNotification(notification)
+        }
         let session = HostIPCSession(configuration: configuration)
         arbiterInstance = UUID().uuidString
         sequence = 0

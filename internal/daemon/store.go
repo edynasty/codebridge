@@ -240,6 +240,89 @@ func browserBrokerStore(s Store) BrowserBrokerStore {
 	return nil
 }
 
+// --- Approval port ---
+
+// ApprovalRecord is the daemon-local projection of one durable approval. It
+// never carries a token: the approval token lives only in daemon memory.
+type ApprovalRecord struct {
+	ID          string
+	RunID       string
+	SessionID   string
+	ProjectID   string
+	Verb        string
+	Selector    string
+	Status      string
+	Channel     string
+	Reason      string
+	RequestedAt time.Time
+	DecidedAt   time.Time
+}
+
+// GrantRecord is the daemon-local projection of one durable grant.
+type GrantRecord struct {
+	ID         string
+	Verb       string
+	Selector   string
+	Scope      string
+	SessionID  string
+	ProjectID  string
+	RunID      string
+	ApprovalID string
+	Channel    string
+	ExpiresAt  time.Time
+	CreatedAt  time.Time
+	RevokedAt  time.Time
+}
+
+// ApprovalEvent is one policy journal entry the approval service asks the store
+// to append in the same transaction as the state change it records. Its payload
+// never carries a token.
+type ApprovalEvent struct {
+	SessionID string
+	Kind      string
+	Payload   string
+}
+
+// ApprovalStore is the optional durable port for the approval service. It is
+// deliberately separate from Store, like the other optional ports, so a store
+// that does not persist approvals makes the approval path answer unavailable
+// instead of faking a decision.
+//
+// PutApproval bundles the row write, an optional grant and the journal events
+// in ONE transaction (the same atomicity contract as CreateBrowserSession), so
+// a decision, its grant and its policy.approval.decided event can never be
+// half-committed. There is no standalone journal method: every policy event
+// belongs to a state change.
+type ApprovalStore interface {
+	// PutApproval writes one approval row (creation or decision update), an
+	// optional grant and the given journal events in one transaction.
+	PutApproval(rec ApprovalRecord, grant *GrantRecord, events []ApprovalEvent) error
+	// GetApproval returns one approval.
+	GetApproval(id string) (ApprovalRecord, error)
+	// ListPendingApprovals returns every pending approval ordered by
+	// requested_at.
+	ListPendingApprovals() ([]ApprovalRecord, error)
+	// ExpirePendingApprovals marks pending approvals requested before olderThan
+	// expired and journals policy.approval.expired for each.
+	ExpirePendingApprovals(olderThan time.Time) ([]ApprovalRecord, error)
+	// LiveGrants lists live grants matching verb+selector for sessionID without
+	// consuming them.
+	LiveGrants(verb, selector, sessionID string, at time.Time) ([]GrantRecord, error)
+	// ConsumeGrant selects one live grant matching verb+selector for sessionID
+	// and revokes a once grant in the same transaction, so a once grant can
+	// never be consumed twice. It returns a nil grant when none matches.
+	ConsumeGrant(verb, selector, sessionID string, at time.Time) (*GrantRecord, error)
+}
+
+// approvalStore returns s as an ApprovalStore, or nil.
+func approvalStore(s Store) ApprovalStore {
+	if s == nil {
+		return nil
+	}
+	a, _ := s.(ApprovalStore)
+	return a
+}
+
 // ComputerSessionSpec is the broker's creation input on the daemon port.
 type ComputerSessionSpec struct {
 	ID           string
@@ -313,4 +396,24 @@ func storeHealth(store Store) map[string]any {
 		out["error"] = err.Error()
 	}
 	return out
+}
+
+// --- Remote-session port (runtime.health `remote` marker) ---
+
+// RemoteSessionStore is the optional durable port reporting how many open
+// sessions were created by the remote_ai caller class. Like the other optional
+// ports it is separate from Store so a test store that does not persist
+// sessions simply reports no remote sessions instead of faking the marker.
+type RemoteSessionStore interface {
+	// RemoteSessionsOpen counts open remote_ai sessions.
+	RemoteSessionsOpen() (int, error)
+}
+
+// remoteSessionStore returns s as a RemoteSessionStore, or nil.
+func remoteSessionStore(s Store) RemoteSessionStore {
+	if s == nil {
+		return nil
+	}
+	rs, _ := s.(RemoteSessionStore)
+	return rs
 }

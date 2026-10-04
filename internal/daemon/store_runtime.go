@@ -367,3 +367,164 @@ func toBrowserSessionRecord(b runtime.BrowserSession) BrowserSessionRecord {
 		PID:         b.PID,
 	}
 }
+
+// --- Approval port ---
+
+// PutApproval adapts the daemon port onto one runtime transaction: the approval
+// row, an optional grant and every policy event commit together.
+func (a *runtimeStoreAdapter) PutApproval(rec ApprovalRecord, grant *GrantRecord, events []ApprovalEvent) error {
+	return a.store.Update(func(t *runtime.Tx) error {
+		if err := t.PutApproval(toRuntimeApproval(rec)); err != nil {
+			return err
+		}
+		if grant != nil {
+			if err := t.PutGrant(toRuntimeGrant(*grant)); err != nil {
+				return err
+			}
+		}
+		for _, ev := range events {
+			stream := runtime.StreamSystem
+			if ev.SessionID != "" {
+				stream = runtime.StreamSession(ev.SessionID)
+			}
+			if _, err := t.AppendEvent(runtime.Event{
+				Stream:    stream,
+				SessionID: ev.SessionID,
+				Source:    runtime.SourcePolicy,
+				Kind:      ev.Kind,
+				Payload:   ev.Payload,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// GetApproval adapts the read path.
+func (a *runtimeStoreAdapter) GetApproval(id string) (ApprovalRecord, error) {
+	rec, err := a.store.GetApproval(id)
+	if err != nil {
+		return ApprovalRecord{}, err
+	}
+	return toApprovalRecord(*rec), nil
+}
+
+// ListPendingApprovals adapts the pending read model.
+func (a *runtimeStoreAdapter) ListPendingApprovals() ([]ApprovalRecord, error) {
+	recs, err := a.store.ListPendingApprovals()
+	if err != nil {
+		return nil, err
+	}
+	return toApprovalRecords(recs), nil
+}
+
+// ExpirePendingApprovals adapts the fail-closed expiry sweep.
+func (a *runtimeStoreAdapter) ExpirePendingApprovals(olderThan time.Time) ([]ApprovalRecord, error) {
+	recs, err := a.store.ExpirePendingApprovals(olderThan)
+	if err != nil {
+		return nil, err
+	}
+	return toApprovalRecords(recs), nil
+}
+
+// LiveGrants adapts the non-consuming grant lookup.
+func (a *runtimeStoreAdapter) LiveGrants(verb, selector, sessionID string, at time.Time) ([]GrantRecord, error) {
+	grants, err := a.store.LiveGrants(runtime.Verb(verb), selector, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return toGrantRecords(grants), nil
+}
+
+// ConsumeGrant adapts the atomic once-consumption.
+func (a *runtimeStoreAdapter) ConsumeGrant(verb, selector, sessionID string, at time.Time) (*GrantRecord, error) {
+	g, err := a.store.ConsumeGrant(runtime.Verb(verb), selector, sessionID, at)
+	if err != nil || g == nil {
+		return nil, err
+	}
+	rec := toGrantRecord(*g)
+	return &rec, nil
+}
+
+func toRuntimeApproval(rec ApprovalRecord) runtime.Approval {
+	return runtime.Approval{
+		ID:          rec.ID,
+		RunID:       rec.RunID,
+		SessionID:   rec.SessionID,
+		ProjectID:   rec.ProjectID,
+		Verb:        runtime.Verb(rec.Verb),
+		Selector:    rec.Selector,
+		Status:      runtime.ApprovalStatus(rec.Status),
+		Channel:     runtime.ApprovalChannel(rec.Channel),
+		Reason:      rec.Reason,
+		RequestedAt: rec.RequestedAt,
+		DecidedAt:   rec.DecidedAt,
+	}
+}
+
+func toRuntimeGrant(rec GrantRecord) runtime.Grant {
+	return runtime.Grant{
+		ID:         rec.ID,
+		Verb:       runtime.Verb(rec.Verb),
+		Selector:   rec.Selector,
+		Scope:      runtime.GrantScope(rec.Scope),
+		SessionID:  rec.SessionID,
+		ProjectID:  rec.ProjectID,
+		RunID:      rec.RunID,
+		ApprovalID: rec.ApprovalID,
+		Channel:    runtime.ApprovalChannel(rec.Channel),
+		ExpiresAt:  rec.ExpiresAt,
+		CreatedAt:  rec.CreatedAt,
+		RevokedAt:  rec.RevokedAt,
+	}
+}
+
+func toApprovalRecord(a runtime.Approval) ApprovalRecord {
+	return ApprovalRecord{
+		ID:          a.ID,
+		RunID:       a.RunID,
+		SessionID:   a.SessionID,
+		ProjectID:   a.ProjectID,
+		Verb:        string(a.Verb),
+		Selector:    a.Selector,
+		Status:      string(a.Status),
+		Channel:     string(a.Channel),
+		Reason:      a.Reason,
+		RequestedAt: a.RequestedAt,
+		DecidedAt:   a.DecidedAt,
+	}
+}
+
+func toApprovalRecords(in []runtime.Approval) []ApprovalRecord {
+	out := make([]ApprovalRecord, 0, len(in))
+	for _, a := range in {
+		out = append(out, toApprovalRecord(a))
+	}
+	return out
+}
+
+func toGrantRecord(g runtime.Grant) GrantRecord {
+	return GrantRecord{
+		ID:         g.ID,
+		Verb:       string(g.Verb),
+		Selector:   g.Selector,
+		Scope:      string(g.Scope),
+		SessionID:  g.SessionID,
+		ProjectID:  g.ProjectID,
+		RunID:      g.RunID,
+		ApprovalID: g.ApprovalID,
+		Channel:    string(g.Channel),
+		ExpiresAt:  g.ExpiresAt,
+		CreatedAt:  g.CreatedAt,
+		RevokedAt:  g.RevokedAt,
+	}
+}
+
+func toGrantRecords(in []runtime.Grant) []GrantRecord {
+	out := make([]GrantRecord, 0, len(in))
+	for _, g := range in {
+		out = append(out, toGrantRecord(g))
+	}
+	return out
+}

@@ -41,6 +41,11 @@ public final class HostIPCSession {
         public var expectedDaemon: ExpectedPeerSignature?
         public var allowUnverifiedPeer: Bool
         public var timeout: TimeInterval
+        /// Optional daemon -> app notification sink. Invoked on the session's
+        /// reader thread for every inbound notification (e.g. `notify.post`);
+        /// nil (the default) ignores them. A notification is never an authority
+        /// source — the sink must only refresh the app's read-only view.
+        public var onNotification: ((JSONRPCNotification) -> Void)?
 
         public init(
             socketPath: String = HostIPCPaths.socketPath,
@@ -50,7 +55,8 @@ public final class HostIPCSession {
             capabilities: [String] = [HostIPCCapability.computerState, HostIPCCapabilityName.computer],
             expectedDaemon: ExpectedPeerSignature? = HostIPCPaths.expectedDaemonSignature(),
             allowUnverifiedPeer: Bool = HostIPCPaths.allowsUnverifiedPeer,
-            timeout: TimeInterval = 5
+            timeout: TimeInterval = 5,
+            onNotification: ((JSONRPCNotification) -> Void)? = nil
         ) {
             self.socketPath = socketPath
             self.role = role
@@ -60,6 +66,7 @@ public final class HostIPCSession {
             self.expectedDaemon = expectedDaemon
             self.allowUnverifiedPeer = allowUnverifiedPeer
             self.timeout = timeout
+            self.onNotification = onNotification
         }
     }
 
@@ -97,7 +104,16 @@ public final class HostIPCSession {
     }
 
     deinit {
-        shutdown()
+        // Tear down without scheduling work that references self: enqueuing a
+        // block that strongly captures self during deinit is illegal (the object
+        // is deallocated with a non-zero retain count). The disconnect hook has
+        // no observer left here, so it is not fired.
+        closeLock.lock()
+        closed = true
+        closeLock.unlock()
+        connection?.close()
+        connection = nil
+        failAllPending(HostIPCError.notConnected)
     }
 
     // MARK: - Lifecycle
@@ -428,12 +444,28 @@ public final class HostIPCSession {
             if let key = responseID.idKey, let n = Int(key) {
                 deliverResponse(id: n, payload: frame.payload)
             }
-        case (.none, .some):
-            // notification from the daemon: not an authority source; ignored
-            break
+        case (.none, .some(let methodName)):
+            // notification from the daemon (e.g. notify.post): never an
+            // authority source. Deliver only the frozen daemon_to_app
+            // notification methods to the optional sink; an unknown method is
+            // ignored (unknown fails closed).
+            guard HostIPCNotificationMethod.known.contains(methodName) else { return }
+            guard let notification = try? JSONDecoder().decode(JSONRPCNotification.self, from: frame.payload) else {
+                return
+            }
+            configuration.onNotification?(notification)
         default:
             break
         }
+    }
+
+    // MARK: - Testing
+
+    /// Feeds one inbound JSON frame exactly as the reader thread does, so the test
+    /// target can exercise frame classification and the notification sink without a
+    /// live socket. Internal only; production code never calls it.
+    func handleInboundJSONForTesting(_ payload: Data) throws {
+        try handleFrame(Frame(kind: .json, payload: payload))
     }
 
     private func serveRequest(id: JSONValue, value: JSONValue) throws {

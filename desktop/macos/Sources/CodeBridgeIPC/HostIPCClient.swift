@@ -10,6 +10,11 @@ public enum HostIPCMethod {
     /// App→daemon acknowledged Computer state reporting (requires capability `computer_state`
     /// and negotiated minor >= 1). Reports state only; it never commands input or grants.
     public static let computerState = "computer.state"
+    /// App→daemon human approval decision (frozen `approval.decision`). The daemon validates the
+    /// decision against its store; this client is transport only and never grants by itself.
+    public static let approvalDecision = "approval.decision"
+    /// Daemon→app one-way notification (no id) carrying user-visible posts.
+    public static let notifyPost = "notify.post"
 }
 
 /// Capability names advertised in `host.hello` (frozen with `codebridged`).
@@ -419,8 +424,35 @@ public final class HostIPCClient {
         return result
     }
 
+    /// App→daemon human approval decision (`approval.decision`, frozen schema
+    /// approval.json#/$defs/decisionParams / decisionResult). The daemon validates the
+    /// decision against its store and remains the sole authority; this is transport only.
+    public func approvalDecision(
+        approvalID: String,
+        decision: ApprovalDecision,
+        scope: ApprovalScope,
+        note: String? = nil,
+        timeout: TimeInterval? = nil
+    ) throws -> ApprovalDecisionResult {
+        let params = ApprovalDecisionParams(
+            approvalID: approvalID,
+            decision: decision,
+            scope: scope,
+            note: note
+        )
+        let value = try call(
+            method: HostIPCMethod.approvalDecision,
+            params: try JSONValue.from(params),
+            timeout: timeout ?? configuration.timeout
+        )
+        do {
+            return try value.decoded(as: ApprovalDecisionResult.self)
+        } catch {
+            throw HostIPCError.malformedResponse("approval.decision result: \(error)")
+        }
+    }
+
     /// Reads the next inbound JSON frame, or reports peer EOF through the public socket read path.
-    ///
     /// This exists for the persistent `computer.state` reporting connection: between acknowledged
     /// updates the socket is idle and a disconnect must be noticed without polling the daemon for
     /// authority. It shares this client's connection and frame decoder, so it MUST NOT run

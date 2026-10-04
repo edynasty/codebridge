@@ -211,7 +211,7 @@ func TestComputerBrokerLocalE2EFlow(t *testing.T) {
 	// recorded limitation); the guard seam exists exactly for this.
 	d.guardAllowForTests = true
 
-	if cerr := d.computerReady(); cerr == nil {
+	if cerr := d.computerReady("ses_e2e", verbComputerObserve); cerr == nil {
 		t.Fatal("ready before the engine connects")
 	} else if cerr.Reason != "engine_unavailable" {
 		t.Fatalf("expected engine_unavailable, got %+v", cerr)
@@ -219,7 +219,7 @@ func TestComputerBrokerLocalE2EFlow(t *testing.T) {
 
 	newEngineApp(t, d)
 
-	if cerr := d.computerReady(); cerr != nil {
+	if cerr := d.computerReady("ses_e2e", verbComputerObserve); cerr != nil {
 		t.Fatalf("not ready after engine connect: %+v", cerr)
 	}
 

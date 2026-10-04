@@ -47,6 +47,9 @@ type Daemon struct {
 	// browser owns the live background browser engines (lazy; durable records
 	// live in the store).
 	browser *browserBroker
+	// approvals owns the approval lifecycle: durable requests, in-memory
+	// tokens and grant consumption.
+	approvals *approvalService
 	// newBrowserEngineForTests substitutes the engine constructor in tests.
 	// Production never sets it.
 	newBrowserEngineForTests func() browserEngine
@@ -78,6 +81,8 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 		browser:       newBrowserBroker(),
 	}
 	d.tunnel = NewTunnelSupervisor(cfg, token, log)
+	d.approvals = newApprovalService(approvalStore(cfg.Store), log)
+	d.approvals.notify = d.broadcastApprovalNotify
 	// DAEMON_COMPUTER_TCC_MUST_BE_NONE: passive startup check. If the daemon
 	// holds any Computer privilege (user-granted), it must fail closed and
 	// report degraded security; this is recorded, never auto-reset.
@@ -134,6 +139,11 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if err := d.recoverComputerStateOnStartup(); err != nil {
 		return err
 	}
+
+	// Fail-closed approval recovery: in-memory tokens do not survive a daemon
+	// restart, so every pending approval left behind is expired before any
+	// connection is accepted. A stale pending must never execute later.
+	d.approvals.expireAllPending()
 
 	// Host IPC listener (CodeBridge.app side).
 	hostSrv := hostipc.NewServer(hostipc.ServerOptions{

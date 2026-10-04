@@ -40,6 +40,9 @@ type computerSessionOutput struct {
 	HumanHold                bool                     `json:"human_hold,omitempty"`
 	ArbiterInstance          string                   `json:"arbiter_instance,omitempty"`
 	Error                    *computerErrorOutput     `json:"error,omitempty"`
+	// Approval is set only on an approval_required refusal; it names the
+	// pending approval and never carries the token.
+	Approval *approvalHintOutput `json:"approval,omitempty"`
 }
 
 type computerErrorOutput struct {
@@ -242,7 +245,37 @@ func (d *Daemon) registerComputerStart(s *mcp.Server, class CallerClass) {
 		if display == "" {
 			display = "main"
 		}
-		result, cerr := d.startComputerSession(ctx, string(class), strings.TrimSpace(in.SessionID), display, in.Input, in.AppSelectors, strings.TrimSpace(in.IdempotencyKey))
+		sessionID := strings.TrimSpace(in.SessionID)
+		if sessionID == "" {
+			return toolErrorResult[computerSessionOutput](computerErr("invalid_state", "invalid_params", "session_id is required"))
+		}
+		// Preflight before the gate so an unavailable store or engine refuses
+		// instead of producing a pending approval that could never run.
+		if cerr := d.computerPreflight(); cerr != nil {
+			return toolErrorResult[computerSessionOutput](cerr)
+		}
+		// Resolve the parent Session before the gate: a durable approval
+		// references it, and a session record is working context, not a
+		// capability side effect. The later broker resolution is idempotent.
+		if err := computerBrokerStore(d.cfg.Store).ResolveSession(sessionID, string(class)); err != nil {
+			return toolErrorResult[computerSessionOutput](computerErr("invalid_state", "invalid_params", err.Error()))
+		}
+		// The gate runs before any durable side effect: under the ask policy it
+		// passes through on a live grant, or creates the approval the human must
+		// decide and returns approval_required without starting anything.
+		gate := d.approvalGate(d.cfg.ComputerPolicy != ComputerPolicyAllow, verbComputerObserve, "", sessionID, string(class),
+			"open a ComputerSession on the real display")
+		if gate.err != nil {
+			return toolErrorResult[computerSessionOutput](gate.err)
+		}
+		if gate.required != nil {
+			out := computerSessionOutput{
+				Error:    approvalRequiredErrorOutput(),
+				Approval: approvalHint(*gate.required),
+			}
+			return approvalRequiredResult(out, *gate.required)
+		}
+		result, cerr := d.startComputerSession(ctx, string(class), sessionID, display, in.Input, in.AppSelectors, strings.TrimSpace(in.IdempotencyKey))
 		if cerr != nil {
 			return toolErrorResult[computerSessionOutput](cerr)
 		}

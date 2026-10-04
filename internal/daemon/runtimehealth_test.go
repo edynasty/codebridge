@@ -21,8 +21,14 @@ func TestRuntimeHealthChannelSummaries(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	if err := seed.Update(func(tx *runtime.Tx) error {
-		return tx.PutSession(runtime.Session{
+		if err := tx.PutSession(runtime.Session{
 			ID: "ses_rh", CallerClass: runtime.CallerLocalMCP, Status: runtime.SessionOpen,
+			CreatedAt: now, UpdatedAt: now,
+		}); err != nil {
+			return err
+		}
+		return tx.PutSession(runtime.Session{
+			ID: "ses_rh_remote", CallerClass: runtime.CallerRemoteAI, Status: runtime.SessionOpen,
 			CreatedAt: now, UpdatedAt: now,
 		})
 	}); err != nil {
@@ -78,5 +84,64 @@ func TestRuntimeHealthChannelSummaries(t *testing.T) {
 	}
 	if out.Host.ScreenRecording != "unknown" || out.Host.Accessibility != "unknown" || out.Host.InputMonitoring != "unknown" {
 		t.Fatalf("host permissions: %+v", out.Host)
+	}
+	// Tunnel supervision is reported as a nested block (presence only).
+	if out.Tunnel.State == "" {
+		t.Fatalf("tunnel block missing: %+v", out.Tunnel)
+	}
+	// The open remote_ai session above must raise the remote marker.
+	if !out.Remote {
+		t.Fatalf("remote marker = false with an open remote_ai session")
+	}
+	// No approvals were ever created.
+	if out.ApprovalsPending != 0 || len(out.Approvals) != 0 {
+		t.Fatalf("approvals = %d/%v, want none", out.ApprovalsPending, out.Approvals)
+	}
+}
+
+// TestRuntimeHealthRemoteMarkerAbsent verifies the remote marker stays false
+// when only local sessions are open, and that an archived remote session does
+// not count.
+func TestRuntimeHealthRemoteMarkerAbsent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "runtime.db")
+	seed, err := runtime.Open(path)
+	if err != nil {
+		t.Fatalf("runtime.Open: %v", err)
+	}
+	now := time.Now().UTC()
+	if err := seed.Update(func(tx *runtime.Tx) error {
+		if err := tx.PutSession(runtime.Session{
+			ID: "ses_local", CallerClass: runtime.CallerLocalMCP, Status: runtime.SessionOpen,
+			CreatedAt: now, UpdatedAt: now,
+		}); err != nil {
+			return err
+		}
+		return tx.PutSession(runtime.Session{
+			ID: "ses_remote_archived", CallerClass: runtime.CallerRemoteAI, Status: runtime.SessionArchived,
+			CreatedAt: now, UpdatedAt: now,
+		})
+	}); err != nil {
+		t.Fatalf("seed session: %v", err)
+	}
+	if err := seed.Close(); err != nil {
+		t.Fatalf("close seed: %v", err)
+	}
+	store, err := OpenRuntimeStore(path)
+	if err != nil {
+		t.Fatalf("OpenRuntimeStore: %v", err)
+	}
+	d := testDaemon(t, func(cfg *Config) { cfg.Store = store })
+	d.guardAllowForTests = true
+
+	res, herr := d.handleRuntimeHealth(context.Background(), nil, nil)
+	if herr != nil {
+		t.Fatalf("runtime.health: %v", herr)
+	}
+	out, ok := res.(runtimeHealthResult)
+	if !ok {
+		t.Fatalf("runtime.health result = %#v", res)
+	}
+	if out.Remote {
+		t.Fatalf("remote marker = true without an open remote_ai session")
 	}
 }

@@ -27,6 +27,9 @@ type browserSessionOutput struct {
 	EngineLive       bool                 `json:"engine_live"`
 	PID              int                  `json:"pid,omitempty"`
 	Error            *computerErrorOutput `json:"error,omitempty"`
+	// Approval is set only on an approval_required refusal; it names the
+	// pending approval and never carries the token.
+	Approval *approvalHintOutput `json:"approval,omitempty"`
 }
 
 type browserNavigateInput struct {
@@ -84,6 +87,30 @@ func (d *Daemon) registerBrowserStart(s *mcp.Server, class CallerClass) {
 		sessionID := strings.TrimSpace(in.SessionID)
 		if sessionID == "" {
 			return toolErrorResult[browserSessionOutput](browserErr("invalid_state", "invalid_params", "session_id is required"))
+		}
+		if cerr := d.browserReady(); cerr != nil {
+			return toolErrorResult[browserSessionOutput](cerr)
+		}
+		// Resolve the parent Session before the gate: a durable approval
+		// references it, and a session record is working context, not a
+		// capability side effect. The later broker resolution is idempotent.
+		if err := browserBrokerStore(d.cfg.Store).ResolveSession(sessionID, string(class)); err != nil {
+			return toolErrorResult[browserSessionOutput](browserErr("invalid_state", "invalid_params", err.Error()))
+		}
+		// The gate runs before any durable side effect: under the ask policy it
+		// passes through on a live grant, or creates the approval the human must
+		// decide and returns approval_required without starting anything.
+		gate := d.approvalGate(d.cfg.BrowserPolicy != BrowserPolicyAllow, verbBrowserBrowse, "", sessionID, string(class),
+			"start a managed background browser")
+		if gate.err != nil {
+			return toolErrorResult[browserSessionOutput](gate.err)
+		}
+		if gate.required != nil {
+			out := browserSessionOutput{
+				Error:    approvalRequiredErrorOutput(),
+				Approval: approvalHint(*gate.required),
+			}
+			return approvalRequiredResult(out, *gate.required)
 		}
 		result, cerr := d.startBrowserSession(ctx, sessionID, string(class))
 		if cerr != nil {

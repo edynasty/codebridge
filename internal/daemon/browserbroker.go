@@ -69,13 +69,18 @@ func (d *Daemon) browserReady() *browserError {
 	return nil
 }
 
-// browserPolicyGate applies the F19 policy: ask by default fails closed with
-// approval_required; allow is the explicit local opt-in.
-func (d *Daemon) browserPolicyGate() *browserError {
-	if d.cfg.BrowserPolicy != BrowserPolicyAllow {
-		return browserErr("approval_required", "policy_ask", "browser verbs default to ask; the approval presenter is not built yet; start the daemon with -browser-policy allow for the explicit local opt-in")
+// browserPolicyGate applies the F19 policy: allow is the explicit local
+// opt-in; under the default ask policy a live approval grant for the session
+// authorizes exactly this start (a once grant is consumed here), otherwise the
+// call fails closed with approval_required.
+func (d *Daemon) browserPolicyGate(sessionID string) *browserError {
+	if d.cfg.BrowserPolicy == BrowserPolicyAllow {
+		return nil
 	}
-	return nil
+	if d.approvals != nil && d.approvals.consumeGrant(verbBrowserBrowse, "", sessionID) {
+		return nil
+	}
+	return browserErr("approval_required", "policy_ask", "browser verbs default to ask; approve the request (approval_decide or the App approval UI) or start the daemon with -browser-policy allow for the explicit local opt-in")
 }
 
 // startBrowserSession is browser_start: policy gate -> session resolution ->
@@ -84,7 +89,7 @@ func (d *Daemon) startBrowserSession(ctx context.Context, sessionID, callerClass
 	if cerr := d.browserReady(); cerr != nil {
 		return BrowserSessionRecord{}, cerr
 	}
-	if cerr := d.browserPolicyGate(); cerr != nil {
+	if cerr := d.browserPolicyGate(sessionID); cerr != nil {
 		return BrowserSessionRecord{}, cerr
 	}
 	store := browserBrokerStore(d.cfg.Store)

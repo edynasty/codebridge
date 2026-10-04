@@ -117,17 +117,59 @@ func (d *Daemon) engineConn() *hostipc.Conn {
 // The daemon TCC guard is a hard precondition: a daemon that holds any
 // Computer privilege (DAEMON_COMPUTER_TCC_MUST_BE_NONE) must never serve
 // Computer operations, whatever the configuration says.
-func (d *Daemon) computerReady() *computerError {
+//
+// Under the default ask policy the call is authorized only by a live approval
+// grant for the verb and parent Session; the grant is consumed here, so a once
+// grant authorizes exactly one call.
+func (d *Daemon) computerReady(parentSessionID, verb string) *computerError {
+	if cerr := d.computerGuard(); cerr != nil {
+		return cerr
+	}
+	if cerr := d.computerStoreReady(); cerr != nil {
+		return cerr
+	}
+	if d.cfg.ComputerPolicy != ComputerPolicyAllow {
+		if d.approvals != nil && d.approvals.consumeGrant(verb, "", parentSessionID) {
+			return nil
+		}
+		return computerErr("approval_required", "policy_ask",
+			"computer verbs default to ask; approve the request (approval_decide or the App approval UI) or start the daemon with -computer-policy allow for the explicit local opt-in")
+	}
+	return d.computerEngineReady()
+}
+
+// computerPreflight is the policy-independent readiness of the Computer broker.
+// The MCP handler calls it before creating an approval, so an unavailable
+// engine is refused instead of producing a pending approval that cannot run.
+func (d *Daemon) computerPreflight() *computerError {
+	if cerr := d.computerGuard(); cerr != nil {
+		return cerr
+	}
+	if cerr := d.computerStoreReady(); cerr != nil {
+		return cerr
+	}
+	return d.computerEngineReady()
+}
+
+// computerGuard is the DAEMON_COMPUTER_TCC_MUST_BE_NONE precondition.
+func (d *Daemon) computerGuard() *computerError {
 	if d.GuardUnsafe() {
 		return computerErr("permission_denied", "daemon_tcc_unsafe",
 			"DAEMON_COMPUTER_TCC_MUST_BE_NONE violated: the daemon process holds a Computer privilege; remove it in System Settings")
 	}
+	return nil
+}
+
+// computerStoreReady requires the durable Computer store.
+func (d *Daemon) computerStoreReady() *computerError {
 	if computerBrokerStore(d.cfg.Store) == nil {
 		return computerErr("unavailable", "store_unavailable", "the durable Computer store is not wired")
 	}
-	if d.cfg.ComputerPolicy != ComputerPolicyAllow {
-		return computerErr("approval_required", "policy_ask", "computer verbs default to ask; the approval presenter is not built yet; start the daemon with -computer-policy allow for the explicit local opt-in")
-	}
+	return nil
+}
+
+// computerEngineReady requires a live signed app engine connection.
+func (d *Daemon) computerEngineReady() *computerError {
 	if d.engineConn() == nil {
 		return computerErr("unavailable", "engine_unavailable", "no signed CodeBridge.app engine connection with the computer capability")
 	}
@@ -157,7 +199,7 @@ func (d *Daemon) startComputerSession(
 	appSelectors []string,
 	idempotencyKey string,
 ) (hostipc.ComputerSessionStateResult, *computerError) {
-	if err := d.computerReady(); err != nil {
+	if err := d.computerReady(sessionID, verbComputerObserve); err != nil {
 		return hostipc.ComputerSessionStateResult{}, err
 	}
 	if strings.TrimSpace(sessionID) == "" {
@@ -224,9 +266,6 @@ func (d *Daemon) startComputerSession(
 // observeComputer is computer_observe: engine frame + image attachment.
 // The frame metadata is journaled (metadata only, never pixels).
 func (d *Daemon) observeComputer(ctx context.Context, computerSessionID string) (hostipc.ComputerObserveResult, []byte, *computerError) {
-	if err := d.computerReady(); err != nil {
-		return hostipc.ComputerObserveResult{}, nil, err
-	}
 	if strings.TrimSpace(computerSessionID) == "" {
 		return hostipc.ComputerObserveResult{}, nil, computerErr("invalid_state", "invalid_params", "computer_session_id is required")
 	}
@@ -237,6 +276,9 @@ func (d *Daemon) observeComputer(ctx context.Context, computerSessionID string) 
 	}
 	if record.State == "closed" || record.State == "failed" {
 		return hostipc.ComputerObserveResult{}, nil, computerErr("invalid_state", "session_terminal", "session is "+record.State)
+	}
+	if err := d.computerReady(record.SessionID, verbComputerObserve); err != nil {
+		return hostipc.ComputerObserveResult{}, nil, err
 	}
 	conn := d.engineConn()
 	if conn == nil {
@@ -265,9 +307,6 @@ func (d *Daemon) observeComputer(ctx context.Context, computerSessionID string) 
 // actComputer is computer_action: forward the batch to the engine, map
 // refusals, journal a metadata-only action event.
 func (d *Daemon) actComputer(ctx context.Context, computerSessionID, frameID string, actions []hostipc.ComputerAction, observeAfter bool) (hostipc.ComputerActResult, []byte, *computerError) {
-	if err := d.computerReady(); err != nil {
-		return hostipc.ComputerActResult{}, nil, err
-	}
 	if strings.TrimSpace(computerSessionID) == "" || strings.TrimSpace(frameID) == "" || len(actions) == 0 {
 		return hostipc.ComputerActResult{}, nil, computerErr("invalid_state", "invalid_params", "computer_session_id, frame_id and at least one action are required")
 	}
@@ -284,6 +323,9 @@ func (d *Daemon) actComputer(ctx context.Context, computerSessionID, frameID str
 	}
 	if record.State == "closed" || record.State == "failed" {
 		return hostipc.ComputerActResult{}, nil, computerErr("invalid_state", "session_terminal", "session is "+record.State)
+	}
+	if err := d.computerReady(record.SessionID, verbComputerInput); err != nil {
+		return hostipc.ComputerActResult{}, nil, err
 	}
 	// Input actions require agent control (architecture §11.4: the engine
 	// refuses batches while controller != agent). The model path into
@@ -386,15 +428,16 @@ func (d *Daemon) statusComputer(computerSessionID string) (ComputerSessionRecord
 // from the model path is refused here: only a human actor may leave human
 // hold, and that path is local UI only.
 func (d *Daemon) acquireAgentControl(ctx context.Context, computerSessionID, frameID string) (hostipc.ComputerSessionStateResult, *computerError) {
-	if err := d.computerReady(); err != nil {
-		return hostipc.ComputerSessionStateResult{}, err
-	}
 	if strings.TrimSpace(frameID) == "" {
 		return hostipc.ComputerSessionStateResult{}, computerErr("invalid_state", "invalid_params", "frame_id is required to acquire control")
 	}
 	store := computerBrokerStore(d.cfg.Store)
-	if _, err := store.GetComputerSession(computerSessionID); err != nil {
+	record, err := store.GetComputerSession(computerSessionID)
+	if err != nil {
 		return hostipc.ComputerSessionStateResult{}, computerErr("invalid_state", "unknown_session", "no such durable computer session")
+	}
+	if err := d.computerReady(record.SessionID, verbComputerObserve); err != nil {
+		return hostipc.ComputerSessionStateResult{}, err
 	}
 	conn := d.engineConn()
 	if conn == nil {

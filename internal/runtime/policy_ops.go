@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 )
 
 // --------------------------------------------------------------- artifacts --
@@ -173,6 +175,45 @@ func (s *Store) GetGrant(id string) (*Grant, error) { return getGrant(s.db, id) 
 
 // --------------------------------------------------------------- approvals --
 
+// Policy approval journal kinds (architecture §8; stream session:<id> or
+// system, source policy). A request and its decision are recorded, never the
+// approval token.
+const (
+	EventApprovalRequested = "policy.approval.requested"
+	EventApprovalDecided   = "policy.approval.decided"
+	EventApprovalExpired   = "policy.approval.expired"
+)
+
+// approvalPayload renders a bounded metadata payload for one approval event.
+// It never carries a token: tokens live only in daemon memory.
+func approvalPayload(a Approval, note string) string {
+	var b strings.Builder
+	b.WriteString(`{"approval_id":"`)
+	b.WriteString(boundText(a.ID, 64))
+	b.WriteString(`","verb":"`)
+	b.WriteString(boundText(string(a.Verb), 64))
+	b.WriteString(`","selector":"`)
+	b.WriteString(boundText(a.Selector, 128))
+	b.WriteString(`","status":"`)
+	b.WriteString(boundText(string(a.Status), 32))
+	b.WriteString(`","channel":"`)
+	b.WriteString(boundText(string(a.Channel), 32))
+	if a.SessionID != "" {
+		b.WriteString(`","session_id":"`)
+		b.WriteString(boundText(a.SessionID, 64))
+	}
+	if a.Reason != "" {
+		b.WriteString(`","summary":"`)
+		b.WriteString(boundText(a.Reason, 256))
+	}
+	if note != "" {
+		b.WriteString(`","note":"`)
+		b.WriteString(boundText(note, 256))
+	}
+	b.WriteString(`"}`)
+	return b.String()
+}
+
 func putApproval(q querier, a Approval) error {
 	if err := requireText("approval id", a.ID); err != nil {
 		return err
@@ -230,3 +271,157 @@ func (t *Tx) GetApproval(id string) (*Approval, error) { return getApproval(t.tx
 
 // GetApproval returns one approval.
 func (s *Store) GetApproval(id string) (*Approval, error) { return getApproval(s.db, id) }
+
+const approvalColumns = `id, run_id, session_id, project_id, verb, selector, status, channel,
+	reason, requested_at, decided_at`
+
+func scanApprovals(rows *sql.Rows) ([]Approval, error) {
+	defer rows.Close()
+	var out []Approval
+	for rows.Next() {
+		var (
+			a                           Approval
+			runID, sessionID, projectID sql.NullString
+			requestedAt, decidedAt      int64
+		)
+		if err := rows.Scan(&a.ID, &runID, &sessionID, &projectID, &a.Verb, &a.Selector, &a.Status,
+			&a.Channel, &a.Reason, &requestedAt, &decidedAt); err != nil {
+			return nil, fmt.Errorf("runtime: scan approval: %w", err)
+		}
+		a.RunID, a.SessionID, a.ProjectID = text(runID), text(sessionID), text(projectID)
+		a.RequestedAt, a.DecidedAt = timeFromMS(requestedAt), timeFromMS(decidedAt)
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// ListPendingApprovals returns every pending approval ordered by requested_at,
+// the read model behind runtime.health, the App approval list and lazy expiry.
+func (s *Store) ListPendingApprovals() ([]Approval, error) {
+	rows, err := s.db.Query(`SELECT ` + approvalColumns + ` FROM approvals
+		WHERE status = 'pending' ORDER BY requested_at, id`)
+	if err != nil {
+		return nil, fmt.Errorf("runtime: list pending approvals: %w", err)
+	}
+	return scanApprovals(rows)
+}
+
+// ExpirePendingApprovals marks every pending approval requested at or before
+// olderThan expired and journals policy.approval.expired for each in one
+// transaction, so a stale pending can never execute later. It returns the
+// expired approvals. The comparison is inclusive so a startup sweep with
+// olderThan=now expires a request recorded in the same millisecond.
+func (s *Store) ExpirePendingApprovals(olderThan time.Time) ([]Approval, error) {
+	now := time.Now()
+	var expired []Approval
+	err := s.Update(func(t *Tx) error {
+		rows, err := t.tx.Query(`SELECT `+approvalColumns+` FROM approvals
+			WHERE status = 'pending' AND requested_at <= ? ORDER BY requested_at, id`, ms(olderThan))
+		if err != nil {
+			return fmt.Errorf("runtime: select expiring approvals: %w", err)
+		}
+		pending, err := scanApprovals(rows)
+		if err != nil {
+			return err
+		}
+		for _, a := range pending {
+			if _, err := t.tx.Exec(`UPDATE approvals SET status = 'expired', decided_at = ? WHERE id = ?`,
+				ms(now), a.ID); err != nil {
+				return fmt.Errorf("runtime: expire approval: %w", err)
+			}
+			stream := StreamSystem
+			if a.SessionID != "" {
+				stream = StreamSession(a.SessionID)
+			}
+			if _, err := t.AppendEvent(Event{
+				Stream:    stream,
+				At:        now,
+				SessionID: a.SessionID,
+				ProjectID: a.ProjectID,
+				Source:    SourcePolicy,
+				Kind:      EventApprovalExpired,
+				Payload:   approvalPayload(a, "expired"),
+			}); err != nil {
+				return err
+			}
+			a.Status = ApprovalExpired
+			a.DecidedAt = now
+			expired = append(expired, a)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return expired, nil
+}
+
+// LiveGrants returns the live grants matching verb and selector for sessionID:
+// not revoked, not expired (expires_at = 0 means no expiry) and bound to the
+// session. Ordered so a non-destructive session grant is preferred over a once
+// grant, then by creation time.
+func (s *Store) LiveGrants(verb Verb, selector, sessionID string) ([]Grant, error) {
+	return liveGrants(s.db, verb, selector, sessionID, time.Now())
+}
+
+func liveGrants(q querier, verb Verb, selector, sessionID string, at time.Time) ([]Grant, error) {
+	rows, err := q.Query(`SELECT id, verb, selector, scope, session_id, project_id, run_id,
+		approval_id, channel, expires_at, created_at, revoked_at FROM grants
+		WHERE verb = ? AND selector = ? AND revoked_at = 0
+		  AND (expires_at = 0 OR expires_at > ?)
+		  AND (? = '' OR session_id = ?)
+		ORDER BY CASE scope WHEN 'session' THEN 0 WHEN 'once' THEN 1 ELSE 2 END, created_at, id`,
+		string(verb), selector, ms(at), sessionID, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("runtime: list live grants: %w", err)
+	}
+	defer rows.Close()
+	var out []Grant
+	for rows.Next() {
+		var (
+			g                               Grant
+			sid, pid, rid, aid              sql.NullString
+			expiresAt, createdAt, revokedAt int64
+		)
+		if err := rows.Scan(&g.ID, &g.Verb, &g.Selector, &g.Scope, &sid, &pid, &rid, &aid,
+			&g.Channel, &expiresAt, &createdAt, &revokedAt); err != nil {
+			return nil, fmt.Errorf("runtime: scan live grant: %w", err)
+		}
+		g.SessionID, g.ProjectID = text(sid), text(pid)
+		g.RunID, g.ApprovalID = text(rid), text(aid)
+		g.ExpiresAt, g.CreatedAt, g.RevokedAt = timeFromMS(expiresAt), timeFromMS(createdAt), timeFromMS(revokedAt)
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
+// ConsumeGrant selects one live grant matching verb+selector for sessionID and,
+// when its scope is once, revokes it. The select and the revoke share one
+// transaction, so a once grant can never be consumed twice. It returns a nil
+// grant (and nil error) when no live grant matches.
+func (s *Store) ConsumeGrant(verb Verb, selector, sessionID string, at time.Time) (*Grant, error) {
+	var out *Grant
+	err := s.Update(func(t *Tx) error {
+		grants, err := liveGrants(t.tx, verb, selector, sessionID, at)
+		if err != nil {
+			return err
+		}
+		if len(grants) == 0 {
+			return nil
+		}
+		g := grants[0]
+		if g.Scope == ScopeOnce {
+			if _, err := t.tx.Exec(`UPDATE grants SET revoked_at = ? WHERE id = ? AND revoked_at = 0`,
+				ms(at), g.ID); err != nil {
+				return fmt.Errorf("runtime: revoke once grant: %w", err)
+			}
+			g.RevokedAt = at
+		}
+		out = &g
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}

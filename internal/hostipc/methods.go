@@ -80,7 +80,7 @@ var methodTable = []MethodSpec{
 	{Name: MethodRuntimeHealth, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: false},
 	{Name: MethodRuntimeEvents, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: false},
 	{Name: MethodRuntimeCommand, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: false},
-	{Name: MethodApprovalDecision, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: false},
+	{Name: MethodApprovalDecision, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodComputerState, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: false},
 
 	{Name: MethodComputerDescribe, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: false},
@@ -90,8 +90,8 @@ var methodTable = []MethodSpec{
 	{Name: MethodComputerAct, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodComputerControl, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodComputerCloseSession, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: true},
-	{Name: MethodApprovalPresent, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: false},
-	{Name: MethodApprovalCancel, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: false},
+	{Name: MethodApprovalPresent, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: true},
+	{Name: MethodApprovalCancel, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: true},
 
 	{Name: MethodNotifyPost, Direction: DaemonToAppNotification, Roles: []Role{RoleApp}, Implemented: true},
 }
