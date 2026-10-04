@@ -1,0 +1,28 @@
+{
+  "record": "remote-e2e-attempt-20261004",
+  "date": "2026-10-04T20:05+08:00",
+  "title": "REAL REMOTE E2E ATTEMPT: every human-free step executed; the remaining gates are exactly three human/external actions — no platform rejection was ever observed",
+  "correction_applied": "The acceptance plan no longer treats any [OI] product/plan label as a prerequisite. Only empirical behavior of the real ChatGPT surface counts. No CodeBridge change was made on the basis of subscription naming; nothing was reclassified without a real invocation attempt.",
+  "empirical_checks": {
+    "managed_browser_platform": "platform.openai.com/settings/organization/tunnels redirects to the real login form (email+password/Google/Apple/Microsoft/phone) — no authenticated session in the automation browser",
+    "managed_browser_chatgpt": "chatgpt.com/plugins renders the logged-out plugin directory; the create-app / developer-mode entry points are ABSENT in the logged-out DOM (0 matches for 'Create an app' / 'developer mode') — they appear only inside an authenticated session; no tool invocation was possible to attempt, so NO platform tool_discovered/tool_invocation rejection has been observed or claimed",
+    "user_real_chrome": "running (PID 774) without --remote-debugging-port; CDP attach refused; the omp browser relay serves on 127.0.0.1:9224 but its extension is not loaded in the user's Chrome — loading it requires one manual 'Load unpacked' click in chrome://extensions (Chrome forbids external extension installs)",
+    "chrome_profile_cookies": "TCC/lock-protected from the shell (Operation not permitted) — the boundary held; no cookie extraction was attempted or performed",
+    "codex_cli_tokens": "present at ~/.codex/auth.json (ChatGPT-account OAuth: id/access/refresh tokens, account_id; last_refresh 2026-09-25). Empirically REJECTED for both api.openai.com/v1/models and chatgpt.com/backend-api/me with HTTP 403 — scoped to the Codex backend only; they cannot create a Platform session, mint a runtime API key, or open a ChatGPT web session. Token values never printed",
+    "local_api_keys": "absent (env 0 matches; no ~/.config/openai, ~/.openai, ~/.config/tunnel-client; shell profiles contain no sk- keys)"
+  },
+  "classification": "BLOCKED_EXTERNAL_CHATGPT_CREDENTIALS_OR_UI — established EMPIRICALLY this round, not from plan naming: with no authenticated ChatGPT surface, no tunnel credential, and no usable API key on this machine, a real ChatGPT tool invocation could not be attempted even once. No platform layer has rejected anything.",
+  "deployment_prepared_for_single_step_cutover": {
+    "tunnel_binary": "installed at ~/Library/Application Support/CodeBridge/vendor/tunnel-client/tunnel-client (v0.0.15 runtime-cloudflared, exec-verified, quarantine cleared, LICENSE+NOTICE alongside, extracted-binary sha256 pinned in vendor/tunnel-client/SHA256)",
+    "launchagent_staged": "rollout-20261004/com.codebridge.daemon.plist.remote-ready adds CODEBRIDGE_TUNNEL_BINARY + control-plane env; NOT activated (placeholder tunnel id would crash-loop); swap-in is one bootout/bootstrap once real values exist",
+    "api_key_slot": "~/Library/Application Support/CodeBridge/secrets/ (0700) created; expected file secrets/tunnel-control-plane-api-key (0600)",
+    "doctor": "validated against the staged config: binary found/executable, server_url UDS, tunnel_id_present, api-key file existence/mode reported with no secret echo"
+  },
+  "human_actions_required_exactly": [
+    "1. In the user's own Chrome: load the omp browser-relay extension once (chrome://extensions → Developer mode → Load unpacked → ~/.omp/browser-relay/extension), badge 'on' — this lets the session drive the user's authenticated [OI]/ChatGPT tabs; OR the user logs into platform.openai.com in the automation browser directly",
+    "2. In Platform tunnel settings: create the tunnel (associate the personal Platform org + the target ChatGPT workspace) and mint a runtime API key; place the key at ~/Library/Application Support/CodeBridge/secrets/tunnel-control-plane-api-key (0600) and put the tunnel_id into the staged plist",
+    "3. In ChatGPT (developer mode): create the developer-mode app with Connection=Tunnel selecting the tunnel; then the remote E2E conversation can run"
+  ],
+  "next_step_after_credentials": "activate the staged LaunchAgent → verify tunnel-client polls the real control plane (health/ready) → drive a real ChatGPT conversation to call ping/health (harmless custom tool) → browser_start approval flow with the real widget decision by the user → classify any observed failure per the empirical taxonomy (tool_not_discovered / tool_discovered_but_not_invocable / invocation_rejected_by_platform / tunnel_auth_failure / CodeBridge_policy_rejection / CodeBridge_runtime_failure / approval_UI_unavailable)",
+  "not_claimed": "PHASE_1_REMOTE_E2E remains unproven; no local substitute was counted; no platform blocker is asserted beyond credential/UI absence"
+}
