@@ -24,6 +24,16 @@ final class ScreenGeometry {
     private(set) var generation: Int64 = 1
     private let lock = NSLock()
     private var callbackRegistered = false
+    private var onChange: (() -> Void)?
+
+    /// Installs the reconfiguration sink. The engine suspends sessions and
+    /// invalidates frames when the display topology changes (a frame planned
+    /// against the old arrangement can never authorize input afterwards).
+    func setOnChange(_ handler: (() -> Void)?) {
+        lock.lock()
+        onChange = handler
+        lock.unlock()
+    }
 
     init() {
         registerCallback()
@@ -87,8 +97,10 @@ final class ScreenGeometry {
     func bump(reason: String = "") {
         lock.lock()
         generation += 1
+        let handler = onChange
         lock.unlock()
         FileHandle.standardError.write(Data("CodeBridge engine: geometry generation advanced\(reason.isEmpty ? "" : " (\(reason))")\n".utf8))
+        handler?()
     }
 
     var currentGeneration: Int64 {

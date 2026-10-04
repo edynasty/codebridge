@@ -72,6 +72,12 @@ final class ComputerEngine {
     init(environmentProvider: @escaping () -> ComputerStateEnvironment) {
         self.environmentProvider = environmentProvider
         injector.setMarker(marker.value)
+        // Display reconfiguration invalidates every recorded frame: sessions
+        // are suspended (controller none) and the engines' per-event checks
+        // can never see a frame authored against the old topology.
+        geometry.setOnChange { [weak self] in
+            self?.applyEnvironmentTransition(.displayChange)
+        }
     }
 
     /// Installs the preemption tap. Input is unavailable without it.
