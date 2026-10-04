@@ -272,6 +272,25 @@ public enum ActionValidator {
         return nil
     }
 
+    /// Is the mapped global point inside the target display's live geometry?
+    ///
+    /// The display rectangle is half-open: `[originX, originX + logicalWidth)`
+    /// and `[originY, originY + logicalHeight)`. The extreme edge pixel is
+    /// therefore OUT: an image coordinate equal to the frame's image size maps
+    /// to `origin + size`, which is the next display's first pixel or off every
+    /// display, never a pixel of the cited display itself.
+    ///
+    /// This is the authoritative off-display gate: `CitedFrame.globalPoint`
+    /// only scales image -> logical, it does not clamp, so image coordinates
+    /// beyond the frame dimensions (or any stale/foreign geometry) can map
+    /// outside every display.
+    static func isWithinDisplayBounds(_ global: CGPoint, frame: CitedFrame) -> Bool {
+        let maxX = frame.displayOriginX + frame.displayLogicalWidth
+        let maxY = frame.displayOriginY + frame.displayLogicalHeight
+        return global.x >= frame.displayOriginX && global.x < maxX
+            && global.y >= frame.displayOriginY && global.y < maxY
+    }
+
     /// Per-pointer-event checks (5): live hit-test against the CURRENT
     /// global point, protected surfaces and scope.
     public static func validatePointerEvent(
@@ -293,6 +312,23 @@ public enum ActionValidator {
         }
         guard let global = point else {
             return (CGPoint.zero, ActionRejection(.invalidParams, "pointer action without resolvable coordinates"))
+        }
+        // Off-display gate: the mapping is not clamped, so image coordinates
+        // beyond the frame dimensions map outside the target display. The OS
+        // hit-test still resolves *some* app at such a point and a wildcard
+        // selector matches it, which is exactly how an off-display move was
+        // accepted and moved the real cursor outside every display.
+        guard isWithinDisplayBounds(global, frame: frame) else {
+            return (global, ActionRejection(.outOfScope, "mapped point lies outside the target display"))
+        }
+        // A drag injects a second point (the drop). The engine derives it from
+        // the same image -> global mapping, so the end point must clear the
+        // same bounds check (same defect class as the start point).
+        if case .drag(_, _, let toX, let toY, _) = action {
+            guard let end = frame.globalPoint(imageX: toX, imageY: toY, live: conditions),
+                  isWithinDisplayBounds(end, frame: frame) else {
+                return (global, ActionRejection(.outOfScope, "drag end point lies outside the target display"))
+            }
         }
         // The live hit-test runs here (not from a stale conditions snapshot):
         // the mapped point is known only now. The provider probes the OS; when

@@ -9,12 +9,14 @@ import Foundation
 ///
 /// It never requests a permission, installs an event tap, injects input or reads keystrokes: it
 /// only consumes host-wide `NSWorkspace` lifecycle notifications (sleep/wake, session
-/// resign/become active, display sleep/wake), plus the public `CGSessionCopyCurrentDictionary`
-/// session state and the public permission **preflight** APIs (`CGPreflightScreenCaptureAccess`,
-/// `AXIsProcessTrusted`, `CGPreflightListenEventAccess`) — none of which prompt. The observed
-/// environment is a live projection of events, not a cached guess; the prompting variants
-/// (`CGRequest*Access`, `AXIsProcessTrustedWithOptions`) are used only by the explicit acceptance
-/// path, never here.
+/// resign/become active, display sleep/wake), the public distributed lock / screen-saver
+/// notifications (`com.apple.screenIsLocked`, `com.apple.screenIsUnlocked`,
+/// `com.apple.screensaver.didstart`, `com.apple.screensaver.didstop`), the public
+/// `CGSessionCopyCurrentDictionary` session state and the public permission **preflight** APIs
+/// (`CGPreflightScreenCaptureAccess`, `AXIsProcessTrusted`, `CGPreflightListenEventAccess`) —
+/// none of which prompt. The observed environment is a live projection of events, not a cached
+/// guess; the prompting variants (`CGRequest*Access`, `AXIsProcessTrustedWithOptions`) are used
+/// only by the explicit acceptance path, never here.
 ///
 /// Permission readings are observations, not authority. macOS posts no public notification when a
 /// grant changes, so this observer only re-reads permissions on lifecycle events and at
@@ -58,29 +60,11 @@ final class HostEnvironmentObserver {
         queue.sync { conditions.environment }
     }
 
-    private struct Conditions {
-        var systemSleep = false
-        var offConsole = false
-        var displayOffAwake = false
-        /// The passive session dictionary could not be read and no session transition has been
-        /// observed yet: report `unknown` rather than assuming the console session is available.
-        var sessionUnknown = false
-
-        /// Most restrictive condition wins: a sleeping host is never reported as merely off-console.
-        var environment: ComputerStateEnvironment {
-            if systemSleep { return .systemSleep }
-            if offConsole { return .offConsole }
-            if displayOffAwake { return .displayOffAwake }
-            if sessionUnknown { return .unknown }
-            return .available
-        }
-    }
-
     private let queue: DispatchQueue
     private let center: NotificationCenter
     private let deliver: (Observation) -> Void
     private var tokens: [(NotificationCenter, NSObjectProtocol)] = []
-    private var conditions = Conditions()
+    private var conditions = HostEnvironmentConditions()
     private var started = false
 
     init(
@@ -99,10 +83,14 @@ final class HostEnvironmentObserver {
         started = true
         // Public session keys prove off-console, not an unlocked desktop. Do not
         // interpret undocumented CGS dictionary keys or missing keys as safe.
-        if let offConsole = Self.offConsole() {
+        let session = Self.sessionDictionary()
+        if let offConsole = HostEnvironmentSession.isOffConsole(session) {
             conditions.offConsole = offConsole
         }
         conditions.sessionUnknown = !conditions.offConsole
+        // A dictionary that already proves a lock at (re)connect must not be reported as merely
+        // unknown: the lock latch is set here and only its notification clears it.
+        conditions = HostEnvironmentReconciler.reconcile(conditions: conditions, sessionDict: session)
         register()
         publish(reason: .reset)
     }
@@ -122,45 +110,92 @@ final class HostEnvironmentObserver {
     // MARK: - Registration
 
     private func register() {
-        observe(NSWorkspace.willSleepNotification, reason: .systemSleep) { $0.systemSleep = true }
-        observe(NSWorkspace.didWakeNotification, reason: .unknown) { $0.systemSleep = false }
-        observe(NSWorkspace.screensDidSleepNotification, reason: .displayOffAwake) { $0.displayOffAwake = true }
-        observe(NSWorkspace.screensDidWakeNotification, reason: .unknown) { $0.displayOffAwake = false }
-        // Public session resignation does not distinguish lock from user switch.
-        // Report lost GUI authority conservatively, never invent a FUS verdict.
-        observe(NSWorkspace.sessionDidResignActiveNotification, reason: .suspension) {
-            $0.offConsole = true
-            $0.sessionUnknown = false
+        observe(NSWorkspace.willSleepNotification) {
+            $0.systemSleep = true
+            return .systemSleep
         }
-        observe(NSWorkspace.sessionDidBecomeActiveNotification, reason: .unknown) {
+        observe(NSWorkspace.didWakeNotification) {
+            $0.systemSleep = false
+            return .unknown
+        }
+        observe(NSWorkspace.screensDidSleepNotification) {
+            $0.displayOffAwake = true
+            return .displayOffAwake
+        }
+        observe(NSWorkspace.screensDidWakeNotification) {
+            $0.displayOffAwake = false
+            return .unknown
+        }
+        // Public session resignation does not distinguish lock from user switch; the resolver keeps
+        // the conservative off-console verdict and reports the lock latch when it is set.
+        observe(NSWorkspace.sessionDidResignActiveNotification) { conditions in
+            let decision = HostEnvironmentReconciler.resignActive(
+                conditions: conditions,
+                sessionDict: Self.sessionDictionary()
+            )
+            conditions = decision.conditions
+            return decision.reason
+        }
+        observe(NSWorkspace.sessionDidBecomeActiveNotification) {
             $0.offConsole = false
             $0.sessionUnknown = false
+            return .unknown
         }
-        observe(NSApplication.didChangeScreenParametersNotification, reason: .geometryChanged,
-                center: .default) { _ in }
-        observe(NSApplication.didBecomeActiveNotification, reason: .permissionChanged,
-                center: .default) { _ in }
+        // Public, non-prompting distributed notifications — the same signals the Phase 0
+        // LockStateProbe consumed. They are the only authority that clears a lock/saver latch.
+        let distributed = DistributedNotificationCenter.default()
+        observe(Notification.Name("com.apple.screenIsLocked"), center: distributed) {
+            $0.screenLocked = true
+            return .screenLock
+        }
+        observe(Notification.Name("com.apple.screenIsUnlocked"), center: distributed) {
+            $0.screenLocked = false
+            return .screenLock
+        }
+        observe(Notification.Name("com.apple.screensaver.didstart"), center: distributed) {
+            $0.screenSaver = true
+            return .screenSaver
+        }
+        observe(Notification.Name("com.apple.screensaver.didstop"), center: distributed) {
+            $0.screenSaver = false
+            return .screenSaver
+        }
+        observe(NSApplication.didChangeScreenParametersNotification, center: .default) { _ in
+            .geometryChanged
+        }
+        observe(NSApplication.didBecomeActiveNotification, center: .default) { _ in
+            .permissionChanged
+        }
     }
 
+    /// Registers one notification as a condition transition. `resolve` mutates the latches and
+    /// returns the reason the resulting observation reports.
     private func observe(
         _ name: Notification.Name,
-        reason: ComputerStateReason,
         center notificationCenter: NotificationCenter? = nil,
-        apply: @escaping (inout Conditions) -> Void
+        resolve: @escaping (inout HostEnvironmentConditions) -> ComputerStateReason
     ) {
         let notificationCenter = notificationCenter ?? center
         let token = notificationCenter.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
             guard let self else { return }
             self.queue.async { [weak self] in
                 guard let self, self.started else { return }
-                apply(&self.conditions)
+                let reason = resolve(&self.conditions)
                 self.publish(reason: reason)
             }
         }
         tokens.append((notificationCenter, token))
     }
 
-    private func publish(reason: ComputerStateReason) {
+    private func publish(reason requested: ComputerStateReason) {
+        // Reconcile on every publish: a dictionary read can prove a lock that no distributed
+        // notification announced. Fail toward locked — a dictionary read never clears a latch.
+        let wasLocked = conditions.screenLocked
+        conditions = HostEnvironmentReconciler.reconcile(
+            conditions: conditions,
+            sessionDict: Self.sessionDictionary()
+        )
+        let reason: ComputerStateReason = conditions.screenLocked && !wasLocked ? .screenLock : requested
         let observation = Observation(environment: conditions.environment, permissions: Self.preflightPermissions(), reason: reason)
         stateLock.lock()
         let listener = environmentListener
@@ -172,21 +207,6 @@ final class HostEnvironmentObserver {
         }
         listener?(observation)
         deliver(observation)
-    }
-
-    /// The environment determines the reason when the environment itself is the cause.
-    private static func reason(
-        _ requested: ComputerStateReason,
-        for environment: ComputerStateEnvironment
-    ) -> ComputerStateReason {
-        switch environment {
-        case .screenLocked: return .screenLock
-        case .offConsole: return requested == .reset ? .reset : .suspension
-        case .displayOffAwake: return .displayOffAwake
-        case .systemSleep: return .systemSleep
-        case .screenSaver: return .screenSaver
-        case .available, .unknown: return requested
-        }
     }
 
     /// Maps an observation reason + environment onto the engine suspension
@@ -216,14 +236,8 @@ final class HostEnvironmentObserver {
         )
     }
 
-    /// Only documented public keys are consumed. An unreadable dictionary or
-    /// absent key cannot establish GUI availability. Lock/saver distinction is
-    /// not available through this passive public observer; initial on-console
-    /// state stays unknown until a public session-active notification.
-    private static func offConsole() -> Bool? {
-        guard let session = CGSessionCopyCurrentDictionary(),
-              let onConsole = (session as NSDictionary)[kCGSessionOnConsoleKey as String] as? Bool
-        else { return nil }
-        return !onConsole
+    /// The public session dictionary, or nil when this process has no GUI session to read.
+    private static func sessionDictionary() -> [String: Any]? {
+        CGSessionCopyCurrentDictionary() as? [String: Any]
     }
 }

@@ -173,6 +173,108 @@ final class ActionModelTests: XCTestCase {
         XCTAssertNil(rejection)
     }
 
+    // MARK: - Off-display bounds (RR10)
+
+    /// A live move citing a valid frame with image coordinates far beyond the
+    /// frame dimensions maps outside every display. The OS hit-test still
+    /// resolves a plausible app there and a wildcard selector matches it, so
+    /// the mapped-point bounds check is what must refuse it.
+    func testOffDisplayMoveRefusedEvenWithWildcardScopeAndPlausibleApp() {
+        let (point, rejection) = ActionValidator.validatePointerEvent(
+            action: .move(x: 99999, y: 99999),
+            frame: frame(),
+            conditions: conditions(app: nil),
+            selectors: ["*"],
+            appUnderPointerProvider: { _ in "com.example.app" }
+        )
+        XCTAssertEqual(rejection?.reason, .outOfScope)
+        XCTAssertEqual(rejection?.detail, "mapped point lies outside the target display")
+        // The rejection still reports the (off-display) mapped point.
+        XCTAssertEqual(point.x, 199_998, accuracy: 0.001)
+        XCTAssertEqual(point.y, 199_998, accuracy: 0.001)
+    }
+
+    func testOffDisplayClickAndScrollRefused() {
+        for action in [
+            EngineAction.click(x: 5000, y: 10, button: .left),
+            .doubleClick(x: 10, y: 5000, button: .left),
+            .scroll(x: 99999, y: 99999, deltaX: 0, deltaY: -3),
+        ] {
+            let (_, rejection) = ActionValidator.validatePointerEvent(
+                action: action, frame: frame(), conditions: conditions(app: nil), selectors: ["*"],
+                appUnderPointerProvider: { _ in "com.example.app" }
+            )
+            XCTAssertEqual(rejection?.reason, .outOfScope, "\(action.kindName) off-display must be refused")
+        }
+    }
+
+    func testDragOffDisplayRefusedForStartAndEnd() {
+        // Off-display start point.
+        let (_, startRejection) = ActionValidator.validatePointerEvent(
+            action: .drag(fromX: 99999, fromY: 99999, toX: 10, toY: 10, button: .left),
+            frame: frame(), conditions: conditions(app: nil), selectors: ["*"],
+            appUnderPointerProvider: { _ in "com.example.app" }
+        )
+        XCTAssertEqual(startRejection?.reason, .outOfScope)
+        XCTAssertEqual(startRejection?.detail, "mapped point lies outside the target display")
+        // In-bounds start, off-display drop.
+        let (_, endRejection) = ActionValidator.validatePointerEvent(
+            action: .drag(fromX: 100, fromY: 100, toX: 99999, toY: 200, button: .left),
+            frame: frame(), conditions: conditions(app: nil), selectors: ["*"],
+            appUnderPointerProvider: { _ in "com.example.app" }
+        )
+        XCTAssertEqual(endRejection?.reason, .outOfScope)
+        XCTAssertEqual(endRejection?.detail, "drag end point lies outside the target display")
+    }
+
+    /// The display rectangle is half-open `[origin, origin + size)`: the image
+    /// coordinate equal to the image width/height maps to `origin + size` (the
+    /// next display's first pixel or off every display) and is refused; the
+    /// last pixel strictly inside is accepted.
+    func testDisplayEdgePixelIsExclusive() {
+        // imageWidth == 500, imageHeight == 400, logical 1000x800 at (0,0).
+        let (_, edgeX) = ActionValidator.validatePointerEvent(
+            action: .move(x: 500, y: 200), frame: frame(), conditions: conditions(), selectors: ["*"]
+        )
+        XCTAssertEqual(edgeX?.reason, .outOfScope, "imageX == imageWidth maps to origin+width and is out")
+        let (_, edgeY) = ActionValidator.validatePointerEvent(
+            action: .move(x: 250, y: 400), frame: frame(), conditions: conditions(), selectors: ["*"]
+        )
+        XCTAssertEqual(edgeY?.reason, .outOfScope, "imageY == imageHeight maps to origin+height and is out")
+        let (point, inside) = ActionValidator.validatePointerEvent(
+            action: .move(x: 499.5, y: 399.5), frame: frame(), conditions: conditions(), selectors: ["*"]
+        )
+        XCTAssertNil(inside)
+        XCTAssertEqual(point.x, 999, accuracy: 0.001)
+        XCTAssertEqual(point.y, 799, accuracy: 0.001)
+    }
+
+    /// Bounds are the cited frame's live origin, so an origin-carrying display
+    /// refuses points that map below/left of it.
+    func testBoundsRespectDisplayOrigin() {
+        let f = frame(origin: (100, 50))
+        let (point, ok) = ActionValidator.validatePointerEvent(
+            action: .move(x: 0, y: 0), frame: f, conditions: conditions(), selectors: ["*"]
+        )
+        XCTAssertNil(ok)
+        XCTAssertEqual(point.x, 100, accuracy: 0.001)
+        XCTAssertEqual(point.y, 50, accuracy: 0.001)
+        let (_, below) = ActionValidator.validatePointerEvent(
+            action: .move(x: -1, y: 200), frame: f, conditions: conditions(), selectors: ["*"]
+        )
+        XCTAssertEqual(below?.reason, .outOfScope)
+    }
+
+    func testInBoundsPointStillAcceptedWithLiveHitTest() {
+        let (point, rejection) = ActionValidator.validatePointerEvent(
+            action: .move(x: 250, y: 200), frame: frame(), conditions: conditions(app: nil),
+            selectors: ["*"], appUnderPointerProvider: { _ in "com.example.app" }
+        )
+        XCTAssertNil(rejection)
+        XCTAssertEqual(point.x, 500, accuracy: 0.001)
+        XCTAssertEqual(point.y, 400, accuracy: 0.001)
+    }
+
     func testCodeBridgePrefixAlwaysProtected() {
         XCTAssertTrue(ProtectedSurfaces.isProtected(bundleID: "com.codebridge.anything"))
         XCTAssertTrue(ProtectedSurfaces.isProtected(bundleID: nil))

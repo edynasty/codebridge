@@ -33,6 +33,7 @@ let package = Package(
         ),
         .target(
             name: "CodeBridgeComputer",
+            dependencies: ["CodeBridgeIPC"],
             path: "Sources/CodeBridgeComputer"
         ),
         .target(
@@ -70,7 +71,7 @@ let package = Package(
         ),
         .testTarget(
             name: "CodeBridgeComputerTests",
-            dependencies: ["CodeBridgeComputer"],
+            dependencies: ["CodeBridgeComputer", "CodeBridgeIPC"],
             path: "Tests/CodeBridgeComputerTests"
         ),
     ]
