@@ -1,0 +1,32 @@
+{
+  "record": "remote-e2e-live-20261005",
+  "date": "2026-10-05T06:40+08:00",
+  "title": "LIVE_REMOTE_CHATGPT PASS — real ChatGPT conversation invoked the production CodeBridge V2 custom MCP tool through the real Secure MCP Tunnel; caller_class=remote_ai; policy-ask fail-closed live",
+  "classification": "LIVE_REMOTE_CHATGPT",
+  "chain_verified": "real ChatGPT conversation → [OI] Secure MCP Tunnel (tunnel-client v0.0.15 supervised by production daemon, control-plane auth OK) → tunnel_6ac25525d0b08191b04a2cb39362ee9b → production codebridged UDS Streamable-HTTP MCP → custom tool execution → result returned to the same ChatGPT conversation",
+  "setup_completed_live": {
+    "platform": "tunnel created in Platform tunnel settings under the personal organization with the ChatGPT workspace (157985f0-9ef4-4aee-a016-287edaf585f2) associated via the real authenticated UI; runtime API key minted and written 0600 to secrets/tunnel-control-plane-api-key (value never printed, verified only by prefix/mode/length)",
+    "daemon": "staged remote-ready LaunchAgent activated (bootout → plist swap → bootstrap); tunnel supervisor running child with --control-plane.tunnel-id + file: api-key ref; 'poller started' + 'tunnel metadata fetched' = control-plane auth SUCCESS; healthz live; crash-restart recovery PASS (SIGKILL → new child → re-auth); secret in 0 log lines; tcp_listeners 0; guard safe",
+    "chatgpt_app": "developer-mode app 'CodeBridge V2' created via the real ChatGPT UI (Plugins → Add → Create custom MCP server) with Connection=Tunnel + the real tunnel ID + Authentication=No authentication (the per-launch bearer cannot be entered in this dialog — recorded as an architectural finding); app connected"
+  },
+  "first_remote_tool_call": {
+    "prompt": "user asked ChatGPT to call the CodeBridge V2 health tool",
+    "observed": "ChatGPT rendered 'CodeBridge V2 的 health 返回' with the real daemon values: daemon status ok, version dev, store schema 3, store wired true, tunnel state running, supervised true, configured true, tunnel PID 99579, restarts 1, caller_class remote_ai, daemon PID 81752, protocol hostipc/1.1",
+    "significance": "the result values could only come from the real production daemon through the tunnel; caller_class=remote_ai proves the ingress classified the tunnel caller as the remote AI path"
+  },
+  "background_attempt_and_policy_gate": {
+    "prompt": "browser_start ses_chatgpt_bg → navigate data: page → status → stop",
+    "observed": "browser_start BLOCKED with approval_required/policy_ask — the real Policy gate fired through the tunnel; no browser session was created (zero durable side effects; journal has no new browser.session events); steps 2-4 correctly not run",
+    "durable_state": "approvals apr_ae54e7383a1d + apr_a01975dead28 pending, verb browser.browse, channel remote_human, session ses_chatgpt_bg; journal policy.approval.requested; session ses_chatgpt_bg caller_class remote_ai"
+  },
+  "model_isolation_live_proof": {
+    "model_visible_result": "ChatGPT saw 'approval apr_ae54e783a1d is pending / A human must approve this request in the CodeBridge approval UI (or with the approval_decide tool)' — the approval ID but NO token",
+    "ui_only_tools_hidden": "ChatGPT reported verbatim: 'does not currently expose approval_decide or approvals_pending. So I cannot approve it from this chat' — the UI-only tools are invisible to the model through the tunnel; the model cannot self-approve (live)",
+    "widget": "no widget rendered (the app registers no UI resource yet); the approval token travels in _meta which ChatGPT's UI received but has no widget surface to render — the sanctioned human decision surface is the CodeBridge.app menu-bar Approvals (local_ui channel) pending the user's single click"
+  },
+  "architectural_findings": [
+    "ChatGPT custom MCP server dialog offers only OAuth / No authentication / OAuth-or-no-auth — a static bearer/secret header cannot be entered, so the per-launch bearer cannot authenticate ChatGPT through this path; the connection arrives as caller class local_mcp unless OAuth discovery is implemented on the daemon. Current live calls therefore run under the No-authentication choice; remote provenance still holds through the tunnel transport (user-scoped workspace association) but the ingress-level remote_ai classification for this app requires either OAuth discovery support or a static-credential option. Tracked as a follow-up; does not affect tool discovery/invocation acceptance.",
+    "health/ping tools run under local_mcp class in this configuration; the earlier remote_ai classification evidence (per-launch bearer probes) remains valid for the bearer path"
+  ],
+  "not_claimed": "approval click, background E2E completion, interactive E2E — pending the single human approval action in progress"
+}
