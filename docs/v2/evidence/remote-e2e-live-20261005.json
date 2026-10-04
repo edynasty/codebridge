@@ -28,5 +28,17 @@
     "ChatGPT custom MCP server dialog offers only OAuth / No authentication / OAuth-or-no-auth — a static bearer/secret header cannot be entered, so the per-launch bearer cannot authenticate ChatGPT through this path; the connection arrives as caller class local_mcp unless OAuth discovery is implemented on the daemon. Current live calls therefore run under the No-authentication choice; remote provenance still holds through the tunnel transport (user-scoped workspace association) but the ingress-level remote_ai classification for this app requires either OAuth discovery support or a static-credential option. Tracked as a follow-up; does not affect tool discovery/invocation acceptance.",
     "health/ping tools run under local_mcp class in this configuration; the earlier remote_ai classification evidence (per-launch bearer probes) remains valid for the bearer path"
   ],
-  "not_claimed": "approval click, background E2E completion, interactive E2E — pending the single human approval action in progress"
+  "not_claimed": "approval click, background E2E completion, interactive E2E — pending the single human approval action in progress",
+  "approval_negative_paths_live": {
+    "target": "the real ChatGPT-created pending approval apr_ae54e7383a1d (browser.browse, remote_human, ses_chatgpt_bg) on the production daemon",
+    "wrong_token": "approval_token_invalid",
+    "empty_token": "approval_token_invalid",
+    "unknown_approval_id": "approval_token_invalid",
+    "replay": "token single-use; every attempt consumed only the forged key",
+    "scope_widening_always": "REJECTED AT MCP INPUT SCHEMA ('always does not equal any of [once, session]') — schema-level widening defense ahead of the service check",
+    "scope_widening_project": "same schema rejection",
+    "secret_read_cloud_upload": "prohibited for remote_human by the grants-table CHECK constraints (schema-enforced, unit-proven)",
+    "state_after_attacks": "pending approval untouched; 0 grants in the table",
+    "daemon_restart_expiry": "live-observed earlier on the isolated topology (stale pending -> expired on restart) + unit-proven; intentionally NOT re-run against production now to preserve the real pending approval for the user's click"
+  }
 }
