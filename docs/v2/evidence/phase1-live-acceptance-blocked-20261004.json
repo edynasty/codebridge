@@ -23,8 +23,14 @@
       ],
       "note": "The user reported manually restoring the grant, but the App TCC subject (com.codebridge.app + team, path-independent for signed binaries) reads Screen Recording denied at every check in this run. macOS may require the System Settings toggle to be re-applied or finalized; no reset or request was attempted from here."
     },
-    "app_accessibility": { "result": "GRANTED (trusted=true)", "classification": "LIVE_API" },
-    "app_input_monitoring": { "result": "GRANTED (listen=true, post=true)", "classification": "LIVE_API" },
+    "app_accessibility": {
+      "result": "GRANTED (trusted=true)",
+      "classification": "LIVE_API"
+    },
+    "app_input_monitoring": {
+      "result": "GRANTED (listen=true, post=true)",
+      "classification": "LIVE_API"
+    },
     "daemon_tcc_none": {
       "result": "PASS",
       "classification": "LIVE_API",
@@ -54,5 +60,26 @@
     "tests": "swift test 94 passed after the change; go suite unaffected"
   },
   "next_required_human_action": "In System Settings -> Privacy & Security -> Screen Recording, ensure the CodeBridge entry is toggled ON and System Settings is closed (grant finalized). If it already appears ON, toggle it OFF and back ON. Then re-run this bounded acceptance.",
-  "remote_e2e": "BLOCKED as before (unchanged gate)"
+  "remote_e2e": "BLOCKED as before (unchanged gate)",
+  "retry": {
+    "date": "2026-10-04T05:32Z",
+    "user_reported": "Screen Recording manually re-toggled and authorized on the system-settings side",
+    "result": "STILL BLOCKED",
+    "critical_finding": {
+      "attribution_correction": "The permission readings in the first blocked run were taken from probe children launched from this session's shell, whose TCC RESPONSIBLE process is Visual Studio Code (com.microsoft.VSCode, confirmed in the tccd AUTHREQ_ATTRIBUTION log). Those 'accessibility trusted=true / input listen=true' readings were VS Code's grants, NOT CodeBridge.app's. The authoritative App reading comes from the App process itself (launched via Launch Services, PPID 1, signature-verified handshake) through its computer.state environment report.",
+      "app_readings_this_run": {
+        "screen_recording": "denied",
+        "accessibility": "denied",
+        "input_monitoring": "denied"
+      },
+      "method": "App launched with open(1) (Launch Services, PPID 1), connected to the isolated launchd daemon, host.hello role=app signature_verified=true, reset report committed (seq 1, environment available) carrying the App's own passive preflight"
+    },
+    "diagnosis": "No TCC grant entry for com.codebridge.app / Team HXAV5ALQQG is taking effect. The System Settings toggle the user applied did not land on this identity (possibly a stale list entry from the earlier tccutil reset, or a different CodeBridge-named item). Because ALL THREE Computer permissions read denied from the App, the macOS 15+ rule that toggles take effect after the app relaunches was already covered (two fresh app instances read denied).",
+    "daemon_guard_this_run": {
+      "safe": true,
+      "reading": "isolated launchd daemon (same binary): screen/ax/listen all false, own path subject"
+    },
+    "live_leg": "not attempted (contract: stop when Screen Recording is not GRANTED)",
+    "required_human_action": "In System Settings -> Privacy & Security -> Screen Recording: if a CodeBridge entry shows ON but the app still reads denied, remove the stale entry, then trigger a REAL permission prompt from the App (the app's --phase0b-request-permission screen path is the prompting acceptance route) and approve it; or drag a fresh signed CodeBridge.app into the list. Accessibility and Input Monitoring will need the same treatment once Screen Recording lands (the earlier 'granted' readings for those were misattributed)."
+  }
 }
