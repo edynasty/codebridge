@@ -44,6 +44,13 @@ type Daemon struct {
 	// report ordering and the fault latch; its mutex spans the durable commit.
 	computerState *computerStateGate
 
+	// browser owns the live background browser engines (lazy; durable records
+	// live in the store).
+	browser *browserBroker
+	// newBrowserEngineForTests substitutes the engine constructor in tests.
+	// Production never sets it.
+	newBrowserEngineForTests func() browserEngine
+
 	errCh    chan error
 	errOnce  sync.Once
 	stopOnce sync.Once
@@ -68,6 +75,7 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 		token:         token,
 		errCh:         make(chan error, 4),
 		computerState: &computerStateGate{},
+		browser:       newBrowserBroker(),
 	}
 	d.tunnel = NewTunnelSupervisor(cfg, token, log)
 	// DAEMON_COMPUTER_TCC_MUST_BE_NONE: passive startup check. If the daemon
@@ -115,6 +123,10 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if d.cfg.Tunnel.TokenFile != "" {
 		defer func() { _ = os.Remove(d.cfg.Tunnel.TokenFile) }()
 	}
+
+	// Fail-closed browser recovery: engines do not survive daemon death (the
+	// CDP pipe closes and exits Chrome), so nonterminal records are failed.
+	d.recoverBrowserSessionsOnStartup()
 
 	// Fail-closed Computer recovery: a daemon that starts must not trust the
 	// projection it left behind. Mark the host unavailable and suspend every
@@ -193,6 +205,11 @@ func (d *Daemon) shutdown(parent context.Context) {
 		defer cancel()
 		d.tunnel.Stop()
 		d.stopMCPIngress(ctx)
+		// Close background browser engines before their store records turn
+		// terminal; the CDP pipe also exits Chrome on daemon death.
+		browserCtx, browserCancel := context.WithTimeout(context.WithoutCancel(parent), browserEngineDeadline)
+		d.shutdownBrowser(browserCtx)
+		browserCancel()
 		// Suspend durable Computer authority before the store closes, so the
 		// shutdown path does not race the per-connection teardown hook.
 		d.suspendComputerStateOnShutdown()

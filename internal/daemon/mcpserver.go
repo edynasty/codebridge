@@ -115,6 +115,9 @@ func (d *Daemon) newMCPServer(class CallerClass, widgetSpike bool) *mcp.Server {
 	// store is wired; both caller classes see them, gated per call by the
 	// policy gate and the engine connection.
 	d.registerComputerTools(s, class)
+	// Background browser tools (Phase 1.5 execution-model foundation): same
+	// registration discipline; gated per call by the browser policy gate.
+	d.registerBrowserTools(s, class)
 	return s
 }
 

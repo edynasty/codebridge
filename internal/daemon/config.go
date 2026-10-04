@@ -42,6 +42,8 @@ const (
 	EnvPhase0Debug     = "CODEBRIDGE_PHASE0_DEBUG"
 	EnvPhase0Probe     = "CODEBRIDGE_PHASE0_PROBE"
 	EnvPhase0Harness   = "CODEBRIDGE_PHASE0_HARNESS"
+	EnvBrowserPolicy   = "CODEBRIDGE_BROWSER_POLICY"
+	EnvBrowserBinary   = "CODEBRIDGE_BROWSER_BINARY"
 	// DefaultTunnelTokenEnv is the environment variable the daemon fills with
 	// the per-launch tunnel bearer secret for its tunnel-client child.
 	DefaultTunnelTokenEnv = "CODEBRIDGE_TUNNEL_TOKEN"
@@ -76,6 +78,13 @@ type Config struct {
 	// "ask" (default, fails closed until the approval presenter exists) or
 	// "allow" (explicit local opt-in; the local E2E path).
 	ComputerPolicy ComputerPolicy
+	// BrowserPolicy is the background browser gate (F19), following the
+	// computer pattern until Policy v2 exists: "ask" (default, fail closed)
+	// or "allow" (explicit local opt-in).
+	BrowserPolicy BrowserPolicy
+	// BrowserBinary is the Chromium/Chrome executable the background engine
+	// launches (empty uses the default platform lookup).
+	BrowserBinary string
 
 	// Phase0Debug enables fixed harness and same-process native diagnostics.
 	Phase0Debug bool
@@ -147,6 +156,7 @@ func DefaultConfig() Config {
 		// App to be able to report.
 		ProtocolMinor:  hostipc.DefaultProtocolMinor,
 		ComputerPolicy: ComputerPolicyAsk,
+		BrowserPolicy:  BrowserPolicyAsk,
 		PingCommand:    []string{"/usr/bin/printf", "codebridge-native-host"},
 		SmokeTimeout:   10 * time.Second,
 		ProbeTimeout:   60 * time.Second,
@@ -176,6 +186,8 @@ func (c *Config) RegisterFlags(fs *flag.FlagSet) {
 	fs.StringVar(&c.LogFile, "log", c.LogFile, "log file path (empty logs to stderr only)")
 	fs.IntVar(&c.ProtocolMinor, "protocol-minor", c.ProtocolMinor, "Host IPC protocol minor version")
 	fs.StringVar((*string)(&c.ComputerPolicy), "computer-policy", string(c.ComputerPolicy), "Computer verb policy gate: ask (default, fail closed) or allow (explicit local opt-in)")
+	fs.StringVar((*string)(&c.BrowserPolicy), "browser-policy", string(c.BrowserPolicy), "Background browser policy gate: ask (default, fail closed) or allow (explicit local opt-in)")
+	fs.StringVar(&c.BrowserBinary, "browser-binary", c.BrowserBinary, "Chromium/Chrome executable for the background browser (empty uses the platform default)")
 	fs.StringVar(&c.AppTeamID, "app-team-id", c.AppTeamID, "Apple Team ID required of an app-role peer (empty refuses the app role)")
 	fs.StringVar(&c.AppBundleID, "app-bundle-id", c.AppBundleID, "bundle identifier required of an app-role peer (empty refuses the app role)")
 	fs.BoolVar(&c.Tunnel.Enabled, "tunnel", c.Tunnel.Enabled, "supervise tunnel-client")
@@ -215,6 +227,8 @@ func (c *Config) ApplyEnv() {
 	setIf(&c.RuntimeDB, EnvRuntimeDB)
 	setIf(&c.Phase0ProbePath, EnvPhase0Probe)
 	setIf(&c.Phase0HarnessPath, EnvPhase0Harness)
+	setIf((*string)(&c.BrowserPolicy), EnvBrowserPolicy)
+	setIf(&c.BrowserBinary, EnvBrowserBinary)
 	if v := os.Getenv(EnvDisableTunnel); v == "1" || strings.EqualFold(v, "true") {
 		c.Tunnel.Enabled = false
 	}
@@ -288,6 +302,9 @@ func (c *Config) Validate() error {
 	}
 	if c.ComputerPolicy != ComputerPolicyAsk && c.ComputerPolicy != ComputerPolicyAllow {
 		return fmt.Errorf("daemon: computer policy must be ask or allow, got %q", c.ComputerPolicy)
+	}
+	if c.BrowserPolicy != BrowserPolicyAsk && c.BrowserPolicy != BrowserPolicyAllow {
+		return fmt.Errorf("daemon: browser policy must be ask or allow, got %q", c.BrowserPolicy)
 	}
 	if c.ProtocolMinor < 0 {
 		return errors.New("daemon: protocol minor must not be negative")
