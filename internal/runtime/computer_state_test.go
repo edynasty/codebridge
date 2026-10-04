@@ -390,7 +390,7 @@ func TestComputerStateFencesEpochAndGeometry(t *testing.T) {
 	if session.ControllerEpoch != 4 || session.State != ComputerSuspended || session.Controller.Kind != ControllerNone {
 		t.Fatalf("session after preemption: %+v", session)
 	}
-	if session.LastFrameID != "" || session.LeaseHolder != "" || !session.LeaseExpiresAt.IsZero() || session.CanInput {
+	if session.LastFrameID != "" || session.LeaseHolder != "" || !session.LeaseExpiresAt.IsZero() {
 		t.Fatalf("frame/lease projection was not invalidated: %+v", session)
 	}
 	// Re-acquiring control requires a fresh epoch too.
@@ -474,7 +474,7 @@ func TestComputerStateAbsentSessionIsSuspendedNotClosed(t *testing.T) {
 	if absent.ControllerEpoch != 2 || absent.GeometryGeneration != 1 {
 		t.Fatalf("suspension invented an epoch: %+v", absent)
 	}
-	if absent.LastFrameID != "" || absent.LeaseHolder != "" || absent.CanPreview {
+	if absent.LastFrameID != "" || absent.LeaseHolder != "" {
 		t.Fatalf("suspension did not clear the projection: %+v", absent)
 	}
 	if !absent.HumanHold {
@@ -605,7 +605,7 @@ func TestSuspendComputerStateOnLossSuspendsAndHolds(t *testing.T) {
 	if live.ControllerEpoch != 1 || live.GeometryGeneration != 1 {
 		t.Fatalf("loss invented a new epoch: %+v", live)
 	}
-	if live.LastFrameID != "" || live.LeaseHolder != "" || !live.LeaseExpiresAt.IsZero() || live.CanInput || live.CanObserve {
+	if live.LastFrameID != "" || live.LeaseHolder != "" || !live.LeaseExpiresAt.IsZero() {
 		t.Fatalf("loss did not clear the frame/lease projection: %+v", live)
 	}
 	if done := mustGetComputerSession(t, s, "cmp_done"); done.State != ComputerFailed {
@@ -779,7 +779,7 @@ func TestGeometryTransitionRequiresEpochAndClearsAuthority(t *testing.T) {
 	update.Sessions[0].ControllerEpoch = 2
 	mustApply(t, s, update)
 	c := mustGetComputerSession(t, s, "cmp_a")
-	if c.LastFrameID != "" || c.LeaseHolder != "" || !c.LeaseExpiresAt.IsZero() || c.CanInput {
+	if c.LastFrameID != "" || c.LeaseHolder != "" || !c.LeaseExpiresAt.IsZero() {
 		t.Fatalf("geometry retained stale frame/lease: %+v", c)
 	}
 	if c.ControllerEpoch != 2 || c.GeometryGeneration != 1 {

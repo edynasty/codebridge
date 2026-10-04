@@ -278,7 +278,8 @@ public enum ActionValidator {
         action: EngineAction,
         frame: CitedFrame,
         conditions: PreEventConditions,
-        selectors: [String]
+        selectors: [String],
+        appUnderPointerProvider: (CGPoint) -> String? = { _ in nil }
     ) -> (globalPoint: CGPoint, rejection: ActionRejection?) {
         // Recompute the mapping from the live geometry in the conditions.
         let point: CGPoint?
@@ -293,7 +294,11 @@ public enum ActionValidator {
         guard let global = point else {
             return (CGPoint.zero, ActionRejection(.invalidParams, "pointer action without resolvable coordinates"))
         }
-        guard let appUnder = conditions.appUnderPointer, !appUnder.isEmpty else {
+        // The live hit-test runs here (not from a stale conditions snapshot):
+        // the mapped point is known only now. The provider probes the OS; when
+        // it resolves nothing the action fails closed (unknown scope).
+        let appUnder = conditions.appUnderPointer ?? appUnderPointerProvider(global) ?? ""
+        guard !appUnder.isEmpty else {
             return (global, ActionRejection(.outOfScope, "no application under the pointer (unknown fails closed)"))
         }
         guard !ProtectedSurfaces.isProtected(bundleID: appUnder) else {

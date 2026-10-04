@@ -718,12 +718,15 @@ func (s *Store) SuspendComputerStateOnLoss(trigger string, at time.Time) (Comput
 // removes a projection, never a grant: nothing here is authority in the first
 // place.
 func clearComputerAuthority(c *ComputerSession) {
+	// Volatile authority only: the frame, lease holder and lease expiry the
+	// App's arbiter no longer honors. The capability grants (CanObserve,
+	// CanInput, CanPreview) are broker-set session facts, not authority: a
+	// suspension must not revoke what computer_start granted, or a resumed
+	// session could never act again (found live 2026-10-04: the report after
+	// open_session wiped computer.input and every act was refused).
 	c.LastFrameID = ""
 	c.LeaseHolder = ""
 	c.LeaseExpiresAt = time.Time{}
-	c.CanObserve = false
-	c.CanInput = false
-	c.CanPreview = false
 }
 
 // computerSessionChange reports whether two projections differ in any field a

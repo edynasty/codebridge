@@ -489,9 +489,17 @@ type Conn struct {
 	done              chan struct{}
 	pendSeq           uint64
 	pending           map[string]chan *Message
-	awaitAttachment   bool
-	attachment        *Attachment
-	afterResponse     func() error
+	// A response whose result references an attachment_id is HELD until the
+	// attachment frame that follows it on the wire is read: only then is the
+	// response delivered to its waiting caller. This removes the race where
+	// the caller consumed LatestAttachment before the read loop accepted the
+	// attachment frame (which the protocol then rejects as unsolicited and
+	// closes the connection).
+	expectedAttachment string
+	heldResponse       *Message
+	heldCh             chan *Message
+	attachment         *Attachment
+	afterResponse      func() error
 }
 
 func newConn(s *Server, nc *net.UnixConn, cred PeerCred) *Conn {
@@ -587,6 +595,10 @@ func (c *Conn) Request(ctx context.Context, method string, params any, out any) 
 	defer func() {
 		c.mu.Lock()
 		delete(c.pending, string(id))
+		// A timed-out held response must not wedge the hold slot forever.
+		if c.heldCh != nil && c.heldResponse != nil && string(c.heldResponse.ID) == string(id) {
+			c.heldResponse, c.heldCh, c.expectedAttachment = nil, nil, ""
+		}
 		c.mu.Unlock()
 	}()
 	msg, err := NewRequest(id, method, params)
@@ -644,20 +656,54 @@ func (c *Conn) send(msg *Message) error {
 func (c *Conn) deliverResponse(msg *Message) {
 	c.mu.Lock()
 	ch, ok := c.pending[string(msg.ID)]
-	// A response may be followed by the binary attachment frame it
-	// references (computer.observe). Arm the slot before delivery so the
-	// attachment frame that follows on this read loop is accepted; the
-	// requesting goroutine clears it via LatestAttachment.
-	c.awaitAttachment = ok
-	c.mu.Unlock()
 	if !ok {
+		c.mu.Unlock()
 		c.srv.log.Warn("hostipc response for unknown request", "id", string(msg.ID))
 		return
 	}
+	// A response may be followed by the binary attachment frame it references
+	// (computer.observe). Hold the response until that frame arrives so the
+	// caller never observes "attachment referenced but missing" when it is
+	// merely next on the wire. Only one hold at a time: a concurrent second
+	// response delivers immediately (its own attachment, if any, still lands in
+	// c.attachment for a matching consumer).
+	if id := attachmentIDOf(msg.Result); id != "" && c.heldResponse == nil {
+		c.expectedAttachment = id
+		c.heldResponse = msg
+		c.heldCh = ch
+		c.mu.Unlock()
+		return
+	}
+	c.mu.Unlock()
 	select {
 	case ch <- msg:
 	default:
 	}
+}
+
+// attachmentIDOf extracts the attachment id a response result references:
+// top-level (computer.observe) or nested in frame (computer.act with
+// observe_after). Empty means the response carries no attachment.
+func attachmentIDOf(result json.RawMessage) string {
+	if len(result) == 0 {
+		return ""
+	}
+	var probe struct {
+		AttachmentID string `json:"attachment_id"`
+		Frame        *struct {
+			AttachmentID string `json:"attachment_id"`
+		} `json:"frame"`
+	}
+	if err := json.Unmarshal(result, &probe); err != nil {
+		return ""
+	}
+	if probe.AttachmentID != "" {
+		return probe.AttachmentID
+	}
+	if probe.Frame != nil {
+		return probe.Frame.AttachmentID
+	}
+	return ""
 }
 
 // acceptAttachment stores one inbound attachment frame when the preceding
@@ -670,12 +716,27 @@ func (c *Conn) acceptAttachment(metaPayload, data []byte) bool {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.awaitAttachment {
-		return false
+	if c.expectedAttachment != "" && meta.AttachmentID == c.expectedAttachment && c.heldResponse != nil {
+		// The held response and its attachment are now both in hand: store
+		// the attachment, deliver the response, clear the hold.
+		c.expectedAttachment = ""
+		c.attachment = &Attachment{ID: meta.AttachmentID, MIMEType: meta.MIME, Data: data}
+		msg, ch := c.heldResponse, c.heldCh
+		c.heldResponse, c.heldCh = nil, nil
+		select {
+		case ch <- msg:
+		default:
+		}
+		return true
 	}
-	c.awaitAttachment = false
-	c.attachment = &Attachment{ID: meta.AttachmentID, MIMEType: meta.MIME, Data: data}
-	return true
+	if c.heldResponse == nil {
+		// No held response expects this frame: keep it as the latest
+		// attachment for a matching consumer (act's observe_after frame);
+		// an id the pending request never referenced is dropped there.
+		c.attachment = &Attachment{ID: meta.AttachmentID, MIMEType: meta.MIME, Data: data}
+		return true
+	}
+	return false
 }
 
 // LatestAttachment returns and clears the last accepted attachment. It is
@@ -686,7 +747,6 @@ func (c *Conn) LatestAttachment() *Attachment {
 	defer c.mu.Unlock()
 	a := c.attachment
 	c.attachment = nil
-	c.awaitAttachment = false
 	return a
 }
 

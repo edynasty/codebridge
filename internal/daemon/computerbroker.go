@@ -285,6 +285,30 @@ func (d *Daemon) actComputer(ctx context.Context, computerSessionID, frameID str
 	if record.State == "closed" || record.State == "failed" {
 		return hostipc.ComputerActResult{}, nil, computerErr("invalid_state", "session_terminal", "session is "+record.State)
 	}
+	// Input actions require agent control (architecture §11.4: the engine
+	// refuses batches while controller != agent). The model path into
+	// controller = agent is acquire_agent with the same cited frame; the
+	// broker acquires here so a single well-formed act batch is also the
+	// acquisition path. resume_agent is never reachable from this path.
+	requiresInput := false
+	for _, a := range actions {
+		if a.Kind != "wait" {
+			requiresInput = true
+			break
+		}
+	}
+	if requiresInput && record.CanInput && record.ControllerKind != "agent" {
+		if _, aerr := d.acquireAgentControl(ctx, computerSessionID, frameID); aerr != nil {
+			// The durable projection lags the engine by one report: the
+			// engine may already hold agent control from a previous act in
+			// this window. "Already held" (controller_held/not_active) is
+			// therefore not fatal here — the act request itself revalidates
+			// the controller and the cited frame inside the engine.
+			if aerr.Category != "invalid_state" && aerr.Reason != "not_active" {
+				return hostipc.ComputerActResult{}, nil, aerr
+			}
+		}
+	}
 	conn := d.engineConn()
 	if conn == nil {
 		return hostipc.ComputerActResult{}, nil, computerErr("unavailable", "engine_unavailable", "no engine connection")

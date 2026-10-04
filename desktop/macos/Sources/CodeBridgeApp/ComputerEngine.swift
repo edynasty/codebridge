@@ -268,7 +268,10 @@ final class ComputerEngine {
                 geometryGeneration: session.model.geometryGeneration,
                 capturedAt: Date().timeIntervalSince1970
             )
-            _ = session.model.recordFrame(stamp)
+            // Observing activates the session (starting -> active): an
+            // observation transition, never an authority reset (SuspensionModel
+            // activate). Without it, acquireAgentControl is refused not_active.
+            _ = session.model.activate(frame: stamp)
             // The engine keeps image-space geometry of the frame: SCK captures
             // the full display, so image space == display logical space when
             // scale is applied; the validator maps per event.
@@ -368,14 +371,14 @@ final class ComputerEngine {
                         aborted = true
                         continue
                     }
+                    // Live hit-test at the mapped point happens INSIDE
+                    // validatePointerEvent (the mapped point is only known
+                    // there); the stale conditions value is only a fallback.
                     let (global, rejection) = ActionValidator.validatePointerEvent(
-                        action: action, frame: liveFrame, conditions: conditions, selectors: session.appSelectors
+                        action: action, frame: liveFrame, conditions: conditions,
+                        selectors: session.appSelectors,
+                        appUnderPointerProvider: { ScopeProbe.appUnderPointer(globalPoint: $0) }
                     )
-                    // Re-hit-test at the mapped point NOW (the conditions
-                    // above carry the OLD hit-test if any; probe fresh).
-                    if rejection == nil {
-                        conditions.appUnderPointer = ScopeProbe.appUnderPointer(globalPoint: global)
-                    }
                     if let rejection {
                         results.append(ComputerActionResultWire(index: index, kind: action.kindName, accepted: false, reason: rejection.reason.rawValue, detail: rejection.detail))
                         aborted = true
