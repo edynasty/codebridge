@@ -1,6 +1,6 @@
 # CodeBridge V2 Architecture
 
-Status: **ARCHITECTURE FROZEN — 2026-10-02; amended 2026-10-03 (F2 external-daemon install) and 2026-10-04 (Computer state reporting, two-class input trust; Phase 1 LOCAL engine implemented; execution model F18/F19 — background/interactive channels and the background browser, see [execution model review](reviews/2026-10-04-execution-model-review.md)). Phase 0 local gates PASS; external gates BLOCKED; Phase 1 LOCAL ENGINE IMPLEMENTED — observe blocked on a human-only Screen Recording grant, see [Phase 1 engine evidence](evidence/phase1-local-engine-20261004.json).**
+Status: **ARCHITECTURE FROZEN — 2026-10-02; amended 2026-10-03 (F2 external-daemon install) and 2026-10-04 (Computer state reporting, two-class input trust; Phase 1 LOCAL engine implemented; execution model F18/F19 — background/interactive channels and the background browser, see [execution model review](reviews/2026-10-04-execution-model-review.md)). Phase 0 local gates PASS; external gates BLOCKED; Phase 1 LOCAL live acceptance PASS (observe -> one harmless move -> re-observe, 2026-10-04, [acceptance evidence](evidence/phase1-live-acceptance-20261004.json)).**
 
 Code baseline: `d251a3c Build durable runtime and harness session foundation`. Document baseline: `8bcc5ba Define CodeBridge V2 architecture and migration plan`.
 
