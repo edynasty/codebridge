@@ -1,0 +1,259 @@
+{
+  "schema": "codebridge.browser_spike.harness.v1",
+  "candidate": "cft_resigned",
+  "binary": "/Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/cft-resigned/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+  "argv": [
+    "/Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/browser-spike-harness",
+    "harness",
+    "--json"
+  ],
+  "pid": 71684,
+  "ppid": 62469,
+  "uid": 501,
+  "ppid_chain": [
+    "71684 62469 /Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/browser-spike-harness",
+    "62469     1 /Users/tangxingpeng/Library/Application Support/CodeBridge/bin/codebridged"
+  ],
+  "started_at": "2026-10-06T13:59:19.109071Z",
+  "steps": [
+    {
+      "name": "headless_l1",
+      "ok": false,
+      "err": "set cookie headless: cdp error -1: pipe read: EOF",
+      "started_at": "2026-10-06T13:59:19.120287Z",
+      "ended_at": "2026-10-06T13:59:26.30239Z",
+      "data": {
+        "engine": {
+          "extra_flags": null,
+          "get_version": {
+            "jsVersion": "15.4.80.19",
+            "product": "Chrome/154.0.8037.92",
+            "protocolVersion": "1.3",
+            "revision": "@334b65d254ccc35df4fca82706d1753227b01039",
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/154.0.0.0 Safari/537.36"
+          },
+          "headless": true,
+          "pid": 71688,
+          "ppid": 71688,
+          "process": {
+            "child_count": 1,
+            "ps": "71688 71684 /Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/cft-resigned/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing --headless=new --remote-debugging-pipe --user-data-dir=/Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/results/cft_resigned-20261006T135919Z/profile --no-first-run --no-default-browser-check --disable-background-timer-throttling --disable-extensions about:blank"
+          },
+          "started_at": "2026-10-06T13:59:19.120288Z"
+        },
+        "window": {
+          "bounds": {
+            "height": 556,
+            "left": 22,
+            "top": 22,
+            "width": 756,
+            "windowState": "normal"
+          },
+          "windowId": 1326318470
+        }
+      }
+    },
+    {
+      "name": "cookies_after_l1",
+      "ok": false,
+      "err": "cookies db: stat /Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/results/cft_resigned-20261006T135919Z/profile/Default/Cookies: no such file or directory",
+      "started_at": "2026-10-06T13:59:26.302392Z",
+      "ended_at": "2026-10-06T13:59:26.302433Z"
+    },
+    {
+      "name": "headed_h1",
+      "ok": false,
+      "err": "cdp error -1: pipe read: EOF",
+      "started_at": "2026-10-06T13:59:26.302435Z",
+      "ended_at": "2026-10-06T13:59:28.647864Z",
+      "data": {
+        "cookies_present": null,
+        "engine": {
+          "extra_flags": null,
+          "get_version": {
+            "jsVersion": "15.4.80.19",
+            "product": "Chrome/154.0.8037.92",
+            "protocolVersion": "1.3",
+            "revision": "@334b65d254ccc35df4fca82706d1753227b01039",
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36"
+          },
+          "headless": false,
+          "pid": 71829,
+          "ppid": 71829,
+          "process": {
+            "child_count": 0,
+            "ps": "71829 71684 /Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/cft-resigned/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing --remote-debugging-pipe --user-data-dir=/Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/results/cft_resigned-20261006T135919Z/profile --no-first-run --no-default-browser-check --disable-background-timer-throttling --disable-extensions about:blank"
+          },
+          "started_at": "2026-10-06T13:59:26.302435Z"
+        },
+        "window": {
+          "bounds": {
+            "height": 1023,
+            "left": 22,
+            "top": 61,
+            "width": 1200,
+            "windowState": "normal"
+          },
+          "windowId": 1140297136
+        }
+      }
+    },
+    {
+      "name": "cookies_after_h1",
+      "ok": false,
+      "err": "cookies db: stat /Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/results/cft_resigned-20261006T135919Z/profile/Default/Cookies: no such file or directory",
+      "started_at": "2026-10-06T13:59:28.647955Z",
+      "ended_at": "2026-10-06T13:59:28.647968Z"
+    },
+    {
+      "name": "headless_l2",
+      "ok": true,
+      "started_at": "2026-10-06T13:59:28.647968Z",
+      "ended_at": "2026-10-06T13:59:51.23091Z",
+      "data": {
+        "close": {
+          "browser_close_err": "pipe write: write |1: broken pipe",
+          "ended_at": "2026-10-06T13:59:51.23036Z",
+          "exit_err": "signal: trace/BPT trap",
+          "exited": true,
+          "singleton_files_after_exit": [
+            "SingletonLock",
+            "SingletonSocket",
+            "SingletonCookie"
+          ],
+          "started_at": "2026-10-06T13:59:51.229776Z"
+        },
+        "cookies_present": null,
+        "engine": {
+          "extra_flags": null,
+          "get_version": {
+            "jsVersion": "15.4.80.19",
+            "product": "Chrome/154.0.8037.92",
+            "protocolVersion": "1.3",
+            "revision": "@334b65d254ccc35df4fca82706d1753227b01039",
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/154.0.0.0 Safari/537.36"
+          },
+          "headless": true,
+          "pid": 71890,
+          "ppid": 71890,
+          "process": {
+            "child_count": 0,
+            "ps": "71890 71684 /Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/cft-resigned/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing --headless=new --remote-debugging-pipe --user-data-dir=/Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/results/cft_resigned-20261006T135919Z/profile --no-first-run --no-default-browser-check --disable-background-timer-throttling --disable-extensions about:blank"
+          },
+          "started_at": "2026-10-06T13:59:28.647968Z"
+        },
+        "fixture_nav": null,
+        "localStorage_from_headed": null
+      }
+    },
+    {
+      "name": "singleton",
+      "ok": true,
+      "started_at": "2026-10-06T13:59:51.230929Z",
+      "ended_at": "2026-10-06T13:59:59.355973Z",
+      "data": {
+        "close": {
+          "browser_close_err": "pipe write: write |1: broken pipe",
+          "ended_at": "2026-10-06T13:59:59.355949Z",
+          "exit_err": "signal: trace/BPT trap",
+          "exited": true,
+          "singleton_files_after_exit": [
+            "SingletonLock",
+            "SingletonSocket",
+            "SingletonCookie"
+          ],
+          "started_at": "2026-10-06T13:59:59.355932Z"
+        },
+        "engine1": {
+          "extra_flags": null,
+          "get_version": {
+            "jsVersion": "15.4.80.19",
+            "product": "Chrome/154.0.8037.92",
+            "protocolVersion": "1.3",
+            "revision": "@334b65d254ccc35df4fca82706d1753227b01039",
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/154.0.0.0 Safari/537.36"
+          },
+          "headless": true,
+          "pid": 72202,
+          "ppid": 72202,
+          "process": {
+            "child_count": 0,
+            "ps": "72202 71684 /Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/cft-resigned/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing --headless=new --remote-debugging-pipe --user-data-dir=/Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/results/cft_resigned-20261006T135919Z/profile --no-first-run --no-default-browser-check --disable-background-timer-throttling --disable-extensions about:blank"
+          },
+          "started_at": "2026-10-06T13:59:51.231408Z"
+        },
+        "engine1_health_err": "pipe write: write |1: broken pipe",
+        "engine1_still_healthy": false,
+        "second": {
+          "after_ms": 3481,
+          "exit_err": "signal: trace/BPT trap",
+          "exited": true,
+          "pid": 72281,
+          "singleton_files": [
+            "SingletonLock",
+            "SingletonSocket",
+            "SingletonCookie"
+          ]
+        },
+        "user_chrome_running": [
+          "774"
+        ]
+      }
+    },
+    {
+      "name": "denyflag_l3",
+      "ok": true,
+      "started_at": "2026-10-06T13:59:59.355978Z",
+      "ended_at": "2026-10-06T14:00:23.313944Z",
+      "data": {
+        "close": {
+          "browser_close_err": "pipe write: write |1: broken pipe",
+          "ended_at": "2026-10-06T14:00:23.313839Z",
+          "exit_err": "signal: trace/BPT trap",
+          "exited": true,
+          "singleton_files_after_exit": [
+            "SingletonLock",
+            "SingletonSocket",
+            "SingletonCookie"
+          ],
+          "started_at": "2026-10-06T14:00:23.313788Z"
+        },
+        "engine": {
+          "extra_flags": [
+            "--deny-permission-prompts"
+          ],
+          "get_version": {
+            "jsVersion": "15.4.80.19",
+            "product": "Chrome/154.0.8037.92",
+            "protocolVersion": "1.3",
+            "revision": "@334b65d254ccc35df4fca82706d1753227b01039",
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/154.0.0.0 Safari/537.36"
+          },
+          "headless": true,
+          "pid": 72352,
+          "ppid": 72352,
+          "process": {
+            "child_count": 0,
+            "ps": "72352 71684 /Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/cft-resigned/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing --headless=new --remote-debugging-pipe --user-data-dir=/Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/results/cft_resigned-20261006T135919Z/profile --no-first-run --no-default-browser-check --disable-background-timer-throttling --disable-extensions --deny-permission-prompts about:blank"
+          },
+          "started_at": "2026-10-06T13:59:59.355983Z"
+        },
+        "permissions_denyflag": {
+          "geolocation": {
+            "eval_err": "pipe write: write |1: broken pipe"
+          },
+          "getDisplayMedia": {
+            "eval_err": "pipe write: write |1: broken pipe"
+          },
+          "getUserMedia": {
+            "eval_err": "pipe write: write |1: broken pipe"
+          },
+          "notifications": {
+            "eval_err": "pipe write: write |1: broken pipe"
+          }
+        }
+      }
+    }
+  ],
+  "run_dir": "/Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/results/cft_resigned-20261006T135919Z"
+}

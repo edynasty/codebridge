@@ -1,0 +1,105 @@
+{
+  "schema": "codebridge.browser_spike.evidence.v1",
+  "date": "2026-10-06",
+  "baseline_commit": "dbb22b7",
+  "kind": "pre_implementation_empirical_spike_not_production_acceptance",
+  "goal": "Close the two Phase 1.6 blockers: (1) headed managed-browser TCC/Keychain/Local Network behavior; (2) production managed-browser build strategy.",
+  "topology": {
+    "daemon": "production external launchd-owned codebridged, ~/Library/Application Support/CodeBridge/bin/codebridged, PPID 1, Team HXAV5ALQQG, macOS 27.0 (26A428)",
+    "harness": "standalone Go harness spawned through the daemon's fixed Phase0 probe path (CODEBRIDGE_PHASE0_PROBE plist env, argv [harness --json]), signed with the same production identity; Chrome engines are therefore true children of the production daemon",
+    "profiles": "disposable dirs under desktop/macos/build/browser-spike/results/<candidate>-<ts>/profile; the user's daily Chrome profile was never read, mounted or modified",
+    "log_capture": "unified log stream, subsystem com.apple.TCC OR securityd OR LocalNetwork/networkextension, covering all run windows"
+  },
+  "candidates": {
+    "A_user_chrome": {
+      "binary": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+      "version": "Chrome/154.0.8037.98 (Info.plist 154.0.8037.98, revision @b859317bf11f6be47f9b7799ec690a0a42a1fb33)",
+      "signing": "Developer ID Application: Google LLC (EQHXZ8M8AV); identifier com.google.Chrome; strict deep verify PASS",
+      "updater": "AUTO-UPDATES: com.google.GoogleUpdater.wake + com.google.keystone.{agent,xpcservice} LaunchAgents present on this host; a qualified build range can be changed under the daemon without any CodeBridge action",
+      "oscrpyt_item": "login-keychain item 'Chrome Safe Storage' (pre-existing; attribute-only queries, secret never read by the spike)"
+    },
+    "B1_cft_adhoc": {
+      "binary": "desktop/macos/build/browser-spike/chrome-mac-arm64/Google Chrome for Testing.app (Chrome for Testing 154.0.8037.92, downloaded from googlechromelabs known-good-versions)",
+      "signing": "AD-HOC linker-signed only: executable CDHash 786f68a40c90e05fd3bb2cd5055d2022ec4ab7e5, TeamIdentifier 'not set'; outer bundle FAILS codesign --verify --strict ('code has no resources but signature indicates they must be present')",
+      "updater": "NO auto-updater inside the bundle (no Keystone/GoogleUpdater components); version fully controlled by the operator",
+      "oscrpyt_item": "login-keychain item 'Chromium Safe Storage' (acct 'Chromium'), created eagerly at first profile startup (observed creation 2026-10-06T13:42:18Z by the first-ever CfT launch, before any cookie was written)"
+    },
+    "B2_cft_resigned": {
+      "binary": "copy of B1 re-signed with the production identity: identifier com.google.chrome.for.testing, Team HXAV5ALQQG, hardened runtime",
+      "nested_code_lesson": "codesign --deep re-sign alone is INSUFFICIENT: first run crashed every engine at first real use with EXC_BREAKPOINT (SIGTRAP) and helper dyld abort 'mapping process and mapped file (non-platform) have different Team IDs' for Libraries/libaperitif.dylib (ad-hoc leftover inside the framework). Re-signing the nested Libraries dylibs plus the helpers fixed it; strict deep verify then PASS. Any CodeBridge-controlled Chromium bundle must re-sign EVERY nested code item or ship a build signed coherently.",
+      "fresh_renamed_variant": "a renamed/re-signed variant (com.codebridge.chromium, name CodeBridge Chromium) launches but still reads/writes the SAME keychain item 'Chromium Safe Storage': the OSCrypt service name is compiled from the product name (Chromium), not the bundle id. Renaming does not create keychain separation."
+    }
+  },
+  "observed_results": {
+    "cookie_and_profile_continuity": {
+      "candidates": ["A_user_chrome", "B1_cft_adhoc", "B2_cft_resigned"],
+      "result": "PASS both directions on the SAME managed profile and SAME binary: headless set -> headed read -> headed set -> headless relaunch read. localStorage markers likewise persisted across modes. Cookies v10-encrypted, is_persistent=1, NOT decryptable with the public mock key in all runs (real login-keychain OSCrypt key). Evidence: run-*.json steps headless_l1/headed_h1/headless_l2 and run-persistence-always-allow.json (headed_then_headless + headless_after_headed)."
+    },
+    "singleton_forwarding": {
+      "result": "Managed launches with a dedicated --user-data-dir never forwarded into the running user Chrome (user Chrome pids alive during every run). Second launch against a profile held by a live engine exits within 0.3-3.5 s (exit status 21 for healthy Chrome; SIGTRAP for the broken-signature build) and the first engine stays healthy (Browser.getVersion still answers). Clean Browser.close leaves NO Singleton* files; crashed engines leave SingletonLock/Socket/Cookie behind (stale-lock detection is meaningful)."
+    },
+    "permission_prompts": {
+      "result": "getUserMedia, geolocation, notifications, geolocation denied with NO visible prompt in BOTH modes for all working candidates (Chrome quiet-UI auto-denies on low-engagement origins). CDP Browser.setPermission(setting=denied) is accepted for camera, microphone, geolocation, notifications, display-capture (NOT 'display_capture' - invalid descriptor). --deny-permission-prompts is accepted and also denies. CAVEAT: getDisplayMedia HANGS (promise pending >6 s) even after display-capture denial, while Chrome polls kTCCServiceScreenCapture preflight ~1 Hz; screen capture denial cannot rely on Browser.setPermission and must be refused at the engine surface."
+    },
+    "tcc_observations": {
+      "daemon_child_attribution": "All TCC requests from daemon-child Chrome engines carry requesting=<browser bundle>, responsible=codebridged, and AUTHREQ_SUBJECT=the codebridged path. Camera preflight returned authValue=1 (Unknown) and Microphone authValue=2 for BOTH user-Chrome and CfT engines, i.e. identical host-level state with no candidate-specific inheritance; the requesting-process identifier drives prompts.",
+      "daemon_computer_tcc": "At 21:48/21:54/22:25 the daemon's fresh passive preflights (CGPreflightScreenCaptureAccess/AXIsProcessTrusted/CGPreflightListenEvent) were all NOT granted, so probes ran (DAEMON_COMPUTER_TCC_MUST_BE_NONE held). At the 22:42 restart the daemon's own ScreenCapture preflight returned authValue=2 (granted) - see contamination_incident."
+    },
+    "keychain_oscrpyt": {
+      "A_user_chrome": "NO prompt, ever, in any launch mode: the managed launch is the same DR as the item creator (Google Chrome / 'Chrome Safe Storage'). Silent background use.",
+      "B1_cft_adhoc": "NO prompt across headless/headed/relaunches while the SAME unmodified bundle path+CDHash is used (the creator's ACL entry is cdhash+path bound). Cross-instance (shell-created item read by daemon-child instance) also silent.",
+      "B2_cft_resigned": "PROMPTS as follows (the decisive experiment): (1) every distinct process instance prompts once for action:24 (Safe Storage secret read) under a plain 'Allow'; one-time Allow does NOT persist. (2) a second, distinct prompt appears for action:65538 (XARA team-id validation, 'user approved XARA access for teamid:HXAV5ALQQG') - ONE 'Always Allow' there persists across processes AND daemon restarts. (3) 'Always Allow' for action:24 writes the app's Designated Requirement into the item ACL; afterwards same-build relaunches AND a daemon restart are prompt-free with ZERO securityd activity (7.6 s silent run). (4) an in-place re-sign with a changed signature (new identifier/CDHash, same path - a browser-update simulation) makes the prompt RETURN and requires ONE new human 'Always Allow'.",
+      "conclusion": "A dedicated bundle needs a one-time local human Keychain provisioning (2 prompts the first time: XARA team-id + item secret); afterwards all background/headless/headed launches of the SAME qualified build identity are prompt-free, deterministic across daemon restarts; every browser update that changes the code signature requires exactly one new local approval. --use-mock-keychain remains a documented fallback only: it protects profile data at rest by file permissions alone."
+    },
+    "local_network": {
+      "result": "Proxy exceptions route 192.168.0.0/16 direct (scutil). LAN fixture http://192.168.0.105:<port>/ (host's own LAN address) loaded in BOTH headless and headed for both working candidates. Router target http://192.168.0.2/ returned ERR_EMPTY_RESPONSE from every mode (router-side port 80 behavior), not a Chrome-side block. No Local Network privacy prompt appeared in any log window; no com.apple.networkextension/LocalNetwork denial events for the browser processes. Classification: LAN BrowserSites work in both modes on this host today; the LN prompt path was NOT exercisable because no fresh-subject LAN block was observed (user Chrome holds LN from daily use; CfT connected to the LAN fixture directly)."
+    },
+    "version_qualification": {
+      "A_user_chrome": "Browser.getVersion answers Chrome/154.0.8037.98 over the pipe, but live GoogleUpdater/Keystone agents make the installed version mutable without CodeBridge action; a per-profile qualified build range fails closed on every auto-update until requalification (design §3.1/§8 already requires this; empirically the update mechanism is PRESENT and active).",
+      "B_cft": "Pinned version 154.0.8037.92, no updater; qualification basis = codesign DR (B2) or executable CDHash (B1) + Browser.getVersion product/revision per launch, both proven over the pipe."
+    }
+  },
+  "contamination_incident": {
+    "what": "Between the last passing fresh guard check (22:25:50, cft r2 probe) and the daemon restart (22:42:24), the daemon path's kTCCServiceScreenCapture state changed from not-granted to Allowed; the restarted daemon's own CGPreflightScreenCaptureAccess then returned true and the DAEMON_COMPUTER_TCC_MUST_BE_NONE guard failed closed (ctl probe refused with host_permission_conflict; health degraded).",
+    "log_evidence": "Only two TCCAccessSetInternal writes appear in the whole capture, both during the user_chrome permission-probe window (21:48:42 via universalAccessAuthWarn pid 5669, 21:49:51 via pid 64245); no grant write is visible in the 22:25-22:42 flip window, so the exact write is not conclusively attributed. The state change coincided with interactive OS security dialogs during the spike (user handling keychain/permission prompts while GUI-visible browser windows existed).",
+    "significance": "This is exactly the F2 contamination class the design prohibits: GUI-visible prompts around managed-browser permission probes can mutate the daemon's own TCC posture. The guard detected it and failed closed as designed; no tccutil reset was run; the user must remove the daemon's Screen Recording grant in System Settings to restore full daemon operation."
+  },
+  "production_browser_decision": {
+    "decision": "DEDICATED CodeBridge-CONTROLLED CHROMIUM BUNDLE, SIGNED WITH THE PRODUCTION SIGNING IDENTITY (B2 pattern), NOT the user-installed auto-updating Chrome.",
+    "reasons": [
+      "User Chrome shares the login-keychain Safe Storage key and LaunchServices/TCC identity with the user's daily browser (same DR, same 'Chrome Safe Storage' item); the managed trust domain would not be separable from daily browsing.",
+      "User Chrome auto-updates (live Keystone/GoogleUpdater agents observed), so qualified-build enforcement would fail closed on an uncontrolled schedule; CfT-style pinned builds are operator-controlled and have no updater.",
+      "B2 gives a verifiable DR anchored to the CodeBridge identity (identifier + Team + anchor apple generic), enabling the §3.1 launch-time signature check; B1's ad-hoc CDHash pinning also works but leaves the outer bundle unverifiable by strict codesign.",
+      "Keychain: one-time local human provisioning (Always Allow x2 on first launch of a qualified build: XARA team-id + item secret) yields deterministic prompt-free background/headless/headed operation across daemon restarts; each signed update requires exactly one new local approval. This satisfies the §9 F2 no-prompt gate AFTER provisioning and makes 'first launch of a new build identity' an explicit local human step instead of a background prompt."
+    ],
+    "requirements_for_implementation": [
+      "Ship the bundle with ALL nested code (framework, helpers, Libraries dylibs) signed coherently with the production identity; a partial re-sign crashes at first use (observed).",
+      "Enforce per-launch: DR verification + Browser.getVersion product/revision against the profile's qualified build range; fail closed on mismatch (already design §3.1).",
+      "Treat screen capture as refused at the engine surface (getDisplayMedia hangs even under CDP denial); do not rely on Browser.setPermission for display-capture.",
+      "Keychain provisioning step is local_ui, human, once per qualified build identity; mock-keychain mode stays a documented non-production fallback.",
+      "OSCrypt item for the dedicated bundle remains 'Chromium Safe Storage' regardless of bundle renaming (compiled product name): the item is shared by ANY Chromium-brand build on the host; per-profile isolation still comes from distinct user-data-dirs, and the ACL grants only key readability, not cross-profile data."
+    ]
+  },
+  "release_gate_impact": {
+    "A16": "headed->close->headless cookie continuity: PROVEN for both candidates (synthetic persistent cookies; no real account used).",
+    "A17": "no background OS prompt: PROVEN for A and B1 (no prompts at all) and for B2 after one-time provisioning; the FIRST launch of a new dedicated build identity needs 2 local approvals (XARA + item secret) - the design's 'no background Keychain prompt' must be scoped to post-provisioning launches.",
+    "guard": "DAEMON_COMPUTER_TCC_MUST_BE_NONE enforcement observed working live (fail-closed on detected ScreenCapture grant).",
+    "not_proven": "real-account login, actual OAuth flows, CfT Local Network fresh-subject prompt, locked-keychain behavior, browser auto-update mid-profile (classified analytically for the rejected candidate A)."
+  },
+  "artifacts": {
+    "log": "log-extract-tcc-keychain.jsonl (windowed compact unified-log extract; full 78 MB stream kept out of the repo)",
+    "runs": [
+      "run-user-chrome-daemon-child.json",
+      "run-cft-adhoc-daemon-child.json",
+      "run-cft-resigned-r1-crash.json",
+      "run-cft-resigned-r2-daemon-child.json",
+      "run-fresh-bundle-renamed.json",
+      "run-persistence-always-allow.json",
+      "run-persistence-post-restart-prompted.json",
+      "run-persistence-post-restart-silent.json",
+      "run-persistence-after-resign-update.json"
+    ],
+    "harness": "throwaway Go harnesses (matrix + persistence) under desktop/macos/build/browser-spike/ (gitignored); method recorded here, not committed as production code"
+  },
+  "cleanup": "log streams stopped; daemon plist restored to the original probe binary and restarted; disposable profiles remain only under the gitignored build dir; no tccutil reset performed; user's daily Chrome profile untouched."
+}

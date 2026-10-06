@@ -1,0 +1,218 @@
+{
+  "schema": "codebridge.browser_spike.harness.v1",
+  "candidate": "cb_chromium_fresh",
+  "binary": "/Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/cft-dedicated-fresh/CodeBridge Chromium.app/Contents/MacOS/CodeBridge Chromium",
+  "argv": [
+    "./browser-spike-harness",
+    "harness",
+    "--json"
+  ],
+  "pid": 1563,
+  "ppid": 91669,
+  "uid": 501,
+  "ppid_chain": [
+    "1563 91669 ./browser-spike-harness",
+    "91669 86850 bun",
+    "86850 61836 /opt/homebrew/bin/zsh",
+    "61836 61405 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper",
+    "61405     1 /Applications/Visual Studio Code.app/Contents/MacOS/Code"
+  ],
+  "started_at": "2026-10-06T14:32:25.723778Z",
+  "steps": [
+    {
+      "name": "headless_l1",
+      "ok": false,
+      "err": "set cookie headless: context deadline exceeded",
+      "started_at": "2026-10-06T14:32:25.752101Z",
+      "ended_at": "2026-10-06T14:32:57.011173Z",
+      "data": {
+        "engine": {
+          "extra_flags": null,
+          "get_version": {
+            "jsVersion": "15.4.80.19",
+            "product": "Chrome/154.0.8037.92",
+            "protocolVersion": "1.3",
+            "revision": "@334b65d254ccc35df4fca82706d1753227b01039",
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/154.0.0.0 Safari/537.36"
+          },
+          "headless": true,
+          "pid": 1569,
+          "ppid": 1569,
+          "process": {
+            "child_count": 6,
+            "ps": "1569  1563 /Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/cft-dedicated-fresh/CodeBridge Chromium.app/Contents/MacOS/CodeBridge Chromium --headless=new --remote-debugging-pipe --user-data-dir=/Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/results/cb_chromium_fresh-20261006T143225Z/profile --no-first-run --no-default-browser-check --disable-background-timer-throttling --disable-extensions about:blank"
+          },
+          "started_at": "2026-10-06T14:32:25.752102Z"
+        },
+        "window": {
+          "bounds": {
+            "height": 556,
+            "left": 22,
+            "top": 22,
+            "width": 756,
+            "windowState": "normal"
+          },
+          "windowId": 1603095057
+        }
+      }
+    },
+    {
+      "name": "cookies_after_l1",
+      "ok": false,
+      "err": "cookies db: stat /Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/results/cb_chromium_fresh-20261006T143225Z/profile/Default/Cookies: no such file or directory",
+      "started_at": "2026-10-06T14:33:07.549471Z",
+      "ended_at": "2026-10-06T14:33:07.549501Z"
+    },
+    {
+      "name": "headed_h1",
+      "ok": false,
+      "err": "read cookies headed: context deadline exceeded",
+      "started_at": "2026-10-06T14:33:07.549503Z",
+      "ended_at": "2026-10-06T14:33:39.950806Z",
+      "data": {
+        "engine": {
+          "extra_flags": null,
+          "get_version": {
+            "jsVersion": "15.4.80.19",
+            "product": "Chrome/154.0.8037.92",
+            "protocolVersion": "1.3",
+            "revision": "@334b65d254ccc35df4fca82706d1753227b01039",
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36"
+          },
+          "headless": false,
+          "pid": 2146,
+          "ppid": 2146,
+          "process": {
+            "child_count": 4,
+            "ps": "2146  1563 /Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/cft-dedicated-fresh/CodeBridge Chromium.app/Contents/MacOS/CodeBridge Chromium --remote-debugging-pipe --user-data-dir=/Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/results/cb_chromium_fresh-20261006T143225Z/profile --no-first-run --no-default-browser-check --disable-background-timer-throttling --disable-extensions about:blank"
+          },
+          "started_at": "2026-10-06T14:33:07.549503Z"
+        },
+        "window": {
+          "bounds": {
+            "height": 375,
+            "left": 0,
+            "top": 732,
+            "width": 500,
+            "windowState": "normal"
+          },
+          "windowId": 1603095118
+        }
+      }
+    },
+    {
+      "name": "cookies_after_h1",
+      "ok": false,
+      "err": "cookies db: stat /Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/results/cb_chromium_fresh-20261006T143225Z/profile/Default/Cookies: no such file or directory",
+      "started_at": "2026-10-06T14:33:50.582195Z",
+      "ended_at": "2026-10-06T14:33:50.582245Z"
+    },
+    {
+      "name": "headless_l2",
+      "ok": false,
+      "err": "read cookies headless relaunch: context deadline exceeded",
+      "started_at": "2026-10-06T14:33:50.582258Z",
+      "ended_at": "2026-10-06T14:34:22.83363Z",
+      "data": {
+        "engine": {
+          "extra_flags": null,
+          "get_version": {
+            "jsVersion": "15.4.80.19",
+            "product": "Chrome/154.0.8037.92",
+            "protocolVersion": "1.3",
+            "revision": "@334b65d254ccc35df4fca82706d1753227b01039",
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/154.0.0.0 Safari/537.36"
+          },
+          "headless": true,
+          "pid": 2812,
+          "ppid": 2812,
+          "process": {
+            "child_count": 4,
+            "ps": "2812  1563 /Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/cft-dedicated-fresh/CodeBridge Chromium.app/Contents/MacOS/CodeBridge Chromium --headless=new --remote-debugging-pipe --user-data-dir=/Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/results/cb_chromium_fresh-20261006T143225Z/profile --no-first-run --no-default-browser-check --disable-background-timer-throttling --disable-extensions about:blank"
+          },
+          "started_at": "2026-10-06T14:33:50.582259Z"
+        }
+      }
+    },
+    {
+      "name": "singleton",
+      "ok": true,
+      "started_at": "2026-10-06T14:34:33.712616Z",
+      "ended_at": "2026-10-06T14:34:46.299171Z",
+      "data": {
+        "close": {
+          "browser_close_err": "",
+          "ended_at": "2026-10-06T14:34:46.299108Z",
+          "exit_err": "exit status 2",
+          "exited": true,
+          "singleton_files_after_exit": null,
+          "started_at": "2026-10-06T14:34:35.627843Z"
+        },
+        "engine1": {
+          "extra_flags": null,
+          "get_version": {
+            "jsVersion": "15.4.80.19",
+            "product": "Chrome/154.0.8037.92",
+            "protocolVersion": "1.3",
+            "revision": "@334b65d254ccc35df4fca82706d1753227b01039",
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/154.0.0.0 Safari/537.36"
+          },
+          "headless": true,
+          "pid": 3434,
+          "ppid": 3434,
+          "process": {
+            "child_count": 4,
+            "ps": "3434  1563 /Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/cft-dedicated-fresh/CodeBridge Chromium.app/Contents/MacOS/CodeBridge Chromium --headless=new --remote-debugging-pipe --user-data-dir=/Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/results/cb_chromium_fresh-20261006T143225Z/profile --no-first-run --no-default-browser-check --disable-background-timer-throttling --disable-extensions about:blank"
+          },
+          "started_at": "2026-10-06T14:34:33.712622Z"
+        },
+        "engine1_health_err": "",
+        "engine1_still_healthy": true,
+        "second": {
+          "after_ms": 582,
+          "exit_err": "exit status 21",
+          "exited": true,
+          "pid": 3461,
+          "singleton_files": [
+            "SingletonLock",
+            "SingletonSocket",
+            "SingletonCookie"
+          ]
+        },
+        "user_chrome_running": [
+          "774"
+        ]
+      }
+    },
+    {
+      "name": "denyflag_l3",
+      "ok": false,
+      "err": "context deadline exceeded",
+      "started_at": "2026-10-06T14:34:46.299181Z",
+      "ended_at": "2026-10-06T14:35:17.999307Z",
+      "data": {
+        "engine": {
+          "extra_flags": [
+            "--deny-permission-prompts"
+          ],
+          "get_version": {
+            "jsVersion": "15.4.80.19",
+            "product": "Chrome/154.0.8037.92",
+            "protocolVersion": "1.3",
+            "revision": "@334b65d254ccc35df4fca82706d1753227b01039",
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/154.0.0.0 Safari/537.36"
+          },
+          "headless": true,
+          "pid": 3662,
+          "ppid": 3662,
+          "process": {
+            "child_count": 4,
+            "ps": "3662  1563 /Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/cft-dedicated-fresh/CodeBridge Chromium.app/Contents/MacOS/CodeBridge Chromium --headless=new --remote-debugging-pipe --user-data-dir=/Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/results/cb_chromium_fresh-20261006T143225Z/profile --no-first-run --no-default-browser-check --disable-background-timer-throttling --disable-extensions --deny-permission-prompts about:blank"
+          },
+          "started_at": "2026-10-06T14:34:46.299181Z"
+        }
+      }
+    }
+  ],
+  "run_dir": "/Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/results/cb_chromium_fresh-20261006T143225Z"
+}

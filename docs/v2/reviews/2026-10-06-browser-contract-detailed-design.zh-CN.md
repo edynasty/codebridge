@@ -178,7 +178,7 @@ BrowserProfile 是 resource，BrowserSession 是 capability session，均不是 
 
 一个 nonterminal session 独占一个 profile，覆盖 starting/active/auth_required/login/closing，即使 handoff 期间 engine 停止也不释放。同时以 store 原子唯一 reservation 与 Chromium lock 约束。profile busy 返回 invalid_state/profile_busy，不创建第二 engine；绝不盲目删除 Chromium lock file。持久身份 grant 不意味着并发共享或访问其他 session。每次 launch 前探测 Chromium profile lock；存在活跃持有者时 profile 为 unavailable。Chrome 的 process-singleton 转发到既有实例属于 launch 失败，绝不视为已启动 engine。
 
-每个 profile 在创建时记录 browser identity（bundle id、签名 Team ID、合格 build 范围）与 OSCrypt key mode；该 profile 的每次 headless 与 headed launch 使用相同 identity、key mode 与加固 launch 基线。[实测](../evidence/browser-oscrypt-keymode-spike-20261006.json)：Chrome 154 `--headless=new` 在当前 flag 下用非 mock key 加密 cookie（推断：该 bundle 的 login-Keychain Safe Storage item，与用户日常 Chrome 共用），`--use-mock-keychain` 则使用公开 mock key；混用模式会使人工 login 写入的 cookie 在 headless 中不可读。因此 engine launch 属于 background Keychain 使用，适用 §7 同一 no-prompt gate；mock mode 只能靠文件权限保护静态 profile 数据。每次 launch 前 daemon 重新应用并校验 human 在 headed login 中可能修改的加固基线（extension、浏览器 password manager/autofill 关闭、无 session restore、阻止 third-party cookie、拒绝 download/permission）；无法纠正的漂移使 profile 为 unavailable；headless launch 绝不恢复 tab，也不在 §3.1 gate 就绪前发出请求。
+每个 profile 在创建时记录 browser identity（bundle id、签名 Team ID、合格 build 范围）与 OSCrypt key mode；该 profile 的每次 headless 与 headed launch 使用相同 identity、key mode 与加固 launch 基线。[实测](../evidence/browser-oscrypt-keymode-spike-20261006.json)：Chrome 154 `--headless=new` 在当前 flag 下用非 mock key 加密 cookie（推断：该 bundle 的 login-Keychain Safe Storage item，与用户日常 Chrome 共用），`--use-mock-keychain` 则使用公开 mock key；混用模式会使人工 login 写入的 cookie 在 headless 中不可读。因此 engine launch 属于 background Keychain 使用，适用 §7 同一 no-prompt gate；mock mode 只能靠文件权限保护静态 profile 数据。[2026-10-06 生产拓扑 spike 实测](../evidence/browser-spike-20261006/README.md)：生产 engine 使用**CodeBridge 自有、以生产签名身份签名的专用 Chromium bundle**，绝不使用用户自动更新的 Chrome（与其共用 Safe Storage key 与 LaunchServices identity；实测存在活跃 Keystone/GoogleUpdater agent）。专用 bundle 需要**按合格 build identity 的一次性本地人工 Keychain 授权**：首次启动出现两次提示（XARA team-id 校验与 Safe Storage item 密钥，各选一次 Always Allow）；此后同一签名的全部 background/headless/headed 启动跨 daemon 重启均无提示；每次改变代码签名的浏览器更新恰好需要一次新的本地授权——这是显式 local_ui 步骤，绝不由 background 发起。bundle 必须整体（framework、helper、Libraries dylib 等嵌套代码）一致签名；部分重签会在首次使用时崩溃（已实测、修复并复验）。一次性 Allow（非 Always）不会跨进程持久。每次 l…
 
 **同 uid 限制：** profile 文件位于用户自己的账户下。在可选 sandbox execution（总体架构 §13.4）之前，任何同 uid 进程（包括带 shell 的 harness Run）都能复制 profile 并用同一浏览器使用它。P23/P26 约束的是 CodeBridge 浏览器接口与调用方 grant，不是同 uid 主机进程。
 
@@ -209,7 +209,7 @@ unavailable --verified local/recovery repair--> ready or deleting
 
 Open Login 序列：local_ui gesture → 持久化 login（立即 gate 调用方、使 ref 失效）→ 取消当前 operation、关闭/reap headless → 以同一 profile、browser identity、key mode 与加固基线（§8）启动 headed，保持 permission/file/download guard，但没有 agent site restriction → 人操作 → 最后 login window 关闭 → 验证 headed process exit → 持久化 starting/递增 epoch → 重新校验基线，headless 在 blank 启动且不 session restore、安装 gate → active → 对内存保留的 resume location 检查 Policy → 调用方拿到 fresh observation 或 approval_required。完整 resume URL 不进入 store、event 或调用方 error。关闭窗口表示人完成操作，**不证明已认证**。launch/reopen 失败则 failed；重启不重新打开可见窗口。
 
-全部转换的权威留在 daemon。login 期间 App disconnect 不授权 resume；engine window lifecycle 决定 close。人 force-quit 不算成功 close：session failed。Phase 2 之前需要人在 Mac 前。提议采用 headed daemon-child launch；不自动 fallback 到 App-owned Chrome。TCC/prompt spike 未通过 F2 前不能上线。该 spike 还须证明两种 launch mode 都不产生 background Keychain 或 Local Network 隐私 prompt（允许 IP literal 与 LAN BrowserSite），且 headed login 写入的 cookie 在 headless 重启后可读。
+全部转换的权威留在 daemon。login 期间 App disconnect 不授权 resume；engine window lifecycle 决定 close。人 force-quit 不算成功 close：session failed。Phase 2 之前需要人在 Mac 前。提议采用 headed daemon-child launch；不自动 fallback 到 App-owned Chrome。TCC/prompt spike 未通过 F2 前不能上线。该 spike 还须证明两种 launch mode 都不产生 background Keychain 或 Local Network 隐私 prompt（允许 IP literal 与 LAN BrowserSite），且 headed login 写入的 cookie 在 headless 重启后可读。[2026-10-06 实测](../evidence/browser-spike-20261006/README.md)：生产拓扑上 headed daemon-child launch、双向 cookie 连续性、provisioning 后的免提示 Keychain 使用均通过；"无 background prompt" 的范围限定为 §8 一次性本地 provisioning 之后的启动；且屏幕采集必须在 engine 层面拒绝——CDP `Browser.setPermission(display-capture, denied)` 后 `getDisplayMedia` 仍会挂起，同时 Chrome 以约 1 Hz 轮询 ScreenCapture TCC。
 
 ## 10. Journal 与 error 语义
 
@@ -291,8 +291,8 @@ MCP 切换删除 read_text/body.innerText/title echo 路径，browser_navigate �
 
 ## 13. 剩余待决问题
 
-1. 受支持 Chromium build 范围与更新/重新资格验证策略，包括 engine 是否使用专用 bundle 而非用户自动更新的日常 Chrome（共用 Safe Storage key 与 LaunchServices identity，§8）；机制已选定，但全覆盖未证明。
-2. headed daemon-child 的 TCC/Local Network/permission 行为，以及 daemon 与 engine 在无 background prompt 下的 Keychain 访问：上线前必须以 spike 建立可行性，不以削弱 F2 的 fallback 代替。
+1. ~~受支持 Chromium build 范围与更新/重新资格验证策略~~ **已由 2026-10-06 spike 解决**（§8）：CodeBridge 自有、生产身份签名的专用 Chromium bundle；每次 launch 按 profile 的合格 build 范围校验 DR 与 `Browser.getVersion`；每次签名更新需重新资格验证并一次新的本地 Keychain 授权。否决用户自装的自动更新 Chrome。
+2. ~~headed daemon-child 的 TCC/Local Network/permission 行为与免 background prompt 可行性~~ **已由 2026-10-06 spike 解决**（§9）：在 §8 一次性 provisioning 之后于生产拓扑可行；无 background prompt，LAN BrowserSite 可用，headed 窗口仅经 local Open Login 出现。屏幕采集在 engine 层面拒绝。不削弱 F2。
 3. 是否把 BrowserProfile/BrowserSession 加入 F5 已冻结 core list；无论如何本切片需要具体 resource record，不出现 shadow Run。
 4. 外部 browser_executor budget 默认值与首次使用 provider confirmation；本切片范围之外，P20 不变。
 5. 对高价值 credential fill 的可选 Touch ID/user presence；基线仍为显式 local grant，不强制 background prompt。

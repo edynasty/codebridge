@@ -1,0 +1,58 @@
+{
+  "schema": "codebridge.browser_spike.persistence.v1",
+  "phase": "always_allow",
+  "binary": "/Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/cft-resigned/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+  "pid": 6696,
+  "ppid": 91669,
+  "started_at": "2026-10-06T14:38:07.093937Z",
+  "aborted": false,
+  "steps": [
+    {
+      "name": "always_allow_launch",
+      "ok": true,
+      "started_at": "2026-10-06T14:38:07.09442Z",
+      "ended_at": "2026-10-06T14:38:22.817267Z",
+      "duration_s": 15.722730666
+    },
+    {
+      "name": "same_build_relaunch",
+      "ok": true,
+      "started_at": "2026-10-06T14:38:22.817276Z",
+      "ended_at": "2026-10-06T14:38:38.409872Z",
+      "duration_s": 15.592478084,
+      "data": {
+        "cookies_present": [
+          "cb_persist_headless"
+        ]
+      }
+    },
+    {
+      "name": "headed_then_headless",
+      "ok": true,
+      "started_at": "2026-10-06T14:38:38.40988Z",
+      "ended_at": "2026-10-06T14:38:53.630158Z",
+      "duration_s": 15.220163542,
+      "data": {
+        "headed_cookies": [
+          "cb_persist_headless2",
+          "cb_persist_headless"
+        ]
+      }
+    },
+    {
+      "name": "headless_after_headed",
+      "ok": true,
+      "started_at": "2026-10-06T14:38:53.630175Z",
+      "ended_at": "2026-10-06T14:39:13.909066Z",
+      "duration_s": 20.278737416,
+      "data": {
+        "cookies_present": [
+          "cb_persist_headed",
+          "cb_persist_headless",
+          "cb_persist_headless2"
+        ]
+      }
+    }
+  ],
+  "run_dir": "/Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/results/persistence-always_allow-20261006T143807Z"
+}

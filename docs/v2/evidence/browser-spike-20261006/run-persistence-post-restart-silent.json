@@ -1,0 +1,26 @@
+{
+  "schema": "codebridge.browser_spike.persistence.v1",
+  "phase": "post_daemon_restart",
+  "binary": "/Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/cft-resigned/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+  "pid": 19450,
+  "ppid": 91669,
+  "started_at": "2026-10-06T14:51:49.908066Z",
+  "aborted": false,
+  "steps": [
+    {
+      "name": "post_daemon_restart",
+      "ok": true,
+      "started_at": "2026-10-06T14:51:49.908763Z",
+      "ended_at": "2026-10-06T14:51:57.53301Z",
+      "duration_s": 7.624168958,
+      "data": {
+        "cookies_present": [
+          "cb_persist_headless2",
+          "cb_persist_headless",
+          "cb_persist_headed"
+        ]
+      }
+    }
+  ],
+  "run_dir": "/Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/results/persistence-post_daemon_restart-20261006T145149Z"
+}

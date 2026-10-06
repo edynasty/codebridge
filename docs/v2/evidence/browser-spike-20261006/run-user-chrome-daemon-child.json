@@ -1,0 +1,396 @@
+{
+  "schema": "codebridge.browser_spike.harness.v1",
+  "candidate": "user_chrome",
+  "binary": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "argv": [
+    "/Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/browser-spike-harness",
+    "harness",
+    "--json"
+  ],
+  "pid": 62701,
+  "ppid": 62469,
+  "uid": 501,
+  "ppid_chain": [
+    "62701 62469 /Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/browser-spike-harness",
+    "62469     1 /Users/tangxingpeng/Library/Application Support/CodeBridge/bin/codebridged"
+  ],
+  "started_at": "2026-10-06T13:48:22.083491Z",
+  "steps": [
+    {
+      "name": "headless_l1",
+      "ok": true,
+      "started_at": "2026-10-06T13:48:22.100823Z",
+      "ended_at": "2026-10-06T13:49:04.950792Z",
+      "data": {
+        "engine": {
+          "extra_flags": null,
+          "get_version": {
+            "jsVersion": "15.4.80.20",
+            "product": "Chrome/154.0.8037.98",
+            "protocolVersion": "1.3",
+            "revision": "@b859317bf11f6be47f9b7799ec690a0a42a1fb33",
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/154.0.0.0 Safari/537.36"
+          },
+          "headless": true,
+          "pid": 62722,
+          "ppid": 62722,
+          "process": {
+            "child_count": 8,
+            "ps": "62722 62701 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --headless=new --remote-debugging-pipe --user-data-dir=/Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/results/user_chrome-20261006T134822Z/profile --no-first-run --no-default-browser-check --disable-background-timer-throttling --disable-extensions about:blank"
+          },
+          "started_at": "2026-10-06T13:48:22.100824Z"
+        },
+        "fixture_nav": {
+          "body": "cb-spike fixture origin",
+          "href": "http://127.0.0.1:54424/",
+          "title": "cb-spike-fixture"
+        },
+        "lan_fixture_nav_headless": {
+          "body": "cb-spike fixture origin",
+          "href": "http://192.168.0.105:54424/",
+          "requested_url": "http://192.168.0.105:54424/",
+          "title": "cb-spike-fixture"
+        },
+        "lan_nav_headless": {
+          "body": "该网页无法正常运作\n\n192.168.0.2 未发送任何数据。\n\nERR_EMPTY_RESPONSE\n重新加载",
+          "href": "chrome-error://chromewebdata/",
+          "title": "192.168.0.2"
+        },
+        "permissions_default_headless": {
+          "geolocation": {
+            "msg": "User denied Geolocation",
+            "ok": false
+          },
+          "getDisplayMedia": {
+            "msg": "TIMEOUT_6S",
+            "name": "Error",
+            "ok": false
+          },
+          "getUserMedia": {
+            "msg": "Permission denied",
+            "name": "NotAllowedError",
+            "ok": false
+          },
+          "notifications": {
+            "ok": false,
+            "state": "denied"
+          }
+        },
+        "window": {
+          "bounds": {
+            "height": 556,
+            "left": 22,
+            "top": 22,
+            "width": 756,
+            "windowState": "normal"
+          },
+          "windowId": 1528851165
+        }
+      }
+    },
+    {
+      "name": "cookies_after_l1",
+      "ok": true,
+      "started_at": "2026-10-06T13:49:05.378921Z",
+      "ended_at": "2026-10-06T13:49:05.443946Z",
+      "data": {
+        "cookies": [
+          {
+            "host_key": "example.test",
+            "name": "cb_spike_headless",
+            "prefix": "v10",
+            "enc_len": 51,
+            "is_persistent": 1,
+            "mock_key_decrypts": false
+          }
+        ],
+        "local_state_size": 4457,
+        "singleton_files": null
+      }
+    },
+    {
+      "name": "headed_h1",
+      "ok": true,
+      "started_at": "2026-10-06T13:49:05.443954Z",
+      "ended_at": "2026-10-06T13:49:42.420155Z",
+      "data": {
+        "cookies_present": [
+          "cb_spike_headless"
+        ],
+        "deny_setPermission_headed": {
+          "camera": "",
+          "display-capture": "",
+          "display_capture": "cdp error -32602: Invalid PermissionDescriptor name: display_capture",
+          "geolocation": "",
+          "microphone": "",
+          "notifications": ""
+        },
+        "engine": {
+          "extra_flags": null,
+          "get_version": {
+            "jsVersion": "15.4.80.20",
+            "product": "Chrome/154.0.8037.98",
+            "protocolVersion": "1.3",
+            "revision": "@b859317bf11f6be47f9b7799ec690a0a42a1fb33",
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36"
+          },
+          "headless": false,
+          "pid": 63317,
+          "ppid": 63317,
+          "process": {
+            "child_count": 7,
+            "ps": "63317 62701 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --remote-debugging-pipe --user-data-dir=/Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/results/user_chrome-20261006T134822Z/profile --no-first-run --no-default-browser-check --disable-background-timer-throttling --disable-extensions about:blank"
+          },
+          "started_at": "2026-10-06T13:49:05.443954Z"
+        },
+        "fixture_nav": {
+          "body": "cb-spike fixture origin",
+          "href": "http://127.0.0.1:54424/",
+          "title": "cb-spike-fixture"
+        },
+        "lan_fixture_nav_headed": {
+          "body": "cb-spike fixture origin",
+          "href": "http://192.168.0.105:54424/",
+          "requested_url": "http://192.168.0.105:54424/",
+          "title": "cb-spike-fixture"
+        },
+        "lan_nav_headed": {
+          "body": "该网页无法正常运作\n\n192.168.0.2 未发送任何数据。\n\nERR_EMPTY_RESPONSE\n重新加载",
+          "href": "chrome-error://chromewebdata/",
+          "title": "192.168.0.2"
+        },
+        "localStorage_from_headless": "{\"l1\":\"L1\",\"cb_h1\":\"yes\"}",
+        "permissions_default_headed": {
+          "geolocation": {
+            "msg": "User denied Geolocation",
+            "ok": false
+          },
+          "getDisplayMedia": {
+            "msg": "TIMEOUT_6S",
+            "name": "Error",
+            "ok": false
+          },
+          "getUserMedia": {
+            "msg": "Permission denied",
+            "name": "NotAllowedError",
+            "ok": false
+          },
+          "notifications": {
+            "ok": false,
+            "state": "denied"
+          }
+        },
+        "permissions_denied_headed": {
+          "geolocation": {
+            "msg": "User denied Geolocation",
+            "ok": false
+          },
+          "getDisplayMedia": {
+            "msg": "TIMEOUT_6S",
+            "name": "Error",
+            "ok": false
+          },
+          "getUserMedia": {
+            "msg": "Permission denied",
+            "name": "NotAllowedError",
+            "ok": false
+          },
+          "notifications": {
+            "ok": false,
+            "state": "denied"
+          }
+        },
+        "window": {
+          "bounds": {
+            "height": 556,
+            "left": 22,
+            "top": 39,
+            "width": 756,
+            "windowState": "normal"
+          },
+          "windowId": 1528851221
+        }
+      }
+    },
+    {
+      "name": "cookies_after_h1",
+      "ok": true,
+      "started_at": "2026-10-06T13:49:57.296435Z",
+      "ended_at": "2026-10-06T13:49:57.582844Z",
+      "data": {
+        "cookies": [
+          {
+            "host_key": "example.test",
+            "name": "cb_spike_headless",
+            "prefix": "v10",
+            "enc_len": 51,
+            "is_persistent": 1,
+            "mock_key_decrypts": false
+          },
+          {
+            "host_key": "example.test",
+            "name": "cb_spike_headed",
+            "prefix": "v10",
+            "enc_len": 51,
+            "is_persistent": 1,
+            "mock_key_decrypts": false
+          }
+        ],
+        "local_state_size": 4899,
+        "singleton_files": null
+      }
+    },
+    {
+      "name": "headless_l2",
+      "ok": true,
+      "started_at": "2026-10-06T13:49:57.582855Z",
+      "ended_at": "2026-10-06T13:50:09.963087Z",
+      "data": {
+        "close": {
+          "browser_close_err": "",
+          "ended_at": "2026-10-06T13:50:09.96299Z",
+          "exit_err": "",
+          "exited": true,
+          "singleton_files_after_exit": null,
+          "started_at": "2026-10-06T13:50:06.595331Z"
+        },
+        "cookies_present": [
+          "cb_spike_headless",
+          "cb_spike_headed"
+        ],
+        "engine": {
+          "extra_flags": null,
+          "get_version": {
+            "jsVersion": "15.4.80.20",
+            "product": "Chrome/154.0.8037.98",
+            "protocolVersion": "1.3",
+            "revision": "@b859317bf11f6be47f9b7799ec690a0a42a1fb33",
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/154.0.0.0 Safari/537.36"
+          },
+          "headless": true,
+          "pid": 64920,
+          "ppid": 64920,
+          "process": {
+            "child_count": 7,
+            "ps": "64920 62701 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --headless=new --remote-debugging-pipe --user-data-dir=/Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/results/user_chrome-20261006T134822Z/profile --no-first-run --no-default-browser-check --disable-background-timer-throttling --disable-extensions about:blank"
+          },
+          "started_at": "2026-10-06T13:49:57.582859Z"
+        },
+        "fixture_nav": {
+          "body": "cb-spike fixture origin",
+          "href": "http://127.0.0.1:54424/",
+          "title": "cb-spike-fixture"
+        },
+        "localStorage_from_headed": "{\"l1\":\"L1\",\"cb_h1\":\"yes\",\"cb_h2\":\"yes\"}"
+      }
+    },
+    {
+      "name": "singleton",
+      "ok": true,
+      "started_at": "2026-10-06T13:50:09.963096Z",
+      "ended_at": "2026-10-06T13:50:22.520275Z",
+      "data": {
+        "close": {
+          "browser_close_err": "",
+          "ended_at": "2026-10-06T13:50:22.520217Z",
+          "exit_err": "",
+          "exited": true,
+          "singleton_files_after_exit": null,
+          "started_at": "2026-10-06T13:50:12.353271Z"
+        },
+        "engine1": {
+          "extra_flags": null,
+          "get_version": {
+            "jsVersion": "15.4.80.20",
+            "product": "Chrome/154.0.8037.98",
+            "protocolVersion": "1.3",
+            "revision": "@b859317bf11f6be47f9b7799ec690a0a42a1fb33",
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/154.0.0.0 Safari/537.36"
+          },
+          "headless": true,
+          "pid": 65080,
+          "ppid": 65080,
+          "process": {
+            "child_count": 7,
+            "ps": "65080 62701 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --headless=new --remote-debugging-pipe --user-data-dir=/Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/results/user_chrome-20261006T134822Z/profile --no-first-run --no-default-browser-check --disable-background-timer-throttling --disable-extensions about:blank"
+          },
+          "started_at": "2026-10-06T13:50:09.963097Z"
+        },
+        "engine1_health_err": "",
+        "engine1_still_healthy": true,
+        "second": {
+          "after_ms": 387,
+          "exit_err": "exit status 21",
+          "exited": true,
+          "pid": 65108,
+          "singleton_files": [
+            "SingletonLock",
+            "SingletonSocket",
+            "SingletonCookie"
+          ]
+        },
+        "user_chrome_running": [
+          "774",
+          "65080"
+        ]
+      }
+    },
+    {
+      "name": "denyflag_l3",
+      "ok": true,
+      "started_at": "2026-10-06T13:50:22.520314Z",
+      "ended_at": "2026-10-06T13:50:42.040587Z",
+      "data": {
+        "close": {
+          "browser_close_err": "",
+          "ended_at": "2026-10-06T13:50:42.04018Z",
+          "exit_err": "",
+          "exited": true,
+          "singleton_files_after_exit": null,
+          "started_at": "2026-10-06T13:50:38.313052Z"
+        },
+        "engine": {
+          "extra_flags": [
+            "--deny-permission-prompts"
+          ],
+          "get_version": {
+            "jsVersion": "15.4.80.20",
+            "product": "Chrome/154.0.8037.98",
+            "protocolVersion": "1.3",
+            "revision": "@b859317bf11f6be47f9b7799ec690a0a42a1fb33",
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/154.0.0.0 Safari/537.36"
+          },
+          "headless": true,
+          "pid": 65323,
+          "ppid": 65323,
+          "process": {
+            "child_count": 7,
+            "ps": "65323 62701 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --headless=new --remote-debugging-pipe --user-data-dir=/Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/results/user_chrome-20261006T134822Z/profile --no-first-run --no-default-browser-check --disable-background-timer-throttling --disable-extensions --deny-permission-prompts about:blank"
+          },
+          "started_at": "2026-10-06T13:50:22.520343Z"
+        },
+        "permissions_denyflag": {
+          "geolocation": {
+            "msg": "User denied Geolocation",
+            "ok": false
+          },
+          "getDisplayMedia": {
+            "msg": "TIMEOUT_6S",
+            "name": "Error",
+            "ok": false
+          },
+          "getUserMedia": {
+            "msg": "Permission denied",
+            "name": "NotAllowedError",
+            "ok": false
+          },
+          "notifications": {
+            "ok": false,
+            "state": "denied"
+          }
+        }
+      }
+    }
+  ],
+  "run_dir": "/Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/browser-spike/results/user_chrome-20261006T134822Z"
+}
