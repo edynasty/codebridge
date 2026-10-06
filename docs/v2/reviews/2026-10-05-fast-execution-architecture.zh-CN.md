@@ -20,7 +20,7 @@
 各个杠杆能收回多少：
 
 1. **主导模型等待的是 round trip 次数，而不是推理深度。** 约 650 个浏览器动作各付出约 15 s TTFT，合计 ≈2.7 h。把确定性机械步骤放在本地执行、每个语义步骤一次调用，剩下约 50–80 个 Main Agent 轮次，收回 ≈2.4 h（B15.5 结论 3 与 6）。
-2. **额外的决策模型只能针对剩余部分。** 把这约 50–80 个语义决策交给更快的模型，最多省下它们的 Main Agent 时间，约 12.5–20 min，占墙钟 ≈1.4–2.2%，且还要扣除该模型自身延迟与每个 intent 的交接轮次 *（推导上界）*。
+2. **剩余部分正是用户在等的时间。** 批量化之后，约 50–80 个语义决策按约 15 s TTFT 计仍需约 12.5–20 min —— 约占批量化后剩余 ≈29 min 模型等待（173 min − ≈2.4 h）的一半或更多，也是主动自动化期间可见的延迟 *（推导）*。按整段墙钟计算的占比（≈1.4–2.2%）低估了它，因为分母中有 ≈495 min 是用户不在场。小上下文、关闭 thinking 的模型针对的是每个决策的延迟，而不是决策数量（未经 benchmark）；§3.1 通过委派实现它，而不是在 daemon 内放模型。
 3. **人工等待是最大的一类。** ≈495 min —— 接近全部模型时间的三倍 —— 花在用户不在场时的登录与审批上，其中一部分消耗在 29 个轮询 cell（219 min）里。持久的已登录身份消除重复登录，通知加按游标等待取代模型驱动的轮询；更快的模型两者都不能缩短。
 4. **上下文隔离确有价值，但它是委派的性质。** 让 observation 不进入 300K 的 Main Agent 上下文，可以降低后续轮次的 TTFT。任何拥有独立上下文的委派对象都能提供这一点 —— harness subagent 或 CodeBridge agent Run —— 并不特指 daemon 内的模型。
 
@@ -33,11 +33,11 @@
 
 ## 2. 结论
 
-2026-10-05 草案对问题的诊断是正确的 —— Main Agent round trip、由代码负责校验、封闭的候选集合 —— 却用最大的新机制去解决其中最小的部分。它的 Fast Execution Plane（goal、可选 plan、步数与截止时间限制、终止状态、loop guard、生命周期事件以及 daemon 内的模型 provider）除了名字以外就是一个 agent run，却游离于 Run、ModelPolicy、BudgetPolicy、权限衰减与取消机制之外。它会把一个概率性执行者、模型凭证以及把已登录页面内容发往第三方的出口放进唯一权威（F1），并让 CodeBridge 拥有 prompting —— 而总体架构 §14 把 prompting 归于 provider。
+2026-10-05 草案对问题的诊断是正确的 —— Main Agent round trip、由代码负责校验、封闭的候选集合 —— 却把模型放进 daemon，去获取架构本就能通过委派 Run 获得的收益。它的 Fast Execution Plane（goal、可选 plan、步数与截止时间限制、终止状态、loop guard、生命周期事件以及 daemon 内的模型 provider）除了名字以外就是一个 agent run，却游离于 Run、ModelPolicy、BudgetPolicy、权限衰减与取消机制之外。它会把一个概率性执行者、模型凭证以及把已登录页面内容发往第三方的出口放进唯一权威（F1），并让 CodeBridge 拥有 prompting —— 而总体架构 §14 把 prompting 归于 provider。
 
 下面的设计把草案中站得住的内核保留为**浏览器 capability 的性质**，不增加任何不属于浏览器事实的东西：
 
-- 调用方仍是唯一的决策者（P20）；
+- 决策留在调用方或其委派的 Run 中，绝不在 daemon 中（P20）；
 - 动作引用 observation 中的目标，并由代码复核（P21、P22）；
 - 持久的受管身份消除重复登录（P23）；
 - 认证只由人完成，以通知而非轮询驱动，且绝不占据前台（P24、P25）；
@@ -45,9 +45,17 @@
 
 ## 3. 提案设计
 
-### 3.1 P20 —— `codebridged` 内不放决策模型
+### 3.1 P20 —— `codebridged` 内不放决策模型；常规浏览器决策可以委派
 
-daemon 不承载任何 LLM。调用浏览器 capability 的一方 —— ChatGPT、本地 harness、CodeBridge agent Run —— 决定每一个动作。把常规浏览器步骤委派给更快或更便宜的模型，使用架构中已有的路径：调用方自己的 subagent（provider 拥有的编排，总体架构 §14），或由 ModelPolicy 选择模型、并继承衰减后的 grant、预算、Journal 与取消的 CodeBridge agent Run（路线图 Phase 3–4）。因此，读取已登录页面内容的模型，始终是用户为这项工作选择的模型。
+daemon 不承载任何 LLM；每一个浏览器动作都由调用方或持有浏览器 grant 的 Run 决定。P20 并不要求常规语义步骤回到 Main Agent：
+
+- **标准 `browser_executor` role。** 一个 ModelPolicy role（总体架构 §14），与 planner/coder/reviewer/operator 并列，经 provider harness 以普通 AgentProvider Run 运行 —— 由调用方通过 `agent_start` 启动，或作为 `agent_internal` 子 Run —— 绝不在 daemon 内运行。
+- **由契约限定。** 它的上下文只有父级交给它的有界浏览器子任务（指令或简短 plan、成功条件、profile）、当前 observation 与浏览器工具 —— 没有 Main Agent 对话记录、仓库上下文或长期记忆，也不在子任务之外做规划。子任务之外的任何情况 —— 意外页面、有歧义的选择、带业务含义的判断、`auth_required` —— 都以原因和最后一个 observation 结束该 Run，由父级决定。
+- **继承的控制。** grant 衰减为对父级所持 profile 的 `browser.browse`（没有 shell、文件或 Computer）；继承 BudgetPolicy 上限，默认较小；与任何 Run 一样可取消；它的动作记录在它自己的 Run 下，该 Run 记录 provider 与 model。
+- **模型绑定是配置。** 默认 ModelPolicy 绑定：DeepSeek v4.1 Flash，thinking off —— 用户可见、可修改的出厂默认值，绝不硬编码。prompt 与最小工具配置归 provider 所有（§14）。
+- **可用时间。** 需要 agent Run（路线图 Phase 3）与 ModelPolicy（Phase 4）；在此之前，调用方用自己的 subagent 获得同样的分工。
+
+这是把既有编排模型应用到一个 role 上，而不是一个 plane：没有 daemon 循环，没有新的结果状态，没有新的通道。读取已登录页面内容的模型，就是 ModelPolicy 为这个 role 绑定、并按 Run 记录的模型。
 
 ### 3.2 P21 —— 引用目标的动作
 
@@ -128,8 +136,8 @@ background capability 绝不创建、抬升或激活窗口，也不改变最前�
 
 | 草案元素 | 处置 | 理由 |
 | --- | --- | --- |
-| Fast Execution Plane、Fast Executor | 撤回 | 游离于 Run/ModelPolicy/BudgetPolicy 之外的 agent run，针对的部分 ≤ B15.5 墙钟的约 2%（§1.1） |
-| `FastDecisionProvider`；默认 DeepSeek v4.1 Flash、thinking OFF | 从架构中撤回 | 模型是调用方所用委派对象的配置，绝不是架构决策；未经 benchmark；会把已登录页面内容发给用户并未为这项工作选择的 provider |
+| Fast Execution Plane、Fast Executor | 撤回 | 位于唯一权威之内、游离于 Run/ModelPolicy/BudgetPolicy 之外的 agent run；它的延迟收益由 `browser_executor` role 提供（§3.1） |
+| `FastDecisionProvider`；默认 DeepSeek v4.1 Flash、thinking OFF | 移入配置 | 该模型保留为 `browser_executor` role 的默认 ModelPolicy 绑定（§3.1），按 Run 可见、可修改；绝不在 daemon 内运行 |
 | `ExecutionIntent`（goal、plan、inputs、constraints、max steps） | 删除 | 只有 daemon 内循环需要它；origin 限制属于 Policy selector，而不是调用方提供的 intent |
 | WHAT / WHICH / MAY；`DONE` / `BLOCKED` / `NEEDS_REASONING` / `NEEDS_HUMAN` / `AUTHENTICATION_REQUIRED` | 删除 | 归并为已有的分工（调用方决定、Policy 授权、Runtime 校验并执行），外加 `auth_required` 与 `approval_required` |
 | 作为组件的 Observation Adapter、Execution Guard、Capability Executor | 删除 | 它们就是 browser broker 的 observe、校验与执行函数 |
@@ -148,16 +156,16 @@ Jev/Laya 一类系统贡献的思路已作为浏览器 capability 的规则保�
 
 | 项目 | 触发条件与现已确定的约束 |
 | --- | --- |
-| daemon 内决策模型 | 在已交付的 P21–P22 契约上运行 B15.5 形态的 benchmark，表明常规浏览器步骤上的 Main Agent 等待仍主导模型时间，**并且**经 harness subagent 或 CodeBridge agent Run 的委派无法达到目标。届时按总体架构 §14 设计为 AgentProvider run，而不是一个 plane。 |
+| daemon 内决策模型 | 在已交付的 P21–P22 契约上运行 B15.5 形态的 benchmark，表明常规浏览器步骤上的 Main Agent 等待仍主导模型时间，**并且** `browser_executor` role（§3.1）无法达到目标。届时按总体架构 §14 设计为 AgentProvider run，而不是一个 plane。 |
 | CodeBridge 托管的网站凭证（Keychain secure fill） | 实测存在 session 过期速度快于人能合理重新登录的网站。现已确定：`secret.read`，selector 为 secret id 与精确 origin；`remote_human` 永远不能授予；在最终边界注入；模型只看到元数据。 |
 | 受管浏览器内的视觉（截图 + 坐标）动作 | 某个必需站点没有可用的 accessibility 目标（canvas 应用）。像 F7 一样引用帧；使用注入页面的 CDP 输入，绝不使用 OS 输入。 |
 | 文件上传与下载 | 有具体任务需要。上传是对精确路径的 `filesystem.read`；下载只有在显式要求时才成为 artifact。 |
 
 ## 7. 冻结门槛
 
-P20 由既有规则（F1、总体架构 §14）推出，不需要新证据。P21–P26 只在以下条件满足后冻结：
+P20 的“不放模型”规则由既有规则（F1、总体架构 §14）推出，不需要新证据。它的 `browser_executor` role 与默认绑定，以及 P21–P26，只在以下条件满足后冻结：
 
-1. 在已实现的契约上运行 B15.5 形态的 benchmark —— 每个逻辑浏览器步骤的 Main Agent 轮数、每个 Main Agent 轮次的浏览器动作数、observation token、因陈旧而停止的比率、错误目标动作、跨 session 重复的登录或在 headed → headless 切换时丢失的登录（ER2）、人工等待事件 —— 达到 B15.5 需要约 650 轮之处只需约 50–80 个 Main Agent 轮次，且 profile 保持登录期间没有重复登录；
+1. 在已实现的契约上运行 B15.5 形态的 benchmark —— 每个逻辑浏览器步骤的 Main Agent 轮数、每个 Main Agent 轮次的浏览器动作数、observation token、因陈旧而停止的比率、错误目标动作、跨 session 重复的登录或在 headed → headless 切换时丢失的登录（ER2）、人工等待事件 —— 达到 B15.5 需要约 650 轮之处只需约 50–80 个 Main Agent 轮次，且 profile 保持登录期间没有重复登录；分别在使用与不使用 `browser_executor` role 的情况下运行（每个决策的延迟、错误目标动作、返回父级的次数）；
 2. 一个 spike，证明 headed 实例的 TCC 归属以及页面权限请求被拒绝（F2）；
 3. 实测负路径：陈旧 ref、批量中途 origin 变化、密码填写被拒绝、`login` 期间的动作、忙碌 profile 上的第二个 engine、background 工作不抬升任何窗口。
 
@@ -170,6 +178,7 @@ P20 由既有规则（F1、总体架构 §14）推出，不需要新证据。P21
 5. headed 实例的启动方式（daemon 子进程或 LaunchServices），由 §7 的 spike 决定。
 6. BrowserSession 与 BrowserProfile 是否加入 F5 实体列表。
 7. 除密码填写被拒绝之外，触发 `auth_required` 的客观信号（WebAuthn 请求、已知 CAPTCHA frame）。
+8. `browser_executor` 默认值：预算上限，以及其模型绑定是安装即生效还是在首次使用时确认（已登录页面内容会发送给该 provider）。
 
 ## 9. 本轮不做
 

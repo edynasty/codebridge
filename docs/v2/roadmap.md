@@ -231,6 +231,7 @@ Goal: cross-provider work without CodeBridge re-implementing multi-agent protoco
 - [ ] Run tree: `parent_run_id`, `role`; children created by `agent_internal` callers are linked automatically.
 - [ ] Permission attenuation and budget inheritance across the tree.
 - [ ] ModelPolicy: role → provider / model / autonomy.
+- [ ] Standard `browser_executor` role ([P20](reviews/2026-10-05-fast-execution-architecture.md), DRAFT): bounded browser subtask, browser-only attenuation, no memory, inherited budget; default binding DeepSeek v4.1 Flash, thinking off (configuration); benchmarked with and without it on the B15.5 shape.
 - [ ] BudgetPolicy: wall-clock, token and cost ceilings.
 - [ ] Cross-provider correlation in the journal.
 - [ ] OMP-first orchestrator working through CodeBridge tools.

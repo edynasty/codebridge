@@ -229,6 +229,7 @@ Phase 1 退出评审：对照第一方 ChatGPT Computer Use 重新检查定位�
 - [ ] Run 树：`parent_run_id`、`role`；由 `agent_internal` 调用方创建的子节点自动建立关联。
 - [ ] 沿整棵树进行权限衰减（attenuation）与预算继承。
 - [ ] ModelPolicy：role → provider / model / autonomy。
+- [ ] 标准 `browser_executor` role（[P20](reviews/2026-10-05-fast-execution-architecture.zh-CN.md)，DRAFT）：有界浏览器子任务、仅限浏览器的权限衰减、无记忆、继承预算；默认绑定 DeepSeek v4.1 Flash、thinking off（配置）；在 B15.5 形态上分别使用与不使用它进行 benchmark。
 - [ ] BudgetPolicy：wall-clock、token 与成本上限。
 - [ ] Journal 中的跨 provider 关联。
 - [ ] OMP-first 的 orchestrator，通过 CodeBridge 工具工作。

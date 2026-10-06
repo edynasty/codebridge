@@ -272,9 +272,9 @@ CodeBridge.app 只保存 UI 偏好设置。
 
 ### 5.9 浏览器快速执行与受管身份（DRAFT 提案，未冻结）
 
-提案：[2026-10-05 快速执行提案（2026-10-06 修订）](reviews/2026-10-05-fast-execution-architecture.zh-CN.md)。2026-10-05 的 Fast Execution Plane（daemon 内决策模型）已撤回；B15.5 的延迟问题改由浏览器 capability 契约解决。提案编号 P20–P26；F1–F19 不变。
+提案：[2026-10-05 快速执行提案（2026-10-06 修订）](reviews/2026-10-05-fast-execution-architecture.zh-CN.md)。2026-10-05 的 Fast Execution Plane（daemon 内决策模型）已撤回；B15.5 的延迟问题改由浏览器 capability 契约与委派 Run 解决。提案编号 P20–P26；F1–F19 不变。
 
-- **权威内不放决策模型（P20）。** `codebridged` 不承载 LLM；调用方决定每一个浏览器动作。把常规浏览器步骤委派给更快或更便宜的模型，走已有路径 —— 调用方自己的 subagent，或由 ModelPolicy 选择模型的 CodeBridge agent Run（§14）—— 绝不经 daemon 内循环。
+- **权威内不放决策模型；常规决策可以委派（P20）。** `codebridged` 不承载 LLM。浏览器动作由调用方或其委派的 Run 决定；常规语义步骤不必回到 Main Agent。标准 `browser_executor` ModelPolicy role（§14）以普通 AgentProvider Run 运行，只拿到有界子任务、当前 observation 与浏览器工具 —— 没有长期记忆，也不在子任务之外做规划 —— grant 衰减为对父级 profile 的 `browser.browse`，受继承的预算、取消与 Journal 约束，遇到子任务之外的任何情况即返回父级。它的默认绑定 DeepSeek v4.1 Flash、thinking off 是 ModelPolicy 配置，不是架构。
 - **引用目标的动作（P21）。** `observe` 返回紧凑、有界的快照（URL、标题、origin、对话框、可操作目标及其 role、accessible name、状态与简短上下文），调用方可将其限定到某个容器或查询；绝不返回原始 HTML，默认不截图。每个目标带有绑定到该 observation 的 ref；动作只能指名 ref。任何调用方都不能提供 selector、坐标或 JavaScript。
 - **带逐动作复核的批量（P22）。** 一次调用可以携带基于同一 observation 规划的有序批量，采用 F7 的引用批量语义：每个动作执行前，daemon 立即复核文档、目标身份（role + accessible name）、enabled/可见状态、origin 与 Policy；第一个不匹配、导航、新对话框或标签页、或 origin 变化都会终止剩余动作。机械步骤（滚动到可见、聚焦、清空、输入、settle）与有界等待融合在每个动作内部；每个结果都报告逐动作效果，并以新的 observation 结尾。
 - **持久的受管身份（P23）。** `BrowserProfile` 是把 F19 trust domain 持久化：daemon 拥有的用户级受管 profile（元数据在 store 中，数据目录位于 daemon 数据目录下，`0700`）。`BrowserSession` 是某个 profile 上的一个 headless engine；Chromium 的 profile 锁使每个 profile 只能有一个活动 engine。使用由 Policy 授权，以 profile 为 selector；删除是显式的本地动作。它取代当前按 session 创建、且从不删除的 profile 目录。
@@ -702,7 +702,7 @@ CodexBridge 是实现来源，而不是拥有者。Phase 0 已固定 `7844bb608a
 
 | ID | 提案 | 评审状态 |
 | --- | --- | --- |
-| P20 | `codebridged` 不承载决策模型；调用方决定每个浏览器动作；更快的委派以调用方 subagent 或 ModelPolicy 下的 CodeBridge agent Run 运行 | DRAFT |
+| P20 | `codebridged` 不承载决策模型；浏览器决策属于调用方或委派的 Run，常规步骤可交给标准 `browser_executor` ModelPolicy role（有界子任务、仅限浏览器的权限衰减、无记忆、继承预算；默认绑定 DeepSeek v4.1 Flash、thinking off，属于配置） | DRAFT |
 | P21 | 浏览器动作引用紧凑、可限定范围的 observation 中的目标；调用方不得提供 selector、坐标或 JavaScript | DRAFT |
 | P22 | 一次浏览器调用可携带 F7 式批量：逐动作复核文档、目标身份、origin 与 Policy；首个不匹配即停止；融合机械步骤与有界等待；每个结果附带新的 observation | DRAFT |
 | P23 | daemon 拥有的持久 BrowserProfile（把 F19 trust domain 显式化）；每个 profile 一个 headless engine；以 profile 为 selector 由 Policy 授权；显式删除 | DRAFT |

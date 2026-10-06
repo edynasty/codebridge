@@ -20,7 +20,7 @@ Scope: how CodeBridge removes Main-Agent round trips from routine browser work a
 What each lever can recover:
 
 1. **Round trips, not reasoning depth, dominate model wait.** About 650 browser actions each paid ~15 s of TTFT, ≈2.7 h. Executing deterministic mechanics locally, one call per semantic step, leaves ~50–80 Main-Agent turns and recovers ≈2.4 h (B15.5 conclusions 3 and 6).
-2. **An extra decision model can only target the remainder.** Moving those ~50–80 semantic decisions to a faster model saves at most their Main-Agent time, ~12.5–20 min or ≈1.4–2.2% of the wall, before paying its own latency and a handoff turn per intent *(derived upper bound)*.
+2. **The remainder is what a user watches.** After batching, ~50–80 semantic decisions at ~15 s TTFT still cost ~12.5–20 min — roughly half or more of the ≈29 min of model wait left (173 min − ≈2.4 h), and the latency visible during active automation *(derived)*. Their whole-wall share (≈1.4–2.2%) understates them, because ≈495 min of that denominator is human absence. A small-context model without thinking targets the latency of each decision, not their number (unbenchmarked); §3.1 delivers it through delegation, not through a model in the daemon.
 3. **Human wait is the largest class.** ≈495 min — almost three times all model time — went to sign-ins and approvals while the user was away, partly burned in 29 polling cells (219 min). A durable signed-in identity removes repeat sign-ins, and notification plus cursor-based waiting replaces model-driven polling; a faster model shortens neither.
 4. **Context isolation is real, but it is a property of delegation.** Keeping observations out of a 300K Main-Agent context lowers TTFT for later turns. Any delegate with its own context provides it — a harness subagent or a CodeBridge agent Run — not specifically a model inside the daemon.
 
@@ -33,11 +33,11 @@ What each lever can recover:
 
 ## 2. Verdict
 
-The 2026-10-05 draft diagnosed the problem correctly — Main-Agent round trips, code-owned validation, closed candidate sets — and then solved the smallest part of it with the largest new mechanism. Its Fast Execution Plane (goal, optional plan, step and deadline limits, terminal states, loop guards, lifecycle events and a model provider inside the daemon) is an agent run in all but name, outside Run, ModelPolicy, BudgetPolicy, attenuation and cancellation. It would place a probabilistic actor, model credentials and third-party egress of signed-in page content in the single authority (F1), and CodeBridge-owned prompting where Architecture §14 assigns prompting to providers.
+The 2026-10-05 draft diagnosed the problem correctly — Main-Agent round trips, code-owned validation, closed candidate sets — and then put a model inside the daemon to deliver a gain the architecture already delivers through delegated Runs. Its Fast Execution Plane (goal, optional plan, step and deadline limits, terminal states, loop guards, lifecycle events and a model provider inside the daemon) is an agent run in all but name, outside Run, ModelPolicy, BudgetPolicy, attenuation and cancellation. It would place a probabilistic actor, model credentials and third-party egress of signed-in page content in the single authority (F1), and CodeBridge-owned prompting where Architecture §14 assigns prompting to providers.
 
 The design below keeps the draft's valid kernel as **properties of the browser capability** and adds nothing that is not a browser fact:
 
-- the caller remains the only decision-maker (P20);
+- decisions stay with the caller or a Run it delegates to, never with the daemon (P20);
 - actions cite targets from an observation and are revalidated by code (P21, P22);
 - a durable managed identity removes repeat sign-ins (P23);
 - authentication is human-only, notified rather than polled, and never takes the foreground (P24, P25);
@@ -45,9 +45,17 @@ The design below keeps the draft's valid kernel as **properties of the browser c
 
 ## 3. Proposed design
 
-### 3.1 P20 — No decision model inside `codebridged`
+### 3.1 P20 — No decision model inside `codebridged`; routine browser decisions are delegable
 
-The daemon hosts no LLM. Whoever calls the browser capability — ChatGPT, a local harness, a CodeBridge agent Run — decides every action. Delegating routine browser steps to a faster or cheaper model uses paths the architecture already has: the caller's own subagents (provider-owned orchestration, Architecture §14), or a CodeBridge agent Run whose model ModelPolicy selects and which inherits attenuated grants, budget, journal and cancellation (roadmap Phases 3–4). The model that reads signed-in page content is therefore always one the user chose for that work.
+The daemon hosts no LLM; every browser action is decided by the caller or by a Run holding the browser grant. P20 does not require routine semantic steps to return to the Main Agent:
+
+- **Standard `browser_executor` role.** A ModelPolicy role (Architecture §14) beside planner/coder/reviewer/operator, run as an ordinary AgentProvider Run through a provider harness — started by the caller with `agent_start` or as an `agent_internal` child — never inside the daemon.
+- **Bounded by contract.** Its context is the parent's bounded browser subtask (instructions or a short plan, success condition, profile), the current observation and the browser tools — no Main-Agent transcript, repository context or long-term memory, and no planning beyond the subtask. Anything outside it — an unexpected page, an ambiguous choice, a judgment with business meaning, `auth_required` — ends the Run with its reason and the last observation, and the parent decides.
+- **Inherited controls.** Grants attenuate to `browser.browse` on the profile the parent holds (no shell, files or Computer); BudgetPolicy ceilings are inherited and small by default; it is cancellable like any Run; its actions are journaled under its own Run, which records provider and model.
+- **Model binding is configuration.** Default ModelPolicy binding: DeepSeek v4.1 Flash, thinking off — a shipped default the user can see and change, never hard-coded. The prompt and minimal tool profile belong to the provider (§14).
+- **Availability.** Needs agent Runs (roadmap Phase 3) and ModelPolicy (Phase 4); until then callers get the same split from their own subagents.
+
+This is the existing orchestration model applied to one role, not a plane: no daemon loop, no new outcome states, no new channel. The model that reads signed-in page content is the one ModelPolicy binds to this role, recorded per Run.
 
 ### 3.2 P21 — Target-cited actions
 
@@ -128,8 +136,8 @@ Facts, not microsteps. `browser.session.*` gains the `auth_required`, `login` an
 
 | Draft element | Disposition | Reason |
 | --- | --- | --- |
-| Fast Execution Plane, Fast Executor | withdrawn | an agent run outside Run/ModelPolicy/BudgetPolicy that targets ≤ ~2% of the B15.5 wall (§1.1) |
-| `FastDecisionProvider`; default DeepSeek v4.1 Flash, thinking OFF | withdrawn from architecture | a model is configuration of whichever delegate the caller uses, never an architecture decision; unbenchmarked; it would send signed-in page content to a provider the user did not choose for that work |
+| Fast Execution Plane, Fast Executor | withdrawn | an agent run outside Run/ModelPolicy/BudgetPolicy inside the single authority; its latency gain is delivered by the `browser_executor` role (§3.1) |
+| `FastDecisionProvider`; default DeepSeek v4.1 Flash, thinking OFF | moved to configuration | the model survives as the default ModelPolicy binding of the `browser_executor` role (§3.1), visible and changeable per Run; it never runs in the daemon |
 | `ExecutionIntent` (goal, plan, inputs, constraints, max steps) | deleted | needed only by the in-daemon loop; origin limits belong in Policy selectors, not in a caller-supplied intent |
 | WHAT / WHICH / MAY; `DONE` / `BLOCKED` / `NEEDS_REASONING` / `NEEDS_HUMAN` / `AUTHENTICATION_REQUIRED` | deleted | collapses into the existing split (caller decides, Policy authorizes, Runtime validates and executes) plus `auth_required` and `approval_required` |
 | Observation Adapter, Execution Guard, Capability Executor as components | deleted | they are the browser broker's observe, validate and execute functions |
@@ -148,16 +156,16 @@ Jev/Laya-style systems contributed ideas that survive as browser-capability rule
 
 | Item | Trigger and fixed constraints |
 | --- | --- |
-| In-daemon decision model | A B15.5-shaped benchmark on the shipped P21–P22 contract shows Main-Agent waits on routine browser steps still dominate model time, **and** delegation through a harness subagent or a CodeBridge agent Run cannot meet the target. It is then designed as an AgentProvider run under Architecture §14, not as a plane. |
+| In-daemon decision model | A B15.5-shaped benchmark on the shipped P21–P22 contract shows Main-Agent waits on routine browser steps still dominate model time, **and** the `browser_executor` role (§3.1) cannot meet the target. It is then designed as an AgentProvider run under Architecture §14, not as a plane. |
 | CodeBridge-managed website credentials (Keychain secure fill) | Measured sites whose sessions expire faster than a human can reasonably sign in again. Fixed now: `secret.read` with secret id and exact origin; never grantable by `remote_human`; injected at the final boundary; models see metadata only. |
 | Visual (screenshot + coordinate) actions inside the managed browser | A required site exposes no usable accessibility targets (canvas applications). Frame-cited like F7; CDP input into the page, never OS input. |
 | File upload and download | A concrete task needs it. Upload is `filesystem.read` on an exact path; downloads become artifacts only explicitly. |
 
 ## 7. Freeze gate
 
-P20 follows from existing rules (F1, Architecture §14) and needs no new evidence. P21–P26 freeze only after:
+P20's no-model rule follows from existing rules (F1, Architecture §14) and needs no new evidence. Its `browser_executor` role and default binding, and P21–P26, freeze only after:
 
-1. a B15.5-shaped benchmark on the implemented contract — Main-Agent turns per logical browser step, browser actions per Main-Agent turn, observation tokens, stale-stop rate, wrong-target actions, sign-ins repeated across sessions or lost at the headed → headless switch (ER2), human-wait events — reaching ~50–80 Main-Agent turns where B15.5 needed ~650, and no repeated sign-in while a profile stays signed in;
+1. a B15.5-shaped benchmark on the implemented contract — Main-Agent turns per logical browser step, browser actions per Main-Agent turn, observation tokens, stale-stop rate, wrong-target actions, sign-ins repeated across sessions or lost at the headed → headless switch (ER2), human-wait events — reaching ~50–80 Main-Agent turns where B15.5 needed ~650, and no repeated sign-in while a profile stays signed in; run with and without the `browser_executor` role (per-decision latency, wrong-target actions, returns to the parent);
 2. a spike proving the headed instance's TCC attribution and the denial of page permission prompts (F2);
 3. live negative paths: stale ref, origin change mid-batch, refused password fill, action during `login`, second engine on a busy profile, no window raised by background work.
 
@@ -170,6 +178,7 @@ P20 follows from existing rules (F1, Architecture §14) and needs no new evidenc
 5. Headed-instance launch method (daemon child or LaunchServices), settled by the §7 spike.
 6. Whether BrowserSession and BrowserProfile join the F5 entity list.
 7. Objective signals beyond a refused password fill that raise `auth_required` (WebAuthn request, known CAPTCHA frames).
+8. `browser_executor` defaults: budget ceilings, and whether its model binding is active on install or confirmed at first use (signed-in page content goes to that provider).
 
 ## 9. Out of scope this round
 
