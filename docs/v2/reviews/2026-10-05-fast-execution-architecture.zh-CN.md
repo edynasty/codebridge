@@ -2,7 +2,9 @@
 
 状态：**DRAFT / 待评审 —— 2026-10-06 经首席架构评审修订：撤回 2026-10-05 的 Fast Execution Plane（daemon 内决策模型）；本文陈述提案设计 P20–P27。只涉及架构：不实施、不冻结、不改变 F1–F19。**
 
-范围：CodeBridge 如何把 Main Agent round trip 从常规浏览器工作中移除，并在不向模型暴露的前提下保留已登录的浏览器身份与可复用的网站凭证；评判依据为 [B15.5 延迟审计](2026-10-05-b155-omp-session-latency-audit.md)、[总体架构](../architecture.zh-CN.md) §19.1 的冻结登记、[执行模型评审](2026-10-04-execution-model-review.zh-CN.md)以及当前代码。schema、工具名与 observation 格式留待下一轮评审。下文“总体架构 §N”指总体架构文档的章节。
+范围：浏览器 capability 权限与委派决策归属，依据 [B15.5 延迟审计](2026-10-05-b155-omp-session-latency-audit.md)、[总体架构](../architecture.zh-CN.md) §19.1 冻结登记、[执行模型评审](2026-10-04-execution-model-review.zh-CN.md)与当前代码。schema、tool contract、observation 格式与 migration 已由下方链接的详细设计规定。“总体架构 §N”指总体架构文档。
+
+实现细节：[2026-10-06 浏览器契约](2026-10-06-browser-contract-detailed-design.zh-CN.md)。它定义 Phase 1.6 首个切片，并优先于经真实 CDP spike 修正的 DRAFT 声明：BrowserSite 是 CodeBridge 自己的 scheme/PSL-host/port 授权分组，不是 cookie scope；保证调用方内容隔离，不保证全局无 egress 或保留旧 page。P20–P27 仍为 DRAFT。
 
 ## 1. 证据
 
@@ -60,9 +62,9 @@ daemon 不承载任何 LLM；每一个浏览器动作都由调用方或持有浏
 
 ### 3.2 P21 —— 引用目标的动作
 
-- `observe` 返回紧凑、有界的快照：URL、标题、origin、打开的对话框以及可操作目标（role、accessible name、值/状态、简短上下文），调用方可把它限定到某个容器 ref 或文本/role 查询。绝不返回原始 HTML；默认不截图。跨 origin 的 frame 以带有其 origin 的范围出现。
+- `observe` 返回有界快照：仅规范 origin 的 URL display、title、origin、dialog、可操作 target role/name/state/context，可限定到 container ref 或 literal text/role query。没有 raw HTML、默认 screenshot 或 input value。获准 frame 有标注 origin 的 scope，未授权 frame 为标注 site 的 opaque scope。具体预算与 capture isolation 见详细设计 §4。
 - 每个目标带有绑定到该 observation 的 ref（文档、节点、记录下的 role 与 name）。动作只能指名 ref。任何调用方都不能提供 CSS/XPath selector、坐标或 JavaScript：在已登录 profile 的页面上下文中执行脚本，等同于读取它的 cookie 与 token。
-- 导航与动作的结果都以一个新的 observation 结尾，因此很少需要单独调用 `observe`。
+- 导航与动作结果只在 state 与输出 Policy 允许时带 fresh observation；否则显式报告 observation_unavailable。因此很少需要单独 `observe`。
 - 这是对 B15.5 复合原语（`ui_fill_and_submit(selector, …)`）的细化：绑定到 observation 的 ref 使目标集合封闭、可做新鲜度校验。
 - 代价：engine 需要 CDP 的 `Accessibility`、`DOM` 与 `Input` 域；ER3 的冒烟 gate 随之扩大。
 
@@ -77,15 +79,15 @@ daemon 不承载任何 LLM；每一个浏览器动作都由调用方或持有浏
 - **默认是临时的。** 不指定 profile 的 `browser_start` 得到一个全新 profile，在 session 结束时以及启动恢复时删除。它不跨 session 携带任何身份，并取代当前从不删除的按 session 目录。
 - **只有命名的持久 profile 才是持久身份。** 用户级、daemon 拥有的 profile（“work”、“personal”、“client-x”）只能通过 CodeBridge.app 中的本地动作创建与删除；删除会移除数据目录。不存在隐式创建的持久 profile，也没有 profile 归属于某个 Project，因此一个身份可服务多个项目而无需重新登录；需要隔离的用户为此另建一个 profile。元数据（id、标签、创建时间、最近使用）存于 store；Chromium user-data 目录仍在 daemon 数据目录下，`0700`。profile 绝不读取、导入或 attach 用户的日常浏览器（F19）。
 - **BrowserSession** 是某个 profile 上的一个 headless engine；现有的 `bws_` 记录增加一个 profile 引用。Chromium 的 profile 锁使每个 profile 只能有一个活动 engine；在忙碌的 profile 上再次 start 会 fail closed。
-- **权限是 (profile, site) grant。** `browser.browse` 的 selector 指名一个 profile 与一个 site —— scheme 加可注册域名（Public Suffix List；IP 字面量与 `localhost` 取精确 host），即浏览器本就用于 cookie 的单位。grant 使用既有作用域，因此某个项目只在被授予的站点上获得一个命名身份。临时 profile 可以被授予所有站点，即当前行为；持久 profile 绝不接受通配。
-- **导航在提交前强制检查。** 每一次由 agent 驱动的顶层导航、重定向跳转与弹出窗口，都在提交前由 daemon 检查。跳往未授权站点不会被跟随：页面停留在原处，批量终止（P22），在默认 `ask` 下结果是针对 (profile, site) 的 `approval_required`；调用方在决策后重试。
-- **其他站点被挡在外面。** 来自未授权站点的 frame 不进入 observation（不透明，标注其 site）且拒绝动作；受管 profile 屏蔽第三方 cookie，因此已授权站点的页面无法在其他站点上使用该 profile 的身份。
+- **权限是 (profile, BrowserSite) grant。** BrowserSite v1 是 CodeBridge 自己的分组：scheme + 固定 PSL 可注册域名（含 PRIVATE 规则；IP/localhost/不可注册名称使用精确规范 host）+ effective port。它不是 cookie scope；grant 覆盖该 scheme/port 下归入分组的子域。grant 使用既有作用域；项目只在获准 site 上取得命名身份。只有临时 profile 可以接受显式批准的通配。详细规范化、start-only 权限与 once 消费见详细设计 §2。
+- **请求拦截加调用方输出隔离。** 已安装拦截的 HTTP(S) Document 请求、每次 redirect 与 attached popup 经 request-stage Fetch、暂停式递归 Target attachment 检查。未授权请求在 continue 前失败并产生 approval_required；输出 gate 独立挡住所有未授权/未知文档内容。取消可能把旧文档替换为 error page。CDP 无法全面阻止非网络 commit 与 browser/background egress；不回滚、不自动 replay、不豁免 OAuth transit。见详细设计 §3 与 real-pipe 证据。
+- **其他站点不进入调用方 observation。** 未授权 frame 是按 site 标注的不透明 scope，拒绝动作。第三方 cookie deny 是纵深防御，不证明已授权页面脚本无法在其他站点使用或泄露身份/数据；browser.browse 不是网络 sandbox。
 
 ### 3.5 P24 —— 仅由人完成认证，与可见登录
 
 - 密码输入框对调用方关闭：observation 绝不包含其值，调用方向其中键入填写会被拒绝；只有 P27 secure fill 会写入它们。无论在 headless session 还是登录窗口中，daemon 都绝不读取密码值。
 - 当流程需要人工登录 —— 密码填写被拒绝，或调用方声明需要登录 —— BrowserSession 进入 `auth_required`：写入 Journal，由 App 以通知呈现，绝不以窗口呈现。调用方按 Journal 游标等待（总体架构 §10），而不是用模型轮次轮询。
-- 只有 `local_ui` 的 **Open Login** 才会让 daemon 停止 headless engine，并在当前页面以 headed 方式打开同一 profile。打开期间 session 处于 `login`：任何调用方都不能 observe 或 act，也不返回任何页面内容；人可以自由导航，包括身份提供方的页面，因为站点 grant 只约束由 agent 驱动的导航。人关闭窗口后，daemon 以 headless 重新打开该 profile，session 回到 `active`，调用方从新的 observation 继续。人的关闭动作就是恢复，与 F7 的“仅人工可恢复”一致。
+- 只有 `local_ui` 的 **Open Login** 停止 headless engine，并以 headed 方式打开同一 profile。`login` 期间调用方不能 observe/act/navigate；人可自由访问身份提供方。正常人工关闭窗口是 resume 信号，不证明认证成功：reap headed，经 `starting`，在 blank 以新 gate/epoch 启动 headless，再对仅在内存中的 resume location 检查 Policy 后输出。最终 site 未授权则继续挡住。force quit 或 reopen 失败则 session failed；restart 不自动开窗口。
 - App 只发出请求；profile、engine 与 headed 实例都归 daemon 所有（F1、F19）。
 - 在 Phase 2 接管能够触达登录窗口之前，登录需要人在 Mac 前。可见登录是人的动作，不是 agent capability，因此没有执行通道（F18）。
 - 冻结后，它取代总体架构 §5.8 中延后的“为登录升级到 INTERACTIVE”——后者本来也无法让 headless 受管 profile 登录。
@@ -127,7 +129,7 @@ background capability 绝不创建、抬升或激活窗口，也不改变最前�
 - **模型看到什么。** 凭证 id、标签与 origin —— 绝不包括用户名或密码。调用方（Main Agent 或 `browser_executor`）只能在 `secure_fill` 动作中指名一个凭证 id，作用于 observation 中的用户名与密码 ref。
 - **授权。** 以凭证 id 为 selector 的 `secret.read`，只能经 `local_ui` 授予（绝不经 `remote_human`，总体架构 §13.2）—— 通常在录入时以 project 作用域授予 —— 外加该 session 的 (profile, site) browse grant。
 - **在最终边界注入。** 写入前，在 P22 复核之上，daemon 还要求顶层文档与目标 frame 都恰好位于该凭证的 origin 且使用 `https`，并要求目标是同一表单中的密码输入框及其用户名输入框。任何不匹配 —— 仿冒或 `http` origin、跨 origin frame、自所引用的 observation 以来发生过重定向 —— 都会拒绝且不写入任何内容。只有此时 daemon 才从 Keychain 读取 item，并经 CDP 写入页面。
-- **绝不回显。** 已填写的值绝不出现在 observation（已填写字段被遮蔽）、Journal、MCP 结果或任何模型上下文中。
+- **不直接回显。** 已填写 field value 与 Secret material 不进入 observation、Journal 或 MCP 结果。全部 input value 被遮蔽，页面派生输出中的 known-secret 精确字符串被过滤。获准 origin 必然收到 secret，可以编码/反射/泄露它：不保证对该 origin 的信息流保密；细节与 partial-write 语义见详细设计 §7。
 
 否决：模型可见的密码；捕获人键入的内容；Chromium 内置的密码管理器（对 Policy 与 Journal 不透明、没有逐次 grant、在 headless 自动化下不可靠）；按 site 匹配填写（导航权限按 site，但填写是对钓鱼最敏感的点，保持精确 origin）。残余风险：一旦填入，页面及其脚本就持有该密码，这与任何密码管理器相同；精确 origin 加 `https` 把它限定在预期站点。
 
@@ -188,14 +190,13 @@ P20 的“不放模型”规则由既有规则（F1、总体架构 §14）推出
 
 ## 8. 待决问题
 
-1. observation 预算与范围限定 API；frame 与 shadow DOM 的表示。
-2. 首版动作集合与批量上限（长度、截止时间）。
-3. headed 实例的启动方式（daemon 子进程或 LaunchServices），由 §7 的 spike 决定。
-4. BrowserSession 与 BrowserProfile 是否加入 F5 实体列表。
-5. 除密码填写被拒绝之外，触发 `auth_required` 的客观信号（WebAuthn 请求、已知 CAPTCHA frame）。
-6. `browser_executor` 默认值：预算上限，以及其模型绑定是安装即生效还是在首次使用时确认（已登录页面内容会发送给该 provider）。
-7. 仅经过身份提供方站点的重定向中转（无 observation、无动作）是否可以不需要 grant，使 SSO 跳转不必授予身份提供方。
-8. 高价值凭证是否在每次填写时都要求用户在场（Touch ID），代价是无法无人值守运行。
+详细设计已解决 observation scope/bound、frame/ref 语义、首版 action set 与 batch limit、auth_required signal，并否决 OAuth transit 豁免。剩余待决：
+
+1. 受支持 Chromium build 范围与更新/重新资格验证策略；完整拦截/输出 gate 覆盖尚未证明。
+2. headed daemon-child TCC/permission 行为与 signed Keychain access；上线前需 spike，不以削弱 F2 的 fallback 代替。
+3. BrowserSession 与 BrowserProfile 是否加入 F5 实体列表。
+4. `browser_executor` 默认值：budget ceiling 与 provider/model binding 首次使用确认。
+5. 对高价值凭证的可选 Touch ID/user presence；基线为显式 local grant，不强制 background prompt。
 
 ## 9. 本轮不做
 

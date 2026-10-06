@@ -160,22 +160,24 @@ Phase 1 退出评审：对照第一方 ChatGPT Computer Use 重新检查定位�
 
 目标：减少常规浏览器工作中的 Main Agent round trip，消除重复登录并复用已保存的凭证；不在 daemon 内放模型、不引入第二 runtime、不削弱 Policy。基线：[B15.5 延迟审计](reviews/2026-10-05-b155-omp-session-latency-audit.md)。提案：[P20–P27](reviews/2026-10-05-fast-execution-architecture.zh-CN.md)（2026-10-06 修订；daemon 内的 Fast Execution Plane 已撤回）。提案评审前不进入实现。
 
+详细检查点：[2026-10-06 浏览器契约](reviews/2026-10-06-browser-contract-detailed-design.zh-CN.md)。schema、transition、migration 与 A01–A20 验收均为 DRAFT；隔离 CDP 导航 spike 不是生产验收。
+
 提案范围：
 
 - [ ] 紧凑、可限定范围的 `observe`，目标 ref 绑定到 observation；不返回原始 HTML，默认不截图；密码值绝不进入 observation（P21、P24）。
-- [ ] F7 式批量中的类型化、引用目标的动作：逐动作复核，遇到第一个不匹配、导航、对话框或 origin 变化即停止，融合机械步骤与有界等待，返回逐动作效果与新的 observation（P22）。
-- [ ] 默认临时 profile，在 session 结束与启动恢复时删除（取代从不删除的按 session 目录）；在 Client 中本地创建与删除用户级命名持久 profile；每个 profile 一个活动 engine；浏览器 Policy v2 的 `browser.browse` 以 (profile, site) 为 selector，持久 profile 绝不接受通配；在提交前强制检查导航、重定向与弹出窗口；挡住未授权 frame；屏蔽第三方 cookie（P23）。
+- [ ] 类型化、引用目标的 F7 式批量：逐动作复核、mismatch/transition 即停止，融合机械步骤/有界 wait，completed/refused/unknown/skipped effects；只有 output/state gate 允许时附 fresh observation，否则 observation_unavailable（P22）。
+- [ ] 临时 cleanup、显式本地 named profile lifecycle、一个 nonterminal owner；Policy v2 (profile, BrowserSite)，规范 scheme/PSL-host/port，无 named wildcard；request-stage Document 拦截、暂停 popup/frame attachment、独立 output isolation；不保证保留旧 page/rollback/network sandbox；第三方 cookie deny 单独验证（P23）。
 - [ ] BrowserSession 的 `auth_required` 与 `login` 状态、App 通知与 Open Login；由 daemon 启动同一 profile 的 headed 实例，期间调用方无访问；从新的 observation 恢复 headless（P24）。
 - [ ] 凭证 vault（P27）：Secret 服务的首个 Keychain 实现；在 CodeBridge.app 中本地录入凭证；`secure_fill` 在最终边界按精确 `https` origin 检查，需要仅限 `local_ui` 的 `secret.read` grant；已填写的值从 observation、Journal 与 MCP 结果中遮蔽。
 - [ ] Spike：headed 受管浏览器的 TCC 归属，以及所有受管 profile 浏览器拒绝页面权限请求（P26、F2）。
 - [ ] 强制并冒烟验证“background 永不占据前台”（P25）。
 - [ ] 以 B15.5 形态的 benchmark 作为冻结门槛：每个逻辑浏览器步骤的 Main Agent 轮数、每个 Main Agent 轮次的浏览器动作数、observation 大小、因陈旧而停止的比率、错误目标动作、重复或丢失的登录、人工等待事件；通过绑定 DeepSeek v4.1 Flash、thinking off 的调用方 subagent 提前测量 executor 延迟。
 
-顺序：先做 ref/批量契约（P21–P22）与带站点 Policy 的身份（P23）；登录（P24）与 vault（P27）建立在它们之上；`browser_executor` 切片随后在 Phase 3 中只依赖 run 核心落地。
+顺序：支持事件的 pipe 与输出 gate → BrowserSite/Policy 与 profile lifecycle → ref/batch 契约 → vault 与人工 login handoff。Policy/输出 gate 不完整时不暴露 named profile。`browser_executor` 切片随后在 Phase 3 只依赖 run 核心落地。
 
 提案完成标准：
 
-> 常规浏览器工作每个语义步骤约一个 Main Agent 轮次（B15.5：约 650 次 round trip → 约 50–80）；命名受管身份跨 session 保留并按站点限定；已保存的凭证只在其精确 origin 上填写；凭证与页面权限请求既不触达模型也不触达 daemon 的 TCC 主体；后台工作永不占据前台；`codebridged` 仍不承载模型。
+> 约 50–80 semantic turns 取代 B15.5 约 650 微步骤；named identity 在 BrowserSite 权限下跨 session 保留；credential injection 限定精确 origin、不直接 echo Secret/value，显式说明 trusted-page 保密限制；permission prompt 不触达 daemon TCC 主体；background 不占前台；codebridged 没有模型。发布需要详细 A01–A20 矩阵、migration recovery、headed TCC/Keychain spike 与受支持 build 拦截覆盖。
 
 ## Phase 2 — 实时预览与远程接管
 
