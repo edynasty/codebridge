@@ -2,7 +2,7 @@
 
 状态：**实现路线 —— Phase 0 BLOCKED（仅外部门槛）；Phase 1 LOCAL E2E PASS（2026-10-04，观察 → 一次无害移动 → 再观察）；Phase 1.5 执行模型基础已实现并已在生产运行（2026-10-04，store v1→v3 迁移、后台浏览器生产冒烟 PASS）；远程工程 READY（2026-10-04：审批集成 LIVE_LOCAL PASS、token 仅经 `_meta` 投递、UI-only 远程决策、tunnel-client v0.0.15 已获取并受监管、RR10 对已暴露动作面关闭（实测发现并修复越屏注入缺陷）、RR12 监控已实现并部署 —— [远程审批证据](evidence/remote-approval-e2e-20261004.json)、[tunnel 就绪](evidence/remote-readiness-20261004.json)、[RR10/RR12](evidence/rr10-rr12-20261004.json)）。** `PHASE_1_REMOTE_E2E` 仍为 **BLOCKED_EXTERNAL_CHATGPT_CREDENTIALS_OR_UI**（无 tunnel 凭证、无已认证 developer-mode 界面）。本地工程 PASS；FUS 环境阻塞；外部 ChatGPT 门槛阻塞。
 
-架构是 Bridge-first；开发路线是 Computer-first。**Computer Use 是 V2 的第一个重大功能。**
+架构是 Bridge-first，采用 **Background-by-default execution 与 Desktop-on-demand**（[总体架构](architecture.zh-CN.md) §5.8）。Computer Use 是第一个重大 interactive 功能；background 通道（受管浏览器、host shell）是它的对应面，使长时间运行的 agent 默认不占用可见桌面。
 
 每个阶段只构建它所需的长期骨架，不多做。Phase 1 构建 Computer Use 自身所依赖的 daemon、Policy 和 Journal 基础，因此 Computer Use 永远不会通过临时架构发布。
 
@@ -131,6 +131,48 @@ Phase 1 是一个里程碑，但有两个分别报告的 gate。**本 checkpoint
 > 一个真实的 ChatGPT 会话能够通过 Secure MCP Tunnel 在用户的 Mac 上观察、点击、输入、滚动和拖拽 —— 无需 Manager、Docker Client 或公网 MCP 基础设施 —— 并且上述每一条负面路径都 Fail Closed（失败即关闭）。
 
 Phase 1 退出评审：对照第一方 ChatGPT Computer Use 重新检查定位（[总体架构](architecture.zh-CN.md) §1.1）。
+
+## Phase 1.5 — 执行模型基础（background 通道、Client 可见性）
+
+目标：在不分叉 Runtime 的前提下，把 background / interactive 执行模型落成事实。决策记录：[执行模型评审](reviews/2026-10-04-execution-model-review.zh-CN.md)；规则：[总体架构](architecture.zh-CN.md) §5.8。
+
+已实现（2026-10-04）：
+
+- [x] Store schema v3：`events.channel`（`background` | `interactive`）与 `browser_sessions`；forward-only migration。
+- [x] 按 channel 标注的 Journal：ComputerSession 事件为 `interactive`，浏览器事件为 `background`；没有 per-Run channel 状态。
+- [x] 后台浏览器：daemon 内部 CDP-pipe engine（专用受管 profile，拒绝 `file:`）、默认 `ask` fail-closed policy gate 的 broker、`browser_start/navigate/status/stop` MCP 工具、启动恢复与关闭清理。
+- [x] `runtime.health` 按 channel 区分的摘要（带 controller/hold 的非终态 ComputerSession、browser session、guard、host 上报）+ App 菜单栏 Runtime 状态。
+
+延后：
+
+- [ ] Policy v2 verbs（`browser.browse`），取代 computer 式的 `ask`/`allow` 标志 gate。提案以 profile 为 selector：Phase 1.6（P23）。
+- [ ] 受管 profile 的人工登录（可见登录窗口），用于 SSO/MFA。提案：Phase 1.6（P24）。
+- [ ] 浏览器下载/上传/剪贴板/文件选择器处理；反爬/指纹问题。
+- [ ] Client 中受管 profile 的数据保留/清除控制。提案为显式删除 profile：Phase 1.6（P23）。
+- [ ] 安装器首启权限引导 UI（设计记录在评审中；TCC 绝不自动化）。
+- [ ] 超出 Journal 派生计数的使用统计（provider 提供的 token/cost 元数据随 Phase 3 落地）。
+
+完成标准：
+
+> Agent 可以通过 daemon、使用其独立受管 profile 在后台 headless 浏览，同时同一 Run 上的 ComputerSession 仍遵守全部 Phase 1 安全规则 —— 一个 Run、一份 Journal、一套 Policy、两个 channel。
+
+## Phase 1.6 — 浏览器快速执行与持久受管身份（**DRAFT，先评审架构**）
+
+目标：减少常规浏览器工作中的 Main Agent round trip，并消除重复登录；不在 daemon 内放模型、不引入第二 runtime、不削弱 Policy。基线：[B15.5 延迟审计](reviews/2026-10-05-b155-omp-session-latency-audit.md)。提案：[P20–P26](reviews/2026-10-05-fast-execution-architecture.zh-CN.md)（2026-10-06 修订；daemon 内的 Fast Execution Plane 已撤回）。提案评审前不进入实现。
+
+提案范围：
+
+- [ ] 紧凑、可限定范围的 `observe`，目标 ref 绑定到 observation；不返回原始 HTML，默认不截图；密码值绝不进入 observation（P21、P24）。
+- [ ] F7 式批量中的类型化、引用目标的动作：逐动作复核，遇到第一个不匹配、导航、对话框或 origin 变化即停止，融合机械步骤与有界等待，返回逐动作效果与新的 observation（P22）。
+- [ ] daemon 拥有的持久 BrowserProfile，取代从不删除的按 session profile 目录；每个 profile 一个活动 engine；在 Client 中显式删除；浏览器 Policy v2 的 `browser.browse` 以 profile 为 selector（P23）。
+- [ ] BrowserSession 的 `auth_required` 与 `login` 状态、App 通知与 Open Login；由 daemon 启动同一 profile 的 headed 实例，期间调用方无访问；从新的 observation 恢复 headless（P24）。
+- [ ] Spike：headed 受管浏览器的 TCC 归属，以及所有受管 profile 浏览器拒绝页面权限请求（P26、F2）。
+- [ ] 强制并冒烟验证“background 永不占据前台”（P25）。
+- [ ] 以 B15.5 形态的 benchmark 作为冻结门槛：每个逻辑浏览器步骤的 Main Agent 轮数、每个 Main Agent 轮次的浏览器动作数、observation 大小、因陈旧而停止的比率、错误目标动作、重复或丢失的登录、人工等待事件。
+
+提案完成标准：
+
+> 常规浏览器工作每个语义步骤约一个 Main Agent 轮次（B15.5：约 650 次 round trip → 约 50–80）；已登录的受管身份跨 session 保留；凭证与页面权限请求既不触达模型也不触达 daemon 的 TCC 主体；后台工作永不占据前台；`codebridged` 仍不承载模型。
 
 ## Phase 2 — 实时预览与远程接管
 

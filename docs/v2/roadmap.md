@@ -147,16 +147,34 @@ Implemented (2026-10-04):
 
 Deferred:
 
-- [ ] Policy v2 verbs (`browser.browse`) replacing the computer-style `ask`/`allow` flag gate.
-- [ ] Managed-profile human login (visible login window) for SSO/MFA.
+- [ ] Policy v2 verbs (`browser.browse`) replacing the computer-style `ask`/`allow` flag gate. Proposed with the profile as selector: Phase 1.6 (P23).
+- [ ] Managed-profile human login (visible login window) for SSO/MFA. Proposed: Phase 1.6 (P24).
 - [ ] Browser downloads/uploads/clipboard/file-chooser handling; anti-bot/fingerprint considerations.
-- [ ] Managed-profile data retention/clearing controls in the Client.
+- [ ] Managed-profile data retention/clearing controls in the Client. Proposed as explicit profile deletion: Phase 1.6 (P23).
 - [ ] Installer first-run permission guide UI (design recorded in the review; TCC is never automated).
 - [ ] Usage statistics beyond journal-derived counts (provider-supplied token/cost metadata lands with Phase 3).
 
 Exit:
 
 > An agent can browse headlessly through the daemon with its own managed profile while a ComputerSession on the same Run still obeys every Phase 1 safety rule — one Run, one Journal, one Policy, two channels.
+
+## Phase 1.6 — Browser fast execution and durable managed identity (**DRAFT, architecture review first**)
+
+Goal: cut Main-Agent round trips on routine browser work and stop repeated sign-ins, without a model inside the daemon, a second runtime, or weaker Policy. Baseline: [B15.5 latency audit](reviews/2026-10-05-b155-omp-session-latency-audit.md). Proposal: [P20–P26](reviews/2026-10-05-fast-execution-architecture.md) (revised 2026-10-06; the in-daemon Fast Execution Plane is withdrawn). No implementation starts until the proposal is reviewed.
+
+Proposed scope:
+
+- [ ] Compact, scopable `observe` with observation-bound target refs; no raw HTML and no default screenshot; password values never observed (P21, P24).
+- [ ] Typed, target-cited actions in F7-style batches: per-action revalidation, stop at the first mismatch, navigation, dialog or origin change, fused mechanics and bounded waits, per-action effects plus a fresh observation (P22).
+- [ ] Durable daemon-owned BrowserProfile replacing the never-deleted per-session profile dirs; one live engine per profile; explicit deletion in the Client; browser Policy v2 `browser.browse` with the profile as selector (P23).
+- [ ] `auth_required` and `login` BrowserSession states, App notification and Open Login; daemon-launched headed instance of the same profile with no caller access; resume headless from a fresh observation (P24).
+- [ ] Spike: TCC attribution of the headed managed browser and denial of page permission prompts in every managed-profile browser (P26, F2).
+- [ ] Background-never-foreground enforced and smoke-tested (P25).
+- [ ] B15.5-shaped benchmark as the freeze gate: Main-Agent turns per logical browser step, browser actions per Main-Agent turn, observation size, stale-stop rate, wrong-target actions, repeated or lost sign-ins, human-wait events.
+
+Exit proposal:
+
+> Routine browser work costs about one Main-Agent turn per semantic step (B15.5: ~650 round trips → ~50–80); a signed-in managed identity survives across sessions; credentials and page permission prompts reach neither a model nor a daemon TCC subject; background work never takes the foreground; `codebridged` still hosts no model.
 
 ## Phase 2 — Live preview and remote takeover
 

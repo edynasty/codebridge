@@ -1,6 +1,6 @@
 # CodeBridge V2 总体架构
 
-状态：**ARCHITECTURE FROZEN —— 2026-10-02；2026-10-03 修订（F2 外部 daemon 安装）、2026-10-04 修订（Computer 状态上报、双类输入信任）。Phase 0 本地 gate PASS；外部 gate BLOCKED；Phase 1 NOT READY。**
+状态：**ARCHITECTURE FROZEN —— 2026-10-02；2026-10-03 修订（F2 外部 daemon 安装）、2026-10-04 修订（Computer 状态上报、双类输入信任；Phase 1 LOCAL engine 已实现；执行模型 F18/F19 —— background/interactive 通道与后台浏览器，见[执行模型评审](reviews/2026-10-04-execution-model-review.zh-CN.md)）。Phase 0 本地 gate PASS；外部 gate BLOCKED；Phase 1 LOCAL live acceptance PASS（observe -> 一次无害移动 -> 再 observe，2026-10-04，[验收证据](evidence/phase1-live-acceptance-20261004.json)）。2026-10-05 的浏览器快速执行提案（2026-10-06 修订：daemon 内不放决策模型）仅记录为 DRAFT P20–P26，不改变已冻结的 F1–F19（[提案](reviews/2026-10-05-fast-execution-architecture.zh-CN.md)）。**
 
 代码基线：`d251a3c Build durable runtime and harness session foundation`。文档基线：`8bcc5ba Define CodeBridge V2 architecture and migration plan`。
 
@@ -18,9 +18,11 @@ CodeBridge 把 AI 客户端连接到用户真实的开发环境。它既是一�
 - **Runtime** —— 对工作的持久所有权：Session、Run、ProviderSession、事件 Journal、Artifact、恢复与通知。
 - **Computer** —— 作为受控资源的真实桌面：观察、输入、独占控制、实时预览与人工接管。
 
-> **Bridge-first architecture，Computer-first roadmap。**
+> **Bridge-first architecture，Background-by-default execution，Desktop-on-demand。**
 
-Bridge 是架构的长期中枢。Computer Use 是当前最高的功能优先级。Runtime 为 agent、computer session 与未来的云端接续提供可靠的生命周期。
+Bridge 是架构的长期中枢。capability 默认在 **background 通道**上执行（host shell、受管后台浏览器、agent harness）；可见桌面是按需经 Policy 获取的租用资源。Runtime 为 agent、浏览器与 computer session 以及未来的云端接续提供可靠的生命周期。
+
+执行模型 —— 通道、转换以及为什么没有 AUTO mode —— 在 §5.8 中规定，由 [2026-10-04 执行模型评审](reviews/2026-10-04-execution-model-review.zh-CN.md)决定。
 
 CodeBridge V2 **不是**：
 
@@ -256,6 +258,32 @@ CodeBridge.app 只保存 UI 偏好设置。
 - **Observer 范围。** App 的被动 observer 只使用公开 API（`kCGSessionOnConsoleKey` 加 `NSWorkspace`/`NSApplication` 通知；不使用私有 `kCGSSession*` key），并把初始 console presence 视为 `unknown`。条件变化进入有界 FIFO（128）队列且不做合并；溢出强制 disconnect/reset。它上报 `sessions: []`，因为尚不存在生产 engine —— 绝不捏造 session，也不撤销本地输入（不存在注入路径；未来 engine 会在上报前于本地撤销）。由公开通知建立完整的屏幕锁定 / screen saver / fast user switch 判别仍是 Phase 1 gate。
 - **契约边界。** 这条路径不携带像素、frame id、actor、grant 或审批 token。载荷有界（≤128 个完整 session 快照），未知字段忽略。持久回执是那一行 head；`host.health` 的 `computer` 块仅用于诊断，绝不构成权威。参数/结果详见 [Provider 接口](provider-contracts.zh-CN.md) §6。
 
+### 5.8 执行模型：background 与 interactive 通道
+
+决策来源：[2026-10-04 执行模型评审](reviews/2026-10-04-execution-model-review.zh-CN.md)；本节陈述规则。
+
+- **两个执行通道，是 capability 的属性而不是模式。** `interactive` 是经 Computer engine 的 `computer.*` capability 族；**其余全部是 `background`** —— 在 daemon 自身进程域内执行、不持有 Computer TCC 权限、不经 arbiter、不占用可见桌面的 capability（host shell、受管后台浏览器、agent harness）。capability 的 channel 是声明式且全覆盖的；不存在按应用的路由。
+- **没有 AUTO mode，也没有 router。** 所谓“自动升级”就是 agent 自己的工具选择，在 Journal 中可见并受 Policy 约束：获取桌面就是 `computer_start`，在默认 `ask` gate 下 fail closed 为 `approval_required`。background-first 是工具面的默认形态，而不是运行时状态。
+- **没有 per-Run channel 状态。** 一个 Run 可以同时使用两个 channel（例如一个 browser session 与一个 ComputerSession）。channel **按 Journal event** 记录（schema v3）；Run、Session、Policy、Journal、artifact 与 recovery 都与 channel 无关。只有一套 runtime —— 没有 `BackgroundAgentRuntime`。
+- **转换。** background → interactive 是 `computer_start`（受 Policy 约束、可见、可被抢占 —— 绝不静默）。interactive → background 是 `computer_stop` 或任何既有的自动挂起（锁屏、睡眠、显示变化、IPC 断开、人类抢占）；降级总是自动发生，从不需要审批。
+- **HUMAN_HOLD 的作用域。** human hold 作用于 ComputerSession（桌面 lease），绝不作用于 Run：桌面控制被 hold 时，同一 Run 中的 background 工作继续。桌面所有权仍是持久 ComputerSession 投影 + App arbiter，经 `computer.state` 对账 —— `controller = agent` 的活动 ComputerSession **就是**桌面 lease；不存在单独的 lease 概念。
+- **后台浏览器（daemon 内部 engine）。** 由 daemon 启动的 headless Chromium/Chrome，专用 profile 位于 daemon 数据目录下，经 CDP `--remote-debugging-pipe` 驱动。信任规则：受管 profile 是独立 trust domain，绝不读取、导入或 attach 用户日常浏览器的状态；允许的 URL scheme 为 `http`、`https`、`about`、`data`（拒绝 `file:` —— 它会成为文件系统读取旁路）；在 Policy v2 之前，policy gate 沿用 computer 模式（默认 `ask` fail-closed，`allow` 为显式本地 opt-in）；daemon 退出即关闭 pipe，Chrome 随之退出（无孤儿进程）。受管 profile 中的人工登录被延后；为登录而升级到 INTERACTIVE 与任何桌面使用一样受 Policy 约束。
+- **Client 可见性。** App 拉取只读的 `host.health` / `runtime.health`（按 channel 区分的摘要：带 controller/hold 的非终态 ComputerSession、browser session、guard 状态、host 上报）；它绝不成为第二个权威。
+
+### 5.9 浏览器快速执行与受管身份（DRAFT 提案，未冻结）
+
+提案：[2026-10-05 快速执行提案（2026-10-06 修订）](reviews/2026-10-05-fast-execution-architecture.zh-CN.md)。2026-10-05 的 Fast Execution Plane（daemon 内决策模型）已撤回；B15.5 的延迟问题改由浏览器 capability 契约解决。提案编号 P20–P26；F1–F19 不变。
+
+- **权威内不放决策模型（P20）。** `codebridged` 不承载 LLM；调用方决定每一个浏览器动作。把常规浏览器步骤委派给更快或更便宜的模型，走已有路径 —— 调用方自己的 subagent，或由 ModelPolicy 选择模型的 CodeBridge agent Run（§14）—— 绝不经 daemon 内循环。
+- **引用目标的动作（P21）。** `observe` 返回紧凑、有界的快照（URL、标题、origin、对话框、可操作目标及其 role、accessible name、状态与简短上下文），调用方可将其限定到某个容器或查询；绝不返回原始 HTML，默认不截图。每个目标带有绑定到该 observation 的 ref；动作只能指名 ref。任何调用方都不能提供 selector、坐标或 JavaScript。
+- **带逐动作复核的批量（P22）。** 一次调用可以携带基于同一 observation 规划的有序批量，采用 F7 的引用批量语义：每个动作执行前，daemon 立即复核文档、目标身份（role + accessible name）、enabled/可见状态、origin 与 Policy；第一个不匹配、导航、新对话框或标签页、或 origin 变化都会终止剩余动作。机械步骤（滚动到可见、聚焦、清空、输入、settle）与有界等待融合在每个动作内部；每个结果都报告逐动作效果，并以新的 observation 结尾。
+- **持久的受管身份（P23）。** `BrowserProfile` 是把 F19 trust domain 持久化：daemon 拥有的用户级受管 profile（元数据在 store 中，数据目录位于 daemon 数据目录下，`0700`）。`BrowserSession` 是某个 profile 上的一个 headless engine；Chromium 的 profile 锁使每个 profile 只能有一个活动 engine。使用由 Policy 授权，以 profile 为 selector；删除是显式的本地动作。它取代当前按 session 创建、且从不删除的 profile 目录。
+- **仅由人完成认证（P24）。** 密码输入框绝不被调用方观察或填写。流程需要人工登录时，BrowserSession 进入 `auth_required`（写入 Journal；App 通知；不开窗口），调用方按 Journal 游标等待而不是轮询。只有 `local_ui` 的 Open Login 才会让 daemon 以 headed 方式重新打开同一 profile；打开期间任何调用方都不能 observe 或 act；人关闭窗口后，profile 以 headless 重新打开，调用方从新的 observation 继续。Phase 2 之前，登录需要人在 Mac 前。冻结后，它取代 §5.8 中延后的“为登录升级到 INTERACTIVE”。
+- **background 永不占据前台（P25）。** background capability 绝不创建、抬升或激活窗口，也不改变最前台应用；由 agent 驱动的浏览器始终是 headless，唯一的受管浏览器窗口是人请求打开的登录窗口。
+- **凭证与数据边界（P26）。** profile 的 cookie 与存储绝不离开 daemon：没有工具返回它们，Journal 既不记录它们也不记录输入值或页面文本，不导入/导出，没有调用方 JavaScript。对某个 profile 的 grant，就是对该身份能触达的一切的 grant（ER1）。所有受管 profile 浏览器都拒绝页面权限请求（摄像头、麦克风、屏幕捕获……），使 daemon 子进程不会成为 Computer TCC 主体（F2）；可见登录上线前须以 spike 验证 headed 实例的 TCC 归属。本版本拒绝文件选择器与下载。
+
+本提案延后（附触发条件）：daemon 内决策模型、CodeBridge 托管的网站凭证、受管浏览器内的视觉动作、文件上传/下载。
+
 ## 6. 入口（ingress）与调用方身份
 
 每个请求都会变成一个与传输无关的信封：
@@ -351,6 +379,9 @@ RuntimeEvent
   session_id    project_id?
   source        bridge | runtime | agent | computer | policy | system
   kind
+  channel?      background | interactive — the execution channel of the
+                capability the event records (schema v3); lifecycle and host
+                safety events carry none
   turn_ref?     correlation_id?
   payload       bounded, metadata first
   raw_ref?      local locator of a provider raw record
@@ -374,7 +405,7 @@ RuntimeEvent
 
 保留策略：生命周期与 policy 事件予以保留；`harness.raw` 与啰嗦的 provider 事件受保留上限约束（V1 会永远保留它们）。
 
-初始 kind：`run.*`、`agent.message`、`agent.tool.*`、`provider_session.bound`、`policy.approval.requested`、`policy.approval.decided`、`computer.session.*`、`computer.observed`、`computer.action`、`computer.controller.changed`、`computer.state.reported`、`computer.state.disconnected`、`computer.state.recovered`、`computer.state.updated`、`computer.session.suspended`、`artifact.created`、`host.health`。
+初始 kind：`run.*`、`agent.message`、`agent.tool.*`、`provider_session.bound`、`policy.approval.requested`、`policy.approval.decided`、`computer.session.*`、`computer.observed`、`computer.action`、`computer.controller.changed`、`computer.state.reported`、`computer.state.disconnected`、`computer.state.recovered`、`computer.state.updated`、`computer.session.suspended`、`browser.session.*`、`browser.page.navigated`、`artifact.created`、`host.health`。
 
 ## 9. Provider
 
@@ -648,6 +679,8 @@ CodexBridge 是实现来源，而不是拥有者。Phase 0 已固定 `7844bb608a
 | F15 | `computer.state`：狭窄、经能力协商、带确认的 App→daemon 上报，只报告已观察到的 host/session 状态；绝不命令输入、绝不授予、绝不构成授权；按 `arbiter_instance` 有序，且只有一个上报连接 |
 | F16 | `TWO_CLASS_INPUT_TRUST_MODEL`：只有 selfSynthetic（engine PID + per-session 标记）受信任；其余输入一律抢占并 Fail Closed，并明确记录“标记非密码学保护”的限制 |
 | F17 | Phase 1 有两个 gate：`PHASE_1_LOCAL_E2E`（本地 MCP/UI，走同一套 Policy 与 Computer 语义）与强制性的最终 `PHASE_1_REMOTE_E2E`（真实 ChatGPT → Tunnel → daemon → App → 操作 → 真实远程人工审批）；本 checkpoint 不声称达成其中任何一个 |
+| F18 | 执行模型：两个 channel（`background`、`interactive`）是 capability 的属性并按 Journal event 记录；没有 AUTO mode、router 或 per-Run channel state；HUMAN_HOLD 只作用于 ComputerSession，不作用于 Run |
+| F19 | 后台浏览器：daemon 内部 CDP-pipe engine + 专用 managed profile；profile 是独立 trust domain，绝不读取/导入/attach 用户日常浏览器；拒绝 `file:`；Policy 默认 ask |
 
 ### 19.2 延后（Deferred）
 
@@ -665,6 +698,22 @@ CodexBridge 是实现来源，而不是拥有者。Phase 0 已固定 `7844bb608a
 | D10 | 孤儿进程是 reattach 还是终止 | 按 provider 逐个推进，Phase 3 |
 | D11 | 每个上游模块的复用模式 | 已由 [Phase 0 审计](evidence/phase0-upstream.md) 关闭；实际导入仍需遵循适配层与署名流程 |
 
+### 19.3 提案（未冻结）
+
+| ID | 提案 | 评审状态 |
+| --- | --- | --- |
+| P20 | `codebridged` 不承载决策模型；调用方决定每个浏览器动作；更快的委派以调用方 subagent 或 ModelPolicy 下的 CodeBridge agent Run 运行 | DRAFT |
+| P21 | 浏览器动作引用紧凑、可限定范围的 observation 中的目标；调用方不得提供 selector、坐标或 JavaScript | DRAFT |
+| P22 | 一次浏览器调用可携带 F7 式批量：逐动作复核文档、目标身份、origin 与 Policy；首个不匹配即停止；融合机械步骤与有界等待；每个结果附带新的 observation | DRAFT |
+| P23 | daemon 拥有的持久 BrowserProfile（把 F19 trust domain 显式化）；每个 profile 一个 headless engine；以 profile 为 selector 由 Policy 授权；显式删除 | DRAFT |
+| P24 | 仅由人完成认证：密码输入框绝不被调用方观察或填写；`auth_required` 只通知并按游标等待；只有本地 Open Login 以 headed 方式打开同一 profile，期间调用方无访问 | DRAFT |
+| P25 | background capability 绝不创建、抬升或激活窗口，也不改变最前台应用 | DRAFT |
+| P26 | profile 凭证绝不离开 daemon；受管浏览器拒绝页面权限请求（F2）；本版本没有文件选择器与下载 | DRAFT |
+
+同一提案延后：daemon 内决策模型、CodeBridge 托管的网站凭证、受管浏览器内的视觉动作、文件上传/下载 —— 触发条件见提案 §6。
+
+权威提案文本：[2026-10-05 快速执行提案（2026-10-06 修订）](reviews/2026-10-05-fast-execution-architecture.zh-CN.md)。
+
 ## 20. 架构不变量
 
 1. Bridge 内核与领域服务绝不依赖具体的 agent、操作系统、传输、媒体或云端 provider。
@@ -681,7 +730,10 @@ CodexBridge 是实现来源，而不是拥有者。Phase 0 已固定 `7844bb608a
 12. host 状态上报只是观察，绝不是授权；daemon 绝不从中推导输入、grant 或审批。
 13. 能力协商 Fail Closed：未协商到的能力或不受支持的次版本只会禁用该特性，绝不静默降级。
 14. `DISPLAY_OFF_AWAKE` 与系统睡眠是不同状态；Fail Closed 转换之后，任何一方都不得被用来让 agent 租约继续存活。
+15. 执行通道是 capability 的属性；唯一的 interactive capability 族是 `computer.*`，获取它总要经过 Policy。background capability 绝不获取 Computer TCC 权限或桌面所有权，任何组件都不得代表 agent 绕过这一点。
 
 ## 21. 对抗性评审与残余风险
 
 2026-10-04 的[架构收口评审](reviews/2026-10-04-architecture-closure-review.zh-CN.md)从权威归属、崩溃/重启、重放、IPC/安装与远程入口五个方面挑战当前设计，记录被接受/被否决/被修订/新增的发现，并列出残余风险及其归属。它是记录的权威登记处；本文档只陈述由此得出的规则，不复述论证过程。
+
+2026-10-04 的[执行模型评审](reviews/2026-10-04-execution-model-review.zh-CN.md)是 background/interactive 执行模型、后台浏览器信任模型、Client 范围、安装器生命周期与统计的对抗性登记处。

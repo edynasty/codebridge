@@ -1,6 +1,6 @@
 # CodeBridge V2 Architecture
 
-Status: **ARCHITECTURE FROZEN — 2026-10-02; amended 2026-10-03 (F2 external-daemon install) and 2026-10-04 (Computer state reporting, two-class input trust; Phase 1 LOCAL engine implemented; execution model F18/F19 — background/interactive channels and the background browser, see [execution model review](reviews/2026-10-04-execution-model-review.md)). Phase 0 local gates PASS; external gates BLOCKED; Phase 1 LOCAL live acceptance PASS (observe -> one harmless move -> re-observe, 2026-10-04, [acceptance evidence](evidence/phase1-live-acceptance-20261004.json)).**
+Status: **ARCHITECTURE FROZEN — 2026-10-02; amended 2026-10-03 (F2 external-daemon install) and 2026-10-04 (Computer state reporting, two-class input trust; Phase 1 LOCAL engine implemented; execution model F18/F19 — background/interactive channels and the background browser, see [execution model review](reviews/2026-10-04-execution-model-review.md)). Phase 0 local gates PASS; external gates BLOCKED; Phase 1 LOCAL live acceptance PASS (observe -> one harmless move -> re-observe, 2026-10-04, [acceptance evidence](evidence/phase1-live-acceptance-20261004.json)). The 2026-10-05 browser fast-execution proposal (revised 2026-10-06: no in-daemon decision model) is recorded as DRAFT P20–P26 and does not alter frozen F1–F19 ([proposal](reviews/2026-10-05-fast-execution-architecture.md)).**
 
 Code baseline: `d251a3c Build durable runtime and harness session foundation`. Document baseline: `8bcc5ba Define CodeBridge V2 architecture and migration plan`.
 
@@ -270,6 +270,20 @@ Decided in the [2026-10-04 execution model review](reviews/2026-10-04-execution-
 - **Background browser (daemon-internal engine).** A daemon-spawned headless Chromium/Chrome with a dedicated profile under the daemon data dir, driven over CDP on `--remote-debugging-pipe`. Trust rules: the managed profile is a distinct trust domain that must never read, import or attach to the user's daily-browser state; allowed URL schemes are `http`, `https`, `about`, `data` (`file:` is refused — a filesystem-read bypass); the policy gate follows the computer pattern (`ask` default fail-closed, `allow` explicit local opt-in) until Policy v2; daemon death closes the pipe and Chrome exits (no orphans). Human login in the managed profile is deferred; escalation to INTERACTIVE for login is policy-gated like any desktop use.
 - **Client visibility.** The App pulls read-only `host.health` / `runtime.health` (channel-aware summaries: nonterminal ComputerSessions with controller/hold, browser sessions, guard state, host reporting); it never becomes a second authority.
 
+### 5.9 Browser fast execution and managed identity (DRAFT proposal, not frozen)
+
+Proposal: [2026-10-05 fast-execution proposal, revised 2026-10-06](reviews/2026-10-05-fast-execution-architecture.md). The 2026-10-05 Fast Execution Plane (an in-daemon decision model) is withdrawn; B15.5 latency is addressed through the browser capability contract instead. Proposal IDs P20–P26; F1–F19 are unchanged.
+
+- **No decision model in the authority (P20).** `codebridged` hosts no LLM; the caller decides every browser action. Delegating routine browser steps to a faster or cheaper model uses existing paths — the caller's own subagents, or a CodeBridge agent Run whose model ModelPolicy selects (§14) — never an in-daemon loop.
+- **Target-cited actions (P21).** `observe` returns a compact, bounded snapshot (URL, title, origin, dialogs, actionable targets with role, accessible name, state and short context) that the caller can scope to a container or a query; never raw HTML and no screenshot by default. Each target carries a ref bound to that observation; actions name a ref. No caller supplies selectors, coordinates or JavaScript.
+- **Batches with per-action revalidation (P22).** A call may carry an ordered batch planned from one observation, with F7's cited-batch semantics: immediately before each action the daemon revalidates the document, the target's identity (role + accessible name), enabled/visible state, origin and Policy; the first mismatch, navigation, new dialog or tab, or origin change stops the remainder. Mechanics (scroll into view, focus, clear, type, settle) and bounded waits are fused inside each action; every result reports per-action effects and ends with a fresh observation.
+- **Durable managed identity (P23).** `BrowserProfile` is the F19 trust domain made durable: a daemon-owned, user-level managed profile (metadata in the store, data dir `0700` under the daemon data dir). A `BrowserSession` is one headless engine on one profile; Chromium's profile lock allows one live engine per profile. Use is authorized by Policy with the profile as selector; deletion is an explicit local action. It replaces today's per-session profile dirs, which are never deleted.
+- **Human-only authentication (P24).** Password inputs are never observed or filled by a caller. When a flow needs a human sign-in, the BrowserSession enters `auth_required` (journaled; App notification; no window) and callers wait on the journal cursor instead of polling. Only a `local_ui` Open Login makes the daemon reopen the same profile headed; while it is open no caller observes or acts; when the human closes it, the profile reopens headless and the caller resumes from a fresh observation. Sign-in requires presence at the Mac until Phase 2. When frozen, this replaces §5.8's deferred escalation to INTERACTIVE for login.
+- **Background never takes the foreground (P25).** Background capabilities never create, raise or activate a window or change the frontmost app; the agent-driven browser is always headless, and the only managed-browser window is the login window a human requested.
+- **Credential and data boundary (P26).** Profile cookies and storage never leave the daemon: no tool returns them, the journal records neither them nor typed values or page text, no import/export, no caller JavaScript. A grant on a profile is a grant on everything that identity can reach (ER1). Page permission prompts (camera, microphone, screen capture, …) are denied in every managed-profile browser so that no daemon child becomes a Computer-TCC subject (F2); the headed instance's TCC attribution is spike-verified before visible login ships. File chooser and downloads are refused in this version.
+
+Deferred by the proposal, with triggers: an in-daemon decision model, CodeBridge-managed website credentials, visual actions inside the managed browser, file upload/download.
+
 ## 6. Ingress and caller identity
 
 Every request becomes a transport-neutral envelope:
@@ -364,6 +378,7 @@ RuntimeEvent
   at
   session_id    project_id?
   source        bridge | runtime | agent | computer | policy | system
+  kind
   channel?      background | interactive — the execution channel of the
                 capability the event records (schema v3); lifecycle and host
                 safety events carry none
@@ -684,6 +699,22 @@ CodexBridge is an implementation source, not an owner. Phase 0 pinned `7844bb608
 | D9 | Sandbox execution | Phase 7 |
 | D10 | Orphan reattach vs. terminate | per provider, Phase 3 |
 | D11 | Reuse mode per upstream module | Resolved by the [Phase 0 audit](evidence/phase0-upstream.md); actual imports still require the adapter/attribution procedure |
+
+### 19.3 Proposed (not frozen)
+
+| ID | Proposal | Review status |
+| --- | --- | --- |
+| P20 | `codebridged` hosts no decision model; the caller decides every browser action; faster delegation runs as a caller subagent or a CodeBridge agent Run under ModelPolicy | DRAFT |
+| P21 | Browser actions cite targets from a compact, scopable observation; no caller-supplied selectors, coordinates or JavaScript | DRAFT |
+| P22 | A browser call may carry an F7-style batch: per-action revalidation of document, target identity, origin and Policy; stop at the first mismatch; fused mechanics and bounded waits; a fresh observation in every result | DRAFT |
+| P23 | Durable daemon-owned BrowserProfile (the F19 trust domain made explicit); one headless engine per profile; use authorized by Policy with the profile as selector; explicit deletion | DRAFT |
+| P24 | Human-only authentication: password inputs never observed or filled by callers; `auth_required` notifies and is awaited by cursor; only a local Open Login opens the same profile headed, with no caller access | DRAFT |
+| P25 | Background capabilities never create, raise or activate a window or change the frontmost app | DRAFT |
+| P26 | Profile credentials never leave the daemon; page permission prompts denied in managed browsers (F2); no file chooser or downloads in this version | DRAFT |
+
+Deferred by the same proposal: an in-daemon decision model, CodeBridge-managed website credentials, visual actions inside the managed browser, file upload/download — triggers in the proposal §6.
+
+Authoritative proposal text: [2026-10-05 fast-execution proposal, revised 2026-10-06](reviews/2026-10-05-fast-execution-architecture.md).
 
 ## 20. Architectural invariants
 
