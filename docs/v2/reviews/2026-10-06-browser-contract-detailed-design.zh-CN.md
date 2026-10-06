@@ -14,7 +14,7 @@ Phase 1.6 的首个完整切片是浏览器 capability，而不是决策循环�
 
 ## 2. BrowserSite v1 与 Policy selector
 
-**BrowserSite 是 CodeBridge 的授权分组，不是 cookie scope、origin 或网络沙箱。** 规范 key 为 `(scheme, authority_host, effective_port)`，序列化为 `scheme://authority_host:port`（IPv6 加方括号）。这显式细化 d644946 的 DRAFT scheme/domain 分组，保留端口。grant 覆盖该 scheme/port 下归入 `authority_host` 的全部子域，而不只是输入 host。审批 UI 必须呈现这个范围。
+**BrowserSite 是 CodeBridge 的授权分组，不是 cookie scope、origin 或网络沙箱。** 规范 key 为 `(scheme, authority_host, effective_port)`，序列化为 `scheme://authority_host:port`（IPv6 加方括号）。这显式细化 d644946 的 DRAFT scheme/domain 分组，保留端口。grant 覆盖该 scheme/port 下归入 `authority_host` 的全部子域，而不只是输入 host。审批 UI 必须呈现这个范围。这个范围是真实的：PSL 未按租户拆分的 identity provider 或 SaaS registrable domain 是一个 BrowserSite，grant 会覆盖其下所有服务与租户。v1 没有更窄的 host selector；未来的 exact-host selector 是增量的 selector version，不改变 v1 grant。
 
 请求与 grant 使用同一规范化算法：
 
@@ -46,11 +46,13 @@ Start approval 返回已分配的 ephemeral profile_id；重试 browser_start �
 
 ### 3.1 Pipe 初始化与事件控制
 
-所有 NUL 分隔写入经一个 writer 串行化；response 仍按 command id 路由。event 按 flattened CDP session id 路由到有序控制队列。reader 不等待需要自身交付的 command；拦截不得排在调用方的 readiness wait 后面。队列有界；溢出、错误的 policy-critical event、detach、pipe 丢失或控制暂停超过 2 s 未解决时，关闭对应 engine，把 session 标记 failed。未知 target 进入隔离，不乐观准入。
+所有 NUL 分隔写入经一个 writer 串行化；response 仍按 command id 路由。event 按 flattened CDP session id 路由到有序控制队列。reader 不等待需要自身交付的 command；拦截不得排在调用方的 readiness wait 后面。队列有界；溢出、错误的 policy-critical event、detach、pipe 丢失或控制暂停超过 control-pause limit（初始 2 s，§12）未解决时，关闭对应 engine，把 session 标记 failed。未知 target 进入隔离，不乐观准入。
 
 暴露任何 page 前：在 browser 层启用 `Target.setAutoAttach(autoAttach=true, waitForDebuggerOnStart=true, flatten=true)`；只创建 `about:blank`。每个 attach 的 page/iframe 在 `Runtime.runIfWaitingForDebugger` 前配置：`Page.enable`、`Network.enable`、`Network.setBypassServiceWorker(bypass=true)`、`Network.setCacheDisabled(cacheDisabled=true)`，以及 `Fetch.enable`，参数 `patterns:[{urlPattern:"*",resourceType:"Document",requestStage:"Request"}]`、`handleAuthRequests:true`。恢复后代前安装递归 auto-attach；必须显式处理受支持 build 的 tab-container target 拓扑。启用 DOM/Accessibility 收集，启用 Page lifecycle/dialog event 进行失效管理。headed/headless 均拒绝 download/file chooser 与页面权限。background 模式没有 `Target.activateTarget`。
 
-收集 executionContextCreated 前启用 `Runtime.enable`；以 `Page.createIsolatedWorld` 创建 broker 拥有的 isolated world，不授予 universal access。使用 `Browser.setDownloadBehavior(behavior:"deny")`、`Page.setInterceptFileChooserDialog(enabled:true)`，拒绝/处理 chooser event 而不选文件。Page lifecycle 使用 `Page.setLifecycleEventsEnabled(enabled:true)`；permission-denial 设置必须在受支持 browser 的两种 launch mode 下实测，不能从 command 成功推导。未知非 page/iframe target type 不成为 caller surface；worker traffic 不在本切片 Document authority 保证内。
+收集 executionContextCreated 前启用 `Runtime.enable`；以 `Page.createIsolatedWorld` 创建 broker 拥有的 isolated world，不授予 universal access。使用 `Browser.setDownloadBehavior(behavior:"deny")`、`Page.setInterceptFileChooserDialog(enabled:true)`，拒绝/处理 chooser event 而不选文件。Page lifecycle 使用 `Page.setLifecycleEventsEnabled(enabled:true)`；permission-denial 设置必须在受支持 browser 的两种 launch mode 下实测，不能从 command 成功推导。未知非 page/iframe target type 不成为 caller surface；worker traffic 不在本切片 Document authority 保证内。worker target（dedicated、shared、service）attach 后立即 resume，不设 Fetch rule、无 caller surface；让其保持暂停会挂起已授权页面，且不增加任何 Document 保证。
+
+每次 engine launch（headless 或 headed）先依据 profile 记录的合格 build 范围（§8）校验 browser bundle 的 code-signing identity 与 `Browser.getVersion` product/protocol。未合格或已变化的 build 在任何 page 存在前以 unavailable/interception_unavailable fail closed。因此自动更新的安装可能使 profile 在重新资格验证前不可用；绝不静默运行未合格 build。
 
 收到 `Fetch.requestPaused`，从实际 request URL 计算 BrowserSite，绑定 frame/target/operation，重新求值 Policy，只有获准才 continue。每个 redirect 都重新检查；不从 initiator 或之前的 `redirectedRequestId` 继承权限。缺少权限时立即用 `Fetch.failRequest(BlockedByClient)` 使请求失败；持久创建/去重审批，在下一个调用方边界返回 approval_required。绝不为等待人工审批而保持网络请求暂停。未知 frame/不支持 scheme 拒绝，不 continue。HTTP auth challenge 使用 `Fetch.continueWithAuth(CancelAuth)` 并进入 auth_required；不向 Basic/Proxy auth 发送 vault 凭证。
 
@@ -102,11 +104,11 @@ interface Observation {
 }
 ```
 
-默认 80 targets、序列化 observation 总量 16 KiB；调用方可设置 max_targets 为 1–80、max_bytes 为 1024–16384，不得提高上限。excerpt ≤4096 UTF-8 bytes，name ≤160、context ≤256；只在 UTF-8 边界截断，为满足总量限制丢弃末尾整项。dialog 文本共享同一预算。query text ≤256 bytes；必须有 role 或 text。v1 无 pagination token：发生 truncated 时以 query/container 缩小范围。scope ref 同样绑定 observation；失败返回 stale_ref，绝不 fallback 到全页。
+初始 daemon 默认值（可调，§12）：80 targets、序列化 observation 总量 16 KiB；调用方可降低 max_targets（≥1）与 max_bytes（≥1024），不得超过 daemon 配置上限。excerpt ≤4096 UTF-8 bytes，name ≤160、context ≤256；只在 UTF-8 边界截断，为满足总量限制丢弃末尾整项。dialog 文本共享同一预算。query text ≤256 bytes；必须有 role 或 text。v1 无 pagination token：发生 truncated 时以 query/container 缩小范围。scope ref 同样绑定 observation；失败返回 stale_ref，绝不 fallback 到全页。
 
 按获准 frame 收集 DOM-backed AX target 与有界 visible-text excerpt。隐藏/disabled target 无动作资格，但允许只报告状态；option 属于已观察的 native select，不是任意页面字符串。open shadow root 参与；closed root 中的 AX node 只有能解析并复核具体 DOM node 才支持，否则 omissions 标注 unsupported。canvas/custom control 无可解析 target 则 unsupported_surface，不 fallback 到坐标。已获准跨 origin frame 有独立 origin/frame scope；未授权/opaque frame 无后代。没有原始 HTML、截图、input value、contenteditable 内容、cookie/storage/network body 或 password value。密码**元素元数据**可以有 ref，用于 secure_fill；没有 value 或普通 fill action。页面派生字符串是不可信数据，不是工具指令。
 
-每个 page/principal 仅保留一个 live observation，内存保留 30 s；新 observation 替换旧的。ref 是随机 128-bit handle，内部映射为 `(principal, Session, optional Run, bws, page, engine_epoch, frame, document_epoch, loader/context identity, backendNodeId, role, name, input_kind, form owner, eligibility)`。绝不搜索相似元素来解析旧 ref。engine 更换、detach、origin/document 变化、auth/login/terminal 转换、policy 撤销或过期均使其失效。scoping 可以引用仍有效 observation；产生 scoped observation 后旧 observation 失效。
+每个 page/principal 仅保留一个 live observation，内存按 idle TTL 保留（初始默认 120 s，§12）；新 observation 替换旧的。时长只约束内存，不证明新鲜度：stale-state 保证来自 generation 与逐动作 identity check（§6）。B15.5 模型 turn 的 p90 为 28.9 s、最大 73 s，30 s TTL 会让相当比例的普通决策过期。TTL 在准入时检查；已准入 operation 在自身 deadline 前保留其引用的 ref。**browser_act 准入即消费其引用的 observation；browser_act 或 browser_navigate 准入使该 page 所有 live observation 失效；**只有返回的 Result observation 成为 live。收到 observation_unavailable 或任何没有 Result observation 的已准入调用后，调用方必须重新 browser_observe，因此无法针对仍匹配的 ref replay 同一 batch。preflight refusal 不是准入，observation 保持 live。ref 是随机 128-bit handle，内部映射为 `(principal, Session, optional Run, bws, page, engine_epoch, frame, document_epoch, loader/context identity, backendNodeId, role, name, input_kind, form owner, eligibility)`。绝不搜索相似元素来解析旧 ref。engine 更换、detach、origin/document 变化、auth/login/terminal 转换、policy 撤销或过期均使其失效。scoping 可以引用仍有效 observation；产生 scoped observation 后旧 observation 失效。
 
 ## 5. Typed action、批量与结果
 
@@ -144,7 +146,7 @@ interface Result {
 }
 ```
 
-批量 1–16 个动作；fill ≤8192 UTF-8 bytes，完整请求 ≤64 KiB；select 的 1–16 options 必须属于同一 select；dialog text 仅用于 prompt。默认 deadline 10 s、最大 15 s，从准入开始计时；最终 capture 单独最多 5 s。可选 terminal wait ≤3 s，计入批量 deadline：无中途 replan、调用方 polling 或重复点击。没有 key chord、upload、paste、evaluate、selector、坐标或 auto-submit action。fill 把 scroll/focus/clear/type 融为一次操作；Enter/click 必须显式。secure_fill 不 submit，遵守 §7；一个 batch 中不能有第二个 secure_fill。
+初始默认值（可调，§12）：批量 1–16 个动作；fill ≤8192 UTF-8 bytes，完整请求 ≤64 KiB；select 的 1–16 options 必须属于同一 select；dialog text 仅用于 prompt。默认 deadline 10 s、最大 15 s，从准入开始计时；最终 capture 单独最多 5 s。可选 terminal wait ≤3 s，计入批量 deadline：无中途 replan、调用方 polling 或重复点击。没有 key chord、upload、paste、evaluate、selector、坐标或 auto-submit action。fill 把 scroll/focus/clear/type 融为一次操作；Enter/click 必须显式。secure_fill 不 submit，遵守 §7；一个 batch 中不能有第二个 secure_fill。
 
 Preflight 在效果发生前校验**整个** shape、ref membership、动作资格与初始权限。随后顺序执行。第一个 stale/permission failure、document navigation（包括同文档 URL 转换）、origin change、新 dialog/popup、auth boundary 或 deadline 都停止剩余动作。secure fill 的 guard 检测到变化时，停止后续动作。无 rollback；已完成前缀保留，剩余项 skipped。dispatch 后绝不自动重试。success/no-op/refused 仅在输出/state gate 允许时带 fresh observation；withheld 结果显式说明缺失。dialog accept/dismiss 自身是引用新 observation 的动作；prompt text 不写 Journal。
 
@@ -164,15 +166,21 @@ CDP command 与 renderer 不是事务。恶意/动态页面可以在 hit test �
 
 流程：调用方引用两个 ref 与 sec_id → 校验 browse/secret.read（local_ui 授予，衰减到该 Run）→ 不读 value 地检查 credential revision 与 target → reservation 准入并 Journal started → Keychain 读入短期 daemon 内存 → 在精确 execution context 中执行一次 guarded isolated-world call → 在同一次调用中复核 top/frame origin、node connectivity、form owner 与 type → 以 data argument 写入 username/password → 只返回 boolean/effect code → Journal outcome → 有界、遮蔽后的 capture。调用前 navigation/context replacement 意味着零写入。准入后的 revoke/update 停止后续 dispatch。Keychain deny/lock 在写入前取消并请求人工操作；background 不发起 OS prompt。
 
+写入 guard 要求 top document、**每一级 ancestor frame** 与 target frame 都等于 credential origin：invocation 前对照 frame tree 检查，并在同一次调用中用 `location.ancestorOrigins` 检查；中间存在 cross-origin ancestor 时以 dispatch none 拒绝。Keychain item 只属于生产签名的外部 daemon，使用带 store install id 的 daemon 专属 service name。裸 LaunchAgent 可执行文件没有 provisioning profile，因此 Keychain spike 必须选定并证明 item 类别（ACL 绑定 daemon designated requirement 的 login file keychain；仅当 entitlement 实际可用时才用 data-protection keychain）：daemon 创建的 item 在重启与同身份更新后无 prompt 读取；关闭 user interaction，使不匹配、ad-hoc 或开发身份得到 keychain_unavailable 而非 prompt；App 与 harness 进程不能静默读取。同 uid 进程仍可触发用户可见的 Keychain prompt；是否允许是人的决定，不是 daemon 保证。
+
 native value setter 与 input/change event 可能在两个写入之间触发页面脚本。发送 event 前先写完两个 field；某次写入后执行失败则报告 partial/unknown。dispatch 开始后不声称 secure fill 全有或全无。guard 前发现 origin mismatch 始终报告 dispatch none。凭证 source 或原始 CDP exception 不进入 log/MCP，Journal operation args 不含 plaintext。尽可能清理 transient buffer；不能承诺 Go/renderer copy 被安全擦除。
 
 observation 遮蔽全部 input value，包括 username field；所有页面派生 title/text/name/URL display/error 在进入模型前做 known-secret 精确字符串过滤。`url_display` 仅为规范 origin，绝不含 path/query/fragment/userinfo；callback URL 仅在内存中。Journal 没有页面字符串（§10）。拒绝页面控制的 exception text 与任意截图。**保密限制：**受信目的地 origin 及其脚本必然收到凭证，可以编码、反射或 exfiltrate。redaction 无法证明对该 origin 的信息流保密，尤其是变换后的字符串。P27 表示 CodeBridge 不直接披露 Secret/CDP value，不是针对恶意已授权页面的保证。要求后者的产品不能同时允许 secret fill 与任意页面 observation；必须关闭模型访问，由人完成。精确 origin、HTTPS 与显式本地批准才是 trust boundary，不是 DLP sandbox。
 
 ## 8. Profile 与 session 生命周期
 
-BrowserProfile 是 resource，BrowserSession 是 capability session，均不是 objective/Run。profile 公共 id 为 `bpr_`（随机 128 bits）；label 不是 authority。Profile metadata：`(id, kind:ephemeral|named, label, lifecycle:ready|deleting|deleted|unavailable, created_ms, last_used_ms)`。Session metadata：`(bws_id, session_id, owner_principal, run_id?, profile_id, state, reason_code?, engine_epoch, pid, created_ms, updated_ms)`。文件位于 `<data>/browser/profiles/<bpr_id>`，0700。调用方不提供 path。
+BrowserProfile 是 resource，BrowserSession 是 capability session，均不是 objective/Run。profile 公共 id 为 `bpr_`（随机 128 bits）；label 不是 authority。Profile metadata：`(id, kind:ephemeral|named, label, lifecycle:ready|deleting|deleted|unavailable, browser_identity, oscrypt_mode, created_ms, last_used_ms)`。Session metadata：`(bws_id, session_id, owner_principal, run_id?, profile_id, state, reason_code?, engine_epoch, pid, created_ms, updated_ms)`。文件位于 `<data>/browser/profiles/<bpr_id>`，0700。调用方不提供 path。
 
-一个 nonterminal session 独占一个 profile，覆盖 starting/active/auth_required/login/closing，即使 handoff 期间 engine 停止也不释放。同时以 store 原子唯一 reservation 与 Chromium lock 约束。profile busy 返回 invalid_state/profile_busy，不创建第二 engine；绝不盲目删除 Chromium lock file。持久身份 grant 不意味着并发共享或访问其他 session。
+一个 nonterminal session 独占一个 profile，覆盖 starting/active/auth_required/login/closing，即使 handoff 期间 engine 停止也不释放。同时以 store 原子唯一 reservation 与 Chromium lock 约束。profile busy 返回 invalid_state/profile_busy，不创建第二 engine；绝不盲目删除 Chromium lock file。持久身份 grant 不意味着并发共享或访问其他 session。每次 launch 前探测 Chromium profile lock；存在活跃持有者时 profile 为 unavailable。Chrome 的 process-singleton 转发到既有实例属于 launch 失败，绝不视为已启动 engine。
+
+每个 profile 在创建时记录 browser identity（bundle id、签名 Team ID、合格 build 范围）与 OSCrypt key mode；该 profile 的每次 headless 与 headed launch 使用相同 identity、key mode 与加固 launch 基线。[实测](../evidence/browser-oscrypt-keymode-spike-20261006.json)：Chrome 154 `--headless=new` 在当前 flag 下用非 mock key 加密 cookie（推断：该 bundle 的 login-Keychain Safe Storage item，与用户日常 Chrome 共用），`--use-mock-keychain` 则使用公开 mock key；混用模式会使人工 login 写入的 cookie 在 headless 中不可读。因此 engine launch 属于 background Keychain 使用，适用 §7 同一 no-prompt gate；mock mode 只能靠文件权限保护静态 profile 数据。每次 launch 前 daemon 重新应用并校验 human 在 headed login 中可能修改的加固基线（extension、浏览器 password manager/autofill 关闭、无 session restore、阻止 third-party cookie、拒绝 download/permission）；无法纠正的漂移使 profile 为 unavailable；headless launch 绝不恢复 tab，也不在 §3.1 gate 就绪前发出请求。
+
+**同 uid 限制：** profile 文件位于用户自己的账户下。在可选 sandbox execution（总体架构 §13.4）之前，任何同 uid 进程（包括带 shell 的 harness Run）都能复制 profile 并用同一浏览器使用它。P23/P26 约束的是 CodeBridge 浏览器接口与调用方 grant，不是同 uid 主机进程。
 
 Profile delete：本地确认 → 拒绝新 reservation/撤销其 grant → deleting + event → 打断/关闭 owner session、验证进程退出 → 只按校验后的 id 删除 daemon 拥有、非 symlink 的目录 → deleted + event。失败保留 deleting/unavailable，禁止复用；清理在重启后可恢复。临时 stop/crash cleanup 使用同一路径；session end 绝不删除 named profile。不承诺 SSD/backup 上安全擦除。另一个 Run 不得强占忙碌持久 profile。
 
@@ -199,9 +207,9 @@ unavailable --verified local/recovery repair--> ready or deleting
 
 `auth_required` 不是站点已登出的证明：reason 为 password_input_refused、caller_declared、http_auth、keychain_locked；没有启发式 CAPTCHA/payment/consent classifier。engine 可以仍 headless，但等待期间调用方不能 observe/act/navigate。status/stop 与 cursor event 仍可用。具有有效 grant 的 secure_fill 可在 active 完成；普通 password fill 写入前失败并触发 auth_required。调用方无法解决的 WebAuthn/CAPTCHA 由调用方声明，不自动处理。
 
-Open Login 序列：local_ui gesture → 持久化 login（立即 gate 调用方、使 ref 失效）→ 取消当前 operation、关闭/reap headless → 同 profile 启动 headed，保持 permission/file/download guard，但没有 agent site restriction → 人操作 → 最后 login window 关闭 → 验证 headed process exit → 持久化 starting/递增 epoch → headless 在 blank 启动、安装 gate → active → 对内存保留的 resume location 检查 Policy → 调用方拿到 fresh observation 或 approval_required。完整 resume URL 不进入 store、event 或调用方 error。关闭窗口表示人完成操作，**不证明已认证**。launch/reopen 失败则 failed；重启不重新打开可见窗口。
+Open Login 序列：local_ui gesture → 持久化 login（立即 gate 调用方、使 ref 失效）→ 取消当前 operation、关闭/reap headless → 以同一 profile、browser identity、key mode 与加固基线（§8）启动 headed，保持 permission/file/download guard，但没有 agent site restriction → 人操作 → 最后 login window 关闭 → 验证 headed process exit → 持久化 starting/递增 epoch → 重新校验基线，headless 在 blank 启动且不 session restore、安装 gate → active → 对内存保留的 resume location 检查 Policy → 调用方拿到 fresh observation 或 approval_required。完整 resume URL 不进入 store、event 或调用方 error。关闭窗口表示人完成操作，**不证明已认证**。launch/reopen 失败则 failed；重启不重新打开可见窗口。
 
-全部转换的权威留在 daemon。login 期间 App disconnect 不授权 resume；engine window lifecycle 决定 close。人 force-quit 不算成功 close：session failed。Phase 2 之前需要人在 Mac 前。提议采用 headed daemon-child launch；不自动 fallback 到 App-owned Chrome。TCC/prompt spike 未通过 F2 前不能上线。
+全部转换的权威留在 daemon。login 期间 App disconnect 不授权 resume；engine window lifecycle 决定 close。人 force-quit 不算成功 close：session failed。Phase 2 之前需要人在 Mac 前。提议采用 headed daemon-child launch；不自动 fallback 到 App-owned Chrome。TCC/prompt spike 未通过 F2 前不能上线。该 spike 还须证明两种 launch mode 都不产生 background Keychain 或 Local Network 隐私 prompt（允许 IP literal 与 LAN BrowserSite），且 headed login 写入的 cookie 在 headless 重启后可读。
 
 ## 10. Journal 与 error 语义
 
@@ -237,6 +245,8 @@ effect dispatch 前，准入写 browser.action started，消费/保留 grant。c
 
 升级时终止/恢复 legacy session，为识别出的 owned `bws_` 旧目录创建 ephemeral profile metadata 并安排删除；旧 profile 不静默提升为 durable identity。校验 managed canonical path、拒绝 symlink；未知 path 隔离给本地 review，不递归删除。旧 terminal record 留作 audit，引用 retired profile metadata，不保留 active engine attachment。清除 legacy empty-selector browser grant/使 pending browser approval 过期；不将其解释为 all-site grant。不迁移无关 Computer grant。持久化 selector version；PSL revision 绝不静默扩权。
 
+回滚遵循生产 rollout 模型：自动 backup 后 forward-only migration，不支持 downgrade，优先 forward-fix。文件系统与 Keychain 效果（删除 legacy `bws_` 目录、创建 named profile 目录或 credential item）只在 store commit 之后发生，且重启幂等。协调恢复 migration 前 backup 会使之后创建的 Keychain item 与 `bpr_` 目录成为孤儿；restore runbook 枚举没有 store 引用的 daemon 专属 item 与 profile 目录并删除或隔离；之后的升级绝不将其收养为 identity 或 credential。
+
 MCP 切换删除 read_text/body.innerText/title echo 路径，browser_navigate 改为 Result；增加 observe/act/auth_required 与安全 pages/status。同时更新所有 tool registration、daemon/store port、runtime adapter、IPC health/App projection、provider/tool consumer、migration 与行为测试。不并存旧/新 surface，named profile 没有 `-browser-policy allow` bypass；任何本地开发 wildcard rule 只用于显式 ephemeral profile。提升对应 protocol/tool capability revision，使旧 consumer 拒绝不兼容 shape。无 compatibility shim。网站 Secret service 是新实现：以 staged metadata/keychain entry 与 cleanup tombstone 恢复被打断的 create/update/delete；Keychain 与 SQLite 不构成共同事务。secret revision 变化使 pending fill 失效，删除撤销 secret grant。profile grant 不隐含 account secret grant。
 
 ## 12. 验收矩阵与 gate
@@ -248,7 +258,7 @@ MCP 切换删除 read_text/body.innerText/title echo 路径，browser_navigate �
 | A01 | IDNA/case/root dot、private PSL、IP/localhost、scheme/port 差异 | selector 确定；不向同级 private tenant 或其他 port 扩权 |
 | A02 | named wildcard、旧 PSL mapping、project mismatch、wrong principal | engine/content access 前拒绝；旧 empty-selector grant 不匹配 |
 | A03 | 长 DOM/query/container/frame/shadow/canvas observation | 有界有效 UTF-8、显式 omissions；无 value/raw HTML；unsupported 不转坐标 |
-| A04 | expired/ref 来自别的 observation/session/page/Run 或 node 被替换 | stale/ownership refusal；不重匹配相似 target |
+| A04 | expired/ref 来自别的 observation/session/page/Run 或 node 被替换；复用已被准入 act 消费的 observation | stale/ownership refusal；已消费 observation 被拒绝；不重匹配相似 target |
 | A05 | fill A 然后 click B；无关 mutation 与 B replacement/rename | 有效前缀成功；替换则在 B 前停止、后缀 skipped |
 | A06 | 伪造 action/过大 batch/错误 option/password 普通 fill | 整体 preflight refusal；password 进入 auth_required；无 plaintext effect |
 | A07 | 首动作后 navigation/dialog/popup；动作中 timeout/transport loss | 停止后缀；区分 completed/unknown；不 replay |
@@ -259,22 +269,32 @@ MCP 切换删除 read_text/body.innerText/title echo 路径，browser_navigate �
 | A12 | 已批准 IdP OAuth roundtrip；未授权 IdP；已消耗 code/POST | 无 transit 豁免；阻断后 ask/replan 或人工 login，不自动 replay |
 | A13 | secure fill 错 origin/port/form/frame、invalid TLS、stale context/secret revision | dispatch none、零写入；授权前不读 Keychain |
 | A14 | valid fill、Keychain lock、input event 在写入间导航、reflected secret | 无直接 secret/value/error echo；lock 人工；报告 partial/unknown；记录恶意 origin 限制 |
-| A15 | 双 start/delete busy/lock orphan/crash/close/Run cancel/legacy migration | 一个 profile owner；只自动删除 ephemeral；terminal session 不复活 |
-| A16 | login window、期间 caller access、close/reopen、App disconnect/force quit | 无 caller content；同 profile、新 epoch；只有正常人工 close 才 resume、不假定 auth |
-| A17 | page permission prompt、headed TCC、file chooser/download、foreground app | F2 成立；background 不 activate；只有 local Open Login 创建 window |
+| A15 | 双 start/delete busy/lock orphan/活跃 lock 持有者与 singleton 转发/crash/close/Run cancel/legacy migration/backup restore 孤儿 | 一个 profile owner；绝不在活跃持有者上 launch；只自动删除 ephemeral；孤儿不被收养；terminal session 不复活 |
+| A16 | login window、期间 caller access、close/reopen、App disconnect/force quit、人工设置漂移与恢复 tab | 无 caller content；同 profile、新 epoch；headed login cookie 在 headless 可读；基线重新应用；gate 就绪前无恢复 tab/请求；只有正常人工 close 才 resume、不假定 auth |
+| A17 | page permission prompt、headed TCC、两种模式下的 Keychain 与 Local Network prompt、file chooser/download、foreground app | F2 成立；无 background 发起的 OS prompt；background 不 activate；只有 local Open Login 创建 window |
 | A18 | action 与 idle navigation 中 deny/revoke/once/session/project/always | 每次准入只消费一次；正确 scope check；撤销后缀不 dispatch |
 | A19 | effect 前后 Journal failure 与 daemon restart | 准入失败前无 effects；started 变 unknown；event/error 无 token/page/value |
 | A20 | B15.5 形态 workflow，使用/不使用 external executor | 约 50–80 semantic turns 取代约 650 微步骤；记录逐决策 latency、capture bytes/time、wrong-target/stale-stop、human wait 与 login continuity |
 | S01 | real CDP pipe 的 302→307 redirect fixture 与 popup | **实测 spike：**拒绝 endpoint 零请求、无 gate 标题泄露、error page 替换旧文档；证据见 §3.3 |
 
-发布 gate：固定受支持 Chromium build 通过 A08–A12（包括 OOPIF/worker/非网络覆盖与 fail-closed fault）；visible login 通过 A16–A17；secure fill 通过 A13–A14 与 signed Keychain access 证明；migration backup/recovery 通过 A15/A19。A01–A20 证明 capability 行为，不验证 source text 或 mock。在这些 gate 与 B15.5 benchmark 通过前不冻结 P21–P27。pipe spike 不关闭这些 gate。
+发布 gate：A01–A19 对交付其接口的切片全部是 release-blocking；任何一行不因后续行而豁免。受支持 build 通过 A08–A12（包括 OOPIF/worker/非网络覆盖与 fail-closed fault），且每次 launch 强制该合格 build（§3.1）；visible login 通过 A16–A17；secure fill 通过 A13–A14 与生产签名 Keychain 证明（§7）；migration backup/restore 与回滚清理通过 A15/A19。确定性 fixture 要求 wrong-target dispatch 为零；敌意 hit-test race fixture 报告实测比率，因为不声称 click targeting 原子性（§6）。A20 是 P21–P27 与 B15.5 benchmark 一起的 freeze gate，不是逐发布功能 gate。A01–A20 证明 capability 行为，不验证 source text 或 mock。在这些 gate 与 A20 通过前不冻结 P21–P27。pipe 与 OSCrypt spike 不关闭这些 gate。
+
+数值限制是可调默认值，依据 A20 测量（按原因的 stale_ref、截断、capture bytes/time、deadline 过期）调整。修改它们是配置，不是 contract version，除非破坏不变量列：
+
+| 参数 | 初始默认值 | 不变量（不可调） |
+| --- | --- | --- |
+| observation 大小 | 80 targets、16 KiB；excerpt 4096 B、name 160、context 256、query 256 | daemon 上限有限；调用方只能降低；有效 UTF-8、整项丢弃、显式截断 |
+| observation idle TTL | 120 s | 准入时检查；被已准入 act 消费；新鲜度靠 generation/identity，绝不靠时长 |
+| batch | 1–16 动作、fill 8192 B、请求 64 KiB、1–16 options | 整批 preflight；顺序执行；首个转换即停止；不 replay |
+| deadline | 默认 10 s、最大 15 s；capture 5 s；terminal wait 3 s | 从准入计时；capture 计入 deadline；dispatch 后过期为 unknown |
+| control-pause limit | 2 s | 暂停的请求绝不等待人工审批；超时关闭 engine |
 
 ## 13. 剩余待决问题
 
-1. 受支持 Chromium build 范围与更新/重新资格验证策略；机制已选定，但全覆盖未证明。
-2. headed daemon-child TCC/permission 行为与 signed Keychain access：上线前必须以 spike 建立可行性，不以削弱 F2 的 fallback 代替。
+1. 受支持 Chromium build 范围与更新/重新资格验证策略，包括 engine 是否使用专用 bundle 而非用户自动更新的日常 Chrome（共用 Safe Storage key 与 LaunchServices identity，§8）；机制已选定，但全覆盖未证明。
+2. headed daemon-child 的 TCC/Local Network/permission 行为，以及 daemon 与 engine 在无 background prompt 下的 Keychain 访问：上线前必须以 spike 建立可行性，不以削弱 F2 的 fallback 代替。
 3. 是否把 BrowserProfile/BrowserSession 加入 F5 已冻结 core list；无论如何本切片需要具体 resource record，不出现 shadow Run。
 4. 外部 browser_executor budget 默认值与首次使用 provider confirmation；本切片范围之外，P20 不变。
 5. 对高价值 credential fill 的可选 Touch ID/user presence；基线仍为显式 local grant，不强制 background prompt。
 
-本文已解决：BrowserSite 不等于 cookie scope 且保留 port；无 OAuth transit 豁免；具体 observation budget/scope/ref/action set/batch limit；客观 auth_required signal；不保留旧 page、不自动 replay redirect。这些选择在实现证明前仍为 DRAFT。
+本文已解决：BrowserSite 不等于 cookie scope 且保留 port；无 OAuth transit 豁免；observation scope/ref、准入即消费、action set 与初始可调限制；客观 auth_required signal；不保留旧 page、不自动 replay redirect；每个 profile 一个 browser identity 与 key mode。这些选择在实现证明前仍为 DRAFT。

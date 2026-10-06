@@ -1,0 +1,20 @@
+{
+  "kind": "design_spike_not_production_acceptance",
+  "date": "2026-10-06",
+  "baseline_commit": "3917752",
+  "browser": "Chrome/154.0.8037.98 (/Applications/Google Chrome.app, the default candidate in internal/daemon/browserengine.go defaultBrowserBinary)",
+  "transport": "remote-debugging-pipe, NUL-delimited JSON, child fd3 input and fd4 output",
+  "isolation": "throwaway profiles under the temp dir; synthetic cookie on example.test; no real account, credential or production daemon; no Keychain item read by the spike itself",
+  "launch_flags_common": ["--headless=new", "--remote-debugging-pipe", "--user-data-dir=<throwaway>", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "about:blank"],
+  "method": "Storage.setCookies(persistent synthetic cookie) -> Browser.close -> read Default/Cookies encrypted_value -> attempt AES-128-CBC decryption with the public Chromium mock-keychain key (PBKDF2-SHA1('mock_password','saltysalt',1003,16), IV 16 spaces)",
+  "runs": [
+    {"extra_flags": [], "plain_value_empty": true, "encrypted_prefix": "v10", "mock_key_decrypts": false},
+    {"extra_flags": ["--use-mock-keychain"], "plain_value_empty": true, "encrypted_prefix": "v10", "mock_key_decrypts": true}
+  ],
+  "observed": "Today's launch flags (no --use-mock-keychain) make headless Chrome encrypt profile cookies with a non-mock OSCrypt key; with the flag the public mock key is used. The two modes are not interchangeable for the same profile.",
+  "inference": "The non-mock key is the login-Keychain '<bundle> Safe Storage' item of the launched bundle, i.e. the same item the user's daily Google Chrome uses; Chrome read it silently because the item ACL trusts that bundle. Not verified with the security tool, to avoid a Keychain prompt.",
+  "implications": ["headed and headless launches of one profile must use the same binary identity and OSCrypt key mode", "engine launch is background Keychain use and belongs to the no-prompt Keychain gate", "mock mode protects profile data at rest only by file permissions"],
+  "protocol_errors": [],
+  "cleanup": "Browser.close, wait, throwaway profiles deleted and verified absent",
+  "not_exercised": ["headed launch", "Chromium/Chrome for Testing/Edge bundles", "missing or ACL-mismatched Safe Storage item", "locked login keychain", "browser auto-update", "production daemon"]
+}
