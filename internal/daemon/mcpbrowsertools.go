@@ -123,8 +123,8 @@ func (d *Daemon) registerBrowserStart(s *mcp.Server, class CallerClass) {
 func (d *Daemon) registerBrowserNavigate(s *mcp.Server, _ CallerClass) {
 	tool := &mcp.Tool{
 		Name: "browser_navigate",
-		Description: "Navigate the managed background browser to a URL (schemes: http, https, about, data; file: is refused) " +
-			"and return the page title, optionally with a bounded text excerpt. Cookies persist inside this managed profile only.",
+		Description: "Navigate the managed background browser to an http(s) URL or internal about:blank (file/data/external schemes are refused; caller data: navigation is rejected) " +
+			"and return the page title only when the committed origin matches the admitted site. Redirects, popups and any other document transition are denied at the CDP pipe before the request continues; on an unsafe transition all page content is withheld and the session fails closed. The bounded text excerpt is gated the same way. Cookies persist inside this managed profile only.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(true)},
 	}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in browserNavigateInput) (*mcp.CallToolResult, browserNavigateOutput, error) {

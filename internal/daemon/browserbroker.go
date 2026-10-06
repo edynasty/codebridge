@@ -21,11 +21,19 @@ import (
 // engine is launched lazily per browser session.
 
 // browserSessionOpen is one live engine page bound to a durable record.
+//
+// Phase 1.6 Slice 1: each open page carries a broker caller-output gate and
+// the canonical BrowserSite the caller explicitly admitted. The engine's
+// in-pipe Fetch gate consults admittedSite via the injected EngineSiteGate;
+// the broker's output gate re-checks the committed origin before any
+// title/text is returned to a caller (design §3, §3.2).
 type browserSessionOpen struct {
-	engine   browserEngine
-	session  string // CDP session id of the attached target
-	profile  string
-	closedCh chan struct{}
+	engine       browserEngine
+	session      string // CDP session id of the attached target
+	profile      string
+	closedCh     chan struct{}
+	gate         *browserOutputPage
+	admittedSite string // canonical BrowserSite the caller navigated to; "" while at internal blank
 }
 
 // browserBroker is lazy: it exists on the Daemon and holds the live engines.
@@ -106,9 +114,30 @@ func (d *Daemon) startBrowserSession(ctx context.Context, sessionID, callerClass
 	}
 
 	engine := d.newBrowserEngine()
+	// The output gate and admitted-site start blank (internal about:blank, no
+	// identity). The EngineSiteGate admits only the caller-admitted site (and
+	// no non-http(s) request); redirects/popups to any other site are failed
+	// at the pipe before the request continues (design §3.1).
+	open := &browserSessionOpen{
+		engine:   engine,
+		profile:  profile,
+		closedCh: make(chan struct{}),
+		gate:     newBrowserOutputPage(),
+	}
+	siteGate := EngineSiteGateFunc(func(site string) bool {
+		if site == "" {
+			// Non-http(s) Document requests (about/data/blob/file) are denied
+			// at the pipe; the output gate still covers non-network paths.
+			return false
+		}
+		if open.admittedSite == "" {
+			return false
+		}
+		return site == open.admittedSite
+	})
 	launchCtx, cancel := context.WithTimeout(ctx, browserLaunchTimeout)
 	defer cancel()
-	if err := engine.Launch(launchCtx, profile); err != nil {
+	if err := engine.Launch(launchCtx, profile, siteGate); err != nil {
 		if _, terr := store.TransitionBrowserSession(id, "failed", "engine launch: "+err.Error()); terr != nil {
 			d.log.Error("browser session launch failure could not be journaled", "browser_session_id", id, "error", terr.Error())
 		}
@@ -124,6 +153,7 @@ func (d *Daemon) startBrowserSession(ctx context.Context, sessionID, callerClass
 		}
 		return BrowserSessionRecord{}, browserErr("unavailable", "browser_page_failed", err.Error())
 	}
+	open.session = cdpSession
 	pid := d.browserEnginePID(engine)
 	active, err := store.UpdateBrowserSessionEngine(id, pid)
 	if err != nil {
@@ -134,13 +164,18 @@ func (d *Daemon) startBrowserSession(ctx context.Context, sessionID, callerClass
 		return BrowserSessionRecord{}, browserErr("unavailable", "internal", err.Error())
 	}
 	d.browser.mu.Lock()
-	d.browser.engines[id] = &browserSessionOpen{engine: engine, session: cdpSession, profile: profile, closedCh: make(chan struct{})}
+	d.browser.engines[id] = open
 	d.browser.mu.Unlock()
 	return active, nil
 }
 
-// navigateBrowser is browser_navigate: scheme allowlist -> live engine
-// navigation -> metadata-only journal event.
+// navigateBrowser is browser_navigate: scheme allowlist -> canonical site
+// admission -> live engine navigation -> output-gated title. The caller-
+// admitted site is recorded before the navigation so the engine's Fetch gate
+// can admit exactly that site and fail every redirect/popup elsewhere. Title
+// is returned only when the output gate authorizes it (admitted site ==
+// committed origin, no unsafe transition); otherwise all page content is
+// withheld and the session is failed closed (design §3, §3.2).
 func (d *Daemon) navigateBrowser(ctx context.Context, browserSessionID, rawURL string) (string, string, *browserError) {
 	rawURL = strings.TrimSpace(rawURL)
 	if err := validateBrowserURL(rawURL); err != nil {
@@ -149,6 +184,13 @@ func (d *Daemon) navigateBrowser(ctx context.Context, browserSessionID, rawURL s
 	if cerr := d.browserReady(); cerr != nil {
 		return "", "", cerr
 	}
+	// Derive the canonical BrowserSite the caller is admitting. Internal
+	// about:blank admits no site (no identity); data:/about:non-blank are
+	// rejected at the pipe by the engine site gate (design §3.2).
+	admittedSite, admitErr := admittedBrowserSite(rawURL)
+	if admitErr != nil {
+		return "", "", browserErr("invalid_state", "invalid_params", admitErr.Error())
+	}
 	store := browserBrokerStore(d.cfg.Store)
 	d.browser.mu.Lock()
 	open, live := d.browser.engines[browserSessionID]
@@ -156,20 +198,50 @@ func (d *Daemon) navigateBrowser(ctx context.Context, browserSessionID, rawURL s
 	if !live {
 		return "", "", browserErr("invalid_state", "unknown_session", "browser session is not active; start it with browser_start")
 	}
+	// Admit the destination on the output gate and the engine site gate before
+	// issuing Page.navigate. The engine gate reads open.admittedSite under the
+	// open.gate mutex; set it atomically with the admission.
+	open.gate.admitNavigation(admittedSite)
+	open.admittedSite = admittedSite
+
 	navCtx, cancel := context.WithTimeout(ctx, browserReadinessDeadline+browserRequestTimeout)
 	defer cancel()
-	title, err := open.engine.Navigate(navCtx, open.session, rawURL)
+	committedSite, err := open.engine.Navigate(navCtx, open.session, rawURL)
 	if err != nil {
-		return "", "", browserErr("unavailable", "navigation_failed", err.Error())
+		// A navigation failure includes Fetch denial of an ungranted redirect:
+		// the request was failed at the pipe, so no ungranted content reached
+		// the renderer. Withhold all content and fail the session closed.
+		open.gate.markUnsafe()
+		d.hardCloseBrowserSession(context.Background(), browserSessionID, "navigation_blocked")
+		return "", "", browserErr("unavailable", "navigation_blocked", err.Error())
 	}
-	title = strings.Trim(title, `"`)
-	if jerr := store.BrowserPageEvent(browserSessionID, rawURL, title); jerr != nil {
+	open.gate.recordCommittedSite(committedSite)
+	// Journal metadata only: canonical site, never title or URL path/query.
+	if jerr := store.BrowserPageEvent(browserSessionID, rawURL, ""); jerr != nil {
 		d.log.Error("browser navigation could not be journaled", "browser_session_id", browserSessionID, "error", jerr.Error())
 	}
-	return title, open.session, nil
+	if !open.gate.allowOutput() {
+		if open.gate.withheldReason() == "navigation_blocked" {
+			// Committed origin disagrees with the admitted site, or a
+			// transition invalidated the continuation: withhold all content
+			// and fail closed.
+			d.hardCloseBrowserSession(context.Background(), browserSessionID, "navigation_blocked")
+			return "", "", browserErr("permission_denied", "navigation_blocked", "page content withheld: committed site is not the admitted site")
+		}
+		// no_content_surface: internal about:blank is admissible with no
+		// content surface; return no title and stay live.
+		return "", open.session, nil
+	}
+	title, terr := open.engine.Title(navCtx, open.session)
+	if terr != nil {
+		return "", open.session, nil
+	}
+	return strings.Trim(title, `"`), open.session, nil
 }
 
-// readBrowserPageText reads the bounded visible text of the current page.
+// readBrowserPageText reads the bounded visible text of the current page, but
+// only after the output gate authorizes it. Ungranted/transitioned pages
+// withhold all content (design §3).
 func (d *Daemon) readBrowserPageText(ctx context.Context, browserSessionID string, limit int) (string, *browserError) {
 	if cerr := d.browserReady(); cerr != nil {
 		return "", cerr
@@ -183,6 +255,9 @@ func (d *Daemon) readBrowserPageText(ctx context.Context, browserSessionID strin
 	if !live {
 		return "", browserErr("invalid_state", "unknown_session", "browser session is not active")
 	}
+	if !open.gate.allowOutput() {
+		return "", browserErr("permission_denied", open.gate.withheldReason(), "page content is withheld by the output gate")
+	}
 	evalCtx, cancel := context.WithTimeout(ctx, browserRequestTimeout)
 	defer cancel()
 	text, err := open.engine.Evaluate(evalCtx, open.session,
@@ -191,6 +266,29 @@ func (d *Daemon) readBrowserPageText(ctx context.Context, browserSessionID strin
 		return "", browserErr("unavailable", "evaluate_failed", err.Error())
 	}
 	return strings.Trim(text, `"`), nil
+}
+
+// hardCloseBrowserSession tears down a session whose output gate or
+// interception failed: close the engine, drop the live mapping, and transition
+// the durable record to failed. It is idempotent and never raises a window.
+func (d *Daemon) hardCloseBrowserSession(ctx context.Context, browserSessionID, reason string) {
+	store := browserBrokerStore(d.cfg.Store)
+	d.browser.mu.Lock()
+	open, live := d.browser.engines[browserSessionID]
+	delete(d.browser.engines, browserSessionID)
+	d.browser.mu.Unlock()
+	if live {
+		closeCtx, cancel := context.WithTimeout(ctx, browserEngineDeadline)
+		if err := open.engine.Close(closeCtx); err != nil {
+			d.log.Warn("browser engine hard close failed", "browser_session_id", browserSessionID, "error", err.Error())
+		}
+		cancel()
+	}
+	if store != nil {
+		if _, terr := store.TransitionBrowserSession(browserSessionID, "failed", reason); terr != nil {
+			d.log.Error("browser hard close could not be journaled", "browser_session_id", browserSessionID, "error", terr.Error())
+		}
+	}
 }
 
 // statusBrowser is browser_status: the durable record plus engine liveness.

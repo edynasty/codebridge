@@ -12,7 +12,13 @@ import (
 )
 
 // fakeBrowserEngine is the deterministic engine used by the broker tests. It
-// records calls and answers from an in-memory page.
+// implements the Phase 1.6 Slice 1 event-aware engine contract: Launch takes
+// the broker site gate, Navigate returns the canonical committed site, and
+// Title/CommittedSite/Evaluate are separate broker-gated reads.
+//
+// The fake models the in-engine site gate and the output-gate-relevant
+// transitions so broker tests can exercise allow/deny/redirect/popup paths
+// without a real Chrome. It records calls and answers from an in-memory page.
 type fakeBrowserEngine struct {
 	mu        sync.Mutex
 	launches  int
@@ -22,19 +28,34 @@ type fakeBrowserEngine struct {
 	failNav   bool
 	pages     map[string]string // cdp session id -> current url
 	titles    map[string]string
+	committed map[string]string // cdp session id -> canonical committed site
+	site      map[string]string // cdp session id -> canonical admitted site
+	gate      EngineSiteGate
 	nextPage  int
 	evalCount int
+	// redirectTarget, when set on a Navigate call, makes the fake report a
+	// committed site derived from this URL instead of the navigated URL,
+	// simulating a cross-site redirect/popup that the engine Fetch gate did
+	// not catch (the broker output gate must still withhold).
+	redirectTarget map[string]string
 }
 
 func newFakeBrowserEngine() *fakeBrowserEngine {
-	return &fakeBrowserEngine{pages: map[string]string{}, titles: map[string]string{}}
+	return &fakeBrowserEngine{
+		pages:          map[string]string{},
+		titles:         map[string]string{},
+		committed:      map[string]string{},
+		site:           map[string]string{},
+		redirectTarget: map[string]string{},
+	}
 }
 
-func (f *fakeBrowserEngine) Launch(_ context.Context, profileDir string) error {
+func (f *fakeBrowserEngine) Launch(_ context.Context, profileDir string, gate EngineSiteGate) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.launches++
 	f.profile = profileDir
+	f.gate = gate
 	return nil
 }
 
@@ -45,21 +66,60 @@ func (f *fakeBrowserEngine) NewPage(_ context.Context) (string, error) {
 		return "", errors.New("fake: new page failed")
 	}
 	f.nextPage++
-	session := "fake-session-" + strings.Repeat("0", 0) + string(rune('0'+f.nextPage))
+	session := "fake-session-" + string(rune('0'+f.nextPage))
 	f.pages[session] = "about:blank"
+	f.committed[session] = ""
+	f.site[session] = ""
 	return session, nil
 }
 
+// Navigate models the engine site gate: it derives the canonical site from
+// the request URL and asks the injected gate. Denied → the request was failed
+// at the pipe (error). Admitted → the document commits at that site unless the
+// fake is configured to simulate a cross-site redirect/popup.
 func (f *fakeBrowserEngine) Navigate(_ context.Context, session, url string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.failNav {
 		return "", errors.New("fake: navigation failed")
 	}
+	site, _ := canonicalBrowserSite(url)
+	allow := false
+	if f.gate != nil {
+		allow = f.gate.Decide(site)
+	}
+	// about:blank admits no site and is always allowed as the no-content page.
+	if url == "about:blank" {
+		allow = true
+		site = ""
+	}
+	if !allow {
+		return "", errors.New("fake: request failed (BlockedByClient)")
+	}
 	f.pages[session] = url
-	title := "Title of " + url
-	f.titles[session] = title
-	return `"` + title + `"`, nil
+	f.site[session] = site
+	committed := site
+	if rt, ok := f.redirectTarget[session]; ok && rt != "" {
+		cs, err := canonicalBrowserSite(rt)
+		if err == nil {
+			committed = cs
+		}
+	}
+	f.committed[session] = committed
+	f.titles[session] = "Title of " + url
+	return committed, nil
+}
+
+func (f *fakeBrowserEngine) CommittedSite(_ context.Context, session string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.committed[session], nil
+}
+
+func (f *fakeBrowserEngine) Title(_ context.Context, session string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return `"` + f.titles[session] + `"`, nil
 }
 
 func (f *fakeBrowserEngine) Evaluate(_ context.Context, session, expression string) (string, error) {
@@ -235,7 +295,11 @@ func TestBrowserStartEngineFailureIsJournaled(t *testing.T) {
 	}
 }
 
-// TestBrowserNavigateValidatesURL enforces the F19 scheme allowlist.
+// TestBrowserNavigateValidatesURL enforces the F19 scheme allowlist plus the
+// Phase 1.6 Slice 1 site contract: http(s) navigations are admitted by
+// canonical site, about:blank is admissible with no content surface, and
+// caller data: navigation is rejected (design §3.2: reject caller data/blob
+// navigation in this first typed surface).
 func TestBrowserNavigateValidatesURL(t *testing.T) {
 	d, _ := browserTestDaemon(t, BrowserPolicyAllow, func() browserEngine { return newFakeBrowserEngine() })
 	record, cerr := d.startBrowserSession(context.Background(), "ses_bt", string(CallerLocalMCP))
@@ -247,10 +311,19 @@ func TestBrowserNavigateValidatesURL(t *testing.T) {
 			t.Fatalf("navigate %q: want invalid_state refusal, got %+v", url, cerr)
 		}
 	}
-	for _, url := range []string{"https://example.test/", "http://example.test/", "about:blank", "data:text/html,hi"} {
+	for _, url := range []string{"https://example.test/", "http://example.test/"} {
 		if _, _, cerr := d.navigateBrowser(context.Background(), record.ID, url); cerr != nil {
 			t.Fatalf("navigate allowed %q: %+v", url, cerr)
 		}
+	}
+	// about:blank is admissible (internal, no identity): the navigation
+	// succeeds but no content surface is returned.
+	if _, _, cerr := d.navigateBrowser(context.Background(), record.ID, "about:blank"); cerr != nil {
+		t.Fatalf("navigate about:blank: %+v", cerr)
+	}
+	// Caller data: navigation is rejected at the site surface.
+	if _, _, cerr := d.navigateBrowser(context.Background(), record.ID, "data:text/html,hi"); cerr == nil || cerr.Category != "invalid_state" {
+		t.Fatalf("navigate data: want invalid_state refusal, got %+v", cerr)
 	}
 }
 
