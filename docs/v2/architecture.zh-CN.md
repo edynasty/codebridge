@@ -1,6 +1,6 @@
 # CodeBridge V2 总体架构
 
-状态：**ARCHITECTURE FROZEN —— 2026-10-02；2026-10-03 修订（F2 外部 daemon 安装）、2026-10-04 修订（Computer 状态上报、双类输入信任；Phase 1 LOCAL engine 已实现；执行模型 F18/F19 —— background/interactive 通道与后台浏览器，见[执行模型评审](reviews/2026-10-04-execution-model-review.zh-CN.md)）。Phase 0 本地 gate PASS；外部 gate BLOCKED；Phase 1 LOCAL live acceptance PASS（observe -> 一次无害移动 -> 再 observe，2026-10-04，[验收证据](evidence/phase1-live-acceptance-20261004.json)）。2026-10-05 的浏览器快速执行提案（2026-10-06 修订：daemon 内不放决策模型）仅记录为 DRAFT P20–P26，不改变已冻结的 F1–F19（[提案](reviews/2026-10-05-fast-execution-architecture.zh-CN.md)）。**
+状态：**ARCHITECTURE FROZEN —— 2026-10-02；2026-10-03 修订（F2 外部 daemon 安装）、2026-10-04 修订（Computer 状态上报、双类输入信任；Phase 1 LOCAL engine 已实现；执行模型 F18/F19 —— background/interactive 通道与后台浏览器，见[执行模型评审](reviews/2026-10-04-execution-model-review.zh-CN.md)）。Phase 0 本地 gate PASS；外部 gate BLOCKED；Phase 1 LOCAL live acceptance PASS（observe -> 一次无害移动 -> 再 observe，2026-10-04，[验收证据](evidence/phase1-live-acceptance-20261004.json)）。2026-10-05 的浏览器快速执行提案（2026-10-06 修订：daemon 内不放决策模型）仅记录为 DRAFT P20–P27，不改变已冻结的 F1–F19（[提案](reviews/2026-10-05-fast-execution-architecture.zh-CN.md)）。**
 
 代码基线：`d251a3c Build durable runtime and harness session foundation`。文档基线：`8bcc5ba Define CodeBridge V2 architecture and migration plan`。
 
@@ -272,17 +272,18 @@ CodeBridge.app 只保存 UI 偏好设置。
 
 ### 5.9 浏览器快速执行与受管身份（DRAFT 提案，未冻结）
 
-提案：[2026-10-05 快速执行提案（2026-10-06 修订）](reviews/2026-10-05-fast-execution-architecture.zh-CN.md)。2026-10-05 的 Fast Execution Plane（daemon 内决策模型）已撤回；B15.5 的延迟问题改由浏览器 capability 契约与委派 Run 解决。提案编号 P20–P26；F1–F19 不变。
+提案：[2026-10-05 快速执行提案（2026-10-06 修订）](reviews/2026-10-05-fast-execution-architecture.zh-CN.md)。2026-10-05 的 Fast Execution Plane（daemon 内决策模型）已撤回；B15.5 的延迟问题改由浏览器 capability 契约与委派 Run 解决。提案编号 P20–P27；F1–F19 不变。
 
-- **权威内不放决策模型；常规决策可以委派（P20）。** `codebridged` 不承载 LLM。浏览器动作由调用方或其委派的 Run 决定；常规语义步骤不必回到 Main Agent。标准 `browser_executor` ModelPolicy role（§14）以普通 AgentProvider Run 运行，只拿到有界子任务、当前 observation 与浏览器工具 —— 没有长期记忆，也不在子任务之外做规划 —— grant 衰减为对父级 profile 的 `browser.browse`，受继承的预算、取消与 Journal 约束，遇到子任务之外的任何情况即返回父级。它的默认绑定 DeepSeek v4.1 Flash、thinking off 是 ModelPolicy 配置，不是架构。
+- **权威内不放决策模型；常规决策可以委派（P20）。** `codebridged` 不承载 LLM。浏览器动作由调用方或其委派的 Run 决定；常规语义步骤不必回到 Main Agent。标准 `browser_executor` ModelPolicy role（§14）以普通 AgentProvider Run 运行，只拿到有界子任务、当前 observation 与浏览器工具 —— 没有长期记忆，也不在子任务之外做规划 —— grant 衰减为父级指名的 (profile, site) browse grant 与凭证 grant，受继承的预算、取消与 Journal 约束，遇到子任务之外的任何情况即返回父级。它的默认绑定 DeepSeek v4.1 Flash、thinking off 是 ModelPolicy 配置，不是架构。
 - **引用目标的动作（P21）。** `observe` 返回紧凑、有界的快照（URL、标题、origin、对话框、可操作目标及其 role、accessible name、状态与简短上下文），调用方可将其限定到某个容器或查询；绝不返回原始 HTML，默认不截图。每个目标带有绑定到该 observation 的 ref；动作只能指名 ref。任何调用方都不能提供 selector、坐标或 JavaScript。
 - **带逐动作复核的批量（P22）。** 一次调用可以携带基于同一 observation 规划的有序批量，采用 F7 的引用批量语义：每个动作执行前，daemon 立即复核文档、目标身份（role + accessible name）、enabled/可见状态、origin 与 Policy；第一个不匹配、导航、新对话框或标签页、或 origin 变化都会终止剩余动作。机械步骤（滚动到可见、聚焦、清空、输入、settle）与有界等待融合在每个动作内部；每个结果都报告逐动作效果，并以新的 observation 结尾。
-- **持久的受管身份（P23）。** `BrowserProfile` 是把 F19 trust domain 持久化：daemon 拥有的用户级受管 profile（元数据在 store 中，数据目录位于 daemon 数据目录下，`0700`）。`BrowserSession` 是某个 profile 上的一个 headless engine；Chromium 的 profile 锁使每个 profile 只能有一个活动 engine。使用由 Policy 授权，以 profile 为 selector；删除是显式的本地动作。它取代当前按 session 创建、且从不删除的 profile 目录。
-- **仅由人完成认证（P24）。** 密码输入框绝不被调用方观察或填写。流程需要人工登录时，BrowserSession 进入 `auth_required`（写入 Journal；App 通知；不开窗口），调用方按 Journal 游标等待而不是轮询。只有 `local_ui` 的 Open Login 才会让 daemon 以 headed 方式重新打开同一 profile；打开期间任何调用方都不能 observe 或 act；人关闭窗口后，profile 以 headless 重新打开，调用方从新的 observation 继续。Phase 2 之前，登录需要人在 Mac 前。冻结后，它取代 §5.8 中延后的“为登录升级到 INTERACTIVE”。
+- **受管身份与按站点限定的权限（P23）。** 不指定 profile 的 `browser_start` 得到一个临时 profile，在 session 结束与启动恢复时删除（取代当前从不删除的按 session 目录）。持久身份只以用户级命名 profile 存在，由 CodeBridge.app 中的本地动作创建与删除 —— 归 daemon 所有，绝不归属 Project，元数据在 store 中，数据目录位于 daemon 数据目录下，`0700`。`BrowserSession` 是某个 profile 上的一个 headless engine；Chromium 的 profile 锁使每个 profile 只能有一个活动 engine。权限是对 (profile, site) 的 `browser.browse` grant，site 为 scheme 加可注册域名；持久 profile 绝不接受通配。每一次由 agent 驱动的导航、重定向跳转与弹出窗口都在提交前检查：未授权站点不会被跟随，批量终止，结果为 `approval_required`。来自未授权站点的 frame 不进入 observation 且拒绝动作；第三方 cookie 被屏蔽。
+- **仅由人完成认证（P24）。** 密码输入框绝不被调用方观察或键入；只有 P27 secure fill 会写入它们。流程需要人工登录时，BrowserSession 进入 `auth_required`（写入 Journal；App 通知；不开窗口），调用方按 Journal 游标等待而不是轮询。只有 `local_ui` 的 Open Login 才会让 daemon 以 headed 方式重新打开同一 profile；打开期间任何调用方都不能 observe 或 act；人关闭窗口后，profile 以 headless 重新打开，调用方从新的 observation 继续。Phase 2 之前，登录需要人在 Mac 前。冻结后，它取代 §5.8 中延后的“为登录升级到 INTERACTIVE”。
 - **background 永不占据前台（P25）。** background capability 绝不创建、抬升或激活窗口，也不改变最前台应用；由 agent 驱动的浏览器始终是 headless，唯一的受管浏览器窗口是人请求打开的登录窗口。
-- **凭证与数据边界（P26）。** profile 的 cookie 与存储绝不离开 daemon：没有工具返回它们，Journal 既不记录它们也不记录输入值或页面文本，不导入/导出，没有调用方 JavaScript。对某个 profile 的 grant，就是对该身份能触达的一切的 grant（ER1）。所有受管 profile 浏览器都拒绝页面权限请求（摄像头、麦克风、屏幕捕获……），使 daemon 子进程不会成为 Computer TCC 主体（F2）；可见登录上线前须以 spike 验证 headed 实例的 TCC 归属。本版本拒绝文件选择器与下载。
+- **凭证与数据边界（P26）。** profile 的 cookie 与存储绝不离开 daemon：没有工具返回它们，Journal 既不记录它们也不记录输入值或页面文本，不导入/导出，没有调用方 JavaScript。一个 (profile, site) grant，就是对该站点已登录身份的 grant（ER1）。所有受管 profile 浏览器都拒绝页面权限请求（摄像头、麦克风、屏幕捕获……），使 daemon 子进程不会成为 Computer TCC 主体（F2）；可见登录上线前须以 spike 验证 headed 实例的 TCC 归属。本版本拒绝文件选择器与下载。
+- **凭证 vault 与 secure fill（P27）。** 网站凭证是既有 Secret 服务（§13.5）的条目：绑定到一个精确 `https` origin 的用户名与密码，只能在 CodeBridge.app 中经显式本地录入创建，由 daemon 存于 Keychain，store 只保存引用；不从页面捕获任何东西。模型只看到凭证 id、标签与 origin；调用方在 `secure_fill` 动作中指名凭证 id，作用于 observation 中的用户名与密码 ref。授权是对该 id 的 `secret.read`，只能经 `local_ui` 授予（§13.2），外加 (profile, site) grant。写入前，daemon 要求顶层文档与目标 frame 恰好位于该凭证的 origin 且使用 `https`，然后才读取 Keychain 并经 CDP 写入；任何不匹配都不写入任何内容。已填写的值绝不出现在 observation、Journal 或 MCP 结果中。
 
-本提案延后（附触发条件）：daemon 内决策模型、CodeBridge 托管的网站凭证、受管浏览器内的视觉动作、文件上传/下载。
+本提案延后（附触发条件）：daemon 内决策模型、从登录窗口录入 vault、一次性验证码与 passkey、受管浏览器内的视觉动作、文件上传/下载。
 
 ## 6. 入口（ingress）与调用方身份
 
@@ -705,12 +706,13 @@ CodexBridge 是实现来源，而不是拥有者。Phase 0 已固定 `7844bb608a
 | P20 | `codebridged` 不承载决策模型；浏览器决策属于调用方或委派的 Run，常规步骤可交给标准 `browser_executor` ModelPolicy role（有界子任务、仅限浏览器的权限衰减、无记忆、继承预算；默认绑定 DeepSeek v4.1 Flash、thinking off，属于配置） | DRAFT |
 | P21 | 浏览器动作引用紧凑、可限定范围的 observation 中的目标；调用方不得提供 selector、坐标或 JavaScript | DRAFT |
 | P22 | 一次浏览器调用可携带 F7 式批量：逐动作复核文档、目标身份、origin 与 Policy；首个不匹配即停止；融合机械步骤与有界等待；每个结果附带新的 observation | DRAFT |
-| P23 | daemon 拥有的持久 BrowserProfile（把 F19 trust domain 显式化）；每个 profile 一个 headless engine；以 profile 为 selector 由 Policy 授权；显式删除 | DRAFT |
-| P24 | 仅由人完成认证：密码输入框绝不被调用方观察或填写；`auth_required` 只通知并按游标等待；只有本地 Open Login 以 headed 方式打开同一 profile，期间调用方无访问 | DRAFT |
+| P23 | 默认临时 profile；持久身份只以本地创建的用户级命名 profile 存在；权限是对 (profile, site) 的 `browser.browse` grant，持久 profile 绝不接受通配；由 agent 驱动、指向未授权站点的导航不会被跟随并返回 `approval_required` | DRAFT |
+| P24 | 仅由人完成认证：密码输入框绝不被调用方观察或键入；`auth_required` 只通知并按游标等待；只有本地 Open Login 以 headed 方式打开同一 profile，期间调用方无访问 | DRAFT |
 | P25 | background capability 绝不创建、抬升或激活窗口，也不改变最前台应用 | DRAFT |
 | P26 | profile 凭证绝不离开 daemon；受管浏览器拒绝页面权限请求（F2）；本版本没有文件选择器与下载 | DRAFT |
+| P27 | 网站凭证是绑定到精确 `https` origin 的 Keychain Secret 条目，只能本地录入，绝不从页面捕获；模型只看到元数据；daemon 在仅限 `local_ui` 的 `secret.read` grant 与站点 grant 下执行 secure fill，并在最终边界检查精确 origin | DRAFT |
 
-同一提案延后：daemon 内决策模型、CodeBridge 托管的网站凭证、受管浏览器内的视觉动作、文件上传/下载 —— 触发条件见提案 §6。
+同一提案延后：daemon 内决策模型、从登录窗口录入 vault、一次性验证码与 passkey、受管浏览器内的视觉动作、文件上传/下载 —— 触发条件见提案 §6。
 
 权威提案文本：[2026-10-05 快速执行提案（2026-10-06 修订）](reviews/2026-10-05-fast-execution-architecture.zh-CN.md)。
 

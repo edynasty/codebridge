@@ -1,8 +1,8 @@
 # 2026-10-05 Fast Execution Architecture Proposal (revised 2026-10-06)
 
-Status: **DRAFT / FOR REVIEW — revised 2026-10-06 by the principal architecture review. The 2026-10-05 Fast Execution Plane (an in-daemon decision model) is withdrawn; this document states the proposed design P20–P26. Architecture only: no implementation, no freeze, no change to F1–F19.**
+Status: **DRAFT / FOR REVIEW — revised 2026-10-06 by the principal architecture review. The 2026-10-05 Fast Execution Plane (an in-daemon decision model) is withdrawn; this document states the proposed design P20–P27. Architecture only: no implementation, no freeze, no change to F1–F19.**
 
-Scope: how CodeBridge removes Main-Agent round trips from routine browser work and keeps a signed-in browser identity, judged against the [B15.5 latency audit](2026-10-05-b155-omp-session-latency-audit.md), the frozen register in [Architecture](../architecture.md) §19.1, the [execution model review](2026-10-04-execution-model-review.md) and the current code. Schema, tool names and the observation format remain for the next review. "Architecture §N" below refers to the architecture document.
+Scope: how CodeBridge removes Main-Agent round trips from routine browser work and keeps signed-in browser identities and reusable website credentials without exposing them to models, judged against the [B15.5 latency audit](2026-10-05-b155-omp-session-latency-audit.md), the frozen register in [Architecture](../architecture.md) §19.1, the [execution model review](2026-10-04-execution-model-review.md) and the current code. Schema, tool names and the observation format remain for the next review. "Architecture §N" below refers to the architecture document.
 
 ## 1. Evidence
 
@@ -39,9 +39,10 @@ The design below keeps the draft's valid kernel as **properties of the browser c
 
 - decisions stay with the caller or a Run it delegates to, never with the daemon (P20);
 - actions cite targets from an observation and are revalidated by code (P21, P22);
-- a durable managed identity removes repeat sign-ins (P23);
+- explicit managed identities remove repeat sign-ins, and Policy scopes each one per site (P23);
 - authentication is human-only, notified rather than polled, and never takes the foreground (P24, P25);
-- profile credentials and page permission prompts never reach a model or a daemon TCC subject (P26).
+- profile credentials and page permission prompts never reach a model or a daemon TCC subject (P26);
+- reusable website passwords live in the existing Keychain-backed Secret service and are filled by the daemon only into their exact origin (P27).
 
 ## 3. Proposed design
 
@@ -51,9 +52,9 @@ The daemon hosts no LLM; every browser action is decided by the caller or by a R
 
 - **Standard `browser_executor` role.** A ModelPolicy role (Architecture §14) beside planner/coder/reviewer/operator, run as an ordinary AgentProvider Run through a provider harness — started by the caller with `agent_start` or as an `agent_internal` child — never inside the daemon.
 - **Bounded by contract.** Its context is the parent's bounded browser subtask (instructions or a short plan, success condition, profile), the current observation and the browser tools — no Main-Agent transcript, repository context or long-term memory, and no planning beyond the subtask. Anything outside it — an unexpected page, an ambiguous choice, a judgment with business meaning, `auth_required` — ends the Run with its reason and the last observation, and the parent decides.
-- **Inherited controls.** Grants attenuate to `browser.browse` on the profile the parent holds (no shell, files or Computer); BudgetPolicy ceilings are inherited and small by default; it is cancellable like any Run; its actions are journaled under its own Run, which records provider and model.
+- **Inherited controls.** Grants attenuate to the (profile, site) `browser.browse` grants and P27 credential grants the parent names (no shell, files or Computer); a wall-clock ceiling applies from the start, token and cost ceilings once BudgetPolicy lands; it is cancellable like any Run; its actions are journaled under its own Run, which records provider and model.
 - **Model binding is configuration.** Default ModelPolicy binding: DeepSeek v4.1 Flash, thinking off — a shipped default the user can see and change, never hard-coded. The prompt and minimal tool profile belong to the provider (§14).
-- **Availability.** Needs agent Runs (roadmap Phase 3) and ModelPolicy (Phase 4); until then callers get the same split from their own subagents.
+- **Availability.** A Phase 3 slice: it needs the Phase 3 run core, the `agent_internal` callback, the ModelPolicy role table and a role grant ceiling at Run start — not Phase 2, and not the Phase 4 run tree or orchestrator. Until then callers get the same split from their own subagents; the Phase 1.6 benchmark uses one to measure the executor's latency early.
 
 This is the existing orchestration model applied to one role, not a plane: no daemon loop, no new outcome states, no new channel. The model that reads signed-in page content is the one ModelPolicy binds to this role, recorded per Run.
 
@@ -71,18 +72,20 @@ A call may carry an ordered batch planned from one observation, exactly as Compu
 
 The draft's "one semantic action per observation" is rejected as a rule: it costs one round trip per field on an ordinary form — the B15.5 pattern — while per-action revalidation already provides the staleness safety it was meant to buy.
 
-### 3.4 P23 — Durable managed identity
+### 3.4 P23 — Managed identities and site-scoped authority
 
-- **BrowserProfile** is the F19 trust domain made durable: a daemon-owned, user-level managed profile. Metadata (id, label, created, last used) lives in the store; the Chromium user-data dir stays under the daemon data dir, `0700`. It never reads, imports or attaches to the user's daily browser (F19).
+- **Ephemeral by default.** `browser_start` without a profile gets a fresh profile that is deleted when the session ends and at startup recovery. It carries no identity across sessions and replaces today's never-deleted per-session dirs.
+- **Named persistent profiles are the only durable identities.** User-level, daemon-owned profiles ("work", "personal", "client-x") are created and deleted only by a local action in CodeBridge.app; deletion removes the data dir. None exists implicitly and none belongs to a Project, so one identity serves several projects without signing in again, and a user who wants isolation creates a profile for it. Metadata (id, label, created, last used) lives in the store; the Chromium user-data dir stays under the daemon data dir, `0700`. A profile never reads, imports or attaches to the user's daily browser (F19).
 - **BrowserSession** is one headless engine on one profile; the existing `bws_` record gains a profile reference. Chromium's profile lock allows one live engine per profile; a second start on a busy profile fails closed.
-- **Authorization is Policy, not ownership.** `browser.browse` names the profile as its selector; origin scoping belongs to browser Policy v2. A Project or Session uses a profile only through a grant, and a grant on one profile never transfers to another.
-- **Lifecycle.** Creating and deleting a profile are explicit local actions; deletion removes the data dir. The per-session profile dirs are retired at cutover.
+- **Authority is a (profile, site) grant.** `browser.browse` selectors name a profile and a site — scheme plus registrable domain (Public Suffix List; the exact host for IP literals and `localhost`), the unit browsers already use for cookies. Grants use the existing scopes, so a project receives a named identity only for the sites granted to it. An ephemeral profile may be granted every site, which is today's behavior; a persistent profile never takes a wildcard.
+- **Navigation is enforced before commit.** Every agent-driven top-level navigation, redirect hop and popup is checked by the daemon before it commits. A hop to an ungranted site is not followed: the page stays where it was, the batch stops (P22), and the result is `approval_required` for (profile, site) under the default `ask`; the caller retries after the decision.
+- **Other sites stay out.** Frames from ungranted sites are withheld from observations (opaque, labelled with their site) and refuse actions; managed profiles block third-party cookies, so a granted site's pages cannot exercise the profile's identity on other sites.
 
 ### 3.5 P24 — Human-only authentication and visible login
 
-- Password inputs are human-only: observations never contain their values and a caller's fill into one is refused.
+- Password inputs are closed to callers: observations never contain their values and a caller's typed fill into one is refused; only P27 secure fill writes them. The daemon never reads a password value, in the headless session or the login window.
 - When a flow needs a human sign-in — a refused password fill, or the caller declaring it — the BrowserSession enters `auth_required`: journaled, surfaced by the App as a notification, never as a window. Callers wait on the journal cursor (Architecture §10) instead of polling with model turns.
-- Only a `local_ui` **Open Login** makes the daemon stop the headless engine and open the same profile headed at the current page. While it is open the session is in `login`: no caller observes or acts and no page content is returned. When the human closes the window, the daemon reopens the profile headless, the session returns to `active`, and the caller continues from a fresh observation. The human's close is the resume, as with F7's human-only resume.
+- Only a `local_ui` **Open Login** makes the daemon stop the headless engine and open the same profile headed at the current page. While it is open the session is in `login`: no caller observes or acts and no page content is returned; the human navigates freely, identity-provider pages included, because site grants govern only agent-driven navigation. When the human closes the window, the daemon reopens the profile headless, the session returns to `active`, and the caller continues from a fresh observation. The human's close is the resume, as with F7's human-only resume.
 - The App only requests; the daemon owns the profile, the engine and the headed instance (F1, F19).
 - Sign-in requires presence at the Mac until Phase 2 takeover can reach the login window. Visible login is a human action, not an agent capability, so it has no execution channel (F18).
 - When frozen, this replaces Architecture §5.8's deferred "escalate to INTERACTIVE for login", which cannot sign in a headless managed profile anyway.
@@ -110,14 +113,27 @@ Background capabilities never create, raise or activate a window or change the f
 ### 3.7 P26 — Credential and data boundary
 
 - Profile cookies and storage never leave the daemon: no tool returns them; the journal never records them, typed values or page text; there is no import or export; no caller JavaScript (P21).
-- A grant on a profile is a grant on everything that identity can reach. ER1 grows from "per-session profile" to "persistent signed-in identity"; its mitigations are the profile selector, the `ask` default, `remote_human` limited to `once`/`session` (Architecture §13.2), Client visibility and explicit deletion.
+- A (profile, site) grant is a grant on that site's signed-in identity. ER1 grows from "per-session profile" to "persistent signed-in identity" for named profiles only; its mitigations are site-scoped grants, no wildcard on persistent profiles, third-party cookie blocking, the `ask` default, `remote_human` limited to `once`/`session` (Architecture §13.2), Client visibility and explicit deletion.
 - Page permission prompts (camera, microphone, screen capture, …) are denied in every managed-profile browser, so no daemon child becomes a Computer-TCC subject (F2). The headed instance's TCC attribution and launch method are spike-verified before visible login ships.
 - File chooser and downloads are refused in this version; `file:` stays refused (F19).
-- CodeBridge stores no website passwords (deferred, §6).
+- Website passwords exist only as P27 vault entries; the daemon never reads one out of a page.
 
-### 3.8 Journal
+### 3.8 P27 — Credential vault and secure fill
 
-Facts, not microsteps. `browser.session.*` gains the `auth_required`, `login` and back-to-`active` transitions; `browser.action` records one executed action (kind, cited observation, origin, outcome — never typed values or page text); `browser.profile.*` records profile creation and deletion. Capability events carry `channel = background`.
+Persistent profiles keep sessions, not reusable credentials. Website credentials belong to the existing Secret service (Architecture §4, §13.5: Keychain, store references only), with the browser broker as their only sink.
+
+- **Entry.** A website credential is a Secret entry: username and password bound to one exact origin (`https`, host, port), plus a label. It is created, edited and deleted only by explicit local entry in CodeBridge.app. Nothing is captured from pages: the daemon never reads password values, so a human sign-in is never saved silently.
+- **Keychain.** The daemon owns the items, their access is restricted to the signed `codebridged`, and there is no export and no copy in `runtime.db`.
+- **What models see.** Credential id, label and origin — never the username or password. A caller (Main Agent or `browser_executor`) can only name a credential id in a `secure_fill` action against observed username and password refs.
+- **Authority.** `secret.read` with the credential id as selector, grantable only through `local_ui` (never `remote_human`, Architecture §13.2) — normally at entry, with project scope — plus the session's (profile, site) browse grant.
+- **Injection at the final boundary.** Immediately before writing, on top of P22 revalidation, the daemon requires the top-level document and the target frame to be exactly on the credential's origin over `https`, and the targets to be a password input and its username input in the same form. Any mismatch — lookalike or `http` origin, cross-origin frame, a redirect since the cited observation — refuses with nothing written. Only then does the daemon read the item from Keychain and write it into the page over CDP.
+- **Never echoed.** Filled values never appear in observations (filled fields are redacted), the journal, MCP results or any model context.
+
+Rejected: model-visible passwords; capturing what a human types; Chromium's built-in password manager (opaque to Policy and the journal, no per-use grant, unreliable under headless automation); site-level fill matching (navigation authority is per site, but fill is the phishing-sensitive point and stays exact-origin). Residual risk: once filled, the page and its scripts hold the password, as with any password manager; exact origin plus `https` confine that to the intended site.
+
+### 3.9 Journal
+
+Facts, not microsteps. `browser.session.*` gains the `auth_required`, `login` and back-to-`active` transitions; `browser.action` records one executed action (kind, cited observation, origin, outcome — never typed values or page text), a secure fill recording only the credential id and origin; a navigation blocked at an ungranted site is recorded with its approval request; `browser.profile.*` records profile creation and deletion. Capability events carry `channel = background`.
 
 ## 4. Consistency with frozen decisions
 
@@ -129,8 +145,9 @@ Facts, not microsteps. `browser.session.*` gains the `auth_required`, `login` an
 | F7 / F8 | Browser batches adopt F7's cited-batch semantics; no script or workflow action; the draft's "Computer adapter later" is deleted. |
 | F10 / Architecture §14 | Prompting stays with providers; a faster model is reached as an AgentProvider run under ModelPolicy, never as a CodeBridge-prompted loop. |
 | F18 | Unchanged: no new channel; visible login is a human action. |
-| F19 | Refined, not amended: the dedicated managed profile becomes durable and explicit; the agent-driven engine stays headless over the CDP pipe; `file:` refused; `ask` default. |
-| Architecture §13.2 | Any future website-credential fill is `secret.read`, which `remote_human` can never grant. |
+| F19 | Refined, not amended: the dedicated managed profile stays per session by default (now deleted at close) and becomes durable only as an explicit named identity; the agent-driven engine stays headless over the CDP pipe; `file:` refused; `ask` default. |
+| Architecture §13.2 | Secure fill (P27) is `secret.read`, which `remote_human` can never grant. |
+| Architecture §13.5 | Refined, not amended: website credentials are Secret entries in Keychain with store references; their only sink is the browser broker's secure fill on the bound origin. |
 
 ## 5. Withdrawn from the 2026-10-05 draft
 
@@ -142,11 +159,11 @@ Facts, not microsteps. `browser.session.*` gains the `auth_required`, `login` an
 | WHAT / WHICH / MAY; `DONE` / `BLOCKED` / `NEEDS_REASONING` / `NEEDS_HUMAN` / `AUTHENTICATION_REQUIRED` | deleted | collapses into the existing split (caller decides, Policy authorizes, Runtime validates and executes) plus `auth_required` and `approval_required` |
 | Observation Adapter, Execution Guard, Capability Executor as components | deleted | they are the browser broker's observe, validate and execute functions |
 | Loop guards (oscillation, repeated WAIT, inert-target withdrawal, …) | deleted | no loop in the daemon; per-action effects let any caller detect a no-op |
-| Code-owned detection of payment, irreversible deletion, consent | rejected as a safety claim | not decidable by code on arbitrary pages; the boundary is the profile/origin grant and the human approver |
+| Code-owned detection of payment, irreversible deletion, consent | rejected as a safety claim | not decidable by code on arbitrary pages; the boundary is the (profile, site) grant and the human approver |
 | One semantic action per observation | replaced by P22 | §3.3 |
-| Project-bound profile ownership | replaced by P23 | authorization belongs to Policy selectors; the default cardinality stays open (§8) |
-| Keychain secure fill of website credentials | deferred | §6 |
-| `fast_execution.*`, `fast_action.*`, `credential.used`, debug trace | deleted | §3.8 |
+| Project-bound profile ownership | replaced by P23 | identities are ephemeral or user-level named profiles; authority is a (profile, site) grant (§3.4) |
+| Keychain secure fill of website credentials | kept as P27 | without the Fast Executor: exact-origin fill by the daemon from the Secret service (§3.8) |
+| `fast_execution.*`, `fast_action.*`, `credential.used`, debug trace | deleted | §3.9 |
 | `browser_execute(intent)` | deleted | it is the plane's entry point |
 | "Interactive Computer should not raise windows" | removed | Computer is out of scope; F7 is unchanged |
 
@@ -157,28 +174,28 @@ Jev/Laya-style systems contributed ideas that survive as browser-capability rule
 | Item | Trigger and fixed constraints |
 | --- | --- |
 | In-daemon decision model | A B15.5-shaped benchmark on the shipped P21–P22 contract shows Main-Agent waits on routine browser steps still dominate model time, **and** the `browser_executor` role (§3.1) cannot meet the target. It is then designed as an AgentProvider run under Architecture §14, not as a plane. |
-| CodeBridge-managed website credentials (Keychain secure fill) | Measured sites whose sessions expire faster than a human can reasonably sign in again. Fixed now: `secret.read` with secret id and exact origin; never grantable by `remote_human`; injected at the final boundary; models see metadata only. |
+| Vault entry from the login window; one-time codes and passkeys | Entry friction measured as a real cost. Saving a human sign-in needs explicit per-save consent and is the only path on which the daemon would read a typed value; TOTP seeds and passkeys would hand agents the second factor, so MFA stays human (`auth_required`). |
 | Visual (screenshot + coordinate) actions inside the managed browser | A required site exposes no usable accessibility targets (canvas applications). Frame-cited like F7; CDP input into the page, never OS input. |
 | File upload and download | A concrete task needs it. Upload is `filesystem.read` on an exact path; downloads become artifacts only explicitly. |
 
 ## 7. Freeze gate
 
-P20's no-model rule follows from existing rules (F1, Architecture §14) and needs no new evidence. Its `browser_executor` role and default binding, and P21–P26, freeze only after:
+P20's no-model rule follows from existing rules (F1, Architecture §14) and needs no new evidence. Its `browser_executor` role and default binding, and P21–P27, freeze only after:
 
 1. a B15.5-shaped benchmark on the implemented contract — Main-Agent turns per logical browser step, browser actions per Main-Agent turn, observation tokens, stale-stop rate, wrong-target actions, sign-ins repeated across sessions or lost at the headed → headless switch (ER2), human-wait events — reaching ~50–80 Main-Agent turns where B15.5 needed ~650, and no repeated sign-in while a profile stays signed in; run with and without the `browser_executor` role (per-decision latency, wrong-target actions, returns to the parent);
 2. a spike proving the headed instance's TCC attribution and the denial of page permission prompts (F2);
-3. live negative paths: stale ref, origin change mid-batch, refused password fill, action during `login`, second engine on a busy profile, no window raised by background work.
+3. live negative paths: stale ref, origin change mid-batch, refused password fill, action during `login`, second engine on a busy profile, no window raised by background work, redirect or popup to an ungranted site, ungranted frame withheld, wildcard grant refused on a persistent profile, secure fill refused on a lookalike, `http`, cross-origin-frame or post-redirect origin with nothing written, and filled values absent from observations, the journal and MCP results.
 
 ## 8. Open decisions
 
-1. Profile cardinality: one default user-level profile plus explicit named profiles (recommended), or one profile per Project (isolation versus repeated sign-in).
-2. Browser Policy v2 selector granularity: profile only, or profile plus origin/site; whether a redirect to an ungranted origin asks again or stops.
-3. Observation budget and scoping API; frame and shadow-DOM representation.
-4. The first action set and batch bounds (length, deadline).
-5. Headed-instance launch method (daemon child or LaunchServices), settled by the §7 spike.
-6. Whether BrowserSession and BrowserProfile join the F5 entity list.
-7. Objective signals beyond a refused password fill that raise `auth_required` (WebAuthn request, known CAPTCHA frames).
-8. `browser_executor` defaults: budget ceilings, and whether its model binding is active on install or confirmed at first use (signed-in page content goes to that provider).
+1. Observation budget and scoping API; frame and shadow-DOM representation.
+2. The first action set and batch bounds (length, deadline).
+3. Headed-instance launch method (daemon child or LaunchServices), settled by the §7 spike.
+4. Whether BrowserSession and BrowserProfile join the F5 entity list.
+5. Objective signals beyond a refused password fill that raise `auth_required` (WebAuthn request, known CAPTCHA frames).
+6. `browser_executor` defaults: budget ceilings, and whether its model binding is active on install or confirmed at first use (signed-in page content goes to that provider).
+7. Whether a redirect-only transit through an identity provider's site (no observation, no action) may proceed without a grant, so SSO bounces do not require granting the identity provider.
+8. Whether high-value credentials require user presence (Touch ID) per fill, at the cost of unattended runs.
 
 ## 9. Out of scope this round
 

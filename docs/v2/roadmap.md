@@ -147,7 +147,7 @@ Implemented (2026-10-04):
 
 Deferred:
 
-- [ ] Policy v2 verbs (`browser.browse`) replacing the computer-style `ask`/`allow` flag gate. Proposed with the profile as selector: Phase 1.6 (P23).
+- [ ] Policy v2 verbs (`browser.browse`) replacing the computer-style `ask`/`allow` flag gate. Proposed with (profile, site) selectors: Phase 1.6 (P23).
 - [ ] Managed-profile human login (visible login window) for SSO/MFA. Proposed: Phase 1.6 (P24).
 - [ ] Browser downloads/uploads/clipboard/file-chooser handling; anti-bot/fingerprint considerations.
 - [ ] Managed-profile data retention/clearing controls in the Client. Proposed as explicit profile deletion: Phase 1.6 (P23).
@@ -160,21 +160,24 @@ Exit:
 
 ## Phase 1.6 — Browser fast execution and durable managed identity (**DRAFT, architecture review first**)
 
-Goal: cut Main-Agent round trips on routine browser work and stop repeated sign-ins, without a model inside the daemon, a second runtime, or weaker Policy. Baseline: [B15.5 latency audit](reviews/2026-10-05-b155-omp-session-latency-audit.md). Proposal: [P20–P26](reviews/2026-10-05-fast-execution-architecture.md) (revised 2026-10-06; the in-daemon Fast Execution Plane is withdrawn). No implementation starts until the proposal is reviewed.
+Goal: cut Main-Agent round trips on routine browser work, stop repeated sign-ins and reuse saved credentials, without a model inside the daemon, a second runtime, or weaker Policy. Baseline: [B15.5 latency audit](reviews/2026-10-05-b155-omp-session-latency-audit.md). Proposal: [P20–P27](reviews/2026-10-05-fast-execution-architecture.md) (revised 2026-10-06; the in-daemon Fast Execution Plane is withdrawn). No implementation starts until the proposal is reviewed.
 
 Proposed scope:
 
 - [ ] Compact, scopable `observe` with observation-bound target refs; no raw HTML and no default screenshot; password values never observed (P21, P24).
 - [ ] Typed, target-cited actions in F7-style batches: per-action revalidation, stop at the first mismatch, navigation, dialog or origin change, fused mechanics and bounded waits, per-action effects plus a fresh observation (P22).
-- [ ] Durable daemon-owned BrowserProfile replacing the never-deleted per-session profile dirs; one live engine per profile; explicit deletion in the Client; browser Policy v2 `browser.browse` with the profile as selector (P23).
+- [ ] Ephemeral profile by default, deleted at session end and startup recovery (replacing the never-deleted per-session dirs); user-level named persistent profiles created and deleted locally in the Client; one live engine per profile; browser Policy v2 `browser.browse` on (profile, site), never a wildcard on a persistent profile; pre-commit enforcement of navigations, redirects and popups; ungranted frames withheld; third-party cookies blocked (P23).
 - [ ] `auth_required` and `login` BrowserSession states, App notification and Open Login; daemon-launched headed instance of the same profile with no caller access; resume headless from a fresh observation (P24).
+- [ ] Credential vault (P27): first Keychain implementation of the Secret service; local credential entry in CodeBridge.app; `secure_fill` checked against the exact `https` origin at the final boundary under a `local_ui`-only `secret.read` grant; filled values redacted from observations, the journal and MCP results.
 - [ ] Spike: TCC attribution of the headed managed browser and denial of page permission prompts in every managed-profile browser (P26, F2).
 - [ ] Background-never-foreground enforced and smoke-tested (P25).
-- [ ] B15.5-shaped benchmark as the freeze gate: Main-Agent turns per logical browser step, browser actions per Main-Agent turn, observation size, stale-stop rate, wrong-target actions, repeated or lost sign-ins, human-wait events.
+- [ ] B15.5-shaped benchmark as the freeze gate: Main-Agent turns per logical browser step, browser actions per Main-Agent turn, observation size, stale-stop rate, wrong-target actions, repeated or lost sign-ins, human-wait events; executor latency measured early through a caller subagent bound to DeepSeek v4.1 Flash, thinking off.
+
+Order: the ref/batch contract (P21–P22) and identities with site Policy (P23) first; login (P24) and the vault (P27) build on them; the `browser_executor` slice follows in Phase 3 on the run core alone.
 
 Exit proposal:
 
-> Routine browser work costs about one Main-Agent turn per semantic step (B15.5: ~650 round trips → ~50–80); a signed-in managed identity survives across sessions; credentials and page permission prompts reach neither a model nor a daemon TCC subject; background work never takes the foreground; `codebridged` still hosts no model.
+> Routine browser work costs about one Main-Agent turn per semantic step (B15.5: ~650 round trips → ~50–80); named managed identities survive across sessions, scoped per site; saved credentials are filled only on their exact origin; credentials and page permission prompts reach neither a model nor a daemon TCC subject; background work never takes the foreground; `codebridged` still hosts no model.
 
 ## Phase 2 — Live preview and remote takeover
 
@@ -214,6 +217,7 @@ Add:
 - [ ] Process identity and orphan handling; per-provider reattach decision (D10).
 - [ ] Autonomy modes per provider; `agent.start` granted per autonomy ceiling.
 - [ ] `agent_start`, `agent_status`, `agent_result`, `agent_cancel`, `runs_list`; UI-only `events_wait`.
+- [ ] Browser executor slice ([P20](reviews/2026-10-05-fast-execution-architecture.md), DRAFT): ModelPolicy role table (role → provider / model / autonomy) and a role grant ceiling applied at Run start; the standard `browser_executor` role — bounded browser subtask, the (profile, site) and credential grants the caller names, no memory, wall-clock ceiling; default binding DeepSeek v4.1 Flash, thinking off (configuration); benchmarked with and without it on the B15.5 shape. Depends only on Phase 1.6 and the run core above — not on Phase 2 or the Phase 4 run tree — so it may land before Phase 2 completes.
 - [ ] Completion delivery: widget long-poll + follow-up message; local notifications.
 - [ ] Runtime views in CodeBridge.app: Conversation, Activity, Artifacts, Computer, Raw.
 - [ ] Raw-event retention limits.
@@ -230,8 +234,7 @@ Goal: cross-provider work without CodeBridge re-implementing multi-agent protoco
 
 - [ ] Run tree: `parent_run_id`, `role`; children created by `agent_internal` callers are linked automatically.
 - [ ] Permission attenuation and budget inheritance across the tree.
-- [ ] ModelPolicy: role → provider / model / autonomy.
-- [ ] Standard `browser_executor` role ([P20](reviews/2026-10-05-fast-execution-architecture.md), DRAFT): bounded browser subtask, browser-only attenuation, no memory, inherited budget; default binding DeepSeek v4.1 Flash, thinking off (configuration); benchmarked with and without it on the B15.5 shape.
+- [ ] ModelPolicy for every role (the role table lands with the Phase 3 browser executor slice).
 - [ ] BudgetPolicy: wall-clock, token and cost ceilings.
 - [ ] Cross-provider correlation in the journal.
 - [ ] OMP-first orchestrator working through CodeBridge tools.
