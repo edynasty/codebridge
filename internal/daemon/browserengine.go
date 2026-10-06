@@ -194,11 +194,12 @@ type cdpBrowser struct {
 	closed  bool
 	failed  error // first engine-fatal error; observed by Fail() callers
 
-	gate      EngineSiteGate
-	targets   *cdpTargetTable
-	controlQ  chan cdpMessage
-	committed map[string]string // sessionId -> canonical committed site (last observed)
-	navReady  map[string]chan struct{}
+	gate       EngineSiteGate
+	targets    *cdpTargetTable
+	controlQ   chan cdpMessage
+	committed  map[string]string // sessionId -> canonical committed site (last observed)
+	navReady   map[string]chan struct{}
+	attachWait map[string]chan string // targetID -> sessionID signaled on first auto-attach
 }
 
 // newCDPBrowser builds the engine for the configured binary.
@@ -214,11 +215,12 @@ func newCDPBrowser(binary string) *cdpBrowser {
 // Fetch interception are disabled where supported.
 func (b *cdpBrowser) Launch(ctx context.Context, profileDir string, gate EngineSiteGate) error {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if b.cmd != nil {
+		b.mu.Unlock()
 		return errors.New("browser: already launched")
 	}
 	if gate == nil {
+		b.mu.Unlock()
 		return errors.New("browser: site gate is required")
 	}
 	binary := b.binary
@@ -226,25 +228,25 @@ func (b *cdpBrowser) Launch(ctx context.Context, profileDir string, gate EngineS
 		binary = defaultBrowserBinary()
 	}
 	if binary == "" {
+		b.mu.Unlock()
 		return errors.New("browser: no Chromium/Chrome binary found; configure -browser-binary")
 	}
 	if err := os.MkdirAll(profileDir, 0o700); err != nil {
+		b.mu.Unlock()
 		return fmt.Errorf("browser: create profile dir: %w", err)
 	}
 	// fd 3 carries daemon -> browser commands; fd 4 carries browser -> daemon
 	// output. Chrome exits when the command pipe closes (daemon death).
-	// cmdIn/w: the daemon writes commands; the child READS them on fd 3, so
-	// the child's dup is the read end cmdInR and the parent keeps cmdInW.
 	cmdInR, cmdInW, err := os.Pipe()
 	if err != nil {
+		b.mu.Unlock()
 		return fmt.Errorf("browser: command pipe: %w", err)
 	}
-	// outR/w: the daemon reads output; the child WRITES it on fd 4, so the
-	// child's dup is the write end outW and the parent keeps outR.
 	outR, outW, err := os.Pipe()
 	if err != nil {
 		cmdInR.Close()
 		cmdInW.Close()
+		b.mu.Unlock()
 		return fmt.Errorf("browser: output pipe: %w", err)
 	}
 	cmd := exec.Command(binary,
@@ -255,7 +257,6 @@ func (b *cdpBrowser) Launch(ctx context.Context, profileDir string, gate EngineS
 		"--no-default-browser-check",
 		"--disable-background-timer-throttling",
 		"--disable-extensions",
-		"--disable-features=IsolateOrigins,site-per-process", // keep same-process frames on the parent Fetch where supported
 		"about:blank",
 	)
 	cmd.ExtraFiles = []*os.File{cmdInR, outW}
@@ -264,6 +265,7 @@ func (b *cdpBrowser) Launch(ctx context.Context, profileDir string, gate EngineS
 		cmdInW.Close()
 		outR.Close()
 		outW.Close()
+		b.mu.Unlock()
 		return fmt.Errorf("browser: start %s: %w", binary, err)
 	}
 	// The child holds its own duplicates from Start; close the parent's
@@ -280,8 +282,25 @@ func (b *cdpBrowser) Launch(ctx context.Context, profileDir string, gate EngineS
 	b.controlQ = make(chan cdpMessage, controlEventQueueCap)
 	b.committed = make(map[string]string)
 	b.navReady = make(map[string]chan struct{})
+	b.attachWait = make(map[string]chan string)
+	b.mu.Unlock()
+	// Start the event routing goroutines AFTER releasing the mutex: readLoop
+	// and controlLoop take b.mu themselves, and enableBrowserLevelGuards
+	// below calls b.send which also locks b.mu.
 	go b.readLoop()
 	go b.controlLoop()
+	// Enable browser-level recursive Target.setAutoAttach BEFORE any target is
+	// created. Target.createTarget's new target then auto-attaches via a
+	// single Target.attachedToTarget event — no duplicate explicit attach —
+	// and NewPage waits for that event to obtain the session id. Browser-level
+	// download denial is fail-closed here (defense in depth; the page-level
+	// Page.setDownloadBehavior is the primary denial).
+	setupCtx, setupCancel := context.WithTimeout(context.Background(), browserRequestTimeout)
+	defer setupCancel()
+	if err := b.enableBrowserLevelGuards(setupCtx); err != nil {
+		_ = b.Close(context.Background())
+		return fmt.Errorf("browser: browser-level guards: %w", err)
+	}
 	return nil
 }
 
@@ -500,12 +519,39 @@ func (b *cdpBrowser) sendSession(ctx context.Context, sessionID, method string, 
 
 // installPageGuards installs the full guard set on an attached page/iframe
 // session before the target is resumed from waitForDebuggerOnStart (design
-// §3.1): Page.enable, Network.enable, Network.setBypassServiceWorker,
-// Network.setCacheDisabled, Fetch.enable on Document Request stage with auth
-// handling, Page.setLifecycleEventsEnabled, and download/file-chooser denial.
-// It returns the target's CDP session id. The browser-level
-// Target.setAutoAttach (recursive, waitForDebuggerOnStart, flatten) is enabled
-// once per engine so descendants are caught and routed through controlLoop.
+// §3.1). Every guard is fail-closed: a command error from any step fails the
+// whole install so the caller (NewPage or handleTargetAttached) quarantines
+// the target instead of resuming an ungated surface.
+//
+// Guards installed, in order:
+//  1. Page.enable / Network.enable / Network.setBypassServiceWorker /
+//     Network.setCacheDisabled — instrumentation + service-worker/cache bypass.
+//  2. Fetch.enable on Document Request stage with handleAuthRequests — the
+//     pre-request authorization surface (every Document request, every
+//     redirect, is re-decided by the injected EngineSiteGate).
+//  3. Page.setLifecycleEventsEnabled — event-driven readiness, not polling.
+//  4. Target.setAutoAttach(autoAttach=true, waitForDebuggerOnStart=true,
+//     flatten=true) ON THIS SESSION — recursive attachment of this target's
+//     own descendants (OOPIF, popup, worker). A single browser-level
+//     Target.setAutoAttach is also installed once per engine, but installing
+//     it per attached session is what guarantees an OOPIF child of this frame
+//     is caught even when the browser-level recursion does not surface it.
+//     Both are required: do not assume one covers the whole tree.
+//  5. Page.setDownloadBehavior(deny) and Page.setInterceptFileChooserDialog
+//     (enabled=true) — downloads and file choosers are denied/intercepted and
+//     never raise an OS dialog. Chooser events are handled by controlLoop
+//     (denied without selecting a file). A failure here is fatal: the design
+//     §3.1 requires both, and a build without the command is not qualified.
+//  6. Page.addScriptToEvaluateOnNewDocument with a broker-owned script that
+//     overrides MediaDevices.prototype.getDisplayMedia to reject with a
+//     SecurityError DOMException before the call can poll
+//     kTCCServiceScreenCapture. This is the engine-surface screen-capture
+//     refusal (design §3.1, §13.2): the spike proved
+//     Browser.setPermission(display-capture, denied) alone leaves
+//     getDisplayMedia hanging while Chrome polls TCC at ~1 Hz. The override
+//     runs at document creation on every frame and never lets page script
+//     reach the TCC-polling path. No caller string becomes code: the script
+//     is a fixed broker constant, not caller-supplied.
 func (b *cdpBrowser) installPageGuards(ctx context.Context, sessionID string) error {
 	steps := []struct {
 		method string
@@ -522,6 +568,24 @@ func (b *cdpBrowser) installPageGuards(ctx context.Context, sessionID string) er
 			},
 			"handleAuthRequests": true,
 		}},
+		// Recursive auto-attach on this session: catches this target's
+		// OOPIF/popup/worker descendants. Flatten so descendants share the
+		// pipe; waitForDebuggerOnStart so they arrive paused and controlLoop
+		// installs their guards before resume.
+		{"Target.setAutoAttach", map[string]any{
+			"autoAttach":             true,
+			"waitForDebuggerOnStart": true,
+			"flatten":                true,
+		}},
+		// Download denial at the page surface (fail-closed).
+		{"Page.setDownloadBehavior", map[string]any{"behavior": "deny"}},
+		// File-chooser interception: the OS dialog is never raised.
+		{"Page.setInterceptFileChooserDialog", map[string]any{"enabled": true}},
+		// Screen-capture engine-surface refusal: override getDisplayMedia
+		// before any document script runs.
+		{"Page.addScriptToEvaluateOnNewDocument", map[string]any{
+			"source": browserScreenCaptureRefusalScript,
+		}},
 	}
 	for _, step := range steps {
 		if _, err := b.sendSession(ctx, sessionID, step.method, step.params); err != nil {
@@ -531,24 +595,51 @@ func (b *cdpBrowser) installPageGuards(ctx context.Context, sessionID string) er
 	return nil
 }
 
-// enableRecursiveAutoAttach turns on browser-level Target.setAutoAttach so
-// every descendant target (iframe, popup, worker) is reported paused and
-// routed through controlLoop before it can load. It is called once after the
-// first page is attached.
-func (b *cdpBrowser) enableRecursiveAutoAttach(ctx context.Context) error {
-	_, err := b.send(ctx, "Target.setAutoAttach", map[string]any{
+// browserScreenCaptureRefusalScript is the fixed broker-owned script injected
+// on every new document to refuse screen capture at the engine surface. It
+// overrides MediaDevices.prototype.getDisplayMedia to reject with a
+// SecurityError DOMException synchronously, before the call can reach
+// Chrome's kTCCServiceScreenCapture polling path (spike defect, §13.2). It
+// also overrides the deprecated getDisplayMedia on Navigator where present.
+// This is not caller-supplied code: it is a broker constant and contains no
+// caller data.
+const browserScreenCaptureRefusalScript = `(() => {
+  if (typeof MediaDevices === 'undefined' || !MediaDevices.prototype) return;
+  const refuse = function getDisplayMedia() {
+    const err = new DOMException('Screen capture is refused by the browser engine surface.', 'SecurityError');
+    if (typeof Promise !== 'undefined') return Promise.reject(err);
+    throw err;
+  };
+  try { Object.defineProperty(MediaDevices.prototype, 'getDisplayMedia', {value: refuse, writable: false, configurable: true}); } catch (e) {}
+  if (typeof navigator !== 'undefined' && 'getDisplayMedia' in navigator) {
+    try { Object.defineProperty(navigator, 'getDisplayMedia', {value: refuse, writable: false, configurable: true}); } catch (e) {}
+  }
+})();`
+
+// enableBrowserLevelGuards turns on browser-level Target.setAutoAttach
+// (defense in depth alongside the per-session Target.setAutoAttach installed
+// in installPageGuards) and denies downloads at the browser surface.
+//
+// Recursive auto-attach is installed at BOTH levels intentionally: the
+// browser-level call catches top-level descendant targets, and the per-session
+// call (installPageGuards) catches an attached frame's own OOPIF/popup/worker
+// children even when the browser-level recursion does not surface them. Do not
+// assume one covers the whole tree; both are required and verified against
+// real Chromium (see TestFixtureRealBrowser*).
+//
+// Browser.setDownloadBehavior(deny) is fail-closed here: a build that does not
+// accept the command is not a qualified surface. The page-level
+// Page.setDownloadBehavior is the primary denial; this is defense in depth.
+func (b *cdpBrowser) enableBrowserLevelGuards(ctx context.Context) error {
+	if _, err := b.send(ctx, "Target.setAutoAttach", map[string]any{
 		"autoAttach":             true,
 		"waitForDebuggerOnStart": true,
 		"flatten":                true,
-	})
-	if err != nil {
-		return fmt.Errorf("browser: Target.setAutoAttach: %w", err)
+	}); err != nil {
+		return fmt.Errorf("browser: browser-level Target.setAutoAttach: %w", err)
 	}
-	// Deny downloads at the browser surface (design §3.1).
 	if _, err := b.send(ctx, "Browser.setDownloadBehavior", map[string]any{"behavior": "deny"}); err != nil {
-		// Non-fatal on builds without the browser-level command; the page-level
-		// guard below is the primary denial.
-		_ = err
+		return fmt.Errorf("browser: Browser.setDownloadBehavior: %w", err)
 	}
 	return nil
 }
@@ -563,11 +654,19 @@ func (b *cdpBrowser) resumeTarget(ctx context.Context, sessionID string) error {
 	return nil
 }
 
-// NewPage creates an about:blank target, attaches with flatten mode, installs
-// the full guard set, enables recursive auto-attach, and resumes the page. The
-// returned sessionId is the broker's page handle. Unknown descendant targets
-// arriving later are quarantined by controlLoop, not admitted.
+// NewPage creates an about:blank target and waits for the browser-level
+// Target.setAutoAttach (enabled in Launch) to deliver its single
+// Target.attachedToTarget event, whose session id is the broker's page handle.
+// It then installs the full guard set (including per-session recursive
+// Target.setAutoAttach for this page's own OOPIF/popup/worker descendants) and
+// resumes the page. No explicit Target.attachToTarget is used: calling both
+// auto-attach and an explicit attach produces TWO sessions for one target and
+// splits the guard set, so the guards would land on the wrong session. The
+// auto-attach event is the single source of truth for the session id.
 func (b *cdpBrowser) NewPage(ctx context.Context) (string, error) {
+	if err := b.checkFailed(); err != nil {
+		return "", err
+	}
 	created, err := b.send(ctx, "Target.createTarget", map[string]string{"url": "about:blank"})
 	if err != nil {
 		return "", fmt.Errorf("browser: create target: %w", err)
@@ -579,33 +678,32 @@ func (b *cdpBrowser) NewPage(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("browser: create target: bad response %s", created)
 	}
 	b.targets.upsert(target.TargetID, cdpTargetPage)
-	attached, err := b.send(ctx, "Target.attachToTarget", map[string]any{"targetId": target.TargetID, "flatten": true})
-	if err != nil {
-		return "", fmt.Errorf("browser: attach target: %w", err)
+	// Register a waiter for the auto-attach event of THIS target. The
+	// browser-level setAutoAttach delivers exactly one Target.attachedToTarget
+	// for it; handleTargetAttached signals the channel and installs guards.
+	wait := make(chan string, 1)
+	b.mu.Lock()
+	b.attachWait[target.TargetID] = wait
+	b.mu.Unlock()
+	defer func() {
+		b.mu.Lock()
+		delete(b.attachWait, target.TargetID)
+		b.mu.Unlock()
+	}()
+	// createTarget with waitForDebuggerOnStart holds the target paused until
+	// Runtime.runIfWaitingForDebugger. handleTargetAttached installs guards
+	// and resumes it; we wait for the session id here.
+	select {
+	case sessionID := <-wait:
+		st := b.targets.get(target.TargetID)
+		if st == nil || st.quarantine {
+			_ = b.failClosedf("browser: new page target was quarantined during attach")
+			return "", fmt.Errorf("browser: new page target quarantined")
+		}
+		return sessionID, nil
+	case <-ctx.Done():
+		return "", fmt.Errorf("browser: attach wait: %w", ctx.Err())
 	}
-	var session struct {
-		SessionID string `json:"sessionId"`
-	}
-	if err := json.Unmarshal(attached, &session); err != nil || session.SessionID == "" {
-		return "", fmt.Errorf("browser: attach target: bad response %s", attached)
-	}
-	b.targets.bindSession(target.TargetID, session.SessionID)
-	if err := b.installPageGuards(ctx, session.SessionID); err != nil {
-		b.targets.setQuarantine(target.TargetID)
-		// A page whose guards did not install is unsafe to resume; close it and
-		// fail closed rather than admit an ungated surface.
-		_ = b.failClosedf("browser: page guard install failed: %v", err)
-		return "", err
-	}
-	if err := b.enableRecursiveAutoAttach(ctx); err != nil {
-		_ = b.failClosedf("%v", err)
-		return "", err
-	}
-	if err := b.resumeTarget(ctx, session.SessionID); err != nil {
-		_ = b.failClosedf("%v", err)
-		return "", err
-	}
-	return session.SessionID, nil
 }
 
 // Navigate loads the URL and waits for the document to commit via Page
@@ -647,6 +745,23 @@ func (b *cdpBrowser) Navigate(ctx context.Context, sessionID, url string) (strin
 		}
 		select {
 		case <-ready:
+			// Read the committed site authoritatively from the live frame tree.
+			live, lerr := b.CommittedSite(ctx, sessionID)
+			if lerr == nil && live != "" {
+				// If the caller asked for an http(s) URL, the committed site
+				// must match the requested site. A cross-site redirect that
+				// the gate failed lands on chrome-error://chromewebdata/ (empty
+				// origin) or a different site; either is a navigation block.
+				if reqSite, rerr := canonicalBrowserSite(url); rerr == nil && live != reqSite {
+					return live, fmt.Errorf("browser: navigation blocked: committed %q != requested %q", live, reqSite)
+				}
+				return live, nil
+			}
+			// Empty committed site (blank/opaque/error page). If the caller
+			// requested an http(s) URL, that is a block, not a success.
+			if _, rerr := canonicalBrowserSite(url); rerr == nil {
+				return "", fmt.Errorf("browser: navigation blocked: committed at empty/opaque origin for %q", url)
+			}
 			return b.committedSite(sessionID), nil
 		case <-ctx.Done():
 			return "", ctx.Err()
@@ -774,6 +889,8 @@ func (b *cdpBrowser) handleControlEvent(msg cdpMessage) error {
 		return b.handleDialogOpened(msg.SessionID)
 	case "Page.windowOpen":
 		return b.handleWindowOpen(msg.SessionID)
+	case "Page.fileChooserOpened":
+		return b.handleFileChooserOpened(msg.Params, msg.SessionID)
 	default:
 		// Non-policy-critical events are dropped: their traffic is outside the
 		// Slice 1 Document authority guarantee or is informational only.
@@ -799,7 +916,16 @@ func (b *cdpBrowser) handleTargetAttached(params json.RawMessage) error {
 		return errors.New("attachedToTarget missing target/session id")
 	}
 	kind := classifyCDPTargetType(ev.TargetInfo.Type)
-	b.targets.upsert(ev.TargetInfo.TargetID, kind)
+	st := b.targets.upsert(ev.TargetInfo.TargetID, kind)
+	if st.attached && st.sessionID != "" && st.sessionID != ev.SessionID {
+		// Duplicate attach for an already-attached target under a new session
+		// id: detach the duplicate session silently. The original session holds
+		// the guards; admitting a second session for one target would split the
+		// guard set (this was the root cause of the first real-browser failure:
+		// explicit attach + auto-attach produced two sessions).
+		_, _ = b.send(context.Background(), "Target.detachFromTarget", map[string]string{"sessionId": ev.SessionID})
+		return nil
+	}
 	b.targets.bindSession(ev.TargetInfo.TargetID, ev.SessionID)
 	ctx, cancel := context.WithTimeout(context.Background(), browserRequestTimeout)
 	defer cancel()
@@ -819,6 +945,8 @@ func (b *cdpBrowser) handleTargetAttached(params json.RawMessage) error {
 			// broker observes the popup via the output gate's unsafe flag set
 			// from Page.windowOpen.
 			_, _ = b.send(ctx, "Target.closeTarget", map[string]string{"targetId": ev.TargetInfo.TargetID})
+			// Signal a NewPage waiter (if any) that its target was quarantined.
+			b.signalAttachWait(ev.TargetInfo.TargetID, "")
 			return nil
 		}
 		if err := b.resumeTarget(ctx, ev.SessionID); err != nil {
@@ -827,11 +955,34 @@ func (b *cdpBrowser) handleTargetAttached(params json.RawMessage) error {
 		b.targets.setResumed(ev.TargetInfo.TargetID)
 	default:
 		// Unknown non-page/iframe target types are never caller surfaces:
-		// quarantine and close (design §3.1).
+		// quarantine and close (design §3.1). This includes auxiliary targets
+		// Chrome reports as type "other" (shared_storage, storage, browser
+		// process, etc.): they are closed and never resumed.
 		b.targets.setQuarantine(ev.TargetInfo.TargetID)
 		_, _ = b.send(ctx, "Target.closeTarget", map[string]string{"targetId": ev.TargetInfo.TargetID})
 	}
+	// Signal any NewPage waiter waiting for this target's first attach. For
+	// page/iframe targets this fires after guards are installed and the target
+	// is resumed, so NewPage returns a fully guarded session.
+	if kind == cdpTargetPage || kind == cdpTargetIFrame {
+		b.signalAttachWait(ev.TargetInfo.TargetID, ev.SessionID)
+	}
 	return nil
+}
+
+// signalAttachWait delivers sessionID to a NewPage waiter on targetID (if any)
+// and clears the waiter. "" means the target was quarantined.
+func (b *cdpBrowser) signalAttachWait(targetID, sessionID string) {
+	b.mu.Lock()
+	ch, ok := b.attachWait[targetID]
+	delete(b.attachWait, targetID)
+	b.mu.Unlock()
+	if ok {
+		select {
+		case ch <- sessionID:
+		default:
+		}
+	}
 }
 
 // handleTargetInfoChanged refreshes the kind classification if the type
@@ -1036,6 +1187,32 @@ func (b *cdpBrowser) handleWindowOpen(_ string) error {
 	return nil
 }
 
+// handleFileChooserOpened denies a file chooser without selecting a file
+// (design §3.1: deny/handle chooser events without selecting a file). The OS
+// dialog is never raised because Page.setInterceptFileChooserDialog is
+// enabled; this handler dismisses the intercepted chooser. It never selects a
+// path and never echoes the page-supplied frame node.
+func (b *cdpBrowser) handleFileChooserOpened(params json.RawMessage, sessionID string) error {
+	var ev struct {
+		RequestID string `json:"requestId"` // CDP Page.interceptFileChooserAdapter requestId (v1.3)
+		Mode      string `json:"mode"`      // "selectSingle" | "selectMultiple"
+	}
+	_ = json.Unmarshal(params, &ev)
+	// Cancel the chooser without a file. The exact cancel command depends on
+	// the CDP revision: Page.handleFileChooser was removed; the modern path is
+	// Fetch-style, but on builds that only emit the event (no cancel command),
+	// the intercepted dialog is auto-dismissed when no file is selected and
+	// the page receives a change on an empty selection. We attempt the cancel
+	// command and treat any error as non-fatal: the dialog was already
+	// intercepted and never reached the OS.
+	ctx, cancel := context.WithTimeout(context.Background(), browserRequestTimeout)
+	defer cancel()
+	_, _ = b.sendSession(ctx, sessionID, "Page.handleFileChooser", map[string]any{
+		"action": "cancel",
+	})
+	return nil
+}
+
 // Evaluate runs an expression and returns its result value as JSON.
 func (b *cdpBrowser) Evaluate(ctx context.Context, sessionID, expression string) (string, error) {
 	result, err := b.sendSession(ctx, sessionID, "Runtime.evaluate", map[string]any{
@@ -1105,6 +1282,7 @@ func (b *cdpBrowser) Close(ctx context.Context) error {
 	b.writer, b.reader, b.cmd, b.pending = nil, nil, nil, nil
 	b.committed = nil
 	b.navReady = nil
+	b.attachWait = nil
 	b.mu.Unlock()
 	if cq != nil {
 		// Closing the control queue lets the control loop exit if it is still

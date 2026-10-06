@@ -45,10 +45,11 @@ func newFakeCDPBrowser(t *testing.T) *fakeCDPBrowser {
 		t.Fatalf("os.Pipe: %v", err)
 	}
 	b := &cdpBrowser{
-		targets:   newCDPTargetTable(),
-		controlQ:  make(chan cdpMessage, controlEventQueueCap),
-		committed: map[string]string{},
-		navReady:  map[string]chan struct{}{},
+		targets:    newCDPTargetTable(),
+		controlQ:   make(chan cdpMessage, controlEventQueueCap),
+		committed:  map[string]string{},
+		navReady:   map[string]chan struct{}{},
+		attachWait: map[string]chan string{},
 	}
 	f := &fakeCDPBrowser{
 		engine: b,
@@ -89,6 +90,21 @@ func (f *fakeCDPBrowser) commandLoop(t *testing.T) {
 		}
 		enc, _ := json.Marshal(map[string]any{"id": id, "result": result})
 		fmt.Fprintf(f.outW, "%s\u0000", enc)
+		// Simulate browser-level auto-attach: when a target is created, emit
+		// the single Target.attachedToTarget event NewPage waits for.
+		if msg.Method == "Target.createTarget" {
+			tid := ""
+			if v, ok := result["targetId"].(string); ok {
+				tid = v
+			}
+			if tid != "" {
+				sess := "sess-" + tid
+				f.emit(t, "", "Target.attachedToTarget", map[string]any{
+					"sessionId":  sess,
+					"targetInfo": map[string]any{"targetId": tid, "type": "page"},
+				})
+			}
+		}
 	}
 }
 
@@ -153,7 +169,6 @@ func (f *fakeCDPBrowser) waitCommands(t *testing.T, method string, n int) {
 func TestEngineAutoAttachGuardsBeforeResume(t *testing.T) {
 	f := newFakeCDPBrowser(t)
 	f.recordAnswer("Target.createTarget", map[string]any{"targetId": "T1"})
-	f.recordAnswer("Target.attachToTarget", map[string]any{"sessionId": "S1"})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -161,9 +176,12 @@ func TestEngineAutoAttachGuardsBeforeResume(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewPage: %v", err)
 	}
-	if session != "S1" {
+	// The session id now comes from the auto-attach event, not an explicit
+	// attach response: the fake synthesizes "sess-<targetId>".
+	if session != "sess-T1" {
 		t.Fatalf("session: %q", session)
 	}
+
 	f.waitCommands(t, "Runtime.runIfWaitingForDebugger", 1)
 	got := f.recorded()
 	methods := []string{}
