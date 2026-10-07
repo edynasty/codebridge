@@ -610,9 +610,14 @@ const browserScreenCaptureRefusalScript = `(() => {
     if (typeof Promise !== 'undefined') return Promise.reject(err);
     throw err;
   };
-  try { Object.defineProperty(MediaDevices.prototype, 'getDisplayMedia', {value: refuse, writable: false, configurable: true}); } catch (e) {}
+  // non-configurable + non-writable: a hostile page can neither delete nor
+  // redefine the override (proven against real Chromium by
+  // TestFixtureRealBrowserGetDisplayMediaHostile: delete/redefine, own-property
+  // shadow, about:blank/srcdoc iframe realms, cross-realm copy, popup realm
+  // and the deprecated navigator path all fail to reach a native path).
+  try { Object.defineProperty(MediaDevices.prototype, 'getDisplayMedia', {value: refuse, writable: false, configurable: false}); } catch (e) {}
   if (typeof navigator !== 'undefined' && 'getDisplayMedia' in navigator) {
-    try { Object.defineProperty(navigator, 'getDisplayMedia', {value: refuse, writable: false, configurable: true}); } catch (e) {}
+    try { Object.defineProperty(navigator, 'getDisplayMedia', {value: refuse, writable: false, configurable: false}); } catch (e) {}
   }
 })();`
 

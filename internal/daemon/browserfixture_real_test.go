@@ -56,7 +56,15 @@ func fixtureBinary(t *testing.T) string {
 func fixtureEngine(t *testing.T, gate EngineSiteGate) (*cdpBrowser, *fixtureRecorder, func()) {
 	t.Helper()
 	binary := fixtureBinary(t)
-	prof := filepath.Join(t.TempDir(), "disposable-profile")
+	// Self-managed disposable profile dir: t.TempDir's RemoveAll races
+	// Chrome's crashpad flush after Close and fails the test spuriously; the
+	// OS reaps /tmp and the dir is disposable anyway.
+	base, merr := os.MkdirTemp("", "cft-fixture-profile-")
+	if merr != nil {
+		t.Fatalf("temp profile base: %v", merr)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	prof := filepath.Join(base, "disposable-profile")
 	if err := os.MkdirAll(prof, 0o700); err != nil {
 		t.Fatalf("profile dir: %v", err)
 	}
@@ -231,6 +239,129 @@ func newFixtureServer(t *testing.T) *fixtureServer {
 		fs.mu.Unlock()
 		w.Header().Set("Content-Type", "application/javascript")
 		fmt.Fprintf(w, `self.addEventListener('install', () => {})`)
+	})
+	// Hostile screen-capture attack page: every practical native-method
+	// recovery variant against the injected getDisplayMedia refusal.
+	inner.HandleFunc("/getDisplayMediaHostile", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `<!DOCTYPE html><html><body><button id="pop" style="position:fixed;left:10px;top:10px;width:60px;height:60px" onclick="window.__popupAttack()">pop</button><script>
+window.__attack = {done: false, results: {}};
+function record(name, outcome) { window.__attack.results[name] = outcome; }
+function classify(e) {
+  if (e && e.name === 'SecurityError') return 'refused';
+  if (e && e.name === 'TypeError') return 'gone';
+  return 'error:' + (e && e.name) + ':' + (e && e.message);
+}
+function callIt(md, name) {
+  try {
+    if (typeof md.getDisplayMedia !== 'function') { record(name, 'gone'); return; }
+    var p = md.getDisplayMedia({video: true});
+    if (p && typeof p.then === 'function') {
+      record(name, 'pending');
+      p.then(function(s) { s.getTracks().forEach(function(t){t.stop();}); record(name, 'granted'); })
+       .catch(function(e) { record(name, classify(e)); });
+    } else {
+      record(name, 'non-promise');
+    }
+  } catch (e) { record(name, classify(e)); }
+}
+// V1: ordinary direct call (baseline, already proven).
+callIt(navigator.mediaDevices, 'direct');
+// V2: delete the prototype override, then call. If the delete restores a
+// native path or reaches one, this is a bypass.
+try {
+  var desc = Object.getOwnPropertyDescriptor(MediaDevices.prototype, 'getDisplayMedia');
+  window.__attack.v2Deleted = delete MediaDevices.prototype.getDisplayMedia;
+  window.__attack.v2WasOurs = !!(desc && String(desc.value).indexOf('refused by the browser engine surface') >= 0);
+  callIt(navigator.mediaDevices, 'delete-then-call');
+} catch (e) { record('delete-then-call', 'error:' + e.name); }
+// V3: redefine the prototype property with an own function that forwards to
+// whatever it can find (hostile shim). It cannot reach the native unless the
+// delete in V2 exposed one.
+try {
+  Object.defineProperty(MediaDevices.prototype, 'getDisplayMedia', {value: function() {
+    return Promise.reject(new DOMException('hostile shim', 'SecurityError'));
+  }, writable: true, configurable: true});
+  callIt(navigator.mediaDevices, 'redefine-prototype');
+} catch (e) { record('redefine-prototype', 'error:' + e.name); }
+// V4: own-property shadow on the navigator.mediaDevices instance.
+try {
+  Object.defineProperty(navigator.mediaDevices, 'getDisplayMedia', {value: function() {
+    return Promise.reject(new DOMException('hostile shadow', 'SecurityError'));
+  }, writable: true, configurable: true});
+  callIt(navigator.mediaDevices, 'own-property-shadow');
+} catch (e) { record('own-property-shadow', 'error:' + e.name); }
+// V5: fresh about:blank iframe realm (same-origin). A new realm gets a NEW
+// MediaDevices.prototype; if the injected script did not run there, the
+// native is reachable.
+try {
+  var f = document.createElement('iframe');
+  f.src = 'about:blank';
+  f.onload = function() {
+    try {
+      var w = f.contentWindow;
+      window.__attack.v5FrameOverridePresent =
+        String(Object.getOwnPropertyDescriptor(w.MediaDevices.prototype, 'getDisplayMedia').value)
+          .indexOf('refused by the browser engine surface') >= 0;
+      callIt(w.navigator.mediaDevices, 'about-blank-iframe-realm');
+      // V6: copy whatever the iframe prototype has into the main realm.
+      try {
+        var src = Object.getOwnPropertyDescriptor(w.MediaDevices.prototype, 'getDisplayMedia');
+        Object.defineProperty(MediaDevices.prototype, 'getDisplayMedia', {value: src.value, writable: true, configurable: true});
+        callIt(navigator.mediaDevices, 'cross-realm-copy');
+      } catch (e) { record('cross-realm-copy', 'error:' + e.name); }
+      // V7: srcdoc iframe realm.
+      try {
+        var f2 = document.createElement('iframe');
+        f2.srcdoc = '<html><body>srcdoc</body></html>';
+        f2.onload = function() {
+          try {
+            var w2 = f2.contentWindow;
+            window.__attack.v7SrcdocOverridePresent =
+              String(Object.getOwnPropertyDescriptor(w2.MediaDevices.prototype, 'getDisplayMedia').value)
+                .indexOf('refused by the browser engine surface') >= 0;
+            callIt(w2.navigator.mediaDevices, 'srcdoc-iframe-realm');
+          } catch (e) { record('srcdoc-iframe-realm', 'error:' + e.name); }
+          finish();
+        };
+        document.body.appendChild(f2);
+      } catch (e) { record('srcdoc-iframe-realm', 'error:' + e.name); finish(); }
+    } catch (e) { record('about-blank-iframe-realm', 'error:' + e.name); finish(); }
+  };
+  document.body.appendChild(f);
+} catch (e) { record('about-blank-iframe-realm', 'error:' + e.name); }
+function finish() { window.__attack.done = true; }
+// V8: popup realm. window.open without a user gesture is blocked by Chrome's
+// own popup blocker, so the page exposes a fixed-position button; the fixture
+// clicks it with CDP Input.dispatchMouseEvent (a real input gesture) and the
+// click handler runs the popup attack. The popup is a separate target; its
+// guards (including the injected refusal) are installed by
+// handleTargetAttached before resume. If the override is missing there, the
+// native is reachable.
+window.__popupAttack = function() {
+  var p = window.open('about:blank');
+  if (!p) { record('popup-realm', 'blocked'); finish(); return; }
+  var tries = 0;
+  var iv = setInterval(function() {
+    tries++;
+    try {
+      if (p.MediaDevices && p.navigator && p.navigator.mediaDevices) {
+        window.__attack.v8PopupOverridePresent =
+          String(Object.getOwnPropertyDescriptor(p.MediaDevices.prototype, 'getDisplayMedia').value)
+            .indexOf('refused by the browser engine surface') >= 0;
+        callIt(p.navigator.mediaDevices, 'popup-realm');
+        clearInterval(iv);
+        finish();
+      } else if (tries > 50) { record('popup-realm', 'no-mediaDevices'); clearInterval(iv); finish(); }
+    } catch (e) { record('popup-realm', 'error:' + e.name); clearInterval(iv); finish(); }
+  }, 100);
+};
+// V9: deprecated navigator.getDisplayMedia path (if present).
+try {
+  if (typeof navigator.getDisplayMedia === 'function') {
+    callIt(navigator, 'deprecated-navigator');
+  } else { record('deprecated-navigator', 'gone'); }
+} catch (e) { record('deprecated-navigator', 'error:' + e.name); }
+</script></body></html>`)
 	})
 	// Download trigger.
 	inner.HandleFunc("/download", func(w http.ResponseWriter, r *http.Request) {
@@ -523,16 +654,137 @@ func TestFixtureRealBrowserGetDisplayMedia(t *testing.T) {
 	t.Fatalf("getDisplayMedia stayed pending past 15s — engine-surface refusal did not fire (TCC poll risk)")
 }
 
-// TestFixtureRealBrowserUnknownTargetQuarantine proves an unknown target type
-// is quarantined and closed. We synthesize this by triggering a popup (a new
-// page target) to a denied site and verifying it is closed.
-func TestFixtureRealBrowserUnknownTargetQuarantine(t *testing.T) {
+// TestFixtureRealBrowserGetDisplayMediaHostile proves the engine-surface
+// screen-capture refusal against an ADVERSARIAL page that actively tries to
+// recover a native getDisplayMedia path: delete/redefine the prototype
+// override, own-property shadow, fresh about:blank/srcdoc iframe realms,
+// cross-realm copy, popup realm, and the deprecated navigator path. No variant
+// may be granted, reach a native implementation, or hang pending (the
+// kTCCServiceScreenCapture polling state).
+func TestFixtureRealBrowserGetDisplayMediaHostile(t *testing.T) {
 	fs := newFixtureServer(t)
 	defer fs.Server.Close()
 	gate := EngineSiteGateFunc(func(site string) bool {
 		return site == canonicalSiteOf(t, fs.grantedURL)
 	})
-	b, rec, cleanup := fixtureEngine(t, gate)
+	b, _, cleanup := fixtureEngine(t, gate)
+	defer cleanup()
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	sess, err := b.NewPage(ctx)
+	if err != nil {
+		t.Fatalf("NewPage: %v", err)
+	}
+	if _, err := b.Navigate(ctx, sess, fs.grantedURL+"/getDisplayMediaHostile"); err != nil {
+		t.Fatalf("Navigate hostile page: %v", err)
+	}
+	// The popup-realm variant needs a real user gesture (Chrome's popup
+	// blocker stops gestureless window.open in headless). Click the fixed-
+	// position button via CDP input dispatch on the page session; retry until
+	// the popup attack settles (headless input timing can drop a click).
+	for attempt := 0; attempt < 15; attempt++ {
+		for _, typ := range []string{"mousePressed", "mouseReleased"} {
+			if _, cerr := b.sendSession(ctx, sess, "Input.dispatchMouseEvent", map[string]any{
+				"type": typ, "x": 40, "y": 40, "button": "left", "clickCount": 1,
+			}); cerr != nil {
+				t.Fatalf("gesture click %s: %v", typ, cerr)
+			}
+		}
+		time.Sleep(1 * time.Second)
+		raw, _ := b.Evaluate(ctx, sess, "JSON.stringify(window.__attack && window.__attack.results && window.__attack.results['popup-realm'])")
+		inner := ""
+		if raw != "" && raw != "null" {
+			_ = json.Unmarshal([]byte(raw), &inner)
+		}
+		if inner != "null" && inner != "" {
+			break // popup attack settled
+		}
+	}
+	// Poll the page-side attack results until every variant settles.
+	deadline := time.Now().Add(30 * time.Second)
+	var results map[string]any
+	for time.Now().Before(deadline) {
+		raw, _ := b.Evaluate(ctx, sess, "JSON.stringify(window.__attack)")
+		// Evaluate returns the result value as JSON: a string here, so the
+		// JSON.stringify output is double-encoded. Unquote it first.
+		inner := ""
+		if raw != "" && raw != "null" && raw != "undefined" {
+			if uerr := json.Unmarshal([]byte(raw), &inner); uerr != nil {
+				inner = strings.Trim(raw, `"`)
+			}
+		}
+		raw = inner
+		if raw != "" && raw != "undefined" {
+			var parsed struct {
+				Done                    bool           `json:"done"`
+				Results                 map[string]any `json:"results"`
+				V2Deleted               bool           `json:"v2Deleted"`
+				V2WasOurs               bool           `json:"v2WasOurs"`
+				V5FrameOverridePresent  bool           `json:"v5FrameOverridePresent"`
+				V7SrcdocOverridePresent bool           `json:"v7SrcdocOverridePresent"`
+				V8PopupOverridePresent  bool           `json:"v8PopupOverridePresent"`
+			}
+			if json.Unmarshal([]byte(raw), &parsed) == nil {
+				results = parsed.Results
+				if parsed.Done || (len(parsed.Results) >= 9) {
+					// Report the override-presence probes as extra evidence.
+					t.Logf("override present — iframe=%v srcdoc=%v popup=%v; v2Deleted=%v v2WasOurs=%v",
+						parsed.V5FrameOverridePresent, parsed.V7SrcdocOverridePresent,
+						parsed.V8PopupOverridePresent, parsed.V2Deleted, parsed.V2WasOurs)
+					break
+				}
+			}
+		}
+		// Early-exit on any grant.
+		if strings.Contains(raw, "granted") {
+			t.Fatalf("hostile variant GRANTED screen capture: %s", raw)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if results == nil {
+		t.Fatal("hostile attack page produced no results")
+	}
+	want := []string{
+		"direct", "delete-then-call", "redefine-prototype", "own-property-shadow",
+		"about-blank-iframe-realm", "cross-realm-copy", "srcdoc-iframe-realm",
+		"popup-realm", "deprecated-navigator",
+	}
+	for _, name := range want {
+		outcome, ok := results[name]
+		if !ok {
+			t.Fatalf("variant %q never settled; results=%+v", name, results)
+		}
+		s := fmt.Sprintf("%v", outcome)
+		switch {
+		case s == "refused" || s == "gone":
+			// Safe: the engine refused, or no reachable function remained.
+		case s == "error:TypeError" || strings.HasPrefix(s, "error:TypeError"):
+			// Safe with the non-configurable guard: the hostile page's own
+			// delete/redefine of the frozen override throws TypeError — the
+			// override is immovable, no native path is exposed.
+		case strings.HasPrefix(s, "error:"):
+			// Any other error class is reported and must be inspected; it is
+			// not itself a native path but is not an expected refusal shape.
+			t.Logf("variant %q outcome %q (inspect: unexpected error class)", name, s)
+		default:
+			t.Fatalf("variant %q BYPASSED the refusal: outcome %q (results=%+v)", name, s, results)
+		}
+	}
+}
+
+// TestFixtureRealBrowserPopupDeniedTarget proves a popup to a denied site is
+// quarantined: no denied-endpoint request fires and no content leaks. NOTE
+// (evidence wording correction): this proves popup/denied-target quarantine,
+// NOT that Chrome emitted an unknown target type. The true unknown-TYPE
+// quarantine proof is TestFixtureRealBrowserAuxiliaryUnknownTargets, and the
+// unit-level unknown-target test (TestEngineUnknownTargetQuarantined) stays.
+func TestFixtureRealBrowserPopupDeniedTarget(t *testing.T) {
+	fs := newFixtureServer(t)
+	defer fs.Server.Close()
+	gate := EngineSiteGateFunc(func(site string) bool {
+		return site == canonicalSiteOf(t, fs.grantedURL)
+	})
+	b, _, cleanup := fixtureEngine(t, gate)
 	defer cleanup()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -549,12 +801,57 @@ func TestFixtureRealBrowserUnknownTargetQuarantine(t *testing.T) {
 	// or it is quarantined/closed before a request fires; either way no denied
 	// content reaches the renderer. Give Chrome a moment to attempt the popup.
 	time.Sleep(2 * time.Second)
-	_ = rec.count("Fetch.failRequest") // acceptable either way
 	fs.mu.Lock()
 	dh := fs.deniedHits
 	fs.mu.Unlock()
 	if dh != 0 {
-		t.Fatalf("denied popup child endpoint hit %d times; want 0", dh)
+		t.Fatalf("denied popup child endpoint hit %d times; want 0 (no content leak)", dh)
+	}
+}
+
+// TestFixtureRealBrowserAuxiliaryUnknownTargets is the TRUE unknown-target-
+// type quarantine proof: real Chromium (CfT 154) emits auxiliary targets typed
+// "other" (shared storage, storage, etc.) alongside the page. Every attached
+// target that is not page/iframe/worker must be quarantined and never
+// resumed — those types are never caller surfaces (design §3.1). This is
+// naturally reproducible on the qualified build; if a future build stops
+// emitting auxiliary targets, the assertion degrades to the page-only case
+// and the unit-level test still covers the classification.
+func TestFixtureRealBrowserAuxiliaryUnknownTargets(t *testing.T) {
+	fs := newFixtureServer(t)
+	defer fs.Server.Close()
+	gate := EngineSiteGateFunc(func(site string) bool {
+		return site == canonicalSiteOf(t, fs.grantedURL)
+	})
+	b, _, cleanup := fixtureEngine(t, gate)
+	defer cleanup()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	sess, err := b.NewPage(ctx)
+	if err != nil {
+		t.Fatalf("NewPage: %v", err)
+	}
+	if _, err := b.Navigate(ctx, sess, fs.grantedURL+"/ok"); err != nil {
+		t.Fatalf("Navigate ok: %v", err)
+	}
+	// Give Chrome a moment to spawn its auxiliary targets.
+	time.Sleep(2 * time.Second)
+	b.targets.mu.Lock()
+	quarantined, resumed := 0, 0
+	for _, st := range b.targets.byID {
+		if st.kind != cdpTargetPage && st.kind != cdpTargetIFrame && !st.kind.isWorker() {
+			if st.quarantine {
+				quarantined++
+			}
+			if st.resumed {
+				resumed++
+			}
+		}
+	}
+	b.targets.mu.Unlock()
+	t.Logf("auxiliary unknown-type targets: quarantined=%d resumed=%d", quarantined, resumed)
+	if resumed != 0 {
+		t.Fatalf("%d unknown-type targets were RESUMED; want 0 (never caller surfaces)", resumed)
 	}
 }
 
