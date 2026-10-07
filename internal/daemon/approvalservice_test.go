@@ -74,11 +74,11 @@ func TestApprovalRemoteAllowOnceAuthorizesExactlyOneStart(t *testing.T) {
 	d, store := approvalTestDaemon(t, BrowserPolicyAsk)
 	seedApprovalSession(t, store, "ses_once", string(CallerRemoteAI))
 
-	// The tool layer mints the ephemeral profile id BEFORE the gate so the
-	// approval names a stable resource (design §2).
-	profileID, err := newBrowserProfileID()
-	if err != nil {
-		t.Fatalf("newBrowserProfileID: %v", err)
+	// The daemon mints AND durably stages the ephemeral profile id BEFORE
+	// the gate so the approval names a stable resource (design §2).
+	profileID, serr := d.stageEphemeralBrowserProfile()
+	if serr != nil {
+		t.Fatalf("stageEphemeralBrowserProfile: %+v", serr)
 	}
 	selector, err := encodeBrowserSelector(profileID, "")
 	if err != nil {
@@ -126,9 +126,9 @@ func TestApprovalDenyCreatesNoGrant(t *testing.T) {
 	d, store := approvalTestDaemon(t, BrowserPolicyAsk)
 	seedApprovalSession(t, store, "ses_deny", string(CallerRemoteAI))
 
-	profileID, err := newBrowserProfileID()
-	if err != nil {
-		t.Fatalf("newBrowserProfileID: %v", err)
+	profileID, serr := d.stageEphemeralBrowserProfile()
+	if serr != nil {
+		t.Fatalf("stageEphemeralBrowserProfile: %+v", serr)
 	}
 	selector, err := encodeBrowserSelector(profileID, "")
 	if err != nil {
@@ -437,20 +437,22 @@ func TestApprovalRequiredResultCarriesTokenOnlyInMeta(t *testing.T) {
 	defer cancel()
 
 	remote := connectTestMCP(t, ctx, d.Config().MCPSocket, token)
-	profileID, perr := newBrowserProfileID()
-	if perr != nil {
-		t.Fatalf("newBrowserProfileID: %v", perr)
-	}
-	start := func() *mcp.CallToolResult {
+	// The first call carries no profile_id: the daemon mints and stages the
+	// ephemeral id and returns it with the approval_required result.
+	start := func(profileID string) *mcp.CallToolResult {
 		t.Helper()
-		res, err := remote.CallTool(ctx, &mcp.CallToolParams{Name: "browser_start", Arguments: map[string]any{"session_id": "ses_mcp", "profile_id": profileID}})
+		args := map[string]any{"session_id": "ses_mcp"}
+		if profileID != "" {
+			args["profile_id"] = profileID
+		}
+		res, err := remote.CallTool(ctx, &mcp.CallToolParams{Name: "browser_start", Arguments: args})
 		if err != nil {
 			t.Fatalf("browser_start: %v", err)
 		}
 		return res
 	}
 
-	first := start()
+	first := start("")
 	if !first.IsError {
 		t.Fatalf("ask policy must refuse browser_start: %v", first.Content)
 	}
@@ -474,6 +476,12 @@ func TestApprovalRequiredResultCarriesTokenOnlyInMeta(t *testing.T) {
 	if err := json.Unmarshal(mustJSON(t, first.StructuredContent), &firstOut); err != nil {
 		t.Fatalf("decode browser_start output: %v", err)
 	}
+	// The daemon-minted staged ephemeral id must travel with the refusal so
+	// the retry consumes the approved selector (design §2).
+	if !validBrowserProfileID(firstOut.ProfileID) {
+		t.Fatalf("approval_required output carried no staged profile_id: %+v", firstOut)
+	}
+	profileID := firstOut.ProfileID
 	if firstOut.Approval == nil || firstOut.Approval.ApprovalID != approvalID {
 		t.Fatalf("structured approval hint = %+v, want %s", firstOut.Approval, approvalID)
 	}
@@ -503,7 +511,7 @@ func TestApprovalRequiredResultCarriesTokenOnlyInMeta(t *testing.T) {
 		t.Fatalf("decision = %+v, want %s approved", decisionOut, approvalID)
 	}
 
-	second := start()
+	second := start(profileID)
 	if second.IsError {
 		t.Fatalf("approved browser_start refused: %v", second.Content)
 	}
@@ -515,7 +523,7 @@ func TestApprovalRequiredResultCarriesTokenOnlyInMeta(t *testing.T) {
 		t.Fatalf("started = %+v, want a bws_ session", started)
 	}
 
-	third := start()
+	third := start(profileID)
 	if !third.IsError {
 		t.Fatal("a consumed once grant authorized a second start")
 	}
@@ -659,14 +667,19 @@ func TestProbeMCPPassesArgsAndReturnsMeta(t *testing.T) {
 
 	// browser_start without session_id would fail invalid_params, so a
 	// session-scoped approval proves the args reached the tool.
-	probeProfileID, perr := newBrowserProfileID()
-	if perr != nil {
-		t.Fatalf("newBrowserProfileID: %v", perr)
+	probeStart := func(profileID string) MCPProbeResult {
+		t.Helper()
+		args := map[string]any{"session_id": "ses_probe"}
+		if profileID != "" {
+			args["profile_id"] = profileID
+		}
+		res, err := ProbeMCP(ctx, d.Config().MCPSocket, token, "browser_start", args)
+		if err != nil {
+			t.Fatalf("ProbeMCP: %v", err)
+		}
+		return res
 	}
-	res, err := ProbeMCP(ctx, d.Config().MCPSocket, token, "browser_start", map[string]any{"session_id": "ses_probe", "profile_id": probeProfileID})
-	if err != nil {
-		t.Fatalf("ProbeMCP: %v", err)
-	}
+	res := probeStart("")
 	if !res.IsError {
 		t.Fatalf("ask policy must refuse browser_start: %+v", res)
 	}
@@ -697,6 +710,10 @@ func TestProbeMCPPassesArgsAndReturnsMeta(t *testing.T) {
 	if out.Approval == nil || out.Approval.ApprovalID != approvalID {
 		t.Fatalf("structured approval hint = %+v, want %s", out.Approval, approvalID)
 	}
+	if !validBrowserProfileID(out.ProfileID) {
+		t.Fatalf("probe structured output carried no staged profile_id: %+v", out)
+	}
+	probeProfileID := out.ProfileID
 
 	// The approval is bound to the session the probe named.
 	rec, err := approvalStore(store).GetApproval(approvalID)
@@ -714,10 +731,7 @@ func TestProbeMCPPassesArgsAndReturnsMeta(t *testing.T) {
 	if _, err := d.approvals.decideRemote(approvalID, rawToken, "allow", "once"); err != nil {
 		t.Fatalf("decideRemote: %v", err)
 	}
-	second, err := ProbeMCP(ctx, d.Config().MCPSocket, token, "browser_start", map[string]any{"session_id": "ses_probe", "profile_id": probeProfileID})
-	if err != nil {
-		t.Fatalf("ProbeMCP after approval: %v", err)
-	}
+	second := probeStart(probeProfileID)
 	if second.IsError {
 		t.Fatalf("approved browser_start refused: %s", second.Text)
 	}

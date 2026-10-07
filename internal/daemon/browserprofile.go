@@ -204,4 +204,60 @@ func (d *Daemon) cleanupBrowserProfiles() {
 			d.log.Error("browser profile deleted transition failed", "profile_id", profile.ID, "error", terr.Error())
 		}
 	}
+	// Retire orphaned staged ephemeral profiles (design §2: expiry or
+	// cancellation deletes the staged metadata without launching Chrome): a
+	// ready ephemeral profile referenced by no browser session, no live
+	// grant and no pending approval is a staged id whose approval expired
+	// or was denied. The sweep is idempotent and touches files only after
+	// the store commit.
+	ready, err := store.ListBrowserProfiles("")
+	if err != nil {
+		d.log.Error("browser staged profile listing failed", "error", err.Error())
+		return
+	}
+	for _, profile := range ready {
+		if profile.Kind != "ephemeral" || profile.Lifecycle != "ready" {
+			continue
+		}
+		referenced, rerr := store.BrowserProfileReferenced(profile.ID)
+		if rerr != nil {
+			d.log.Error("browser staged profile reference check failed", "profile_id", profile.ID, "error", rerr.Error())
+			continue
+		}
+		if referenced {
+			continue
+		}
+		d.deleteBrowserProfile(profile.ID, "staged_expired")
+	}
+}
+
+// stageEphemeralBrowserProfile mints a bpr_ id and durably stages its
+// ephemeral profile row (lifecycle ready, recorded qualified browser
+// identity and OSCrypt mode) BEFORE the approval request is rendered. The
+// staged id is the stable resource an approval names and a retry reuses
+// (design §2). Only the daemon mints: a caller-supplied nonexistent id is
+// never accepted as a fresh profile, and the grant that authorizes the
+// start is session-bound, so only the same principal/Session can spend it.
+func (d *Daemon) stageEphemeralBrowserProfile() (string, *browserError) {
+	store := browserBrokerStore(d.cfg.Store)
+	if store == nil {
+		return "", browserErr("unavailable", "browser_store_unwired", "the durable runtime store is not wired")
+	}
+	id, err := newBrowserProfileID()
+	if err != nil {
+		return "", browserErr("unavailable", "internal", err.Error())
+	}
+	identity, err := d.qualifiedBrowserIdentity().encode()
+	if err != nil {
+		return "", browserErr("unavailable", "internal", err.Error())
+	}
+	if _, cerr := store.CreateBrowserProfile(BrowserProfileSpec{
+		ID:              id,
+		Kind:            "ephemeral",
+		BrowserIdentity: identity,
+		OSCryptMode:     d.cfg.BrowserOSCryptMode,
+	}); cerr != nil {
+		return "", browserErr("unavailable", "internal", cerr.Error())
+	}
+	return id, nil
 }

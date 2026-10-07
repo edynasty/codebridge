@@ -236,6 +236,10 @@ type BrowserBrokerStore interface {
 	// ConsumeBrowserGrant atomically admits one operation against the
 	// candidate selectors, revoking a matched once grant.
 	ConsumeBrowserGrant(verb, sessionID, projectID string, selectors []string, at time.Time) (*GrantRecord, error)
+	// BrowserProfileReferenced reports whether a session row, live grant or
+	// pending approval still references the profile (the staged-metadata
+	// retirement input for the startup sweep).
+	BrowserProfileReferenced(profileID string) (bool, error)
 }
 
 // BrowserProfileSpec is the browser profile creation input on the daemon port.

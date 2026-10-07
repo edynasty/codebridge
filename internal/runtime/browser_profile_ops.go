@@ -239,7 +239,9 @@ const browserGrantOrder = `ORDER BY CASE scope
 
 // selectBrowserGrants returns the live grants matching verb and any of the
 // candidate selectors, applying the Policy scope/attenuation rules (design
-// §2): a session-scoped grant must be bound to sessionID; a project-scoped
+// §2): a once- or session-scoped grant must be bound to the requesting
+// sessionID (a once admission is one API call of the session whose approval
+// minted it — a different session must never spend it); a project-scoped
 // grant must carry a nonempty project_id equal to projectID (the requesting
 // session's project). always is local-only (the grants CHECK refuses
 // remote_human always at creation). The caller validates selector shape;
@@ -259,7 +261,7 @@ func selectBrowserGrants(q querier, verb Verb, sessionID, projectID string, sele
 		approval_id, channel, expires_at, created_at, revoked_at FROM grants
 		WHERE verb = ? AND selector IN (`+strings.Join(placeholders, ",")+`) AND revoked_at = 0
 		  AND (expires_at = 0 OR expires_at > ?)
-		  AND (scope <> 'session' OR session_id = ?)
+		  AND (scope NOT IN ('once', 'session') OR session_id = ?)
 		  AND (scope <> 'project' OR (project_id IS NOT NULL AND project_id <> '' AND project_id = ?))
 		`+browserGrantOrder,
 		args...)
@@ -351,4 +353,29 @@ func (s *Store) PolicyMeta(key string) (string, error) {
 		return "", fmt.Errorf("runtime: policy meta: %w", err)
 	}
 	return value, nil
+}
+
+// BrowserProfileReferenced reports whether any browser session row, live
+// browser grant or pending browser approval still references the profile id
+// (design §2: an expired or cancelled staged ephemeral id has its staged
+// metadata deleted; a still-referenced one is kept). It backs the startup
+// sweep that retires orphaned staged ephemeral profiles.
+func (s *Store) BrowserProfileReferenced(profileID string) (bool, error) {
+	if !strings.HasPrefix(profileID, "bpr_") {
+		return true, fmt.Errorf("runtime: profile reference check requires a bpr_ id, got %q", profileID)
+	}
+	pattern := `%"` + profileID + `"%`
+	var referenced bool
+	err := s.db.QueryRow(`SELECT
+		EXISTS(SELECT 1 FROM browser_sessions WHERE profile_id = ?)
+		OR EXISTS(SELECT 1 FROM grants
+			WHERE verb LIKE 'browser.%' AND revoked_at = 0
+			  AND (expires_at = 0 OR expires_at > ?) AND selector LIKE ?)
+		OR EXISTS(SELECT 1 FROM approvals
+			WHERE status = 'pending' AND verb LIKE 'browser.%' AND selector LIKE ?)`,
+		profileID, ms(time.Now()), pattern, pattern).Scan(&referenced)
+	if err != nil {
+		return true, fmt.Errorf("runtime: profile reference check: %w", err)
+	}
+	return referenced, nil
 }

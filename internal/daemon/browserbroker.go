@@ -51,32 +51,34 @@ type browserSessionOpen struct {
 	closedCh     chan struct{}
 	gate         *browserOutputPage
 	admittedSite string // canonical BrowserSite the caller navigated to; "" while at internal blank
+	// reservation is the once-grant reservation of the ONE admitted
+	// operation currently in flight on this session (guarded by the broker
+	// mutex). It is set at admission and cleared when the operation returns
+	// or fails — never TTL-only.
+	reservation *browserGrantReservation
 }
 
 // browserGrantReservation is the broker's in-memory once-grant reservation:
 // a once grant consumed by an admitted operation stays usable by that
 // operation alone until its deadline (design §2: reserve/consume each needed
 // grant once in the same transaction as operation admission; a reservation
-// is usable only by that operation until its deadline). It is never
-// authority for any other caller or operation.
+// is usable only by that operation until its deadline). It is owned by the
+// browser session whose admission consumed the grant and is never authority
+// for another session, profile or operation.
 type browserGrantReservation struct {
 	grantID string
-	site    string // "" = the start/null authority
+	site    string
 	expires time.Time
 }
 
 // browserBroker is lazy: it exists on the Daemon and holds the live engines.
 type browserBroker struct {
-	mu           sync.Mutex
-	engines      map[string]*browserSessionOpen
-	reservations map[string]*browserGrantReservation // bws id -> active reservation
+	mu      sync.Mutex
+	engines map[string]*browserSessionOpen
 }
 
 func newBrowserBroker() *browserBroker {
-	return &browserBroker{
-		engines:      make(map[string]*browserSessionOpen),
-		reservations: make(map[string]*browserGrantReservation),
-	}
+	return &browserBroker{engines: make(map[string]*browserSessionOpen)}
 }
 
 // newBrowserSessionID mints a bws_ id.
@@ -119,13 +121,19 @@ func browserOwnerPrincipal(callerClass, sessionID string) string {
 }
 
 // startBrowserSession is browser_start: ready checks -> session resolution ->
-// profile acquisition/creation under Policy v2 start authority -> ownership
+// profile acquisition under Policy v2 start authority -> ownership
 // reservation -> qualified identity verification -> engine launch -> durable
 // engine attachment.
 //
-// profileID "" mints a fresh ephemeral profile. A named profile must already
-// exist (local creation is a future local_ui surface); named profile
-// selection is itself approved (design §2): the start authority selector is
+// profileID "" mints AND durably stages a fresh ephemeral profile (design §2:
+// an ephemeral id is minted in the pending request before launch, so an
+// approval names a stable resource). A supplied profile_id must reference an
+// EXISTING profile row — a daemon-staged ephemeral id or a named profile. A
+// nonexistent caller-supplied id is refused: an arbitrary id is never
+// accepted as a fresh ephemeral profile; only the daemon mints and stages,
+// and only the same principal/Session can spend the grant that names it
+// (once/session scopes are session-bound in the store). Named profile
+// selection is itself approved: the start authority selector is
 // {"v":1,"profile_id":...,"site":null} and there is no allow-policy bypass
 // for named profiles.
 func (d *Daemon) startBrowserSession(ctx context.Context, sessionID, callerClass, profileID string) (BrowserSessionRecord, *browserError) {
@@ -138,50 +146,36 @@ func (d *Daemon) startBrowserSession(ctx context.Context, sessionID, callerClass
 	}
 
 	// Acquire the profile resource under the Policy v2 start authority.
-	var (
-		profile    BrowserProfileRecord
-		ephemeral  bool
-		createdNow bool
-	)
 	profileID = strings.TrimSpace(profileID)
 	if profileID == "" {
-		id, err := newBrowserProfileID()
-		if err != nil {
-			return BrowserSessionRecord{}, browserErr("unavailable", "internal", err.Error())
+		// The daemon mints and durably stages the ephemeral id (the tool
+		// layer does the same for the approval request it renders), so a
+		// retry names a stable resource.
+		staged, cerr := d.stageEphemeralBrowserProfile()
+		if cerr != nil {
+			return BrowserSessionRecord{}, cerr
 		}
-		profileID = id
-		ephemeral = true
-		createdNow = true
+		profileID = staged
 	} else if !validBrowserProfileID(profileID) {
 		return BrowserSessionRecord{}, browserErr("invalid_state", "invalid_params", "profile_id must be a bpr_ id")
 	}
-
-	// The start/null authority selector: {"v":1,"profile_id":X,"site":null}.
-	// For a named profile this is the "named profile selection is itself
-	// approved" grant; for an ephemeral profile the minted id makes the
-	// approval name a stable resource (retry browser_start with that id).
-	profileRecord, perr := store.GetBrowserProfile(profileID)
-	switch {
-	case perr == nil:
-		if profileRecord.Lifecycle != "ready" {
-			return BrowserSessionRecord{}, browserErr("invalid_state", "profile_not_ready",
-				fmt.Sprintf("browser profile %s is %s", profileID, profileRecord.Lifecycle))
+	profile, perr := store.GetBrowserProfile(profileID)
+	if perr != nil {
+		if errors.Is(perr, ErrBrowserProfileNotFound) {
+			// Never accept a nonexistent caller-supplied id as a fresh
+			// ephemeral profile: only a daemon-minted staged id (an existing
+			// row) or a named profile may be started. A forged id fails
+			// closed here.
+			return BrowserSessionRecord{}, browserErr("invalid_state", "unknown_profile",
+				"profile_id does not reference a staged ephemeral profile or a named profile; call browser_start without profile_id to mint one")
 		}
-		ephemeral = profileRecord.Kind == "ephemeral"
-		profile = profileRecord
-	case errors.Is(perr, ErrBrowserProfileNotFound):
-		// A not-yet-staged id is a fresh ephemeral profile: its id was minted
-		// by the tool layer into the pending approval, so a retry names a
-		// stable resource (design §2). Authority still comes only from a
-		// grant naming this exact id; a forged id without a grant fails
-		// closed. Named profiles are pre-existing durable rows and never
-		// land here.
-		ephemeral = true
-		createdNow = true
-		profile = BrowserProfileRecord{ID: profileID, Kind: "ephemeral", Lifecycle: "ready"}
-	default:
 		return BrowserSessionRecord{}, browserErr("unavailable", "internal", perr.Error())
 	}
+	if profile.Lifecycle != "ready" {
+		return BrowserSessionRecord{}, browserErr("invalid_state", "profile_not_ready",
+			fmt.Sprintf("browser profile %s is %s", profileID, profile.Lifecycle))
+	}
+	ephemeral := profile.Kind == "ephemeral"
 
 	admission := d.admitBrowserGrant(sessionID, profileID, "", ephemeral, true)
 	if admission.err != nil {
@@ -191,34 +185,15 @@ func (d *Daemon) startBrowserSession(ctx context.Context, sessionID, callerClass
 		return BrowserSessionRecord{}, browserErr("approval_required", "site_not_granted",
 			fmt.Sprintf("no live browser.browse grant covers starting profile %s (selector site:null); request the approval and retry browser_start with this profile_id", profileID))
 	}
-	if admission.consumed != nil && admission.consumed.Scope == "once" {
-		defer d.reserveGrant(profileID, admission.consumed.ID, "")
-	}
 
-	// Create the durable profile record for a freshly minted ephemeral id,
-	// after admission and before any engine exists. The record carries the
-	// qualified browser identity and OSCrypt key mode (design §8).
+	// Every launch of a profile uses the same identity and key mode (design
+	// §8): a changed qualified identity fails closed. A staged row carries
+	// the identity recorded at mint time.
 	identity, err := d.qualifiedBrowserIdentity().encode()
 	if err != nil {
 		return BrowserSessionRecord{}, browserErr("unavailable", "internal", err.Error())
 	}
-	if createdNow {
-		created, cerr := store.CreateBrowserProfile(BrowserProfileSpec{
-			ID:              profileID,
-			Kind:            "ephemeral",
-			BrowserIdentity: identity,
-			OSCryptMode:     d.cfg.BrowserOSCryptMode,
-		})
-		if cerr != nil {
-			if strings.Contains(cerr.Error(), "already exists") {
-				return BrowserSessionRecord{}, browserErr("invalid_state", "profile_busy", "browser profile already exists")
-			}
-			return BrowserSessionRecord{}, browserErr("unavailable", "internal", cerr.Error())
-		}
-		profile = created
-	} else if profile.BrowserIdentity != identity {
-		// Every launch of a profile uses the same identity and key mode
-		// (design §8): a changed qualified identity fails closed.
+	if profile.BrowserIdentity != identity {
 		return BrowserSessionRecord{}, browserErr("unavailable", "browser_unqualified",
 			"the qualified browser identity changed since this profile was created; the profile is unavailable until requalification")
 	}
@@ -283,7 +258,7 @@ func (d *Daemon) startBrowserSession(ctx context.Context, sessionID, callerClass
 			return false
 		}
 		return d.browserGrantLive(sessionID, profileID, site, ephemeral) ||
-			d.reservationCovers(id, site, time.Now())
+			d.browserReservationCovers(id, site, time.Now())
 	})
 	launchCtx, cancel := context.WithTimeout(ctx, browserLaunchTimeout)
 	defer cancel()
@@ -366,45 +341,42 @@ func (d *Daemon) browserBinary() string {
 	return managedBrowserBinary(d.cfg.DataDir)
 }
 
-// reserveGrant records the once-grant reservation for an admitted operation.
-func (d *Daemon) reserveGrant(profileID, grantID, site string) {
-	// Reservations are keyed by grant+profile and bounded by the navigation
-	// deadline; the engine gate checks expiry on every paused request.
+// setBrowserReservation records the once-grant reservation for the ONE
+// admitted operation in flight on browserSessionID. The deadline bounds it
+// to that operation's navigation window; clearBrowserReservation removes it
+// the moment the operation returns or fails — a reservation never survives
+// on TTL alone.
+func (d *Daemon) setBrowserReservation(browserSessionID, grantID, site string, deadline time.Time) {
 	d.browser.mu.Lock()
 	defer d.browser.mu.Unlock()
-	for key, res := range d.browser.reservations {
-		if res.expires.Before(time.Now()) {
-			delete(d.browser.reservations, key)
-		}
-	}
-	d.browser.reservations[grantID+"\x00"+profileID] = &browserGrantReservation{
-		grantID: grantID,
-		site:    site,
-		expires: time.Now().Add(browserReadinessDeadline + browserRequestTimeout),
+	if open, live := d.browser.engines[browserSessionID]; live {
+		open.reservation = &browserGrantReservation{grantID: grantID, site: site, expires: deadline}
 	}
 }
 
-// reservationCovers reports whether an active once-grant reservation extends
-// the admitted operation over this site. The session must own it and the
-// deadline must not have passed; a reservation is never authority for
-func (d *Daemon) reservationCovers(browserSessionID, site string, at time.Time) bool {
+// clearBrowserReservation drops the in-flight reservation of one browser
+// session. Safe to call when none is set.
+func (d *Daemon) clearBrowserReservation(browserSessionID string) {
 	d.browser.mu.Lock()
 	defer d.browser.mu.Unlock()
-	for key, res := range d.browser.reservations {
-		if at.After(res.expires) {
-			delete(d.browser.reservations, key)
-			continue
-		}
-		// The reservation is bound to the admitted operation's site and the
-		// live engine entry of the session whose admission consumed the grant.
-		if res.site != site {
-			continue
-		}
-		if open, live := d.browser.engines[browserSessionID]; live && open.sessionID != "" {
-			return true
-		}
+	if open, live := d.browser.engines[browserSessionID]; live {
+		open.reservation = nil
 	}
-	return false
+}
+
+// browserReservationCovers reports whether the browser session's own
+// in-flight once-grant reservation extends over this site at this instant.
+// The reservation belongs to this session alone (it lives on the session's
+// open entry), so another session or profile can never be authorized by it;
+// the engine gate additionally requires the caller-admitted site to match.
+func (d *Daemon) browserReservationCovers(browserSessionID, site string, at time.Time) bool {
+	d.browser.mu.Lock()
+	defer d.browser.mu.Unlock()
+	open, live := d.browser.engines[browserSessionID]
+	if !live || open.reservation == nil {
+		return false
+	}
+	return open.reservation.site == site && !at.After(open.reservation.expires)
 }
 
 // navigateBrowser is browser_navigate: scheme allowlist -> canonical site
@@ -456,9 +428,16 @@ func (d *Daemon) navigateBrowser(ctx context.Context, browserSessionID, sessionI
 			return "", "", browserErr("approval_required", "site_not_granted",
 				fmt.Sprintf("no live browser.browse grant covers %s on this profile; request the approval for that site and retry", admittedSite))
 		}
+		// A consumed once grant is extended ONLY over this admitted
+		// navigation: the reservation lives on this session's open entry,
+		// bounded by the navigation deadline, and is cleared the moment the
+		// operation returns or fails (defer below). No TTL-only leftovers
+		// and no cross-session/cross-profile use.
 		if admission.consumed != nil && admission.consumed.Scope == "once" {
-			d.reserveGrant(open.profileID, admission.consumed.ID, admittedSite)
+			d.setBrowserReservation(browserSessionID, admission.consumed.ID, admittedSite,
+				time.Now().Add(browserReadinessDeadline+browserRequestTimeout))
 		}
+		defer d.clearBrowserReservation(browserSessionID)
 	}
 	// Admit the destination on the output gate and the engine site gate before
 	// issuing Page.navigate. The engine gate reads open.admittedSite under the

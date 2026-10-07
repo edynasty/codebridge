@@ -134,21 +134,30 @@ func (d *Daemon) registerBrowserStart(s *mcp.Server, class CallerClass) {
 			return toolErrorResult[browserSessionOutput](browserErr("invalid_state", "invalid_params", err.Error()))
 		}
 		profileID := strings.TrimSpace(in.ProfileID)
-		// The start gate runs before any durable side effect: an ephemeral id
-		// is minted here so the approval names a stable resource and a retry
-		// with the same id matches (design §2).
+		// The daemon mints AND durably stages an ephemeral id here, before
+		// the gate, so the approval names a stable resource and a retry with
+		// the same id matches (design §2). The staged id is returned with the
+		// approval_required result.
 		if profileID == "" {
-			id, err := newBrowserProfileID()
-			if err != nil {
-				return toolErrorResult[browserSessionOutput](browserErr("unavailable", "internal", err.Error()))
+			staged, serr := d.stageEphemeralBrowserProfile()
+			if serr != nil {
+				return toolErrorResult[browserSessionOutput](serr)
 			}
-			profileID = id
+			profileID = staged
 		} else if !validBrowserProfileID(profileID) {
 			return toolErrorResult[browserSessionOutput](browserErr("invalid_state", "invalid_params", "profile_id must be a bpr_ id"))
+		} else if _, perr := browserBrokerStore(d.cfg.Store).GetBrowserProfile(profileID); perr != nil {
+			// A supplied id must reference an existing profile (a
+			// daemon-staged ephemeral id from an earlier approval_required
+			// result, or a named profile). A nonexistent id is refused
+			// before any gate: an arbitrary caller-supplied id is never
+			// accepted as a fresh ephemeral profile.
+			return toolErrorResult[browserSessionOutput](browserErr("invalid_state", "unknown_profile",
+				"profile_id does not reference a staged ephemeral profile or a named profile; call browser_start without profile_id to mint one"))
 		}
-		// Ephemeral-ness comes from the durable record: an absent id is a
-		// not-yet-staged ephemeral profile; a named profile is a durable
-		// user-level identity and never takes the dev wildcard bypass.
+		// Ephemeral-ness comes from the durable record; a named profile is a
+		// durable user-level identity and never takes the dev wildcard
+		// bypass.
 		ephemeral, cerr := d.browserProfileEphemeral(profileID)
 		if cerr != nil {
 			return toolErrorResult[browserSessionOutput](cerr)
@@ -159,8 +168,12 @@ func (d *Daemon) registerBrowserStart(s *mcp.Server, class CallerClass) {
 		}
 		if gate.required != nil {
 			out := browserSessionOutput{
-				Error:    approvalRequiredErrorOutput(),
-				Approval: approvalHint(*gate.required),
+				// The minted/staged profile id travels with the refusal so
+				// the caller retries browser_start with exactly this id and
+				// consumes the approved selector.
+				ProfileID: profileID,
+				Error:     approvalRequiredErrorOutput(),
+				Approval:  approvalHint(*gate.required),
 			}
 			return approvalRequiredResult(out, *gate.required)
 		}

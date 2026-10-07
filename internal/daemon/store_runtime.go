@@ -453,6 +453,11 @@ func (a *runtimeStoreAdapter) ConsumeBrowserGrant(verb, sessionID, projectID str
 	return &rec, nil
 }
 
+// BrowserProfileReferenced adapts the staged-metadata reference check.
+func (a *runtimeStoreAdapter) BrowserProfileReferenced(profileID string) (bool, error) {
+	return a.store.BrowserProfileReferenced(profileID)
+}
+
 func toBrowserSessionRecord(b runtime.BrowserSession) BrowserSessionRecord {
 	return BrowserSessionRecord{
 		ID:          b.ID,

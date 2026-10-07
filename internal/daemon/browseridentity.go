@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -197,16 +199,54 @@ func verifyBrowserCodeSigning(binary string, q qualifiedBrowserIdentity) error {
 	if strings.TrimSpace(binary) == "" {
 		return fmt.Errorf("browser identity: no qualified browser binary configured")
 	}
-	cmd := exec.Command("codesign", "--verify", "--strict", "-R", q.designatedRequirement(), binary)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		detail := strings.TrimSpace(string(out))
-		if len(detail) > 200 {
-			detail = detail[:200]
-		}
-		return fmt.Errorf("browser identity: %s does not satisfy the designated requirement: %s", binary, detail)
+	// Both checks run against the .app bundle ROOT, not merely the main
+	// executable: the 2026-10-06 spike (commit 81623a9) proved a partial
+	// re-sign crashes at first use and required every nested code item
+	// (framework, helpers, Libraries dylibs) to be signed coherently.
+	root := browserBundleRoot(binary)
+	deep := exec.Command("codesign", "--verify", "--deep", "--strict", "--verbose=1", root)
+	if out, err := deep.CombinedOutput(); err != nil {
+		return fmt.Errorf("browser identity: %s fails the deep strict bundle verification (nested code integrity): %s",
+			root, boundCommandOutput(out))
+	}
+	dr := exec.Command("codesign", "--verify", "--strict", "-R", q.designatedRequirement(), root)
+	if out, err := dr.CombinedOutput(); err != nil {
+		return fmt.Errorf("browser identity: %s does not satisfy the designated requirement: %s",
+			root, boundCommandOutput(out))
 	}
 	return nil
+}
+
+// boundCommandOutput trims a codesign diagnostic to a bounded printable
+// excerpt; it never carries page content (there is none at this stage).
+func boundCommandOutput(out []byte) string {
+	detail := strings.TrimSpace(string(out))
+	if len(detail) > 200 {
+		detail = detail[:200]
+	}
+	return detail
+}
+
+// browserBundleRoot resolves the .app bundle root a bundled executable
+// belongs to (e.g. .../Chromium.app/Contents/MacOS/Chromium ->
+// .../Chromium.app), walking up at most five levels. A bare executable with
+// no .app ancestor is verified as itself. The result is always used as the
+// codesign target so --deep covers the whole bundle's nested code.
+func browserBundleRoot(binary string) string {
+	dir := filepath.Dir(binary)
+	for i := 0; i < 5; i++ {
+		if strings.HasSuffix(filepath.Base(dir), ".app") {
+			if info, err := os.Stat(dir); err == nil && info.IsDir() {
+				return dir
+			}
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return binary
 }
 
 // qualifyBrowserLaunch runs the full per-launch qualification sequence for a

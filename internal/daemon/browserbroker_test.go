@@ -48,7 +48,7 @@ type fakeBrowserEngine struct {
 
 func newFakeBrowserEngine() *fakeBrowserEngine {
 	return &fakeBrowserEngine{
-		version:        "Chrome/154.0.8037.98",
+		version:        "Chrome/154.0.8037.92",
 		protocol:       "1.3",
 		pages:          map[string]string{},
 		titles:         map[string]string{},

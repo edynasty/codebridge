@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Phase 1.6 Slice 2 — daemon-side Policy v2 selector, profile lifecycle and
@@ -96,17 +97,22 @@ func admitTestDaemon(t *testing.T) *Daemon {
 }
 
 func seedV2Grant(t *testing.T, d *Daemon, selector, scope string) {
+	seedV2GrantForSession(t, d, "ses_t", selector, scope)
+}
+
+// seedV2GrantForSession seeds an approved browser grant bound to one session.
+func seedV2GrantForSession(t *testing.T, d *Daemon, sessionID, selector, scope string) {
 	t.Helper()
-	if err := browserBrokerStore(d.Config().Store).ResolveSession("ses_t", string(CallerLocalMCP)); err != nil {
+	if err := browserBrokerStore(d.Config().Store).ResolveSession(sessionID, string(CallerLocalMCP)); err != nil {
 		t.Fatalf("resolve session: %v", err)
 	}
 	if err := approvalStore(d.Config().Store).PutApproval(ApprovalRecord{
-		ID: "apr_" + strings.ToLower(strings.TrimPrefix(selector, `{"v":1,"profile_id":"`))[:12],
-		SessionID: "ses_t", Verb: "browser.browse", Selector: selector,
+		ID:        "apr_" + strings.ToLower(strings.TrimPrefix(selector, `{"v":1,"profile_id":"`))[:12],
+		SessionID: sessionID, Verb: "browser.browse", Selector: selector,
 		Status: "approved", Channel: "local_ui", RequestedAt: d.approvals.now(),
 	}, &GrantRecord{
 		ID: "grt_" + selector[20:32], Verb: "browser.browse", Selector: selector,
-		Scope: scope, SessionID: "ses_t", Channel: "local_ui", CreatedAt: d.approvals.now(),
+		Scope: scope, SessionID: sessionID, Channel: "local_ui", CreatedAt: d.approvals.now(),
 	}, nil); err != nil {
 		t.Fatalf("seed grant: %v", err)
 	}
@@ -175,9 +181,9 @@ func TestAdmitBrowserGrantOnceReservedDuringOperation(t *testing.T) {
 	if d.browserGrantLive("ses_t", v2ProfileEphemeral, v2SiteA, true) {
 		t.Fatal("a consumed once grant still answers the live lookup")
 	}
-	// ...but the broker's reservation extends the admitted operation. It is
-	// bound to the live engine entry of the admitted session.
-	d.reserveGrant(v2ProfileEphemeral, adm.consumed.ID, v2SiteA)
+	// ...but the broker's reservation extends the admitted operation. It
+	// lives on the live engine entry of the admitted session and is set via
+	// the broker's own setter.
 	d.browser.mu.Lock()
 	d.browser.engines["bws_op"] = &browserSessionOpen{sessionID: "ses_t", profileID: v2ProfileEphemeral}
 	d.browser.mu.Unlock()
@@ -186,12 +192,36 @@ func TestAdmitBrowserGrantOnceReservedDuringOperation(t *testing.T) {
 		delete(d.browser.engines, "bws_op")
 		d.browser.mu.Unlock()
 	}()
-	if !d.reservationCovers("bws_op", v2SiteA, d.approvals.now()) {
+	d.setBrowserReservation("bws_op", adm.consumed.ID, v2SiteA, d.approvals.now().Add(time.Minute))
+	if !d.browserReservationCovers("bws_op", v2SiteA, d.approvals.now()) {
 		t.Fatal("the reservation does not cover the admitted operation's site")
 	}
 	// A different site is never covered.
-	if d.reservationCovers("bws_op", v2SiteB, d.approvals.now()) {
+	if d.browserReservationCovers("bws_op", v2SiteB, d.approvals.now()) {
 		t.Fatal("the reservation covered a different site")
+	}
+	// Another session is never covered by this session's reservation.
+	d.browser.mu.Lock()
+	d.browser.engines["bws_other"] = &browserSessionOpen{sessionID: "ses_other", profileID: v2ProfileEphemeral}
+	d.browser.mu.Unlock()
+	defer func() {
+		d.browser.mu.Lock()
+		delete(d.browser.engines, "bws_other")
+		d.browser.mu.Unlock()
+	}()
+	if d.browserReservationCovers("bws_other", v2SiteA, d.approvals.now()) {
+		t.Fatal("the reservation covered another session")
+	}
+	// An expired reservation no longer covers anything.
+	d.setBrowserReservation("bws_op", adm.consumed.ID, v2SiteA, d.approvals.now().Add(-time.Second))
+	if d.browserReservationCovers("bws_op", v2SiteA, d.approvals.now()) {
+		t.Fatal("an expired reservation still covered the site")
+	}
+	// clearBrowserReservation drops it entirely.
+	d.setBrowserReservation("bws_op", adm.consumed.ID, v2SiteA, d.approvals.now().Add(time.Minute))
+	d.clearBrowserReservation("bws_op")
+	if d.browserReservationCovers("bws_op", v2SiteA, d.approvals.now()) {
+		t.Fatal("a cleared reservation still covered the site")
 	}
 }
 
@@ -348,11 +378,11 @@ func TestBrowserIdentityQualifiesBuildRange(t *testing.T) {
 		}
 	}
 	refused := []browserVersion{
-		{Product: "Chrome/153.0.0.1", Protocol: "1.3"},     // below range
-		{Product: "Chrome/155.0.0.0", Protocol: "1.3"},     // above range
+		{Product: "Chrome/153.0.0.1", Protocol: "1.3"},       // below range
+		{Product: "Chrome/155.0.0.0", Protocol: "1.3"},       // above range
 		{Product: "Chromium/154.0.8037.98", Protocol: "1.3"}, // wrong product
-		{Product: "Chrome/154.0.8037.98", Protocol: "1.4"},  // wrong protocol
-		{Product: "garbage", Protocol: "1.3"},               // malformed
+		{Product: "Chrome/154.0.8037.98", Protocol: "1.4"},   // wrong protocol
+		{Product: "garbage", Protocol: "1.3"},                // malformed
 	}
 	for _, v := range refused {
 		if err := q.qualifies(v); err == nil {
@@ -484,5 +514,299 @@ func TestEngineSiteGateRevalidatesLiveGrants(t *testing.T) {
 	}
 	if d.browserGrantLive("ses_t", v2ProfileEphemeral, v2SiteA, true) {
 		t.Fatal("a revoked grant still revalidated")
+	}
+}
+
+// --- Slice 2 security pass: staged ephemeral approval retry ---
+
+// TestStartRefusesNonexistentProfileID proves a caller-supplied bpr_ id that
+// references no staged ephemeral profile and no named profile is refused:
+// an arbitrary nonexistent id is never accepted as a fresh ephemeral profile.
+func TestStartRefusesNonexistentProfileID(t *testing.T) {
+	d := admitTestDaemon(t)
+	forged := "bpr_" + strings.Repeat("0", 31) + "1"
+	_, cerr := d.startBrowserSession(context.Background(), "ses_t", string(CallerLocalMCP), forged)
+	if cerr == nil || cerr.Category != "invalid_state" || cerr.Reason != "unknown_profile" {
+		t.Fatalf("forged profile id: %+v", cerr)
+	}
+	// No session and no profile side effect was created.
+	store := browserBrokerStore(d.Config().Store)
+	if sessions, err := store.ListBrowserSessions(true); err != nil || len(sessions) != 0 {
+		t.Fatalf("sessions after forged start: %v %+v", err, sessions)
+	}
+	if profiles, err := store.ListBrowserProfiles(""); err != nil || len(profiles) != 0 {
+		t.Fatalf("profiles after forged start: %v %+v", err, profiles)
+	}
+}
+
+// TestStagedEphemeralRetrySameSessionOnly proves the full approval retry
+// flow: the daemon mints and stages the id, the approval names it, and ONLY
+// the same session can spend the granted selector — another session retrying
+// the same staged id fails closed.
+func TestStagedEphemeralRetrySameSessionOnly(t *testing.T) {
+	d := admitTestDaemon(t)
+	store := browserBrokerStore(d.Config().Store)
+	// The daemon mints and stages (what browser_start's tool layer does).
+	staged, serr := d.stageEphemeralBrowserProfile()
+	if serr != nil {
+		t.Fatalf("stage: %+v", serr)
+	}
+	if profile, err := store.GetBrowserProfile(staged); err != nil || profile.Lifecycle != "ready" || profile.Kind != "ephemeral" {
+		t.Fatalf("staged profile: %v %+v", err, profile)
+	}
+	// No grant yet: the start fails closed without launching.
+	if _, cerr := d.startBrowserSession(context.Background(), "ses_t", string(CallerLocalMCP), staged); cerr == nil || cerr.Category != "approval_required" {
+		t.Fatalf("unapproved staged start: %+v", cerr)
+	}
+	// Approve a once grant for the start selector of the staged id.
+	selector, _ := encodeBrowserSelector(staged, "")
+	seedV2Grant(t, d, selector, "once")
+	// Another session cannot spend session A's once grant (once grants are
+	// session-bound): its start fails closed.
+	if _, cerr := d.startBrowserSession(context.Background(), "ses_other", string(CallerLocalMCP), staged); cerr == nil || cerr.Category != "approval_required" {
+		t.Fatalf("other session spent the staged id's grant: %+v", cerr)
+	}
+	// The same session retries the staged id and starts.
+	record, cerr := d.startBrowserSession(context.Background(), "ses_t", string(CallerLocalMCP), staged)
+	if cerr != nil {
+		t.Fatalf("same-session retry: %+v", cerr)
+	}
+	if record.ProfileID != staged {
+		t.Fatalf("retry profile: %+v", record)
+	}
+	// The consumed once grant never authorizes another start.
+	if _, cerr := d.startBrowserSession(context.Background(), "ses_t", string(CallerLocalMCP), staged); cerr == nil ||
+		(cerr.Category != "approval_required" && cerr.Reason != "profile_busy") {
+		t.Fatalf("second start after consumed once grant: %+v", cerr)
+	}
+}
+
+// TestOrphanedStagedProfileRetiredOnSweep proves expiry/cancellation of the
+// approval deletes the staged metadata: a staged ephemeral profile with no
+// session, live grant or pending approval is retired by the startup sweep.
+func TestOrphanedStagedProfileRetiredOnSweep(t *testing.T) {
+	d := admitTestDaemon(t)
+	store := browserBrokerStore(d.Config().Store)
+	orphan, serr := d.stageEphemeralBrowserProfile()
+	if serr != nil {
+		t.Fatalf("stage orphan: %+v", serr)
+	}
+	// A referenced staged profile (a live grant names it) survives.
+	referenced, serr := d.stageEphemeralBrowserProfile()
+	if serr != nil {
+		t.Fatalf("stage referenced: %+v", serr)
+	}
+	selector, _ := encodeBrowserSelector(referenced, "")
+	seedV2Grant(t, d, selector, "always")
+	d.cleanupBrowserProfiles()
+	if profile, err := store.GetBrowserProfile(orphan); err != nil || profile.Lifecycle != "deleted" {
+		t.Fatalf("orphan after sweep: %v %+v", err, profile)
+	}
+	if profile, err := store.GetBrowserProfile(referenced); err != nil || profile.Lifecycle != "ready" {
+		t.Fatalf("referenced staged profile was retired: %v %+v", err, profile)
+	}
+}
+
+// --- Slice 2 security pass: once-reservation ownership through the gate ---
+
+// stagedStart stages an ephemeral profile, seeds a session-scoped start
+// grant for it under the ASK policy and starts the session.
+func stagedStart(t *testing.T, d *Daemon, sessionID string) BrowserSessionRecord {
+	t.Helper()
+	staged, serr := d.stageEphemeralBrowserProfile()
+	if serr != nil {
+		t.Fatalf("stage: %+v", serr)
+	}
+	sel, _ := encodeBrowserSelector(staged, "")
+	seedV2GrantForSession(t, d, sessionID, sel, "session")
+	record, cerr := d.startBrowserSession(context.Background(), sessionID, string(CallerLocalMCP), staged)
+	if cerr != nil {
+		t.Fatalf("staged start: %+v", cerr)
+	}
+	return record
+}
+
+// TestReservationOwnedBySessionAndProfile proves through the real engine site
+// gates that a once reservation belongs only to the admitted session/profile:
+// session A's reservation never authorizes session B on another profile, even
+// when B admits the same site.
+func TestReservationOwnedBySessionAndProfile(t *testing.T) {
+	fakeA := newFakeBrowserEngine()
+	fakeB := newFakeBrowserEngine()
+	// ASK policy: no dev-wildcard bypass — the gates below can only pass via
+	// a live grant or the session's OWN reservation.
+	d, _ := browserTestDaemon(t, BrowserPolicyAsk, func() browserEngine { return fakeA })
+	d.verifyBrowserSigningForTests = func(_ string, _ qualifiedBrowserIdentity) error { return nil }
+	recordA := stagedStart(t, d, "ses_a")
+	d.newBrowserEngineForTests = func() browserEngine { return fakeB }
+	recordB := stagedStart(t, d, "ses_b")
+	if recordA.ProfileID == recordB.ProfileID {
+		t.Fatal("A and B share a profile")
+	}
+	// A admits siteA and holds a once reservation for it (mid-operation
+	// state, as navigateBrowser sets before engine.Navigate).
+	d.browser.mu.Lock()
+	openA := d.browser.engines[recordA.ID]
+	openB := d.browser.engines[recordB.ID]
+	openA.admittedSite = v2SiteA
+	openA.reservation = &browserGrantReservation{grantID: "grt_once", site: v2SiteA, expires: time.Now().Add(time.Minute)}
+	// B also admits siteA with NO grant and NO reservation of its own.
+	openB.admittedSite = v2SiteA
+	d.browser.mu.Unlock()
+
+	if !fakeA.gate.Decide(v2SiteA) {
+		t.Fatal("A's own reservation did not cover A's admitted site")
+	}
+	if fakeB.gate.Decide(v2SiteA) {
+		t.Fatal("A's reservation authorized session B on another profile")
+	}
+	// A's reservation never covers a different site for A either.
+	if fakeA.gate.Decide(v2SiteB) {
+		t.Fatal("A's reservation covered a different site")
+	}
+	// Expiry ends the reservation's authority for A as well.
+	d.browser.mu.Lock()
+	openA.reservation.expires = time.Now().Add(-time.Second)
+	d.browser.mu.Unlock()
+	if fakeA.gate.Decide(v2SiteA) {
+		t.Fatal("an expired reservation still authorized A's site")
+	}
+}
+
+// TestReservationClearedAfterNavigate proves the reservation disappears when
+// the admitted operation completes (success or failure) and one once grant
+// admits exactly one API call.
+func TestReservationClearedAfterNavigate(t *testing.T) {
+	fake := newFakeBrowserEngine()
+	d, _ := browserTestDaemon(t, BrowserPolicyAsk, func() browserEngine { return fake })
+	d.verifyBrowserSigningForTests = func(_ string, _ qualifiedBrowserIdentity) error { return nil }
+	record := stagedStart(t, d, "ses_t")
+	// Seed a once grant for the site on this session's staged profile.
+	sel, _ := encodeBrowserSelector(record.ProfileID, v2SiteA)
+	seedV2Grant(t, d, sel, "once")
+
+	if _, _, cerr := d.navigateBrowser(context.Background(), record.ID, "ses_t", "https://a.example/"); cerr != nil {
+		t.Fatalf("navigate with once grant: %+v", cerr)
+	}
+	// The reservation was cleared when the operation returned: no TTL-only
+	// leftovers on the open session.
+	d.browser.mu.Lock()
+	reservation := d.browser.engines[record.ID].reservation
+	d.browser.mu.Unlock()
+	if reservation != nil {
+		t.Fatalf("reservation survived the completed navigation: %+v", reservation)
+	}
+	// One once grant = one API call: the second navigation has no live grant
+	// and no reservation, and fails closed.
+	if _, _, cerr := d.navigateBrowser(context.Background(), record.ID, "ses_t", "https://a.example/again"); cerr == nil || cerr.Category != "approval_required" {
+		t.Fatalf("second navigation after consumed once grant: %+v", cerr)
+	}
+}
+
+// TestReservationClearedAfterFailedNavigate proves a failed navigation also
+// drops the reservation (the whole session is torn down fail-closed).
+func TestReservationClearedAfterFailedNavigate(t *testing.T) {
+	fake := newFakeBrowserEngine()
+	fake.failNav = true
+	d, _ := browserTestDaemon(t, BrowserPolicyAsk, func() browserEngine { return fake })
+	d.verifyBrowserSigningForTests = func(_ string, _ qualifiedBrowserIdentity) error { return nil }
+	record := stagedStart(t, d, "ses_t")
+	sel, _ := encodeBrowserSelector(record.ProfileID, v2SiteA)
+	seedV2Grant(t, d, sel, "once")
+	if _, _, cerr := d.navigateBrowser(context.Background(), record.ID, "ses_t", "https://a.example/"); cerr == nil {
+		t.Fatal("failed navigation unexpectedly succeeded")
+	}
+	d.browser.mu.Lock()
+	_, live := d.browser.engines[record.ID]
+	d.browser.mu.Unlock()
+	if live {
+		t.Fatal("session still live after navigation failure")
+	}
+	// The once grant is spent and no reservation remains anywhere.
+	if d.browserGrantLive("ses_t", record.ProfileID, v2SiteA, true) {
+		t.Fatal("the once grant survived the failed navigation admission")
+	}
+}
+
+// --- Slice 2 security pass: qualified build is exactly the proven one ---
+
+// TestDefaultQualifiedBuildIsExactProvenBuild proves the default qualified
+// range is exactly the one proven build (CfT 154.0.8037.92 re-signed with
+// the production identity): the neighboring user-Chrome build 154.0.8037.98
+// and any other 154.x build are refused by the default configuration.
+func TestDefaultQualifiedBuildIsExactProvenBuild(t *testing.T) {
+	d := admitTestDaemon(t)
+	q := d.qualifiedBrowserIdentity()
+	if q.MinBuild != "154.0.8037.92" || q.MaxBuild != "154.0.8037.92" {
+		t.Fatalf("default qualified range = %s..%s, want exactly 154.0.8037.92..154.0.8037.92", q.MinBuild, q.MaxBuild)
+	}
+	qualified := []browserVersion{
+		{Product: "Chrome/154.0.8037.92", Protocol: "1.3"},
+	}
+	for _, v := range qualified {
+		if err := q.qualifies(v); err != nil {
+			t.Fatalf("proven build refused: %v (%v)", v, err)
+		}
+	}
+	refused := []browserVersion{
+		{Product: "Chrome/154.0.8037.98", Protocol: "1.3"}, // user Chrome build
+		{Product: "Chrome/154.0.8037.91", Protocol: "1.3"},
+		{Product: "Chrome/154.0.0.0", Protocol: "1.3"},
+		{Product: "Chrome/155.0.0.0", Protocol: "1.3"},
+	}
+	for _, v := range refused {
+		if err := q.qualifies(v); err == nil {
+			t.Fatalf("unproven build accepted by the default range: %v", v)
+		}
+	}
+}
+
+// TestBrowserBundleRootResolvesAppBundle proves the codesign target is the
+// complete .app bundle root (so --deep covers nested code), not merely the
+// main executable.
+func TestBrowserBundleRootResolvesAppBundle(t *testing.T) {
+	base := t.TempDir()
+	bundle := filepath.Join(base, "Chromium.app")
+	exe := filepath.Join(bundle, "Contents", "MacOS", "Chromium")
+	if err := os.MkdirAll(exe, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if got := browserBundleRoot(exe); got != bundle {
+		t.Fatalf("bundle root = %q, want %q", got, bundle)
+	}
+	// A bare executable with no .app ancestor is verified as itself.
+	plain := filepath.Join(base, "chromium")
+	if got := browserBundleRoot(plain); got != plain {
+		t.Fatalf("bare executable root = %q, want %q", got, plain)
+	}
+	// A nonexistent .app ancestor never matches (the walk only accepts an
+	// existing directory).
+	if got := browserBundleRoot(filepath.Join(base, "Missing.app", "Contents", "MacOS", "C")); got != filepath.Join(base, "Missing.app", "Contents", "MacOS", "C") {
+		t.Fatalf("a nonexistent .app ancestor became a bundle root: %q", got)
+	}
+}
+
+// TestVerifyBrowserCodeSigningRejectsPartialBundle proves the deep strict
+// bundle verification fails closed for a fake bundle whose main executable
+// is ad-hoc/self-signed and whose nested code is not coherently signed —
+// the partial-re-sign crash class the 81623a9 spike observed.
+func TestVerifyBrowserCodeSigningRejectsPartialBundle(t *testing.T) {
+	q := qualifiedBrowserIdentity{TeamID: "HXAV5ALQQG", Identifier: "com.codebridge.chromium",
+		Product: "Chrome", Protocol: "1.3"}
+	base := t.TempDir()
+	bundle := filepath.Join(base, "Chromium.app")
+	exeDir := filepath.Join(bundle, "Contents", "MacOS")
+	if err := os.MkdirAll(exeDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	exe := filepath.Join(exeDir, "Chromium")
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatalf("write exe: %v", err)
+	}
+	// Verifying the INNER executable must still reject the bundle: the
+	// target is resolved to the bundle root and the deep strict walk fails
+	// on the unsigned content.
+	if err := verifyBrowserCodeSigning(exe, q); err == nil {
+		t.Fatal("an unsigned fake bundle passed verification")
 	}
 }

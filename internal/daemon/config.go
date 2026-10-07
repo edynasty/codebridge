@@ -197,14 +197,17 @@ func DefaultConfig() Config {
 		// Qualified dedicated-browser identity defaults: the production-
 		// signed Chromium bundle contract resolved by the 2026-10-06 spike
 		// (commit 81623a9): Team HXAV5ALQQG, identifier com.codebridge.chromium,
-		// qualified Chromium 154 build range, CDP protocol 1.3, real login-
-		// keychain OSCrypt (mock keychain is a documented non-production
-		// fallback only).
+		// CDP protocol 1.3, real login-keychain OSCrypt (mock keychain is a
+		// documented non-production fallback only). The qualified build range
+		// starts at EXACTLY the one proven build — Chrome for Testing
+		// 154.0.8037.92 pinned and re-signed with the production identity —
+		// and widens only with new explicit evidence (each signed update
+		// requires requalification plus one new local Keychain approval).
 		BrowserTeamID:      "HXAV5ALQQG",
 		BrowserIdentifier:  "com.codebridge.chromium",
 		BrowserProduct:     "Chrome",
-		BrowserMinBuild:    "154.0.0.0",
-		BrowserMaxBuild:    "154.65535.65535.65535",
+		BrowserMinBuild:    "154.0.8037.92",
+		BrowserMaxBuild:    "154.0.8037.92",
 		BrowserProtocol:    "1.3",
 		BrowserOSCryptMode: "login_keychain",
 		PingCommand:        []string{"/usr/bin/printf", "codebridge-native-host"},
