@@ -53,6 +53,10 @@ type Daemon struct {
 	// newBrowserEngineForTests substitutes the engine constructor in tests.
 	// Production never sets it.
 	newBrowserEngineForTests func() browserEngine
+	// verifyBrowserSigningForTests substitutes the code-signing
+	// verification in tests. Production never sets it: every real launch
+	// runs codesign against the designated requirement.
+	verifyBrowserSigningForTests func(binary string, q qualifiedBrowserIdentity) error
 
 	errCh    chan error
 	errOnce  sync.Once

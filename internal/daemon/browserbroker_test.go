@@ -20,12 +20,18 @@ import (
 // transitions so broker tests can exercise allow/deny/redirect/popup paths
 // without a real Chrome. It records calls and answers from an in-memory page.
 type fakeBrowserEngine struct {
-	mu        sync.Mutex
-	launches  int
-	closes    int
-	profile   string
-	failNew   bool
-	failNav   bool
+	mu       sync.Mutex
+	launches int
+	closes   int
+	profile  string
+	failNew  bool
+	failNav  bool
+	// version is the Browser.getVersion answer; the default matches the
+	// qualified identity so broker tests exercise the happy path, and a
+	// mismatch proves fail-closed qualification.
+	version   string
+	protocol  string
+	failVer   bool
 	pages     map[string]string // cdp session id -> current url
 	titles    map[string]string
 	committed map[string]string // cdp session id -> canonical committed site
@@ -42,6 +48,8 @@ type fakeBrowserEngine struct {
 
 func newFakeBrowserEngine() *fakeBrowserEngine {
 	return &fakeBrowserEngine{
+		version:        "Chrome/154.0.8037.98",
+		protocol:       "1.3",
 		pages:          map[string]string{},
 		titles:         map[string]string{},
 		committed:      map[string]string{},
@@ -57,6 +65,16 @@ func (f *fakeBrowserEngine) Launch(_ context.Context, profileDir string, gate En
 	f.profile = profileDir
 	f.gate = gate
 	return nil
+}
+
+// Version answers Browser.getVersion from the configured product/protocol.
+func (f *fakeBrowserEngine) Version(_ context.Context) (string, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failVer {
+		return "", "", errors.New("fake: Browser.getVersion failed")
+	}
+	return f.version, f.protocol, nil
 }
 
 func (f *fakeBrowserEngine) NewPage(_ context.Context) (string, error) {
@@ -164,6 +182,11 @@ func browserTestDaemon(t *testing.T, policy BrowserPolicy, engine func() browser
 	// (documented limitation); the browser broker's guard branch is not under
 	// test here.
 	d.guardAllowForTests = true
+	// The per-launch codesign DR verification is a real macOS subprocess; the
+	// broker tests stub it so the deterministic engine path is under test.
+	// Dedicated identity tests (browseridentity_test.go) exercise the real
+	// verification fail-closed behavior.
+	d.verifyBrowserSigningForTests = func(_ string, _ qualifiedBrowserIdentity) error { return nil }
 	if engine != nil {
 		d.newBrowserEngineForTests = engine
 	}
@@ -174,9 +197,9 @@ func browserTestDaemon(t *testing.T, policy BrowserPolicy, engine func() browser
 // browser_start with approval_required and creates nothing.
 func TestBrowserStartPolicyAskFailsClosed(t *testing.T) {
 	d, _ := browserTestDaemon(t, BrowserPolicyAsk, func() browserEngine { return newFakeBrowserEngine() })
-	_, cerr := d.startBrowserSession(context.Background(), "ses_bt", string(CallerLocalMCP))
-	if cerr == nil || cerr.Category != "approval_required" || cerr.Reason != "policy_ask" {
-		t.Fatalf("ask policy: want approval_required/policy_ask, got %+v", cerr)
+	_, cerr := d.startBrowserSession(context.Background(), "ses_bt", string(CallerLocalMCP), "")
+	if cerr == nil || cerr.Category != "approval_required" || cerr.Reason != "site_not_granted" {
+		t.Fatalf("ask policy: want approval_required/site_not_granted, got %+v", cerr)
 	}
 	sessions, err := browserBrokerStore(d.Config().Store).ListBrowserSessions(true)
 	if err != nil {
@@ -194,7 +217,7 @@ func TestBrowserLifecycleHappyPath(t *testing.T) {
 	fake := newFakeBrowserEngine()
 	d, store := browserTestDaemon(t, BrowserPolicyAllow, func() browserEngine { return fake })
 
-	record, cerr := d.startBrowserSession(context.Background(), "ses_bt", string(CallerLocalMCP))
+	record, cerr := d.startBrowserSession(context.Background(), "ses_bt", string(CallerLocalMCP), "")
 	if cerr != nil {
 		t.Fatalf("startBrowserSession: %+v", cerr)
 	}
@@ -207,12 +230,13 @@ func TestBrowserLifecycleHappyPath(t *testing.T) {
 	if !strings.HasPrefix(record.ID, "bws_") {
 		t.Fatalf("session id prefix: %s", record.ID)
 	}
-	// The managed profile lives under the daemon data dir (F19 trust domain).
-	if !strings.HasPrefix(fake.profile, filepath.Join(d.Config().DataDir, "browser", "profiles", "bws_")) {
+	// The managed profile lives under the daemon data dir (F19 trust domain);
+	// Slice 2 profiles are bpr_ resources, not per-session bws_ dirs.
+	if !strings.HasPrefix(fake.profile, filepath.Join(d.Config().DataDir, "browser", "profiles", "bpr_")) {
 		t.Fatalf("profile dir outside the managed tree: %s", fake.profile)
 	}
 
-	title, _, cerr := d.navigateBrowser(context.Background(), record.ID, "https://example.test/")
+	title, _, cerr := d.navigateBrowser(context.Background(), record.ID, "ses_bt", "https://example.test/")
 	if cerr != nil {
 		t.Fatalf("navigateBrowser: %+v", cerr)
 	}
@@ -227,7 +251,7 @@ func TestBrowserLifecycleHappyPath(t *testing.T) {
 		t.Fatalf("page text: %q", text)
 	}
 
-	statusRecord, live, cerr := d.statusBrowser(record.ID)
+	statusRecord, live, cerr := d.statusBrowser(record.ID, "ses_bt")
 	if cerr != nil {
 		t.Fatalf("statusBrowser: %+v", cerr)
 	}
@@ -235,7 +259,7 @@ func TestBrowserLifecycleHappyPath(t *testing.T) {
 		t.Fatalf("status: %+v live=%t", statusRecord, live)
 	}
 
-	closed, cerr := d.stopBrowser(context.Background(), record.ID)
+	closed, cerr := d.stopBrowser(context.Background(), record.ID, "ses_bt")
 	if cerr != nil {
 		t.Fatalf("stopBrowser: %+v", cerr)
 	}
@@ -245,7 +269,7 @@ func TestBrowserLifecycleHappyPath(t *testing.T) {
 	if fake.closes != 1 {
 		t.Fatalf("engine closes: want 1, got %d", fake.closes)
 	}
-	if _, live, _ := d.statusBrowser(record.ID); live {
+	if _, live, _ := d.statusBrowser(record.ID, "ses_bt"); live {
 		t.Fatal("engine still live after stop")
 	}
 
@@ -275,7 +299,7 @@ func TestBrowserStartEngineFailureIsJournaled(t *testing.T) {
 	fake.failNew = true
 	d, store := browserTestDaemon(t, BrowserPolicyAllow, func() browserEngine { return fake })
 
-	_, cerr := d.startBrowserSession(context.Background(), "ses_bt", string(CallerLocalMCP))
+	_, cerr := d.startBrowserSession(context.Background(), "ses_bt", string(CallerLocalMCP), "")
 	if cerr == nil || cerr.Category != "unavailable" || cerr.Reason != "browser_page_failed" {
 		t.Fatalf("engine failure: want unavailable/browser_page_failed, got %+v", cerr)
 	}
@@ -302,27 +326,27 @@ func TestBrowserStartEngineFailureIsJournaled(t *testing.T) {
 // navigation in this first typed surface).
 func TestBrowserNavigateValidatesURL(t *testing.T) {
 	d, _ := browserTestDaemon(t, BrowserPolicyAllow, func() browserEngine { return newFakeBrowserEngine() })
-	record, cerr := d.startBrowserSession(context.Background(), "ses_bt", string(CallerLocalMCP))
+	record, cerr := d.startBrowserSession(context.Background(), "ses_bt", string(CallerLocalMCP), "")
 	if cerr != nil {
 		t.Fatalf("startBrowserSession: %+v", cerr)
 	}
 	for _, url := range []string{"file:///etc/passwd", "javascript:alert(1)", "ftp://example.test/", "noscheme", ""} {
-		if _, _, cerr := d.navigateBrowser(context.Background(), record.ID, url); cerr == nil || cerr.Category != "invalid_state" {
+		if _, _, cerr := d.navigateBrowser(context.Background(), record.ID, "ses_bt", url); cerr == nil || cerr.Category != "invalid_state" {
 			t.Fatalf("navigate %q: want invalid_state refusal, got %+v", url, cerr)
 		}
 	}
 	for _, url := range []string{"https://example.test/", "http://example.test/"} {
-		if _, _, cerr := d.navigateBrowser(context.Background(), record.ID, url); cerr != nil {
+		if _, _, cerr := d.navigateBrowser(context.Background(), record.ID, "ses_bt", url); cerr != nil {
 			t.Fatalf("navigate allowed %q: %+v", url, cerr)
 		}
 	}
 	// about:blank is admissible (internal, no identity): the navigation
 	// succeeds but no content surface is returned.
-	if _, _, cerr := d.navigateBrowser(context.Background(), record.ID, "about:blank"); cerr != nil {
+	if _, _, cerr := d.navigateBrowser(context.Background(), record.ID, "ses_bt", "about:blank"); cerr != nil {
 		t.Fatalf("navigate about:blank: %+v", cerr)
 	}
 	// Caller data: navigation is rejected at the site surface.
-	if _, _, cerr := d.navigateBrowser(context.Background(), record.ID, "data:text/html,hi"); cerr == nil || cerr.Category != "invalid_state" {
+	if _, _, cerr := d.navigateBrowser(context.Background(), record.ID, "ses_bt", "data:text/html,hi"); cerr == nil || cerr.Category != "invalid_state" {
 		t.Fatalf("navigate data: want invalid_state refusal, got %+v", cerr)
 	}
 }
@@ -331,7 +355,7 @@ func TestBrowserNavigateValidatesURL(t *testing.T) {
 // refusal.
 func TestBrowserNavigateUnknownSession(t *testing.T) {
 	d, _ := browserTestDaemon(t, BrowserPolicyAllow, func() browserEngine { return newFakeBrowserEngine() })
-	if _, _, cerr := d.navigateBrowser(context.Background(), "bws_missing", "https://example.test/"); cerr == nil || cerr.Reason != "unknown_session" {
+	if _, _, cerr := d.navigateBrowser(context.Background(), "bws_missing", "ses_bt", "https://example.test/"); cerr == nil || cerr.Reason != "unknown_session" {
 		t.Fatalf("unknown session: want unknown_session, got %+v", cerr)
 	}
 }
@@ -343,7 +367,7 @@ func TestBrowserToolsRegisteredOnlyWithStore(t *testing.T) {
 	if browserBrokerStore(d.Config().Store) != nil {
 		t.Fatal("store should be unwired")
 	}
-	if _, cerr := d.startBrowserSession(context.Background(), "ses_bt", string(CallerLocalMCP)); cerr == nil || cerr.Category != "unavailable" {
+	if _, cerr := d.startBrowserSession(context.Background(), "ses_bt", string(CallerLocalMCP), ""); cerr == nil || cerr.Category != "unavailable" {
 		t.Fatalf("unwired store: want unavailable, got %+v", cerr)
 	}
 }
@@ -356,7 +380,10 @@ func TestBrowserRecoveryOnStartup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runtime.Open: %v", err)
 	}
-	if _, err := seed.CreateBrowserSession(runtime.BrowserSession{ID: "bws_left", SessionID: "ses_bt", ProfilePath: "/tmp/p"}); err != nil {
+	if _, err := seed.CreateBrowserProfile(runtime.BrowserProfile{ID: "bpr_left", Kind: runtime.BrowserProfileEphemeral}); err != nil {
+		t.Fatalf("CreateBrowserProfile: %v", err)
+	}
+	if _, err := seed.CreateBrowserSession(runtime.BrowserSession{ID: "bws_left", SessionID: "ses_bt", ProfileID: "bpr_left"}); err != nil {
 		t.Fatalf("CreateBrowserSession: %v", err)
 	}
 	if _, err := seed.UpdateBrowserSessionEngine("bws_left", 999); err != nil {

@@ -17,6 +17,7 @@ const (
 	idProviderSession = "psn_"
 	idComputerSession = "cmp_"
 	idBrowserSession  = "bws_"
+	idBrowserProfile  = "bpr_"
 	idArtifact        = "art_"
 )
 
@@ -125,17 +126,24 @@ const (
 	ExecutionInteractive ExecutionChannel = "interactive"
 )
 
-// BrowserSessionState is the background browser session state machine. It
-// mirrors the ComputerSession lifecycle shape but is deliberately its own
-// machine: a browser session is not a leased desktop resource, so it has no
-// controller, no arbiter and no human hold.
+// BrowserSessionState is the background browser session state machine
+// (Phase 1.6 detailed design §9). It mirrors the ComputerSession lifecycle
+// shape but is deliberately its own machine: a browser session is not a
+// leased desktop resource, so it has no controller, no arbiter and no human
+// hold. `auth_required`, `login` and `closing` are nonterminal: the session
+// (and its exclusive profile ownership) survives an engine handoff; only
+// `closed` and `failed` are terminal, and a restart after them is a NEW bws
+// id — sessions are never resurrected.
 type BrowserSessionState string
 
 const (
-	BrowserStarting BrowserSessionState = "starting"
-	BrowserActive   BrowserSessionState = "active"
-	BrowserClosed   BrowserSessionState = "closed"
-	BrowserFailed   BrowserSessionState = "failed"
+	BrowserStarting     BrowserSessionState = "starting"
+	BrowserActive       BrowserSessionState = "active"
+	BrowserAuthRequired BrowserSessionState = "auth_required"
+	BrowserLogin        BrowserSessionState = "login"
+	BrowserClosing      BrowserSessionState = "closing"
+	BrowserClosed       BrowserSessionState = "closed"
+	BrowserFailed       BrowserSessionState = "failed"
 )
 
 // Terminal reports whether the state ends the browser session.
@@ -151,7 +159,46 @@ func (s BrowserSessionState) Terminal() bool {
 // valid reports whether the state is part of the browser state machine.
 func (s BrowserSessionState) valid() bool {
 	switch s {
-	case BrowserStarting, BrowserActive, BrowserClosed, BrowserFailed:
+	case BrowserStarting, BrowserActive, BrowserAuthRequired, BrowserLogin,
+		BrowserClosing, BrowserClosed, BrowserFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+// browserNonterminalStates is the SQL literal of the nonterminal set, used by
+// the ownership and recovery queries. It must stay in sync with Terminal().
+const browserNonterminalStates = "('starting', 'active', 'auth_required', 'login', 'closing')"
+
+// BrowserProfileKind distinguishes durable user-level identities from
+// per-session disposable profiles (design §8). A named profile is never
+// deleted by session lifecycle; an ephemeral profile is deleted on close and
+// on crash recovery via the same safe path.
+type BrowserProfileKind string
+
+const (
+	BrowserProfileEphemeral BrowserProfileKind = "ephemeral"
+	BrowserProfileNamed     BrowserProfileKind = "named"
+)
+
+func (k BrowserProfileKind) valid() bool {
+	return k == BrowserProfileEphemeral || k == BrowserProfileNamed
+}
+
+// BrowserProfileLifecycle is the profile resource state machine (design §9).
+type BrowserProfileLifecycle string
+
+const (
+	BrowserProfileReady       BrowserProfileLifecycle = "ready"
+	BrowserProfileDeleting    BrowserProfileLifecycle = "deleting"
+	BrowserProfileDeleted     BrowserProfileLifecycle = "deleted"
+	BrowserProfileUnavailable BrowserProfileLifecycle = "unavailable"
+)
+
+func (l BrowserProfileLifecycle) valid() bool {
+	switch l {
+	case BrowserProfileReady, BrowserProfileDeleting, BrowserProfileDeleted, BrowserProfileUnavailable:
 		return true
 	default:
 		return false
@@ -381,15 +428,46 @@ type ComputerSession struct {
 // BrowserSession is one managed background browser instance (architecture
 // §5.8, F19). It is not a ComputerSession: no controller, no arbiter, no
 // human hold — the browser never owns the desktop. The durable record exists
-// for visibility, recovery and journal correlation, not for authorization.
+// for visibility, recovery and journal correlation, not for authorization:
+// the id and its state are never authority; Policy grants are.
+//
+// Phase 1.6 Slice 2 binds each session to one BrowserProfile (design §8):
+// ProfileID is the exclusive profile reservation, Owner is the daemon-assigned
+// principal (uid + caller class + parent session), RunID is optional run
+// correlation, EngineEpoch survives engine handoffs and Reason carries a
+// stable transition code.
 type BrowserSession struct {
 	ID          string
 	SessionID   string
-	ProfilePath string
+	ProfileID   string
+	Owner       string
+	RunID       string
+	ProfilePath string // retired: kept only for legacy audit rows
 	State       BrowserSessionState
+	Reason      string
+	EngineEpoch int64
 	PID         int
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+}
+
+// BrowserProfile is a daemon-owned browser profile resource (design §8). The
+// id (bpr_, random 128 bits) and label are never authority: authorization
+// lives in Policy grants whose selectors name the profile plus a BrowserSite.
+// BrowserIdentity is the compact JSON identity (team id, identifier, qualified
+// build range, protocol) recorded at creation; every later launch of the
+// profile must present the same identity or fail closed. OSCryptMode records
+// the key mode the profile was created under.
+type BrowserProfile struct {
+	ID              string
+	Kind            BrowserProfileKind
+	Label           string
+	Lifecycle       BrowserProfileLifecycle
+	BrowserIdentity string
+	OSCryptMode     string
+	CreatedAt       time.Time
+	LastUsedAt      time.Time
+	UpdatedAt       time.Time
 }
 
 // Controller is who holds input for a ComputerSession.

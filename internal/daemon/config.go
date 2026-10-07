@@ -50,6 +50,13 @@ const (
 	EnvPhase0Harness                = "CODEBRIDGE_PHASE0_HARNESS"
 	EnvBrowserPolicy                = "CODEBRIDGE_BROWSER_POLICY"
 	EnvBrowserBinary                = "CODEBRIDGE_BROWSER_BINARY"
+	EnvBrowserTeamID                = "CODEBRIDGE_BROWSER_TEAM_ID"
+	EnvBrowserIdentifier            = "CODEBRIDGE_BROWSER_IDENTIFIER"
+	EnvBrowserProduct               = "CODEBRIDGE_BROWSER_PRODUCT"
+	EnvBrowserMinBuild              = "CODEBRIDGE_BROWSER_MIN_BUILD"
+	EnvBrowserMaxBuild              = "CODEBRIDGE_BROWSER_MAX_BUILD"
+	EnvBrowserProtocol              = "CODEBRIDGE_BROWSER_PROTOCOL"
+	EnvBrowserOSCryptMode           = "CODEBRIDGE_BROWSER_OSCRYPT_MODE"
 	// DefaultTunnelTokenEnv is the environment variable the daemon fills with
 	// the per-launch tunnel bearer secret for its tunnel-client child.
 	DefaultTunnelTokenEnv = "CODEBRIDGE_TUNNEL_TOKEN"
@@ -84,13 +91,27 @@ type Config struct {
 	// "ask" (default, fails closed until the approval presenter exists) or
 	// "allow" (explicit local opt-in; the local E2E path).
 	ComputerPolicy ComputerPolicy
-	// BrowserPolicy is the background browser gate (F19), following the
-	// computer pattern until Policy v2 exists: "ask" (default, fail closed)
-	// or "allow" (explicit local opt-in).
+	// BrowserPolicy is the background browser gate (F19). Under "ask" (the
+	// default) every operation needs a live Policy v2 grant (profile +
+	// BrowserSite selector); "allow" is the explicit local development
+	// opt-in whose wildcard covers ONLY explicitly ephemeral profiles —
+	// there is no allow bypass for named profiles (design §11).
 	BrowserPolicy BrowserPolicy
-	// BrowserBinary is the Chromium/Chrome executable the background engine
-	// launches (empty uses the default platform lookup).
+	// BrowserBinary is the dedicated qualified Chromium executable the
+	// background engine launches. The user's installed daily Chrome is
+	// never selected: empty fails closed at launch after the managed
+	// bundle location is checked (design §8, commit 81623a9).
 	BrowserBinary string
+	// Qualified dedicated-browser identity (design §8, §13.1). Every launch
+	// verifies the bundle's code-signing DR and Browser.getVersion product/
+	// protocol against this range, and every profile records it at creation.
+	BrowserTeamID      string
+	BrowserIdentifier  string
+	BrowserProduct     string
+	BrowserMinBuild    string
+	BrowserMaxBuild    string
+	BrowserProtocol    string
+	BrowserOSCryptMode string
 
 	// Phase0Debug enables fixed harness and same-process native diagnostics.
 	Phase0Debug bool
@@ -172,10 +193,24 @@ func DefaultConfig() Config {
 		ProtocolMinor:  hostipc.DefaultProtocolMinor,
 		ComputerPolicy: ComputerPolicyAsk,
 		BrowserPolicy:  BrowserPolicyAsk,
-		PingCommand:    []string{"/usr/bin/printf", "codebridge-native-host"},
-		SmokeTimeout:   10 * time.Second,
-		ProbeTimeout:   60 * time.Second,
-		ShutdownGrace:  5 * time.Second,
+		BrowserBinary:  "",
+		// Qualified dedicated-browser identity defaults: the production-
+		// signed Chromium bundle contract resolved by the 2026-10-06 spike
+		// (commit 81623a9): Team HXAV5ALQQG, identifier com.codebridge.chromium,
+		// qualified Chromium 154 build range, CDP protocol 1.3, real login-
+		// keychain OSCrypt (mock keychain is a documented non-production
+		// fallback only).
+		BrowserTeamID:      "HXAV5ALQQG",
+		BrowserIdentifier:  "com.codebridge.chromium",
+		BrowserProduct:     "Chrome",
+		BrowserMinBuild:    "154.0.0.0",
+		BrowserMaxBuild:    "154.65535.65535.65535",
+		BrowserProtocol:    "1.3",
+		BrowserOSCryptMode: "login_keychain",
+		PingCommand:        []string{"/usr/bin/printf", "codebridge-native-host"},
+		SmokeTimeout:       10 * time.Second,
+		ProbeTimeout:       60 * time.Second,
+		ShutdownGrace:      5 * time.Second,
 		Tunnel: TunnelConfig{
 			Enabled:           true,
 			Subcommand:        "run",
@@ -202,7 +237,14 @@ func (c *Config) RegisterFlags(fs *flag.FlagSet) {
 	fs.IntVar(&c.ProtocolMinor, "protocol-minor", c.ProtocolMinor, "Host IPC protocol minor version")
 	fs.StringVar((*string)(&c.ComputerPolicy), "computer-policy", string(c.ComputerPolicy), "Computer verb policy gate: ask (default, fail closed) or allow (explicit local opt-in)")
 	fs.StringVar((*string)(&c.BrowserPolicy), "browser-policy", string(c.BrowserPolicy), "Background browser policy gate: ask (default, fail closed) or allow (explicit local opt-in)")
-	fs.StringVar(&c.BrowserBinary, "browser-binary", c.BrowserBinary, "Chromium/Chrome executable for the background browser (empty uses the platform default)")
+	fs.StringVar(&c.BrowserBinary, "browser-binary", c.BrowserBinary, "dedicated qualified Chromium executable for the background browser (the user's installed daily Chrome is never used; empty checks the managed bundle location and otherwise fails closed)")
+	fs.StringVar(&c.BrowserTeamID, "browser-team-id", c.BrowserTeamID, "Team ID of the qualified dedicated Chromium bundle's signing identity")
+	fs.StringVar(&c.BrowserIdentifier, "browser-identifier", c.BrowserIdentifier, "bundle identifier of the qualified dedicated Chromium bundle")
+	fs.StringVar(&c.BrowserProduct, "browser-product", c.BrowserProduct, "product name Browser.getVersion must report (e.g. Chrome)")
+	fs.StringVar(&c.BrowserMinBuild, "browser-min-build", c.BrowserMinBuild, "lowest qualified build (inclusive) of the dedicated Chromium bundle")
+	fs.StringVar(&c.BrowserMaxBuild, "browser-max-build", c.BrowserMaxBuild, "highest qualified build (inclusive) of the dedicated Chromium bundle")
+	fs.StringVar(&c.BrowserProtocol, "browser-protocol", c.BrowserProtocol, "CDP protocol version Browser.getVersion must report")
+	fs.StringVar(&c.BrowserOSCryptMode, "browser-oscrypt-mode", c.BrowserOSCryptMode, "OSCrypt key mode of the managed profiles (login_keychain | mock_keychain; mock is a documented non-production fallback)")
 	fs.StringVar(&c.AppTeamID, "app-team-id", c.AppTeamID, "Apple Team ID required of an app-role peer (empty refuses the app role)")
 	fs.StringVar(&c.AppBundleID, "app-bundle-id", c.AppBundleID, "bundle identifier required of an app-role peer (empty refuses the app role)")
 	fs.BoolVar(&c.Tunnel.Enabled, "tunnel", c.Tunnel.Enabled, "supervise tunnel-client")
@@ -248,6 +290,13 @@ func (c *Config) ApplyEnv() {
 	setIf(&c.Phase0HarnessPath, EnvPhase0Harness)
 	setIf((*string)(&c.BrowserPolicy), EnvBrowserPolicy)
 	setIf(&c.BrowserBinary, EnvBrowserBinary)
+	setIf(&c.BrowserTeamID, EnvBrowserTeamID)
+	setIf(&c.BrowserIdentifier, EnvBrowserIdentifier)
+	setIf(&c.BrowserProduct, EnvBrowserProduct)
+	setIf(&c.BrowserMinBuild, EnvBrowserMinBuild)
+	setIf(&c.BrowserMaxBuild, EnvBrowserMaxBuild)
+	setIf(&c.BrowserProtocol, EnvBrowserProtocol)
+	setIf(&c.BrowserOSCryptMode, EnvBrowserOSCryptMode)
 	if v := os.Getenv(EnvDisableTunnel); v == "1" || strings.EqualFold(v, "true") {
 		c.Tunnel.Enabled = false
 	}
@@ -324,6 +373,32 @@ func (c *Config) Validate() error {
 	}
 	if c.BrowserPolicy != BrowserPolicyAsk && c.BrowserPolicy != BrowserPolicyAllow {
 		return fmt.Errorf("daemon: browser policy must be ask or allow, got %q", c.BrowserPolicy)
+	}
+	for label, v := range map[string]string{
+		"browser team id":    c.BrowserTeamID,
+		"browser identifier": c.BrowserIdentifier,
+		"browser product":    c.BrowserProduct,
+		"browser protocol":   c.BrowserProtocol,
+	} {
+		if strings.TrimSpace(v) == "" {
+			return fmt.Errorf("daemon: %s must not be empty (the qualified dedicated-browser identity is mandatory)", label)
+		}
+	}
+	for label, v := range map[string]string{
+		"browser min build": c.BrowserMinBuild,
+		"browser max build": c.BrowserMaxBuild,
+	} {
+		if _, err := parseBuildVersion(v); err != nil {
+			return fmt.Errorf("daemon: %s: %w", label, err)
+		}
+	}
+	if cmp, err := compareBuildVersions(c.BrowserMinBuild, c.BrowserMaxBuild); err != nil || cmp > 0 {
+		return fmt.Errorf("daemon: browser build range %s..%s is empty", c.BrowserMinBuild, c.BrowserMaxBuild)
+	}
+	switch c.BrowserOSCryptMode {
+	case "login_keychain", "mock_keychain":
+	default:
+		return fmt.Errorf("daemon: browser oscrypt mode must be login_keychain or mock_keychain, got %q", c.BrowserOSCryptMode)
 	}
 	if c.ProtocolMinor < 0 {
 		return errors.New("daemon: protocol minor must not be negative")

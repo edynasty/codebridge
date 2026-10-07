@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 )
 
@@ -184,50 +185,116 @@ type ComputerBrokerStore interface {
 }
 
 // BrowserBrokerStore is the optional durable port for the background browser
-// broker (architecture §5.8, F19). Separate from ComputerBrokerStore so a
-// store that lacks it makes the browser MCP tools answer unavailable instead
-// of faking persistence.
+// broker (architecture §5.8, F19; Phase 1.6 design §2/§8). Separate from
+// ComputerBrokerStore so a store that lacks it makes the browser MCP tools
+// answer unavailable instead of faking persistence.
 type BrowserBrokerStore interface {
 	// ResolveSession returns the parent Session, creating it open under the
 	// caller class when missing.
 	ResolveSession(id, callerClass string) error
-	// CreateBrowserSession records a new session (state starting) and
-	// journals browser.session.opened (channel background) atomically.
+	// SessionProject returns the session's project id ("" when none): the
+	// attenuation input for project-scoped browser grants.
+	SessionProject(sessionID string) (string, error)
+	// CreateBrowserProfile records a new profile (lifecycle ready) and
+	// journals browser.profile.created on the system stream atomically.
+	CreateBrowserProfile(spec BrowserProfileSpec) (BrowserProfileRecord, error)
+	// GetBrowserProfile returns one durable profile record.
+	GetBrowserProfile(id string) (BrowserProfileRecord, error)
+	// ListBrowserProfiles lists profiles; lifecycle "" lists all.
+	ListBrowserProfiles(lifecycle string) ([]BrowserProfileRecord, error)
+	// TransitionBrowserProfile applies a profile lifecycle transition
+	// (deleting/deleted/unavailable/ready) and journals it atomically.
+	TransitionBrowserProfile(id, lifecycle, reason string) (BrowserProfileRecord, error)
+	// CreateBrowserSession records a new session (state starting), atomically
+	// reserving its profile (one nonterminal owner), and journals
+	// browser.session.opened (channel background). ErrProfileBusy means
+	// another nonterminal session owns the profile.
 	CreateBrowserSession(spec BrowserSessionSpec) (BrowserSessionRecord, error)
 	// GetBrowserSession returns one durable session record.
 	// UpdateBrowserSessionEngine attaches the engine pid (state active) and
 	// journals browser.session.active.
 	GetBrowserSession(id string) (BrowserSessionRecord, error)
 	UpdateBrowserSessionEngine(id string, pid int) (BrowserSessionRecord, error)
-	// BrowserPageEvent journals one navigation (metadata only).
-	BrowserPageEvent(id, url, title string) error
+	// UpdateBrowserSessionState performs one nonterminal §9 transition and
+	// journals it atomically.
+	UpdateBrowserSessionState(id, state, reason string) (BrowserSessionRecord, error)
+	// BrowserPageEvent journals one navigation (canonical site only).
+	BrowserPageEvent(id, site string) error
 	// TransitionBrowserSession terminates the session (closed or failed) and
 	// journals; terminal sessions are sticky.
 	TransitionBrowserSession(id string, state string, reason string) (BrowserSessionRecord, error)
 	// RecoverBrowserSessionsOnStartup fails-closes every nonterminal session
-	// left by a previous daemon life.
+	// left by a previous daemon life and schedules owned ephemeral profiles
+	// for deletion.
 	RecoverBrowserSessionsOnStartup() (int, error)
 	// ListBrowserSessions lists sessions; nonterminalOnly matches the
 	// "what is running" view.
 	ListBrowserSessions(nonterminalOnly bool) ([]BrowserSessionRecord, error)
+	// LiveBrowserGrants returns the live grants matching any candidate
+	// selector (non-consuming revalidation).
+	LiveBrowserGrants(verb, sessionID, projectID string, selectors []string, at time.Time) ([]GrantRecord, error)
+	// ConsumeBrowserGrant atomically admits one operation against the
+	// candidate selectors, revoking a matched once grant.
+	ConsumeBrowserGrant(verb, sessionID, projectID string, selectors []string, at time.Time) (*GrantRecord, error)
+}
+
+// BrowserProfileSpec is the browser profile creation input on the daemon port.
+type BrowserProfileSpec struct {
+	ID              string
+	Kind            string // ephemeral | named
+	Label           string
+	BrowserIdentity string // compact JSON recorded at creation
+	OSCryptMode     string
+}
+
+// BrowserProfileRecord is the durable browser profile projection. It carries
+// no authorization state: the id is never authority.
+type BrowserProfileRecord struct {
+	ID              string
+	Kind            string
+	Label           string
+	Lifecycle       string
+	BrowserIdentity string
+	OSCryptMode     string
 }
 
 // BrowserSessionSpec is the browser broker's creation input on the daemon port.
 type BrowserSessionSpec struct {
-	ID          string
-	SessionID   string
-	ProfilePath string
+	ID        string
+	SessionID string
+	ProfileID string
+	Owner     string
+	RunID     string
 }
 
 // BrowserSessionRecord is the durable browser session projection exposed to
-// the broker and runtime.health. It carries no authorization state.
+// the broker and runtime.health. It carries no authorization state: neither
+// the id nor the state is authority; Policy grants are.
 type BrowserSessionRecord struct {
 	ID          string
 	SessionID   string
-	ProfilePath string
+	ProfileID   string
+	Owner       string
+	RunID       string
 	State       string
+	Reason      string
+	EngineEpoch int64
 	PID         int
 }
+
+// ErrBrowserProfileNotFound reports an unknown browser profile id. It is
+// the stable not-found sentinel across the store port (the runtime store
+// maps its own ErrNotFound onto it).
+var ErrBrowserProfileNotFound = errors.New("daemon: browser profile not found")
+
+// ErrBrowserProfileBusy is the stable refusal when another nonterminal
+// browser session owns the profile (design §8). It is never a store error:
+// no second engine is created.
+var ErrBrowserProfileBusy = errors.New("daemon: profile busy")
+
+// ErrBrowserProfileNotReady is the stable refusal when a profile's lifecycle
+// cannot serve a launch (deleting, deleted or unavailable).
+var ErrBrowserProfileNotReady = errors.New("daemon: browser profile is not ready")
 
 // browserBrokerStore returns s as a BrowserBrokerStore, or nil.
 func browserBrokerStore(s Store) BrowserBrokerStore {

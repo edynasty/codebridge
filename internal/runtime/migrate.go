@@ -2,13 +2,17 @@ package runtime
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
 	storev1 "github.com/edynasty/codebridge/schema/store/v1"
 	storev2 "github.com/edynasty/codebridge/schema/store/v2"
 	storev3 "github.com/edynasty/codebridge/schema/store/v3"
+	storev4 "github.com/edynasty/codebridge/schema/store/v4"
 )
 
 // migration is one forward-only step. apply receives a transaction already
@@ -28,6 +32,7 @@ var migrations = []migration{
 	{version: 1, apply: schemaV1},
 	{version: 2, apply: schemaV2},
 	{version: 3, apply: schemaV3},
+	{version: 4, apply: schemaV4},
 }
 
 func schemaV1(tx *sql.Tx) error {
@@ -49,6 +54,165 @@ func schemaV2(tx *sql.Tx) error {
 func schemaV3(tx *sql.Tx) error {
 	_, err := tx.Exec(storev3.SQL())
 	return err
+}
+
+// schemaV4 adds the Phase 1.6 browser profile/session lifecycle and Policy
+// v2 selector metadata on top of v3 (design §8, §11). The DDL (storev4)
+// rebuilds browser_sessions with profile_id/owner/run/reason/engine_epoch,
+// widens the state CHECK, adds browser_profiles and policy_meta and enforces
+// the one-nonterminal-owner partial unique index. This Go step then performs
+// the data cutover the DDL cannot express:
+//
+//   - every legacy nonterminal browser session is terminated (failed,
+//     reason daemon_restart): recovery is fail-closed, sessions are never
+//     resurrected;
+//   - a recognized legacy per-session profile directory (a bws_* basename
+//     under the managed root) becomes an ephemeral profile row in lifecycle
+//     deleting, linked to its sessions for audit and scheduled for the
+//     restart sweep — no old profile is silently promoted into durable
+//     identity; an unrecognized path stays NULL and is marked for local
+//     review, never recursively deleted;
+//   - legacy empty-selector or wildcard browser grants are revoked: they are
+//     never interpreted as all-site grants;
+//   - pending browser approvals are expired and journaled
+//     (policy.approval.expired), so the read model and the journal agree.
+func schemaV4(tx *sql.Tx) error {
+	if _, err := tx.Exec(storev4.SQL()); err != nil {
+		return err
+	}
+	now := ms(time.Now())
+	// 1. Terminate legacy nonterminal sessions. The copy kept their states;
+	//    the partial unique index would otherwise block the profile links.
+	if _, err := tx.Exec(`UPDATE browser_sessions SET state = 'failed', reason = 'daemon_restart',
+		pid = 0, updated_ms = ? WHERE state IN ('starting', 'active')`, now); err != nil {
+		return fmt.Errorf("v4 terminate legacy sessions: %w", err)
+	}
+	// 2. Recognized legacy per-session profile dirs become retiring
+	//    ephemeral profiles linked to their sessions for audit.
+	rows, err := tx.Query(`SELECT id, profile_path FROM browser_sessions WHERE profile_path <> ''`)
+	if err != nil {
+		return fmt.Errorf("v4 select legacy profiles: %w", err)
+	}
+	type legacyLink struct{ sessionID, profileID string }
+	var links []legacyLink
+	var unrecognized []string
+	for rows.Next() {
+		var sessionID, path string
+		if err := rows.Scan(&sessionID, &path); err != nil {
+			rows.Close()
+			return fmt.Errorf("v4 scan legacy profile: %w", err)
+		}
+		base := strings.TrimSpace(filepath.Base(strings.TrimRight(path, "/")))
+		if !isLegacyBrowserProfileID(base) {
+			unrecognized = append(unrecognized, sessionID)
+			continue
+		}
+		links = append(links, legacyLink{sessionID: sessionID, profileID: base})
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("v4 iterate legacy profiles: %w", err)
+	}
+	rows.Close()
+	for _, link := range links {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO browser_profiles
+			(id, kind, label, lifecycle, browser_identity, oscrypt_mode, created_ms, last_used_ms, updated_ms)
+			VALUES (?, 'ephemeral', '', 'deleting', '', '', ?, ?, ?)`,
+			link.profileID, now, now, now); err != nil {
+			return fmt.Errorf("v4 retire legacy profile %s: %w", link.profileID, err)
+		}
+		if _, err := tx.Exec(`UPDATE browser_sessions SET profile_id = ? WHERE id = ?`,
+			link.profileID, link.sessionID); err != nil {
+			return fmt.Errorf("v4 link legacy session %s: %w", link.sessionID, err)
+		}
+	}
+	// Quarantined for local review: session rows stay terminal with a
+	// reason; the unknown paths are never recursively deleted.
+	for _, sessionID := range unrecognized {
+		if _, err := tx.Exec(`UPDATE browser_sessions SET reason = 'legacy_profile_quarantined' WHERE id = ?`,
+			sessionID); err != nil {
+			return fmt.Errorf("v4 quarantine legacy session %s: %w", sessionID, err)
+		}
+	}
+	// 3. Retire legacy browser grants with an empty or wildcard selector:
+	//    they are never interpreted as all-site grants.
+	if _, err := tx.Exec(`UPDATE grants SET revoked_at = ? WHERE revoked_at = 0
+		AND verb LIKE 'browser.%' AND (selector = '' OR selector = '*')`, now); err != nil {
+		return fmt.Errorf("v4 retire legacy browser grants: %w", err)
+	}
+	// 4. Expire pending browser approvals and journal the expiry so the
+	//    pending read model and the journal agree.
+	pending, err := tx.Query(`SELECT id, session_id, project_id FROM approvals
+		WHERE verb LIKE 'browser.%' AND status = 'pending' ORDER BY requested_at, id`)
+	if err != nil {
+		return fmt.Errorf("v4 select pending browser approvals: %w", err)
+	}
+	type pendingApproval struct{ id, sessionID, projectID string }
+	var pendingList []pendingApproval
+	for pending.Next() {
+		var a pendingApproval
+		var sessionID, projectID sql.NullString
+		if err := pending.Scan(&a.id, &sessionID, &projectID); err != nil {
+			pending.Close()
+			return fmt.Errorf("v4 scan pending approval: %w", err)
+		}
+		a.sessionID, a.projectID = text(sessionID), text(projectID)
+		pendingList = append(pendingList, a)
+	}
+	if err := pending.Err(); err != nil {
+		pending.Close()
+		return fmt.Errorf("v4 iterate pending approvals: %w", err)
+	}
+	pending.Close()
+	t := &Tx{tx: tx}
+	for _, a := range pendingList {
+		if _, err := tx.Exec(`UPDATE approvals SET status = 'expired', decided_at = ? WHERE id = ?`,
+			now, a.id); err != nil {
+			return fmt.Errorf("v4 expire pending approval %s: %w", a.id, err)
+		}
+		stream := StreamSystem
+		if a.sessionID != "" {
+			stream = StreamSession(a.sessionID)
+		}
+		if _, err := t.AppendEvent(Event{
+			Stream:    stream,
+			At:        time.Now(),
+			SessionID: a.sessionID,
+			ProjectID: a.projectID,
+			Source:    SourcePolicy,
+			Kind:      EventApprovalExpired,
+			Payload:   `{"approval_id":` + quoteJSON(a.id) + `,"note":"expired: store migration v4"}`,
+		}); err != nil {
+			return fmt.Errorf("v4 journal approval expiry %s: %w", a.id, err)
+		}
+	}
+	return nil
+}
+
+// isLegacyBrowserProfileID reports whether base is a recognized legacy
+// per-session profile directory id: bws_ followed by exactly 24 lowercase hex
+// characters (the Slice 1 session id shape).
+func isLegacyBrowserProfileID(base string) bool {
+	const prefix = "bws_"
+	if !strings.HasPrefix(base, prefix) || len(base) != len(prefix)+24 {
+		return false
+	}
+	for _, r := range base[len(prefix):] {
+		if !strings.ContainsRune("0123456789abcdef", r) {
+			return false
+		}
+	}
+	return true
+}
+
+// quoteJSON renders s as a JSON string literal (best effort for migration
+// payloads; ids are already validated opaque tokens).
+func quoteJSON(s string) string {
+	b, err := json.Marshal(s)
+	if err != nil {
+		return `""`
+	}
+	return string(b)
 }
 
 // readVersion returns the ledger version, or 0 when the store has no ledger yet

@@ -55,7 +55,7 @@ func backupsOf(path string) []string {
 // migration runner refuses a list that does not reach SchemaVersion, so a test
 // that injects a v1 step must include every later step too.
 func syntheticMigrations(v1 func(*sql.Tx) error) []migration {
-	return []migration{{version: 1, apply: v1}, {version: 2, apply: schemaV2}, {version: 3, apply: schemaV3}}
+	return []migration{{version: 1, apply: v1}, {version: 2, apply: schemaV2}, {version: 3, apply: schemaV3}, {version: 4, apply: schemaV4}}
 }
 
 func TestMigrateBacksUpBeforeMigrating(t *testing.T) {

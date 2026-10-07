@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -45,8 +46,11 @@ func TestBrowserSessionLifecycleJournaledBackground(t *testing.T) {
 	s := openTemp(t)
 	seedGraph(t, s)
 
+	if _, err := s.CreateBrowserProfile(BrowserProfile{ID: "bpr_ch", Kind: BrowserProfileEphemeral}); err != nil {
+		t.Fatalf("CreateBrowserProfile: %v", err)
+	}
 	created, err := s.CreateBrowserSession(BrowserSession{
-		ID: "bws_ch", SessionID: "ses_t", ProfilePath: "/tmp/profile-ch",
+		ID: "bws_ch", SessionID: "ses_t", ProfileID: "bpr_ch",
 	})
 	if err != nil {
 		t.Fatalf("CreateBrowserSession: %v", err)
@@ -63,7 +67,7 @@ func TestBrowserSessionLifecycleJournaledBackground(t *testing.T) {
 		t.Fatalf("active record: %+v", active)
 	}
 
-	if err := s.BrowserPageEvent("bws_ch", "https://example.test/path", "Example Title"); err != nil {
+	if err := s.BrowserPageEvent("bws_ch", "https://example.com:443"); err != nil {
 		t.Fatalf("BrowserPageEvent: %v", err)
 	}
 
@@ -95,8 +99,8 @@ func TestBrowserSessionLifecycleJournaledBackground(t *testing.T) {
 		}
 	}
 	nav := events[2]
-	if !strings.Contains(nav.Payload, "example.test") || strings.Contains(nav.Payload, "Title") == false {
-		t.Fatalf("navigation payload missing url/title: %s", nav.Payload)
+	if !strings.Contains(nav.Payload, "example.com:443") || strings.Contains(nav.Payload, "Title") {
+		t.Fatalf("navigation payload must carry the canonical site and no title: %s", nav.Payload)
 	}
 }
 
@@ -106,7 +110,10 @@ func TestBrowserSessionTerminalSticky(t *testing.T) {
 	s := openTemp(t)
 	seedGraph(t, s)
 
-	if _, err := s.CreateBrowserSession(BrowserSession{ID: "bws_st", SessionID: "ses_t"}); err != nil {
+	if _, err := s.CreateBrowserProfile(BrowserProfile{ID: "bpr_st", Kind: BrowserProfileNamed}); err != nil {
+		t.Fatalf("CreateBrowserProfile: %v", err)
+	}
+	if _, err := s.CreateBrowserSession(BrowserSession{ID: "bws_st", SessionID: "ses_t", ProfileID: "bpr_st"}); err != nil {
 		t.Fatalf("CreateBrowserSession: %v", err)
 	}
 	if _, err := s.TransitionBrowserSession("bws_st", BrowserClosed, ""); err != nil {
@@ -134,8 +141,14 @@ func TestRecoverBrowserSessionsOnStartup(t *testing.T) {
 	s := openTemp(t)
 	seedGraph(t, s)
 
-	for _, id := range []string{"bws_r1", "bws_r2", "bws_r3"} {
-		if _, err := s.CreateBrowserSession(BrowserSession{ID: id, SessionID: "ses_t"}); err != nil {
+	for _, pid := range []string{"bpr_r1", "bpr_r2", "bpr_r3"} {
+		if _, err := s.CreateBrowserProfile(BrowserProfile{ID: pid, Kind: BrowserProfileEphemeral}); err != nil {
+			t.Fatalf("CreateBrowserProfile %s: %v", pid, err)
+		}
+	}
+	for i, id := range []string{"bws_r1", "bws_r2", "bws_r3"} {
+		profileID := fmt.Sprintf("bpr_r%d", i+1)
+		if _, err := s.CreateBrowserSession(BrowserSession{ID: id, SessionID: "ses_t", ProfileID: profileID}); err != nil {
 			t.Fatalf("CreateBrowserSession %s: %v", id, err)
 		}
 	}

@@ -16,13 +16,21 @@ import (
 // The background browser runs headless in the daemon's own process domain:
 // no Computer TCC, no arbiter, no visible desktop occupation. Its profile is
 // a distinct trust domain and file: URLs are refused.
+//
+// Slice 2: browser_start takes an optional profile_id (a named durable
+// identity, or an ephemeral id minted by an approval so a retry names a
+// stable resource); navigate/status/stop bind the caller's session_id and
+// answer session_not_owned for any other session — a browser session id is
+// never authority by itself (design §2, §5).
 
 type browserStartInput struct {
 	SessionID string `json:"session_id"`
+	ProfileID string `json:"profile_id,omitempty"`
 }
 
 type browserSessionOutput struct {
 	BrowserSessionID string               `json:"browser_session_id"`
+	ProfileID        string               `json:"profile_id"`
 	State            string               `json:"state"`
 	EngineLive       bool                 `json:"engine_live"`
 	PID              int                  `json:"pid,omitempty"`
@@ -34,6 +42,7 @@ type browserSessionOutput struct {
 
 type browserNavigateInput struct {
 	BrowserSessionID string `json:"browser_session_id"`
+	SessionID        string `json:"session_id"`
 	URL              string `json:"url"`
 	ReadText         bool   `json:"read_text"`
 }
@@ -48,10 +57,12 @@ type browserNavigateOutput struct {
 
 type browserStatusInput struct {
 	BrowserSessionID string `json:"browser_session_id"`
+	SessionID        string `json:"session_id"`
 }
 
 type browserStopInput struct {
 	BrowserSessionID string `json:"browser_session_id"`
+	SessionID        string `json:"session_id"`
 }
 
 // registerBrowserTools installs the background browser MCP tools.
@@ -68,10 +79,35 @@ func (d *Daemon) registerBrowserTools(s *mcp.Server, class CallerClass) {
 func browserRecordOutput(r BrowserSessionRecord, live bool) browserSessionOutput {
 	return browserSessionOutput{
 		BrowserSessionID: r.ID,
+		ProfileID:        r.ProfileID,
 		State:            r.State,
 		EngineLive:       live,
 		PID:              r.PID,
 	}
+}
+
+// browserStartGate runs the Policy v2 start admission for the minted or
+// referenced profile: under the ask policy with no live grant it durably
+// creates the approval request naming the stable profile id and returns the
+// gateOutcome carrying the required approval (the tool renders the
+// approval_required result with its token in _meta) without starting anything.
+func (d *Daemon) browserStartGate(sessionID, callerClass, profileID string, ephemeral bool) (gateOutcome, *browserError) {
+	if d.cfg.BrowserPolicy == BrowserPolicyAllow && ephemeral {
+		return gateOutcome{allow: true}, nil // dev wildcard, explicitly ephemeral profiles only
+	}
+	selector, err := encodeBrowserSelector(profileID, "")
+	if err != nil {
+		return gateOutcome{}, browserErr("invalid_state", "invalid_params", err.Error())
+	}
+	if d.approvals != nil && d.approvals.grantAvailable(verbBrowserBrowse, selector, sessionID) {
+		return gateOutcome{allow: true}, nil
+	}
+	gate := d.approvalGate(d.cfg.BrowserPolicy != BrowserPolicyAllow, verbBrowserBrowse, selector, sessionID, callerClass,
+		browserSelectorLabel(profileID, ""))
+	if gate.err != nil {
+		return gateOutcome{}, gate.err
+	}
+	return gate, nil
 }
 
 func (d *Daemon) registerBrowserStart(s *mcp.Server, class CallerClass) {
@@ -79,8 +115,8 @@ func (d *Daemon) registerBrowserStart(s *mcp.Server, class CallerClass) {
 		Name: "browser_start",
 		Description: "Start a managed headless background browser with its own dedicated profile " +
 			"(a trust domain separate from the user's daily browser; the user's sessions are never read, imported or attached). " +
-			"Returns a browser_session_id for browser_navigate. Executes on the background channel: it never touches the visible desktop. " +
-			"URL schemes allowed later: http, https, about, data.",
+			"Pass profile_id to reuse a named durable identity or the ephemeral id from a previous approval; omit it to mint a fresh ephemeral profile. " +
+			"Returns a browser_session_id for browser_navigate. Executes on the background channel: it never touches the visible desktop.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(true)},
 	}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in browserStartInput) (*mcp.CallToolResult, browserSessionOutput, error) {
@@ -97,13 +133,29 @@ func (d *Daemon) registerBrowserStart(s *mcp.Server, class CallerClass) {
 		if err := browserBrokerStore(d.cfg.Store).ResolveSession(sessionID, string(class)); err != nil {
 			return toolErrorResult[browserSessionOutput](browserErr("invalid_state", "invalid_params", err.Error()))
 		}
-		// The gate runs before any durable side effect: under the ask policy it
-		// passes through on a live grant, or creates the approval the human must
-		// decide and returns approval_required without starting anything.
-		gate := d.approvalGate(d.cfg.BrowserPolicy != BrowserPolicyAllow, verbBrowserBrowse, "", sessionID, string(class),
-			"start a managed background browser")
-		if gate.err != nil {
-			return toolErrorResult[browserSessionOutput](gate.err)
+		profileID := strings.TrimSpace(in.ProfileID)
+		// The start gate runs before any durable side effect: an ephemeral id
+		// is minted here so the approval names a stable resource and a retry
+		// with the same id matches (design §2).
+		if profileID == "" {
+			id, err := newBrowserProfileID()
+			if err != nil {
+				return toolErrorResult[browserSessionOutput](browserErr("unavailable", "internal", err.Error()))
+			}
+			profileID = id
+		} else if !validBrowserProfileID(profileID) {
+			return toolErrorResult[browserSessionOutput](browserErr("invalid_state", "invalid_params", "profile_id must be a bpr_ id"))
+		}
+		// Ephemeral-ness comes from the durable record: an absent id is a
+		// not-yet-staged ephemeral profile; a named profile is a durable
+		// user-level identity and never takes the dev wildcard bypass.
+		ephemeral, cerr := d.browserProfileEphemeral(profileID)
+		if cerr != nil {
+			return toolErrorResult[browserSessionOutput](cerr)
+		}
+		gate, gerr := d.browserStartGate(sessionID, string(class), profileID, ephemeral)
+		if gerr != nil {
+			return toolErrorResult[browserSessionOutput](gerr)
 		}
 		if gate.required != nil {
 			out := browserSessionOutput{
@@ -112,7 +164,7 @@ func (d *Daemon) registerBrowserStart(s *mcp.Server, class CallerClass) {
 			}
 			return approvalRequiredResult(out, *gate.required)
 		}
-		result, cerr := d.startBrowserSession(ctx, sessionID, string(class))
+		result, cerr := d.startBrowserSession(ctx, sessionID, string(class), profileID)
 		if cerr != nil {
 			return toolErrorResult[browserSessionOutput](cerr)
 		}
@@ -124,7 +176,9 @@ func (d *Daemon) registerBrowserNavigate(s *mcp.Server, _ CallerClass) {
 	tool := &mcp.Tool{
 		Name: "browser_navigate",
 		Description: "Navigate the managed background browser to an http(s) URL or internal about:blank (file/data/external schemes are refused; caller data: navigation is rejected) " +
-			"and return the page title only when the committed origin matches the admitted site. Redirects, popups and any other document transition are denied at the CDP pipe before the request continues; on an unsafe transition all page content is withheld and the session fails closed. The bounded text excerpt is gated the same way. Cookies persist inside this managed profile only.",
+			"and return the page title only when the committed origin matches the admitted site. Each navigation consumes its own browse grant (a once grant covers exactly this call); " +
+			"redirects, popups and any other document transition are denied at the CDP pipe before the request continues; on an unsafe transition all page content is withheld and the session fails closed. " +
+			"The bounded text excerpt is gated the same way. Cookies persist inside this managed profile only.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(true)},
 	}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in browserNavigateInput) (*mcp.CallToolResult, browserNavigateOutput, error) {
@@ -132,7 +186,7 @@ func (d *Daemon) registerBrowserNavigate(s *mcp.Server, _ CallerClass) {
 		if id == "" {
 			return toolErrorResult[browserNavigateOutput](browserErr("invalid_state", "invalid_params", "browser_session_id is required"))
 		}
-		title, _, cerr := d.navigateBrowser(ctx, id, in.URL)
+		title, _, cerr := d.navigateBrowser(ctx, id, strings.TrimSpace(in.SessionID), in.URL)
 		if cerr != nil {
 			return toolErrorResult[browserNavigateOutput](cerr)
 		}
@@ -154,11 +208,11 @@ func (d *Daemon) registerBrowserNavigate(s *mcp.Server, _ CallerClass) {
 func (d *Daemon) registerBrowserStatus(s *mcp.Server, _ CallerClass) {
 	tool := &mcp.Tool{
 		Name:        "browser_status",
-		Description: "Read the durable background browser session record and whether its engine is live.",
+		Description: "Read the durable background browser session record and whether its engine is live. The caller's session must own the browser session.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)},
 	}
 	mcp.AddTool(s, tool, func(_ context.Context, _ *mcp.CallToolRequest, in browserStatusInput) (*mcp.CallToolResult, browserSessionOutput, error) {
-		record, live, cerr := d.statusBrowser(strings.TrimSpace(in.BrowserSessionID))
+		record, live, cerr := d.statusBrowser(strings.TrimSpace(in.BrowserSessionID), strings.TrimSpace(in.SessionID))
 		if cerr != nil {
 			return toolErrorResult[browserSessionOutput](cerr)
 		}
@@ -169,11 +223,11 @@ func (d *Daemon) registerBrowserStatus(s *mcp.Server, _ CallerClass) {
 func (d *Daemon) registerBrowserStop(s *mcp.Server, _ CallerClass) {
 	tool := &mcp.Tool{
 		Name:        "browser_stop",
-		Description: "Stop the managed background browser engine and close the durable session (terminal; sessions are never resurrected).",
+		Description: "Stop the managed background browser engine and close the durable session (terminal; sessions are never resurrected). The caller's session must own the browser session; an ephemeral profile is deleted, a named profile stays.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), OpenWorldHint: new(false)},
 	}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in browserStopInput) (*mcp.CallToolResult, browserSessionOutput, error) {
-		record, cerr := d.stopBrowser(ctx, strings.TrimSpace(in.BrowserSessionID))
+		record, cerr := d.stopBrowser(ctx, strings.TrimSpace(in.BrowserSessionID), strings.TrimSpace(in.SessionID))
 		if cerr != nil {
 			return toolErrorResult[browserSessionOutput](cerr)
 		}

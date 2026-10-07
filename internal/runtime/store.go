@@ -24,7 +24,7 @@ import (
 // SchemaVersion is the schema version this binary reads and writes. A store
 // whose ledger is above it is refused before any write: migrations are
 // forward-only and a downgrade is unsupported (architecture §5.6).
-const SchemaVersion = 3
+const SchemaVersion = 4
 
 var (
 	// ErrNotFound is returned by a getter for an unknown id.

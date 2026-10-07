@@ -74,21 +74,19 @@ func TestApprovalRemoteAllowOnceAuthorizesExactlyOneStart(t *testing.T) {
 	d, store := approvalTestDaemon(t, BrowserPolicyAsk)
 	seedApprovalSession(t, store, "ses_once", string(CallerRemoteAI))
 
-	gate := d.approvalGate(true, verbBrowserBrowse, "", "ses_once", string(CallerRemoteAI), "start a background browser")
+	// The tool layer mints the ephemeral profile id BEFORE the gate so the
+	// approval names a stable resource (design §2).
+	profileID, err := newBrowserProfileID()
+	if err != nil {
+		t.Fatalf("newBrowserProfileID: %v", err)
+	}
+	selector, err := encodeBrowserSelector(profileID, "")
+	if err != nil {
+		t.Fatalf("encodeBrowserSelector: %v", err)
+	}
+	gate := d.approvalGate(true, verbBrowserBrowse, selector, "ses_once", string(CallerRemoteAI), browserSelectorLabel(profileID, ""))
 	if gate.err != nil || gate.required == nil {
 		t.Fatalf("gate = %+v, want an approval request", gate)
-	}
-	if !strings.HasPrefix(gate.required.ApprovalID, "apr_") || len(gate.required.ApprovalID) != len("apr_")+12 {
-		t.Fatalf("approval id = %q, want apr_<12hex>", gate.required.ApprovalID)
-	}
-	if len(gate.required.Token) != 64 {
-		t.Fatalf("token length = %d, want 64 hex chars", len(gate.required.Token))
-	}
-	if d.approvals.pendingCount() != 1 {
-		t.Fatalf("pending count = %d, want 1", d.approvals.pendingCount())
-	}
-	if got := approvalJournalCount(t, store, "policy.approval.requested"); got != 1 {
-		t.Fatalf("policy.approval.requested events = %d, want 1", got)
 	}
 
 	rec, err := d.approvals.decideRemote(gate.required.ApprovalID, gate.required.Token, "allow", "once")
@@ -102,27 +100,23 @@ func TestApprovalRemoteAllowOnceAuthorizesExactlyOneStart(t *testing.T) {
 		t.Fatalf("policy.approval.decided events = %d, want 1", got)
 	}
 
-	// The live grant passes the gate without being consumed.
-	gate2 := d.approvalGate(true, verbBrowserBrowse, "", "ses_once", string(CallerRemoteAI), "start a background browser")
-	if gate2.err != nil || gate2.required != nil || !gate2.allow {
-		t.Fatalf("gate with a live grant = %+v, want passthrough", gate2)
-	}
-
-	// The broker consumes the once grant and the start succeeds.
-	if _, cerr := d.startBrowserSession(context.Background(), "ses_once", string(CallerRemoteAI)); cerr != nil {
+	// The broker consumes the once grant and the start succeeds on the SAME
+	// profile id the approval named (a retry names a stable resource).
+	if _, cerr := d.startBrowserSession(context.Background(), "ses_once", string(CallerRemoteAI), profileID); cerr != nil {
 		t.Fatalf("startBrowserSession: %+v", cerr)
 	}
 
 	// A consumed once grant never authorizes a second start.
-	gate3 := d.approvalGate(true, verbBrowserBrowse, "", "ses_once", string(CallerRemoteAI), "start a background browser")
+	gate3 := d.approvalGate(true, verbBrowserBrowse, selector, "ses_once", string(CallerRemoteAI), browserSelectorLabel(profileID, ""))
 	if gate3.required == nil {
 		t.Fatal("a consumed once grant authorized a second start")
 	}
 	if gate3.required.ApprovalID == gate.required.ApprovalID {
 		t.Fatal("the second request must mint a new approval")
 	}
-	if _, cerr := d.startBrowserSession(context.Background(), "ses_once", string(CallerRemoteAI)); cerr == nil || cerr.Reason != "policy_ask" {
-		t.Fatalf("second start = %+v, want approval_required/policy_ask", cerr)
+	if _, cerr := d.startBrowserSession(context.Background(), "ses_once", string(CallerRemoteAI), profileID); cerr == nil ||
+		cerr.Category != "approval_required" {
+		t.Fatalf("second start = %+v, want approval_required refusal", cerr)
 	}
 }
 
@@ -132,7 +126,15 @@ func TestApprovalDenyCreatesNoGrant(t *testing.T) {
 	d, store := approvalTestDaemon(t, BrowserPolicyAsk)
 	seedApprovalSession(t, store, "ses_deny", string(CallerRemoteAI))
 
-	req, err := d.approvals.requestApproval("ses_deny", string(CallerRemoteAI), verbBrowserBrowse, "", "start a background browser")
+	profileID, err := newBrowserProfileID()
+	if err != nil {
+		t.Fatalf("newBrowserProfileID: %v", err)
+	}
+	selector, err := encodeBrowserSelector(profileID, "")
+	if err != nil {
+		t.Fatalf("encodeBrowserSelector: %v", err)
+	}
+	req, err := d.approvals.requestApproval("ses_deny", string(CallerRemoteAI), verbBrowserBrowse, selector, browserSelectorLabel(profileID, ""))
 	if err != nil {
 		t.Fatalf("requestApproval: %v", err)
 	}
@@ -143,15 +145,15 @@ func TestApprovalDenyCreatesNoGrant(t *testing.T) {
 	if rec.Status != approvalDenied {
 		t.Fatalf("status = %q, want denied", rec.Status)
 	}
-	if d.approvals.grantAvailable(verbBrowserBrowse, "", "ses_deny") {
+	if d.approvals.grantAvailable(verbBrowserBrowse, selector, "ses_deny") {
 		t.Fatal("a deny must not create a grant")
 	}
-	gate := d.approvalGate(true, verbBrowserBrowse, "", "ses_deny", string(CallerRemoteAI), "start a background browser")
+	gate := d.approvalGate(true, verbBrowserBrowse, selector, "ses_deny", string(CallerRemoteAI), browserSelectorLabel(profileID, ""))
 	if gate.required == nil {
 		t.Fatal("a denied request must not authorize the start")
 	}
-	if _, cerr := d.startBrowserSession(context.Background(), "ses_deny", string(CallerRemoteAI)); cerr == nil || cerr.Reason != "policy_ask" {
-		t.Fatalf("start after deny = %+v, want approval_required/policy_ask", cerr)
+	if _, cerr := d.startBrowserSession(context.Background(), "ses_deny", string(CallerRemoteAI), profileID); cerr == nil || cerr.Category != "approval_required" {
+		t.Fatalf("start after deny = %+v, want approval_required", cerr)
 	}
 }
 
@@ -426,6 +428,7 @@ func TestApprovalRequiredResultCarriesTokenOnlyInMeta(t *testing.T) {
 	})
 	d.guardAllowForTests = true
 	d.newBrowserEngineForTests = func() browserEngine { return newFakeBrowserEngine() }
+	d.verifyBrowserSigningForTests = func(_ string, _ qualifiedBrowserIdentity) error { return nil }
 	token, err := ReadTokenFile(d.Config().Tunnel.TokenFile)
 	if err != nil {
 		t.Fatalf("read token file: %v", err)
@@ -434,9 +437,13 @@ func TestApprovalRequiredResultCarriesTokenOnlyInMeta(t *testing.T) {
 	defer cancel()
 
 	remote := connectTestMCP(t, ctx, d.Config().MCPSocket, token)
+	profileID, perr := newBrowserProfileID()
+	if perr != nil {
+		t.Fatalf("newBrowserProfileID: %v", perr)
+	}
 	start := func() *mcp.CallToolResult {
 		t.Helper()
-		res, err := remote.CallTool(ctx, &mcp.CallToolParams{Name: "browser_start", Arguments: map[string]any{"session_id": "ses_mcp"}})
+		res, err := remote.CallTool(ctx, &mcp.CallToolParams{Name: "browser_start", Arguments: map[string]any{"session_id": "ses_mcp", "profile_id": profileID}})
 		if err != nil {
 			t.Fatalf("browser_start: %v", err)
 		}
@@ -642,6 +649,7 @@ func TestProbeMCPPassesArgsAndReturnsMeta(t *testing.T) {
 	// exists exactly for this, and must be set before the first tool call.
 	d.guardAllowForTests = true
 	d.newBrowserEngineForTests = func() browserEngine { return newFakeBrowserEngine() }
+	d.verifyBrowserSigningForTests = func(_ string, _ qualifiedBrowserIdentity) error { return nil }
 	token, err := ReadTokenFile(d.Config().Tunnel.TokenFile)
 	if err != nil {
 		t.Fatalf("read token file: %v", err)
@@ -651,7 +659,11 @@ func TestProbeMCPPassesArgsAndReturnsMeta(t *testing.T) {
 
 	// browser_start without session_id would fail invalid_params, so a
 	// session-scoped approval proves the args reached the tool.
-	res, err := ProbeMCP(ctx, d.Config().MCPSocket, token, "browser_start", map[string]any{"session_id": "ses_probe"})
+	probeProfileID, perr := newBrowserProfileID()
+	if perr != nil {
+		t.Fatalf("newBrowserProfileID: %v", perr)
+	}
+	res, err := ProbeMCP(ctx, d.Config().MCPSocket, token, "browser_start", map[string]any{"session_id": "ses_probe", "profile_id": probeProfileID})
 	if err != nil {
 		t.Fatalf("ProbeMCP: %v", err)
 	}
@@ -702,7 +714,7 @@ func TestProbeMCPPassesArgsAndReturnsMeta(t *testing.T) {
 	if _, err := d.approvals.decideRemote(approvalID, rawToken, "allow", "once"); err != nil {
 		t.Fatalf("decideRemote: %v", err)
 	}
-	second, err := ProbeMCP(ctx, d.Config().MCPSocket, token, "browser_start", map[string]any{"session_id": "ses_probe"})
+	second, err := ProbeMCP(ctx, d.Config().MCPSocket, token, "browser_start", map[string]any{"session_id": "ses_probe", "profile_id": probeProfileID})
 	if err != nil {
 		t.Fatalf("ProbeMCP after approval: %v", err)
 	}

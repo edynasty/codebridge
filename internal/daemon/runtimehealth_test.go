@@ -39,7 +39,10 @@ func TestRuntimeHealthChannelSummaries(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("CreateComputerSession: %v", err)
 	}
-	if _, err := seed.CreateBrowserSession(runtime.BrowserSession{ID: "bws_rh", SessionID: "ses_rh"}); err != nil {
+	if _, err := seed.CreateBrowserProfile(runtime.BrowserProfile{ID: "bpr_rh", Kind: runtime.BrowserProfileEphemeral}); err != nil {
+		t.Fatalf("CreateBrowserProfile: %v", err)
+	}
+	if _, err := seed.CreateBrowserSession(runtime.BrowserSession{ID: "bws_rh", SessionID: "ses_rh", ProfileID: "bpr_rh"}); err != nil {
 		t.Fatalf("CreateBrowserSession: %v", err)
 	}
 	if _, err := seed.UpdateBrowserSessionEngine("bws_rh", 4321); err != nil {
@@ -61,7 +64,7 @@ func TestRuntimeHealthChannelSummaries(t *testing.T) {
 		t.Fatalf("runtime.health: %v", herr)
 	}
 	out, ok := res.(runtimeHealthResult)
-	if !ok || !out.StoreWired || out.SchemaVersion != 3 {
+	if !ok || !out.StoreWired || out.SchemaVersion != 4 {
 		t.Fatalf("runtime.health base = %#v", res)
 	}
 	if len(out.ComputerSessions) != 1 {

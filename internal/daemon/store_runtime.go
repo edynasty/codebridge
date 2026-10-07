@@ -295,14 +295,78 @@ func verbsToStrings(verbs []runtime.Verb) []string {
 
 // --- Browser broker port ---
 
-// CreateBrowserSession adapts the daemon port onto runtime.
-func (a *runtimeStoreAdapter) CreateBrowserSession(spec BrowserSessionSpec) (BrowserSessionRecord, error) {
-	created, err := a.store.CreateBrowserSession(runtime.BrowserSession{
-		ID:          spec.ID,
-		SessionID:   spec.SessionID,
-		ProfilePath: spec.ProfilePath,
+// SessionProject adapts the project read model.
+func (a *runtimeStoreAdapter) SessionProject(sessionID string) (string, error) {
+	return a.store.SessionProject(sessionID)
+}
+
+// CreateBrowserProfile adapts the daemon port onto runtime.
+func (a *runtimeStoreAdapter) CreateBrowserProfile(spec BrowserProfileSpec) (BrowserProfileRecord, error) {
+	created, err := a.store.CreateBrowserProfile(runtime.BrowserProfile{
+		ID:              spec.ID,
+		Kind:            runtime.BrowserProfileKind(spec.Kind),
+		Label:           spec.Label,
+		BrowserIdentity: spec.BrowserIdentity,
+		OSCryptMode:     spec.OSCryptMode,
 	})
 	if err != nil {
+		return BrowserProfileRecord{}, err
+	}
+	return toBrowserProfileRecord(created), nil
+}
+
+// GetBrowserProfile adapts the read path.
+func (a *runtimeStoreAdapter) GetBrowserProfile(id string) (BrowserProfileRecord, error) {
+	p, err := a.store.GetBrowserProfile(id)
+	if err != nil {
+		if errors.Is(err, runtime.ErrNotFound) {
+			return BrowserProfileRecord{}, ErrBrowserProfileNotFound
+		}
+		return BrowserProfileRecord{}, err
+	}
+	return toBrowserProfileRecord(*p), nil
+}
+
+// ListBrowserProfiles adapts the listing.
+func (a *runtimeStoreAdapter) ListBrowserProfiles(lifecycle string) ([]BrowserProfileRecord, error) {
+	profiles, err := a.store.ListBrowserProfiles(runtime.BrowserProfileLifecycle(lifecycle))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]BrowserProfileRecord, 0, len(profiles))
+	for _, p := range profiles {
+		out = append(out, toBrowserProfileRecord(p))
+	}
+	return out, nil
+}
+
+// TransitionBrowserProfile adapts the lifecycle transition.
+func (a *runtimeStoreAdapter) TransitionBrowserProfile(id, lifecycle, reason string) (BrowserProfileRecord, error) {
+	p, err := a.store.TransitionBrowserProfile(id, runtime.BrowserProfileLifecycle(lifecycle), reason)
+	if err != nil {
+		return BrowserProfileRecord{}, err
+	}
+	return toBrowserProfileRecord(p), nil
+}
+
+// CreateBrowserSession adapts the daemon port onto runtime. The runtime
+// store's ErrProfileBusy/ErrProfileNotReady surface unchanged so the broker
+// can answer invalid_state/profile_busy without creating a second engine.
+func (a *runtimeStoreAdapter) CreateBrowserSession(spec BrowserSessionSpec) (BrowserSessionRecord, error) {
+	created, err := a.store.CreateBrowserSession(runtime.BrowserSession{
+		ID:        spec.ID,
+		SessionID: spec.SessionID,
+		ProfileID: spec.ProfileID,
+		Owner:     spec.Owner,
+		RunID:     spec.RunID,
+	})
+	if err != nil {
+		if errors.Is(err, runtime.ErrProfileBusy) {
+			return BrowserSessionRecord{}, ErrBrowserProfileBusy
+		}
+		if errors.Is(err, runtime.ErrProfileNotReady) {
+			return BrowserSessionRecord{}, ErrBrowserProfileNotReady
+		}
 		return BrowserSessionRecord{}, err
 	}
 	return toBrowserSessionRecord(created), nil
@@ -326,9 +390,18 @@ func (a *runtimeStoreAdapter) UpdateBrowserSessionEngine(id string, pid int) (Br
 	return toBrowserSessionRecord(b), nil
 }
 
-// BrowserPageEvent adapts the navigation journal append.
-func (a *runtimeStoreAdapter) BrowserPageEvent(id, url, title string) error {
-	return a.store.BrowserPageEvent(id, url, title)
+// UpdateBrowserSessionState adapts the nonterminal §9 transition.
+func (a *runtimeStoreAdapter) UpdateBrowserSessionState(id, state, reason string) (BrowserSessionRecord, error) {
+	b, err := a.store.UpdateBrowserSessionState(id, runtime.BrowserSessionState(state), reason)
+	if err != nil {
+		return BrowserSessionRecord{}, err
+	}
+	return toBrowserSessionRecord(b), nil
+}
+
+// BrowserPageEvent adapts the navigation journal append (canonical site).
+func (a *runtimeStoreAdapter) BrowserPageEvent(id, site string) error {
+	return a.store.BrowserPageEvent(id, site)
 }
 
 // TransitionBrowserSession adapts the terminal transition.
@@ -358,13 +431,50 @@ func (a *runtimeStoreAdapter) ListBrowserSessions(nonterminalOnly bool) ([]Brows
 	return out, nil
 }
 
+// LiveBrowserGrants adapts the non-consuming browser grant revalidation.
+func (a *runtimeStoreAdapter) LiveBrowserGrants(verb, sessionID, projectID string, selectors []string, at time.Time) ([]GrantRecord, error) {
+	grants, err := a.store.LiveBrowserGrants(runtime.Verb(verb), sessionID, projectID, selectors, at)
+	if err != nil {
+		return nil, err
+	}
+	return toGrantRecords(grants), nil
+}
+
+// ConsumeBrowserGrant adapts the atomic browser grant admission.
+func (a *runtimeStoreAdapter) ConsumeBrowserGrant(verb, sessionID, projectID string, selectors []string, at time.Time) (*GrantRecord, error) {
+	grant, err := a.store.ConsumeBrowserGrant(runtime.Verb(verb), sessionID, projectID, selectors, at)
+	if err != nil {
+		return nil, err
+	}
+	if grant == nil {
+		return nil, nil
+	}
+	rec := toGrantRecord(*grant)
+	return &rec, nil
+}
+
 func toBrowserSessionRecord(b runtime.BrowserSession) BrowserSessionRecord {
 	return BrowserSessionRecord{
 		ID:          b.ID,
 		SessionID:   b.SessionID,
-		ProfilePath: b.ProfilePath,
+		ProfileID:   b.ProfileID,
+		Owner:       b.Owner,
+		RunID:       b.RunID,
 		State:       string(b.State),
+		Reason:      b.Reason,
+		EngineEpoch: b.EngineEpoch,
 		PID:         b.PID,
+	}
+}
+
+func toBrowserProfileRecord(p runtime.BrowserProfile) BrowserProfileRecord {
+	return BrowserProfileRecord{
+		ID:              p.ID,
+		Kind:            string(p.Kind),
+		Label:           p.Label,
+		Lifecycle:       string(p.Lifecycle),
+		BrowserIdentity: p.BrowserIdentity,
+		OSCryptMode:     p.OSCryptMode,
 	}
 }
 

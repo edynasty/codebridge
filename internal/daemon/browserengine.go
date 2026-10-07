@@ -56,6 +56,11 @@ type browserEngine interface {
 	// Launch starts the browser with the given dedicated profile directory and
 	// the broker-supplied site gate used to decide paused Document requests.
 	Launch(ctx context.Context, profileDir string, gate EngineSiteGate) error
+	// Version returns the browser's product string and CDP protocol version
+	// as reported by Browser.getVersion (e.g. "Chrome/154.0.8037.98", "1.3").
+	// The broker qualifies it against the profile's recorded identity
+	// BEFORE any page exists (design §3.1, §8).
+	Version(ctx context.Context) (product, protocol string, err error)
 	// NewPage creates an about:blank target, attaches with flatten mode,
 	// installs the full guard set (Page/Network/Fetch, downloads/file-chooser
 	// denial, recursive Target auto-attach) and returns the CDP sessionId used
@@ -114,16 +119,18 @@ const browserRequestTimeout = 30 * time.Second
 // navigation.
 const browserReadinessDeadline = 20 * time.Second
 
-// defaultBrowserBinary returns the platform default Chromium/Chrome path. An
-// empty result means "no browser found" and fails closed at launch.
-func defaultBrowserBinary() string {
-	if runtime.GOOS != "darwin" {
+// managedBrowserBinary returns the dedicated CodeBridge-controlled Chromium
+// bundle location under the daemon data dir. The user's installed daily
+// Chrome is NEVER selected: the 2026-10-06 spike (commit 81623a9) closed the
+// contract on a dedicated production-signed bundle, not the auto-updating
+// user installation. An empty result fails closed at launch.
+func managedBrowserBinary(dataDir string) string {
+	if runtime.GOOS != "darwin" || dataDir == "" {
 		return ""
 	}
 	for _, candidate := range []string{
-		"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-		"/Applications/Chromium.app/Contents/MacOS/Chromium",
-		"/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+		filepath.Join(dataDir, "browser", "bundle", "Chromium.app", "Contents", "MacOS", "Chromium"),
+		filepath.Join(dataDir, "browser", "bundle", "CodeBridge Chromium.app", "Contents", "MacOS", "CodeBridge Chromium"),
 	} {
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
 			return candidate
@@ -225,11 +232,11 @@ func (b *cdpBrowser) Launch(ctx context.Context, profileDir string, gate EngineS
 	}
 	binary := b.binary
 	if binary == "" {
-		binary = defaultBrowserBinary()
-	}
-	if binary == "" {
 		b.mu.Unlock()
-		return errors.New("browser: no Chromium/Chrome binary found; configure -browser-binary")
+		// No silent platform default: the dedicated qualified bundle must be
+		// configured explicitly; the user's daily Chrome is never selected
+		// (design §8, commit 81623a9).
+		return errors.New("browser: no dedicated qualified Chromium configured; set -browser-binary or install the managed bundle")
 	}
 	if err := os.MkdirAll(profileDir, 0o700); err != nil {
 		b.mu.Unlock()
@@ -657,6 +664,31 @@ func (b *cdpBrowser) resumeTarget(ctx context.Context, sessionID string) error {
 		return fmt.Errorf("browser: runIfWaitingForDebugger: %w", err)
 	}
 	return nil
+}
+
+// Version returns the browser's product and CDP protocol version as reported
+// by Browser.getVersion (e.g. "Chrome/154.0.8037.98", "1.3"). The broker
+// qualifies this against the profile's recorded identity before any page
+// exists (design §3.1, §8).
+func (b *cdpBrowser) Version(ctx context.Context) (string, string, error) {
+	if err := b.checkFailed(); err != nil {
+		return "", "", err
+	}
+	raw, err := b.send(ctx, "Browser.getVersion", nil)
+	if err != nil {
+		return "", "", fmt.Errorf("Browser.getVersion: %w", err)
+	}
+	var version struct {
+		Product         string `json:"product"`
+		ProtocolVersion string `json:"protocolVersion"`
+	}
+	if err := json.Unmarshal(raw, &version); err != nil {
+		return "", "", fmt.Errorf("Browser.getVersion: parse: %w", err)
+	}
+	if strings.TrimSpace(version.Product) == "" || strings.TrimSpace(version.ProtocolVersion) == "" {
+		return "", "", fmt.Errorf("Browser.getVersion: empty product or protocol")
+	}
+	return version.Product, version.ProtocolVersion, nil
 }
 
 // NewPage creates an about:blank target and waits for the browser-level
@@ -1305,10 +1337,4 @@ func (b *cdpBrowser) PID() int {
 		return 0
 	}
 	return b.cmd.Process.Pid
-}
-
-// browserProfileDir returns the per-session managed profile directory under
-// the daemon data dir (F19: a distinct trust domain per session).
-func browserProfileDir(dataDir, id string) string {
-	return filepath.Join(dataDir, "browser", "profiles", id)
 }

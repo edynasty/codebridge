@@ -15,7 +15,7 @@ import (
 func browserGateDaemon(t *testing.T) (*Daemon, string) {
 	t.Helper()
 	d, _ := browserTestDaemon(t, BrowserPolicyAllow, func() browserEngine { return newFakeBrowserEngine() })
-	record, cerr := d.startBrowserSession(context.Background(), "ses_gate", string(CallerLocalMCP))
+	record, cerr := d.startBrowserSession(context.Background(), "ses_gate", string(CallerLocalMCP), "")
 	if cerr != nil {
 		t.Fatalf("startBrowserSession: %+v", cerr)
 	}
@@ -27,14 +27,14 @@ func browserGateDaemon(t *testing.T) (*Daemon, string) {
 // admitted site returns the title and keeps the session live.
 func TestOutputGateAdmittedNavigationReturnsTitle(t *testing.T) {
 	d, id := browserGateDaemon(t)
-	title, _, cerr := d.navigateBrowser(context.Background(), id, "https://example.test/doc")
+	title, _, cerr := d.navigateBrowser(context.Background(), id, "ses_gate", "https://example.test/doc")
 	if cerr != nil {
 		t.Fatalf("navigate: %+v", cerr)
 	}
 	if title != "Title of https://example.test/doc" {
 		t.Fatalf("title: %q", title)
 	}
-	if _, live, _ := d.statusBrowser(id); !live {
+	if _, live, _ := d.statusBrowser(id, "ses_gate"); !live {
 		t.Fatal("session not live after admitted navigation")
 	}
 	// Gated text read is allowed on the admitted page.
@@ -54,7 +54,7 @@ func TestOutputGateAdmittedNavigationReturnsTitle(t *testing.T) {
 func TestOutputGateWithholdsRedirectedCommit(t *testing.T) {
 	fake := newFakeBrowserEngine()
 	d, _ := browserTestDaemon(t, BrowserPolicyAllow, func() browserEngine { return fake })
-	record, cerr := d.startBrowserSession(context.Background(), "ses_gate", string(CallerLocalMCP))
+	record, cerr := d.startBrowserSession(context.Background(), "ses_gate", string(CallerLocalMCP), "")
 	if cerr != nil {
 		t.Fatalf("startBrowserSession: %+v", cerr)
 	}
@@ -63,7 +63,7 @@ func TestOutputGateWithholdsRedirectedCommit(t *testing.T) {
 	// at denied.test while the caller admitted granted.test.
 	fake.redirectTarget[fakeSessionFor(t, d, id)] = "https://denied.test/final"
 
-	title, _, cerr := d.navigateBrowser(context.Background(), id, "https://granted.test/entry")
+	title, _, cerr := d.navigateBrowser(context.Background(), id, "ses_gate", "https://granted.test/entry")
 	if cerr == nil {
 		t.Fatalf("redirected commit returned title %q with no error", title)
 	}
@@ -74,7 +74,7 @@ func TestOutputGateWithholdsRedirectedCommit(t *testing.T) {
 		t.Fatalf("title leaked across redirect: %q", title)
 	}
 	// Session is failed closed.
-	record, live, _ := d.statusBrowser(id)
+	record, live, _ := d.statusBrowser(id, "ses_gate")
 	if live {
 		t.Fatal("engine still live after unsafe transition")
 	}
@@ -93,19 +93,19 @@ func TestOutputGateWithholdsRedirectedCommit(t *testing.T) {
 func TestOutputGateBlocksUnadmittedSite(t *testing.T) {
 	fake := newFakeBrowserEngine()
 	d, _ := browserTestDaemon(t, BrowserPolicyAllow, func() browserEngine { return fake })
-	record, cerr := d.startBrowserSession(context.Background(), "ses_gate", string(CallerLocalMCP))
+	record, cerr := d.startBrowserSession(context.Background(), "ses_gate", string(CallerLocalMCP), "")
 	if cerr != nil {
 		t.Fatalf("startBrowserSession: %+v", cerr)
 	}
 	id := record.ID
 	// First navigation admits granted.test.
-	if _, _, cerr := d.navigateBrowser(context.Background(), id, "https://granted.test/"); cerr != nil {
+	if _, _, cerr := d.navigateBrowser(context.Background(), id, "ses_gate", "https://granted.test/"); cerr != nil {
 		t.Fatalf("admitted navigation: %+v", cerr)
 	}
 	// A second navigation to another site re-admits that site (the caller
 	// explicitly navigated there), so it must succeed — the site gate admits
 	// the caller's current destination only.
-	if _, _, cerr := d.navigateBrowser(context.Background(), id, "https://other.test/"); cerr != nil {
+	if _, _, cerr := d.navigateBrowser(context.Background(), id, "ses_gate", "https://other.test/"); cerr != nil {
 		t.Fatalf("second admitted navigation: %+v", cerr)
 	}
 	// The underlying fake must have received both navigations.
@@ -118,7 +118,7 @@ func TestOutputGateBlocksUnadmittedSite(t *testing.T) {
 // is admissible with no identity and returns no page content.
 func TestOutputGateAboutBlankHasNoContentSurface(t *testing.T) {
 	d, id := browserGateDaemon(t)
-	title, _, cerr := d.navigateBrowser(context.Background(), id, "about:blank")
+	title, _, cerr := d.navigateBrowser(context.Background(), id, "ses_gate", "about:blank")
 	if cerr != nil {
 		t.Fatalf("about:blank navigate: %+v", cerr)
 	}
@@ -129,7 +129,7 @@ func TestOutputGateAboutBlankHasNoContentSurface(t *testing.T) {
 	if _, cerr := d.readBrowserPageText(context.Background(), id, 0); cerr == nil || cerr.Reason != "no_content_surface" {
 		t.Fatalf("text on blank: %+v", cerr)
 	}
-	if _, live, _ := d.statusBrowser(id); !live {
+	if _, live, _ := d.statusBrowser(id, "ses_gate"); !live {
 		t.Fatal("session should stay live on blank")
 	}
 }
@@ -141,7 +141,7 @@ func TestOutputGateAboutBlankHasNoContentSurface(t *testing.T) {
 // engine-level matrix is TestEngineFetchPausedDenyGrantsContinue.
 func TestEngineSiteGateDeniesBeforeAdmission(t *testing.T) {
 	d, _ := browserTestDaemon(t, BrowserPolicyAllow, func() browserEngine { return newFakeBrowserEngine() })
-	record, cerr := d.startBrowserSession(context.Background(), "ses_gate", string(CallerLocalMCP))
+	record, cerr := d.startBrowserSession(context.Background(), "ses_gate", string(CallerLocalMCP), "")
 	if cerr != nil {
 		t.Fatalf("startBrowserSession: %+v", cerr)
 	}
@@ -175,14 +175,14 @@ func TestEngineSiteGateDeniesBeforeAdmission(t *testing.T) {
 func TestEngineSiteGatePerRequestVerification(t *testing.T) {
 	fake := newFakeBrowserEngine()
 	d, _ := browserTestDaemon(t, BrowserPolicyAllow, func() browserEngine { return fake })
-	record, cerr := d.startBrowserSession(context.Background(), "ses_gate", string(CallerLocalMCP))
+	record, cerr := d.startBrowserSession(context.Background(), "ses_gate", string(CallerLocalMCP), "")
 	if cerr != nil {
 		t.Fatalf("startBrowserSession: %+v", cerr)
 	}
 	// The caller admits granted.test: the injected gate now answers true for
 	// that site and false for everything else. Verify through the fake's
 	// navigation decisions.
-	if _, _, cerr := d.navigateBrowser(context.Background(), record.ID, "https://granted.test/"); cerr != nil {
+	if _, _, cerr := d.navigateBrowser(context.Background(), record.ID, "ses_gate", "https://granted.test/"); cerr != nil {
 		t.Fatalf("admitted navigation: %+v", cerr)
 	}
 	// A paused request to another site would be failed; the equivalent
