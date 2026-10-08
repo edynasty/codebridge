@@ -115,6 +115,13 @@ func (d *Daemon) actBrowser(ctx context.Context, in browserActInput) (browserRes
 	if open.pageID != in.PageID {
 		return browserResultOutput{}, browserErr("invalid_state", "unknown_page", "page is not part of this browser session")
 	}
+	// Operation lane (design §6): no two interaction operations admit or
+	// mutate this page concurrently; the whole-batch preflight, admission,
+	// dispatch and capture below are one serialized unit.
+	if cerr := d.browserLane(in.BrowserSessionID, open); cerr != nil {
+		return browserResultOutput{}, cerr
+	}
+	defer open.opMu.Unlock()
 	record, gerr := store.GetBrowserSession(in.BrowserSessionID)
 	if gerr != nil {
 		return browserResultOutput{}, browserErr("unavailable", "internal", gerr.Error())
@@ -154,7 +161,12 @@ func (d *Daemon) actBrowser(ctx context.Context, in browserActInput) (browserRes
 		// An ordinary fill citing a password field is refused before any
 		// write AND routes the session to auth_required (§9, A06).
 		if cerr.Reason == "password_field" {
-			d.transitionAuthRequired(store, in.BrowserSessionID, open, "password_input_refused")
+			// Fail closed: if the auth_required transition cannot be
+			// recorded the session was hard-closed inside the transition;
+			// surface that instead of pretending the session merely waits.
+			if terr := d.transitionAuthRequired(store, in.BrowserSessionID, open, "password_input_refused"); terr != nil {
+				return browserResultOutput{}, terr
+			}
 			return browserResultOutput{}, browserErr("invalid_state", "auth_required",
 				"ordinary fill never writes password fields; the browser session now waits for local login")
 		}
@@ -183,10 +195,14 @@ func (d *Daemon) actBrowser(ctx context.Context, in browserActInput) (browserRes
 			d.setBrowserReservation(in.BrowserSessionID, admission.consumed.ID, open.admittedSite, time.Now().Add(deadline))
 		}
 	}
-	// Admission: mint the operation id, journal every action started, and
-	// consume the cited observation + invalidate every live observation of
-	// the page (§4). After this point failures are Result errors, never
-	// bare refusals.
+	// Admission: mint the operation id and consume the cited observation +
+	// invalidate every live observation of the page (§4). After this point
+	// failures are Result errors, never bare refusals. Each action's
+	// browser.action "started" event is written immediately before ITS OWN
+	// possible effect dispatch — never pre-written for the batch — so a
+	// transition after action N leaves the suffix N+1… without started
+	// events, and crash recovery can never read a never-dispatched suffix
+	// as unknown (design §10).
 	operationID, oerr := newBrowserOpaqueID("bop_")
 	if oerr != nil {
 		d.clearBrowserReservation(in.BrowserSessionID)
@@ -198,15 +214,6 @@ func (d *Daemon) actBrowser(ctx context.Context, in browserActInput) (browserRes
 	}
 	open.observation = nil
 	d.browser.mu.Unlock()
-	// Journal failure BEFORE dispatch prevents effects (design §10).
-	for i, action := range in.Actions {
-		if jerr := store.BrowserOperationEvent(in.BrowserSessionID, operationID, action.Kind, obs.id, open.admittedSite, "started", i, nil); jerr != nil {
-			d.clearBrowserReservation(in.BrowserSessionID)
-			d.log.Error("browser action start could not be journaled", "browser_session_id", in.BrowserSessionID, "error", jerr.Error())
-			return browserResultOutput{}, browserErr("unavailable", "journal_unavailable",
-				"the operation could not be journaled before dispatch; no effects were attempted")
-		}
-	}
 	deadline := browserActDeadline
 	if in.DeadlineMS > 0 {
 		deadline = time.Duration(in.DeadlineMS) * time.Millisecond
@@ -255,6 +262,16 @@ func (d *Daemon) actBrowser(ctx context.Context, in browserActInput) (browserRes
 			opErr = &browserOperationError{Category: "invalid_state", Reason: "session_state", ActionIndex: &i, Dispatch: "none", Retry: "fresh_observation"}
 			continue
 		}
+		// Journal "started" immediately before this action's possible effect
+		// dispatch. If it cannot be persisted, dispatch nothing (design §10):
+		// an unjournaled action must never run.
+		if jerr := store.BrowserOperationEvent(in.BrowserSessionID, operationID, action.Kind, obs.id, open.admittedSite, "started", i, nil); jerr != nil {
+			d.log.Error("browser action start could not be journaled", "browser_session_id", in.BrowserSessionID, "error", jerr.Error())
+			results[i] = browserActionResult{Index: i, Status: "skipped", Effects: []string{}}
+			stopReason = "journal_pre"
+			opErr = &browserOperationError{Category: "unavailable", Reason: "journal_unavailable", ActionIndex: &i, Dispatch: "none", Retry: "none"}
+			continue
+		}
 		status, effects, aerr := d.dispatchAction(ctx, open, obs, action)
 		results[i] = browserActionResult{Index: i, Status: status, Effects: effectCodes(effects)}
 		switch {
@@ -288,8 +305,11 @@ func (d *Daemon) actBrowser(ctx context.Context, in browserActInput) (browserRes
 			}
 		case errors.Is(aerr, errEnginePasswordField):
 			results[i].Status = "refused"
-			d.transitionAuthRequired(store, in.BrowserSessionID, open, "password_input_refused")
-			opErr = &browserOperationError{Category: "invalid_state", Reason: "auth_required", ActionIndex: &i, Dispatch: "none", Retry: "human"}
+			if terr := d.transitionAuthRequired(store, in.BrowserSessionID, open, "password_input_refused"); terr != nil {
+				opErr = &browserOperationError{Category: terr.Category, Reason: terr.Reason, ActionIndex: &i, Dispatch: "none", Retry: "new_session"}
+			} else {
+				opErr = &browserOperationError{Category: "invalid_state", Reason: "auth_required", ActionIndex: &i, Dispatch: "none", Retry: "human"}
+			}
 			stopReason = "auth"
 		default:
 			// A refusal is a Result outcome, not a journal execution event:
@@ -310,7 +330,9 @@ func (d *Daemon) actBrowser(ctx context.Context, in browserActInput) (browserRes
 	}
 	// HTTP auth observed at any point during the batch is an auth boundary.
 	if open.engine.HTTPAuthSeen(open.session) {
-		d.transitionAuthRequired(store, in.BrowserSessionID, open, "http_auth")
+		if terr := d.transitionAuthRequired(store, in.BrowserSessionID, open, "http_auth"); terr != nil && opErr == nil {
+			opErr = &browserOperationError{Category: terr.Category, Reason: terr.Reason, Dispatch: "none", Retry: "new_session"}
+		}
 		stopReason = "auth"
 	}
 	// Optional terminal wait (≤3 s within the batch deadline).
@@ -573,16 +595,27 @@ func retryForActionError(err error) string {
 	}
 }
 
-// transitionAuthRequired moves the durable session to auth_required (§9)
-// and drops the live observation: no caller observe/act/navigate while
-// waiting. status/stop stay available.
-func (d *Daemon) transitionAuthRequired(store BrowserBrokerStore, browserSessionID string, open *browserSessionOpen, reason string) {
+// transitionAuthRequired durably moves the session to auth_required (§9) and
+// drops the live observation: no caller observe/act/navigate while waiting.
+// status/stop stay available.
+//
+// Fail closed: if auth_required cannot be durably recorded, the session must
+// NOT stay usable as apparently active — it is hard-closed (engine down,
+// terminal failed record) so no later operation can be admitted on a state
+// the daemon could not commit (§10: state and event commit together; a
+// session whose security transition cannot be recorded loses capability).
+func (d *Daemon) transitionAuthRequired(store BrowserBrokerStore, browserSessionID string, open *browserSessionOpen, reason string) *browserError {
 	d.browser.mu.Lock()
 	open.observation = nil
 	d.browser.mu.Unlock()
 	if _, err := store.UpdateBrowserSessionState(browserSessionID, "auth_required", reason); err != nil {
-		d.log.Error("browser auth_required transition could not be journaled", "browser_session_id", browserSessionID, "error", err.Error())
+		d.log.Error("browser auth_required transition could not be journaled; failing the session closed",
+			"browser_session_id", browserSessionID, "error", err.Error())
+		d.hardCloseBrowserSession(context.Background(), browserSessionID, "auth_required_journal_failed")
+		return browserErr("unavailable", "journal_unavailable",
+			"the auth_required transition could not be recorded; the browser session was failed closed")
 	}
+	return nil
 }
 
 // runTerminalWait applies the optional terminal wait inside the batch
@@ -661,7 +694,7 @@ func (d *Daemon) finishBrowserResult(ctx context.Context, store BrowserBrokerSto
 	// A fresh observation becomes live only when the page is stable, the
 	// gates permit output and the session is still actionable (§4/§5).
 	if stopReason == "transition" || stopReason == "unknown" || stopReason == "auth" ||
-		stopReason == "journal" || stopReason == "grant" {
+		stopReason == "journal" || stopReason == "journal_pre" || stopReason == "grant" {
 		switch {
 		case out.State == "auth_required":
 			out.ObservationUnavailable = "auth"
@@ -718,7 +751,15 @@ func (d *Daemon) browserAuthRequiredCaller(browserSessionID, sessionID, pageID s
 	if pageID != "" && open.pageID != pageID {
 		return browserSessionOutput{}, browserErr("invalid_state", "unknown_page", "page is not part of this browser session")
 	}
-	d.transitionAuthRequired(store, browserSessionID, open, "caller_declared")
+	// Operation lane: the declaration mutates session state and must never
+	// interleave with an in-flight interaction operation's dispatches.
+	if cerr := d.browserLane(browserSessionID, open); cerr != nil {
+		return browserSessionOutput{}, cerr
+	}
+	defer open.opMu.Unlock()
+	if terr := d.transitionAuthRequired(store, browserSessionID, open, "caller_declared"); terr != nil {
+		return browserSessionOutput{}, terr
+	}
 	record, gerr := store.GetBrowserSession(browserSessionID)
 	if gerr != nil {
 		return browserSessionOutput{}, browserErr("unavailable", "internal", gerr.Error())

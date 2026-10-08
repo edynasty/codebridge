@@ -71,6 +71,13 @@ type fakeBrowserEngine struct {
 	epoch int64
 	// deniedSet records scripted denied Document sites per page session.
 	deniedSet map[string]map[string]bool
+	// clickHook, when set, runs inside ClickNode AFTER dispatch bookkeeping
+	// and with f.mu released; concurrency tests use it to hold the broker
+	// operation lane mid-action.
+	clickHook func()
+	// order records the engine-level operation order (navigate/click) for
+	// lane serialization assertions.
+	order []string
 }
 
 func newFakeBrowserEngine() *fakeBrowserEngine {
@@ -140,6 +147,7 @@ func (f *fakeBrowserEngine) NewPage(_ context.Context) (string, error) {
 func (f *fakeBrowserEngine) Navigate(_ context.Context, session, url string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.order = append(f.order, "navigate")
 	if f.failNav {
 		return "", errors.New("fake: navigation failed")
 	}

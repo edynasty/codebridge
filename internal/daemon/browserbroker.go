@@ -64,6 +64,18 @@ type browserSessionOpen struct {
 	// mutex). It is set at admission and cleared when the operation returns
 	// or fails — never TTL-only.
 	reservation *browserGrantReservation
+	// opMu is the per-BrowserSession operation lane (design §6: serialize
+	// operations per BrowserSession, not globally). Every caller-driven
+	// interaction operation — observe, act, navigate, auth declaration —
+	// holds this lane for its whole admission+dispatch+capture sequence, so
+	// two operations can never concurrently admit or mutate the same page,
+	// observation, admittedSite or reservation. Interruption semantics:
+	// stop takes the lane to terminate the session cleanly; login/revocation
+	// and engine failure invalidate in-flight work through the gate/engine
+	// without waiting for the lane. Lock order is always opMu -> broker mu;
+	// nothing takes the broker mu before opMu, and hardCloseBrowserSession
+	// (called from inside the lane) must never take it.
+	opMu sync.Mutex
 }
 
 // browserGrantReservation is the broker's in-memory once-grant reservation:
@@ -262,7 +274,12 @@ func (d *Daemon) startBrowserSession(ctx context.Context, sessionID, callerClass
 			// at the pipe; the output gate still covers non-network paths.
 			return false
 		}
-		if open.admittedSite == "" || site != open.admittedSite {
+		// admittedSite is written by navigate under the broker mutex; this
+		// gate runs on the engine control loop, so read it the same way.
+		d.browser.mu.Lock()
+		admitted := open.admittedSite
+		d.browser.mu.Unlock()
+		if admitted == "" || site != admitted {
 			return false
 		}
 		return d.browserGrantLive(sessionID, profileID, site, ephemeral) ||
@@ -431,6 +448,13 @@ func (d *Daemon) navigateBrowser(ctx context.Context, browserSessionID, sessionI
 	if sessionID == "" || open.sessionID != sessionID {
 		return browserResultOutput{}, browserErr("permission_denied", "session_not_owned", "browser session is owned by another session")
 	}
+	// Operation lane (design §6): serialize this navigation against any
+	// other interaction operation on the same BrowserSession. Held for the
+	// whole admission+dispatch+capture sequence.
+	if cerr := d.browserLane(browserSessionID, open); cerr != nil {
+		return browserResultOutput{}, cerr
+	}
+	defer open.opMu.Unlock()
 	if record, gerr := store.GetBrowserSession(browserSessionID); gerr == nil && record.State == "auth_required" {
 		return browserResultOutput{}, browserErr("invalid_state", "auth_required", "browser session is waiting for local login; browser_status and browser_stop remain available")
 	}
@@ -478,11 +502,14 @@ func (d *Daemon) navigateBrowser(ctx context.Context, browserSessionID, sessionI
 		return browserResultOutput{}, browserErr("unavailable", "journal_unavailable",
 			"the navigation could not be journaled before dispatch; no effects were attempted")
 	}
-	// Admit the destination on the output gate and the engine site gate before
-	// issuing Page.navigate. The engine gate reads open.admittedSite under the
-	// open.gate mutex; set it atomically with the admission.
+	// Admit the destination on the output gate and the engine site gate
+	// before issuing Page.navigate. admittedSite is written under the broker
+	// mutex because the engine site gate reads it from the control loop;
+	// lane-held readers (act/observe) are serialized by opMu.
 	open.gate.admitNavigation(admittedSite)
+	d.browser.mu.Lock()
 	open.admittedSite = admittedSite
+	d.browser.mu.Unlock()
 
 	navCtx, cancel := context.WithTimeout(ctx, browserReadinessDeadline+browserRequestTimeout)
 	defer cancel()
@@ -627,6 +654,11 @@ func (d *Daemon) stopBrowser(ctx context.Context, browserSessionID, sessionID st
 	delete(d.browser.engines, id)
 	d.browser.mu.Unlock()
 	if live {
+		// Take the operation lane before teardown: stop terminates the
+		// session but never races an in-flight interaction dispatch; the
+		// lane holder finishes (or fails against the closing engine) first.
+		open.opMu.Lock()
+		defer open.opMu.Unlock()
 		closeCtx, cancel := context.WithTimeout(ctx, browserRequestTimeout)
 		if err := open.engine.Close(closeCtx); err != nil {
 			d.log.Warn("browser engine close failed", "browser_session_id", id, "error", err.Error())
@@ -641,6 +673,23 @@ func (d *Daemon) stopBrowser(ctx context.Context, browserSessionID, sessionID st
 		d.deleteBrowserProfile(open.profileID, "session_closed")
 	}
 	return record, nil
+}
+
+// browserLane acquires the BrowserSession's operation lane (design §6:
+// serialize operations per BrowserSession) and revalidates that the entry is
+// still the live one — stop may have removed and closed it while the caller
+// waited for the lane. On success the CALLER owns open.opMu and must release
+// it (defer open.opMu.Unlock()); on failure the lane is already released.
+func (d *Daemon) browserLane(browserSessionID string, open *browserSessionOpen) *browserError {
+	open.opMu.Lock()
+	d.browser.mu.Lock()
+	cur, live := d.browser.engines[browserSessionID]
+	d.browser.mu.Unlock()
+	if !live || cur != open {
+		open.opMu.Unlock()
+		return browserErr("invalid_state", "unknown_session", "browser session is not active; start it with browser_start")
+	}
+	return nil
 }
 
 // recoverBrowserSessionsOnStartup fails-closes durable sessions left by a

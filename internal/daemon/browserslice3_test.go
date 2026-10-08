@@ -239,25 +239,38 @@ func (f *fakeBrowserEngine) fakeApplyBehavior(session string, node *fakeDOMNode)
 	return engineEffects{}, nil
 }
 
-// ClickNode validates identity then applies the scripted behavior.
+// ClickNode validates identity then applies the scripted behavior. The
+// optional clickHook runs after dispatch bookkeeping with f.mu released so
+// concurrency tests can hold the broker operation lane without deadlocking
+// other fake reads.
 func (f *fakeBrowserEngine) ClickNode(_ context.Context, frameSession, pageSession string, ref engineNodeRef) (engineEffects, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	node, err := f.fakeNode(frameSession, ref)
 	if err != nil {
+		f.mu.Unlock()
 		return engineEffects{}, err
 	}
 	if _, perr := f.fakeProbeState(node, ref); perr != nil {
+		f.mu.Unlock()
 		return engineEffects{}, perr
 	}
 	if !node.enabled || !node.visible {
+		f.mu.Unlock()
 		return engineEffects{}, errEngineIneligible
 	}
 	if node.crossOrigin {
+		f.mu.Unlock()
 		return engineEffects{}, errEngineUnsupportedSurface
 	}
 	f.dispatchCount++
-	return f.fakeApplyBehavior(pageSession, node)
+	effects, aerr := f.fakeApplyBehavior(pageSession, node)
+	f.order = append(f.order, "click")
+	hook := f.clickHook
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return effects, aerr
 }
 
 // FillNode applies the ordinary-fill guard: password refusal BEFORE writing.

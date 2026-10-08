@@ -1007,12 +1007,18 @@ func (b *cdpBrowser) failClosedf(format string, args ...any) error {
 // control queue is closed (engine failure or shutdown). Any error in a
 // policy-critical handler fails the engine closed.
 func (b *cdpBrowser) controlLoop() {
-	for msg := range b.controlQ {
+	// Snapshot the queue under the mutex: failClosed nils b.controlQ while
+	// holding it, so an unlocked read here is a data race. The loop ranges
+	// over the snapshotted channel, which failClosed closes to unblock it.
+	b.mu.Lock()
+	cq := b.controlQ
+	b.mu.Unlock()
+	for msg := range cq {
 		if err := b.handleControlEvent(msg); err != nil {
 			b.failClosed(fmt.Errorf("browser: control event %s: %w", msg.Method, err))
 			// Drain remaining events without handling to avoid head-of-line
 			// blocking on a failed engine.
-			for range b.controlQ {
+			for range cq {
 			}
 			return
 		}

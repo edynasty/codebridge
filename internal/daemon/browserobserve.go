@@ -146,10 +146,11 @@ type obsDialogOutput struct {
 	Message string `json:"message"`
 }
 
-// newBrowserOpaqueID mints an opaque public id with the given prefix
-// (64 random bits).
+// newBrowserOpaqueID mints an opaque public id with the given prefix and 128
+// random bits (design §8: random 128-bit handles; the id is never authority
+// by itself, only a lookup key into daemon-owned bindings).
 func newBrowserOpaqueID(prefix string) (string, error) {
-	var buf [8]byte
+	var buf [16]byte
 	if _, err := rand.Read(buf[:]); err != nil {
 		return "", err
 	}
@@ -212,6 +213,12 @@ func (d *Daemon) observeBrowser(ctx context.Context, browserSessionID, sessionID
 	if open.pageID != pageID {
 		return nil, browserErr("invalid_state", "unknown_page", "page is not part of this browser session")
 	}
+	// Operation lane (design §6): no two interaction operations admit or
+	// mutate this page concurrently.
+	if cerr := d.browserLane(browserSessionID, open); cerr != nil {
+		return nil, cerr
+	}
+	defer open.opMu.Unlock()
 	if record, gerr := store.GetBrowserSession(browserSessionID); gerr == nil && record.State == "auth_required" {
 		return nil, browserErr("invalid_state", "auth_required", "browser session is waiting for local login; browser_status and browser_stop remain available")
 	}
