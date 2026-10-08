@@ -58,6 +58,14 @@ type cdpTargetState struct {
 	// unknown target types, or targets whose guard installation failed.
 	// Quarantined page/iframe targets stay paused and are closed.
 	quarantine bool
+	// parentSession is the CDP session the Target.attachedToTarget event
+	// arrived on: the parent page/frame session for OOPIF children. It roots
+	// every descendant session at its page target so frame-level events can
+	// be attributed to the page whose batch they must stop (Slice 3 §6).
+	parentSession string
+	// url is the last TargetInfo.url reported for the target (committed
+	// document URL; engine-internal, used to derive frame origins).
+	url string
 	// firstPausedAt records when the first Fetch.requestPaused arrived, for the
 	// control-pause limit. Zero while none is outstanding.
 	firstPausedAt time.Time
@@ -133,6 +141,50 @@ func (t *cdpTargetTable) setResumed(id string) {
 	defer t.mu.Unlock()
 	if st, ok := t.byID[id]; ok {
 		st.resumed = true
+	}
+}
+
+// setParentSession records the parent page/frame session for an attached
+// target (the session the attach event arrived on). Root page targets have
+// no parent.
+func (t *cdpTargetTable) setParentSession(id, parent string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if st, ok := t.byID[id]; ok {
+		st.parentSession = parent
+	}
+}
+
+// rootPageSession resolves the root PAGE session for sessionID by walking
+// parent links. "" when the chain leaves the table or is not rooted at a
+// page target (worker/quarantined/unknown): those events belong to no
+// caller batch.
+func (t *cdpTargetTable) rootPageSession(sessionID string) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	sess := sessionID
+	for i := 0; i < 32; i++ {
+		st, ok := t.bySess[sess]
+		if !ok {
+			return ""
+		}
+		if st.kind == cdpTargetPage {
+			return st.sessionID
+		}
+		if st.parentSession == "" {
+			return ""
+		}
+		sess = st.parentSession
+	}
+	return ""
+}
+
+// setURL records the last TargetInfo.url for a target.
+func (t *cdpTargetTable) setURL(id, url string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if st, ok := t.byID[id]; ok {
+		st.url = url
 	}
 }
 

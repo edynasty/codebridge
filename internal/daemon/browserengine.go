@@ -79,10 +79,58 @@ type browserEngine interface {
 	// Title returns document.title (broker gates output before returning it to
 	// a caller).
 	Title(ctx context.Context, sessionID string) (string, error)
-	// Evaluate runs a broker-owned isolated-world expression and returns its
-	// JSON value. No caller string becomes code; this is private to broker
-	// collectors and the gated read_text path.
+	// Evaluate runs a broker-owned constant expression and returns its JSON
+	// value. No caller string becomes code; this is private to the
+	// observation's bounded visible-text excerpt collector.
 	Evaluate(ctx context.Context, sessionID, expression string) (string, error)
+	// --- Phase 1.6 Slice 3 interaction port (design §§4–6) ---
+	// Generations returns the launch/document/context generations and
+	// transition counters for the page session: freshness is checked by
+	// generation and exact node identity, never age alone (§6).
+	Generations(pageSession string) engineGenerations
+	// Frames lists the attached frame surfaces of the page (the page itself
+	// plus non-quarantined iframe targets). Workers and quarantined targets
+	// are never frames.
+	Frames(pageSession string) []engineFrame
+	// FrameGenerations returns the document/context generations of one frame
+	// session (identical to the page's for the main frame; separate for
+	// OOPIF sessions).
+	FrameGenerations(frameSession string) (doc, ctx int64)
+	// FrameTree returns the page's frame tree (every subframe, including
+	// same-process and denied ones, with frame ids and URLs) so the broker
+	// can report blocked/opaque subframe scopes that never become separate
+	// targets.
+	FrameTree(ctx context.Context, pageSession string) ([]engineFrameTreeEntry, error)
+	// DialogState reports the open modal dialog of the page, if any.
+	DialogState(pageSession string) (kind, message string, open bool)
+	// HTTPAuthSeen reports whether an HTTP auth challenge was answered
+	// CancelAuth on the page (an auth_required reason, design §9).
+	HTTPAuthSeen(pageSession string) bool
+	// DeniedSites returns the canonical sites whose Document requests were
+	// failed by the site gate on this page: blocked-scope evidence.
+	DeniedSites(pageSession string) []string
+	// CollectFrame walks the frame's DOM (open shadow roots and same-process
+	// iframes included) and returns candidate action targets with exact
+	// backend-node identity. It never reads input values.
+	CollectFrame(ctx context.Context, frameSession string, maxCandidates int) ([]engineCandidate, error)
+	// ProbeNode re-resolves the exact backend node and recomputes its
+	// name/role/state in one guarded call. Identity mismatch or a detached
+	// node is errEngineStaleNode.
+	ProbeNode(ctx context.Context, frameSession string, ref engineNodeRef) (engineNodeState, error)
+	// Typed identity-guarded actions (§5): each validates the node identity
+	// immediately before dispatch, uses engine-derived coordinates only, and
+	// reports observed effects. A dispatch that began but whose outcome is
+	// uncertain fails with errEngineUnknownEffect.
+	ClickNode(ctx context.Context, frameSession, pageSession string, ref engineNodeRef) (engineEffects, error)
+	FillNode(ctx context.Context, frameSession, pageSession string, ref engineNodeRef, text string) (engineEffects, error)
+	SelectNode(ctx context.Context, frameSession, pageSession string, sel engineNodeRef, options []engineNodeRef) (engineEffects, error)
+	PressKeyNode(ctx context.Context, frameSession, pageSession string, ref engineNodeRef, key string) (engineEffects, error)
+	// HandleDialog accepts/dismisses the page's open dialog (prompt text is a
+	// data argument, never evaluated source).
+	HandleDialog(ctx context.Context, pageSession string, accept bool, text string) error
+	// TextPresent reports whether the literal text occurs in the frame's
+	// visible text (constant function, text passed as data).
+	TextPresent(ctx context.Context, frameSession, text string) (bool, error)
 	// Close terminates the browser (Browser.close plus process teardown).
 	Close(ctx context.Context) error
 }
@@ -207,11 +255,74 @@ type cdpBrowser struct {
 	committed  map[string]string // sessionId -> canonical committed site (last observed)
 	navReady   map[string]chan struct{}
 	attachWait map[string]chan string // targetID -> sessionID signaled on first auto-attach
+
+	// Slice 3 generation/transition state (guarded by mu; cond broadcasts on
+	// every transition so act effects can be observed deterministically).
+	launchEpoch int64
+	docEpoch    map[string]int64  // sessionId -> document epoch (navigation/detach)
+	ctxGen      map[string]int64  // sessionId -> execution-context generation
+	defaultCtx  map[string]int64  // sessionId -> default execution context id
+	transitions map[string]int64  // root page sessionId -> transition counter
+	navCount    map[string]int64  // root page sessionId -> navigation transitions
+	dialogCount map[string]int64  // root page sessionId -> dialog-opening transitions
+	popupCount  map[string]int64  // root page sessionId -> popup/new-target transitions
+	cond        *sync.Cond
+	dialogs     map[string]engineDialogState // root page sessionId -> open dialog
+	httpAuth    map[string]bool              // root page sessionId -> HTTP auth seen
+	deniedSites map[string]map[string]bool   // root page sessionId -> denied Document sites
 }
 
 // newCDPBrowser builds the engine for the configured binary.
 func newCDPBrowser(binary string) *cdpBrowser {
-	return &cdpBrowser{binary: binary, targets: newCDPTargetTable()}
+	b := &cdpBrowser{binary: binary, targets: newCDPTargetTable()}
+	b.launchEpoch = 1
+	b.docEpoch = map[string]int64{}
+	b.ctxGen = map[string]int64{}
+	b.defaultCtx = map[string]int64{}
+	b.transitions = map[string]int64{}
+	b.navCount = map[string]int64{}
+	b.dialogCount = map[string]int64{}
+	b.popupCount = map[string]int64{}
+	b.dialogs = map[string]engineDialogState{}
+	b.httpAuth = map[string]bool{}
+	b.cond = sync.NewCond(&b.mu)
+	return b
+}
+
+// initInteractionState (re)creates the Slice 3 generation/transition maps
+// when they are absent. Launch resets them; direct-construction tests call
+// it explicitly so control-loop handlers never see nil maps.
+func (b *cdpBrowser) initInteractionState() {
+	if b.docEpoch == nil {
+		b.docEpoch = map[string]int64{}
+	}
+	if b.ctxGen == nil {
+		b.ctxGen = map[string]int64{}
+	}
+	if b.defaultCtx == nil {
+		b.defaultCtx = map[string]int64{}
+	}
+	if b.transitions == nil {
+		b.transitions = map[string]int64{}
+	}
+	if b.navCount == nil {
+		b.navCount = map[string]int64{}
+	}
+	if b.dialogCount == nil {
+		b.dialogCount = map[string]int64{}
+	}
+	if b.popupCount == nil {
+		b.popupCount = map[string]int64{}
+	}
+	if b.dialogs == nil {
+		b.dialogs = map[string]engineDialogState{}
+	}
+	if b.httpAuth == nil {
+		b.httpAuth = map[string]bool{}
+	}
+	if b.deniedSites == nil {
+		b.deniedSites = map[string]map[string]bool{}
+	}
 }
 
 // Launch starts Chrome headless with the dedicated profile and the debug pipe.
@@ -290,6 +401,11 @@ func (b *cdpBrowser) Launch(ctx context.Context, profileDir string, gate EngineS
 	b.committed = make(map[string]string)
 	b.navReady = make(map[string]chan struct{})
 	b.attachWait = make(map[string]chan string)
+	b.launchEpoch++
+	b.initInteractionState()
+	// A relaunch must not carry over the previous life's denials (mu is
+	// already held here; initInteractionState only fills nil maps).
+	b.deniedSites = map[string]map[string]bool{}
 	b.mu.Unlock()
 	// Start the event routing goroutines AFTER releasing the mutex: readLoop
 	// and controlLoop take b.mu themselves, and enableBrowserLevelGuards
@@ -491,7 +607,6 @@ func (b *cdpBrowser) sendSession(ctx context.Context, sessionID, method string, 
 	ch := make(chan cdpMessage, 1)
 	b.pending[id] = ch
 	b.mu.Unlock()
-
 	payload := map[string]any{"id": id, "method": method, "sessionId": sessionID}
 	if params != nil {
 		payload["params"] = params
@@ -565,6 +680,7 @@ func (b *cdpBrowser) installPageGuards(ctx context.Context, sessionID string) er
 		params any
 	}{
 		{"Page.enable", nil},
+		{"Runtime.enable", nil},
 		{"Network.enable", nil},
 		{"Network.setBypassServiceWorker", map[string]any{"bypass": true}},
 		{"Network.setCacheDisabled", map[string]any{"cacheDisabled": true}},
@@ -907,7 +1023,7 @@ func (b *cdpBrowser) controlLoop() {
 func (b *cdpBrowser) handleControlEvent(msg cdpMessage) error {
 	switch msg.Method {
 	case "Target.attachedToTarget":
-		return b.handleTargetAttached(msg.Params)
+		return b.handleTargetAttached(msg.Params, msg.SessionID)
 	case "Target.targetInfoChanged":
 		return b.handleTargetInfoChanged(msg.Params)
 	case "Target.detachedFromTarget":
@@ -920,12 +1036,22 @@ func (b *cdpBrowser) handleControlEvent(msg cdpMessage) error {
 		return b.handleFetchAuthRequired(msg.Params, msg.SessionID)
 	case "Page.frameNavigated":
 		return b.handleFrameNavigated(msg.Params, msg.SessionID)
+	case "Page.navigatedWithinDocument":
+		return b.handleNavigatedWithinDocument(msg.SessionID)
+	case "Page.frameDetached":
+		return b.handleFrameDetached(msg.SessionID)
 	case "Page.lifecycleEvent":
 		return b.handleLifecycleEvent(msg.Params, msg.SessionID)
 	case "Page.javascriptDialogOpening":
-		return b.handleDialogOpened(msg.SessionID)
+		return b.handleDialogOpened(msg.Params, msg.SessionID)
+	case "Page.javascriptDialogClosed":
+		return b.handleDialogClosed(msg.SessionID)
 	case "Page.windowOpen":
 		return b.handleWindowOpen(msg.SessionID)
+	case "Runtime.executionContextCreated":
+		return b.handleContextCreated(msg.Params, msg.SessionID)
+	case "Runtime.executionContextCleared":
+		return b.handleContextCleared(msg.SessionID)
 	case "Page.fileChooserOpened":
 		return b.handleFileChooserOpened(msg.Params, msg.SessionID)
 	default:
@@ -938,11 +1064,12 @@ func (b *cdpBrowser) handleControlEvent(msg cdpMessage) error {
 // handleTargetAttached records a descendant target and resumes it per its
 // kind. Workers resume immediately with no Fetch rule; pages/frames get guards
 // then resume; unknown types are quarantined and closed (design §3.1, §3.2).
-func (b *cdpBrowser) handleTargetAttached(params json.RawMessage) error {
+func (b *cdpBrowser) handleTargetAttached(params json.RawMessage, parentSession string) error {
 	var ev struct {
 		TargetInfo struct {
 			TargetID string `json:"targetId"`
 			Type     string `json:"type"`
+			URL      string `json:"url"`
 		} `json:"targetInfo"`
 		SessionID string `json:"sessionId"`
 	}
@@ -952,6 +1079,7 @@ func (b *cdpBrowser) handleTargetAttached(params json.RawMessage) error {
 	if ev.TargetInfo.TargetID == "" || ev.SessionID == "" {
 		return errors.New("attachedToTarget missing target/session id")
 	}
+	b.targets.setURL(ev.TargetInfo.TargetID, ev.TargetInfo.URL)
 	kind := classifyCDPTargetType(ev.TargetInfo.Type)
 	st := b.targets.upsert(ev.TargetInfo.TargetID, kind)
 	if st.attached && st.sessionID != "" && st.sessionID != ev.SessionID {
@@ -964,6 +1092,11 @@ func (b *cdpBrowser) handleTargetAttached(params json.RawMessage) error {
 		return nil
 	}
 	b.targets.bindSession(ev.TargetInfo.TargetID, ev.SessionID)
+	// Root the descendant at its parent session so frame-level events
+	// attribute to the page whose batch they stop (Slice 3 §6).
+	if parentSession != "" {
+		b.targets.setParentSession(ev.TargetInfo.TargetID, parentSession)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), browserRequestTimeout)
 	defer cancel()
 	switch {
@@ -1003,6 +1136,15 @@ func (b *cdpBrowser) handleTargetAttached(params json.RawMessage) error {
 	// is resumed, so NewPage returns a fully guarded session.
 	if kind == cdpTargetPage || kind == cdpTargetIFrame {
 		b.signalAttachWait(ev.TargetInfo.TargetID, ev.SessionID)
+		// A newly attached descendant page/iframe target (popup or OOPIF) is
+		// a transition that stops the originating page's batch (design §5).
+		// The root page's own first attach has no parent session and does not
+		// count.
+		if parentSession != "" {
+			if root := b.targets.rootPageSession(parentSession); root != "" {
+				b.bumpTransition(root, transitionPopup)
+			}
+		}
 	}
 	return nil
 }
@@ -1029,6 +1171,7 @@ func (b *cdpBrowser) handleTargetInfoChanged(params json.RawMessage) error {
 		TargetInfo struct {
 			TargetID string `json:"targetId"`
 			Type     string `json:"type"`
+			URL      string `json:"url"`
 		} `json:"targetInfo"`
 	}
 	if err := json.Unmarshal(params, &ev); err != nil {
@@ -1037,6 +1180,7 @@ func (b *cdpBrowser) handleTargetInfoChanged(params json.RawMessage) error {
 	if ev.TargetInfo.TargetID == "" {
 		return errors.New("targetInfoChanged missing target id")
 	}
+	b.targets.setURL(ev.TargetInfo.TargetID, ev.TargetInfo.URL)
 	st := b.targets.get(ev.TargetInfo.TargetID)
 	if st == nil {
 		// Unknown target surfacing via info change: quarantine optimistically.
@@ -1067,6 +1211,13 @@ func (b *cdpBrowser) handleTargetDetached(params json.RawMessage) error {
 		}
 	}
 	b.targets.mu.Unlock()
+	// A detached target invalidates its frame's document epoch (design §6:
+	// detach advances epochs; refs bound to that frame are stale).
+	b.mu.Lock()
+	if ev.SessionID != "" {
+		b.docEpoch[ev.SessionID]++
+	}
+	b.mu.Unlock()
 	return nil
 }
 
@@ -1106,6 +1257,21 @@ func (b *cdpBrowser) handleFetchPaused(params json.RawMessage, sessionID string)
 		allow = b.gate.Decide(site)
 	}
 	if !allow {
+		// Record the denied site on the root page: a denied subframe commits
+		// chrome-error:// and is otherwise indistinguishable in the frame
+		// tree; the broker reports it as a blocked scope with no descendants.
+		if site != "" {
+			root := b.targets.rootPageSession(sessionID)
+			if root == "" {
+				root = sessionID
+			}
+			b.mu.Lock()
+			if b.deniedSites[root] == nil {
+				b.deniedSites[root] = map[string]bool{}
+			}
+			b.deniedSites[root][site] = true
+			b.mu.Unlock()
+		}
 		return b.failFetch(sessionID, ev.RequestID)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), browserRequestTimeout)
@@ -1136,7 +1302,17 @@ func (b *cdpBrowser) handleFetchAuthRequired(params json.RawMessage, sessionID s
 		"authChallengeResponse": map[string]any{"response": "CancelAuth"},
 	})
 	// Auth challenge is an auth_required boundary, not a fatal engine error:
-	// the request is resolved (cancelled) and the broker surfaces auth_required.
+	// the request is resolved (cancelled) and the broker surfaces
+	// auth_required. Record it on the root page so the broker can transition
+	// the durable session (design §9: HTTP auth is an auth_required reason).
+	root := b.targets.rootPageSession(sessionID)
+	if root == "" {
+		root = sessionID
+	}
+	b.mu.Lock()
+	b.httpAuth[root] = true
+	b.mu.Unlock()
+	b.bumpTransition(root, transitionNavigation)
 	return nil
 }
 
@@ -1177,7 +1353,43 @@ func (b *cdpBrowser) handleFrameNavigated(params json.RawMessage, sessionID stri
 	if b.committed != nil {
 		b.committed[sessionID] = site
 	}
+	// Any committed navigation on any frame of the page advances the frame's
+	// document epoch (invalidating refs bound to it) and is a transition on
+	// the root page (stopping any in-flight batch, design §5/§6).
+	b.docEpoch[sessionID]++
+	root := b.targets.rootPageSession(sessionID)
 	b.mu.Unlock()
+	if root != "" {
+		b.bumpTransition(root, transitionNavigation)
+	}
+	return nil
+}
+
+// handleNavigatedWithinDocument treats a same-document URL transition as a
+// navigation: refs bound to the document are invalidated and any batch stops
+// (design §5: stop on document navigation including same-document URL
+// transitions).
+func (b *cdpBrowser) handleNavigatedWithinDocument(sessionID string) error {
+	b.mu.Lock()
+	b.docEpoch[sessionID]++
+	root := b.targets.rootPageSession(sessionID)
+	b.mu.Unlock()
+	if root != "" {
+		b.bumpTransition(root, transitionNavigation)
+	}
+	return nil
+}
+
+// handleFrameDetached invalidates the frame's document epoch and stops the
+// page batch (a detached frame is a document transition, design §6).
+func (b *cdpBrowser) handleFrameDetached(sessionID string) error {
+	b.mu.Lock()
+	b.docEpoch[sessionID]++
+	root := b.targets.rootPageSession(sessionID)
+	b.mu.Unlock()
+	if root != "" {
+		b.bumpTransition(root, transitionNavigation)
+	}
 	return nil
 }
 
@@ -1207,20 +1419,87 @@ func (b *cdpBrowser) handleLifecycleEvent(params json.RawMessage, sessionID stri
 	return nil
 }
 
-// handleDialogOpened marks the page's continuation unsafe: a dialog after the
-// first action stops the suffix (design §5). The broker's output gate reflects
-// this; the engine does not auto-dismiss.
-func (b *cdpBrowser) handleDialogOpened(_ string) error {
-	// Slice 1 only records that an unsafe continuation condition exists; the
-	// broker's output gate is the caller-facing surface. No content is read or
-	// returned here.
+// handleDialogOpened records the bounded dialog state for the page and is a
+// transition that stops any in-flight batch (design §5). The message is
+// page-supplied: it is kept engine-internal at a bounded length and only the
+// broker decides, via the observation, whether the caller ever sees it.
+func (b *cdpBrowser) handleDialogOpened(params json.RawMessage, sessionID string) error {
+	var ev struct {
+		Type    string `json:"type"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(params, &ev); err != nil {
+		return fmt.Errorf("parse javascriptDialogOpening: %w", err)
+	}
+	root := b.targets.rootPageSession(sessionID)
+	if root == "" {
+		root = sessionID
+	}
+	msg := ev.Message
+	if len(msg) > browserDialogMessageLimit {
+		msg = truncateUTF8(msg, browserDialogMessageLimit)
+	}
+	b.mu.Lock()
+	b.dialogs[root] = engineDialogState{Open: true, Kind: ev.Type, Message: msg}
+	b.mu.Unlock()
+	b.bumpTransition(root, transitionDialog)
 	return nil
 }
 
-// handleWindowOpen marks the page's continuation unsafe: any popup stops the
-// originating batch even if its destination is granted (design §3.2). The
-// popup target itself arrives as Target.attachedToTarget and is gated there.
-func (b *cdpBrowser) handleWindowOpen(_ string) error {
+// handleDialogClosed clears the recorded dialog state. Closing is not itself
+// a transition: it is the intended effect of the dialog action that closed it.
+func (b *cdpBrowser) handleDialogClosed(sessionID string) error {
+	root := b.targets.rootPageSession(sessionID)
+	if root == "" {
+		root = sessionID
+	}
+	b.mu.Lock()
+	delete(b.dialogs, root)
+	b.mu.Unlock()
+	return nil
+}
+
+// handleWindowOpen is a popup transition that stops the originating batch
+// even if its destination is granted (design §3.2). The popup target itself
+// arrives as Target.attachedToTarget and is gated there.
+func (b *cdpBrowser) handleWindowOpen(sessionID string) error {
+	root := b.targets.rootPageSession(sessionID)
+	if root == "" {
+		root = sessionID
+	}
+	b.bumpTransition(root, transitionPopup)
+	return nil
+}
+
+// handleContextCreated records the default execution context for the session
+// and advances its context generation: refs bound to a previous context are
+// stale even when a loader id is reused (design §6).
+func (b *cdpBrowser) handleContextCreated(params json.RawMessage, sessionID string) error {
+	var ev struct {
+		Context struct {
+			ID      int64          `json:"id"`
+			AuxData map[string]any `json:"auxData"`
+		} `json:"context"`
+	}
+	if err := json.Unmarshal(params, &ev); err != nil {
+		return fmt.Errorf("parse executionContextCreated: %w", err)
+	}
+	b.mu.Lock()
+	b.ctxGen[sessionID]++
+	if ev.Context.AuxData["isDefault"] == true {
+		b.defaultCtx[sessionID] = ev.Context.ID
+	}
+	b.mu.Unlock()
+	return nil
+}
+
+// handleContextCleared advances the context generation: every previously
+// resolved node object in the session is gone (design §6).
+func (b *cdpBrowser) handleContextCleared(sessionID string) error {
+	b.mu.Lock()
+	b.ctxGen[sessionID]++
+	delete(b.defaultCtx, sessionID)
+	b.mu.Unlock()
 	return nil
 }
 

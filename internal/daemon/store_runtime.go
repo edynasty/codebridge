@@ -404,6 +404,12 @@ func (a *runtimeStoreAdapter) BrowserPageEvent(id, site string) error {
 	return a.store.BrowserPageEvent(id, site)
 }
 
+// BrowserOperationEvent adapts the browser.action journal append (bounded
+// metadata only).
+func (a *runtimeStoreAdapter) BrowserOperationEvent(id, operationID, actionKind, observationID, origin, phase string, index int, effects []string) error {
+	return a.store.BrowserOperationEvent(id, operationID, actionKind, observationID, origin, phase, index, effects)
+}
+
 // TransitionBrowserSession adapts the terminal transition.
 func (a *runtimeStoreAdapter) TransitionBrowserSession(id string, state string, reason string) (BrowserSessionRecord, error) {
 	b, err := a.store.TransitionBrowserSession(id, runtime.BrowserSessionState(state), reason)

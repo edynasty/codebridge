@@ -220,6 +220,9 @@ type BrowserBrokerStore interface {
 	UpdateBrowserSessionState(id, state, reason string) (BrowserSessionRecord, error)
 	// BrowserPageEvent journals one navigation (canonical site only).
 	BrowserPageEvent(id, site string) error
+	// BrowserOperationEvent journals one admitted operation's phase with
+	// bounded metadata only (ids, kinds, canonical origin, effect codes).
+	BrowserOperationEvent(id, operationID, actionKind, observationID, origin, phase string, index int, effects []string) error
 	// TransitionBrowserSession terminates the session (closed or failed) and
 	// journals; terminal sessions are sticky.
 	TransitionBrowserSession(id string, state string, reason string) (BrowserSessionRecord, error)
@@ -240,6 +243,8 @@ type BrowserBrokerStore interface {
 	// pending approval still references the profile (the staged-metadata
 	// retirement input for the startup sweep).
 	BrowserProfileReferenced(profileID string) (bool, error)
+	// JournalHead returns the global journal position for Result cursors.
+	JournalHead() (int64, error)
 }
 
 // BrowserProfileSpec is the browser profile creation input on the daemon port.

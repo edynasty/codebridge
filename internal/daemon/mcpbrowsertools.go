@@ -34,7 +34,11 @@ type browserSessionOutput struct {
 	State            string               `json:"state"`
 	EngineLive       bool                 `json:"engine_live"`
 	PID              int                  `json:"pid,omitempty"`
-	Error            *computerErrorOutput `json:"error,omitempty"`
+	// PageIDs lists the authorized page ids of the session (one page in
+	// v1); unknown/ungranted targets are never listed (design §5).
+	PageIDs       []string             `json:"page_ids,omitempty"`
+	JournalCursor int64                `json:"journal_cursor,omitempty"`
+	Error         *computerErrorOutput `json:"error,omitempty"`
 	// Approval is set only on an approval_required refusal; it names the
 	// pending approval and never carries the token.
 	Approval *approvalHintOutput `json:"approval,omitempty"`
@@ -44,15 +48,29 @@ type browserNavigateInput struct {
 	BrowserSessionID string `json:"browser_session_id"`
 	SessionID        string `json:"session_id"`
 	URL              string `json:"url"`
-	ReadText         bool   `json:"read_text"`
 }
 
-type browserNavigateOutput struct {
-	BrowserSessionID string               `json:"browser_session_id"`
-	URL              string               `json:"url"`
-	Title            string               `json:"title"`
-	TextExcerpt      string               `json:"text_excerpt,omitempty"`
-	Error            *computerErrorOutput `json:"error,omitempty"`
+// browserObserveInput is the browser_observe request (design §4).
+type browserObserveInput struct {
+	BrowserSessionID string `json:"browser_session_id"`
+	SessionID        string `json:"session_id"`
+	PageID           string `json:"page_id"`
+	Scope            *struct {
+		Kind string `json:"kind"`
+		Ref  string `json:"ref,omitempty"`
+		Role string `json:"role,omitempty"`
+		Text string `json:"text,omitempty"`
+	} `json:"scope,omitempty"`
+	MaxTargets int `json:"max_targets,omitempty"`
+	MaxBytes   int `json:"max_bytes,omitempty"`
+}
+
+// browserAuthRequiredInput is the browser_auth_required declaration.
+type browserAuthRequiredInput struct {
+	BrowserSessionID string `json:"browser_session_id"`
+	SessionID        string `json:"session_id"`
+	PageID           string `json:"page_id"`
+	Reason           string `json:"reason"`
 }
 
 type browserStatusInput struct {
@@ -72,6 +90,9 @@ func (d *Daemon) registerBrowserTools(s *mcp.Server, class CallerClass) {
 	}
 	d.registerBrowserStart(s, class)
 	d.registerBrowserNavigate(s, class)
+	d.registerBrowserObserve(s, class)
+	d.registerBrowserAct(s, class)
+	d.registerBrowserAuthRequired(s, class)
 	d.registerBrowserStatus(s, class)
 	d.registerBrowserStop(s, class)
 }
@@ -84,6 +105,16 @@ func browserRecordOutput(r BrowserSessionRecord, live bool) browserSessionOutput
 		EngineLive:       live,
 		PID:              r.PID,
 	}
+}
+
+// browserRecordOutputWithPages renders the record plus the live page ids of
+// an open session (authorized pages only).
+func browserRecordOutputWithPages(r BrowserSessionRecord, open *browserSessionOpen, live bool) browserSessionOutput {
+	out := browserRecordOutput(r, live)
+	if open != nil && open.pageID != "" {
+		out.PageIDs = []string{open.pageID}
+	}
+	return out
 }
 
 // browserStartGate runs the Policy v2 start admission for the minted or
@@ -181,6 +212,12 @@ func (d *Daemon) registerBrowserStart(s *mcp.Server, class CallerClass) {
 		if cerr != nil {
 			return toolErrorResult[browserSessionOutput](cerr)
 		}
+		d.browser.mu.Lock()
+		openEntry, openLive := d.browser.engines[result.ID]
+		d.browser.mu.Unlock()
+		if openLive {
+			return nil, browserRecordOutputWithPages(result, openEntry, true), nil
+		}
 		return nil, browserRecordOutput(result, true), nil
 	})
 }
@@ -189,30 +226,86 @@ func (d *Daemon) registerBrowserNavigate(s *mcp.Server, _ CallerClass) {
 	tool := &mcp.Tool{
 		Name: "browser_navigate",
 		Description: "Navigate the managed background browser to an http(s) URL or internal about:blank (file/data/external schemes are refused; caller data: navigation is rejected) " +
-			"and return the page title only when the committed origin matches the admitted site. Each navigation consumes its own browse grant (a once grant covers exactly this call); " +
+			"and return the Result envelope with a fresh gated observation of the committed page. Each navigation consumes its own browse grant (a once grant covers exactly this call); " +
 			"redirects, popups and any other document transition are denied at the CDP pipe before the request continues; on an unsafe transition all page content is withheld and the session fails closed. " +
-			"The bounded text excerpt is gated the same way. Cookies persist inside this managed profile only.",
+			"Navigating invalidates every live observation and ref of the page. Page content is reachable ONLY through observations — no raw text or title echo. " +
+			"Cookies persist inside this managed profile only.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(true)},
 	}
-	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in browserNavigateInput) (*mcp.CallToolResult, browserNavigateOutput, error) {
+	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in browserNavigateInput) (*mcp.CallToolResult, browserResultOutput, error) {
 		id := strings.TrimSpace(in.BrowserSessionID)
 		if id == "" {
-			return toolErrorResult[browserNavigateOutput](browserErr("invalid_state", "invalid_params", "browser_session_id is required"))
+			return toolErrorResult[browserResultOutput](browserErr("invalid_state", "invalid_params", "browser_session_id is required"))
 		}
-		title, _, cerr := d.navigateBrowser(ctx, id, strings.TrimSpace(in.SessionID), in.URL)
+		result, cerr := d.navigateBrowser(ctx, id, strings.TrimSpace(in.SessionID), in.URL)
 		if cerr != nil {
-			return toolErrorResult[browserNavigateOutput](cerr)
+			return toolErrorResult[browserResultOutput](cerr)
 		}
-		out := browserNavigateOutput{
-			BrowserSessionID: id,
-			URL:              strings.TrimSpace(in.URL),
-			Title:            title,
+		return nil, result, nil
+	})
+}
+
+func (d *Daemon) registerBrowserObserve(s *mcp.Server, _ CallerClass) {
+	tool := &mcp.Tool{
+		Name: "browser_observe",
+		Description: "Collect one bounded typed observation of a page: opaque observation-bound target refs with roles/names/state, frame scopes (ungranted frames are opaque with no descendants), " +
+			"a bounded visible-text excerpt and the open dialog. One live observation per page: a new observe replaces it, and admitting a browser_act consumes the cited one. " +
+			"Refs bind the exact node identity and page generations — never rematched by selector or text. No raw HTML, input values, password values, cookies or storage are returned. " +
+			"Scope: page (default), container {ref} (a frame ref of the live observation) or query {role?, text?} (literal substring).",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: false, DestructiveHint: new(false), OpenWorldHint: new(false)},
+	}
+	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in browserObserveInput) (*mcp.CallToolResult, observationOutput, error) {
+		id := strings.TrimSpace(in.BrowserSessionID)
+		if id == "" {
+			return toolErrorResult[observationOutput](browserErr("invalid_state", "invalid_params", "browser_session_id is required"))
 		}
-		if in.ReadText {
-			text, terr := d.readBrowserPageText(ctx, id, 0)
-			if terr == nil {
-				out.TextExcerpt = text
-			}
+		scope := observationScope{Kind: "page"}
+		if in.Scope != nil {
+			scope = observationScope{Kind: strings.TrimSpace(in.Scope.Kind), Ref: strings.TrimSpace(in.Scope.Ref), Role: strings.TrimSpace(in.Scope.Role), Text: in.Scope.Text}
+		}
+		obs, cerr := d.observeBrowser(ctx, id, strings.TrimSpace(in.SessionID), strings.TrimSpace(in.PageID), scope, in.MaxTargets, in.MaxBytes)
+		if cerr != nil {
+			return toolErrorResult[observationOutput](cerr)
+		}
+		return nil, *obs, nil
+	})
+}
+
+func (d *Daemon) registerBrowserAct(s *mcp.Server, _ CallerClass) {
+	tool := &mcp.Tool{
+		Name: "browser_act",
+		Description: "Execute a typed batch (1–16 actions: click, ordinary non-secret fill, select, restricted press Enter/Tab/Escape, dialog accept/dismiss) against the cited observation. " +
+			"The whole batch is preflighted before any effect; execution is sequential with per-action identity/generation/grant revalidation and stops on navigation, dialog, popup, origin/document transition, " +
+			"auth boundary or deadline. Completed prefixes stay completed; the suffix is skipped; unknown effects are reported and never automatically replayed. " +
+			"Admission consumes the cited observation; an ordinary fill never writes password fields (the session routes to auth_required instead). No CSS/XPath/coordinates/arbitrary JS.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(true)},
+	}
+	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in browserActInput) (*mcp.CallToolResult, browserResultOutput, error) {
+		in.BrowserSessionID = strings.TrimSpace(in.BrowserSessionID)
+		if in.BrowserSessionID == "" {
+			return toolErrorResult[browserResultOutput](browserErr("invalid_state", "invalid_params", "browser_session_id is required"))
+		}
+		result, cerr := d.actBrowser(ctx, in)
+		if cerr != nil {
+			return toolErrorResult[browserResultOutput](cerr)
+		}
+		return nil, result, nil
+	})
+}
+
+func (d *Daemon) registerBrowserAuthRequired(s *mcp.Server, _ CallerClass) {
+	tool := &mcp.Tool{
+		Name:        "browser_auth_required",
+		Description: "Declare that the page needs local human login (reason must be caller_declared). The browser session moves to auth_required: observe/act/navigate are refused until local login resolves it, while browser_status and browser_stop stay available. Returns safe status with a journal cursor, never page content.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(false)},
+	}
+	mcp.AddTool(s, tool, func(_ context.Context, _ *mcp.CallToolRequest, in browserAuthRequiredInput) (*mcp.CallToolResult, browserSessionOutput, error) {
+		if strings.TrimSpace(in.Reason) != "caller_declared" {
+			return toolErrorResult[browserSessionOutput](browserErr("invalid_state", "invalid_params", "reason must be caller_declared"))
+		}
+		out, cerr := d.browserAuthRequiredCaller(strings.TrimSpace(in.BrowserSessionID), strings.TrimSpace(in.SessionID), strings.TrimSpace(in.PageID))
+		if cerr != nil {
+			return toolErrorResult[browserSessionOutput](cerr)
 		}
 		return nil, out, nil
 	})
@@ -228,6 +321,12 @@ func (d *Daemon) registerBrowserStatus(s *mcp.Server, _ CallerClass) {
 		record, live, cerr := d.statusBrowser(strings.TrimSpace(in.BrowserSessionID), strings.TrimSpace(in.SessionID))
 		if cerr != nil {
 			return toolErrorResult[browserSessionOutput](cerr)
+		}
+		d.browser.mu.Lock()
+		openEntry, openLive := d.browser.engines[strings.TrimSpace(in.BrowserSessionID)]
+		d.browser.mu.Unlock()
+		if openLive {
+			return nil, browserRecordOutputWithPages(record, openEntry, live), nil
 		}
 		return nil, browserRecordOutput(record, live), nil
 	})

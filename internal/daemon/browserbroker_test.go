@@ -44,6 +44,33 @@ type fakeBrowserEngine struct {
 	// simulating a cross-site redirect/popup that the engine Fetch gate did
 	// not catch (the broker output gate must still withhold).
 	redirectTarget map[string]string
+
+	// --- Slice 3 scripted interaction state (all guarded by mu) ---
+	// dom models each frame session's action-target DOM: ordered nodes with
+	// exact backend-node identity. Tests mutate it between observe and act
+	// to prove stale-ref/identity behavior.
+	dom        map[string][]*fakeDOMNode
+	docEpoch   map[string]int64
+	ctxGen     map[string]int64
+	transCount map[string]int64
+	navCount   map[string]int64
+	dlgCount   map[string]int64
+	popCount   map[string]int64
+	dialog     map[string]engineDialogState
+	httpAuth   map[string]bool
+	// extraFrames adds attached iframe frame surfaces beyond the page
+	// (their URLs let the broker decide granted vs blocked scopes).
+	extraFrames []engineFrame
+	// frameSessions marks sessions addressable as frames.
+	frameSessions map[string]bool
+	// filled records the last fill text per backend node.
+	filled map[int64]string
+	// dispatchCount counts typed action dispatches (preflight proofs).
+	dispatchCount int
+	// epoch is the launch generation.
+	epoch int64
+	// deniedSet records scripted denied Document sites per page session.
+	deniedSet map[string]map[string]bool
 }
 
 func newFakeBrowserEngine() *fakeBrowserEngine {
@@ -55,6 +82,19 @@ func newFakeBrowserEngine() *fakeBrowserEngine {
 		committed:      map[string]string{},
 		site:           map[string]string{},
 		redirectTarget: map[string]string{},
+		dom:            map[string][]*fakeDOMNode{},
+		docEpoch:       map[string]int64{},
+		ctxGen:         map[string]int64{},
+		transCount:     map[string]int64{},
+		navCount:       map[string]int64{},
+		dlgCount:       map[string]int64{},
+		popCount:       map[string]int64{},
+		dialog:         map[string]engineDialogState{},
+		httpAuth:       map[string]bool{},
+		frameSessions:  map[string]bool{},
+		filled:         map[int64]string{},
+		deniedSet:      map[string]map[string]bool{},
+		epoch:          1,
 	}
 }
 
@@ -64,6 +104,7 @@ func (f *fakeBrowserEngine) Launch(_ context.Context, profileDir string, gate En
 	f.launches++
 	f.profile = profileDir
 	f.gate = gate
+	f.epoch++
 	return nil
 }
 
@@ -88,6 +129,7 @@ func (f *fakeBrowserEngine) NewPage(_ context.Context) (string, error) {
 	f.pages[session] = "about:blank"
 	f.committed[session] = ""
 	f.site[session] = ""
+	f.frameSessions[session] = true
 	return session, nil
 }
 
@@ -236,19 +278,18 @@ func TestBrowserLifecycleHappyPath(t *testing.T) {
 		t.Fatalf("profile dir outside the managed tree: %s", fake.profile)
 	}
 
-	title, _, cerr := d.navigateBrowser(context.Background(), record.ID, "ses_bt", "https://example.test/")
+	res, cerr := d.navigateBrowser(context.Background(), record.ID, "ses_bt", "https://example.test/")
 	if cerr != nil {
 		t.Fatalf("navigateBrowser: %+v", cerr)
 	}
-	if title != "Title of https://example.test/" {
-		t.Fatalf("title: %q", title)
+	if res.Observation == nil {
+		t.Fatalf("navigate produced no observation: %+v", res)
 	}
-	text, cerr := d.readBrowserPageText(context.Background(), record.ID, 0)
-	if cerr != nil {
-		t.Fatalf("readBrowserPageText: %+v", cerr)
+	if res.Observation.Title != "Title of https://example.test/" {
+		t.Fatalf("title: %q", res.Observation.Title)
 	}
-	if !strings.Contains(text, "visible text of https://example.test/") {
-		t.Fatalf("page text: %q", text)
+	if !strings.Contains(res.Observation.TextExcerpt, "visible text of https://example.test/") {
+		t.Fatalf("page text: %q", res.Observation.TextExcerpt)
 	}
 
 	statusRecord, live, cerr := d.statusBrowser(record.ID, "ses_bt")
@@ -278,7 +319,7 @@ func TestBrowserLifecycleHappyPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EventsForStream: %v", err)
 	}
-	wantKinds := []string{"browser.session.opened", "browser.session.active", "browser.page.navigated", "browser.session.closed"}
+	wantKinds := []string{"browser.session.opened", "browser.session.active", "browser.action", "browser.page.navigated", "browser.action", "browser.session.closed"}
 	if len(events) != len(wantKinds) {
 		t.Fatalf("events: want %d, got %+v", len(wantKinds), events)
 	}
@@ -331,22 +372,22 @@ func TestBrowserNavigateValidatesURL(t *testing.T) {
 		t.Fatalf("startBrowserSession: %+v", cerr)
 	}
 	for _, url := range []string{"file:///etc/passwd", "javascript:alert(1)", "ftp://example.test/", "noscheme", ""} {
-		if _, _, cerr := d.navigateBrowser(context.Background(), record.ID, "ses_bt", url); cerr == nil || cerr.Category != "invalid_state" {
+		if _, cerr := d.navigateBrowser(context.Background(), record.ID, "ses_bt", url); cerr == nil || cerr.Category != "invalid_state" {
 			t.Fatalf("navigate %q: want invalid_state refusal, got %+v", url, cerr)
 		}
 	}
 	for _, url := range []string{"https://example.test/", "http://example.test/"} {
-		if _, _, cerr := d.navigateBrowser(context.Background(), record.ID, "ses_bt", url); cerr != nil {
+		if _, cerr := d.navigateBrowser(context.Background(), record.ID, "ses_bt", url); cerr != nil {
 			t.Fatalf("navigate allowed %q: %+v", url, cerr)
 		}
 	}
 	// about:blank is admissible (internal, no identity): the navigation
 	// succeeds but no content surface is returned.
-	if _, _, cerr := d.navigateBrowser(context.Background(), record.ID, "ses_bt", "about:blank"); cerr != nil {
+	if _, cerr := d.navigateBrowser(context.Background(), record.ID, "ses_bt", "about:blank"); cerr != nil {
 		t.Fatalf("navigate about:blank: %+v", cerr)
 	}
 	// Caller data: navigation is rejected at the site surface.
-	if _, _, cerr := d.navigateBrowser(context.Background(), record.ID, "ses_bt", "data:text/html,hi"); cerr == nil || cerr.Category != "invalid_state" {
+	if _, cerr := d.navigateBrowser(context.Background(), record.ID, "ses_bt", "data:text/html,hi"); cerr == nil || cerr.Category != "invalid_state" {
 		t.Fatalf("navigate data: want invalid_state refusal, got %+v", cerr)
 	}
 }
@@ -355,7 +396,7 @@ func TestBrowserNavigateValidatesURL(t *testing.T) {
 // refusal.
 func TestBrowserNavigateUnknownSession(t *testing.T) {
 	d, _ := browserTestDaemon(t, BrowserPolicyAllow, func() browserEngine { return newFakeBrowserEngine() })
-	if _, _, cerr := d.navigateBrowser(context.Background(), "bws_missing", "ses_bt", "https://example.test/"); cerr == nil || cerr.Reason != "unknown_session" {
+	if _, cerr := d.navigateBrowser(context.Background(), "bws_missing", "ses_bt", "https://example.test/"); cerr == nil || cerr.Reason != "unknown_session" {
 		t.Fatalf("unknown session: want unknown_session, got %+v", cerr)
 	}
 }

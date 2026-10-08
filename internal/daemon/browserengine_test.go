@@ -51,6 +51,9 @@ func newFakeCDPBrowser(t *testing.T) *fakeCDPBrowser {
 		navReady:   map[string]chan struct{}{},
 		attachWait: map[string]chan string{},
 	}
+	b.launchEpoch = 1
+	b.initInteractionState()
+	b.cond = sync.NewCond(&b.mu)
 	f := &fakeCDPBrowser{
 		engine: b,
 		cmdR:   cmdInR,
@@ -351,7 +354,7 @@ func TestEnginePageTargetGuardFailureQuarantines(t *testing.T) {
 	_ = f.engine.writer.Close()
 	f.engine.writer = nil
 	f.engine.mu.Unlock()
-	err := f.engine.handleTargetAttached([]byte(`{"targetInfo":{"targetId":"TPF","type":"page"},"sessionId":"SPF"}`))
+	err := f.engine.handleTargetAttached([]byte(`{"targetInfo":{"targetId":"TPF","type":"page"},"sessionId":"SPF"}`), "")
 	// The descendant page is closed and quarantined; the engine survives.
 	if err != nil {
 		t.Fatalf("handleTargetAttached: %v", err)

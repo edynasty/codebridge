@@ -1,0 +1,731 @@
+package daemon
+
+// Phase 1.6 Slice 3 — typed action batches (design §5, §6).
+//
+// browser_act validates the ENTIRE batch shape, ref membership and action
+// eligibility before any effect (whole-batch preflight), then executes
+// sequentially with per-action revalidation: state, deadlines, grant
+// liveness/reservation, engine/page/frame generations and the exact node
+// identity resolved immediately before dispatch. The batch stops on the
+// first stale/permission failure, document navigation (including
+// same-document transitions), origin change, dialog, popup, auth boundary
+// or deadline. Completed prefixes stay completed; the suffix is skipped.
+// Unknown effects are reported as unknown and NEVER automatically replayed
+// (an admitted act consumed its observation; the caller must re-observe).
+//
+// Ordinary fill refuses password fields BEFORE writing and routes the
+// session into auth_required (§9): the engine may stay headless, but no
+// caller observe/act/navigate runs while it waits.
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+)
+
+// Batch defaults (design §5, §12 — tunable).
+const (
+	browserBatchMaxActions   = 16
+	browserFillMaxBytes      = 8192
+	browserBatchMaxBytes     = 64 * 1024
+	browserSelectMaxOptions  = 16
+	browserActDeadline       = 10 * time.Second
+	browserActDeadlineMax    = 15 * time.Second
+	browserTerminalWaitLimit = 3 * time.Second
+)
+
+// browserAction is one typed action of a batch (closed union, §5).
+// secure_fill is deliberately absent: it is Slice 4's credential vault.
+type browserAction struct {
+	Kind      string   `json:"kind"` // click|fill|select|press|dialog
+	Ref       string   `json:"ref"`
+	Text      string   `json:"text,omitempty"`
+	OptionRefs []string `json:"option_refs,omitempty"`
+	Key       string   `json:"key,omitempty"`
+	Decision  string   `json:"decision,omitempty"`
+}
+
+// browserWait is the optional terminal wait (closed union, §5).
+type browserWait struct {
+	Kind  string `json:"kind"` // target_state|text_present|navigation
+	Ref   string `json:"ref,omitempty"`
+	State string `json:"state,omitempty"` // visible|hidden|enabled
+	Text  string `json:"text,omitempty"`
+}
+
+// browserActionResult is one action outcome in the Result envelope.
+type browserActionResult struct {
+	Index   int      `json:"index"`
+	Status  string   `json:"status"` // completed|refused|unknown|skipped
+	Effects []string `json:"effects"`
+}
+
+// browserOperationError is the post-admission error field of the Result.
+type browserOperationError struct {
+	Category    string `json:"category"`
+	Reason      string `json:"reason"`
+	ActionIndex *int   `json:"action_index,omitempty"`
+	Dispatch    string `json:"dispatch"` // none|started|unknown
+	Retry       string `json:"retry"`    // fresh_observation|approval_then_replan|human|new_session|none
+}
+
+// browserResultOutput is the Result envelope shared by browser_act and
+// browser_navigate (design §5).
+type browserResultOutput struct {
+	V                    int                    `json:"v"`
+	BrowserSessionID     string                 `json:"browser_session_id"`
+	State                string                 `json:"state"`
+	OperationID          string                 `json:"operation_id,omitempty"`
+	Actions              []browserActionResult  `json:"actions"`
+	Observation          *observationOutput     `json:"observation,omitempty"`
+	ObservationUnavailable string               `json:"observation_unavailable,omitempty"`
+	Error                *browserOperationError `json:"error,omitempty"`
+	JournalCursor        int64                  `json:"journal_cursor"`
+}
+
+// browserActInput is the browser_act request.
+type browserActInput struct {
+	BrowserSessionID string          `json:"browser_session_id"`
+	SessionID        string          `json:"session_id"`
+	PageID           string          `json:"page_id"`
+	ObservationID    string          `json:"observation_id"`
+	Actions          []browserAction `json:"actions"`
+	Wait             *browserWait    `json:"wait,omitempty"`
+	DeadlineMS       int             `json:"deadline_ms,omitempty"`
+}
+
+// actBrowser is browser_act (whole flow). Pre-admission failures return a
+// *browserError (the tool renders the refusal without an operation id);
+// post-admission outcomes are reported in the Result envelope.
+func (d *Daemon) actBrowser(ctx context.Context, in browserActInput) (browserResultOutput, *browserError) {
+	if cerr := d.browserReady(); cerr != nil {
+		return browserResultOutput{}, cerr
+	}
+	store := browserBrokerStore(d.cfg.Store)
+	d.browser.mu.Lock()
+	open, live := d.browser.engines[in.BrowserSessionID]
+	d.browser.mu.Unlock()
+	if !live {
+		return browserResultOutput{}, browserErr("invalid_state", "unknown_session", "browser session is not active; start it with browser_start")
+	}
+	if in.SessionID == "" || open.sessionID != in.SessionID {
+		return browserResultOutput{}, browserErr("permission_denied", "session_not_owned", "browser session is owned by another session")
+	}
+	if open.pageID != in.PageID {
+		return browserResultOutput{}, browserErr("invalid_state", "unknown_page", "page is not part of this browser session")
+	}
+	record, gerr := store.GetBrowserSession(in.BrowserSessionID)
+	if gerr != nil {
+		return browserResultOutput{}, browserErr("unavailable", "internal", gerr.Error())
+	}
+	if record.State == "auth_required" {
+		return browserResultOutput{}, browserErr("invalid_state", "auth_required", "browser session is waiting for local login; browser_status and browser_stop remain available")
+	}
+	// The cited observation must be THE live observation of this page,
+	// owned by this caller session, unconsumed and inside the idle TTL.
+	// Age only bounds memory; the generation+identity checks below decide
+	// freshness (§4, §6).
+	d.browser.mu.Lock()
+	obs := open.observation
+	d.browser.mu.Unlock()
+	if obs == nil || obs.id != in.ObservationID {
+		return browserResultOutput{}, browserErr("invalid_state", "stale_ref",
+			"observation is not the live observation of this page; call browser_observe for a fresh one")
+	}
+	if obs.sessionID != open.sessionID || obs.pageID != open.pageID || obs.browserSessionID != in.BrowserSessionID {
+		return browserResultOutput{}, browserErr("invalid_state", "stale_ref", "observation is bound to another session or page")
+	}
+	if obs.consumed {
+		return browserResultOutput{}, browserErr("invalid_state", "stale_ref",
+			"observation was consumed by an admitted operation; observe again (A04)")
+	}
+	if time.Since(obs.capturedAt) > browserObservationIdleTTL {
+		return browserResultOutput{}, browserErr("invalid_state", "stale_ref", "observation exceeded its idle lifetime; observe again")
+	}
+	gens := open.engine.Generations(open.session)
+	if gens.Launch != obs.engineEpoch || gens.Document != obs.documentEpoch || gens.Context != obs.contextGen {
+		return browserResultOutput{}, browserErr("invalid_state", "stale_ref",
+			"the page changed since this observation (generation mismatch); observe again")
+	}
+	// Whole-batch preflight (A06): shape, sizes, closed unions, ref
+	// membership, action eligibility — before any effect.
+	if cerr := preflightBatch(in.Actions, in.Wait, obs); cerr != nil {
+		// An ordinary fill citing a password field is refused before any
+		// write AND routes the session to auth_required (§9, A06).
+		if cerr.Reason == "password_field" {
+			d.transitionAuthRequired(store, in.BrowserSessionID, open, "password_input_refused")
+			return browserResultOutput{}, browserErr("invalid_state", "auth_required",
+				"ordinary fill never writes password fields; the browser session now waits for local login")
+		}
+		return browserResultOutput{}, cerr
+	}
+	// Required grant revalidation through an admitted batch (§2/§6): the
+	// batch admission consumes a once grant (with a reservation until the
+	// batch deadline) and every action revalidates the live grant.
+	if open.admittedSite != "" {
+		admission := d.admitBrowserGrant(open.sessionID, open.profileID, open.admittedSite, open.ephemeral, true)
+		if admission.err != nil {
+			return browserResultOutput{}, admission.err
+		}
+		if !admission.granted {
+			return browserResultOutput{}, browserErr("approval_required", "site_not_granted",
+				"no live browser.browse grant covers this page's site; request the approval and re-observe")
+		}
+		if admission.consumed != nil && admission.consumed.Scope == "once" {
+			deadline := browserActDeadline
+			if in.DeadlineMS > 0 {
+				deadline = time.Duration(in.DeadlineMS) * time.Millisecond
+			}
+			if deadline > browserActDeadlineMax {
+				deadline = browserActDeadlineMax
+			}
+			d.setBrowserReservation(in.BrowserSessionID, admission.consumed.ID, open.admittedSite, time.Now().Add(deadline))
+		}
+	}
+	// Admission: mint the operation id, journal every action started, and
+	// consume the cited observation + invalidate every live observation of
+	// the page (§4). After this point failures are Result errors, never
+	// bare refusals.
+	operationID, oerr := newBrowserOpaqueID("bop_")
+	if oerr != nil {
+		d.clearBrowserReservation(in.BrowserSessionID)
+		return browserResultOutput{}, browserErr("unavailable", "internal", oerr.Error())
+	}
+	d.browser.mu.Lock()
+	if open.observation != nil {
+		open.observation.consumed = true
+	}
+	open.observation = nil
+	d.browser.mu.Unlock()
+	// Journal failure BEFORE dispatch prevents effects (design §10).
+	for i, action := range in.Actions {
+		if jerr := store.BrowserOperationEvent(in.BrowserSessionID, operationID, action.Kind, obs.id, open.admittedSite, "started", i, nil); jerr != nil {
+			d.clearBrowserReservation(in.BrowserSessionID)
+			d.log.Error("browser action start could not be journaled", "browser_session_id", in.BrowserSessionID, "error", jerr.Error())
+			return browserResultOutput{}, browserErr("unavailable", "journal_unavailable",
+				"the operation could not be journaled before dispatch; no effects were attempted")
+		}
+	}
+	deadline := browserActDeadline
+	if in.DeadlineMS > 0 {
+		deadline = time.Duration(in.DeadlineMS) * time.Millisecond
+	}
+	if deadline > browserActDeadlineMax {
+		deadline = browserActDeadlineMax
+	}
+	deadlineAt := time.Now().Add(deadline)
+	baseline := open.engine.Generations(open.session)
+
+	results := make([]browserActionResult, len(in.Actions))
+	stopReason := ""
+	journalFailed := false
+	journalIdx := -1
+	var opErr *browserOperationError
+	for i, action := range in.Actions {
+		if stopReason != "" {
+			results[i] = browserActionResult{Index: i, Status: "skipped", Effects: []string{}}
+			continue
+		}
+		if time.Now().After(deadlineAt) {
+			results[i] = browserActionResult{Index: i, Status: "skipped", Effects: []string{}}
+			stopReason = "deadline"
+			opErr = &browserOperationError{Category: "invalid_state", Reason: "deadline_exceeded", ActionIndex: &i, Dispatch: "none", Retry: "fresh_observation"}
+			continue
+		}
+		// Per-action revalidation: generations, grant liveness, dialog
+		// state, then dispatch (§6).
+		now := open.engine.Generations(open.session)
+		if now.Launch != obs.engineEpoch || now.Document != obs.documentEpoch || now.Context != obs.contextGen || now.Transitions != baseline.Transitions {
+			results[i] = browserActionResult{Index: i, Status: "skipped", Effects: []string{}}
+			stopReason = "transition"
+			opErr = &browserOperationError{Category: "invalid_state", Reason: "stale_ref", ActionIndex: &i, Dispatch: "none", Retry: "fresh_observation"}
+			continue
+		}
+		if open.admittedSite != "" && !d.browserGrantLive(open.sessionID, open.profileID, open.admittedSite, open.ephemeral) &&
+			!d.browserReservationCovers(in.BrowserSessionID, open.admittedSite, time.Now()) {
+			results[i] = browserActionResult{Index: i, Status: "skipped", Effects: []string{}}
+			stopReason = "grant"
+			opErr = &browserOperationError{Category: "permission_denied", Reason: "policy_deny", ActionIndex: &i, Dispatch: "none", Retry: "approval_then_replan"}
+			continue
+		}
+		if _, _, dialogOpen := open.engine.DialogState(open.session); dialogOpen && action.Kind != "dialog" {
+			results[i] = browserActionResult{Index: i, Status: "refused", Effects: []string{}}
+			stopReason = "dialog"
+			opErr = &browserOperationError{Category: "invalid_state", Reason: "session_state", ActionIndex: &i, Dispatch: "none", Retry: "fresh_observation"}
+			continue
+		}
+		status, effects, aerr := d.dispatchAction(ctx, open, obs, action)
+		results[i] = browserActionResult{Index: i, Status: status, Effects: effectCodes(effects)}
+		switch {
+		case aerr == nil:
+			if jerr := store.BrowserOperationEvent(in.BrowserSessionID, operationID, action.Kind, obs.id, open.admittedSite, "completed", i, effectCodes(effects)); jerr != nil {
+				// Journal failure AFTER dispatch: the completion is not
+				// durable, so the outcome is unknown, not completed.
+				// Withhold page output, tear the engine down and report
+				// journal_unavailable with unknown dispatch (design §10).
+				results[i].Status = "unknown"
+				journalFailed, journalIdx = true, i
+				stopReason = "journal"
+				break
+			}
+			if effects.Navigated || effects.DialogOpened || effects.PopupOpened {
+				// A post-dispatch transition stops the suffix even when the
+				// effect was intended (§6).
+				for j := i + 1; j < len(in.Actions); j++ {
+					results[j] = browserActionResult{Index: j, Status: "skipped", Effects: []string{}}
+				}
+				stopReason = "transition"
+			}
+		case errors.Is(aerr, errEngineUnknownEffect):
+			results[i].Status = "unknown"
+			opErr = &browserOperationError{Category: "invalid_state", Reason: "effect_unknown", ActionIndex: &i, Dispatch: "unknown", Retry: "fresh_observation"}
+			if jerr := store.BrowserOperationEvent(in.BrowserSessionID, operationID, action.Kind, obs.id, open.admittedSite, "unknown", i, nil); jerr != nil {
+				journalFailed, journalIdx = true, i
+				stopReason = "journal"
+			} else {
+				stopReason = "unknown"
+			}
+		case errors.Is(aerr, errEnginePasswordField):
+			results[i].Status = "refused"
+			d.transitionAuthRequired(store, in.BrowserSessionID, open, "password_input_refused")
+			opErr = &browserOperationError{Category: "invalid_state", Reason: "auth_required", ActionIndex: &i, Dispatch: "none", Retry: "human"}
+			stopReason = "auth"
+		default:
+			// A refusal is a Result outcome, not a journal execution event:
+			// the closed phase set is started/completed/unknown (design §10).
+			results[i].Status = "refused"
+			reason := reasonForActionError(aerr)
+			opErr = &browserOperationError{Category: categoryForActionError(aerr), Reason: reason, ActionIndex: &i, Dispatch: "none", Retry: retryForActionError(aerr)}
+			stopReason = "refused"
+		}
+	}
+	if journalFailed {
+		// Withhold all page output, tear the engine down and answer
+		// unknown/journal_unavailable; store recovery reconciles the
+		// unfinished started entries (design §10).
+		d.hardCloseBrowserSession(context.Background(), in.BrowserSessionID, "journal_unavailable")
+		idx := journalIdx
+		opErr = &browserOperationError{Category: "unavailable", Reason: "journal_unavailable", ActionIndex: &idx, Dispatch: "unknown", Retry: "new_session"}
+	}
+	// HTTP auth observed at any point during the batch is an auth boundary.
+	if open.engine.HTTPAuthSeen(open.session) {
+		d.transitionAuthRequired(store, in.BrowserSessionID, open, "http_auth")
+		stopReason = "auth"
+	}
+	// Optional terminal wait (≤3 s within the batch deadline).
+	if stopReason == "" && in.Wait != nil {
+		d.runTerminalWait(ctx, open, obs, *in.Wait, deadlineAt)
+	}
+	// Fresh observation only when the output/state gates permit it; the
+	// absence is explicitly explained (§5).
+	out := browserResultOutput{
+		V:                1,
+		BrowserSessionID: in.BrowserSessionID,
+		OperationID:      operationID,
+		Actions:          results,
+		Error:            opErr,
+	}
+	d.finishBrowserResult(ctx, store, open, in.BrowserSessionID, stopReason, &out)
+	return out, nil
+}
+
+// preflightBatch validates the entire batch — shape, sizes, closed unions,
+// ref membership, action eligibility and the optional terminal wait —
+// before any effect (A06).
+func preflightBatch(actions []browserAction, wait *browserWait, obs *liveBrowserObservation) *browserError {
+	if len(actions) == 0 || len(actions) > browserBatchMaxActions {
+		return browserErr("invalid_state", "invalid_params", "batch must contain 1 to 16 actions")
+	}
+	var total int
+	for _, action := range actions {
+		total += len(action.Ref) + len(action.Text) + len(action.Key) + len(action.Decision)
+		for _, opt := range action.OptionRefs {
+			total += len(opt)
+		}
+		if total > browserBatchMaxBytes {
+			return browserErr("invalid_state", "invalid_params", "batch exceeds the 64 KiB request limit")
+		}
+		switch action.Kind {
+		case "click", "fill", "select", "press", "dialog":
+		default:
+			return browserErr("invalid_state", "invalid_params", "kind must be click, fill, select, press or dialog")
+		}
+		if strings.TrimSpace(action.Ref) == "" {
+			return browserErr("invalid_state", "invalid_params", "ref is required")
+		}
+		if action.Kind == "dialog" {
+			// The dialog ref is bound to the observation's dialog, if any.
+			if obs.dialog == nil || obs.data.Dialog == nil || obs.data.Dialog.Ref != action.Ref {
+				return browserErr("invalid_state", "invalid_params", "dialog ref does not name the observed dialog")
+			}
+			switch action.Decision {
+			case "accept", "dismiss":
+			default:
+				return browserErr("invalid_state", "invalid_params", "decision must be accept or dismiss")
+			}
+			if action.Text != "" && obs.dialog.kind != "prompt" {
+				return browserErr("invalid_state", "invalid_params", "text is only valid for a prompt dialog")
+			}
+			continue
+		}
+		binding, ok := obs.nodes[action.Ref]
+		if !ok {
+			return browserErr("invalid_state", "stale_ref", "ref is not part of the cited observation")
+		}
+		switch action.Kind {
+		case "click":
+			if !binding.allowed["click"] {
+				return browserErr("invalid_state", "invalid_params", "target does not allow click")
+			}
+		case "fill":
+			if len(action.Text) > browserFillMaxBytes {
+				return browserErr("invalid_state", "invalid_params", "fill text exceeds the 8192-byte limit")
+			}
+			// Password refusal BEFORE any write (§7 boundary, A06): the
+			// observation records password metadata; an ordinary fill
+			// citing it routes auth_required instead of writing.
+			if binding.engineRef.Type == "password" || inputKindIsPassword(obs, action.Ref) {
+				return browserErr("invalid_state", "password_field", "ordinary fill never writes password fields")
+			}
+			if !binding.allowed["fill"] {
+				return browserErr("invalid_state", "invalid_params", "target does not allow fill")
+			}
+		case "select":
+			if !binding.allowed["select"] {
+				return browserErr("invalid_state", "invalid_params", "target does not allow select")
+			}
+			if len(action.OptionRefs) == 0 || len(action.OptionRefs) > browserSelectMaxOptions {
+				return browserErr("invalid_state", "invalid_params", "select requires 1 to 16 option refs")
+			}
+			for _, optRef := range action.OptionRefs {
+				if _, ok := binding.options[optRef]; !ok {
+					return browserErr("invalid_state", "invalid_params", "option ref is not part of the observed select")
+				}
+			}
+		case "press":
+			switch action.Key {
+			case "Enter", "Tab", "Escape":
+			default:
+				return browserErr("invalid_state", "invalid_params", "key must be Enter, Tab or Escape")
+			}
+			if !binding.allowed["press"] {
+				return browserErr("invalid_state", "invalid_params", "target does not allow press")
+			}
+		}
+	}
+	// The optional terminal wait is a closed union too (§5): target_state
+	// cites a ref of THIS observation, text_present carries literal text,
+	// navigation takes nothing.
+	if wait != nil {
+		switch wait.Kind {
+		case "target_state":
+			if _, ok := obs.nodes[wait.Ref]; !ok {
+				return browserErr("invalid_state", "stale_ref", "wait ref is not part of the cited observation")
+			}
+			switch wait.State {
+			case "visible", "hidden", "enabled":
+			default:
+				return browserErr("invalid_state", "invalid_params", "wait state must be visible, hidden or enabled")
+			}
+		case "text_present":
+			if strings.TrimSpace(wait.Text) == "" {
+				return browserErr("invalid_state", "invalid_params", "text_present wait requires text")
+			}
+		case "navigation":
+		default:
+			return browserErr("invalid_state", "invalid_params", "wait kind must be target_state, text_present or navigation")
+		}
+	}
+	return nil
+}
+
+// inputKindIsPassword reports whether the observed target is a password
+// field (metadata only; values are never captured).
+func inputKindIsPassword(obs *liveBrowserObservation, ref string) bool {
+	for _, t := range obs.data.Targets {
+		if t.Ref == ref {
+			return t.InputKind == "password"
+		}
+	}
+	return false
+}
+
+// dispatchAction validates the cited ref's freshness and eligibility again,
+// then dispatches the typed action through the engine.
+func (d *Daemon) dispatchAction(ctx context.Context, open *browserSessionOpen, obs *liveBrowserObservation, action browserAction) (string, engineEffects, error) {
+	if action.Kind == "dialog" {
+		if err := open.engine.HandleDialog(ctx, open.session, action.Decision == "accept", action.Text); err != nil {
+			if errors.Is(err, errEngineDialogClosed) {
+				return "refused", engineEffects{}, errEngineStaleNode
+			}
+			return "unknown", engineEffects{}, err
+		}
+		return "completed", engineEffects{}, nil
+	}
+	binding, ok := obs.nodes[action.Ref]
+	if !ok {
+		return "refused", engineEffects{}, errEngineStaleNode
+	}
+	// Frame-level generation revalidation for the exact node (§6).
+	doc, cg := open.engine.FrameGenerations(binding.frameSession)
+	if doc != binding.frameDoc || cg != binding.frameCtx {
+		return "refused", engineEffects{}, errEngineStaleNode
+	}
+	switch action.Kind {
+	case "click":
+		effects, err := open.engine.ClickNode(ctx, binding.frameSession, open.session, binding.engineRef)
+		return statusFor(err), effects, err
+	case "fill":
+		effects, err := open.engine.FillNode(ctx, binding.frameSession, open.session, binding.engineRef, action.Text)
+		return statusFor(err), effects, err
+	case "select":
+		var optionRefs []engineNodeRef
+		for _, optRef := range action.OptionRefs {
+			opt, ok := binding.options[optRef]
+			if !ok || opt.BackendNodeID == 0 {
+				return "refused", engineEffects{}, errEngineStaleNode
+			}
+			optionRefs = append(optionRefs, opt)
+		}
+		effects, err := open.engine.SelectNode(ctx, binding.frameSession, open.session, binding.engineRef, optionRefs)
+		return statusFor(err), effects, err
+	case "press":
+		effects, err := open.engine.PressKeyNode(ctx, binding.frameSession, open.session, binding.engineRef, action.Key)
+		return statusFor(err), effects, err
+	}
+	return "refused", engineEffects{}, errEngineUnsupportedSurface
+}
+
+// statusFor maps engine dispatch errors to per-action statuses.
+func statusFor(err error) string {
+	if err == nil {
+		return "completed"
+	}
+	if errors.Is(err, errEngineUnknownEffect) {
+		return "unknown"
+	}
+	return "refused"
+}
+
+// effectCodes renders the observed effect set.
+func effectCodes(e engineEffects) []string {
+	if !e.ValueChanged && !e.Navigated && !e.DialogOpened && !e.PopupOpened {
+		return []string{"no_observable_change"}
+	}
+	codes := []string{}
+	if e.ValueChanged {
+		codes = append(codes, "value_changed")
+	}
+	if e.Navigated {
+		codes = append(codes, "navigated")
+	}
+	if e.DialogOpened {
+		codes = append(codes, "dialog_opened")
+	}
+	if e.PopupOpened {
+		codes = append(codes, "popup_opened")
+	}
+	return codes
+}
+
+// categoryForActionError maps engine failures onto the stable envelope.
+func categoryForActionError(err error) string {
+	switch {
+	case errors.Is(err, errEngineStaleNode), errors.Is(err, errEngineDialogClosed):
+		return "invalid_state"
+	case errors.Is(err, errEngineUnsupportedSurface):
+		return "invalid_state"
+	case errors.Is(err, errEngineIneligible):
+		return "invalid_state"
+	case errors.Is(err, errEngineNotAttached):
+		return "unavailable"
+	default:
+		return "unavailable"
+	}
+}
+
+// reasonForActionError maps engine failures onto stable reasons.
+func reasonForActionError(err error) string {
+	switch {
+	case errors.Is(err, errEngineStaleNode), errors.Is(err, errEngineDialogClosed):
+		return "stale_ref"
+	case errors.Is(err, errEngineUnsupportedSurface):
+		return "unsupported_surface"
+	case errors.Is(err, errEngineIneligible):
+		return "invalid_params"
+	case errors.Is(err, errEngineNotAttached):
+		return "engine_failed"
+	default:
+		return "engine_failed"
+	}
+}
+
+// retryForActionError maps engine failures onto the retry directive.
+func retryForActionError(err error) string {
+	switch {
+	case errors.Is(err, errEngineStaleNode), errors.Is(err, errEngineDialogClosed):
+		return "fresh_observation"
+	case errors.Is(err, errEngineUnsupportedSurface), errors.Is(err, errEngineIneligible):
+		return "none"
+	default:
+		return "new_session"
+	}
+}
+
+// transitionAuthRequired moves the durable session to auth_required (§9)
+// and drops the live observation: no caller observe/act/navigate while
+// waiting. status/stop stay available.
+func (d *Daemon) transitionAuthRequired(store BrowserBrokerStore, browserSessionID string, open *browserSessionOpen, reason string) {
+	d.browser.mu.Lock()
+	open.observation = nil
+	d.browser.mu.Unlock()
+	if _, err := store.UpdateBrowserSessionState(browserSessionID, "auth_required", reason); err != nil {
+		d.log.Error("browser auth_required transition could not be journaled", "browser_session_id", browserSessionID, "error", err.Error())
+	}
+}
+
+// runTerminalWait applies the optional terminal wait inside the batch
+// deadline (§5: no intermediate replan, no polling by the engine beyond it).
+func (d *Daemon) runTerminalWait(ctx context.Context, open *browserSessionOpen, obs *liveBrowserObservation, wait browserWait, deadlineAt time.Time) {
+	limit := browserTerminalWaitLimit
+	if end := time.Until(deadlineAt); end < limit {
+		limit = end
+	}
+	if limit <= 0 {
+		return
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	switch wait.Kind {
+	case "navigation":
+		baseline := open.engine.Generations(open.session)
+		for time.Now().Before(deadlineAt) {
+			g := open.engine.Generations(open.session)
+			if g.Transitions != baseline.Transitions {
+				return
+			}
+			select {
+			case <-waitCtx.Done():
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+	case "target_state":
+		binding, ok := obs.nodes[wait.Ref]
+		if !ok {
+			return
+		}
+		for time.Now().Before(deadlineAt) {
+			st, err := open.engine.ProbeNode(waitCtx, binding.frameSession, binding.engineRef)
+			if err != nil {
+				return
+			}
+			met := (wait.State == "visible" && st.Visible) ||
+				(wait.State == "hidden" && !st.Visible) ||
+				(wait.State == "enabled" && st.Enabled)
+			if met {
+				return
+			}
+			select {
+			case <-waitCtx.Done():
+				return
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+	case "text_present":
+		for time.Now().Before(deadlineAt) {
+			present, err := open.engine.TextPresent(waitCtx, open.session, wait.Text)
+			if err == nil && present {
+				return
+			}
+			select {
+			case <-waitCtx.Done():
+				return
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+	}
+}
+
+// finishBrowserResult fills the state, fresh-observation and journal-cursor
+// fields of a Result envelope (shared by act and navigate).
+func (d *Daemon) finishBrowserResult(ctx context.Context, store BrowserBrokerStore, open *browserSessionOpen, browserSessionID, stopReason string, out *browserResultOutput) {
+	defer d.clearBrowserReservation(browserSessionID)
+	record, err := store.GetBrowserSession(browserSessionID)
+	if err == nil {
+		out.State = record.State
+	} else {
+		out.State = "failed"
+	}
+	// A fresh observation becomes live only when the page is stable, the
+	// gates permit output and the session is still actionable (§4/§5).
+	if stopReason == "transition" || stopReason == "unknown" || stopReason == "auth" ||
+		stopReason == "journal" || stopReason == "grant" {
+		switch {
+		case out.State == "auth_required":
+			out.ObservationUnavailable = "auth"
+		case out.State == "failed" || out.State == "closed":
+			out.ObservationUnavailable = "terminal"
+		default:
+			out.ObservationUnavailable = "policy"
+		}
+	} else if !open.gate.allowOutput() {
+		out.ObservationUnavailable = "policy"
+	} else if open.admittedSite != "" && !d.browserGrantLive(open.sessionID, open.profileID, open.admittedSite, open.ephemeral) &&
+		!d.browserReservationCovers(browserSessionID, open.admittedSite, time.Now()) {
+		// The grant no longer covers the page (revoked/expired between the
+		// last action check and the capture): withhold, never capture.
+		out.ObservationUnavailable = "policy"
+	} else if _, _, dialogOpen := open.engine.DialogState(open.session); dialogOpen {
+		// The dialog must be handled before content observation resumes.
+		out.ObservationUnavailable = "policy"
+	} else {
+		captureCtx, cancel := context.WithTimeout(ctx, browserCaptureTimeout)
+		obs, cerr := d.captureObservation(captureCtx, open, browserSessionID, observationScope{Kind: "page"}, open.engine.Frames(open.session), browserObservationMaxTargets, browserObservationMaxBytes)
+		cancel()
+		if cerr != nil {
+			out.ObservationUnavailable = "capture_failed"
+		} else {
+			d.browser.mu.Lock()
+			open.observation = obs
+			d.browser.mu.Unlock()
+			out.Observation = obs.data
+		}
+	}
+	if head, herr := store.JournalHead(); herr == nil {
+		out.JournalCursor = head
+	}
+}
+
+// browserAuthRequiredCaller is browser_auth_required: the caller declares
+// that the page needs local human login (reason caller_declared, §9). The
+// result is safe status with a journal cursor, never page content.
+func (d *Daemon) browserAuthRequiredCaller(browserSessionID, sessionID, pageID string) (browserSessionOutput, *browserError) {
+	if cerr := d.browserReady(); cerr != nil {
+		return browserSessionOutput{}, cerr
+	}
+	store := browserBrokerStore(d.cfg.Store)
+	d.browser.mu.Lock()
+	open, live := d.browser.engines[browserSessionID]
+	d.browser.mu.Unlock()
+	if !live {
+		return browserSessionOutput{}, browserErr("invalid_state", "unknown_session", "browser session is not active; start it with browser_start")
+	}
+	if sessionID == "" || open.sessionID != sessionID {
+		return browserSessionOutput{}, browserErr("permission_denied", "session_not_owned", "browser session is owned by another session")
+	}
+	if pageID != "" && open.pageID != pageID {
+		return browserSessionOutput{}, browserErr("invalid_state", "unknown_page", "page is not part of this browser session")
+	}
+	d.transitionAuthRequired(store, browserSessionID, open, "caller_declared")
+	record, gerr := store.GetBrowserSession(browserSessionID)
+	if gerr != nil {
+		return browserSessionOutput{}, browserErr("unavailable", "internal", gerr.Error())
+	}
+	out := browserRecordOutput(record, true)
+	if head, herr := store.JournalHead(); herr == nil {
+		out.JournalCursor = head
+	}
+	return out, nil
+}

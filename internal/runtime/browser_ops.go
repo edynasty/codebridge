@@ -20,6 +20,7 @@ const (
 	BrowserSessionClosed       = "browser.session.closed"
 	BrowserSessionFailed       = "browser.session.failed"
 	BrowserPageNavigated       = "browser.page.navigated"
+	BrowserAction              = "browser.action"
 )
 
 // Browser profile journal kinds (stream system, source runtime). Payloads
@@ -224,6 +225,59 @@ func (s *Store) BrowserPageEvent(id, site string) error {
 		})
 		return err
 	})
+}
+
+// BrowserOperationEvent journals one admitted operation's phase on the
+// browser session stream (design §10: browser.action events carry
+// operation_id, index, kind, observation_id, origin and phase with effect
+// codes — never observation content, refs, typed strings, page text or
+// credentials). phase is started|completed|unknown.
+func (s *Store) BrowserOperationEvent(id, operationID, actionKind, observationID, origin, phase string, index int, effects []string) error {
+	now := time.Now()
+	return s.Update(func(t *Tx) error {
+		session, err := t.GetBrowserSession(id)
+		if err != nil {
+			return err
+		}
+		_, err = t.AppendEvent(Event{
+			Stream:    StreamBrowser(id),
+			At:        now,
+			SessionID: session.SessionID,
+			Source:    SourceRuntime,
+			Kind:      BrowserAction,
+			Channel:   ExecutionBackground,
+			Payload:   browserActionPayload(operationID, actionKind, observationID, origin, phase, index, effects),
+		})
+		return err
+	})
+}
+
+// browserActionPayload renders the bounded browser.action metadata. All
+// fields are daemon ids/kinds or the canonical origin — never page-derived
+// strings.
+func browserActionPayload(operationID, actionKind, observationID, origin, phase string, index int, effects []string) string {
+	if len(effects) > 8 {
+		effects = effects[:8]
+	}
+	payload := fmt.Sprintf(
+		`{"operation_id":%q,"index":%d,"kind":%q,"observation_id":%q,"origin":%q,"phase":%q,"effects":[%s]}`,
+		boundText(operationID, 64), index, boundText(actionKind, 32), boundText(observationID, 64),
+		boundText(origin, 512), boundText(phase, 32), quoteList(effects),
+	)
+	const maxPayload = 1024
+	if len(payload) > maxPayload {
+		payload = payload[:maxPayload]
+	}
+	return payload
+}
+
+// quoteList renders a bounded JSON string array.
+func quoteList(items []string) string {
+	parts := make([]string, 0, len(items))
+	for _, it := range items {
+		parts = append(parts, fmt.Sprintf("%q", boundText(it, 48)))
+	}
+	return strings.Join(parts, ",")
 }
 
 // TransitionBrowserSession moves the session to a terminal state (closed or

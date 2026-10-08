@@ -685,7 +685,7 @@ func TestReservationClearedAfterNavigate(t *testing.T) {
 	sel, _ := encodeBrowserSelector(record.ProfileID, v2SiteA)
 	seedV2Grant(t, d, sel, "once")
 
-	if _, _, cerr := d.navigateBrowser(context.Background(), record.ID, "ses_t", "https://a.example/"); cerr != nil {
+	if _, cerr := d.navigateBrowser(context.Background(), record.ID, "ses_t", "https://a.example/"); cerr != nil {
 		t.Fatalf("navigate with once grant: %+v", cerr)
 	}
 	// The reservation was cleared when the operation returned: no TTL-only
@@ -698,7 +698,7 @@ func TestReservationClearedAfterNavigate(t *testing.T) {
 	}
 	// One once grant = one API call: the second navigation has no live grant
 	// and no reservation, and fails closed.
-	if _, _, cerr := d.navigateBrowser(context.Background(), record.ID, "ses_t", "https://a.example/again"); cerr == nil || cerr.Category != "approval_required" {
+	if _, cerr := d.navigateBrowser(context.Background(), record.ID, "ses_t", "https://a.example/again"); cerr == nil || cerr.Category != "approval_required" {
 		t.Fatalf("second navigation after consumed once grant: %+v", cerr)
 	}
 }
@@ -713,7 +713,7 @@ func TestReservationClearedAfterFailedNavigate(t *testing.T) {
 	record := stagedStart(t, d, "ses_t")
 	sel, _ := encodeBrowserSelector(record.ProfileID, v2SiteA)
 	seedV2Grant(t, d, sel, "once")
-	if _, _, cerr := d.navigateBrowser(context.Background(), record.ID, "ses_t", "https://a.example/"); cerr == nil {
+	if _, cerr := d.navigateBrowser(context.Background(), record.ID, "ses_t", "https://a.example/"); cerr == nil {
 		t.Fatal("failed navigation unexpectedly succeeded")
 	}
 	d.browser.mu.Lock()

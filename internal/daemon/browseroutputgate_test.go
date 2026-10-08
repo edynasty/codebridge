@@ -24,26 +24,26 @@ func browserGateDaemon(t *testing.T) (*Daemon, string) {
 
 // TestOutputGateAdmittedNavigationReturnsTitle verifies the happy path: a
 // caller-admitted http(s) navigation whose committed origin matches the
-// admitted site returns the title and keeps the session live.
+// admitted site returns the gated observation (title/excerpt inside it) and
+// keeps the session live.
 func TestOutputGateAdmittedNavigationReturnsTitle(t *testing.T) {
 	d, id := browserGateDaemon(t)
-	title, _, cerr := d.navigateBrowser(context.Background(), id, "ses_gate", "https://example.test/doc")
+	res, cerr := d.navigateBrowser(context.Background(), id, "ses_gate", "https://example.test/doc")
 	if cerr != nil {
 		t.Fatalf("navigate: %+v", cerr)
 	}
-	if title != "Title of https://example.test/doc" {
-		t.Fatalf("title: %q", title)
+	if res.Observation == nil {
+		t.Fatalf("observation withheld on the admitted page: %+v", res)
+	}
+	if res.Observation.Title != "Title of https://example.test/doc" {
+		t.Fatalf("title: %q", res.Observation.Title)
 	}
 	if _, live, _ := d.statusBrowser(id, "ses_gate"); !live {
 		t.Fatal("session not live after admitted navigation")
 	}
-	// Gated text read is allowed on the admitted page.
-	text, cerr := d.readBrowserPageText(context.Background(), id, 0)
-	if cerr != nil {
-		t.Fatalf("readBrowserPageText: %+v", cerr)
-	}
-	if !strings.Contains(text, "visible text of https://example.test/doc") {
-		t.Fatalf("text: %q", text)
+	// Gated excerpt is carried by the same observation.
+	if !strings.Contains(res.Observation.TextExcerpt, "visible text of https://example.test/doc") {
+		t.Fatalf("text: %q", res.Observation.TextExcerpt)
 	}
 }
 
@@ -63,15 +63,15 @@ func TestOutputGateWithholdsRedirectedCommit(t *testing.T) {
 	// at denied.test while the caller admitted granted.test.
 	fake.redirectTarget[fakeSessionFor(t, d, id)] = "https://denied.test/final"
 
-	title, _, cerr := d.navigateBrowser(context.Background(), id, "ses_gate", "https://granted.test/entry")
+	res, cerr := d.navigateBrowser(context.Background(), id, "ses_gate", "https://granted.test/entry")
 	if cerr == nil {
-		t.Fatalf("redirected commit returned title %q with no error", title)
+		t.Fatalf("redirected commit returned a result with no error: %+v", res)
 	}
 	if cerr.Category != "permission_denied" || cerr.Reason != "navigation_blocked" {
 		t.Fatalf("refusal: %+v", cerr)
 	}
-	if title != "" {
-		t.Fatalf("title leaked across redirect: %q", title)
+	if res.Observation != nil {
+		t.Fatalf("observation leaked across redirect: %+v", res.Observation)
 	}
 	// Session is failed closed.
 	record, live, _ := d.statusBrowser(id, "ses_gate")
@@ -81,9 +81,9 @@ func TestOutputGateWithholdsRedirectedCommit(t *testing.T) {
 	if record.State != "failed" {
 		t.Fatalf("record state: %s", record.State)
 	}
-	// Content is withheld even if the engine were still reachable.
-	if _, cerr := d.readBrowserPageText(context.Background(), id, 0); cerr == nil || cerr.Category != "invalid_state" {
-		t.Fatalf("read after close: %+v", cerr)
+	// The observation surface is equally withheld: the session is gone.
+	if _, cerr := d.observeBrowser(context.Background(), id, "ses_gate", "", observationScope{Kind: "page"}, 0, 0); cerr == nil || cerr.Category != "invalid_state" {
+		t.Fatalf("observe after close: %+v", cerr)
 	}
 }
 
@@ -99,13 +99,13 @@ func TestOutputGateBlocksUnadmittedSite(t *testing.T) {
 	}
 	id := record.ID
 	// First navigation admits granted.test.
-	if _, _, cerr := d.navigateBrowser(context.Background(), id, "ses_gate", "https://granted.test/"); cerr != nil {
+	if _, cerr := d.navigateBrowser(context.Background(), id, "ses_gate", "https://granted.test/"); cerr != nil {
 		t.Fatalf("admitted navigation: %+v", cerr)
 	}
 	// A second navigation to another site re-admits that site (the caller
 	// explicitly navigated there), so it must succeed — the site gate admits
 	// the caller's current destination only.
-	if _, _, cerr := d.navigateBrowser(context.Background(), id, "ses_gate", "https://other.test/"); cerr != nil {
+	if _, cerr := d.navigateBrowser(context.Background(), id, "ses_gate", "https://other.test/"); cerr != nil {
 		t.Fatalf("second admitted navigation: %+v", cerr)
 	}
 	// The underlying fake must have received both navigations.
@@ -118,16 +118,12 @@ func TestOutputGateBlocksUnadmittedSite(t *testing.T) {
 // is admissible with no identity and returns no page content.
 func TestOutputGateAboutBlankHasNoContentSurface(t *testing.T) {
 	d, id := browserGateDaemon(t)
-	title, _, cerr := d.navigateBrowser(context.Background(), id, "ses_gate", "about:blank")
+	res, cerr := d.navigateBrowser(context.Background(), id, "ses_gate", "about:blank")
 	if cerr != nil {
 		t.Fatalf("about:blank navigate: %+v", cerr)
 	}
-	if title != "" {
-		t.Fatalf("about:blank title: %q", title)
-	}
-	// Text read is refused with no_content_surface, not served from the page.
-	if _, cerr := d.readBrowserPageText(context.Background(), id, 0); cerr == nil || cerr.Reason != "no_content_surface" {
-		t.Fatalf("text on blank: %+v", cerr)
+	if res.Observation != nil || res.ObservationUnavailable != "policy" {
+		t.Fatalf("about:blank must carry no observation: %+v", res)
 	}
 	if _, live, _ := d.statusBrowser(id, "ses_gate"); !live {
 		t.Fatal("session should stay live on blank")
@@ -182,7 +178,7 @@ func TestEngineSiteGatePerRequestVerification(t *testing.T) {
 	// The caller admits granted.test: the injected gate now answers true for
 	// that site and false for everything else. Verify through the fake's
 	// navigation decisions.
-	if _, _, cerr := d.navigateBrowser(context.Background(), record.ID, "ses_gate", "https://granted.test/"); cerr != nil {
+	if _, cerr := d.navigateBrowser(context.Background(), record.ID, "ses_gate", "https://granted.test/"); cerr != nil {
 		t.Fatalf("admitted navigation: %+v", cerr)
 	}
 	// A paused request to another site would be failed; the equivalent

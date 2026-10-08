@@ -51,6 +51,14 @@ type browserSessionOpen struct {
 	closedCh     chan struct{}
 	gate         *browserOutputPage
 	admittedSite string // canonical BrowserSite the caller navigated to; "" while at internal blank
+	// pageID is the opaque id of the single page target of this session
+	// (Slice 3: pages are first-class addressed surfaces). One page per
+	// browser session in v1.
+	pageID string
+	// observation is the ONE live observation of the page (guarded by the
+	// broker mutex; design §4): a new capture replaces it, act admission
+	// consumes it, and admitted act/navigate invalidate it.
+	observation *liveBrowserObservation
 	// reservation is the once-grant reservation of the ONE admitted
 	// operation currently in flight on this session (guarded by the broker
 	// mutex). It is set at admission and cleared when the operation returns
@@ -284,6 +292,13 @@ func (d *Daemon) startBrowserSession(ctx context.Context, sessionID, callerClass
 		return BrowserSessionRecord{}, browserErr("unavailable", "browser_page_failed", err.Error())
 	}
 	open.session = cdpSession
+	pageID, perr := newBrowserOpaqueID("pgw_")
+	if perr != nil {
+		_ = engine.Close(context.Background())
+		d.failBrowserStart(store, id, profileID, ephemeral, "page id: "+perr.Error())
+		return BrowserSessionRecord{}, browserErr("unavailable", "internal", perr.Error())
+	}
+	open.pageID = pageID
 	pid := d.browserEnginePID(engine)
 	active, err := store.UpdateBrowserSessionEngine(id, pid)
 	if err != nil {
@@ -379,41 +394,45 @@ func (d *Daemon) browserReservationCovers(browserSessionID, site string, at time
 	return open.reservation.site == site && !at.After(open.reservation.expires)
 }
 
-// navigateBrowser is browser_navigate: scheme allowlist -> canonical site
-// admission -> browse-grant admission (once consumed in the same transaction)
-// -> live engine navigation -> output-gated title. The caller-admitted site
-// is recorded before the navigation so the engine's Fetch gate can admit
-// exactly that site and fail every redirect/popup elsewhere. Title is
-// returned only when the output gate authorizes it (admitted site ==
-// committed origin, no unsafe transition); otherwise all page content is
-// withheld and the session is failed closed (design §3, §3.2).
-func (d *Daemon) navigateBrowser(ctx context.Context, browserSessionID, sessionID, rawURL string) (string, string, *browserError) {
+// navigateBrowser is browser_navigate (Slice 3 Result-envelope cutover,
+// design §5/§11): scheme allowlist -> canonical site admission -> ownership
+// and auth_required guard -> browse-grant admission (once consumed in the
+// same transaction) -> invalidation of every live observation of the page ->
+// live engine navigation -> output-gated fresh observation in the Result
+// envelope. The legacy read_text/title echo is removed: page content is
+// reachable only through the observation contract. The caller-admitted site
+// is recorded before the navigation so the engine's Fetch gate admits
+// exactly that site and fails every redirect/popup elsewhere (design §3).
+func (d *Daemon) navigateBrowser(ctx context.Context, browserSessionID, sessionID, rawURL string) (browserResultOutput, *browserError) {
 	rawURL = strings.TrimSpace(rawURL)
 	if err := validateBrowserURL(rawURL); err != nil {
-		return "", "", browserErr("invalid_state", "invalid_params", err.Error())
+		return browserResultOutput{}, browserErr("invalid_state", "invalid_params", err.Error())
 	}
 	if cerr := d.browserReady(); cerr != nil {
-		return "", "", cerr
+		return browserResultOutput{}, cerr
 	}
 	// Derive the canonical BrowserSite the caller is admitting. Internal
 	// about:blank admits no site (no identity); data:/about:non-blank are
 	// rejected at the pipe by the engine site gate (design §3.2).
 	admittedSite, admitErr := admittedBrowserSite(rawURL)
 	if admitErr != nil {
-		return "", "", browserErr("invalid_state", "invalid_params", admitErr.Error())
+		return browserResultOutput{}, browserErr("invalid_state", "invalid_params", admitErr.Error())
 	}
 	store := browserBrokerStore(d.cfg.Store)
 	d.browser.mu.Lock()
 	open, live := d.browser.engines[browserSessionID]
 	d.browser.mu.Unlock()
 	if !live {
-		return "", "", browserErr("invalid_state", "unknown_session", "browser session is not active; start it with browser_start")
+		return browserResultOutput{}, browserErr("invalid_state", "unknown_session", "browser session is not active; start it with browser_start")
 	}
 	// Ownership: the caller must be the session that owns this browser
 	// session. Missing/forged ids answer the same session_not_owned refusal
 	// as unknown ids (no existence leaks).
 	if sessionID == "" || open.sessionID != sessionID {
-		return "", "", browserErr("permission_denied", "session_not_owned", "browser session is owned by another session")
+		return browserResultOutput{}, browserErr("permission_denied", "session_not_owned", "browser session is owned by another session")
+	}
+	if record, gerr := store.GetBrowserSession(browserSessionID); gerr == nil && record.State == "auth_required" {
+		return browserResultOutput{}, browserErr("invalid_state", "auth_required", "browser session is waiting for local login; browser_status and browser_stop remain available")
 	}
 	// Browse authority: one admitted API call per grant (design §2). A
 	// once grant is consumed atomically here; session/project/always grants
@@ -422,22 +441,42 @@ func (d *Daemon) navigateBrowser(ctx context.Context, browserSessionID, sessionI
 	if admittedSite != "" {
 		admission := d.admitBrowserGrant(open.sessionID, open.profileID, admittedSite, open.ephemeral, true)
 		if admission.err != nil {
-			return "", "", admission.err
+			return browserResultOutput{}, admission.err
 		}
 		if !admission.granted {
-			return "", "", browserErr("approval_required", "site_not_granted",
+			return browserResultOutput{}, browserErr("approval_required", "site_not_granted",
 				fmt.Sprintf("no live browser.browse grant covers %s on this profile; request the approval for that site and retry", admittedSite))
 		}
 		// A consumed once grant is extended ONLY over this admitted
 		// navigation: the reservation lives on this session's open entry,
 		// bounded by the navigation deadline, and is cleared the moment the
-		// operation returns or fails (defer below). No TTL-only leftovers
-		// and no cross-session/cross-profile use.
+		// operation returns or fails (defer inside finishBrowserResult).
+		// No TTL-only leftovers and no cross-session/cross-profile use.
 		if admission.consumed != nil && admission.consumed.Scope == "once" {
 			d.setBrowserReservation(browserSessionID, admission.consumed.ID, admittedSite,
 				time.Now().Add(browserReadinessDeadline+browserRequestTimeout))
 		}
+	}
+	// Admission of an admitted operation invalidates every live observation
+	// of the page (design §4): refs bound to the pre-navigation document can
+	// never survive a navigation.
+	operationID, oerr := newBrowserOpaqueID("bop_")
+	if oerr != nil {
 		defer d.clearBrowserReservation(browserSessionID)
+		return browserResultOutput{}, browserErr("unavailable", "internal", oerr.Error())
+	}
+	d.browser.mu.Lock()
+	if open.observation != nil {
+		open.observation.consumed = true
+	}
+	open.observation = nil
+	d.browser.mu.Unlock()
+	// Journal failure BEFORE dispatch prevents effects (design §10).
+	if jerr := store.BrowserOperationEvent(browserSessionID, operationID, "navigate", "", admittedSite, "started", 0, nil); jerr != nil {
+		defer d.clearBrowserReservation(browserSessionID)
+		d.log.Error("browser navigation could not be journaled before dispatch", "browser_session_id", browserSessionID, "error", jerr.Error())
+		return browserResultOutput{}, browserErr("unavailable", "journal_unavailable",
+			"the navigation could not be journaled before dispatch; no effects were attempted")
 	}
 	// Admit the destination on the output gate and the engine site gate before
 	// issuing Page.navigate. The engine gate reads open.admittedSite under the
@@ -452,61 +491,69 @@ func (d *Daemon) navigateBrowser(ctx context.Context, browserSessionID, sessionI
 		// A navigation failure includes Fetch denial of an ungranted redirect:
 		// the request was failed at the pipe, so no ungranted content reached
 		// the renderer. Withhold all content and fail the session closed.
+		defer d.clearBrowserReservation(browserSessionID)
 		open.gate.markUnsafe()
+		_ = store.BrowserOperationEvent(browserSessionID, operationID, "navigate", "", admittedSite, "unknown", 0, nil)
 		d.hardCloseBrowserSession(context.Background(), browserSessionID, "navigation_blocked")
-		return "", "", browserErr("unavailable", "navigation_blocked", err.Error())
+		return browserResultOutput{}, browserErr("unavailable", "navigation_blocked", err.Error())
 	}
 	open.gate.recordCommittedSite(committedSite)
 	// Journal metadata only: the canonical site, never title or URL path.
-	if jerr := store.BrowserPageEvent(browserSessionID, admittedSite); jerr != nil {
+	// A journal failure AFTER dispatch withholds page output, tears the
+	// engine down and answers unknown/journal_unavailable (design §10).
+	jerr := store.BrowserPageEvent(browserSessionID, admittedSite)
+	if jerr == nil {
+		jerr = store.BrowserOperationEvent(browserSessionID, operationID, "navigate", "", admittedSite, "completed", 0, []string{"navigated"})
+	}
+	if jerr != nil {
 		d.log.Error("browser navigation could not be journaled", "browser_session_id", browserSessionID, "error", jerr.Error())
+		defer d.clearBrowserReservation(browserSessionID)
+		d.hardCloseBrowserSession(context.Background(), browserSessionID, "journal_unavailable")
+		idx := 0
+		return browserResultOutput{
+			V:                      1,
+			BrowserSessionID:       browserSessionID,
+			State:                  "failed",
+			OperationID:            operationID,
+			Actions:                []browserActionResult{{Index: 0, Status: "unknown", Effects: []string{"navigated"}}},
+			ObservationUnavailable: "terminal",
+			Error:                  &browserOperationError{Category: "unavailable", Reason: "journal_unavailable", ActionIndex: &idx, Dispatch: "unknown", Retry: "new_session"},
+		}, nil
 	}
 	if !open.gate.allowOutput() {
+		defer d.clearBrowserReservation(browserSessionID)
 		if open.gate.withheldReason() == "navigation_blocked" {
 			// Committed origin disagrees with the admitted site, or a
 			// transition invalidated the continuation: withhold all content
 			// and fail closed.
 			d.hardCloseBrowserSession(context.Background(), browserSessionID, "navigation_blocked")
-			return "", "", browserErr("permission_denied", "navigation_blocked", "page content withheld: committed site is not the admitted site")
+			return browserResultOutput{}, browserErr("permission_denied", "navigation_blocked", "page content withheld: committed site is not the admitted site")
 		}
 		// no_content_surface: internal about:blank is admissible with no
-		// content surface; return no title and stay live.
-		return "", open.session, nil
+		// content surface; stay live with an explicitly absent observation.
+		out := browserResultOutput{
+			V:                    1,
+			BrowserSessionID:     browserSessionID,
+			OperationID:          operationID,
+			Actions:              []browserActionResult{{Index: 0, Status: "completed", Effects: []string{"navigated"}}},
+			ObservationUnavailable: "policy",
+		}
+		if record, gerr := store.GetBrowserSession(browserSessionID); gerr == nil {
+			out.State = record.State
+		}
+		if head, herr := store.JournalHead(); herr == nil {
+			out.JournalCursor = head
+		}
+		return out, nil
 	}
-	title, terr := open.engine.Title(navCtx, open.session)
-	if terr != nil {
-		return "", open.session, nil
+	out := browserResultOutput{
+		V:                1,
+		BrowserSessionID: browserSessionID,
+		OperationID:      operationID,
+		Actions:          []browserActionResult{{Index: 0, Status: "completed", Effects: []string{"navigated"}}},
 	}
-	return strings.Trim(title, `"`), open.session, nil
-}
-
-// readBrowserPageText reads the bounded visible text of the current page, but
-// only after the output gate authorizes it. Ungranted/transitioned pages
-// withhold all content (design §3).
-func (d *Daemon) readBrowserPageText(ctx context.Context, browserSessionID string, limit int) (string, *browserError) {
-	if cerr := d.browserReady(); cerr != nil {
-		return "", cerr
-	}
-	if limit <= 0 || limit > maxCapturedOutput {
-		limit = maxCapturedOutput
-	}
-	d.browser.mu.Lock()
-	open, live := d.browser.engines[browserSessionID]
-	d.browser.mu.Unlock()
-	if !live {
-		return "", browserErr("invalid_state", "unknown_session", "browser session is not active")
-	}
-	if !open.gate.allowOutput() {
-		return "", browserErr("permission_denied", open.gate.withheldReason(), "page content is withheld by the output gate")
-	}
-	evalCtx, cancel := context.WithTimeout(ctx, browserRequestTimeout)
-	defer cancel()
-	text, err := open.engine.Evaluate(evalCtx, open.session,
-		fmt.Sprintf("document.body ? document.body.innerText.slice(0, %d) : ''", limit))
-	if err != nil {
-		return "", browserErr("unavailable", "evaluate_failed", err.Error())
-	}
-	return strings.Trim(text, `"`), nil
+	d.finishBrowserResult(ctx, store, open, browserSessionID, "", &out)
+	return out, nil
 }
 
 // hardCloseBrowserSession tears down a session whose output gate or
