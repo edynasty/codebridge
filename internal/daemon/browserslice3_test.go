@@ -239,11 +239,13 @@ func (f *fakeBrowserEngine) fakeApplyBehavior(session string, node *fakeDOMNode)
 	return engineEffects{}, nil
 }
 
-// ClickNode validates identity then applies the scripted behavior. The
+// ClickNode validates identity then applies the scripted behavior. Every
+// guard runs BEFORE the dispatch boundary; the hook fires immediately before
+// the scripted effect (mirroring the real engine's pre-send journaling). The
 // optional clickHook runs after dispatch bookkeeping with f.mu released so
 // concurrency tests can hold the broker operation lane without deadlocking
 // other fake reads.
-func (f *fakeBrowserEngine) ClickNode(_ context.Context, frameSession, pageSession string, ref engineNodeRef) (engineEffects, error) {
+func (f *fakeBrowserEngine) ClickNode(_ context.Context, frameSession, pageSession string, ref engineNodeRef, beforeEffect engineBeforeEffect) (engineEffects, error) {
 	f.mu.Lock()
 	node, err := f.fakeNode(frameSession, ref)
 	if err != nil {
@@ -262,6 +264,11 @@ func (f *fakeBrowserEngine) ClickNode(_ context.Context, frameSession, pageSessi
 		f.mu.Unlock()
 		return engineEffects{}, errEngineUnsupportedSurface
 	}
+	// Dispatch boundary: all guards passed.
+	if berr := fireBeforeEffect(beforeEffect); berr != nil {
+		f.mu.Unlock()
+		return engineEffects{}, berr
+	}
 	f.dispatchCount++
 	effects, aerr := f.fakeApplyBehavior(pageSession, node)
 	f.order = append(f.order, "click")
@@ -274,12 +281,20 @@ func (f *fakeBrowserEngine) ClickNode(_ context.Context, frameSession, pageSessi
 }
 
 // FillNode applies the ordinary-fill guard: password refusal BEFORE writing.
-func (f *fakeBrowserEngine) FillNode(_ context.Context, frameSession, pageSession string, ref engineNodeRef, text string) (engineEffects, error) {
+// fakeNode models DOM.resolveNode (pre-boundary); the identity/password/
+// eligibility checks model the real engine's single guarded in-page
+// invocation and run AFTER the dispatch boundary, so their refusals are
+// confirmed no-effect outcomes of a dispatched guard.
+func (f *fakeBrowserEngine) FillNode(_ context.Context, frameSession, pageSession string, ref engineNodeRef, text string, beforeEffect engineBeforeEffect) (engineEffects, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	node, err := f.fakeNode(frameSession, ref)
 	if err != nil {
 		return engineEffects{}, err
+	}
+	// Dispatch boundary: the guarded validate+write call is dispatched now.
+	if berr := fireBeforeEffect(beforeEffect); berr != nil {
+		return engineEffects{}, berr
 	}
 	if _, perr := f.fakeProbeState(node, ref); perr != nil {
 		return engineEffects{}, perr
@@ -299,18 +314,15 @@ func (f *fakeBrowserEngine) FillNode(_ context.Context, frameSession, pageSessio
 }
 
 // SelectNode applies the select guard against exact option identities.
-func (f *fakeBrowserEngine) SelectNode(_ context.Context, frameSession, pageSession string, sel engineNodeRef, options []engineNodeRef) (engineEffects, error) {
+// Option-identity resolution is pre-effect targeting (before the hook); the
+// select's own identity/eligibility checks model the real engine's guarded
+// in-page invocation after the dispatch boundary.
+func (f *fakeBrowserEngine) SelectNode(_ context.Context, frameSession, pageSession string, sel engineNodeRef, options []engineNodeRef, beforeEffect engineBeforeEffect) (engineEffects, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	node, err := f.fakeNode(frameSession, sel)
 	if err != nil {
 		return engineEffects{}, err
-	}
-	if _, perr := f.fakeProbeState(node, sel); perr != nil {
-		return engineEffects{}, perr
-	}
-	if !node.enabled || !node.visible {
-		return engineEffects{}, errEngineIneligible
 	}
 	byLabel := map[string]bool{}
 	for _, opt := range options {
@@ -325,6 +337,16 @@ func (f *fakeBrowserEngine) SelectNode(_ context.Context, frameSession, pageSess
 	if matched != len(options) {
 		return engineEffects{}, errEngineStaleNode
 	}
+	// Dispatch boundary: the guarded select call is dispatched now.
+	if berr := fireBeforeEffect(beforeEffect); berr != nil {
+		return engineEffects{}, berr
+	}
+	if _, perr := f.fakeProbeState(node, sel); perr != nil {
+		return engineEffects{}, perr
+	}
+	if !node.enabled || !node.visible {
+		return engineEffects{}, errEngineIneligible
+	}
 	f.dispatchCount++
 	before := node.selected
 	node.selected = true
@@ -333,8 +355,10 @@ func (f *fakeBrowserEngine) SelectNode(_ context.Context, frameSession, pageSess
 	return effects, aerr
 }
 
-// PressKeyNode focuses the node and applies the scripted behavior.
-func (f *fakeBrowserEngine) PressKeyNode(_ context.Context, frameSession, pageSession string, ref engineNodeRef, key string) (engineEffects, error) {
+// PressKeyNode focuses the node and applies the scripted behavior. Every
+// guard runs before the dispatch boundary (mirroring the real engine:
+// probe/focus are targeting; the hook fires before the first key send).
+func (f *fakeBrowserEngine) PressKeyNode(_ context.Context, frameSession, pageSession string, ref engineNodeRef, key string, beforeEffect engineBeforeEffect) (engineEffects, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if _, ok := pressKeyCodes[key]; !ok {
@@ -350,17 +374,24 @@ func (f *fakeBrowserEngine) PressKeyNode(_ context.Context, frameSession, pageSe
 	if !node.enabled || !node.visible {
 		return engineEffects{}, errEngineIneligible
 	}
+	if berr := fireBeforeEffect(beforeEffect); berr != nil {
+		return engineEffects{}, berr
+	}
 	f.dispatchCount++
 	return f.fakeApplyBehavior(pageSession, node)
 }
 
-// HandleDialog closes the scripted dialog.
-func (f *fakeBrowserEngine) HandleDialog(_ context.Context, session string, accept bool, text string) error {
+// HandleDialog closes the scripted dialog. A closed dialog is refused
+// pre-effect; the hook fires before the scripted accept/dismiss dispatch.
+func (f *fakeBrowserEngine) HandleDialog(_ context.Context, session string, accept bool, text string, beforeEffect engineBeforeEffect) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	st := f.dialog[session]
 	if !st.Open {
 		return errEngineDialogClosed
+	}
+	if err := fireBeforeEffect(beforeEffect); err != nil {
+		return err
 	}
 	delete(f.dialog, session)
 	f.dispatchCount++

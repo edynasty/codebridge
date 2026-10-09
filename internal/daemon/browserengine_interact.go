@@ -147,6 +147,32 @@ var (
 	errEngineNotAttached = errors.New("browser: frame session is not attached")
 )
 
+// engineBeforeEffect is the broker's dispatch-boundary hook (design §10).
+// The engine calls it exactly once, synchronously, after every pre-effect
+// guard passed and immediately before the first operation that can produce
+// a modeled effect (value change, navigation, dialog, popup, trusted input
+// send). A hook error MUST abort the dispatch before any effect and be
+// returned verbatim: an unjournaled action must never run (fail-closed).
+// A nil hook is legal for direct engine use without journaling.
+//
+// Dispatch-state contract: a refusal returned BEFORE the hook fired is a
+// confirmed pre-effect refusal (dispatch none — never journaled). After
+// the hook fired, the method returns only nil (effects resolved), one of
+// the confirmed no-effect guard sentinels parsed from a dispatched guard's
+// structured result (fill/select), or errEngineUnknownEffect; every other
+// post-hook failure is wrapped as errEngineUnknownEffect, never a bare
+// refusal, so the broker can always close a persisted started phase with a
+// sound terminal phase.
+type engineBeforeEffect func() error
+
+// fireBeforeEffect invokes the dispatch-boundary hook when present.
+func fireBeforeEffect(f engineBeforeEffect) error {
+	if f == nil {
+		return nil
+	}
+	return f()
+}
+
 const (
 	// browserDialogMessageLimit bounds the recorded page-supplied dialog
 	// message (engine-internal; only a granted observation exposes a further
@@ -643,7 +669,9 @@ func (b *cdpBrowser) settleEffects(pageSession string, baseline engineGeneration
 // hit-tests engine-derived coordinates immediately before the CDP mouse
 // dispatch (§6). Coordinates are never caller-supplied; a cross-origin frame
 // whose page coordinates cannot be derived exactly is refused, not guessed.
-func (b *cdpBrowser) ClickNode(ctx context.Context, frameSession, pageSession string, ref engineNodeRef) (engineEffects, error) {
+// beforeEffect fires immediately before the first Input.dispatchMouseEvent
+// send; every refusal above it is a confirmed pre-effect refusal.
+func (b *cdpBrowser) ClickNode(ctx context.Context, frameSession, pageSession string, ref engineNodeRef, beforeEffect engineBeforeEffect) (engineEffects, error) {
 	st, err := b.ProbeNode(ctx, frameSession, ref)
 	if err != nil {
 		return engineEffects{}, err
@@ -673,6 +701,12 @@ func (b *cdpBrowser) ClickNode(ctx context.Context, frameSession, pageSession st
 	}
 	if st2.CrossOriginFrame || st2.PageX < 0 || st2.PageY < 0 {
 		return engineEffects{}, errEngineUnsupportedSurface
+	}
+	// Dispatch boundary: every guard passed; the broker journals "started"
+	// before the first trusted-input send. A hook failure aborts with no
+	// effect (fail-closed, design §10).
+	if err := fireBeforeEffect(beforeEffect); err != nil {
+		return engineEffects{}, err
 	}
 	baseline := b.Generations(pageSession)
 	// Trusted input dispatch on the page session at engine-derived page
@@ -715,8 +749,13 @@ func (b *cdpBrowser) probeObject(ctx context.Context, frameSession, objectID str
 // password refusal in one guarded invocation, then focus/clear/type with
 // native value setters and input/change events, all inside the same call
 // (§5/§7). The text is a data argument, never evaluated source. Password
-// fields are refused BEFORE any write.
-func (b *cdpBrowser) FillNode(ctx context.Context, frameSession, pageSession string, ref engineNodeRef, text string) (engineEffects, error) {
+// fields are refused BEFORE any write. beforeEffect fires immediately
+// before the guarded call is dispatched: the call validates and writes
+// atomically in-page, so its parsed refusal results (stale/password/
+// ineligible) are confirmed no-effect outcomes of a DISPATCHED guard, and
+// every unparsed call failure is errEngineUnknownEffect — only the guard's
+// own result proves no write happened.
+func (b *cdpBrowser) FillNode(ctx context.Context, frameSession, pageSession string, ref engineNodeRef, text string, beforeEffect engineBeforeEffect) (engineEffects, error) {
 	if err := b.checkFailed(); err != nil {
 		return engineEffects{}, err
 	}
@@ -727,16 +766,22 @@ func (b *cdpBrowser) FillNode(ctx context.Context, frameSession, pageSession str
 	if err != nil {
 		return engineEffects{}, err
 	}
+	// Dispatch boundary: the guarded call below validates AND writes in one
+	// atomic in-page invocation, so the call itself is the effect boundary.
+	if err := fireBeforeEffect(beforeEffect); err != nil {
+		return engineEffects{}, err
+	}
 	baseline := b.Generations(pageSession)
 	raw, err := b.callNodeFunction(ctx, frameSession, objectID, browserFillGuardFn,
 		map[string]any{"tag": ref.Tag, "role": ref.Role, "type": ref.Type, "name": ref.Name},
 		text,
 	)
 	if err != nil {
-		if errors.Is(err, errEngineUnknownEffect) || errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return engineEffects{}, errEngineUnknownEffect
-		}
-		return engineEffects{}, err
+		// The guarded call was dispatched to the page: only its parsed
+		// result proves whether the write took effect. Any transport,
+		// protocol, exception or parse failure leaves the write unresolved
+		// (§6: never reported as "not executed", never auto-replayed).
+		return engineEffects{}, fmt.Errorf("%w: %v", errEngineUnknownEffect, err)
 	}
 	var out struct {
 		Stale    bool `json:"stale"`
@@ -765,8 +810,10 @@ func (b *cdpBrowser) FillNode(ctx context.Context, frameSession, pageSession str
 // SelectNode sets the selection of a native select to exactly the cited
 // option identities: the guarded invocation validates the select identity,
 // re-resolves each option by exact node identity and label, applies the
-// selection and dispatches input/change in the same call (§5).
-func (b *cdpBrowser) SelectNode(ctx context.Context, frameSession, pageSession string, sel engineNodeRef, options []engineNodeRef) (engineEffects, error) {
+// selection and dispatches input/change in the same call (§5). Option
+// identity resolution is pre-effect targeting; beforeEffect fires after it
+// and immediately before the guarded selection call — the effect boundary.
+func (b *cdpBrowser) SelectNode(ctx context.Context, frameSession, pageSession string, sel engineNodeRef, options []engineNodeRef, beforeEffect engineBeforeEffect) (engineEffects, error) {
 	if err := b.checkFailed(); err != nil {
 		return engineEffects{}, err
 	}
@@ -808,13 +855,17 @@ func (b *cdpBrowser) SelectNode(ctx context.Context, frameSession, pageSession s
 		}
 		labels = append(labels, opt.Name)
 	}
+	// Dispatch boundary: option identities resolved; the guarded call below
+	// validates and applies the selection in one atomic in-page invocation.
+	if err := fireBeforeEffect(beforeEffect); err != nil {
+		return engineEffects{}, err
+	}
 	baseline := b.Generations(pageSession)
 	raw, err := b.callNodeFunctionVarArgs(ctx, frameSession, objectID, browserSelectGuardFn, argObjects[:1], labels)
 	if err != nil {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return engineEffects{}, errEngineUnknownEffect
-		}
-		return engineEffects{}, err
+		// The guarded call was dispatched to the page: only its parsed
+		// result proves whether the selection took effect (§6).
+		return engineEffects{}, fmt.Errorf("%w: %v", errEngineUnknownEffect, err)
 	}
 	var out struct {
 		Stale     bool `json:"stale"`
@@ -886,8 +937,10 @@ var pressKeyCodes = map[string]struct {
 }
 
 // PressKeyNode focuses the exact node (guarded identity check) and dispatches
-// one trusted key press on the page session.
-func (b *cdpBrowser) PressKeyNode(ctx context.Context, frameSession, pageSession string, ref engineNodeRef, key string) (engineEffects, error) {
+// one trusted key press on the page session. Focus is pre-effect targeting;
+// beforeEffect fires immediately before the first Input.dispatchKeyEvent
+// send.
+func (b *cdpBrowser) PressKeyNode(ctx context.Context, frameSession, pageSession string, ref engineNodeRef, key string, beforeEffect engineBeforeEffect) (engineEffects, error) {
 	desc, ok := pressKeyCodes[key]
 	if !ok {
 		return engineEffects{}, errEngineUnsupportedSurface
@@ -911,6 +964,11 @@ func (b *cdpBrowser) PressKeyNode(ctx context.Context, frameSession, pageSession
 	}); err != nil {
 		return engineEffects{}, err
 	}
+	// Dispatch boundary: guards passed and the node focused; journal before
+	// the first trusted key send (fail-closed on hook error).
+	if err := fireBeforeEffect(beforeEffect); err != nil {
+		return engineEffects{}, err
+	}
 	baseline := b.Generations(pageSession)
 	for _, typ := range []string{"keyDown", "keyUp"} {
 		params := map[string]any{
@@ -929,8 +987,9 @@ func (b *cdpBrowser) PressKeyNode(ctx context.Context, frameSession, pageSession
 
 // HandleDialog accepts or dismisses the page's open dialog. Prompt text is a
 // data argument. The dialog must be open (the broker cited it from an
-// observation).
-func (b *cdpBrowser) HandleDialog(ctx context.Context, pageSession string, accept bool, text string) error {
+// observation); a closed dialog is refused pre-effect. beforeEffect fires
+// immediately before the Page.handleJavaScriptDialog send.
+func (b *cdpBrowser) HandleDialog(ctx context.Context, pageSession string, accept bool, text string, beforeEffect engineBeforeEffect) error {
 	if err := b.checkFailed(); err != nil {
 		return err
 	}
@@ -940,6 +999,10 @@ func (b *cdpBrowser) HandleDialog(ctx context.Context, pageSession string, accep
 	params := map[string]any{"accept": accept}
 	if text != "" {
 		params["promptText"] = text
+	}
+	// Dispatch boundary: the dialog is open; journal before the send.
+	if err := fireBeforeEffect(beforeEffect); err != nil {
+		return err
 	}
 	if _, err := b.sendSession(ctx, pageSession, "Page.handleJavaScriptDialog", params); err != nil {
 		return fmt.Errorf("%w: %v", errEngineUnknownEffect, err)

@@ -70,8 +70,10 @@ type browserEngine interface {
 	// Navigate loads a URL and waits for the document to commit, returning the
 	// canonical BrowserSite derived from the committed security origin ("" for
 	// internal blank). It never returns the page title: title/text are separate
-	// broker-gated calls.
-	Navigate(ctx context.Context, sessionID, url string) (committedSite string, err error)
+	// broker-gated calls. beforeEffect (engineBeforeEffect) fires immediately
+	// before Page.navigate is sent; a pre-send engine failure never fires it,
+	// so a never-dispatched navigation is dispatch none.
+	Navigate(ctx context.Context, sessionID, url string, beforeEffect engineBeforeEffect) (committedSite string, err error)
 	// CommittedSite returns the canonical BrowserSite currently committed on
 	// the page, derived from the frame tree's security origin. "" means
 	// blank/opaque/unknown.
@@ -119,15 +121,22 @@ type browserEngine interface {
 	ProbeNode(ctx context.Context, frameSession string, ref engineNodeRef) (engineNodeState, error)
 	// Typed identity-guarded actions (§5): each validates the node identity
 	// immediately before dispatch, uses engine-derived coordinates only, and
-	// reports observed effects. A dispatch that began but whose outcome is
-	// uncertain fails with errEngineUnknownEffect.
-	ClickNode(ctx context.Context, frameSession, pageSession string, ref engineNodeRef) (engineEffects, error)
-	FillNode(ctx context.Context, frameSession, pageSession string, ref engineNodeRef, text string) (engineEffects, error)
-	SelectNode(ctx context.Context, frameSession, pageSession string, sel engineNodeRef, options []engineNodeRef) (engineEffects, error)
-	PressKeyNode(ctx context.Context, frameSession, pageSession string, ref engineNodeRef, key string) (engineEffects, error)
+	// reports observed effects. beforeEffect is the broker's dispatch-boundary
+	// journal hook (engineBeforeEffect): it fires exactly once, after every
+	// pre-effect guard passed and immediately before the first operation that
+	// can produce a modeled effect; a hook error aborts before any effect.
+	// A dispatch that began but whose outcome is uncertain fails with
+	// errEngineUnknownEffect — after the hook fired, no other bare refusal
+	// may be returned except the confirmed no-effect guard sentinels parsed
+	// from a dispatched fill/select guard's structured result.
+	ClickNode(ctx context.Context, frameSession, pageSession string, ref engineNodeRef, beforeEffect engineBeforeEffect) (engineEffects, error)
+	FillNode(ctx context.Context, frameSession, pageSession string, ref engineNodeRef, text string, beforeEffect engineBeforeEffect) (engineEffects, error)
+	SelectNode(ctx context.Context, frameSession, pageSession string, sel engineNodeRef, options []engineNodeRef, beforeEffect engineBeforeEffect) (engineEffects, error)
+	PressKeyNode(ctx context.Context, frameSession, pageSession string, ref engineNodeRef, key string, beforeEffect engineBeforeEffect) (engineEffects, error)
 	// HandleDialog accepts/dismisses the page's open dialog (prompt text is a
-	// data argument, never evaluated source).
-	HandleDialog(ctx context.Context, pageSession string, accept bool, text string) error
+	// data argument, never evaluated source); beforeEffect fires immediately
+	// before the Page.handleJavaScriptDialog send.
+	HandleDialog(ctx context.Context, pageSession string, accept bool, text string, beforeEffect engineBeforeEffect) error
 	// TextPresent reports whether the literal text occurs in the frame's
 	// visible text (constant function, text passed as data).
 	TextPresent(ctx context.Context, frameSession, text string) (bool, error)
@@ -866,7 +875,7 @@ func (b *cdpBrowser) NewPage(ctx context.Context) (string, error) {
 // calls. A navigation whose Fetch interception is denied returns an
 // interception_unavailable/navigation_blocked error; the broker then withholds
 // all content and tears the session down.
-func (b *cdpBrowser) Navigate(ctx context.Context, sessionID, url string) (string, error) {
+func (b *cdpBrowser) Navigate(ctx context.Context, sessionID, url string, beforeEffect engineBeforeEffect) (string, error) {
 	if err := b.checkFailed(); err != nil {
 		return "", err
 	}
@@ -886,6 +895,13 @@ func (b *cdpBrowser) Navigate(ctx context.Context, sessionID, url string) (strin
 		b.mu.Unlock()
 	}()
 
+	// Dispatch boundary: journal before Page.navigate is sent. A hook
+	// failure aborts before any effect (fail-closed, design §10); an engine
+	// failure above never fires the hook, so a never-dispatched navigation
+	// leaves no execution record.
+	if err := fireBeforeEffect(beforeEffect); err != nil {
+		return "", err
+	}
 	if _, err := b.sendSession(ctx, sessionID, "Page.navigate", map[string]string{"url": url}); err != nil {
 		return "", fmt.Errorf("browser: navigate: %w", err)
 	}

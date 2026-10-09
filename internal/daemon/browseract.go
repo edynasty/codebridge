@@ -198,11 +198,13 @@ func (d *Daemon) actBrowser(ctx context.Context, in browserActInput) (browserRes
 	// Admission: mint the operation id and consume the cited observation +
 	// invalidate every live observation of the page (§4). After this point
 	// failures are Result errors, never bare refusals. Each action's
-	// browser.action "started" event is written immediately before ITS OWN
-	// possible effect dispatch — never pre-written for the batch — so a
-	// transition after action N leaves the suffix N+1… without started
-	// events, and crash recovery can never read a never-dispatched suffix
-	// as unknown (design §10).
+	// browser.action "started" event is written by the engine's
+	// beforeEffect hook immediately before ITS OWN possible effect dispatch
+	// — never pre-written for the batch and never written for a
+	// pre-effect refusal — so a transition after action N leaves the suffix
+	// N+1… without started events, an action refused before its effect
+	// boundary leaves no execution record at all, and crash recovery can
+	// only ever find genuinely dispatched work unterminated (design §10).
 	operationID, oerr := newBrowserOpaqueID("bop_")
 	if oerr != nil {
 		d.clearBrowserReservation(in.BrowserSessionID)
@@ -262,17 +264,34 @@ func (d *Daemon) actBrowser(ctx context.Context, in browserActInput) (browserRes
 			opErr = &browserOperationError{Category: "invalid_state", Reason: "session_state", ActionIndex: &i, Dispatch: "none", Retry: "fresh_observation"}
 			continue
 		}
-		// Journal "started" immediately before this action's possible effect
-		// dispatch. If it cannot be persisted, dispatch nothing (design §10):
-		// an unjournaled action must never run.
-		if jerr := store.BrowserOperationEvent(in.BrowserSessionID, operationID, action.Kind, obs.id, open.admittedSite, "started", i, nil); jerr != nil {
-			d.log.Error("browser action start could not be journaled", "browser_session_id", in.BrowserSessionID, "error", jerr.Error())
+		// Dispatch with journaling AT the effect boundary: the engine fires
+		// beforeEffect after every pre-effect guard passed, immediately
+		// before the first operation that can produce a modeled effect, and
+		// that hook persists this action's browser.action "started" phase.
+		// A refusal raised before the hook never writes started (no
+		// misleading execution record); once started is persisted, every
+		// normal return closes it with exactly one terminal phase —
+		// completed or unknown (design §10, closed phase set). If started
+		// cannot be persisted, the hook fails and the engine aborts before
+		// any effect: an unjournaled action must never run.
+		var journalErr error
+		started := false
+		beforeEffect := func() error {
+			if jerr := store.BrowserOperationEvent(in.BrowserSessionID, operationID, action.Kind, obs.id, open.admittedSite, "started", i, nil); jerr != nil {
+				journalErr = jerr
+				return jerr
+			}
+			started = true
+			return nil
+		}
+		status, effects, aerr := d.dispatchAction(ctx, open, obs, action, beforeEffect)
+		if journalErr != nil {
+			d.log.Error("browser action start could not be journaled", "browser_session_id", in.BrowserSessionID, "error", journalErr.Error())
 			results[i] = browserActionResult{Index: i, Status: "skipped", Effects: []string{}}
 			stopReason = "journal_pre"
 			opErr = &browserOperationError{Category: "unavailable", Reason: "journal_unavailable", ActionIndex: &i, Dispatch: "none", Retry: "none"}
 			continue
 		}
-		status, effects, aerr := d.dispatchAction(ctx, open, obs, action)
 		results[i] = browserActionResult{Index: i, Status: status, Effects: effectCodes(effects)}
 		switch {
 		case aerr == nil:
@@ -281,6 +300,9 @@ func (d *Daemon) actBrowser(ctx context.Context, in browserActInput) (browserRes
 				// durable, so the outcome is unknown, not completed.
 				// Withhold page output, tear the engine down and report
 				// journal_unavailable with unknown dispatch (design §10).
+				// The started entry deliberately remains open: it is
+				// genuinely unresolved post-dispatch work that store
+				// recovery reconciles as unknown.
 				results[i].Status = "unknown"
 				journalFailed, journalIdx = true, i
 				stopReason = "journal"
@@ -294,7 +316,11 @@ func (d *Daemon) actBrowser(ctx context.Context, in browserActInput) (browserRes
 				}
 				stopReason = "transition"
 			}
-		case errors.Is(aerr, errEngineUnknownEffect):
+		case errors.Is(aerr, errEngineUnknownEffect) || (started && !isConfirmedNoEffectRefusal(aerr)):
+			// Unresolved dispatch: the effect boundary was crossed (or the
+			// engine reported the outcome unknown explicitly). Any
+			// uncategorized post-boundary failure lands here too — a
+			// possible effect is never reported as refused.
 			results[i].Status = "unknown"
 			opErr = &browserOperationError{Category: "invalid_state", Reason: "effect_unknown", ActionIndex: &i, Dispatch: "unknown", Retry: "fresh_observation"}
 			if jerr := store.BrowserOperationEvent(in.BrowserSessionID, operationID, action.Kind, obs.id, open.admittedSite, "unknown", i, nil); jerr != nil {
@@ -304,19 +330,41 @@ func (d *Daemon) actBrowser(ctx context.Context, in browserActInput) (browserRes
 				stopReason = "unknown"
 			}
 		case errors.Is(aerr, errEnginePasswordField):
+			// Late password refusal: the dispatched fill guard refused
+			// BEFORE writing (§7 boundary). Close the execution record with
+			// its definitive no-effect outcome, then route auth_required.
 			results[i].Status = "refused"
+			if started {
+				if jerr := store.BrowserOperationEvent(in.BrowserSessionID, operationID, action.Kind, obs.id, open.admittedSite, "completed", i, effectCodes(engineEffects{})); jerr != nil {
+					results[i].Status = "unknown"
+					journalFailed, journalIdx = true, i
+					stopReason = "journal"
+					break
+				}
+			}
 			if terr := d.transitionAuthRequired(store, in.BrowserSessionID, open, "password_input_refused"); terr != nil {
-				opErr = &browserOperationError{Category: terr.Category, Reason: terr.Reason, ActionIndex: &i, Dispatch: "none", Retry: "new_session"}
+				opErr = &browserOperationError{Category: terr.Category, Reason: terr.Reason, ActionIndex: &i, Dispatch: dispatchState(started), Retry: "new_session"}
 			} else {
-				opErr = &browserOperationError{Category: "invalid_state", Reason: "auth_required", ActionIndex: &i, Dispatch: "none", Retry: "human"}
+				opErr = &browserOperationError{Category: "invalid_state", Reason: "auth_required", ActionIndex: &i, Dispatch: dispatchState(started), Retry: "human"}
 			}
 			stopReason = "auth"
 		default:
 			// A refusal is a Result outcome, not a journal execution event:
 			// the closed phase set is started/completed/unknown (design §10).
+			// A pre-boundary refusal never wrote started; a confirmed guard
+			// refusal from a DISPATCHED fill/select guard closes its started
+			// phase with the definitive no-effect completion.
 			results[i].Status = "refused"
+			if started {
+				if jerr := store.BrowserOperationEvent(in.BrowserSessionID, operationID, action.Kind, obs.id, open.admittedSite, "completed", i, effectCodes(engineEffects{})); jerr != nil {
+					results[i].Status = "unknown"
+					journalFailed, journalIdx = true, i
+					stopReason = "journal"
+					break
+				}
+			}
 			reason := reasonForActionError(aerr)
-			opErr = &browserOperationError{Category: categoryForActionError(aerr), Reason: reason, ActionIndex: &i, Dispatch: "none", Retry: retryForActionError(aerr)}
+			opErr = &browserOperationError{Category: categoryForActionError(aerr), Reason: reason, ActionIndex: &i, Dispatch: dispatchState(started), Retry: retryForActionError(aerr)}
 			stopReason = "refused"
 		}
 	}
@@ -474,10 +522,14 @@ func inputKindIsPassword(obs *liveBrowserObservation, ref string) bool {
 }
 
 // dispatchAction validates the cited ref's freshness and eligibility again,
-// then dispatches the typed action through the engine.
-func (d *Daemon) dispatchAction(ctx context.Context, open *browserSessionOpen, obs *liveBrowserObservation, action browserAction) (string, engineEffects, error) {
+// then dispatches the typed action through the engine. beforeEffect is the
+// journal hook the engine fires at the effect boundary: every refusal raised
+// in this function (binding, frame generations, option refs) happens BEFORE
+// the hook, so it is a confirmed pre-effect refusal that never writes a
+// started phase.
+func (d *Daemon) dispatchAction(ctx context.Context, open *browserSessionOpen, obs *liveBrowserObservation, action browserAction, beforeEffect engineBeforeEffect) (string, engineEffects, error) {
 	if action.Kind == "dialog" {
-		if err := open.engine.HandleDialog(ctx, open.session, action.Decision == "accept", action.Text); err != nil {
+		if err := open.engine.HandleDialog(ctx, open.session, action.Decision == "accept", action.Text, beforeEffect); err != nil {
 			if errors.Is(err, errEngineDialogClosed) {
 				return "refused", engineEffects{}, errEngineStaleNode
 			}
@@ -496,10 +548,10 @@ func (d *Daemon) dispatchAction(ctx context.Context, open *browserSessionOpen, o
 	}
 	switch action.Kind {
 	case "click":
-		effects, err := open.engine.ClickNode(ctx, binding.frameSession, open.session, binding.engineRef)
+		effects, err := open.engine.ClickNode(ctx, binding.frameSession, open.session, binding.engineRef, beforeEffect)
 		return statusFor(err), effects, err
 	case "fill":
-		effects, err := open.engine.FillNode(ctx, binding.frameSession, open.session, binding.engineRef, action.Text)
+		effects, err := open.engine.FillNode(ctx, binding.frameSession, open.session, binding.engineRef, action.Text, beforeEffect)
 		return statusFor(err), effects, err
 	case "select":
 		var optionRefs []engineNodeRef
@@ -510,10 +562,10 @@ func (d *Daemon) dispatchAction(ctx context.Context, open *browserSessionOpen, o
 			}
 			optionRefs = append(optionRefs, opt)
 		}
-		effects, err := open.engine.SelectNode(ctx, binding.frameSession, open.session, binding.engineRef, optionRefs)
+		effects, err := open.engine.SelectNode(ctx, binding.frameSession, open.session, binding.engineRef, optionRefs, beforeEffect)
 		return statusFor(err), effects, err
 	case "press":
-		effects, err := open.engine.PressKeyNode(ctx, binding.frameSession, open.session, binding.engineRef, action.Key)
+		effects, err := open.engine.PressKeyNode(ctx, binding.frameSession, open.session, binding.engineRef, action.Key, beforeEffect)
 		return statusFor(err), effects, err
 	}
 	return "refused", engineEffects{}, errEngineUnsupportedSurface
@@ -528,6 +580,33 @@ func statusFor(err error) string {
 		return "unknown"
 	}
 	return "refused"
+}
+
+// isConfirmedNoEffectRefusal reports whether an engine failure is one of the
+// closed sentinel set that provably dispatched no modeled effect: it was
+// raised before the effect boundary (pre-hook guards, targeting steps) or it
+// is a structured refusal result parsed from a dispatched fill/select guard
+// (which validates before it writes). Any other post-boundary failure is
+// unresolved and must be reported as unknown — never as a confirmed refusal
+// (design §6/§10).
+func isConfirmedNoEffectRefusal(err error) bool {
+	return errors.Is(err, errEngineStaleNode) ||
+		errors.Is(err, errEngineIneligible) ||
+		errors.Is(err, errEnginePasswordField) ||
+		errors.Is(err, errEngineDialogClosed) ||
+		errors.Is(err, errEngineNotAttached) ||
+		errors.Is(err, errEngineUnsupportedSurface)
+}
+
+// dispatchState renders the Result envelope's dispatch field for a refusal:
+// "started" when the effect boundary was crossed (the started phase is
+// persisted and closed with its definitive outcome), "none" when the
+// operation was refused before any possible effect.
+func dispatchState(started bool) string {
+	if started {
+		return "started"
+	}
+	return "none"
 }
 
 // effectCodes renders the observed effect set.

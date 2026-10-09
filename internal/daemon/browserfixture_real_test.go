@@ -445,7 +445,7 @@ func TestFixtureRealBrowserRedirectChain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewPage: %v", err)
 	}
-	if _, err := b.Navigate(ctx, sess, fs.grantedURL+"/chain1"); err == nil {
+	if _, err := b.Navigate(ctx, sess, fs.grantedURL+"/chain1", nil); err == nil {
 		t.Fatal("cross-site redirect chain must fail at the pipe")
 	}
 	// The denied endpoint must see zero Document requests (the 307 hop was
@@ -481,7 +481,7 @@ func TestFixtureRealBrowserGrantedLoad(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewPage: %v", err)
 	}
-	committed, err := b.Navigate(ctx, sess, fs.grantedURL+"/ok")
+	committed, err := b.Navigate(ctx, sess, fs.grantedURL+"/ok", nil)
 	if err != nil {
 		t.Fatalf("Navigate: %v", err)
 	}
@@ -515,7 +515,7 @@ func TestFixtureRealBrowserOOPIF(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewPage: %v", err)
 	}
-	if _, err := b.Navigate(ctx, sess, fs.grantedURL+"/oopif"); err != nil {
+	if _, err := b.Navigate(ctx, sess, fs.grantedURL+"/oopif", nil); err != nil {
 		// Navigation to the granted host should succeed; the OOPIF child is
 		// denied separately.
 		t.Fatalf("Navigate oopif host: %v", err)
@@ -552,7 +552,7 @@ func TestFixtureRealBrowserWorker(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewPage: %v", err)
 	}
-	if _, err := b.Navigate(ctx, sess, fs.grantedURL+"/worker"); err != nil {
+	if _, err := b.Navigate(ctx, sess, fs.grantedURL+"/worker", nil); err != nil {
 		t.Fatalf("Navigate worker host: %v", err)
 	}
 	// A service_worker target must be attached (Target.attachedToTarget event
@@ -584,7 +584,7 @@ func TestFixtureRealBrowserDownload(t *testing.T) {
 	// commit: the page stays at about:blank/empty origin, which Navigate
 	// reports as a blocked/empty commit. That is the download being denied at
 	// the engine surface — no file is saved. The guard install is the proof.
-	if _, err := b.Navigate(ctx, sess, fs.grantedURL+"/download"); err == nil {
+	if _, err := b.Navigate(ctx, sess, fs.grantedURL+"/download", nil); err == nil {
 		t.Fatalf("download navigation unexpectedly committed a Document")
 	}
 	rec.waitCount(t, "Page.setDownloadBehavior", 1, "download denial installed")
@@ -607,7 +607,7 @@ func TestFixtureRealBrowserFileChooser(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewPage: %v", err)
 	}
-	if _, err := b.Navigate(ctx, sess, fs.grantedURL+"/chooser"); err != nil {
+	if _, err := b.Navigate(ctx, sess, fs.grantedURL+"/chooser", nil); err != nil {
 		t.Fatalf("Navigate chooser: %v", err)
 	}
 	rec.waitCount(t, "Page.setInterceptFileChooserDialog", 1, "chooser interception installed")
@@ -631,7 +631,7 @@ func TestFixtureRealBrowserGetDisplayMedia(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewPage: %v", err)
 	}
-	if _, err := b.Navigate(ctx, sess, fs.grantedURL+"/getDisplayMedia"); err != nil {
+	if _, err := b.Navigate(ctx, sess, fs.grantedURL+"/getDisplayMedia", nil); err != nil {
 		t.Fatalf("Navigate getDisplayMedia: %v", err)
 	}
 	// Poll the page-side result. It must resolve to a SecurityError rejection,
@@ -675,7 +675,7 @@ func TestFixtureRealBrowserGetDisplayMediaHostile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewPage: %v", err)
 	}
-	if _, err := b.Navigate(ctx, sess, fs.grantedURL+"/getDisplayMediaHostile"); err != nil {
+	if _, err := b.Navigate(ctx, sess, fs.grantedURL+"/getDisplayMediaHostile", nil); err != nil {
 		t.Fatalf("Navigate hostile page: %v", err)
 	}
 	// The popup-realm variant needs a real user gesture (Chrome's popup
@@ -792,7 +792,7 @@ func TestFixtureRealBrowserPopupDeniedTarget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewPage: %v", err)
 	}
-	if _, err := b.Navigate(ctx, sess, fs.grantedURL+"/popup"); err != nil {
+	if _, err := b.Navigate(ctx, sess, fs.grantedURL+"/popup", nil); err != nil {
 		t.Fatalf("Navigate popup host: %v", err)
 	}
 	// The popup child target to a denied site must not leak content: the
@@ -831,7 +831,7 @@ func TestFixtureRealBrowserAuxiliaryUnknownTargets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewPage: %v", err)
 	}
-	if _, err := b.Navigate(ctx, sess, fs.grantedURL+"/ok"); err != nil {
+	if _, err := b.Navigate(ctx, sess, fs.grantedURL+"/ok", nil); err != nil {
 		t.Fatalf("Navigate ok: %v", err)
 	}
 	// Give Chrome a moment to spawn its auxiliary targets.

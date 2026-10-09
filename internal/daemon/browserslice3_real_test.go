@@ -104,7 +104,7 @@ func TestFixtureSlice3EngineCollectAndProbe(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewPage: %v", err)
 	}
-	if _, err := b.Navigate(ctx, sess, fs.grantedURL+"/form"); err != nil {
+	if _, err := b.Navigate(ctx, sess, fs.grantedURL+"/form", nil); err != nil {
 		t.Fatalf("Navigate: %v", err)
 	}
 	time.Sleep(500 * time.Millisecond) // let the document settle
@@ -174,7 +174,7 @@ func TestFixtureSlice3EngineFillSelectPressDialog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewPage: %v", err)
 	}
-	if _, err := b.Navigate(ctx, sess, fs.grantedURL+"/form"); err != nil {
+	if _, err := b.Navigate(ctx, sess, fs.grantedURL+"/form", nil); err != nil {
 		t.Fatalf("Navigate: %v", err)
 	}
 	time.Sleep(500 * time.Millisecond)
@@ -215,7 +215,7 @@ func TestFixtureSlice3EngineFillSelectPressDialog(t *testing.T) {
 		t.Fatalf("probe text: %v", err)
 	}
 	textRef.Name = ts.Name
-	if effects, err := b.FillNode(ctx, sess, sess, textRef, "needle"); err != nil || !effects.ValueChanged {
+	if effects, err := b.FillNode(ctx, sess, sess, textRef, "needle", nil); err != nil || !effects.ValueChanged {
 		t.Fatalf("FillNode: %+v %v", effects, err)
 	}
 	val, err := b.Evaluate(ctx, sess, "document.getElementById('q').value")
@@ -228,7 +228,7 @@ func TestFixtureSlice3EngineFillSelectPressDialog(t *testing.T) {
 			ps, _ := b.ProbeNode(ctx, sess, engineNodeRef{BackendNodeID: c.Ref.BackendNodeID, Tag: c.Ref.Tag, Type: c.Ref.Type})
 			pwRef := c.Ref
 			pwRef.Name = ps.Name
-			if _, err := b.FillNode(ctx, sess, sess, pwRef, "secret"); err != errEnginePasswordField {
+			if _, err := b.FillNode(ctx, sess, sess, pwRef, "secret", nil); err != errEnginePasswordField {
 				t.Fatalf("password fill: %v", err)
 			}
 			pv, _ := b.Evaluate(ctx, sess, "document.getElementById('pw').value")
@@ -247,7 +247,7 @@ func TestFixtureSlice3EngineFillSelectPressDialog(t *testing.T) {
 	for _, c := range cands {
 		if c.Ref.Tag == "select" && c.Ref.BackendNodeID == selRef.BackendNodeID && len(c.Options) >= 2 {
 			opts := c.Options
-			if effects, err := b.SelectNode(ctx, sess, sess, selRef, opts[1:2]); err != nil || !effects.ValueChanged {
+			if effects, err := b.SelectNode(ctx, sess, sess, selRef, opts[1:2], nil); err != nil || !effects.ValueChanged {
 				t.Fatalf("SelectNode: %+v %v", effects, err)
 			}
 			sv, _ := b.Evaluate(ctx, sess, "document.getElementById('color').value")
@@ -258,14 +258,14 @@ func TestFixtureSlice3EngineFillSelectPressDialog(t *testing.T) {
 		}
 	}
 	// Press Enter on the text field (focus + trusted key).
-	if _, err := b.PressKeyNode(ctx, sess, sess, textRef, "Enter"); err != nil {
+	if _, err := b.PressKeyNode(ctx, sess, sess, textRef, "Enter", nil); err != nil {
 		t.Fatalf("PressKeyNode: %v", err)
 	}
 	// Click: engine-derived coordinates hit the exact node (page-side
 	// observer flag proves the trusted dispatch). JS dialogs are silently
 	// suppressed by this headless build (alert() returns without opening a
 	// modal), so dialog handling is proven by the deterministic unit tests.
-	if _, err := b.ClickNode(ctx, sess, sess, hitRef); err != nil {
+	if _, err := b.ClickNode(ctx, sess, sess, hitRef, nil); err != nil {
 		t.Fatalf("ClickNode: %v", err)
 	}
 	flagCtx, fc := context.WithTimeout(ctx, 3*time.Second)
@@ -290,7 +290,7 @@ func TestFixtureSlice3EngineStaleOnReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewPage: %v", err)
 	}
-	if _, err := b.Navigate(ctx, sess, fs.grantedURL+"/replace"); err != nil {
+	if _, err := b.Navigate(ctx, sess, fs.grantedURL+"/replace", nil); err != nil {
 		t.Fatalf("Navigate: %v", err)
 	}
 	time.Sleep(150 * time.Millisecond) // before the replacement timer fires

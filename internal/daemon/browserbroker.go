@@ -495,32 +495,55 @@ func (d *Daemon) navigateBrowser(ctx context.Context, browserSessionID, sessionI
 	}
 	open.observation = nil
 	d.browser.mu.Unlock()
-	// Journal failure BEFORE dispatch prevents effects (design §10).
-	if jerr := store.BrowserOperationEvent(browserSessionID, operationID, "navigate", "", admittedSite, "started", 0, nil); jerr != nil {
+	// Journal failure BEFORE dispatch prevents effects (design §10). The
+	// started phase is written by the engine's beforeEffect hook
+	// immediately before Page.navigate is sent; the hook also admits the
+	// destination on the output gate and the engine site gate — journal
+	// first, so a journal failure leaves no gate state behind and the
+	// session stays usable. A navigation refused before that boundary
+	// (dead engine, unlaunched pipe) never fires the hook: no execution
+	// record, no misleading unknown, dispatch none. admittedSite is written
+	// under the broker mutex because the engine site gate reads it from the
+	// control loop; lane-held readers (act/observe) are serialized by opMu.
+	var navJournalErr error
+	navStarted := false
+	beforeEffect := func() error {
+		if jerr := store.BrowserOperationEvent(browserSessionID, operationID, "navigate", "", admittedSite, "started", 0, nil); jerr != nil {
+			navJournalErr = jerr
+			return jerr
+		}
+		navStarted = true
+		open.gate.admitNavigation(admittedSite)
+		d.browser.mu.Lock()
+		open.admittedSite = admittedSite
+		d.browser.mu.Unlock()
+		return nil
+	}
+	navCtx, cancel := context.WithTimeout(ctx, browserReadinessDeadline+browserRequestTimeout)
+	defer cancel()
+	committedSite, err := open.engine.Navigate(navCtx, open.session, rawURL, beforeEffect)
+	if navJournalErr != nil {
 		defer d.clearBrowserReservation(browserSessionID)
-		d.log.Error("browser navigation could not be journaled before dispatch", "browser_session_id", browserSessionID, "error", jerr.Error())
+		d.log.Error("browser navigation could not be journaled before dispatch", "browser_session_id", browserSessionID, "error", navJournalErr.Error())
 		return browserResultOutput{}, browserErr("unavailable", "journal_unavailable",
 			"the navigation could not be journaled before dispatch; no effects were attempted")
 	}
-	// Admit the destination on the output gate and the engine site gate
-	// before issuing Page.navigate. admittedSite is written under the broker
-	// mutex because the engine site gate reads it from the control loop;
-	// lane-held readers (act/observe) are serialized by opMu.
-	open.gate.admitNavigation(admittedSite)
-	d.browser.mu.Lock()
-	open.admittedSite = admittedSite
-	d.browser.mu.Unlock()
-
-	navCtx, cancel := context.WithTimeout(ctx, browserReadinessDeadline+browserRequestTimeout)
-	defer cancel()
-	committedSite, err := open.engine.Navigate(navCtx, open.session, rawURL)
 	if err != nil {
 		// A navigation failure includes Fetch denial of an ungranted redirect:
 		// the request was failed at the pipe, so no ungranted content reached
-		// the renderer. Withhold all content and fail the session closed.
+		// the renderer. Withhold all content and fail the session closed. A
+		// journaled started (the send boundary was reached) closes as
+		// unknown; a pre-boundary engine failure left no record to close.
 		defer d.clearBrowserReservation(browserSessionID)
 		open.gate.markUnsafe()
-		_ = store.BrowserOperationEvent(browserSessionID, operationID, "navigate", "", admittedSite, "unknown", 0, nil)
+		if navStarted {
+			if uerr := store.BrowserOperationEvent(browserSessionID, operationID, "navigate", "", admittedSite, "unknown", 0, nil); uerr != nil {
+				// The started entry remains open: genuinely unresolved
+				// post-dispatch work that store recovery reconciles as
+				// unknown (design §10).
+				d.log.Error("browser navigation unknown phase could not be journaled", "browser_session_id", browserSessionID, "error", uerr.Error())
+			}
+		}
 		d.hardCloseBrowserSession(context.Background(), browserSessionID, "navigation_blocked")
 		return browserResultOutput{}, browserErr("unavailable", "navigation_blocked", err.Error())
 	}

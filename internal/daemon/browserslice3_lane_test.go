@@ -359,6 +359,14 @@ func TestSlice3JournalStartedFailurePreventsDispatch(t *testing.T) {
 	if gerr != nil || record.State != "active" {
 		t.Fatalf("record: %v %+v", gerr, record)
 	}
+	// No execution record: the started phase was never persisted, so this
+	// normally returned operation must not look like unfinished dispatch.
+	for _, e := range readActionJournal(t, d, bws) {
+		if e.OperationID == res.OperationID {
+			t.Fatalf("pre-dispatch journal failure left a record: %+v", e)
+		}
+	}
+	assertJournalClosed(t, readActionJournal(t, d, bws), 0)
 	// The observation was consumed at admission: replay is refused.
 	if _, cerr = d.actBrowser(context.Background(), browserActInput{
 		BrowserSessionID: bws, SessionID: "ses_jrn2", PageID: page, ObservationID: obs.ObservationID,

@@ -26,6 +26,10 @@ type fakeBrowserEngine struct {
 	profile  string
 	failNew  bool
 	failNav  bool
+	// navPreEffectFail makes Navigate fail BEFORE the dispatch boundary
+	// (the hook never fires): it models the real engine's pre-send refusal
+	// (dead engine / unlaunched pipe).
+	navPreEffectFail bool
 	// version is the Browser.getVersion answer; the default matches the
 	// qualified identity so broker tests exercise the happy path, and a
 	// mismatch proves fail-closed qualification.
@@ -144,10 +148,19 @@ func (f *fakeBrowserEngine) NewPage(_ context.Context) (string, error) {
 // the request URL and asks the injected gate. Denied → the request was failed
 // at the pipe (error). Admitted → the document commits at that site unless the
 // fake is configured to simulate a cross-site redirect/popup.
-func (f *fakeBrowserEngine) Navigate(_ context.Context, session, url string) (string, error) {
+func (f *fakeBrowserEngine) Navigate(_ context.Context, session, url string, beforeEffect engineBeforeEffect) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.order = append(f.order, "navigate")
+	if f.navPreEffectFail {
+		return "", errors.New("fake: engine failed before dispatch")
+	}
+	// Effect boundary: the real engine fires the hook immediately before
+	// Page.navigate is sent; every failure below models a post-send outcome
+	// (Fetch denial at the pipe, readiness timeout).
+	if err := fireBeforeEffect(beforeEffect); err != nil {
+		return "", err
+	}
 	if f.failNav {
 		return "", errors.New("fake: navigation failed")
 	}
