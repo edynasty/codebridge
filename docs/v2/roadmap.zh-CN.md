@@ -167,7 +167,7 @@ Phase 1 退出评审：对照第一方 ChatGPT Computer Use 重新检查定位�
 - [ ] 紧凑、可限定范围的 `observe`，目标 ref 绑定到 observation；不返回原始 HTML，默认不截图；密码值绝不进入 observation（P21、P24）。
 - [ ] 类型化、引用目标的 F7 式批量：逐动作复核、mismatch/transition 即停止，融合机械步骤/有界 wait，completed/refused/unknown/skipped effects；只有 output/state gate 允许时附 fresh observation，否则 observation_unavailable（P22）。
 - [ ] 临时 cleanup、显式本地 named profile lifecycle、一个 nonterminal owner；Policy v2 (profile, BrowserSite)，规范 scheme/PSL-host/port，无 named wildcard；request-stage Document 拦截、暂停 popup/frame attachment、独立 output isolation；不保证保留旧 page/rollback/network sandbox；第三方 cookie deny 单独验证（P23）。
-- [ ] BrowserSession 的 `auth_required` 与 `login` 状态、App 通知与 Open Login；由 daemon 启动同一 profile 的 headed 实例，期间调用方无访问；从新的 observation 恢复 headless（P24）。
+- [x] BrowserSession 的 `auth_required` 与 `login`、local_ui Open Login 在同一 profile 上交接、login 期间关闭调用方访问、正常关闭后以新 epoch 在 blank 恢复 headless；关窗不证明认证成功（P24）。生产签名 Keychain 证明仍是 OPEN 的发布门槛。
 - [x] 凭证 vault（P27）实现：store v5 元数据、install-id Keychain 命名空间、本地凭证 IPC、带精确 origin 祖先检查与 isolated-world guard 的 `secure_fill`、已知密钥遮蔽。Slice 4 正确性在 `996c97a` 关闭（实现门槛与合并门槛 CLOSED，可以合并）。生产签名的外部 codebridged Keychain 证明是发布门槛，不是合并阻塞：在 Developer ID Application 身份经 `build-app.sh` / `DaemonInstaller` 构建并安装当前 Slice 4 daemon、且该进程在 LaunchAgent 重启后对隔离条目完成静默读/改/删之前，它保持 OPEN。Apple Development 签名不是该证明。
 - [ ] Spike：headed 受管浏览器的 TCC 归属，所有受管 profile 浏览器拒绝页面权限请求，两种 launch mode 都不产生 background Keychain/Local Network prompt，每个 profile 一个 browser identity 与 OSCrypt key mode 以使 headed login cookie 在 headless 重启后仍可用，以及生产签名 daemon 的 Keychain 访问（P26、P27、F2）。
 - [ ] 强制并冒烟验证“background 永不占据前台”（P25）。

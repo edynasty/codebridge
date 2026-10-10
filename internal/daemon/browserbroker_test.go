@@ -20,12 +20,14 @@ import (
 // transitions so broker tests can exercise allow/deny/redirect/popup paths
 // without a real Chrome. It records calls and answers from an in-memory page.
 type fakeBrowserEngine struct {
-	mu       sync.Mutex
-	launches int
-	closes   int
-	profile  string
-	failNew  bool
-	failNav  bool
+	mu             sync.Mutex
+	launches       int
+	headedLogin    bool
+	headedLaunches int
+	closes         int
+	profile        string
+	failNew        bool
+	failNav        bool
 	// navPreEffectFail makes Navigate fail BEFORE the dispatch boundary
 	// (the hook never fires): it models the real engine's pre-send refusal
 	// (dead engine / unlaunched pipe).
@@ -134,8 +136,15 @@ func (f *fakeBrowserEngine) Launch(_ context.Context, profileDir string, gate En
 	f.profile = profileDir
 	f.gate = gate
 	f.epoch++
+	if f.headedLogin {
+		f.headedLaunches++
+	}
 	return nil
 }
+
+func (f *fakeBrowserEngine) markHeadedLogin() { f.headedLogin = true }
+
+func (f *fakeBrowserEngine) WaitExit() error { return nil }
 
 // Version answers Browser.getVersion from the configured product/protocol.
 func (f *fakeBrowserEngine) Version(_ context.Context) (string, string, error) {

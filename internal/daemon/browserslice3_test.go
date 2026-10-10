@@ -1193,3 +1193,35 @@ func containsEffect(effects []string, code string) bool {
 	}
 	return false
 }
+
+func TestSlice5OpenLoginFromActiveAndAuthRequired(t *testing.T) {
+	for _, start := range []string{"active", "auth_required"} {
+		t.Run(start, func(t *testing.T) {
+			fake := newFakeBrowserEngine()
+			bws, page, _ := slice3Session(t, fake, "ses_login", "https://login.example:443/")
+			d := fakeLastDaemon(t)
+			if start == "auth_required" {
+				if _, cerr := d.browserAuthRequiredCaller(bws, "ses_login", page); cerr != nil {
+					t.Fatalf("declare: %v", cerr)
+				}
+			}
+			record, cerr := d.openBrowserLogin(context.Background(), bws)
+			if cerr != nil || record.State != "login" {
+				t.Fatalf("open login: %+v %v", record, cerr)
+			}
+			if _, oerr := d.observeBrowser(context.Background(), bws, "ses_login", page, observationScope{Kind: "page"}, 0, 0); oerr == nil || oerr.Reason != "login" {
+				t.Fatalf("observe during login: %+v", oerr)
+			}
+			if _, _, serr := d.statusBrowser(bws, "ses_login"); serr != nil {
+				t.Fatalf("status during login: %+v", serr)
+			}
+			time.Sleep(20 * time.Millisecond)
+			fake.mu.Lock()
+			headed := fake.headedLaunches
+			fake.mu.Unlock()
+			if headed < 1 {
+				t.Fatalf("headed launches = %d, want at least 1", headed)
+			}
+		})
+	}
+}

@@ -455,8 +455,8 @@ func (d *Daemon) navigateBrowser(ctx context.Context, browserSessionID, sessionI
 		return browserResultOutput{}, cerr
 	}
 	defer open.opMu.Unlock()
-	if record, gerr := store.GetBrowserSession(browserSessionID); gerr == nil && record.State == "auth_required" {
-		return browserResultOutput{}, browserErr("invalid_state", "auth_required", "browser session is waiting for local login; browser_status and browser_stop remain available")
+	if record, gerr := store.GetBrowserSession(browserSessionID); gerr == nil && (record.State == "auth_required" || record.State == "login" || record.State == "starting") {
+		return browserResultOutput{}, browserErr("invalid_state", record.State, "browser session is not available to callers; browser_status and browser_stop remain available")
 	}
 	// Browse authority: one admitted API call per grant (design §2). A
 	// once grant is consumed atomically here; session/project/always grants
@@ -582,10 +582,10 @@ func (d *Daemon) navigateBrowser(ctx context.Context, browserSessionID, sessionI
 		// no_content_surface: internal about:blank is admissible with no
 		// content surface; stay live with an explicitly absent observation.
 		out := browserResultOutput{
-			V:                    1,
-			BrowserSessionID:     browserSessionID,
-			OperationID:          operationID,
-			Actions:              []browserActionResult{{Index: 0, Status: "completed", Effects: []string{"navigated"}}},
+			V:                      1,
+			BrowserSessionID:       browserSessionID,
+			OperationID:            operationID,
+			Actions:                []browserActionResult{{Index: 0, Status: "completed", Effects: []string{"navigated"}}},
 			ObservationUnavailable: "policy",
 		}
 		if record, gerr := store.GetBrowserSession(browserSessionID); gerr == nil {
@@ -770,3 +770,126 @@ func (d *Daemon) browserEnginePID(engine browserEngine) int {
 
 // browserEngineDeadline bounds the daemon-shutdown engine close.
 const browserEngineDeadline = 10 * time.Second
+
+// openBrowserLogin is the local_ui Open Login handoff (design §9). It persists
+// login before any engine change, closes caller access, reaps the headless
+// engine, and launches the same profile headed. Closing the window is not
+// authentication proof; a force-quit fails the session.
+func (d *Daemon) openBrowserLogin(ctx context.Context, browserSessionID string) (BrowserSessionRecord, *browserError) {
+	store := browserBrokerStore(d.cfg.Store)
+	if store == nil {
+		return BrowserSessionRecord{}, browserErr("unavailable", "browser_store_unwired", "the durable browser store is not wired")
+	}
+	id := strings.TrimSpace(browserSessionID)
+	record, err := store.GetBrowserSession(id)
+	if err != nil {
+		return BrowserSessionRecord{}, browserErr("permission_denied", "session_not_owned", "no such browser session")
+	}
+	if record.State != "active" && record.State != "auth_required" {
+		return BrowserSessionRecord{}, browserErr("invalid_state", "session_state", "Open Login requires an active or auth_required browser session")
+	}
+	d.browser.mu.Lock()
+	open, live := d.browser.engines[id]
+	d.browser.mu.Unlock()
+	if !live {
+		return BrowserSessionRecord{}, browserErr("invalid_state", "unknown_session", "browser session has no live engine")
+	}
+	if cerr := d.browserLane(id, open); cerr != nil {
+		return BrowserSessionRecord{}, cerr
+	}
+	defer open.opMu.Unlock()
+	updated, uerr := store.UpdateBrowserSessionState(id, "login", "open_login")
+	if uerr != nil {
+		d.hardCloseBrowserSession(context.Background(), id, "login_journal_failed")
+		return BrowserSessionRecord{}, browserErr("unavailable", "journal_unavailable", "Open Login could not be recorded")
+	}
+	d.browser.mu.Lock()
+	open.observation = nil
+	open.admittedSite = ""
+	d.browser.mu.Unlock()
+	closeCtx, cancel := context.WithTimeout(ctx, browserRequestTimeout)
+	cerr := open.engine.Close(closeCtx)
+	cancel()
+	if cerr != nil {
+		d.hardCloseBrowserSession(context.Background(), id, "headless_reap_failed")
+		return BrowserSessionRecord{}, browserErr("unavailable", "engine_failed", "the headless browser could not be reaped")
+	}
+	headed := d.newBrowserEngine()
+	if marker, ok := headed.(interface{ markHeadedLogin() }); ok {
+		marker.markHeadedLogin()
+	}
+	profileDir := browserProfileDir(d.cfg.DataDir, open.profileID)
+	if lerr := probeChromiumProfileLock(profileDir); lerr != nil {
+		d.hardCloseBrowserSession(context.Background(), id, "profile_lock")
+		return BrowserSessionRecord{}, browserErr("invalid_state", "profile_busy", lerr.Error())
+	}
+	gate := EngineSiteGateFunc(func(site string) bool { return site != "" })
+	launchCtx, lcancel := context.WithTimeout(ctx, browserLaunchTimeout)
+	lerr := headed.Launch(launchCtx, profileDir, gate)
+	lcancel()
+	if lerr != nil {
+		d.hardCloseBrowserSession(context.Background(), id, "headed_launch_failed")
+		return BrowserSessionRecord{}, browserErr("unavailable", "browser_launch_failed", lerr.Error())
+	}
+	d.browser.mu.Lock()
+	open.engine = headed
+	open.session = ""
+	d.browser.mu.Unlock()
+	go d.watchHeadedLogin(id, headed)
+	return updated, nil
+}
+
+// watchHeadedLogin resumes headless only after a graceful human close.
+func (d *Daemon) watchHeadedLogin(id string, headed browserEngine) {
+	waiter, ok := headed.(interface{ WaitExit() error })
+	if !ok {
+		return
+	}
+	err := waiter.WaitExit()
+	store := browserBrokerStore(d.cfg.Store)
+	if store == nil {
+		return
+	}
+	record, gerr := store.GetBrowserSession(id)
+	if gerr != nil || record.State != "login" {
+		return
+	}
+	if err != nil {
+		d.hardCloseBrowserSession(context.Background(), id, "headed_force_quit")
+		return
+	}
+	if _, uerr := store.UpdateBrowserSessionState(id, "starting", "human_window_closed"); uerr != nil {
+		d.hardCloseBrowserSession(context.Background(), id, "resume_journal_failed")
+		return
+	}
+	d.browser.mu.Lock()
+	open := d.browser.engines[id]
+	d.browser.mu.Unlock()
+	if open == nil {
+		d.hardCloseBrowserSession(context.Background(), id, "resume_missing_session")
+		return
+	}
+	headless := d.newBrowserEngine()
+	profileDir := browserProfileDir(d.cfg.DataDir, open.profileID)
+	gate := EngineSiteGateFunc(func(string) bool { return false })
+	ctx, cancel := context.WithTimeout(context.Background(), browserLaunchTimeout)
+	lerr := headless.Launch(ctx, profileDir, gate)
+	cancel()
+	if lerr != nil {
+		d.hardCloseBrowserSession(context.Background(), id, "headless_reopen_failed")
+		return
+	}
+	if qerr := d.qualifyBrowserLaunch(context.Background(), open.binary, headless, ""); qerr != nil {
+		_ = headless.Close(context.Background())
+		d.hardCloseBrowserSession(context.Background(), id, "browser_unqualified")
+		return
+	}
+	d.browser.mu.Lock()
+	open.engine = headless
+	open.observation = nil
+	open.admittedSite = ""
+	d.browser.mu.Unlock()
+	if _, uerr := store.UpdateBrowserSessionState(id, "active", "headless_resumed"); uerr != nil {
+		d.hardCloseBrowserSession(context.Background(), id, "resume_journal_failed")
+	}
+}

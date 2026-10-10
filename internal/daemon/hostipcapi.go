@@ -179,6 +179,7 @@ func (d *Daemon) registerHostServices(s *hostipc.Server) {
 		s.Handle(hostipc.MethodCredentialUpdate, d.handleCredentialUpdate)
 		s.Handle(hostipc.MethodCredentialDelete, d.handleCredentialDelete)
 		s.Handle(hostipc.MethodCredentialList, d.handleCredentialList)
+		s.Handle(hostipc.MethodBrowserOpenLogin, d.handleBrowserOpenLogin)
 	}
 }
 

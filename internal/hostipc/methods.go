@@ -66,6 +66,7 @@ const (
 	MethodCredentialUpdate = "credential.update"
 	MethodCredentialDelete = "credential.delete"
 	MethodCredentialList   = "credential.list"
+	MethodBrowserOpenLogin = "browser.open_login"
 )
 
 // methodTable is the single source of truth for method existence, direction and
@@ -99,6 +100,7 @@ var methodTable = []MethodSpec{
 	{Name: MethodCredentialUpdate, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodCredentialDelete, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodCredentialList, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
+	{Name: MethodBrowserOpenLogin, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 
 	{Name: MethodComputerDescribe, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: false},
 	{Name: MethodComputerTargets, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: false},

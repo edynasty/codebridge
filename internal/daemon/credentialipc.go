@@ -171,3 +171,24 @@ func (d *Daemon) handleCredentialList(_ context.Context, c *hostipc.Conn, params
 	}
 	return credentialListResult{Credentials: list}, nil
 }
+
+type browserOpenLoginParams struct {
+	BrowserSessionID string `json:"browser_session_id"`
+}
+
+func (d *Daemon) handleBrowserOpenLogin(ctx context.Context, c *hostipc.Conn, params json.RawMessage) (any, *hostipc.Error) {
+	if herr := d.credentialVaultGate(c); herr != nil {
+		return nil, herr
+	}
+	var in browserOpenLoginParams
+	if len(params) > 0 {
+		if perr := hostipc.DecodeParams(params, &in); perr != nil {
+			return nil, perr
+		}
+	}
+	record, cerr := d.openBrowserLogin(ctx, in.BrowserSessionID)
+	if cerr != nil {
+		return nil, hostipc.NewError(hostipc.CodeInvalidParams, cerr.Reason, cerr.Detail)
+	}
+	return map[string]any{"browser_session_id": record.ID, "state": record.State}, nil
+}

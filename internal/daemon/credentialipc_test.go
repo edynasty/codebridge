@@ -48,12 +48,12 @@ func credentialIPCTestDial(t *testing.T, d *Daemon, role hostipc.Role, capabilit
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
 	client, err := hostipc.Dial(ctx, hostipc.ClientOptions{
-		SocketPath: d.Config().HostSocket,
-		Role: role,
-		AppVersion: "test-credential",
-		Protocol: hostipc.Protocol{Major: 1, Minor: 1},
+		SocketPath:   d.Config().HostSocket,
+		Role:         role,
+		AppVersion:   "test-credential",
+		Protocol:     hostipc.Protocol{Major: 1, Minor: 1},
 		Capabilities: capabilities,
-		Timeout: 5 * time.Second,
+		Timeout:      5 * time.Second,
 	})
 	if err != nil {
 		t.Fatalf("%s dial: %v", role, err)
@@ -172,9 +172,9 @@ func TestCredentialMethodTable(t *testing.T) {
 	}
 	var schema struct {
 		Methods []struct {
-			Name string `json:"name"`
-			Direction string `json:"direction"`
-			Roles []string `json:"roles"`
+			Name      string   `json:"name"`
+			Direction string   `json:"direction"`
+			Roles     []string `json:"roles"`
 		} `json:"methods"`
 	}
 	if err := json.Unmarshal(data, &schema); err != nil {

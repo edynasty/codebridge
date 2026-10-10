@@ -308,6 +308,10 @@ type cdpBrowser struct {
 	// names do not match the local certificate. Production leaves it false.
 	testIgnoreCertErrors bool
 	isolatedWorldCreates int
+	// headedLogin is set only for the explicit local Open Login launch.
+	// Background launches stay headless and never raise a window.
+	headedLogin bool
+	launchMode  string
 }
 
 // newCDPBrowser builds the engine for the configured binary.
@@ -406,13 +410,18 @@ func (b *cdpBrowser) Launch(ctx context.Context, profileDir string, gate EngineS
 		return fmt.Errorf("browser: output pipe: %w", err)
 	}
 	args := []string{
-		"--headless=new",
 		"--remote-debugging-pipe",
 		"--user-data-dir=" + profileDir,
 		"--no-first-run",
 		"--no-default-browser-check",
 		"--disable-background-timer-throttling",
 		"--disable-extensions",
+	}
+	if b.headedLogin {
+		b.launchMode = "headed"
+	} else {
+		args = append([]string{"--headless=new"}, args...)
+		b.launchMode = "headless"
 	}
 	if b.testHostResolverRules != "" {
 		args = append(args, "--host-resolver-rules="+b.testHostResolverRules, "--no-proxy-server")
@@ -1684,3 +1693,17 @@ func (b *cdpBrowser) PID() int {
 	}
 	return b.cmd.Process.Pid
 }
+
+// WaitExit blocks until the browser process exits. A nil error is a graceful
+// human close. A signal or nonzero status is not a successful close.
+func (b *cdpBrowser) WaitExit() error {
+	b.mu.Lock()
+	cmd := b.cmd
+	b.mu.Unlock()
+	if cmd == nil {
+		return errors.New("browser: not launched")
+	}
+	return cmd.Wait()
+}
+
+func (b *cdpBrowser) markHeadedLogin() { b.headedLogin = true }

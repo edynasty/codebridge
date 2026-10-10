@@ -42,10 +42,10 @@ const (
 
 // observationScope is the observe scope union (closed).
 type observationScope struct {
-	Kind  string // page | container | query
-	Ref   string // container: frame ref from the live observation
-	Role  string // query: exact role
-	Text  string // query: literal substring (no regex)
+	Kind string // page | container | query
+	Ref  string // container: frame ref from the live observation
+	Role string // query: exact role
+	Text string // query: literal substring (no regex)
 }
 
 // obsFrameBinding binds a minted frame ref to its live engine surface.
@@ -74,32 +74,31 @@ type obsDialogBinding struct {
 
 // liveBrowserObservation is the one live observation of a page.
 type liveBrowserObservation struct {
-	id                string
-	browserSessionID  string
-	pageID            string
-	sessionID         string // owning caller session: the principal binding
-	engineEpoch       int64
-	documentEpoch     int64
-	contextGen        int64
-	transitions       int64
-	capturedAt        time.Time
-	consumed          bool
-	data              *observationOutput
-	nodes             map[string]obsNodeBinding
-	frames            map[string]obsFrameBinding
-	dialog            *obsDialogBinding
-	bytes             int
+	id               string
+	browserSessionID string
+	pageID           string
+	sessionID        string // owning caller session: the principal binding
+	engineEpoch      int64
+	documentEpoch    int64
+	contextGen       int64
+	transitions      int64
+	capturedAt       time.Time
+	consumed         bool
+	data             *observationOutput
+	nodes            map[string]obsNodeBinding
+	frames           map[string]obsFrameBinding
+	dialog           *obsDialogBinding
+	bytes            int
 }
-
 
 // observationOutput is the caller-facing Observation (design §4).
 type observationOutput struct {
-	V                 int               `json:"v"`
-	ObservationID     string            `json:"observation_id"`
-	BrowserSessionID  string            `json:"browser_session_id"`
-	PageID            string            `json:"page_id"`
-	EngineEpoch       int64             `json:"engine_epoch"`
-	DocumentEpoch     int64             `json:"document_epoch"`
+	V                int               `json:"v"`
+	ObservationID    string            `json:"observation_id"`
+	BrowserSessionID string            `json:"browser_session_id"`
+	PageID           string            `json:"page_id"`
+	EngineEpoch      int64             `json:"engine_epoch"`
+	DocumentEpoch    int64             `json:"document_epoch"`
 	CapturedAtMS     int64             `json:"captured_at_ms"`
 	Origin           string            `json:"origin"`
 	Site             string            `json:"site"`
@@ -219,8 +218,8 @@ func (d *Daemon) observeBrowser(ctx context.Context, browserSessionID, sessionID
 		return nil, cerr
 	}
 	defer open.opMu.Unlock()
-	if record, gerr := store.GetBrowserSession(browserSessionID); gerr == nil && record.State == "auth_required" {
-		return nil, browserErr("invalid_state", "auth_required", "browser session is waiting for local login; browser_status and browser_stop remain available")
+	if record, gerr := store.GetBrowserSession(browserSessionID); gerr == nil && (record.State == "auth_required" || record.State == "login" || record.State == "starting") {
+		return nil, browserErr("invalid_state", record.State, "browser session is not available to callers; browser_status and browser_stop remain available")
 	}
 	if !open.gate.allowOutput() {
 		return nil, browserErr("permission_denied", open.gate.withheldReason(), "page content is withheld by the output gate")

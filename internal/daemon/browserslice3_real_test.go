@@ -34,7 +34,7 @@ import (
 type slice3RealServer struct {
 	*httptest.Server
 	grantedURL string
-	clickHits int64 // server-side click proof (unused by current fixtures)
+	clickHits  int64 // server-side click proof (unused by current fixtures)
 }
 
 func newSlice3RealServer(t *testing.T) *slice3RealServer {

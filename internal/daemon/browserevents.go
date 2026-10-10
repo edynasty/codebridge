@@ -199,8 +199,6 @@ func (t *cdpTargetTable) setURLForSession(sess, url string) {
 	}
 }
 
-
-
 // classifyCDPTargetType maps the CDP Target.targetInfo.type string to a kind.
 // Unknown non-page/iframe target types are never caller surfaces (design §3.1)
 // and route to cdpTargetOther for quarantine.

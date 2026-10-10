@@ -142,8 +142,8 @@ func (d *Daemon) actBrowser(ctx context.Context, in browserActInput) (browserRes
 	if gerr != nil {
 		return browserResultOutput{}, browserErr("unavailable", "internal", gerr.Error())
 	}
-	if record.State == "auth_required" {
-		return browserResultOutput{}, browserErr("invalid_state", "auth_required", "browser session is waiting for local login; browser_status and browser_stop remain available")
+	if record.State == "auth_required" || record.State == "login" || record.State == "starting" {
+		return browserResultOutput{}, browserErr("invalid_state", record.State, "browser session is not available to callers; browser_status and browser_stop remain available")
 	}
 	// The cited observation must be THE live observation of this page,
 	// owned by this caller session, unconsumed and inside the idle TTL.
