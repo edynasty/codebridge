@@ -182,6 +182,53 @@
       "note": "Added in 1.1 architectural closure; served only with a Computer state store, minor >=1 and negotiated computer_state capability. Not a Computer operation. ACK follows durable commit."
     },
     {
+      "name": "credential.create",
+      "direction": "app_to_daemon",
+      "roles": [
+        "app"
+      ],
+      "request": "credential.json#/$defs/createParams",
+      "result": "credential.json#/$defs/metadataResult",
+      "phase0": "unsupported",
+      "phase1": "implemented",
+      "note": "Local credential vault (design §7): signature-verified local_ui with an explicit human gesture only; username/password travel app→daemon once into the Keychain, never into SQLite, the journal or logs. Results are metadata only."
+    },
+    {
+      "name": "credential.update",
+      "direction": "app_to_daemon",
+      "roles": [
+        "app"
+      ],
+      "request": "credential.json#/$defs/updateParams",
+      "result": "credential.json#/$defs/metadataResult",
+      "phase0": "unsupported",
+      "phase1": "implemented",
+      "note": "Optimistic concurrency on expected_revision; a revision bump invalidates pending fills."
+    },
+    {
+      "name": "credential.delete",
+      "direction": "app_to_daemon",
+      "roles": [
+        "app"
+      ],
+      "request": "credential.json#/$defs/deleteParams",
+      "result": "credential.json#/$defs/metadataResult",
+      "phase0": "unsupported",
+      "phase1": "implemented",
+      "note": "Revokes every live secret.read grant atomically with the tombstone; the Keychain purge follows the commit and is idempotent."
+    },
+    {
+      "name": "credential.list",
+      "direction": "app_to_daemon",
+      "roles": [
+        "app"
+      ],
+      "result": "credential.json#/$defs/listResult",
+      "phase0": "unsupported",
+      "phase1": "implemented",
+      "note": "Metadata only: id/label/origin/revision/lifecycle. Never secret material."
+    },
+    {
       "name": "computer.describe",
       "direction": "daemon_to_app",
       "roles": [

@@ -57,6 +57,15 @@ const (
 	MethodRuntimeHealth  = "runtime.health"
 	MethodRuntimeEvents  = "runtime.events"
 	MethodRuntimeCommand = "runtime.command"
+
+	// Local credential vault operations (design §7): ONLY the
+	// signature-verified local_ui app with an explicit human gesture may call
+	// these. The username/password inputs are never MCP inputs and never
+	// logged; results are metadata only (never secret material).
+	MethodCredentialCreate = "credential.create"
+	MethodCredentialUpdate = "credential.update"
+	MethodCredentialDelete = "credential.delete"
+	MethodCredentialList   = "credential.list"
 )
 
 // methodTable is the single source of truth for method existence, direction and
@@ -82,6 +91,14 @@ var methodTable = []MethodSpec{
 	{Name: MethodRuntimeCommand, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: false},
 	{Name: MethodApprovalDecision, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodComputerState, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: false},
+
+	// Local credential vault (design §7): app-only, signature re-verified in
+	// the handler; the daemon answers unsupported to any other role. Secrets
+	// travel one-way app -> daemon and are never returned or logged.
+	{Name: MethodCredentialCreate, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
+	{Name: MethodCredentialUpdate, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
+	{Name: MethodCredentialDelete, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
+	{Name: MethodCredentialList, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 
 	{Name: MethodComputerDescribe, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: false},
 	{Name: MethodComputerTargets, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: false},

@@ -82,6 +82,24 @@ type fakeBrowserEngine struct {
 	// order records the engine-level operation order (navigate/click) for
 	// lane serialization assertions.
 	order []string
+	// secureFillOrigin is the exact origin the scripted page currently
+	// satisfies ("" = derive from the frame's page URL). secure_fill probes
+	// compare the credential origin against it.
+	secureFillOrigin string
+	// secureFillMode scripts a secure_fill outcome for A13/A14 tests:
+	// "" (write both), "origin", "form", "stale_user", "stale_pass",
+	// "ineligible", "partial", "unknown".
+	secureFillMode string
+	// secureFillHook, when set, runs inside SecureFillWrite after the
+	// dispatch-boundary hook and before applying the scripted write, so a
+	// test can mutate the DOM/origin between probe and write (race proof).
+	secureFillHook func()
+	// secureFillPreBoundary runs inside SecureFillWrite after the in-engine
+	// recheck and BEFORE beforeEffect, so a test can mutate the credential
+	// after the daemon's post-read recheck and before journal started.
+	secureFillPreBoundary func()
+	// originChain, when non-nil, is the broker ancestry walk result.
+	originChain []string
 }
 
 func newFakeBrowserEngine() *fakeBrowserEngine {

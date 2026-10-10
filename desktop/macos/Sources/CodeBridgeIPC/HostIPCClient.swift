@@ -15,12 +15,17 @@ public enum HostIPCMethod {
     public static let approvalDecision = "approval.decision"
     /// Daemon→app one-way notification (no id) carrying user-visible posts.
     public static let notifyPost = "notify.post"
+    public static let credentialCreate = "credential.create"
+    public static let credentialUpdate = "credential.update"
+    public static let credentialDelete = "credential.delete"
+    public static let credentialList = "credential.list"
 }
 
 /// Capability names advertised in `host.hello` (frozen with `codebridged`).
 public enum HostIPCCapability {
     /// Adds the `computer.state` App→daemon reporting method (protocol minor 1).
     public static let computerState = "computer_state"
+    public static let credentials = "credentials"
 }
 
 public enum HostIPCRole {
@@ -180,7 +185,7 @@ public final class HostIPCClient {
             role: String = HostIPCRole.app,
             appVersion: String = HostIPCClient.defaultAppVersion,
             bundleIdentifier: String = HostIPCClient.defaultBundleIdentifier,
-            capabilities: [String] = ["local_ui", "computer"],
+            capabilities: [String] = ["local_ui", "computer", HostIPCCapability.credentials],
             expectedDaemon: ExpectedPeerSignature? = HostIPCPaths.expectedDaemonSignature(),
             allowUnverifiedPeer: Bool = HostIPCPaths.allowsUnverifiedPeer,
             timeout: TimeInterval = 5
@@ -450,6 +455,27 @@ public final class HostIPCClient {
         } catch {
             throw HostIPCError.malformedResponse("approval.decision result: \(error)")
         }
+    }
+
+    /// Human-originated vault operations. Secrets are request-only and are never logged here.
+    public func credentialCreate(_ params: CredentialCreateParams) throws -> CredentialMetadataResult {
+        let value = try call(method: HostIPCMethod.credentialCreate, params: try JSONValue.from(params), timeout: configuration.timeout)
+        return try value.decoded(as: CredentialMetadataResult.self)
+    }
+
+    public func credentialUpdate(_ params: CredentialUpdateParams) throws -> CredentialMetadataResult {
+        let value = try call(method: HostIPCMethod.credentialUpdate, params: try JSONValue.from(params), timeout: configuration.timeout)
+        return try value.decoded(as: CredentialMetadataResult.self)
+    }
+
+    public func credentialDelete(_ params: CredentialDeleteParams) throws -> CredentialMetadataResult {
+        let value = try call(method: HostIPCMethod.credentialDelete, params: try JSONValue.from(params), timeout: configuration.timeout)
+        return try value.decoded(as: CredentialMetadataResult.self)
+    }
+
+    public func credentialList(_ params: CredentialListParams = CredentialListParams()) throws -> CredentialListResult {
+        let value = try call(method: HostIPCMethod.credentialList, params: try JSONValue.from(params), timeout: configuration.timeout)
+        return try value.decoded(as: CredentialListResult.self)
     }
 
     /// Reads the next inbound JSON frame, or reports peer EOF through the public socket read path.

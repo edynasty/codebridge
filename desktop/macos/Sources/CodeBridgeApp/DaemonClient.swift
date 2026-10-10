@@ -151,13 +151,42 @@ enum DaemonClient {
         }
     }
 
+    /// Verified app-role connection; only metadata is returned to the UI.
+    static func credentialList() throws -> CredentialListResult {
+        let client = credentialClient()
+        defer { client.close() }
+        _ = try client.connect()
+        return try client.credentialList()
+    }
+
+    static func credentialCreate(_ params: CredentialCreateParams) throws -> CredentialMetadataResult {
+        let client = credentialClient()
+        defer { client.close() }
+        _ = try client.connect()
+        return try client.credentialCreate(params)
+    }
+
+    static func credentialDelete(_ params: CredentialDeleteParams) throws -> CredentialMetadataResult {
+        let client = credentialClient()
+        defer { client.close() }
+        _ = try client.connect()
+        return try client.credentialDelete(params)
+    }
+
+    private static func credentialClient() -> HostIPCClient {
+        HostIPCClient(configuration: HostIPCClient.Configuration(
+            role: HostIPCRole.app,
+            capabilities: ["local_ui", HostIPCCapability.credentials]
+        ))
+    }
+
     static func handshake(role: String, socketPath: String = HostIPCPaths.socketPath) -> Outcome {
         var configuration = HostIPCClient.Configuration(
             socketPath: socketPath,
             role: role,
             capabilities: role == HostIPCRole.diagnostics
                 ? ["host", "native_host_smoke"]
-                : ["local_ui", "computer"]
+                : ["local_ui", "computer", HostIPCCapability.credentials]
         )
         if role == HostIPCRole.diagnostics, configuration.expectedDaemon == nil {
             // Diagnostics is the documented unsigned path; it never reaches local_ui or computer verbs.

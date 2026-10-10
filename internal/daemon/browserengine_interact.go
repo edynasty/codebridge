@@ -81,25 +81,25 @@ type engineNodeRef struct {
 
 // engineNodeState is the guarded probe result for one node.
 type engineNodeState struct {
-	Found             bool    `json:"found"`
-	Cause             string  `json:"cause,omitempty"`
-	Role              string  `json:"role"`
-	Kind              string  `json:"kind"`
-	Name              string  `json:"name"`
-	Context           string  `json:"context"`
-	Visible           bool    `json:"visible"`
-	Enabled           bool    `json:"enabled"`
-	Editable          bool    `json:"editable"`
-	Checked           bool    `json:"checked"`
-	Selected          bool    `json:"selected"`
-	RectX             float64 `json:"rect_x"`
-	RectY             float64 `json:"rect_y"`
-	RectW             float64 `json:"rect_w"`
-	RectH             float64 `json:"rect_h"`
-	PageX             float64 `json:"page_x"`
-	PageY             float64 `json:"page_y"`
-	CrossOriginFrame  bool    `json:"cross_origin_frame"`
-	HitOK             bool    `json:"hit_ok"`
+	Found            bool    `json:"found"`
+	Cause            string  `json:"cause,omitempty"`
+	Role             string  `json:"role"`
+	Kind             string  `json:"kind"`
+	Name             string  `json:"name"`
+	Context          string  `json:"context"`
+	Visible          bool    `json:"visible"`
+	Enabled          bool    `json:"enabled"`
+	Editable         bool    `json:"editable"`
+	Checked          bool    `json:"checked"`
+	Selected         bool    `json:"selected"`
+	RectX            float64 `json:"rect_x"`
+	RectY            float64 `json:"rect_y"`
+	RectW            float64 `json:"rect_w"`
+	RectH            float64 `json:"rect_h"`
+	PageX            float64 `json:"page_x"`
+	PageY            float64 `json:"page_y"`
+	CrossOriginFrame bool    `json:"cross_origin_frame"`
+	HitOK            bool    `json:"hit_ok"`
 }
 
 // engineCandidate is one collected action-target candidate with exact node
@@ -145,6 +145,14 @@ var (
 	errEngineDialogClosed = errors.New("browser: dialog no longer open")
 	// errEngineNotAttached: the frame session is gone.
 	errEngineNotAttached = errors.New("browser: frame session is not attached")
+	// errEngineOriginMismatch: the top document, an ancestor frame or the
+	// target frame does not equal the credential's exact origin (design §7:
+	// a cross-origin ancestor refuses with dispatch none). Confirmed
+	// pre-effect refusal.
+	errEngineOriginMismatch = errors.New("browser: frame origin does not equal the credential origin")
+	// errEngineFormMismatch: the cited username/password are not real native
+	// fields sharing one form owner (design §7). Confirmed pre-effect refusal.
+	errEngineFormMismatch = errors.New("browser: username and password are not native fields of one form")
 )
 
 // engineBeforeEffect is the broker's dispatch-boundary hook (design §10).
@@ -283,7 +291,7 @@ type engineFrameTreeEntry struct {
 
 // cdpFrameTreeNode is the parsed Page.getFrameTree node shape.
 type cdpFrameTreeNode struct {
-	Frame       struct {
+	Frame struct {
 		ID  string `json:"id"`
 		URL string `json:"url"`
 	} `json:"frame"`
@@ -357,16 +365,17 @@ func (b *cdpBrowser) DeniedSites(pageSession string) []string {
 
 // cdpDOMNode is the parsed DOM.Node shape the walk needs (a subset).
 type cdpDOMNode struct {
-	NodeID         int64          `json:"nodeId"`
-	BackendNodeID  int64          `json:"backendNodeId"`
-	NodeType       int            `json:"nodeType"`
-	NodeName       string         `json:"nodeName"`
-	NodeValue      string         `json:"nodeValue"`
-	Attributes     []string       `json:"attributes"`
-	Children       []*cdpDOMNode  `json:"children"`
+	NodeID          int64         `json:"nodeId"`
+	BackendNodeID   int64         `json:"backendNodeId"`
+	FrameID         string        `json:"frameId"`
+	NodeType        int           `json:"nodeType"`
+	NodeName        string        `json:"nodeName"`
+	NodeValue       string        `json:"nodeValue"`
+	Attributes      []string      `json:"attributes"`
+	Children        []*cdpDOMNode `json:"children"`
 	ContentDocument *cdpDOMNode   `json:"contentDocument"`
-	ShadowRoots    []*cdpDOMNode  `json:"shadowRoots"`
-	PseudoElements []*cdpDOMNode  `json:"pseudoElements"`
+	ShadowRoots     []*cdpDOMNode `json:"shadowRoots"`
+	PseudoElements  []*cdpDOMNode `json:"pseudoElements"`
 }
 
 // attrMap flattens the [name, value, ...] attribute array.
@@ -606,6 +615,40 @@ func (b *cdpBrowser) callNodeFunction(ctx context.Context, frameSession, objectI
 	return res.Result.Value, nil
 }
 
+// callNodeFunctionArgv runs one constant guarded function with a pre-built
+// arguments array (each entry a CDP CallArgument: {"value":…} for data or
+// {"objectId":…} to pass another resolved node). This is the only path that
+// can pass a second node reference into a guarded call — used by secure_fill
+// to hand the password node to the username node's guard without ever
+// re-resolving by selector. Data arguments are JSON values, never code.
+func (b *cdpBrowser) callNodeFunctionArgv(ctx context.Context, frameSession, objectID, fn string, argv []map[string]any) (json.RawMessage, error) {
+	raw, err := b.sendSession(ctx, frameSession, "Runtime.callFunctionOn", map[string]any{
+		"objectId":            objectID,
+		"functionDeclaration": fn,
+		"arguments":           argv,
+		"returnByValue":       true,
+		"awaitPromise":        false,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var res struct {
+		Result struct {
+			Value json.RawMessage `json:"value"`
+		} `json:"result"`
+		ExceptionDetails *struct {
+			Text string `json:"text"`
+		} `json:"exceptionDetails"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return nil, fmt.Errorf("browser: callFunctionOn: bad response")
+	}
+	if res.ExceptionDetails != nil {
+		return nil, errEngineUnsupportedSurface
+	}
+	return res.Result.Value, nil
+}
+
 // ProbeNode re-resolves the exact backend node and recomputes its
 // name/role/state in one guarded invocation (§6). expected.Name is required:
 // a node whose recomputed identity disagrees with the ref is stale.
@@ -784,11 +827,11 @@ func (b *cdpBrowser) FillNode(ctx context.Context, frameSession, pageSession str
 		return engineEffects{}, fmt.Errorf("%w: %v", errEngineUnknownEffect, err)
 	}
 	var out struct {
-		Stale    bool `json:"stale"`
-		Password bool `json:"password"`
+		Stale      bool `json:"stale"`
+		Password   bool `json:"password"`
 		Ineligible bool `json:"ineligible"`
-		Changed  bool `json:"changed"`
-		Wrote    bool `json:"wrote"`
+		Changed    bool `json:"changed"`
+		Wrote      bool `json:"wrote"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
 		// The guarded call ran and its write may have taken effect.
@@ -868,10 +911,10 @@ func (b *cdpBrowser) SelectNode(ctx context.Context, frameSession, pageSession s
 		return engineEffects{}, fmt.Errorf("%w: %v", errEngineUnknownEffect, err)
 	}
 	var out struct {
-		Stale     bool `json:"stale"`
+		Stale      bool `json:"stale"`
 		Ineligible bool `json:"ineligible"`
-		Missing   bool `json:"missing"`
-		Changed   bool `json:"changed"`
+		Missing    bool `json:"missing"`
+		Changed    bool `json:"changed"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return engineEffects{}, errEngineUnknownEffect
@@ -931,9 +974,9 @@ var pressKeyCodes = map[string]struct {
 	Key  string
 	Name string
 }{
-	"Enter":   {13, "Enter", "Enter"},
-	"Tab":     {9, "Tab", "Tab"},
-	"Escape":  {27, "Escape", "Escape"},
+	"Enter":  {13, "Enter", "Enter"},
+	"Tab":    {9, "Tab", "Tab"},
+	"Escape": {27, "Escape", "Escape"},
 }
 
 // PressKeyNode focuses the exact node (guarded identity check) and dispatches
@@ -1010,6 +1053,318 @@ func (b *cdpBrowser) HandleDialog(ctx context.Context, pageSession string, accep
 	return nil
 }
 
+// secureFillIdentity renders the exact identity data argument for a node ref.
+func secureFillIdentity(ref engineNodeRef) map[string]any {
+	return map[string]any{"tag": ref.Tag, "role": ref.Role, "type": ref.Type, "name": ref.Name}
+}
+
+// secureFillGuardResult is the parsed structured result of both secure-fill
+// guard functions. Every field is a boolean the guard sets; no field carries a
+// page-derived string or a field value.
+type secureFillGuardResult struct {
+	OK             bool `json:"ok"`
+	StaleUser      bool `json:"stale_user"`
+	StalePass      bool `json:"stale_pass"`
+	FormMismatch   bool `json:"form_mismatch"`
+	IneligibleUser bool `json:"ineligible_user"`
+	IneligiblePass bool `json:"ineligible_pass"`
+	OriginMismatch bool `json:"origin_mismatch"`
+	WriteError     bool `json:"write_error"`
+	Partial        bool `json:"partial"`
+	WroteUser      bool `json:"wrote_user"`
+	WrotePass      bool `json:"wrote_pass"`
+	ChangedUser    bool `json:"changed_user"`
+	ChangedPass    bool `json:"changed_pass"`
+}
+
+// secureFillRefusal maps a guard refusal struct onto the confirmed-no-effect
+// sentinel set (all pre-write; the guard checks before it writes).
+func secureFillRefusal(r secureFillGuardResult) error {
+	switch {
+	case r.StaleUser || r.StalePass:
+		return errEngineStaleNode
+	case r.FormMismatch:
+		return errEngineFormMismatch
+	case r.IneligibleUser || r.IneligiblePass:
+		return errEngineIneligible
+	case r.OriginMismatch:
+		return errEngineOriginMismatch
+	case r.WriteError:
+		return errEngineIneligible
+	}
+	return nil
+}
+
+// secureFillWorldName is the broker-owned isolated world. It is created
+// without grantUniveralAccess: the world shares its own frame's DOM and
+// cannot reach another frame's DOM.
+const secureFillWorldName = "codebridge.secure_fill"
+
+// nodeFrameID returns the frame that owns an exact backend node.
+func (b *cdpBrowser) nodeFrameID(ctx context.Context, frameSession string, backendNodeID int64) (string, error) {
+	if _, err := b.sendSession(ctx, frameSession, "DOM.enable", nil); err != nil {
+		return "", errEngineStaleNode
+	}
+	raw, err := b.sendSession(ctx, frameSession, "DOM.getDocument", map[string]any{"depth": -1, "pierce": true})
+	if err != nil {
+		return "", fmt.Errorf("%w: document: %v", errEngineStaleNode, err)
+	}
+	var doc struct {
+		Root *cdpDOMNode `json:"root"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil || doc.Root == nil {
+		return "", errEngineStaleNode
+	}
+	frameID := frameIDForBackend(doc.Root, backendNodeID, doc.Root.FrameID)
+	if frameID == "" {
+		return "", errEngineStaleNode
+	}
+	return frameID, nil
+}
+
+func frameIDForBackend(n *cdpDOMNode, backendNodeID int64, docFrame string) string {
+	if n == nil {
+		return ""
+	}
+	if n.FrameID != "" {
+		docFrame = n.FrameID
+	}
+	if n.BackendNodeID == backendNodeID {
+		return docFrame
+	}
+	if id := frameIDForBackend(n.ContentDocument, backendNodeID, docFrame); id != "" {
+		return id
+	}
+	for _, child := range n.Children {
+		if id := frameIDForBackend(child, backendNodeID, docFrame); id != "" {
+			return id
+		}
+	}
+	for _, root := range n.ShadowRoots {
+		if id := frameIDForBackend(root, backendNodeID, docFrame); id != "" {
+			return id
+		}
+	}
+	return ""
+}
+
+// secureFillWorld creates the broker-owned isolated world for one frame.
+// grantUniveralAccess is omitted, so it stays false. The execution context
+// id is the only handle the guard calls use.
+func (b *cdpBrowser) secureFillWorld(ctx context.Context, frameSession, frameID string) (int64, error) {
+	raw, err := b.sendSession(ctx, frameSession, "Page.createIsolatedWorld", map[string]any{
+		"frameId":   frameID,
+		"worldName": secureFillWorldName,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("%w: isolated world", errEngineUnsupportedSurface)
+	}
+	var res struct {
+		ExecutionContextID int64 `json:"executionContextId"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil || res.ExecutionContextID == 0 {
+		return 0, errEngineUnsupportedSurface
+	}
+	b.mu.Lock()
+	b.isolatedWorldCreates++
+	b.mu.Unlock()
+	return res.ExecutionContextID, nil
+}
+
+// resolveNodeInWorld resolves a backend node inside an isolated-world
+// execution context. The returned object belongs to that world, so a later
+// callFunctionOn runs there rather than in the page's main world.
+func (b *cdpBrowser) resolveNodeInWorld(ctx context.Context, frameSession string, backendNodeID, executionContextID int64) (string, error) {
+	raw, err := b.sendSession(ctx, frameSession, "DOM.resolveNode", map[string]any{
+		"backendNodeId":      backendNodeID,
+		"executionContextId": executionContextID,
+	})
+	if err != nil {
+		return "", errEngineStaleNode
+	}
+	var res struct {
+		Object struct {
+			ObjectID string `json:"objectId"`
+		} `json:"object"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil || res.Object.ObjectID == "" {
+		return "", errEngineStaleNode
+	}
+	return res.Object.ObjectID, nil
+}
+
+// FrameOriginChain walks the real frame tree from the node's owning frame to
+// the top document and returns each committed URL, nearest first.
+func (b *cdpBrowser) FrameOriginChain(ctx context.Context, frameSession, pageSession string, backendNodeID int64) ([]string, error) {
+	if err := b.checkFailed(); err != nil {
+		return nil, err
+	}
+	if !b.frameAttached(frameSession) {
+		return nil, errEngineNotAttached
+	}
+	frameID, err := b.nodeFrameID(ctx, frameSession, backendNodeID)
+	if err != nil {
+		return nil, err
+	}
+	tree, err := b.FrameTree(ctx, pageSession)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]engineFrameTreeEntry, len(tree))
+	for _, entry := range tree {
+		byID[entry.FrameID] = entry
+	}
+	var chain []string
+	seen := map[string]bool{}
+	for frameID != "" {
+		if seen[frameID] {
+			return nil, errEngineOriginMismatch
+		}
+		seen[frameID] = true
+		entry, ok := byID[frameID]
+		if !ok {
+			return nil, fmt.Errorf("%w: frame %s missing from tree", errEngineOriginMismatch, frameID)
+		}
+		chain = append(chain, entry.URL)
+		frameID = entry.ParentID
+	}
+	if len(chain) == 0 {
+		return nil, errEngineOriginMismatch
+	}
+	return chain, nil
+}
+
+// resolveSecureFillPair resolves both nodes inside a fresh isolated world of
+// the username node's frame and returns the username object plus the guard argv.
+func (b *cdpBrowser) resolveSecureFillPair(ctx context.Context, frameSession string, userRef, passRef engineNodeRef, origin string) (string, []map[string]any, error) {
+	frameID, err := b.nodeFrameID(ctx, frameSession, userRef.BackendNodeID)
+	if err != nil {
+		return "", nil, err
+	}
+	world, err := b.secureFillWorld(ctx, frameSession, frameID)
+	if err != nil {
+		return "", nil, err
+	}
+	userObj, err := b.resolveNodeInWorld(ctx, frameSession, userRef.BackendNodeID, world)
+	if err != nil {
+		return "", nil, err
+	}
+	passObj, err := b.resolveNodeInWorld(ctx, frameSession, passRef.BackendNodeID, world)
+	if err != nil {
+		return "", nil, err
+	}
+	argv := []map[string]any{
+		{"value": secureFillIdentity(userRef)},
+		{"objectId": passObj},
+		{"value": secureFillIdentity(passRef)},
+		{"value": origin},
+	}
+	return userObj, argv, nil
+}
+
+// SecureFillProbe is the READ-ONLY pre-effect authorization probe (design §7:
+// "check credential revision and targets without reading values"). It resolves
+// both exact nodes and runs the full guard — connectivity, identity, native
+// username/password types, one shared form owner, editability, and top +
+// ancestor + target frame origin equality — WITHOUT writing anything and
+// WITHOUT firing beforeEffect. A refusal is therefore a confirmed pre-effect
+// dispatch-none outcome (A13). It never reads a field value and never raises
+// an effect.
+func (b *cdpBrowser) SecureFillProbe(ctx context.Context, frameSession, pageSession string, userRef, passRef engineNodeRef, origin string) error {
+	if err := b.checkFailed(); err != nil {
+		return err
+	}
+	if !b.frameAttached(frameSession) {
+		return errEngineNotAttached
+	}
+	userObj, argv, err := b.resolveSecureFillPair(ctx, frameSession, userRef, passRef, origin)
+	if err != nil {
+		return err
+	}
+	raw, err := b.callNodeFunctionArgv(ctx, frameSession, userObj, browserSecureFillProbeFn, argv)
+	if err != nil {
+		// The probe is read-only; a transport failure is a pre-effect refusal
+		// (no write was attempted), never an unknown effect.
+		if errors.Is(err, errEngineUnsupportedSurface) {
+			return err
+		}
+		return errEngineStaleNode
+	}
+	var r secureFillGuardResult
+	if jerr := json.Unmarshal(raw, &r); jerr != nil {
+		return errEngineUnsupportedSurface
+	}
+	if refusal := secureFillRefusal(r); refusal != nil {
+		return refusal
+	}
+	if !r.OK {
+		return errEngineUnsupportedSurface
+	}
+	return nil
+}
+
+// SecureFillWrite performs the single guarded write call (design §7): it
+// re-checks the full guard in-page (race backstop) then writes username and
+// password as DATA arguments via native value setters, writing BOTH fields
+// before dispatching any input/change event, and NEVER submits the form.
+// beforeEffect fires immediately before the guarded write call — the effect
+// boundary — so a journal-started failure aborts with zero writes. After the
+// boundary the outcome is: nil (both written), a confirmed-no-effect guard
+// refusal (a race detected in-page), or errEngineUnknownEffect (partial write
+// or lost acknowledgment — never replayed).
+func (b *cdpBrowser) SecureFillWrite(ctx context.Context, frameSession, pageSession string, userRef, passRef engineNodeRef, origin string, secret SecretMaterial, beforeEffect engineBeforeEffect) (engineEffects, error) {
+	if err := b.checkFailed(); err != nil {
+		return engineEffects{}, err
+	}
+	if !b.frameAttached(frameSession) {
+		return engineEffects{}, errEngineNotAttached
+	}
+	userObj, argv, err := b.resolveSecureFillPair(ctx, frameSession, userRef, passRef, origin)
+	if err != nil {
+		return engineEffects{}, err
+	}
+	// Dispatch boundary: journal started before the guarded write call.
+	if err := fireBeforeEffect(beforeEffect); err != nil {
+		return engineEffects{}, err
+	}
+	baseline := b.Generations(pageSession)
+	// The secret values are appended as DATA arguments (never code) and the
+	// argv slice is zeroized after the call.
+	writeArgv := append(argv,
+		map[string]any{"value": string(secret.Username)},
+		map[string]any{"value": string(secret.Password)},
+	)
+	raw, err := b.callNodeFunctionArgv(ctx, frameSession, userObj, browserSecureFillWriteFn, writeArgv)
+	for _, a := range writeArgv[4:] {
+		a["value"] = nil // best-effort: drop the secret from the argv maps
+	}
+	if err != nil {
+		// The guarded call was dispatched; only its parsed result proves
+		// whether a write took effect. Any transport/protocol/exception
+		// failure is unresolved (§6/§7: never "not executed", never replayed).
+		return engineEffects{}, fmt.Errorf("%w: %v", errEngineUnknownEffect, err)
+	}
+	var r secureFillGuardResult
+	if jerr := json.Unmarshal(raw, &r); jerr != nil {
+		return engineEffects{}, errEngineUnknownEffect
+	}
+	if r.Partial {
+		// One field may hold a written value: honest partial/unknown, never
+		// replayed (design §7).
+		return engineEffects{}, errEngineUnknownEffect
+	}
+	if refusal := secureFillRefusal(r); refusal != nil {
+		// The in-call re-check caught a race: confirmed zero writes.
+		return engineEffects{}, refusal
+	}
+	if !r.WroteUser || !r.WrotePass {
+		return engineEffects{}, errEngineUnknownEffect
+	}
+	effects := b.settleEffects(pageSession, baseline)
+	effects.ValueChanged = r.ChangedUser || r.ChangedPass
+	return effects, nil
+}
+
 // TextPresent reports whether the literal text occurs in the frame's visible
 // text. The text is a data argument to a constant function (§5 wait kinds).
 func (b *cdpBrowser) TextPresent(ctx context.Context, frameSession, text string) (bool, error) {
@@ -1023,7 +1378,7 @@ func (b *cdpBrowser) TextPresent(ctx context.Context, frameSession, text string)
 		return false, errEngineNotAttached
 	}
 	raw, err := b.sendSession(ctx, frameSession, "Runtime.callFunctionOn", map[string]any{
-		"executionContextId": ctxID,
+		"executionContextId":  ctxID,
 		"functionDeclaration": browserTextPresentFn,
 		"arguments":           []map[string]any{{"value": text}},
 		"returnByValue":       true,

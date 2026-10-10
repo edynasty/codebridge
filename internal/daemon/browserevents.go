@@ -188,6 +188,19 @@ func (t *cdpTargetTable) setURL(id, url string) {
 	}
 }
 
+// setURLForSession records the committed URL of a session's MAIN frame (the
+// target's own document). Same-process subframe commits arrive on the page
+// session with a parentId and must not overwrite it.
+func (t *cdpTargetTable) setURLForSession(sess, url string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if st, ok := t.bySess[sess]; ok {
+		st.url = url
+	}
+}
+
+
+
 // classifyCDPTargetType maps the CDP Target.targetInfo.type string to a kind.
 // Unknown non-page/iframe target types are never caller surfaces (design §3.1)
 // and route to cdpTargetOther for quarantine.

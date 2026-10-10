@@ -16,16 +16,19 @@ import (
 
 // fakeDOMNode is one scripted action target.
 type fakeDOMNode struct {
-	backendNodeID int64
+	backendNodeID                 int64
 	tag, roleAttr, typeAttr, name string
-	kind         string // input_kind (e.g. "password")
-	visible      bool
-	enabled      bool
-	editable     bool
-	checked      bool
-	selected     bool
-	crossOrigin  bool
-	options      []engineNodeRef
+	kind                          string // input_kind (e.g. "password")
+	visible                       bool
+	enabled                       bool
+	editable                      bool
+	checked                       bool
+	selected                      bool
+	crossOrigin                   bool
+	options                       []engineNodeRef
+	// formID groups nodes into one form owner for secure_fill ("" = the
+	// default form; two fields share a form iff formID matches).
+	formID string
 	// behavior scripts the dispatch outcome:
 	// ""          -> applies the action quietly
 	// "navigate"  -> the action navigates the page (transition+epochs)
@@ -130,18 +133,18 @@ func (f *fakeBrowserEngine) fakeProbeState(node *fakeDOMNode, ref engineNodeRef)
 		return engineNodeState{}, errEngineStaleNode
 	}
 	return engineNodeState{
-		Found:            true,
-		Role:             roleOf(node),
-		Kind:             node.kind,
-		Name:             node.name,
-		Context:          "context of " + node.name,
-		Visible:          node.visible,
-		Enabled:          node.enabled,
-		Editable:         node.editable,
-		Checked:          node.checked,
-		Selected:         node.selected,
-		RectX:            1, RectY: 1, RectW: 40, RectH: 20,
-		PageX:            21, PageY:            11,
+		Found:    true,
+		Role:     roleOf(node),
+		Kind:     node.kind,
+		Name:     node.name,
+		Context:  "context of " + node.name,
+		Visible:  node.visible,
+		Enabled:  node.enabled,
+		Editable: node.editable,
+		Checked:  node.checked,
+		Selected: node.selected,
+		RectX:    1, RectY: 1, RectW: 40, RectH: 20,
+		PageX: 21, PageY: 11,
 		CrossOriginFrame: node.crossOrigin,
 		HitOK:            true,
 	}, nil
@@ -194,6 +197,23 @@ func (f *fakeBrowserEngine) DeniedSites(session string) []string {
 		sites = append(sites, s)
 	}
 	return sites
+}
+
+// FrameOriginChain returns the scripted chain, or the page URL alone.
+func (f *fakeBrowserEngine) FrameOriginChain(_ context.Context, frameSession, pageSession string, _ int64) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.originChain != nil {
+		return append([]string(nil), f.originChain...), nil
+	}
+	page := f.pages[pageSession]
+	if page == "" {
+		page = f.pages[frameSession]
+	}
+	if page == "" {
+		return nil, errEngineOriginMismatch
+	}
+	return []string{page}, nil
 }
 
 // FrameTree returns the page frame plus scripted extra frame entries.
@@ -398,6 +418,119 @@ func (f *fakeBrowserEngine) HandleDialog(_ context.Context, session string, acce
 	_ = accept
 	_ = text
 	return nil
+}
+
+// fakeSecureOrigin returns the exact origin the scripted frame satisfies.
+func (f *fakeBrowserEngine) fakeSecureOrigin(frameSession string) string {
+	if f.secureFillOrigin != "" {
+		return f.secureFillOrigin
+	}
+	if o, err := canonicalExactOrigin(f.pages[frameSession]); err == nil {
+		return o
+	}
+	return ""
+}
+
+// fakeSecureCheck runs the pre-write guard for the scripted pair. It mirrors
+// the real engine's confirmed-no-effect refusals. Caller holds f.mu.
+func (f *fakeBrowserEngine) fakeSecureCheck(frameSession string, userRef, passRef engineNodeRef, origin string) (*fakeDOMNode, *fakeDOMNode, error) {
+	switch f.secureFillMode {
+	case "stale_user":
+		return nil, nil, errEngineStaleNode
+	case "stale_pass":
+		return nil, nil, errEngineStaleNode
+	case "origin":
+		return nil, nil, errEngineOriginMismatch
+	case "form":
+		return nil, nil, errEngineFormMismatch
+	case "ineligible":
+		return nil, nil, errEngineIneligible
+	}
+	un, err := f.fakeNode(frameSession, userRef)
+	if err != nil {
+		return nil, nil, errEngineStaleNode
+	}
+	pn, err := f.fakeNode(frameSession, passRef)
+	if err != nil {
+		return nil, nil, errEngineStaleNode
+	}
+	if pn.kind != "password" || un.kind == "password" {
+		return nil, nil, errEngineFormMismatch
+	}
+	if un.formID != pn.formID {
+		return nil, nil, errEngineFormMismatch
+	}
+	if !un.enabled || !un.editable || !pn.enabled {
+		return nil, nil, errEngineIneligible
+	}
+	if f.fakeSecureOrigin(frameSession) != origin {
+		return nil, nil, errEngineOriginMismatch
+	}
+	return un, pn, nil
+}
+
+// SecureFillProbe is the read-only pre-effect guard (no hook, no write).
+func (f *fakeBrowserEngine) SecureFillProbe(_ context.Context, frameSession, pageSession string, userRef, passRef engineNodeRef, origin string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, _, err := f.fakeSecureCheck(frameSession, userRef, passRef, origin)
+	return err
+}
+
+// SecureFillWrite re-checks, fires the dispatch-boundary hook, then applies
+// the scripted write (or partial/unknown).
+func (f *fakeBrowserEngine) SecureFillWrite(_ context.Context, frameSession, pageSession string, userRef, passRef engineNodeRef, origin string, secret SecretMaterial, beforeEffect engineBeforeEffect) (engineEffects, error) {
+	f.mu.Lock()
+	un, pn, err := f.fakeSecureCheck(frameSession, userRef, passRef, origin)
+	if err != nil {
+		f.mu.Unlock()
+		return engineEffects{}, err
+	}
+	pre := f.secureFillPreBoundary
+	if pre != nil {
+		f.mu.Unlock()
+		pre()
+		f.mu.Lock()
+	}
+	if berr := fireBeforeEffect(beforeEffect); berr != nil {
+		f.mu.Unlock()
+		return engineEffects{}, berr
+	}
+	hook := f.secureFillHook
+	mode := f.secureFillMode
+	if hook != nil {
+		f.mu.Unlock()
+		hook()
+		f.mu.Lock()
+		// Re-resolve after the hook mutated state.
+		var rerr error
+		un, pn, rerr = f.fakeSecureCheck(frameSession, userRef, passRef, origin)
+		if rerr != nil {
+			f.mu.Unlock()
+			return engineEffects{}, rerr
+		}
+	}
+	switch mode {
+	case "partial", "unknown":
+		f.dispatchCount++
+		f.mu.Unlock()
+		return engineEffects{}, errEngineUnknownEffect
+	}
+	f.dispatchCount++
+	f.filled[un.backendNodeID] = string(secret.Username)
+	f.filled[pn.backendNodeID] = string(secret.Password)
+	effects := engineEffects{ValueChanged: true}
+	// A change-event-driven transition on the password node is reported
+	// honestly (A14: input event navigates between writes).
+	if pn.behavior == "navigate" {
+		f.fakeBumpTransition(pageSession, transitionNavigation)
+		f.docEpoch[pageSession]++
+		f.ctxGen[pageSession]++
+		effects.Navigated = true
+	}
+	f.order = append(f.order, "secure_fill")
+	f.mu.Unlock()
+	return effects, nil
 }
 
 // TextPresent scans the scripted excerpt text.

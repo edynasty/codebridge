@@ -215,17 +215,18 @@ func TestMigrateV4OwnershipIndexEnforced(t *testing.T) {
 	}
 }
 
-// TestMigrateV4NewStoreIsV4 proves a fresh store lands at v4 with the new
-// tables and the ownership index in place.
-func TestMigrateV4NewStoreIsV4(t *testing.T) {
+// TestMigrateFreshStoreIsCurrent proves a fresh store lands at the binary's
+// schema version with the v4 additions (ownership index) in place; later
+// migrations add tables but never drop them.
+func TestMigrateFreshStoreIsCurrent(t *testing.T) {
 	s := openTemp(t)
 	defer func() { _ = s.Close() }()
 	var version int
 	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&version); err != nil {
 		t.Fatalf("ledger: %v", err)
 	}
-	if version != 4 {
-		t.Fatalf("schema version = %d, want 4", version)
+	if version != SchemaVersion {
+		t.Fatalf("schema version = %d, want %d", version, SchemaVersion)
 	}
 	var idx int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_browser_sessions_profile_owner'`).Scan(&idx); err != nil {

@@ -658,7 +658,7 @@ func TestSlice3RecoveryOnlyGenuineDispatchesRemainStarted(t *testing.T) {
 
 	// (3) A simulated crash mid-dispatch: a started entry whose terminal
 	// phase was never written (the daemon died after the hook fired).
-	if jerr := store.BrowserOperationEvent(bws, "bop_simcrash", "click", "obs_sim", "https://jr.example:443", "started", 0, nil); jerr != nil {
+	if jerr := store.BrowserOperationEvent(bws, "bop_simcrash", "click", "obs_sim", "", "https://jr.example:443", "started", 0, nil); jerr != nil {
 		t.Fatalf("simulate crash entry: %v", jerr)
 	}
 	before := len(readActionJournal(t, d, bws))

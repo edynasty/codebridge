@@ -330,6 +330,13 @@ func (d *Daemon) captureObservation(ctx context.Context, open *browserSessionOpe
 		if before.Launch == after.Launch && before.Document == after.Document &&
 			before.Context == after.Context && before.Transitions == after.Transitions {
 			obs.engineEpoch, obs.documentEpoch, obs.contextGen, obs.transitions = after.Launch, after.Document, after.Context, after.Transitions
+			// Known-secret exact-string filtering (design §7): every
+			// page-derived string of a captured observation is redacted
+			// before it may reach a caller. This is the single chokepoint
+			// every observation (browser_observe AND an act Result's fresh
+			// capture) passes through, so a value a secure_fill just wrote
+			// can never be reflected back through title/text/name/excerpt.
+			d.redactObservation(obs.data)
 			return obs, nil
 		}
 		// Mixed snapshot: the page changed under the capture. One retry,

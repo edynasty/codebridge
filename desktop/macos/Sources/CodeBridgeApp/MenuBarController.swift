@@ -19,6 +19,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var approvalsUnseen = false
     private var approvalsRefreshInFlight = false
 
+    private var credentials: [CredentialMetadata] = []
+    private weak var credentialsMenu: NSMenu?
+    private var credentialsRefreshInFlight = false
+    private var credentialsError: String?
+
     /// The engine is optional so diagnostics builds without a Computer engine
     /// still get the menu (emergency stop simply reports no session).
     convenience init(engine: ComputerEngine? = nil) {
@@ -104,6 +109,14 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         rebuildApprovalsMenu()
         menu.addItem(NSMenuItem.separator())
 
+        let credentialsItem = NSMenuItem(title: "Credentials", action: nil, keyEquivalent: "")
+        let vaultMenu = NSMenu(title: "Credentials")
+        credentialsItem.submenu = vaultMenu
+        menu.addItem(credentialsItem)
+        credentialsMenu = vaultMenu
+        rebuildCredentialsMenu()
+        menu.addItem(NSMenuItem.separator())
+
         let emergency = NSMenuItem(title: "Computer: EMERGENCY STOP (drop agent input)", action: #selector(emergencyStop), keyEquivalent: "\u{1b}")
         emergency.keyEquivalentModifierMask = [.command, .shift]
         menu.addItem(emergency)
@@ -143,6 +156,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         approvalsUnseen = false
         rebuildApprovalsMenu()
         refreshApprovals()
+        rebuildCredentialsMenu()
+        refreshCredentials()
     }
 
     /// Marks the approval view stale after a `notify.post` kind=approval
@@ -251,6 +266,139 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 guard let self else { return }
                 self.present(title: "Approval \(String(approvalID.prefix(8)))", body: outcome.body)
                 self.refreshApprovals()
+            }
+        }
+    }
+
+    // MARK: - Local credential vault
+
+    @objc private func refreshCredentials() {
+        guard !credentialsRefreshInFlight else { return }
+        credentialsRefreshInFlight = true
+        worker.async { [weak self] in
+            let result = Result { try DaemonClient.credentialList() }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.credentialsRefreshInFlight = false
+                switch result {
+                case .success(let list):
+                    self.credentials = list.credentials
+                    self.credentialsError = nil
+                case .failure(let error):
+                    self.credentials = []
+                    self.credentialsError = String(describing: error)
+                }
+                self.rebuildCredentialsMenu()
+                self.credentialsMenu?.update()
+            }
+        }
+    }
+
+    private func rebuildCredentialsMenu() {
+        guard let menu = credentialsMenu else { return }
+        menu.removeAllItems()
+        if let error = credentialsError {
+            let item = NSMenuItem(title: "Vault unavailable: \(error)", action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            menu.addItem(item)
+        } else if credentials.isEmpty {
+            let item = NSMenuItem(title: "No credentials", action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            menu.addItem(item)
+        }
+        for credential in credentials {
+            let entry = NSMenuItem(
+                title: "\(credential.label) - \(credential.origin) - revision \(credential.revision) (\(credential.lifecycle.rawValue))",
+                action: nil, keyEquivalent: ""
+            )
+            let actions = NSMenu()
+            let delete = NSMenuItem(title: "Delete…", action: #selector(deleteCredential(_:)), keyEquivalent: "")
+            delete.target = self
+            delete.representedObject = credential.credential_id
+            actions.addItem(delete)
+            entry.submenu = actions
+            menu.addItem(entry)
+        }
+        menu.addItem(NSMenuItem.separator())
+        let add = NSMenuItem(title: "Add Credential…", action: #selector(addCredential), keyEquivalent: "")
+        add.target = self
+        menu.addItem(add)
+        let refresh = NSMenuItem(title: "Refresh", action: #selector(refreshCredentials), keyEquivalent: "")
+        refresh.target = self
+        menu.addItem(refresh)
+    }
+
+    @objc private func addCredential() {
+        let dialog = NSAlert()
+        dialog.messageText = "Add Credential"
+        dialog.informativeText = "Enter an HTTPS origin. Secrets are sent only to the local daemon vault and are never displayed in results."
+        dialog.addButton(withTitle: "Save")
+        dialog.addButton(withTitle: "Cancel")
+        let label = NSTextField()
+        let origin = NSTextField()
+        let username = NSTextField()
+        let password = NSSecureTextField()
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 144))
+        let fields: [(String, NSTextField)] = [("Label", label), ("Origin", origin), ("Username", username), ("Password", password)]
+        for (index, field) in fields.enumerated() {
+            let y = CGFloat(108 - index * 36)
+            let caption = NSTextField(labelWithString: field.0)
+            caption.frame = NSRect(x: 0, y: y + 3, width: 88, height: 22)
+            field.1.frame = NSRect(x: 92, y: y, width: 308, height: 26)
+            view.addSubview(caption)
+            view.addSubview(field.1)
+        }
+        label.nextKeyView = origin
+        origin.nextKeyView = username
+        username.nextKeyView = password
+        dialog.accessoryView = view
+        dialog.window.initialFirstResponder = label
+        NSApp.activate(ignoringOtherApps: true)
+        defer {
+            username.stringValue = ""
+            password.stringValue = ""
+        }
+        guard dialog.runModal() == .alertFirstButtonReturn else { return }
+        let params = CredentialCreateParams(label: label.stringValue, origin: origin.stringValue, username: username.stringValue, password: password.stringValue)
+        worker.async { [weak self] in
+            let result = Result { try DaemonClient.credentialCreate(params) }
+            // Do not retain request secrets in a completion closure or error display.
+            let message: String?
+            switch result {
+            case .success: message = nil
+            case .failure(let error):
+                var text = String(describing: error)
+                for secret in [params.username, params.password] where !secret.isEmpty {
+                    text = text.replacingOccurrences(of: secret, with: "[REDACTED]")
+                }
+                message = text
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let message { self.alert(title: "Credential save failed", message: message) }
+                self.refreshCredentials()
+            }
+        }
+    }
+
+    @objc private func deleteCredential(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String,
+              let credential = credentials.first(where: { $0.credential_id == id }) else { return }
+        let dialog = NSAlert()
+        dialog.messageText = "Delete \(credential.label)?"
+        dialog.informativeText = "Remove the credential for \(credential.origin) from the local vault."
+        dialog.addButton(withTitle: "Delete")
+        dialog.addButton(withTitle: "Cancel")
+        guard dialog.runModal() == .alertFirstButtonReturn else { return }
+        let params = CredentialDeleteParams(credentialID: id, expectedRevision: credential.revision)
+        worker.async { [weak self] in
+            let result = Result { try DaemonClient.credentialDelete(params) }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if case .failure(let error) = result {
+                    self.alert(title: "Credential delete failed", message: String(describing: error))
+                }
+                self.refreshCredentials()
             }
         }
     }

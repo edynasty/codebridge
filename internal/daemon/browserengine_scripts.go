@@ -210,3 +210,102 @@ const browserTextPresentFn = `(function (text) {
   if (!body) return false;
   return String(body.innerText || '').indexOf(String(text)) >= 0;
 })`
+
+// browserSecureFillPreludeSrc is the shared identity/origin/form prelude
+// spliced inside both secure-fill guard functions. It is a constant: no caller
+// string is ever concatenated. It provides:
+//   - txt/browserComputeName (the SAME accessible-name helper as collection,
+//     so identity can never disagree between observe and fill);
+//   - canonLoc/canonOrigin: canonical exact origin (scheme + full host +
+//     effective port, ALWAYS with the port) so the in-page comparison matches
+//     the daemon's canonical credential origin regardless of the browser's
+//     default-port omission in location.origin/ancestorOrigins;
+//   - identOK: exact tag/role/type/name identity revalidation;
+//   - secureFillCheck: the full pre-write guard — both nodes connected and
+//     identity-matched, real native username (non-password input) + password
+//     fields, one shared form owner, both editable/enabled, and the target
+//     frame + top document + EVERY ancestor frame equal to the credential
+//     origin (location.origin and location.ancestorOrigins). It returns a
+//     structured refusal ({stale_user|stale_pass|form_mismatch|
+//     ineligible_user|ineligible_pass|origin_mismatch}) or {ok:true}; it
+//     NEVER reads or returns any field value.
+const browserSecureFillPreludeSrc = `  function txt(s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); }
+` + browserComputeNameSrc + `  function canonOrigin(scheme, host, port) {
+    scheme = String(scheme || '').toLowerCase();
+    host = String(host || '').toLowerCase();
+    var p = String(port || '');
+    if (p === '') { p = (scheme === 'https') ? '443' : (scheme === 'http') ? '80' : ''; }
+    if (p === '') return null;
+    return scheme + '://' + host + ':' + p;
+  }
+  function canonLoc(loc) {
+    try { return canonOrigin(String(loc.protocol).replace(':', ''), loc.hostname, loc.port); } catch (e) { return null; }
+  }
+  function canonStr(s) {
+    try { var u = new URL(String(s)); return canonOrigin(u.protocol.replace(':', ''), u.hostname, u.port); } catch (e) { return null; }
+  }
+  function identOK(el, exp) {
+    if (!el || el.nodeType !== 1 || !el.isConnected) return false;
+    var tag = el.tagName.toLowerCase();
+    if (tag !== exp.tag) return false;
+    if ((el.getAttribute('role') || '') !== exp.role) return false;
+    var type = (tag === 'input') ? (el.getAttribute('type') || 'text').toLowerCase() : (el.getAttribute('type') || '');
+    if (type !== exp.type) return false;
+    var name = browserComputeName(el, txt);
+    if (exp.name && name !== exp.name) return false;
+    return true;
+  }
+  function secureFillCheck(u, passEl, userExpected, passExpected, origin) {
+    if (!identOK(u, userExpected)) return {stale_user: true};
+    if (!identOK(passEl, passExpected)) return {stale_pass: true};
+    if (u.tagName.toLowerCase() !== 'input') return {form_mismatch: true};
+    var ut = (u.getAttribute('type') || 'text').toLowerCase();
+    if (ut === 'password') return {form_mismatch: true};
+    if (passEl.tagName.toLowerCase() !== 'input' || (passEl.getAttribute('type') || '').toLowerCase() !== 'password') return {form_mismatch: true};
+    if (u.form !== passEl.form) return {form_mismatch: true};
+    if (u.disabled === true || u.readOnly === true) return {ineligible_user: true};
+    if (passEl.disabled === true || passEl.readOnly === true) return {ineligible_pass: true};
+    var w = u.ownerDocument && u.ownerDocument.defaultView;
+    if (!w) return {origin_mismatch: true};
+    if (canonLoc(w.location) !== origin) return {origin_mismatch: true};
+    var ao = w.location.ancestorOrigins;
+    if (ao) { for (var i = 0; i < ao.length; i++) { if (canonStr(ao[i]) !== origin) return {origin_mismatch: true}; } }
+    return {ok: true};
+  }
+`
+
+// browserSecureFillProbeFn is the READ-ONLY pre-effect authorization probe
+// (design §7: "check credential revision and targets without reading
+// values"). this = username node; args = [userExpected, passEl (by objectId),
+// passExpected, origin]. It runs the full guard and returns its structured
+// result WITHOUT writing anything, so a refusal is a confirmed pre-effect
+// dispatch-none outcome. It never reads or returns a field value.
+const browserSecureFillProbeFn = `(function (userExpected, passEl, passExpected, origin) {
+` + browserSecureFillPreludeSrc + `  return secureFillCheck(this, passEl, userExpected, passExpected, origin);
+})`
+
+// browserSecureFillWriteFn re-checks the full guard (race backstop) then
+// writes username and password as DATA arguments using native value setters,
+// writing BOTH fields before dispatching any input/change event (design §7:
+// "Write both fields before delivering events"). It NEVER submits the form and
+// NEVER reads a value back. this = username node; args = [userExpected,
+// passEl (objectId), passExpected, origin, username, password]. Result:
+// {ok} | a refusal struct | {wrote_user, wrote_pass, changed_user,
+// changed_pass} | {partial:true} when a write failed after the first field.
+const browserSecureFillWriteFn = `(function (userExpected, passEl, passExpected, origin, username, password) {
+` + browserSecureFillPreludeSrc + `  var u = this;
+  var chk = secureFillCheck(u, passEl, userExpected, passExpected, origin);
+  if (!chk.ok) return chk;
+  var setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');
+  if (!setter || !setter.set) return {ineligible_user: true};
+  var beforeU = u.value, beforeP = passEl.value;
+  try { setter.set.call(u, String(username)); } catch (e) { return {write_error: true}; }
+  try { setter.set.call(passEl, String(password)); } catch (e) { return {partial: true}; }
+  try {
+    u.dispatchEvent(new Event('input', {bubbles: true}));
+    u.dispatchEvent(new Event('change', {bubbles: true}));
+    passEl.dispatchEvent(new Event('input', {bubbles: true}));
+    passEl.dispatchEvent(new Event('change', {bubbles: true}));
+  } catch (e) { return {partial: true}; }
+  return {wrote_user: true, wrote_pass: true, changed_user: u.value !== beforeU, changed_pass: passEl.value !== beforeP};
+})`

@@ -137,6 +137,28 @@ type browserEngine interface {
 	// data argument, never evaluated source); beforeEffect fires immediately
 	// before the Page.handleJavaScriptDialog send.
 	HandleDialog(ctx context.Context, pageSession string, accept bool, text string, beforeEffect engineBeforeEffect) error
+	// FrameOriginChain returns the committed URL of the frame that owns the
+	// exact backend node, then every ancestor up to and including the top
+	// document. The broker requires each URL's exact origin to equal the
+	// credential origin before any Keychain read. BrowserSite/eTLD+1 grouping
+	// is not a substitute. A missing frame fails closed.
+	FrameOriginChain(ctx context.Context, frameSession, pageSession string, backendNodeID int64) ([]string, error)
+	// SecureFillProbe is the READ-ONLY pre-effect authorization probe for
+	// secure_fill (design §7): it resolves both exact nodes and validates
+	// connectivity, identity, native username/password types, one shared form
+	// owner, editability, and top+ancestor+target frame origin equality
+	// against the credential origin — WITHOUT writing and WITHOUT firing
+	// beforeEffect, so a refusal is a confirmed pre-effect dispatch-none
+	// outcome. It never reads a field value.
+	SecureFillProbe(ctx context.Context, frameSession, pageSession string, userRef, passRef engineNodeRef, origin string) error
+	// SecureFillWrite performs the single guarded write call: re-check the
+	// full guard in-page, then write username+password as data arguments via
+	// native setters (both fields before any input/change event), never
+	// submitting the form. beforeEffect fires immediately before the guarded
+	// write (the effect boundary). After the boundary the outcome is nil
+	// (both written), a confirmed-no-effect guard refusal (an in-page race),
+	// or errEngineUnknownEffect (partial write / lost ack — never replayed).
+	SecureFillWrite(ctx context.Context, frameSession, pageSession string, userRef, passRef engineNodeRef, origin string, secret SecretMaterial, beforeEffect engineBeforeEffect) (engineEffects, error)
 	// TextPresent reports whether the literal text occurs in the frame's
 	// visible text (constant function, text passed as data).
 	TextPresent(ctx context.Context, frameSession, text string) (bool, error)
@@ -268,17 +290,24 @@ type cdpBrowser struct {
 	// Slice 3 generation/transition state (guarded by mu; cond broadcasts on
 	// every transition so act effects can be observed deterministically).
 	launchEpoch int64
-	docEpoch    map[string]int64  // sessionId -> document epoch (navigation/detach)
-	ctxGen      map[string]int64  // sessionId -> execution-context generation
-	defaultCtx  map[string]int64  // sessionId -> default execution context id
-	transitions map[string]int64  // root page sessionId -> transition counter
-	navCount    map[string]int64  // root page sessionId -> navigation transitions
-	dialogCount map[string]int64  // root page sessionId -> dialog-opening transitions
-	popupCount  map[string]int64  // root page sessionId -> popup/new-target transitions
+	docEpoch    map[string]int64 // sessionId -> document epoch (navigation/detach)
+	ctxGen      map[string]int64 // sessionId -> execution-context generation
+	defaultCtx  map[string]int64 // sessionId -> default execution context id
+	transitions map[string]int64 // root page sessionId -> transition counter
+	navCount    map[string]int64 // root page sessionId -> navigation transitions
+	dialogCount map[string]int64 // root page sessionId -> dialog-opening transitions
+	popupCount  map[string]int64 // root page sessionId -> popup/new-target transitions
 	cond        *sync.Cond
 	dialogs     map[string]engineDialogState // root page sessionId -> open dialog
 	httpAuth    map[string]bool              // root page sessionId -> HTTP auth seen
 	deniedSites map[string]map[string]bool   // root page sessionId -> denied Document sites
+	// testHostResolverRules is a test-only Chrome flag so a fixture can map
+	// sibling hosts onto a local TLS server. Production leaves it empty.
+	testHostResolverRules string
+	// testIgnoreCertErrors is a test-only launch flag for fixtures whose
+	// names do not match the local certificate. Production leaves it false.
+	testIgnoreCertErrors bool
+	isolatedWorldCreates int
 }
 
 // newCDPBrowser builds the engine for the configured binary.
@@ -376,16 +405,23 @@ func (b *cdpBrowser) Launch(ctx context.Context, profileDir string, gate EngineS
 		b.mu.Unlock()
 		return fmt.Errorf("browser: output pipe: %w", err)
 	}
-	cmd := exec.Command(binary,
+	args := []string{
 		"--headless=new",
 		"--remote-debugging-pipe",
-		"--user-data-dir="+profileDir,
+		"--user-data-dir=" + profileDir,
 		"--no-first-run",
 		"--no-default-browser-check",
 		"--disable-background-timer-throttling",
 		"--disable-extensions",
-		"about:blank",
-	)
+	}
+	if b.testHostResolverRules != "" {
+		args = append(args, "--host-resolver-rules="+b.testHostResolverRules, "--no-proxy-server")
+	}
+	if b.testIgnoreCertErrors {
+		args = append(args, "--ignore-certificate-errors")
+	}
+	args = append(args, "about:blank")
+	cmd := exec.Command(binary, args...)
 	cmd.ExtraFiles = []*os.File{cmdInR, outW}
 	if err := cmd.Start(); err != nil {
 		cmdInR.Close()
@@ -1366,6 +1402,15 @@ func (b *cdpBrowser) handleFrameNavigated(params json.RawMessage, sessionID stri
 	}
 	if err := json.Unmarshal(params, &ev); err != nil {
 		return fmt.Errorf("parse frameNavigated: %w", err)
+	}
+	// The committed URL of the session's own document. Headless Chromium
+	// does not emit Target.targetInfoChanged for same-target commits, so
+	// without this the target table would keep the attach-time URL
+	// (about:blank) and every exact-origin check would read a stale frame.
+	// Subframe commits of a same-process frame tree carry a parentId and
+	// belong to the page session, not to their own document.
+	if ev.ParentID == "" && ev.Frame.URL != "" {
+		b.targets.setURLForSession(sessionID, ev.Frame.URL)
 	}
 	site := ""
 	if ev.Frame.SecurityOrigin != "" {

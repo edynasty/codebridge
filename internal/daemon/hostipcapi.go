@@ -171,6 +171,15 @@ func (d *Daemon) registerHostServices(s *hostipc.Server) {
 		// is what makes the local-UI approval path live.
 		s.Handle(hostipc.MethodApprovalDecision, d.handleApprovalDecision)
 	}
+	if credentialStore(d.cfg.Store) != nil {
+		// credential.* are app-only in the frozen table; registering them here
+		// is what makes the local-UI vault path live. Every handler re-verifies
+		// the live peer signature (design §7).
+		s.Handle(hostipc.MethodCredentialCreate, d.handleCredentialCreate)
+		s.Handle(hostipc.MethodCredentialUpdate, d.handleCredentialUpdate)
+		s.Handle(hostipc.MethodCredentialDelete, d.handleCredentialDelete)
+		s.Handle(hostipc.MethodCredentialList, d.handleCredentialList)
+	}
 }
 
 func (d *Daemon) callerOf(c *hostipc.Conn) hostCaller {

@@ -168,7 +168,7 @@ Phase 1 退出评审：对照第一方 ChatGPT Computer Use 重新检查定位�
 - [ ] 类型化、引用目标的 F7 式批量：逐动作复核、mismatch/transition 即停止，融合机械步骤/有界 wait，completed/refused/unknown/skipped effects；只有 output/state gate 允许时附 fresh observation，否则 observation_unavailable（P22）。
 - [ ] 临时 cleanup、显式本地 named profile lifecycle、一个 nonterminal owner；Policy v2 (profile, BrowserSite)，规范 scheme/PSL-host/port，无 named wildcard；request-stage Document 拦截、暂停 popup/frame attachment、独立 output isolation；不保证保留旧 page/rollback/network sandbox；第三方 cookie deny 单独验证（P23）。
 - [ ] BrowserSession 的 `auth_required` 与 `login` 状态、App 通知与 Open Login；由 daemon 启动同一 profile 的 headed 实例，期间调用方无访问；从新的 observation 恢复 headless（P24）。
-- [ ] 凭证 vault（P27）：Secret 服务的首个 Keychain 实现；在 CodeBridge.app 中本地录入凭证；`secure_fill` 在最终边界按精确 `https` origin 检查，需要仅限 `local_ui` 的 `secret.read` grant；已填写的值从 observation、Journal 与 MCP 结果中遮蔽。
+- [x] 凭证 vault（P27）实现：store v5 元数据、install-id Keychain 命名空间、本地凭证 IPC、带精确 origin 祖先检查与 isolated-world guard 的 `secure_fill`、已知密钥遮蔽。Phase 1.6 发布门槛未关闭：生产签名的外部 codebridged Keychain 证明（LaunchAgent、重启、静默读/改/删）在该签名身份上实际跑通之前保持 OPEN。
 - [ ] Spike：headed 受管浏览器的 TCC 归属，所有受管 profile 浏览器拒绝页面权限请求，两种 launch mode 都不产生 background Keychain/Local Network prompt，每个 profile 一个 browser identity 与 OSCrypt key mode 以使 headed login cookie 在 headless 重启后仍可用，以及生产签名 daemon 的 Keychain 访问（P26、P27、F2）。
 - [ ] 强制并冒烟验证“background 永不占据前台”（P25）。
 - [ ] 以 B15.5 形态的 benchmark 作为冻结门槛：每个逻辑浏览器步骤的 Main Agent 轮数、每个 Main Agent 轮次的浏览器动作数、observation 大小、因陈旧而停止的比率、错误目标动作、重复或丢失的登录、人工等待事件；通过绑定 DeepSeek v4.1 Flash、thinking off 的调用方 subagent 提前测量 executor 延迟。

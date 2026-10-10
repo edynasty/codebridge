@@ -188,7 +188,7 @@ final class HostStateReporter {
         var configuration = HostIPCSession.Configuration(
             socketPath: socketPath,
             role: HostIPCRole.app,
-            capabilities: [HostIPCCapability.computerState, HostIPCCapabilityName.computer]
+            capabilities: [HostIPCCapability.computerState, HostIPCCapabilityName.computer, HostIPCCapability.credentials]
         )
         // Daemon -> app notifications (notify.post): refresh the app's read-only
         // approval view. A notification is never an authority source.

@@ -61,6 +61,9 @@ const (
 	CapRuntime         Capability = "runtime"
 	CapNativeHostSmoke Capability = "native_host_smoke"
 	CapComputerState   Capability = "computer_state"
+	// CapCredentials is the local credential vault group (design §7):
+	// credential.create/update/delete/list on a signature-verified app peer.
+	CapCredentials Capability = "credentials"
 )
 
 // HelloParams is the host.hello request params.

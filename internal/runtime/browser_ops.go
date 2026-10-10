@@ -229,10 +229,12 @@ func (s *Store) BrowserPageEvent(id, site string) error {
 
 // BrowserOperationEvent journals one admitted operation's phase on the
 // browser session stream (design §10: browser.action events carry
-// operation_id, index, kind, observation_id, origin and phase with effect
-// codes — never observation content, refs, typed strings, page text or
-// credentials). phase is started|completed|unknown.
-func (s *Store) BrowserOperationEvent(id, operationID, actionKind, observationID, origin, phase string, index int, effects []string) error {
+// operation_id, index, kind, observation_id, credential_id if applicable,
+// origin and phase with effect codes — never observation content, refs,
+// typed strings, page text or credentials). phase is started|completed|
+// unknown. credentialID is "" for every action except secure_fill, whose
+// cited credential id is metadata (never its secret material).
+func (s *Store) BrowserOperationEvent(id, operationID, actionKind, observationID, credentialID, origin, phase string, index int, effects []string) error {
 	now := time.Now()
 	return s.Update(func(t *Tx) error {
 		session, err := t.GetBrowserSession(id)
@@ -246,7 +248,7 @@ func (s *Store) BrowserOperationEvent(id, operationID, actionKind, observationID
 			Source:    SourceRuntime,
 			Kind:      BrowserAction,
 			Channel:   ExecutionBackground,
-			Payload:   browserActionPayload(operationID, actionKind, observationID, origin, phase, index, effects),
+			Payload:   browserActionPayload(operationID, actionKind, observationID, credentialID, origin, phase, index, effects),
 		})
 		return err
 	})
@@ -254,15 +256,19 @@ func (s *Store) BrowserOperationEvent(id, operationID, actionKind, observationID
 
 // browserActionPayload renders the bounded browser.action metadata. All
 // fields are daemon ids/kinds or the canonical origin — never page-derived
-// strings.
-func browserActionPayload(operationID, actionKind, observationID, origin, phase string, index int, effects []string) string {
+// strings. credential_id appears only when nonempty (secure_fill).
+func browserActionPayload(operationID, actionKind, observationID, credentialID, origin, phase string, index int, effects []string) string {
 	if len(effects) > 8 {
 		effects = effects[:8]
 	}
+	cred := ""
+	if credentialID != "" {
+		cred = `,"credential_id":` + quoteJSON(boundText(credentialID, 64))
+	}
 	payload := fmt.Sprintf(
-		`{"operation_id":%q,"index":%d,"kind":%q,"observation_id":%q,"origin":%q,"phase":%q,"effects":[%s]}`,
+		`{"operation_id":%q,"index":%d,"kind":%q,"observation_id":%q%s,"origin":%q,"phase":%q,"effects":[%s]}`,
 		boundText(operationID, 64), index, boundText(actionKind, 32), boundText(observationID, 64),
-		boundText(origin, 512), boundText(phase, 32), quoteList(effects),
+		cred, boundText(origin, 512), boundText(phase, 32), quoteList(effects),
 	)
 	const maxPayload = 1024
 	if len(payload) > maxPayload {

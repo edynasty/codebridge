@@ -36,14 +36,30 @@ const (
 )
 
 // browserAction is one typed action of a batch (closed union, §5).
-// secure_fill is deliberately absent: it is Slice 4's credential vault.
+// secure_fill (Slice 4, §7) cites one observed username ref + password ref
+// and a credential id; the secret material is never an action field — it is
+// read from the Keychain only after every authorization/preflight check.
 type browserAction struct {
-	Kind      string   `json:"kind"` // click|fill|select|press|dialog
-	Ref       string   `json:"ref"`
-	Text      string   `json:"text,omitempty"`
+	Kind       string   `json:"kind"` // click|fill|select|press|dialog|secure_fill
+	Ref        string   `json:"ref"`
+	Text       string   `json:"text,omitempty"`
 	OptionRefs []string `json:"option_refs,omitempty"`
-	Key       string   `json:"key,omitempty"`
-	Decision  string   `json:"decision,omitempty"`
+	Key        string   `json:"key,omitempty"`
+	Decision   string   `json:"decision,omitempty"`
+	// secure_fill only:
+	CredentialID string `json:"credential_id,omitempty"`
+	UsernameRef  string `json:"username_ref,omitempty"`
+	PasswordRef  string `json:"password_ref,omitempty"`
+}
+
+// credentialIDForAction returns the journal metadata credential id: the cited
+// id for secure_fill, "" for every other kind (design §10: credential_id if
+// applicable). It is metadata only — never secret material.
+func credentialIDForAction(a browserAction) string {
+	if a.Kind == "secure_fill" {
+		return a.CredentialID
+	}
+	return ""
 }
 
 // browserWait is the optional terminal wait (closed union, §5).
@@ -73,15 +89,15 @@ type browserOperationError struct {
 // browserResultOutput is the Result envelope shared by browser_act and
 // browser_navigate (design §5).
 type browserResultOutput struct {
-	V                    int                    `json:"v"`
-	BrowserSessionID     string                 `json:"browser_session_id"`
-	State                string                 `json:"state"`
-	OperationID          string                 `json:"operation_id,omitempty"`
-	Actions              []browserActionResult  `json:"actions"`
-	Observation          *observationOutput     `json:"observation,omitempty"`
-	ObservationUnavailable string               `json:"observation_unavailable,omitempty"`
-	Error                *browserOperationError `json:"error,omitempty"`
-	JournalCursor        int64                  `json:"journal_cursor"`
+	V                      int                    `json:"v"`
+	BrowserSessionID       string                 `json:"browser_session_id"`
+	State                  string                 `json:"state"`
+	OperationID            string                 `json:"operation_id,omitempty"`
+	Actions                []browserActionResult  `json:"actions"`
+	Observation            *observationOutput     `json:"observation,omitempty"`
+	ObservationUnavailable string                 `json:"observation_unavailable,omitempty"`
+	Error                  *browserOperationError `json:"error,omitempty"`
+	JournalCursor          int64                  `json:"journal_cursor"`
 }
 
 // browserActInput is the browser_act request.
@@ -171,6 +187,15 @@ func (d *Daemon) actBrowser(ctx context.Context, in browserActInput) (browserRes
 				"ordinary fill never writes password fields; the browser session now waits for local login")
 		}
 		return browserResultOutput{}, cerr
+	}
+	// secure_fill preflight (design §5/§7, A06/A13): credential liveness,
+	// exact-origin binding and live secret.read authority — validated whole-
+	// batch BEFORE admission, before any browse once-grant is consumed and
+	// before any effect or Keychain read. The durable credential revision is
+	// pinned here; an update/delete after this point invalidates the fill.
+	securePlan, scerr := d.preflightSecureFill(ctx, store, open, obs, in.Actions)
+	if scerr != nil {
+		return browserResultOutput{}, scerr
 	}
 	// Required grant revalidation through an admitted batch (§2/§6): the
 	// batch admission consumes a once grant (with a reservation until the
@@ -276,15 +301,23 @@ func (d *Daemon) actBrowser(ctx context.Context, in browserActInput) (browserRes
 		// any effect: an unjournaled action must never run.
 		var journalErr error
 		started := false
+		credID := credentialIDForAction(action)
 		beforeEffect := func() error {
-			if jerr := store.BrowserOperationEvent(in.BrowserSessionID, operationID, action.Kind, obs.id, open.admittedSite, "started", i, nil); jerr != nil {
+			if jerr := store.BrowserOperationEvent(in.BrowserSessionID, operationID, action.Kind, obs.id, credID, open.admittedSite, "started", i, nil); jerr != nil {
 				journalErr = jerr
 				return jerr
 			}
 			started = true
 			return nil
 		}
-		status, effects, aerr := d.dispatchAction(ctx, open, obs, action, beforeEffect)
+		var status string
+		var effects engineEffects
+		var aerr error
+		if action.Kind == "secure_fill" {
+			status, effects, aerr = d.dispatchSecureFill(ctx, store, open, obs, action, securePlan, beforeEffect)
+		} else {
+			status, effects, aerr = d.dispatchAction(ctx, open, obs, action, beforeEffect)
+		}
 		if journalErr != nil {
 			d.log.Error("browser action start could not be journaled", "browser_session_id", in.BrowserSessionID, "error", journalErr.Error())
 			results[i] = browserActionResult{Index: i, Status: "skipped", Effects: []string{}}
@@ -295,7 +328,7 @@ func (d *Daemon) actBrowser(ctx context.Context, in browserActInput) (browserRes
 		results[i] = browserActionResult{Index: i, Status: status, Effects: effectCodes(effects)}
 		switch {
 		case aerr == nil:
-			if jerr := store.BrowserOperationEvent(in.BrowserSessionID, operationID, action.Kind, obs.id, open.admittedSite, "completed", i, effectCodes(effects)); jerr != nil {
+			if jerr := store.BrowserOperationEvent(in.BrowserSessionID, operationID, action.Kind, obs.id, credID, open.admittedSite, "completed", i, effectCodes(effects)); jerr != nil {
 				// Journal failure AFTER dispatch: the completion is not
 				// durable, so the outcome is unknown, not completed.
 				// Withhold page output, tear the engine down and report
@@ -323,7 +356,7 @@ func (d *Daemon) actBrowser(ctx context.Context, in browserActInput) (browserRes
 			// possible effect is never reported as refused.
 			results[i].Status = "unknown"
 			opErr = &browserOperationError{Category: "invalid_state", Reason: "effect_unknown", ActionIndex: &i, Dispatch: "unknown", Retry: "fresh_observation"}
-			if jerr := store.BrowserOperationEvent(in.BrowserSessionID, operationID, action.Kind, obs.id, open.admittedSite, "unknown", i, nil); jerr != nil {
+			if jerr := store.BrowserOperationEvent(in.BrowserSessionID, operationID, action.Kind, obs.id, credID, open.admittedSite, "unknown", i, nil); jerr != nil {
 				journalFailed, journalIdx = true, i
 				stopReason = "journal"
 			} else {
@@ -335,7 +368,7 @@ func (d *Daemon) actBrowser(ctx context.Context, in browserActInput) (browserRes
 			// its definitive no-effect outcome, then route auth_required.
 			results[i].Status = "refused"
 			if started {
-				if jerr := store.BrowserOperationEvent(in.BrowserSessionID, operationID, action.Kind, obs.id, open.admittedSite, "completed", i, effectCodes(engineEffects{})); jerr != nil {
+				if jerr := store.BrowserOperationEvent(in.BrowserSessionID, operationID, action.Kind, obs.id, credID, open.admittedSite, "completed", i, effectCodes(engineEffects{})); jerr != nil {
 					results[i].Status = "unknown"
 					journalFailed, journalIdx = true, i
 					stopReason = "journal"
@@ -348,6 +381,23 @@ func (d *Daemon) actBrowser(ctx context.Context, in browserActInput) (browserRes
 				opErr = &browserOperationError{Category: "invalid_state", Reason: "auth_required", ActionIndex: &i, Dispatch: dispatchState(started), Retry: "human"}
 			}
 			stopReason = "auth"
+		case errors.Is(aerr, errSecretMissing):
+			results[i].Status = "refused"
+			opErr = &browserOperationError{Category: "invalid_state", Reason: "keychain_item_missing", ActionIndex: &i, Dispatch: "none", Retry: "human"}
+			stopReason = "auth"
+		case errors.Is(aerr, errKeychainLocked):
+			// Keychain locked/denied at the pre-effect read: NO OS prompt was
+			// raised (the backend disables user interaction), zero writes
+			// happened and started never fired (dispatch none). The session
+			// routes to auth_required (keychain_locked) for local human action
+			// (design §7/§9, A14: lock -> human).
+			results[i].Status = "refused"
+			if terr := d.transitionAuthRequired(store, in.BrowserSessionID, open, "keychain_locked"); terr != nil {
+				opErr = &browserOperationError{Category: terr.Category, Reason: terr.Reason, ActionIndex: &i, Dispatch: "none", Retry: "new_session"}
+			} else {
+				opErr = &browserOperationError{Category: "invalid_state", Reason: "auth_required", ActionIndex: &i, Dispatch: "none", Retry: "human"}
+			}
+			stopReason = "auth"
 		default:
 			// A refusal is a Result outcome, not a journal execution event:
 			// the closed phase set is started/completed/unknown (design §10).
@@ -356,7 +406,7 @@ func (d *Daemon) actBrowser(ctx context.Context, in browserActInput) (browserRes
 			// phase with the definitive no-effect completion.
 			results[i].Status = "refused"
 			if started {
-				if jerr := store.BrowserOperationEvent(in.BrowserSessionID, operationID, action.Kind, obs.id, open.admittedSite, "completed", i, effectCodes(engineEffects{})); jerr != nil {
+				if jerr := store.BrowserOperationEvent(in.BrowserSessionID, operationID, action.Kind, obs.id, credID, open.admittedSite, "completed", i, effectCodes(engineEffects{})); jerr != nil {
 					results[i].Status = "unknown"
 					journalFailed, journalIdx = true, i
 					stopReason = "journal"
@@ -402,14 +452,19 @@ func (d *Daemon) actBrowser(ctx context.Context, in browserActInput) (browserRes
 
 // preflightBatch validates the entire batch — shape, sizes, closed unions,
 // ref membership, action eligibility and the optional terminal wait —
-// before any effect (A06).
+// before any effect (A06). secure_fill eligibility (credential liveness,
+// exact-origin match, secret.read authority) needs store/engine access and
+// is validated by preflightSecureFill immediately after this pure shape
+// gate; both run before any effect and before any Keychain read.
 func preflightBatch(actions []browserAction, wait *browserWait, obs *liveBrowserObservation) *browserError {
 	if len(actions) == 0 || len(actions) > browserBatchMaxActions {
 		return browserErr("invalid_state", "invalid_params", "batch must contain 1 to 16 actions")
 	}
 	var total int
+	secureFills := 0
 	for _, action := range actions {
-		total += len(action.Ref) + len(action.Text) + len(action.Key) + len(action.Decision)
+		total += len(action.Ref) + len(action.Text) + len(action.Key) + len(action.Decision) +
+			len(action.CredentialID) + len(action.UsernameRef) + len(action.PasswordRef)
 		for _, opt := range action.OptionRefs {
 			total += len(opt)
 		}
@@ -417,9 +472,21 @@ func preflightBatch(actions []browserAction, wait *browserWait, obs *liveBrowser
 			return browserErr("invalid_state", "invalid_params", "batch exceeds the 64 KiB request limit")
 		}
 		switch action.Kind {
-		case "click", "fill", "select", "press", "dialog":
+		case "click", "fill", "select", "press", "dialog", "secure_fill":
 		default:
-			return browserErr("invalid_state", "invalid_params", "kind must be click, fill, select, press or dialog")
+			return browserErr("invalid_state", "invalid_params", "kind must be click, fill, select, press, dialog or secure_fill")
+		}
+		if action.Kind == "secure_fill" {
+			// secure_fill cannot be combined with a different secure_fill in
+			// the same batch (design §5).
+			secureFills++
+			if secureFills > 1 {
+				return browserErr("invalid_state", "invalid_params", "only one secure_fill is allowed per batch")
+			}
+			if cerr := preflightSecureFillShape(action, obs); cerr != nil {
+				return cerr
+			}
+			continue
 		}
 		if strings.TrimSpace(action.Ref) == "" {
 			return browserErr("invalid_state", "invalid_params", "ref is required")
@@ -510,6 +577,45 @@ func preflightBatch(actions []browserAction, wait *browserWait, obs *liveBrowser
 	return nil
 }
 
+// preflightSecureFillShape validates one secure_fill action's shape and ref
+// bindings against the observation — purely, before any effect and before any
+// credential/Keychain access (design §5/§7):
+//   - credential_id must be a sec_ id; username_ref and password_ref required
+//     and distinct;
+//   - both refs must be members of THIS observation and bound to the SAME
+//     frame (same form/frame is enforced in-page by the guarded probe);
+//   - the password ref must bind a native password input and the username ref
+//     a native non-password input (real native fields only — staged
+//     password-only flows are unsupported in v1, design §7).
+func preflightSecureFillShape(action browserAction, obs *liveBrowserObservation) *browserError {
+	if !browserCredentialIDShape(action.CredentialID) {
+		return browserErr("invalid_state", "invalid_params", "secure_fill requires a credential_id (sec_…)")
+	}
+	userRef := strings.TrimSpace(action.UsernameRef)
+	passRef := strings.TrimSpace(action.PasswordRef)
+	if userRef == "" || passRef == "" {
+		return browserErr("invalid_state", "invalid_params", "secure_fill requires username_ref and password_ref")
+	}
+	if userRef == passRef {
+		return browserErr("invalid_state", "invalid_params", "username_ref and password_ref must differ")
+	}
+	ub, uok := obs.nodes[userRef]
+	pb, pok := obs.nodes[passRef]
+	if !uok || !pok {
+		return browserErr("invalid_state", "stale_ref", "secure_fill refs must be part of the cited observation")
+	}
+	if ub.frameSession != pb.frameSession {
+		return browserErr("invalid_state", "form_mismatch", "username and password must be in the same frame")
+	}
+	if pb.engineRef.Tag != "input" || pb.engineRef.Type != "password" {
+		return browserErr("invalid_state", "form_mismatch", "password_ref must bind a native password field")
+	}
+	if ub.engineRef.Tag != "input" || ub.engineRef.Type == "password" {
+		return browserErr("invalid_state", "form_mismatch", "username_ref must bind a native non-password field")
+	}
+	return nil
+}
+
 // inputKindIsPassword reports whether the observed target is a password
 // field (metadata only; values are never captured).
 func inputKindIsPassword(obs *liveBrowserObservation, ref string) bool {
@@ -584,18 +690,20 @@ func statusFor(err error) string {
 
 // isConfirmedNoEffectRefusal reports whether an engine failure is one of the
 // closed sentinel set that provably dispatched no modeled effect: it was
-// raised before the effect boundary (pre-hook guards, targeting steps) or it
-// is a structured refusal result parsed from a dispatched fill/select guard
-// (which validates before it writes). Any other post-boundary failure is
-// unresolved and must be reported as unknown — never as a confirmed refusal
-// (design §6/§10).
+// raised before the effect boundary (pre-hook guards, targeting steps, the
+// read-only secure-fill probe) or it is a structured refusal result parsed
+// from a dispatched fill/select/secure-fill guard (which validates before it
+// writes). Any other post-boundary failure is unresolved and must be
+// reported as unknown — never as a confirmed refusal (design §6/§10).
 func isConfirmedNoEffectRefusal(err error) bool {
 	return errors.Is(err, errEngineStaleNode) ||
 		errors.Is(err, errEngineIneligible) ||
 		errors.Is(err, errEnginePasswordField) ||
 		errors.Is(err, errEngineDialogClosed) ||
 		errors.Is(err, errEngineNotAttached) ||
-		errors.Is(err, errEngineUnsupportedSurface)
+		errors.Is(err, errEngineUnsupportedSurface) ||
+		errors.Is(err, errEngineOriginMismatch) ||
+		errors.Is(err, errEngineFormMismatch)
 }
 
 // dispatchState renders the Result envelope's dispatch field for a refusal:
@@ -639,6 +747,12 @@ func categoryForActionError(err error) string {
 		return "invalid_state"
 	case errors.Is(err, errEngineIneligible):
 		return "invalid_state"
+	case errors.Is(err, errEngineOriginMismatch), errors.Is(err, errEngineFormMismatch):
+		return "invalid_state"
+	case errors.Is(err, errSecretRevoked):
+		return "permission_denied"
+	case errors.Is(err, errKeychainLocked):
+		return "unavailable"
 	case errors.Is(err, errEngineNotAttached):
 		return "unavailable"
 	default:
@@ -655,6 +769,14 @@ func reasonForActionError(err error) string {
 		return "unsupported_surface"
 	case errors.Is(err, errEngineIneligible):
 		return "invalid_params"
+	case errors.Is(err, errEngineOriginMismatch):
+		return "origin_mismatch"
+	case errors.Is(err, errEngineFormMismatch):
+		return "form_mismatch"
+	case errors.Is(err, errSecretRevoked):
+		return "credential_not_granted"
+	case errors.Is(err, errKeychainLocked):
+		return "keychain_unavailable"
 	case errors.Is(err, errEngineNotAttached):
 		return "engine_failed"
 	default:
@@ -667,6 +789,12 @@ func retryForActionError(err error) string {
 	switch {
 	case errors.Is(err, errEngineStaleNode), errors.Is(err, errEngineDialogClosed):
 		return "fresh_observation"
+	case errors.Is(err, errEngineOriginMismatch), errors.Is(err, errEngineFormMismatch):
+		return "fresh_observation"
+	case errors.Is(err, errSecretRevoked):
+		return "approval_then_replan"
+	case errors.Is(err, errKeychainLocked):
+		return "human"
 	case errors.Is(err, errEngineUnsupportedSurface), errors.Is(err, errEngineIneligible):
 		return "none"
 	default:

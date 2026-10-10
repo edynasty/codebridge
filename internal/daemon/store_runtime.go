@@ -201,6 +201,22 @@ func (a *runtimeStoreAdapter) ResolveSession(id, callerClass string) error {
 	return err
 }
 
+// OwnedSession looks up an existing open Session owned by callerClass and
+// never creates one. A class mismatch is not ownership.
+func (a *runtimeStoreAdapter) OwnedSession(id, callerClass string) error {
+	if callerClass == "" {
+		return runtime.ErrNotFound
+	}
+	ses, err := a.store.GetSession(id)
+	if err != nil {
+		return err
+	}
+	if ses == nil || ses.Status != runtime.SessionOpen || string(ses.CallerClass) != callerClass {
+		return runtime.ErrNotFound
+	}
+	return nil
+}
+
 // CreateComputerSession adapts the daemon port onto runtime.
 func (a *runtimeStoreAdapter) CreateComputerSession(spec ComputerSessionSpec) (ComputerSessionRecord, error) {
 	verbs := make([]runtime.Verb, 0, len(spec.GrantedVerbs))
@@ -406,8 +422,8 @@ func (a *runtimeStoreAdapter) BrowserPageEvent(id, site string) error {
 
 // BrowserOperationEvent adapts the browser.action journal append (bounded
 // metadata only).
-func (a *runtimeStoreAdapter) BrowserOperationEvent(id, operationID, actionKind, observationID, origin, phase string, index int, effects []string) error {
-	return a.store.BrowserOperationEvent(id, operationID, actionKind, observationID, origin, phase, index, effects)
+func (a *runtimeStoreAdapter) BrowserOperationEvent(id, operationID, actionKind, observationID, credentialID, origin, phase string, index int, effects []string) error {
+	return a.store.BrowserOperationEvent(id, operationID, actionKind, observationID, credentialID, origin, phase, index, effects)
 }
 
 // TransitionBrowserSession adapts the terminal transition.
@@ -648,4 +664,126 @@ func toGrantRecords(in []runtime.Grant) []GrantRecord {
 		out = append(out, toGrantRecord(g))
 	}
 	return out
+}
+
+// --- Credential vault port ---
+
+func toCredentialRecord(c runtime.Credential) CredentialRecord {
+	return CredentialRecord{
+		ID:          c.ID,
+		Label:       c.Label,
+		Origin:      c.Origin,
+		KeychainRef: c.KeychainRef,
+		Revision:    c.Revision,
+		Lifecycle:   string(c.Lifecycle),
+		Reason:      c.Reason,
+		CreatedAtMS: c.CreatedAt.UnixMilli(),
+		UpdatedAtMS: c.UpdatedAt.UnixMilli(),
+	}
+}
+
+func toCredentialRecords(in []runtime.Credential) []CredentialRecord {
+	out := make([]CredentialRecord, 0, len(in))
+	for _, c := range in {
+		out = append(out, toCredentialRecord(c))
+	}
+	return out
+}
+
+func (a *runtimeStoreAdapter) CreateCredential(spec CredentialSpec) (CredentialRecord, error) {
+	c, err := a.store.CreateCredential(runtime.Credential{
+		ID: spec.ID, Label: spec.Label, Origin: spec.Origin, KeychainRef: spec.KeychainRef,
+	}, spec.GrantProjectID)
+	if err != nil {
+		return CredentialRecord{}, err
+	}
+	return toCredentialRecord(c), nil
+}
+
+func (a *runtimeStoreAdapter) FinalizeCredentialReady(id string) (CredentialRecord, error) {
+	c, err := a.store.FinalizeCredentialReady(id)
+	return toCredentialRecord(c), err
+}
+
+func (a *runtimeStoreAdapter) StageCredentialUpdate(id string, expectedRevision int64, label, origin string) (CredentialRecord, error) {
+	c, err := a.store.StageCredentialUpdate(id, expectedRevision, label, origin)
+	return toCredentialRecord(c), mapCredentialErr(err)
+}
+
+func (a *runtimeStoreAdapter) FinalizeCredentialUpdate(id string) (CredentialRecord, error) {
+	c, err := a.store.FinalizeCredentialUpdate(id)
+	return toCredentialRecord(c), err
+}
+
+func (a *runtimeStoreAdapter) StageCredentialDelete(id string, expectedRevision int64) (CredentialRecord, error) {
+	c, err := a.store.StageCredentialDelete(id, expectedRevision)
+	return toCredentialRecord(c), mapCredentialErr(err)
+}
+
+func (a *runtimeStoreAdapter) FinalizeCredentialDelete(id string) (CredentialRecord, error) {
+	c, err := a.store.FinalizeCredentialDelete(id)
+	return toCredentialRecord(c), err
+}
+
+func (a *runtimeStoreAdapter) FailCredentialStage(id, reason string) (CredentialRecord, error) {
+	c, err := a.store.FailCredentialStage(id, reason)
+	return toCredentialRecord(c), err
+}
+
+func (a *runtimeStoreAdapter) FailCredentialMissingSecret(id, reason string) (CredentialRecord, error) {
+	c, err := a.store.FailCredentialMissingSecret(id, reason)
+	return toCredentialRecord(c), err
+}
+
+func (a *runtimeStoreAdapter) GetCredential(id string) (CredentialRecord, error) {
+	c, err := a.store.GetCredential(id)
+	if err != nil {
+		if errors.Is(err, runtime.ErrNotFound) {
+			return CredentialRecord{}, ErrCredentialNotFound
+		}
+		return CredentialRecord{}, err
+	}
+	return toCredentialRecord(c), nil
+}
+
+func (a *runtimeStoreAdapter) ListCredentials(usableOnly bool) ([]CredentialRecord, error) {
+	cs, err := a.store.ListCredentials(usableOnly)
+	if err != nil {
+		return nil, err
+	}
+	return toCredentialRecords(cs), nil
+}
+
+func (a *runtimeStoreAdapter) ListUnfinishedCredentials() ([]CredentialRecord, error) {
+	cs, err := a.store.ListUnfinishedCredentials()
+	if err != nil {
+		return nil, err
+	}
+	return toCredentialRecords(cs), nil
+}
+
+func (a *runtimeStoreAdapter) StoreInstallID() (string, error) {
+	id, err := a.store.StoreInstallID()
+	if err != nil {
+		if errors.Is(err, runtime.ErrNotFound) {
+			return "", ErrStoreInstallIDMissing
+		}
+		return "", err
+	}
+	return id, nil
+}
+
+// mapCredentialErr translates the runtime store's credential sentinels onto
+// the daemon port's.
+func mapCredentialErr(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, runtime.ErrConflict):
+		return ErrCredentialConflict
+	case errors.Is(err, runtime.ErrNotFound):
+		return ErrCredentialNotFound
+	default:
+		return err
+	}
 }

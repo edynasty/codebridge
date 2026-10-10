@@ -46,14 +46,14 @@ func (s *slice3FailStore) UpdateBrowserSessionState(id, state, reason string) (B
 	return s.BrowserBrokerStore.UpdateBrowserSessionState(id, state, reason)
 }
 
-func (s *slice3FailStore) BrowserOperationEvent(id, operationID, actionKind, observationID, origin, phase string, index int, effects []string) error {
+func (s *slice3FailStore) BrowserOperationEvent(id, operationID, actionKind, observationID, credentialID, origin, phase string, index int, effects []string) error {
 	s.mu.Lock()
 	fail := s.failPhase == phase
 	s.mu.Unlock()
 	if fail {
 		return errors.New("injected: journal failure for phase " + phase)
 	}
-	return s.BrowserBrokerStore.BrowserOperationEvent(id, operationID, actionKind, observationID, origin, phase, index, effects)
+	return s.BrowserBrokerStore.BrowserOperationEvent(id, operationID, actionKind, observationID, credentialID, origin, phase, index, effects)
 }
 
 // installFailStore wraps the daemon's store after session setup and returns

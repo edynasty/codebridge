@@ -50,6 +50,15 @@ type Daemon struct {
 	// approvals owns the approval lifecycle: durable requests, in-memory
 	// tokens and grant consumption.
 	approvals *approvalService
+	// secrets is the platform secret backend (design §7). Production builds
+	// the macOS Keychain backend lazily from the store install id; tests
+	// override via cfg.Secrets. Guarded by secretsMu.
+	secrets    SecretStore
+	secretsMu  sync.Mutex
+	secretsErr error
+	// redactor filters known-secret exact strings from every page-derived
+	// output before model egress (design §7 confidentiality boundary).
+	redactor *secretRedactor
 	// newBrowserEngineForTests substitutes the engine constructor in tests.
 	// Production never sets it.
 	newBrowserEngineForTests func() browserEngine
@@ -83,6 +92,7 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 		errCh:         make(chan error, 4),
 		computerState: &computerStateGate{},
 		browser:       newBrowserBroker(),
+		redactor:      newSecretRedactor(),
 	}
 	d.tunnel = NewTunnelSupervisor(cfg, token, log)
 	d.approvals = newApprovalService(approvalStore(cfg.Store), log)
@@ -136,6 +146,12 @@ func (d *Daemon) Run(ctx context.Context) error {
 	// Fail-closed browser recovery: engines do not survive daemon death (the
 	// CDP pipe closes and exits Chrome), so nonterminal records are failed.
 	d.recoverBrowserSessionsOnStartup()
+
+	// Fail-closed credential recovery: resolve any interrupted create/update/
+	// delete left staged by a previous daemon life and purge orphan Keychain
+	// items (design §7/§11: SQLite and the Keychain are not transactional;
+	// unknown items are never adopted).
+	d.recoverCredentialsOnStartup()
 
 	// Fail-closed Computer recovery: a daemon that starts must not trust the
 	// projection it left behind. Mark the host unavailable and suspend every
@@ -275,6 +291,12 @@ func (d *Daemon) hostCapabilities() []hostipc.Capability {
 	}
 	if computerStateStore(d.cfg.Store) != nil {
 		caps = append(caps, hostipc.CapComputerState)
+	}
+	if credentialStore(d.cfg.Store) != nil {
+		// Local credential vault (design §7): advertised only when the durable
+		// credential store is wired; a peer that does not request it never
+		// gets it.
+		caps = append(caps, hostipc.CapCredentials)
 	}
 	return caps
 }

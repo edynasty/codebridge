@@ -52,7 +52,7 @@ public final class HostIPCSession {
             role: String = HostIPCRole.app,
             appVersion: String = HostIPCClient.defaultAppVersion,
             bundleIdentifier: String = HostIPCClient.defaultBundleIdentifier,
-            capabilities: [String] = [HostIPCCapability.computerState, HostIPCCapabilityName.computer],
+            capabilities: [String] = [HostIPCCapability.computerState, HostIPCCapabilityName.computer, HostIPCCapability.credentials],
             expectedDaemon: ExpectedPeerSignature? = HostIPCPaths.expectedDaemonSignature(),
             allowUnverifiedPeer: Bool = HostIPCPaths.allowsUnverifiedPeer,
             timeout: TimeInterval = 5,

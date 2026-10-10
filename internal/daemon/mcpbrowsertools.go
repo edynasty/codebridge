@@ -29,11 +29,11 @@ type browserStartInput struct {
 }
 
 type browserSessionOutput struct {
-	BrowserSessionID string               `json:"browser_session_id"`
-	ProfileID        string               `json:"profile_id"`
-	State            string               `json:"state"`
-	EngineLive       bool                 `json:"engine_live"`
-	PID              int                  `json:"pid,omitempty"`
+	BrowserSessionID string `json:"browser_session_id"`
+	ProfileID        string `json:"profile_id"`
+	State            string `json:"state"`
+	EngineLive       bool   `json:"engine_live"`
+	PID              int    `json:"pid,omitempty"`
 	// PageIDs lists the authorized page ids of the session (one page in
 	// v1); unknown/ungranted targets are never listed (design §5).
 	PageIDs       []string             `json:"page_ids,omitempty"`
@@ -92,6 +92,7 @@ func (d *Daemon) registerBrowserTools(s *mcp.Server, class CallerClass) {
 	d.registerBrowserNavigate(s, class)
 	d.registerBrowserObserve(s, class)
 	d.registerBrowserAct(s, class)
+	d.registerBrowserCredentials(s, class)
 	d.registerBrowserAuthRequired(s, class)
 	d.registerBrowserStatus(s, class)
 	d.registerBrowserStop(s, class)
@@ -274,10 +275,13 @@ func (d *Daemon) registerBrowserObserve(s *mcp.Server, _ CallerClass) {
 func (d *Daemon) registerBrowserAct(s *mcp.Server, _ CallerClass) {
 	tool := &mcp.Tool{
 		Name: "browser_act",
-		Description: "Execute a typed batch (1–16 actions: click, ordinary non-secret fill, select, restricted press Enter/Tab/Escape, dialog accept/dismiss) against the cited observation. " +
+		Description: "Execute a typed batch (1–16 actions: click, ordinary non-secret fill, select, restricted press Enter/Tab/Escape, dialog accept/dismiss, secure_fill) against the cited observation. " +
 			"The whole batch is preflighted before any effect; execution is sequential with per-action identity/generation/grant revalidation and stops on navigation, dialog, popup, origin/document transition, " +
 			"auth boundary or deadline. Completed prefixes stay completed; the suffix is skipped; unknown effects are reported and never automatically replayed. " +
-			"Admission consumes the cited observation; an ordinary fill never writes password fields (the session routes to auth_required instead). No CSS/XPath/coordinates/arbitrary JS.",
+			"Admission consumes the cited observation; an ordinary fill never writes password fields (the session routes to auth_required instead). " +
+			"secure_fill {credential_id, username_ref, password_ref} writes one locally stored credential into the two cited native fields of the SAME form on the credential's exact https origin: " +
+			"it requires both browse authority and a live secret.read grant (local-UI-approved only), never submits the form, at most one per batch, and never exposes the secret in any result. " +
+			"No CSS/XPath/coordinates/arbitrary JS.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(true)},
 	}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in browserActInput) (*mcp.CallToolResult, browserResultOutput, error) {
@@ -291,6 +295,61 @@ func (d *Daemon) registerBrowserAct(s *mcp.Server, _ CallerClass) {
 		}
 		return nil, result, nil
 	})
+}
+
+// browserCredentialsInput is the browser_credentials request.
+type browserCredentialsInput struct {
+	SessionID string `json:"session_id"`
+}
+
+// browserCredentialsOutput is the metadata-only credential list: a model may
+// see credential id/label/exact origin/revision ONLY — never secret material
+// (design §7: metadata operations never return secrets; local entry only).
+type browserCredentialsOutput struct {
+	V           int                  `json:"v"`
+	Credentials []credentialMetadata `json:"credentials"`
+}
+
+// registerBrowserCredentials installs the read-only credential metadata tool.
+// Credentials themselves are created/updated/deleted ONLY through the
+// signature-verified local_ui Host IPC surface (credential.create/update/
+// delete) with an explicit human gesture — never through MCP.
+func (d *Daemon) registerBrowserCredentials(s *mcp.Server, class CallerClass) {
+	tool := &mcp.Tool{
+		Name: "browser_credentials",
+		Description: "List the locally stored website credentials as METADATA ONLY: credential_id, label, exact https origin, revision and lifecycle. " +
+			"Secret values never appear here or anywhere else in the API. Credentials are entered/updated/deleted exclusively through the local CodeBridge UI; " +
+			"a secure_fill additionally requires a live secret.read grant for the credential, which only a local human approval can create.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)},
+	}
+	mcp.AddTool(s, tool, func(_ context.Context, _ *mcp.CallToolRequest, in browserCredentialsInput) (*mcp.CallToolResult, browserCredentialsOutput, error) {
+		out, cerr := d.browserCredentialsForCaller(class, in.SessionID)
+		if cerr != nil {
+			return toolErrorResult[browserCredentialsOutput](cerr)
+		}
+		return nil, out, nil
+	})
+}
+
+// browserCredentialsForCaller lists credential metadata for a caller that
+// already owns an open Session of its own class. It never creates a Session
+// and never accepts another caller's open Session id.
+func (d *Daemon) browserCredentialsForCaller(class CallerClass, sessionID string) (browserCredentialsOutput, *browserError) {
+	if d.cfg.Store == nil || credentialStore(d.cfg.Store) == nil || browserBrokerStore(d.cfg.Store) == nil {
+		return browserCredentialsOutput{}, browserErr("unavailable", "credential_store_unwired", "the durable credential store is not wired")
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return browserCredentialsOutput{}, browserErr("invalid_state", "invalid_params", "session_id is required")
+	}
+	if err := browserBrokerStore(d.cfg.Store).OwnedSession(sessionID, string(class)); err != nil {
+		return browserCredentialsOutput{}, browserErr("permission_denied", "session_not_owned", "browser_credentials requires an existing session owned by this caller")
+	}
+	list, cerr := d.credentialList(true)
+	if cerr != nil {
+		return browserCredentialsOutput{}, cerr
+	}
+	return browserCredentialsOutput{V: 1, Credentials: list}, nil
 }
 
 func (d *Daemon) registerBrowserAuthRequired(s *mcp.Server, _ CallerClass) {

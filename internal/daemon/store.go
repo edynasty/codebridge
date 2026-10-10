@@ -192,6 +192,11 @@ type BrowserBrokerStore interface {
 	// ResolveSession returns the parent Session, creating it open under the
 	// caller class when missing.
 	ResolveSession(id, callerClass string) error
+	// OwnedSession reports whether id is an existing open Session owned by
+	// callerClass. It never creates one. A different caller class, a closed
+	// session and a missing id are the same refusal: citing another open
+	// Session is not ownership.
+	OwnedSession(id, callerClass string) error
 	// SessionProject returns the session's project id ("" when none): the
 	// attenuation input for project-scoped browser grants.
 	SessionProject(sessionID string) (string, error)
@@ -221,8 +226,9 @@ type BrowserBrokerStore interface {
 	// BrowserPageEvent journals one navigation (canonical site only).
 	BrowserPageEvent(id, site string) error
 	// BrowserOperationEvent journals one admitted operation's phase with
-	// bounded metadata only (ids, kinds, canonical origin, effect codes).
-	BrowserOperationEvent(id, operationID, actionKind, observationID, origin, phase string, index int, effects []string) error
+	// bounded metadata only (ids, kinds, credential id if applicable,
+	// canonical origin, effect codes). credentialID is "" except secure_fill.
+	BrowserOperationEvent(id, operationID, actionKind, observationID, credentialID, origin, phase string, index int, effects []string) error
 	// TransitionBrowserSession terminates the session (closed or failed) and
 	// journals; terminal sessions are sticky.
 	TransitionBrowserSession(id string, state string, reason string) (BrowserSessionRecord, error)
@@ -304,6 +310,19 @@ var ErrBrowserProfileBusy = errors.New("daemon: profile busy")
 // ErrBrowserProfileNotReady is the stable refusal when a profile's lifecycle
 // cannot serve a launch (deleting, deleted or unavailable).
 var ErrBrowserProfileNotReady = errors.New("daemon: browser profile is not ready")
+
+// ErrCredentialNotFound reports an unknown credential id (the stable
+// not-found sentinel across the credential port).
+var ErrCredentialNotFound = errors.New("daemon: credential not found")
+
+// ErrCredentialConflict reports an optimistic-concurrency refusal: the cited
+// expected_revision no longer matches the durable revision.
+var ErrCredentialConflict = errors.New("daemon: credential revision conflict")
+
+// ErrStoreInstallIDMissing reports a store without an install identity (a
+// pre-v5 store); the Keychain namespace cannot be scoped, so the credential
+// vault fails closed.
+var ErrStoreInstallIDMissing = errors.New("daemon: store install id missing")
 
 // browserBrokerStore returns s as a BrowserBrokerStore, or nil.
 func browserBrokerStore(s Store) BrowserBrokerStore {
@@ -397,6 +416,85 @@ func approvalStore(s Store) ApprovalStore {
 	}
 	a, _ := s.(ApprovalStore)
 	return a
+}
+
+// --- Credential vault port (design §7) ---
+
+// CredentialSpec is the credential creation input on the daemon port. It
+// carries NO secret material: the secret payload goes straight to the
+// SecretStore backend, never through the durable store. GrantProjectID, when
+// nonempty, seeds a project-scoped secret.read grant (channel local_ui) in
+// the SAME transaction as the metadata ("granted at entry", P27).
+type CredentialSpec struct {
+	ID             string
+	Label          string
+	Origin         string // canonical exact HTTPS origin
+	KeychainRef    string
+	GrantProjectID string
+}
+
+// CredentialRecord is the durable credential METADATA projection. It never
+// carries secret material. The id and origin are authority-free metadata;
+// authorization lives in secret.read Policy grants naming the id.
+type CredentialRecord struct {
+	ID          string
+	Label       string
+	Origin      string
+	KeychainRef string
+	Revision    int64
+	Lifecycle   string
+	Reason      string
+	CreatedAtMS int64
+	UpdatedAtMS int64
+}
+
+// CredentialStore is the optional durable port for the website credential
+// vault metadata (design §7, §11). SQLite and the Keychain are not
+// transactional together, so mutations are staged: the metadata row commits
+// first (staged/updating/deleting), the Keychain effect follows, and the row
+// is finalized (ready/deleted) only after the backend succeeded. An
+// interrupted stage is resolved fail-closed by the restart recovery sweep.
+type CredentialStore interface {
+	// CreateCredential commits a NEW staged row (+ optional entry-time
+	// secret.read grant) and journals secret.created in one transaction.
+	CreateCredential(spec CredentialSpec) (CredentialRecord, error)
+	// FinalizeCredentialReady moves staged -> ready after the Keychain write.
+	FinalizeCredentialReady(id string) (CredentialRecord, error)
+	// StageCredentialUpdate bumps the revision and stages ready -> updating
+	// with optimistic concurrency on expectedRevision.
+	StageCredentialUpdate(id string, expectedRevision int64, label, origin string) (CredentialRecord, error)
+	// FinalizeCredentialUpdate moves updating -> ready after the Keychain write.
+	FinalizeCredentialUpdate(id string) (CredentialRecord, error)
+	// StageCredentialDelete stages the tombstone and revokes every live
+	// secret.read grant for the credential in one transaction.
+	StageCredentialDelete(id string, expectedRevision int64) (CredentialRecord, error)
+	// FinalizeCredentialDelete moves deleting -> deleted after the purge.
+	FinalizeCredentialDelete(id string) (CredentialRecord, error)
+	// FailCredentialStage moves a live staged/updating row to unavailable
+	// after an interrupted create/update (uncertain backend content).
+	FailCredentialStage(id, reason string) (CredentialRecord, error)
+	// FailCredentialMissingSecret fails closed a credential whose Keychain
+	// item is provably gone while its metadata claims a live lifecycle.
+	FailCredentialMissingSecret(id, reason string) (CredentialRecord, error)
+	// GetCredential reads one credential's metadata.
+	GetCredential(id string) (CredentialRecord, error)
+	// ListCredentials lists metadata; usableOnly restricts to lifecycle ready.
+	ListCredentials(usableOnly bool) ([]CredentialRecord, error)
+	// ListUnfinishedCredentials returns staged/updating/deleting rows for the
+	// restart recovery sweep.
+	ListUnfinishedCredentials() ([]CredentialRecord, error)
+	// StoreInstallID returns the store install identity that scopes the
+	// Keychain service namespace.
+	StoreInstallID() (string, error)
+}
+
+// credentialStore returns s as a CredentialStore, or nil.
+func credentialStore(s Store) CredentialStore {
+	if s == nil {
+		return nil
+	}
+	cs, _ := s.(CredentialStore)
+	return cs
 }
 
 // ComputerSessionSpec is the broker's creation input on the daemon port.

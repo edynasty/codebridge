@@ -48,12 +48,15 @@ const (
 )
 
 // Approval verbs used by the ask path. They are the frozen runtime verb
-// constants (browser.browse, computer.observe, computer.input); no new verb is
-// invented and no schema CHECK is widened.
+// constants (browser.browse, computer.observe, computer.input, secret.read);
+// every verb already exists in the schema (VerbSecretRead is a frozen §13.1
+// verb whose remote_human prohibition the grants CHECK already encodes), so no
+// new verb is invented and no schema CHECK is widened.
 const (
 	verbBrowserBrowse   = "browser.browse"
 	verbComputerObserve = "computer.observe"
 	verbComputerInput   = "computer.input"
+	verbSecretRead      = "secret.read"
 )
 
 // Approval request/decision vocabulary (mirrors the store's CHECK values).
@@ -384,6 +387,14 @@ func (a *approvalService) decideLocked(approvalID, token, decision, scope, chann
 	if channel == channelRemoteHuman && scope != scopeOnce && scope != scopeSession {
 		return ApprovalRecord{}, "", approvalErr("permission_denied", "approval_scope_widening", "the remote approval channel is limited to once or session scope")
 	}
+	// Architecture §13.2 / P27: the remote_human channel can NEVER grant
+	// secret.read (or cloud.upload), at any scope. The grants CHECK is the
+	// durable backstop; this is the stable caller-facing refusal so the
+	// attempt never reaches the store as an opaque rejection.
+	if channel == channelRemoteHuman && (rec.Verb == verbSecretRead || rec.Verb == "cloud.upload") {
+		return ApprovalRecord{}, "", approvalErr("permission_denied", "approval_verb_forbidden",
+			"the remote approval channel can never grant "+rec.Verb+"; secret authority is local_ui only")
+	}
 	grantID, err := newGrantID()
 	if err != nil {
 		return ApprovalRecord{}, "", approvalErr("unavailable", "internal", err.Error())
@@ -517,6 +528,28 @@ func (a *approvalService) pendingCount() int {
 		return 0
 	}
 	return len(pending)
+}
+
+// pendingExists reports whether a durable pending approval already covers
+// verb+selector, so an authority gate never stacks duplicate pendings.
+func (a *approvalService) pendingExists(verb, selector string) bool {
+	if a.store == nil {
+		return false
+	}
+	now := a.now()
+	a.mu.Lock()
+	a.sweepLocked(now)
+	a.mu.Unlock()
+	pending, err := a.store.ListPendingApprovals()
+	if err != nil {
+		return false
+	}
+	for _, rec := range pending {
+		if rec.Verb == verb && rec.Selector == selector {
+			return true
+		}
+	}
+	return false
 }
 
 // summaries lists the pending approvals (token-free) for runtime.health and the

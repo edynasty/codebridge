@@ -80,8 +80,44 @@ func canonicalBrowserSite(raw string) (string, error) {
 	return serializeBrowserSite(scheme, canonicalHost, port), nil
 }
 
-// canonicalBrowserHost normalizes the authority host per design §2.2–§2.4.
+// canonicalBrowserHost normalizes the authority host per design §2.2–§2.4
+// and folds it to its BrowserSite group (eTLD+1 for registrable names).
 func canonicalBrowserHost(host string) (string, error) {
+	exact, err := canonicalExactHost(host)
+	if err != nil {
+		return "", err
+	}
+	// IP literals keep their exact canonical form (no PSL grouping).
+	if _, perr := netip.ParseAddr(exact); perr == nil {
+		return exact, nil
+	}
+	// Single-label names, localhost and *.localhost use the exact canonical
+	// host (design §2.3): they have no registrable domain to broaden to.
+	labels := strings.Split(exact, ".")
+	if len(labels) == 1 || exact == "localhost" || strings.HasSuffix(exact, ".localhost") {
+		return exact, nil
+	}
+	// eTLD+1 from the pinned PSL including PRIVATE rules (design §2.4). An
+	// unregistrable public suffix (e.g. "com" alone, or a private registrable
+	// suffix used directly) is an exact-host group, not a wildcard over that
+	// suffix: PublicSuffix returns icann/public but RuleList.eTLDPlusOne
+	// surfaces that as the registrable domain only when one exists.
+	regDomain, err := publicsuffix.EffectiveTLDPlusOne(exact)
+	if err != nil {
+		// err is one of: ErrTLD, ErrICANNTLD, ErrDefaultNotFound, or a malformed
+		// input. All map to "exact canonical host" per design §2.4 rather than a
+		// wildcard: the input is itself treated as the group boundary.
+		return exact, nil
+	}
+	return strings.ToLower(regDomain), nil
+}
+
+// canonicalExactHost normalizes the authority host to its EXACT canonical
+// form without any eTLD/PSL grouping: strict IP-literal classification,
+// IDNA ASCII lowercase, one trailing root dot removed, no empty labels.
+// Credential origins (design §7) bind the FULL host through this path —
+// never a BrowserSite group.
+func canonicalExactHost(host string) (string, error) {
 	// Numeric-looking hosts are ambiguous: classify them strictly as IP
 	// literals and reject anything netip cannot parse canonically (design
 	// §2.1: reject ambiguous numeric hosts — "127.1" is not a valid site key
@@ -115,24 +151,7 @@ func canonicalBrowserHost(host string) (string, error) {
 			return "", fmt.Errorf("browser site: empty label in %q", host)
 		}
 	}
-	// Single-label names, localhost and *.localhost use the exact canonical
-	// host (design §2.3): they have no registrable domain to broaden to.
-	if len(labels) == 1 || ascii == "localhost" || strings.HasSuffix(ascii, ".localhost") {
-		return ascii, nil
-	}
-	// eTLD+1 from the pinned PSL including PRIVATE rules (design §2.4). An
-	// unregistrable public suffix (e.g. "com" alone, or a private registrable
-	// suffix used directly) is an exact-host group, not a wildcard over that
-	// suffix: PublicSuffix returns icann/public but RuleList.eTLDPlusOne
-	// surfaces that as the registrable domain only when one exists.
-	regDomain, err := publicsuffix.EffectiveTLDPlusOne(ascii)
-	if err != nil {
-		// err is one of: ErrTLD, ErrICANNTLD, ErrDefaultNotFound, or a malformed
-		// input. All map to "exact canonical host" per design §2.4 rather than a
-		// wildcard: the input is itself treated as the group boundary.
-		return ascii, nil
-	}
-	return strings.ToLower(regDomain), nil
+	return ascii, nil
 }
 
 // isNumericHost reports whether host is composed only of digits, dots and

@@ -19,6 +19,7 @@ const (
 	idBrowserSession  = "bws_"
 	idBrowserProfile  = "bpr_"
 	idArtifact        = "art_"
+	idCredential      = "sec_"
 )
 
 // CallerClass is a Bridge caller class (architecture §6).

@@ -64,7 +64,7 @@ func TestRuntimeHealthChannelSummaries(t *testing.T) {
 		t.Fatalf("runtime.health: %v", herr)
 	}
 	out, ok := res.(runtimeHealthResult)
-	if !ok || !out.StoreWired || out.SchemaVersion != 4 {
+	if !ok || !out.StoreWired || out.SchemaVersion != runtime.SchemaVersion {
 		t.Fatalf("runtime.health base = %#v", res)
 	}
 	if len(out.ComputerSessions) != 1 {

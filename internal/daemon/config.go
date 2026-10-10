@@ -137,6 +137,11 @@ type Config struct {
 	// Store is the runtime store port. cmd/codebridged opens it from RuntimeDB;
 	// nil leaves runtime.* answering unsupported.
 	Store Store
+
+	// Secrets overrides the platform secret backend (design §7). Production
+	// leaves it nil: the daemon builds the macOS Keychain backend lazily from
+	// the store install id. Tests inject a deterministic in-memory backend.
+	Secrets SecretStore
 }
 
 // TunnelConfig configures the tunnel-client supervision.

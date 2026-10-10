@@ -1,7 +1,9 @@
 package runtime
 
 import (
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -13,6 +15,7 @@ import (
 	storev2 "github.com/edynasty/codebridge/schema/store/v2"
 	storev3 "github.com/edynasty/codebridge/schema/store/v3"
 	storev4 "github.com/edynasty/codebridge/schema/store/v4"
+	storev5 "github.com/edynasty/codebridge/schema/store/v5"
 )
 
 // migration is one forward-only step. apply receives a transaction already
@@ -33,6 +36,7 @@ var migrations = []migration{
 	{version: 2, apply: schemaV2},
 	{version: 3, apply: schemaV3},
 	{version: 4, apply: schemaV4},
+	{version: 5, apply: schemaV5},
 }
 
 func schemaV1(tx *sql.Tx) error {
@@ -185,6 +189,29 @@ func schemaV4(tx *sql.Tx) error {
 		}); err != nil {
 			return fmt.Errorf("v4 journal approval expiry %s: %w", a.id, err)
 		}
+	}
+	return nil
+}
+
+// schemaV5 adds the Phase 1.6 credential vault metadata on top of v4
+// (design §7, §11): the credentials table (staged lifecycle, revision,
+// tombstones — SQLite and the Keychain are not transactional together) and
+// store_meta carrying the store install identity. The install id is
+// generated ONCE here (crypto/rand, 128 bits hex): the daemon scopes its
+// Keychain service namespace with it, so items of one store install are
+// never read or adopted by another, and a restored pre-migration backup
+// orphans later Keychain items instead of adopting them.
+func schemaV5(tx *sql.Tx) error {
+	if _, err := tx.Exec(storev5.SQL()); err != nil {
+		return err
+	}
+	var buf [16]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return fmt.Errorf("v5 generate store install id: %w", err)
+	}
+	if _, err := tx.Exec(`INSERT OR REPLACE INTO store_meta (key, value, updated_ms)
+		VALUES ('install_id', ?, ?)`, hex.EncodeToString(buf[:]), ms(time.Now())); err != nil {
+		return fmt.Errorf("v5 record install id: %w", err)
 	}
 	return nil
 }

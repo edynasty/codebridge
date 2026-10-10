@@ -508,7 +508,7 @@ func (d *Daemon) navigateBrowser(ctx context.Context, browserSessionID, sessionI
 	var navJournalErr error
 	navStarted := false
 	beforeEffect := func() error {
-		if jerr := store.BrowserOperationEvent(browserSessionID, operationID, "navigate", "", admittedSite, "started", 0, nil); jerr != nil {
+		if jerr := store.BrowserOperationEvent(browserSessionID, operationID, "navigate", "", "", admittedSite, "started", 0, nil); jerr != nil {
 			navJournalErr = jerr
 			return jerr
 		}
@@ -537,7 +537,7 @@ func (d *Daemon) navigateBrowser(ctx context.Context, browserSessionID, sessionI
 		defer d.clearBrowserReservation(browserSessionID)
 		open.gate.markUnsafe()
 		if navStarted {
-			if uerr := store.BrowserOperationEvent(browserSessionID, operationID, "navigate", "", admittedSite, "unknown", 0, nil); uerr != nil {
+			if uerr := store.BrowserOperationEvent(browserSessionID, operationID, "navigate", "", "", admittedSite, "unknown", 0, nil); uerr != nil {
 				// The started entry remains open: genuinely unresolved
 				// post-dispatch work that store recovery reconciles as
 				// unknown (design §10).
@@ -553,7 +553,7 @@ func (d *Daemon) navigateBrowser(ctx context.Context, browserSessionID, sessionI
 	// engine down and answers unknown/journal_unavailable (design §10).
 	jerr := store.BrowserPageEvent(browserSessionID, admittedSite)
 	if jerr == nil {
-		jerr = store.BrowserOperationEvent(browserSessionID, operationID, "navigate", "", admittedSite, "completed", 0, []string{"navigated"})
+		jerr = store.BrowserOperationEvent(browserSessionID, operationID, "navigate", "", "", admittedSite, "completed", 0, []string{"navigated"})
 	}
 	if jerr != nil {
 		d.log.Error("browser navigation could not be journaled", "browser_session_id", browserSessionID, "error", jerr.Error())
