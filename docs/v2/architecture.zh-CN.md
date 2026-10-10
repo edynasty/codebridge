@@ -735,6 +735,7 @@ CodexBridge 是实现来源，而不是拥有者。Phase 0 已固定 `7844bb608a
 13. 能力协商 Fail Closed：未协商到的能力或不受支持的次版本只会禁用该特性，绝不静默降级。
 14. `DISPLAY_OFF_AWAKE` 与系统睡眠是不同状态；Fail Closed 转换之后，任何一方都不得被用来让 agent 租约继续存活。
 15. 执行通道是 capability 的属性；唯一的 interactive capability 族是 `computer.*`，获取它总要经过 Policy。background capability 绝不获取 Computer TCC 权限或桌面所有权，任何组件都不得代表 agent 绕过这一点。
+16. 门槛类别是结论的一部分。实现门槛在开发环境验证代码行为。合并门槛决定该实现能否进入集成分支。发布门槛覆盖依赖生产凭证、生产签名身份、公证或同等发布基础设施的证据。OPEN 的发布门槛可以与可合并的实现并存。发布门槛证据绝不用开发身份近似或伪造。
 
 ## 21. 对抗性评审与残余风险
 

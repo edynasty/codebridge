@@ -737,6 +737,7 @@ Detailed checkpoint: [2026-10-06 browser contract](reviews/2026-10-06-browser-co
 13. Capability negotiation is fail-closed: an unnegotiated capability or an unsupported minor disables that feature instead of degrading it silently.
 14. `DISPLAY_OFF_AWAKE` and system sleep are distinct states; neither may be used to keep an agent lease alive after a fail-closed transition.
 15. An execution channel is a property of a capability; the only interactive capability family is `computer.*`, and acquiring it always passes Policy. Background capabilities never acquire Computer-TCC privileges or desktop ownership, and no component may route around this on the agent's behalf.
+16. Gate class is part of the claim. An implementation gate validates code behavior in the development environment. A merge gate decides whether that implementation may enter the integration line. A release gate covers evidence that needs production credentials, a production signing identity, notarization, or equivalent release infrastructure. An OPEN release gate may coexist with a merge-ready implementation. Release-gate evidence is never approximated or fabricated with a development identity.
 
 ## 21. Adversarial review and residual risk
 
