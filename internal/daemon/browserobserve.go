@@ -356,10 +356,13 @@ func (d *Daemon) collectObservation(ctx context.Context, open *browserSessionOpe
 		nodes:            map[string]obsNodeBinding{},
 		frames:           map[string]obsFrameBinding{},
 	}
+	gens := open.engine.Generations(open.session)
 	out := &observationOutput{
 		V:                1,
 		BrowserSessionID: browserSessionID,
 		PageID:           open.pageID,
+		EngineEpoch:      gens.Launch,
+		DocumentEpoch:    gens.Document,
 		Origin:           open.admittedSite,
 		Site:             open.admittedSite,
 		URLDisplay:       open.admittedSite,

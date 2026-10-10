@@ -362,6 +362,9 @@ func (s *Store) UpdateBrowserSessionState(id string, state BrowserSessionState, 
 		updated.State = state
 		updated.Reason = reason
 		updated.UpdatedAt = now
+		if state == BrowserActive && session.State == BrowserStarting {
+			updated.EngineEpoch++
+		}
 		if err := t.PutBrowserSession(updated); err != nil {
 			return err
 		}

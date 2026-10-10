@@ -124,6 +124,16 @@ func (t *cdpTargetTable) bindSession(id, sess string) *cdpTargetState {
 	return st
 }
 
+func (t *cdpTargetTable) attachedSession(id string) (string, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	st := t.byID[id]
+	if st == nil || !st.attached || st.quarantine || st.sessionID == "" {
+		return "", false
+	}
+	return st.sessionID, true
+}
+
 func (t *cdpTargetTable) setQuarantine(id string) *cdpTargetState {
 	t.mu.Lock()
 	defer t.mu.Unlock()

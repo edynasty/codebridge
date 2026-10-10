@@ -312,6 +312,9 @@ type cdpBrowser struct {
 	// Background launches stay headless and never raise a window.
 	headedLogin bool
 	launchMode  string
+	waitOnce    sync.Once
+	waitErr     error
+	reaped      bool
 }
 
 // newCDPBrowser builds the engine for the configured binary.
@@ -419,6 +422,7 @@ func (b *cdpBrowser) Launch(ctx context.Context, profileDir string, gate EngineS
 	}
 	if b.headedLogin {
 		b.launchMode = "headed"
+		b.headedLogin = false
 	} else {
 		args = append([]string{"--headless=new"}, args...)
 		b.launchMode = "headless"
@@ -892,6 +896,9 @@ func (b *cdpBrowser) NewPage(ctx context.Context) (string, error) {
 	b.mu.Lock()
 	b.attachWait[target.TargetID] = wait
 	b.mu.Unlock()
+	if sessionID, ok := b.targets.attachedSession(target.TargetID); ok {
+		return sessionID, nil
+	}
 	defer func() {
 		b.mu.Lock()
 		delete(b.attachWait, target.TargetID)
@@ -900,16 +907,31 @@ func (b *cdpBrowser) NewPage(ctx context.Context) (string, error) {
 	// createTarget with waitForDebuggerOnStart holds the target paused until
 	// Runtime.runIfWaitingForDebugger. handleTargetAttached installs guards
 	// and resumes it; we wait for the session id here.
-	select {
-	case sessionID := <-wait:
-		st := b.targets.get(target.TargetID)
-		if st == nil || st.quarantine {
-			_ = b.failClosedf("browser: new page target was quarantined during attach")
-			return "", fmt.Errorf("browser: new page target quarantined")
+	deadline := time.NewTimer(browserRequestTimeout)
+	defer deadline.Stop()
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case sessionID := <-wait:
+			if sessionID == "" {
+				_ = b.failClosedf("browser: new page target was quarantined during attach")
+				return "", fmt.Errorf("browser: new page target quarantined")
+			}
+			if _, ok := b.targets.attachedSession(target.TargetID); !ok {
+				_ = b.failClosedf("browser: new page target was quarantined during attach")
+				return "", fmt.Errorf("browser: new page target quarantined")
+			}
+			return sessionID, nil
+		case <-ctx.Done():
+			return "", fmt.Errorf("browser: attach wait: %w", ctx.Err())
+		case <-deadline.C:
+			return "", fmt.Errorf("browser: attach wait: context deadline exceeded")
+		case <-ticker.C:
+			if err := b.checkFailed(); err != nil {
+				return "", err
+			}
 		}
-		return sessionID, nil
-	case <-ctx.Done():
-		return "", fmt.Errorf("browser: attach wait: %w", ctx.Err())
 	}
 }
 
@@ -1648,15 +1670,16 @@ func (b *cdpBrowser) Close(ctx context.Context) error {
 	_, _ = b.send(cctx, "Browser.close", nil)
 	cancel()
 
-	// cmd.Wait reaps the child. When Browser.close already exited it, Wait
-	// returns promptly; otherwise the killed pipe or the explicit kill ends it.
-	waitCh := make(chan error, 1)
-	go func() { waitCh <- cmd.Wait() }()
+	// Close and the login watcher share one cmd.Wait.
+	done := make(chan error, 1)
+	go func() { done <- b.reap() }()
 	select {
-	case <-waitCh:
+	case <-done:
 	case <-time.After(5 * time.Second):
-		_ = cmd.Process.Kill()
-		<-waitCh
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		<-done
 	}
 	b.mu.Lock()
 	b.closed = true
@@ -1697,13 +1720,35 @@ func (b *cdpBrowser) PID() int {
 // WaitExit blocks until the browser process exits. A nil error is a graceful
 // human close. A signal or nonzero status is not a successful close.
 func (b *cdpBrowser) WaitExit() error {
+	return b.reap()
+}
+
+func (b *cdpBrowser) reap() error {
 	b.mu.Lock()
 	cmd := b.cmd
-	b.mu.Unlock()
-	if cmd == nil {
-		return errors.New("browser: not launched")
+	if cmd == nil || b.reaped {
+		err := b.waitErr
+		b.mu.Unlock()
+		return err
 	}
-	return cmd.Wait()
+	b.mu.Unlock()
+	b.waitOnce.Do(func() {
+		err := cmd.Wait()
+		b.mu.Lock()
+		b.waitErr = err
+		b.reaped = true
+		b.mu.Unlock()
+	})
+	b.mu.Lock()
+	err := b.waitErr
+	b.mu.Unlock()
+	return err
+}
+
+func (b *cdpBrowser) setLaunchEpoch(epoch int64) {
+	b.mu.Lock()
+	b.launchEpoch = epoch
+	b.mu.Unlock()
 }
 
 func (b *cdpBrowser) markHeadedLogin() { b.headedLogin = true }

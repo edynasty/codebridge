@@ -66,6 +66,9 @@ type Daemon struct {
 	// verification in tests. Production never sets it: every real launch
 	// runs codesign against the designated requirement.
 	verifyBrowserSigningForTests func(binary string, q qualifiedBrowserIdentity) error
+	// loginResumeGateForTests, when set, runs after the durable starting
+	// transition and before the headless relaunch. Production leaves it nil.
+	loginResumeGateForTests func()
 
 	errCh    chan error
 	errOnce  sync.Once

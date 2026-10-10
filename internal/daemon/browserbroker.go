@@ -51,6 +51,11 @@ type browserSessionOpen struct {
 	closedCh     chan struct{}
 	gate         *browserOutputPage
 	admittedSite string // canonical BrowserSite the caller navigated to; "" while at internal blank
+	// resumeSite is the canonical site retained in memory across Open Login.
+	// It is never a URL, never journaled, and never exposed until Policy
+	// admits a fresh navigation.
+	resumeSite  string
+	handoffDone chan struct{}
 	// pageID is the opaque id of the single page target of this session
 	// (Slice 3: pages are first-class addressed surfaces). One page per
 	// browser session in v1.
@@ -268,23 +273,7 @@ func (d *Daemon) startBrowserSession(ctx context.Context, sessionID, callerClass
 		closedCh:  make(chan struct{}),
 		gate:      newBrowserOutputPage(),
 	}
-	siteGate := EngineSiteGateFunc(func(site string) bool {
-		if site == "" {
-			// Non-http(s) Document requests (about/data/blob/file) are denied
-			// at the pipe; the output gate still covers non-network paths.
-			return false
-		}
-		// admittedSite is written by navigate under the broker mutex; this
-		// gate runs on the engine control loop, so read it the same way.
-		d.browser.mu.Lock()
-		admitted := open.admittedSite
-		d.browser.mu.Unlock()
-		if admitted == "" || site != admitted {
-			return false
-		}
-		return d.browserGrantLive(sessionID, profileID, site, ephemeral) ||
-			d.browserReservationCovers(id, site, time.Now())
-	})
+	siteGate := d.browserSiteGate(open, id)
 	launchCtx, cancel := context.WithTimeout(ctx, browserLaunchTimeout)
 	defer cancel()
 	if err := engine.Launch(launchCtx, profileDir, siteGate); err != nil {
@@ -771,8 +760,26 @@ func (d *Daemon) browserEnginePID(engine browserEngine) int {
 // browserEngineDeadline bounds the daemon-shutdown engine close.
 const browserEngineDeadline = 10 * time.Second
 
+// browserSiteGate admits only the caller-admitted site while a grant or this
+// operation's reservation is live. Blank and non-http sites are denied.
+func (d *Daemon) browserSiteGate(open *browserSessionOpen, browserSessionID string) EngineSiteGate {
+	return EngineSiteGateFunc(func(site string) bool {
+		if site == "" {
+			return false
+		}
+		d.browser.mu.Lock()
+		admitted := open.admittedSite
+		d.browser.mu.Unlock()
+		if admitted == "" || site != admitted {
+			return false
+		}
+		return d.browserGrantLive(open.sessionID, open.profileID, site, open.ephemeral) ||
+			d.browserReservationCovers(browserSessionID, site, time.Now())
+	})
+}
+
 // openBrowserLogin is the local_ui Open Login handoff (design §9). It persists
-// login before any engine change, closes caller access, reaps the headless
+// login before any engine change, drops observations, reaps the headless
 // engine, and launches the same profile headed. Closing the window is not
 // authentication proof; a force-quit fails the session.
 func (d *Daemon) openBrowserLogin(ctx context.Context, browserSessionID string) (BrowserSessionRecord, *browserError) {
@@ -803,9 +810,14 @@ func (d *Daemon) openBrowserLogin(ctx context.Context, browserSessionID string) 
 		d.hardCloseBrowserSession(context.Background(), id, "login_journal_failed")
 		return BrowserSessionRecord{}, browserErr("unavailable", "journal_unavailable", "Open Login could not be recorded")
 	}
+	prevEpoch := open.engine.Generations(open.session).Launch
 	d.browser.mu.Lock()
+	if open.admittedSite != "" {
+		open.resumeSite = open.admittedSite
+	}
 	open.observation = nil
 	open.admittedSite = ""
+	open.handoffDone = make(chan struct{})
 	d.browser.mu.Unlock()
 	closeCtx, cancel := context.WithTimeout(ctx, browserRequestTimeout)
 	cerr := open.engine.Close(closeCtx)
@@ -814,19 +826,7 @@ func (d *Daemon) openBrowserLogin(ctx context.Context, browserSessionID string) 
 		d.hardCloseBrowserSession(context.Background(), id, "headless_reap_failed")
 		return BrowserSessionRecord{}, browserErr("unavailable", "engine_failed", "the headless browser could not be reaped")
 	}
-	headed := d.newBrowserEngine()
-	if marker, ok := headed.(interface{ markHeadedLogin() }); ok {
-		marker.markHeadedLogin()
-	}
-	profileDir := browserProfileDir(d.cfg.DataDir, open.profileID)
-	if lerr := probeChromiumProfileLock(profileDir); lerr != nil {
-		d.hardCloseBrowserSession(context.Background(), id, "profile_lock")
-		return BrowserSessionRecord{}, browserErr("invalid_state", "profile_busy", lerr.Error())
-	}
-	gate := EngineSiteGateFunc(func(site string) bool { return site != "" })
-	launchCtx, lcancel := context.WithTimeout(ctx, browserLaunchTimeout)
-	lerr := headed.Launch(launchCtx, profileDir, gate)
-	lcancel()
+	headed, lerr := d.launchLoginEngine(ctx, open, prevEpoch, true)
 	if lerr != nil {
 		d.hardCloseBrowserSession(context.Background(), id, "headed_launch_failed")
 		return BrowserSessionRecord{}, browserErr("unavailable", "browser_launch_failed", lerr.Error())
@@ -834,27 +834,41 @@ func (d *Daemon) openBrowserLogin(ctx context.Context, browserSessionID string) 
 	d.browser.mu.Lock()
 	open.engine = headed
 	open.session = ""
+	done := open.handoffDone
 	d.browser.mu.Unlock()
-	go d.watchHeadedLogin(id, headed)
+	go func() {
+		defer close(done)
+		d.watchHeadedLogin(id, headed)
+	}()
 	return updated, nil
 }
 
 // watchHeadedLogin resumes headless only after a graceful human close.
+// WaitExit runs without the operation lane so stop can finish the session.
 func (d *Daemon) watchHeadedLogin(id string, headed browserEngine) {
 	waiter, ok := headed.(interface{ WaitExit() error })
 	if !ok {
+		d.hardCloseBrowserSession(context.Background(), id, "headed_unwatchable")
 		return
 	}
-	err := waiter.WaitExit()
+	exitErr := waiter.WaitExit()
 	store := browserBrokerStore(d.cfg.Store)
 	if store == nil {
 		return
 	}
+	d.browser.mu.Lock()
+	open, live := d.browser.engines[id]
+	d.browser.mu.Unlock()
+	if !live || open.engine != headed {
+		return
+	}
+	open.opMu.Lock()
+	defer open.opMu.Unlock()
 	record, gerr := store.GetBrowserSession(id)
 	if gerr != nil || record.State != "login" {
 		return
 	}
-	if err != nil {
+	if exitErr != nil {
 		d.hardCloseBrowserSession(context.Background(), id, "headed_force_quit")
 		return
 	}
@@ -862,34 +876,120 @@ func (d *Daemon) watchHeadedLogin(id string, headed browserEngine) {
 		d.hardCloseBrowserSession(context.Background(), id, "resume_journal_failed")
 		return
 	}
-	d.browser.mu.Lock()
-	open := d.browser.engines[id]
-	d.browser.mu.Unlock()
-	if open == nil {
-		d.hardCloseBrowserSession(context.Background(), id, "resume_missing_session")
-		return
+	if d.loginResumeGateForTests != nil {
+		open.opMu.Unlock()
+		d.loginResumeGateForTests()
+		open.opMu.Lock()
+		record, gerr = store.GetBrowserSession(id)
+		if gerr != nil || record.State != "starting" {
+			return
+		}
+		d.browser.mu.Lock()
+		_, live = d.browser.engines[id]
+		d.browser.mu.Unlock()
+		if !live {
+			return
+		}
 	}
-	headless := d.newBrowserEngine()
-	profileDir := browserProfileDir(d.cfg.DataDir, open.profileID)
-	gate := EngineSiteGateFunc(func(string) bool { return false })
-	ctx, cancel := context.WithTimeout(context.Background(), browserLaunchTimeout)
-	lerr := headless.Launch(ctx, profileDir, gate)
-	cancel()
+	prev := headed.Generations("").Launch
+	headless, lerr := d.launchLoginEngine(context.Background(), open, prev, false)
 	if lerr != nil {
-		d.hardCloseBrowserSession(context.Background(), id, "headless_reopen_failed")
+		d.hardCloseBrowserSession(context.Background(), id, "headless_reopen_failed: "+lerr.Error())
 		return
 	}
-	if qerr := d.qualifyBrowserLaunch(context.Background(), open.binary, headless, ""); qerr != nil {
+	var cdpSession string
+	if _, real := headless.(*cdpBrowser); real {
+		for range 25 {
+			cdpSession = attachedPageSession(headless)
+			if cdpSession != "" {
+				break
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+	}
+	if cdpSession == "" {
+		pageCtx, pageCancel := context.WithTimeout(context.Background(), browserRequestTimeout)
+		var perr error
+		cdpSession, perr = headless.NewPage(pageCtx)
+		pageCancel()
+		if perr != nil {
+			_ = headless.Close(context.Background())
+			d.hardCloseBrowserSession(context.Background(), id, "headless_reopen_failed: "+perr.Error())
+			return
+		}
+	}
+	pageID, iderr := newBrowserOpaqueID("pgw_")
+	if iderr != nil {
 		_ = headless.Close(context.Background())
-		d.hardCloseBrowserSession(context.Background(), id, "browser_unqualified")
+		d.hardCloseBrowserSession(context.Background(), id, "headless_reopen_failed")
 		return
 	}
 	d.browser.mu.Lock()
 	open.engine = headless
+	open.session = cdpSession
+	open.pageID = pageID
 	open.observation = nil
 	open.admittedSite = ""
 	d.browser.mu.Unlock()
 	if _, uerr := store.UpdateBrowserSessionState(id, "active", "headless_resumed"); uerr != nil {
 		d.hardCloseBrowserSession(context.Background(), id, "resume_journal_failed")
 	}
+}
+
+// launchLoginEngine starts the next engine on the same profile. headed omits
+// the headless flag. The launch epoch continues from the previous engine so a
+// new process cannot reuse a pre-login generation.
+func (d *Daemon) launchLoginEngine(ctx context.Context, open *browserSessionOpen, prevEpoch int64, headed bool) (browserEngine, error) {
+	engine := d.newBrowserEngine()
+	if setter, ok := engine.(interface{ setLaunchEpoch(int64) }); ok {
+		setter.setLaunchEpoch(prevEpoch)
+	}
+	if headed {
+		if marker, ok := engine.(interface{ markHeadedLogin() }); ok {
+			marker.markHeadedLogin()
+		}
+	}
+	profileDir := browserProfileDir(d.cfg.DataDir, open.profileID)
+	var lockErr error
+	for range 20 {
+		lockErr = probeChromiumProfileLock(profileDir)
+		if lockErr == nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if lockErr != nil {
+		return nil, lockErr
+	}
+	var gate EngineSiteGate
+	if headed {
+		gate = EngineSiteGateFunc(func(site string) bool { return site != "" })
+	} else {
+		gate = d.browserSiteGate(open, "")
+	}
+	launchCtx, cancel := context.WithTimeout(ctx, browserLaunchTimeout)
+	defer cancel()
+	if err := engine.Launch(launchCtx, profileDir, gate); err != nil {
+		return nil, err
+	}
+	if err := d.qualifyBrowserLaunch(launchCtx, open.binary, engine, ""); err != nil {
+		_ = engine.Close(context.Background())
+		return nil, err
+	}
+	return engine, nil
+}
+
+func attachedPageSession(engine browserEngine) string {
+	cdp, ok := engine.(*cdpBrowser)
+	if !ok || cdp.targets == nil {
+		return ""
+	}
+	cdp.targets.mu.Lock()
+	defer cdp.targets.mu.Unlock()
+	for _, st := range cdp.targets.bySess {
+		if st.kind == cdpTargetPage && st.attached && st.sessionID != "" && !st.quarantine {
+			return st.sessionID
+		}
+	}
+	return ""
 }

@@ -24,6 +24,9 @@ type fakeBrowserEngine struct {
 	launches       int
 	headedLogin    bool
 	headedLaunches int
+	failClose      bool
+	failLaunch     bool
+	waitExit       func() error
 	closes         int
 	profile        string
 	failNew        bool
@@ -132,19 +135,24 @@ func newFakeBrowserEngine() *fakeBrowserEngine {
 func (f *fakeBrowserEngine) Launch(_ context.Context, profileDir string, gate EngineSiteGate) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failLaunch {
+		f.failLaunch = false
+		return errors.New("fake: launch failed")
+	}
 	f.launches++
 	f.profile = profileDir
 	f.gate = gate
 	f.epoch++
 	if f.headedLogin {
 		f.headedLaunches++
+		f.headedLogin = false
 	}
 	return nil
 }
 
 func (f *fakeBrowserEngine) markHeadedLogin() { f.headedLogin = true }
 
-func (f *fakeBrowserEngine) WaitExit() error { return nil }
+func (f *fakeBrowserEngine) setLaunchEpoch(epoch int64) { f.epoch = epoch }
 
 // Version answers Browser.getVersion from the configured product/protocol.
 func (f *fakeBrowserEngine) Version(_ context.Context) (string, string, error) {
@@ -250,6 +258,16 @@ func (f *fakeBrowserEngine) Close(_ context.Context) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.closes++
+	if f.failClose {
+		return errors.New("fake: close failed")
+	}
+	return nil
+}
+
+func (f *fakeBrowserEngine) WaitExit() error {
+	if f.waitExit != nil {
+		return f.waitExit()
+	}
 	return nil
 }
 

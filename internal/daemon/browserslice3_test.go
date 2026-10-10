@@ -1205,6 +1205,7 @@ func TestSlice5OpenLoginFromActiveAndAuthRequired(t *testing.T) {
 					t.Fatalf("declare: %v", cerr)
 				}
 			}
+			release := slice5HoldExit(fake)
 			record, cerr := d.openBrowserLogin(context.Background(), bws)
 			if cerr != nil || record.State != "login" {
 				t.Fatalf("open login: %+v %v", record, cerr)
@@ -1215,13 +1216,14 @@ func TestSlice5OpenLoginFromActiveAndAuthRequired(t *testing.T) {
 			if _, _, serr := d.statusBrowser(bws, "ses_login"); serr != nil {
 				t.Fatalf("status during login: %+v", serr)
 			}
-			time.Sleep(20 * time.Millisecond)
 			fake.mu.Lock()
 			headed := fake.headedLaunches
 			fake.mu.Unlock()
-			if headed < 1 {
-				t.Fatalf("headed launches = %d, want at least 1", headed)
+			if headed != 1 {
+				t.Fatalf("headed launches = %d, want 1", headed)
 			}
+			release <- nil
+			slice5WaitHandoff(t, slice5Handoff(t, d, bws))
 		})
 	}
 }
