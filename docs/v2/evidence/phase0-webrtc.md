@@ -120,3 +120,43 @@ Close the entry gate only with actual supported-host and representative connecti
 ### Validation and repository scope
 
 After the evidence/roadmap edits, `go test ./internal/approvalspike/ -count=1 -v` and `go test ./internal/daemon/ -run '^(TestApproval.*|TestProbeMCPPassesArgsAndReturnsMeta|TestTunnel.*|TestControlPlane.*)$' -count=1 -v` passed; `git diff --check` and `git diff --cached --check` passed. These are local regressions, not host media acceptance. Changes are limited to this evidence and English/Chinese entry-gate wording; no Go/Swift/Widget/Tunnel/media implementation changed. Full/native Phase 1.6 regression results remain the previously accepted integration evidence, not a newly claimed run in this investigation. Protected build-app.sh/AppIcon.icns retain their pre-investigation checksums and remain uncommitted. No push, amend, fallback implementation or Phase 3 work.
+
+## Real ChatGPT entry follow-up — tunnel liveness versus connectivity
+
+2026-10-11, starting `cb9e420c215e9ca4aadf378dbe8d30d2cfa537af`, branch `phase-2-widget-media-entry-gate`. **Entry gate remains BLOCKED; real Widget acceptance NOT EXECUTED.** User-reported authenticated CodeBridge V2 health result is ground truth: `NOT_FOUND: Tunnel-client has not been seen for 300 seconds.` It was not rerun as a confirmation, and a local success is not substituted for that conversation.
+
+### Established local cause and correction
+
+The existing client's `/healthz` was HTTP 200 `live`, but `/readyz` was HTTP 503. Detailed health showed control-plane degraded/timeouts; recent logs repeatedly reported poll transport failures (timeout/network_error), 30-second poll waits and 35-second deadlines. A running process/local health socket therefore did not establish recent platform polling. The fresh detailed snapshot also reported OAuth discovery failure, MCP not_observed and response-delivery not_observed.
+
+`scutil --proxy` showed HTTP/HTTPS/SOCKS proxy `127.0.0.1:7897`. The LaunchAgent had no proxy setting. A no-credential direct `curl --noproxy '*' --connect-timeout 5 --max-time 10 ... https://api.openai.com/v1/models` failed before TCP/TLS with code 28 at 5.004 s. The same no-credential request through `--proxy http://127.0.0.1:7897` completed TLS and returned expected HTTP 401 in 0.437 s. This isolates the local outbound-route failure, not a rejected runtime API key. Client help confirms the existing `--control-plane.http-proxy` flag; the installed daemon supports `-tunnel-extra-arg`.
+
+Small live configuration correction, outside the repository: `~/Library/LaunchAgents/com.codebridge.daemon.plist` ProgramArguments gained only `-tunnel-extra-arg=--control-plane.http-proxy=http://127.0.0.1:7897`. This routes only control-plane HTTPS through the already configured local proxy; local MCP remains the authenticated Unix socket. No global proxy/launchctl environment, API key, tunnel ID, TLS trust, MCP headers, binary/signature, Policy or TCC changes. Before reload, a read-only store check found no nonterminal browser/computer sessions or runs, and only expired approvals.
+
+`plutil -lint` passed. Bootout succeeded; the immediately following bootstrap returned error 5. After verifying the job was absent (launchctl query 113, valid mode-0644 plist), bootstrap succeeded; the transient failure is retained, not described as an uninterrupted restart. Recovery logs show `route_mode=proxy`, `uses_proxy=true`, successful tunnel metadata fetch and normal system TLS trust. At **2026-10-11T08:02:10Z**, control-plane health was **ok/polling**, last_success **08:01:59Z**, consecutive_failures **0**. This is empirical recovery of the configured tunnel's platform polling. It does not verify that the user's ChatGPT app binds that same tunnel or workspace.
+
+An actual local bearer-authenticated MCP health call returned HTTP 200, status ok, caller_class remote_ai, daemon PID **62262**, protocol hostipc/1.1; tunnel state running. Bearer was read only into memory from the protected per-launch file and never printed. This proves the native ingress after reload, **not a call from ChatGPT**. Current configured tunnel ID is unchanged; its binding/workspace is not independently verified through the authenticated UI.
+
+### Remaining readiness and host blockers
+
+- `/readyz` still reports OAuth discovery failure: `oauth discovery invalid metadata from http://localhost: decode protected resource metadata: invalid character 'M' looking for beginning of value`. Detailed health remains live=true, ready=false despite successful control-plane polling. The error does not establish an expired API key or require adding a self-built OAuth ingress. No readiness bypass or OAuth architecture change was made; actual connector auth/discovery must be classified on the accessible real connection.
+- Prioritized the existing authenticated ChatGPT browser only, with no URL/navigation and no fresh logged-out profile: `browser.open` with relay target `chatgpt.com` refused because the relay at `127.0.0.1:9224` is **out of date**, explicitly requiring restart under the current OMP version. The user's authentication is not disputed; this process cannot inspect/drive that conversation. No extension/profile/account reset, OS UI scripting or new permission was used.
+- The mounted tool inventory contains no CodeBridge connector or interface into the user's authenticated ChatGPT conversation. Actual app binding, target tunnel/workspace, post-correction remote health and metadata refresh/render are therefore unavailable here. No other profile or logged-out browser was repeatedly attempted.
+- The installed daemon still has the approval UI tools/resource but no no-grant phase0 signaling probe. No acceptance-only implementation was added merely to stage it behind an inaccessible UI, and approval tokens/grants were not reused as media authority.
+
+### Acceptance status and exact next handoff
+
+| Acceptance | Result this pass |
+|---|---|
+| User's authenticated ChatGPT tool invocation | Reported 300-second not-seen error preserved; no post-correction remote invocation accessible |
+| Configured client platform polling | RECOVERED, successful metadata fetch and last_success after scoped proxy correction |
+| Native MCP ingress/health | PASS locally, authenticated remote_ai class; not remote ChatGPT proof |
+| Full tunnel readiness | NOT READY: OAuth-discovery metadata failure remains |
+| Real Widget render / UI-only bridge | NOT EXECUTED: authenticated relay inaccessible |
+| RTCPeerConnection / enforced Widget CSP / Permissions-Policy | NOT EXECUTED |
+| Separate-peer bidirectional signaling / STUN / forced TURN | NOT EXECUTED |
+| Web / Desktop / Mobile host media acceptance | No new host acceptance; none declared unsupported |
+
+Next: restart the OMP relay under the current OMP version and attach it to the already authenticated conversation; alternatively provide its legitimate mounted connector interface. In that same connection inspect the CodeBridge V2 tunnel/workspace/auth binding, issue harmless health and retain native operation evidence, resolve/classify actual discovery readiness without bypassing normal authentication, refresh UI metadata and render the no-grant probe. Only then enable a narrowly scoped acceptance-only separate peer/signaling probe if the existing installed surface lacks it. Continue the existing ordered host/CSP/ICE proof above; no preview/capture/input or takeover implementation before entry acceptance. **WebRTC infeasibility remains NOT PROVEN; fallback NOT JUSTIFIED / NOT SELECTED.**
+
+Validation: `go test ./internal/daemon/ -run '^(TestTunnel.*|TestControlPlane.*|TestApprovalRequiredResultCarriesTokenOnlyInMeta|TestApprovalToolsAreRemoteAIOnly)$' -count=1 -v` passed, as did plist lint and diff checks. No Go/Swift/source/test change; no newly claimed full or native Phase 1.6 regression run. Production Keychain and P26 TCC/Local Network/prompt gates remain OPEN; Phase 1.6 FROZEN. Protected build-app.sh/AppIcon.icns untouched; no push or amend.
