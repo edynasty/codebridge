@@ -67,10 +67,11 @@ type session struct {
 	timer    *time.Timer
 }
 type broker struct {
-	mu       sync.Mutex
-	sessions map[string]*session
-	ttl      time.Duration
-	ice      iceConfig
+	mu         sync.Mutex
+	sessions   map[string]*session
+	ttl        time.Duration
+	ice        iceConfig
+	renderOnly bool
 }
 type input struct {
 	ID         string `json:"probe_id"`
@@ -275,6 +276,12 @@ func (b *broker) register(server *mcp.Server) {
 	server.AddResource(&mcp.Resource{URI: uri, Name: "Independent Mac peer acceptance", MIMEType: "text/html;profile=mcp-app"}, func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 		return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: uri, MIMEType: "text/html;profile=mcp-app", Text: widget, Meta: mcp.Meta{"ui": map[string]any{"csp": map[string]any{"connectDomains": []string{}, "resourceDomains": []string{}}}}}}}, nil
 	})
+	if b.renderOnly {
+		mcp.AddTool(server, &mcp.Tool{Name: "phase2_peer_probe", Description: "Render the existing Widget for read-only host security inspection. No capabilities, peer sessions or WebRTC operations.", Meta: mcp.Meta{"ui": map[string]any{"resourceUri": uri}, "openai/outputTemplate": uri}}, func(context.Context, *mcp.CallToolRequest, empty) (*mcp.CallToolResult, empty, error) {
+			return nil, empty{}, nil
+		})
+		return
+	}
 	mcp.AddTool(server, &mcp.Tool{Name: "phase2_peer_probe", Description: "Open a short-lived sentinel-only independent Mac peer acceptance widget. No grants or ComputerSession.", Meta: mcp.Meta{"ui": map[string]any{"resourceUri": uri}, "openai/outputTemplate": uri}}, func(_ context.Context, req *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, bootstrap, error) {
 		out, cap, err := b.create(widgetID(req))
 		return &mcp.CallToolResult{Meta: mcp.Meta{"peer_capability": cap, "peer_ice": b.ice}}, out, err
@@ -305,6 +312,7 @@ func main() {
 	socket := flag.String("socket", "", "private acceptance MCP socket")
 	token := flag.String("token-file", "", "existing protected ingress token file; never a media capability")
 	iceFile := flag.String("ice-config-file", "", "operator-supplied private ICE configuration; never logged")
+	renderOnly := flag.Bool("host-security-only", false, "render existing Widget without capabilities, sessions or signaling tools")
 	flag.Parse()
 	if *socket == "" || *token == "" || !filepath.IsAbs(*socket) || !filepath.IsAbs(*token) {
 		fmt.Fprintln(os.Stderr, "absolute private socket and token file required")
@@ -325,7 +333,7 @@ func main() {
 	if err = os.Chmod(*socket, 0600); err != nil {
 		panic("socket mode failed")
 	}
-	b := &broker{sessions: map[string]*session{}, ttl: 5 * time.Minute, ice: ice}
+	b := &broker{sessions: map[string]*session{}, ttl: 5 * time.Minute, ice: ice, renderOnly: *renderOnly}
 	defer b.closeAll()
 	server := mcp.NewServer(&mcp.Implementation{Name: "CodeBridge independent peer acceptance", Version: "acceptance-only"}, nil)
 	b.register(server)

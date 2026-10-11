@@ -193,3 +193,32 @@ Use only the already authenticated ChatGPT page containing the previously render
 8. Return a sanitized report per frame: `frame level`, `sandbox present/tokens`, `allow present/value`, each response policy `observed/absent-on-inspected-response/unavailable`, capability booleans, and safe violation summary. Add observation time and browser version. Missing inherited/creator information stays unavailable; never claim complete effective policy solely from one frame.
 
 These instructions are a manual handoff, not executed acceptance evidence. Remaining network acceptance still requires actual ChatGPT configured-STUN execution on an authorized controlled network, legitimate short-lived TURN credentials and selected relay-pair sentinel delivery, plus negative cases and cleanup. No production permission, approval authority or Phase 1.6 release gate changes are authorized by this follow-up.
+
+## Authorized temporary render-only entry (operator evidence pending)
+
+The operator confirmed the four persistent open Sessions have no in-flight operations and explicitly authorized the temporary same-Tunnel switch, controlled native restart, normal protected-file in-memory MCP authentication, and cleanup/exact restoration after inspection or cancellation. This supersedes the preceding no-exposure state only; no new real Widget/security PASS is claimed.
+
+Preflight: native daemon PID **4346**, native Tunnel PID **4441**, schema **3**; read-only store counts open Sessions **4**, queued/running runs **0**, pending approvals **0**, live ComputerSessions **0**. Original local MCP tool list is exactly the original **13** tools. Installed signing remains Apple Development, identifier `com.codebridge.daemon`, Team `HXAV5ALQQG`. Exact original LaunchAgent rollback is retained privately at `~/Library/LaunchAgents/com.codebridge.daemon.plist.widget-host-security.rollback`, mode **0600**, matching original SHA-256 `cc85633dbfc61f4c4be9260cc14b2ae5c18cef3e2e461c16050db9dc3f52fbb2`.
+
+Minimal isolated module change: opt-in `-host-security-only` reuses the existing embedded Widget HTML/resource and registers only `phase2_peer_probe`. Bootstrap returns empty business output, creates no session/capability/Probe ID, and omits private ICE/answer metadata. Exchange/status/close are unregistered and rejected. Standard SDK server-info metadata is not a media capability. The unchanged Widget cannot enable its connection button without capability and ID; its waiting text is expected. No UI redesign, peer connection, sentinel or network acceptance is part of this mode.
+
+After a fresh activity check and local executable smoke, only `-tunnel=false` was inserted into the original LaunchAgent. Canonical configuration comparison verified that single delta, and plist lint/bootout/bootstrap exited **0**. Same installed native binary now PID **43384**, authenticated local health **ok**, schema **3**, native Tunnel **disabled**. Original Tunnel PID 4441 was verified absent before starting the acceptance-owned Tunnel.
+
+Active temporary endpoint: render-only process **43201**, acceptance Tunnel **43507**, same original binding, protected key-file references and proxy. Credential values are used only in process-memory authentication and are not emitted or stored in evidence. Temporary health reports **live=true / ready=true**, control-plane **polling**. This does not prove ChatGPT refreshed its metadata or rendered the new entry. The temporary endpoint's OAuth component is `not_advertised`; this is not a repair or closure of the separately tracked original daemon discovery GET-405/readiness-503 issue.
+
+Actual compiled-process MCP initialize/tools/list/bootstrap/resource smoke PASS: only `phase2_peer_probe`, empty bootstrap field set, no peer capability, resource byte-identical to current Widget source (SHA-256 `b762a634fae99f8989b5da9a0772b52c300cd0d44a13e6fd2cd364a742df6f1c`); unauthenticated request **401**. No raw IDs, credentials, hidden metadata, SDP or peer/network operation was inspected or output. Real ChatGPT rendering and host security remain **PENDING OPERATOR**.
+
+Validation in `tools/widget-peer-spike` after final edits:
+
+```sh
+go test ./... -run '^Test(HostSecurityOnlyHasNoPeerAuthority|PrivateICEConfigAndRelayPolicy|CandidateTypeSummaryExcludesAddresses|ICECredentialsRemainPrivateAcrossMCP|CapabilityRejectsInvalidExpiredAndCrossSession)$' -count=1 -v
+go test -race ./... -run '^Test(HostSecurityOnlyHasNoPeerAuthority|PrivateICEConfigAndRelayPolicy|CandidateTypeSummaryExcludesAddresses|ICECredentialsRemainPrivateAcrossMCP|CapabilityRejectsInvalidExpiredAndCrossSession)$' -count=1
+go vet ./...
+go build -o /tmp/codebridge-widget-host-security .
+```
+
+All PASS. The new real-MCP authority test proves repeated render invocations create no session/private peer state and cannot access unregistered peer operations. Existing private-ICE/capability checks are preserved. Independent-peer/sentinel tests were deliberately not invoked this round. No production browser, root daemon or Swift source changed.
+
+Operator handoff: Refresh the existing direct custom MCP app, open a new authenticated conversation and call `phase2_peer_probe` with no arguments. Do not click the disabled connection button. For this newly authorized render invocation, open DevTools Network **before** invocation so new document response headers can be captured without reloading the Widget. Follow the safe frame/response/boolean procedure above; return no identifiers or metadata payloads. During this temporary route, native `health`/`ping` and the other production tools are not exposed to ChatGPT; do not misclassify their temporary absence as native daemon failure.
+
+**Rollback remains mandatory and not yet executed:** on inspection result or cancellation, stop/reap acceptance Tunnel then render process, verify PID/socket absence and remove their private directory; recheck activities; verify rollback hash and the sole authorized plist delta; restore exact original bytes/mode 0644 and lint/restart the same binary. Verify original 13 tools/no acceptance tools, native health/schema 3/Tunnel running, delete temporary binary, and retain rollback until restoration is verified. Then request an actual ChatGPT remote-health confirmation before closing this exposure. Phase 2 stays BLOCKED, Phase 1.6 FROZEN; no push, schema migration, TCC or credential rotation.
