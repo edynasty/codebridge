@@ -1,0 +1,612 @@
+{
+  "records": [
+    {
+      "tool": "browser_navigate",
+      "ms": 48.627,
+      "response_bytes": 1270,
+      "observation_bytes": 1036,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_act",
+      "ms": 1.072,
+      "response_bytes": 0,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        ""
+      ],
+      "is_error": true
+    },
+    {
+      "tool": "browser_navigate",
+      "ms": 25.509,
+      "response_bytes": 1270,
+      "observation_bytes": 1036,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_act",
+      "ms": 1.158,
+      "response_bytes": 0,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        ""
+      ],
+      "is_error": true
+    },
+    {
+      "tool": "browser_navigate",
+      "ms": 26.735,
+      "response_bytes": 1270,
+      "observation_bytes": 1036,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_act",
+      "ms": 2.577,
+      "response_bytes": 0,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        ""
+      ],
+      "is_error": true
+    },
+    {
+      "tool": "browser_navigate",
+      "ms": 26.977,
+      "response_bytes": 1270,
+      "observation_bytes": 1036,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_act",
+      "ms": 1.577,
+      "response_bytes": 0,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        ""
+      ],
+      "is_error": true
+    },
+    {
+      "tool": "browser_navigate",
+      "ms": 25.134,
+      "response_bytes": 1270,
+      "observation_bytes": 1036,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_act",
+      "ms": 1.306,
+      "response_bytes": 0,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        ""
+      ],
+      "is_error": true
+    },
+    {
+      "tool": "browser_navigate",
+      "ms": 25.153,
+      "response_bytes": 1270,
+      "observation_bytes": 1036,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_act",
+      "ms": 1.079,
+      "response_bytes": 0,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        ""
+      ],
+      "is_error": true
+    },
+    {
+      "tool": "browser_navigate",
+      "ms": 31.271,
+      "response_bytes": 1270,
+      "observation_bytes": 1036,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_act",
+      "ms": 9.21,
+      "response_bytes": 0,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        ""
+      ],
+      "is_error": true
+    },
+    {
+      "tool": "browser_navigate",
+      "ms": 28.075,
+      "response_bytes": 1270,
+      "observation_bytes": 1036,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_act",
+      "ms": 1.067,
+      "response_bytes": 0,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        ""
+      ],
+      "is_error": true
+    }
+  ],
+  "wall_ms": 28004.698,
+  "worker_decisions": [
+    {
+      "stage": "secure_fill",
+      "decision_ms": 913.6197500047274,
+      "model": "deepseek-v4-1-flash",
+      "usage": {
+        "completion_tokens": 26,
+        "prompt_tokens": 552,
+        "total_tokens": 578,
+        "prompt_tokens_details": {
+          "cached_tokens": 256
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "reasoning_tokens": 0,
+      "reasoning_content_chars": 0,
+      "tool": "browser_navigate",
+      "action_kinds": [],
+      "is_error": false,
+      "error_reason": null
+    },
+    {
+      "stage": "secure_fill",
+      "decision_ms": 1726.7059170408174,
+      "model": "deepseek-v4-1-flash",
+      "usage": {
+        "completion_tokens": 127,
+        "prompt_tokens": 1584,
+        "total_tokens": 1711,
+        "prompt_tokens_details": {
+          "cached_tokens": 512
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "reasoning_tokens": 0,
+      "reasoning_content_chars": 0,
+      "tool": "browser_act",
+      "action_kinds": [
+        null
+      ],
+      "is_error": true,
+      "error_reason": null,
+      "error_text": "validating \"arguments\": validating root: validating /properties/actions: validating /properties/actions/items: unexpected additional properties [\"type\"]"
+    },
+    {
+      "stage": "secure_fill",
+      "decision_ms": 902.3706250009127,
+      "model": "deepseek-v4-1-flash",
+      "usage": {
+        "completion_tokens": 26,
+        "prompt_tokens": 617,
+        "total_tokens": 643,
+        "prompt_tokens_details": {
+          "cached_tokens": 512
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "reasoning_tokens": 0,
+      "reasoning_content_chars": 0,
+      "tool": "browser_navigate",
+      "action_kinds": [],
+      "is_error": false,
+      "error_reason": null
+    },
+    {
+      "stage": "secure_fill",
+      "decision_ms": 1255.1371660083532,
+      "model": "deepseek-v4-1-flash",
+      "usage": {
+        "completion_tokens": 121,
+        "prompt_tokens": 1590,
+        "total_tokens": 1711,
+        "prompt_tokens_details": {
+          "cached_tokens": 512
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "reasoning_tokens": 0,
+      "reasoning_content_chars": 0,
+      "tool": "browser_act",
+      "action_kinds": [
+        null
+      ],
+      "is_error": true,
+      "error_reason": null,
+      "error_text": "validating \"arguments\": validating root: validating /properties/actions: validating /properties/actions/items: unexpected additional properties [\"type\"]"
+    },
+    {
+      "stage": "secure_fill",
+      "decision_ms": 1111.0435420414433,
+      "model": "deepseek-v4-1-flash",
+      "usage": {
+        "completion_tokens": 26,
+        "prompt_tokens": 617,
+        "total_tokens": 643,
+        "prompt_tokens_details": {
+          "cached_tokens": 512
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "reasoning_tokens": 0,
+      "reasoning_content_chars": 0,
+      "tool": "browser_navigate",
+      "action_kinds": [],
+      "is_error": false,
+      "error_reason": null
+    },
+    {
+      "stage": "secure_fill",
+      "decision_ms": 1300.2610839903355,
+      "model": "deepseek-v4-1-flash",
+      "usage": {
+        "completion_tokens": 120,
+        "prompt_tokens": 1600,
+        "total_tokens": 1720,
+        "prompt_tokens_details": {
+          "cached_tokens": 512
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "reasoning_tokens": 0,
+      "reasoning_content_chars": 0,
+      "tool": "browser_act",
+      "action_kinds": [
+        null
+      ],
+      "is_error": true,
+      "error_reason": null,
+      "error_text": "validating \"arguments\": validating root: validating /properties/actions: validating /properties/actions/items: unexpected additional properties [\"type\"]"
+    },
+    {
+      "stage": "secure_fill",
+      "decision_ms": 1162.2602919815108,
+      "model": "deepseek-v4-1-flash",
+      "usage": {
+        "completion_tokens": 26,
+        "prompt_tokens": 617,
+        "total_tokens": 643,
+        "prompt_tokens_details": {
+          "cached_tokens": 512
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "reasoning_tokens": 0,
+      "reasoning_content_chars": 0,
+      "tool": "browser_navigate",
+      "action_kinds": [],
+      "is_error": false,
+      "error_reason": null
+    },
+    {
+      "stage": "secure_fill",
+      "decision_ms": 1401.3539159786887,
+      "model": "deepseek-v4-1-flash",
+      "usage": {
+        "completion_tokens": 120,
+        "prompt_tokens": 1606,
+        "total_tokens": 1726,
+        "prompt_tokens_details": {
+          "cached_tokens": 512
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "reasoning_tokens": 0,
+      "reasoning_content_chars": 0,
+      "tool": "browser_act",
+      "action_kinds": [
+        null
+      ],
+      "is_error": true,
+      "error_reason": null,
+      "error_text": "validating \"arguments\": validating root: validating /properties/actions: validating /properties/actions/items: unexpected additional properties [\"type\"]"
+    },
+    {
+      "stage": "secure_fill",
+      "decision_ms": 776.2589160120115,
+      "model": "deepseek-v4-1-flash",
+      "usage": {
+        "completion_tokens": 26,
+        "prompt_tokens": 617,
+        "total_tokens": 643,
+        "prompt_tokens_details": {
+          "cached_tokens": 512
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "reasoning_tokens": 0,
+      "reasoning_content_chars": 0,
+      "tool": "browser_navigate",
+      "action_kinds": [],
+      "is_error": false,
+      "error_reason": null
+    },
+    {
+      "stage": "secure_fill",
+      "decision_ms": 1546.2789589655586,
+      "model": "deepseek-v4-1-flash",
+      "usage": {
+        "completion_tokens": 125,
+        "prompt_tokens": 1574,
+        "total_tokens": 1699,
+        "prompt_tokens_details": {
+          "cached_tokens": 512
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "reasoning_tokens": 0,
+      "reasoning_content_chars": 0,
+      "tool": "browser_act",
+      "action_kinds": [
+        null
+      ],
+      "is_error": true,
+      "error_reason": null,
+      "error_text": "validating \"arguments\": validating root: validating /properties/actions: validating /properties/actions/items: unexpected additional properties [\"type\"]"
+    },
+    {
+      "stage": "secure_fill",
+      "decision_ms": 1165.7743750256486,
+      "model": "deepseek-v4-1-flash",
+      "usage": {
+        "completion_tokens": 26,
+        "prompt_tokens": 617,
+        "total_tokens": 643,
+        "prompt_tokens_details": {
+          "cached_tokens": 512
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "reasoning_tokens": 0,
+      "reasoning_content_chars": 0,
+      "tool": "browser_navigate",
+      "action_kinds": [],
+      "is_error": false,
+      "error_reason": null
+    },
+    {
+      "stage": "secure_fill",
+      "decision_ms": 1214.5900420146063,
+      "model": "deepseek-v4-1-flash",
+      "usage": {
+        "completion_tokens": 118,
+        "prompt_tokens": 1579,
+        "total_tokens": 1697,
+        "prompt_tokens_details": {
+          "cached_tokens": 512
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "reasoning_tokens": 0,
+      "reasoning_content_chars": 0,
+      "tool": "browser_act",
+      "action_kinds": [
+        null
+      ],
+      "is_error": true,
+      "error_reason": null,
+      "error_text": "validating \"arguments\": validating root: validating /properties/actions: validating /properties/actions/items: unexpected additional properties [\"type\"]"
+    },
+    {
+      "stage": "secure_fill",
+      "decision_ms": 928.225708019454,
+      "model": "deepseek-v4-1-flash",
+      "usage": {
+        "completion_tokens": 26,
+        "prompt_tokens": 617,
+        "total_tokens": 643,
+        "prompt_tokens_details": {
+          "cached_tokens": 512
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "reasoning_tokens": 0,
+      "reasoning_content_chars": 0,
+      "tool": "browser_navigate",
+      "action_kinds": [],
+      "is_error": false,
+      "error_reason": null
+    },
+    {
+      "stage": "secure_fill",
+      "decision_ms": 1149.8968329979107,
+      "model": "deepseek-v4-1-flash",
+      "usage": {
+        "completion_tokens": 128,
+        "prompt_tokens": 1622,
+        "total_tokens": 1750,
+        "prompt_tokens_details": {
+          "cached_tokens": 512
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "reasoning_tokens": 0,
+      "reasoning_content_chars": 0,
+      "tool": "browser_act",
+      "action_kinds": [
+        null
+      ],
+      "is_error": true,
+      "error_reason": null,
+      "error_text": "validating \"arguments\": validating root: validating /properties/actions: validating /properties/actions/items: unexpected additional properties [\"type\"]"
+    },
+    {
+      "stage": "secure_fill",
+      "decision_ms": 803.4246659954078,
+      "model": "deepseek-v4-1-flash",
+      "usage": {
+        "completion_tokens": 26,
+        "prompt_tokens": 617,
+        "total_tokens": 643,
+        "prompt_tokens_details": {
+          "cached_tokens": 512
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "reasoning_tokens": 0,
+      "reasoning_content_chars": 0,
+      "tool": "browser_navigate",
+      "action_kinds": [],
+      "is_error": false,
+      "error_reason": null
+    },
+    {
+      "stage": "secure_fill",
+      "decision_ms": 1163.422332960181,
+      "model": "deepseek-v4-1-flash",
+      "usage": {
+        "completion_tokens": 130,
+        "prompt_tokens": 1597,
+        "total_tokens": 1727,
+        "prompt_tokens_details": {
+          "cached_tokens": 512
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "reasoning_tokens": 0,
+      "reasoning_content_chars": 0,
+      "tool": "browser_act",
+      "action_kinds": [
+        null
+      ],
+      "is_error": true,
+      "error_reason": null,
+      "error_text": "validating \"arguments\": validating root: validating /properties/actions: validating /properties/actions/items: unexpected additional properties [\"type\"]"
+    }
+  ],
+  "stages": [
+    {
+      "stage": "secure_fill",
+      "verified": false,
+      "outcome": "escalate",
+      "reason": "decision_limit"
+    }
+  ],
+  "failure": {
+    "stage": "secure_fill",
+    "reason": "decision_limit"
+  },
+  "worker_wall_ms": 18827.68979098182
+}

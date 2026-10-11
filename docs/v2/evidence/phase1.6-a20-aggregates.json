@@ -1,0 +1,160 @@
+{
+  "mode_a": {
+    "calls": 37,
+    "tools": {
+      "browser_navigate": 5,
+      "browser_act": 19,
+      "browser_observe": 13
+    },
+    "actions": 32,
+    "batch_sizes": {
+      "1": 12,
+      "3": 2,
+      "2": 3,
+      "4": 2
+    },
+    "statuses": {
+      "completed": 34,
+      "refused": 1
+    },
+    "observations": 22,
+    "observation_bytes_total": 50147,
+    "observation_bytes": {
+      "count": 22,
+      "p50": 1558,
+      "p90": 3932,
+      "max": 3971
+    },
+    "truncations": 0,
+    "browser_ms": {
+      "count": 37,
+      "p50": 30.798,
+      "p90": 953.932,
+      "max": 22736.695
+    },
+    "browser_total_ms": 30186.208000000002,
+    "observe_ms": {
+      "count": 13,
+      "p50": 12.319,
+      "p90": 26.546,
+      "max": 65.545
+    },
+    "wall_ms": 397297.04,
+    "reasons": {
+      "null": 36,
+      "stale_ref": 1
+    },
+    "worker_decision_ms": null,
+    "main_decision_ms": {
+      "count": 39,
+      "p50": 6087.990332998335,
+      "p90": 10368.526041001081,
+      "max": 17257.62720800191
+    },
+    "model_total_ms": 272482.2163679972
+  },
+  "mode_b_stateless": {
+    "calls": 24,
+    "tools": {
+      "browser_navigate": 6,
+      "browser_act": 15,
+      "browser_auth_required": 1,
+      "browser_observe": 2
+    },
+    "actions": 38,
+    "batch_sizes": {
+      "1": 3,
+      "3": 11,
+      "2": 1
+    },
+    "statuses": {
+      "completed": 42,
+      "refused": 1
+    },
+    "observations": 21,
+    "observation_bytes_total": 47758,
+    "observation_bytes": {
+      "count": 21,
+      "p50": 2329,
+      "p90": 3565,
+      "max": 3595
+    },
+    "truncations": 0,
+    "browser_ms": {
+      "count": 24,
+      "p50": 326.08,
+      "p90": 954.853,
+      "max": 28764.379
+    },
+    "browser_total_ms": 40326.145999999986,
+    "observe_ms": {
+      "count": 2,
+      "p50": 8.003,
+      "p90": 10.316,
+      "max": 10.316
+    },
+    "wall_ms": 84061.323,
+    "reasons": {
+      "null": 23,
+      "stale_ref": 1
+    },
+    "worker_decision_ms": {
+      "count": 29,
+      "p50": 1141.726124973502,
+      "p90": 1573.620957962703,
+      "max": 1718.7214170116931
+    }
+  },
+  "mode_b": {
+    "calls": 14,
+    "tools": {
+      "browser_navigate": 6,
+      "browser_act": 5,
+      "browser_auth_required": 1,
+      "browser_observe": 2
+    },
+    "actions": 8,
+    "batch_sizes": {
+      "1": 3,
+      "3": 1,
+      "2": 1
+    },
+    "statuses": {
+      "completed": 12,
+      "refused": 1
+    },
+    "observations": 11,
+    "observation_bytes_total": 24426,
+    "observation_bytes": {
+      "count": 11,
+      "p50": 2287,
+      "p90": 3595,
+      "max": 3595
+    },
+    "truncations": 0,
+    "browser_ms": {
+      "count": 14,
+      "p50": 28.875,
+      "p90": 963.14,
+      "max": 28973.587
+    },
+    "browser_total_ms": 31172.950999999997,
+    "observe_ms": {
+      "count": 2,
+      "p50": 8.387,
+      "p90": 9.372,
+      "max": 9.372
+    },
+    "wall_ms": 64252.462,
+    "reasons": {
+      "null": 13,
+      "stale_ref": 1
+    },
+    "worker_decision_ms": {
+      "count": 20,
+      "p50": 1097.2119169891812,
+      "p90": 1472.42191596888,
+      "max": 1678.201375005301
+    }
+  }
+}

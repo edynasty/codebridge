@@ -1,0 +1,778 @@
+{
+  "records": [
+    {
+      "tool": "browser_navigate",
+      "ms": 79.791,
+      "response_bytes": 1270,
+      "observation_bytes": 1036,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_act",
+      "ms": 319.141,
+      "response_bytes": 1298,
+      "observation_bytes": 1060,
+      "truncated": false,
+      "action_kinds": [
+        "secure_fill"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "value_changed"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_navigate",
+      "ms": 46.94,
+      "response_bytes": 1574,
+      "observation_bytes": 1340,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_act",
+      "ms": 2.795,
+      "response_bytes": 0,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "fill"
+      ],
+      "is_error": true
+    },
+    {
+      "tool": "browser_observe",
+      "ms": 3.251,
+      "response_bytes": 0,
+      "observation_bytes": 0,
+      "truncated": false,
+      "is_error": true
+    },
+    {
+      "tool": "browser_navigate",
+      "ms": 22736.695,
+      "response_bytes": 1279,
+      "observation_bytes": 1045,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_act",
+      "ms": 47.567,
+      "response_bytes": 254,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_observe",
+      "ms": 16.901,
+      "response_bytes": 3595,
+      "observation_bytes": 3595,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "tool": "browser_act",
+      "ms": 21.427,
+      "response_bytes": 254,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_observe",
+      "ms": 26.294,
+      "response_bytes": 2287,
+      "observation_bytes": 2287,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "tool": "browser_act",
+      "ms": 953.932,
+      "response_bytes": 2689,
+      "observation_bytes": 2329,
+      "truncated": false,
+      "action_kinds": [
+        "fill",
+        "fill",
+        "fill"
+      ],
+      "action_statuses": [
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "effects": [
+        [
+          "value_changed"
+        ],
+        [
+          "value_changed"
+        ],
+        [
+          "value_changed"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_act",
+      "ms": 510.721,
+      "response_bytes": 322,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "click",
+        "click"
+      ],
+      "action_statuses": [
+        "completed",
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ],
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_observe",
+      "ms": 26.546,
+      "response_bytes": 1160,
+      "observation_bytes": 1160,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "tool": "browser_act",
+      "ms": 26.414,
+      "response_bytes": 254,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_observe",
+      "ms": 7.888,
+      "response_bytes": 1709,
+      "observation_bytes": 1709,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "tool": "browser_act",
+      "ms": 913.514,
+      "response_bytes": 383,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "click",
+        "fill",
+        "click"
+      ],
+      "action_statuses": [
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ],
+        [
+          "value_changed"
+        ],
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_observe",
+      "ms": 6.261,
+      "response_bytes": 1141,
+      "observation_bytes": 1141,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "tool": "browser_act",
+      "ms": 31.764,
+      "response_bytes": 254,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_observe",
+      "ms": 17.875,
+      "response_bytes": 3958,
+      "observation_bytes": 3958,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "tool": "browser_act",
+      "ms": 1268.565,
+      "response_bytes": 4399,
+      "observation_bytes": 3971,
+      "truncated": false,
+      "action_kinds": [
+        "fill",
+        "select",
+        "select",
+        "click"
+      ],
+      "action_statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "effects": [
+        [
+          "value_changed"
+        ],
+        [
+          "value_changed"
+        ],
+        [
+          "value_changed"
+        ],
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_act",
+      "ms": 173.001,
+      "response_bytes": 254,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_observe",
+      "ms": 12.319,
+      "response_bytes": 1337,
+      "observation_bytes": 1337,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "tool": "browser_act",
+      "ms": 28.522,
+      "response_bytes": 254,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_observe",
+      "ms": 9.34,
+      "response_bytes": 1362,
+      "observation_bytes": 1362,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "tool": "browser_act",
+      "ms": 483.217,
+      "response_bytes": 315,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "fill",
+        "click"
+      ],
+      "action_statuses": [
+        "completed",
+        "completed"
+      ],
+      "effects": [
+        [
+          "value_changed"
+        ],
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_observe",
+      "ms": 7.367,
+      "response_bytes": 1558,
+      "observation_bytes": 1558,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "tool": "browser_act",
+      "ms": 22.876,
+      "response_bytes": 254,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_observe",
+      "ms": 21.452,
+      "response_bytes": 3919,
+      "observation_bytes": 3919,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "tool": "browser_act",
+      "ms": 1291.61,
+      "response_bytes": 4360,
+      "observation_bytes": 3932,
+      "truncated": false,
+      "action_kinds": [
+        "fill",
+        "select",
+        "select",
+        "click"
+      ],
+      "action_statuses": [
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "effects": [
+        [
+          "value_changed"
+        ],
+        [
+          "value_changed"
+        ],
+        [
+          "value_changed"
+        ],
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_act",
+      "ms": 178.526,
+      "response_bytes": 254,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_observe",
+      "ms": 65.545,
+      "response_bytes": 1464,
+      "observation_bytes": 1464,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "tool": "browser_act",
+      "ms": 30.798,
+      "response_bytes": 254,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_observe",
+      "ms": 6.56,
+      "response_bytes": 1046,
+      "observation_bytes": 1046,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "tool": "browser_navigate",
+      "ms": 31.345,
+      "response_bytes": 3830,
+      "observation_bytes": 3596,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_act",
+      "ms": 323.196,
+      "response_bytes": 3911,
+      "observation_bytes": 3666,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_act",
+      "ms": 434.843,
+      "response_bytes": 4068,
+      "observation_bytes": 3636,
+      "truncated": false,
+      "action_kinds": [
+        "click",
+        "click"
+      ],
+      "action_statuses": [
+        "completed",
+        "refused"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ],
+        [
+          "no_observable_change"
+        ]
+      ],
+      "reason": "stale_ref",
+      "is_error": false
+    },
+    {
+      "tool": "browser_navigate",
+      "ms": 1.409,
+      "response_bytes": 0,
+      "observation_bytes": 0,
+      "truncated": false,
+      "is_error": true
+    }
+  ],
+  "wall_ms": 397297.04,
+  "caller_events": [
+    {
+      "tool": "browser_navigate",
+      "elapsed_ms": 84.56962503260002
+    },
+    {
+      "tool": "browser_act",
+      "elapsed_ms": 322.1149999881163
+    },
+    {
+      "tool": "browser_navigate",
+      "elapsed_ms": 49.97691698372364
+    },
+    {
+      "tool": "browser_act",
+      "elapsed_ms": 7.665333978366107,
+      "reason": "auth_required"
+    },
+    {
+      "tool": "browser_observe",
+      "elapsed_ms": 6.87299994751811,
+      "reason": "login"
+    },
+    {
+      "tool": "browser_navigate",
+      "elapsed_ms": 22739.60062500555
+    },
+    {
+      "tool": "browser_act",
+      "elapsed_ms": 50.2890829811804
+    },
+    {
+      "tool": "browser_observe",
+      "elapsed_ms": 19.801791990175843
+    },
+    {
+      "tool": "browser_act",
+      "elapsed_ms": 24.649416969623417
+    },
+    {
+      "tool": "browser_observe",
+      "elapsed_ms": 29.71766603877768
+    },
+    {
+      "tool": "browser_act",
+      "elapsed_ms": 956.8921249592677
+    },
+    {
+      "tool": "browser_act",
+      "elapsed_ms": 513.907625048887
+    },
+    {
+      "tool": "browser_observe",
+      "elapsed_ms": 29.82808300293982
+    },
+    {
+      "tool": "browser_act",
+      "elapsed_ms": 31.888124998658895
+    },
+    {
+      "tool": "browser_observe",
+      "elapsed_ms": 11.22674997895956
+    },
+    {
+      "tool": "browser_act",
+      "elapsed_ms": 916.5250830119476
+    },
+    {
+      "tool": "browser_observe",
+      "elapsed_ms": 9.242875035852194
+    },
+    {
+      "tool": "browser_act",
+      "elapsed_ms": 34.76554196095094
+    },
+    {
+      "tool": "browser_observe",
+      "elapsed_ms": 20.519041980151087
+    },
+    {
+      "tool": "browser_act",
+      "elapsed_ms": 1271.6795839951374
+    },
+    {
+      "tool": "browser_act",
+      "elapsed_ms": 176.61708302330226
+    },
+    {
+      "tool": "browser_observe",
+      "elapsed_ms": 18.620458024088293
+    },
+    {
+      "tool": "browser_act",
+      "elapsed_ms": 35.04125005565584
+    },
+    {
+      "tool": "browser_observe",
+      "elapsed_ms": 12.175082985777408
+    },
+    {
+      "tool": "browser_act",
+      "elapsed_ms": 486.19658302050084
+    },
+    {
+      "tool": "browser_observe",
+      "elapsed_ms": 10.007583012338728
+    },
+    {
+      "tool": "browser_act",
+      "elapsed_ms": 26.664125034585595
+    },
+    {
+      "tool": "browser_observe",
+      "elapsed_ms": 24.419166962616146
+    },
+    {
+      "tool": "browser_act",
+      "elapsed_ms": 1294.6410000440665
+    },
+    {
+      "tool": "browser_act",
+      "elapsed_ms": 181.22387502808124
+    },
+    {
+      "tool": "browser_observe",
+      "elapsed_ms": 68.56241595232859
+    },
+    {
+      "tool": "browser_act",
+      "elapsed_ms": 33.81891699973494
+    },
+    {
+      "tool": "browser_observe",
+      "elapsed_ms": 10.36754105007276
+    },
+    {
+      "tool": "browser_navigate",
+      "elapsed_ms": 34.21970800263807
+    },
+    {
+      "tool": "browser_act",
+      "elapsed_ms": 325.70975000271574
+    },
+    {
+      "tool": "browser_act",
+      "elapsed_ms": 438.1961670005694,
+      "reason": "stale_ref"
+    },
+    {
+      "tool": "browser_navigate",
+      "elapsed_ms": 4.38029202632606,
+      "reason": "site_not_granted"
+    }
+  ],
+  "semantic_turns": 39,
+  "logical_objectives": 8,
+  "admin_login_ms": 1310.57516700821,
+  "admin_close_ms": 1521.828708006069,
+  "objective_checks": {
+    "tunnel_created": true,
+    "workspace_associated": true,
+    "key_created": true,
+    "mcp_installed": true,
+    "tunnel_health": true
+  },
+  "signed_in_checks": [
+    true,
+    true
+  ],
+  "secure_fill_oracle": {
+    "username": true,
+    "password": true,
+    "submitted": false
+  },
+  "human_wait_events": 1,
+  "sign_ins_repeated": 0,
+  "sign_ins_lost": 0,
+  "headed_to_headless_continuity_failures": 0
+}

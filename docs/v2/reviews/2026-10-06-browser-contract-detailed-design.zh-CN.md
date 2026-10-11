@@ -10,7 +10,7 @@ Phase 1.6 的首个完整切片是浏览器 capability，而不是决策循环�
 
 仓库事实：pipe reader 丢弃事件（`internal/daemon/browserengine.go:217–241`），`Navigate` 轮询就绪并返回标题（`403–432`）；`NewPage` 在创建后才 attach（`375–401`）。broker 只在 start 时 gate，接收 browser id 时不检查 principal，且从不删除 profile（`internal/daemon/browserbroker.go:72–253`）。四个 MCP 工具没有 observe/act 契约（`internal/daemon/mcpbrowsertools.go`）。store 当前为 v3，状态为 `starting | active | closed | failed`（`internal/runtime/entities.go:128–160`、`browser_ops.go`、`schema/store/v3/schema.sql`）。Policy 按 selector 精确匹配，尚未正确实现 project/always 匹配（`internal/runtime/policy_ops.go:363–425`）。SecretStore 是文档中的内部 port，并非已实现的 Keychain 服务。这些是迁移义务，不是已交付能力。
 
-性能基线：[B15.5](2026-10-05-b155-omp-session-latency-audit.md) 实测 653 次 UI 动作、平均 1.53 s，平均 TTFT 14.9 s，约 650 次微步骤 round trip 可缩减到约 50–80 次语义决策。剩余约 12.5–20 min 模型等待在主动自动化期间仍重要；约 495 min 用户不在场不能稀释这一结论。本设计减少微步骤调用，而不是全局降低推理深度。
+性能基线：[B15.5 修正](2026-10-05-b155-omp-session-latency-audit.md) 确认为 219 次浏览器 caller eval 和 3,057 个内部 status event，不是 653 次 UI 调用。平均 TTFT 约 14.9 s；历史墙钟余量并非单独测量的人工等待。50–80 semantic turns 目标尚未验证。[A20 证据](../evidence/phase1.6-a20-benchmark.md) 为 INCONCLUSIVE；本地诊断不能证明匹配工作流的缩减。本设计减少 caller 微步骤，不全局降低推理深度。
 
 ## 2. BrowserSite v1 与 Policy selector
 
@@ -274,7 +274,7 @@ MCP 切换删除 read_text/body.innerText/title echo 路径，browser_navigate �
 | A17 | page permission prompt、headed TCC、两种模式下的 Keychain 与 Local Network prompt、file chooser/download、foreground app | F2 成立；无 background 发起的 OS prompt；background 不 activate；只有 local Open Login 创建 window |
 | A18 | action 与 idle navigation 中 deny/revoke/once/session/project/always | 每次准入只消费一次；正确 scope check；撤销后缀不 dispatch |
 | A19 | effect 前后 Journal failure 与 daemon restart | 准入失败前无 effects；started 变 unknown；event/error 无 token/page/value |
-| A20 | B15.5 形态 workflow，使用/不使用 external executor | 约 50–80 semantic turns 取代约 650 微步骤；记录逐决策 latency、capture bytes/time、wrong-target/stale-stop、human wait 与 login continuity |
+| A20 | B15.5 形态 workflow，使用/不使用外部 worker | **INCONCLUSIVE（2026-10-11）：**本地诊断用 39 个 Main Agent turns 完成，不与修正后的 B15.5 基线数值等价；worker 未完成。不冻结架构；证据见 §1。 |
 | S01 | real CDP pipe 的 302→307 redirect fixture 与 popup | **实测 spike：**拒绝 endpoint 零请求、无 gate 标题泄露、error page 替换旧文档；证据见 §3.3 |
 
 ### Slice 5 原生窗口验收

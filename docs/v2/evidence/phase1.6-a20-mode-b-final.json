@@ -1,0 +1,68 @@
+{
+  "records": [
+    {
+      "tool": "browser_navigate",
+      "ms": 47.812,
+      "response_bytes": 1270,
+      "observation_bytes": 1036,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_act",
+      "ms": 326.45,
+      "response_bytes": 1298,
+      "observation_bytes": 1060,
+      "truncated": false,
+      "action_kinds": [
+        "secure_fill"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "value_changed"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_navigate",
+      "ms": 50.572,
+      "response_bytes": 1574,
+      "observation_bytes": 1340,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_auth_required",
+      "ms": 1.456,
+      "response_bytes": 180,
+      "observation_bytes": 0,
+      "truncated": false,
+      "is_error": false
+    }
+  ],
+  "wall_ms": 53247.306,
+  "failure": {
+    "stage": "objective_browser_call",
+    "reason": "HTTP 500; model decision rows lost on unhandled driver interruption; this attempt cannot establish worker latency or completion"
+  }
+}

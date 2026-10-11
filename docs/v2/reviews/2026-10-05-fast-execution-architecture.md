@@ -13,17 +13,17 @@ Implementation detail: [2026-10-06 browser contract](2026-10-06-browser-contract
 | Measured (B15.5) | Value |
 | --- | --- |
 | Wall time | 15.18 h |
-| Human wait (sign-ins, approvals; user absent) | ≈495 min, ≈54% |
+| Human wait | not isolated; the historical ≈495 min residual includes unassigned gaps |
 | Model wait | 173 min, 19%; mean turn 15.0 s, of which TTFT 14.9 s; context 152K → 352K |
-| Browser mechanics | 653 actions, 17 min, mean 1.53 s, 1.9% |
+| Browser calls | 219 browser-driving eval calls; 3,057 internal status events; the original 653/1.53 s bucket included non-browser tools |
 | Model turns between consecutive browser actions | median 1.0 |
 | Consecutive same-intent eval repeats | 206/219 |
 
 What each lever can recover:
 
-1. **Round trips, not reasoning depth, dominate model wait.** About 650 browser actions each paid ~15 s of TTFT, ≈2.7 h. Executing deterministic mechanics locally, one call per semantic step, leaves ~50–80 Main-Agent turns and recovers ≈2.4 h (B15.5 conclusions 3 and 6).
-2. **The remainder is what a user watches.** After batching, ~50–80 semantic decisions at ~15 s TTFT still cost ~12.5–20 min — roughly half or more of the ≈29 min of model wait left (173 min − ≈2.4 h), and the latency visible during active automation *(derived)*. Their whole-wall share (≈1.4–2.2%) understates them, because ≈495 min of that denominator is human absence. A small-context model without thinking targets the latency of each decision, not their number (unbenchmarked); §3.1 delivers it through delegation, not through a model in the daemon.
-3. **Human wait is the largest class.** ≈495 min — almost three times all model time — went to sign-ins and approvals while the user was away, partly burned in 29 polling cells (219 min). A durable signed-in identity removes repeat sign-ins, and notification plus cursor-based waiting replaces model-driven polling; a faster model shortens neither.
+1. **Round-trip reduction remains the hypothesis, not a measured saving.** The corrected B15.5 baseline has 219 browser-driving caller calls. The 50–80 semantic-turn target is unvalidated; the previous 650-action/2.4 h recovery calculation is withdrawn.
+2. **Decision latency matters independently.** A bounded delegate can reduce context/prefill costs without moving a model into the daemon. A20 measures this separately from browser execution and does not attribute all session model time to browser work.
+3. **Human wait is not browser execution.** Login and approval interruptions remain explicit events. Historical residual gaps are not precise human-wait durations; persistent identity and cursor-based waiting cannot be credited with an invented time saving.
 4. **Context isolation is real, but it is a property of delegation.** Keeping observations out of a 300K Main-Agent context lowers TTFT for later turns. Any delegate with its own context provides it — a harness subagent or a CodeBridge agent Run — not specifically a model inside the daemon.
 
 ### 1.2 Repository facts
@@ -184,7 +184,7 @@ Jev/Laya-style systems contributed ideas that survive as browser-capability rule
 
 P20's no-model rule follows from existing rules (F1, Architecture §14) and needs no new evidence. Its `browser_executor` role and default binding, and P21–P27, freeze only after:
 
-1. a B15.5-shaped benchmark on the implemented contract — Main-Agent turns per logical browser step, browser actions per Main-Agent turn, observation tokens, stale-stop rate, wrong-target actions, sign-ins repeated across sessions or lost at the headed → headless switch (ER2), human-wait events — reaching ~50–80 Main-Agent turns where B15.5 needed ~650, and no repeated sign-in while a profile stays signed in; run with and without the `browser_executor` role (per-decision latency, wrong-target actions, returns to the parent);
+1. a B15.5-shaped benchmark on the implemented contract with preregistered turns/actions/observations, latency, stale/wrong-target, human waits and login continuity; 50–80 is a target, not an established reduction from 650. Measure an external caller-side worker separately without implementing Phase 3. [A20 (2026-10-11)](../evidence/phase1.6-a20-benchmark.md) is INCONCLUSIVE: its local diagnostic is not a matched vendor-workflow replay; P21–P27 remain unfrozen;
 2. a spike proving the headed instance's TCC attribution and the denial of page permission prompts (F2);
 3. live negative paths: stale ref, origin change mid-batch, refused password fill, action during `login`, second engine on a busy profile, no window raised by background work, redirect or popup to an ungranted site, ungranted frame withheld, wildcard grant refused on a persistent profile, secure fill refused on a lookalike, `http`, cross-origin-frame or post-redirect origin with nothing written, and filled values absent from observations, the journal and MCP results.
 

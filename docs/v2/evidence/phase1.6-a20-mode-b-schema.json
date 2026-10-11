@@ -1,0 +1,60 @@
+{
+  "records": [
+    {
+      "tool": "browser_navigate",
+      "ms": 67.843,
+      "response_bytes": 1270,
+      "observation_bytes": 1036,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_act",
+      "ms": 332.223,
+      "response_bytes": 1298,
+      "observation_bytes": 1060,
+      "truncated": false,
+      "action_kinds": [
+        "secure_fill"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "value_changed"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "tool": "browser_auth_required",
+      "ms": 2.895,
+      "response_bytes": 180,
+      "observation_bytes": 0,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "tool": "browser_status",
+      "ms": 1.264,
+      "response_bytes": 204,
+      "observation_bytes": 0,
+      "truncated": false,
+      "is_error": false
+    }
+  ],
+  "wall_ms": 23501.778,
+  "failure": {
+    "stage": "parent_login_control",
+    "reason": "HTTP 500; worker escalated before broker auth_required transition; model latency rows unavailable after process exit"
+  }
+}

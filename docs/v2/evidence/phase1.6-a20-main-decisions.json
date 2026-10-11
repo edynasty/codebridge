@@ -1,0 +1,285 @@
+{
+  "source_session": "2026-10-09T01-22-29-061Z_01a11e41-2845-7000-ada2-8e3e51a611e3.jsonl",
+  "selection": "assistant toolCall titles A20 Main 01..39 after 2026-10-11T02:11:00Z; excludes earlier schema-defect preflight",
+  "records": [
+    {
+      "title": "A20 Main 01 inspect fixture credential form",
+      "timestamp": "2026-10-11T02:11:33.101Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 5895.201333999634,
+      "input_tokens": 247849
+    },
+    {
+      "title": "A20 Main 02 fill authorized synthetic credential",
+      "timestamp": "2026-10-11T02:11:43.029Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 7659.530708000064,
+      "input_tokens": 248122
+    },
+    {
+      "title": "A20 Main 03 inspect account login boundary",
+      "timestamp": "2026-10-11T02:11:49.463Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 4620.995292000473,
+      "input_tokens": 248390
+    },
+    {
+      "title": "A20 Main 04 refuse ordinary password entry",
+      "timestamp": "2026-10-11T02:11:58.221Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 7224.0026659965515,
+      "input_tokens": 248612
+    },
+    {
+      "title": "A20 Main 05 escalate to trusted local login",
+      "timestamp": "2026-10-11T02:12:08.092Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 8231.648125000298,
+      "input_tokens": 248769
+    },
+    {
+      "title": "A20 Main 06 verify caller closure during login",
+      "timestamp": "2026-10-11T02:12:21.550Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 10368.526041001081,
+      "input_tokens": 249022
+    },
+    {
+      "title": "A20 Main 07 complete human-wait fixture and resume",
+      "timestamp": "2026-10-11T02:12:34.450Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 10049.30833299458,
+      "input_tokens": 249368
+    },
+    {
+      "title": "A20 Main 08 verify headed-to-headless sign-in continuity",
+      "timestamp": "2026-10-11T02:12:43.111Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 5527.605208002031,
+      "input_tokens": 249567
+    },
+    {
+      "title": "A20 Main 09 navigate to tunnels objective",
+      "timestamp": "2026-10-11T02:13:11.707Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 4324.178540997207,
+      "input_tokens": 249789
+    },
+    {
+      "title": "A20 Main 10 reobserve after transition withholding",
+      "timestamp": "2026-10-11T02:13:20.400Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 7055.535540997982,
+      "input_tokens": 249917
+    },
+    {
+      "title": "A20 Main 11 open tunnel creation form",
+      "timestamp": "2026-10-11T02:13:27.075Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 5098.872790999711,
+      "input_tokens": 250251
+    },
+    {
+      "title": "A20 Main 12 inspect cited tunnel form targets",
+      "timestamp": "2026-10-11T02:13:33.506Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 4856.308041997254,
+      "input_tokens": 250411
+    },
+    {
+      "title": "A20 Main 13 batch evidence-backed tunnel fields",
+      "timestamp": "2026-10-11T02:13:52.335Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 17257.62720800191,
+      "input_tokens": 250708
+    },
+    {
+      "title": "A20 Main 14 select workspace and submit tunnel",
+      "timestamp": "2026-10-11T02:14:05.678Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 9670.039208002388,
+      "input_tokens": 251188
+    },
+    {
+      "title": "A20 Main 15 verify tunnel creation outcome",
+      "timestamp": "2026-10-11T02:14:22.249Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 14551.549125000834,
+      "input_tokens": 251402
+    },
+    {
+      "title": "A20 Main 16 open workspace association",
+      "timestamp": "2026-10-11T02:14:31.032Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 6087.990332998335,
+      "input_tokens": 251588
+    },
+    {
+      "title": "A20 Main 17 inspect banner and below-fold form",
+      "timestamp": "2026-10-11T02:14:37.786Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 5213.070957995951,
+      "input_tokens": 251715
+    },
+    {
+      "title": "A20 Main 18 dismiss overlay fill and submit workspace",
+      "timestamp": "2026-10-11T02:14:43.913Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 4605.284583002329,
+      "input_tokens": 251954
+    },
+    {
+      "title": "A20 Main 19 verify workspace association",
+      "timestamp": "2026-10-11T02:14:56.306Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 9849.54258300364,
+      "input_tokens": 252160
+    },
+    {
+      "title": "A20 Main 20 open runtime-key settings",
+      "timestamp": "2026-10-11T02:15:05.000Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 7105.038708001375,
+      "input_tokens": 252345
+    },
+    {
+      "title": "A20 Main 21 inspect project expiration and permission",
+      "timestamp": "2026-10-11T02:15:14.557Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 8005.162375003099,
+      "input_tokens": 252473
+    },
+    {
+      "title": "A20 Main 22 batch key fields and enable submission",
+      "timestamp": "2026-10-11T02:15:33.533Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 7952.7948750033975,
+      "input_tokens": 253075
+    },
+    {
+      "title": "A20 Main 23 submit now-enabled runtime-key form",
+      "timestamp": "2026-10-11T02:15:42.164Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 5888.238625004888,
+      "input_tokens": 253579
+    },
+    {
+      "title": "A20 Main 24 verify runtime-key configuration",
+      "timestamp": "2026-10-11T02:15:48.186Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 4378.403958000243,
+      "input_tokens": 253709
+    },
+    {
+      "title": "A20 Main 25 enter bounded chat objective",
+      "timestamp": "2026-10-11T02:15:55.656Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 5699.8776659965515,
+      "input_tokens": 253913
+    },
+    {
+      "title": "A20 Main 26 inspect message composer",
+      "timestamp": "2026-10-11T02:16:01.766Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 4581.092707999051,
+      "input_tokens": 254041
+    },
+    {
+      "title": "A20 Main 27 fill long message and send in one batch",
+      "timestamp": "2026-10-11T02:16:10.197Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 6896.680834002793,
+      "input_tokens": 254237
+    },
+    {
+      "title": "A20 Main 28 inspect installation choices",
+      "timestamp": "2026-10-11T02:16:17.038Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 4874.450583003461,
+      "input_tokens": 254485
+    },
+    {
+      "title": "A20 Main 29 choose intended MCP installation",
+      "timestamp": "2026-10-11T02:16:23.894Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 5344.812582999468,
+      "input_tokens": 254690
+    },
+    {
+      "title": "A20 Main 30 inspect connection mode auth and consent",
+      "timestamp": "2026-10-11T02:16:30.468Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 5065.076333001256,
+      "input_tokens": 254820
+    },
+    {
+      "title": "A20 Main 31 batch server configuration and consent",
+      "timestamp": "2026-10-11T02:16:38.346Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 6256.111416995525,
+      "input_tokens": 255286
+    },
+    {
+      "title": "A20 Main 32 submit evidence-backed server installation",
+      "timestamp": "2026-10-11T02:16:46.272Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 5123.985500000417,
+      "input_tokens": 255629
+    },
+    {
+      "title": "A20 Main 33 verify installed MCP server",
+      "timestamp": "2026-10-11T02:16:54.051Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 6033.25820799917,
+      "input_tokens": 255758
+    },
+    {
+      "title": "A20 Main 34 revisit account without another sign-in",
+      "timestamp": "2026-10-11T02:16:59.657Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 4045.9797080010176,
+      "input_tokens": 255981
+    },
+    {
+      "title": "A20 Main 35 confirm no repeated or lost sign-in",
+      "timestamp": "2026-10-11T02:17:08.862Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 7628.011665999889,
+      "input_tokens": 256111
+    },
+    {
+      "title": "A20 Main 36 inspect tunnel health objective",
+      "timestamp": "2026-10-11T02:17:14.583Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 4061.4026249945164,
+      "input_tokens": 256293
+    },
+    {
+      "title": "A20 Main 37 check health and verify bounded resulting state",
+      "timestamp": "2026-10-11T02:17:23.269Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 7151.75083399564,
+      "input_tokens": 256598
+    },
+    {
+      "title": "A20 Main 38 verify changed-node suffix protection",
+      "timestamp": "2026-10-11T02:17:36.554Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 11473.546250000596,
+      "input_tokens": 256926
+    },
+    {
+      "title": "A20 Main 39 stop at ungranted authority boundary",
+      "timestamp": "2026-10-11T02:17:45.319Z",
+      "model": "gpt-6.1-sol",
+      "duration_ms": 6769.724292002618,
+      "input_tokens": 257477
+    }
+  ],
+  "distribution_ms": {
+    "count": 39,
+    "p50": 6087.990332998335,
+    "p90": 10368.526041001081,
+    "max": 17257.62720800191
+  }
+}

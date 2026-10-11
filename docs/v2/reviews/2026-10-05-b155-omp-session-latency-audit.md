@@ -1,5 +1,15 @@
 # B15.5 — Real OMP session performance audit (2026-10-05)
 
+## A20 forensic correction (2026-10-11)
+
+The original analysis below is retained as historical evidence, **not a valid browser-call baseline**. Its duration classifier counted all `tool_execution_start` records, not just browser-driving `eval` calls; batched starts also overwrote pending timing state. Consequently 653 short calls and 29 long cells were incorrectly labelled browser/eval work. The 653 × 15 s cost and projected 2.4 h saving are withdrawn; 50–80 remains an unvalidated design target.
+
+The complete source contains 700 model turns and 723 tool executions: bash 329, eval 219, read 68, todo 36, edit 21, grep 18, wait 13, write 12, task 6, web_search 1. The 219 browser-driving eval calls contain 3,057 internal status events, including 1,607 presses, 1,051 URL polls, 196 evaluations, 44 screenshots, 31 clicks, 30 text calls, 29 navigations and 22 observations. Internal events are not caller turns. Browser cell latency: count 219, p50 1.991 s, p90 15.256 s, max 1,201.655 s. Of those, 199 cells below 20 s total 552 s (mean 2.78 s), and nine at least 60 s total about 83 min. The 29 long all-tool records include bash/eval/wait, not solely human login.
+
+The full session lasts about 913 min and includes substantial engineering, polling and unassigned gaps. Residual wall time cannot be attributed entirely to human absence. Wrong-target dispatches, stale stops, compact observation bytes and repeated-sign-in counts were not instrumented. See [A20 evidence](../evidence/phase1.6-a20-benchmark.md) for the bounded reconstruction and comparability limits.
+
+## Original analysis (superseded counts)
+
 ## Source
 
 `~/.omp/agent/sessions/-IdeaProjects-me-codebridge/2026-10-04T10-13-52-525Z_*.jsonl`

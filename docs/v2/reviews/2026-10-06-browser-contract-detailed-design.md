@@ -10,7 +10,7 @@ The first complete Phase 1.6 slice is a browser capability, not a decision loop:
 
 Repository facts: the pipe reader discards events (`internal/daemon/browserengine.go:217–241`), `Navigate` polls readiness and returns title (`403–432`); `NewPage` attaches after creation (`375–401`). The broker gates start only, accepts browser ids without a principal check and never deletes profiles (`internal/daemon/browserbroker.go:72–253`). The four MCP tools have no observe/act contract (`internal/daemon/mcpbrowsertools.go`). Store head is v3, with `starting | active | closed | failed` (`internal/runtime/entities.go:128–160`, `browser_ops.go`, `schema/store/v3/schema.sql`). Policy uses exact selector matching and does not yet implement correct project/always matching (`internal/runtime/policy_ops.go:363–425`). SecretStore is a documented internal port, not an implemented Keychain service. These are migration obligations, not shipped capabilities.
 
-Performance baseline: [B15.5](2026-10-05-b155-omp-session-latency-audit.md) measured 653 UI actions at mean 1.53 s, mean TTFT 14.9 s, and ~650 microstep round trips reducible to ~50–80 semantic decisions. The remaining ~12.5–20 min of model wait matters during active automation; ~495 min of human absence must not dilute that conclusion. This design removes microstep calls without reducing global reasoning depth.
+Performance baseline: [B15.5 correction](2026-10-05-b155-omp-session-latency-audit.md) identifies 219 browser-driving caller evals and 3,057 internal status events, not 653 UI calls. Mean TTFT was about 14.9 s; historical wall residuals are not isolated human wait. The 50–80 semantic-turn target remains unvalidated. [A20 evidence](../evidence/phase1.6-a20-benchmark.md) is INCONCLUSIVE; local diagnostics do not establish matched-workload reduction. This design reduces caller microsteps without reducing global reasoning depth.
 
 ## 2. BrowserSite v1 and Policy selectors
 
@@ -274,7 +274,7 @@ All rows are **required future implementation acceptance unless marked observed 
 | A17 | page permission prompts, headed TCC, Keychain and Local Network prompts in both modes, file chooser/download, foreground app | F2 holds; no background-initiated OS prompt; background never activates; only local Open Login creates window |
 | A18 | deny/revoke/once/session/project/always across actions and idle navigation | consumed once per admission; correct scope checks; revoked suffix never dispatches |
 | A19 | Journal failure before/after effects and daemon restart | no effects before failed admission; started becomes unknown; no token/page/value in event/error |
-| A20 | B15.5-shaped workflow with/without external executor | ~50–80 semantic turns instead of ~650 microsteps; record per-decision latency, capture bytes/time, wrong-target/stale-stop, human waits and login continuity |
+| A20 | B15.5-shaped workflow with/without external worker | **INCONCLUSIVE (2026-10-11):** local diagnostic completed in 39 Main-Agent turns; not numerically equivalent to corrected B15.5 baseline; worker incomplete. No architecture freeze. Evidence linked §1. |
 | S01 | 302→307 redirected fixture and popup over real CDP pipe | **Observed spike:** zero denied endpoint requests, ungated title exposed, error page replaced old document; evidence linked §3.3 |
 
 ### Slice 5 native-window acceptance

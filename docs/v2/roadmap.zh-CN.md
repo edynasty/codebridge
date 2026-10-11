@@ -172,12 +172,13 @@ Phase 1 退出评审：对照第一方 ChatGPT Computer Use 重新检查定位�
 - [ ] Spike：headed 受管浏览器的 TCC 归属，所有受管 profile 浏览器拒绝页面权限请求，两种 launch mode 都不产生 background Keychain/Local Network prompt，每个 profile 一个 browser identity 与 OSCrypt key mode 以使 headed login cookie 在 headless 重启后仍可用，以及生产签名 daemon 的 Keychain 访问（P26、P27、F2）。
 - [x] P25 Slice 5 正确性 CLOSED：仅验收用 CoreGraphics 按 PID 枚举，证明 background navigate/observe/act 无屏上原生窗口、显式 local Open Login 有一个、正常 close 后消失、headless resume 后仍无窗口。不授予 Accessibility，不使用 AX/UI scripting/图像捕获；证明受管浏览器窗口边界，不声称通用 macOS 焦点保证。P26 仍为 PARTIAL；TCC/Local Network/prompt 分类仍 OPEN。A20 是独立任务，P21–P27 尚未冻结。
 - [ ] 以 B15.5 形态的 benchmark 作为冻结门槛：每个逻辑浏览器步骤的 Main Agent 轮数、每个 Main Agent 轮次的浏览器动作数、observation 大小、因陈旧而停止的比率、错误目标动作、重复或丢失的登录、人工等待事件；通过绑定 DeepSeek v4.1 Flash、thinking off 的调用方 subagent 提前测量 executor 延迟。
+- A20 实测检查点（2026-10-11）：**INCONCLUSIVE / NOT_READY_TO_FREEZE**。[证据](evidence/phase1.6-a20-benchmark.md)：本地 Main Agent 诊断 39 turns，外部 worker 未完成；修正后的 B15.5 为 219 次 browser-driving 调用，不是 653。不声称匹配工作流性能结论。P24/P25 Slice 5 正确性仍 CLOSED；P26 PARTIAL、release gates OPEN。P21–P27 保持 implemented/DRAFT，尚未冻结。
 
 顺序：支持事件的 pipe 与输出 gate → BrowserSite/Policy 与 profile lifecycle → ref/batch 契约 → vault 与人工 login handoff。Policy/输出 gate 不完整时不暴露 named profile。`browser_executor` 切片随后在 Phase 3 只依赖 run 核心落地。
 
 提案完成标准：
 
-> 约 50–80 semantic turns 取代 B15.5 约 650 微步骤；named identity 在 BrowserSite 权限下跨 session 保留；credential injection 限定精确 origin、不直接 echo Secret/value，显式说明 trusted-page 保密限制；permission prompt 不触达 daemon TCC 主体；background 不占前台；codebridged 没有模型。发布需要详细 A01–A20 矩阵、migration recovery、headed TCC/Keychain spike 与受支持 build 拦截覆盖。
+> 50–80 semantic turns 是未验证的 benchmark 目标，不是从 650 缩减的实测结果（B15.5 分类器包含非浏览器工具）；named identity 在 BrowserSite 权限下跨 session 保留；credential injection 限定精确 origin、不直接 echo Secret/value，显式说明 trusted-page 保密限制；permission prompt 不触达 daemon TCC 主体；background 不显示受管浏览器窗口；codebridged 没有模型。发布需要详细 A01–A20 矩阵、migration recovery、headed TCC/Keychain spike 与受支持 build 拦截覆盖。
 
 ## Phase 2 — 实时预览与远程接管
 
