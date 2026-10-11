@@ -12,6 +12,8 @@ Phase 1.6 的首个完整切片是浏览器 capability，而不是决策循环�
 
 性能基线：[B15.5 修正](2026-10-05-b155-omp-session-latency-audit.md) 为浏览器工作流中的 219 次 eval 和 3,057 个内部 status event，不是 653 次 UI 调用；[逐目标重建](../evidence/phase1.6-a20-original-objectives.json) 区分 201 个携带 browser event 的轮次和 18 次无 event 的 eval。平均 TTFT 约 14.9 s；历史墙钟余量并非单独测量的人工等待。50–80 目标尚未验证。最初 [A20 诊断](../evidence/phase1.6-a20-benchmark.md) 为 INCONCLUSIVE；随后[匹配实测](../evidence/phase1.6-a20-matched-result.md) 因必要 contenteditable input 不可执行、仅完成 2/7 leaf 而 FAIL。不冻结或重设计契约。
 
+修复后检查点：`893fbb7` 恢复普通 contenteditable/custom-trigger 能力。[未改变预注册工作负载的最终复测](../evidence/phase1.6-a20-final-result.md) 完成 7/7 matched 目标，45 个 caller turns / 45 次 browser calls，对照历史 115 次 eval；但 A20 仍 **FAIL / NOT_READY_TO_FREEZE**：输入的 contenteditable 内容出现在 `text_excerpt`，违反 §4 输出排除规则。本测量任务仅记录缺陷，不修复、不放宽排除规则；Phase 1.6 仍 NOT_FROZEN。
+
 ## 2. BrowserSite v1 与 Policy selector
 
 **BrowserSite 是 CodeBridge 的授权分组，不是 cookie scope、origin 或网络沙箱。** 规范 key 为 `(scheme, authority_host, effective_port)`，序列化为 `scheme://authority_host:port`（IPv6 加方括号）。这显式细化 d644946 的 DRAFT scheme/domain 分组，保留端口。grant 覆盖该 scheme/port 下归入 `authority_host` 的全部子域，而不只是输入 host。审批 UI 必须呈现这个范围。这个范围是真实的：PSL 未按租户拆分的 identity provider 或 SaaS registrable domain 是一个 BrowserSite，grant 会覆盖其下所有服务与租户。v1 没有更窄的 host selector；未来的 exact-host selector 是增量的 selector version，不改变 v1 grant。
@@ -278,7 +280,7 @@ MCP 切换删除 read_text/body.innerText/title echo 路径，browser_navigate �
 | A17 | page permission prompt、headed TCC、两种模式下的 Keychain 与 Local Network prompt、file chooser/download、foreground app | F2 成立；无 background 发起的 OS prompt；background 不 activate；只有 local Open Login 创建 window |
 | A18 | action 与 idle navigation 中 deny/revoke/once/session/project/always | 每次准入只消费一次；正确 scope check；撤销后缀不 dispatch |
 | A19 | effect 前后 Journal failure 与 daemon restart | 准入失败前无 effects；started 变 unknown；event/error 无 token/page/value |
-| A20 | B15.5 形态 workflow，使用/不使用外部 worker | **FAIL（2026-10-11 匹配实测）：**仅完成 2/7 matched leaf；不能执行普通 contenteditable input。不冻结；保留最初 INCONCLUSIVE 诊断。worker 不复测，也不是阻塞原因；证据见 §1。 |
+| A20 | B15.5 形态 workflow，使用/不使用外部 worker | **FAIL（修复后最终复测）：**7/7 业务目标完成；45 次 browser calls 对照历史 115 次 eval，wrong-target effects 为 0。P21 contenteditable 内容进入 `text_excerpt`，违反 §4，阻止冻结。保留最初 INCONCLUSIVE 与修复前 2/7 FAIL。worker 不复测；证据见 §1。 |
 | S01 | real CDP pipe 的 302→307 redirect fixture 与 popup | **实测 spike：**拒绝 endpoint 零请求、无 gate 标题泄露、error page 替换旧文档；证据见 §3.3 |
 
 ### Slice 5 原生窗口验收

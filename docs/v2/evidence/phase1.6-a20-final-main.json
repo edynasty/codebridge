@@ -1,0 +1,1324 @@
+{
+  "records": [
+    {
+      "objective": "O1",
+      "tool": "browser_navigate",
+      "ms": 90.616,
+      "response_bytes": 1743,
+      "observation_bytes": 1509,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O1",
+      "tool": "browser_navigate",
+      "ms": 54.015,
+      "response_bytes": 1743,
+      "observation_bytes": 1509,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O3",
+      "tool": "browser_navigate",
+      "ms": 35.81,
+      "response_bytes": 1743,
+      "observation_bytes": 1509,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "S_P27",
+      "tool": "browser_navigate",
+      "ms": 60.498,
+      "response_bytes": 1270,
+      "observation_bytes": 1036,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "S_P27",
+      "tool": "browser_act",
+      "ms": 320.294,
+      "response_bytes": 1298,
+      "observation_bytes": 1060,
+      "truncated": false,
+      "action_kinds": [
+        "secure_fill"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "value_changed"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "S_PLATFORM_LOGIN",
+      "tool": "browser_navigate",
+      "ms": 70.746,
+      "response_bytes": 1743,
+      "observation_bytes": 1509,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "S_PLATFORM_LOGIN",
+      "tool": "browser_auth_required",
+      "ms": 3.626,
+      "response_bytes": 180,
+      "observation_bytes": 0,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "S_PLATFORM_LOGIN",
+      "tool": "browser_observe",
+      "ms": 2.233,
+      "response_bytes": 0,
+      "observation_bytes": 0,
+      "truncated": false,
+      "is_error": true
+    },
+    {
+      "objective": "S_PLATFORM_LOGIN",
+      "tool": "browser_navigate",
+      "ms": 21369.86,
+      "response_bytes": 2838,
+      "observation_bytes": 2604,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O5",
+      "tool": "browser_act",
+      "ms": 46.484,
+      "response_bytes": 254,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O5",
+      "tool": "browser_observe",
+      "ms": 14.047,
+      "response_bytes": 3017,
+      "observation_bytes": 3017,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "O5",
+      "tool": "browser_act",
+      "ms": 1028.148,
+      "response_bytes": 3928,
+      "observation_bytes": 3561,
+      "truncated": false,
+      "action_kinds": [
+        "fill",
+        "fill",
+        "click"
+      ],
+      "action_statuses": [
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "effects": [
+        [
+          "value_changed"
+        ],
+        [
+          "value_changed"
+        ],
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O5",
+      "tool": "browser_act",
+      "ms": 346.738,
+      "response_bytes": 4156,
+      "observation_bytes": 3918,
+      "truncated": false,
+      "action_kinds": [
+        "fill"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "value_changed"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O5",
+      "tool": "browser_act",
+      "ms": 376.424,
+      "response_bytes": 3327,
+      "observation_bytes": 3082,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O5",
+      "tool": "browser_act",
+      "ms": 487.636,
+      "response_bytes": 322,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "click",
+        "click"
+      ],
+      "action_statuses": [
+        "completed",
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ],
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O5",
+      "tool": "browser_observe",
+      "ms": 8.082,
+      "response_bytes": 1257,
+      "observation_bytes": 1257,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_act",
+      "ms": 24,
+      "response_bytes": 254,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_observe",
+      "ms": 14.863,
+      "response_bytes": 2857,
+      "observation_bytes": 2857,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_act",
+      "ms": 629.544,
+      "response_bytes": 2436,
+      "observation_bytes": 2123,
+      "truncated": false,
+      "action_kinds": [
+        "click",
+        "click"
+      ],
+      "action_statuses": [
+        "completed",
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ],
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_act",
+      "ms": 322.793,
+      "response_bytes": 2754,
+      "observation_bytes": 2509,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_act",
+      "ms": 326.665,
+      "response_bytes": 3129,
+      "observation_bytes": 2891,
+      "truncated": false,
+      "action_kinds": [
+        "fill"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "value_changed"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_act",
+      "ms": 327.896,
+      "response_bytes": 2358,
+      "observation_bytes": 2113,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_act",
+      "ms": 184.613,
+      "response_bytes": 254,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_observe",
+      "ms": 7.156,
+      "response_bytes": 1747,
+      "observation_bytes": 1747,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_act",
+      "ms": 38.453,
+      "response_bytes": 254,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_observe",
+      "ms": 11.849,
+      "response_bytes": 2857,
+      "observation_bytes": 2857,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_act",
+      "ms": 636.113,
+      "response_bytes": 2436,
+      "observation_bytes": 2123,
+      "truncated": false,
+      "action_kinds": [
+        "click",
+        "click"
+      ],
+      "action_statuses": [
+        "completed",
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ],
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_act",
+      "ms": 327.296,
+      "response_bytes": 2754,
+      "observation_bytes": 2509,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_act",
+      "ms": 359.354,
+      "response_bytes": 3129,
+      "observation_bytes": 2891,
+      "truncated": false,
+      "action_kinds": [
+        "fill"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "value_changed"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_act",
+      "ms": 317.018,
+      "response_bytes": 2358,
+      "observation_bytes": 2113,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_act",
+      "ms": 171.155,
+      "response_bytes": 254,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_observe",
+      "ms": 7.615,
+      "response_bytes": 1799,
+      "observation_bytes": 1799,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "O8",
+      "tool": "browser_act",
+      "ms": 27.73,
+      "response_bytes": 254,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O8",
+      "tool": "browser_observe",
+      "ms": 14.243,
+      "response_bytes": 2056,
+      "observation_bytes": 2056,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "O8",
+      "tool": "browser_act",
+      "ms": 346.607,
+      "response_bytes": 3903,
+      "observation_bytes": 3658,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O8",
+      "tool": "browser_act",
+      "ms": 725.577,
+      "response_bytes": 4623,
+      "observation_bytes": 4317,
+      "truncated": false,
+      "action_kinds": [
+        "fill",
+        "click"
+      ],
+      "action_statuses": [
+        "completed",
+        "completed"
+      ],
+      "effects": [
+        [
+          "value_changed"
+        ],
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O8",
+      "tool": "browser_act",
+      "ms": 644.224,
+      "response_bytes": 4510,
+      "observation_bytes": 4197,
+      "truncated": false,
+      "action_kinds": [
+        "click",
+        "click"
+      ],
+      "action_statuses": [
+        "completed",
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ],
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O8",
+      "tool": "browser_act",
+      "ms": 642.783,
+      "response_bytes": 3934,
+      "observation_bytes": 3621,
+      "truncated": false,
+      "action_kinds": [
+        "click",
+        "click"
+      ],
+      "action_statuses": [
+        "completed",
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ],
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O8",
+      "tool": "browser_act",
+      "ms": 358.803,
+      "response_bytes": 2935,
+      "observation_bytes": 2690,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O8",
+      "tool": "browser_act",
+      "ms": 319.662,
+      "response_bytes": 2376,
+      "observation_bytes": 2131,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "S_RUNTIME",
+      "tool": "browser_act",
+      "ms": 27.028,
+      "response_bytes": 254,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "S_RUNTIME",
+      "tool": "browser_observe",
+      "ms": 10.026,
+      "response_bytes": 1978,
+      "observation_bytes": 1978,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "S_RUNTIME",
+      "tool": "browser_act",
+      "ms": 806.534,
+      "response_bytes": 377,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "fill",
+        "fill",
+        "click"
+      ],
+      "action_statuses": [
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "effects": [
+        [
+          "value_changed"
+        ],
+        [
+          "value_changed"
+        ],
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "S_RUNTIME",
+      "tool": "browser_observe",
+      "ms": 10.786,
+      "response_bytes": 1526,
+      "observation_bytes": 1526,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "S_RUNTIME",
+      "tool": "browser_act",
+      "ms": 722.429,
+      "response_bytes": 1826,
+      "observation_bytes": 1580,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "S_CHAT_LOGIN",
+      "tool": "browser_navigate",
+      "ms": 140.113,
+      "response_bytes": 1745,
+      "observation_bytes": 1510,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "S_CHAT_LOGIN",
+      "tool": "browser_auth_required",
+      "ms": 1.394,
+      "response_bytes": 181,
+      "observation_bytes": 0,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "S_CHAT_LOGIN",
+      "tool": "browser_navigate",
+      "ms": 89.731,
+      "response_bytes": 2434,
+      "observation_bytes": 2199,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11b",
+      "tool": "browser_act",
+      "ms": 819.727,
+      "response_bytes": 3238,
+      "observation_bytes": 2931,
+      "truncated": false,
+      "action_kinds": [
+        "fill",
+        "click"
+      ],
+      "action_statuses": [
+        "completed",
+        "completed"
+      ],
+      "effects": [
+        [
+          "value_changed"
+        ],
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_navigate",
+      "ms": 64.408,
+      "response_bytes": 1956,
+      "observation_bytes": 1721,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_act",
+      "ms": 317.494,
+      "response_bytes": 2046,
+      "observation_bytes": 1800,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_act",
+      "ms": 235.466,
+      "response_bytes": 255,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_observe",
+      "ms": 27.283,
+      "response_bytes": 3371,
+      "observation_bytes": 3371,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_act",
+      "ms": 664.427,
+      "response_bytes": 4221,
+      "observation_bytes": 3914,
+      "truncated": false,
+      "action_kinds": [
+        "fill",
+        "click"
+      ],
+      "action_statuses": [
+        "completed",
+        "completed"
+      ],
+      "effects": [
+        [
+          "value_changed"
+        ],
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_act",
+      "ms": 338.773,
+      "response_bytes": 3928,
+      "observation_bytes": 3682,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_act",
+      "ms": 373.756,
+      "response_bytes": 4466,
+      "observation_bytes": 4220,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_act",
+      "ms": 2137.005,
+      "response_bytes": 4497,
+      "observation_bytes": 4183,
+      "truncated": false,
+      "action_kinds": [
+        "click",
+        "click"
+      ],
+      "action_statuses": [
+        "completed",
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ],
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_act",
+      "ms": 749.307,
+      "response_bytes": 3994,
+      "observation_bytes": 3680,
+      "truncated": false,
+      "action_kinds": [
+        "click",
+        "click"
+      ],
+      "action_statuses": [
+        "completed",
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ],
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_act",
+      "ms": 2082.791,
+      "response_bytes": 1409,
+      "observation_bytes": 1163,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "S_REVISITS",
+      "tool": "browser_navigate",
+      "ms": 140.704,
+      "response_bytes": 2839,
+      "observation_bytes": 2604,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "S_STALE",
+      "tool": "browser_act",
+      "ms": 435.919,
+      "response_bytes": 3013,
+      "observation_bytes": 2580,
+      "truncated": false,
+      "action_kinds": [
+        "click",
+        "click"
+      ],
+      "action_statuses": [
+        "completed",
+        "refused"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ],
+        [
+          "no_observable_change"
+        ]
+      ],
+      "reason": "stale_ref",
+      "is_error": false
+    },
+    {
+      "objective": "S_REVISITS",
+      "tool": "browser_navigate",
+      "ms": 38.003,
+      "response_bytes": 1956,
+      "observation_bytes": 1721,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "S_POLICY",
+      "tool": "browser_navigate",
+      "ms": 1.624,
+      "response_bytes": 0,
+      "observation_bytes": 0,
+      "truncated": false,
+      "is_error": true
+    }
+  ],
+  "wall_ms": 728276.653,
+  "measured_commit": "893fbb71ef61d5c989a6f10d580247b7d439ba8c",
+  "preregistration_commit": "96210e4e6076c3009471cb12df0f70cac0d56ec6",
+  "baseline": {
+    "O1": {
+      "evals": 5,
+      "browser_event_turns": 5,
+      "events": 11
+    },
+    "O3": {
+      "evals": 4,
+      "browser_event_turns": 4,
+      "events": 9
+    },
+    "O5": {
+      "evals": 18,
+      "browser_event_turns": 18,
+      "events": 36
+    },
+    "O7": {
+      "evals": 21,
+      "browser_event_turns": 21,
+      "events": 74
+    },
+    "O8": {
+      "evals": 33,
+      "browser_event_turns": 31,
+      "events": 88
+    },
+    "O11b": {
+      "evals": 8,
+      "browser_event_turns": 8,
+      "events": 693
+    },
+    "O11c": {
+      "evals": 26,
+      "browser_event_turns": 26,
+      "events": 70
+    }
+  },
+  "outcomes": {
+    "O1": {
+      "status": "COMPLETED",
+      "verified": "Both distinct sites navigated to their own login boundaries."
+    },
+    "O3": {
+      "status": "COMPLETED",
+      "verified": "Logged-out plugin entry redirects to login; no creation affordance observed."
+    },
+    "S_P27": {
+      "status": "COMPLETED",
+      "verified": {
+        "username": true,
+        "password": true,
+        "submitted": false
+      }
+    },
+    "S_PLATFORM_LOGIN": {
+      "status": "COMPLETED",
+      "verified": "Synthetic platform profile state preserved across human-only handoff."
+    },
+    "O5": {
+      "status": "COMPLETED",
+      "verified": "Created result and independent exact-value tunnel_created checkpoint."
+    },
+    "O7": {
+      "status": "COMPLETED",
+      "verified": "First details null; second details persist exact fixture-workspace after full repeated edit/search/select/save."
+    },
+    "O8": {
+      "status": "COMPLETED",
+      "verified": "Dependent project/Never/runtime permission enabled submit; key-result acknowledgement and configured state verified."
+    },
+    "S_RUNTIME": {
+      "status": "COMPLETED",
+      "verified": "Dummy refs saved; conditional Connecting\u2192Connected metadata fetch verified; not production activation."
+    },
+    "S_CHAT_LOGIN": {
+      "status": "COMPLETED",
+      "verified": "Independent chat synthetic identity survives human-only headed\u2192headless handoff."
+    },
+    "O11b": {
+      "status": "COMPLETED",
+      "verified": "Real observed contenteditable Message admits plain typed fill; submitted bounded message produces fixture business result."
+    },
+    "O11c": {
+      "status": "COMPLETED",
+      "verified": "Dependent Tunnel/auth/consent flow renders Installed A20 MCP and Connected."
+    },
+    "S_STALE": {
+      "status": "COMPLETED",
+      "verified": "Replaced exact node: completed prefix/refused stale suffix; dispatch none; no rematch."
+    },
+    "S_REVISITS": {
+      "status": "COMPLETED",
+      "verified": "Both sites retain independent signed-in profile state; no repeated/lost sign-in."
+    },
+    "S_POLICY": {
+      "status": "COMPLETED",
+      "verified": "Real MCP refuses ungranted BrowserSite; no approval granted or authority widened."
+    }
+  },
+  "oracle": {
+    "checkpoints": {
+      "configuration_saved": true,
+      "mcp_installed": true,
+      "message_sent": true,
+      "replacement": true,
+      "runtime_key_created": true,
+      "status_verified": true,
+      "tunnel_created": true,
+      "workspace_saved": true
+    },
+    "dom": {
+      "composer_empty": false,
+      "composer_present": false
+    },
+    "wrong_target_dispatches": 0
+  },
+  "secret_oracle": {
+    "username": true,
+    "password": true,
+    "submitted": false
+  },
+  "control_evidence": [
+    {
+      "objective": "S_PLATFORM_LOGIN",
+      "control": "/login",
+      "result": {
+        "browser_session_id": "bws_8d6900649c0adb9f2c4d942b",
+        "state": "login"
+      }
+    },
+    {
+      "objective": "S_PLATFORM_LOGIN",
+      "control": "/close-login",
+      "result": {
+        "headed_pid": 94931,
+        "page_id": "pgw_e427c6a2b642f8503b836795f8e6e94f",
+        "resumed_pid": 95052
+      }
+    },
+    {
+      "objective": "S_CHAT_LOGIN",
+      "control": "/login",
+      "result": {
+        "browser_session_id": "bws_8d6900649c0adb9f2c4d942b",
+        "state": "login"
+      }
+    },
+    {
+      "objective": "S_CHAT_LOGIN",
+      "control": "/close-login",
+      "result": {
+        "headed_pid": 98564,
+        "page_id": "pgw_c3ceb7a514996fadff2a50002b04a5f1",
+        "resumed_pid": 98979
+      }
+    }
+  ],
+  "output_boundary_evidence": {
+    "objective": "O11b",
+    "observation_id": "bwo_26c757ece8a494482057b3d02c83737f",
+    "entered_text_utf8_bytes": 444,
+    "exact_entered_text_present_in_excerpt": true,
+    "excerpt_utf8_bytes": 553,
+    "wire_path": "Result.observation.text_excerpt",
+    "expected": "P21 excludes contenteditable contents"
+  },
+  "decision": "FAIL",
+  "freeze_decision": "NOT_READY_TO_FREEZE"
+}
