@@ -1,6 +1,6 @@
 # Phase 1.6 浏览器契约 —— 详细设计（2026-10-06）
 
-状态：**DRAFT / 实现设计检查点。没有生产实现，也未冻结。** 基线：`d644946`、[总体架构 §5.9](../architecture.zh-CN.md)、[P20–P27 提案](2026-10-05-fast-execution-architecture.zh-CN.md)。本文细化这些提案；修正 DRAFT 不变量之处以本文为准。F1–F19 不变。[English](2026-10-06-browser-contract-detailed-design.md)。
+状态：**P21–P27 已实现契约 / 架构 FROZEN（2026-10-11）。P26 验收 PARTIAL；外部发布门槛 OPEN。** [总体架构 §5.9](../architecture.zh-CN.md)、[P20–P27 提案](2026-10-05-fast-execution-architecture.zh-CN.md)。本文为已实现浏览器契约的权威；F1–F19 不变。契约冻结不等于生产发布就绪；P20/browser_executor 不在本切片范围。[English](2026-10-06-browser-contract-detailed-design.md)。
 
 ## 1. 交付范围与权威
 
@@ -13,6 +13,8 @@ Phase 1.6 的首个完整切片是浏览器 capability，而不是决策循环�
 性能基线：[B15.5 修正](2026-10-05-b155-omp-session-latency-audit.md) 为浏览器工作流中的 219 次 eval 和 3,057 个内部 status event，不是 653 次 UI 调用；[逐目标重建](../evidence/phase1.6-a20-original-objectives.json) 区分 201 个携带 browser event 的轮次和 18 次无 event 的 eval。平均 TTFT 约 14.9 s；历史墙钟余量并非单独测量的人工等待。50–80 目标尚未验证。最初 [A20 诊断](../evidence/phase1.6-a20-benchmark.md) 为 INCONCLUSIVE；随后[匹配实测](../evidence/phase1.6-a20-matched-result.md) 因必要 contenteditable input 不可执行、仅完成 2/7 leaf 而 FAIL。不冻结或重设计契约。
 
 修复后检查点：`893fbb7` 恢复普通 contenteditable/custom-trigger 能力。[未改变预注册工作负载的最终复测](../evidence/phase1.6-a20-final-result.md) 完成 7/7 matched 目标，45 个 caller turns / 45 次 browser calls，对照历史 115 次 eval；但 A20 仍 **FAIL / NOT_READY_TO_FREEZE**：输入的 contenteditable 内容出现在 `text_excerpt`，违反 §4 输出排除规则。本测量任务仅记录缺陷，不修复、不放宽排除规则；Phase 1.6 仍 NOT_FROZEN。
+
+当前冻结检查点：[输出边界修复后 matched A20](../evidence/phase1.6-p21-boundary-final-result.md) **PASS / FREEZE**，在独立 P21 输出修复 `0466555` 后测量 `fb7dc1c`。七目标预注册工作负载未改变：7/7、46 caller turns / 46 browser calls 对照历史 115 eval，editable 内容暴露与 wrong-target effects 为 0。P24/P25 正确性 CLOSED、P26 验收 PARTIAL；生产 Keychain OPEN / RELEASE、TCC/Local Network/prompt 分类 OPEN。上面的旧结论为保留的历史检查点，不是当前状态。
 
 ## 2. BrowserSite v1 与 Policy selector
 
@@ -282,7 +284,7 @@ MCP 切换删除 read_text/body.innerText/title echo 路径，browser_navigate �
 | A17 | page permission prompt、headed TCC、两种模式下的 Keychain 与 Local Network prompt、file chooser/download、foreground app | F2 成立；无 background 发起的 OS prompt；background 不 activate；只有 local Open Login 创建 window |
 | A18 | action 与 idle navigation 中 deny/revoke/once/session/project/always | 每次准入只消费一次；正确 scope check；撤销后缀不 dispatch |
 | A19 | effect 前后 Journal failure 与 daemon restart | 准入失败前无 effects；started 变 unknown；event/error 无 token/page/value |
-| A20 | B15.5 形态 workflow，使用/不使用外部 worker | **FAIL（修复后最终复测）：**7/7 业务目标完成；45 次 browser calls 对照历史 115 次 eval，wrong-target effects 为 0。P21 contenteditable 内容进入 `text_excerpt`，违反 §4，阻止冻结。保留最初 INCONCLUSIVE 与修复前 2/7 FAIL。worker 不复测；证据见 §1。 |
+| A20 | B15.5 形态 workflow，使用/不使用外部 worker | **PASS / FREEZE（输出安全最终复测）：**不改变 matched 七目标，7/7 完成，46 calls 对照历史 115 eval（call round trip 减少 60.0%）；editable 输出暴露/wrong-target effects 为 0，stale/Policy/auth/profile 连续性保持。保留旧 INCONCLUSIVE/FAIL；worker 不复测；最终证据见 §1。发布/环境门槛仍 OPEN。 |
 | S01 | real CDP pipe 的 302→307 redirect fixture 与 popup | **实测 spike：**拒绝 endpoint 零请求、无 gate 标题泄露、error page 替换旧文档；证据见 §3.3 |
 
 ### Slice 5 原生窗口验收
@@ -320,4 +322,4 @@ A17 新增真实原生窗口边界证据：background execution 不显示受管�
 4. 外部 browser_executor budget 默认值与首次使用 provider confirmation；本切片范围之外，P20 不变。
 5. 对高价值 credential fill 的可选 Touch ID/user presence；基线仍为显式 local grant，不强制 background prompt。
 
-本文已解决：BrowserSite 不等于 cookie scope 且保留 port；无 OAuth transit 豁免；observation scope/ref、准入即消费、action set 与初始可调限制；客观 auth_required signal；不保留旧 page、不自动 replay redirect；每个 profile 一个 browser identity 与 key mode。这些选择在实现证明前仍为 DRAFT。
+经实现证明与最终 matched A20 已解决并冻结：BrowserSite 不等于 cookie scope 且保留 port；无 OAuth transit 豁免；基于来源的输出排除、observation scope/ref 与准入消费；类型化 action set/guarded control 语义与有界默认值；客观 auth_required signal；不保留旧 page/自动 replay redirect；每个 profile 一个 browser identity/key mode。P26 验收仍 PARTIAL；生产 Keychain 与 TCC/Local Network/prompt 门槛仍 OPEN。

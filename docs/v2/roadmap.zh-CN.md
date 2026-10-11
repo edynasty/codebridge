@@ -156,23 +156,23 @@ Phase 1 退出评审：对照第一方 ChatGPT Computer Use 重新检查定位�
 
 > Agent 可以通过 daemon、使用其独立受管 profile 在后台 headless 浏览，同时同一 Run 上的 ComputerSession 仍遵守全部 Phase 1 安全规则 —— 一个 Run、一份 Journal、一套 Policy、两个 channel。
 
-## Phase 1.6 — 浏览器快速执行与持久受管身份（**DRAFT，先评审架构**）
+## Phase 1.6 — 浏览器快速执行与持久受管身份（**契约 FROZEN；发布门槛仍 OPEN**）
 
-目标：减少常规浏览器工作中的 Main Agent round trip，消除重复登录并复用已保存的凭证；不在 daemon 内放模型、不引入第二 runtime、不削弱 Policy。基线：[B15.5 延迟审计](reviews/2026-10-05-b155-omp-session-latency-audit.md)。提案：[P20–P27](reviews/2026-10-05-fast-execution-architecture.zh-CN.md)（2026-10-06 修订；daemon 内的 Fast Execution Plane 已撤回）。提案评审前不进入实现。
+已交付目标：减少常规 Main Agent 浏览器 round trip、维持受管身份连续性、复用获准凭证；不在 daemon 放模型、不引入第二 runtime、不削弱 Policy。[修正的 B15.5 基线](reviews/2026-10-05-b155-omp-session-latency-audit.md) 与[输出安全的最终 matched A20](evidence/phase1.6-p21-boundary-final-result.md) 支持架构冻结。已撤回的 Fast Execution Plane 不恢复；P20/browser_executor 仍属于 Phase 3，不在本次冻结范围。
 
-详细检查点：[2026-10-06 浏览器契约](reviews/2026-10-06-browser-contract-detailed-design.zh-CN.md)。schema、transition、migration 与 A01–A20 验收均为 DRAFT；隔离 CDP 导航 spike 不是生产验收。
+契约权威：[2026-10-06 浏览器契约](reviews/2026-10-06-browser-contract-detailed-design.zh-CN.md)。P21–P27 已实现契约/架构 FROZEN；P24/P25 正确性 CLOSED，P26 验收 PARTIAL。生产 Keychain 与 TCC/Local Network/prompt 发布/环境证明仍 OPEN；冻结不代表可生产发布。
 
-提案范围：
+冻结范围：
 
-- [ ] 紧凑、可限定范围的 `observe`，目标 ref 绑定到 observation；不返回原始 HTML，默认不截图；密码值绝不进入 observation（P21、P24）。
-- [ ] 类型化、引用目标的 F7 式批量：逐动作复核、mismatch/transition 即停止，融合机械步骤/有界 wait，completed/refused/unknown/skipped effects；只有 output/state gate 允许时附 fresh observation，否则 observation_unavailable（P22）。
-- [ ] 临时 cleanup、显式本地 named profile lifecycle、一个 nonterminal owner；Policy v2 (profile, BrowserSite)，规范 scheme/PSL-host/port，无 named wildcard；request-stage Document 拦截、暂停 popup/frame attachment、独立 output isolation；不保证保留旧 page/rollback/network sandbox；第三方 cookie deny 单独验证（P23）。
+- [x] P21 FROZEN：紧凑、可限定范围的 observation 与精确 observation-bound ref；excerpt/name/context 基于来源排除 editable 内容，无原始 HTML、默认截图、输入或密码值。
+- [x] P22 FROZEN：类型化目标引用 batch，逐动作 identity/eligibility/origin/Policy 复核，stale/transition 即停止；guarded native/contenteditable fill 与 observed custom combobox flow；显式不确定 effects，不接受 caller selector/JS/坐标。
+- [x] P23 FROZEN：临时/named profile lifecycle、一个 nonterminal owner、规范 BrowserSite Policy、request 拦截加独立 output gate；无 named wildcard、network-sandbox/rollback 保证。
 - [x] P24 Slice 5 正确性 CLOSED：`auth_required`/`login`、local_ui Open Login 在同一 profile 交接、login/starting 期间关闭 caller access、正常 close 经 headless blank 初始化与新 epoch/正常 Policy gate 恢复。真实合格 Chromium 证明 cookie 连续性、进程互斥及原生 headed 窗口（A16 PASS）；见[设计验收证据](reviews/2026-10-06-browser-contract-detailed-design.zh-CN.md#slice-5-原生窗口验收)。生产 Keychain 证明仍为 OPEN RELEASE gate。
 - [x] 凭证 vault（P27）实现：store v5 元数据、install-id Keychain 命名空间、本地凭证 IPC、带精确 origin 祖先检查与 isolated-world guard 的 `secure_fill`、已知密钥遮蔽。Slice 4 正确性在 `996c97a` 关闭（实现门槛与合并门槛 CLOSED，可以合并）。生产签名的外部 codebridged Keychain 证明是发布门槛，不是合并阻塞：在 Developer ID Application 身份经 `build-app.sh` / `DaemonInstaller` 构建并安装当前 Slice 4 daemon、且该进程在 LaunchAgent 重启后对隔离条目完成静默读/改/删之前，它保持 OPEN。Apple Development 签名不是该证明。
 - [ ] Spike：headed 受管浏览器的 TCC 归属，所有受管 profile 浏览器拒绝页面权限请求，两种 launch mode 都不产生 background Keychain/Local Network prompt，每个 profile 一个 browser identity 与 OSCrypt key mode 以使 headed login cookie 在 headless 重启后仍可用，以及生产签名 daemon 的 Keychain 访问（P26、P27、F2）。
-- [x] P25 Slice 5 正确性 CLOSED：仅验收用 CoreGraphics 按 PID 枚举，证明 background navigate/observe/act 无屏上原生窗口、显式 local Open Login 有一个、正常 close 后消失、headless resume 后仍无窗口。不授予 Accessibility，不使用 AX/UI scripting/图像捕获；证明受管浏览器窗口边界，不声称通用 macOS 焦点保证。P26 仍为 PARTIAL；TCC/Local Network/prompt 分类仍 OPEN。A20 是独立任务，P21–P27 尚未冻结。
-- [ ] 以 B15.5 形态的 benchmark 作为冻结门槛：每个逻辑浏览器步骤的 Main Agent 轮数、每个 Main Agent 轮次的浏览器动作数、observation 大小、因陈旧而停止的比率、错误目标动作、重复或丢失的登录、人工等待事件；通过绑定 DeepSeek v4.1 Flash、thinking off 的调用方 subagent 提前测量 executor 延迟。
-- 修复后最终 A20 检查点（2026-10-11）：**FAIL / NOT_READY_TO_FREEZE**。[未改变预注册工作负载的复测](evidence/phase1.6-a20-final-result.md)：7/7 业务目标完成，45 个 matched semantic caller turns / 45 次 browser calls，对照原始 115 次 eval；wrong-target effects 为 0。新实测 P21 输出边界缺陷阻止冻结：输入的 contenteditable 文本被 `text_excerpt` 回显，违反契约排除规则。本测量任务不修复、不 tuning。P21–P27 尚未冻结；P24/P25 CLOSED、P26 PARTIAL；生产 Keychain RELEASE 证明及 TCC/Local Network/prompt 分类 OPEN。
+- [x] P25 FROZEN / Slice 5 正确性 CLOSED：仅验收用 CoreGraphics 按 PID 证明 background navigate/observe/act 无屏上原生窗口、显式 local Open Login 有一个、正常 close 移除、headless resume 后为零。不新增 Accessibility、不使用 AX/UI scripting/图像捕获、不声称通用 macOS 焦点保证。P26 仍 PARTIAL，外部门槛 OPEN。
+- [x] A20 PASS / FREEZE（2026-10-11）：[输出边界修复后最终 matched 复测](evidence/phase1.6-p21-boundary-final-result.md)，7/7 完成，46 个 semantic caller turns / 46 次 browser calls，对照历史 115 次 eval（call round trip 减少 60.0%）；editable 内容暴露与 wrong-target effects 均为 0。P21/P22/P23/P24/P25/P27 契约及 P26 架构 FROZEN；P26 验收 PARTIAL，生产 Keychain OPEN / RELEASE，TCC/Local Network/prompt 分类 OPEN。未复测可选 worker，未进入 Phase 2/3。
+- 历史 control 修复后 A20：[7/7、45-call FAIL](evidence/phase1.6-a20-final-result.md) 因 P21 输出泄漏而保留。独立输出修复 `0466555` 与真实运行发现的 resumed PID 修复 `fb7dc1c` 在最终安全有效复测前提交；不覆盖旧 benchmark 记录。
 - 修复前 A20 匹配检查点（2026-10-11）：**FAIL**，完成 2/7，普通 contenteditable/custom-trigger 动作不可用。[原始结果](evidence/phase1.6-a20-matched-result.md) 保留；`893fbb7` 的[control-completeness 修复](evidence/phase1.6-control-completeness.md) 已使这些控件可执行。下面较早诊断仍作为历史证据保留。
 - A20 实测检查点（2026-10-11）：**INCONCLUSIVE / NOT_READY_TO_FREEZE**。[证据](evidence/phase1.6-a20-benchmark.md)：本地 Main Agent 诊断 39 turns，外部 worker 未完成；修正后的 B15.5 为 219 次 browser-driving 调用，不是 653。不声称匹配工作流性能结论。P24/P25 Slice 5 正确性仍 CLOSED；P26 PARTIAL、release gates OPEN。P21–P27 保持 implemented/DRAFT，尚未冻结。
 

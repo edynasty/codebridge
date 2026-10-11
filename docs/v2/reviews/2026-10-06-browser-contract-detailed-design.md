@@ -1,6 +1,6 @@
 # Phase 1.6 Browser Contract — Detailed Design (2026-10-06)
 
-Status: **DRAFT / IMPLEMENTATION DESIGN CHECKPOINT. No production implementation or freeze.** Baseline: `d644946`, [Architecture §5.9](../architecture.md), [P20–P27 proposal](2026-10-05-fast-execution-architecture.md). This document specializes those proposals; where it corrects a DRAFT invariant, this text takes precedence. F1–F19 remain unchanged. [中文](2026-10-06-browser-contract-detailed-design.zh-CN.md).
+Status: **P21–P27 IMPLEMENTED CONTRACT / ARCHITECTURE FROZEN (2026-10-11). P26 acceptance PARTIAL; external release gates OPEN.** [Architecture §5.9](../architecture.md), [P20–P27 proposal](2026-10-05-fast-execution-architecture.md). This document is the implemented browser-contract authority; F1–F19 remain unchanged. Contract freeze is not production release readiness. P20/browser_executor remains outside this slice. [中文](2026-10-06-browser-contract-detailed-design.zh-CN.md).
 
 ## 1. Deliverable and authority
 
@@ -13,6 +13,8 @@ Repository facts: the pipe reader discards events (`internal/daemon/browserengin
 Performance baseline: [B15.5 correction](2026-10-05-b155-omp-session-latency-audit.md) identifies 219 evals in the browser workstream and 3,057 internal status events, not 653 UI calls; the [per-objective reconstruction](../evidence/phase1.6-a20-original-objectives.json) separates 201 event-carrying turns from 18 eventless evals. Mean TTFT was about 14.9 s; historical wall residuals are not isolated human wait. The 50–80 target remains unvalidated. Initial [A20 diagnostic](../evidence/phase1.6-a20-benchmark.md) was INCONCLUSIVE; the subsequent [matched run](../evidence/phase1.6-a20-matched-result.md) is FAIL because required contenteditable input is unavailable, with only 2/7 leaves completed. No freeze or contract redesign follows.
 
 Post-repair checkpoint: `893fbb7` restores ordinary contenteditable/custom-trigger capability. The [final unchanged preregistered rerun](../evidence/phase1.6-a20-final-result.md) completes 7/7 matched objectives in 45 caller turns / 45 browser calls versus 115 historical eval calls, but A20 remains **FAIL / NOT_READY_TO_FREEZE**: entered contenteditable contents appear in `text_excerpt`, violating §4's output exclusion. This measurement pass records the defect without fixing it or weakening the exclusion; Phase 1.6 remains NOT_FROZEN.
+
+Current freeze checkpoint: [output-boundary-corrected matched A20](../evidence/phase1.6-p21-boundary-final-result.md) **PASS / FREEZE**, measured on `fb7dc1c` after dedicated P21 output repair `0466555`. Unchanged seven-objective workload: 7/7, 46 caller turns / 46 browser calls versus 115 historical eval calls, editable-content exposures and wrong-target effects 0. P24/P25 correctness CLOSED; P26 acceptance PARTIAL; production Keychain OPEN / RELEASE and TCC/Local Network/prompt classification OPEN. Earlier statements above are preserved historical checkpoints, not current status.
 
 ## 2. BrowserSite v1 and Policy selectors
 
@@ -282,7 +284,7 @@ All rows are **required future implementation acceptance unless marked observed 
 | A17 | page permission prompts, headed TCC, Keychain and Local Network prompts in both modes, file chooser/download, foreground app | F2 holds; no background-initiated OS prompt; background never activates; only local Open Login creates window |
 | A18 | deny/revoke/once/session/project/always across actions and idle navigation | consumed once per admission; correct scope checks; revoked suffix never dispatches |
 | A19 | Journal failure before/after effects and daemon restart | no effects before failed admission; started becomes unknown; no token/page/value in event/error |
-| A20 | B15.5-shaped workflow with/without external worker | **FAIL (post-repair final rerun):** 7/7 business objectives complete; 45 browser calls versus 115 historical eval calls, wrong-target effects 0. P21 contenteditable contents leak into `text_excerpt` contrary to §4, blocking freeze. Initial INCONCLUSIVE and pre-repair 2/7 FAIL are preserved. Worker not rerun; evidence linked §1. |
+| A20 | B15.5-shaped workflow with/without external worker | **PASS / FREEZE (output-safe final rerun):** unchanged 7/7 matched objectives, 46 calls versus 115 historical eval calls (60.0% fewer call round trips); editable-output exposures/wrong-target effects 0, stale/Policy/auth/profile continuity intact. Prior INCONCLUSIVE/FAIL records preserved. Worker not rerun; final evidence linked §1. Release/environment gates remain OPEN. |
 | S01 | 302→307 redirected fixture and popup over real CDP pipe | **Observed spike:** zero denied endpoint requests, ungated title exposed, error page replaced old document; evidence linked §3.3 |
 
 ### Slice 5 native-window acceptance
@@ -320,4 +322,4 @@ Numeric limits are tunable defaults, tuned from A20 measurements (stale_ref by c
 4. External browser_executor budget defaults and first-use provider confirmation; outside this slice, unchanged from P20.
 5. Optional Touch ID/user presence for high-value credential fills; baseline remains explicit local grants, no mandatory background prompt.
 
-Resolved here: BrowserSite differs from cookie scope and retains port; no OAuth transit exception; observation scopes/refs, consumption on admission, action set and initial tunable bounds; objective auth_required signals; no old-page preservation or automatic redirect replay; one browser identity and key mode per profile. DRAFT status is retained for these choices until implementation proof.
+Resolved and frozen by implementation proof and final matched A20: BrowserSite differs from cookie scope and retains port; no OAuth transit exception; source-bound output exclusion, observation scopes/refs and consumption; typed action set/guarded control semantics and bounded defaults; objective auth_required signals; no old-page preservation/automatic redirect replay; one browser identity/key mode per profile. P26 acceptance remains PARTIAL; production Keychain and TCC/Local Network/prompt gates remain OPEN.

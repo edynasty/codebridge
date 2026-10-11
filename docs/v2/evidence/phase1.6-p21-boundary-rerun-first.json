@@ -1,0 +1,2863 @@
+{
+  "measured_commit": "0466555",
+  "caller_trace": [
+    {
+      "number": 1,
+      "objective": "O1",
+      "tool": "browser_navigate",
+      "start": 1791698762.5618649,
+      "end": 1791698762.661201,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "navigated"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 1500
+    },
+    {
+      "number": 2,
+      "objective": "O1",
+      "tool": "browser_navigate",
+      "start": 1791698767.413823,
+      "end": 1791698767.4677918,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "navigated"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 1500
+    },
+    {
+      "number": 3,
+      "objective": "O3",
+      "tool": "browser_navigate",
+      "start": 1791698773.123683,
+      "end": 1791698773.1632352,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "navigated"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 1500
+    },
+    {
+      "number": 4,
+      "objective": "supp_secure_fill",
+      "tool": "browser_navigate",
+      "start": 1791698783.213284,
+      "end": 1791698783.283238,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "navigated"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 1036
+    },
+    {
+      "number": 5,
+      "objective": "supp_secure_fill",
+      "tool": "browser_act",
+      "start": 1791698791.4515111,
+      "end": 1791698791.776103,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "value_changed"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 1058
+    },
+    {
+      "number": 6,
+      "objective": "supp_platform_login",
+      "tool": "browser_navigate",
+      "start": 1791698805.9663181,
+      "end": 1791698806.020758,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "navigated"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 1500
+    },
+    {
+      "number": 7,
+      "objective": "supp_platform_login",
+      "tool": "browser_auth_required",
+      "start": 1791698811.582196,
+      "end": 1791698811.586143,
+      "input_exposure": false,
+      "error": null,
+      "actions": null,
+      "observation_bytes": 0
+    },
+    {
+      "number": 8,
+      "objective": "supp_login_open",
+      "tool": "/login",
+      "start": 1791698818.646469,
+      "end": 1791698819.7578182,
+      "result": {
+        "browser_session_id": "bws_62c740274bfad9001561b199",
+        "state": "login"
+      }
+    },
+    {
+      "number": 9,
+      "objective": "supp_platform_login",
+      "tool": "browser_observe",
+      "start": 1791698825.422108,
+      "end": 1791698825.428319,
+      "input_exposure": false,
+      "error": null,
+      "actions": null,
+      "observation_bytes": 0
+    },
+    {
+      "number": 10,
+      "objective": "supp_login_platform",
+      "tool": "/close-login",
+      "start": 1791698857.4245088,
+      "end": 1791698858.882516,
+      "result": {
+        "headed_pid": 28091,
+        "page_id": "pgw_90cf28132d04a5d6566092ea4352d10b",
+        "resumed_pid": 28317
+      }
+    },
+    {
+      "number": 11,
+      "objective": "O5",
+      "tool": "browser_navigate",
+      "start": 1791698865.984688,
+      "end": 1791698866.0380428,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "navigated"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 2444,
+      "response": null
+    },
+    {
+      "number": 12,
+      "objective": "O5",
+      "tool": "browser_act",
+      "start": 1791698873.155951,
+      "end": 1791698874.3096058,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "value_changed"
+          ],
+          "index": 0,
+          "status": "completed"
+        },
+        {
+          "effects": [
+            "value_changed"
+          ],
+          "index": 1,
+          "status": "completed"
+        },
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 2,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 3169,
+      "response": null
+    },
+    {
+      "number": 13,
+      "objective": "O5",
+      "tool": "browser_act",
+      "start": 1791698883.6402571,
+      "end": 1791698884.07625,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "value_changed"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 3747,
+      "response": null
+    },
+    {
+      "number": 14,
+      "objective": "O5",
+      "tool": "browser_act",
+      "start": 1791698892.824398,
+      "end": 1791698893.230651,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 2492,
+      "response": null
+    },
+    {
+      "number": 15,
+      "objective": "O5",
+      "tool": "browser_act",
+      "start": 1791698910.107203,
+      "end": 1791698910.699954,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 0,
+          "status": "completed"
+        },
+        {
+          "effects": [
+            "navigated"
+          ],
+          "index": 1,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 0,
+      "response": {
+        "actions": [
+          {
+            "effects": [
+              "no_observable_change"
+            ],
+            "index": 0,
+            "status": "completed"
+          },
+          {
+            "effects": [
+              "navigated"
+            ],
+            "index": 1,
+            "status": "completed"
+          }
+        ],
+        "browser_session_id": "bws_62c740274bfad9001561b199",
+        "journal_cursor": 45,
+        "observation_unavailable": "policy",
+        "operation_id": "bop_2896660660e2ed2855c376ae5283b8bd",
+        "state": "active",
+        "v": 1
+      }
+    },
+    {
+      "number": 16,
+      "objective": "O5",
+      "tool": "browser_observe",
+      "start": 1791698918.968947,
+      "end": 1791698918.991565,
+      "input_exposure": false,
+      "error": null,
+      "actions": null,
+      "observation_bytes": 1251,
+      "response": null
+    },
+    {
+      "number": 17,
+      "objective": "O7",
+      "tool": "browser_act",
+      "start": 1791698931.284042,
+      "end": 1791698937.762369,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "navigated"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 0,
+      "response": {
+        "actions": [
+          {
+            "effects": [
+              "navigated"
+            ],
+            "index": 0,
+            "status": "completed"
+          }
+        ],
+        "browser_session_id": "bws_62c740274bfad9001561b199",
+        "journal_cursor": 47,
+        "observation_unavailable": "policy",
+        "operation_id": "bop_1cf13e5752b9fc34a0aace4eba0bf0d8",
+        "state": "active",
+        "v": 1
+      }
+    },
+    {
+      "number": 18,
+      "objective": "O7",
+      "tool": "browser_observe",
+      "start": 1791698947.791213,
+      "end": 1791698952.801286,
+      "input_exposure": false,
+      "error": null,
+      "actions": null,
+      "observation_bytes": 529,
+      "response": null
+    },
+    {
+      "number": 19,
+      "objective": "O7",
+      "tool": "browser_observe",
+      "start": 1791698985.0006669,
+      "end": 1791698986.383899,
+      "input_exposure": false,
+      "error": null,
+      "actions": null,
+      "observation_bytes": 2388,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 20,
+      "objective": "O7",
+      "tool": "browser_act",
+      "start": 1791698997.17259,
+      "end": 1791699001.910978,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 0,
+          "status": "completed"
+        },
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 1,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 1910,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 21,
+      "objective": "O7",
+      "tool": "browser_act",
+      "start": 1791699010.714229,
+      "end": 1791699012.057176,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 2343,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 22,
+      "objective": "O7",
+      "tool": "browser_act",
+      "start": 1791699022.516955,
+      "end": 1791699025.800592,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "value_changed"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 2751,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 23,
+      "objective": "O7",
+      "tool": "browser_act",
+      "start": 1791699033.2220669,
+      "end": 1791699036.1801941,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 1894,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 24,
+      "objective": "O7",
+      "tool": "browser_act",
+      "start": 1791699043.323257,
+      "end": 1791699044.986412,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 1507,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 25,
+      "objective": "O7",
+      "tool": "browser_act",
+      "start": 1791699055.117104,
+      "end": 1791699055.167682,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "navigated"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 0,
+      "response": {
+        "actions": [
+          {
+            "effects": [
+              "navigated"
+            ],
+            "index": 0,
+            "status": "completed"
+          }
+        ],
+        "browser_session_id": "bws_62c740274bfad9001561b199",
+        "journal_cursor": 61,
+        "observation_unavailable": "policy",
+        "operation_id": "bop_85bb21286028e465d0c58e319603ee66",
+        "state": "active",
+        "v": 1
+      },
+      "omissions": null
+    },
+    {
+      "number": 26,
+      "objective": "O7",
+      "tool": "browser_observe",
+      "start": 1791699062.5590222,
+      "end": 1791699063.491445,
+      "input_exposure": false,
+      "error": null,
+      "actions": null,
+      "observation_bytes": 2388,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 27,
+      "objective": "O7",
+      "tool": "browser_act",
+      "start": 1791699069.09996,
+      "end": 1791699070.335702,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 0,
+          "status": "completed"
+        },
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 1,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 1910,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 28,
+      "objective": "O7",
+      "tool": "browser_act",
+      "start": 1791699079.643871,
+      "end": 1791699084.884305,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 2343,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 29,
+      "objective": "O7",
+      "tool": "browser_act",
+      "start": 1791699091.362591,
+      "end": 1791699091.7039099,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "value_changed"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 2751,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 30,
+      "objective": "O7",
+      "tool": "browser_act",
+      "start": 1791699097.791651,
+      "end": 1791699099.5790982,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 1894,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 31,
+      "objective": "O7",
+      "tool": "browser_act",
+      "start": 1791699108.358582,
+      "end": 1791699108.626132,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "navigated"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 0,
+      "response": {
+        "actions": [
+          {
+            "effects": [
+              "navigated"
+            ],
+            "index": 0,
+            "status": "completed"
+          }
+        ],
+        "browser_session_id": "bws_62c740274bfad9001561b199",
+        "journal_cursor": 73,
+        "observation_unavailable": "policy",
+        "operation_id": "bop_25a1a3b006703eb70d94429a622786d3",
+        "state": "active",
+        "v": 1
+      },
+      "omissions": null
+    },
+    {
+      "number": 32,
+      "objective": "O7",
+      "tool": "browser_observe",
+      "start": 1791699114.34496,
+      "end": 1791699114.8563998,
+      "input_exposure": false,
+      "error": null,
+      "actions": null,
+      "observation_bytes": 1559,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 33,
+      "objective": "O8",
+      "tool": "browser_act",
+      "start": 1791699122.1268952,
+      "end": 1791699123.08129,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "navigated"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 0,
+      "response": {
+        "actions": [
+          {
+            "effects": [
+              "navigated"
+            ],
+            "index": 0,
+            "status": "completed"
+          }
+        ],
+        "browser_session_id": "bws_62c740274bfad9001561b199",
+        "journal_cursor": 75,
+        "observation_unavailable": "policy",
+        "operation_id": "bop_6e20d276db4bd2dd67e393cf812b5d17",
+        "state": "active",
+        "v": 1
+      },
+      "omissions": null
+    },
+    {
+      "number": 34,
+      "objective": "O8",
+      "tool": "browser_observe",
+      "start": 1791699127.791553,
+      "end": 1791699127.803736,
+      "input_exposure": false,
+      "error": null,
+      "actions": null,
+      "observation_bytes": 1387,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 35,
+      "objective": "O8",
+      "tool": "browser_act",
+      "start": 1791699135.081544,
+      "end": 1791699135.9069529,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 3450,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 36,
+      "objective": "O8",
+      "tool": "browser_act",
+      "start": 1791699147.6246169,
+      "end": 1791699150.063402,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "value_changed"
+          ],
+          "index": 0,
+          "status": "completed"
+        },
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 1,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 4230,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 37,
+      "objective": "O8",
+      "tool": "browser_act",
+      "start": 1791699159.3729348,
+      "end": 1791699160.144982,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 0,
+          "status": "completed"
+        },
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 1,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 4022,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 38,
+      "objective": "O8",
+      "tool": "browser_act",
+      "start": 1791699166.088157,
+      "end": 1791699168.470182,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 0,
+          "status": "completed"
+        },
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 1,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 3302,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 39,
+      "objective": "O8",
+      "tool": "browser_act",
+      "start": 1791699177.535768,
+      "end": 1791699178.9106078,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 2342,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 40,
+      "objective": "O8",
+      "tool": "browser_act",
+      "start": 1791699184.819427,
+      "end": 1791699185.972657,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 1574,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 41,
+      "objective": "supp_runtime_status",
+      "tool": "browser_act",
+      "start": 1791699192.989666,
+      "end": 1791699193.237813,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "navigated"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 0,
+      "response": {
+        "actions": [
+          {
+            "effects": [
+              "navigated"
+            ],
+            "index": 0,
+            "status": "completed"
+          }
+        ],
+        "browser_session_id": "bws_62c740274bfad9001561b199",
+        "journal_cursor": 95,
+        "observation_unavailable": "policy",
+        "operation_id": "bop_a33357c30546c437b4f799036c0c905f",
+        "state": "active",
+        "v": 1
+      },
+      "omissions": null
+    },
+    {
+      "number": 42,
+      "objective": "supp_runtime_status",
+      "tool": "browser_observe",
+      "start": 1791699199.0117812,
+      "end": 1791699199.037205,
+      "input_exposure": false,
+      "error": null,
+      "actions": null,
+      "observation_bytes": 1972,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 43,
+      "objective": "supp_runtime_status",
+      "tool": "browser_act",
+      "start": 1791699207.68701,
+      "end": 1791699209.7999392,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "value_changed"
+          ],
+          "index": 0,
+          "status": "completed"
+        },
+        {
+          "effects": [
+            "value_changed"
+          ],
+          "index": 1,
+          "status": "completed"
+        },
+        {
+          "effects": [
+            "navigated"
+          ],
+          "index": 2,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 0,
+      "response": {
+        "actions": [
+          {
+            "effects": [
+              "value_changed"
+            ],
+            "index": 0,
+            "status": "completed"
+          },
+          {
+            "effects": [
+              "value_changed"
+            ],
+            "index": 1,
+            "status": "completed"
+          },
+          {
+            "effects": [
+              "navigated"
+            ],
+            "index": 2,
+            "status": "completed"
+          }
+        ],
+        "browser_session_id": "bws_62c740274bfad9001561b199",
+        "journal_cursor": 101,
+        "observation_unavailable": "policy",
+        "operation_id": "bop_4033b2219fbf46b760f77afd6716ddf0",
+        "state": "active",
+        "v": 1
+      },
+      "omissions": null
+    },
+    {
+      "number": 44,
+      "objective": "supp_runtime_status",
+      "tool": "browser_observe",
+      "start": 1791699218.110013,
+      "end": 1791699218.906713,
+      "input_exposure": false,
+      "error": null,
+      "actions": null,
+      "observation_bytes": 1525,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 45,
+      "objective": "supp_runtime_status",
+      "tool": "browser_act",
+      "start": 1791699224.151577,
+      "end": 1791699225.317482,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 1579,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 46,
+      "objective": "supp_chat_login",
+      "tool": "browser_act",
+      "start": 1791699232.502697,
+      "end": 1791699233.148109,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "navigated"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 0,
+      "response": {
+        "actions": [
+          {
+            "effects": [
+              "navigated"
+            ],
+            "index": 0,
+            "status": "completed"
+          }
+        ],
+        "browser_session_id": "bws_62c740274bfad9001561b199",
+        "journal_cursor": 105,
+        "observation_unavailable": "policy",
+        "operation_id": "bop_1d6f7bb67e22bda1ba648ab56b15da81",
+        "state": "active",
+        "v": 1
+      },
+      "omissions": null
+    },
+    {
+      "number": 47,
+      "objective": "supp_chat_login",
+      "tool": "browser_observe",
+      "start": 1791699238.1780381,
+      "end": 1791699238.8193028,
+      "input_exposure": false,
+      "error": null,
+      "actions": null,
+      "observation_bytes": 1252,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 48,
+      "objective": "supp_chat_login",
+      "tool": "browser_navigate",
+      "start": 1791699249.31961,
+      "end": 1791699249.438037,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "navigated"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 1501,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 49,
+      "objective": "supp_chat_login",
+      "tool": "browser_auth_required",
+      "start": 1791699254.601012,
+      "end": 1791699254.6061912,
+      "input_exposure": false,
+      "error": null,
+      "actions": null,
+      "observation_bytes": 0,
+      "response": {
+        "tool": "browser_auth_required",
+        "is_error": true,
+        "meta": {
+          "io.modelcontextprotocol/serverInfo": {
+            "name": "CodeBridge",
+            "version": "0.1.0-phase0"
+          }
+        },
+        "text": "computer invalid_state: invalid_params"
+      },
+      "omissions": null
+    },
+    {
+      "number": 50,
+      "objective": "supp_chat_login",
+      "tool": "browser_auth_required",
+      "start": 1791699275.4212852,
+      "end": 1791699275.427435,
+      "input_exposure": false,
+      "error": null,
+      "actions": null,
+      "observation_bytes": 0,
+      "response": {
+        "browser_session_id": "bws_62c740274bfad9001561b199",
+        "engine_live": true,
+        "journal_cursor": 109,
+        "pid": 27453,
+        "profile_id": "bpr_3c4b3af18735958e5bba448af16e3a2c",
+        "state": "auth_required"
+      },
+      "omissions": null
+    },
+    {
+      "number": 51,
+      "objective": "supp_chat_login",
+      "tool": "browser_observe",
+      "start": 1791699294.499685,
+      "end": 1791699294.506885,
+      "input_exposure": false,
+      "error": null,
+      "actions": null,
+      "observation_bytes": 0,
+      "response": {
+        "tool": "browser_observe",
+        "is_error": true,
+        "meta": {
+          "io.modelcontextprotocol/serverInfo": {
+            "name": "CodeBridge",
+            "version": "0.1.0-phase0"
+          }
+        },
+        "text": "computer invalid_state: auth_required"
+      },
+      "omissions": null
+    },
+    {
+      "number": 52,
+      "objective": "supp_login_open",
+      "tool": "/login",
+      "start": 1791699300.3999949,
+      "end": 1791699302.093643,
+      "result": {
+        "browser_session_id": "bws_62c740274bfad9001561b199",
+        "state": "login"
+      }
+    },
+    {
+      "number": 53,
+      "objective": "supp_login_chat",
+      "tool": "/close-login",
+      "start": 1791699307.5459409,
+      "end": 1791699308.953336,
+      "result": {
+        "headed_pid": 32618,
+        "page_id": "pgw_694a47b9cdd51f56db9fd16482688bbe",
+        "resumed_pid": 32676
+      }
+    },
+    {
+      "number": 54,
+      "objective": "O11b",
+      "tool": "browser_navigate",
+      "start": 1791699316.487846,
+      "end": 1791699318.2829509,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "navigated"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 1363,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 55,
+      "objective": "O11b",
+      "tool": "browser_act",
+      "start": 1791699324.0805068,
+      "end": 1791699327.1821802,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "value_changed"
+          ],
+          "index": 0,
+          "status": "completed"
+        },
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 1,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 2005,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 56,
+      "objective": "O11b",
+      "tool": "browser_observe",
+      "start": 1791699339.790394,
+      "end": 1791699339.8679209,
+      "input_exposure": false,
+      "error": null,
+      "actions": null,
+      "observation_bytes": 2005,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 57,
+      "objective": "O11c",
+      "tool": "browser_navigate",
+      "start": 1791699362.4553862,
+      "end": 1791699362.484857,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "navigated"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 1551,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 58,
+      "objective": "O11c",
+      "tool": "browser_act",
+      "start": 1791699368.160587,
+      "end": 1791699369.1713111,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 1805,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 59,
+      "objective": "O11c",
+      "tool": "browser_act",
+      "start": 1791699376.394531,
+      "end": 1791699376.5821068,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "navigated"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 0,
+      "response": {
+        "actions": [
+          {
+            "effects": [
+              "navigated"
+            ],
+            "index": 0,
+            "status": "completed"
+          }
+        ],
+        "browser_session_id": "bws_62c740274bfad9001561b199",
+        "journal_cursor": 126,
+        "observation_unavailable": "policy",
+        "operation_id": "bop_85decb9287bbd9fabf06f579443417b0",
+        "state": "active",
+        "v": 1
+      },
+      "omissions": null
+    },
+    {
+      "number": 60,
+      "objective": "O11c",
+      "tool": "browser_observe",
+      "start": 1791699382.9319758,
+      "end": 1791699383.756671,
+      "input_exposure": false,
+      "error": null,
+      "actions": null,
+      "observation_bytes": 2686,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 61,
+      "objective": "O11c",
+      "tool": "browser_act",
+      "start": 1791699391.701492,
+      "end": 1791699393.958385,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "value_changed"
+          ],
+          "index": 0,
+          "status": "completed"
+        },
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 1,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 3310,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 62,
+      "objective": "O11c",
+      "tool": "browser_act",
+      "start": 1791699401.617577,
+      "end": 1791699401.9943109,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 3112,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 63,
+      "objective": "O11c",
+      "tool": "browser_act",
+      "start": 1791699413.575661,
+      "end": 1791699413.9215832,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 3853,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 64,
+      "objective": "O11c",
+      "tool": "browser_act",
+      "start": 1791699421.0314398,
+      "end": 1791699424.116523,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 0,
+          "status": "completed"
+        },
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 1,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 3742,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 65,
+      "objective": "O11c",
+      "tool": "browser_act",
+      "start": 1791699429.860789,
+      "end": 1791699432.415787,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 0,
+          "status": "completed"
+        },
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 1,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 3078,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 66,
+      "objective": "O11c",
+      "tool": "browser_act",
+      "start": 1791699437.8643289,
+      "end": 1791699438.15786,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "navigated"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 0,
+      "response": {
+        "actions": [
+          {
+            "effects": [
+              "navigated"
+            ],
+            "index": 0,
+            "status": "completed"
+          }
+        ],
+        "browser_session_id": "bws_62c740274bfad9001561b199",
+        "journal_cursor": 144,
+        "observation_unavailable": "policy",
+        "operation_id": "bop_740028f0155f7310be7f9df44c3d7559",
+        "state": "active",
+        "v": 1
+      },
+      "omissions": null
+    },
+    {
+      "number": 67,
+      "objective": "O11c",
+      "tool": "browser_observe",
+      "start": 1791699442.809854,
+      "end": 1791699443.121035,
+      "input_exposure": false,
+      "error": null,
+      "actions": null,
+      "observation_bytes": 1157,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 68,
+      "objective": "supp_signed_in_stale",
+      "tool": "browser_navigate",
+      "start": 1791699453.116607,
+      "end": 1791699453.2041469,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "navigated"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 2636,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 69,
+      "objective": "supp_signed_in_stale",
+      "tool": "browser_act",
+      "start": 1791699461.185479,
+      "end": 1791699463.903579,
+      "input_exposure": false,
+      "error": {
+        "action_index": 1,
+        "category": "invalid_state",
+        "dispatch": "none",
+        "reason": "stale_ref",
+        "retry": "fresh_observation"
+      },
+      "actions": [
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 0,
+          "status": "completed"
+        },
+        {
+          "effects": [
+            "no_observable_change"
+          ],
+          "index": 1,
+          "status": "refused"
+        }
+      ],
+      "observation_bytes": 2612,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 70,
+      "objective": "supp_signed_in_revisit",
+      "tool": "browser_navigate",
+      "start": 1791699471.9756339,
+      "end": 1791699472.0350971,
+      "input_exposure": false,
+      "error": null,
+      "actions": [
+        {
+          "effects": [
+            "navigated"
+          ],
+          "index": 0,
+          "status": "completed"
+        }
+      ],
+      "observation_bytes": 1363,
+      "response": null,
+      "omissions": []
+    },
+    {
+      "number": 71,
+      "objective": "supp_policy",
+      "tool": "browser_navigate",
+      "start": 1791699480.735661,
+      "end": 1791699480.7418041,
+      "input_exposure": false,
+      "error": null,
+      "actions": null,
+      "observation_bytes": 0,
+      "response": {
+        "tool": "browser_navigate",
+        "is_error": true,
+        "meta": {
+          "io.modelcontextprotocol/serverInfo": {
+            "name": "CodeBridge",
+            "version": "0.1.0-phase0"
+          }
+        },
+        "text": "computer approval_required: site_not_granted"
+      },
+      "omissions": null
+    },
+    {
+      "number": 72,
+      "objective": "supp_status_metadata",
+      "tool": "browser_status",
+      "start": 1791699571.894356,
+      "end": 1791699571.901833,
+      "input_exposure": false,
+      "error": null,
+      "actions": null,
+      "observation_bytes": 0,
+      "response": {
+        "browser_session_id": "bws_62c740274bfad9001561b199",
+        "engine_live": true,
+        "page_ids": [
+          "pgw_694a47b9cdd51f56db9fd16482688bbe"
+        ],
+        "pid": 27453,
+        "profile_id": "bpr_3c4b3af18735958e5bba448af16e3a2c",
+        "state": "active"
+      },
+      "omissions": null
+    }
+  ],
+  "bridge": {
+    "records": [
+      {
+        "objective": "O1",
+        "tool": "browser_navigate",
+        "ms": 95.861,
+        "response_bytes": 1734,
+        "observation_bytes": 1500,
+        "truncated": false,
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "navigated"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O1",
+        "tool": "browser_navigate",
+        "ms": 51.287,
+        "response_bytes": 1734,
+        "observation_bytes": 1500,
+        "truncated": false,
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "navigated"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O3",
+        "tool": "browser_navigate",
+        "ms": 35.482,
+        "response_bytes": 1734,
+        "observation_bytes": 1500,
+        "truncated": false,
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "navigated"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "supp_secure_fill",
+        "tool": "browser_navigate",
+        "ms": 64.435,
+        "response_bytes": 1270,
+        "observation_bytes": 1036,
+        "truncated": false,
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "navigated"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "supp_secure_fill",
+        "tool": "browser_act",
+        "ms": 321.514,
+        "response_bytes": 1296,
+        "observation_bytes": 1058,
+        "truncated": false,
+        "action_kinds": [
+          "secure_fill"
+        ],
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "value_changed"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "supp_platform_login",
+        "tool": "browser_navigate",
+        "ms": 51.127,
+        "response_bytes": 1734,
+        "observation_bytes": 1500,
+        "truncated": false,
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "navigated"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "supp_platform_login",
+        "tool": "browser_auth_required",
+        "ms": 1.219,
+        "response_bytes": 0,
+        "observation_bytes": 0,
+        "truncated": false,
+        "is_error": true
+      },
+      {
+        "objective": "supp_platform_login",
+        "tool": "browser_observe",
+        "ms": 2.717,
+        "response_bytes": 0,
+        "observation_bytes": 0,
+        "truncated": false,
+        "is_error": true
+      },
+      {
+        "objective": "O5",
+        "tool": "browser_navigate",
+        "ms": 50.154,
+        "response_bytes": 2678,
+        "observation_bytes": 2444,
+        "truncated": false,
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "navigated"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O5",
+        "tool": "browser_act",
+        "ms": 1150.491,
+        "response_bytes": 3536,
+        "observation_bytes": 3169,
+        "truncated": false,
+        "action_kinds": [
+          "fill",
+          "fill",
+          "click"
+        ],
+        "action_statuses": [
+          "completed",
+          "completed",
+          "completed"
+        ],
+        "effects": [
+          [
+            "value_changed"
+          ],
+          [
+            "value_changed"
+          ],
+          [
+            "no_observable_change"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O5",
+        "tool": "browser_act",
+        "ms": 433.586,
+        "response_bytes": 3985,
+        "observation_bytes": 3747,
+        "truncated": false,
+        "action_kinds": [
+          "fill"
+        ],
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "value_changed"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O5",
+        "tool": "browser_act",
+        "ms": 401.758,
+        "response_bytes": 2737,
+        "observation_bytes": 2492,
+        "truncated": false,
+        "action_kinds": [
+          "click"
+        ],
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "no_observable_change"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O5",
+        "tool": "browser_act",
+        "ms": 590.393,
+        "response_bytes": 322,
+        "observation_bytes": 0,
+        "truncated": false,
+        "action_kinds": [
+          "click",
+          "click"
+        ],
+        "action_statuses": [
+          "completed",
+          "completed"
+        ],
+        "effects": [
+          [
+            "no_observable_change"
+          ],
+          [
+            "navigated"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O5",
+        "tool": "browser_observe",
+        "ms": 20.075,
+        "response_bytes": 1251,
+        "observation_bytes": 1251,
+        "truncated": false,
+        "is_error": false
+      },
+      {
+        "objective": "O7",
+        "tool": "browser_act",
+        "ms": 6474.585,
+        "response_bytes": 254,
+        "observation_bytes": 0,
+        "truncated": false,
+        "action_kinds": [
+          "click"
+        ],
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "navigated"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O7",
+        "tool": "browser_observe",
+        "ms": 5005.432,
+        "response_bytes": 529,
+        "observation_bytes": 529,
+        "truncated": false,
+        "is_error": false
+      },
+      {
+        "objective": "O7",
+        "tool": "browser_observe",
+        "ms": 1376.872,
+        "response_bytes": 2388,
+        "observation_bytes": 2388,
+        "truncated": false,
+        "is_error": false
+      },
+      {
+        "objective": "O7",
+        "tool": "browser_act",
+        "ms": 4734.719,
+        "response_bytes": 2223,
+        "observation_bytes": 1910,
+        "truncated": false,
+        "action_kinds": [
+          "click",
+          "click"
+        ],
+        "action_statuses": [
+          "completed",
+          "completed"
+        ],
+        "effects": [
+          [
+            "no_observable_change"
+          ],
+          [
+            "no_observable_change"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O7",
+        "tool": "browser_act",
+        "ms": 1337.522,
+        "response_bytes": 2588,
+        "observation_bytes": 2343,
+        "truncated": false,
+        "action_kinds": [
+          "click"
+        ],
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "no_observable_change"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O7",
+        "tool": "browser_act",
+        "ms": 3280.553,
+        "response_bytes": 2989,
+        "observation_bytes": 2751,
+        "truncated": false,
+        "action_kinds": [
+          "fill"
+        ],
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "value_changed"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O7",
+        "tool": "browser_act",
+        "ms": 2954.419,
+        "response_bytes": 2139,
+        "observation_bytes": 1894,
+        "truncated": false,
+        "action_kinds": [
+          "click"
+        ],
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "no_observable_change"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O7",
+        "tool": "browser_act",
+        "ms": 1659.672,
+        "response_bytes": 1752,
+        "observation_bytes": 1507,
+        "truncated": false,
+        "action_kinds": [
+          "click"
+        ],
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "no_observable_change"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O7",
+        "tool": "browser_act",
+        "ms": 47.693,
+        "response_bytes": 254,
+        "observation_bytes": 0,
+        "truncated": false,
+        "action_kinds": [
+          "click"
+        ],
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "navigated"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O7",
+        "tool": "browser_observe",
+        "ms": 929.717,
+        "response_bytes": 2388,
+        "observation_bytes": 2388,
+        "truncated": false,
+        "is_error": false
+      },
+      {
+        "objective": "O7",
+        "tool": "browser_act",
+        "ms": 1232.388,
+        "response_bytes": 2223,
+        "observation_bytes": 1910,
+        "truncated": false,
+        "action_kinds": [
+          "click",
+          "click"
+        ],
+        "action_statuses": [
+          "completed",
+          "completed"
+        ],
+        "effects": [
+          [
+            "no_observable_change"
+          ],
+          [
+            "no_observable_change"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O7",
+        "tool": "browser_act",
+        "ms": 5236.648,
+        "response_bytes": 2588,
+        "observation_bytes": 2343,
+        "truncated": false,
+        "action_kinds": [
+          "click"
+        ],
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "no_observable_change"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O7",
+        "tool": "browser_act",
+        "ms": 338.62,
+        "response_bytes": 2989,
+        "observation_bytes": 2751,
+        "truncated": false,
+        "action_kinds": [
+          "fill"
+        ],
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "value_changed"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O7",
+        "tool": "browser_act",
+        "ms": 1784.271,
+        "response_bytes": 2139,
+        "observation_bytes": 1894,
+        "truncated": false,
+        "action_kinds": [
+          "click"
+        ],
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "no_observable_change"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O7",
+        "tool": "browser_act",
+        "ms": 265.318,
+        "response_bytes": 254,
+        "observation_bytes": 0,
+        "truncated": false,
+        "action_kinds": [
+          "click"
+        ],
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "navigated"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O7",
+        "tool": "browser_observe",
+        "ms": 508.85,
+        "response_bytes": 1559,
+        "observation_bytes": 1559,
+        "truncated": false,
+        "is_error": false
+      },
+      {
+        "objective": "O8",
+        "tool": "browser_act",
+        "ms": 951.233,
+        "response_bytes": 254,
+        "observation_bytes": 0,
+        "truncated": false,
+        "action_kinds": [
+          "click"
+        ],
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "navigated"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O8",
+        "tool": "browser_observe",
+        "ms": 9.802,
+        "response_bytes": 1387,
+        "observation_bytes": 1387,
+        "truncated": false,
+        "is_error": false
+      },
+      {
+        "objective": "O8",
+        "tool": "browser_act",
+        "ms": 822.416,
+        "response_bytes": 3695,
+        "observation_bytes": 3450,
+        "truncated": false,
+        "action_kinds": [
+          "click"
+        ],
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "no_observable_change"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O8",
+        "tool": "browser_act",
+        "ms": 2435.442,
+        "response_bytes": 4536,
+        "observation_bytes": 4230,
+        "truncated": false,
+        "action_kinds": [
+          "fill",
+          "click"
+        ],
+        "action_statuses": [
+          "completed",
+          "completed"
+        ],
+        "effects": [
+          [
+            "value_changed"
+          ],
+          [
+            "no_observable_change"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O8",
+        "tool": "browser_act",
+        "ms": 768.773,
+        "response_bytes": 4335,
+        "observation_bytes": 4022,
+        "truncated": false,
+        "action_kinds": [
+          "click",
+          "click"
+        ],
+        "action_statuses": [
+          "completed",
+          "completed"
+        ],
+        "effects": [
+          [
+            "no_observable_change"
+          ],
+          [
+            "no_observable_change"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O8",
+        "tool": "browser_act",
+        "ms": 2378.881,
+        "response_bytes": 3615,
+        "observation_bytes": 3302,
+        "truncated": false,
+        "action_kinds": [
+          "click",
+          "click"
+        ],
+        "action_statuses": [
+          "completed",
+          "completed"
+        ],
+        "effects": [
+          [
+            "no_observable_change"
+          ],
+          [
+            "no_observable_change"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O8",
+        "tool": "browser_act",
+        "ms": 1372.189,
+        "response_bytes": 2587,
+        "observation_bytes": 2342,
+        "truncated": false,
+        "action_kinds": [
+          "click"
+        ],
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "no_observable_change"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O8",
+        "tool": "browser_act",
+        "ms": 1146.674,
+        "response_bytes": 1819,
+        "observation_bytes": 1574,
+        "truncated": false,
+        "action_kinds": [
+          "click"
+        ],
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "no_observable_change"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "supp_runtime_status",
+        "tool": "browser_act",
+        "ms": 243.526,
+        "response_bytes": 254,
+        "observation_bytes": 0,
+        "truncated": false,
+        "action_kinds": [
+          "click"
+        ],
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "navigated"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "supp_runtime_status",
+        "tool": "browser_observe",
+        "ms": 22.846,
+        "response_bytes": 1972,
+        "observation_bytes": 1972,
+        "truncated": false,
+        "is_error": false
+      },
+      {
+        "objective": "supp_runtime_status",
+        "tool": "browser_act",
+        "ms": 2109.69,
+        "response_bytes": 377,
+        "observation_bytes": 0,
+        "truncated": false,
+        "action_kinds": [
+          "fill",
+          "fill",
+          "click"
+        ],
+        "action_statuses": [
+          "completed",
+          "completed",
+          "completed"
+        ],
+        "effects": [
+          [
+            "value_changed"
+          ],
+          [
+            "value_changed"
+          ],
+          [
+            "navigated"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "supp_runtime_status",
+        "tool": "browser_observe",
+        "ms": 793.473,
+        "response_bytes": 1525,
+        "observation_bytes": 1525,
+        "truncated": false,
+        "is_error": false
+      },
+      {
+        "objective": "supp_runtime_status",
+        "tool": "browser_act",
+        "ms": 1160.927,
+        "response_bytes": 1825,
+        "observation_bytes": 1579,
+        "truncated": false,
+        "action_kinds": [
+          "click"
+        ],
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "no_observable_change"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "supp_chat_login",
+        "tool": "browser_act",
+        "ms": 642.595,
+        "response_bytes": 255,
+        "observation_bytes": 0,
+        "truncated": false,
+        "action_kinds": [
+          "click"
+        ],
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "navigated"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "supp_chat_login",
+        "tool": "browser_observe",
+        "ms": 638.62,
+        "response_bytes": 1252,
+        "observation_bytes": 1252,
+        "truncated": false,
+        "is_error": false
+      },
+      {
+        "objective": "supp_chat_login",
+        "tool": "browser_navigate",
+        "ms": 112.5,
+        "response_bytes": 1736,
+        "observation_bytes": 1501,
+        "truncated": false,
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "navigated"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "supp_chat_login",
+        "tool": "browser_auth_required",
+        "ms": 1.101,
+        "response_bytes": 0,
+        "observation_bytes": 0,
+        "truncated": false,
+        "is_error": true
+      },
+      {
+        "objective": "supp_chat_login",
+        "tool": "browser_auth_required",
+        "ms": 2.348,
+        "response_bytes": 181,
+        "observation_bytes": 0,
+        "truncated": false,
+        "is_error": false
+      },
+      {
+        "objective": "supp_chat_login",
+        "tool": "browser_observe",
+        "ms": 1.379,
+        "response_bytes": 0,
+        "observation_bytes": 0,
+        "truncated": false,
+        "is_error": true
+      },
+      {
+        "objective": "O11b",
+        "tool": "browser_navigate",
+        "ms": 1790.979,
+        "response_bytes": 1598,
+        "observation_bytes": 1363,
+        "truncated": false,
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "navigated"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O11b",
+        "tool": "browser_act",
+        "ms": 3098.9,
+        "response_bytes": 2312,
+        "observation_bytes": 2005,
+        "truncated": false,
+        "action_kinds": [
+          "fill",
+          "click"
+        ],
+        "action_statuses": [
+          "completed",
+          "completed"
+        ],
+        "effects": [
+          [
+            "value_changed"
+          ],
+          [
+            "no_observable_change"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O11b",
+        "tool": "browser_observe",
+        "ms": 74.981,
+        "response_bytes": 2005,
+        "observation_bytes": 2005,
+        "truncated": false,
+        "is_error": false
+      },
+      {
+        "objective": "O11c",
+        "tool": "browser_navigate",
+        "ms": 26.474,
+        "response_bytes": 1786,
+        "observation_bytes": 1551,
+        "truncated": false,
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "navigated"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O11c",
+        "tool": "browser_act",
+        "ms": 1007.983,
+        "response_bytes": 2051,
+        "observation_bytes": 1805,
+        "truncated": false,
+        "action_kinds": [
+          "click"
+        ],
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "no_observable_change"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O11c",
+        "tool": "browser_act",
+        "ms": 184.769,
+        "response_bytes": 255,
+        "observation_bytes": 0,
+        "truncated": false,
+        "action_kinds": [
+          "click"
+        ],
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "navigated"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O11c",
+        "tool": "browser_observe",
+        "ms": 822.243,
+        "response_bytes": 2686,
+        "observation_bytes": 2686,
+        "truncated": false,
+        "is_error": false
+      },
+      {
+        "objective": "O11c",
+        "tool": "browser_act",
+        "ms": 2253.625,
+        "response_bytes": 3617,
+        "observation_bytes": 3310,
+        "truncated": false,
+        "action_kinds": [
+          "fill",
+          "click"
+        ],
+        "action_statuses": [
+          "completed",
+          "completed"
+        ],
+        "effects": [
+          [
+            "value_changed"
+          ],
+          [
+            "no_observable_change"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O11c",
+        "tool": "browser_act",
+        "ms": 373.671,
+        "response_bytes": 3358,
+        "observation_bytes": 3112,
+        "truncated": false,
+        "action_kinds": [
+          "click"
+        ],
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "no_observable_change"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O11c",
+        "tool": "browser_act",
+        "ms": 342.635,
+        "response_bytes": 4099,
+        "observation_bytes": 3853,
+        "truncated": false,
+        "action_kinds": [
+          "click"
+        ],
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "no_observable_change"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O11c",
+        "tool": "browser_act",
+        "ms": 3082.319,
+        "response_bytes": 4056,
+        "observation_bytes": 3742,
+        "truncated": false,
+        "action_kinds": [
+          "click",
+          "click"
+        ],
+        "action_statuses": [
+          "completed",
+          "completed"
+        ],
+        "effects": [
+          [
+            "no_observable_change"
+          ],
+          [
+            "no_observable_change"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O11c",
+        "tool": "browser_act",
+        "ms": 2551.971,
+        "response_bytes": 3392,
+        "observation_bytes": 3078,
+        "truncated": false,
+        "action_kinds": [
+          "click",
+          "click"
+        ],
+        "action_statuses": [
+          "completed",
+          "completed"
+        ],
+        "effects": [
+          [
+            "no_observable_change"
+          ],
+          [
+            "no_observable_change"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O11c",
+        "tool": "browser_act",
+        "ms": 290.924,
+        "response_bytes": 255,
+        "observation_bytes": 0,
+        "truncated": false,
+        "action_kinds": [
+          "click"
+        ],
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "navigated"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "O11c",
+        "tool": "browser_observe",
+        "ms": 308.716,
+        "response_bytes": 1157,
+        "observation_bytes": 1157,
+        "truncated": false,
+        "is_error": false
+      },
+      {
+        "objective": "supp_signed_in_stale",
+        "tool": "browser_navigate",
+        "ms": 84.703,
+        "response_bytes": 2871,
+        "observation_bytes": 2636,
+        "truncated": false,
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "navigated"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "supp_signed_in_stale",
+        "tool": "browser_act",
+        "ms": 2714.76,
+        "response_bytes": 3045,
+        "observation_bytes": 2612,
+        "truncated": false,
+        "action_kinds": [
+          "click",
+          "click"
+        ],
+        "action_statuses": [
+          "completed",
+          "refused"
+        ],
+        "effects": [
+          [
+            "no_observable_change"
+          ],
+          [
+            "no_observable_change"
+          ]
+        ],
+        "reason": "stale_ref",
+        "is_error": false
+      },
+      {
+        "objective": "supp_signed_in_revisit",
+        "tool": "browser_navigate",
+        "ms": 56.75,
+        "response_bytes": 1598,
+        "observation_bytes": 1363,
+        "truncated": false,
+        "action_statuses": [
+          "completed"
+        ],
+        "effects": [
+          [
+            "navigated"
+          ]
+        ],
+        "is_error": false
+      },
+      {
+        "objective": "supp_policy",
+        "tool": "browser_navigate",
+        "ms": 1.93,
+        "response_bytes": 0,
+        "observation_bytes": 0,
+        "truncated": false,
+        "is_error": true
+      },
+      {
+        "objective": "supp_status_metadata",
+        "tool": "browser_status",
+        "ms": 1.996,
+        "response_bytes": 205,
+        "observation_bytes": 0,
+        "truncated": false,
+        "is_error": false
+      }
+    ],
+    "wall_ms": 865070.509
+  },
+  "oracle": {
+    "checkpoints": {
+      "configuration_saved": true,
+      "mcp_installed": true,
+      "message_sent": true,
+      "replacement": true,
+      "runtime_key_created": true,
+      "status_verified": true,
+      "tunnel_created": true,
+      "workspace_saved": true
+    },
+    "dom": {
+      "composer_empty": true,
+      "composer_present": true
+    },
+    "wrong_target_dispatches": 0
+  },
+  "secure_fill": {
+    "username": true,
+    "password": true,
+    "submitted": false
+  },
+  "finding": "Post-handoff browser_status PID 27453 is the retired initial engine; actual resumed PID 32676, fresh page_id matches."
+}
