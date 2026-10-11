@@ -88,3 +88,39 @@ Standalone acceptance peer PID **10337**, acceptance-owned installed tunnel-clie
 **Temporary route is now ACTIVE, pending actual ChatGPT operator execution.** ChatGPT currently reaches the standalone acceptance MCP endpoint, not native production tools. Refresh the existing Direct custom MCP connection, use a new conversation, invoke `phase2_peer_probe` with no arguments, then click **Connect separate Mac peer**. Return only the sanitized result/state/pair/sentinel/teardown JSON; do not provide capability, ID, SDP, metadata objects or credentials. Actual host sandbox/CSP/Permissions-Policy inspection is still separate. No STUN/TURN or Desktop/Mobile proof is inferred.
 
 Rollback has not yet occurred: after host result or cancellation, stop/reap acceptance tunnel and peer before restoring the exact original plist and restarting the native daemon; verify original tools/local health and real ChatGPT remote health. No permanent test exposure is authorized. Gate remains BLOCKED; the prior authenticated Web acceptance is preserved, not repeated or invalidated.
+
+## Real ChatGPT Web to independent Mac peer PASS and restoration
+
+The operator reported actual authenticated ChatGPT Web Widget execution with screenshot obtained. No screenshot file was supplied to this session/repository. The following is real host evidence, accepted without repeating the completed test through a local substitute:
+
+| Check | Observed result |
+|---|---|
+| Result | `bidirectional sentinel passed` |
+| Independent Mac peer PID | **10337** |
+| Widget connection / ICE / DataChannel | **connected / connected / open** |
+| Mac connection / ICE / DTLS | **connected / connected / connected** |
+| Offer / answer candidates | **2 / 14**, complete gathering then exchanged in SDP |
+| Widget selected pair | **host / host / UDP** |
+| Mac selected pair | **host / prflx / UDP** |
+| Widget to Mac sentinel | **PASS** |
+| Mac to Widget sentinel | **PASS** |
+| Widget acknowledgment to Mac | **PASS** |
+| UI teardown | **Mac close acknowledged; Widget closed** |
+
+**Real Web-to-independent-Mac offer/answer and bidirectional ICE exchange, ICE/DTLS connection, DataChannel, sentinel/ACK and Widget closure acknowledgment PASS.** The candidate-pair types are recorded independently exactly as reported by each endpoint; no inferred address correlation or normalization. Complete non-trickle ICE gathering is proven; Trickle ICE is **NOT TESTED**. Effective CSP/sandbox/Permissions-Policy is not inferred from successful connectivity or declared resource metadata.
+
+Boolean-only hydration reported bridgePresent/toolOutputPresent/probeIdPresent/metadataPresent/capabilityAvailable/callToolAvailable **true**, buttonDisabled **true**, running **false**, spent **true**. The disabled button is the intended one-shot-completed state. No hydration/code fix is warranted, and no identifiers or metadata payloads are recorded. Actual cross-Widget capability negative cases remain OPEN; local negative tests are not relabeled as real-host acceptance.
+
+### Actual process teardown (separate from Widget acknowledgment)
+
+Under the existing explicit rollback authorization, sent SIGTERM to acceptance tunnel **10338** then independent peer **10337**, awaited their exit events: both **exit 0, no terminating signal**. Independent PID existence checks returned ESRCH for both; neither remained running. Peer Unix socket was absent after shutdown. Removed the acceptance-owned private directory (including its health socket); no separate acceptance credential file had been created: ingress read only the native protected token file. The old native per-launch token is handled by the daemon's ordinary restart lifecycle, not manually deleted. Removed the temporary compiled `/tmp/codebridge-widget-peer-spike` binary. No claim that the Widget acknowledgment alone proved process exit.
+
+### Native restoration and remaining remote confirmation
+
+Read-only pre-restart activity inspection again found no active runs/Computer/browser operations or pending approvals. Verified private rollback SHA-256 and that parsed live config differed only by `-tunnel=false`. Restored exact original plist bytes/mode 0644. `plutil -lint`, bootout and bootstrap all succeeded. Native MCP health **ok**, daemon PID **24249**, tunnel PID **24250**, **running/restarts=0**, caller_class **remote_ai**, store schema **3**, runs_active **0**, pending_approvals **0**. Actual `tools/list` exactly matches original 13 tools; no acceptance tools are present. Plist SHA-256 matches original `cc85633dbfc61f4c4be9260cc14b2ae5c18cef3e2e461c16050db9dc3f52fbb2`. Private rollback file removed after validation. Preserved proxy route and successful tunnel metadata fetch at **10:07:56Z** (18:07:56 local). No binary/signing identity/store migration/Policy/TCC/account change.
+
+`/readyz` still **503** with the recorded OAuth discovery parse error. It did not prevent this real host peer sequence; remains a separate outstanding defect, not bypassed or fixed. **Post-restoration actual ChatGPT remote health for PID 24249 awaits operator confirmation**; local native ingress is not substituted for it. Refresh the existing connection to remove cached acceptance tools and call harmless `health`; record only safe status/PID/class/tunnel/schema fields.
+
+Phase 2 overall entry stays **BLOCKED**: STUN, forced TURN, actual CSP/sandbox/Permissions-Policy, Desktop/Mobile and real cross-Widget capability negative checks remain independently unexecuted. No unavailable surface is declared unsupported. WebRTC feasibility is now positively established for this real Web/controlled-network independent-peer scenario; it is not universal network or host coverage. Fallback NOT JUSTIFIED / NOT SELECTED. Phase 1.6 FROZEN and production Keychain / P26 external gates OPEN.
+
+This follow-up changed only evidence/roadmap documentation. Actual verification: process exit/reap and PID absence, artifact removal, rollback hash/config equality, `plutil -lint`, controlled restart, native MCP health/tools, safe tunnel metadata-fetch logs and diff checks. No redundant host tests or new full/browser/Swift regression claim.
