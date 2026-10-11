@@ -128,3 +128,68 @@ LaunchAgent remains byte-exact original SHA-256 `cc85633dbfc61f4c4be9260cc14b2ae
 Smallest next step: obtain the read-only actual Widget security metadata above and a legitimate short-lived TURN credential file/expiry plus a controllable separate uplink. Before any live acceptance exposure, prepare fresh activity checks, exact temporary same-Tunnel routing/LaunchAgent changes and byte-exact rollback, then request explicit operator authorization. Prior-round authorization is not reused. With prerequisites and authorization, execute public-STUN and then relay-only sentinel cases, safe credential/denial failures and cleanup/actual remote health confirmation. Keep other hosts and actual cross-Widget negatives open until exercised.
 
 Phase 1.6 production Keychain Developer ID proof remains **OPEN / RELEASE**; P26 TCC / Local Network / prompt classification remains **OPEN**, P26 PARTIAL. No freeze/release gate reclassification and no push.
+
+## Read-only real Widget host security follow-up
+
+Starting HEAD `9d361dbf297cf9356a95e30d0f5c2e23968d9e8c`, same branch. A fresh `browser.targets({app:{relay:true},timeout:10})` attempt failed to obtain target access; only a sanitized access-unavailable summary was returned. No page was attached, navigated, refreshed or reauthenticated. No unrelated session/profile was examined. The exact relay failure cause is not established; this is an inspection-access blocker, not an absent ChatGPT connection or a host policy denial. No service/configuration/probe changes or completed acceptance reruns occurred.
+
+| Requested control | Current classification | Evidence boundary |
+|---|---|---|
+| Actual Web host / browser version | Host historically ChatGPT Web; current version unavailable | No current document or browser identity obtained; local Chrome and Desktop bundle versions are not substitutes |
+| Widget and ancestor `sandbox` | Unavailable | No actual frame element inspected |
+| Widget and ancestor `allow` | Unavailable | No actual frame element inspected |
+| Enforced CSP / Report-Only response headers | Unavailable | Resource declarations and connectivity do not establish these headers |
+| Permissions-Policy response/inherited constraints | Unavailable | No headers or policy API examined; API absence must not imply a restriction |
+| Relevant console policy violations | Unavailable | No actual-host console observed; not a claim of zero violations |
+| RTCPeerConnection | Prior real-host behavior PASS; current direct inspection unavailable | Successful actual Widget peer operation establishes historical feasibility, not every current restriction |
+| Widget bridge / callTool | Prior real-host acceptance PASS; current direct inspection unavailable | Reuse accepted boolean diagnostics and UI-only signaling; no new invocation |
+
+No new direct host-security result or restriction inference is claimed. Real independent-peer/cleanup/remote-health PASS and public/local-STUN PASS remain preserved. Forced TURN remains BLOCKED with no confirmed legitimate endpoint/short-lived credentials. Desktop/Mobile and real cross-Widget negatives remain OPEN. Phase 2 BLOCKED, Phase 1.6 FROZEN, fallback unselected.
+
+### Precise operator Chrome DevTools procedure (not yet executed)
+
+Use only the already authenticated ChatGPT page containing the previously rendered Widget. Do not invoke the probe again, click its action buttons, enable a test service or change security flags. If the old Widget is no longer mounted, report that prerequisite instead of deploying another probe. Do not bypass Chrome's paste/security warnings; inspect manually or type the reviewed read-only expression.
+
+1. Record Chrome's version from **Chrome → About Google Chrome**, only the version, and surface `ChatGPT Web`. Do not export `chrome://version` wholesale (it includes profile paths and command lines), conversation URLs or screenshots containing unrelated chat.
+2. Open DevTools with **Option-Command-I**. In **Elements**, use the element picker on the Widget. Locate its owning iframe and each outer ancestor iframe. DevTools may inspect cross-origin frames legitimately; do not disable same-origin security or attempt cross-origin page JavaScript traversal.
+3. Select each actual iframe element in Elements. In its owning document's Console context, type this expression; return only its reviewed sanitized result, numbered innermost to outermost:
+
+   ```js
+   (() => {
+     const e = $0;
+     if (!e || e.tagName !== 'IFRAME') return { selectedIframe: false };
+     return {
+       selectedIframe: true,
+       sandboxPresent: e.hasAttribute('sandbox'),
+       sandboxTokens: [...e.sandbox],
+       allowPresent: e.hasAttribute('allow'),
+       allow: e.getAttribute('allow')
+     };
+   })()
+   ```
+
+   An absent sandbox attribute differs from a present empty sandbox (all sandbox restrictions). Preserve that distinction. Review `allow` before sharing: replace private/session-derived origins with `[private-origin]`, preserving feature names and `self`, `src`, `none`, `*`. Do not copy outerHTML, `src`, frame URLs or DOM identifiers. An iframe attribute alone does not establish the complete inherited policy.
+4. Switch the Console execution-context dropdown to the **actual inner Widget document**, not top-level ChatGPT or an intermediate wrapper. Return only these booleans:
+
+   ```js
+   (() => ({
+     secureContext: window.isSecureContext,
+     rtcAvailable: typeof window.RTCPeerConnection === 'function',
+     bridgePresent: !!window.openai,
+     callToolAvailable: typeof window.openai?.callTool === 'function',
+     permissionsPolicyAPI: !!(document.permissionsPolicy || document.featurePolicy)
+   }))()
+   ```
+
+   Do not print `window.openai`, `toolOutput`, `_meta` or call a tool. API presence does not prove a call succeeds. If the permissions API exists, its recognized feature names and `allowsFeature` booleans can supplement headers; record unsupported/unrecognized features as unknown, not denied. Do not treat WebRTC as a universal Permissions-Policy feature or infer restrictions from an absent API.
+5. Open **Application → Frames** to correlate the actual Widget and ancestor documents. In **Network**, inspect only the relevant existing **Document** entries and **Headers → Response Headers**. Copy separately for top-level, outer wrappers and inner Widget:
+   - `Content-Security-Policy`;
+   - `Content-Security-Policy-Report-Only`;
+   - `Permissions-Policy`.
+
+   Keep multiple CSP headers/policies separate: enforced policies apply together; Report-Only is diagnostic, not enforcement. Include CSP `sandbox` if present. Preserve directives, public origins and keywords; replace nonce/hash values and private/session-bearing source values with redacted markers. Never copy request headers, full header blocks, URLs, cookies, Authorization, response bodies, HAR or "Copy as cURL".
+6. If document responses are not retained, record **headers unavailable**, not absent. Do not reload the Widget/conversation just to populate Network: re-execution might create another capability or repeat acceptance. Only report a header absent when its actual relevant response was inspected. Application/resource-declared CSP and HTML meta CSP must be labeled separately; neither substitutes for host response headers. If the document is `srcdoc`/blob or has no independent HTTP response, report that safe classification without its URL and inspect creator/ancestor policies; do not invent an empty response CSP.
+7. In the real frame's Console/Issues, review only already recorded relevant policy violations. Return directive/feature, enforce versus report-only disposition, frame level and count. Strip source links, blocked URLs, addresses and payloads. Do not provoke violations or share the entire console. An empty current console is only "none observed in this inspection window", not proof that none occurred.
+8. Return a sanitized report per frame: `frame level`, `sandbox present/tokens`, `allow present/value`, each response policy `observed/absent-on-inspected-response/unavailable`, capability booleans, and safe violation summary. Add observation time and browser version. Missing inherited/creator information stays unavailable; never claim complete effective policy solely from one frame.
+
+These instructions are a manual handoff, not executed acceptance evidence. Remaining network acceptance still requires actual ChatGPT configured-STUN execution on an authorized controlled network, legitimate short-lived TURN credentials and selected relay-pair sentinel delivery, plus negative cases and cleanup. No production permission, approval authority or Phase 1.6 release gate changes are authorized by this follow-up.
