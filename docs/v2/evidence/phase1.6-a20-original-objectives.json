@@ -1,0 +1,2657 @@
+{
+  "artifact": "a20-historical-objectives",
+  "purpose": "Attribution of every original browser eval call in the B15.5 source session to a stable objective, with per-call line/time/toolCallId and internal-event census. Measurement/reconstruction only.",
+  "source": {
+    "session_file": "2026-10-04T10-13-52-525Z_01a10667-dd0d-7000-b299-5a2d7cae0c21.jsonl",
+    "session_title": "Close CodeBridge V2 Phase 1 remote E2E",
+    "session_dir": "-IdeaProjects-me-codebridge",
+    "record_count": 2188,
+    "first_eval_start": "2026-10-04T12:27:14.286Z",
+    "last_eval_start": "2026-10-04T18:12:08.506Z",
+    "session_start": "2026-10-04T10:13:52.525Z",
+    "lines": "line numbers are 1-based physical JSONL lines of the source file; eval-call line = assistant message line carrying the eval toolCall; the paired toolResult line is normally call_line+2"
+  },
+  "units": {
+    "eval_call": "one 'eval' tool invocation (language=js) issued by the Main Agent; 219 total",
+    "browser_carrying_turn": "an eval call whose toolResult carries >=1 browser status event; 201 total (one eval per assistant turn, so 201 assistant turns)",
+    "internal_event": "one entry of toolResult.details.statusEvents; op is always 'browser' and the method name is encoded in detail, e.g. auth.press(\"C\"), auth.url(), auth.run(fn), auth.screenshot(...), auth.click(...), auth.clickAt(x,y), auth.type(...), auth.goto(...), auth.reload(), auth.observe(...), auth.text(sel)",
+    "counters": "press=.press( ; url_poll=.url( ; evaluate=.run( ; screenshot=.screenshot( ; click=.click( ; click_at=.clickAt( ; type=.type( ; goto=.goto( ; reload=.reload( ; observe=.observe( ; text=.text(",
+    "note": "internal events are NOT caller turns and NOT P22 typed actions"
+  },
+  "corrected_baseline": {
+    "total_model_turns": 700,
+    "total_tool_executions": 723,
+    "tool_mix": {
+      "bash": 329,
+      "eval": 219,
+      "read": 68,
+      "todo": 36,
+      "edit": 21,
+      "grep": 18,
+      "wait": 13,
+      "write": 12,
+      "task": 6,
+      "web_search": 1
+    },
+    "withdrawn": "653 browser/eval calls and the 653x15s -> 2.4h saving; the 50-80 target stays unvalidated",
+    "withdrawn_cause": "duration classifier counted every tool_execution_start and overwrote pending starts in batches; it did not filter toolName==eval"
+  },
+  "totals": {
+    "evals": 219,
+    "browser_carrying": 201,
+    "non_browser_evals": 18,
+    "errors": 12,
+    "internal_events": 3057,
+    "press": 1607,
+    "url_poll": 1051,
+    "evaluate": 196,
+    "screenshot": 44,
+    "click": 13,
+    "click_at": 18,
+    "type": 1,
+    "goto": 29,
+    "reload": 2,
+    "observe": 22,
+    "text": 30,
+    "reconciliation": "exact match with docs/v2/reviews/2026-10-05-b155-omp-session-latency-audit.md (3057 internal events, 1607 presses, 1051 URL polls, 196 evaluations, 44 screenshots, 31 clicks = click 13 + clickAt 18, 30 text calls, 29 navigations, 22 observations)"
+  },
+  "objectives": [
+    {
+      "id": "O1",
+      "name": "browser_session_reconnaissance",
+      "kind": "browser",
+      "span": {
+        "first_line": 947,
+        "last_line": 962,
+        "first_time": "12:27:14",
+        "last_time": "12:28:35"
+      },
+      "evals": 5,
+      "browser_carrying": 5,
+      "errors": 0,
+      "events": {
+        "n": 11,
+        "url_poll": 4,
+        "goto": 1,
+        "observe": 2
+      },
+      "notes": "opens a dedicated managed headless Chromium at the Platform Tunnels settings URL and at chatgpt.com/plugins; enumerates managed tabs; observes the logged-out login state",
+      "calls": [
+        {
+          "ln": 947,
+          "t": "12:27:14",
+          "id": "call_dea93d5f7de94dc3b94d8bf1",
+          "n": 3,
+          "url": 1
+        },
+        {
+          "ln": 950,
+          "t": "12:27:32",
+          "id": "call_51678edf0c1c46598ac3a952",
+          "n": 2,
+          "url": 1,
+          "ob": 1
+        },
+        {
+          "ln": 953,
+          "t": "12:27:53",
+          "id": "call_50094f1efb4c464abf1e0c17",
+          "n": 3,
+          "url": 1,
+          "go": 1
+        },
+        {
+          "ln": 956,
+          "t": "12:28:12",
+          "id": "call_b310f28d5ea2465c904780ad",
+          "n": 2,
+          "url": 1,
+          "ob": 1
+        },
+        {
+          "ln": 962,
+          "t": "12:28:35",
+          "id": "call_37eb3779ee144baca8fff406",
+          "n": 1
+        }
+      ]
+    },
+    {
+      "id": "O2",
+      "name": "authenticated_browser_acquisition_relay_and_cdp",
+      "kind": "browser",
+      "span": {
+        "first_line": 965,
+        "last_line": 980,
+        "first_time": "12:28:49",
+        "last_time": "12:30:38"
+      },
+      "evals": 2,
+      "browser_carrying": 2,
+      "errors": 0,
+      "events": {
+        "n": 2
+      },
+      "notes": "attempts to attach to the user's real Chrome via the omp browser relay and via CDP on localhost:9222; both fail closed (relay unavailable; CDP connect timeout). These are continuity/ownership attempts, not page work.",
+      "calls": [
+        {
+          "ln": 965,
+          "t": "12:28:49",
+          "id": "call_1f2fffacb5b44bf6b79950d5",
+          "n": 1,
+          "outcome": "ToolError: relay not serving"
+        },
+        {
+          "ln": 980,
+          "t": "12:30:38",
+          "id": "call_10ba809884c041048588a217",
+          "n": 1,
+          "outcome": "ToolError: timed out waiting for CDP 9222"
+        }
+      ]
+    },
+    {
+      "id": "O3",
+      "name": "developer_mode_entry_probe_logged_out",
+      "kind": "browser",
+      "span": {
+        "first_line": 1079,
+        "last_line": 1088,
+        "first_time": "12:38:39",
+        "last_time": "12:39:23"
+      },
+      "evals": 4,
+      "browser_carrying": 4,
+      "errors": 1,
+      "events": {
+        "n": 9,
+        "url_poll": 1,
+        "goto": 1,
+        "observe": 1,
+        "text": 1
+      },
+      "notes": "probes whether the ChatGPT developer-mode 'Create an app' entry is reachable while logged out; one call fails on a Playwright-only selector (button:has-text(...)) unsupported by the shipped locator engine",
+      "calls": [
+        {
+          "ln": 1079,
+          "t": "12:38:39",
+          "id": "call_d0e5f99cef0048879db947dd",
+          "n": 3,
+          "url": 1,
+          "go": 1,
+          "tx": 1
+        },
+        {
+          "ln": 1082,
+          "t": "12:38:52",
+          "id": "call_c1fef227608542a99f0f7d7c",
+          "n": 1,
+          "ob": 1
+        },
+        {
+          "ln": 1085,
+          "t": "12:39:10",
+          "id": "call_6ee20796945a41b080050e1f",
+          "n": 1,
+          "e": 1,
+          "err": "Playwright-only selector unsupported"
+        },
+        {
+          "ln": 1088,
+          "t": "12:39:23",
+          "id": "call_5f8881c72e894a44b8fc69c6",
+          "n": 4
+        }
+      ]
+    },
+    {
+      "id": "O4",
+      "name": "auth_session_acquisition_headed_login",
+      "kind": "browser",
+      "span": {
+        "first_line": 1132,
+        "last_line": 1178,
+        "first_time": "13:17:38",
+        "last_time": "13:24:12"
+      },
+      "evals": 8,
+      "browser_carrying": 8,
+      "errors": 0,
+      "events": {
+        "n": 27,
+        "url_poll": 17,
+        "goto": 1,
+        "observe": 1
+      },
+      "notes": "after the user reports an authenticated session exists: relay retry fails, managed headless browser is not logged in, CDP 9222 fails, then a HEADED persistent managed browser is opened at the Apple ID / [OI] login, the user logs in, and the auth callback lands back on platform.openai.com (one call polls tab.url 12 times)",
+      "calls": [
+        {
+          "ln": 1132,
+          "t": "13:17:38",
+          "id": "call_69e332fb519e4417b2a15ba9",
+          "n": 1,
+          "outcome": "relay attach failed"
+        },
+        {
+          "ln": 1135,
+          "t": "13:17:51",
+          "id": "call_26049e6f57ad4f0a9a5381cd",
+          "n": 3,
+          "url": 1
+        },
+        {
+          "ln": 1138,
+          "t": "13:18:26",
+          "id": "call_c1f8b4aae78b40bf80327e5b",
+          "n": 1
+        },
+        {
+          "ln": 1147,
+          "t": "13:19:17",
+          "id": "call_e68a1cf40c804f6b8bf60f91",
+          "n": 1,
+          "outcome": "CDP 9222 failed"
+        },
+        {
+          "ln": 1169,
+          "t": "13:21:57",
+          "id": "call_7135bfcd2d4a4a6d9e1e6953",
+          "n": 3,
+          "url": 1
+        },
+        {
+          "ln": 1172,
+          "t": "13:22:17",
+          "id": "call_23a0b6971390461fb55cfcea",
+          "n": 1,
+          "url": 1
+        },
+        {
+          "ln": 1175,
+          "t": "13:22:57",
+          "id": "call_3b5ffcb63edc43f498b5f6bf",
+          "n": 12,
+          "url": 12,
+          "role": "poll"
+        },
+        {
+          "ln": 1178,
+          "t": "13:24:12",
+          "id": "call_c24ecc64df6d4cb98be93ca4",
+          "n": 5,
+          "url": 2,
+          "go": 1,
+          "ob": 1
+        }
+      ]
+    },
+    {
+      "id": "O5",
+      "name": "tunnel_create_dynamic_workspace_combobox",
+      "kind": "browser",
+      "span": {
+        "first_line": 1181,
+        "last_line": 1243,
+        "first_time": "13:24:34",
+        "last_time": "13:31:34"
+      },
+      "evals": 18,
+      "browser_carrying": 18,
+      "errors": 3,
+      "events": {
+        "n": 36,
+        "press": 4,
+        "url_poll": 1,
+        "evaluate": 7,
+        "screenshot": 1,
+        "click": 4,
+        "type": 1,
+        "observe": 8,
+        "text": 5
+      },
+      "notes": "opens the Create-tunnel dialog, fills name/description, then drives a dynamic workspace combobox: typing a character is required to render options, the list initially offers only 'Use exact ID', a workspace id appears only after focus+type, then the chip must be selected. The form's Create button is covered by an overlay banner; a JS click is refused by hit-testing ('covered by <div...>') and a real click after dismissing overlays creates tunnel_6ac25525d0b08191b04a2cb39362ee9b.",
+      "calls": [
+        {
+          "ln": 1181,
+          "t": "13:24:34",
+          "id": "call_0b7b4d845b2444aa83063a22",
+          "n": 2,
+          "ob": 1,
+          "tx": 1
+        },
+        {
+          "ln": 1184,
+          "t": "13:24:49",
+          "id": "call_f78b302315a24f4c9cfce2cf",
+          "n": 4,
+          "url": 1,
+          "ck": 1,
+          "ob": 2
+        },
+        {
+          "ln": 1187,
+          "t": "13:25:19",
+          "id": "call_18577fff6b884422a1321a26",
+          "n": 1,
+          "tx": 1
+        },
+        {
+          "ln": 1190,
+          "t": "13:25:28",
+          "id": "call_078ad782a131499b84b314e4",
+          "n": 1,
+          "ob": 1
+        },
+        {
+          "ln": 1193,
+          "t": "13:25:57",
+          "id": "call_bd405162b63d4d7c9d3b53cc",
+          "n": 1,
+          "ob": 1
+        },
+        {
+          "ln": 1196,
+          "t": "13:26:12",
+          "id": "call_392d6d7e6cf345e6b767a285",
+          "n": 4,
+          "ck": 1,
+          "ob": 1
+        },
+        {
+          "ln": 1199,
+          "t": "13:26:44",
+          "id": "call_1cda5351f8664c0998f395cb",
+          "n": 3,
+          "ck": 1,
+          "ty": 1,
+          "ob": 1,
+          "role": "dynamic_control"
+        },
+        {
+          "ln": 1202,
+          "t": "13:27:01",
+          "id": "call_68a416b0ad244c2993e72994",
+          "n": 1,
+          "e": 1,
+          "err": "ReferenceError: document is not defined"
+        },
+        {
+          "ln": 1205,
+          "t": "13:27:20",
+          "id": "call_9d4e9bf706ec4fdd8c15b068",
+          "n": 1,
+          "run": 1
+        },
+        {
+          "ln": 1219,
+          "t": "13:28:39",
+          "id": "call_af4cfbf04cc44a22a3916739",
+          "n": 1,
+          "ss": 1
+        },
+        {
+          "ln": 1222,
+          "t": "13:29:10",
+          "id": "call_882b09d170654f8bb8d5a524",
+          "n": 2,
+          "run": 1,
+          "ck": 1
+        },
+        {
+          "ln": 1225,
+          "t": "13:29:24",
+          "id": "call_4bdd70591cd34f99be7ce5df",
+          "n": 2,
+          "pr": 1,
+          "run": 1,
+          "role": "dynamic_control"
+        },
+        {
+          "ln": 1228,
+          "t": "13:30:02",
+          "id": "call_1d72774dea7843fdb8a9eb95",
+          "n": 4,
+          "pr": 3,
+          "run": 1,
+          "role": "dynamic_control"
+        },
+        {
+          "ln": 1231,
+          "t": "13:30:28",
+          "id": "call_537982d2330e47d0b7d0ed03",
+          "n": 1,
+          "e": 1,
+          "err": "ReferenceError: document is not defined"
+        },
+        {
+          "ln": 1234,
+          "t": "13:30:43",
+          "id": "call_80f8340a11ba4da69375874f",
+          "n": 2,
+          "run": 1,
+          "tx": 1
+        },
+        {
+          "ln": 1237,
+          "t": "13:31:05",
+          "id": "call_0f157499abe3423badf6c45e",
+          "n": 2,
+          "ob": 1,
+          "e": 1,
+          "err": "handle.click() blocked: covered by <div...>",
+          "role": "disabled_transition"
+        },
+        {
+          "ln": 1240,
+          "t": "13:31:17",
+          "id": "call_e4d74432a8ad4233b5376b5a",
+          "n": 2,
+          "run": 1,
+          "tx": 1,
+          "role": "submit"
+        },
+        {
+          "ln": 1243,
+          "t": "13:31:34",
+          "id": "call_3009c80b77ab4ec3bb2fee98",
+          "n": 2,
+          "run": 1,
+          "tx": 1,
+          "role": "verify"
+        }
+      ]
+    },
+    {
+      "id": "O6",
+      "name": "runtime_key_affordance_discovery_on_tunnel_list",
+      "kind": "browser",
+      "span": {
+        "first_line": 1246,
+        "last_line": 1279,
+        "first_time": "13:32:27",
+        "last_time": "13:36:24"
+      },
+      "evals": 10,
+      "browser_carrying": 10,
+      "errors": 0,
+      "events": {
+        "n": 18,
+        "url_poll": 1,
+        "evaluate": 8,
+        "screenshot": 2,
+        "goto": 3,
+        "text": 4
+      },
+      "notes": "searches the tunnel row/detail/edit surfaces for the runtime API key (copy icon, pencil edit dialog, docs link). Not found here; the search also reveals the WORKSPACES column still shows an em dash, which triggers O7.",
+      "calls": [
+        {
+          "ln": 1246,
+          "t": "13:32:27",
+          "id": "call_84baef8befb149bb93900405",
+          "n": 1,
+          "run": 1
+        },
+        {
+          "ln": 1249,
+          "t": "13:32:37",
+          "id": "call_1a1ec5448f94468ca6fb9317",
+          "n": 2,
+          "run": 1,
+          "tx": 1
+        },
+        {
+          "ln": 1252,
+          "t": "13:32:51",
+          "id": "call_1946aba82e5e4a81949b7266",
+          "n": 1,
+          "run": 1
+        },
+        {
+          "ln": 1255,
+          "t": "13:32:59",
+          "id": "call_5a41493ecff5476eacbdd9fc",
+          "n": 1,
+          "ss": 1
+        },
+        {
+          "ln": 1258,
+          "t": "13:33:47",
+          "id": "call_2cfa85262338435d88452eea",
+          "n": 2,
+          "run": 1,
+          "tx": 1
+        },
+        {
+          "ln": 1261,
+          "t": "13:34:20",
+          "id": "call_67c4c94cec334914a7bba3aa",
+          "n": 3,
+          "url": 1,
+          "go": 1,
+          "tx": 1
+        },
+        {
+          "ln": 1264,
+          "t": "13:34:41",
+          "id": "call_cb1f88464eee42d5bce7819f",
+          "n": 2,
+          "run": 1,
+          "go": 1
+        },
+        {
+          "ln": 1267,
+          "t": "13:34:56",
+          "id": "call_c0bdc1b380354197a535e330",
+          "n": 2,
+          "run": 1,
+          "tx": 1
+        },
+        {
+          "ln": 1270,
+          "t": "13:35:25",
+          "id": "call_faaba0c982ca4f30982c2367",
+          "n": 3,
+          "run": 2,
+          "go": 1
+        },
+        {
+          "ln": 1279,
+          "t": "13:36:24",
+          "id": "call_2cdbecdc61404225bf5a1b5f",
+          "n": 1,
+          "ss": 1
+        }
+      ]
+    },
+    {
+      "id": "O7",
+      "name": "workspace_association_persistence",
+      "kind": "browser",
+      "span": {
+        "first_line": 1282,
+        "last_line": 1342,
+        "first_time": "13:36:49",
+        "last_time": "13:44:02"
+      },
+      "evals": 21,
+      "browser_carrying": 21,
+      "errors": 2,
+      "events": {
+        "n": 74,
+        "press": 25,
+        "evaluate": 21,
+        "screenshot": 2,
+        "click": 3,
+        "click_at": 3,
+        "reload": 2,
+        "observe": 3,
+        "text": 11
+      },
+      "notes": "the first workspace chip did not persist (column still em dash), so the Edit dialog is reopened and re-driven: combobox needs focus+type, chip selection is confirmed, but the Save button sits below the fold (Save y=604 vs 511 px viewport) and the dialog itself does not scroll; Save lands only after a real coordinate click after dialog re-render. A wheel call fails with a non-finite deltaX. Association finally verifies (column shows the workspace id).",
+      "calls": [
+        {
+          "ln": 1282,
+          "t": "13:36:49",
+          "id": "call_2e4486a4ecbb493badd29ceb",
+          "n": 4,
+          "run": 3,
+          "tx": 1
+        },
+        {
+          "ln": 1285,
+          "t": "13:37:16",
+          "id": "call_22895c73d1294e7a8e9d7e67",
+          "n": 3,
+          "ck": 1,
+          "ob": 1,
+          "e": 1,
+          "err": "tab.type timed out",
+          "role": "dynamic_control"
+        },
+        {
+          "ln": 1288,
+          "t": "13:37:47",
+          "id": "call_8e10860c1a9d4e18a4721c33",
+          "n": 10,
+          "pr": 8,
+          "run": 1,
+          "role": "dynamic_control"
+        },
+        {
+          "ln": 1291,
+          "t": "13:38:11",
+          "id": "call_0760a06f1d3941dfab489a1e",
+          "n": 3,
+          "run": 2,
+          "tx": 1
+        },
+        {
+          "ln": 1294,
+          "t": "13:38:28",
+          "id": "call_69a5d4f42bf94fe689318428",
+          "n": 1,
+          "tx": 1
+        },
+        {
+          "ln": 1297,
+          "t": "13:38:36",
+          "id": "call_057951468e2f449d9858f377",
+          "n": 1,
+          "tx": 1
+        },
+        {
+          "ln": 1300,
+          "t": "13:38:48",
+          "id": "call_35f5b739caee4a89bb11b50d",
+          "n": 2,
+          "run": 2
+        },
+        {
+          "ln": 1303,
+          "t": "13:39:00",
+          "id": "call_aba2e39eae0c4bdb98b700e0",
+          "n": 1,
+          "ss": 1
+        },
+        {
+          "ln": 1306,
+          "t": "13:39:35",
+          "id": "call_cdbb4c9720644c1f9d93fa08",
+          "n": 14,
+          "pr": 8,
+          "run": 3,
+          "ck": 1,
+          "ob": 1,
+          "tx": 1,
+          "role": "retry"
+        },
+        {
+          "ln": 1309,
+          "t": "13:39:54",
+          "id": "call_ed69924d72d54e7ea4524f4b",
+          "n": 1,
+          "tx": 1
+        },
+        {
+          "ln": 1312,
+          "t": "13:40:22",
+          "id": "call_c38dfeae3ce64ac8b6248b4a",
+          "n": 1,
+          "ss": 1
+        },
+        {
+          "ln": 1315,
+          "t": "13:40:34",
+          "id": "call_7d85b448561e4736ba6db515",
+          "n": 2,
+          "rl": 1,
+          "tx": 1
+        },
+        {
+          "ln": 1318,
+          "t": "13:41:09",
+          "id": "call_3804ccea172043fe985c67f8",
+          "n": 12,
+          "pr": 8,
+          "run": 2,
+          "ck": 1,
+          "ob": 1,
+          "role": "retry"
+        },
+        {
+          "ln": 1321,
+          "t": "13:41:30",
+          "id": "call_7e4697192bff48df91decc15",
+          "n": 5,
+          "run": 2,
+          "cka": 2,
+          "tx": 1
+        },
+        {
+          "ln": 1324,
+          "t": "13:42:09",
+          "id": "call_f51b28a4e87c4c33b6cd752f",
+          "n": 1,
+          "run": 1
+        },
+        {
+          "ln": 1327,
+          "t": "13:42:23",
+          "id": "call_09c2c678d4df48679823ea73",
+          "n": 4,
+          "run": 2,
+          "cka": 1,
+          "tx": 1,
+          "role": "below_fold"
+        },
+        {
+          "ln": 1330,
+          "t": "13:42:46",
+          "id": "call_39974ddbbc5848c3aeb826b5",
+          "n": 1,
+          "e": 1,
+          "err": "wheel deltaX must be a finite number"
+        },
+        {
+          "ln": 1333,
+          "t": "13:43:00",
+          "id": "call_fb966900615b4b8fb5794984",
+          "n": 2,
+          "run": 1
+        },
+        {
+          "ln": 1336,
+          "t": "13:43:14",
+          "id": "call_719011dcfdb14cc8bfe3ca61",
+          "n": 3,
+          "pr": 1,
+          "run": 1,
+          "tx": 1,
+          "role": "submit"
+        },
+        {
+          "ln": 1339,
+          "t": "13:43:44",
+          "id": "call_edbf8e6f811446f8b93c7b24",
+          "n": 2,
+          "rl": 1,
+          "tx": 1,
+          "role": "verify"
+        },
+        {
+          "ln": 1342,
+          "t": "13:44:02",
+          "id": "call_65d8a878420b431fb79d54db",
+          "n": 1,
+          "run": 1,
+          "role": "verify"
+        }
+      ]
+    },
+    {
+      "id": "O8",
+      "name": "runtime_api_key_create_gated_form",
+      "kind": "browser",
+      "span": {
+        "first_line": 1345,
+        "last_line": 1444,
+        "first_time": "13:44:32",
+        "last_time": "13:58:00"
+      },
+      "evals": 33,
+      "browser_carrying": 31,
+      "errors": 2,
+      "events": {
+        "n": 88,
+        "press": 40,
+        "url_poll": 1,
+        "evaluate": 26,
+        "screenshot": 10,
+        "click_at": 4,
+        "goto": 1,
+        "text": 4
+      },
+      "notes": "creates the runtime key on the Platform API-keys page. Dynamic/gated controls: the Project combobox is REQUIRED (Create secret key stays disabled until a project is chosen) and is a Radix-style trigger (span[role=button] inside .api-key-entity-select) that does not open on synthetic clicks; the Expiration combobox needs ArrowDown/Enter and an initial Enter wrongly committed '1 day' before 'Never' was selected; Permissions stays 'All'. Key minted once (sk-proj- prefix never printed). Two evals fail: a JS SyntaxError and a TypeError. Two evals carry no browser events (docs read + syntax failure).",
+      "calls": [
+        {
+          "ln": 1345,
+          "t": "13:44:32",
+          "id": "call_6dc8345f903044f7939f00ff",
+          "n": 0,
+          "e": 1,
+          "err": "SyntaxError: Unexpected identifier 'init'",
+          "kind": "failed_attempt"
+        },
+        {
+          "ln": 1351,
+          "t": "13:45:11",
+          "id": "call_e309f5cb94a84935bae41c13",
+          "n": 4,
+          "url": 1,
+          "run": 1,
+          "cka": 1,
+          "tx": 1
+        },
+        {
+          "ln": 1354,
+          "t": "13:45:29",
+          "id": "call_d7d3938dc44843b7918e289c",
+          "n": 0,
+          "kind": "non_browser_docs_read"
+        },
+        {
+          "ln": 1357,
+          "t": "13:45:39",
+          "id": "call_2aa5a0a7b4754d358521aa42",
+          "n": 2,
+          "go": 1,
+          "tx": 1
+        },
+        {
+          "ln": 1360,
+          "t": "13:45:59",
+          "id": "call_b1ef26aef87c41d698b4a5d6",
+          "n": 2,
+          "run": 1,
+          "tx": 1
+        },
+        {
+          "ln": 1363,
+          "t": "13:46:18",
+          "id": "call_75350dec5b374f62971b18fc",
+          "n": 1,
+          "run": 1
+        },
+        {
+          "ln": 1366,
+          "t": "13:46:43",
+          "id": "call_cd7528add17e4d8a9f1d1ad5",
+          "n": 28,
+          "pr": 25,
+          "run": 2,
+          "cka": 1
+        },
+        {
+          "ln": 1369,
+          "t": "13:47:05",
+          "id": "call_8f1641a8d0844a09abd1665c",
+          "n": 1,
+          "run": 1
+        },
+        {
+          "ln": 1372,
+          "t": "13:47:17",
+          "id": "call_42ee718962254d94b71f7668",
+          "n": 1,
+          "ss": 1
+        },
+        {
+          "ln": 1375,
+          "t": "13:48:06",
+          "id": "call_b9b523b9f76840b7bf1c68d4",
+          "n": 1,
+          "e": 1,
+          "err": "TypeError",
+          "role": "disabled_transition"
+        },
+        {
+          "ln": 1378,
+          "t": "13:48:33",
+          "id": "call_766d3fa5b5d84a4b9e02685b",
+          "n": 3,
+          "run": 2,
+          "cka": 1
+        },
+        {
+          "ln": 1381,
+          "t": "13:48:54",
+          "id": "call_915572ae705b41099e3dbdf3",
+          "n": 1,
+          "ss": 1
+        },
+        {
+          "ln": 1384,
+          "t": "13:49:28",
+          "id": "call_6065336dd7a44b9ab2689fb9",
+          "n": 1,
+          "run": 1
+        },
+        {
+          "ln": 1387,
+          "t": "13:49:40",
+          "id": "call_11cfe231bf674e68b7bcdf70",
+          "n": 1
+        },
+        {
+          "ln": 1390,
+          "t": "13:50:07",
+          "id": "call_7b265face1cb42fca2c9f54d",
+          "n": 2,
+          "ss": 1,
+          "cka": 1
+        },
+        {
+          "ln": 1393,
+          "t": "13:50:42",
+          "id": "call_12af1a9804c44c5b8e6c59d9",
+          "n": 1,
+          "run": 1
+        },
+        {
+          "ln": 1396,
+          "t": "13:50:55",
+          "id": "call_6997a044bd2a4ab3930ecceb",
+          "n": 2,
+          "run": 1,
+          "ss": 1,
+          "role": "dynamic_control"
+        },
+        {
+          "ln": 1399,
+          "t": "13:51:20",
+          "id": "call_a92e9f7b541e4d578dd106f9",
+          "n": 3,
+          "pr": 1,
+          "run": 2
+        },
+        {
+          "ln": 1402,
+          "t": "13:51:40",
+          "id": "call_511e432790024b1e94f9440b",
+          "n": 1,
+          "ss": 1
+        },
+        {
+          "ln": 1405,
+          "t": "13:52:02",
+          "id": "call_ccba69208c614a35a1e01e6c",
+          "n": 3,
+          "pr": 2,
+          "run": 1
+        },
+        {
+          "ln": 1408,
+          "t": "13:52:20",
+          "id": "call_bd4828674286453094a4f8b3",
+          "n": 3,
+          "pr": 1,
+          "run": 1,
+          "tx": 1,
+          "role": "disabled_transition"
+        },
+        {
+          "ln": 1411,
+          "t": "13:53:11",
+          "id": "call_3d12ecb5c4664995b90c1944",
+          "n": 1,
+          "run": 1
+        },
+        {
+          "ln": 1414,
+          "t": "13:53:25",
+          "id": "call_b208872654f94d24afc74b4a",
+          "n": 1,
+          "run": 1
+        },
+        {
+          "ln": 1417,
+          "t": "13:53:40",
+          "id": "call_1bd72b76dad84ffe967ee7c9",
+          "n": 3,
+          "pr": 1,
+          "run": 1,
+          "ss": 1
+        },
+        {
+          "ln": 1420,
+          "t": "13:54:14",
+          "id": "call_3068f1d439444973824e4406",
+          "n": 3,
+          "pr": 2,
+          "run": 1,
+          "role": "dynamic_control"
+        },
+        {
+          "ln": 1423,
+          "t": "13:55:00",
+          "id": "call_735f3831e77342e2884c42df",
+          "n": 3,
+          "pr": 1,
+          "run": 2,
+          "role": "retry"
+        },
+        {
+          "ln": 1426,
+          "t": "13:55:32",
+          "id": "call_250b9aaf617e4e218e926b7c",
+          "n": 1,
+          "ss": 1
+        },
+        {
+          "ln": 1429,
+          "t": "13:56:21",
+          "id": "call_351a91f276b344fe89dbac37",
+          "n": 4,
+          "pr": 2,
+          "run": 1,
+          "ss": 1,
+          "role": "disabled_transition"
+        },
+        {
+          "ln": 1432,
+          "t": "13:56:43",
+          "id": "call_aad316ed035a4e28ae2a9244",
+          "n": 4,
+          "pr": 3,
+          "ss": 1,
+          "role": "dynamic_control"
+        },
+        {
+          "ln": 1435,
+          "t": "13:57:06",
+          "id": "call_b1e7d17aa06849499c55357b",
+          "n": 2,
+          "pr": 1,
+          "run": 1
+        },
+        {
+          "ln": 1438,
+          "t": "13:57:24",
+          "id": "call_05e2c8c460c24cbd81355bb8",
+          "n": 3,
+          "pr": 1,
+          "run": 2,
+          "role": "submit"
+        },
+        {
+          "ln": 1441,
+          "t": "13:57:39",
+          "id": "call_9420b42f7bb74419a149e800",
+          "n": 1,
+          "ss": 1
+        },
+        {
+          "ln": 1444,
+          "t": "13:58:00",
+          "id": "call_6a8f2d29908e40c49c9a5e8c",
+          "n": 1,
+          "run": 1,
+          "role": "verify"
+        }
+      ]
+    },
+    {
+      "id": "O9",
+      "name": "tunnel_activate_and_live_verify",
+      "kind": "browser",
+      "span": {
+        "first_line": 1450,
+        "last_line": 1461,
+        "first_time": "13:58:31",
+        "last_time": "13:59:33"
+      },
+      "evals": 2,
+      "browser_carrying": 2,
+      "errors": 0,
+      "events": {
+        "n": 4,
+        "url_poll": 1,
+        "evaluate": 1,
+        "goto": 1,
+        "text": 1
+      },
+      "notes": "activates the staged remote-ready LaunchAgent through the designed bootout/swap/bootstrap path and verifies the live tunnel (poller started, control-plane auth OK, MCP session initialised, zero secret lines). The activation step itself is a local (non-browser) eval.",
+      "calls": [
+        {
+          "ln": 1450,
+          "t": "13:58:31",
+          "id": "call_7e3de9fbec1247fbac90b2b1",
+          "n": 1,
+          "run": 1,
+          "kind": "local_activation"
+        },
+        {
+          "ln": 1461,
+          "t": "13:59:33",
+          "id": "call_a9dfc93b1e144220ae83726e",
+          "n": 3,
+          "url": 1,
+          "go": 1,
+          "tx": 1
+        }
+      ]
+    },
+    {
+      "id": "O10",
+      "name": "chatgpt_session_auth_apple_relogin",
+      "kind": "browser",
+      "span": {
+        "first_line": 1464,
+        "last_line": 1525,
+        "first_time": "13:59:53",
+        "last_time": "15:29:47"
+      },
+      "evals": 18,
+      "browser_carrying": 16,
+      "errors": 0,
+      "events": {
+        "n": 1074,
+        "url_poll": 1002,
+        "evaluate": 61,
+        "screenshot": 1,
+        "click": 3,
+        "goto": 2,
+        "observe": 5
+      },
+      "notes": "chatgpt.com needs its own session (distinct from Platform). 'Continue with Apple' lands on appleid.apple.com; the Apple identity does NOT carry over and the user must re-enter credentials (MFA/passkey) in the visible window. Long poll loops (61/97/121/241/201 url polls) wait for the human. One attempt hits a real callback continuity failure: auth.openai.com error client_id_not_found_in_session (expired/unknown auth session), then a fresh login is started and finally lands on chatgpt.com/plugins. Two evals carry no browser events (a wait and a bash health hand-off).",
+      "calls": [
+        {
+          "ln": 1464,
+          "t": "13:59:53",
+          "id": "call_2a6a614b3206495d8cc754a9",
+          "n": 2,
+          "url": 1,
+          "run": 1
+        },
+        {
+          "ln": 1467,
+          "t": "14:00:13",
+          "id": "call_55a943cf6a3543a395f5f63f",
+          "n": 2,
+          "url": 1,
+          "ob": 1
+        },
+        {
+          "ln": 1470,
+          "t": "14:00:27",
+          "id": "call_6613bd0883e74d0a8b67fb9d",
+          "n": 32,
+          "url": 31,
+          "ck": 1,
+          "role": "poll"
+        },
+        {
+          "ln": 1473,
+          "t": "14:03:09",
+          "id": "call_8e3fdb78b9454b229775b364",
+          "n": 2,
+          "url": 1,
+          "ob": 1
+        },
+        {
+          "ln": 1476,
+          "t": "14:03:25",
+          "id": "call_3d0ff85456e440faaba069bb",
+          "n": 121,
+          "url": 61,
+          "run": 60,
+          "role": "poll"
+        },
+        {
+          "ln": 1479,
+          "t": "14:08:39",
+          "id": "call_ad8bae4405b840148d0379f6",
+          "n": 2,
+          "url": 1,
+          "ss": 1
+        },
+        {
+          "ln": 1482,
+          "t": "14:09:15",
+          "id": "call_d327b82e876545f5b4aa60c6",
+          "n": 97,
+          "url": 97,
+          "role": "poll"
+        },
+        {
+          "ln": 1488,
+          "t": "14:17:45",
+          "id": "call_bdbcf507ad9d4bd9aa7fa9fd",
+          "n": 0,
+          "kind": "local_wait"
+        },
+        {
+          "ln": 1493,
+          "t": "14:18:23",
+          "id": "call_382b390330404c989c3cbd33",
+          "n": 1,
+          "url": 1,
+          "kind": "tunnel_diagnostics"
+        },
+        {
+          "ln": 1496,
+          "t": "14:18:39",
+          "id": "call_f6c07aa624b34adabc55a699",
+          "n": 0,
+          "kind": "local_bash_handoff"
+        },
+        {
+          "ln": 1501,
+          "t": "14:19:06",
+          "id": "call_60f98362b30c48ef91640dda",
+          "n": 121,
+          "url": 121,
+          "role": "poll"
+        },
+        {
+          "ln": 1504,
+          "t": "14:29:39",
+          "id": "call_31e47f88a0d54361b41a079a",
+          "n": 1,
+          "url": 1
+        },
+        {
+          "ln": 1510,
+          "t": "14:30:19",
+          "id": "call_8b909a0573ae4e59b1a12cfa",
+          "n": 121,
+          "url": 121,
+          "role": "poll"
+        },
+        {
+          "ln": 1513,
+          "t": "14:40:35",
+          "id": "call_31c7295743724de897c5066b",
+          "n": 121,
+          "url": 121,
+          "role": "poll"
+        },
+        {
+          "ln": 1516,
+          "t": "14:50:55",
+          "id": "call_0988a7bb20f84318af2a3236",
+          "n": 3,
+          "url": 1,
+          "go": 1,
+          "ob": 1,
+          "outcome": "auth callback failure: client_id_not_found_in_session"
+        },
+        {
+          "ln": 1519,
+          "t": "14:51:16",
+          "id": "call_ef2397f3c2b8400bbb6d8897",
+          "n": 242,
+          "url": 241,
+          "ck": 1,
+          "role": "retry"
+        },
+        {
+          "ln": 1522,
+          "t": "15:12:19",
+          "id": "call_f1c68352852042cd82d5dc35",
+          "n": 204,
+          "url": 201,
+          "ck": 1,
+          "go": 1,
+          "ob": 1,
+          "role": "poll"
+        },
+        {
+          "ln": 1525,
+          "t": "15:29:47",
+          "id": "call_6d4a2af764614a42afce1940",
+          "n": 2,
+          "url": 1,
+          "ob": 1,
+          "role": "verify"
+        }
+      ]
+    },
+    {
+      "id": "O11",
+      "name": "mcp_app_install_developer_mode",
+      "kind": "browser",
+      "span": {
+        "first_line": 1528,
+        "last_line": 1723,
+        "first_time": "15:30:20",
+        "last_time": "15:59:41"
+      },
+      "evals": 66,
+      "browser_carrying": 66,
+      "errors": 3,
+      "events": {
+        "n": 850,
+        "press": 712,
+        "url_poll": 15,
+        "evaluate": 63,
+        "screenshot": 20,
+        "click": 2,
+        "click_at": 9,
+        "goto": 14,
+        "observe": 2,
+        "text": 4
+      },
+      "notes": "finds the developer-mode path (no create entry on /plugins; Plugin Creator connector; Add menu -> Create custom MCP server), fills Name/Description, switches Connection to Tunnel, selects the created tunnel, picks 'No authentication', ticks the consent checkbox, creates + connects the app 'CodeBridge V2'. Contains the chat-composer objective: the Plugin Creator prompt is typed into the ChatGPT composer. See composer_provenance. Three evals error (composer type() timeout, two TypeErrors in the dialog fill).",
+      "calls": [
+        {
+          "ln": 1528,
+          "t": "15:30:20",
+          "id": "call_1874b5adda3841778e0aa044",
+          "n": 1,
+          "run": 1
+        },
+        {
+          "ln": 1531,
+          "t": "15:30:49",
+          "id": "call_6dec8b44cf7943dd801723ce",
+          "n": 2,
+          "run": 1,
+          "go": 1
+        },
+        {
+          "ln": 1534,
+          "t": "15:31:04",
+          "id": "call_d4a2faa93354474598fe9e6d",
+          "n": 2,
+          "run": 1,
+          "ob": 1
+        },
+        {
+          "ln": 1537,
+          "t": "15:31:16",
+          "id": "call_93d2e6bd49a840b3956e482d",
+          "n": 1,
+          "run": 1
+        },
+        {
+          "ln": 1540,
+          "t": "15:31:30",
+          "id": "call_4821a03890224ca0a8a9583c",
+          "n": 3,
+          "url": 1,
+          "run": 1,
+          "tx": 1
+        },
+        {
+          "ln": 1543,
+          "t": "15:31:51",
+          "id": "call_a8af129b9db34db682f263f4",
+          "n": 1,
+          "tx": 1
+        },
+        {
+          "ln": 1546,
+          "t": "15:32:04",
+          "id": "call_e71bde12bcd2442fa4c82589",
+          "n": 2,
+          "run": 1,
+          "go": 1
+        },
+        {
+          "ln": 1549,
+          "t": "15:32:30",
+          "id": "call_bf07d91e068443ed9ea7a0de",
+          "n": 9,
+          "url": 3,
+          "go": 3
+        },
+        {
+          "ln": 1552,
+          "t": "15:33:01",
+          "id": "call_7bc5ac43ead142abb3889483",
+          "n": 1,
+          "tx": 1
+        },
+        {
+          "ln": 1555,
+          "t": "15:33:13",
+          "id": "call_ff683e7b5eca4494b8295030",
+          "n": 2,
+          "run": 1,
+          "go": 1
+        },
+        {
+          "ln": 1558,
+          "t": "15:33:34",
+          "id": "call_2a5e8270c6e4486e99d9be41",
+          "n": 4,
+          "url": 1,
+          "go": 2,
+          "tx": 1
+        },
+        {
+          "ln": 1561,
+          "t": "15:33:59",
+          "id": "call_bc36786b3c11476ab48f22ee",
+          "n": 2,
+          "run": 1,
+          "go": 1
+        },
+        {
+          "ln": 1564,
+          "t": "15:34:24",
+          "id": "call_5dfe0f7fc4d141948168789f",
+          "n": 1,
+          "run": 1
+        },
+        {
+          "ln": 1567,
+          "t": "15:34:44",
+          "id": "call_c2a190a7bd1a49a483b96215",
+          "n": 2,
+          "run": 2
+        },
+        {
+          "ln": 1570,
+          "t": "15:34:57",
+          "id": "call_85d29e25b45243c49adc9c50",
+          "n": 2,
+          "url": 1,
+          "ss": 1
+        },
+        {
+          "ln": 1573,
+          "t": "15:35:14",
+          "id": "call_bf111e610f444c6490019971",
+          "n": 2,
+          "run": 1,
+          "go": 1
+        },
+        {
+          "ln": 1576,
+          "t": "15:35:40",
+          "id": "call_f40ef7fd47ed47fbb2dc06da",
+          "n": 2,
+          "run": 1,
+          "ob": 1
+        },
+        {
+          "ln": 1579,
+          "t": "15:35:55",
+          "id": "call_03f240da1d254f609be0a42a",
+          "n": 2,
+          "run": 1,
+          "go": 1
+        },
+        {
+          "ln": 1582,
+          "t": "15:36:24",
+          "id": "call_bb1af61ceb4d4391bd9d1caf",
+          "n": 3,
+          "url": 1,
+          "run": 2
+        },
+        {
+          "ln": 1585,
+          "t": "15:36:43",
+          "id": "call_65eac0634d3c4d15857d0757",
+          "n": 3,
+          "url": 1,
+          "run": 1,
+          "go": 1
+        },
+        {
+          "ln": 1588,
+          "t": "15:37:24",
+          "id": "call_6e01925a452d46dbafa81e86",
+          "n": 2,
+          "run": 2
+        },
+        {
+          "ln": 1591,
+          "t": "15:37:47",
+          "id": "call_bf34797b9c5c4d0b85a7a60e",
+          "n": 2,
+          "run": 1,
+          "go": 1
+        },
+        {
+          "ln": 1594,
+          "t": "15:38:10",
+          "id": "call_7bb05a4ffcbb4bbf910c521c",
+          "n": 2,
+          "run": 2
+        },
+        {
+          "ln": 1597,
+          "t": "15:38:42",
+          "id": "call_644b48884d1d4152a902d31e",
+          "n": 1,
+          "ss": 1
+        },
+        {
+          "ln": 1600,
+          "t": "15:39:03",
+          "id": "call_2ba9ee11314240368e9a06dd",
+          "n": 3,
+          "run": 2,
+          "ss": 1
+        },
+        {
+          "ln": 1603,
+          "t": "15:39:25",
+          "id": "call_dcf036fc74d1453eb02f5d50",
+          "n": 2,
+          "ss": 1
+        },
+        {
+          "ln": 1606,
+          "t": "15:39:56",
+          "id": "call_259679a642344a969cb67f9c",
+          "n": 2,
+          "run": 1,
+          "ss": 1
+        },
+        {
+          "ln": 1609,
+          "t": "15:40:15",
+          "id": "call_9e4a544414274b0fb903b94b",
+          "n": 7,
+          "pr": 6,
+          "ss": 1
+        },
+        {
+          "ln": 1612,
+          "t": "15:41:17",
+          "id": "call_654c305f1e534a6e987126bb",
+          "n": 7,
+          "pr": 6,
+          "ss": 1
+        },
+        {
+          "ln": 1615,
+          "t": "15:41:38",
+          "id": "call_aae1f6a46430492d992d7674",
+          "n": 7,
+          "pr": 6,
+          "ss": 1
+        },
+        {
+          "ln": 1618,
+          "t": "15:42:01",
+          "id": "call_f6ea242dd5af434ab21c9526",
+          "n": 3,
+          "url": 1,
+          "run": 1
+        },
+        {
+          "ln": 1621,
+          "t": "15:42:42",
+          "id": "call_c99ec9f3b66445caa6f3ea7c",
+          "n": 2,
+          "run": 1,
+          "ss": 1
+        },
+        {
+          "ln": 1624,
+          "t": "15:43:01",
+          "id": "call_36a664d285e24ddb9168086c",
+          "n": 2,
+          "ck": 1,
+          "e": 1,
+          "err": "tab.type timed out after 8000ms on div#prompt-textarea",
+          "role": "composer_fill_attempt_1"
+        },
+        {
+          "ln": 1627,
+          "t": "15:43:29",
+          "id": "call_f8da1c41416f482ca51f1e4e",
+          "n": 318,
+          "pr": 316,
+          "run": 1,
+          "ss": 1,
+          "role": "composer_fill_attempt_2"
+        },
+        {
+          "ln": 1630,
+          "t": "15:43:56",
+          "id": "call_b94685e7f51f42b490220b3e",
+          "n": 2,
+          "url": 1,
+          "run": 1
+        },
+        {
+          "ln": 1633,
+          "t": "15:44:15",
+          "id": "call_bfc6eec0a027495fbb50abe7",
+          "n": 364,
+          "pr": 361,
+          "ss": 1,
+          "ck": 1,
+          "role": "composer_fill_attempt_3"
+        },
+        {
+          "ln": 1636,
+          "t": "15:44:44",
+          "id": "call_1f3e726436c84d9d862c1dc3",
+          "n": 3,
+          "pr": 1,
+          "url": 1,
+          "ss": 1,
+          "role": "composer_verify"
+        },
+        {
+          "ln": 1639,
+          "t": "15:45:13",
+          "id": "call_2fe76bd103c6487b93ecf3ac",
+          "n": 2,
+          "url": 1,
+          "run": 1,
+          "role": "submit_fallback"
+        },
+        {
+          "ln": 1642,
+          "t": "15:45:57",
+          "id": "call_3feb24a98e054b5d83c9f981",
+          "n": 1,
+          "ss": 1,
+          "role": "submit_verify"
+        },
+        {
+          "ln": 1645,
+          "t": "15:46:31",
+          "id": "call_9de7ce4b427d4d77967e2d88",
+          "n": 1,
+          "ss": 1
+        },
+        {
+          "ln": 1648,
+          "t": "15:47:59",
+          "id": "call_b9d8810cacfb4be1b6a7a17c",
+          "n": 2,
+          "run": 1,
+          "go": 1
+        },
+        {
+          "ln": 1651,
+          "t": "15:48:57",
+          "id": "call_a187723f0e264cc2b6f48f53",
+          "n": 2,
+          "ss": 1,
+          "cka": 1
+        },
+        {
+          "ln": 1654,
+          "t": "15:49:23",
+          "id": "call_e226ff61faf44de98eb4da6c",
+          "n": 3,
+          "url": 1,
+          "run": 1,
+          "ss": 1
+        },
+        {
+          "ln": 1657,
+          "t": "15:49:54",
+          "id": "call_e86b7c9a57b045a4a078c2fa",
+          "n": 16,
+          "pr": 13,
+          "run": 1,
+          "cka": 1,
+          "e": 1,
+          "err": "TypeError in dialog fill"
+        },
+        {
+          "ln": 1660,
+          "t": "15:50:04",
+          "id": "call_9f06f0838cbc4960b155108b",
+          "n": 1,
+          "run": 1
+        },
+        {
+          "ln": 1663,
+          "t": "15:50:43",
+          "id": "call_ed83f377616a4837ac4082dc",
+          "n": 1,
+          "e": 1,
+          "err": "TypeError"
+        },
+        {
+          "ln": 1666,
+          "t": "15:51:00",
+          "id": "call_e3ca73a470464befbff1b0f3",
+          "n": 2,
+          "run": 2
+        },
+        {
+          "ln": 1669,
+          "t": "15:51:12",
+          "id": "call_5582f5e200e24063b9c4d9e5",
+          "n": 2,
+          "run": 2,
+          "role": "dynamic_control"
+        },
+        {
+          "ln": 1672,
+          "t": "15:51:43",
+          "id": "call_ea384e29171f472296333854",
+          "n": 2,
+          "run": 2
+        },
+        {
+          "ln": 1675,
+          "t": "15:51:57",
+          "id": "call_ba3ba35f7be240bdab303f5f",
+          "n": 1,
+          "run": 1
+        },
+        {
+          "ln": 1678,
+          "t": "15:52:17",
+          "id": "call_bbcdb7fca4494b6289b2d14f",
+          "n": 1,
+          "run": 1
+        },
+        {
+          "ln": 1681,
+          "t": "15:52:33",
+          "id": "call_badd8c34ebf04934861824cc",
+          "n": 3,
+          "run": 3
+        },
+        {
+          "ln": 1684,
+          "t": "15:52:47",
+          "id": "call_315a1b541f974701a02cf4dd",
+          "n": 1,
+          "run": 1,
+          "role": "disabled_transition"
+        },
+        {
+          "ln": 1687,
+          "t": "15:53:26",
+          "id": "call_ad79958213b74fe186b780f4",
+          "n": 2,
+          "run": 2
+        },
+        {
+          "ln": 1690,
+          "t": "15:54:12",
+          "id": "call_c6ef5aec701242a5bfb085e1",
+          "n": 1,
+          "ss": 1
+        },
+        {
+          "ln": 1693,
+          "t": "15:54:56",
+          "id": "call_df3bc9fcdccc47f081a907f7",
+          "n": 2,
+          "ss": 1,
+          "cka": 1
+        },
+        {
+          "ln": 1696,
+          "t": "15:55:56",
+          "id": "call_54fbd5ff9e5c4a1ba5f3d3c4",
+          "n": 3,
+          "pr": 1,
+          "run": 1,
+          "cka": 1,
+          "role": "dynamic_control"
+        },
+        {
+          "ln": 1699,
+          "t": "15:56:20",
+          "id": "call_627eb0d546df4c999aa3fafe",
+          "n": 2,
+          "run": 2
+        },
+        {
+          "ln": 1702,
+          "t": "15:56:57",
+          "id": "call_cb9c2bac0b444d3cad5f05fc",
+          "n": 1,
+          "run": 1,
+          "role": "disabled_transition"
+        },
+        {
+          "ln": 1705,
+          "t": "15:57:14",
+          "id": "call_2ed0e22712a249a2850b66c4",
+          "n": 2,
+          "run": 2
+        },
+        {
+          "ln": 1708,
+          "t": "15:57:28",
+          "id": "call_0b002fd48b5041af8d0d6122",
+          "n": 4,
+          "pr": 2,
+          "run": 2,
+          "role": "disabled_transition"
+        },
+        {
+          "ln": 1711,
+          "t": "15:58:10",
+          "id": "call_76fe12bf23c54e90932b149f",
+          "n": 4,
+          "run": 2,
+          "cka": 2,
+          "role": "disabled_transition"
+        },
+        {
+          "ln": 1714,
+          "t": "15:58:22",
+          "id": "call_04cf824517e04d75af5b2144",
+          "n": 2,
+          "run": 1,
+          "cka": 1,
+          "role": "retry"
+        },
+        {
+          "ln": 1717,
+          "t": "15:58:54",
+          "id": "call_bdd27317911b46eb90fafeeb",
+          "n": 4,
+          "url": 1,
+          "run": 1,
+          "ss": 1,
+          "cka": 1,
+          "role": "submit"
+        },
+        {
+          "ln": 1720,
+          "t": "15:59:41",
+          "id": "call_bc4382e280114d23ab3cb472",
+          "n": 4,
+          "url": 1,
+          "run": 1,
+          "ss": 1,
+          "cka": 1,
+          "role": "submit"
+        },
+        {
+          "ln": 1723,
+          "t": "16:00:39",
+          "id": "call_813fce9c7004414da9d9b8e1",
+          "n": 2,
+          "run": 2,
+          "role": "verify"
+        }
+      ]
+    },
+    {
+      "id": "O12",
+      "name": "first_remote_tool_call_health",
+      "kind": "browser",
+      "span": {
+        "first_line": 1726,
+        "last_line": 1750,
+        "first_time": "16:00:55",
+        "last_time": "16:06:39"
+      },
+      "evals": 9,
+      "browser_carrying": 9,
+      "errors": 0,
+      "events": {
+        "n": 451,
+        "press": 431,
+        "url_poll": 5,
+        "evaluate": 5,
+        "screenshot": 4,
+        "click": 1,
+        "click_at": 1,
+        "goto": 1
+      },
+      "notes": "starts a chat with CodeBridge V2 attached, types the tool request into the composer (composer_fill_attempt_4, 164 presses), the send-arrow click misses, Enter is used, and the real ChatGPT conversation calls the remote 'health' tool. Result renders real daemon values (caller_class=remote_ai).",
+      "calls": [
+        {
+          "ln": 1726,
+          "t": "16:00:55",
+          "id": "call_579dde6922894d91bc0cfeeb",
+          "n": 1,
+          "run": 1
+        },
+        {
+          "ln": 1729,
+          "t": "16:01:20",
+          "id": "call_2297e56ce2e5475dae4d9b6f",
+          "n": 3,
+          "url": 1,
+          "run": 1,
+          "go": 1
+        },
+        {
+          "ln": 1732,
+          "t": "16:02:21",
+          "id": "call_400fa0d102c140b68234f8f5",
+          "n": 2,
+          "url": 1,
+          "run": 1
+        },
+        {
+          "ln": 1735,
+          "t": "16:02:51",
+          "id": "call_91a92733edcc44df8710810d",
+          "n": 167,
+          "pr": 164,
+          "run": 2,
+          "role": "composer_fill_attempt_4"
+        },
+        {
+          "ln": 1738,
+          "t": "16:03:24",
+          "id": "call_d3526871c773416e90487201",
+          "n": 1,
+          "ss": 1,
+          "role": "send_not_found"
+        },
+        {
+          "ln": 1741,
+          "t": "16:04:39",
+          "id": "call_cb64cec8391144c08aa5d3b0",
+          "n": 3,
+          "url": 1,
+          "ss": 1,
+          "cka": 1,
+          "role": "submit_fallback"
+        },
+        {
+          "ln": 1744,
+          "t": "16:05:12",
+          "id": "call_f54f620b0e30487caf15306e",
+          "n": 4,
+          "pr": 1,
+          "url": 1,
+          "ck": 1,
+          "role": "submit"
+        },
+        {
+          "ln": 1747,
+          "t": "16:05:48",
+          "id": "call_fffc6b08df6a4df28c46e5c4",
+          "n": 1,
+          "ss": 1,
+          "role": "submit_verify"
+        },
+        {
+          "ln": 1750,
+          "t": "16:06:39",
+          "id": "call_ce1512ccdfce4a79870353c1",
+          "n": 269,
+          "pr": 266,
+          "url": 1,
+          "ss": 1,
+          "role": "verify",
+          "outcome": "LIVE_REMOTE_CHATGPT health PASS"
+        }
+      ]
+    },
+    {
+      "id": "O13",
+      "name": "remote_approval_flow_widget_absent",
+      "kind": "browser",
+      "span": {
+        "first_line": 1753,
+        "last_line": 1792,
+        "first_time": "16:07:48",
+        "last_time": "16:12:53"
+      },
+      "evals": 9,
+      "browser_carrying": 6,
+      "errors": 1,
+      "events": {
+        "n": 140,
+        "press": 129,
+        "url_poll": 1,
+        "evaluate": 3,
+        "screenshot": 3,
+        "click_at": 1,
+        "goto": 2
+      },
+      "notes": "browser_start through real ChatGPT is blocked live by Policy ('Blocked: approval_required: policy_ask'), pending approvals are durable, the model cannot see approvals_pending/approval_decide, and no widget renders because the app registers no UI resource. One eval fails with a JS SyntaxError; three evals carry no browser events (daemon/App checks).",
+      "calls": [
+        {
+          "ln": 1753,
+          "t": "16:07:48",
+          "id": "call_1b04d37619814809b784178d",
+          "n": 1,
+          "run": 1,
+          "outcome": "approval_required: policy_ask"
+        },
+        {
+          "ln": 1756,
+          "t": "16:07:58",
+          "id": "call_8a6dc6be5a1949f4aaaaaba6",
+          "n": 2,
+          "run": 1,
+          "ss": 1
+        },
+        {
+          "ln": 1759,
+          "t": "16:08:21",
+          "id": "call_c7c6054191d34c8e97705b1c",
+          "n": 3,
+          "run": 1,
+          "ss": 1,
+          "cka": 1,
+          "outcome": "no widget rendered"
+        },
+        {
+          "ln": 1762,
+          "t": "16:08:40",
+          "id": "call_e87adf919dad48f496d9409a",
+          "n": 0,
+          "e": 1,
+          "err": "SyntaxError: Invalid character '#'",
+          "kind": "failed_attempt"
+        },
+        {
+          "ln": 1765,
+          "t": "16:09:04",
+          "id": "call_0da64b143ef042f89cef4919",
+          "n": 131,
+          "pr": 129,
+          "ss": 1,
+          "outcome": "model isolation confirmed"
+        },
+        {
+          "ln": 1768,
+          "t": "16:10:12",
+          "id": "call_0498aaf38e794b62bcf133fb",
+          "n": 1,
+          "go": 1,
+          "kind": "local_check"
+        },
+        {
+          "ln": 1783,
+          "t": "16:11:20",
+          "id": "call_9b243f2e3f324062a7a35790",
+          "n": 0,
+          "kind": "local_check"
+        },
+        {
+          "ln": 1789,
+          "t": "16:12:24",
+          "id": "call_2276cacfec034f01bbf06cdf",
+          "n": 2,
+          "url": 1,
+          "go": 1,
+          "kind": "local_check"
+        },
+        {
+          "ln": 1792,
+          "t": "16:12:53",
+          "id": "call_dbe7541e5ca74a3a9215cd2d",
+          "n": 0,
+          "kind": "local_check"
+        }
+      ]
+    },
+    {
+      "id": "O14",
+      "name": "approval_wait_human_absence",
+      "kind": "non_browser_poll",
+      "span": {
+        "first_line": 1809,
+        "last_line": 1904,
+        "first_time": "16:24:08",
+        "last_time": "17:20:48"
+      },
+      "evals": 5,
+      "browser_carrying": 0,
+      "errors": 0,
+      "events": {
+        "n": 0
+      },
+      "notes": "the agent polls for the human approval decision (~10/20/50/75 min marks) and notifies without interrupting. All five evals are local (bash/daemon probes) with no browser events. The human never clicked in-session (approval pending 16:07:48Z to end of eval activity 18:12:08Z).",
+      "calls": [
+        {
+          "ln": 1809,
+          "t": "16:24:08",
+          "id": "call_d272350652854d5f8f4c49cf",
+          "n": 0,
+          "kind": "local_poll"
+        },
+        {
+          "ln": 1829,
+          "t": "16:30:32",
+          "id": "call_c6f6e7a184a84b3c99dba96e",
+          "n": 0,
+          "kind": "local_poll"
+        },
+        {
+          "ln": 1835,
+          "t": "16:32:19",
+          "id": "call_54ca2f81669741dd9b2547a2",
+          "n": 0,
+          "kind": "local_poll"
+        },
+        {
+          "ln": 1850,
+          "t": "16:36:01",
+          "id": "call_983aa5868ab24a2fbb61bfb0",
+          "n": 0,
+          "kind": "local_poll"
+        },
+        {
+          "ln": 1904,
+          "t": "17:20:48",
+          "id": "call_89a49593a64b467aa7623344",
+          "n": 0,
+          "kind": "local_poll"
+        }
+      ]
+    },
+    {
+      "id": "O15",
+      "name": "approval_negative_paths",
+      "kind": "non_browser_verification",
+      "span": {
+        "first_line": 1862,
+        "last_line": 1886,
+        "first_time": "16:51:45",
+        "last_time": "16:54:18"
+      },
+      "evals": 3,
+      "browser_carrying": 0,
+      "errors": 0,
+      "events": {
+        "n": 0
+      },
+      "notes": "live negative battery against the real pending approval: wrong/empty token, unknown id, replay all return approval_token_invalid; scope widening (always/project) rejected at the MCP input schema; pending state untouched; 0 grants. Daemon-restart expiry is unit-proven plus an earlier live observation. All local, no browser events.",
+      "calls": [
+        {
+          "ln": 1862,
+          "t": "16:51:45",
+          "id": "call_deadbbbb99ef463e94c916d0",
+          "n": 0,
+          "kind": "local_probe"
+        },
+        {
+          "ln": 1880,
+          "t": "16:53:45",
+          "id": "call_9867aa73054a4c748d9c028b",
+          "n": 0,
+          "kind": "local_probe"
+        },
+        {
+          "ln": 1886,
+          "t": "16:54:18",
+          "id": "call_d4d34c95f1a844cb8bc40bf5",
+          "n": 0,
+          "kind": "local_probe"
+        }
+      ]
+    },
+    {
+      "id": "O16",
+      "name": "finalize_evidence_and_watcher",
+      "kind": "mixed",
+      "span": {
+        "first_line": 1925,
+        "last_line": 1943,
+        "first_time": "17:52:42",
+        "last_time": "17:54:30"
+      },
+      "evals": 2,
+      "browser_carrying": 1,
+      "errors": 0,
+      "events": {
+        "n": 2,
+        "url_poll": 1,
+        "goto": 1
+      },
+      "notes": "writes the roadmap/evidence update and leaves the ChatGPT conversation open plus a watcher so the approval click can be consumed instantly. One eval is local, one navigates back to the conversation.",
+      "calls": [
+        {
+          "ln": 1925,
+          "t": "17:52:42",
+          "id": "call_8c61ad73c9294ac98391c195",
+          "n": 0,
+          "kind": "local_docs"
+        },
+        {
+          "ln": 1943,
+          "t": "17:54:30",
+          "id": "call_7aaae35d33cf417b881f52b0",
+          "n": 2,
+          "url": 1,
+          "go": 1
+        }
+      ]
+    },
+    {
+      "id": "O17",
+      "name": "widget_retest_invalid_argument_finding",
+      "kind": "browser",
+      "span": {
+        "first_line": 2062,
+        "last_line": 2074,
+        "first_time": "18:09:43",
+        "last_time": "18:12:08"
+      },
+      "evals": 4,
+      "browser_carrying": 2,
+      "errors": 0,
+      "events": {
+        "n": 271,
+        "press": 266,
+        "url_poll": 1,
+        "evaluate": 1,
+        "screenshot": 1,
+        "goto": 1
+      },
+      "notes": "after a daemon restart with widget support, the agent re-drives ChatGPT to re-issue browser_start. The tool result arrives on the custom-MCP surface as INVALID_ARGUMENT with meta=None: the platform dropped the _meta (so no in-conversation widget) and the model-visible text contains no approval token. This is the recorded architectural finding for this app type.",
+      "calls": [
+        {
+          "ln": 2062,
+          "t": "18:09:43",
+          "id": "call_437e43ebd8b745feabda8c46",
+          "n": 270,
+          "pr": 266,
+          "url": 1,
+          "ss": 1,
+          "go": 1
+        },
+        {
+          "ln": 2065,
+          "t": "18:11:09",
+          "id": "call_ecd0482367a448bda4a072e2",
+          "n": 1,
+          "run": 1,
+          "outcome": "INVALID_ARGUMENT / meta=None"
+        },
+        {
+          "ln": 2068,
+          "t": "18:11:24",
+          "id": "call_bc317e1bbc834d20b8ca316d",
+          "n": 0,
+          "kind": "local_record"
+        },
+        {
+          "ln": 2074,
+          "t": "18:12:08",
+          "id": "call_4bdd8ead33f049259ba5ee94",
+          "n": 0,
+          "kind": "local_notify"
+        }
+      ]
+    }
+  ],
+  "composer_provenance": {
+    "question": "is the original ChatGPT chat composer a contenteditable or a textarea?",
+    "verdict": "Recorded provenance shows a DIV#prompt-textarea contenteditable-style editor whose generic type() path fails; there is NO recorded DOM dump that literally reports the composer tag/attribute.",
+    "direct_evidence": [
+      {
+        "ln": 1624,
+        "id": "call_36a664d285e24ddb9168086c",
+        "code": "await tab.click(\"div#prompt-textarea, [contenteditable=\\\"true\\\"]\", {timeout:10000}); await tab.type(<long message>)",
+        "result_ln": 1626,
+        "result": "ToolError: tab.type(\"...\") timed out after 8000ms (isError, exit 1)"
+      },
+      {
+        "ln": 1627,
+        "id": "call_f8da1c41416f482ca51f1e4e",
+        "code_comment": "// type() timed out (contenteditable quirk). Click the composer and use press-per-char via keyboard, or fill via execCommand",
+        "code": "document.querySelector('#prompt-textarea') || document.querySelector('[contenteditable=\\\"true\\\"]'); ed?.focus(); return !!ed",
+        "result_ln": 1629,
+        "result": "{focused:false, shot:<screenshot>} then 316 press events"
+      },
+      {
+        "ln": 1633,
+        "id": "call_bfc6eec0a027495fbb50abe7",
+        "code": "await tab.click(\"#prompt-textarea\", {timeout:10000}).catch(async()=>{ await tab.click('[contenteditable=\\\"true\\\"]', {timeout:10000}) })",
+        "result_ln": 1635,
+        "result": "361 press events + screenshot"
+      },
+      {
+        "ln": 1744,
+        "id": "call_f54f620b0e30487caf15306e",
+        "code": "await tab.click(\"#prompt-textarea\", {timeout:8000}).catch(async()=>{ await tab.click('[contenteditable=\\\"true\\\"]', {timeout:8000}) }); await tab.press(\"Enter\")"
+      },
+      {
+        "ln": 2062,
+        "id": "call_437e43ebd8b745feabda8c46",
+        "code": "await tab.click(\"#prompt-textarea\", {timeout:8000}).catch(()=>{}); const msg = '...'; for (const ch of msg) await tab.press(ch)"
+      }
+    ],
+    "differential_evidence": {
+      "same_session_real_textarea": {
+        "ln": 1663,
+        "code_comment": "// Description is a TEXTAREA (my input-only query missed it). Fill name (input), desc (textarea) with proper events",
+        "ln2": 1666,
+        "code": "document.querySelector('textarea[placeholder=\"Explain what it does in...\"]')",
+        "result_ln": 1668,
+        "result": "{\"name\":\"CodeBridge V2\",...} complete"
+      },
+      "implication": "the generic fill/type path works on a real <textarea> in the server-creation dialog in the same session, but times out on the chat composer"
+    },
+    "negative_finding": "The literal token 'contenteditable' occurs in only 8 records (4 assistant toolCall messages at ln 1624/1627/1633/1744 and their 4 echoed toolResult records). No observation, aria snapshot or DOM dump records the composer's tagName or attribute; a result-payload search for 'prompt-textarea', 'ProseMirror' and 'contenteditable' returns nothing.",
+    "matched_fill_probe_counts": {
+      "objective": "chat_composer_type_and_send (split across O11 and O12)",
+      "fill_attempts": 4,
+      "failed_via_generic_type": 1,
+      "press_per_char_attempts": 3,
+      "presses_total_for_composer": 842,
+      "presses_breakdown": {
+        "O11_attempt2": 316,
+        "O11_attempt3": 361,
+        "O12_attempt4": 164,
+        "O12_enter": 1
+      },
+      "send_attempts": {
+        "O11": "click send fallback then Enter (ln 1639, 1642)",
+        "O12": "send arrow miss then clickAt then Enter (ln 1738, 1741, 1744)"
+      },
+      "conclusion": "the original did NOT perform a single one-shot long-message fill; it fell back to per-character key presses because the generic type path timed out on the composer"
+    }
+  },
+  "dynamic_controls": [
+    {
+      "objective": "O5",
+      "control": "workspace combobox in Create-tunnel dialog",
+      "dependency": "options render only after focus + a typed character; initial list offers only 'Use exact ID'; the real workspace id appears after typing",
+      "calls": [
+        1196,
+        1199,
+        1222,
+        1225,
+        1228,
+        1231
+      ],
+      "failure": "click alone does not open the list; JS document access raised ReferenceError in two calls"
+    },
+    {
+      "objective": "O5",
+      "control": "Create (tunnel) button",
+      "dependency": "covered by an overlay banner; JS click refused by hit-testing",
+      "calls": [
+        1237
+      ],
+      "error": "handle.click() blocked: covered by <div...>"
+    },
+    {
+      "objective": "O7",
+      "control": "Edit-tunnel Save button",
+      "dependency": "below the fold (y=604 vs 511 px viewport); the dialog does not scroll; needs a real coordinate click after re-render",
+      "calls": [
+        1327,
+        1330,
+        1333,
+        1336
+      ]
+    },
+    {
+      "objective": "O8",
+      "control": "Project combobox (required)",
+      "dependency": "Create secret key stays disabled until a project is selected; the trigger is span[role=button] inside .api-key-entity-select and does not open on synthetic clicks",
+      "calls": [
+        1375,
+        1378,
+        1381,
+        1390,
+        1393,
+        1396,
+        1399,
+        1402,
+        1405,
+        1408
+      ]
+    },
+    {
+      "objective": "O8",
+      "control": "Expiration combobox",
+      "dependency": "ArrowDown/Enter navigation; an early Enter committed '1 day' and had to be corrected to 'Never'",
+      "calls": [
+        1420,
+        1423,
+        1426,
+        1429,
+        1432,
+        1435
+      ]
+    },
+    {
+      "objective": "O11",
+      "control": "Connection Server URL|Tunnel toggle",
+      "dependency": "switching to Tunnel reveals the tunnel input and the tunnel list",
+      "calls": [
+        1669,
+        1672,
+        1675
+      ]
+    },
+    {
+      "objective": "O11",
+      "control": "Authentication native <select>",
+      "dependency": "value OAUTH -> NONE; synthetic change alone did not update React state, so Create stayed disabled until keyboard interaction on the real select",
+      "calls": [
+        1696,
+        1699,
+        1702,
+        1705,
+        1708
+      ]
+    },
+    {
+      "objective": "O11",
+      "control": "Consent/risk checkbox + Create-as-a-plugin button",
+      "dependency": "the button enables only after the auth select is committed AND the checkbox is re-clicked with a real mouse click (two synthetic toggles left it unchecked)",
+      "calls": [
+        1711,
+        1714,
+        1717
+      ]
+    },
+    {
+      "objective": "O11/O12",
+      "control": "ChatGPT composer (div#prompt-textarea)",
+      "dependency": "generic type() path times out; per-character press is the only working path",
+      "calls": [
+        1624,
+        1627,
+        1633,
+        1735,
+        1744
+      ]
+    }
+  ],
+  "transitions": {
+    "navigations": {
+      "goto": 29,
+      "reload": 2
+    },
+    "submissions": [
+      {
+        "objective": "O5",
+        "what": "create tunnel",
+        "calls": [
+          1237,
+          1240
+        ],
+        "result": "tunnel_6ac25525d0b08191b04a2cb39362ee9b"
+      },
+      {
+        "objective": "O7",
+        "what": "save workspace association",
+        "calls": [
+          1336,
+          1339
+        ],
+        "result": "column shows workspace id"
+      },
+      {
+        "objective": "O8",
+        "what": "create runtime secret key",
+        "calls": [
+          1438
+        ],
+        "result": "key minted (value never printed)"
+      },
+      {
+        "objective": "O11",
+        "what": "create custom MCP server as plugin",
+        "calls": [
+          1717
+        ],
+        "result": "app created"
+      },
+      {
+        "objective": "O11",
+        "what": "connect consent",
+        "calls": [
+          1720
+        ],
+        "result": "installed"
+      },
+      {
+        "objective": "O11/O12",
+        "what": "send chat message",
+        "calls": [
+          1639,
+          1642,
+          1741,
+          1744
+        ],
+        "result": "conversation started"
+      }
+    ],
+    "disabled_to_enabled": [
+      {
+        "objective": "O8",
+        "control": "Create secret key",
+        "before": "disabled (project required)",
+        "after_enabled_at": 1429,
+        "evidence": "call 1429 note: 'Create secret key is now ENABLED'"
+      },
+      {
+        "objective": "O11",
+        "control": "Create as a plugin",
+        "before": "disabled (auth select + checkbox)",
+        "after_enabled_at": 1717,
+        "evidence": "call 1717 note: 'ENABLED! (checkbox re-check via real click fixed React state)'"
+      }
+    ]
+  },
+  "auth_continuity_failures": [
+    {
+      "kind": "relay_unavailable",
+      "calls": [
+        965,
+        1132
+      ],
+      "evidence": "ToolError: omp browser relay is serving/not connected"
+    },
+    {
+      "kind": "cdp_unavailable",
+      "calls": [
+        980,
+        1147
+      ],
+      "evidence": "ToolError: timed out waiting for CDP on localhost:9222"
+    },
+    {
+      "kind": "managed_browser_not_authenticated",
+      "calls": [
+        1138
+      ],
+      "evidence": "managed headless browser shows the login page for platform.openai.com"
+    },
+    {
+      "kind": "separate_chatgpt_session_required",
+      "calls": [
+        1464,
+        1467
+      ],
+      "evidence": "chatgpt.com not authenticated although Platform was; redirect to /auth/login?next=/plugins"
+    },
+    {
+      "kind": "apple_identity_not_carried",
+      "calls": [
+        1470,
+        1473,
+        1476
+      ],
+      "evidence": "Continue with Apple lands on appleid.apple.com/auth/authorize and the user must re-enter credentials (not SSO-carried)"
+    },
+    {
+      "kind": "oauth_callback_expired",
+      "calls": [
+        1516
+      ],
+      "evidence": "auth.openai.com error errorCode=client_id_not_found_in_session (base64 payload redacted)"
+    },
+    {
+      "kind": "human_absence_login",
+      "calls": [
+        1479,
+        1482,
+        1488,
+        1501,
+        1504,
+        1510,
+        1513
+      ],
+      "evidence": "visible Apple login window sat uncompleted for ~5 to ~30+ minutes; long url-poll loops"
+    },
+    {
+      "kind": "human_absence_approval",
+      "calls": [
+        1809,
+        1829,
+        1835,
+        1850,
+        1904,
+        1925
+      ],
+      "evidence": "no approval click at ~10/20/50/75/~115 minute marks; agent pauses rather than interrupting"
+    }
+  ],
+  "blocked_approval": {
+    "trigger": "browser_start through real ChatGPT",
+    "result": "Blocked: approval_required: policy_ask (zero durable side effects)",
+    "pending_approvals": "durable, operation-bound (browser.browse, remote_human), token only in tool-result _meta",
+    "widget": "not rendered for this app type; the custom-MCP surface returned INVALID_ARGUMENT with meta=None, so the in-conversation widget path is unavailable",
+    "human_surface": "CodeBridge.app menu-bar Approvals (local_ui channel)",
+    "model_isolation": "ChatGPT reported it cannot see or call approvals_pending/approval_decide",
+    "never_completed": "the human approval click never happened during the session"
+  },
+  "engineering_objectives": {
+    "note": "the engineering/non-browser work is NOT in the 219 eval calls except where an eval was used for a local action; it dominates the earlier part of the session (bash 329, read 68, edit 21, grep 18, todo 36, wait 13, write 12, task 6, web_search 1)",
+    "phases": [
+      {
+        "id": "E1",
+        "name": "reconstruct repo state (tunnel-client, daemon ingress, approval, roadmap gates)"
+      },
+      {
+        "id": "E2",
+        "name": "audit secrets boundary and TCC invariants"
+      },
+      {
+        "id": "E3",
+        "name": "design remote ingress / tunnel ownership + self-attack"
+      },
+      {
+        "id": "E4",
+        "name": "implement approval integration (pending approval, _meta token, resume, UI-only decide)"
+      },
+      {
+        "id": "E5",
+        "name": "implement remote caller policy + tunnel supervision config (v0.0.15 binary)"
+      },
+      {
+        "id": "E6",
+        "name": "tests + local integration (LIVE_LOCAL / LIVE_PRODUCTION)"
+      },
+      {
+        "id": "E7",
+        "name": "tunnel diagnostics (local supervision validation only)"
+      },
+      {
+        "id": "E8",
+        "name": "evidence + roadmap/architecture update + Client visibility"
+      },
+      {
+        "id": "E9",
+        "name": "commits (NO PUSH) + final report"
+      },
+      {
+        "id": "E10",
+        "name": "B15.5 performance audit (later user turn at ln 2105+; bash/read only, no eval calls)"
+      }
+    ]
+  },
+  "gaps_vs_deterministic_fixture": [
+    "Vendor Radix/React custom controls (workspace combobox with dynamic option list and 'Use exact ID'; project combobox trigger span[role=button] inside .api-key-entity-select; expiration combobox) cannot be reproduced by a native-HTML fixture, so the original failure modes (synthetic change does not update React state -> button stays disabled; click not registering on a Radix trigger) cannot legitimately be matched.",
+    "Portal/overlay geometry: a covering banner intercepted the Create click (hit-test refusal), and the Edit-dialog Save sat below a 511 px viewport in a non-scrolling dialog. A static local page cannot legitimately produce the same hit-test/geometry refusals.",
+    "ChatGPT chat composer: the original is a div#prompt-textarea contenteditable-style editor whose generic type() path times out and forced per-character presses (842 presses). The local fixture substitutes a textarea, so this failure mode and its key-press volume are not reproducible.",
+    "Human authentication and absence: real Apple ID / MFA / passkey entry, OAuth callback expiry (client_id_not_found_in_session), and the long human absence cannot be simulated as elapsed human time.",
+    "Vendor control-plane and MCP auth: real tunnel metadata fetch, control-plane activation and the finding that the custom-server dialog offers only OAuth|No-authentication (so a static per-launch bearer cannot be entered) are platform facts a local fixture cannot establish.",
+    "Platform widget/_meta behaviour: the custom-MCP surface dropped _meta (meta=None) and wrapped the result as INVALID_ARGUMENT. A local fixture cannot legitimately reproduce platform-side _meta stripping or widget availability.",
+    "Distinct production identities: the original used a Platform org/workspace identity and a separate ChatGPT account; the local fixture shares one disposable profile/origin.",
+    "Secret minting: the original minted a real runtime API key (sk-proj-...) and wrote it to a 0600 file; the fixture uses synthetic memory-backed credentials, so no real Keychain/secret-write evidence exists.",
+    "Non-browser eval calls: 18 of 219 eval calls carry no browser status event (local bash/health/daemon/doc actions, plus two JS SyntaxError attempts at ln 1347 and 1764). A browser-carrying-turn fixture cannot match those.",
+    "Scale: the original also contains 329 bash + 68 read + 21 edit + 18 grep + 36 todo + 13 wait + 12 write + 6 task + 1 web_search executions that are not browser turns, and a whole later B15.5 audit phase.",
+    "Localisation/naming: objectives above are reconstructed from the recorded toolCall code comments, tool intents, results and the two user briefs; they are not declared by the session."
+  ],
+  "reconciliation": {
+    "audit_claims_matched_exactly": {
+      "internal_events": 3057,
+      "press": 1607,
+      "url_poll": 1051,
+      "evaluate": 196,
+      "screenshot": 44,
+      "click_plus_clickAt": 31,
+      "text_calls": 30,
+      "navigations": 29,
+      "observations": 22
+    },
+    "audit_claims_refined": {
+      "219_browser_driving_eval_calls": "219 is the total eval-call count; 201 of them carry >=1 browser status event and 18 are local/engineering actions executed through eval",
+      "653_browser_actions": "withdrawn; the classifier counted all tool starts, not eval calls",
+      "495_min_human_wait": "the in-session approval wait runs from 16:07:48Z to at least 18:12:08Z (~124 min) plus the long Apple-login waits 14:03-15:29Z; the wider ~495 min figure covers the whole session wall, not only this browser phase"
+    },
+    "validation": "per-objective counters sum exactly to the grand totals (3057 events, 1607 presses, 1051 URL polls, 196 evaluations, 44 screenshots, 13 clicks, 18 clickAt, 1 type, 29 goto, 2 reload, 22 observes, 30 text calls) across all 17 objectives"
+  }
+}
