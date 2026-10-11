@@ -277,6 +277,21 @@ All rows are **required future implementation acceptance unless marked observed 
 | A20 | B15.5-shaped workflow with/without external executor | ~50–80 semantic turns instead of ~650 microsteps; record per-decision latency, capture bytes/time, wrong-target/stale-stop, human waits and login continuity |
 | S01 | 302→307 redirected fixture and popup over real CDP pipe | **Observed spike:** zero denied endpoint requests, ungated title exposed, error page replaced old document; evidence linked §3.3 |
 
+### Slice 5 native-window acceptance
+
+2026-10-11: P24/P25 Slice 5 correctness CLOSED; A16 real headed-window case PASS. `TestFixtureSlice5LoginHandoff` exercises the app-role credentials IPC Open Login handler (existing test peer-verification seam, no production gate change), real qualified Chromium and a disposable local profile. The acceptance-only `internal/daemon/testdata/native_windows.c` uses `CGWindowListCopyWindowInfo(OnScreenOnly | ExcludeDesktopElements)`, matching owner PID, on-screen flag, layer zero and positive bounds. It reads metadata only: no titles, image capture, AX or new Accessibility/Computer-TCC grant. Missing required metadata fails the proof. The fixture harness retains its existing shell-TCC guard/signature test seams; this is not a production-daemon TCC attribution rerun.
+
+| Stage | Browser PID | On-screen native windows |
+| --- | ---: | ---: |
+| Background blank, then navigate/observe/act | 22130 | 0 |
+| Trusted local Open Login | 22164 | 1 |
+| Graceful close, headed process reaped | 22164 | 0 |
+| Resumed headless blank, then navigate/observe | 22187 | 0 |
+
+Process arguments support rather than replace the window proof. Headless/headed use the same profile, the old PID exits before headed launch, and graceful `Browser.close` is the existing acceptance representation of human close. A channel gate exposes durable `starting` without sleeps; observe/act/navigate/secure_fill refuse during login and starting. Resume is active at fresh blank, uses a new PID/epoch/page, rejects old refs and preserves the synthetic cookie. Close is not authentication success.
+
+A17 now has real native-window boundary evidence: background execution does not surface the managed browser; only explicit Open Login does. Window readiness is bounded state polling, not a sleep assertion. No universal frontmost-app/focus claim is measured. Existing 2026-10-06 daemon-child/TCC spike evidence is reused, not rerun. P26 remains PARTIAL: caller page/cookie/password isolation and existing permission/download/file-chooser guards are preserved; production Keychain remains an OPEN RELEASE gate, and TCC/Local Network/prompt classification remains OPEN. A20 is separate and P21–P27 remain DRAFT, not frozen.
+
 Release gates: A01–A19 are all release-blocking for the slice that ships their surface; no row is waived by a later one. A supported build passes A08–A12 including OOPIF/worker/non-network coverage and fail-closed faults, and every launch enforces that qualified build (§3.1); visible login passes A16–A17; secure fill passes A13–A14 and the production-signed Keychain proof (§7); migration backup/restore and rollback cleanup pass A15/A19. Deterministic fixtures require zero wrong-target dispatches; the hostile hit-test race fixture reports a measured rate because atomic click targeting is not claimed (§6). A20 is the P21–P27 freeze gate with the B15.5 benchmark, not a per-release functional gate. A01–A20 prove capability behavior, not source text or mocks. No freeze of P21–P27 before these plus A20. The pipe and OSCrypt spikes do not close these gates.
 
 Numeric limits are tunable defaults, tuned from A20 measurements (stale_ref by cause, truncation, capture bytes/time, deadline expiries). Changing one is configuration, not a contract version, unless it breaks an invariant column:

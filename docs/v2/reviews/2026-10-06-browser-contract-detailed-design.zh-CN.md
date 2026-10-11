@@ -277,6 +277,21 @@ MCP 切换删除 read_text/body.innerText/title echo 路径，browser_navigate �
 | A20 | B15.5 形态 workflow，使用/不使用 external executor | 约 50–80 semantic turns 取代约 650 微步骤；记录逐决策 latency、capture bytes/time、wrong-target/stale-stop、human wait 与 login continuity |
 | S01 | real CDP pipe 的 302→307 redirect fixture 与 popup | **实测 spike：**拒绝 endpoint 零请求、无 gate 标题泄露、error page 替换旧文档；证据见 §3.3 |
 
+### Slice 5 原生窗口验收
+
+2026-10-11：P24/P25 Slice 5 正确性 CLOSED；A16 真实 headed-window 用例 PASS。`TestFixtureSlice5LoginHandoff` 通过 app-role credentials IPC 的 Open Login handler（沿用测试 peer-verification 接缝，不改变生产 gate），运行真实合格 Chromium 与一次性本地 profile。仅验收用 `internal/daemon/testdata/native_windows.c` 使用 `CGWindowListCopyWindowInfo(OnScreenOnly | ExcludeDesktopElements)`，匹配 owner PID、on-screen 标志、layer 0 和正宽高 bounds。只读元数据：不依赖 title，不捕获图像，不用 AX，不新增 Accessibility/Computer-TCC 授权。缺失必要元数据即失败。fixture 沿用 shell-TCC guard/signature 测试接缝，不是生产 daemon TCC 归属复测。
+
+| 阶段 | Browser PID | 屏上原生窗口 |
+| --- | ---: | ---: |
+| Background blank，随后 navigate/observe/act | 22130 | 0 |
+| 可信 local Open Login | 22164 | 1 |
+| 正常 close，headed 进程已回收 | 22164 | 0 |
+| Headless resume blank，随后 navigate/observe | 22187 | 0 |
+
+进程参数只是辅助证据，不替代窗口证明。Headless/headed 使用同一 profile，旧 PID 在 headed launch 前退出，正常 `Browser.close` 是既有验收机制中人工 close 的表示。channel gate 无 sleep 地暴露持久 `starting`；login/starting 期间 observe/act/navigate/secure_fill 均拒绝。恢复 active 时为新 blank、新 PID/epoch/page，拒绝旧 ref，合成 cookie 保持连续。close 不等于认证成功。
+
+A17 新增真实原生窗口边界证据：background execution 不显示受管浏览器窗口，只有显式 Open Login 显示。窗口 readiness 使用有界状态轮询，不以 sleep 作断言。未测量通用 frontmost-app/focus 保证。沿用 2026-10-06 daemon-child/TCC spike 证据，不声称复测。P26 仍 PARTIAL：caller page/cookie/password isolation 及既有 permission/download/file-chooser guard 保持；生产 Keychain 仍是 OPEN RELEASE gate，TCC/Local Network/prompt 分类仍 OPEN。A20 独立，P21–P27 仍 DRAFT、未冻结。
+
 发布 gate：A01–A19 对交付其接口的切片全部是 release-blocking；任何一行不因后续行而豁免。受支持 build 通过 A08–A12（包括 OOPIF/worker/非网络覆盖与 fail-closed fault），且每次 launch 强制该合格 build（§3.1）；visible login 通过 A16–A17；secure fill 通过 A13–A14 与生产签名 Keychain 证明（§7）；migration backup/restore 与回滚清理通过 A15/A19。确定性 fixture 要求 wrong-target dispatch 为零；敌意 hit-test race fixture 报告实测比率，因为不声称 click targeting 原子性（§6）。A20 是 P21–P27 与 B15.5 benchmark 一起的 freeze gate，不是逐发布功能 gate。A01–A20 证明 capability 行为，不验证 source text 或 mock。在这些 gate 与 A20 通过前不冻结 P21–P27。pipe 与 OSCrypt spike 不关闭这些 gate。
 
 数值限制是可调默认值，依据 A20 测量（按原因的 stale_ref、截断、capture bytes/time、deadline 过期）调整。修改它们是配置，不是 contract version，除非破坏不变量列：
