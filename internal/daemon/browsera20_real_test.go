@@ -18,6 +18,7 @@ import (
 )
 
 type a20CallRecord struct {
+	Objective        string     `json:"objective,omitempty"`
 	Tool             string     `json:"tool"`
 	MS               float64    `json:"ms"`
 	ResponseBytes    int        `json:"response_bytes"`
@@ -39,8 +40,16 @@ func TestFixtureA20CallerBridge(t *testing.T) {
 	d.guardAllowForTests = true
 	d.verifyBrowserSigningForTests = func(string, qualifiedBrowserIdentity) error { return nil }
 	d.newBrowserEngineForTests = func() browserEngine { return newCDPBrowser(binary) }
+	var matched *a20MatchedFixture
 	fixture := httptest.NewServer(http.HandlerFunc(a20FixturePage))
-	defer fixture.Close()
+	if os.Getenv("CODEBRIDGE_A20_MATCHED") == "1" {
+		fixture.Close()
+		matched = newA20MatchedFixture()
+		fixture = matched.platform
+		defer matched.close()
+	} else {
+		defer fixture.Close()
+	}
 	tlsFixture := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, secureFillLoginHTML) }))
 	defer tlsFixture.Close()
 	profileID, cerr := d.stageEphemeralBrowserProfile()
@@ -61,6 +70,9 @@ func TestFixtureA20CallerBridge(t *testing.T) {
 	bws, page := session.BrowserSessionID, session.PageIDs[0]
 	seedSecureFillSiteGrant(t, d, caller, mustSelector(t, profileID, canonicalSiteOf(t, fixture.URL)))
 	seedSecureFillSiteGrant(t, d, caller, mustSelector(t, profileID, canonicalSiteOf(t, tlsFixture.URL)))
+	if matched != nil {
+		seedSecureFillSiteGrant(t, d, caller, mustSelector(t, profileID, canonicalSiteOf(t, matched.chat.URL)))
+	}
 	d.browser.mu.Lock()
 	initial := d.browser.engines[bws]
 	d.browser.mu.Unlock()
@@ -114,14 +126,47 @@ func TestFixtureA20CallerBridge(t *testing.T) {
 	mux.HandleFunc("/info", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
-		json.NewEncoder(w).Encode(map[string]any{"fixture_url": fixture.URL, "tls_fixture_url": tlsFixture.URL, "credential_id": credential.ID, "browser_session_id": bws, "page_id": page, "session_id": caller, "profile_id": profileID})
+		out := map[string]any{"fixture_url": fixture.URL, "tls_fixture_url": tlsFixture.URL, "credential_id": credential.ID, "browser_session_id": bws, "page_id": page, "session_id": caller, "profile_id": profileID}
+		if matched != nil {
+			out["chat_url"] = matched.chat.URL
+		}
+		json.NewEncoder(w).Encode(out)
+	})
+	mux.HandleFunc("/matched-oracle", func(w http.ResponseWriter, r *http.Request) {
+		if matched == nil {
+			http.Error(w, "matched fixture required", 400)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		out := matched.report()
+		d.browser.mu.Lock()
+		open := d.browser.engines[bws]
+		d.browser.mu.Unlock()
+		value, err := open.engine.(*cdpBrowser).Evaluate(r.Context(), open.session, `JSON.stringify({composer_present:!!document.querySelector('[contenteditable]'),composer_empty:document.querySelector('[contenteditable]')?.textContent===''})`)
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		var decoded string
+		if json.Unmarshal([]byte(value), &decoded) == nil {
+			value = decoded
+		}
+		var dom map[string]any
+		if err := json.Unmarshal([]byte(value), &dom); err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		out["dom"] = dom
+		json.NewEncoder(w).Encode(out)
 	})
 	mux.HandleFunc("/call", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		var in struct {
-			Tool string         `json:"tool"`
-			Args map[string]any `json:"args"`
+			Objective string         `json:"objective"`
+			Tool      string         `json:"tool"`
+			Args      map[string]any `json:"args"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128*1024)).Decode(&in); err != nil {
 			http.Error(w, err.Error(), 400)
@@ -148,7 +193,7 @@ func TestFixtureA20CallerBridge(t *testing.T) {
 			http.Error(w, err.Error(), 500)
 			return
 		}
-		rec := a20CallRecord{Tool: in.Tool, MS: float64(time.Since(begin).Microseconds()) / 1000, ResponseBytes: len(result.Structured), IsError: result.IsError}
+		rec := a20CallRecord{Objective: in.Objective, Tool: in.Tool, MS: float64(time.Since(begin).Microseconds()) / 1000, ResponseBytes: len(result.Structured), IsError: result.IsError}
 		raw := result.Structured
 		var envelope map[string]json.RawMessage
 		json.Unmarshal(raw, &envelope)
@@ -222,7 +267,26 @@ func TestFixtureA20CallerBridge(t *testing.T) {
 		headedPID := cdp.PID()
 		// Synthetic session, not real authentication or a Keychain read.
 		sess := headedPageSession(cdp)
-		if err := cdp.setCookie(r.Context(), sess, fixture.URL, "a20_session", "signed-in"); err != nil {
+		cookieURL, cookieName := fixture.URL, "a20_session"
+		if matched != nil {
+			var completion struct {
+				Site string `json:"site"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&completion); err != nil {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+			switch completion.Site {
+			case "platform":
+				cookieName = "a20_platform"
+			case "chat":
+				cookieURL, cookieName = matched.chat.URL, "a20_chat"
+			default:
+				http.Error(w, "explicit fixture login site required", 400)
+				return
+			}
+		}
+		if err := cdp.setCookie(r.Context(), sess, cookieURL, cookieName, "signed-in"); err != nil {
 			http.Error(w, err.Error(), 500)
 			return
 		}

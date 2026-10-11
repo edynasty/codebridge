@@ -1,0 +1,8 @@
+{
+  "source_file": "2026-10-04T10-13-52-525Z_01a10667-dd0d-7000-b299-5a2d7cae0c21.jsonl",
+  "source_sha256": "adbf818fc2c4959a326d8202f1d03dee12946100d31e0e9cad5b5ed469ac77eb",
+  "attributed_eval_calls": 219,
+  "raw_status_events": 3057,
+  "per_call_count_mismatches": [],
+  "note": "O11 span end-time label corrected to 16:00:39 from final source call at line1723. Call membership, boundaries, classifications and acceptance criteria unchanged from preregistration."
+}

@@ -274,7 +274,7 @@ CodeBridge.app 只保存 UI 偏好设置。
 
 提案：[2026-10-05 快速执行提案（2026-10-06 修订）](reviews/2026-10-05-fast-execution-architecture.zh-CN.md)。2026-10-05 的 Fast Execution Plane（daemon 内决策模型）已撤回；B15.5 的延迟问题改由浏览器 capability 契约与委派 Run 解决。提案编号 P20–P27；F1–F19 不变。
 
-A20（2026-10-11）：[实测证据](evidence/phase1.6-a20-benchmark.md)，**INCONCLUSIVE / NOT_READY_TO_FREEZE**。修正后的基线为 219 次 browser-driving caller 调用，不是 653。本地 39-turn 诊断不构成匹配供应商工作流的性能证明；外部 worker 未完成 tunnel 创建。P21–P27 保持 implemented checkpoint/DRAFT 架构。P24/P25 Slice 5 正确性仍 CLOSED；P26 仍 PARTIAL，生产 Keychain RELEASE 证明及 TCC/Local Network/prompt 分类 OPEN。不引入数值 tuning 或 Phase 3 role。
+A20（2026-10-11）：最初[诊断](evidence/phase1.6-a20-benchmark.md) INCONCLUSIVE；随后[预注册匹配实测](evidence/phase1.6-a20-matched-result.md) **FAIL / NOT_READY_TO_FREEZE**。仅完成 2/7 matched leaf；当前 typed contract 无法填写必要的 contenteditable composer。fixture 自定义 combobox trigger 的 eligibility 也受限，但不声称与所有供应商 picker 精确等价。不据此声称成功缩减轮数，也不在此修复实现。P21–P27 保持 implemented checkpoint/DRAFT 架构。P24/P25 Slice 5 正确性仍 CLOSED；P26 仍 PARTIAL，生产 Keychain RELEASE 证明及 TCC/Local Network/prompt 分类 OPEN。不引入数值 tuning 或 Phase 3 role。
 
 - **权威内不放决策模型；常规决策可以委派（P20）。** `codebridged` 不承载 LLM。浏览器动作由调用方或其委派的 Run 决定；常规语义步骤不必回到 Main Agent。标准 `browser_executor` ModelPolicy role（§14）以普通 AgentProvider Run 运行，只拿到有界子任务、当前 observation 与浏览器工具 —— 没有长期记忆，也不在子任务之外做规划 —— grant 衰减为父级指名的 (profile, site) browse grant 与凭证 grant，受继承的预算、取消与 Journal 约束，遇到子任务之外的任何情况即返回父级。它的默认绑定 DeepSeek v4.1 Flash、thinking off 是 ModelPolicy 配置，不是架构。
 - **引用目标的动作（P21）。** `observe` 返回紧凑、有界的快照（URL、标题、origin、对话框、可操作目标及其 role、accessible name、状态与简短上下文），调用方可将其限定到某个容器或查询；绝不返回原始 HTML，默认不截图。每个目标带有绑定到该 observation 的 ref；动作只能指名 ref。任何调用方都不能提供 selector、坐标或 JavaScript。

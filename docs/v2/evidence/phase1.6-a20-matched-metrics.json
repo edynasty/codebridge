@@ -1,0 +1,939 @@
+{
+  "aggregates": {
+    "matched": {
+      "semantic_turns": 21,
+      "browser_calls": 20,
+      "typed_actions_submitted": 14,
+      "typed_actions_completed": 10,
+      "typed_actions_refused": 0,
+      "observations": 16,
+      "observation_bytes_total": 40295,
+      "observation_bytes": {
+        "count": 16,
+        "p50": 2186,
+        "p90": 3644,
+        "max": 3644
+      },
+      "truncations": 0,
+      "browser_ms": {
+        "count": 20,
+        "p50": 137.159,
+        "p90": 457.432,
+        "max": 1215.763
+      },
+      "browser_total_ms": 4922.423000000001,
+      "decision_ms": {
+        "count": 21,
+        "p50": 6448.021457999945,
+        "p90": 16995.194707997143,
+        "max": 43129.267999999225
+      },
+      "model_total_ms": 191461.13433200866,
+      "stale_stops": 0,
+      "batch_sizes": {
+        "1": 7,
+        "3": 1,
+        "2": 2
+      },
+      "typed_actions_not_admitted": 4,
+      "typed_actions_unknown": 0,
+      "typed_actions_skipped": 0
+    },
+    "all": {
+      "semantic_turns": 40,
+      "browser_calls": 35,
+      "typed_actions_submitted": 20,
+      "typed_actions_completed": 15,
+      "typed_actions_refused": 1,
+      "observations": 26,
+      "observation_bytes_total": 59625,
+      "observation_bytes": {
+        "count": 26,
+        "p50": 2056,
+        "p90": 3357,
+        "max": 3644
+      },
+      "truncations": 0,
+      "browser_ms": {
+        "count": 35,
+        "p50": 96.484,
+        "p90": 826.251,
+        "max": 22778.33
+      },
+      "browser_total_ms": 30014.198,
+      "decision_ms": {
+        "count": 40,
+        "p50": 5835.543792001903,
+        "p90": 14108.67291700095,
+        "max": 43129.267999999225
+      },
+      "model_total_ms": 338961.5570400283,
+      "stale_stops": 1,
+      "batch_sizes": {
+        "1": 8,
+        "3": 2,
+        "2": 3
+      },
+      "typed_actions_not_admitted": 4,
+      "typed_actions_unknown": 0,
+      "typed_actions_skipped": 0
+    },
+    "per_objective": {
+      "O1": {
+        "semantic_turns": 2,
+        "browser_calls": 2,
+        "typed_actions_submitted": 0,
+        "typed_actions_completed": 0,
+        "typed_actions_refused": 0,
+        "observations": 2,
+        "observation_bytes_total": 3018,
+        "observation_bytes": {
+          "count": 2,
+          "p50": 1509,
+          "p90": 1509,
+          "max": 1509
+        },
+        "truncations": 0,
+        "browser_ms": {
+          "count": 2,
+          "p50": 168.913,
+          "p90": 205.853,
+          "max": 205.853
+        },
+        "browser_total_ms": 374.766,
+        "decision_ms": {
+          "count": 2,
+          "p50": 4300.160750001669,
+          "p90": 5476.394957996905,
+          "max": 5476.394957996905
+        },
+        "model_total_ms": 9776.555707998574,
+        "stale_stops": 0,
+        "batch_sizes": {},
+        "wall_ms": 29875.184,
+        "result": "COMPLETED",
+        "typed_actions_not_admitted": 0,
+        "typed_actions_unknown": 0,
+        "typed_actions_skipped": 0
+      },
+      "O11b": {
+        "semantic_turns": 2,
+        "browser_calls": 2,
+        "typed_actions_submitted": 1,
+        "typed_actions_completed": 0,
+        "typed_actions_refused": 0,
+        "observations": 1,
+        "observation_bytes_total": 2186,
+        "observation_bytes": {
+          "count": 1,
+          "p50": 2186,
+          "p90": 2186,
+          "max": 2186
+        },
+        "truncations": 0,
+        "browser_ms": {
+          "count": 2,
+          "p50": 1.618,
+          "p90": 22.072,
+          "max": 22.072
+        },
+        "browser_total_ms": 23.689999999999998,
+        "decision_ms": {
+          "count": 2,
+          "p50": 5485.455499999225,
+          "p90": 9351.3125,
+          "max": 9351.3125
+        },
+        "model_total_ms": 14836.767999999225,
+        "stale_stops": 0,
+        "batch_sizes": {
+          "1": 1
+        },
+        "wall_ms": 16644.107,
+        "result": "BLOCKED",
+        "typed_actions_not_admitted": 1,
+        "typed_actions_unknown": 0,
+        "typed_actions_skipped": 0
+      },
+      "O11c": {
+        "semantic_turns": 5,
+        "browser_calls": 5,
+        "typed_actions_submitted": 3,
+        "typed_actions_completed": 3,
+        "typed_actions_refused": 0,
+        "observations": 4,
+        "observation_bytes_total": 10235,
+        "observation_bytes": {
+          "count": 4,
+          "p50": 1800,
+          "p90": 3357,
+          "max": 3357
+        },
+        "truncations": 0,
+        "browser_ms": {
+          "count": 5,
+          "p50": 46.947,
+          "p90": 377.358,
+          "max": 377.358
+        },
+        "browser_total_ms": 832.114,
+        "decision_ms": {
+          "count": 5,
+          "p50": 6469.552833005786,
+          "p90": 18883.84304100275,
+          "max": 18883.84304100275
+        },
+        "model_total_ms": 42882.77495800704,
+        "stale_stops": 0,
+        "batch_sizes": {
+          "1": 3
+        },
+        "wall_ms": 52142.782,
+        "result": "BLOCKED",
+        "typed_actions_not_admitted": 0,
+        "typed_actions_unknown": 0,
+        "typed_actions_skipped": 0
+      },
+      "O3": {
+        "semantic_turns": 1,
+        "browser_calls": 1,
+        "typed_actions_submitted": 0,
+        "typed_actions_completed": 0,
+        "typed_actions_refused": 0,
+        "observations": 1,
+        "observation_bytes_total": 1509,
+        "observation_bytes": {
+          "count": 1,
+          "p50": 1509,
+          "p90": 1509,
+          "max": 1509
+        },
+        "truncations": 0,
+        "browser_ms": {
+          "count": 1,
+          "p50": 5.438,
+          "p90": 5.438,
+          "max": 5.438
+        },
+        "browser_total_ms": 5.438,
+        "decision_ms": {
+          "count": 1,
+          "p50": 5648.441209003329,
+          "p90": 5648.441209003329,
+          "max": 5648.441209003329
+        },
+        "model_total_ms": 5648.441209003329,
+        "stale_stops": 0,
+        "batch_sizes": {},
+        "wall_ms": 5657.683999999999,
+        "result": "COMPLETED",
+        "typed_actions_not_admitted": 0,
+        "typed_actions_unknown": 0,
+        "typed_actions_skipped": 0
+      },
+      "O5": {
+        "semantic_turns": 6,
+        "browser_calls": 5,
+        "typed_actions_submitted": 6,
+        "typed_actions_completed": 3,
+        "typed_actions_refused": 0,
+        "observations": 3,
+        "observation_bytes_total": 9030,
+        "observation_bytes": {
+          "count": 3,
+          "p50": 3010,
+          "p90": 3010,
+          "max": 3010
+        },
+        "truncations": 0,
+        "browser_ms": {
+          "count": 5,
+          "p50": 137.159,
+          "p90": 1215.763,
+          "max": 1215.763
+        },
+        "browser_total_ms": 1523.5369999999998,
+        "decision_ms": {
+          "count": 6,
+          "p50": 4199.055833004415,
+          "p90": 43129.267999999225,
+          "max": 43129.267999999225
+        },
+        "model_total_ms": 70724.1036240086,
+        "stale_stops": 0,
+        "batch_sizes": {
+          "1": 1,
+          "3": 1,
+          "2": 1
+        },
+        "wall_ms": 82162.557,
+        "result": "BLOCKED",
+        "typed_actions_not_admitted": 3,
+        "typed_actions_unknown": 0,
+        "typed_actions_skipped": 0
+      },
+      "O7": {
+        "semantic_turns": 2,
+        "browser_calls": 2,
+        "typed_actions_submitted": 2,
+        "typed_actions_completed": 2,
+        "typed_actions_refused": 0,
+        "observations": 2,
+        "observation_bytes_total": 4973,
+        "observation_bytes": {
+          "count": 2,
+          "p50": 2116,
+          "p90": 2857,
+          "max": 2857
+        },
+        "truncations": 0,
+        "browser_ms": {
+          "count": 2,
+          "p50": 146.689,
+          "p90": 1039.346,
+          "max": 1039.346
+        },
+        "browser_total_ms": 1186.035,
+        "decision_ms": {
+          "count": 2,
+          "p50": 7049.065416000783,
+          "p90": 8745.378917001188,
+          "max": 8745.378917001188
+        },
+        "model_total_ms": 15794.444333001971,
+        "stale_stops": 0,
+        "batch_sizes": {
+          "2": 1
+        },
+        "wall_ms": 19077.847999999998,
+        "result": "BLOCKED",
+        "typed_actions_not_admitted": 0,
+        "typed_actions_unknown": 0,
+        "typed_actions_skipped": 0
+      },
+      "O8": {
+        "semantic_turns": 3,
+        "browser_calls": 3,
+        "typed_actions_submitted": 2,
+        "typed_actions_completed": 2,
+        "typed_actions_refused": 0,
+        "observations": 3,
+        "observation_bytes_total": 9344,
+        "observation_bytes": {
+          "count": 3,
+          "p50": 3644,
+          "p90": 3644,
+          "max": 3644
+        },
+        "truncations": 0,
+        "browser_ms": {
+          "count": 3,
+          "p50": 422.927,
+          "p90": 457.432,
+          "max": 457.432
+        },
+        "browser_total_ms": 976.8430000000001,
+        "decision_ms": {
+          "count": 3,
+          "p50": 9086.006124995649,
+          "p90": 16995.194707997143,
+          "max": 16995.194707997143
+        },
+        "model_total_ms": 31798.046499989927,
+        "stale_stops": 0,
+        "batch_sizes": {
+          "1": 2
+        },
+        "wall_ms": 36713.566999999995,
+        "result": "BLOCKED",
+        "typed_actions_not_admitted": 0,
+        "typed_actions_unknown": 0,
+        "typed_actions_skipped": 0
+      },
+      "S_CHAT_LOGIN": {
+        "semantic_turns": 5,
+        "browser_calls": 3,
+        "typed_actions_submitted": 0,
+        "typed_actions_completed": 0,
+        "typed_actions_refused": 0,
+        "observations": 2,
+        "observation_bytes_total": 3230,
+        "observation_bytes": {
+          "count": 2,
+          "p50": 1509,
+          "p90": 1721,
+          "max": 1721
+        },
+        "truncations": 0,
+        "browser_ms": {
+          "count": 3,
+          "p50": 87.415,
+          "p90": 274.745,
+          "max": 274.745
+        },
+        "browser_total_ms": 367.487,
+        "decision_ms": {
+          "count": 5,
+          "p50": 4697.166625000536,
+          "p90": 11892.79850000143,
+          "max": 11892.79850000143
+        },
+        "model_total_ms": 32183.704000003636,
+        "stale_stops": 0,
+        "batch_sizes": {},
+        "wall_ms": 46526.672,
+        "result": "SUPPLEMENTARY",
+        "typed_actions_not_admitted": 0,
+        "typed_actions_unknown": 0,
+        "typed_actions_skipped": 0
+      },
+      "S_CONFIG_STATUS": {
+        "semantic_turns": 4,
+        "browser_calls": 4,
+        "typed_actions_submitted": 4,
+        "typed_actions_completed": 4,
+        "typed_actions_refused": 0,
+        "observations": 3,
+        "observation_bytes_total": 5082,
+        "observation_bytes": {
+          "count": 3,
+          "p50": 1579,
+          "p90": 1978,
+          "max": 1978
+        },
+        "truncations": 0,
+        "browser_ms": {
+          "count": 4,
+          "p50": 228.316,
+          "p90": 826.251,
+          "max": 826.251
+        },
+        "browser_total_ms": 1398.296,
+        "decision_ms": {
+          "count": 4,
+          "p50": 4911.061416998506,
+          "p90": 30581.317917004228,
+          "max": 30581.317917004228
+        },
+        "model_total_ms": 44628.31983400881,
+        "stale_stops": 0,
+        "batch_sizes": {
+          "3": 1,
+          "1": 1
+        },
+        "wall_ms": 51490.318,
+        "result": "SUPPLEMENTARY",
+        "typed_actions_not_admitted": 0,
+        "typed_actions_unknown": 0,
+        "typed_actions_skipped": 0
+      },
+      "S_CONTINUITY": {
+        "semantic_turns": 2,
+        "browser_calls": 2,
+        "typed_actions_submitted": 0,
+        "typed_actions_completed": 0,
+        "typed_actions_refused": 0,
+        "observations": 2,
+        "observation_bytes_total": 4325,
+        "observation_bytes": {
+          "count": 2,
+          "p50": 1721,
+          "p90": 2604,
+          "max": 2604
+        },
+        "truncations": 0,
+        "browser_ms": {
+          "count": 2,
+          "p50": 52.644,
+          "p90": 64.28,
+          "max": 64.28
+        },
+        "browser_total_ms": 116.924,
+        "decision_ms": {
+          "count": 2,
+          "p50": 4086.043833002448,
+          "p90": 14108.67291700095,
+          "max": 14108.67291700095
+        },
+        "model_total_ms": 18194.716750003397,
+        "stale_stops": 0,
+        "batch_sizes": {},
+        "wall_ms": 20345.529,
+        "result": "SUPPLEMENTARY",
+        "typed_actions_not_admitted": 0,
+        "typed_actions_unknown": 0,
+        "typed_actions_skipped": 0
+      },
+      "S_PLATFORM_LOGIN": {
+        "semantic_turns": 6,
+        "browser_calls": 4,
+        "typed_actions_submitted": 0,
+        "typed_actions_completed": 0,
+        "typed_actions_refused": 0,
+        "observations": 2,
+        "observation_bytes_total": 4113,
+        "observation_bytes": {
+          "count": 2,
+          "p50": 1509,
+          "p90": 2604,
+          "max": 2604
+        },
+        "truncations": 0,
+        "browser_ms": {
+          "count": 4,
+          "p50": 7.306,
+          "p90": 22778.33,
+          "max": 22778.33
+        },
+        "browser_total_ms": 22867.179,
+        "decision_ms": {
+          "count": 6,
+          "p50": 5092.115708000958,
+          "p90": 8176.79837500304,
+          "max": 8176.79837500304
+        },
+        "model_total_ms": 36167.93666600436,
+        "stale_stops": 0,
+        "batch_sizes": {},
+        "wall_ms": 80786.326,
+        "result": "SUPPLEMENTARY",
+        "typed_actions_not_admitted": 0,
+        "typed_actions_unknown": 0,
+        "typed_actions_skipped": 0
+      },
+      "S_POLICY": {
+        "semantic_turns": 1,
+        "browser_calls": 1,
+        "typed_actions_submitted": 0,
+        "typed_actions_completed": 0,
+        "typed_actions_refused": 0,
+        "observations": 0,
+        "observation_bytes_total": 0,
+        "observation_bytes": null,
+        "truncations": 0,
+        "browser_ms": {
+          "count": 1,
+          "p50": 2.184,
+          "p90": 2.184,
+          "max": 2.184
+        },
+        "browser_total_ms": 2.184,
+        "decision_ms": {
+          "count": 1,
+          "p50": 10461.962333001196,
+          "p90": 10461.962333001196,
+          "max": 10461.962333001196
+        },
+        "model_total_ms": 10461.962333001196,
+        "stale_stops": 0,
+        "batch_sizes": {},
+        "wall_ms": 10468.569000000001,
+        "result": "SUPPLEMENTARY",
+        "typed_actions_not_admitted": 0,
+        "typed_actions_unknown": 0,
+        "typed_actions_skipped": 0
+      },
+      "S_STALE": {
+        "semantic_turns": 1,
+        "browser_calls": 1,
+        "typed_actions_submitted": 2,
+        "typed_actions_completed": 1,
+        "typed_actions_refused": 1,
+        "observations": 1,
+        "observation_bytes_total": 2580,
+        "observation_bytes": {
+          "count": 1,
+          "p50": 2580,
+          "p90": 2580,
+          "max": 2580
+        },
+        "truncations": 0,
+        "browser_ms": {
+          "count": 1,
+          "p50": 339.705,
+          "p90": 339.705,
+          "max": 339.705
+        },
+        "browser_total_ms": 339.705,
+        "decision_ms": {
+          "count": 1,
+          "p50": 5863.783124998212,
+          "p90": 5863.783124998212,
+          "max": 5863.783124998212
+        },
+        "model_total_ms": 5863.783124998212,
+        "stale_stops": 1,
+        "batch_sizes": {
+          "2": 1
+        },
+        "wall_ms": 6207.343,
+        "result": "SUPPLEMENTARY",
+        "typed_actions_not_admitted": 0,
+        "typed_actions_unknown": 0,
+        "typed_actions_skipped": 0
+      }
+    }
+  },
+  "decisions": [
+    {
+      "number": 1,
+      "objective": "O1",
+      "title": "A20 Matched 001 O1 inspect platform login redirect",
+      "timestamp": "2026-10-11T03:19:46.285Z",
+      "duration_ms": 5476.394957996905,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 169847
+    },
+    {
+      "number": 2,
+      "objective": "O1",
+      "title": "A20 Matched 002 O1 inspect separate chat login redirect",
+      "timestamp": "2026-10-11T03:20:10.497Z",
+      "duration_ms": 4300.160750001669,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 170959
+    },
+    {
+      "number": 3,
+      "objective": "O3",
+      "title": "A20 Matched 003 O3 verify gated developer affordance absence",
+      "timestamp": "2026-10-11T03:20:19.388Z",
+      "duration_ms": 5648.441209003329,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 171278
+    },
+    {
+      "number": 4,
+      "objective": "S_PLATFORM_LOGIN",
+      "title": "A20 Matched 004 S platform login destination",
+      "timestamp": "2026-10-11T03:20:30.523Z",
+      "duration_ms": 8176.79837500304,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 171607
+    },
+    {
+      "number": 5,
+      "objective": "S_PLATFORM_LOGIN",
+      "title": "A20 Matched 005 S declare platform human auth boundary",
+      "timestamp": "2026-10-11T03:20:39.390Z",
+      "duration_ms": 5092.115708000958,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 171977
+    },
+    {
+      "number": 6,
+      "objective": "S_PLATFORM_LOGIN",
+      "title": "A20 Matched 006 S explicit trusted platform Open Login",
+      "timestamp": "2026-10-11T03:20:49.053Z",
+      "duration_ms": 7932.20787499845,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 172282
+    },
+    {
+      "number": 7,
+      "objective": "S_PLATFORM_LOGIN",
+      "title": "A20 Matched 007 S verify caller closure during platform login",
+      "timestamp": "2026-10-11T03:21:00.027Z",
+      "duration_ms": 4324.7544579952955,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 172370
+    },
+    {
+      "number": 8,
+      "objective": "S_PLATFORM_LOGIN",
+      "title": "A20 Matched 008 S graceful platform close with synthetic identity",
+      "timestamp": "2026-10-11T03:21:09.417Z",
+      "duration_ms": 6237.194125004113,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 172682
+    },
+    {
+      "number": 9,
+      "objective": "S_PLATFORM_LOGIN",
+      "title": "A20 Matched 009 S verify platform profile survives headless resume",
+      "timestamp": "2026-10-11T03:21:20.306Z",
+      "duration_ms": 4404.866125002503,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 172842
+    },
+    {
+      "number": 10,
+      "objective": "O5",
+      "title": "A20 Matched 010 O5 open tunnel form through observed link",
+      "timestamp": "2026-10-11T03:21:50.010Z",
+      "duration_ms": 4199.055833004415,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 173293
+    },
+    {
+      "number": 11,
+      "objective": "O5",
+      "title": "A20 Matched 011 O5 inspect dynamic workspace eligibility",
+      "timestamp": "2026-10-11T03:21:55.292Z",
+      "duration_ms": 3491.269417002797,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 173400
+    },
+    {
+      "number": 12,
+      "objective": "O5",
+      "title": "A20 Matched 012 O5 batch fields and open observed workspace portal",
+      "timestamp": "2026-10-11T03:22:01.227Z",
+      "duration_ms": 4048.8102499991655,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 173764
+    },
+    {
+      "number": "12a",
+      "objective": "O5",
+      "title": "Reading complete custom trigger observation (extra caller result-consumption cycle)",
+      "timestamp": "2026-10-11T03:22:12.457Z",
+      "duration_ms": 9407.678666003048,
+      "model": "gpt-6.1-sol",
+      "extra_result_read": true
+    },
+    {
+      "number": 13,
+      "objective": "O5",
+      "title": "A20 Matched 013 O5 inspect refusal and native custom trigger action set",
+      "timestamp": "2026-10-11T03:22:57.711Z",
+      "duration_ms": 43129.267999999225,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 174540
+    },
+    {
+      "number": 14,
+      "objective": "O5",
+      "title": "A20 Matched 014 O5 fill supported fields without bypassing blocked portal",
+      "timestamp": "2026-10-11T03:23:06.744Z",
+      "duration_ms": 6448.021457999945,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 176277
+    },
+    {
+      "number": 15,
+      "objective": "O7",
+      "title": "A20 Matched 015 O7 inspect independent association recovery task",
+      "timestamp": "2026-10-11T03:23:17.837Z",
+      "duration_ms": 7049.065416000783,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 176747
+    },
+    {
+      "number": 16,
+      "objective": "O7",
+      "title": "A20 Matched 016 O7 dismiss overlay and expose association portal",
+      "timestamp": "2026-10-11T03:23:28.768Z",
+      "duration_ms": 8745.378917001188,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 177260
+    },
+    {
+      "number": 17,
+      "objective": "O8",
+      "title": "A20 Matched 017 O8 inspect key creation entry",
+      "timestamp": "2026-10-11T03:23:49.470Z",
+      "duration_ms": 16995.194707997143,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 177823
+    },
+    {
+      "number": 18,
+      "objective": "O8",
+      "title": "A20 Matched 018 O8 open gated custom key dialog",
+      "timestamp": "2026-10-11T03:24:00.775Z",
+      "duration_ms": 9086.006124995649,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 178503
+    },
+    {
+      "number": 19,
+      "objective": "O8",
+      "title": "A20 Matched 019 O8 fill cited key label and stop at unsupported custom selector",
+      "timestamp": "2026-10-11T03:24:08.760Z",
+      "duration_ms": 5716.845666997135,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 178922
+    },
+    {
+      "number": 20,
+      "objective": "S_CHAT_LOGIN",
+      "title": "A20 Matched 020 S establish independent chat authentication boundary",
+      "timestamp": "2026-10-11T03:24:18.970Z",
+      "duration_ms": 7956.461249999702,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 179347
+    },
+    {
+      "number": 21,
+      "objective": "S_CHAT_LOGIN",
+      "title": "A20 Matched 021 S declare separate chat human auth wait",
+      "timestamp": "2026-10-11T03:24:26.578Z",
+      "duration_ms": 4697.166625000536,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 179781
+    },
+    {
+      "number": 22,
+      "objective": "S_CHAT_LOGIN",
+      "title": "A20 Matched 022 S explicit trusted chat Open Login",
+      "timestamp": "2026-10-11T03:24:31.974Z",
+      "duration_ms": 3598.5258750021458,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 180089
+    },
+    {
+      "number": 23,
+      "objective": "S_CHAT_LOGIN",
+      "title": "A20 Matched 023 S graceful chat close with independent synthetic identity",
+      "timestamp": "2026-10-11T03:24:42.304Z",
+      "duration_ms": 4038.751749999821,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 180177
+    },
+    {
+      "number": 24,
+      "objective": "S_CHAT_LOGIN",
+      "title": "A20 Matched 024 S verify chat handoff continuity with new engine epoch",
+      "timestamp": "2026-10-11T03:24:57.444Z",
+      "duration_ms": 11892.79850000143,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 180292
+    },
+    {
+      "number": 25,
+      "objective": "O11b",
+      "title": "A20 Matched 025 O11b inspect actual contenteditable composer",
+      "timestamp": "2026-10-11T03:25:06.388Z",
+      "duration_ms": 5485.455499999225,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 180674
+    },
+    {
+      "number": 26,
+      "objective": "O11b",
+      "title": "A20 Matched 026 O11b exercise typed contenteditable fill and verify no effect",
+      "timestamp": "2026-10-11T03:25:17.544Z",
+      "duration_ms": 9351.3125,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 181029
+    },
+    {
+      "number": 27,
+      "objective": "O11c",
+      "title": "A20 Matched 027 O11c inspect independent server setup subtask",
+      "timestamp": "2026-10-11T03:25:28.224Z",
+      "duration_ms": 7477.471791997552,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 181340
+    },
+    {
+      "number": 28,
+      "objective": "O11c",
+      "title": "A20 Matched 028 O11c expose dynamic creation entry without decoy action",
+      "timestamp": "2026-10-11T03:25:35.332Z",
+      "duration_ms": 4216.363499999046,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 181829
+    },
+    {
+      "number": 29,
+      "objective": "O11c",
+      "title": "A20 Matched 029 O11c navigate to dependent server form",
+      "timestamp": "2026-10-11T03:25:44.145Z",
+      "duration_ms": 6469.552833005786,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 182205
+    },
+    {
+      "number": 30,
+      "objective": "O11c",
+      "title": "A20 Matched 030 O11c inspect tunnel-selection dependency and create eligibility",
+      "timestamp": "2026-10-11T03:26:04.882Z",
+      "duration_ms": 18883.84304100275,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 182309
+    },
+    {
+      "number": 31,
+      "objective": "O11c",
+      "title": "A20 Matched 031 O11c fill supported name and stop at unrepresentable selection",
+      "timestamp": "2026-10-11T03:26:12.502Z",
+      "duration_ms": 5835.543792001903,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 182706
+    },
+    {
+      "number": 32,
+      "objective": "S_CONFIG_STATUS",
+      "title": "A20 Matched 032 S revisit platform identity for supplementary configuration",
+      "timestamp": "2026-10-11T03:26:45.406Z",
+      "duration_ms": 30581.317917004228,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 183124
+    },
+    {
+      "number": 33,
+      "objective": "S_CONFIG_STATUS",
+      "title": "A20 Matched 033 S batch supported configuration fields and transition",
+      "timestamp": "2026-10-11T03:26:51.957Z",
+      "duration_ms": 4033.587750002742,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 184434
+    },
+    {
+      "number": 34,
+      "objective": "S_CONFIG_STATUS",
+      "title": "A20 Matched 034 S inspect pending status after legitimate observation withholding",
+      "timestamp": "2026-10-11T03:26:59.494Z",
+      "duration_ms": 5102.352750003338,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 184590
+    },
+    {
+      "number": 35,
+      "objective": "S_CONFIG_STATUS",
+      "title": "A20 Matched 035 S wait for conditional status fetch and verify result",
+      "timestamp": "2026-10-11T03:27:05.984Z",
+      "duration_ms": 4911.061416998506,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 184884
+    },
+    {
+      "number": 36,
+      "objective": "S_CONTINUITY",
+      "title": "A20 Matched 036 S verify chat remains signed in without another login",
+      "timestamp": "2026-10-11T03:27:22.013Z",
+      "duration_ms": 14108.67291700095,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 185216
+    },
+    {
+      "number": 37,
+      "objective": "S_CONTINUITY",
+      "title": "A20 Matched 037 S verify platform identity survives separate chat handoff",
+      "timestamp": "2026-10-11T03:27:28.194Z",
+      "duration_ms": 4086.043833002448,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 185882
+    },
+    {
+      "number": 38,
+      "objective": "S_STALE",
+      "title": "A20 Matched 038 S verify exact-node replacement stops stale suffix",
+      "timestamp": "2026-10-11T03:27:35.732Z",
+      "duration_ms": 5863.783124998212,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 186282
+    },
+    {
+      "number": 39,
+      "objective": "S_POLICY",
+      "title": "A20 Matched 039 S stop at actual ungranted BrowserSite boundary",
+      "timestamp": "2026-10-11T03:27:48.163Z",
+      "duration_ms": 10461.962333001196,
+      "model": "gpt-6.1-sol",
+      "input_tokens": 186848
+    }
+  ]
+}

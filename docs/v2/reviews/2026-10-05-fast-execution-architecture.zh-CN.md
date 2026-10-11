@@ -184,7 +184,7 @@ Jev/Laya 一类系统贡献的思路已作为浏览器 capability 的规则保�
 
 P20 的“不放模型”规则由既有规则（F1、总体架构 §14）推出，不需要新证据。它的 `browser_executor` role 与默认绑定，以及 P21–P27，只在以下条件满足后冻结：
 
-1. 在已实现契约上运行 B15.5 形态 benchmark，预先定义 turns/actions/observations，记录 latency、stale/wrong-target、human wait 和 login continuity；50–80 是目标，不是从 650 缩减的实测结果。外部 caller worker 单独测量，不实现 Phase 3。[A20（2026-10-11）](../evidence/phase1.6-a20-benchmark.md) 为 INCONCLUSIVE：本地诊断不是匹配的供应商工作流重放，P21–P27 尚未冻结；
+1. 在已实现契约上运行 B15.5 形态 benchmark，预先定义 turns/actions/observations，记录 latency、stale/wrong-target、human wait 和 login continuity；50–80 是目标，不是从 650 缩减的实测结果。外部 caller worker 单独测量，不实现 Phase 3。最初 [A20 诊断](../evidence/phase1.6-a20-benchmark.md) 为 INCONCLUSIVE；随后[匹配实测](../evidence/phase1.6-a20-matched-result.md) 因 contenteditable input 不可执行、仅完成 2/7 matched leaf 而 FAIL。P21–P27 尚未冻结；benchmark pass 不修复/重设计契约；
 2. 一个 spike，证明 headed 实例的 TCC 归属以及页面权限请求被拒绝（F2）；
 3. 实测负路径：陈旧 ref、批量中途 origin 变化、密码填写被拒绝、`login` 期间的动作、忙碌 profile 上的第二个 engine、background 工作不抬升任何窗口、重定向或弹出窗口指向未授权站点、未授权 frame 被挡住、持久 profile 上的通配 grant 被拒绝、secure fill 在仿冒、`http`、跨 origin frame 或重定向后的 origin 上被拒绝且不写入任何内容，以及已填写的值不出现在 observation、Journal 与 MCP 结果中。
 

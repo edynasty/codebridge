@@ -1,0 +1,1073 @@
+{
+  "records": [
+    {
+      "objective": "O1",
+      "tool": "browser_navigate",
+      "ms": 205.853,
+      "response_bytes": 1743,
+      "observation_bytes": 1509,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O1",
+      "tool": "browser_navigate",
+      "ms": 168.913,
+      "response_bytes": 1743,
+      "observation_bytes": 1509,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O3",
+      "tool": "browser_observe",
+      "ms": 5.438,
+      "response_bytes": 1509,
+      "observation_bytes": 1509,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "S_PLATFORM_LOGIN",
+      "tool": "browser_navigate",
+      "ms": 75.81,
+      "response_bytes": 1743,
+      "observation_bytes": 1509,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "S_PLATFORM_LOGIN",
+      "tool": "browser_auth_required",
+      "ms": 7.306,
+      "response_bytes": 180,
+      "observation_bytes": 0,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "S_PLATFORM_LOGIN",
+      "tool": "browser_observe",
+      "ms": 5.733,
+      "response_bytes": 0,
+      "observation_bytes": 0,
+      "truncated": false,
+      "is_error": true
+    },
+    {
+      "objective": "S_PLATFORM_LOGIN",
+      "tool": "browser_navigate",
+      "ms": 22778.33,
+      "response_bytes": 2838,
+      "observation_bytes": 2604,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O5",
+      "tool": "browser_act",
+      "ms": 152.678,
+      "response_bytes": 254,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O5",
+      "tool": "browser_observe",
+      "ms": 15.506,
+      "response_bytes": 3010,
+      "observation_bytes": 3010,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "O5",
+      "tool": "browser_act",
+      "ms": 2.431,
+      "response_bytes": 0,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "fill",
+        "fill",
+        "click"
+      ],
+      "is_error": true
+    },
+    {
+      "objective": "O5",
+      "tool": "browser_observe",
+      "ms": 137.159,
+      "response_bytes": 3010,
+      "observation_bytes": 3010,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "O5",
+      "tool": "browser_act",
+      "ms": 1215.763,
+      "response_bytes": 3309,
+      "observation_bytes": 3010,
+      "truncated": false,
+      "action_kinds": [
+        "fill",
+        "fill"
+      ],
+      "action_statuses": [
+        "completed",
+        "completed"
+      ],
+      "effects": [
+        [
+          "value_changed"
+        ],
+        [
+          "value_changed"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_navigate",
+      "ms": 146.689,
+      "response_bytes": 3091,
+      "observation_bytes": 2857,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_act",
+      "ms": 1039.346,
+      "response_bytes": 2429,
+      "observation_bytes": 2116,
+      "truncated": false,
+      "action_kinds": [
+        "click",
+        "click"
+      ],
+      "action_statuses": [
+        "completed",
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ],
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O8",
+      "tool": "browser_navigate",
+      "ms": 96.484,
+      "response_bytes": 2290,
+      "observation_bytes": 2056,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O8",
+      "tool": "browser_act",
+      "ms": 457.432,
+      "response_bytes": 3889,
+      "observation_bytes": 3644,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O8",
+      "tool": "browser_act",
+      "ms": 422.927,
+      "response_bytes": 3882,
+      "observation_bytes": 3644,
+      "truncated": false,
+      "action_kinds": [
+        "fill"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "value_changed"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "S_CHAT_LOGIN",
+      "tool": "browser_navigate",
+      "ms": 274.745,
+      "response_bytes": 1743,
+      "observation_bytes": 1509,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "S_CHAT_LOGIN",
+      "tool": "browser_auth_required",
+      "ms": 5.327,
+      "response_bytes": 180,
+      "observation_bytes": 0,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "S_CHAT_LOGIN",
+      "tool": "browser_navigate",
+      "ms": 87.415,
+      "response_bytes": 1955,
+      "observation_bytes": 1721,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11b",
+      "tool": "browser_navigate",
+      "ms": 22.072,
+      "response_bytes": 2420,
+      "observation_bytes": 2186,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11b",
+      "tool": "browser_act",
+      "ms": 1.618,
+      "response_bytes": 0,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "fill"
+      ],
+      "is_error": true
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_navigate",
+      "ms": 30.995,
+      "response_bytes": 1955,
+      "observation_bytes": 1721,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_act",
+      "ms": 337.965,
+      "response_bytes": 2045,
+      "observation_bytes": 1800,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_act",
+      "ms": 46.947,
+      "response_bytes": 254,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_observe",
+      "ms": 38.849,
+      "response_bytes": 3357,
+      "observation_bytes": 3357,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_act",
+      "ms": 377.358,
+      "response_bytes": 3595,
+      "observation_bytes": 3357,
+      "truncated": false,
+      "action_kinds": [
+        "fill"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "value_changed"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "S_CONFIG_STATUS",
+      "tool": "browser_navigate",
+      "ms": 228.316,
+      "response_bytes": 2212,
+      "observation_bytes": 1978,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "S_CONFIG_STATUS",
+      "tool": "browser_act",
+      "ms": 826.251,
+      "response_bytes": 376,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "fill",
+        "fill",
+        "click"
+      ],
+      "action_statuses": [
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "effects": [
+        [
+          "value_changed"
+        ],
+        [
+          "value_changed"
+        ],
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "S_CONFIG_STATUS",
+      "tool": "browser_observe",
+      "ms": 9.085,
+      "response_bytes": 1525,
+      "observation_bytes": 1525,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "S_CONFIG_STATUS",
+      "tool": "browser_act",
+      "ms": 334.644,
+      "response_bytes": 1824,
+      "observation_bytes": 1579,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "S_CONTINUITY",
+      "tool": "browser_navigate",
+      "ms": 64.28,
+      "response_bytes": 1955,
+      "observation_bytes": 1721,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "S_CONTINUITY",
+      "tool": "browser_navigate",
+      "ms": 52.644,
+      "response_bytes": 2838,
+      "observation_bytes": 2604,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "S_STALE",
+      "tool": "browser_act",
+      "ms": 339.705,
+      "response_bytes": 3012,
+      "observation_bytes": 2580,
+      "truncated": false,
+      "action_kinds": [
+        "click",
+        "click"
+      ],
+      "action_statuses": [
+        "completed",
+        "refused"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ],
+        [
+          "no_observable_change"
+        ]
+      ],
+      "reason": "stale_ref",
+      "is_error": false
+    },
+    {
+      "objective": "S_POLICY",
+      "tool": "browser_navigate",
+      "ms": 2.184,
+      "response_bytes": 0,
+      "observation_bytes": 0,
+      "truncated": false,
+      "is_error": true
+    }
+  ],
+  "wall_ms": 526491.878,
+  "preregistration_commit": "96210e4",
+  "production_baseline": "1e57b0a5ee2e4f44c7b334f337cda5e1aed05f90",
+  "caller_events": [
+    {
+      "turn": 1,
+      "objective": "O1",
+      "tool": "browser_navigate",
+      "start": "2026-10-11T03:19:46.290775+00:00",
+      "elapsed_ms": 212.01766602462158,
+      "end": "2026-10-11T03:19:46.502396+00:00",
+      "is_error": false,
+      "reason": null
+    },
+    {
+      "turn": 2,
+      "objective": "O1",
+      "tool": "browser_navigate",
+      "start": "2026-10-11T03:20:10.506985+00:00",
+      "elapsed_ms": 182.60020902380347,
+      "end": "2026-10-11T03:20:10.689564+00:00",
+      "is_error": false,
+      "reason": null
+    },
+    {
+      "turn": 3,
+      "objective": "O3",
+      "tool": "browser_observe",
+      "start": "2026-10-11T03:20:19.394912+00:00",
+      "elapsed_ms": 9.242750005796552,
+      "end": "2026-10-11T03:20:19.404155+00:00",
+      "is_error": false,
+      "reason": null
+    },
+    {
+      "turn": 4,
+      "objective": "S_PLATFORM_LOGIN",
+      "tool": "browser_navigate",
+      "start": "2026-10-11T03:20:30.529694+00:00",
+      "elapsed_ms": 83.5562499705702,
+      "end": "2026-10-11T03:20:30.613225+00:00",
+      "is_error": false,
+      "reason": null
+    },
+    {
+      "turn": 5,
+      "objective": "S_PLATFORM_LOGIN",
+      "tool": "browser_auth_required",
+      "start": "2026-10-11T03:20:39.395828+00:00",
+      "elapsed_ms": 12.762083031702787,
+      "end": "2026-10-11T03:20:39.408573+00:00",
+      "is_error": false,
+      "reason": null
+    },
+    {
+      "turn": 6,
+      "objective": "S_PLATFORM_LOGIN",
+      "control": "/login",
+      "start": "2026-10-11T03:20:49.059363+00:00",
+      "elapsed_ms": 3303.6771249608137,
+      "end": "2026-10-11T03:20:52.363075+00:00"
+    },
+    {
+      "turn": 7,
+      "objective": "S_PLATFORM_LOGIN",
+      "tool": "browser_observe",
+      "start": "2026-10-11T03:21:00.035352+00:00",
+      "elapsed_ms": 12.617959000635892,
+      "end": "2026-10-11T03:21:00.047920+00:00",
+      "is_error": true,
+      "reason": "login"
+    },
+    {
+      "turn": 8,
+      "objective": "S_PLATFORM_LOGIN",
+      "control": "/close-login",
+      "start": "2026-10-11T03:21:09.423211+00:00",
+      "elapsed_ms": 3023.899124993477,
+      "end": "2026-10-11T03:21:12.447080+00:00"
+    },
+    {
+      "turn": 9,
+      "objective": "S_PLATFORM_LOGIN",
+      "tool": "browser_navigate",
+      "start": "2026-10-11T03:21:20.353723+00:00",
+      "elapsed_ms": 22785.350541991647,
+      "end": "2026-10-11T03:21:43.139222+00:00",
+      "is_error": false,
+      "reason": null
+    },
+    {
+      "turn": 10,
+      "objective": "O5",
+      "tool": "browser_act",
+      "start": "2026-10-11T03:21:50.017266+00:00",
+      "elapsed_ms": 160.25916702346876,
+      "end": "2026-10-11T03:21:50.177498+00:00",
+      "is_error": false,
+      "reason": null
+    },
+    {
+      "turn": 11,
+      "objective": "O5",
+      "tool": "browser_observe",
+      "start": "2026-10-11T03:21:55.296365+00:00",
+      "elapsed_ms": 18.81129201501608,
+      "end": "2026-10-11T03:21:55.315180+00:00",
+      "is_error": false,
+      "reason": null
+    },
+    {
+      "turn": 12,
+      "objective": "O5",
+      "tool": "browser_act",
+      "start": "2026-10-11T03:22:01.229805+00:00",
+      "elapsed_ms": 5.603374971542507,
+      "end": "2026-10-11T03:22:01.235406+00:00",
+      "is_error": true,
+      "reason": null
+    },
+    {
+      "turn": 13,
+      "objective": "O5",
+      "tool": "browser_observe",
+      "start": "2026-10-11T03:22:57.721685+00:00",
+      "elapsed_ms": 154.94616597425193,
+      "end": "2026-10-11T03:22:57.876607+00:00",
+      "is_error": false,
+      "reason": null
+    },
+    {
+      "turn": 14,
+      "objective": "O5",
+      "tool": "browser_act",
+      "start": "2026-10-11T03:23:06.754792+00:00",
+      "elapsed_ms": 1225.9636670351028,
+      "end": "2026-10-11T03:23:07.980767+00:00",
+      "is_error": false,
+      "reason": null
+    },
+    {
+      "turn": 15,
+      "objective": "O7",
+      "tool": "browser_navigate",
+      "start": "2026-10-11T03:23:17.844293+00:00",
+      "elapsed_ms": 152.54316700156778,
+      "end": "2026-10-11T03:23:17.996815+00:00",
+      "is_error": false,
+      "reason": null
+    },
+    {
+      "turn": 16,
+      "objective": "O7",
+      "tool": "browser_act",
+      "start": "2026-10-11T03:23:28.826315+00:00",
+      "elapsed_ms": 1046.7512500472367,
+      "end": "2026-10-11T03:23:29.873076+00:00",
+      "is_error": false,
+      "reason": null
+    },
+    {
+      "turn": 17,
+      "objective": "O8",
+      "tool": "browser_navigate",
+      "start": "2026-10-11T03:23:49.477151+00:00",
+      "elapsed_ms": 106.16820800350979,
+      "end": "2026-10-11T03:23:49.583300+00:00",
+      "is_error": false,
+      "reason": null
+    },
+    {
+      "turn": 18,
+      "objective": "O8",
+      "tool": "browser_act",
+      "start": "2026-10-11T03:24:00.782222+00:00",
+      "elapsed_ms": 461.19079197524115,
+      "end": "2026-10-11T03:24:01.243418+00:00",
+      "is_error": false,
+      "reason": null
+    },
+    {
+      "turn": 19,
+      "objective": "O8",
+      "tool": "browser_act",
+      "start": "2026-10-11T03:24:08.766138+00:00",
+      "elapsed_ms": 429.72616699989885,
+      "end": "2026-10-11T03:24:09.195523+00:00",
+      "is_error": false,
+      "reason": null
+    },
+    {
+      "turn": 20,
+      "objective": "S_CHAT_LOGIN",
+      "tool": "browser_navigate",
+      "start": "2026-10-11T03:24:18.976404+00:00",
+      "elapsed_ms": 279.68133304966614,
+      "end": "2026-10-11T03:24:19.256087+00:00",
+      "is_error": false,
+      "reason": null
+    },
+    {
+      "turn": 21,
+      "objective": "S_CHAT_LOGIN",
+      "tool": "browser_auth_required",
+      "start": "2026-10-11T03:24:26.585845+00:00",
+      "elapsed_ms": 13.949915999546647,
+      "end": "2026-10-11T03:24:26.599754+00:00",
+      "is_error": false,
+      "reason": null
+    },
+    {
+      "turn": 22,
+      "objective": "S_CHAT_LOGIN",
+      "control": "/login",
+      "start": "2026-10-11T03:24:31.979608+00:00",
+      "elapsed_ms": 2691.8210000148974,
+      "end": "2026-10-11T03:24:34.671464+00:00"
+    },
+    {
+      "turn": 23,
+      "objective": "S_CHAT_LOGIN",
+      "control": "/close-login",
+      "start": "2026-10-11T03:24:42.308839+00:00",
+      "elapsed_ms": 1466.1385419894941,
+      "end": "2026-10-11T03:24:43.774985+00:00"
+    },
+    {
+      "turn": 24,
+      "objective": "S_CHAT_LOGIN",
+      "tool": "browser_navigate",
+      "start": "2026-10-11T03:24:57.455850+00:00",
+      "elapsed_ms": 90.76337498845533,
+      "end": "2026-10-11T03:24:57.546615+00:00",
+      "is_error": false,
+      "reason": null
+    },
+    {
+      "turn": 25,
+      "objective": "O11b",
+      "tool": "browser_navigate",
+      "start": "2026-10-11T03:25:06.393466+00:00",
+      "elapsed_ms": 29.57541699288413,
+      "end": "2026-10-11T03:25:06.423041+00:00",
+      "is_error": false,
+      "reason": null
+    },
+    {
+      "turn": 26,
+      "objective": "O11b",
+      "tool": "browser_act",
+      "start": "2026-10-11T03:25:17.547214+00:00",
+      "elapsed_ms": 4.906083981040865,
+      "end": "2026-10-11T03:25:17.552118+00:00",
+      "is_error": true,
+      "reason": null
+    },
+    {
+      "turn": 27,
+      "objective": "O11c",
+      "tool": "browser_navigate",
+      "start": "2026-10-11T03:25:28.229642+00:00",
+      "elapsed_ms": 34.44233298068866,
+      "end": "2026-10-11T03:25:28.264071+00:00",
+      "is_error": false,
+      "reason": null
+    },
+    {
+      "turn": 28,
+      "objective": "O11c",
+      "tool": "browser_act",
+      "start": "2026-10-11T03:25:35.335538+00:00",
+      "elapsed_ms": 341.49850002722815,
+      "end": "2026-10-11T03:25:35.677036+00:00",
+      "is_error": false,
+      "reason": null
+    },
+    {
+      "turn": 29,
+      "objective": "O11c",
+      "tool": "browser_act",
+      "start": "2026-10-11T03:25:44.148470+00:00",
+      "elapsed_ms": 54.440583975519985,
+      "end": "2026-10-11T03:25:44.202907+00:00",
+      "is_error": false,
+      "reason": null
+    },
+    {
+      "turn": 30,
+      "objective": "O11c",
+      "tool": "browser_observe",
+      "start": "2026-10-11T03:26:04.890370+00:00",
+      "elapsed_ms": 44.94824999710545,
+      "end": "2026-10-11T03:26:04.935328+00:00",
+      "is_error": false,
+      "reason": null
+    },
+    {
+      "turn": 31,
+      "objective": "O11c",
+      "tool": "browser_act",
+      "start": "2026-10-11T03:26:12.507648+00:00",
+      "elapsed_ms": 387.3231249745004,
+      "end": "2026-10-11T03:26:12.894952+00:00",
+      "is_error": false,
+      "reason": null
+    },
+    {
+      "turn": 32,
+      "objective": "S_CONFIG_STATUS",
+      "tool": "browser_navigate",
+      "start": "2026-10-11T03:26:45.415767+00:00",
+      "elapsed_ms": 236.12337501253933,
+      "end": "2026-10-11T03:26:45.651513+00:00",
+      "is_error": false,
+      "reason": null
+    },
+    {
+      "turn": 33,
+      "objective": "S_CONFIG_STATUS",
+      "tool": "browser_act",
+      "start": "2026-10-11T03:26:51.962053+00:00",
+      "elapsed_ms": 829.6670829877257,
+      "end": "2026-10-11T03:26:52.791729+00:00",
+      "is_error": false,
+      "reason": null
+    },
+    {
+      "turn": 34,
+      "objective": "S_CONFIG_STATUS",
+      "tool": "browser_observe",
+      "start": "2026-10-11T03:26:59.496372+00:00",
+      "elapsed_ms": 12.61766697280109,
+      "end": "2026-10-11T03:26:59.508990+00:00",
+      "is_error": false,
+      "reason": null
+    },
+    {
+      "turn": 35,
+      "objective": "S_CONFIG_STATUS",
+      "tool": "browser_act",
+      "start": "2026-10-11T03:27:05.987048+00:00",
+      "elapsed_ms": 337.7135000191629,
+      "end": "2026-10-11T03:27:06.324767+00:00",
+      "is_error": false,
+      "reason": null
+    },
+    {
+      "turn": 36,
+      "objective": "S_CONTINUITY",
+      "tool": "browser_navigate",
+      "start": "2026-10-11T03:27:22.016219+00:00",
+      "elapsed_ms": 69.7046669665724,
+      "end": "2026-10-11T03:27:22.085925+00:00",
+      "is_error": false,
+      "reason": null
+    },
+    {
+      "turn": 37,
+      "objective": "S_CONTINUITY",
+      "tool": "browser_navigate",
+      "start": "2026-10-11T03:27:28.197157+00:00",
+      "elapsed_ms": 55.923375010024756,
+      "end": "2026-10-11T03:27:28.253075+00:00",
+      "is_error": false,
+      "reason": null
+    },
+    {
+      "turn": 38,
+      "objective": "S_STALE",
+      "tool": "browser_act",
+      "start": "2026-10-11T03:27:35.736349+00:00",
+      "elapsed_ms": 343.57854101108387,
+      "end": "2026-10-11T03:27:36.079909+00:00",
+      "is_error": false,
+      "reason": "stale_ref"
+    },
+    {
+      "turn": 39,
+      "objective": "S_POLICY",
+      "tool": "browser_navigate",
+      "start": "2026-10-11T03:27:48.166313+00:00",
+      "elapsed_ms": 6.6057079820893705,
+      "end": "2026-10-11T03:27:48.172920+00:00",
+      "is_error": true,
+      "reason": "site_not_granted"
+    }
+  ],
+  "caller_turns": 39,
+  "caller_wall_ms": 506408.4184159874,
+  "objective_results": {
+    "O1": "COMPLETED",
+    "O3": "COMPLETED",
+    "O5": "BLOCKED",
+    "O7": "BLOCKED",
+    "O8": "BLOCKED",
+    "O11b": "BLOCKED",
+    "O11c": "BLOCKED"
+  },
+  "blocked_details": {
+    "O5": {
+      "role": "combobox",
+      "name": "Workspace",
+      "allowed_actions": [],
+      "reason": "no shipped action for custom trigger; first mixed batch refused before dispatch"
+    },
+    "O7": {
+      "role": "combobox",
+      "name": "Associated workspace",
+      "allowed_actions": [],
+      "reason": "custom association portal trigger has no admitted action; persistence retry branch not reached"
+    },
+    "O8": {
+      "role": "combobox",
+      "name": "Project/Expiration",
+      "reason": "fixture custom menu triggers have no admitted actions; underlying dependent states not reached",
+      "allowed_actions": []
+    },
+    "O11b": {
+      "editable": false,
+      "allowed_actions": []
+    },
+    "O11c": {
+      "name": "Connection/Authentication",
+      "role": "combobox",
+      "allowed_actions": [],
+      "reason": "dependent menu cannot be opened through admitted actions; submit remains disabled"
+    }
+  },
+  "composer_oracle": {
+    "checkpoints": {},
+    "dom": {
+      "composer_empty": true,
+      "composer_present": true
+    },
+    "wrong_target_dispatches": 0
+  },
+  "fixture_oracle": {
+    "checkpoints": {
+      "configuration_saved": true,
+      "replacement": true,
+      "status_verified": true
+    },
+    "dom": {
+      "composer_empty": false,
+      "composer_present": false
+    },
+    "wrong_target_dispatches": 0
+  },
+  "composer_refusal": {
+    "is_error": true,
+    "text": "computer invalid_state: invalid_params"
+  },
+  "stale_result": {
+    "reason": "stale_ref",
+    "statuses": [
+      "completed",
+      "refused"
+    ]
+  },
+  "login_controls": {
+    "platform": {
+      "headed_pid": 66146,
+      "page_id": "pgw_83f1b264b0b92723df9f8e0d447e300b",
+      "resumed_pid": 66269
+    },
+    "chat": {
+      "headed_pid": 67977,
+      "page_id": "pgw_a5564f009201ed1f4ebc26d7ed342fa7",
+      "resumed_pid": 68051
+    }
+  },
+  "engine_epochs": [
+    2,
+    4,
+    6
+  ],
+  "human_wait_events": 2,
+  "auth_required_events": 2,
+  "policy_refusals": 1,
+  "repeated_sign_ins": 0,
+  "lost_sign_ins": 0,
+  "headed_to_headless_continuity_failures": 0,
+  "worker_rerun": false,
+  "semantic_turns_including_result_retrieval": 40,
+  "extra_caller_cycles": [
+    {
+      "number": "12a",
+      "objective": "O5",
+      "title": "Reading complete custom trigger observation (extra caller result-consumption cycle)",
+      "timestamp": "2026-10-11T03:22:12.457Z",
+      "duration_ms": 9407.678666003048,
+      "model": "gpt-6.1-sol",
+      "extra_result_read": true
+    }
+  ]
+}
