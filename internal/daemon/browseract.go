@@ -41,7 +41,7 @@ const (
 // read from the Keychain only after every authorization/preflight check.
 type browserAction struct {
 	Kind       string   `json:"kind"` // click|fill|select|press|dialog|secure_fill
-	Ref        string   `json:"ref"`
+	Ref        string   `json:"ref,omitempty"`
 	Text       string   `json:"text,omitempty"`
 	OptionRefs []string `json:"option_refs,omitempty"`
 	Key        string   `json:"key,omitempty"`
