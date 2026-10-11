@@ -1,36 +1,39 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Independent Mac peer acceptance</title>
-<h1>Independent Mac peer acceptance</h1><p>Sentinel data only. No desktop, grants, STUN or TURN.</p>
+<h1>Independent Mac peer acceptance</h1><p>Sentinel data only. ICE servers and policy are operator-configured; no desktop or grants.</p>
 <button id="start" disabled>Connect separate Mac peer</button><pre id="status" aria-live="polite">Waiting for private capability hydration.</pre>
 <script>
 const button=document.getElementById('start'),status=document.getElementById('status');
 let running=false,spent=false;
 const metadata=r=>r?.mcp_tool_result?._meta??r?.call_tool_result?._meta??r?._meta??r;
-function state(){const host=window.openai;return {host,id:host?.toolOutput?.probe_id,cap:metadata(host?.toolResponseMetadata)?.peer_capability};}
+function state(){const host=window.openai,meta=metadata(host?.toolResponseMetadata);return {host,id:host?.toolOutput?.probe_id,cap:meta?.peer_capability,ice:meta?.peer_ice??{iceServers:[],iceTransportPolicy:'all'}};}
 function render(){const s=state();button.disabled=running||spent||!s.id||!s.cap||typeof s.host?.callTool!=='function';}
 window.addEventListener('openai:set_globals',()=>queueMicrotask(render));render();
+function candidateTypes(sdp){const counts={host:0,srflx:0,prflx:0,relay:0};for(const line of sdp.split('\n')){if(!line.startsWith('a=candidate:'))continue;const fields=line.trim().split(/\s+/);if(fields[6]==='typ'&&Object.hasOwn(counts,fields[7]))counts[fields[7]]++;}return counts;}
 button.onclick=async()=>{
  const s=state();if(!s.id||!s.cap||running||spent)return;running=true;spent=true;render();
  const nonce=crypto.randomUUID(),auth={probe_id:s.id,capability:s.cap,widget_nonce:nonce};
  let pc,timer,closed=false;
  const call=async(name,extra={})=>{const r=await s.host.callTool(name,{...auth,...extra});if(r.isError)throw Error('UI tool rejected');return r;};
- const local={offer_candidates:0,answer_candidates:0,mac_sentinel_received:false,widget_sentinel_sent:false,widget_ack_sent:false};
+ const started=performance.now(),local={offer_candidates:0,answer_candidates:0,mac_sentinel_received:false,widget_sentinel_sent:false,widget_ack_sent:false,ice_policy:s.ice.iceTransportPolicy??'all'};
  try{
-  pc=new RTCPeerConnection({iceServers:[]});const channel=pc.createDataChannel('independent-peer');
+  pc=new RTCPeerConnection(s.ice);const channel=pc.createDataChannel('independent-peer');
   const received=new Promise((resolve,reject)=>{timer=setTimeout(()=>reject(Error('sentinel timeout')),30000);channel.onopen=()=>{channel.send('codebridge-widget-sentinel');local.widget_sentinel_sent=true;};channel.onmessage=event=>{if(event.data!=='codebridge-mac-sentinel'){reject(Error('unexpected sentinel'));return;}local.mac_sentinel_received=true;channel.send('codebridge-widget-ack');local.widget_ack_sent=true;resolve();};});
   // Attach rejection handler before ICE gathering so timeout cannot become unhandled.
   received.catch(()=>{});
   await pc.setLocalDescription(await pc.createOffer());
   if(pc.iceGatheringState!=='complete')await new Promise((resolve,reject)=>{const deadline=setTimeout(()=>reject(Error('ICE gather timeout')),15000);pc.addEventListener('icegatheringstatechange',()=>{if(pc.iceGatheringState==='complete'){clearTimeout(deadline);resolve();}});});
-  const offer=pc.localDescription.sdp;local.offer_candidates=(offer.match(/^a=candidate:/gm)||[]).length;
+  const offer=pc.localDescription.sdp;local.gather_ms=Math.round(performance.now()-started);local.offer_candidates=(offer.match(/^a=candidate:/gm)||[]).length;local.offer_candidate_types=candidateTypes(offer);
   const response=await call('phase2_peer_exchange',{sdp:offer});const answer=metadata(response)?.peer_answer;
   if(typeof answer!=='string')throw Error('private answer unavailable');local.answer_candidates=(answer.match(/^a=candidate:/gm)||[]).length;
+  local.answer_candidate_types=candidateTypes(answer);
   await pc.setRemoteDescription({type:'answer',sdp:answer});await received;
   // Status completion is a bounded condition, not a sleep-based assertion.
   let mac;const deadline=performance.now()+5000;
   do{const result=await call('phase2_peer_status');mac=result.structuredContent;if(!mac)throw Error('status unavailable');}while(!mac.widget_ack_received&&performance.now()<deadline);
   if(!mac.widget_ack_received)throw Error('Mac did not confirm acknowledgment');
+  local.sentinel_ms=Math.round(performance.now()-started);
   const stats=await pc.getStats();let selected;
   stats.forEach(row=>{if(row.type==='transport'&&row.selectedCandidatePairId)selected=stats.get(row.selectedCandidatePairId);});
   const lc=selected&&stats.get(selected.localCandidateId),rc=selected&&stats.get(selected.remoteCandidateId);

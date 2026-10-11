@@ -40,17 +40,20 @@ type pairSummary struct {
 	Protocol   string `json:"protocol"`
 }
 type report struct {
-	PID              int          `json:"peer_pid"`
-	ICE              string       `json:"ice_state"`
-	Connection       string       `json:"connection_state"`
-	DTLS             string       `json:"dtls_state"`
-	ChannelOpen      bool         `json:"channel_open"`
-	WidgetReceived   bool         `json:"widget_sentinel_received"`
-	MacSent          bool         `json:"mac_sentinel_sent"`
-	AckReceived      bool         `json:"widget_ack_received"`
-	OfferCandidates  int          `json:"offer_candidates"`
-	AnswerCandidates int          `json:"answer_candidates"`
-	Pair             *pairSummary `json:"selected_pair,omitempty"`
+	PID              int            `json:"peer_pid"`
+	ICE              string         `json:"ice_state"`
+	Connection       string         `json:"connection_state"`
+	DTLS             string         `json:"dtls_state"`
+	ChannelOpen      bool           `json:"channel_open"`
+	WidgetReceived   bool           `json:"widget_sentinel_received"`
+	MacSent          bool           `json:"mac_sentinel_sent"`
+	AckReceived      bool           `json:"widget_ack_received"`
+	OfferCandidates  int            `json:"offer_candidates"`
+	AnswerCandidates int            `json:"answer_candidates"`
+	Pair             *pairSummary   `json:"selected_pair,omitempty"`
+	OfferTypes       map[string]int `json:"offer_candidate_types"`
+	AnswerTypes      map[string]int `json:"answer_candidate_types"`
+	GatherMS         int64          `json:"gather_ms"`
 }
 type session struct {
 	mu       sync.Mutex
@@ -67,6 +70,7 @@ type broker struct {
 	mu       sync.Mutex
 	sessions map[string]*session
 	ttl      time.Duration
+	ice      iceConfig
 }
 type input struct {
 	ID         string `json:"probe_id"`
@@ -174,7 +178,7 @@ func (b *broker) exchange(ctx context.Context, in input, wid string) (string, er
 		return "", errors.New("offer replay rejected")
 	}
 	s.used = true
-	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	pc, err := webrtc.NewPeerConnection(b.ice.native())
 	if err != nil {
 		s.mu.Unlock()
 		b.remove(in.ID)
@@ -182,6 +186,7 @@ func (b *broker) exchange(ctx context.Context, in input, wid string) (string, er
 	}
 	s.pc = pc
 	s.report.OfferCandidates = candidates(in.SDP)
+	s.report.OfferTypes = candidateTypes(in.SDP)
 	s.mu.Unlock()
 	fail := func() (string, error) { b.remove(in.ID); return "", errors.New("peer exchange failed") }
 	pc.OnICEConnectionStateChange(func(state webrtc.ICEConnectionState) { s.mu.Lock(); s.report.ICE = state.String(); s.mu.Unlock() })
@@ -225,6 +230,7 @@ func (b *broker) exchange(ctx context.Context, in input, wid string) (string, er
 		return fail()
 	}
 	gathered := webrtc.GatheringCompletePromise(pc)
+	gatherStart := time.Now()
 	if err = pc.SetLocalDescription(answer); err != nil {
 		return fail()
 	}
@@ -241,6 +247,8 @@ func (b *broker) exchange(ctx context.Context, in input, wid string) (string, er
 	}
 	s.mu.Lock()
 	s.report.AnswerCandidates = candidates(local.SDP)
+	s.report.AnswerTypes = candidateTypes(local.SDP)
+	s.report.GatherMS = time.Since(gatherStart).Milliseconds()
 	s.mu.Unlock()
 	return local.SDP, nil
 }
@@ -269,7 +277,7 @@ func (b *broker) register(server *mcp.Server) {
 	})
 	mcp.AddTool(server, &mcp.Tool{Name: "phase2_peer_probe", Description: "Open a short-lived sentinel-only independent Mac peer acceptance widget. No grants or ComputerSession.", Meta: mcp.Meta{"ui": map[string]any{"resourceUri": uri}, "openai/outputTemplate": uri}}, func(_ context.Context, req *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, bootstrap, error) {
 		out, cap, err := b.create(widgetID(req))
-		return &mcp.CallToolResult{Meta: mcp.Meta{"peer_capability": cap}}, out, err
+		return &mcp.CallToolResult{Meta: mcp.Meta{"peer_capability": cap, "peer_ice": b.ice}}, out, err
 	})
 	appMeta := mcp.Meta{"ui": map[string]any{"visibility": []string{"app"}}, "openai/widgetAccessible": true}
 	mcp.AddTool(server, &mcp.Tool{Name: "phase2_peer_exchange", Description: "UI-only bounded offer/answer, complete ICE in SDP. Hidden answer only; no media authority.", Meta: appMeta}, func(ctx context.Context, req *mcp.CallToolRequest, in input) (*mcp.CallToolResult, empty, error) {
@@ -296,9 +304,15 @@ func (b *broker) register(server *mcp.Server) {
 func main() {
 	socket := flag.String("socket", "", "private acceptance MCP socket")
 	token := flag.String("token-file", "", "existing protected ingress token file; never a media capability")
+	iceFile := flag.String("ice-config-file", "", "operator-supplied private ICE configuration; never logged")
 	flag.Parse()
 	if *socket == "" || *token == "" || !filepath.IsAbs(*socket) || !filepath.IsAbs(*token) {
 		fmt.Fprintln(os.Stderr, "absolute private socket and token file required")
+		os.Exit(2)
+	}
+	ice, err := loadICEConfig(*iceFile)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "private ICE configuration rejected")
 		os.Exit(2)
 	}
 	listener, err := net.Listen("unix", *socket)
@@ -311,7 +325,7 @@ func main() {
 	if err = os.Chmod(*socket, 0600); err != nil {
 		panic("socket mode failed")
 	}
-	b := &broker{sessions: map[string]*session{}, ttl: 5 * time.Minute}
+	b := &broker{sessions: map[string]*session{}, ttl: 5 * time.Minute, ice: ice}
 	defer b.closeAll()
 	server := mcp.NewServer(&mcp.Implementation{Name: "CodeBridge independent peer acceptance", Version: "acceptance-only"}, nil)
 	b.register(server)

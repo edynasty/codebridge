@@ -1,0 +1,130 @@
+# Phase 2 network and Widget host security acceptance — 2026-10-11
+
+## Decision and scope
+
+**Overall entry gate: BLOCKED.** The already accepted real ChatGPT Web Widget ↔ independent Mac peer and cleanup remain PASS. This follow-up proves public STUN reachability and exercises configurable ICE in a local diagnostic; it does not close real-host STUN, separate-network, forced TURN, effective host security, Desktop/Mobile or real cross-Widget negative acceptance.
+
+Starting branch: `phase-2-widget-media-entry-gate`; starting commit: `e3905b0700259a224774af566a653a95d604f1cc`. Phase 1.6 remains FROZEN. No production service restart, Tunnel switch, metadata refresh, database migration, network configuration change, credential rotation or TCC grant occurred. No feature implementation or fallback selection.
+
+Reuse [accepted real independent-peer evidence](phase2-independent-mac-peer.md#real-chatgpt-web-to-independent-mac-peer-pass-and-restoration), including the operator's actual post-cleanup remote health PASS at daemon PID 24249/schema 3. No repeated remote health or completed real Widget acceptance was necessary. The local regression was rerun because the standalone peer's ICE constructor and Widget configuration path changed.
+
+## Available prerequisites and environment
+
+Native Darwin 27.0.0 arm64, Go `go1.26.5 darwin/arm64`; evidence recorded at `2026-10-11T12:54:46Z`.
+
+Read-only inventory found no TURN/STUN/ICE credential environment entries in this process or the LaunchAgent, no corresponding credential file names in the installed support secrets directory, no local coturn/turnserver/eturnal process or TURN client/server executable, and no configured SSH tool hosts. These bounded searches establish **no available configured TURN service/credentials**, not that no external service exists. No account/private credential files were dumped.
+
+The host has one default uplink (`en0`), multiple virtual tunnel interfaces and configured HTTP/HTTPS/SOCKS proxies. Those facts do not establish a controlled separate or restrictive network. No second endpoint/uplink with controllable acceptance execution is available in this session. No network/proxy/firewall changes were made.
+
+[Cloudflare's public STUN documentation](https://developers.cloudflare.com/realtime/turn/) advertises `stun.cloudflare.com:3478/udp`. Public STUN is separate from authenticated TURN. It supplies no TURN authorization; no TURN credentials were inferred from public STUN availability.
+
+### Browser qualification limitation
+
+The previous qualified CfT executable at `/tmp/cft-slice1/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing` no longer exists. The same `154.0.8037.92` mac-arm64 build was resolved using the official [Chrome for Testing version index](https://googlechromelabs.github.io/chrome-for-testing/known-good-versions-with-downloads.json) and downloaded from its published Google Storage URL. After extraction, `codesign --verify --deep --strict` exited **1**, reporting `code has no resources but signature indicates they must be present`; completing extraction again did not change that result. No browser was re-signed and no qualification check was weakened.
+
+The runtime smoke below therefore uses the tool's managed **Chrome/150.0.7871.24**, headless, with a dedicated local page. It is a **local diagnostic**, not a qualified-browser regression or actual ChatGPT host proof. The previous qualified/real-host evidence is unchanged.
+
+## Workstream A — actual host security
+
+| Surface | Available evidence | Current access/result | Remaining acceptance |
+|---|---|---|---|
+| ChatGPT Web | Accepted actual rendering, bridge, UI-only signaling and independent-peer sentinels | `browser.targets({app:{relay:true},timeout:10})` timed out after 10000 ms; no actual authenticated Widget frame accessible to this session | Actual ancestor iframe sandbox/allow, effective enforced CSP, Permissions-Policy, safe console violations, resource restrictions and real cross-Widget negatives |
+| Desktop | Installed app bundle `com.openai.codex`, version `26.1007.21159`, build `20052` | Installation is not a usable authenticated/debuggable Widget surface | Real Desktop Widget execution and host security/network observations |
+| Mobile | `xcrun devicectl list devices` found iPhone 15 Pro Max unavailable | No usable physical authenticated Widget host | Real Mobile Widget execution and host security/network observations |
+
+A relay timeout does not contradict the user's already proven authenticated ChatGPT connection. No logged-out profile, standalone page or installed app metadata is substituted for actual host security evidence. Unavailable surfaces are **OPEN**, not unsupported. No actual CSP/sandbox/Permissions-Policy values or new actual-host console violations were obtained.
+
+Smallest read-only host evidence handoff, without exposing another acceptance service:
+
+1. In the actual authenticated Widget document and ancestor frame chain, collect only iframe `sandbox` and `allow` attributes. Do not collect `src`, session URLs, query strings or page globals.
+2. Collect only document response `Content-Security-Policy`, `Content-Security-Policy-Report-Only` and `Permissions-Policy`, plus relevant inherited/enforced restrictions. Redact nonce/hash/session-derived values. A declared resource CSP or meta element alone is not the effective host CSP.
+3. Record booleans for `typeof RTCPeerConnection === 'function'`, bridge presence and `typeof window.openai?.callTool === 'function'`. For Permissions-Policy, record supported feature names and relevant allowed/denied booleans only; lack of a policy API is not proof of unrestricted access.
+4. Record relevant console violation directive/disposition, stripping blocked URLs, address-bearing messages and session payloads. Do not export HAR, request authorization headers, cookies, SDP, complete `_meta` or window globals.
+5. Correlate with an actual UI-only authorized acceptance when accessible. Capability rejection across two actual Widget instances remains a separate negative test, not covered by local nonce/host unit tests.
+
+## Workstream B — measured network results
+
+### Public UDP STUN binding
+
+Two fresh UDP sockets sent bounded RFC 5389 Binding requests to the documented public endpoint, each with a fresh transaction ID and a four-second response deadline. The parser checked magic cookie, transaction match, success message type and mapped-address attribute presence; no mapped address was printed or retained in this artifact.
+
+| Attempt | Transaction matched | Binding success | Mapped-address attribute present | Response latency (ms) |
+|---|---|---|---|---:|
+| 1 | true | true | true | 200.5 |
+| 2 | true | true | true | 187.1 |
+
+**Public STUN UDP reachability PASS**, not by itself ICE connectivity or a selected STUN path PASS.
+
+### Configured STUN local diagnostic: real independent process
+
+Compiled standalone peer PID **34874**, private Unix MCP socket/token, and the committed Widget HTML executed in managed headless Chromium. A throwaway loopback HTTP bridge shim delivered the real standalone MCP bootstrap/exchange/status/close results; it was not ChatGPT and was not routed through the production Tunnel. Both peers received `stun:stun.cloudflare.com:3478`, policy `all`. Offer/answer exchange used complete gathering, not Trickle ICE.
+
+| Measurement | Browser endpoint | Native Mac endpoint |
+|---|---|---|
+| Gathered offer candidate types | host 2, srflx 2, prflx 0, relay 0 | Same offer counters received |
+| Gathered answer candidate types | host 14, srflx 4, prflx 0, relay 0 | Same answer counters generated |
+| Selected pair: local / remote / protocol | host / host / udp | host / srflx / udp |
+| ICE / connection | connected / connected | connected / connected |
+| DTLS | Browser PeerConnection connected; no separate browser DTLS claim | connected |
+| DataChannel | open | open |
+| Complete-gather timing | 462 ms | 204 ms |
+| Sentinel/ACK completion timing | 707 ms from browser start | Included in browser completion |
+| Browser → Mac sentinel | Sent | Received |
+| Mac → browser sentinel | Received | Sent |
+| Browser ACK → Mac | Sent | Received |
+
+The selected pairs are recorded independently exactly as reported, not normalized or address-correlated. A native remote **srflx** candidate was selected, while Chromium reported host/host. This is actual configured-STUN gathering/selection and bidirectional data in a **same-host local diagnostic**. It is not proof of an srflx-only path, separate-network NAT traversal, forced relay, or actual ChatGPT STUN behavior. No relay candidate was gathered or selected.
+
+The Widget reported `bidirectional sentinel passed` and `Mac close acknowledged; Widget closed`. Separately, the test closed the browser tab/loopback listener, sent SIGTERM to peer 34874 and awaited **exit 0, signal null**. PID existence returned absent; Unix socket, private token/config/directory and temporary binary were removed.
+
+An earlier browser-download/extraction cell timed out and reset its scripting worker. Its acceptance peer **33408** became parentless; it was explicitly SIGTERM-stopped and later independently verified absent, with socket absent. Its exit status was not observed and is not claimed as reaped-by-parent exit 0. No peer exchange was credited to that interrupted attempt. Both acceptance PIDs are absent after cleanup.
+
+### Network matrix and blockers
+
+| Case | Status | Evidence / exact prerequisite |
+|---|---|---|
+| Baseline actual Web ↔ independent Mac direct | PASS, reused | Accepted prior real host evidence; not rerun |
+| Public STUN UDP service | PASS, reachability only | Two bounded Binding replies above |
+| Configured STUN gathering + independent-peer sentinel | PASS, local diagnostic only | Counters, independently selected pair reports and real sentinels above |
+| Actual ChatGPT configured-STUN path | BLOCKED | Accessible authenticated Widget plus separately authorized temporary exposure |
+| Separate/restrictive-network connectivity | BLOCKED | Independently controllable endpoint on a second uplink/NAT, with safe test coordination; proxies/virtual interfaces alone insufficient |
+| Forced TURN relay | BLOCKED | Legitimate authorized endpoint and short-lived credential file with explicit expiry/transport; then both peers policy `relay`, selected relay types and real bidirectional sentinel/ACK |
+| Failed/expired TURN credentials, denied relay and failure teardown | BLOCKED | Same legitimate TURN service and controlled negative credentials/denial; configuration rejection tests are not TURN authentication tests |
+| Real cross-Widget capability negatives | OPEN | Two actual Widget instances on an accessible authenticated host; local rejection tests preserved but not substituted |
+
+Complete non-trickle gathering remains the accepted design. **Trickle ICE is NOT TESTED and is not a new entry blocker** absent evidence requiring it. No WebRTC or UI-only signaling infeasibility has been demonstrated; stateless rendezvous fallback remains **NOT JUSTIFIED / NOT SELECTED**.
+
+## Isolated harness changes
+
+Only `tools/widget-peer-spike` is extended; it is a separate acceptance module, not linked into `codebridged`:
+
+- `ice.go`: private operator configuration file via `-ice-config-file`; bounded size, non-symlink regular file and restricted permissions, strict JSON/config validation; `all` or `relay`; relay requires TURN configuration and password credentials. No credential generation, account changes or production lifecycle.
+- `main.go`: applies configured ICE to the native peer; sends Widget configuration/credentials only through bootstrap `_meta`; adds fixed candidate-type counts and gather timing to sanitized reports. Existing auth, session/nonce/host binding, replay rejection and TTL/close behavior preserved.
+- `widget.html`: applies the hidden configuration to its PeerConnection and records fixed type counters/timing. No addresses/SDP/config/credentials copied to model-visible output. Same one-shot harmless sentinel protocol and bounded gathering/exchange teardown.
+- `ice_test.go`: restricted-file/config rejection, candidate type/address exclusion, and actual MCP model-visible output confidentiality using **synthetic** TURN values. No test is credited as external TURN authentication or relay acceptance.
+
+Configuration JSON follows browser `RTCConfiguration`: `iceServers` and `iceTransportPolicy`. The native file must be private (e.g. mode 0600 in a mode 0700 directory). A public-STUN-only file can be `{"iceServers":[{"urls":["stun:stun.cloudflare.com:3478"]}],"iceTransportPolicy":"all"}`. Real TURN credentials belong only in an operator-controlled private file; never put them in model arguments, logs, evidence, commits or screenshots. No such credentials were available or used this round.
+
+## Validation
+
+After the final test edit, in `tools/widget-peer-spike`:
+
+```sh
+gofmt -w ice_test.go
+go test ./... -count=1 -v
+go test -race ./... -count=1
+go vet ./...
+go build ./...
+```
+
+All PASS. Focused tests include `TestPrivateICEConfigAndRelayPolicy`, `TestCandidateTypeSummaryExcludesAddresses`, `TestICECredentialsRemainPrivateAcrossMCP`, existing invalid/expired/cross-session capability tests, and `TestSentinelAcrossIndependentProcess`. Final normal regression: parent PID **35319**, Mac peer PID **35320**, ICE/DTLS/connection connected, host/prflx/udp, bidirectional sentinel PASS; race run also PASS. No network failure/credential-accuracy claims are inferred from these local tests.
+
+Earlier final-runtime-source build: `go build -o /tmp/codebridge-network-peer-acceptance .`; the compiled executable was exercised by the configured-STUN browser smoke above. Throwaway scripts/shim and binaries were removed. Root browser/daemon and Swift sources were unchanged; no redundant broad or Swift regression claim. Root `git diff --check` and staged `git diff --cached --check` are required before the scoped commit.
+
+## Safety and next step
+
+LaunchAgent remains byte-exact original SHA-256 `cc85633dbfc61f4c4be9260cc14b2ae5c18cef3e2e461c16050db9dc3f52fbb2`. Protected files remain unchanged: build script SHA-256 `c59c82edda1f604cd63c210dad9a3cf8c633194cb5f6c683695e42377733e08d`; icon `c75a00db8451df08ddf7798d23e7ac8f71b9628cc89a17393716c01e2283be5b`. No live configuration, tools, schema or TCC changes.
+
+Smallest next step: obtain the read-only actual Widget security metadata above and a legitimate short-lived TURN credential file/expiry plus a controllable separate uplink. Before any live acceptance exposure, prepare fresh activity checks, exact temporary same-Tunnel routing/LaunchAgent changes and byte-exact rollback, then request explicit operator authorization. Prior-round authorization is not reused. With prerequisites and authorization, execute public-STUN and then relay-only sentinel cases, safe credential/denial failures and cleanup/actual remote health confirmation. Keep other hosts and actual cross-Widget negatives open until exercised.
+
+Phase 1.6 production Keychain Developer ID proof remains **OPEN / RELEASE**; P26 TCC / Local Network / prompt classification remains **OPEN**, P26 PARTIAL. No freeze/release gate reclassification and no push.

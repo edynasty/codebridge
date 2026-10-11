@@ -37,6 +37,8 @@
 - [ ] Widget 审批可行性（只作为 Phase 1 远程审批的门槛）：在支持的 ChatGPT surface 上完成 UI-only 审批工具往返，并通过 tool-result `_meta` 下发审批 token；不要求 WebRTC。
 - [ ] widget 媒体可行性（仅作为 Phase 2 门槛）：**2026-10-11 整体 BLOCKED**，不是 WebRTC FAIL。真实 ChatGPT Web 渲染/本地 DataChannel/UI-only 回显 PASS 保留；**真实 Web Widget 到独立 Mac peer 的完整 gathering 后双向 SDP/ICE、ICE/DTLS、DataChannel、sentinel/ACK 和 Widget 关闭确认 PASS**。未测 Trickle ICE。STUN、forced TURN、实际 sandbox/CSP/Permissions-Policy、Desktop/Mobile、真实跨 Widget capability 负向验证仍独立 OPEN。[真实结果及恢复](evidence/phase2-independent-mac-peer.md#real-chatgpt-web-to-independent-mac-peer-pass-and-restoration)。**Independent Mac Peer Acceptance + Cleanup PASS / 已完成**：验收进程已回收、原配置/13 个工具已恢复，native 与恢复后真实 ChatGPT health PASS（PID 24249、schema 3、remote_ai、tunnel running）。OAuth readiness 独立保持 503/GET-405。未开发媒体系统、未选择 fallback；Phase 1.6 FROZEN。
 
+- Phase 2 网络/安全补充：[STUN 与实际宿主证据](evidence/phase2-network-host-security.md)。公开 STUN UDP Binding 与配置 STUN 的**本地**独立 peer 诊断 PASS（native 选中 host/srflx/UDP，浏览器 host/host/UDP），不等于真实 ChatGPT 或跨网络覆盖。Forced TURN 缺少当前可用的合法短期凭证；实际宿主策略检查缺少可访问的 Widget 诊断环境。整体仍 **BLOCKED**，Desktop/Mobile 与真实跨 Widget 负向测试 OPEN，未选择 fallback。保留完整 gathering 设计；未测 Trickle ICE 不额外构成门槛，除非出现相反证据。
+
 定义：
 
 - [x] App 身份：稳定的 bundle/signing identifier 与真实 Team ID；开发优先 Apple Development，也接受 Developer ID Application。签名已按用户确认的 Team `HXAV5ALQQG` 验证通过（[签名验收](evidence/phase0b-signing.md)）。**F2 persistence PASS（2026-10-03）：** App 重建、daemon SIGKILL 重启与同身份 daemon 更新后，App 授权与 daemon 拒绝均保持（[生产 F2](evidence/phase0c-production-f2.md)）。**2026-10-03 已建立 A 正向 Computer 基线**：真实 SCK 截图（1800×1169）、经 NSWorkspace frontmost 的 application-scoped AX 真实读取（TEST_GATE_REFINEMENT）、1488 个真实硬件输入事件 —— [基线证据](evidence/phase0b-tcc.md)。
