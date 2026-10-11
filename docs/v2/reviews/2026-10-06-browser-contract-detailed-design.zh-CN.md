@@ -108,6 +108,8 @@ interface Observation {
 
 按获准 frame 收集 DOM-backed AX target 与有界 visible-text excerpt。隐藏/disabled target 无动作资格，但允许只报告状态；option 属于已观察的 native select，不是任意页面字符串。open shadow root 参与；closed root 中的 AX node 只有能解析并复核具体 DOM node 才支持，否则 omissions 标注 unsupported。canvas/custom control 无可解析 target 则 unsupported_surface，不 fallback 到坐标。已获准跨 origin frame 有独立 origin/frame scope；未授权/opaque frame 无后代。没有原始 HTML、截图、input value、contenteditable 内容、cookie/storage/network body 或 password value。密码**元素元数据**可以有 ref，用于 secure_fill；没有 value 或普通 fill action。页面派生字符串是不可信数据，不是工具指令。
 
+普通 `fill` 资格来自真实 native editability 或 DOM `isContentEditable`，不由 textbox role 单独推断。支持显式 editing host 及继承 editability 的可访问 textbox target；disabled/read-only/inert 或隐藏 control 仍不可操作，native password 仍必须使用 `secure_fill`。可见且 enabled 的 custom combobox trigger 与已观察的 custom `option` node 使用精确 ref 的 `click`；native `<option>` 仍只能通过所属 native select 选择。打开 custom popup 后必须重新 observation，才能选择新出现的 option；不构造 hidden-select 抽象、不猜 option index、不执行框架专用 handler。
+
 每个 page/principal 仅保留一个 live observation，内存按 idle TTL 保留（初始默认 120 s，§12）；新 observation 替换旧的。时长只约束内存，不证明新鲜度：stale-state 保证来自 generation 与逐动作 identity check（§6）。B15.5 模型 turn 的 p90 为 28.9 s、最大 73 s，30 s TTL 会让相当比例的普通决策过期。TTL 在准入时检查；已准入 operation 在自身 deadline 前保留其引用的 ref。**browser_act 准入即消费其引用的 observation；browser_act 或 browser_navigate 准入使该 page 所有 live observation 失效；**只有返回的 Result observation 成为 live。收到 observation_unavailable 或任何没有 Result observation 的已准入调用后，调用方必须重新 browser_observe，因此无法针对仍匹配的 ref replay 同一 batch。preflight refusal 不是准入，observation 保持 live。ref 是随机 128-bit handle，内部映射为 `(principal, Session, optional Run, bws, page, engine_epoch, frame, document_epoch, loader/context identity, backendNodeId, role, name, input_kind, form owner, eligibility)`。绝不搜索相似元素来解析旧 ref。engine 更换、detach、origin/document 变化、auth/login/terminal 转换、policy 撤销或过期均使其失效。scoping 可以引用仍有效 observation；产生 scoped observation 后旧 observation 失效。
 
 ## 5. Typed action、批量与结果
@@ -151,6 +153,8 @@ interface Result {
 Preflight 在效果发生前校验**整个** shape、ref membership、动作资格与初始权限。随后顺序执行。第一个 stale/permission failure、document navigation（包括同文档 URL 转换）、origin change、新 dialog/popup、auth boundary 或 deadline 都停止剩余动作。secure fill 的 guard 检测到变化时，停止后续动作。无 rollback；已完成前缀保留，剩余项 skipped。dispatch 后绝不自动重试。success/no-op/refused 仅在输出/state gate 允许时带 fresh observation；withheld 结果显式说明缺失。dialog accept/dismiss 自身是引用新 observation 的动作；prompt text 不写 Journal。
 
 engine port 变为支持事件、类型化的接口：start/stop、attach control、collect、validate-and-act 与 navigation。Evaluate 仅用于 broker 拥有的固定 isolated-world collector/guard；调用方字符串不成为代码。不得把凭证字符串拼成 evaluated source expression。
+
+纯文本 contenteditable fill 复用既有 wire action 和 broker-owned isolated guard：dispatch 前以及 focus 后再次检查精确 node/document/origin、实时资格与 hit test。qualified Chromium 的 editing command 以 literal text 替换被引用 node 的内容，并产生 native input notification；change notification 更新普通应用状态。不接受 caller code、不赋值 HTML、不支持 rich-text formatting，editing command 不支持时也不 fallback 到直接 DOM 写入。dispatch 后的 transport/exception/unparsed outcome 保持 unknown。创建 auxiliary isolated world 不替换 default document context；default-context replacement 与 context clearing 仍使 ref 失效。
 
 ## 6. 新鲜度与 race 边界
 

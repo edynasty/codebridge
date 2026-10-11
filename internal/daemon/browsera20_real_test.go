@@ -266,7 +266,14 @@ func TestFixtureA20CallerBridge(t *testing.T) {
 		cdp := open.engine.(*cdpBrowser)
 		headedPID := cdp.PID()
 		// Synthetic session, not real authentication or a Keychain read.
-		sess := headedPageSession(cdp)
+		// Open Login returns once the headed process is launched; auto-attach
+		// may still be installing guards. Never send page commands to the
+		// browser-level empty session while that event is pending.
+		sess, err := a20HeadedSession(r.Context(), cdp)
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
 		cookieURL, cookieName := fixture.URL, "a20_session"
 		if matched != nil {
 			var completion struct {
@@ -387,5 +394,58 @@ func a20FixturePage(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `<!doctype html><title>A20 Login</title><h1>Human login required</h1><form><label>Username <input></label><label>Password <input type="password"></label></form>`)
 	default:
 		fmt.Fprint(w, `<!doctype html><title>A20 Decoy</title><h1>Wrong destination</h1>`)
+	}
+}
+
+// a20HeadedSession observes the existing auto-attach event; it does not create
+// a target or attach a second session. The matched site's behavior is unchanged.
+func a20HeadedSession(ctx context.Context, b *cdpBrowser) (string, error) {
+	if session := headedPageSession(b); session != "" {
+		return session, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	raw, err := b.send(ctx, "Target.getTargets", nil)
+	if err != nil {
+		return "", err
+	}
+	var out struct {
+		Targets []struct {
+			ID   string `json:"targetId"`
+			Type string `json:"type"`
+		} `json:"targetInfos"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return "", err
+	}
+	targetID := ""
+	for _, target := range out.Targets {
+		if target.Type != "page" {
+			continue
+		}
+		if targetID != "" {
+			return "", fmt.Errorf("acceptance: ambiguous headed page targets")
+		}
+		targetID = target.ID
+	}
+	if targetID == "" {
+		return "", fmt.Errorf("acceptance: headed page target missing")
+	}
+	wait := make(chan string, 1)
+	b.mu.Lock()
+	b.attachWait[targetID] = wait
+	b.mu.Unlock()
+	defer func() { b.mu.Lock(); delete(b.attachWait, targetID); b.mu.Unlock() }()
+	if session, ok := b.targets.attachedSession(targetID); ok {
+		return session, nil
+	}
+	select {
+	case session := <-wait:
+		if session == "" {
+			return "", fmt.Errorf("acceptance: headed target quarantined")
+		}
+		return session, nil
+	case <-ctx.Done():
+		return "", ctx.Err()
 	}
 }

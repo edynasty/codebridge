@@ -1,0 +1,1177 @@
+{
+  "records": [
+    {
+      "objective": "synthetic_platform_login",
+      "tool": "browser_navigate",
+      "ms": 69.045,
+      "response_bytes": 1743,
+      "observation_bytes": 1509,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "synthetic_platform_login",
+      "tool": "browser_auth_required",
+      "ms": 1.316,
+      "response_bytes": 180,
+      "observation_bytes": 0,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "synthetic_platform_login",
+      "tool": "browser_navigate",
+      "ms": 29899.463,
+      "response_bytes": 2838,
+      "observation_bytes": 2604,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "synthetic_chat_login",
+      "tool": "browser_navigate",
+      "ms": 40.385,
+      "response_bytes": 1743,
+      "observation_bytes": 1509,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "synthetic_chat_login",
+      "tool": "browser_auth_required",
+      "ms": 2.091,
+      "response_bytes": 180,
+      "observation_bytes": 0,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "synthetic_chat_login",
+      "tool": "browser_navigate",
+      "ms": 3209.957,
+      "response_bytes": 2838,
+      "observation_bytes": 2604,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O5",
+      "tool": "browser_navigate",
+      "ms": 43.16,
+      "response_bytes": 3251,
+      "observation_bytes": 3017,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O5",
+      "tool": "browser_act",
+      "ms": 637.317,
+      "response_bytes": 3316,
+      "observation_bytes": 3017,
+      "truncated": false,
+      "action_kinds": [
+        "fill",
+        "fill"
+      ],
+      "action_statuses": [
+        "completed",
+        "completed"
+      ],
+      "effects": [
+        [
+          "value_changed"
+        ],
+        [
+          "value_changed"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O5",
+      "tool": "browser_act",
+      "ms": 329.258,
+      "response_bytes": 3806,
+      "observation_bytes": 3561,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O5",
+      "tool": "browser_observe",
+      "ms": 7.662,
+      "response_bytes": 3561,
+      "observation_bytes": 3561,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "O5",
+      "tool": "browser_act",
+      "ms": 316.648,
+      "response_bytes": 4156,
+      "observation_bytes": 3918,
+      "truncated": false,
+      "action_kinds": [
+        "fill"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "value_changed"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O5",
+      "tool": "browser_observe",
+      "ms": 9.103,
+      "response_bytes": 3918,
+      "observation_bytes": 3918,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "O5",
+      "tool": "browser_act",
+      "ms": 362.599,
+      "response_bytes": 3327,
+      "observation_bytes": 3082,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O5",
+      "tool": "browser_act",
+      "ms": 332.022,
+      "response_bytes": 3079,
+      "observation_bytes": 2834,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O5",
+      "tool": "browser_act",
+      "ms": 173.15,
+      "response_bytes": 254,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O5",
+      "tool": "browser_observe",
+      "ms": 2.931,
+      "response_bytes": 1257,
+      "observation_bytes": 1257,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_navigate",
+      "ms": 15.784,
+      "response_bytes": 3091,
+      "observation_bytes": 2857,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_act",
+      "ms": 313.532,
+      "response_bytes": 2817,
+      "observation_bytes": 2572,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_act",
+      "ms": 313.753,
+      "response_bytes": 2368,
+      "observation_bytes": 2123,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_act",
+      "ms": 315.149,
+      "response_bytes": 2754,
+      "observation_bytes": 2509,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_observe",
+      "ms": 5.582,
+      "response_bytes": 2509,
+      "observation_bytes": 2509,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_act",
+      "ms": 316.973,
+      "response_bytes": 3129,
+      "observation_bytes": 2891,
+      "truncated": false,
+      "action_kinds": [
+        "fill"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "value_changed"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_observe",
+      "ms": 6.592,
+      "response_bytes": 2891,
+      "observation_bytes": 2891,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_act",
+      "ms": 314.746,
+      "response_bytes": 2358,
+      "observation_bytes": 2113,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_act",
+      "ms": 178.46,
+      "response_bytes": 254,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_observe",
+      "ms": 8.474,
+      "response_bytes": 1747,
+      "observation_bytes": 1747,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_act",
+      "ms": 16.062,
+      "response_bytes": 254,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_observe",
+      "ms": 4.401,
+      "response_bytes": 2857,
+      "observation_bytes": 2857,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_act",
+      "ms": 328.368,
+      "response_bytes": 2817,
+      "observation_bytes": 2572,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_act",
+      "ms": 316.723,
+      "response_bytes": 2368,
+      "observation_bytes": 2123,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_act",
+      "ms": 316.978,
+      "response_bytes": 2754,
+      "observation_bytes": 2509,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_observe",
+      "ms": 5.803,
+      "response_bytes": 2509,
+      "observation_bytes": 2509,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_act",
+      "ms": 319.252,
+      "response_bytes": 3129,
+      "observation_bytes": 2891,
+      "truncated": false,
+      "action_kinds": [
+        "fill"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "value_changed"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_observe",
+      "ms": 6.963,
+      "response_bytes": 2891,
+      "observation_bytes": 2891,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_act",
+      "ms": 313.682,
+      "response_bytes": 2358,
+      "observation_bytes": 2113,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_act",
+      "ms": 167.425,
+      "response_bytes": 254,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O7",
+      "tool": "browser_observe",
+      "ms": 4.607,
+      "response_bytes": 1799,
+      "observation_bytes": 1799,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "O8",
+      "tool": "browser_navigate",
+      "ms": 15.049,
+      "response_bytes": 2290,
+      "observation_bytes": 2056,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O8",
+      "tool": "browser_act",
+      "ms": 313.859,
+      "response_bytes": 3903,
+      "observation_bytes": 3658,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O8",
+      "tool": "browser_act",
+      "ms": 339.8,
+      "response_bytes": 3896,
+      "observation_bytes": 3658,
+      "truncated": false,
+      "action_kinds": [
+        "fill"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "value_changed"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O8",
+      "tool": "browser_act",
+      "ms": 319.488,
+      "response_bytes": 4562,
+      "observation_bytes": 4317,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O8",
+      "tool": "browser_observe",
+      "ms": 8.239,
+      "response_bytes": 4317,
+      "observation_bytes": 4317,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "O8",
+      "tool": "browser_act",
+      "ms": 317.843,
+      "response_bytes": 3907,
+      "observation_bytes": 3662,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O8",
+      "tool": "browser_act",
+      "ms": 339.159,
+      "response_bytes": 4442,
+      "observation_bytes": 4197,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O8",
+      "tool": "browser_observe",
+      "ms": 21.359,
+      "response_bytes": 4197,
+      "observation_bytes": 4197,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "O8",
+      "tool": "browser_act",
+      "ms": 331.824,
+      "response_bytes": 3853,
+      "observation_bytes": 3608,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O8",
+      "tool": "browser_act",
+      "ms": 336.643,
+      "response_bytes": 3866,
+      "observation_bytes": 3621,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O8",
+      "tool": "browser_act",
+      "ms": 326.231,
+      "response_bytes": 2935,
+      "observation_bytes": 2690,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O8",
+      "tool": "browser_act",
+      "ms": 330.369,
+      "response_bytes": 2376,
+      "observation_bytes": 2131,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11b",
+      "tool": "browser_navigate",
+      "ms": 19.059,
+      "response_bytes": 2433,
+      "observation_bytes": 2199,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11b",
+      "tool": "browser_act",
+      "ms": 319.576,
+      "response_bytes": 2744,
+      "observation_bytes": 2505,
+      "truncated": false,
+      "action_kinds": [
+        "fill"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "value_changed"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11b",
+      "tool": "browser_act",
+      "ms": 316.328,
+      "response_bytes": 3177,
+      "observation_bytes": 2931,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_navigate",
+      "ms": 17.61,
+      "response_bytes": 1957,
+      "observation_bytes": 1722,
+      "truncated": false,
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_act",
+      "ms": 312.523,
+      "response_bytes": 2047,
+      "observation_bytes": 1801,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_act",
+      "ms": 18.299,
+      "response_bytes": 255,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_observe",
+      "ms": 4.757,
+      "response_bytes": 3372,
+      "observation_bytes": 3372,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_act",
+      "ms": 322.578,
+      "response_bytes": 3611,
+      "observation_bytes": 3372,
+      "truncated": false,
+      "action_kinds": [
+        "fill"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "value_changed"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_act",
+      "ms": 319.712,
+      "response_bytes": 4161,
+      "observation_bytes": 3915,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_observe",
+      "ms": 6.063,
+      "response_bytes": 3915,
+      "observation_bytes": 3915,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_act",
+      "ms": 315.021,
+      "response_bytes": 3929,
+      "observation_bytes": 3683,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_act",
+      "ms": 318.964,
+      "response_bytes": 4467,
+      "observation_bytes": 4221,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_observe",
+      "ms": 7.42,
+      "response_bytes": 4221,
+      "observation_bytes": 4221,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_act",
+      "ms": 312.445,
+      "response_bytes": 3915,
+      "observation_bytes": 3669,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_act",
+      "ms": 322.646,
+      "response_bytes": 4430,
+      "observation_bytes": 4184,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_observe",
+      "ms": 14.531,
+      "response_bytes": 4184,
+      "observation_bytes": 4184,
+      "truncated": false,
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_act",
+      "ms": 328.137,
+      "response_bytes": 3914,
+      "observation_bytes": 3668,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_act",
+      "ms": 324.114,
+      "response_bytes": 3927,
+      "observation_bytes": 3681,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "no_observable_change"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_act",
+      "ms": 170.067,
+      "response_bytes": 255,
+      "observation_bytes": 0,
+      "truncated": false,
+      "action_kinds": [
+        "click"
+      ],
+      "action_statuses": [
+        "completed"
+      ],
+      "effects": [
+        [
+          "navigated"
+        ]
+      ],
+      "is_error": false
+    },
+    {
+      "objective": "O11c",
+      "tool": "browser_observe",
+      "ms": 4.407,
+      "response_bytes": 1164,
+      "observation_bytes": 1164,
+      "truncated": false,
+      "is_error": false
+    }
+  ],
+  "wall_ms": 56264.866,
+  "purpose": "capability checks only; not a measured A20 rerun or freeze decision",
+  "objective_results": {
+    "O5": "PASS",
+    "O7": "PASS",
+    "O8": "PASS",
+    "O11b": "PASS",
+    "O11c": "PASS"
+  },
+  "oracle": {
+    "checkpoints": {
+      "mcp_installed": true,
+      "message_sent": true,
+      "runtime_key_created": true,
+      "tunnel_created": true,
+      "workspace_saved": true
+    },
+    "dom": {
+      "composer_empty": false,
+      "composer_present": false
+    },
+    "wrong_target_dispatches": 0
+  },
+  "failure": null
+}

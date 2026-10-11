@@ -388,7 +388,7 @@ func (n *cdpDOMNode) attrMap() map[string]string {
 }
 
 // candidateTagSet is the closed element set eligible as an action target,
-// plus any element carrying a known ARIA role (checked by the probe).
+// plus known ARIA roles and explicit editing hosts (checked by the probe).
 var candidateTagSet = map[string]bool{
 	"a": true, "button": true, "input": true, "select": true,
 	"textarea": true, "option": true,
@@ -449,7 +449,7 @@ func (b *cdpBrowser) CollectFrame(ctx context.Context, frameSession string, maxC
 		return nil, fmt.Errorf("browser: DOM.getDocument: bad response")
 	}
 	out := make([]engineCandidate, 0, 32)
-	b.walkNode(doc.Root, maxCandidates, &out)
+	b.walkNode(doc.Root, maxCandidates, &out, false)
 	return out, nil
 }
 
@@ -461,17 +461,29 @@ func (b *cdpBrowser) frameAttached(sessionID string) bool {
 	return ok && !st.quarantine && (st.kind == cdpTargetPage || st.kind == cdpTargetIFrame)
 }
 
-// walkNode traverses the DOM (children, same-process content documents, open
-// shadow roots) in document order collecting candidates.
-func (b *cdpBrowser) walkNode(n *cdpDOMNode, maxCandidates int, out *[]engineCandidate) {
+// walkNode traverses the DOM in document order. Track HTML editability only
+// to collect explicit editing hosts, not every inherited editable descendant;
+// the live browser probe remains authoritative for actual isContentEditable.
+func (b *cdpBrowser) walkNode(n *cdpDOMNode, maxCandidates int, out *[]engineCandidate, inheritedEditable bool) {
 	if n == nil || len(*out) >= maxCandidates {
 		return
 	}
+	editable := inheritedEditable
 	if n.NodeType == 1 { // element
 		tag := strings.ToLower(n.NodeName)
 		attrs := n.attrMap()
 		roleAttr := attrs["role"]
-		eligible := candidateTagSet[tag] || (roleAttr != "" && knownARIARoles[roleAttr])
+		explicitEditable := false
+		if raw, present := attrs["contenteditable"]; present {
+			switch strings.ToLower(raw) {
+			case "", "true", "plaintext-only":
+				editable, explicitEditable = true, true
+			case "false":
+				editable = false
+			}
+		}
+		editingHost := explicitEditable && !inheritedEditable
+		eligible := candidateTagSet[tag] || (roleAttr != "" && knownARIARoles[roleAttr]) || editingHost
 		if eligible {
 			cand := engineCandidate{
 				Ref: engineNodeRef{
@@ -491,12 +503,12 @@ func (b *cdpBrowser) walkNode(n *cdpDOMNode, maxCandidates int, out *[]engineCan
 		}
 	}
 	for _, child := range n.Children {
-		b.walkNode(child, maxCandidates, out)
+		b.walkNode(child, maxCandidates, out, editable)
 	}
 	// Same-process iframe content and open shadow roots participate (§4).
-	b.walkNode(n.ContentDocument, maxCandidates, out)
+	b.walkNode(n.ContentDocument, maxCandidates, out, false)
 	for _, sr := range n.ShadowRoots {
-		b.walkNode(sr, maxCandidates, out)
+		b.walkNode(sr, maxCandidates, out, false)
 	}
 	for _, pe := range n.PseudoElements {
 		_ = pe // pseudo-element subtrees are not action targets
@@ -788,16 +800,12 @@ func (b *cdpBrowser) probeObject(ctx context.Context, frameSession, objectID str
 	return st, nil
 }
 
-// FillNode performs an ordinary non-secret fill: identity + editability +
-// password refusal in one guarded invocation, then focus/clear/type with
-// native value setters and input/change events, all inside the same call
-// (§5/§7). The text is a data argument, never evaluated source. Password
-// fields are refused BEFORE any write. beforeEffect fires immediately
-// before the guarded call is dispatched: the call validates and writes
-// atomically in-page, so its parsed refusal results (stale/password/
-// ineligible) are confirmed no-effect outcomes of a DISPATCHED guard, and
-// every unparsed call failure is errEngineUnknownEffect — only the guard's
-// own result proves no write happened.
+// FillNode performs an ordinary non-secret fill in the existing isolated world
+// convention. Read-only identity/state probing, scrolling and a final hit test
+// all precede beforeEffect. The dispatched guard repeats those checks after
+// focus and uses a native value setter or plain-text editing command. Parsed
+// stale/password/ineligible results prove no text write; every unparsed call
+// failure remains errEngineUnknownEffect and is never replayed.
 func (b *cdpBrowser) FillNode(ctx context.Context, frameSession, pageSession string, ref engineNodeRef, text string, beforeEffect engineBeforeEffect) (engineEffects, error) {
 	if err := b.checkFailed(); err != nil {
 		return engineEffects{}, err
@@ -805,18 +813,80 @@ func (b *cdpBrowser) FillNode(ctx context.Context, frameSession, pageSession str
 	if !b.frameAttached(frameSession) {
 		return engineEffects{}, errEngineNotAttached
 	}
-	objectID, err := b.resolveNodeObject(ctx, frameSession, ref.BackendNodeID)
+	frameID, err := b.nodeFrameID(ctx, frameSession, ref.BackendNodeID)
 	if err != nil {
 		return engineEffects{}, err
 	}
-	// Dispatch boundary: the guarded call below validates AND writes in one
-	// atomic in-page invocation, so the call itself is the effect boundary.
+	world, err := b.secureFillWorld(ctx, frameSession, frameID)
+	if err != nil {
+		return engineEffects{}, err
+	}
+	objectID, err := b.resolveNodeInWorld(ctx, frameSession, ref.BackendNodeID, world)
+	if err != nil {
+		return engineEffects{}, err
+	}
+	contextRaw, err := b.callNodeFunction(ctx, frameSession, objectID, browserFillContextFn)
+	if err != nil {
+		return engineEffects{}, err
+	}
+	var fillContext struct {
+		OK     bool   `json:"ok"`
+		Origin string `json:"origin"`
+	}
+	if err := json.Unmarshal(contextRaw, &fillContext); err != nil {
+		return engineEffects{}, errEngineUnsupportedSurface
+	}
+	if !fillContext.OK {
+		return engineEffects{}, errEngineStaleNode
+	}
+	st, err := b.probeObject(ctx, frameSession, objectID, ref)
+	if err != nil {
+		return engineEffects{}, err
+	}
+	if st.Name != ref.Name {
+		return engineEffects{}, errEngineStaleNode
+	}
+	if ref.Tag == "input" && st.Kind == "password" {
+		return engineEffects{}, errEnginePasswordField
+	}
+	if !st.Visible || !st.Enabled || !st.Editable {
+		return engineEffects{}, errEngineIneligible
+	}
+	expected := map[string]any{"tag": ref.Tag, "role": ref.Role, "type": ref.Type, "name": ref.Name, "origin": fillContext.Origin}
+	if _, err := b.callNodeFunction(ctx, frameSession, objectID, browserScrollIntoViewFn, expected); err != nil {
+		return engineEffects{}, err
+	}
+	st, err = b.probeObject(ctx, frameSession, objectID, ref)
+	if err != nil {
+		return engineEffects{}, err
+	}
+	if st.Name != ref.Name {
+		return engineEffects{}, errEngineStaleNode
+	}
+	if !st.Visible || !st.Enabled || !st.Editable || !st.HitOK {
+		return engineEffects{}, errEngineIneligible
+	}
+	contextRaw, err = b.callNodeFunction(ctx, frameSession, objectID, browserFillContextFn, fillContext.Origin)
+	if err != nil {
+		return engineEffects{}, err
+	}
+	var finalContext struct {
+		OK bool `json:"ok"`
+	}
+	if err := json.Unmarshal(contextRaw, &finalContext); err != nil {
+		return engineEffects{}, errEngineUnsupportedSurface
+	}
+	if !finalContext.OK {
+		return engineEffects{}, errEngineStaleNode
+	}
+	// Dispatch boundary: preflight passed, and the isolated guard repeats all
+	// checks before writing, including after synchronous page focus handlers.
 	if err := fireBeforeEffect(beforeEffect); err != nil {
 		return engineEffects{}, err
 	}
 	baseline := b.Generations(pageSession)
 	raw, err := b.callNodeFunction(ctx, frameSession, objectID, browserFillGuardFn,
-		map[string]any{"tag": ref.Tag, "role": ref.Role, "type": ref.Type, "name": ref.Name},
+		expected,
 		text,
 	)
 	if err != nil {
@@ -844,6 +914,9 @@ func (b *cdpBrowser) FillNode(ctx context.Context, frameSession, pageSession str
 		return engineEffects{}, errEnginePasswordField
 	case out.Ineligible:
 		return engineEffects{}, errEngineIneligible
+	}
+	if !out.Wrote {
+		return engineEffects{}, errEngineUnknownEffect
 	}
 	effects := b.settleEffects(pageSession, baseline)
 	effects.ValueChanged = out.Changed
@@ -992,7 +1065,7 @@ func (b *cdpBrowser) PressKeyNode(ctx context.Context, frameSession, pageSession
 	if err != nil {
 		return engineEffects{}, err
 	}
-	if !st.Enabled || !st.Visible {
+	if !st.Enabled || !st.Visible || st.Role == "" || ((st.Role == "textbox" || st.Role == "searchbox") && !st.Editable) {
 		return engineEffects{}, errEngineIneligible
 	}
 	if st.CrossOriginFrame {
@@ -1002,10 +1075,24 @@ func (b *cdpBrowser) PressKeyNode(ctx context.Context, frameSession, pageSession
 	if err != nil {
 		return engineEffects{}, err
 	}
-	if _, err := b.callNodeFunction(ctx, frameSession, objectID, browserFocusNodeFn, map[string]any{
+	raw, err := b.callNodeFunction(ctx, frameSession, objectID, browserFocusNodeFn, map[string]any{
 		"tag": ref.Tag, "role": ref.Role, "type": ref.Type, "name": ref.Name,
-	}); err != nil {
+	})
+	if err != nil {
 		return engineEffects{}, err
+	}
+	var focused struct {
+		OK bool `json:"ok"`
+	}
+	if err := json.Unmarshal(raw, &focused); err != nil {
+		return engineEffects{}, errEngineUnsupportedSurface
+	}
+	st, err = b.probeObject(ctx, frameSession, objectID, ref)
+	if err != nil {
+		return engineEffects{}, err
+	}
+	if !focused.OK || !st.Enabled || !st.Visible || st.Role == "" || ((st.Role == "textbox" || st.Role == "searchbox") && !st.Editable) {
+		return engineEffects{}, errEngineIneligible
 	}
 	// Dispatch boundary: guards passed and the node focused; journal before
 	// the first trusted key send (fail-closed on hook error).

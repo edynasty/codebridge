@@ -1569,9 +1569,9 @@ func (b *cdpBrowser) handleWindowOpen(sessionID string) error {
 	return nil
 }
 
-// handleContextCreated records the default execution context for the session
-// and advances its context generation: refs bound to a previous context are
-// stale even when a loader id is reused (design §6).
+// handleContextCreated advances the generation when the document's default
+// context changes. Creating an auxiliary isolated world does not replace that
+// context or invalidate exact DOM-node refs; document/context clearing still does.
 func (b *cdpBrowser) handleContextCreated(params json.RawMessage, sessionID string) error {
 	var ev struct {
 		Context struct {
@@ -1583,8 +1583,8 @@ func (b *cdpBrowser) handleContextCreated(params json.RawMessage, sessionID stri
 		return fmt.Errorf("parse executionContextCreated: %w", err)
 	}
 	b.mu.Lock()
-	b.ctxGen[sessionID]++
 	if ev.Context.AuxData["isDefault"] == true {
+		b.ctxGen[sessionID]++
 		b.defaultCtx[sessionID] = ev.Context.ID
 	}
 	b.mu.Unlock()

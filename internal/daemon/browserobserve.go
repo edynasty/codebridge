@@ -159,16 +159,19 @@ func newBrowserOpaqueID(prefix string) (string, error) {
 // allowedActionsFor derives the closed action set of a target from its
 // probed state (§5: typed actions only). Cross-origin frame nodes cannot be
 // click/press targets: their page coordinates cannot be derived exactly.
-func allowedActionsFor(st engineNodeState) map[string]bool {
+func allowedActionsFor(st engineNodeState, ref engineNodeRef) map[string]bool {
 	allowed := map[string]bool{}
 	clickableRoles := map[string]bool{
 		"button": true, "link": true, "checkbox": true, "radio": true,
 		"switch": true, "tab": true,
 	}
-	if st.Enabled && st.Visible && clickableRoles[st.Role] && !st.CrossOriginFrame {
+	// Popup triggers and their observed custom options reuse exact-node click.
+	// Native options remain addressable only through select + option_refs.
+	clickable := ref.Tag != "option" && (clickableRoles[st.Role] || st.Role == "combobox" || st.Role == "option")
+	if st.Enabled && st.Visible && clickable && !st.CrossOriginFrame {
 		allowed["click"] = true
 	}
-	if st.Editable && st.Enabled {
+	if st.Editable && st.Enabled && st.Visible {
 		allowed["fill"] = true
 	}
 	if st.Role == "select" && st.Enabled && st.Visible {
@@ -507,7 +510,7 @@ func (d *Daemon) collectFrameTargets(ctx context.Context, open *browserSessionOp
 		if rerr != nil {
 			return
 		}
-		allowed := allowedActionsFor(st)
+		allowed := allowedActionsFor(st, cand.Ref)
 		entry := obsTargetOutput{
 			Ref:            targetRef,
 			FrameRef:       frameRef,

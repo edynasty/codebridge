@@ -44,6 +44,43 @@ const browserComputeNameSrc = `  function browserComputeName(el, txt) {
   }
 `
 
+// browserNodeActionStateSrc is shared by observation and ordinary-fill guards.
+// ARIA roles never imply DOM editability; native passwords stay excluded even
+// when a page marks them contenteditable. Ancestor restrictions include shadow
+// hosts, while the browser's isContentEditable supplies HTML inheritance rules.
+const browserNodeActionStateSrc = `  function browserParentElement(el) {
+    if (el.parentElement) return el.parentElement;
+    var root = el.getRootNode();
+    return root && root.host ? root.host : null;
+  }
+  function browserNodeActionState(el, tag, type) {
+    var doc = el.ownerDocument, win = doc && doc.defaultView;
+    var r = el.getBoundingClientRect();
+    var visible = !!win && r.width > 0 && r.height > 0;
+    var enabled = el.disabled !== true && !el.matches(':disabled');
+    var readonly = el.readOnly === true;
+    for (var p = el; p; p = browserParentElement(p)) {
+      if (p.inert || p.hasAttribute('inert') || String(p.getAttribute('aria-disabled')).toLowerCase() === 'true') enabled = false;
+      if (String(p.getAttribute('aria-readonly')).toLowerCase() === 'true') readonly = true;
+      if (p.hidden || String(p.getAttribute('aria-hidden')).toLowerCase() === 'true') visible = false;
+      if (win) {
+        var style = win.getComputedStyle(p);
+        if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' || style.contentVisibility === 'hidden' || Number(style.opacity) === 0) visible = false;
+      }
+    }
+    var nativeEditable = tag === 'textarea' || (tag === 'input' && ['text','search','url','email','tel','number'].indexOf(type) >= 0);
+    var contentEditable = tag !== 'input' && tag !== 'textarea' && el.isContentEditable;
+    var editable = (nativeEditable || contentEditable) && enabled && !readonly;
+    var hit = false;
+    try {
+      var root = el.getRootNode();
+      var h = root.elementFromPoint ? root.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : doc.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      hit = !!h && (h === el || el.contains(h));
+    } catch (e) {}
+    return {visible: visible, enabled: enabled, editable: editable, hit: hit, rect: r, nativeEditable: nativeEditable};
+  }
+`
+
 // browserNodeProbeFn revalidates the exact node identity (tag/role/type and,
 // when expected.name is nonempty, the recomputed accessible name) and
 // recomputes actionable state, geometry and same-origin page coordinates.
@@ -51,7 +88,7 @@ const browserComputeNameSrc = `  function browserComputeName(el, txt) {
 // engineNodeState JSON; found=false means stale (detached|identity|rename)
 // and the engine never rematches by similarity.
 const browserNodeProbeFn = `(function (expected) {
-` + browserComputeNameSrc + `  var el = this;
+` + browserComputeNameSrc + browserNodeActionStateSrc + `  var el = this;
   function txt(s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); }
   if (!el || el.nodeType !== 1 || !el.isConnected) return {found: false, cause: 'detached'};
   var tag = el.tagName.toLowerCase();
@@ -77,13 +114,13 @@ const browserNodeProbeFn = `(function (expected) {
     else if (tag === 'textarea') role = 'textbox';
     else if (tag === 'input' && (type === 'text' || type === 'search' || type === 'url' || type === 'email' || type === 'tel' || type === 'number' || type === 'password')) role = 'textbox';
     else if (/^h[1-6]$/.test(tag)) role = 'heading';
+    else if (el.isContentEditable && (!el.parentElement || !el.parentElement.isContentEditable)) role = 'textbox';
   }
   var kind = tag === 'input' ? (type || 'text') : tag;
   var doc = el.ownerDocument, win = doc.defaultView;
   if (!win) return {found: false, cause: 'detached'};
-  var style = win.getComputedStyle(el);
-  var r = el.getBoundingClientRect();
-  var visible = r.width > 0 && r.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+  var state = browserNodeActionState(el, tag, type);
+  var r = state.rect;
   var px = r.left + r.width / 2, py = r.top + r.height / 2, w = win, depth = 0, cross = false, ok = true;
   while (w.parent && w.parent !== w) {
     var fe = null;
@@ -94,14 +131,11 @@ const browserNodeProbeFn = `(function (expected) {
     depth++; w = w.parent;
     if (depth > 16) { ok = false; break; }
   }
-  var enabled = el.disabled !== true;
-  var editable = (tag === 'textarea') || (tag === 'input' && ['text','search','url','email','tel','number'].indexOf(type) >= 0);
-  editable = editable && el.readOnly !== true && enabled;
+  var enabled = state.enabled, editable = state.editable, visible = state.visible;
   var ctx = '';
   var p = el.parentElement;
   for (var i = 0; i < 4 && p; i++) { var t2 = txt(p.textContent); if (t2) { ctx = t2; break; } p = p.parentElement; }
-  var hit = false;
-  try { var h = doc.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); hit = !!h && (h === el || el.contains(h)); } catch (e) { hit = false; }
+  var hit = state.hit;
   return {found: true, role: role, kind: kind, name: name, context: ctx, visible: visible, enabled: enabled, editable: editable,
     checked: el.checked === true, selected: el.selected === true,
     rect_x: r.left, rect_y: r.top, rect_w: r.width, rect_h: r.height,
@@ -121,37 +155,73 @@ const browserScrollIntoViewFn = `(function (expected) {
   return {ok: true};
 })`
 
-// browserFillGuardFn performs an ordinary non-secret fill in ONE invocation:
-// identity recheck, password refusal BEFORE any write, editability check,
-// focus, clear, native value setter, then input+change events (§5/§7).
-// expected is the identity data argument; text is the fill data argument.
-// Result: {stale, password, ineligible, wrote, changed}.
+// browserFillContextFn captures only the isolated frame's current origin. The
+// node must belong to that world's active document; no caller supplies origin.
+const browserFillContextFn = `(function (expectedOrigin) {
+  if (!this || !this.isConnected || this.ownerDocument !== document || !document.defaultView || document.defaultView.document !== document) return {ok: false};
+  if (expectedOrigin !== undefined && document.defaultView.location.origin !== expectedOrigin) return {ok: false};
+  return {ok: true, origin: document.defaultView.location.origin};
+})`
+
+// browserFillGuardFn rechecks the same-node identity and shared live state both
+// before and after focus. It runs in the broker-owned isolated world so page
+// prototype patches cannot replace native setters, focus or editing commands.
+// Contenteditable replacement uses the browser's plain-text editing command
+// (not HTML/textContent assignment), preserving native input notifications.
+// Result: {stale, password, ineligible, wrote, changed}; unparsed failures remain
+// unknown because focus/input/change listeners may have produced effects.
 const browserFillGuardFn = `(function (expected, text) {
-` + browserComputeNameSrc + `  var el = this;
-  if (!el || el.nodeType !== 1 || !el.isConnected) return {stale: true};
-  var tag = el.tagName.toLowerCase();
-  if (tag !== expected.tag) return {stale: true};
-  if ((el.getAttribute('role') || '') !== expected.role) return {stale: true};
-  var type = tag === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : (el.getAttribute('type') || '');
-  if (type !== expected.type) return {stale: true};
+` + browserComputeNameSrc + browserNodeActionStateSrc + `  var el = this;
   function txt(s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); }
-  // Password refusal precedes every write (design §7/A06).
-  if (type === 'password') return {password: true};
-  if (el.disabled === true) return {ineligible: true};
-  if (el.readOnly === true) return {ineligible: true};
-  var editable = tag === 'textarea' || (tag === 'input' && ['text','search','url','email','tel','number'].indexOf(type) >= 0);
-  if (!editable) return {ineligible: true};
-  var name = browserComputeName(el, txt);
-  if (expected.name && name !== expected.name) return {stale: true};
-  var proto = tag === 'textarea' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
-  var setter = Object.getOwnPropertyDescriptor(proto, 'value');
-  if (!setter || !setter.set) return {ineligible: true};
-  var before = el.value;
-  el.focus();
-  setter.set.call(el, String(text));
-  el.dispatchEvent(new Event('input', {bubbles: true}));
-  el.dispatchEvent(new Event('change', {bubbles: true}));
-  return {wrote: true, changed: el.value !== before};
+  function check() {
+    if (!el || el.nodeType !== 1 || !el.isConnected) return {stale: true};
+    if (el.ownerDocument !== document || !document.defaultView || document.defaultView.document !== document || document.defaultView.location.origin !== expected.origin) return {stale: true};
+    var tag = el.tagName.toLowerCase();
+    if (tag !== expected.tag || (el.getAttribute('role') || '') !== expected.role) return {stale: true};
+    var type = tag === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : tag === 'button' ? (el.getAttribute('type') || '').toLowerCase() : (el.getAttribute('type') || '');
+    if (type !== expected.type || browserComputeName(el, txt) !== expected.name) return {stale: true};
+    if (tag === 'input' && type === 'password') return {password: true};
+    var state = browserNodeActionState(el, tag, type);
+    if (!state.visible || !state.enabled || !state.editable || !state.hit) return {ineligible: true};
+    return {ok: true, nativeEditable: state.nativeEditable};
+  }
+  var chk = check();
+  if (!chk.ok) return chk;
+  var doc = el.ownerDocument, win = doc.defaultView;
+  var focusTarget = el;
+  if (!chk.nativeEditable) {
+    while (focusTarget.parentElement && focusTarget.parentElement.isContentEditable) focusTarget = focusTarget.parentElement;
+  }
+  var before = chk.nativeEditable ? el.value : el.textContent;
+  focusTarget.focus();
+  chk = check();
+  if (!chk.ok) return chk;
+  var focusRoot = focusTarget.getRootNode();
+  if ((focusRoot.activeElement || doc.activeElement) !== focusTarget) return {ineligible: true};
+  if (chk.nativeEditable) {
+    var proto = expected.tag === 'textarea' ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype;
+    var setter = Object.getOwnPropertyDescriptor(proto, 'value');
+    if (!setter || !setter.set) return {ineligible: true};
+    setter.set.call(el, String(text));
+    el.dispatchEvent(new win.Event('input', {bubbles: true}));
+  } else {
+    var selection = win.getSelection();
+    if (!selection) return {ineligible: true};
+    var range = doc.createRange();
+    range.selectNodeContents(el);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    chk = check();
+    if (!chk.ok) return chk;
+    if ((focusRoot.activeElement || doc.activeElement) !== focusTarget || selection.rangeCount !== 1 || selection.getRangeAt(0).startContainer !== el || selection.getRangeAt(0).endContainer !== el) return {ineligible: true};
+    // execCommand inserts literal text, never markup. Empty replacement uses
+    // delete rather than insertText(''), which Chromium treats as a no-op.
+    if (String(text) !== '' || el.childNodes.length) {
+      if (!doc.execCommand(String(text) === '' ? 'delete' : 'insertText', false, String(text))) throw new Error('browser: editing command failed');
+    }
+  }
+  el.dispatchEvent(new win.Event('change', {bubbles: true}));
+  return {wrote: true, changed: (chk.nativeEditable ? el.value : el.textContent) !== before};
 })`
 
 // browserOptionIdentityFn revalidates an option node by exact identity: tag
@@ -193,14 +263,25 @@ const browserSelectGuardFn = `(function (expected, labels) {
   return {changed: el.value !== before};
 })`
 
-// browserFocusNodeFn revalidates identity and focuses the node (press).
+// browserFocusNodeFn validates live identity/state before and after focus.
+// A page redirecting focus or removing editability cannot receive the trusted
+// key. Unlike fill's selection-scoped edit, press never guesses an ancestor.
 const browserFocusNodeFn = `(function (expected) {
-  var el = this;
-  if (!el || el.nodeType !== 1 || !el.isConnected) return {ok: false};
-  if (el.tagName.toLowerCase() !== expected.tag) return {ok: false};
-  if ((el.getAttribute('role') || '') !== expected.role) return {ok: false};
+` + browserComputeNameSrc + browserNodeActionStateSrc + `  var el = this;
+  function txt(s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); }
+  function check() {
+    if (!el || el.nodeType !== 1 || !el.isConnected || el.tagName.toLowerCase() !== expected.tag || (el.getAttribute('role') || '') !== expected.role) return false;
+    var type = expected.tag === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : expected.tag === 'button' ? (el.getAttribute('type') || '').toLowerCase() : (el.getAttribute('type') || '');
+    if (type !== expected.type || (expected.name && browserComputeName(el, txt) !== expected.name)) return false;
+    var state = browserNodeActionState(el, expected.tag, type);
+    var textTarget = expected.role === 'textbox' || expected.role === 'searchbox' || expected.tag === 'textarea' || expected.tag === 'input' && ['text','search','url','email','tel','number'].indexOf(type) >= 0 || el.isContentEditable;
+    return state.enabled && state.visible && (!textTarget || state.editable);
+  }
+  if (!check()) return {ok: false};
   try { el.focus(); } catch (e) { return {ok: false}; }
-  return {ok: true};
+  if (!check()) return {ok: false};
+  var root = el.getRootNode();
+  return {ok: (root.activeElement || el.ownerDocument.activeElement) === el};
 })`
 
 // browserTextPresentFn reports whether the literal text occurs in the frame's
