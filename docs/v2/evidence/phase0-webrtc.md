@@ -216,3 +216,77 @@ Executed validation:
 - `git diff --check` and `git diff --cached --check`: PASS. Protected-file SHA-256 values match the preceding investigation; neither protected file was staged.
 
 Only evidence/roadmap documentation changed. No daemon/plist/account/credential/signing/store changes this pass; no new full Go/Swift or native Phase 1.6 acceptance claimed. Phase 1.6 **FROZEN**, P26 **PARTIAL**, production Developer ID Keychain **OPEN / RELEASE**, TCC/Local Network/prompt classification **OPEN**. Protected build files untouched; no push or amend.
+
+## Real ChatGPT Web render and local RTC acceptance — 2026-10-11
+
+Operator authorization was obtained explicitly before the live change, followed by a separate authorization to keep the acceptance exposure temporarily enabled during this UI interaction. The installation type was confirmed by the operator as **Direct custom MCP**. The only LaunchAgent change was adding `-widget-spike`; the original proxy argument, environment, binary, identity, store, tunnel binding and credentials were preserved. A private mode-0600 exact rollback copy is held at `~/Library/LaunchAgents/com.codebridge.daemon.plist.widget-acceptance.rollback`, original SHA-256 `cc85633dbfc61f4c4be9260cc14b2ae5c18cef3e2e461c16050db9dc3f52fbb2`. `plutil -lint`, bootout and bootstrap succeeded. Native health after restart reported daemon **82236**, tunnel **82248** running/restarts=0, schema **3**; all 13 original tools remained and the three opt-in tools/resource appeared. Restart logs recorded proxy routing and successful metadata fetch at 08:45:05Z. No active run/Computer/browser operation or pending approval was found immediately before restart; four logical sessions remained open. No schema migration, new permission or production grant occurred.
+
+The operator then reported these **real authenticated ChatGPT Web** observations; they are accepted as empirical evidence, not rerun through a local substitute. The screenshot was obtained by the operator, but no screenshot file was supplied to this repository/session.
+
+| Check | Actual reported result | Classification |
+|---|---|---|
+| Custom connection Refresh/new conversation | Successful; `phase0_approval` appears | PASS |
+| Remote health | status ok; daemon PID **82236** | PASS, real ChatGPT to restarted native daemon |
+| `phase0_approval`, no arguments | Successful | PASS, bootstrap invocation |
+| Widget rendering | Visible **Approval transport probe** | PASS, real Web Widget |
+| Bridge presence | present | PASS for presence only, not `callTool` success |
+| Test widget WebRTC | **local data channel passed** | PASS for two peers inside this actual Web Widget |
+| UI-only signaling | **unavailable: not a mounted approval widget** | NOT EXECUTED: client readiness branch skipped |
+| Approve/Deny probe | disabled | Client hydration/readiness incomplete |
+| Separate Mac peer / STUN / TURN | not tested | OPEN |
+
+No real approval or Computer operation was performed. Web RTC succeeded under the actual host environment, but sandbox attributes, effective CSP/Permissions-Policy headers and private metadata delivery have not yet been captured. Desktop/Mobile remain untested, not unsupported. **Phase 2 entry remains BLOCKED**, WebRTC infeasibility NOT PROVEN, fallback NOT SELECTED. The former lack-of-render blocker has been cleared for Web only.
+
+### Hydration investigation before any fix
+
+Actual live `resources/read` returned 4139 bytes, identical to repository `internal/approvalspike/widget.html`, SHA-256 **50ff2cc8e5ac9e714cf0cd5fdcd42789fe189102d0af7dee92c2116899899507**. Actual `tools/list` still gives `phase0_signal` and `phase0_approval_decide` `ui.visibility=[app]` and `openai/widgetAccessible=true`. They are background UI-call tools; inability to render either independently is not a defect.
+
+- `state()` (lines 9–15) reads `window.openai.toolResponseMetadata`; chooses `mcp_tool_result._meta`, then `call_tool_result._meta`, then outer `_meta`, then the envelope itself; reads the approval ID only from `window.openai.toolOutput.approval_id`.
+- `render()` (line 16) caches `active=!!(token && id && host.callTool)`, controls the buttons, and runs initially plus on `openai:set_globals` (line 41). It does not inspect the update event's `detail.globals`. Whether the live host globals were already updated at each event is **not established**.
+- The RTC handler re-reads state but gates `phase0_signal` on cached `active` (lines 35–36). The reported unavailable message is initialized locally and retained when that branch does not run. It is **not a server response**, does not mean the Widget is unmounted, and cannot diagnose which readiness field was absent.
+- The [official bridge reference](https://developers.openai.com/plugins/reference) documents `toolOutput` as structuredContent, `toolResponseMetadata` as the canonical full result envelope including hidden `_meta`, and updates via `openai:set_globals` with `detail.globals`. No evidence yet supports replacing these with an invented hydration path.
+- `probe.go` returns token only in result `_meta`, ID in structuredContent; stores a token hash with five-minute expiry. `authorize` requires matching ID/hash, unexpired token and matching widget ID **when bootstrap supplied one**. Binding is conditional, not proven mandatory on the actual host. Decide consumes the token and reports `grant_created=false`; signal validates but does not consume it, so repeated signaling is permitted until expiry/consumption. Neither path creates Runtime grants. Real-host binding/expiry/decision replay remain untested, not inferred from local tests.
+
+Next requires boolean-only diagnostics from the actual Widget execution context: approval ID present, selected token available, metadata present, toolOutput present, `callTool` function available, computed readiness and cached active, with observer/update/microtask ordering. Never output tokens, IDs, full metadata/event objects, SDP or credentials. A listener attached after load cannot reconstruct initial hydration; record that limitation. No Widget/source fix, production deployment or authentication change is justified yet. Existing probe exposure is temporary under the explicit ongoing-acceptance authorization; restore the exact original configuration and verify remote availability when this interaction completes or is cancelled. Cleanup has **not yet occurred**.
+
+Phase 1.6 remains **FROZEN**; P26 **PARTIAL**; production Developer ID Keychain **OPEN / RELEASE** and TCC/Local Network/prompt classification **OPEN**.
+
+### Boolean-only host diagnostic handoff
+
+Run the following only in the **actual rendered Widget iframe's DevTools execution context**, not the parent ChatGPT page or a standalone local page. Do not expand/dump `window.openai`, `toolOutput`, metadata or event objects. Invoke a fresh no-argument probe before examining current hydration; tokens expire after five minutes. The diagnostic reads state and subscribes to updates only: it does not invoke a tool, change globals, call render, force active, enable buttons or persist any token. Keep only the emitted JSON strings. `event_globals_partial` is a partial update; missing fields there alone are not proof of missing hydrated state. The observer cannot retrospectively report initialization events before attachment.
+
+```javascript
+const stopWidgetHydrationDiagnostic = (() => {
+  let sequence = 0;
+  const start = performance.now();
+  function snapshot(phase, globals) {
+    const h = globals ?? {};
+    const envelope = h.toolResponseMetadata;
+    const meta = envelope?.mcp_tool_result?._meta ?? envelope?.call_tool_result?._meta ?? envelope?._meta ?? envelope;
+    const record = {
+      sequence: ++sequence, phase, elapsedMs: Math.round(performance.now() - start),
+      toolOutputPresent: Boolean(h.toolOutput),
+      approvalIdPresent: Boolean(h.toolOutput?.approval_id),
+      metadataPresent: Boolean(envelope),
+      tokenAvailable: Boolean(meta?.approval_token),
+      callToolAvailable: typeof h.callTool === 'function',
+      cachedActiveObservable: typeof active === 'boolean',
+      cachedActive: typeof active === 'boolean' && active,
+      computedReady: Boolean(meta?.approval_token && h.toolOutput?.approval_id && typeof h.callTool === 'function')
+    };
+    console.log(JSON.stringify(record));
+  }
+  const updated = event => {
+    snapshot('event_globals_partial', event.detail?.globals);
+    snapshot('window_at_update', window.openai);
+    queueMicrotask(() => snapshot('window_after_update_microtask', window.openai));
+  };
+  window.addEventListener('openai:set_globals', updated);
+  snapshot('observer_attached_not_initial_load', window.openai);
+  return () => window.removeEventListener('openai:set_globals', updated);
+})();
+// Detach this observer after collecting the diagnostic:
+// stopWidgetHydrationDiagnostic();
+```
+
+Validation this follow-up: `go test ./internal/approvalspike/ -count=1 -v` PASS, all three existing token tests. A throwaway JavaScript VM smoke exercised the above diagnostic with initially missing fields and a partial update followed by hydrated globals; it emitted four ordered boolean-only records and no synthetic ID/token values. This proves diagnostic output minimization, **not actual ChatGPT hydration timing**. Live resource identity and app-only descriptors were re-read as above. No production source/test change and no full/native Phase 1.6 regression claimed.
