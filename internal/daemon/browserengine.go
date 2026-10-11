@@ -85,6 +85,9 @@ type browserEngine interface {
 	// value. No caller string becomes code; this is private to the
 	// observation's bounded visible-text excerpt collector.
 	Evaluate(ctx context.Context, sessionID, expression string) (string, error)
+	// ObservationText captures bounded non-editable main-frame text in a
+	// broker-owned isolated world. It never reads input values or child frames.
+	ObservationText(ctx context.Context, sessionID string, limit int) (string, error)
 	// --- Phase 1.6 Slice 3 interaction port (design §§4–6) ---
 	// Generations returns the launch/document/context generations and
 	// transition counters for the page session: freshness is checked by

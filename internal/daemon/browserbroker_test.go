@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -252,6 +253,15 @@ func (f *fakeBrowserEngine) Evaluate(_ context.Context, session, expression stri
 		return `"complete"`, nil
 	}
 	return `"null"`, nil
+}
+
+func (f *fakeBrowserEngine) ObservationText(ctx context.Context, session string, limit int) (string, error) {
+	raw, err := f.Evaluate(ctx, session, "innerText")
+	var text string
+	if err == nil {
+		err = json.Unmarshal([]byte(raw), &text)
+	}
+	return text, err
 }
 
 func (f *fakeBrowserEngine) Close(_ context.Context) error {

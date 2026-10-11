@@ -542,7 +542,7 @@ func (d *Daemon) collectFrameTargets(ctx context.Context, open *browserSessionOp
 		}
 		// Options of a native select are addressable only through their
 		// select's ref set (§4: options belong to an observed native select).
-		if st.Role == "select" && len(cand.Options) > 0 {
+		if st.Role == "select" && !st.InputContent && len(cand.Options) > 0 {
 			for _, opt := range cand.Options {
 				if len(entry.Options) >= engineMaxSelectOptions {
 					break
@@ -582,12 +582,11 @@ func scopeMatches(scope observationScope, role, name, context string) bool {
 // captureTextExcerpt reads the bounded visible text of the main frame via
 // the fixed broker constant (design §4: bounded visible-text excerpt).
 func (d *Daemon) captureTextExcerpt(ctx context.Context, open *browserSessionOpen) string {
-	text, err := open.engine.Evaluate(ctx, open.session,
-		fmt.Sprintf("document.body ? document.body.innerText.slice(0, %d) : ''", browserExcerptLimit))
+	text, err := open.engine.ObservationText(ctx, open.session, browserExcerptLimit)
 	if err != nil {
 		return ""
 	}
-	return truncateUTF8(strings.Trim(text, `"`), browserExcerptLimit)
+	return truncateUTF8(text, browserExcerptLimit)
 }
 
 // captureTitle reads the page title (output gate already admitted it).

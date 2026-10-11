@@ -18,7 +18,7 @@ package daemon
 
 // browserComputeNameSrc is the nested name helper source (indented one
 // level; it is spliced inside each guard function body).
-const browserComputeNameSrc = `  function browserComputeName(el, txt) {
+const browserComputeNameSrc = browserObservationTextSrc + `  function browserComputeName(el, txt) {
     var al = el.getAttribute('aria-label');
     if (al && txt(al)) return txt(al);
     var lb = el.getAttribute('aria-labelledby');
@@ -28,19 +28,19 @@ const browserComputeNameSrc = `  function browserComputeName(el, txt) {
       for (var i = 0; i < ids.length; i++) {
         var t = null;
         try { t = el.ownerDocument.getElementById(ids[i]); } catch (e) { t = null; }
-        if (t) parts.push(t.textContent || '');
+        if (t) parts.push(browserReadableText(t, 4096));
       }
       var joined = txt(parts.join(' '));
       if (joined) return joined;
     }
-    try { if (el.labels && el.labels.length) { var lt = txt(el.labels[0].textContent); if (lt) return lt; } } catch (e) {}
-    try { var cl = el.closest('label'); if (cl) { var ct = txt(cl.textContent); if (ct) return ct; } } catch (e) {}
+    try { if (el.labels && el.labels.length) { var lt = txt(browserReadableText(el.labels[0], 4096)); if (lt) return lt; } } catch (e) {}
+    try { var cl = el.closest('label'); if (cl) { var ct = txt(browserReadableText(cl, 4096)); if (ct) return ct; } } catch (e) {}
     var ph = el.getAttribute('placeholder');
     if (ph && txt(ph)) return txt(ph);
     var ti = el.getAttribute('title');
     if (ti && txt(ti)) return txt(ti);
     if (el.tagName === 'IMG') { var alt = el.getAttribute('alt'); if (alt && txt(alt)) return txt(alt); }
-    return txt(el.textContent);
+    return txt(browserReadableText(el, 4096));
   }
 `
 
@@ -134,9 +134,10 @@ const browserNodeProbeFn = `(function (expected) {
   var enabled = state.enabled, editable = state.editable, visible = state.visible;
   var ctx = '';
   var p = el.parentElement;
-  for (var i = 0; i < 4 && p; i++) { var t2 = txt(p.textContent); if (t2) { ctx = t2; break; } p = p.parentElement; }
+  for (var i = 0; i < 4 && p; i++) { var t2 = txt(browserReadableText(p, 256)); if (t2) { ctx = t2; break; } p = p.parentElement; }
   var hit = state.hit;
   return {found: true, role: role, kind: kind, name: name, context: ctx, visible: visible, enabled: enabled, editable: editable,
+    input_content: browserInputContent(el),
     checked: el.checked === true, selected: el.selected === true,
     rect_x: r.left, rect_y: r.top, rect_w: r.width, rect_h: r.height,
     page_x: ok ? px : -1, page_y: ok ? py : -1, cross_origin_frame: cross, hit_ok: hit};

@@ -90,6 +90,7 @@ type engineNodeState struct {
 	Visible          bool    `json:"visible"`
 	Enabled          bool    `json:"enabled"`
 	Editable         bool    `json:"editable"`
+	InputContent     bool    `json:"input_content"`
 	Checked          bool    `json:"checked"`
 	Selected         bool    `json:"selected"`
 	RectX            float64 `json:"rect_x"`
@@ -524,6 +525,13 @@ func collectOptions(sel *cdpDOMNode, limit int) []engineNodeRef {
 		if n == nil || len(refs) >= limit {
 			return
 		}
+		if n.NodeType == 1 {
+			attrs := n.attrMap()
+			ce, present := attrs["contenteditable"]
+			if present && (ce == "" || strings.EqualFold(ce, "true") || strings.EqualFold(ce, "plaintext-only")) || strings.EqualFold(attrs["role"], "textbox") {
+				return
+			}
+		}
 		if n.NodeType == 1 && strings.ToLower(n.NodeName) == "option" {
 			attrs := n.attrMap()
 			refs = append(refs, engineNodeRef{
@@ -550,6 +558,14 @@ func nodeText(n *cdpDOMNode) string {
 	visit = func(n *cdpDOMNode) {
 		if n == nil {
 			return
+		}
+		if n.NodeType == 1 {
+			attrs := n.attrMap()
+			ce, present := attrs["contenteditable"]
+			tag := strings.ToLower(n.NodeName)
+			if tag == "input" || tag == "textarea" || present && (ce == "" || strings.EqualFold(ce, "true") || strings.EqualFold(ce, "plaintext-only")) || strings.EqualFold(attrs["role"], "textbox") {
+				return
+			}
 		}
 		if n.NodeType == 3 {
 			sb.WriteString(n.NodeValue)
@@ -671,7 +687,15 @@ func (b *cdpBrowser) ProbeNode(ctx context.Context, frameSession string, ref eng
 	if !b.frameAttached(frameSession) {
 		return engineNodeState{}, errEngineNotAttached
 	}
-	objectID, err := b.resolveNodeObject(ctx, frameSession, ref.BackendNodeID)
+	frameID, err := b.nodeFrameID(ctx, frameSession, ref.BackendNodeID)
+	if err != nil {
+		return engineNodeState{}, err
+	}
+	world, err := b.secureFillWorld(ctx, frameSession, frameID)
+	if err != nil {
+		return engineNodeState{}, err
+	}
+	objectID, err := b.resolveNodeInWorld(ctx, frameSession, ref.BackendNodeID, world)
 	if err != nil {
 		return engineNodeState{}, err
 	}
