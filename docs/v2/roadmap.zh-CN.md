@@ -37,7 +37,7 @@
 - [ ] Widget 审批可行性（只作为 Phase 1 远程审批的门槛）：在支持的 ChatGPT surface 上完成 UI-only 审批工具往返，并通过 tool-result `_meta` 下发审批 token；不要求 WebRTC。
 - [ ] widget 媒体可行性（仅作为 Phase 2 门槛）：**2026-10-11 整体 BLOCKED**，不是 WebRTC FAIL。真实 ChatGPT Web 渲染/本地 DataChannel/UI-only 回显 PASS 保留；**真实 Web Widget 到独立 Mac peer 的完整 gathering 后双向 SDP/ICE、ICE/DTLS、DataChannel、sentinel/ACK 和 Widget 关闭确认 PASS**。未测 Trickle ICE。STUN、forced TURN、实际 sandbox/CSP/Permissions-Policy、Desktop/Mobile、真实跨 Widget capability 负向验证仍独立 OPEN。[真实结果及恢复](evidence/phase2-independent-mac-peer.md#real-chatgpt-web-to-independent-mac-peer-pass-and-restoration)。**Independent Mac Peer Acceptance + Cleanup PASS / 已完成**：验收进程已回收、原配置/13 个工具已恢复，native 与恢复后真实 ChatGPT health PASS（PID 24249、schema 3、remote_ai、tunnel running）。OAuth readiness 独立保持 503/GET-405。未开发媒体系统、未选择 fallback；Phase 1.6 FROZEN。
 
-- Phase 2 网络/安全补充：[STUN 与实际宿主证据](evidence/phase2-network-host-security.md)。公开 STUN UDP Binding 与配置 STUN 的**本地**独立 peer 诊断 PASS（native 选中 host/srflx/UDP，浏览器 host/host/UDP），不等于真实 ChatGPT 或跨网络覆盖。Forced TURN 缺少当前可用的合法短期凭证；实际宿主策略检查缺少可访问的 Widget 诊断环境。整体仍 **BLOCKED**，Desktop/Mobile 与真实跨 Widget 负向测试 OPEN，未选择 fallback。保留完整 gathering 设计；未测 Trickle ICE 不额外构成门槛，除非出现相反证据。
+- Phase 2 网络/安全补充：[STUN 与实际宿主证据](evidence/phase2-network-host-security.md)。公开 STUN UDP Binding 与配置 STUN 的**本地**独立 peer 诊断 PASS，不等于真实 ChatGPT/跨网络覆盖。真实 Web DevTools 直接验证 Skybridge CSP 响应头/指令存在、子 Widget sandbox/allow、内层 RTC/bridge/callTool 可用性及 Permissions-Policy API 结果；这些子项 PASS，完整内层/祖先策略、Report-Only 与违规日志结论仍 OPEN。Render-only 进程/产物已清理，原配置/13 个工具恢复，native health PASS（PID 46695、Tunnel 46701、schema 3）；本轮恢复后真实 ChatGPT health 等待操作员复核。Forced TURN、真实跨网络、Desktop/Mobile、真实跨 Widget 负向测试仍 OPEN/BLOCKED。整体 **BLOCKED**，未选择 fallback；Phase 1.6 FROZEN。未测 Trickle ICE 不额外构成门槛，除非出现相反证据。
 
 定义：
 

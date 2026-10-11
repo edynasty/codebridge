@@ -222,3 +222,37 @@ All PASS. The new real-MCP authority test proves repeated render invocations cre
 Operator handoff: Refresh the existing direct custom MCP app, open a new authenticated conversation and call `phase2_peer_probe` with no arguments. Do not click the disabled connection button. For this newly authorized render invocation, open DevTools Network **before** invocation so new document response headers can be captured without reloading the Widget. Follow the safe frame/response/boolean procedure above; return no identifiers or metadata payloads. During this temporary route, native `health`/`ping` and the other production tools are not exposed to ChatGPT; do not misclassify their temporary absence as native daemon failure.
 
 **Rollback remains mandatory and not yet executed:** on inspection result or cancellation, stop/reap acceptance Tunnel then render process, verify PID/socket absence and remove their private directory; recheck activities; verify rollback hash and the sole authorized plist delta; restore exact original bytes/mode 0644 and lint/restart the same binary. Verify original 13 tools/no acceptance tools, native health/schema 3/Tunnel running, delete temporary binary, and retain rollback until restoration is verified. Then request an actual ChatGPT remote-health confirmation before closing this exposure. Phase 2 stays BLOCKED, Phase 1.6 FROZEN; no push, schema migration, TCC or credential rotation.
+
+## Real Web host-security observations and render-only restoration
+
+The operator completed Chrome DevTools inspection in the actual authenticated ChatGPT Web MCP App Skybridge and inner CodeBridge Widget. The following are **operator-reported direct browser observations**, not configuration inference or local substitutes. Full response policies, raw metadata, URLs, identifiers and screenshots were not supplied or retained; Chrome version is **not recorded**. This result supersedes the earlier unavailable/pending state for these specific subchecks only.
+
+| Subcheck | Actual observation | Classification |
+|---|---|---|
+| Actual MCP App Skybridge Document | Confirmed in DevTools | VERIFIED, direct operator observation |
+| Skybridge enforced HTTP CSP header | Present; contains `frame-ancestors`, `frame-src`, `sandbox` directives | VERIFIED for header/directive presence only; complete values/effective chain OPEN |
+| Skybridge child Widget iframe | Present | VERIFIED, direct operator observation |
+| Child iframe sandbox | Present: `allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-forms` | VERIFIED attribute, not complete inherited sandbox |
+| Child iframe allow | `encrypted-media *; fullscreen *` | VERIFIED attribute, not complete inherited policy |
+| Actual inner Widget context | `isCodeBridgeWidget=true`, `secureContext=true`, `childIframeCount=0` | VERIFIED for inspected document |
+| RTC and bridge APIs | `rtcAvailable=true`, `bridgePresent=true`, `callToolAvailable=true` | VERIFIED availability; no new peer/tool operation executed |
+| Permissions-Policy API | `permissionsPolicyAPI=true` | VERIFIED availability |
+| Inner context feature results | `camera=false`, `microphone=false`, `display-capture=false`, `fullscreen=true`, `encrypted-media=true` | VERIFIED actual API output in this context, not an inferred response header |
+
+The host-security attribute/API/header-presence subchecks above are **PASS**. They do not close the entire host-security gate. All independent inner-document response policies and creator/ancestor inheritance remain **OPEN**; CSP-Report-Only and relevant violation logs have no complete conclusion. Header absence, zero violations or universal cross-surface equivalence is not claimed. Permissions-Policy API booleans are not substituted for header values or frame-chain analysis.
+
+Architectural interpretation, not another runtime proof: denying Widget `display-capture` does not directly prevent Mac-native capture with Widget WebRTC reception; the Widget is not intended to capture the user's desktop. It does not prove streaming readiness or override other host restrictions. No native capture, sentinel, STUN/TURN or media feature was run during this read-only inspection.
+
+### Actual authorized cleanup and native restoration
+
+After the operator explicitly ended this round and requested the already authorized restoration, sent SIGTERM to acceptance Tunnel **43507**, then render-only process **43201**. Awaited both exit events: **exit 0, signal null**; separate PID checks returned absent. Render MCP socket was absent after shutdown, and the private directory (including temporary health socket) was removed. No separate credential/token file had been copied or created this round; the native per-launch token remained under the daemon's own lifecycle and was not manually removed.
+
+Fresh read-only activity counts: schema **3**, four persistent open Sessions already confirmed idle by the operator, queued/running runs **0**, pending approvals **0**, live ComputerSessions **0**. Verified private rollback SHA-256 and that the sole live configuration delta was `-tunnel=false`; restored exact original bytes and mode **0644**. Plist lint, launchctl bootout and bootstrap all exited **0**. Restored plist SHA-256 is `cc85633dbfc61f4c4be9260cc14b2ae5c18cef3e2e461c16050db9dc3f52fbb2`.
+
+Restored original native daemon **PID 46695**, original native Tunnel **PID 46701**. Authenticated local MCP health **ok**, caller_class **remote_ai**, tunnel.state **running**, store schema **3**. Actual tools/list matches the captured original **13 tools exactly**, with no `phase2_peer_*` tools. Temporary compiled binary and private rollback sidecar were deleted after this local restoration verification. Acceptance processes, socket/directory, binary and rollback cleanup are **PASS**. This local bearer-path health is **not** an actual ChatGPT remote call.
+
+**Current post-restoration actual ChatGPT remote health: PENDING OPERATOR.** Ask the operator to Refresh the original app metadata if needed, invoke native `health` in the real authenticated ChatGPT conversation, and return only status, daemon PID, caller_class, Tunnel state and schema. Expected native PID is **46695**; do not report this final confirmation PASS before it occurs. The earlier remote-health PASS remains historical evidence.
+
+Overall Phase 2 entry remains **BLOCKED**: complete actual host-policy coverage, CSP-Report-Only/violation conclusions, Desktop/Mobile, actual ChatGPT STUN/separate-network, forced TURN and real cross-Widget capability negatives remain **OPEN/BLOCKED** as applicable. No legitimate TURN credentials are inferred or provisioned. Complete-gathering design stays accepted; no Trickle ICE requirement added, fallback NOT SELECTED. Phase 1.6 FROZEN and its production Keychain/P26 external gates unchanged.
+
+This closeout changes only evidence and bilingual roadmap wording. Executed proof: real operator DevTools observations, process exit/reap/PID absence, artifact cleanup, read-only store counts, rollback hash/config comparison, plist lint/controlled restart and actual local MCP initialize/health/tools. No code changed and no completed peer or network regression was repeated.
