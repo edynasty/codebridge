@@ -931,7 +931,7 @@ func (d *Daemon) watchHeadedLogin(id string, headed browserEngine) {
 	open.observation = nil
 	open.admittedSite = ""
 	d.browser.mu.Unlock()
-	if _, uerr := store.UpdateBrowserSessionState(id, "active", "headless_resumed"); uerr != nil {
+	if _, uerr := store.UpdateBrowserSessionEngine(id, d.browserEnginePID(headless)); uerr != nil {
 		d.hardCloseBrowserSession(context.Background(), id, "resume_journal_failed")
 	}
 }

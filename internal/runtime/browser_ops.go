@@ -180,6 +180,12 @@ func (s *Store) UpdateBrowserSessionEngine(id string, pid int) (BrowserSession, 
 		updated := *session
 		updated.State = BrowserActive
 		updated.PID = pid
+		// Resume is a new attachment, not just a state label. Persist its PID
+		// with the existing epoch/reason transition in this same transaction.
+		if session.State == BrowserStarting && session.Reason == "human_window_closed" {
+			updated.EngineEpoch++
+			updated.Reason = "headless_resumed"
+		}
 		updated.UpdatedAt = now
 		if err := t.PutBrowserSession(updated); err != nil {
 			return err

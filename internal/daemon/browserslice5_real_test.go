@@ -179,6 +179,11 @@ func TestFixtureSlice5LoginHandoff(t *testing.T) {
 	if resumedEngine.PID() == headedPID || resumedEngine.PID() == backgroundPID {
 		t.Fatal("resume reused PID")
 	}
+	record, recordErr := browserBrokerStore(d.cfg.Store).GetBrowserSession(bws)
+	if recordErr != nil || record.PID != resumedEngine.PID() {
+		t.Fatalf("resumed durable/status PID does not identify live engine: record=%+v actual=%d err=%v", record, resumedEngine.PID(), recordErr)
+	}
+	t.Logf("C resumed durable/status PID=%d matches live engine", record.PID)
 	if err := assertProcessHeadless(t, resumedEngine.PID(), true); err != nil {
 		t.Fatal(err)
 	}
