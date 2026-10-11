@@ -35,7 +35,7 @@ Spikes:
 - [x] Native host: actual launchd daemon ran shell, git, Docker Desktop **Server**, SSH and kubectl ([parent smoke](evidence/phase0-parent-smoke.json)); cwd `/`, captured native PATH/HOME, no Manager or container execution.
 - [x] Lock-state behavior — **executed scenarios PASS** (2026-10-03): LOCK_UNLOCK PASS, SCREEN_SAVER PASS_AS_LOCK_COUPLED, DISPLAY_OFF_AWAKE modeled as a separate awake state (runs/daemon continue; Computer fail-closed via lock), SYSTEM_SLEEP PASS (willSleep/didWake + pmset cross-evidence, daemon survived, fresh frame required), FAST_USER_SWITCH **BLOCKED_NO_SECOND_USER** (single-user host; on_console=false fail-closed path model-verified in every window). Stale-frame invalidation, pending-action non-replay, controller epoch and geometry revalidation PASS across all scenarios ([lock-state results](evidence/phase0b-lock-input.md)). FUS remains blocked on environment, not waived.
 - [ ] Widget approval feasibility (gates Phase 1 remote approval only): UI-only approval tool round trip plus an approval token delivered through tool-result `_meta` on the supported ChatGPT surfaces; no WebRTC required. *(Engineering complete 2026-10-04: the production approval contract delivers the token only in `_meta`, the UI-only decide tool round-trips through the real ingress, and every negative boundary is proven ([remote approval evidence](evidence/remote-approval-e2e-20261004.json)); the gate itself stays open until the round trip happens on the real ChatGPT surface with a human decision — BLOCKED_EXTERNAL_CHATGPT_CREDENTIALS_OR_UI.)*
-- [ ] Widget media feasibility (gates Phase 2 only): `RTCPeerConnection` inside the ChatGPT widget on web, desktop and mobile; signaling round trip through a UI-only tool.
+- [ ] Widget media feasibility (gates Phase 2 only): `RTCPeerConnection` inside the ChatGPT widget on web, desktop and mobile; signaling round trip through a UI-only tool. **2026-10-11 entry investigation: BLOCKED**, not a WebRTC FAIL: accessible Web/Platform sessions are logged out, existing-browser relay timed out, Desktop has no accessible authenticated Widget, paired iOS device has no reported ChatGPT app/session; real CSP/signaling/STUN/TURN remain untested. Existing tunnel configuration/credential file and local ingress are present; credential absence is not the current claim. [Evidence and next proof sequence](evidence/phase0-webrtc.md#phase-2-entry-gate-investigation--2026-10-11). No fallback selected or Phase 2 feature implementation.
 
 Definitions:
 
@@ -188,7 +188,7 @@ Exit proposal:
 
 Goal: the user watches from the ChatGPT widget and safely takes control.
 
-Prerequisite: Phase 0 widget-media spike passed; otherwise choose the stateless rendezvous fallback before starting.
+Prerequisite: the real supported-surface widget-media gate passes. If actual Widget WebRTC or tool-based signaling infeasibility is demonstrated, evaluate the frozen stateless rendezvous fallback before feature implementation (Architecture §12). Missing authenticated UI, credentials or unexecuted tests leave the gate BLOCKED; they do not justify the fallback. Current entry status: **BLOCKED** ([2026-10-11 investigation](evidence/phase0-webrtc.md#phase-2-entry-gate-investigation--2026-10-11)).
 
 - [ ] Preview capability in the computer engine (same capture pipeline).
 - [ ] View/control grants minted by the daemon, delivered in tool-result `_meta`, bound to the ComputerSession and widget instance.

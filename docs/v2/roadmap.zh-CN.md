@@ -35,7 +35,7 @@
 - [x] 原生宿主：真实 launchd daemon 执行 shell、git、Docker Desktop **Server**、SSH 和 kubectl（[父进程冒烟证据](evidence/phase0-parent-smoke.json)）；cwd `/`，记录真实 PATH/HOME，未经过 Manager 或容器执行。
 - [x] 锁定状态行为 —— **已执行场景全部 PASS**（2026-10-03）：LOCK_UNLOCK PASS、SCREEN_SAVER PASS_AS_LOCK_COUPLED、DISPLAY_OFF_AWAKE 作为独立 awake 状态建模（Run/daemon 不中断；Computer 经 lock 路径 fail-closed）、SYSTEM_SLEEP PASS（willSleep/didWake + pmset 交叉证据，daemon 跨睡眠存活，wake 后须 fresh frame）、FAST_USER_SWITCH **BLOCKED_NO_SECOND_USER**（单用户主机；on_console=false fail-closed 路径在每个窗口经模型验证）。所有场景下 stale-frame 失效、pending action 不重放、controller epoch 与 geometry 重验证均 PASS（[状态转换结果](evidence/phase0b-lock-input.md)）。FUS 因环境阻塞，未自行 waiver。
 - [ ] Widget 审批可行性（只作为 Phase 1 远程审批的门槛）：在支持的 ChatGPT surface 上完成 UI-only 审批工具往返，并通过 tool-result `_meta` 下发审批 token；不要求 WebRTC。
-- [ ] widget 媒体可行性（仅作为 Phase 2 的门槛）：在 web、desktop 和 mobile 上的 ChatGPT widget 内使用 `RTCPeerConnection`；通过 UI-only 工具完成一次 signaling 往返。
+- [ ] widget 媒体可行性（仅作为 Phase 2 的门槛）：在 web、desktop 和 mobile 上的 ChatGPT widget 内使用 `RTCPeerConnection`；通过 UI-only 工具完成一次 signaling 往返。**2026-10-11 入口调查：BLOCKED**，不是 WebRTC FAIL：可访问的 Web/Platform 会话未登录，现有浏览器 relay 超时，Desktop 无可访问的已登录 Widget，配对 iOS 设备未报告 ChatGPT app/会话；真实 CSP/signaling/STUN/TURN 仍未测试。已有 tunnel 配置/凭证文件及本地入口可用，不声称本轮凭证缺失。[证据与下一步证明顺序](evidence/phase0-webrtc.md#phase-2-entry-gate-investigation--2026-10-11)。未选择 fallback，未开始 Phase 2 功能实现。
 
 定义：
 
@@ -186,7 +186,7 @@ Phase 1 退出评审：对照第一方 ChatGPT Computer Use 重新检查定位�
 
 目标：用户可以从 ChatGPT widget 观看并安全地接管控制。
 
-前置条件：Phase 0 的 widget 媒体技术验证（spike）通过；否则在开始之前先选定无状态 rendezvous 兜底方案。
+前置条件：真实受支持 surface 的 widget-media gate 通过。仅当实际证明 Widget WebRTC 或 tool-based signaling 不可行时，才在功能实现前评估冻结的无状态 rendezvous fallback（Architecture §12）。缺少已登录 UI、凭证或未执行测试只使 gate BLOCKED，不构成 fallback 的依据。当前入口状态：**BLOCKED**（[2026-10-11 调查](evidence/phase0-webrtc.md#phase-2-entry-gate-investigation--2026-10-11)）。
 
 - [ ] computer engine 中的预览能力（复用同一套捕获流水线）。
 - [ ] 由 daemon 签发的查看/控制授权（grant），通过 tool-result `_meta` 下发，绑定到 ComputerSession 与 widget 实例。
