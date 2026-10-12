@@ -49,8 +49,11 @@ package agentprovider
 // thinking/reasoning entries are omitted in both live events and history.
 //
 // All providers use isolated process groups and kernel process start identity
-// on Darwin/Linux. Cancellation kills the group and waits for the harness;
-// process errors and native protocol errors never become completed outcomes.
-// No native approval-routing or reattachment is advertised. Recovery is D10:
-// the runtime verifies/terminates the old group and creates a new resume Run.
+// on Darwin/Linux. Live signals verify exact identity before reaping; leader
+// exit is observed independently of inherited pipes and group signalling is
+// single-shot. Groups are cleanup conventions, not OS isolation. Recovery is
+// D10 with no native approval routing or reattachment: verified disposal precedes
+// explicit new-Run resume; missing identity or unattributable surviving groups
+// retain ownership and require reconciliation. Restart inspect/signal is not an
+// atomic kernel operation, and descendants can escape their group.
 // Providers own no CodeBridge Session/Run persistence or V1 permission state.

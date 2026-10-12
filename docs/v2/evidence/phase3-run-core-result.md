@@ -1,6 +1,6 @@
 # Phase 3 Run Core implementation and acceptance evidence
 
-2026-10-12. **Run Core implemented and locally validated. P20 authority/runtime implementation validated; real delegate execution and matched benchmark BLOCKED on explicit local Keychain provisioning. This is not a Phase 3 release/whole-roadmap completion claim.**
+2026-10-12. **Run Core implemented; independent review of `c3e7ec7` reproduced ten defects, corrected in `abdfb70`. See [independent review](phase3-independent-review.md) for current verification and gates. P20 authority/runtime fixtures do not prove native model/browser completion, thinking-disabled request semantics or matched performance. Real execution remains BLOCKED on explicit operator authorization. This is not a Phase 3 release/whole-roadmap completion claim.**
 
 ## Isolation, baseline and ownership
 
@@ -19,7 +19,7 @@
 | Run lifecycle | V1 queued/running/terminal semantics, concurrency/deadline/cancellation behavior | `runengine.Manager`, durable admission/idempotency/continuation, verified-identity D10 disposal and fail-closed persistence handling |
 | State and events | Existing V2 Project/Session/Run/ProviderSession, FULL-synchronous SQLite WAL, transactional journal and active-native-owner index | Forward backed-up schema v6, bounded Run fields/results/local record retention and V1 import ledger; no second runtime database/journal |
 | Authority | Existing caller classes, Policy/grants/approvals, Session/Project ownership and TCC guard | Exact autonomy-scoped `agent.start`, actual Run-bound grant matching, UI replay capability, authorized agent and Project MCP surfaces |
-| Project operations | V1 file/patch/checkpoint semantics and sensitive-path requirements | Descriptor-walked no-symlink Project implementation, atomic conflict-aware patch/rollback, isolated-index checkpoint and authorized artifact metadata |
+| Project operations | V1 file/patch/checkpoint semantics and sensitive-path requirements | Descriptor-walked no-symlink/single-link Project implementation, conflict-aware compensated patch/rollback publication, isolated-index checkpoint and authorized artifact metadata |
 | Browser | Frozen P21–P27 broker/Policy/profile/output/credential operations | ModelPolicy role binding, bounded delegate brief, native effective-config verification, exclusive Run lease and six-tool attenuated callback; no decision model in daemon |
 
 The V1 RunManager database, permission globals and raw journal were **not** imported into ordinary V2 execution. An explicit read-only V1 import preserves selected workspace Run/event identity, interrupts unfinished historical Runs, redacts/bounds historical output and never imports permissions, raw content or live process ownership.
@@ -106,7 +106,7 @@ The installed OpenCode actual source/effective configuration/model probes pass f
 
 `cmd/run-smoke -browser-binary … -browser-shim …` supplies an owned HTTP fixture, exact real Policy approvals, a real native delegate Run, and an independent POST oracle. The actual isolated attempt reached `browser_start` but timed out awaiting headers. Unified logs at **2026-10-12 13:17:02.202 +0800** record `securityd` displaying a Keychain prompt (action 24) for the exact temporary bundle, PID 14434. No prompt approval, ACL mutation, mock OSCrypt, signature/TCC guard seam, certificate bypass or fake browser was used. The owned acceptance/browser/helper PIDs 14432/14434/14510/14514 were absent after cleanup.
 
-**No real P20 model/browser task completion or performance improvement is claimed.** Actual execution and matched benchmark need explicit local Keychain provisioning for this independent qualified bundle. Do not provision it, run shared services or reclassify TCC automatically.
+**No real P20 model/browser task completion or performance improvement is claimed.** Controlled real execution needs explicit local operator authorization and inspection of the exact Keychain request. Minimum temporary action is human **Allow once**, not persistent **Always Allow** or ACL modification; it does not close the production prompt-free release gate. The exact item label was not present in the recorded action-24 event. Do not provision it, run shared services or reclassify TCC automatically. The independent review additionally requires proof that the selected native model's `none` variant actually disables thinking.
 
 The [corrected B15.5 audit](../reviews/2026-10-05-b155-omp-session-latency-audit.md) records 700 whole-session turns, 219 browser-workstream eval calls and 115 calls in the seven matched partitions; the withdrawn 653-call/2.4-hour claim is not reused. [Final A20](phase1.6-p21-boundary-final-result.md) proves 7/7 objectives, 46 semantic/browser calls, zero editable exposures and wrong-target effects. A20 is a caller bridge, not this delegate Run. Comparing a new trivial smoke or config probe to those objectives would fabricate a benchmark.
 
@@ -114,7 +114,7 @@ The [corrected B15.5 audit](../reviews/2026-10-05-b155-omp-session-latency-audit
 
 Actual installed Codex app-server initialize/initialized over stdio completed and exited 0 using a temporary `CODEX_HOME`; no task or production config/auth was loaded. Its generated schema includes command/file/additional-permission approval requests, session caches and persistent execution/network amendments; file `grantRoot` is explicitly unstable. A full Policy translation needs exact item/path correlation, pending-approval cancellation and no implicit native widening. Current `ApprovalRouting=false` is intentional; no approval round trip is claimed. The exported schema and temporary server home were removed.
 
-1. **Operator/environment gate:** explicitly provision the independent qualified browser Keychain identity, then run the real P20 smoke and unchanged matched B15.5/A20 workload. Keep production Keychain and P26 TCC/Local Network release proofs separate.
+1. **Operator/environment gate:** explicitly authorize the independent qualified browser acceptance, inspect the requesting identity/item and permit only the controlled process if appropriate; then run the real P20 smoke and seven-objective benchmark. Do not widen persistent Keychain access. Keep production Keychain and P26 TCC/Local Network release proofs separate.
 2. **Phase 2/UI ownership:** consume Session-scoped `events_wait` and terminal events for Widget long-poll/follow-up and local notifications. The backend exists; no Phase 2 client/service acceptance was performed here.
 3. **Local UI owner:** native Conversation/Activity/Artifacts/Computer/Raw views are outside this initial Run Core boundary. App-only setup/read contracts are available; no large UI expansion was performed.
 4. **Provider integration:** implement Codex app-server approval mapping only after its authority semantics are proved. Native process reattachment remains false unless a provider offers and tests a real mechanism.
