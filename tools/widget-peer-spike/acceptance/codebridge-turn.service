@@ -1,0 +1,37 @@
+[Unit]
+Description=CodeBridge Phase 2 isolated TURN acceptance relay
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=codebridge-turn
+Group=codebridge-turn
+ExecStart=/opt/codebridge-turn/4.18.0/bin/turnserver -c /etc/codebridge-turn/turnserver.conf
+Restart=no
+RuntimeMaxSec=1800
+TimeoutStopSec=5
+KillMode=control-group
+UMask=0077
+RuntimeDirectory=codebridge-turn
+RuntimeDirectoryMode=0700
+StateDirectory=codebridge-turn
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/codebridge-turn
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+LockPersonality=yes
+LimitNOFILE=1024
+MemoryMax=128M
+TasksMax=64
+StandardOutput=null
+StandardError=null
