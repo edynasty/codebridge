@@ -1,0 +1,131 @@
+{
+  "baseline": "43f6067",
+  "local_instance": {
+    "container_id": "89845f4c3070",
+    "image": "sub2api-local:0.2.14-merged-v50",
+    "image_digest": "sha256:a91b8ffa3efa1c278eb58f51c23cbcfc3f1710dd4e29211c6f9ab2060568321f",
+    "build": "2026-10-08T02:24:56Z",
+    "binary_sha256": "b33d61718fdccac5e8d6f91e42cd677984053884975f827dc9a89e26e55a1725",
+    "client_endpoint": "http://localhost:8080/v1",
+    "compose_working_dir": "/Users/tangxingpeng/IdeaProjects/learn/sub2api/deploy",
+    "not_vm103": true,
+    "deployed_vcs_identity": "not embedded; f99989d33 is time-correlated source baseline, not attested deployed commit"
+  },
+  "observed_route": {
+    "time_window": "2026-10-12T18:00:00+08:00 to 2026-10-12T21:13:00+08:00",
+    "rows": 9,
+    "account_id": 30,
+    "group_id": 2,
+    "channel_id": 1,
+    "requested_model": "deepseek-v4.1-flash",
+    "upstream_model": "combo/deepseek-v4-1-flash",
+    "upstream_base": "https://api.inferhub.dev",
+    "inbound_endpoint": "/v1/chat/completions",
+    "upstream_endpoint": "/v1/responses",
+    "responses_supported": true,
+    "group_effort_policy": "none configured",
+    "channel_exact_mapping": null
+  },
+  "new_paid_probe_count": 2,
+  "responses_probe": {
+    "started": "2026-10-12T21:18:40.099629+08:00",
+    "endpoint": "/v1/responses",
+    "requested_model": "combo/deepseek-v4-1-flash",
+    "requested_reasoning": {
+      "effort": "none"
+    },
+    "returned_models": [
+      "combo/deepseek-v4-1-flash"
+    ],
+    "event_types": [
+      "response.completed",
+      "response.content_part.added",
+      "response.content_part.done",
+      "response.created",
+      "response.output_item.added",
+      "response.output_item.done",
+      "response.output_text.delta",
+      "response.output_text.done",
+      "response.reasoning_summary_text.delta",
+      "response.reasoning_summary_text.done"
+    ],
+    "raw_reasoning_characters": 50,
+    "marker_exact": true,
+    "usage": [
+      {
+        "cost": 1e-05,
+        "input_tokens": 29,
+        "output_tokens": 20,
+        "total_tokens": 108
+      }
+    ],
+    "response_reasoning": [
+      null
+    ]
+  },
+  "chat_probe": {
+    "started": "2026-10-12T21:20:05.269278+08:00",
+    "endpoint": "/v1/chat/completions",
+    "http_status": 200,
+    "requested_model": "combo/deepseek-v4-1-flash",
+    "thinking": {
+      "type": "disabled"
+    },
+    "returned_models": [
+      "cb/deepseek-v4.1-flash"
+    ],
+    "reasoning_characters": 0,
+    "marker_exact": true,
+    "usage": [
+      {
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "cached_tokens": 0,
+        "completion_thinking_tokens": 0,
+        "completion_tokens": 5,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": 0,
+          "audio_tokens": 0,
+          "cached_tokens": 0,
+          "reasoning_tokens": 0,
+          "rejected_prediction_tokens": 0
+        },
+        "credit": 0,
+        "prompt_cache_hit_tokens": 0,
+        "prompt_cache_miss_tokens": 63,
+        "prompt_cache_write_tokens": 0,
+        "prompt_tokens": 4,
+        "prompt_tokens_details": {
+          "accepted_prediction_tokens": 0,
+          "audio_tokens": 0,
+          "cached_tokens": 0,
+          "reasoning_tokens": 0,
+          "rejected_prediction_tokens": 0
+        },
+        "total_tokens": 68
+      },
+      {
+        "completion_tokens": 5,
+        "cost": 1e-05,
+        "prompt_tokens": 4,
+        "total_tokens": 68
+      }
+    ]
+  },
+  "identity_limit": "Raw identities are observed publisher aliases, not physical model attestation; local gateway rewrites both response protocols to requested model. Exact combo alias absent from authenticated models discovery. No fallback rail selected for integration.",
+  "patch": {
+    "path": "sub2api-thinking-disable.patch",
+    "source_baseline": "f99989d33b011c04c6d215130fcee14a6b84f32a",
+    "also_applies_to": "77e5353c1b016a11e7a836d6bed789582ac97443",
+    "applied_to_active_checkout": false,
+    "deployed": false,
+    "does_not_fix_inferhub_responses_limitation": true
+  },
+  "guard_verification": {
+    "installed_dispatch": "PASS",
+    "installed_wire_effect_boundary_valid_reasoning_wrongmodel": "PASS; simulated HTTP backend, actual installed native SDK",
+    "unchanged_real_backend_failure": "preserved; not rerun"
+  },
+  "acceptance": "BLOCKED pending approved active route correction and fresh real native restricted-runner acceptance",
+  "secret_handling_incident": "First config-summary tool output inadvertently disclosed a local gateway API key. No secret included in committed evidence/patch. No rotation performed; operator rotation requires approval."
+}

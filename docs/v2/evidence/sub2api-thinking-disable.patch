@@ -1,0 +1,89 @@
+diff --git a/backend/internal/pkg/apicompat/types.go b/backend/internal/pkg/apicompat/types.go
+--- a/backend/internal/pkg/apicompat/types.go
++++ b/backend/internal/pkg/apicompat/types.go
+@@ -672,6 +672,7 @@
+ 	ParallelToolCalls   *bool              `json:"parallel_tool_calls,omitempty"`
+ 	ToolChoice          json.RawMessage    `json:"tool_choice,omitempty"`
+ 	ReasoningEffort     string             `json:"reasoning_effort,omitempty"` // "low" | "medium" | "high" | "xhigh"
++	Thinking            *AnthropicThinking `json:"thinking,omitempty"`         // OpenAI-compatible provider extension
+ 	ServiceTier         string             `json:"service_tier,omitempty"`
+ 	Stop                json.RawMessage    `json:"stop,omitempty"` // string or []string
+ 	ResponseFormat      json.RawMessage    `json:"response_format,omitempty"`
+diff --git a/backend/internal/pkg/apicompat/chatcompletions_to_responses.go b/backend/internal/pkg/apicompat/chatcompletions_to_responses.go
+--- a/backend/internal/pkg/apicompat/chatcompletions_to_responses.go
++++ b/backend/internal/pkg/apicompat/chatcompletions_to_responses.go
+@@ -18,7 +18,11 @@
+ // true. store is always false and reasoning.encrypted_content is always
+ // included so that the response translator has full context.
+ func ChatCompletionsToResponses(req *ChatCompletionsRequest) (*ResponsesRequest, error) {
+-	if err := openai.ValidateGPT61SolReasoningEffort(req.Model, req.ReasoningEffort); err != nil {
++	effort := req.ReasoningEffort
++	if req.Thinking != nil && req.Thinking.Type == "disabled" {
++		effort = "none"
++	}
++	if err := openai.ValidateGPT61SolReasoningEffort(req.Model, effort); err != nil {
+ 		return nil, err
+ 	}
+ 	input, err := convertChatMessagesToResponsesInput(req.Messages)
+@@ -44,7 +48,7 @@
+ 
+ 	// Reasoning models (gpt-5.x) do not accept sampling parameters.
+ 	// See isReasoningModel in anthropic_to_responses.go.
+-	if !isReasoningModel(req.Model) || (openai.IsGPT6SolOrLunaModelSpelling(req.Model) && req.ReasoningEffort == "none") {
++	if !isReasoningModel(req.Model) || (openai.IsGPT6SolOrLunaModelSpelling(req.Model) && effort == "none") {
+ 		out.Temperature = req.Temperature
+ 		out.TopP = req.TopP
+ 	}
+@@ -69,10 +73,13 @@
+ 	}
+ 
+ 	// reasoning_effort → reasoning.effort + reasoning.summary="auto"
+-	if req.ReasoningEffort != "" {
++	if effort != "" {
+ 		out.Reasoning = &ResponsesReasoning{
+-			Effort:  req.ReasoningEffort,
++			Effort:  effort,
+ 			Summary: "auto",
++		}
++		if req.Thinking != nil && req.Thinking.Type == "disabled" {
++			out.Reasoning.Summary = ""
+ 		}
+ 	}
+ 
+diff --git a/backend/internal/pkg/apicompat/chat_thinking_disabled_test.go b/backend/internal/pkg/apicompat/chat_thinking_disabled_test.go
+new file mode 100644
+--- /dev/null
++++ b/backend/internal/pkg/apicompat/chat_thinking_disabled_test.go
+@@ -0,0 +1,32 @@
++package apicompat
++
++import (
++	"encoding/json"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++)
++
++func TestChatThinkingDisabledSurvivesResponsesConversion(t *testing.T) {
++	for _, extra := range []string{``, `,"reasoning_effort":"high"`} {
++		t.Run(extra, func(t *testing.T) {
++			var request ChatCompletionsRequest
++			require.NoError(t, json.Unmarshal([]byte(`{"model":"combo/deepseek-v4-1-flash","messages":[{"role":"user","content":"hi"}],"thinking":{"type":"disabled"}`+extra+`}`), &request))
++			response, err := ChatCompletionsToResponses(&request)
++			require.NoError(t, err)
++			require.NotNil(t, response.Reasoning, "explicit off must not become the upstream default")
++			require.Equal(t, "none", response.Reasoning.Effort, "explicit disabled thinking must win over effort")
++			require.Empty(t, response.Reasoning.Summary, "explicit off must not request reasoning summaries")
++		})
++	}
++}
++
++func TestChatThinkingWithoutDisableKeepsExistingEffort(t *testing.T) {
++	for _, thinking := range []string{``, `,"thinking":{"type":"enabled"}`} {
++		var request ChatCompletionsRequest
++		require.NoError(t, json.Unmarshal([]byte(`{"model":"combo/deepseek-v4-1-flash","messages":[{"role":"user","content":"hi"}],"reasoning_effort":"low"`+thinking+`}`), &request))
++		response, err := ChatCompletionsToResponses(&request)
++		require.NoError(t, err)
++		require.Equal(t, "low", response.Reasoning.Effort)
++	}
++}
