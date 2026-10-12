@@ -59,7 +59,7 @@ func (q qualifiedBrowserIdentity) designatedRequirement() string {
 		// quote to keep the DR unambiguous.
 		q.Identifier = strings.ReplaceAll(q.Identifier, `"`, ``)
 	}
-	return fmt.Sprintf("identifier %q and anchor apple generic and certificate 1[field.1.2.840.113549.1.9.2] = %q",
+	return fmt.Sprintf("=identifier %q and anchor apple generic and certificate leaf[subject.OU] = %q",
 		q.Identifier, q.TeamID)
 }
 
