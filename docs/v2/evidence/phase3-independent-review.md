@@ -4,7 +4,7 @@
 
 ## Verdict and boundaries
 
-The reviewed commit was not acceptance-complete: ten implementation defects reproduced in an isolated archive of `c3e7ec7`. Focused fixes and regressions now pass. P20 real execution and performance remain **BLOCKED**, not failed or proven. Phase 1.6 remains **FROZEN**; Phase 2 remains independently **BLOCKED** until its own gates pass. No production daemon, Tunnel, Keychain ACL, TCC permission, signed App identity or Phase 2 worktree was changed. No push or deployment.
+The reviewed commit was not acceptance-complete: ten implementation defects reproduced in an isolated archive of `c3e7ec7`. Focused fixes and regressions now pass. The closure review of **`7b6c99a`**, with thinking restriction correction **`4b18877`**, is recorded below: all three ordinary providers passed real strict Run/continuation acceptance. P20 real execution and performance remain **BLOCKED**, not failed or proven. Phase 1.6 remains **FROZEN**; Phase 2 remains independently **BLOCKED** until its own gates pass. No production daemon, Tunnel, Keychain ACL, TCC permission, signed App identity or Phase 2 worktree was changed. No push or deployment.
 
 Provider restrictions, descriptor checks and process groups are not OS isolation. No new sandbox, native approval router, process reattachment or orchestration architecture was introduced.
 
@@ -46,7 +46,7 @@ P20 reconstructs and probes native configuration with deny-all/exact six-tool pe
 
 This limits the **model-visible provider tool surface**, not the native process's OS authority. A compromised provider or another same-UID process can access native auth/config, callback credentials and host resources. Page prompt injection cannot create a callback tool or expand the named binding/grants; it can still steer damaging actions inside the authorized signed-in site. Task framing is not an intent-security boundary.
 
-**Unproved prerequisite, not a confirmed defect:** `--variant none` and effective `agent.variant=none` do not by themselves prove a thinking-disabled Ark request. The selected local `ark/deepseek-v4-1-flash` definition reports reasoning support without explicit variants/options. Installed OpenCode is `1.18.32`; exact native request-transform evidence was unavailable in the local source inspected. Before crediting P20, establish the selected model's generated variant/request semantics without logging credentials or assuming an SDK is the installed native implementation.
+**Closure supersedes this prerequisite:** actual installed OpenCode request capture confirmed that `--variant none` alone omitted Ark `thinking` (a confirmed restriction defect). `4b18877` supplies and verifies both selected-model `options.thinking.type=disabled` and `variants.none.thinking.type=disabled`. Request serialization is now proved; successful upstream acceptance and zero returned reasoning remain blocked by `InvalidSubscription`, as detailed below.
 
 ## Project and migration evidence limits
 
@@ -64,7 +64,7 @@ Injected transactional failure is **not** power-loss/hard-kill proof. Committed 
 - Integrated focused tests passed for runengine, runtime, projectops, daemon and run-smoke. Process fixes were then corrected for the real Darwin failures above.
 - Final core `go build ./... && go vet ./... && go test -race ./... -count=1`: **PASS, 22 packages with tests; 13 without**. Native provider race package also passed independently after the Darwin correction.
 - Fresh standalone binary refused a real-browser invocation lacking `-authorize-real-browser` before any browser launch.
-- Actual launchd-owned Codex read-only/low execution reached durable `completed`, Run `run_c5bcc8a30c2e307346d876881381c333`, ProviderSession `psn_0a41e904fa841185472b9ba4bb49c1e2`, sequence 16. Strict `run-smoke` acceptance **FAILED** because output was `CODEBRIDGE_PHASE3_OK` followed by `OpenViking · 1 source · 1 work memory`; the harness stopped before restart/continuation. No footer filtering or weaker marker assertion was added. Historical c3e7ec7 provider results are not fresh reviewed-commit continuation evidence.
+- Historical pre-closure launchd-owned Codex read-only/low execution reached durable `completed`, Run `run_c5bcc8a30c2e307346d876881381c333`, ProviderSession `psn_0a41e904fa841185472b9ba4bb49c1e2`, sequence 16. Strict `run-smoke` acceptance **FAILED** because output was `CODEBRIDGE_PHASE3_OK` followed by `OpenViking · 1 source · 1 work memory`; the harness stopped before restart/continuation. The closure below identifies the final-answer instruction and proves fresh strict continuation without footer filtering or a weaker marker assertion.
 - Real browser/delegate execution, website credentials, Keychain prompts/approvals, benchmark performance and production acceptance were not exercised.
 
 ## Exact pending Keychain request and minimum action
@@ -87,9 +87,9 @@ The WITHOUT arm is a **scripted target-cited caller**, not a Main-Agent model. I
 
 Final `go test -race ./cmd/run-smoke -count=1`, `go build ./...` and `go vet ./...` passed after adding the direct arm. The fresh binary refused the direct benchmark invocation without explicit authorization, exit 1, before setup/launch. Linux/amd64 non-cgo cross-build also passed for the corrected process adapters; no Linux runtime acceptance is claimed. Oracle and unknown-effect/eligibility regressions ran; no real browser arm ran.
 
-Prepared owned binaries: `/tmp/codebridge-phase3-reviewed.pjxT7l/{run-smoke,agent-shim}`. Rebuild from this branch if these temporary binaries have been removed. They are not installed services and do not change a signed production identity.
+Prepared owned binaries: `/tmp/codebridge-phase3-reviewed.pjxT7l/{run-smoke,agent-shim}`, rebuilt with the `4b18877` correction. Rebuild from this branch if these temporary binaries have been removed. They are not installed services and do not change a signed production identity.
 
-**Only after explicit authorization and exact prompt inspection**, the operator can run:
+**Do not execute these commands yet.** First restore a valid AgentPlan subscription for the exact selected model/provider, qualify the static browser runtime-permission concern below, and obtain explicit authorization for controlled browser launches. Only then, with the operator ready to inspect the newly displayed prompt, use:
 
 ```sh
 SMOKE=/tmp/codebridge-phase3-reviewed.pjxT7l/run-smoke
@@ -111,11 +111,81 @@ COMMON=(-launchd -provider opencode -binary /Users/tangxingpeng/.opencode/bin/op
 
 Each independent launch may need its own one-process human allowance. Stop on any unexpected requester, item, prompt or refusal. The flag records operator intent; it cannot approve a macOS prompt. Production Keychain/TCC/Local Network gates remain separate.
 
-Before crediting P20: prove actual thinking-disabled native request semantics; run the real smoke and both objective arms; require all seven objectives and zero wrong-target effects; independently inspect output confidentiality instead of inferring it from completion; preserve failed/incomplete measurements and setup exclusions. Full Main-Agent model-parity/latency comparison is not supplied by a scripted WITHOUT arm and remains unproved.
+Before crediting P20: require successful actual thinking-disabled request/response evidence, including returned model identity and no reasoning output/tokens; run the real smoke and both objective arms; require all seven objectives and zero wrong-target effects; independently inspect output confidentiality instead of inferring it from completion; preserve failed/incomplete measurements and setup exclusions. Full Main-Agent model-parity/latency comparison is not supplied by a scripted WITHOUT arm and remains unproved.
+
+## Closure review of `7b6c99a`
+
+### Codex final answer, not metadata
+
+Native Codex `0.162.0-alpha.17.2`, configured `gpt-6.1-sol` / `openai`, recorded the contaminated original answer in **both** `response_item.payload` (`message`, `assistant`, `phase=final_answer`, `content[].text`) and `event_msg.payload` (`task_complete`, `last_agent_message`). Original native conversation: `01a12f33-2dad-7f31-8ef5-a6e5c4fac8be`. Removing a suffix in CodeBridge would hide real provider output, not discard metadata; no parser or strict output assertion was changed.
+
+Installed OpenViking plugin `0.11.8`, under `~/.codex/plugins/cache/openviking/openviking-memory/0.11.8`, explains the output: `scripts/usage/display.mjs:18` instructs the final answer to append the usage report; line 13 skips that instruction when usage is disabled. `scripts/usage/settings.mjs:11–12` recognizes `off`; `README.md:569` documents the per-invocation `OPENVIKING_USAGE_VIEW` override. Acceptance uses only `OPENVIKING_USAGE_VIEW=off` before executing the exact installed Codex binary; existing credentials, endpoint, recall and tool configuration are preserved. No global provider configuration or captured answer bytes were modified.
+
+Independent native capture conversation `01a12f53-838e-7830-8928-e82fe79e5811` produced exact `CODEBRIDGE_PHASE3_OK`, then exact `CODEBRIDGE_PHASE3_RESUMED` on the same native identity, both exit 0. Live message, durable final-answer text and task-complete text agreed. Each successful capture turn reported four native reconnect/request-timeout events before success; this is not latency or retry-free evidence. A plugin-enabled=false trial failed to suppress recall/skills and timed out; it is not the accepted isolation method.
+
+### Fresh ordinary provider acceptance
+
+These are **real** launchd-owned `run-smoke -restart-between-runs` executions from an owned exact `7b6c99a` archive. Each first Run and NEW continuation Run completed with output exactly `CODEBRIDGE_PHASE3_OK`; same ProviderSession, separate Run IDs, Policy grants and durable journal/reopen were checked. `4b18877` changes only browser-executor preparation/effective verification, so these ordinary paths remain unchanged. Historical runs above are not substituted for these results.
+
+| Provider / actual selection | First Run → continuation | Same ProviderSession | Cursors | PID / PPID | Wall |
+|---|---|---|---|---|---|
+| OMP, native configured model; host-full / off | `run_fe7ce07102a500e61cf5bc43a21c655c` → `run_f9b3f809bde8d06ec412da34961fc66d` | `psn_4a73f31bf453c322d1a80f20a4115a96` | 58 → 111 | 39796 / 1 | 53.39 s |
+| Codex, native configured model; read-only / low; usage instruction disabled | `run_360237ad9480aeee40ac697b0e8a11b0` → `run_d83ccfe2b69ae39c504d2741080a1d29` | `psn_42189ea746173f0a7eacb9b144ed131f` | 19 → 35 | 48487 / 1 | 62.76 s |
+| OpenCode; `ark-coding-plan/deepseek-v4-flash`; host-full / off | `run_02c2c75e6c8d94ca751f79afb21a933c` → `run_714fec0429eb251af84fc4faf113564f` | `psn_9a99b56a62cee7d56e0d725bc26fce58` | 13 → 24 | 39797 / 1 | 21.67 s |
+
+The ordinary OpenCode provider/model differs from P20's `ark/deepseek-v4-1-flash`; its PASS cannot close that model's subscription or thinking gate. These are clean restarts **between completed Runs**, not live process reattachment or hard-kill production recovery.
+
+Reproduce strict Codex acceptance with the retained `codex-strict-output` wrapper (exports only `OPENVIKING_USAGE_VIEW=off`, then `exec`s the installed Codex with unchanged arguments). This sets the variable inside the launchd-owned invocation; arbitrary parent environment variables are not forwarded. The wrapper does not filter output:
+
+```sh
+/tmp/codebridge-phase3-reviewed.pjxT7l/run-smoke \
+  -launchd -restart-between-runs -provider codex \
+  -binary /tmp/codebridge-phase3-reviewed.pjxT7l/codex-strict-output \
+  -autonomy read-only -thinking low -timeout-seconds 120
+```
+
+### Confirmed thinking restriction defect — Medium
+
+Installed OpenCode `1.18.32`, binary SHA256 `a3c45d4e1d6620b436851f1ef6b25c71befcf06a382e279a1eb1c2196424395e`, selects `@ai-sdk/openai-compatible` for the operator's `ark/deepseek-v4-1-flash`. Embedded native source offsets 67452475/67453297 explain why no Ark disabled variant is generated; offset 65876339 merges model options into small/title calls but omits the selected variant there; offset 64342657 serializes extra compatible provider options. These observations were challenged with actual requests, not inferred from a config name.
+
+A transparent loopback POST capture forwarded real native CLI requests to `https://ark.cn-beijing.volces.com/api/plan/v3/chat/completions`, with upstream TLS verification enabled. Credentials stayed in memory; private raw captures/configs were removed. No browser or Keychain test ran.
+
+| Native configuration | Small/title request | Main task request | Actual upstream outcome |
+|---|---|---|---|
+| Existing `--variant none` only | `thinking` absent; `reasoning_effort=low` | `thinking` absent | Both HTTP 400 `InvalidSubscription` |
+| Explicit disabled `none` variant only | `thinking` absent; `reasoning_effort=low` | `thinking.type=disabled` | Both HTTP 400 `InvalidSubscription` |
+| Selected model options plus disabled `none` variant | `thinking.type=disabled`; `reasoning_effort=low` | `thinking.type=disabled` | Both HTTP 400 `InvalidSubscription` |
+
+`4b18877` reconstructs both fields for the exact selected model and refuses effective native configurations missing either restriction or enabling thinking. It retains unrelated options/variant fields and leaves ordinary provider paths/default model selection unchanged. `TestBrowserDelegateRefusesEffectiveThinkingWidening` failed all three unsafe cases against isolated `7b6c99a` and passes after the correction; existing effective CLI mutation coverage now also refuses absent/enabled model thinking and enabled task-variant thinking. Real installed `prepareBrowser` config/model preflight passed through the changed adapter (3.04 s); that probe does not execute its command or call a model/browser.
+
+**Still BLOCKED:** actual upstream acceptance of disabled thinking, response model identity and absence of reasoning output/tokens. All native capture attempts exited 1 with `APIError`: this exact account has no valid AgentPlan subscription, or it has expired. Restore entitlement for the exact selected provider/model; do not silently substitute the separately working ordinary provider, endpoint, key or model. A serialized disabled field plus HTTP 400 is not successful thinking-off acceptance.
+
+### Static P20 browser qualification and minimum operator action
+
+The temporary bundle passes `codesign --verify --deep --strict` and the exact requirement `identifier "com.codebridge.chromium" and anchor apple generic and certificate leaf[subject.OU] = "HXAV5ALQQG"`. Main executable SHA256 is `d82b6972fd0cd81c9e916e6cc15a2018ae11c07147cb70675d94e9b708d399a5`. Its signing identifier differs from the retained vendor plist identifier `com.google.chrome.for.testing`; display name is `Google Chrome for Testing`, version `154.0.8037.92`. This is an Apple Development temporary qualification, not a production Developer ID release proof. Bundle/temp-parent mode 0755 and owner UID 501 prevent other users writing it, not same-UID mutation.
+
+**[INFERENCE] Runtime-permission risk; not a reproduced browser failure:** Security.framework static inspection reports `signature_flags=65536` (hardened runtime) for both temporary main executable and renderer, with no entitlements: `allow-jit`, `allow-unsigned-executable-memory` and `disable-library-validation` are all absent. The exact pinned vendor renderer, extracted via verified HTTPS range responses from the 154.0.8037.92 mac-arm64 archive with ZIP CRC validation, instead has `flags=0x20002` (ad-hoc/linker-signed, not hardened runtime). No whole-archive checksum equivalence is claimed. Re-signing therefore changed runtime policy; signature validity alone is not execution qualification. [Apple's allow-jit documentation](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.allow-jit) describes JIT restrictions and possible fallback/crash without the entitlement. Do not re-sign, widen entitlements or launch to resolve this without explicit authorization; do not claim an observed crash.
+
+A metadata-only Keychain lookup, with interaction disabled and **without** requesting secret data or reading/changing ACLs, found generic-password service/label `Chromium Safe Storage`, account `Chromium`; the default Keychain was unlocked. This proves item presence, **not** this browser's read permission or the historical action-24 event's item binding. No prompt was approved.
+
+Minimum safe handoff:
+
+1. Restore the exact Ark subscription and resolve browser qualification through an explicitly authorized controlled evaluation; the current artifact was not launched. Do not treat Keychain as the only remaining gate.
+2. Explicitly authorize a fresh controlled invocation, not permanent Keychain trust or production service changes. Static signature/path/hash must still match at execution time. The operator must be ready: the browser request and MCP probe timeouts are **30 seconds**; a timed-out/killed requesting process is not successful acceptance.
+3. Inspect the **new** prompt's live requester/path/identity and item. The expected item is `Chromium Safe Storage`, but its association must be checked on that prompt, not assumed from the log. Only a matching intended request may receive **Allow once**. Never Always Allow, add trusted applications, change ACL/TCC, export secrets or use a daily browser profile. A distinct XARA/team-validation or other item request requires separate classification/authorization, not blanket permission.
+4. Each fresh smoke/benchmark process may request access again. A one-process allowance is neither repeatable prompt-free production operation nor authorization of subsequent prompts. Preserve login-Keychain behavior, synthetic credentials and the same qualified artifact; no mock-OSCrypt, permission bypass or signing seams.
+
+The prepared binary was exercised without `-authorize-real-browser` using the real configured path and direct benchmark flags: exit 1, `real browser execution requires explicit -authorize-real-browser; no browser has been launched`. No setup/browser/model launch was performed by that refusal.
+
+### Final closure verification
+
+`go test ./... && go test -race ./... && go vet ./... && go build ./...`: **PASS**, 22 packages with tests, 13 without, wall 164.69 s; unchanged packages include cached results. Existing security behavior regressions remain enabled. Fresh prepared binaries built successfully after the correction. Throwaway native preflight tests, captures and static-inspection scaffolds are removed; prepared acceptance binaries are intentionally retained. No production/App/Tunnel/ACL/TCC change, browser launch, push or deployment was performed. Phase 1.6 remains FROZEN; Phase 2 remains independently BLOCKED.
 
 ## Commit inventory
 
 - Reviewed input: `c3e7ec7` based on `b027515d`; historical implementation commits above remain unchanged.
 - `abdfb70`: ten confirmed Run/provider/process/Project/migration/import fixes and focused behavior regressions.
 - `59a0a0c`: explicit operator gate, real P20 smoke preparation and fresh two-arm seven-objective workload, with behavior/oracle regressions.
+- `7b6c99a`: closure review baseline; fresh ordinary-provider Runs and exact native request/signature evidence recorded above.
+- `4b18877`: browser-only explicit Ark thinking-disabled model/variant configuration and fail-closed effective-policy behavior regressions.
 - Independent review documentation records current evidence/limits and narrows original acceptance claims; no shared frozen architecture/roadmap or Phase 2 file changes.

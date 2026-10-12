@@ -1,6 +1,6 @@
 # Phase 3 Run Core implementation and acceptance evidence
 
-2026-10-12. **Run Core implemented; independent review of `c3e7ec7` reproduced ten defects, corrected in `abdfb70`. See [independent review](phase3-independent-review.md) for current verification and gates. P20 authority/runtime fixtures do not prove native model/browser completion, thinking-disabled request semantics or matched performance. Real execution remains BLOCKED on explicit operator authorization. This is not a Phase 3 release/whole-roadmap completion claim.**
+2026-10-12. **Run Core implemented; independent review of `c3e7ec7` reproduced ten defects, corrected in `abdfb70`. Closure against `7b6c99a` proves fresh strict real Run/continuation for OMP, Codex and ordinary OpenCode; `4b18877` corrects the confirmed P20 Ark thinking-request restriction. See [independent review](phase3-independent-review.md) for current IDs, native request evidence, verification and operator steps. P20 remains BLOCKED by the exact model's `InvalidSubscription`, browser runtime-permission qualification and explicit operator authorization. Serialized thinking-disabled fields are not successful upstream acceptance. This is not a Phase 3 release/whole-roadmap completion claim.**
 
 ## Isolation, baseline and ownership
 
@@ -44,6 +44,8 @@ See [implementation design](phase3-run-core-design.md), [provider contracts §5]
 5. Browser executor Run admission → isolated native tool policy → live attenuated callback → cancellation/revocation/expiry cleanup before terminal acknowledgment. Controlled lifecycle acceptance consumes the delegate-visible IDs to perform an actual callback; it is not model/browser benchmark evidence.
 
 ## Actual provider executions
+The table below is historical implementation acceptance. Fresh closure executions on `7b6c99a` and the browser-only correction `4b18877` are distinguished in the independent review; its closure table supersedes historical evidence for current ordinary-provider regression. Codex reproduction must disable the native OpenViking usage instruction per invocation before generation, not strip final-answer bytes; the review records the proven wrapper for launchd execution.
+
 
 `cmd/run-smoke` exercised real MCP Policy requests and local operator approval tokens, journal/UI replay, results, shutdown/reopen of the same isolated database, and NEW-Run continuation on the SAME live-discovered ProviderSession. Both Runs below completed with output `CODEBRIDGE_PHASE3_OK`; no fixtures/mocks substituted for these providers.
 
@@ -60,8 +62,10 @@ Reproduction commands (build an owned binary first):
 ```sh
 go build -o /tmp/codebridge-phase3-run-smoke ./cmd/run-smoke
 /tmp/codebridge-phase3-run-smoke -launchd -restart-between-runs -provider omp
+# Use the per-invocation native usage-instruction wrapper documented in the review;
+# launchd forwarding does not preserve arbitrary caller environment variables.
 /tmp/codebridge-phase3-run-smoke -launchd -restart-between-runs -provider codex \
-  -binary /Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex \
+  -binary /tmp/codebridge-phase3-reviewed.pjxT7l/codex-strict-output \
   -autonomy read-only -thinking low
 /tmp/codebridge-phase3-run-smoke -launchd -restart-between-runs -provider opencode \
   -binary /Users/tangxingpeng/.opencode/bin/opencode \
