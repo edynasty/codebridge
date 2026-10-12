@@ -264,3 +264,24 @@ func TestProjectRollbackChecksArtifactOwnerBeforeDecodingBytes(t *testing.T) {
 		t.Fatalf("artifact decoded before owner gate: %+v %v", out, err)
 	}
 }
+
+func TestProjectReadRejectsHardLinkedSensitiveAlias(t *testing.T) {
+	d, store, root, in := projectDaemonFixture(t)
+	projectTestRule(t, store, "read-allow", "allow", "filesystem.read", "*")
+	secret := "unknown-to-redactor-secret"
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte(secret), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(root, ".env"), filepath.Join(root, "allowed.txt")); err != nil {
+		t.Fatal(err)
+	}
+	in.Path = "allowed.txt"
+	result, out, err := d.projectTool(context.Background(), CallerLocalMCP, "project_read", in)
+	if err != nil || result == nil || !result.IsError || out.Error == nil || out.Read != nil {
+		t.Fatalf("hard-linked secret reached MCP: %+v %+v %v", result, out, err)
+	}
+	encoded, err := json.Marshal(out)
+	if err != nil || strings.Contains(string(encoded), secret) {
+		t.Fatalf("secret escaped through refusal: %s %v", encoded, err)
+	}
+}

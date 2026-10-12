@@ -30,13 +30,6 @@ func inspectNative(pid int) (agentport.ProcessIdentity, bool, error) {
 	if info.Proc.P_pid == 0 {
 		return agentport.ProcessIdentity{}, false, nil
 	}
-	group, err := syscall.Getpgid(pid)
-	if errors.Is(err, syscall.ESRCH) {
-		return agentport.ProcessIdentity{}, false, nil
-	}
-	if err != nil {
-		return agentport.ProcessIdentity{}, false, err
-	}
 	start := info.Proc.P_starttime
-	return agentport.ProcessIdentity{PID: pid, StartedAt: time.Unix(start.Sec, int64(start.Usec)*1000).UTC(), GroupID: group}, true, nil
+	return agentport.ProcessIdentity{PID: pid, StartedAt: time.Unix(start.Sec, int64(start.Usec)*1000).UTC(), GroupID: int(info.Eproc.Pgid)}, true, nil
 }

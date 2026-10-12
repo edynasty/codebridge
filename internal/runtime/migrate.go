@@ -254,8 +254,12 @@ func quoteJSON(s string) string {
 // readVersion returns the ledger version, or 0 when the store has no ledger yet
 // (a new file, or a database created by an older build).
 func (s *Store) readVersion() (int, error) {
+	return readVersion(s.db)
+}
+
+func readVersion(q querier) (int, error) {
 	var ledger int
-	if err := s.db.QueryRow(
+	if err := q.QueryRow(
 		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, ledgerTable,
 	).Scan(&ledger); err != nil {
 		return 0, fmt.Errorf("runtime: inspect store: %w", err)
@@ -264,7 +268,7 @@ func (s *Store) readVersion() (int, error) {
 		return 0, nil
 	}
 	var version int
-	if err := s.db.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM ` + ledgerTable).Scan(&version); err != nil {
+	if err := q.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM ` + ledgerTable).Scan(&version); err != nil {
 		return 0, fmt.Errorf("runtime: read schema version: %w", err)
 	}
 	return version, nil
@@ -289,8 +293,15 @@ func (s *Store) hasTables() (bool, error) {
 // copying runtime.db / -wal / -shm while a writer is active.
 func (s *Store) backup(fromVersion int) (string, error) {
 	dst := fmt.Sprintf("%s.backup-v%d-%s", s.path, fromVersion, s.now().UTC().Format("20060102T150405.000000000Z"))
-	if _, err := os.Stat(dst); err == nil {
-		return "", fmt.Errorf("runtime: backup target already exists: %s", dst)
+	// Reserve an empty private file before SQLite copies retained raw content.
+	// O_EXCL also refuses dangling symlinks; Stat followed by VACUUM would follow
+	// them and write outside the backup destination. VACUUM accepts an empty file.
+	f, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return "", fmt.Errorf("runtime: reserve backup file: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return "", fmt.Errorf("runtime: close backup file: %w", err)
 	}
 	if _, err := s.db.Exec(`VACUUM INTO '` + strings.ReplaceAll(dst, "'", "''") + `'`); err != nil {
 		return "", fmt.Errorf("runtime: back up store: %w", err)
@@ -304,13 +315,26 @@ func (s *Store) backup(fromVersion int) (string, error) {
 // migrate applies every migration above from in one transaction, so a failed
 // step leaves the store exactly as it was.
 func (s *Store) migrate(from int, migs []migration) error {
-	steps := pendingMigrations(from, migs)
-	if len(steps) == 0 {
-		return fmt.Errorf("runtime: no migration path from v%d to v%d", from, SchemaVersion)
-	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("runtime: begin migration: %w", err)
+	}
+	defer tx.Rollback()
+	// The version read before BEGIN IMMEDIATE can be stale when another opener
+	// migrates first. Only the version observed under the writer lock is authority.
+	current, err := readVersion(tx)
+	if err != nil {
+		return err
+	}
+	if current > SchemaVersion {
+		return fmt.Errorf("%w: store is v%d, this binary supports v%d", ErrSchemaNewer, current, SchemaVersion)
+	}
+	if current == SchemaVersion {
+		return nil
+	}
+	steps := pendingMigrations(current, migs)
+	if len(steps) == 0 {
+		return fmt.Errorf("runtime: no migration path from v%d to v%d", current, SchemaVersion)
 	}
 	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS ` + ledgerTable + ` (
 		version    INTEGER PRIMARY KEY,

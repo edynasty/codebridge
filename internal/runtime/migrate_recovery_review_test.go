@@ -1,0 +1,171 @@
+package runtime
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// Simulate two openers that both observed v5 before the first acquired the
+// writer lock. The second must use the ledger under its own BEGIN IMMEDIATE.
+func TestMigrateV6StaleOpenerRechecksLockedLedger(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "runtime.db")
+	buildV4CredentialStore(t, path)
+	db, err := sql.Open("sqlite", dsn(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := schemaV5(tx); err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`INSERT INTO schema_version VALUES (5, 1)`); err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	store := &Store{db: db, path: path, now: func() time.Time { return testNow }}
+	if err := store.migrate(5, migrations); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.migrate(5, migrations); err != nil {
+		t.Fatalf("stale opener must accept completed peer migration: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO schema_version VALUES (?, 1)`, SchemaVersion+1); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.migrate(5, migrations); !errors.Is(err, ErrSchemaNewer) {
+		t.Fatalf("stale opener must refuse newer peer migration: %v", err)
+	}
+}
+
+func TestV1ImportEquivalentWorkspaceDoesNotPoisonReplay(t *testing.T) {
+	store := openTemp(t)
+	root := t.TempDir()
+	if err := store.Update(func(tx *Tx) error {
+		return tx.PutProject(Project{ID: "prj_import", Roots: []ProjectRoot{{Path: root}}, CreatedAt: testNow, UpdatedAt: testNow})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	spec := ImportV1Spec{Source: v1ImportFixture(t, root, "completed"), ProjectID: "prj_import", Workspace: root + string(filepath.Separator) + ".", CallerClass: CallerLocalUI}
+	result, err := store.ImportV1(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Runs != 1 {
+		t.Fatalf("equivalent authorized root imported no history and poisoned replay: %+v", result)
+	}
+	run, err := store.GetRun("run_old")
+	if err != nil || run.Root != root {
+		t.Fatalf("historical root is not canonical: %+v, %v", run, err)
+	}
+	spec.Workspace = root
+	replay, err := store.ImportV1(context.Background(), spec)
+	if err != nil || !replay.AlreadyImported || replay.SessionID != result.SessionID {
+		t.Fatalf("canonical retry must match equivalent root: %+v, %v", replay, err)
+	}
+}
+
+func TestMigrationBackupRefusesDanglingSymlink(t *testing.T) {
+	store := openTemp(t)
+	store.now = func() time.Time { return testNow }
+	dst := fmt.Sprintf("%s.backup-v%d-%s", store.Path(), SchemaVersion, testNow.UTC().Format("20060102T150405.000000000Z"))
+	target := filepath.Join(t.TempDir(), "unrelated.db")
+	if err := os.Symlink(target, dst); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.backup(SchemaVersion); err == nil {
+		t.Fatal("backup followed a dangling symlink instead of refusing existing destination")
+	}
+	if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("backup wrote outside its destination: %v", err)
+	}
+}
+
+func TestMigrateV6VersionMatrixRollbackAndReopen(t *testing.T) {
+	for version := 1; version <= 5; version++ {
+		t.Run(fmt.Sprintf("v%d", version), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "runtime.db")
+			db, err := sql.Open("sqlite", dsn(path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			tx, err := db.Begin()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tx.Exec(`CREATE TABLE schema_version(version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)`); err != nil {
+				t.Fatal(err)
+			}
+			for _, m := range migrations[:version] {
+				if err := m.apply(tx); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := tx.Exec(`INSERT INTO schema_version VALUES (?, 1)`, m.version); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, statement := range []string{
+				`INSERT INTO projects(id,name) VALUES('prj_old','old')`,
+				`INSERT INTO sessions(id,project_id,caller_class,status) VALUES('ses_old','prj_old','local_ui','open')`,
+				`INSERT INTO runs(id,session_id,project_id,kind,provider,status,created_at,finished_at) VALUES('run_old','ses_old','prj_old','agent','omp','completed',10,20)`,
+			} {
+				if _, err := tx.Exec(statement); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			failure := errors.New("interrupt after v6 DDL")
+			migs := append([]migration(nil), migrations...)
+			migs[len(migs)-1].apply = func(tx *sql.Tx) error {
+				if err := schemaV6(tx); err != nil {
+					return err
+				}
+				return failure
+			}
+			if _, err := openStore(path, migs); !errors.Is(err, failure) {
+				t.Fatalf("expected injected interruption: %v", err)
+			}
+			if got := rawCount(t, path, `SELECT MAX(version) FROM schema_version`); got != version {
+				t.Fatalf("partial upgrade ledger: got %d, want %d", got, version)
+			}
+			if got := rawCount(t, path, `SELECT COUNT(*) FROM pragma_table_info('runs') WHERE name='task'`); got != 0 {
+				t.Fatal("v6 DDL survived failed transaction")
+			}
+			store := openAt(t, path)
+			run, err := store.GetRun("run_old")
+			if err != nil || run.Status != RunCompleted || run.CreatedAt.UnixMilli() != 10 || run.Task != "" || run.Result.Output != "" {
+				t.Fatalf("legacy Run changed after retry: %+v, %v", run, err)
+			}
+			install := assertCredentialInstallID(t, store)
+			if err := store.Close(); err != nil {
+				t.Fatal(err)
+			}
+			store = openAt(t, path)
+			if got := assertCredentialInstallID(t, store); got != install {
+				t.Fatal("reopen changed install identity")
+			}
+			if len(backupsOf(path)) != 2 {
+				t.Fatal("failed upgrade and successful retry must each preserve a backup; current reopen must not create one")
+			}
+		})
+	}
+}

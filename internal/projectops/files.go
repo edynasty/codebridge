@@ -62,6 +62,16 @@ func readFile(root *os.File, rel string, limit int) ([]byte, fs.FileMode, error)
 	}
 	f := os.NewFile(uintptr(fd), base)
 	defer f.Close()
+	// A pathname grant cannot authorize the other names of a hard-linked
+	// inode. Those names may be sensitive or outside the registered Project.
+	// Inspect the opened descriptor, not the pathname, before reading bytes.
+	var stat unix.Stat_t
+	if err := unix.Fstat(fd, &stat); err != nil {
+		return nil, 0, errors.New("projectops: stat failed")
+	}
+	if stat.Nlink != 1 {
+		return nil, 0, errors.New("projectops: hard-linked file forbidden")
+	}
 	data, err := readBounded(f, limit)
 	if err != nil {
 		return nil, 0, err

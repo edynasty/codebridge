@@ -10,7 +10,11 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+
+	"github.com/edynasty/codebridge/internal/agentport"
+	"golang.org/x/sys/unix"
 )
 
 func processStartedAt(pid int) (time.Time, error) {
@@ -58,4 +62,32 @@ func processStartedAt(pid int) (time.Time, error) {
 		return time.Time{}, errors.New("invalid clock tick frequency")
 	}
 	return time.Unix(boot+ticks/hz, (ticks%hz)*int64(time.Second)/hz).UTC(), nil
+}
+
+func processIdentityMatches(id agentport.ProcessIdentity) (bool, error) {
+	started, err := processStartedAt(id.PID)
+	if err != nil {
+		return false, err
+	}
+	group, err := syscall.Getpgid(id.PID)
+	return group == id.GroupID && started.Equal(id.StartedAt), err
+}
+
+func signalProcessGroup(group int) error {
+	err := syscall.Kill(-group, syscall.SIGKILL)
+	if errors.Is(err, syscall.ESRCH) {
+		return nil
+	}
+	return err
+}
+
+func waitProcessExit(pid int) error {
+	var info unix.Siginfo
+	for {
+		err := unix.Waitid(unix.P_PID, pid, &info, unix.WEXITED|unix.WNOWAIT, nil)
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		return err
+	}
 }

@@ -65,16 +65,17 @@ func (s *Store) ImportV1(ctx context.Context, spec ImportV1Spec) (ImportV1Result
 	if err != nil {
 		return ImportV1Result{}, err
 	}
+	workspace := filepath.Clean(spec.Workspace)
 	allowed := false
 	for _, root := range project.Roots {
-		if filepath.Clean(root.Path) == filepath.Clean(spec.Workspace) {
+		if filepath.Clean(root.Path) == workspace {
 			allowed = true
 		}
 	}
 	if !allowed {
 		return ImportV1Result{}, errors.New("runtime: imported workspace is outside Project roots")
 	}
-	keyInput, err := json.Marshal(struct{ Source, Workspace string }{source, filepath.Clean(spec.Workspace)})
+	keyInput, err := json.Marshal(struct{ Source, Workspace string }{source, workspace})
 	if err != nil {
 		return ImportV1Result{}, err
 	}
@@ -102,7 +103,7 @@ func (s *Store) ImportV1(ctx context.Context, spec ImportV1Spec) (ImportV1Result
 		return ImportV1Result{}, err
 	}
 	defer sourceTx.Rollback()
-	rows, err := sourceTx.QueryContext(ctx, `SELECT id,client,model,thinking,task,status,started_at,finished_at,output FROM agent_runs WHERE workspace=? ORDER BY started_at,id LIMIT 10001`, spec.Workspace)
+	rows, err := sourceTx.QueryContext(ctx, `SELECT id,client,model,thinking,task,status,started_at,finished_at,output FROM agent_runs WHERE workspace=? ORDER BY started_at,id LIMIT 10001`, workspace)
 	if err != nil {
 		return ImportV1Result{}, fmt.Errorf("runtime: unsupported V1 import schema: %w", err)
 	}
@@ -150,7 +151,7 @@ func (s *Store) ImportV1(ctx context.Context, spec ImportV1Spec) (ImportV1Result
 		}
 		r.ProjectID = spec.ProjectID
 		r.Kind = RunAgent
-		r.Root = spec.Workspace
+		r.Root = workspace
 		r.Autonomy = "host-full"
 		r.CreatedAt = timeFromMS(started)
 		r.StartedAt = timeFromMS(started)

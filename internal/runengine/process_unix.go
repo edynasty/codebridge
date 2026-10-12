@@ -16,10 +16,20 @@ func (osProcesses) Inspect(expected agentport.ProcessIdentity) (bool, error) {
 		return false, errors.New("runengine: incomplete or unsafe recorded identity")
 	}
 	actual, present, err := inspectNative(expected.PID)
-	if err != nil || !present {
+	if err != nil {
 		return false, err
 	}
-	return actual.GroupID == expected.GroupID && actual.StartedAt.UTC().Truncate(time.Millisecond).Equal(expected.StartedAt.UTC().Truncate(time.Millisecond)), nil
+	if !present || actual.GroupID != expected.GroupID || !actual.StartedAt.UTC().Truncate(time.Millisecond).Equal(expected.StartedAt.UTC().Truncate(time.Millisecond)) {
+		// Leader absence/reuse does not prove the old group was disposed.
+		// Surviving members cannot be attributed by the leader identity alone.
+		if groupErr := syscall.Kill(-expected.GroupID, 0); errors.Is(groupErr, syscall.ESRCH) {
+			return false, nil
+		} else if groupErr != nil {
+			return false, groupErr
+		}
+		return false, errors.New("runengine: recorded leader unverified but process group remains; manual reconciliation required")
+	}
+	return true, nil
 }
 
 func (p osProcesses) Stop(expected agentport.ProcessIdentity) error {

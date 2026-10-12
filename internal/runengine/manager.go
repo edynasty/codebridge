@@ -150,6 +150,11 @@ func (m *Manager) recover() error {
 		return err
 	}
 	for _, r := range runs {
+		// Start can launch a child before SetRunProcess commits. Without its
+		// identity, absence cannot be proved and native ownership must not reopen.
+		if r.Status == runtime.RunRunning && r.ProcessPID == 0 {
+			return fmt.Errorf("runengine: recovery %s requires process reconciliation: missing durable identity", r.ID)
+		}
 		identity := agentport.ProcessIdentity{PID: r.ProcessPID, StartedAt: r.ProcessStartedAt, GroupID: r.ProcessGroupID}
 		if identity.PID != 0 {
 			live, err := m.processes.Inspect(identity)
@@ -589,6 +594,7 @@ func (m *Manager) execute(rs *runState) {
 		rs.stop()
 		if cleanup != nil {
 			if err := safeCleanup(cleanup); err != nil {
+				disposeErr = err
 				m.fail(err)
 				cause, category = runtime.RunInterrupted, "authority_cleanup_failed"
 			}
@@ -612,7 +618,9 @@ func (m *Manager) execute(rs *runState) {
 			if err != nil {
 				disposeErr = err
 			} else if live {
-				disposeErr = m.processes.Stop(process)
+				if err := m.processes.Stop(process); err != nil {
+					disposeErr = err
+				}
 			}
 			if disposeErr != nil {
 				m.fail(disposeErr)

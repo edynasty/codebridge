@@ -97,8 +97,8 @@ func TestRecoveryIdentityMismatchNeverSignalsUnrelatedProcess(t *testing.T) {
 	}
 	expected := actual
 	expected.StartedAt = expected.StartedAt.Add(time.Second)
-	if err := (osProcesses{}).Stop(expected); err != nil {
-		t.Fatal(err)
+	if err := (osProcesses{}).Stop(expected); err == nil {
+		t.Fatal("unverified live group was not fenced for reconciliation")
 	}
 	if err := syscall.Kill(actual.PID, 0); err != nil {
 		t.Fatal("mismatched start identity signaled unrelated live process")

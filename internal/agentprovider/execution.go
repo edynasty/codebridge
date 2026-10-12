@@ -34,11 +34,14 @@ type execution struct {
 	mu             sync.Mutex
 	bound          string
 	expectedNative string
+	rejectBinding  bool
 	output         string
 	outcome        agentport.Outcome
 	waitErr        error
 	cancelled      bool
 	protocolErr    error
+	reaped         bool
+	groupSignalled bool
 	promptSent     bool
 	promptFinished bool
 	task           string
@@ -67,8 +70,13 @@ func launch(ctx context.Context, p *Provider, cmd *exec.Cmd, s agentport.StartSp
 	}
 	started, err := processStartedAt(cmd.Process.Pid)
 	if err != nil {
-		e.identity = agentport.ProcessIdentity{PID: cmd.Process.Pid, GroupID: cmd.Process.Pid}
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		// Start owns an unreaped child, so this PID cannot be reused. Check
+		// its isolated group even when reading its start timestamp failed.
+		if group, groupErr := syscall.Getpgid(cmd.Process.Pid); groupErr == nil && group == cmd.Process.Pid {
+			_ = syscall.Kill(-group, syscall.SIGKILL)
+		} else {
+			_ = cmd.Process.Kill()
+		}
 		close(e.ready)
 		_ = cmd.Wait()
 		return nil, fmt.Errorf("read OS process identity: %w", err)
@@ -103,8 +111,11 @@ func (e *execution) Cancel() error {
 	default:
 	}
 	e.cancelled = true
-	err := syscall.Kill(-e.identity.GroupID, syscall.SIGKILL)
+	err := e.signalOwnedGroup()
 	e.mu.Unlock()
+	if err != nil {
+		return err
+	}
 	<-e.done
 	if errors.Is(err, syscall.ESRCH) {
 		return nil
@@ -112,18 +123,28 @@ func (e *execution) Cancel() error {
 	return err
 }
 func (e *execution) finish() {
+	// Do not reap before retiring descendants: Wait can wait on inherited
+	// pipes, and reaping would let the group leader PID be reused.
+	exitErr := waitProcessExit(e.identity.PID)
+	e.mu.Lock()
+	stopErr := e.signalOwnedGroup()
+	e.reaped = true // Fence all later signal attempts before cmd.Wait reaps.
+	e.mu.Unlock()
 	err := e.cmd.Wait()
 	e.stdout.flush()
 	e.stderr.flush()
-	// Retire the entire group, including descendants surviving a normal leader exit.
-	_ = syscall.Kill(-e.identity.GroupID, syscall.SIGKILL)
+	if exitErr != nil || stopErr != nil {
+		err = errors.Join(err, exitErr, stopErr)
+	}
 	if e.cleanup != nil {
 		e.cleanup()
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	status, category := "completed", ""
-	if e.ctx.Err() == context.DeadlineExceeded {
+	if exitErr != nil || stopErr != nil {
+		status, category = "failed", "process_cleanup"
+	} else if e.ctx.Err() == context.DeadlineExceeded {
 		status, category = "timeout", "deadline"
 	} else if e.cancelled || e.ctx.Err() != nil {
 		status, category = "cancelled", "cancelled"
@@ -146,6 +167,30 @@ func (e *execution) finish() {
 	}
 	close(e.events)
 	close(e.done)
+}
+
+// Caller holds mu. The exec.Cmd child stays unreaped until this signal is
+// finished, preventing PID/group-number reuse between inspection and Kill.
+func (e *execution) signalOwnedGroup() error {
+	if e.reaped || e.groupSignalled {
+		return nil
+	}
+	id := e.identity
+	if id.PID <= 1 || id.GroupID != id.PID || id.StartedAt.IsZero() {
+		return errors.New("provider: unsafe process identity")
+	}
+	verified, err := processIdentityMatches(id)
+	if err != nil {
+		return err
+	}
+	if !verified {
+		return errors.New("provider: process identity mismatch")
+	}
+	if err := signalProcessGroup(id.GroupID); err != nil {
+		return err
+	}
+	e.groupSignalled = true
+	return nil
 }
 func (e *execution) emit(v agentport.Event) {
 	// Reserve a slot for the first native binding even if ordinary output floods.
@@ -170,6 +215,9 @@ func (e *execution) record(b []byte) {
 	<-e.ready
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.rejectBinding {
+		return
+	}
 	var frame struct {
 		Type           string          `json:"type"`
 		ID             string          `json:"id"`
@@ -231,9 +279,11 @@ func (e *execution) record(b []byte) {
 			_ = e.stdin.Close()
 		}
 	}
-	if native != "" && e.expectedNative != "" && native != e.expectedNative {
-		e.protocolErr = errors.New("provider resumed a different native session")
-		_ = syscall.Kill(-e.identity.GroupID, syscall.SIGKILL)
+	if native != "" && ((e.expectedNative != "" && native != e.expectedNative) || (e.bound != "" && native != e.bound)) {
+		e.protocolErr = errors.New("provider changed native session identity")
+		e.rejectBinding = true
+		e.output = ""
+		_ = e.signalOwnedGroup()
 		return
 	}
 	if native != "" && e.bound == "" {
