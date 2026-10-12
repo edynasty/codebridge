@@ -2,6 +2,8 @@
 
 **Preparation complete; deployment NOT AUTHORIZED / NOT PERFORMED. Phase 2 BLOCKED, Phase 1.6 FROZEN.** Branch `phase-2-widget-media-entry-gate`, starting HEAD `db3fa66e84f0a92102d2d25066b2cd645e8893ca`. Historical actual Web ↔ independent Mac acceptance is preserved, not rerun. No VPS/AIO packages, firewall, routes, proxy settings, services, keys or production CodeBridge daemon/Tunnel were changed. No push.
 
+**Later authorized execution:** the operator approved one VPS-only bounded test based on `3c3e312`; [actual deployment and restoration result](phase2-turn-deployment-result.md) supersedes the preparation-only status for that finished window. VPS-local/TCP protocol successes, Mac UDP failures/path limits, the rollback-script defect and full service/firewall/private-resource removal are recorded there. The original plan below remains historical evidence, not an ongoing authorization. No TURN service remains; Phase 2 is still BLOCKED.
+
 ## 1. Verified access and topology
 
 Read `/Users/tangxingpeng/IdeaProjects/me/aio/README.md`, `aio/AGENTS.md`, relevant network/VPS/SSH sections and the existing private ICE/sentinel harness. Documentation is historical context; the observations below came from current finite read-only commands. Inspection window includes `2026-10-12T08:42:03Z`.
