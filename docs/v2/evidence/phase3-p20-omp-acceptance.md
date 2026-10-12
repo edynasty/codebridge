@@ -89,7 +89,7 @@ These commands are a gated procedure, **not authorization to bypass current prer
 
 ## Next necessary operator action
 
-1. Approve a narrowly reviewed routing correction for local account 30 before any active gateway change. The existing `extra.openai_responses_mode=force_chat_completions` mechanism preserves the demonstrated supported `thinking.type=disabled` form, but is account-wide and may affect other mapped models; this investigation did not apply it. Decide the account-wide impact or a model-scoped existing account/channel binding separately. The prepared source patch prevents losing disable intent but **does not** make InferHub's observed Responses rail honor off. After an approved route change, repeat real native OMP / exact model / six-tool runner acceptance and preserve raw upstream identity/usage; no reasoning suppression or model fallback.
+1. Approve the prepared **dedicated account-30 clone with an exact singleton mapping**, plus removal of that exact mapping from accounts **28/30/36**, as specified in the routing preparation below. Do **not** apply account-wide `force_chat_completions` to account 30. The existing raw Chat rail preserves the demonstrated supported `thinking.type=disabled` form; the separate converter patch is not a substitute for routing. After an approved change and coordinated local-key rotation, repeat real native OMP / exact model / six-tool runner acceptance and preserve raw upstream identity/usage; no reasoning suppression or model fallback.
 2. Separately authorize qualified temporary Chromium runtime/signing evaluation if needed, then a fresh controlled launch with live inspection of the exact Keychain requester/item. Previous temporary authorization/prompt evidence is not reusable permission. Production prompt-free Keychain release remains separate.
 
 Until then, no full P20 PASS is possible even though native model invocation and the installed model-visible restricted tool boundary are proven.
@@ -159,10 +159,82 @@ Final CodeBridge checks: `go test ./... && go test -race ./internal/daemon/ ./in
 
 ### Approval and remaining acceptance
 
-The existing account lever `extra.openai_responses_mode=force_chat_completions` (see `internal/pkg/openai_compat/upstream_capability.go`) can use the supported protocol without changing OMP's registered model/endpoint. **It is account-wide**, so applying it to account 30 may alter other mapped models' tool/Responses behavior. Approval must name this active account/config change and its scope; use the service's account-management path with cache synchronization, not an unsynchronized direct SQL write. No such mutation was performed. A model-scoped existing account/channel arrangement also changes active routing and requires separate approval. The isolated source patch's deployment requires separate approval and does not remove this remote protocol constraint.
+The existing account lever `extra.openai_responses_mode=force_chat_completions` (see `internal/pkg/openai_compat/upstream_capability.go`) can use the supported protocol without changing OMP's registered model/endpoint. **It is account-wide.** The follow-on preparation below isolates it on a dedicated single-model clone, rather than changing account 30's other models. Use existing account-management APIs and verify scheduler projection, not direct SQL or cache writes. No active mutation was performed. Deployment of the separate converter patch requires separate approval and does not remove the remote protocol constraint.
 
 After a separately approved correction, the real native OMP request must retain exact `local/deepseek-v4.1-flash`, demonstrate the supported outgoing Chat disabled mechanism, record upstream raw identity as well as the loopback alias, emit no raw reasoning, and report zero tokens when exposed. Then the **unchanged** restricted runner must complete without guard or six-tool weakening. That full live acceptance is **BLOCKED** under this session's read-only gateway authority, not claimed PASS from a direct probe or synthetic runner. No Chromium/Keychain test may follow without its separate authorization.
 
-Secret-handling incident: the first configuration-summary tool output accidentally disclosed a local gateway API key due to an incorrect redaction call. It is not copied into committed evidence/patches; later reads kept credentials in memory and summaries sanitized. No rotation, key/database edit or authentication change was performed. The operator should decide whether to revoke/rotate that exposed local key; doing so requires separate authorization and coordinated OMP consumer update.
+Secret-handling incident: the first configuration-summary tool output accidentally disclosed a local gateway API key due to an incorrect redaction call. It is not copied into committed evidence/patches; later reads kept credentials in memory and summaries sanitized. No rotation, key/database edit or authentication change was performed. The coordinated rotation below identifies exposed key record **1** and both matching local consumers; it requires explicit approval, not another disclosure or an uncoordinated revocation.
 
 Machine-readable sanitized observations: [phase3-p20-gateway-trace.json](phase3-p20-gateway-trace.json). Phase 1.6 remains FROZEN; Phase 2 remains independently BLOCKED; ordinary-provider and native six-tool PASS remain intact. No active Sub2API/container/database/channel/account/key/config change, production daemon/Tunnel change, qualified-browser launch, ACL/TCC/signing change, push or deployment.
+
+## Routing preparation from `a05860e` — 2026-10-12
+
+**Decision: one dedicated paused clone of account 30, singleton target mapping, manual Chat mode; remove only the target mapping from 28/30/36. PREPARED, NOT APPLIED.** OMP 18.10.0 / `local/deepseek-v4.1-flash` / thinking off / exactly six callbacks remain fixed. No new routing implementation, CodeBridge runtime change, paid model request or browser launch was made in this preparation.
+
+Approval manifest with exact request bodies, mapping hashes, preconditions and rollback: [phase3-p20-routing-preparation.json](phase3-p20-routing-preparation.json). Runnable sanitized fixture/regressions: [sub2api-p20-routing-preparation.patch](sub2api-p20-routing-preparation.patch). Both source patches application-check against the inspected `77e5353` checkout without modifying it; `sub2api-thinking-disable.patch` remains a separate, unmodified converter fix.
+
+### Existing capability and current records
+
+Source inspection found **no model-scoped protocol override for these OpenAI accounts**. `shouldForwardOpenAIResponsesViaRawChatCompletions` selects account-wide mode (`openai_gateway_forward.go:1353–1374`); `openai_compat/upstream_capability.go:78–114` gives explicit `force_chat_completions` precedence over cached capability verdicts. The similarly named per-model rules apply to other provider/platform paths, not this OpenAI account.
+
+Group `model_routing` is not a safe substitute: the generic gateway treats it as priority with fallback (`gateway_scheduling.go:276–520`), while the actual OpenAI scheduler does not consume that map. Its candidate/sticky/failover checks do enforce `Account.IsModelSupported` (`account.go:848–908`, `openai_account_scheduler.go:1775–1831`). A **nonempty** exact mapping is a whitelist; an empty map would allow all models. Keep every edited map nonempty and reject wildcard/passthrough/drift during the execution preflight.
+
+Read-only Mac Postgres inspection found group **2** active/openai, model routing disabled, no fallback; channel **1** active, `restrict_models=false`, billing source `channel_mapped`, no exact target rewrite. All of 28/30/36 belong only to group 2. No channel, group or key binding needs changing for the routing correction.
+
+| Existing account | State / schedulable | Original target mapping | Mappings before → after | Protocol for other models |
+|---|---|---|---|---|
+| 28 | error / false | `deepseek-v4.1-flash` | 319 → 318 | Unchanged |
+| 30 | active / true | `combo/deepseek-v4-1-flash` | 92 → 91 | Unchanged |
+| 36 | active / true | `deepseek-v4.1-flash` | 3 → 2 | Unchanged |
+
+Group-2 accounts 11/26/32 have no target or wildcard entry. Account 28 is currently unschedulable but must lose the old candidate too, so later recovery cannot restore the wrong rail. Merely adding a prioritized clone would permit old sticky/failover candidates; removing the exact selector excludes them. The new clone maps **only** `deepseek-v4.1-flash` → `combo/deepseek-v4-1-flash`, uses `extra.openai_responses_mode=force_chat_completions`, group 2, inherited priority 50/rate multiplier 1, concurrency **1**, and disables inherited periodic billing probes. The live ID is allocated by the service; test ID `900030` is not reserved or usable as a live ID.
+
+Account-wide force-Chat on 30 was rejected: it would affect all 92 mappings and consumers. One bounded 24-hour usage snapshot saw 588 account-30 requests on local key 1/group 2, including three `glm-5.3-flash` requests; this is evidence of non-P20 impact, not an exhaustive consumer census. Traffic continued during inspection. Other model routes are unchanged by the selected plan, but all group-2 consumers of **this exact alias**, regardless of P20 role or ingress protocol, receive the corrected route. Shared upstream quota/capacity and the clone's independent concurrency/billing ledger remain operational effects.
+
+### Mutation primitive, ordering and rollback
+
+Use **`POST /api/v1/admin/accounts/30/duplicate`** with a stable Idempotency-Key. `admin_account.go:244–345` copies the upstream credential internally and creates the clone **unschedulable**, retaining group bindings; it does not require extracting or printing its key. Inspect the returned real ID privately. Then configure the paused clone using **one-ID `POST /api/v1/admin/accounts/bulk-update`** with the manifest body.
+
+Use three **separate** one-ID bulk updates for 28/30/36, each supplying its own full remaining `credentials.model_mapping`. Do not submit one shared map for all IDs. `account_repo.go:3096–3105` merges credentials at the **top level**, so replacing only `model_mapping` preserves API key/base URL and account 36's other capability metadata. A read-only SQL evaluation of the actual JSONB merge confirmed all other credentials identical, target absent, maps nonempty with the counts above. No SQL write occurred.
+
+The bulk handler (`account_handler.go:2322–2403`) does **not** schedule the OpenAI Responses capability probe that ordinary account create/update can trigger. Keep key/base URL/proxy/header override untouched; mapping-only changes also do not reset upstream billing identity. Bulk updates are not replay-protected by the duplication idempotency wrapper; retry only the same desired values under revalidated preconditions, not stale whole-record state.
+
+These are multiple administration calls, **not an atomic route cutover**. Quiesce/drain affected local consumers, serialize administration, and keep the clone paused until all three exclusions and metadata are verified. Bulk changes commit scheduler-outbox events; mapping changes and enable are **asynchronously** projected, whereas pause/error changes additionally attempt immediate snapshot synchronization (`account_repo.go:3271–3316`). Verify account snapshots and outbox consumption before enabling, and again before resuming requests. Do not flush or write Redis. Group-binding replacement is also not atomic with all bulk fields; pause protects this intermediate state.
+
+Rollback: pause the clone, verify projected pause and drain; restore only each account's original target entry into its **freshly read current** nonempty map using three separate bulk updates, preserving unrelated intervening edits; verify scheduler projection. Leave the clone paused until removal of that newly created record is approved. Original account statuses/groups/modes are never modified. Restoring the old route restores the demonstrated thinking-off failure, so P20 stays BLOCKED. Routing rollback must never reactivate the exposed key.
+
+### Coordinated local key rotation — approval required
+
+The exposed credential is local API-key record **1**, owner **user 1**, group **2**, active, name `opencode`; it is not account 30's upstream key. Privately verified exact matching consumers:
+
+- `/Users/tangxingpeng/.omp/agent/models.yml`: `providers.local.apiKey`.
+- `/Users/tangxingpeng/.config/opencode/opencode.jsonc`: `provider.local.options.apiKey`.
+
+Existing key policy has unlimited quota/rate limits (`0`), no expiry and null IP lists. The manifest preserves that policy and group/user ownership. The key string is not mutable through the supported update API. Under an authenticated **owner-user-1** session, create one replacement with **`POST /api/v1/keys`**, mandatory Idempotency-Key, generated rather than custom key; capture its key/record ID privately. API DTOs can contain raw credentials, including update responses; suppress them rather than relying on field-name redaction. Admin account credentials and gateway inference keys are not owner-session substitutes.
+
+Verify new-key authentication with unpaid `GET /v1/models`; surgically update only the two matched consumer fields, preserving file ownership/mode and unrelated content. Drain local consumers and start fresh native processes before proof. Installed OMP supports mtime-triggered offline `refreshIfStale()` and clears config-sourced keys during refresh (`model-registry.ts:657–674,924–927`); fresh processes avoid depending on a particular already-running caller refreshing. Existing in-flight admissions are not cancelled by key revocation.
+
+Then **`PUT /api/v1/keys/1` with `{"status":"inactive"}`**, using the existing cache-invalidation path; verify fresh old-key auth is refused (`401` / `API_KEY_DISABLED`) and new-key auth works. A later tombstone `DELETE` is a separate decision, not required for initial revocation. Do not restore the compromised key on rollback; keep a working replacement or fail closed and prepare another fresh key. The bounded usage/config inspection does not prove there are no other consumers: reconcile those before revocation. No live key, account or consumer file was changed.
+
+### Exercised checks and acceptance limits
+
+Isolated source archive at `77e5353` with sanitized six-account public mapping fixture:
+
+```sh
+go test -tags unit -race ./internal/service \
+  -run '^(TestP20PreparedRoute|TestAPIKeyService_InvalidateAuthCacheByKey|TestApiKeyService_Delete_(Success|OwnerMismatch)|TestAdminService_BulkUpdateAccounts_AllSuccessIDs)' \
+  -count=1 -v -timeout=120s
+```
+
+**PASS**, package 3.474 s (129.21 s command wall time including compilation). Earlier non-race route smoke also passed, package 1.681 s. Actual scheduler/forwarder behavior exercised:
+
+- All **425 distinct non-target aliases** retain their eligible account IDs, per-account mappings and protocol predicates; adjacent target spelling is refused by the singleton.
+- Existing sticky accounts 30/36 are rejected for the target in both legacy load-batch and priority/LRU selections; exclusion of the new candidate fails instead of falling back to Responses.
+- `ForwardAsChatCompletions` selects the Chat endpoint, forwards exact disabled thinking/model and six tool definitions, preserves tool-call ID/name and following tool result, and preserves both presence and absence of injected upstream reasoning. Synthetic ingress/upstream credentials are distinct; only the mapping changes. Captured upstream identity `cb/deepseek-v4.1-flash` remains separate from the emitted local alias. A fixture's zero-token counter is **not** real upstream accounting evidence.
+- Existing bulk-success and key cache/delete ownership tests pass. This does not execute live account/key mutations or prove new-key authentication.
+
+The test patch adds only isolated tests/fixture. To reproduce, archive the specified gateway source commit into an owned temporary directory, apply **only** `sub2api-p20-routing-preparation.patch` there, and run the command from `backend/`. Do not apply it or the converter patch to the active checkout/image as part of this preparation.
+
+Fresh installed-native `TestOMPBrowserInstalledNativeDispatch` and `TestOMPBrowserNativeWireEffectBoundary`: **PASS**, package 28.918 s. Native six-tool positive/forbidden dispatch and reasoning/wrong-model zero-effect guards remain intact. These use controlled model/callback responses, not a new paid completion. `go test ./... && go test -race ./internal/daemon/ ./internal/runtime/ && go vet ./... && go build ./...`: **PASS**, 22 tested packages / 13 without tests; unchanged results cached. Ordinary-provider real acceptance PASS is preserved, not newly inferred from cached results.
+
+After approval and corrected live routing/key cutover, perform one bounded real installed OMP restricted-runner smoke with a controlled six-callback peer and exact-output oracle; it must complete without weakening guards. Observe the actual supported outgoing Chat disabled form, record raw upstream protocol identity separately from the gateway alias, and require no raw reasoning plus zero reasoning tokens where exposed (explicitly record missing counters). Reuse the prior real Chat probe only as protocol/capability evidence: it does not prove this unmodified live route or physical model identity. Preserve failures; no automatic paid retries. **P20 remains BLOCKED until that integrated live proof succeeds.** Chromium/Keychain/runtime and matched benchmark still require separate authorization and execution. No push/deploy; Phase 1.6 FROZEN and Phase 2 independently BLOCKED.
