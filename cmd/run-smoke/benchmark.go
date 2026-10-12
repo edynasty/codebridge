@@ -112,6 +112,8 @@ func browserBenchmark(ctx context.Context, cfg daemon.Config, call func(string, 
 		status = "FAIL"
 	}
 	output := map[string]any{"benchmark_matched": true, "classification": "SEMANTICALLY_MATCHED", "status": status, "model": model, "browser_pid": browser.PID, "executions": report, "oracle": fixture.report(), "browser_calls": total, "historical_matched_eval_calls": 115, "a20_matched_browser_calls": 46, "matched_objectives": 7, "model_turns": nil, "model_latency": nil, "output_exposure_audit": "requires independent raw/output inspection; not inferred from success", "fixture_identity_setup": "synthetic, excluded; no human-login equivalence", "production_connectivity": false}
+	output["provider"] = cfg.ModelPolicy.BrowserExecutor.Provider
+	output["thinking"] = cfg.ModelPolicy.BrowserExecutor.Thinking
 	output["comparison"] = "fresh_two_arm_semantic_protocol_no_model_parity_or_speed_claim"
 	output["paired_with_without_delegate"] = false // One arm per invocation; pair the two fresh reports externally.
 	output["objective_protocol"] = "a20-frozen-seven-v1"

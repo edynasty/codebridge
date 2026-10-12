@@ -17,7 +17,7 @@ import (
 type delegateLifecycleProvider struct{ launched chan agentport.StartSpec }
 
 func (*delegateLifecycleProvider) Describe() agentport.Description {
-	return agentport.Description{ID: "opencode", Capabilities: agentport.Capabilities{Cancel: true, LiveEvents: true}, Autonomy: []agentport.AutonomyMode{{Name: "browser-only"}}}
+	return agentport.Description{ID: "omp", Capabilities: agentport.Capabilities{Cancel: true, LiveEvents: true}, Autonomy: []agentport.AutonomyMode{{Name: "browser-only"}}}
 }
 func (*delegateLifecycleProvider) Health(context.Context) agentport.Health {
 	return agentport.Health{Status: "ok"}
@@ -48,7 +48,7 @@ func (e *delegateLifecycleExecution) Wait() (agentport.Outcome, error) {
 func TestBrowserDelegateRunOwnedCancellationCleanup(t *testing.T) {
 	baseline, store, _, in := projectDaemonFixture(t)
 	provider := &delegateLifecycleProvider{launched: make(chan agentport.StartSpec, 1)}
-	agents, err := NewAgentRuntime(store, map[string]agentport.Provider{"opencode": provider}, 1)
+	agents, err := NewAgentRuntime(store, map[string]agentport.Provider{"omp": provider}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

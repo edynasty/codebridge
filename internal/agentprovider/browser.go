@@ -24,12 +24,19 @@ var browserTools = []string{"browser_observe", "browser_act", "browser_navigate"
 // BrowserTools returns the exact callback surface; it grants no authority itself.
 func BrowserTools() []string { return append([]string(nil), browserTools...) }
 func validateBrowserSpec(s agentport.StartSpec) error {
-	if s.Role != "browser_executor" || s.Autonomy != "browser-only" {
-		return errors.New("browser-only requires browser_executor role")
-	}
 	modelProvider, model, named := strings.Cut(s.Model, "/")
 	if !named || (modelProvider != "ark-coding-plan" && modelProvider != "ark") || model == "" || len(model) > 128 || strings.ContainsAny(model, "/\\ \t\r\n\x00") || s.Thinking != "off" {
 		return errors.New("browser_executor requires configured Ark model and thinking off")
+	}
+	return validateBrowserBoundary(s)
+}
+
+func validateBrowserBoundary(s agentport.StartSpec) error {
+	if s.Role != "browser_executor" || s.Autonomy != "browser-only" {
+		return errors.New("browser-only requires browser_executor role")
+	}
+	if s.Thinking != "off" {
+		return errors.New("browser_executor requires thinking off")
 	}
 	if len(s.Tools) != len(browserTools) {
 		return errors.New("exact browser tool allowlist required")

@@ -54,7 +54,7 @@ func delegateFixture(t *testing.T) (*Daemon, *runtimeStoreAdapter, AgentStartSpe
 		t.Fatal(err)
 	}
 	d.cfg.ModelPolicy.BrowserExecutor = BrowserExecutorPolicy{Enabled: true, ShimExecutable: executable}
-	run := AgentRunRecord{ID: "run_delegate", SessionID: in.SessionID, ProjectID: in.ProjectID, Provider: "opencode", Model: "ark-coding-plan/deepseek-v4.1-flash", Role: "browser_executor", Autonomy: "browser-only", Status: "running", Deadline: time.Now().Add(time.Minute)}
+	run := AgentRunRecord{ID: "run_delegate", SessionID: in.SessionID, ProjectID: in.ProjectID, Provider: "omp", Model: "local/deepseek-v4.1-flash", Role: "browser_executor", Autonomy: "browser-only", Status: "running", Deadline: time.Now().Add(time.Minute)}
 	d.cfg.Agents = &delegateTestAgents{projectTestAgents: &projectTestAgents{runs: map[string]AgentRunRecord{run.ID: run}}, store: store.store}
 	if err := store.store.Update(func(tx *runtime.Tx) error {
 		return tx.PutRun(runtime.Run{ID: run.ID, SessionID: run.SessionID, ProjectID: run.ProjectID, Kind: runtime.RunAgent, Provider: run.Provider, Model: run.Model, Role: run.Role, Autonomy: run.Autonomy, Status: runtime.RunRunning, CreatedAt: time.Now(), StartedAt: time.Now()})
@@ -105,8 +105,8 @@ func TestBrowserDelegateAdmissionAttenuation(t *testing.T) {
 		{"profile", func(s *AgentStartSpec) { s.ProfileID = "bpr_00000000000000000000000000000000" }},
 		{"browser", func(s *AgentStartSpec) { s.BrowserSessionID = "bws_other" }},
 		{"secret", func(s *AgentStartSpec) { s.CredentialIDs = []string{"sec_00000000000000000000000000000000"} }},
-		{"model", func(s *AgentStartSpec) { s.Model = "ark-coding-plan/other" }},
-		{"provider", func(s *AgentStartSpec) { s.Provider = "omp" }},
+		{"model", func(s *AgentStartSpec) { s.Model = "local/other" }},
+		{"provider", func(s *AgentStartSpec) { s.Provider = "opencode" }},
 		{"thinking", func(s *AgentStartSpec) { s.Thinking = "high" }},
 		{"wall", func(s *AgentStartSpec) { s.TimeoutSeconds = 121 }},
 		{"task", func(s *AgentStartSpec) { s.Task = strings.Repeat("x", 4097) }},
@@ -217,5 +217,34 @@ func TestBrowserDelegateRejectsOnceInheritance(t *testing.T) {
 	spec.Site = site
 	if err := d.prepareAgentStart(CallerLocalMCP, &spec); err == nil {
 		t.Fatal("once browse authority inherited")
+	}
+}
+
+func TestBrowserDelegateOperatorBindingCannotFallback(t *testing.T) {
+	d, _, original, _ := delegateFixture(t)
+	for _, change := range []func(*BrowserExecutorPolicy){
+		func(p *BrowserExecutorPolicy) { p.Model = "local/other" },
+		func(p *BrowserExecutorPolicy) { p.Provider = "codex" },
+		func(p *BrowserExecutorPolicy) { p.Thinking = "low" },
+	} {
+		policy := d.cfg.ModelPolicy.BrowserExecutor
+		change(&policy)
+		d.cfg.ModelPolicy.BrowserExecutor = policy
+		spec := original
+		if err := d.prepareAgentStart(CallerLocalMCP, &spec); err == nil {
+			t.Fatal("unsafe operator binding admitted")
+		}
+		d.cfg.ModelPolicy.BrowserExecutor = BrowserExecutorPolicy{Enabled: true, ShimExecutable: policy.ShimExecutable}
+	}
+	// Explicit legacy selection remains usable, but cannot inherit OMP's model.
+	d.cfg.ModelPolicy.BrowserExecutor.Provider = "opencode"
+	d.cfg.ModelPolicy.BrowserExecutor.Model = "ark-coding-plan/deepseek-v4.1-flash"
+	spec := original
+	spec.Provider, spec.Model = "", ""
+	if err := d.prepareAgentStart(CallerLocalMCP, &spec); err != nil {
+		t.Fatal(err)
+	}
+	if spec.Provider != "opencode" || spec.Model != "ark-coding-plan/deepseek-v4.1-flash" || spec.Thinking != "off" || spec.Autonomy != "browser-only" {
+		t.Fatal("explicit legacy binding lost")
 	}
 }

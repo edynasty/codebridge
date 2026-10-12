@@ -44,6 +44,27 @@ package agentprovider
 // callback attenuation remains required; it is not implemented in this package.
 // Changes to same-uid native configuration are not a hostile-user boundary.
 //
+// OMP browser-only uses the inspected installed 18.10.0 native SDK, not the CLI
+// --no-tools flag. The exact local/deepseek-v4.1-flash model is resolved from
+// native model configuration without fuzzy selection; thinking off serializes
+// explicit disabled thinking. Isolated settings, HOME, agentDir and empty root
+// suppress discovery, memory, rules, plugins, extensions, advisors and titles.
+// Native restrictToolNames plus allowRestrictedCustomTools admits only the six
+// explicit Run callback proxies; ambient MCP is disabled. Both callback discovery
+// and effective registered/enabled/active tools must be exactly BrowserTools()
+// before RPC get_state can bind or a prompt can dispatch. Unsupported SDK/source
+// layouts fail closed. Ordinary OMP history/resume is unchanged; browser resume
+// is rejected rather than restoring ordinary project/Main-Agent history. All
+// restricted native session artifacts are private and removed at Run teardown.
+// Final wire model/off/tool definitions are checked per request; wrong returned
+// model identity or reasoning aborts and fences all subsequent callback effects.
+// Callback decisions are released only after complete response verification.
+// Current local gateway thinking-off acceptance fails; request serialization
+// and restricted registry proof do not establish full P20/browser acceptance.
+// The embedded runner's selfTest configuration injects simulated model calls
+// into the installed native agent loop to exercise denied-tool dispatch; it is
+// not selected-model or upstream-response evidence.
+//
 // Live records are capped at 1 MiB, final output at 256 KiB and delivery at 256
 // events. Ordinary events may be dropped under backpressure; a slot is reserved
 // for the first native session binding. Output parsing continues while delivery

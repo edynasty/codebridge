@@ -146,7 +146,7 @@ func browserAcceptance(ctx context.Context, cfg daemon.Config, call func(string,
 	if callbackEvents < 2 {
 		return fmt.Errorf("missing actual authorized browser call evidence: %d", callbackEvents)
 	}
-	return json.NewEncoder(acceptanceWriter).Encode(map[string]any{"provider": "opencode", "model": model, "isolated": true, "browser_executor": true, "acceptance_pid": os.Getpid(), "acceptance_ppid": os.Getppid(), "browser_pid": browser.PID, "run_id": final.Run.ID, "provider_session_id": final.Run.ProviderSessionID, "status": final.Run.Status, "output": final.Output, "independent_business_post": completed.Load(), "journal_cursor": cursor, "callback_events": callbackEvents, "wall_seconds": time.Since(began).Seconds(), "benchmark_matched": false})
+	return json.NewEncoder(acceptanceWriter).Encode(map[string]any{"provider": cfg.ModelPolicy.BrowserExecutor.Provider, "model": model, "isolated": true, "browser_executor": true, "acceptance_pid": os.Getpid(), "acceptance_ppid": os.Getppid(), "browser_pid": browser.PID, "run_id": final.Run.ID, "provider_session_id": final.Run.ProviderSessionID, "status": final.Run.Status, "output": final.Output, "independent_business_post": completed.Load(), "journal_cursor": cursor, "callback_events": callbackEvents, "wall_seconds": time.Since(began).Seconds(), "benchmark_matched": false})
 }
 
 // Approval is limited to this command's disposable fixture and local acceptance.

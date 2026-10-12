@@ -33,10 +33,10 @@ type BrowserExecutorPolicy struct {
 
 func (p BrowserExecutorPolicy) effective() BrowserExecutorPolicy {
 	if p.Provider == "" {
-		p.Provider = "opencode"
+		p.Provider = "omp"
 	}
 	if p.Model == "" {
-		p.Model = "ark-coding-plan/deepseek-v4.1-flash"
+		p.Model = "local/deepseek-v4.1-flash"
 	}
 	if p.Thinking == "" {
 		p.Thinking = "off"
@@ -48,6 +48,10 @@ func (p BrowserExecutorPolicy) effective() BrowserExecutorPolicy {
 		p.MaxWallSeconds = 120
 	}
 	return p
+}
+
+func (p BrowserExecutorPolicy) validBinding() bool {
+	return p.Thinking == "off" && (p.Provider == "omp" && p.Model == "local/deepseek-v4.1-flash" || p.Provider == "opencode" && p.Model != "")
 }
 
 type browserDelegateScope struct {
@@ -80,7 +84,7 @@ func (d *Daemon) prepareBrowserDelegate(class CallerClass, s *AgentStartSpec) er
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
 		return errors.New("unavailable: browser_shim_unavailable")
 	}
-	if p.Provider != "opencode" || p.Thinking != "off" {
+	if !p.validBinding() {
 		return errors.New("unsupported: browser_model_policy")
 	}
 	if (s.Provider != "" && s.Provider != p.Provider) || (s.Model != "" && s.Model != p.Model) || (s.Thinking != "" && s.Thinking != p.Thinking) || (s.Autonomy != "" && s.Autonomy != "browser-only") {

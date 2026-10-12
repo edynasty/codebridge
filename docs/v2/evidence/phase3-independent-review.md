@@ -8,6 +8,8 @@ The reviewed commit was not acceptance-complete: ten implementation defects repr
 
 Provider restrictions, descriptor checks and process groups are not OS isolation. No new sandbox, native approval router, process reattachment or orchestration architecture was introduced.
 
+**Current P20 operator selection supersedes the historical Ark gate below:** OMP / `local/deepseek-v4.1-flash` / thinking off. See [OMP retarget acceptance](phase3-p20-omp-acceptance.md): native exact-model invocation and installed restricted dispatch are proven; effective thinking-off fails, and actual browser/Keychain and benchmark gates remain BLOCKED. No Ark renewal or OpenCode executor qualification is required. Historical ordinary-provider PASS and closure measurements below remain unchanged.
+
 ## Confirmed findings
 
 All before-results below were observed against the isolated reviewed commit, not inferred from source. All fixes are in `abdfb70`.

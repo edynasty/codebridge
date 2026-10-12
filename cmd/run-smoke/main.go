@@ -93,11 +93,11 @@ func smoke() error {
 		return fmt.Errorf("matched benchmark requires an explicit qualified browser")
 	}
 	if *browserBinary != "" {
-		if *provider != "opencode" || *model == "" || *browserShim == "" || *restart {
-			return fmt.Errorf("browser acceptance requires opencode, explicit model/shim and no restart flag")
+		if (*provider != "omp" && *provider != "opencode") || *model == "" || *browserShim == "" || *restart || *thinking != "off" {
+			return fmt.Errorf("browser acceptance requires omp or opencode, explicit model/shim, thinking off and no restart flag")
 		}
 		cfg.BrowserBinary = *browserBinary
-		cfg.ModelPolicy.BrowserExecutor = daemon.BrowserExecutorPolicy{Enabled: true, ShimExecutable: *browserShim, Model: *model, MaxWallSeconds: *timeout}
+		cfg.ModelPolicy.BrowserExecutor = daemon.BrowserExecutorPolicy{Enabled: true, ShimExecutable: *browserShim, Provider: *provider, Model: *model, Thinking: *thinking, MaxWallSeconds: *timeout}
 	}
 	s, err := runtime.Open(cfg.RuntimeDB)
 	if err != nil {

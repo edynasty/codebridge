@@ -52,8 +52,8 @@ func (p *Provider) Describe() agentport.Description {
 	if p.id == "codex" {
 		modes = []agentport.AutonomyMode{{Name: "read-only", Ceiling: "read-only", Description: "Codex exec sandbox_mode=read-only; approval_policy=never"}, {Name: "workspace-write", Ceiling: "workspace-write", Description: "Codex exec sandbox_mode=workspace-write; approval_policy=never"}, {Name: "host-full", Ceiling: "host-full", Description: "Codex exec sandbox_mode=danger-full-access; approval_policy=never"}}
 	}
-	if p.id == "opencode" {
-		modes = append(modes, agentport.AutonomyMode{Name: "browser-only", Ceiling: "browser-only", Description: "Verified native deny-all/exact callback allowlist in isolated config/root; provider-side restriction, NOT an OS sandbox"})
+	if p.id == "opencode" || p.id == "omp" {
+		modes = append(modes, agentport.AutonomyMode{Name: "browser-only", Ceiling: "browser-only", Description: "Verified native exact callback registry in isolated config/root; provider-side restriction, NOT an OS sandbox"})
 	}
 	return agentport.Description{ID: p.id, ContractVersion: "v1", Capabilities: agentport.Capabilities{Resume: true, History: true, LiveEvents: true, Cancel: true}, Autonomy: modes}
 }
@@ -81,9 +81,13 @@ func (p *Provider) args(s agentport.StartSpec) ([]string, error) {
 	if !filepath.IsAbs(s.Root) {
 		return nil, errors.New("absolute project root required")
 	}
-	browser := p.id == "opencode" && s.Autonomy == "browser-only"
+	browser := (p.id == "opencode" || p.id == "omp") && s.Autonomy == "browser-only"
 	if browser {
-		if err := validateBrowserSpec(s); err != nil {
+		validate := validateBrowserSpec
+		if p.id == "omp" {
+			validate = validateOMPBrowserSpec
+		}
+		if err := validate(s); err != nil {
 			return nil, err
 		}
 	} else {
@@ -107,8 +111,8 @@ func (p *Provider) args(s agentport.StartSpec) ([]string, error) {
 	var a []string
 	switch p.id {
 	case "omp":
-		if s.Autonomy != "host-full" {
-			return nil, errors.New("OMP supports host-full only")
+		if s.Autonomy != "host-full" && !browser {
+			return nil, errors.New("OMP supports host-full or restricted browser-only")
 		}
 		a = []string{"--mode", "rpc", "--no-ui", "--cwd", s.Root, "--auto-approve", "--allow-home", "--no-title"}
 		if s.Session != nil {
@@ -188,6 +192,12 @@ func (p *Provider) Start(ctx context.Context, s agentport.StartSpec) (agentport.
 	var cleanup func()
 	if p.id == "opencode" && s.Autonomy == "browser-only" {
 		cmd.Env, cleanup, err = p.prepareBrowser(ctx, s, cmd.Env)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if p.id == "omp" && s.Autonomy == "browser-only" {
+		cmd, cleanup, err = p.prepareOMPBrowser(ctx, s, cmd.Env)
 		if err != nil {
 			return nil, err
 		}
