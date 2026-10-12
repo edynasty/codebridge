@@ -29,38 +29,7 @@ func browserAcceptance(ctx context.Context, cfg daemon.Config, call func(string,
 		fmt.Fprint(w, `<!doctype html><html><body><h1>Isolated Phase 3 acceptance</h1><form action="/complete" method="post"><button type="submit">Complete isolated task</button></form></body></html>`)
 	}))
 	defer fixture.Close()
-	approvedCall := func(name string, args map[string]any) (daemon.MCPProbeResult, error) {
-		result, err := call(name, args)
-		if err != nil || !result.IsError {
-			return result, err
-		}
-		var meta struct {
-			Approval struct {
-				ID    string `json:"approval_id"`
-				Token string `json:"token"`
-			} `json:"codebridge/approval"`
-		}
-		if json.Unmarshal(result.Meta, &meta) != nil || meta.Approval.Token == "" {
-			return result, fmt.Errorf("%s refused: %s", name, result.Structured)
-		}
-		decision, err := call("approval_decide", map[string]any{"approval_id": meta.Approval.ID, "token": meta.Approval.Token, "decision": "allow", "scope": "session"})
-		if err != nil {
-			return result, err
-		}
-		if decision.IsError {
-			return result, fmt.Errorf("local acceptance approval refused: %s", decision.Structured)
-		}
-		if name == "browser_start" {
-			var staged struct {
-				ProfileID string `json:"profile_id"`
-			}
-			if json.Unmarshal(result.Structured, &staged) != nil || staged.ProfileID == "" {
-				return result, fmt.Errorf("missing staged profile: %s", result.Structured)
-			}
-			args["profile_id"] = staged.ProfileID
-		}
-		return call(name, args)
-	}
+	approvedCall := acceptanceApprover(call)
 	opened, err := approvedCall("browser_start", map[string]any{"session_id": "ses_smoke"})
 	if err != nil {
 		return err
@@ -178,4 +147,40 @@ func browserAcceptance(ctx context.Context, cfg daemon.Config, call func(string,
 		return fmt.Errorf("missing actual authorized browser call evidence: %d", callbackEvents)
 	}
 	return json.NewEncoder(acceptanceWriter).Encode(map[string]any{"provider": "opencode", "model": model, "isolated": true, "browser_executor": true, "acceptance_pid": os.Getpid(), "acceptance_ppid": os.Getppid(), "browser_pid": browser.PID, "run_id": final.Run.ID, "provider_session_id": final.Run.ProviderSessionID, "status": final.Run.Status, "output": final.Output, "independent_business_post": completed.Load(), "journal_cursor": cursor, "callback_events": callbackEvents, "wall_seconds": time.Since(began).Seconds(), "benchmark_matched": false})
+}
+
+// Approval is limited to this command's disposable fixture and local acceptance.
+func acceptanceApprover(call func(string, map[string]any) (daemon.MCPProbeResult, error)) func(string, map[string]any) (daemon.MCPProbeResult, error) {
+	return func(name string, args map[string]any) (daemon.MCPProbeResult, error) {
+		result, err := call(name, args)
+		if err != nil || !result.IsError {
+			return result, err
+		}
+		var meta struct {
+			Approval struct {
+				ID    string `json:"approval_id"`
+				Token string `json:"token"`
+			} `json:"codebridge/approval"`
+		}
+		if json.Unmarshal(result.Meta, &meta) != nil || meta.Approval.Token == "" {
+			return result, fmt.Errorf("%s refused: %s", name, result.Structured)
+		}
+		decision, err := call("approval_decide", map[string]any{"approval_id": meta.Approval.ID, "token": meta.Approval.Token, "decision": "allow", "scope": "session"})
+		if err != nil {
+			return result, err
+		}
+		if decision.IsError {
+			return result, fmt.Errorf("local acceptance approval refused: %s", decision.Structured)
+		}
+		if name == "browser_start" {
+			var staged struct {
+				ProfileID string `json:"profile_id"`
+			}
+			if json.Unmarshal(result.Structured, &staged) != nil || staged.ProfileID == "" {
+				return result, fmt.Errorf("missing staged profile: %s", result.Structured)
+			}
+			args["profile_id"] = staged.ProfileID
+		}
+		return call(name, args)
+	}
 }

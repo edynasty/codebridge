@@ -23,7 +23,7 @@ func main() {
 	err := smoke()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		if acceptanceConn != nil {
+		if acceptanceConn != nil && !acceptanceReported {
 			_ = json.NewEncoder(acceptanceConn).Encode(map[string]string{"error": err.Error()})
 		}
 	}
@@ -44,11 +44,20 @@ func smoke() error {
 	restart := flag.Bool("restart-between-runs", false, "restart the isolated daemon before native continuation")
 	browserBinary := flag.String("browser-binary", "", "operator-owned qualified browser for a real browser_executor acceptance Run")
 	browserShim := flag.String("browser-shim", "", "isolated codebridged executable for the browser-only MCP shim")
+	matchedBenchmark := flag.Bool("browser-matched-benchmark", false, "explicitly authorized seven-objective B15.5/A20 fixture benchmark through real browser_executor Runs")
+	browserBaseline := flag.Bool("browser-baseline", false, "WITHOUT-delegate scripted direct caller arm; requires -browser-matched-benchmark, not a model-parity or speed claim")
+	authorizeBrowser := flag.Bool("authorize-real-browser", false, "operator authorization to launch the qualified browser after inspecting its Keychain request")
 	launchd := flag.Bool("launchd", false, "run acceptance in a separate temporary launchd-owned process, retaining the TCC guard")
 	resultSocket := flag.String("result-socket", "", "internal owned acceptance completion socket")
 	home := flag.String("acceptance-home", "", "internal provider HOME preservation")
 	path := flag.String("acceptance-path", "", "internal provider PATH preservation")
 	flag.Parse()
+	if *browserBaseline && !*matchedBenchmark {
+		return fmt.Errorf("-browser-baseline requires -browser-matched-benchmark")
+	}
+	if (*browserBinary != "" || *matchedBenchmark) && !*authorizeBrowser {
+		return fmt.Errorf("real browser execution requires explicit -authorize-real-browser; no browser has been launched")
+	}
 	if *launchd {
 		return launchdAcceptance()
 	}
@@ -80,6 +89,9 @@ func smoke() error {
 	cfg.Tunnel.TokenFile = filepath.Join(cfg.RunDir, "token")
 	cfg.Tunnel.HealthSocket = filepath.Join(cfg.RunDir, "tunnel.sock")
 	cfg.AgentAutonomyCeiling = *autonomy
+	if *matchedBenchmark && *browserBinary == "" {
+		return fmt.Errorf("matched benchmark requires an explicit qualified browser")
+	}
 	if *browserBinary != "" {
 		if *provider != "opencode" || *model == "" || *browserShim == "" || *restart {
 			return fmt.Errorf("browser acceptance requires opencode, explicit model/shim and no restart flag")
@@ -129,6 +141,10 @@ func smoke() error {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	if *matchedBenchmark {
+		cancel()
+		ctx, cancel = context.WithTimeout(context.Background(), 25*time.Minute)
+	}
 	defer cancel()
 	done := make(chan error, 1)
 	instanceCtx, stopInstance := context.WithCancel(ctx)
@@ -141,6 +157,9 @@ func smoke() error {
 		return daemon.ProbeMCP(ctx, cfg.MCPSocket, d.Token(), name, args)
 	}
 	if *browserBinary != "" {
+		if *matchedBenchmark {
+			return browserBenchmark(ctx, cfg, call, *model, *timeout, *browserBaseline)
+		}
 		return browserAcceptance(ctx, cfg, call, *model, *timeout)
 	}
 	previous := ""
