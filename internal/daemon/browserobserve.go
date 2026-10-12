@@ -217,7 +217,7 @@ func (d *Daemon) observeBrowser(ctx context.Context, browserSessionID, sessionID
 	}
 	// Operation lane (design §6): no two interaction operations admit or
 	// mutate this page concurrently.
-	if cerr := d.browserLane(browserSessionID, open); cerr != nil {
+	if cerr := d.browserLane(ctx, browserSessionID, open); cerr != nil {
 		return nil, cerr
 	}
 	defer open.opMu.Unlock()

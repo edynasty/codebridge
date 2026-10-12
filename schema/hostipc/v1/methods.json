@@ -157,7 +157,8 @@
       "request": "runtime.json#/$defs/commandParams",
       "result": "runtime.json#/$defs/commandResult",
       "phase0": "unsupported",
-      "note": "Frozen contract; Phase 0 registers no handler and does not fake a no-op command."
+      "phase3": "implemented",
+      "note": "Signed local_ui only: typed project_register, session_open and explicit read-only import_v1. Requires negotiated runtime capability and live signature re-verification; no shell or model-callable permission grant."
     },
     {
       "name": "approval.decision",

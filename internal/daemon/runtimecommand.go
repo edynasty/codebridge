@@ -1,0 +1,100 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"github.com/edynasty/codebridge/internal/hostipc"
+)
+
+type projectRegisterInput struct {
+	ProjectID      string             `json:"project_id,omitempty"`
+	Name           string             `json:"name"`
+	Roots          []projectRootInput `json:"roots"`
+	SensitivePaths []string           `json:"sensitive_paths,omitempty"`
+}
+type projectRootInput struct {
+	Path     string `json:"path"`
+	Writable bool   `json:"writable"`
+}
+type sessionOpenInput struct {
+	SessionID   string `json:"session_id,omitempty"`
+	ProjectID   string `json:"project_id"`
+	Title       string `json:"title,omitempty"`
+	CallerClass string `json:"caller_class"`
+}
+type v1ImportInput struct {
+	Source    string `json:"source"`
+	ProjectID string `json:"project_id"`
+	Workspace string `json:"workspace"`
+}
+type runtimeCommandInput struct {
+	Command string          `json:"command"`
+	Args    json.RawMessage `json:"args"`
+}
+type runtimeCommandOutput struct {
+	Command string `json:"command"`
+	OK      bool   `json:"ok"`
+	Detail  any    `json:"detail,omitempty"`
+}
+type runtimeSetupStore interface {
+	RegisterRuntimeProject(context.Context, projectRegisterInput) (map[string]any, error)
+	OpenRuntimeSession(context.Context, sessionOpenInput) (map[string]any, error)
+	ImportRuntimeV1(context.Context, v1ImportInput, func(string) string) (map[string]any, error)
+}
+
+// runtime.command stays on the frozen app-only method: new typed commands
+// register Project/Session and explicitly import V1 history. No shell, model
+// permission grant, credential migration or caller-supplied executable exists.
+func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, params json.RawMessage) (any, *hostipc.Error) {
+	if c == nil || c.Role() != hostipc.RoleApp || !c.SignatureVerified() || !connHasCapability(c, hostipc.CapRuntime) {
+		return nil, hostipc.NewError(hostipc.CodeRoleForbidden, "runtime_command_app_only", "runtime.command requires the signed local UI and runtime capability")
+	}
+	if err := d.verifyAppPeer(c.Peer().PID); err != nil {
+		return nil, hostipc.NewError(hostipc.CodeUnauthorizedPeer, "runtime_command_signature_invalid", "the live peer no longer satisfies the designated requirement")
+	}
+	store, ok := d.cfg.Store.(runtimeSetupStore)
+	if !ok {
+		return nil, hostipc.NewError(hostipc.CodeUnsupported, "runtime_setup_unwired", "the durable runtime store is not wired")
+	}
+	var in runtimeCommandInput
+	if perr := hostipc.DecodeParams(params, &in); perr != nil {
+		return nil, perr
+	}
+	out := runtimeCommandOutput{Command: in.Command, OK: true}
+	var err error
+	switch in.Command {
+	case "ping":
+		out.Detail = map[string]string{"status": "ok"}
+	case "status":
+		out.Detail, err = d.cfg.Store.Stats()
+	case "project_register":
+		var args projectRegisterInput
+		if err = json.Unmarshal(in.Args, &args); err == nil {
+			d.agentAdmission.Lock()
+			out.Detail, err = store.RegisterRuntimeProject(ctx, args)
+			d.agentAdmission.Unlock()
+		}
+	case "session_open":
+		var args sessionOpenInput
+		if err = json.Unmarshal(in.Args, &args); err == nil {
+			d.agentAdmission.Lock()
+			out.Detail, err = store.OpenRuntimeSession(ctx, args)
+			d.agentAdmission.Unlock()
+		}
+	case "import_v1":
+		var args v1ImportInput
+		if err = json.Unmarshal(in.Args, &args); err == nil {
+			d.agentAdmission.Lock()
+			out.Detail, err = store.ImportRuntimeV1(ctx, args, d.redactor.redact)
+			d.agentAdmission.Unlock()
+		}
+	default:
+		err = errors.New("unsupported runtime command")
+	}
+	if err != nil {
+		return nil, hostipc.NewError(hostipc.CodeInvalidParams, "runtime_command_refused", "the typed runtime command could not be applied")
+	}
+	return out, nil
+}

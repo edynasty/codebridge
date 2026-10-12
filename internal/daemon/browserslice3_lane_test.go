@@ -484,7 +484,7 @@ func TestSlice3AuthDeclarationFailClosed(t *testing.T) {
 	fs.failState = true
 	fs.mu.Unlock()
 
-	_, cerr := d.browserAuthRequiredCaller(bws, "ses_auth2", page)
+	_, cerr := d.browserAuthRequiredCaller(context.Background(), bws, "ses_auth2", page)
 	if cerr == nil || cerr.Reason != "journal_unavailable" {
 		t.Fatalf("want journal_unavailable, got %+v", cerr)
 	}

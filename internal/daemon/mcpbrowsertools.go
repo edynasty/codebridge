@@ -358,11 +358,11 @@ func (d *Daemon) registerBrowserAuthRequired(s *mcp.Server, _ CallerClass) {
 		Description: "Declare that the page needs local human login (reason must be caller_declared). The browser session moves to auth_required: observe/act/navigate are refused until local login resolves it, while browser_status and browser_stop stay available. Returns safe status with a journal cursor, never page content.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(false)},
 	}
-	mcp.AddTool(s, tool, func(_ context.Context, _ *mcp.CallToolRequest, in browserAuthRequiredInput) (*mcp.CallToolResult, browserSessionOutput, error) {
+	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in browserAuthRequiredInput) (*mcp.CallToolResult, browserSessionOutput, error) {
 		if strings.TrimSpace(in.Reason) != "caller_declared" {
 			return toolErrorResult[browserSessionOutput](browserErr("invalid_state", "invalid_params", "reason must be caller_declared"))
 		}
-		out, cerr := d.browserAuthRequiredCaller(strings.TrimSpace(in.BrowserSessionID), strings.TrimSpace(in.SessionID), strings.TrimSpace(in.PageID))
+		out, cerr := d.browserAuthRequiredCaller(ctx, strings.TrimSpace(in.BrowserSessionID), strings.TrimSpace(in.SessionID), strings.TrimSpace(in.PageID))
 		if cerr != nil {
 			return toolErrorResult[browserSessionOutput](cerr)
 		}

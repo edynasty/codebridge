@@ -164,6 +164,20 @@ type browserGrantAdmission struct {
 //
 // The check never launches an engine and never creates durable state.
 func (d *Daemon) admitBrowserGrant(sessionID, profileID, site string, ephemeral bool, consume bool) browserGrantAdmission {
+	if lease := d.delegateForProfile(sessionID, profileID); lease != nil {
+		if site != lease.scope.Site || !d.browserDelegateLive(lease) {
+			return browserGrantAdmission{}
+		}
+		selector, err := encodeBrowserSelector(profileID, site)
+		if err != nil {
+			return browserGrantAdmission{}
+		}
+		grants := d.delegateGrants(sessionID, lease.run.ProjectID, verbBrowserBrowse, selector)
+		if len(grants) == 0 {
+			return browserGrantAdmission{}
+		}
+		return browserGrantAdmission{granted: true, consumed: &grants[0]}
+	}
 	store := browserBrokerStore(d.cfg.Store)
 	if store == nil {
 		return browserGrantAdmission{err: browserErr("unavailable", "browser_store_unwired", "the durable runtime store is not wired")}

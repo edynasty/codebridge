@@ -183,6 +183,10 @@ func (d *Daemon) requireExactOriginChain(ctx context.Context, open *browserSessi
 // and, when absent, creates the pending approval a LOCAL human decides. The
 // journaled summary names the credential id only — never the label.
 func (d *Daemon) secretReadGate(store BrowserBrokerStore, open *browserSessionOpen, credentialID string) *browserError {
+	if lease := d.delegateForProfile(open.sessionID, open.profileID); lease != nil {
+		_, cerr := d.delegateSecretGrant(lease, credentialID)
+		return cerr
+	}
 	projectID, err := store.SessionProject(open.sessionID)
 	if err != nil {
 		return browserErr("unavailable", "internal", "the session project could not be resolved")
@@ -213,6 +217,9 @@ func (d *Daemon) secretReadGate(store BrowserBrokerStore, open *browserSessionOp
 // the admission: a once grant is already consumed and must not be required
 // to still be live at the effect boundary.
 func (d *Daemon) consumeSecretRead(store BrowserBrokerStore, open *browserSessionOpen, credentialID string) (*GrantRecord, *browserError) {
+	if lease := d.delegateForProfile(open.sessionID, open.profileID); lease != nil {
+		return d.delegateSecretGrant(lease, credentialID)
+	}
 	projectID, err := store.SessionProject(open.sessionID)
 	if err != nil {
 		return nil, browserErr("unavailable", "internal", "the session project could not be resolved")
@@ -338,6 +345,11 @@ func (d *Daemon) dispatchSecureFill(ctx context.Context, store BrowserBrokerStor
 // engine's beforeEffect hook, after every earlier recheck and immediately
 // before journal started and the possible write.
 func (d *Daemon) recheckSecureFillBoundary(cs CredentialStore, store BrowserBrokerStore, open *browserSessionOpen, plan *secureFillPlan, consumed *GrantRecord) error {
+	if lease := d.delegateForProfile(open.sessionID, open.profileID); lease != nil {
+		if _, cerr := d.delegateSecretGrant(lease, plan.credentialID); cerr != nil {
+			return errSecretRevoked
+		}
+	}
 	again, err := cs.GetCredential(plan.credentialID)
 	if err != nil || again.Lifecycle != "ready" || again.Revision != plan.revision || again.Origin != plan.origin {
 		return errEngineStaleNode

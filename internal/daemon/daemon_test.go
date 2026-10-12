@@ -475,11 +475,6 @@ func TestRuntimeStoreWiring(t *testing.T) {
 	if !ok || !out.StoreWired || out.SchemaVersion == 0 {
 		t.Fatalf("runtime.health = %#v", res)
 	}
-	// runtime.command is deliberately NOT implemented in Phase 0: no handler is
-	// registered, so the method answers unsupported instead of faking a no-op.
-	if registered, _ := d.hostSrv.HasHandler(hostipc.MethodRuntimeCommand); registered {
-		t.Fatal("runtime.command must not be registered in Phase 0")
-	}
 	if registered, _ := d.hostSrv.HasHandler(hostipc.MethodRuntimeHealth); !registered {
 		t.Fatal("runtime.health must be served once a store is wired")
 	}

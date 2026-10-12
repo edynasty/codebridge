@@ -89,7 +89,7 @@ var methodTable = []MethodSpec{
 	{Name: MethodPrepareRestart, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: false},
 	{Name: MethodRuntimeHealth, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: false},
 	{Name: MethodRuntimeEvents, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: false},
-	{Name: MethodRuntimeCommand, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: false},
+	{Name: MethodRuntimeCommand, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodApprovalDecision, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodComputerState, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: false},
 

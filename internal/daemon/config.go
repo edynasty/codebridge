@@ -138,6 +138,16 @@ type Config struct {
 	// nil leaves runtime.* answering unsupported.
 	Store Store
 
+	// Agents is the injected Run domain port; the composition root owns provider selection.
+	Agents AgentRuntime
+	// AgentAutonomyCeiling bounds every MCP start independently of Policy grants.
+	AgentAutonomyCeiling string
+	AgentOMPBinary       string
+	AgentCodexBinary     string
+	AgentOpenCodeBinary  string
+	// ModelPolicy is operator configuration, never a model-controlled input.
+	ModelPolicy ModelPolicy
+
 	// Secrets overrides the platform secret backend (design §7). Production
 	// leaves it nil: the daemon builds the macOS Keychain backend lazily from
 	// the store install id. Tests inject a deterministic in-memory backend.
@@ -227,6 +237,7 @@ func DefaultConfig() Config {
 			RestartBackoffMax: 60 * time.Second,
 		},
 	}
+	cfg.ModelPolicy.BrowserExecutor = cfg.ModelPolicy.BrowserExecutor.effective()
 	cfg.RuntimeDB = filepath.Join(cfg.DataDir, "runtime.db")
 	cfg.MCPSocket = filepath.Join(cfg.RunDir, "mcp.sock")
 	cfg.HostSocket = filepath.Join(cfg.RunDir, "hostipc.sock")
@@ -245,6 +256,23 @@ func (c *Config) RegisterFlags(fs *flag.FlagSet) {
 	fs.IntVar(&c.ProtocolMinor, "protocol-minor", c.ProtocolMinor, "Host IPC protocol minor version")
 	fs.StringVar((*string)(&c.ComputerPolicy), "computer-policy", string(c.ComputerPolicy), "Computer verb policy gate: ask (default, fail closed) or allow (explicit local opt-in)")
 	fs.StringVar((*string)(&c.BrowserPolicy), "browser-policy", string(c.BrowserPolicy), "Background browser policy gate: ask (default, fail closed) or allow (explicit local opt-in)")
+	fs.StringVar(&c.AgentAutonomyCeiling, "agent-autonomy-ceiling", c.AgentAutonomyCeiling, "maximum harness autonomy: read-only, workspace-write (default), or host-full (explicit operator opt-in)")
+	fs.StringVar(&c.AgentOMPBinary, "agent-omp-binary", c.AgentOMPBinary, "operator-selected OMP executable (empty uses PATH)")
+	fs.StringVar(&c.AgentCodexBinary, "agent-codex-binary", c.AgentCodexBinary, "operator-selected Codex executable (empty uses PATH)")
+	fs.StringVar(&c.AgentOpenCodeBinary, "agent-opencode-binary", c.AgentOpenCodeBinary, "operator-selected OpenCode executable (empty uses PATH)")
+	fs.Func("agent-browser-shim", "absolute isolated codebridged binary for browser_executor callbacks (unset disables role)", func(path string) error {
+		if !filepath.IsAbs(path) {
+			return errors.New("browser shim must be an absolute executable path")
+		}
+		info, err := os.Stat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+			return errors.New("browser shim executable is unavailable")
+		}
+		c.ModelPolicy.BrowserExecutor.ShimExecutable = path
+		c.ModelPolicy.BrowserExecutor.Enabled = true
+		return nil
+	})
+	fs.StringVar(&c.ModelPolicy.BrowserExecutor.Model, "agent-browser-model", c.ModelPolicy.BrowserExecutor.effective().Model, "operator browser_executor model binding (never a request override)")
 	fs.StringVar(&c.BrowserBinary, "browser-binary", c.BrowserBinary, "dedicated qualified Chromium executable for the background browser (the user's installed daily Chrome is never used; empty checks the managed bundle location and otherwise fails closed)")
 	fs.StringVar(&c.BrowserTeamID, "browser-team-id", c.BrowserTeamID, "Team ID of the qualified dedicated Chromium bundle's signing identity")
 	fs.StringVar(&c.BrowserIdentifier, "browser-identifier", c.BrowserIdentifier, "bundle identifier of the qualified dedicated Chromium bundle")
@@ -382,6 +410,18 @@ func (c *Config) Validate() error {
 	if c.BrowserPolicy != BrowserPolicyAsk && c.BrowserPolicy != BrowserPolicyAllow {
 		return fmt.Errorf("daemon: browser policy must be ask or allow, got %q", c.BrowserPolicy)
 	}
+	if p := c.ModelPolicy.BrowserExecutor.effective(); p.Enabled {
+		if !filepath.IsAbs(p.ShimExecutable) {
+			return errors.New("daemon: browser shim must be absolute")
+		}
+		info, err := os.Stat(p.ShimExecutable)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+			return errors.New("daemon: browser shim executable unavailable")
+		}
+		if p.Provider != "opencode" || p.Thinking != "off" {
+			return errors.New("daemon: browser executor requires OpenCode and thinking off")
+		}
+	}
 	for label, v := range map[string]string{
 		"browser team id":    c.BrowserTeamID,
 		"browser identifier": c.BrowserIdentifier,
@@ -407,6 +447,9 @@ func (c *Config) Validate() error {
 	case "login_keychain", "mock_keychain":
 	default:
 		return fmt.Errorf("daemon: browser oscrypt mode must be login_keychain or mock_keychain, got %q", c.BrowserOSCryptMode)
+	}
+	if c.AgentAutonomyCeiling != "" && autonomyRank(c.AgentAutonomyCeiling) == 0 {
+		return errors.New("daemon: invalid agent autonomy ceiling")
 	}
 	if c.ProtocolMinor < 0 {
 		return errors.New("daemon: protocol minor must not be negative")

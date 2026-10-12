@@ -1,7 +1,7 @@
 // Command codebridged is the CodeBridge V2 daemon: the per-user authority that
 // owns the MCP ingress, the Host IPC listener, tunnel-client supervision and
-// the runtime store. Phase 0 runs it in the foreground or under a per-user
-// LaunchAgent.
+// the runtime store and durable agent execution. Run it in the foreground or
+// under a per-user LaunchAgent.
 package main
 
 import (
@@ -19,6 +19,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/edynasty/codebridge/internal/agentport"
+	"github.com/edynasty/codebridge/internal/agentprovider"
 	"github.com/edynasty/codebridge/internal/approvalspike"
 	"github.com/edynasty/codebridge/internal/daemon"
 	"github.com/edynasty/codebridge/internal/hostipc"
@@ -45,6 +47,13 @@ func main() {
 		os.Exit(runCtl(args))
 	case "tunnel":
 		os.Exit(runTunnel(args))
+	case "agent-mcp-shim":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := daemon.RunAgentMCPShim(ctx); err != nil {
+			fmt.Fprintln(os.Stderr, "codebridged agent callback:", err)
+			os.Exit(1)
+		}
 	case "version", "-version", "--version", "-v":
 		fmt.Println(version)
 	case "help", "-h", "--help":
@@ -57,7 +66,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprint(os.Stderr, `codebridged — CodeBridge V2 daemon (Phase 0)
+	fmt.Fprint(os.Stderr, `codebridged — CodeBridge V2 daemon (Run Core)
 
 Usage:
   codebridged run [flags]                 run the daemon in the foreground (launchd authority)
@@ -68,6 +77,7 @@ Usage:
   codebridged ctl probe [flags]           ask a RUNNING daemon to run a fixed harness or native probe
   codebridged ctl call -method M [flags]  ask a RUNNING daemon any Host IPC method (debugging)
   codebridged tunnel doctor [flags]       print the resolved tunnel-client configuration (no secrets)
+  codebridged agent-mcp-shim              internal run-scoped browser MCP stdio bridge
   codebridged version
 
 Run "codebridged <command> -h" for the flags of each command.
@@ -143,6 +153,26 @@ func runDaemon(args []string) int {
 			return 1
 		}
 		cfg.Store = store
+		defer store.Close()
+		providerConfig := agentprovider.Config{
+			Environment:       agentEnvironment(cfg.Tunnel.TokenEnv),
+			DeniedEnvironment: []string{cfg.Tunnel.TokenEnv, "CODEBRIDGE_TUNNEL_TOKEN_FILE", "CODEBRIDGE_TUNNEL_CONTROL_PLANE_API_KEY_FILE"},
+		}
+		ompConfig, codexConfig, openCodeConfig := providerConfig, providerConfig, providerConfig
+		ompConfig.Executable = cfg.AgentOMPBinary
+		codexConfig.Executable = cfg.AgentCodexBinary
+		openCodeConfig.Executable = cfg.AgentOpenCodeBinary
+		providers := map[string]agentport.Provider{
+			"omp":      agentprovider.NewOMP(ompConfig),
+			"codex":    agentprovider.NewCodex(codexConfig),
+			"opencode": agentprovider.NewOpenCode(openCodeConfig),
+		}
+		cfg.Agents, err = daemon.NewAgentRuntime(store, providers, 2)
+		if err != nil {
+			logger.Error("agent runtime recovery failed", "error", err.Error())
+			return 1
+		}
+		defer cfg.Agents.Close()
 		logger.Info("runtime store opened", "path", cfg.RuntimeDB, "schema_version", store.SchemaVersion())
 	}
 	d, err := daemon.New(cfg, logger)

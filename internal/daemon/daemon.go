@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/edynasty/codebridge/internal/agentport"
 	"github.com/edynasty/codebridge/internal/hostipc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -47,6 +48,11 @@ type Daemon struct {
 	// browser owns the live background browser engines (lazy; durable records
 	// live in the store).
 	browser *browserBroker
+	// runtimeWatch grants bounded UI-only journal replay; tokens never enter model output.
+	runtimeWatch   runtimeWatchGate
+	agentAdmission sync.Mutex
+	delegateMu     sync.Mutex
+	delegates      map[string]*browserDelegateLease
 	// approvals owns the approval lifecycle: durable requests, in-memory
 	// tokens and grant consumption.
 	approvals *approvalService
@@ -96,6 +102,22 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 		computerState: &computerStateGate{},
 		browser:       newBrowserBroker(),
 		redactor:      newSecretRedactor(),
+	}
+	if configurable, ok := cfg.Agents.(interface {
+		SetRedact(func(string) string) error
+	}); ok {
+		if err := configurable.SetRedact(d.redactor.redact); err != nil {
+			return nil, fmt.Errorf("daemon: configure agent output boundary: %w", err)
+		}
+	}
+	if configurable, ok := cfg.Agents.(interface {
+		SetPrepareExecution(func(AgentRunRecord, string, *agentport.StartSpec) (func(), error)) error
+	}); ok {
+		if err := configurable.SetPrepareExecution(d.prepareBrowserExecution); err != nil {
+			return nil, fmt.Errorf("daemon: configure browser execution: %w", err)
+		}
+	} else if cfg.ModelPolicy.BrowserExecutor.Enabled {
+		return nil, errors.New("daemon: browser executor runtime preparation is unwired")
 	}
 	d.tunnel = NewTunnelSupervisor(cfg, token, log)
 	d.approvals = newApprovalService(approvalStore(cfg.Store), log)
@@ -238,6 +260,11 @@ func (d *Daemon) shutdown(parent context.Context) {
 		defer cancel()
 		d.tunnel.Stop()
 		d.stopMCPIngress(ctx)
+		if d.cfg.Agents != nil {
+			if err := d.cfg.Agents.Close(); err != nil {
+				d.log.Error("agent runtime shutdown failed", "error", err.Error())
+			}
+		}
 		// Close background browser engines before their store records turn
 		// terminal; the CDP pipe also exits Chrome on daemon death.
 		browserCtx, browserCancel := context.WithTimeout(context.WithoutCancel(parent), browserEngineDeadline)

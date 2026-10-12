@@ -1086,7 +1086,7 @@ func TestSlice3AuthRequiredDeclaration(t *testing.T) {
 	fake := newFakeBrowserEngine()
 	bws, page, _ := slice3Session(t, fake, "ses_decl", "https://declare.example:443/")
 	d := fakeLastDaemon(t)
-	out, cerr := d.browserAuthRequiredCaller(bws, "ses_decl", page)
+	out, cerr := d.browserAuthRequiredCaller(context.Background(), bws, "ses_decl", page)
 	if cerr != nil {
 		t.Fatalf("auth_required: %v", cerr)
 	}
@@ -1101,7 +1101,7 @@ func TestSlice3AuthRequiredDeclaration(t *testing.T) {
 		t.Fatalf("reason: %q", record.Reason)
 	}
 	// A wrong session cannot declare it.
-	if _, cerr = d.browserAuthRequiredCaller(bws, "ses_other", page); cerr == nil || cerr.Reason != "session_not_owned" {
+	if _, cerr = d.browserAuthRequiredCaller(context.Background(), bws, "ses_other", page); cerr == nil || cerr.Reason != "session_not_owned" {
 		t.Fatalf("cross-session declaration: %+v", cerr)
 	}
 }
@@ -1201,7 +1201,7 @@ func TestSlice5OpenLoginFromActiveAndAuthRequired(t *testing.T) {
 			bws, page, _ := slice3Session(t, fake, "ses_login", "https://login.example:443/")
 			d := fakeLastDaemon(t)
 			if start == "auth_required" {
-				if _, cerr := d.browserAuthRequiredCaller(bws, "ses_login", page); cerr != nil {
+				if _, cerr := d.browserAuthRequiredCaller(context.Background(), bws, "ses_login", page); cerr != nil {
 					t.Fatalf("declare: %v", cerr)
 				}
 			}

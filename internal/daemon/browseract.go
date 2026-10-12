@@ -134,7 +134,7 @@ func (d *Daemon) actBrowser(ctx context.Context, in browserActInput) (browserRes
 	// Operation lane (design §6): no two interaction operations admit or
 	// mutate this page concurrently; the whole-batch preflight, admission,
 	// dispatch and capture below are one serialized unit.
-	if cerr := d.browserLane(in.BrowserSessionID, open); cerr != nil {
+	if cerr := d.browserLane(ctx, in.BrowserSessionID, open); cerr != nil {
 		return browserResultOutput{}, cerr
 	}
 	defer open.opMu.Unlock()
@@ -941,7 +941,7 @@ func (d *Daemon) finishBrowserResult(ctx context.Context, store BrowserBrokerSto
 // browserAuthRequiredCaller is browser_auth_required: the caller declares
 // that the page needs local human login (reason caller_declared, §9). The
 // result is safe status with a journal cursor, never page content.
-func (d *Daemon) browserAuthRequiredCaller(browserSessionID, sessionID, pageID string) (browserSessionOutput, *browserError) {
+func (d *Daemon) browserAuthRequiredCaller(ctx context.Context, browserSessionID, sessionID, pageID string) (browserSessionOutput, *browserError) {
 	if cerr := d.browserReady(); cerr != nil {
 		return browserSessionOutput{}, cerr
 	}
@@ -960,7 +960,7 @@ func (d *Daemon) browserAuthRequiredCaller(browserSessionID, sessionID, pageID s
 	}
 	// Operation lane: the declaration mutates session state and must never
 	// interleave with an in-flight interaction operation's dispatches.
-	if cerr := d.browserLane(browserSessionID, open); cerr != nil {
+	if cerr := d.browserLane(ctx, browserSessionID, open); cerr != nil {
 		return browserSessionOutput{}, cerr
 	}
 	defer open.opMu.Unlock()

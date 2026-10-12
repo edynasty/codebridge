@@ -160,6 +160,9 @@ func (d *Daemon) registerHostServices(s *hostipc.Server) {
 	if d.cfg.Store != nil {
 		s.Handle(hostipc.MethodRuntimeHealth, d.handleRuntimeHealth)
 		s.Handle(hostipc.MethodRuntimeEvents, d.handleRuntimeEvents)
+		if _, ok := d.cfg.Store.(runtimeSetupStore); ok {
+			s.Handle(hostipc.MethodRuntimeCommand, d.handleRuntimeCommand)
+		}
 	}
 	if computerStateStore(d.cfg.Store) != nil {
 		// computer.state is app-only in the frozen table; registering it here is

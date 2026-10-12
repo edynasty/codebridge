@@ -440,7 +440,7 @@ func (d *Daemon) navigateBrowser(ctx context.Context, browserSessionID, sessionI
 	// Operation lane (design §6): serialize this navigation against any
 	// other interaction operation on the same BrowserSession. Held for the
 	// whole admission+dispatch+capture sequence.
-	if cerr := d.browserLane(browserSessionID, open); cerr != nil {
+	if cerr := d.browserLane(ctx, browserSessionID, open); cerr != nil {
 		return browserResultOutput{}, cerr
 	}
 	defer open.opMu.Unlock()
@@ -661,16 +661,20 @@ func (d *Daemon) stopBrowser(ctx context.Context, browserSessionID, sessionID st
 	if sessionID == "" || record.SessionID != sessionID {
 		return BrowserSessionRecord{}, browserErr("permission_denied", "session_not_owned", "browser session is owned by another session")
 	}
+	if cerr := d.browserDelegateLane(ctx, id); cerr != nil {
+		return BrowserSessionRecord{}, cerr
+	}
 	d.browser.mu.Lock()
 	open, live := d.browser.engines[id]
-	delete(d.browser.engines, id)
 	d.browser.mu.Unlock()
 	if live {
-		// Take the operation lane before teardown: stop terminates the
-		// session but never races an in-flight interaction dispatch; the
-		// lane holder finishes (or fails against the closing engine) first.
-		open.opMu.Lock()
+		if cerr := d.browserLane(ctx, id, open); cerr != nil {
+			return BrowserSessionRecord{}, cerr
+		}
 		defer open.opMu.Unlock()
+		d.browser.mu.Lock()
+		delete(d.browser.engines, id)
+		d.browser.mu.Unlock()
 		closeCtx, cancel := context.WithTimeout(ctx, browserRequestTimeout)
 		if err := open.engine.Close(closeCtx); err != nil {
 			d.log.Warn("browser engine close failed", "browser_session_id", id, "error", err.Error())
@@ -692,8 +696,12 @@ func (d *Daemon) stopBrowser(ctx context.Context, browserSessionID, sessionID st
 // still the live one — stop may have removed and closed it while the caller
 // waited for the lane. On success the CALLER owns open.opMu and must release
 // it (defer open.opMu.Unlock()); on failure the lane is already released.
-func (d *Daemon) browserLane(browserSessionID string, open *browserSessionOpen) *browserError {
+func (d *Daemon) browserLane(ctx context.Context, browserSessionID string, open *browserSessionOpen) *browserError {
 	open.opMu.Lock()
+	if cerr := d.browserDelegateLane(ctx, browserSessionID); cerr != nil {
+		open.opMu.Unlock()
+		return cerr
+	}
 	d.browser.mu.Lock()
 	cur, live := d.browser.engines[browserSessionID]
 	d.browser.mu.Unlock()
@@ -773,6 +781,9 @@ func (d *Daemon) browserSiteGate(open *browserSessionOpen, browserSessionID stri
 		if admitted == "" || site != admitted {
 			return false
 		}
+		if lease := d.delegateForBrowser(browserSessionID); lease != nil {
+			return site == lease.scope.Site && d.browserDelegateLive(lease)
+		}
 		return d.browserGrantLive(open.sessionID, open.profileID, site, open.ephemeral) ||
 			d.browserReservationCovers(browserSessionID, site, time.Now())
 	})
@@ -801,7 +812,7 @@ func (d *Daemon) openBrowserLogin(ctx context.Context, browserSessionID string) 
 	if !live {
 		return BrowserSessionRecord{}, browserErr("invalid_state", "unknown_session", "browser session has no live engine")
 	}
-	if cerr := d.browserLane(id, open); cerr != nil {
+	if cerr := d.browserLane(ctx, id, open); cerr != nil {
 		return BrowserSessionRecord{}, cerr
 	}
 	defer open.opMu.Unlock()

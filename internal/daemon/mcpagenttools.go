@@ -1,0 +1,232 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+type agentOutput struct {
+	Run      *AgentRunRecord      `json:"run,omitempty"`
+	Output   string               `json:"output,omitempty"`
+	Error    *computerErrorOutput `json:"error,omitempty"`
+	Approval *approvalHintOutput  `json:"approval,omitempty"`
+}
+type agentIDInput struct {
+	RunID string `json:"run_id"`
+}
+type runsListInput struct {
+	SessionID string `json:"session_id"`
+	ProjectID string `json:"project_id"`
+	Limit     int    `json:"limit,omitempty"`
+}
+type runsListOutput struct {
+	Runs  []AgentRunRecord     `json:"runs"`
+	Error *computerErrorOutput `json:"error,omitempty"`
+}
+type runtimeWaitInput struct {
+	SessionID      string `json:"session_id"`
+	ProjectID      string `json:"project_id"`
+	Token          string `json:"token"`
+	Cursor         int64  `json:"cursor"`
+	TimeoutSeconds int    `json:"timeout_seconds"`
+}
+type runtimeWaitEvent struct {
+	Pos   int64     `json:"pos"`
+	Seq   int64     `json:"seq"`
+	RunID string    `json:"run_id,omitempty"`
+	Kind  string    `json:"kind"`
+	At    time.Time `json:"at"`
+}
+type runtimeWaitOutput struct {
+	Cursor int64                `json:"cursor"`
+	Events []runtimeWaitEvent   `json:"events"`
+	Error  *computerErrorOutput `json:"error,omitempty"`
+}
+
+func agentError(err error) *computerErrorOutput {
+	// Backend errors may contain local locators or provider records; do not echo.
+	parts := strings.SplitN(err.Error(), ": ", 2)
+	if len(parts) == 2 {
+		switch parts[0] {
+		case "permission_denied", "unsupported", "unavailable", "invalid_state", "conflict":
+			if !strings.ContainsAny(parts[1], "/\\\n\r") && len(parts[1]) <= 96 {
+				return &computerErrorOutput{Category: parts[0], Reason: parts[1]}
+			}
+		}
+	}
+	return &computerErrorOutput{Category: "unavailable", Reason: "runtime_operation_failed"}
+}
+func agentRefusal(err error) (*mcp.CallToolResult, agentOutput, error) {
+	out := agentOutput{Error: agentError(err)}
+	return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: out.Error.Category + ": " + out.Error.Reason}}}, out, nil
+}
+func (d *Daemon) agentRead(class CallerClass, id string) (AgentRunRecord, error) {
+	if d.cfg.Agents == nil {
+		return AgentRunRecord{}, errors.New("unavailable: agent_runtime_unwired")
+	}
+	run, err := d.cfg.Agents.Get(id)
+	if err != nil {
+		return AgentRunRecord{}, errors.New("permission_denied: run_not_owned")
+	}
+	if err = d.ownedAgentSession(class, run.SessionID, run.ProjectID); err != nil {
+		return AgentRunRecord{}, err
+	}
+	return run, nil
+}
+func (d *Daemon) runtimeWatchMeta(sessionID string) mcp.Meta {
+	token, err := d.runtimeWatch.mint(sessionID)
+	if err != nil {
+		return nil
+	}
+	return mcp.Meta{"codebridge/runtime_watch": map[string]any{"session_id": sessionID, "token": token, "expires_in_seconds": 3600}}
+}
+func (d *Daemon) registerAgentTools(s *mcp.Server, class CallerClass) {
+	if d.cfg.Agents == nil || d.agentPolicyStore() == nil {
+		return
+	}
+	mcp.AddTool(s, &mcp.Tool{Name: "agent_start", Description: "Start durable agent work on a registered Project and owned Session. Requires exact provider/autonomy Policy approval. A continuation creates a NEW Run on the prior ProviderSession. Request disconnects do not cancel work.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, OpenWorldHint: new(true)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in AgentStartSpec) (*mcp.CallToolResult, agentOutput, error) {
+		d.agentAdmission.Lock()
+		defer d.agentAdmission.Unlock()
+		if err := d.prepareAgentStart(class, &in); err != nil {
+			return agentRefusal(err)
+		}
+		prior, err := d.cfg.Agents.Lookup(in)
+		if err != nil {
+			return agentRefusal(err)
+		}
+		if prior != nil {
+			return &mcp.CallToolResult{Meta: d.runtimeWatchMeta(prior.SessionID)}, agentOutput{Run: prior}, nil
+		}
+		if in.ContinuesRunID != "" {
+			if _, err := d.agentRead(class, in.ContinuesRunID); err != nil {
+				return agentRefusal(err)
+			}
+		}
+		approval, err := d.authorizeAgent(class, in, "agent.start", "")
+		if err != nil {
+			return agentRefusal(err)
+		}
+		if approval != nil {
+			return approvalRequiredResult(agentOutput{Error: approvalRequiredErrorOutput(), Approval: approvalHint(*approval)}, *approval)
+		}
+		run, err := d.cfg.Agents.Start(ctx, in)
+		if err != nil {
+			return agentRefusal(err)
+		}
+		return &mcp.CallToolResult{Meta: d.runtimeWatchMeta(run.SessionID)}, agentOutput{Run: &run}, nil
+	})
+	mcp.AddTool(s, &mcp.Tool{Name: "agent_status", Description: "Explicitly inspect an owned Run. No provider raw records or local paths are returned; do not poll this tool.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}}, func(_ context.Context, _ *mcp.CallToolRequest, in agentIDInput) (*mcp.CallToolResult, agentOutput, error) {
+		run, err := d.agentRead(class, in.RunID)
+		if err != nil {
+			return agentRefusal(err)
+		}
+		return &mcp.CallToolResult{Meta: d.runtimeWatchMeta(run.SessionID)}, agentOutput{Run: &run}, nil
+	})
+	mcp.AddTool(s, &mcp.Tool{Name: "agent_result", Description: "Read the bounded final output of an owned terminal Run. No raw records or hidden reasoning.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}}, func(_ context.Context, _ *mcp.CallToolRequest, in agentIDInput) (*mcp.CallToolResult, agentOutput, error) {
+		run, err := d.agentRead(class, in.RunID)
+		if err != nil {
+			return agentRefusal(err)
+		}
+		if !run.Terminal {
+			return agentRefusal(errors.New("invalid_state: run_not_terminal"))
+		}
+		output := boundApprovalText(d.redactor.redact(run.Output), 256*1024)
+		return nil, agentOutput{Run: &run, Output: output}, nil
+	})
+	mcp.AddTool(s, &mcp.Tool{Name: "agent_cancel", Description: "Cancel an owned Run under agent.cancel Policy. Idempotent; returns only after the process is stopped and terminal state is durable.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, IdempotentHint: true}}, func(_ context.Context, _ *mcp.CallToolRequest, in agentIDInput) (*mcp.CallToolResult, agentOutput, error) {
+		run, err := d.agentRead(class, in.RunID)
+		if err != nil {
+			return agentRefusal(err)
+		}
+		if !run.Terminal {
+			spec := AgentStartSpec{SessionID: run.SessionID, ProjectID: run.ProjectID, Provider: run.Provider, Autonomy: run.Autonomy}
+			approval, err := d.authorizeAgent(class, spec, "agent.cancel", run.ID)
+			if err != nil {
+				return agentRefusal(err)
+			}
+			if approval != nil {
+				return approvalRequiredResult(agentOutput{Error: approvalRequiredErrorOutput(), Approval: approvalHint(*approval)}, *approval)
+			}
+			if err := d.cfg.Agents.Cancel(run.ID); err != nil {
+				return agentRefusal(err)
+			}
+			run, err = d.cfg.Agents.Get(run.ID)
+			if err != nil {
+				return agentRefusal(err)
+			}
+		}
+		return nil, agentOutput{Run: &run}, nil
+	})
+	mcp.AddTool(s, &mcp.Tool{Name: "runs_list", Description: "List bounded Run metadata within one owned Project-bound Session.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}}, func(_ context.Context, _ *mcp.CallToolRequest, in runsListInput) (*mcp.CallToolResult, runsListOutput, error) {
+		if err := d.ownedAgentSession(class, in.SessionID, in.ProjectID); err != nil {
+			return &mcp.CallToolResult{IsError: true}, runsListOutput{Runs: []AgentRunRecord{}, Error: agentError(err)}, nil
+		}
+		runs, err := d.cfg.Agents.List(in.SessionID, in.Limit)
+		if err != nil {
+			return &mcp.CallToolResult{IsError: true}, runsListOutput{Runs: []AgentRunRecord{}, Error: agentError(err)}, nil
+		}
+		if runs == nil {
+			runs = []AgentRunRecord{}
+		}
+		return nil, runsListOutput{Runs: runs}, nil
+	})
+	if class != CallerRemoteAI {
+		return
+	}
+	mcp.AddTool(s, &mcp.Tool{Name: "events_wait", Description: "UI-only bounded journal wait. Requires a Session-scoped capability token delivered ONLY through tool-result _meta. Models must never poll.", Meta: mcp.Meta{"ui": map[string]any{"visibility": []string{"app"}}, "openai/widgetAccessible": true}, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in runtimeWaitInput) (*mcp.CallToolResult, runtimeWaitOutput, error) {
+		out := runtimeWaitOutput{Cursor: in.Cursor, Events: []runtimeWaitEvent{}}
+		err := d.ownedAgentSession(class, in.SessionID, in.ProjectID)
+		if err == nil && !d.runtimeWatch.valid(in.SessionID, in.Token) {
+			err = errors.New("permission_denied: ui_capability_required")
+		}
+		if err == nil && (in.Cursor < 0 || in.TimeoutSeconds < 1 || in.TimeoutSeconds > 25) {
+			err = errors.New("invalid_state: wait_bounds")
+		}
+		if err != nil {
+			out.Error = agentError(err)
+			return &mcp.CallToolResult{IsError: true}, out, nil
+		}
+		timer := time.NewTimer(time.Duration(in.TimeoutSeconds) * time.Second)
+		defer timer.Stop()
+		ticker := time.NewTicker(100 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			if !d.runtimeWatch.valid(in.SessionID, in.Token) {
+				out.Error = agentError(errors.New("permission_denied: ui_capability_expired"))
+				return &mcp.CallToolResult{IsError: true}, out, nil
+			}
+			events, err := d.cfg.Store.EventsAfter(out.Cursor, 200)
+			if err != nil {
+				out.Error = agentError(err)
+				return &mcp.CallToolResult{IsError: true}, out, nil
+			}
+			for _, event := range events {
+				out.Cursor = event.Pos
+				if event.SessionID == in.SessionID && strings.HasPrefix(event.Stream, "run:") {
+					out.Events = append(out.Events, runtimeWaitEvent{event.Pos, event.Seq, event.RunID, event.Kind, event.At})
+				}
+			}
+			if len(out.Events) > 0 {
+				return nil, out, nil
+			}
+			// Drain full pages without delaying, preserving replay over other Sessions.
+			if len(events) == 200 {
+				continue
+			}
+			select {
+			case <-ctx.Done():
+				return nil, out, ctx.Err()
+			case <-timer.C:
+				return nil, out, nil
+			case <-ticker.C:
+			}
+		}
+	})
+}
+
+// explicitAgentError is used by the integration adapter, never embeds a path.
+func explicitAgentError(category, reason string) error { return errors.New(category + ": " + reason) }
