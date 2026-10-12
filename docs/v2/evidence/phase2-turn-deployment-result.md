@@ -2,6 +2,8 @@
 
 **Bounded deployment completed and fully stopped/removed. Phase 2 remains BLOCKED; Phase 1.6 FROZEN. No ChatGPT Widget, selected WebRTC relay pair, cross-NAT sentinel, media or takeover acceptance is claimed.** Execution baseline `3c3e312fa9d6138a3f247bd5721047cc557529d0` and [deployment plan](phase2-turn-environment.md). The operator explicitly authorized VPS-only dependencies/build/user/private configuration/runtime nft/manual service/protocol tests/cleanup, **not** provider-console firewall changes, ChatGPT MCP switching, temporary Widget exposure, native daemon restart or AIO changes.
 
+**Subsequent preparation, no redeployment:** [rollback repair, Mac path findings and second-window procedure](phase2-turn-second-window.md) addresses the defects below without reusing this deployment authorization. Historical results remain unchanged.
+
 ## Preflight and scope
 
 Current finite SSH preflight at **13:09:00 UTC** verified Debian12, directly assigned public IPv4, no coturn/dedicated paths/user or proposed port collision, ephemeral range32768–60999, available memory671080KiB, root filesystem2615572KiB available (47% used). Existing service state/PID/start identity and four configuration hashes matched the prepared baseline. APT installed-state comparisons verified **43 new packages, zero existing upgrades/removals**. An initial diagnostic misclassified APT's architecture brackets as old-version brackets; querying actual dpkg installed status corrected this before installation. No incompatible drift was found.
