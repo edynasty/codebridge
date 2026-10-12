@@ -168,6 +168,41 @@ func cleanBrowserEnvironment(env []string) []string {
 	}
 	return out
 }
+
+// OpenCode 1.18.32 does not generate an Ark "none" variant from reasoning:true.
+// Model options also cover native small/title calls, which skip variants.
+func browserThinkingProvider(raw json.RawMessage, model string) (json.RawMessage, error) {
+	var provider map[string]any
+	if json.Unmarshal(raw, &provider) != nil || provider == nil {
+		return nil, errors.New("invalid configured Ark provider")
+	}
+	models, ok := provider["models"].(map[string]any)
+	if !ok {
+		return nil, errors.New("selected Ark model has no configured definition")
+	}
+	definition, ok := models[model].(map[string]any)
+	if !ok {
+		return nil, errors.New("selected Ark model has no configured definition")
+	}
+	options, _ := definition["options"].(map[string]any)
+	if options == nil {
+		options = map[string]any{}
+	}
+	options["thinking"] = map[string]any{"type": "disabled"}
+	definition["options"] = options
+	variants, _ := definition["variants"].(map[string]any)
+	if variants == nil {
+		variants = map[string]any{}
+	}
+	none, _ := variants["none"].(map[string]any)
+	if none == nil {
+		none = map[string]any{}
+	}
+	none["thinking"] = map[string]any{"type": "disabled"}
+	variants["none"] = none
+	definition["variants"] = variants
+	return json.Marshal(provider)
+}
 func (p *Provider) prepareBrowser(ctx context.Context, s agentport.StartSpec, env []string) ([]string, func(), error) {
 	if err := validateBrowserSpec(s); err != nil {
 		return nil, nil, err
@@ -195,9 +230,13 @@ func (p *Provider) prepareBrowser(ctx context.Context, s agentport.StartSpec, en
 	var source struct {
 		Provider map[string]json.RawMessage `json:"provider"`
 	}
-	modelProvider, _, _ := strings.Cut(s.Model, "/")
+	modelProvider, modelName, _ := strings.Cut(s.Model, "/")
 	if json.Unmarshal(native, &source) != nil || len(source.Provider[modelProvider]) == 0 {
 		return nil, nil, errors.New("approved OpenCode model provider is not configured")
+	}
+	source.Provider[modelProvider], err = browserThinkingProvider(source.Provider[modelProvider], modelName)
+	if err != nil {
+		return nil, nil, err
 	}
 	isolated, err := os.MkdirTemp("", "codebridge-browser-config-")
 	if err != nil {
@@ -242,9 +281,15 @@ func (p *Provider) prepareBrowser(ctx context.Context, s agentport.StartSpec, en
 }
 func validateEffectiveBrowserConfig(raw []byte, permission map[string]string, server json.RawMessage, model string) error {
 	var c struct {
-		Permission map[string]string          `json:"permission"`
-		MCP        map[string]json.RawMessage `json:"mcp"`
-		Agent      map[string]struct {
+		Permission map[string]string `json:"permission"`
+		Provider   map[string]struct {
+			Models map[string]struct {
+				Options  map[string]json.RawMessage            `json:"options"`
+				Variants map[string]map[string]json.RawMessage `json:"variants"`
+			} `json:"models"`
+		} `json:"provider"`
+		MCP   map[string]json.RawMessage `json:"mcp"`
+		Agent map[string]struct {
 			Permission map[string]string `json:"permission"`
 			Mode       string            `json:"mode"`
 			Model      string            `json:"model"`
@@ -270,6 +315,12 @@ func validateEffectiveBrowserConfig(raw []byte, permission map[string]string, se
 	}
 	if json.Unmarshal(raw, &c) != nil || !reflect.DeepEqual(c.Permission, permission) || len(c.MCP) != 1 || len(c.Agent) != 1 || c.DefaultAgent != "browser_executor" || len(c.Plugin) > 0 || len(c.Instructions) > 0 || len(c.Tools) > 0 || len(c.Skills.Paths) > 0 || len(c.Skills.URLs) > 0 {
 		return errors.New("effective OpenCode config widens browser isolation")
+	}
+	modelProvider, modelName, _ := strings.Cut(model, "/")
+	definition := c.Provider[modelProvider].Models[modelName]
+	var thinking, variantThinking map[string]string
+	if json.Unmarshal(definition.Options["thinking"], &thinking) != nil || json.Unmarshal(definition.Variants["none"]["thinking"], &variantThinking) != nil || !reflect.DeepEqual(thinking, map[string]string{"type": "disabled"}) || !reflect.DeepEqual(variantThinking, thinking) {
+		return errors.New("effective OpenCode model does not disable Ark thinking")
 	}
 	agent, ok := c.Agent["browser_executor"]
 	if !ok || !reflect.DeepEqual(agent.Permission, permission) || agent.Mode != "primary" || agent.Model != model || agent.Variant != "none" {

@@ -34,8 +34,12 @@ package agentprovider
 // plugins and skills, rejects managed/MDM config, and reconstructs global and
 // per-agent deny-all/exact callback permission. Bounded native debug config
 // introspection must agree with this policy and server before launch. A bounded
-// opencode models ark-coding-plan --pure probe must list the exact configured
-// ark-coding-plan/deepseek-v4.1-flash model; off maps to --variant none.
+// models probe must list the exact selected Ark model. Thinking off supplies
+// thinking.type=disabled in that model's options (including native title calls)
+// and its explicit none variant, then verifies both in effective native config.
+// --variant none alone is not sufficient in installed OpenCode 1.18.32. This
+// establishes outbound request intent, not upstream acceptance or zero reasoning
+// tokens; those require a successful real response from the selected model.
 // This is provider-side tool restriction, NOT an OS sandbox. Run-scoped daemon
 // callback attenuation remains required; it is not implemented in this package.
 // Changes to same-uid native configuration are not a hostile-user boundary.

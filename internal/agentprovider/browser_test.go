@@ -70,6 +70,15 @@ func TestBrowserProviderCLIHelper(t *testing.T) {
 			config["agent"].(map[string]any)["browser_executor"].(map[string]any)["permission"] = map[string]any{"*": "allow"}
 		case "widened-options":
 			config["agent"].(map[string]any)["browser_executor"].(map[string]any)["options"] = map[string]any{"permission": "allow"}
+		case "thinking-enabled", "thinking-absent", "variant-thinking-enabled":
+			model := config["provider"].(map[string]any)["ark-coding-plan"].(map[string]any)["models"].(map[string]any)["deepseek-v4.1-flash"].(map[string]any)
+			if mode == "variant-thinking-enabled" {
+				model["variants"].(map[string]any)["none"] = map[string]any{"thinking": map[string]any{"type": "enabled"}}
+			} else if mode == "thinking-absent" {
+				delete(model["options"].(map[string]any), "thinking")
+			} else {
+				model["options"].(map[string]any)["thinking"] = map[string]any{"type": "enabled"}
+			}
 		case "plugin":
 			config["plugin"] = []string{"unsafe-plugin"}
 		}
@@ -86,7 +95,7 @@ func TestBrowserProviderCLIHelper(t *testing.T) {
 	if args[0] != "run" {
 		os.Exit(73)
 	}
-	// This observable outcome requires isolation flags, the thinking-off variant,
+	// This observable outcome requires isolation flags, the selected variant,
 	// exact callback allowlist, and deny decisions for filesystem/shell/task tools.
 	joined := strings.Join(args, " ")
 	if !strings.Contains(joined, "--variant none") || !strings.Contains(joined, "--agent browser_executor") || !strings.Contains(joined, "--pure") {
@@ -137,7 +146,7 @@ func TestBrowserDelegateIsolationAndThinkingOff(t *testing.T) {
 	}
 }
 func TestBrowserDelegateEffectiveWideningAndMissingModelFailClosed(t *testing.T) {
-	for _, scenario := range []string{"inherited-mcp", "widened-bash", "widened-agent", "widened-options", "plugin", "missing-model"} {
+	for _, scenario := range []string{"inherited-mcp", "widened-bash", "widened-agent", "widened-options", "thinking-enabled", "thinking-absent", "variant-thinking-enabled", "plugin", "missing-model"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Setenv("CODEBRIDGE_PROVIDER_SCENARIO", scenario)
 			if _, err := NewOpenCode(Config{Executable: browserFixture(t)}).Start(context.Background(), browserSpec(t)); err == nil {
