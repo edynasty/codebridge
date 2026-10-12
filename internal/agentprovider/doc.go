@@ -1,0 +1,56 @@
+package agentprovider
+
+// Integration notes:
+//
+// OMP uses the v18.10.0 JSONL RPC protocol (get_state, prompt, prompt_result,
+// session_settled), not print-mode timestamp discovery. get_state returns the
+// native sessionId and optional sessionFile before the task is submitted.
+// Successful prompt completion waits for native asynchronous work to settle.
+// Resume passes --resume with the exact local locator or native ID, and every
+// adapter rejects a live native binding different from the requested session.
+// OMP --auto-approve and ordinary OpenCode run --auto are host-full execution.
+// Neither is represented as a read-only/workspace-write or OS browser sandbox.
+// OpenCode run --format json --session resumes without --fork or --continue.
+// Codex uses exec (or exec resume ID) --json with explicit -c sandbox_mode and
+// -c approval_policy="never" in that subcommand's own scope. Fresh exec also
+// passes --sandbox. Constructors do not assert CLI/model availability; Health
+// and the composition root's real execution evidence establish availability.
+//
+// StateDir is a native state/config root, not a CodeBridge lifecycle database.
+// Leave it empty to retain the installed CLI's default credentials/configuration.
+// In particular, a fresh PI_CODING_AGENT_DIR or CODEX_HOME does not implicitly
+// inherit credentials from the user's original native home. Environment is
+// operator/runtime supplied; DeniedEnvironment strips custom daemon credentials
+// after all overrides, and CODEBRIDGE_TUNNEL_TOKEN is always excluded.
+//
+// OpenCode browser-only is a separate, fail-closed browser_executor mode. The
+// runtime must supply an empty delegate root and exactly BrowserTools(), with a
+// single inline codebridge MCP server whose fixed local command is the isolated
+// daemon binary plus agent-mcp-shim. Its only environment is the run callback's
+// CODEBRIDGE_AGENT_MCP_SOCKET and CODEBRIDGE_AGENT_MCP_TOKEN. It never inherits
+// project file authority, browser_start, or credential enumeration tools.
+// The adapter retains only the approved native provider definition, isolates
+// config/home discovery (not native auth data), disables external/default
+// plugins and skills, rejects managed/MDM config, and reconstructs global and
+// per-agent deny-all/exact callback permission. Bounded native debug config
+// introspection must agree with this policy and server before launch. A bounded
+// opencode models ark-coding-plan --pure probe must list the exact configured
+// ark-coding-plan/deepseek-v4.1-flash model; off maps to --variant none.
+// This is provider-side tool restriction, NOT an OS sandbox. Run-scoped daemon
+// callback attenuation remains required; it is not implemented in this package.
+// Changes to same-uid native configuration are not a hostile-user boundary.
+//
+// Live records are capped at 1 MiB, final output at 256 KiB and delivery at 256
+// events. Ordinary events may be dropped under backpressure; a slot is reserved
+// for the first native session binding. Output parsing continues while delivery
+// is saturated. Oversize native records fail the run rather than pretending a
+// discarded answer was a successful result. Raw payloads are JSON-excluded;
+// only allowed presentation kinds survive the V1 adapter projection, and
+// thinking/reasoning entries are omitted in both live events and history.
+//
+// All providers use isolated process groups and kernel process start identity
+// on Darwin/Linux. Cancellation kills the group and waits for the harness;
+// process errors and native protocol errors never become completed outcomes.
+// No native approval-routing or reattachment is advertised. Recovery is D10:
+// the runtime verifies/terminates the old group and creates a new resume Run.
+// Providers own no CodeBridge Session/Run persistence or V1 permission state.

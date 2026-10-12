@@ -64,8 +64,8 @@ func TestMigrateV5PreservesV4AndStableInstallID(t *testing.T) {
 	buildV4CredentialStore(t, path)
 	s := openAt(t, path)
 	var version int
-	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&version); err != nil || version != 5 {
-		t.Fatalf("version = %d, err = %v; want 5", version, err)
+	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&version); err != nil || version != SchemaVersion {
+		t.Fatalf("version = %d, err = %v; want %d", version, err, SchemaVersion)
 	}
 	credentials, err := s.ListCredentials(false)
 	if err != nil || len(credentials) != 0 {
@@ -110,7 +110,7 @@ func TestFreshStoreCredentialInstallID(t *testing.T) {
 func TestMigrateV5RejectsNewerLedger(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "runtime.db")
 	s := openAt(t, path)
-	if _, err := s.db.Exec(`INSERT INTO schema_version (version, applied_at) VALUES (6, 1)`); err != nil {
+	if _, err := s.db.Exec(`INSERT INTO schema_version (version, applied_at) VALUES (?, 1)`, SchemaVersion+1); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {

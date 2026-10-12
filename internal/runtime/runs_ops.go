@@ -11,7 +11,9 @@ import (
 const runColumns = `id, session_id, project_id, kind, provider, model, autonomy, role,
 	parent_run_id, continues_run_id, provider_session_id, status, process_pid,
 	process_started_at, process_group_id, output_ref, error_category, last_seq,
-	created_at, started_at, finished_at`
+	created_at, started_at, finished_at, root, task, thinking, deadline_at,
+	timeout_seconds, request_fingerprint, idempotency_key, cancel_requested_at,
+	result_output, result_output_bytes, result_truncated, authority_descriptor`
 
 func putRun(q querier, r Run) error {
 	if err := checkID(r.ID, idRun); err != nil {
@@ -20,7 +22,7 @@ func putRun(q querier, r Run) error {
 	// last_seq and created_at are not overwritten: the journal maintains the
 	// stream head and the row keeps its creation time.
 	if _, err := q.Exec(`INSERT INTO runs (`+runColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			session_id = excluded.session_id,
 			project_id = excluded.project_id,
@@ -39,11 +41,19 @@ func putRun(q querier, r Run) error {
 			output_ref = excluded.output_ref,
 			error_category = excluded.error_category,
 			started_at = excluded.started_at,
-			finished_at = excluded.finished_at`,
+			finished_at = excluded.finished_at,
+			root = excluded.root, task = excluded.task, thinking = excluded.thinking,
+			deadline_at = excluded.deadline_at, timeout_seconds = excluded.timeout_seconds,
+			request_fingerprint = excluded.request_fingerprint, idempotency_key = excluded.idempotency_key,
+			cancel_requested_at = excluded.cancel_requested_at, result_output = excluded.result_output,
+			result_output_bytes = excluded.result_output_bytes, result_truncated = excluded.result_truncated,
+			authority_descriptor = excluded.authority_descriptor`,
 		r.ID, r.SessionID, nullText(r.ProjectID), string(r.Kind), r.Provider, r.Model, r.Autonomy,
 		r.Role, nullText(r.ParentRunID), nullText(r.ContinuesRunID), nullText(r.ProviderSessionID),
 		string(r.Status), r.ProcessPID, ms(r.ProcessStartedAt), r.ProcessGroupID, r.OutputRef,
-		r.ErrorCategory, r.LastSeq, ms(r.CreatedAt), ms(r.StartedAt), ms(r.FinishedAt)); err != nil {
+		r.ErrorCategory, r.LastSeq, ms(r.CreatedAt), ms(r.StartedAt), ms(r.FinishedAt),
+		r.Root, r.Task, r.Thinking, ms(r.Deadline), r.TimeoutSeconds, r.RequestFingerprint,
+		r.IdempotencyKey, ms(r.CancelRequestedAt), r.Result.Output, r.Result.OutputBytes, boolInt(r.Result.Truncated), r.AuthorityDescriptor); err != nil {
 		return fmt.Errorf("runtime: put run: %w", err)
 	}
 	return nil
@@ -54,17 +64,23 @@ func scanRun(row rowScanner) (*Run, error) {
 		r                                                    Run
 		projectID, parentRunID, continuesRunID, providerSnID sql.NullString
 		processStartedAt, createdAt, startedAt, finishedAt   int64
+		deadlineAt, cancelRequestedAt                        int64
+		truncated                                            int
 	)
 	if err := row.Scan(&r.ID, &r.SessionID, &projectID, &r.Kind, &r.Provider, &r.Model, &r.Autonomy,
 		&r.Role, &parentRunID, &continuesRunID, &providerSnID, &r.Status, &r.ProcessPID,
 		&processStartedAt, &r.ProcessGroupID, &r.OutputRef, &r.ErrorCategory, &r.LastSeq,
-		&createdAt, &startedAt, &finishedAt); err != nil {
+		&createdAt, &startedAt, &finishedAt, &r.Root, &r.Task, &r.Thinking, &deadlineAt,
+		&r.TimeoutSeconds, &r.RequestFingerprint, &r.IdempotencyKey, &cancelRequestedAt,
+		&r.Result.Output, &r.Result.OutputBytes, &truncated, &r.AuthorityDescriptor); err != nil {
 		return nil, err
 	}
 	r.ProjectID, r.ParentRunID = text(projectID), text(parentRunID)
 	r.ContinuesRunID, r.ProviderSessionID = text(continuesRunID), text(providerSnID)
 	r.ProcessStartedAt, r.CreatedAt = timeFromMS(processStartedAt), timeFromMS(createdAt)
 	r.StartedAt, r.FinishedAt = timeFromMS(startedAt), timeFromMS(finishedAt)
+	r.Deadline, r.CancelRequestedAt = timeFromMS(deadlineAt), timeFromMS(cancelRequestedAt)
+	r.Result.Truncated = truncated != 0
 	return &r, nil
 }
 

@@ -363,27 +363,45 @@ type Session struct {
 
 // Run is one execution with a state machine and a terminal result.
 type Run struct {
-	ID                string
-	SessionID         string
-	ProjectID         string
-	Kind              RunKind
-	Provider          string
-	Model             string
-	Autonomy          string
-	Role              string
-	ParentRunID       string
-	ContinuesRunID    string
-	ProviderSessionID string
-	Status            RunStatus
-	ProcessPID        int
-	ProcessStartedAt  time.Time
-	ProcessGroupID    int
-	OutputRef         string
-	ErrorCategory     string
-	LastSeq           int64
-	CreatedAt         time.Time
-	StartedAt         time.Time
-	FinishedAt        time.Time
+	ID                  string
+	SessionID           string
+	ProjectID           string
+	Kind                RunKind
+	Provider            string
+	Model               string
+	Autonomy            string
+	Role                string
+	ParentRunID         string
+	ContinuesRunID      string
+	ProviderSessionID   string
+	Root                string `json:"-"`
+	Task                string `json:"-"`
+	Thinking            string
+	AuthorityDescriptor string `json:"-"`
+	Deadline            time.Time
+	TimeoutSeconds      int
+	RequestFingerprint  string `json:"-"`
+	IdempotencyKey      string `json:"-"`
+	CancelRequestedAt   time.Time
+	Result              RunResult
+	Status              RunStatus
+	ProcessPID          int
+	ProcessStartedAt    time.Time
+	ProcessGroupID      int
+	OutputRef           string
+	ErrorCategory       string
+	LastSeq             int64
+	CreatedAt           time.Time
+	StartedAt           time.Time
+	FinishedAt          time.Time
+}
+
+// RunResult is bounded terminal output. Raw provider records are held separately
+// under local-only retention; neither output nor hidden thinking enters journals.
+type RunResult struct {
+	Output      string
+	OutputBytes int64
+	Truncated   bool
 }
 
 // ProviderSession is a harness-native conversation binding. The locator is
@@ -392,7 +410,7 @@ type ProviderSession struct {
 	ID         string
 	Provider   string
 	NativeID   string
-	Locator    string
+	Locator    string `json:"-"`
 	ProjectID  string
 	CanResume  bool
 	CanHistory bool

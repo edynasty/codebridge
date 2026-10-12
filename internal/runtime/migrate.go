@@ -16,6 +16,7 @@ import (
 	storev3 "github.com/edynasty/codebridge/schema/store/v3"
 	storev4 "github.com/edynasty/codebridge/schema/store/v4"
 	storev5 "github.com/edynasty/codebridge/schema/store/v5"
+	storev6 "github.com/edynasty/codebridge/schema/store/v6"
 )
 
 // migration is one forward-only step. apply receives a transaction already
@@ -37,6 +38,7 @@ var migrations = []migration{
 	{version: 3, apply: schemaV3},
 	{version: 4, apply: schemaV4},
 	{version: 5, apply: schemaV5},
+	{version: 6, apply: schemaV6},
 }
 
 func schemaV1(tx *sql.Tx) error {
@@ -214,6 +216,13 @@ func schemaV5(tx *sql.Tx) error {
 		return fmt.Errorf("v5 record install id: %w", err)
 	}
 	return nil
+}
+
+// schemaV6 extends the same runtime database with bounded Run inputs, results,
+// idempotency and local-only provider raw retention. Browser tables are untouched.
+func schemaV6(tx *sql.Tx) error {
+	_, err := tx.Exec(storev6.SQL())
+	return err
 }
 
 // isLegacyBrowserProfileID reports whether base is a recognized legacy

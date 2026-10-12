@@ -3,8 +3,8 @@
 // policy rules, grants and approvals. V2 makes codebridged the single durable
 // authority for this state (docs/v2/architecture.md §5.4, §18).
 //
-// Phase 0 provides the store and journal. The RunManager lift, AgentProviders
-// and the Computer broker arrive in later phases and build on this package.
+// Run scheduling and provider execution build on this store; native raw records
+// remain local-only and never appear as journal payload content.
 package runtime
 
 import (
@@ -24,7 +24,7 @@ import (
 // SchemaVersion is the schema version this binary reads and writes. A store
 // whose ledger is above it is refused before any write: migrations are
 // forward-only and a downgrade is unsupported (architecture §5.6).
-const SchemaVersion = 5
+const SchemaVersion = 6
 
 var (
 	// ErrNotFound is returned by a getter for an unknown id.
@@ -141,6 +141,7 @@ func (s *Store) UpdateContext(ctx context.Context, fn func(*Tx) error) error {
 	if err != nil {
 		return fmt.Errorf("runtime: begin transaction: %w", err)
 	}
+	defer tx.Rollback() // also releases the transaction if a caller panics
 	t := &Tx{tx: tx}
 	if err := fn(t); err != nil {
 		_ = tx.Rollback()

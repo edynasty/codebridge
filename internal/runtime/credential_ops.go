@@ -142,7 +142,7 @@ func credentialPayload(c Credential, note string) string {
 		`"revision":` + fmt.Sprintf("%d", c.Revision),
 	}
 	if c.Reason != "" {
-		parts = append(parts, `"reason":`+ quoteJSON(boundCredentialText(c.Reason, 64)))
+		parts = append(parts, `"reason":`+quoteJSON(boundCredentialText(c.Reason, 64)))
 	}
 	if note != "" {
 		parts = append(parts, `"note":`+quoteJSON(boundCredentialText(note, 128)))
