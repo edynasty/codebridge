@@ -128,6 +128,11 @@ func (b *broker) authorize(in input, wid string, bind bool) (*session, error) {
 	}
 	if bind && s.nonce == "" {
 		s.nonce = in.Nonce
+		// Bootstrap may precede host Widget metadata. Fence the first admitted
+		// exchange when it supplies an ID; absent-host sessions keep nonce binding.
+		if s.widgetID == "" {
+			s.widgetID = wid
+		}
 	}
 	if !bind && s.nonce == "" {
 		s.mu.Unlock()
