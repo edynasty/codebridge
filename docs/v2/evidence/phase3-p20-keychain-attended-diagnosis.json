@@ -1,0 +1,120 @@
+{
+  "date": "2026-10-13",
+  "baseline": "dbe9d7862555098b974248e2b0265994d2ade822",
+  "verdict": "BLOCKED: actual Renderer runtime failure; final Aperitif correction not runtime-verified because operator chose stop",
+  "prior_evidence_correction": {
+    "pid": 84631,
+    "prompt_at": "2026-10-13 10:08:16.544360+0800",
+    "securityd_allow_at": "2026-10-13 10:08:30.115566+0800",
+    "finding": "The older request was allowed before its 36.28s attempt ended. The prior user answer did not confirm this, but newly read securityd logs do. The timeout cannot be attributed solely to absent Keychain approval."
+  },
+  "gui_and_environment": {
+    "current_uid": 501,
+    "console_uid_matches": true,
+    "gui_launchd_domain_available": true,
+    "cg_session_on_console": true,
+    "cg_session_login_done": true,
+    "screen_locked_state": null,
+    "user_confirmed_desktop_visible": true,
+    "default_keychain_status": 0,
+    "keychain_state_status": 0,
+    "keychain_unlocked": true,
+    "nonprompting_metadata_lookup_status": 0,
+    "metadata_service_account_match": "Chromium Safe Storage / Chromium",
+    "secret_data_requested": false,
+    "capture_or_phase2_test_conflicts": "None observed; existing containers unchanged",
+    "remote_phase2_or_pve_access": false
+  },
+  "attended_attempt": {
+    "browser_pid": 7975,
+    "acceptance_pid": 7973,
+    "profile": "bpr_3c37e3b6cda01a1990c45396cd80b997",
+    "prompt_at": "2026-10-13 10:42:43.911224+0800",
+    "first_renderer_coderange_failure_at": "2026-10-13 10:42:44.598498+0800",
+    "daemon_stopped_at": "2026-10-13 10:43:19.950+0800",
+    "securityd_allow_at": "2026-10-13 10:45:31.933202+0800",
+    "actual_item_user_confirmed": "Chromium Safe Storage",
+    "allow_valid_for_still_live_process": false,
+    "exit_code": 1,
+    "attempt_wall_seconds": 40.53,
+    "error": "qualified browser start: ",
+    "diagnostic_defect": "Only some isolated waits were extended to 8min; first-page 30s wait remained. The promised process-hold duration was not achieved. No production deadline changed."
+  },
+  "isolated_os_mechanism_probe": {
+    "operation": "mmap 65536 bytes with MAP_JIT; no generated code written or executed",
+    "signing": "Disposable ad-hoc probes only; no Developer private key, Chromium launch, Keychain prompt or production signature change",
+    "hardened_runtime_without_entitlements": {"exit": 1, "errno": 22, "message": "Invalid argument"},
+    "same_probe_with_only_allow_jit": {"exit": 0, "result": "MAP_JIT admitted"},
+    "read_only_memory_observation": {"physical_bytes": 34359738368, "free_percentage": 63},
+    "limit": "Proves the OS JIT entitlement mechanism, not the exact errno of Chromium's CodeRange allocation or full browser success"
+  },
+  "authorized_signing_correction": {
+    "authorization": "User explicitly authorized isolated Renderer-only allow-jit correction and one bounded verification; original bundle preserved",
+    "team": "HXAV5ALQQG",
+    "main_identifier": "com.codebridge.chromium",
+    "renderer_identifier": "com.google.chrome.for.testing.helper.renderer",
+    "only_added_entitlement": "com.apple.security.cs.allow-jit=true",
+    "hardened_runtime_retained": true,
+    "unsigned_executable_memory_or_disable_library_validation_added": false,
+    "first_corrected_main_sha256": "0b17c308cec54854d9b5b8ef2c60b6bc5fdbc8ebf2fae2f0a5f0c60779f4537f",
+    "initial_scope_error": "Applied to ordinary Renderer only; actual failing process was Aperitif Renderer, still without JIT entitlement"
+  },
+  "single_correction_verification": {
+    "browser_pid": 41711,
+    "acceptance_pid": 41709,
+    "profile": "bpr_40d2b2ecfc42bd1f11770e7a8d106cdc",
+    "prompt_at": "2026-10-13 11:36:31.091979+0800",
+    "first_renderer_coderange_failure_at": "2026-10-13 11:36:32.542750+0800",
+    "daemon_stopped_at": "2026-10-13 11:37:08.080+0800",
+    "securityd_allow_at": "2026-10-13 11:37:32.438946+0800",
+    "actual_item_user_confirmed": "Chromium Safe Storage",
+    "allow_valid_for_still_live_process": false,
+    "exit_code": 1,
+    "attempt_wall_seconds": 46.73,
+    "error": "qualified browser start: structured= text=computer unavailable: browser_page_failed",
+    "first_page_or_guard_failure_before_operator_release": true,
+    "model_or_provider_session_started": false
+  },
+  "actual_renderer_identity": {
+    "failing_pid": 41828,
+    "unified_log_process_image_uuid": "4C4C44D6-5555-3144-A171-F5B43C55227E",
+    "owned_aperitif_renderer_macho_uuid": "4C4C44D6-5555-3144-A171-F5B43C55227E",
+    "owned_ordinary_renderer_macho_uuid": "4C4C4427-5555-3144-A18F-4930FC2AF9C2",
+    "actual_variant": "Google Chrome for Testing Helper (Aperitif Renderer).app",
+    "variant_entitlements_at_failed_verification": "None; hardened runtime 0x10000",
+    "path_limit": "Unified log renders an older Phase2-worktree image path for this UUID. Owned symlinks resolve within the isolated bundle; UUID identifies variant, not physical executable containment. Live helper proc_pidpath was not captured. Do not assert Phase2 files were executed or helper path isolation was proved."
+  },
+  "final_prepared_variant_correction": {
+    "ordinary_and_aperitif_renderers_only_allow_jit": true,
+    "framework_and_outer_app_same_team_resealed": true,
+    "deep_strict_exact_identity_verification": "PASS",
+    "main_sha256": "9ce077ba9795b8f3b77d401cce28e8074550e351f9d611027705d00b43ac039c",
+    "real_start_after_final_correction": "NOT EXECUTED",
+    "operator_decision": "停止并提交现有证据",
+    "remaining_limit": "No failing-before/passing-after Chromium proof; final correction is signature-qualified, not runtime accepted"
+  },
+  "acceptance": {
+    "real_chromium": "FAIL: both executed starts failed",
+    "keychain_prompt_presentation_and_user_item_identification": "Observed; no successful timely approval-and-start closure this session",
+    "six_tool_real_browser_run": "BLOCKED / NOT REACHED",
+    "ordinary_provider_pass": "PRIOR PASS RETAINED; no ordinary path changes",
+    "restricted_native_tests": "PRIOR PASS RETAINED; not rerun or relabeled as physical browser proof",
+    "real_stale_revoke_cancel": "NOT REACHED",
+    "seven_objective_attempts": 0,
+    "task_success_rate": null,
+    "task_latency_decisions_calls_repeats": null,
+    "paid_model_requests": 0,
+    "reasoning_not_a_gate": true
+  },
+  "boundaries": {
+    "production_phase1_6_phase2_worktrees": "UNCHANGED",
+    "phase1_6": "FROZEN",
+    "phase2": "INDEPENDENTLY BLOCKED; paused for PVE network",
+    "sub2api_global_omp_keys_tcc_keychain_acl": "UNCHANGED",
+    "diagnostic_source_changes": "Owned archive only: bounded startup waits, stderr retention, safe error text and PID/profile-specific operator release; not production changes",
+    "temporary_processes_and_launchd_jobs": "Absent after attempts",
+    "temporary_catalog_cache_probes_signed_copy_and_profiles": "Removed after evidence capture",
+    "original_bundle_sha256_unchanged": "d82b6972fd0cd81c9e916e6cc15a2018ae11c07147cb70675d94e9b708d399a5",
+    "push_deploy": false
+  }
+}

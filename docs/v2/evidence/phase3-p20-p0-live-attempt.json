@@ -4,6 +4,13 @@
   "branch": "phase-3-run-core",
   "verdict": "BLOCKED: live Keychain item could not be confirmed safely",
   "p0_authorization": "Continues to be valid; no repeat authorization requested",
+  "authorization_log_reanalysis": {
+    "securityd_allow_at": "2026-10-13 10:08:30.115566+0800",
+    "requesting_pid": 84631,
+    "allow_observed_before_attempt_ended": true,
+    "correction": "The prior UI answer did not confirm approval, but later read-only securityd evidence proves user Allow occurred. Missing approval alone is not the established cause of this older timeout.",
+    "successor_evidence": "phase3-p20-keychain-attended-diagnosis.json"
+  },
   "shared_mac": {
     "operator_update": "Phase 2 second TURN measurement paused pending PVE network; independent Mac resources released for Phase 3",
     "read_only_process_check": "No packet-capture, Phase 2 test or existing qualified test-browser/acceptance processes found",
