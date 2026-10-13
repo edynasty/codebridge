@@ -2,6 +2,51 @@
 
 基线：`88afef8e8634e86e6bb07d9e5a417a27c8f78e0a`。本轮只交付文件 P0；P20 停止，Phase 1.6 FROZEN，Phase 2 独立等待 PVE。未启动 Chromium、Keychain/JIT、Provider 或性能测试。
 
+## Native Files Only 独立交付（2026-10-13 当前状态）
+
+后续基线为 `bcab17793d7e87d2f93aaa548907aa7a731b62cc`。下文原有整体 daemon 切换说明保留为历史方案，**没有执行整体切换**。当前采用最小独立发布，不改变未来整合回主 daemon 的设计。
+
+### 已实现与实际部署
+
+- 新入口 `codebridged files-only`，复用 `registerNativeFileTools`、`projectops.NativeFiles`、本机授权 gate、runtime system journal 和既有 TunnelSupervisor；没有第二套文件实现。
+- 工具仅 `health/read/write/edit/list`。不创建 Host IPC listener、不注册 Computer/Browser/Project/Agent/approval 工具、不执行其他 domain recovery、不初始化 Provider 或 Keychain。
+- 独立默认目录 `~/Library/Application Support/CodeBridgeNativeFiles`，独立 `runtime.db`、`run/mcp.sock`、`files-control.sock`、per-launch bearer、Tunnel health socket 与 service lock。路径必须位于独立 data dir 内，解析现存 symlink ancestor，拒绝 legacy data dir 和越界 DB/socket/log/key reference；重复实例在打开数据库、重写 bearer 前拒绝。
+- 此入口不读取 `CODEBRIDGE_*` 环境覆盖；Tunnel 默认关闭。开启要求显式 binary/new ID/独立目录中的有效 key reference。发布脚本另外要求新旧 ID 不同、新凭证 attestation、0600/current UID/non-hardlinked key，不复用旧配置。
+- OAuth Discovery 修复：只有精确 `/mcp` 进入 SDK transport；其他路径在**既有 peer UID、Host、bearer 鉴权之后**返回 `404`。本服务没有 OAuth AS/PRMD，不伪造 issuer、token endpoint 或 OAuth challenge。Tunnel 自带 MCP/discovery bearer headers；实际 OpenAI control-plane 接入尚未验收，不能把本机 discovery 404 当作其成功。
+- 新发布设施 `deploy/native-files/lifecycle.py` 和 `deploy/launchd/io.github.edynasty.codebridged.native-files.plist.example`：prepare/install/start/foreground/health/stop/rollback；start 等待真实 MCP health，stop/rollback 先撤销两 caller class，再等待 sockets/bearer 清理。rollback 只移除本服务的匹配 LaunchAgent，保留文件修改、独立 DB/audit/log/config，不恢复或停止旧服务。
+- 用户明确批准创建新服务、新 Tunnel/凭证、ChatGPT 绑定，但**没有批准生产 Full File Access**。已实际安装并启动独立 LaunchAgent `io.github.edynasty.codebridged.native-files`；运行签名 binary `bin/codebridged-native-files`，版本 `native-files-only-20261013`，identifier `com.codebridge.native-files-daemon`，Team `HXAV5ALQQG`，Apple Development/hardened runtime，Apple anchor 验证通过。已安装 binary SHA-256 `75a144b1d812ad300b8b794436f8579db61967440fb1548ae6f1d85f66be43cc`。
+
+### 实际验收与边界
+
+机器证据：[phase3-native-files-only.json](phase3-native-files-only.json)。真实隔离 MCP tools/list、四工具默认拒绝、本机 grant、远程 caller class read→edit→read、本机独立读取正文、write/list、local class 隔离、stale digest/create collision 原文不变、revoke 后四工具拒绝、restart 清 grant/换 bearer、零 Project/Session/Run/ProviderSession、durable audit：PASS。真实临时 launchd 和 foreground 生命周期、health、两 class 撤销后 rollback、DB 保留：PASS。首次生产 start→health 发现 readiness race；脚本加入 bounded readiness 检查，并以真实 start→health→stop 验证修复。
+
+独立签名生产服务当前真实 UDS MCP tools/list 为 `edit/health/list/read/write`，health `ok`，两 class grant 均 `false`，四工具均返回 `permission_denied/native_files_grant_required`，Tunnel `disabled`。**这些是本机协议验收，不是 ChatGPT 注册或远程调用验收。**
+
+已运行 `go test ./cmd/codebridged ./internal/daemon` 及新增定向 regression，未机械重复未修改的 projectops 全量/race。既有 v3 daemon PID `47617`、binary SHA `534b43710c6bdb0d0a6aa434c0aaa5abe23bc2d03fba0d9a2e04d5ef6bfb03a4` 前后相同，schema ledger max=3，真实旧 MCP health 的 Tunnel 仍 `running`。没有对旧 binary、数据库、LaunchAgent、Tunnel 或其他服务执行写入/重启。
+
+### 未完成的唯一当前操作门槛
+
+尚未创建专属 Tunnel/新凭证/ChatGPT 绑定：真实 Chrome relay targets 枚举超时，备用 targets 没有可接管页面；新浏览器的 ChatGPT plugins 明确显示 Log in/Sign up，Platform tunnel 页面为空且没有可操作控件。下一步是让工具接入**已登录 Platform 与 ChatGPT 的浏览器会话**，再创建新 Tunnel、workspace association、专属 key 和独立 `CodeBridge Native Files` ChatGPT binding；先真实远程 tools/list 与拒绝测试。没有复用旧 key，也不把历史旧 connector PASS 作为本服务证据。
+
+现有 gate 只支持 Full File Access，不支持临时目录 scope：同 class 当前消费者共享授权，允许当前用户系统身份可读写的文本，包括敏感文件；仍受 TCC/ACL/syscall 限制，不是 macOS Full Disk Access。用户需另行确认后，**亲自在本机可信 Terminal 执行**（本轮未对生产执行）：
+
+```sh
+ROOT="$HOME/Library/Application Support/CodeBridgeNativeFiles"
+"$ROOT/bin/codebridged-native-files" files grant -control-socket "$ROOT/run/files-control.sock" -caller remote_ai -confirm-full-access
+# 完成真实 ChatGPT read → edit → read 和本机独立核验后撤销：
+"$ROOT/bin/codebridged-native-files" files revoke -control-socket "$ROOT/run/files-control.sock" -caller remote_ai
+```
+
+在真实绑定完成前不请求或执行 grant。新服务的本机健康/回滚命令：
+
+```sh
+python3 deploy/native-files/lifecycle.py health
+python3 deploy/native-files/lifecycle.py rollback
+```
+
+Tunnel 后续启用须先 stop/rollback，保留现有 prepared config 快照，再用新身份重新 prepare/install/start；不在线覆盖 config 或复用 legacy identity。新 Tunnel 尚不存在，因此真实 remote discovery、ChatGPT 工具注册、文件调用和验收后撤销仍为 BLOCKED，而不是完成。
+
+
 ## 接入路径与生产差异
 
 只读检查的生产 daemon 位于 `~/Library/Application Support/CodeBridge/bin/codebridged`，版本输出 `dev`，SHA-256 为 `534b43710c6bdb0d0a6aa434c0aaa5abe23bc2d03fba0d9a2e04d5ef6bfb03a4`；不能把 `dev` 当作准确源码 commit。生产数据库的 ledger 为 v3。实际生产 MCP `tools/list` 没有 `read/write/edit/list`，也没有 Phase 3 Project/Agent 工具。

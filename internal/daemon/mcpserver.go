@@ -104,6 +104,11 @@ func (d *Daemon) buildMCPServers() {
 
 func (d *Daemon) newMCPServer(class CallerClass, widgetSpike bool) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "CodeBridge", Version: d.cfg.Version}, nil)
+	if d.cfg.NativeFilesOnly {
+		d.registerHealth(s, class)
+		d.registerNativeFileTools(s, class)
+		return s
+	}
 	d.registerPing(s, class)
 	d.registerHealth(s, class)
 	if widgetSpike && d.cfg.WidgetSpike {
@@ -193,7 +198,7 @@ func (d *Daemon) registerHealth(s *mcp.Server, class CallerClass) {
 			DaemonPID:     os.Getpid(),
 			CallerClass:   string(class),
 			Store:         healthStore{Wired: d.cfg.Store != nil},
-			Computer:      d.computerHealth(),
+			Computer:      computerHealth{},
 			Tunnel:        d.tunnel.Health(),
 			Listeners: healthListeners{
 				MCPSocket:    d.cfg.MCPSocket,
@@ -207,6 +212,12 @@ func (d *Daemon) registerHealth(s *mcp.Server, class CallerClass) {
 				HomePresent: os.Getenv("HOME") != "",
 				PathEntries: len(strings.Split(os.Getenv("PATH"), ":")),
 			},
+		}
+		if d.cfg.NativeFilesOnly {
+			out.Protocol = "native-files/1"
+			out.Listeners.HostSocket = ""
+		} else {
+			out.Computer = d.computerHealth()
 		}
 		if d.cfg.Store != nil {
 			out.Store.SchemaVersion = d.cfg.Store.SchemaVersion()

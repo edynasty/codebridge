@@ -39,6 +39,8 @@ func main() {
 	switch cmd {
 	case "run":
 		os.Exit(runDaemon(args))
+	case "files-only":
+		os.Exit(runFilesOnly(args))
 	case "smoke":
 		os.Exit(runSmoke(args))
 	case "probe":
@@ -72,6 +74,7 @@ func usage() {
 
 Usage:
   codebridged run [flags]                 run the daemon in the foreground (launchd authority)
+  codebridged files-only [flags]          isolated native files + health; no Host IPC, agents or browser
   codebridged smoke native-host [flags]   run the daemon's fixed harmless host checks, print the JSON report
   codebridged probe ingress [flags]       call any MCP tool on the ingress over its Unix socket (-tool/-args, bearer auth)
   codebridged ctl health [flags]          ask a RUNNING daemon over Host IPC (role diagnostics)

@@ -1,0 +1,680 @@
+{
+  "baseline_commit": "bcab17793d7e87d2f93aaa548907aa7a731b62cc",
+  "observed_at_utc": "2026-10-13T13:32:07.156119+00:00",
+  "scope": "Native Files Only isolated release and signed independent service; not ChatGPT end-to-end",
+  "isolated_binary_sha256": "c34f11d54556ed179995992b238be31e19f2a28c4891a3cf681bad5e9d8d387d",
+  "installed_signed_binary_sha256": "75a144b1d812ad300b8b794436f8579db61967440fb1548ae6f1d85f66be43cc",
+  "installed_service": {
+    "root": "/Users/tangxingpeng/Library/Application Support/CodeBridgeNativeFiles",
+    "label": "io.github.edynasty.codebridged.native-files",
+    "binary": "/Users/tangxingpeng/Library/Application Support/CodeBridgeNativeFiles/bin/codebridged-native-files",
+    "signing_identifier": "com.codebridge.native-files-daemon",
+    "team_id": "HXAV5ALQQG",
+    "signature": "Apple Development, hardened runtime, Apple anchor verified",
+    "tunnel_enabled": false,
+    "grants": {
+      "local_mcp": false,
+      "remote_ai": false
+    }
+  },
+  "checks": [
+    {
+      "scenario": "real MCP tools/list only native tools and health",
+      "pass": true,
+      "evidence": {
+        "tools": [
+          "edit",
+          "health",
+          "list",
+          "read",
+          "write"
+        ],
+        "http_status": 200
+      }
+    },
+    {
+      "scenario": "all four tools denied before grant",
+      "pass": true,
+      "evidence": {
+        "tools": [
+          "read",
+          "write",
+          "edit",
+          "list"
+        ]
+      }
+    },
+    {
+      "scenario": "local trusted remote_ai grant",
+      "pass": true,
+      "evidence": {
+        "daemon_pid": 23777,
+        "daemon_started_at": "2026-10-13T09:26:55.364089Z",
+        "grant_generation": 1,
+        "grants": {
+          "local_mcp": false,
+          "remote_ai": true
+        },
+        "closed": false,
+        "wired": true
+      }
+    },
+    {
+      "scenario": "remote-class MCP read edit read plus independent Mac file read",
+      "pass": true,
+      "evidence": {
+        "before": {
+          "content": "Native Files before\n",
+          "digest": "cc397f942837f231c66ca9af5b9eeb9c226e9a522839665dda8e94779e923423",
+          "eof": true,
+          "next_offset": 20,
+          "path": "/private/tmp/cbnf-gin7wrxt/outside-project.txt",
+          "size": 20
+        },
+        "mutation": {
+          "committed": true,
+          "created": false,
+          "digest": "00068b048fefa60451f4392c81dc358f8136d9bf58b4393ce8d127dec47a1d0e",
+          "path": "/private/tmp/cbnf-gin7wrxt/outside-project.txt",
+          "previous_digest": "cc397f942837f231c66ca9af5b9eeb9c226e9a522839665dda8e94779e923423"
+        },
+        "after": {
+          "content": "Native Files after\n",
+          "digest": "00068b048fefa60451f4392c81dc358f8136d9bf58b4393ce8d127dec47a1d0e",
+          "eof": true,
+          "next_offset": 19,
+          "path": "/private/tmp/cbnf-gin7wrxt/outside-project.txt",
+          "size": 19
+        },
+        "independent_content": "Native Files after\n"
+      }
+    },
+    {
+      "scenario": "write and list outside Project",
+      "pass": true,
+      "evidence": {
+        "independent_created_content": "Created by native MCP\n",
+        "list": {
+          "entries": [
+            {
+              "kind": "file",
+              "name": "outside-project.txt"
+            },
+            {
+              "kind": "file",
+              "name": "codebridged"
+            },
+            {
+              "kind": "file",
+              "name": "created.txt"
+            },
+            {
+              "kind": "directory",
+              "name": "data"
+            }
+          ],
+          "eof": true,
+          "next_offset": 4,
+          "path": "/private/tmp/cbnf-gin7wrxt"
+        }
+      }
+    },
+    {
+      "scenario": "remote grant does not authorize local_mcp",
+      "pass": true,
+      "evidence": {
+        "expected": "authorized",
+        "is_error": true,
+        "meta": {
+          "io.modelcontextprotocol/serverInfo": {
+            "name": "CodeBridge",
+            "version": "0.1.0-phase0"
+          }
+        },
+        "observed": "authorized",
+        "result": {
+          "error": {
+            "category": "permission_denied",
+            "reason": "native_files_grant_required"
+          }
+        },
+        "text": "{\"error\":{\"category\":\"permission_denied\",\"reason\":\"native_files_grant_required\"}}",
+        "tool": "read"
+      }
+    },
+    {
+      "scenario": "failed stale-digest edit leaves file unchanged independently",
+      "pass": true,
+      "evidence": {
+        "expected": "authorized",
+        "is_error": true,
+        "meta": {
+          "io.modelcontextprotocol/serverInfo": {
+            "name": "CodeBridge",
+            "version": "0.1.0-phase0"
+          }
+        },
+        "observed": "authorized",
+        "result": {
+          "error": {
+            "category": "conflict",
+            "reason": "file_changed_or_edit_not_unique"
+          },
+          "mutation": {
+            "committed": false,
+            "created": false,
+            "digest": "",
+            "path": ""
+          }
+        },
+        "text": "{\"mutation\":{\"path\":\"\",\"digest\":\"\",\"created\":false,\"committed\":false},\"error\":{\"category\":\"conflict\",\"reason\":\"file_changed_or_edit_not_unique\"}}",
+        "tool": "edit"
+      }
+    },
+    {
+      "scenario": "failed create collision leaves file unchanged independently",
+      "pass": true,
+      "evidence": {
+        "expected": "authorized",
+        "is_error": true,
+        "meta": {
+          "io.modelcontextprotocol/serverInfo": {
+            "name": "CodeBridge",
+            "version": "0.1.0-phase0"
+          }
+        },
+        "observed": "authorized",
+        "result": {
+          "error": {
+            "category": "conflict",
+            "reason": "file_changed_or_edit_not_unique"
+          },
+          "mutation": {
+            "committed": false,
+            "created": false,
+            "digest": "",
+            "path": ""
+          }
+        },
+        "text": "{\"mutation\":{\"path\":\"\",\"digest\":\"\",\"created\":false,\"committed\":false},\"error\":{\"category\":\"conflict\",\"reason\":\"file_changed_or_edit_not_unique\"}}",
+        "tool": "write"
+      }
+    },
+    {
+      "scenario": "local trusted revoke",
+      "pass": true,
+      "evidence": {
+        "daemon_pid": 23777,
+        "daemon_started_at": "2026-10-13T09:26:55.364089Z",
+        "grant_generation": 2,
+        "grants": {
+          "local_mcp": false,
+          "remote_ai": false
+        },
+        "closed": false,
+        "wired": true
+      }
+    },
+    {
+      "scenario": "all four tools denied after revoke",
+      "pass": true,
+      "evidence": {
+        "tools": [
+          "read",
+          "write",
+          "edit",
+          "list"
+        ]
+      }
+    },
+    {
+      "scenario": "no OAuth discovery metadata /.well-known/oauth-protected-resource",
+      "pass": true,
+      "evidence": {
+        "http_status": 404,
+        "same_uid_and_authenticated": true
+      }
+    },
+    {
+      "scenario": "no OAuth discovery metadata /.well-known/oauth-protected-resource/mcp",
+      "pass": true,
+      "evidence": {
+        "http_status": 404,
+        "same_uid_and_authenticated": true
+      }
+    },
+    {
+      "scenario": "no OAuth discovery metadata /.well-known/oauth-authorization-server",
+      "pass": true,
+      "evidence": {
+        "http_status": 404,
+        "same_uid_and_authenticated": true
+      }
+    },
+    {
+      "scenario": "no OAuth discovery metadata /.well-known/openid-configuration",
+      "pass": true,
+      "evidence": {
+        "http_status": 404,
+        "same_uid_and_authenticated": true
+      }
+    },
+    {
+      "scenario": "no OAuth discovery metadata /mcp/.well-known/openid-configuration",
+      "pass": true,
+      "evidence": {
+        "http_status": 404,
+        "same_uid_and_authenticated": true
+      }
+    },
+    {
+      "scenario": "native-only health no Host IPC",
+      "pass": true,
+      "evidence": {
+        "caller_class": "remote_ai",
+        "computer": {
+          "faulted": false,
+          "journal_pos": 0,
+          "reporting": false,
+          "sequence": 0,
+          "wired": false
+        },
+        "daemon_pid": 23777,
+        "daemon_version": "0.1.0-phase0",
+        "listeners": {
+          "host_socket": "",
+          "mcp_socket": "/tmp/cbnf-gin7wrxt/data/run/mcp.sock",
+          "mcp_transport": "streamable-http+unix"
+        },
+        "native_host": {
+          "cwd": "/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3",
+          "goarch": "arm64",
+          "goos": "darwin",
+          "home_present": true,
+          "path_entries": 42
+        },
+        "protocol": "native-files/1",
+        "status": "ok",
+        "store": {
+          "schema_version": 6,
+          "stats": {
+            "computer_sessions_open": 0,
+            "journal_pos": 36,
+            "pending_approvals": 0,
+            "runs_active": 0,
+            "runs_total": 0,
+            "schema_version": 6,
+            "sessions_open": 0
+          },
+          "wired": true
+        },
+        "tunnel": {
+          "api_key_file_configured": false,
+          "configured": false,
+          "control_plane_configured": false,
+          "health_socket": "/tmp/cbnf-gin7wrxt/data/run/tunnel-health.sock",
+          "restarts": 0,
+          "server_url": "url=http://localhost/mcp,unix-socket=/tmp/cbnf-gin7wrxt/data/run/mcp.sock",
+          "state": "disabled",
+          "supervised": false,
+          "token_env": "CODEBRIDGE_TUNNEL_TOKEN",
+          "token_file": "/tmp/cbnf-gin7wrxt/data/run/tunnel-token"
+        },
+        "uptime_ms": 55738
+      }
+    },
+    {
+      "scenario": "durable audit and zero Project Session Run ProviderSession",
+      "pass": true,
+      "evidence": {
+        "projects": 0,
+        "sessions": 0,
+        "runs": 0,
+        "provider_sessions": 0
+      }
+    },
+    {
+      "scenario": "duplicate instance rejected before token or database mutation",
+      "pass": true,
+      "evidence": {
+        "exit": 1,
+        "error": "files-only: service already running: resource temporarily unavailable"
+      }
+    },
+    {
+      "scenario": "restart grant setup",
+      "pass": true,
+      "evidence": {
+        "daemon_pid": 23777,
+        "daemon_started_at": "2026-10-13T09:26:55.364089Z",
+        "grant_generation": 3,
+        "grants": {
+          "local_mcp": false,
+          "remote_ai": true
+        },
+        "closed": false,
+        "wired": true
+      }
+    },
+    {
+      "scenario": "graceful stop removes sockets and bearer",
+      "pass": true,
+      "evidence": {
+        "socket_removed": true,
+        "token_removed": true
+      }
+    },
+    {
+      "scenario": "restart clears grant and rotates bearer",
+      "pass": true,
+      "evidence": {
+        "expected": "authorized",
+        "is_error": true,
+        "meta": {
+          "io.modelcontextprotocol/serverInfo": {
+            "name": "CodeBridge",
+            "version": "0.1.0-phase0"
+          }
+        },
+        "observed": "authorized",
+        "result": {
+          "error": {
+            "category": "permission_denied",
+            "reason": "native_files_grant_required"
+          }
+        },
+        "text": "{\"error\":{\"category\":\"permission_denied\",\"reason\":\"native_files_grant_required\"}}",
+        "tool": "read"
+      }
+    },
+    {
+      "scenario": "release prepare validates Python plist and isolated config",
+      "pass": true,
+      "evidence": {
+        "root": "/private/tmp/codebridge-native-files.u_zypw6v",
+        "label": "io.github.edynasty.codebridged.native-files.acceptance-29a89f6c1137",
+        "output": "Prepared isolated files-only config; no service installed or started."
+      }
+    },
+    {
+      "scenario": "production activation requires explicit authorization",
+      "pass": true,
+      "evidence": {
+        "exit": 1,
+        "error": "native-files lifecycle: production prepare/install/start/foreground requires --authorize-production"
+      }
+    },
+    {
+      "scenario": "real independent launchd start and health",
+      "pass": true,
+      "evidence": {
+        "caller_class": "remote_ai",
+        "computer": {
+          "faulted": false,
+          "journal_pos": 0,
+          "reporting": false,
+          "sequence": 0,
+          "wired": false
+        },
+        "daemon_pid": 25606,
+        "daemon_version": "0.1.0-phase0",
+        "listeners": {
+          "host_socket": "",
+          "mcp_socket": "/private/tmp/codebridge-native-files.u_zypw6v/run/mcp.sock",
+          "mcp_transport": "streamable-http+unix"
+        },
+        "native_host": {
+          "cwd": "/",
+          "goarch": "arm64",
+          "goos": "darwin",
+          "home_present": true,
+          "path_entries": 4
+        },
+        "protocol": "native-files/1",
+        "status": "ok",
+        "store": {
+          "schema_version": 6,
+          "stats": {
+            "computer_sessions_open": 0,
+            "journal_pos": 0,
+            "pending_approvals": 0,
+            "runs_active": 0,
+            "runs_total": 0,
+            "schema_version": 6,
+            "sessions_open": 0
+          },
+          "wired": true
+        },
+        "tunnel": {
+          "api_key_file_configured": false,
+          "configured": false,
+          "control_plane_configured": false,
+          "health_socket": "/private/tmp/codebridge-native-files.u_zypw6v/run/tunnel-health.sock",
+          "restarts": 0,
+          "server_url": "url=http://localhost/mcp,unix-socket=/private/tmp/codebridge-native-files.u_zypw6v/run/mcp.sock",
+          "state": "disabled",
+          "supervised": false,
+          "token_env": "CODEBRIDGE_TUNNEL_TOKEN",
+          "token_file": "/private/tmp/codebridge-native-files.u_zypw6v/run/tunnel-token"
+        },
+        "uptime_ms": 6215997
+      }
+    },
+    {
+      "scenario": "real launchd rollback revokes both classes and preserves database",
+      "pass": true,
+      "evidence": {
+        "exit": 0,
+        "socket_removed": true,
+        "audit_db_preserved": true,
+        "output": "Revoked both native-file authorities and requested stop; data and audit DB preserved."
+      }
+    },
+    {
+      "scenario": "signed independent production service health tools/list and all tools denied",
+      "pass": true,
+      "evidence": {
+        "health": {
+          "caller_class": "remote_ai",
+          "computer": {
+            "faulted": false,
+            "journal_pos": 0,
+            "reporting": false,
+            "sequence": 0,
+            "wired": false
+          },
+          "daemon_pid": 57882,
+          "daemon_version": "native-files-only-20261013",
+          "listeners": {
+            "host_socket": "",
+            "mcp_socket": "/Users/tangxingpeng/Library/Application Support/CodeBridgeNativeFiles/run/mcp.sock",
+            "mcp_transport": "streamable-http+unix"
+          },
+          "native_host": {
+            "cwd": "/",
+            "goarch": "arm64",
+            "goos": "darwin",
+            "home_present": true,
+            "path_entries": 4
+          },
+          "protocol": "native-files/1",
+          "status": "ok",
+          "store": {
+            "schema_version": 6,
+            "stats": {
+              "computer_sessions_open": 0,
+              "journal_pos": 0,
+              "pending_approvals": 0,
+              "runs_active": 0,
+              "runs_total": 0,
+              "schema_version": 6,
+              "sessions_open": 0
+            },
+            "wired": true
+          },
+          "tunnel": {
+            "api_key_file_configured": false,
+            "configured": false,
+            "control_plane_configured": false,
+            "health_socket": "/Users/tangxingpeng/Library/Application Support/CodeBridgeNativeFiles/run/tunnel-health.sock",
+            "restarts": 0,
+            "server_url": "url=http://localhost/mcp,unix-socket=/Users/tangxingpeng/Library/Application Support/CodeBridgeNativeFiles/run/mcp.sock",
+            "state": "disabled",
+            "supervised": false,
+            "token_env": "CODEBRIDGE_TUNNEL_TOKEN",
+            "token_file": "/Users/tangxingpeng/Library/Application Support/CodeBridgeNativeFiles/run/tunnel-token"
+          },
+          "uptime_ms": 171744
+        },
+        "file_access_status": {
+          "daemon_pid": 57882,
+          "daemon_started_at": "2026-10-13T13:26:06.564498Z",
+          "grant_generation": 0,
+          "grants": {
+            "local_mcp": false,
+            "remote_ai": false
+          },
+          "closed": false,
+          "wired": true
+        },
+        "tools": [
+          "edit",
+          "health",
+          "list",
+          "read",
+          "write"
+        ],
+        "denied_tools": [
+          "read",
+          "write",
+          "edit",
+          "list"
+        ]
+      }
+    },
+    {
+      "scenario": "signed independent service real discovery 404",
+      "pass": true,
+      "evidence": {
+        "http_status": 404
+      }
+    },
+    {
+      "scenario": "fixed launchd readiness and synchronous stop",
+      "pass": true,
+      "evidence": {
+        "start": "Independent Native Files service ready; file grants remain unchanged.",
+        "health_exit": 0,
+        "stop": "Revoked both native-file authorities and requested stop; data and audit DB preserved."
+      }
+    },
+    {
+      "scenario": "real foreground rollback validates service PID and exits",
+      "pass": true,
+      "evidence": {
+        "rollback": "Revoked both native-file authorities and requested stop; data and audit DB preserved.",
+        "foreground_exit": 0
+      }
+    },
+    {
+      "scenario": "existing production unchanged binary PID and schema v3",
+      "pass": true,
+      "evidence": {
+        "before": {
+          "binary_sha256": "534b43710c6bdb0d0a6aa434c0aaa5abe23bc2d03fba0d9a2e04d5ef6bfb03a4",
+          "sqlite_user_version": 0,
+          "processes": "47617 /Users/tangxingpeng/Library/Application Support/CodeBridge/bin/codebridged run -tunnel-extra-arg=--control-plane.http-proxy=http://127.0.0.1:7897"
+        },
+        "after": {
+          "binary_sha256": "534b43710c6bdb0d0a6aa434c0aaa5abe23bc2d03fba0d9a2e04d5ef6bfb03a4",
+          "sqlite_user_version": 0,
+          "processes": "47617 /Users/tangxingpeng/Library/Application Support/CodeBridge/bin/codebridged run -tunnel-extra-arg=--control-plane.http-proxy=http://127.0.0.1:7897"
+        },
+        "schema_ledger_max": 3
+      }
+    },
+    {
+      "scenario": "existing CB2 v3 real MCP health remains running",
+      "pass": true,
+      "evidence": {
+        "caller_class": "remote_ai",
+        "computer": {
+          "arbiter_instance": "97167EDE-E679-4DBF-A69C-878771F7B116",
+          "environment": "unknown",
+          "faulted": false,
+          "journal_pos": 50,
+          "permissions": {
+            "accessibility": "unknown",
+            "input_monitoring": "unknown",
+            "screen_recording": "unknown"
+          },
+          "reason": "reset",
+          "reporting": false,
+          "sequence": 1,
+          "updated_at": "2026-10-13T06:51:06.022Z",
+          "wired": true
+        },
+        "daemon_pid": 47617,
+        "daemon_version": "dev",
+        "listeners": {
+          "host_socket": "/Users/tangxingpeng/Library/Application Support/CodeBridge/run/hostipc.sock",
+          "mcp_socket": "/Users/tangxingpeng/Library/Application Support/CodeBridge/run/mcp.sock",
+          "mcp_transport": "streamable-http+unix"
+        },
+        "native_host": {
+          "cwd": "/",
+          "goarch": "arm64",
+          "goos": "darwin",
+          "home_present": true,
+          "path_entries": 4
+        },
+        "protocol": "hostipc/1.1",
+        "status": "ok",
+        "store": {
+          "schema_version": 3,
+          "stats": {
+            "computer_sessions_open": 0,
+            "journal_pos": 50,
+            "pending_approvals": 0,
+            "runs_active": 0,
+            "runs_total": 0,
+            "schema_version": 3,
+            "sessions_open": 4
+          },
+          "wired": true
+        },
+        "tunnel": {
+          "api_key_file_configured": true,
+          "binary": "/Users/tangxingpeng/Library/Application Support/CodeBridge/vendor/tunnel-client/tunnel-client",
+          "configured": true,
+          "control_plane_configured": true,
+          "health_socket": "/Users/tangxingpeng/Library/Application Support/CodeBridge/run/tunnel-health.sock",
+          "pid": 47633,
+          "restarts": 0,
+          "server_url": "url=http://localhost/mcp,unix-socket=/Users/tangxingpeng/Library/Application Support/CodeBridge/run/mcp.sock",
+          "state": "running",
+          "supervised": true,
+          "token_env": "CODEBRIDGE_TUNNEL_TOKEN",
+          "token_file": "/Users/tangxingpeng/Library/Application Support/CodeBridge/run/tunnel-token"
+        },
+        "uptime_ms": 16148497
+      }
+    }
+  ],
+  "commands_passed": [
+    "go test ./cmd/codebridged ./internal/daemon -run TestFilesOnlyRejectsLegacyAndEscapingPaths|TestIngressDiscoveryRouting -count=1",
+    "go test ./cmd/codebridged ./internal/daemon",
+    "go build ./cmd/codebridged",
+    "codesign --verify --strict --test-requirement =anchor apple generic"
+  ],
+  "remote_acceptance": {
+    "tunnel_created": false,
+    "new_credential_created": false,
+    "chatgpt_binding_created": false,
+    "chatgpt_tools_registered": false,
+    "chatgpt_read_edit_read_passed": false,
+    "production_file_grant_executed": false,
+    "reason": "No accessible authenticated provisioning UI: Chrome relay targets timed out; alternative targets unavailable; managed ChatGPT plugins displays Log in / Sign up; Platform renders blank with no controls."
+  },
+  "authorization": "User authorized new standalone production service, exclusive tunnel/credentials and ChatGPT binding, but NOT Full File Access. Existing full-only gate was not expanded or granted in production. Temporary isolated protocol test grants were revoked or cleared on shutdown."
+}

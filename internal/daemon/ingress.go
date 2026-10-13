@@ -47,15 +47,25 @@ func writeTokenFile(path, token string) error {
 	return nil
 }
 
-// ingressHandler builds the MCP Streamable HTTP handler wrapped in the ingress
-// authentication middleware.
+// ingressHandler serves only /mcp through the Streamable HTTP transport. The
+// daemon has no OAuth authorization server or protected-resource metadata.
 func (d *Daemon) ingressHandler() http.Handler {
 	mcpHandler := mcp.NewStreamableHTTPHandler(d.serverForRequest, &mcp.StreamableHTTPOptions{
 		Stateless:           true,
 		Logger:              d.log,
 		MaxRequestBodyBytes: 4 << 20,
 	})
-	return d.ingressAuth(mcpHandler)
+	return d.ingressAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/mcp" {
+			// Tunnel OAuth discovery probes must see absent metadata (404), not
+			// the MCP transport's Accept/session errors or a fabricated issuer.
+			// Keep routing inside ingressAuth so UID, Host and bearer checks
+			// apply equally to discovery and MCP requests.
+			http.NotFound(w, r)
+			return
+		}
+		mcpHandler.ServeHTTP(w, r)
+	}))
 }
 
 // ingressAuth authenticates every MCP request without trusting any

@@ -93,6 +93,11 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
+	if cfg.NativeFilesOnly {
+		if _, ok := cfg.Store.(NativeFileAuditStore); !ok || cfg.Agents != nil || cfg.WidgetSpike || cfg.ModelPolicy.BrowserExecutor.Enabled {
+			return nil, errors.New("native files only requires durable audit and no agent/widget runtime")
+		}
+	}
 	token, err := newIngressToken()
 	if err != nil {
 		return nil, err
@@ -133,12 +138,14 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 	// DAEMON_COMPUTER_TCC_MUST_BE_NONE: passive startup check. If the daemon
 	// holds any Computer privilege (user-granted), it must fail closed and
 	// report degraded security; this is recorded, never auto-reset.
-	if state := d.computerTCCGuard(); state != nil && !state.Safe {
-		log.Error("UNSAFE_DAEMON_COMPUTER_PERMISSION",
-			"reason", state.Reason,
-			"screen_preflight", state.Screen, "ax_trusted", state.AXTrusted,
-			"listen_preflight", state.Listen,
-			"action", "computer broker and agent/harness spawning disabled until the user removes the daemon Computer grants")
+	if !cfg.NativeFilesOnly {
+		if state := d.computerTCCGuard(); state != nil && !state.Safe {
+			log.Error("UNSAFE_DAEMON_COMPUTER_PERMISSION",
+				"reason", state.Reason,
+				"screen_preflight", state.Screen, "ax_trusted", state.AXTrusted,
+				"listen_preflight", state.Listen,
+				"action", "computer broker and agent/harness spawning disabled until the user removes the daemon Computer grants")
+		}
 	}
 	// Fail fast at startup: a registrar that panics or a tool whose schema is
 	// invalid must stop the daemon, not turn every ingress request into a
@@ -160,6 +167,9 @@ func (d *Daemon) Token() string { return d.token }
 // performs a controlled shutdown: stop accepting, close listeners, terminate
 // tunnel-client with a grace period, then close the store.
 func (d *Daemon) Run(ctx context.Context) error {
+	if d.cfg.NativeFilesOnly {
+		return d.runNativeFiles(ctx)
+	}
 	if err := os.MkdirAll(d.cfg.RunDir, 0o700); err != nil {
 		return fmt.Errorf("daemon: create run dir: %w", err)
 	}
@@ -280,12 +290,13 @@ func (d *Daemon) shutdown(parent context.Context) {
 		}
 		// Close background browser engines before their store records turn
 		// terminal; the CDP pipe also exits Chrome on daemon death.
-		browserCtx, browserCancel := context.WithTimeout(context.WithoutCancel(parent), browserEngineDeadline)
-		d.shutdownBrowser(browserCtx)
-		browserCancel()
-		// Suspend durable Computer authority before the store closes, so the
-		// shutdown path does not race the per-connection teardown hook.
-		d.suspendComputerStateOnShutdown()
+		if !d.cfg.NativeFilesOnly {
+			browserCtx, browserCancel := context.WithTimeout(context.WithoutCancel(parent), browserEngineDeadline)
+			d.shutdownBrowser(browserCtx)
+			browserCancel()
+			// Suspend durable Computer authority before the store closes.
+			d.suspendComputerStateOnShutdown()
+		}
 		if d.hostSrv != nil {
 			_ = d.hostSrv.Close()
 		}
@@ -297,7 +308,11 @@ func (d *Daemon) shutdown(parent context.Context) {
 				d.log.Warn("store close failed", "error", err.Error())
 			}
 		}
-		for _, path := range []string{d.cfg.MCPSocket, d.cfg.HostSocket} {
+		paths := []string{d.cfg.MCPSocket}
+		if !d.cfg.NativeFilesOnly {
+			paths = append(paths, d.cfg.HostSocket)
+		}
+		for _, path := range paths {
 			if err := os.Remove(path); err == nil {
 				d.log.Info("socket removed", "path", path)
 			}

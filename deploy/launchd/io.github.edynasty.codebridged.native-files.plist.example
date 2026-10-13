@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Native Files ONLY: independent release template, NOT an installed service.
+  Prefer deploy/native-files/lifecycle.py prepare, which renders this convention
+  safely and offers install/start/foreground/health/stop/rollback operations.
+  __CODEBRIDGED_PATH__ must be absolute, executable and outside any .app bundle.
+  __NATIVE_ROOT__ must be ~/Library/Application Support/CodeBridgeNativeFiles
+  (expanded absolute path), never the legacy CodeBridge directory or a symlink.
+  Replace __HOME__ with the absolute home directory. Create root/run/logs 0700.
+  Runtime DB, audit, files-control socket, MCP socket, token and tunnel-health
+  socket belong exclusively to this root. This service has NO Host IPC listener.
+
+  No production install/start is authorized by this template. Obtain separate
+  explicit caller authorization before install or launchctl bootstrap. Never
+  replace com.codebridge.daemon or io.github.edynasty.codebridged.
+  Tunnel is disabled; no legacy tunnel ID, key ref, environment or extra args
+  are inherited. Enabling must use lifecycle.py prepare with explicit NEW ID,
+  legacy ID comparison, new 0600 ROOT/credentials/api-key and new-identity
+  attestation. This template never provisions a tunnel or ChatGPT binding.
+
+  Health: codebridged files status -control-socket ROOT/run/files-control.sock
+  and codebridged probe ingress -socket ROOT/run/mcp.sock
+      -token-file ROOT/run/tunnel-token -tool health -args '{}'
+  Rollback MUST revoke remote_ai AND local_mcp through files-control.sock BEFORE
+  stopping. lifecycle.py rollback performs this ordering and removes only its
+  exact installed agent. Preserve all user files and the runtime/audit DB.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>io.github.edynasty.codebridged.native-files</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/bin/env</string>
+        <string>-i</string>
+        <string>HOME=__HOME__</string>
+        <string>PATH=/usr/bin:/bin:/usr/sbin:/sbin</string>
+        <string>__CODEBRIDGED_PATH__</string>
+        <string>files-only</string>
+        <string>-data-dir</string>
+        <string>__NATIVE_ROOT__</string>
+        <string>-run-dir</string>
+        <string>__NATIVE_ROOT__/run</string>
+        <string>-runtime-db</string>
+        <string>__NATIVE_ROOT__/runtime.db</string>
+        <string>-mcp-socket</string>
+        <string>__NATIVE_ROOT__/run/mcp.sock</string>
+        <string>-log-file</string>
+        <string>__NATIVE_ROOT__/logs/daemon.log</string>
+        <string>-enable-tunnel=false</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+    <key>ProcessType</key>
+    <string>Interactive</string>
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+    <key>StandardOutPath</key>
+    <string>__NATIVE_ROOT__/logs/stdout.log</string>
+    <key>StandardErrorPath</key>
+    <string>__NATIVE_ROOT__/logs/stderr.log</string>
+</dict>
+</plist>

@@ -16,7 +16,7 @@ Computer Use is the highest interactive feature priority, and it ships through t
 
 Current state:
 
-- [Phase 3 native file MCP](evidence/phase3-native-files.md) — local full-access grant, Project-independent `read/write/edit/list`, real isolated MCP acceptance, and operator-approved cutover/rollback requirements.
+- [Phase 3 native file MCP](evidence/phase3-native-files.md) — local full-access grant, Project-independent `read/write/edit/list`, real isolated MCP acceptance, and the signed Native Files Only release with separate sockets/store/lifecycle. Real ChatGPT binding remains gated on account access.
 
 - [Phase 0 final closeout](evidence/phase0-final-closeout.md) — **single current-state entry**: local gates PASS, F2 CLOSED, remaining external/environment blockers.
 - [2026-10-04 execution model review](reviews/2026-10-04-execution-model-review.md) — adversarial rationale for the background/interactive execution model, background-browser trust model, Client scope, installer lifecycle and statistics.

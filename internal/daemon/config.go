@@ -72,6 +72,8 @@ type Config struct {
 	HostSocket    string
 	LogFile       string
 	ProtocolMinor int
+	// NativeFilesOnly exposes only file tools and health; no Host IPC or recovery.
+	NativeFilesOnly bool
 
 	// AppTeamID/AppBundleID configure the code requirement an "app" peer must
 	// satisfy. When either is empty the app role is refused (fail closed).
