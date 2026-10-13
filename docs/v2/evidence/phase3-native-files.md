@@ -12,7 +12,7 @@
 - 工具仅 `health/read/write/edit/list`。不创建 Host IPC listener、不注册 Computer/Browser/Project/Agent/approval 工具、不执行其他 domain recovery、不初始化 Provider 或 Keychain。
 - 独立默认目录 `~/Library/Application Support/CodeBridgeNativeFiles`，独立 `runtime.db`、`run/mcp.sock`、`files-control.sock`、per-launch bearer、Tunnel health socket 与 service lock。路径必须位于独立 data dir 内，解析现存 symlink ancestor，拒绝 legacy data dir 和越界 DB/socket/log/key reference；重复实例在打开数据库、重写 bearer 前拒绝。
 - 此入口不读取 `CODEBRIDGE_*` 环境覆盖；Tunnel 默认关闭。开启要求显式 binary/new ID/独立目录中的有效 key reference。发布脚本另外要求新旧 ID 不同、新凭证 attestation、0600/current UID/non-hardlinked key，不复用旧配置。
-- OAuth Discovery 修复：只有精确 `/mcp` 进入 SDK transport；其他路径在**既有 peer UID、Host、bearer 鉴权之后**返回 `404`。本服务没有 OAuth AS/PRMD，不伪造 issuer、token endpoint 或 OAuth challenge。Tunnel 自带 MCP/discovery bearer headers；实际 OpenAI control-plane 接入尚未验收，不能把本机 discovery 404 当作其成功。
+- OAuth Discovery 修复：只有精确 `/mcp` 进入 SDK transport；其他路径在**既有 peer UID、Host、bearer 鉴权之后**返回 `404`。本服务没有 OAuth AS/PRMD，不伪造 issuer、token endpoint 或 OAuth challenge。Tunnel 自带 MCP/discovery bearer headers；当前真实 Tunnel `/healthz` 与 `/readyz` 均为 `200`，但不能把 readiness 当作真实 ChatGPT 调用成功。
 - 新发布设施 `deploy/native-files/lifecycle.py` 和 `deploy/launchd/io.github.edynasty.codebridged.native-files.plist.example`：prepare/install/start/foreground/health/stop/rollback；start 等待真实 MCP health，stop/rollback 先撤销两 caller class，再等待 sockets/bearer 清理。rollback 只移除本服务的匹配 LaunchAgent，保留文件修改、独立 DB/audit/log/config，不恢复或停止旧服务。
 - 用户明确批准创建新服务、新 Tunnel/凭证、ChatGPT 绑定，但**没有批准生产 Full File Access**。已实际安装并启动独立 LaunchAgent `io.github.edynasty.codebridged.native-files`；运行签名 binary `bin/codebridged-native-files`，版本 `native-files-only-20261013`，identifier `com.codebridge.native-files-daemon`，Team `HXAV5ALQQG`，Apple Development/hardened runtime，Apple anchor 验证通过。已安装 binary SHA-256 `75a144b1d812ad300b8b794436f8579db61967440fb1548ae6f1d85f66be43cc`。
 
@@ -20,13 +20,13 @@
 
 机器证据：[phase3-native-files-only.json](phase3-native-files-only.json)。真实隔离 MCP tools/list、四工具默认拒绝、本机 grant、远程 caller class read→edit→read、本机独立读取正文、write/list、local class 隔离、stale digest/create collision 原文不变、revoke 后四工具拒绝、restart 清 grant/换 bearer、零 Project/Session/Run/ProviderSession、durable audit：PASS。真实临时 launchd 和 foreground 生命周期、health、两 class 撤销后 rollback、DB 保留：PASS。首次生产 start→health 发现 readiness race；脚本加入 bounded readiness 检查，并以真实 start→health→stop 验证修复。
 
-独立签名生产服务当前真实 UDS MCP tools/list 为 `edit/health/list/read/write`，health `ok`，两 class grant 均 `false`，四工具均返回 `permission_denied/native_files_grant_required`，Tunnel `disabled`。**这些是本机协议验收，不是 ChatGPT 注册或远程调用验收。**
+独立签名生产服务真实 UDS MCP tools/list 为 `edit/health/list/read/write`，两 class grant 均 `false`；已完成四工具默认拒绝验收。用户随后提供与旧生产不同的新 Tunnel ID，并明确指示使用所给凭证；凭证已保存于独立目录，0600/current UID。仅停止、重新安装与启动独立服务，旧服务未停。当前独立 daemon PID `72281`，Tunnel child PID `72283`、状态 `running`，真实 `/healthz` 为 `200 live`，`/readyz` 为 `200 ready`。新接入证据：[phase3-native-files-remote.json](phase3-native-files-remote.json)。**这仍不是 ChatGPT 注册或远程调用验收。**
 
 已运行 `go test ./cmd/codebridged ./internal/daemon` 及新增定向 regression，未机械重复未修改的 projectops 全量/race。既有 v3 daemon PID `47617`、binary SHA `534b43710c6bdb0d0a6aa434c0aaa5abe23bc2d03fba0d9a2e04d5ef6bfb03a4` 前后相同，schema ledger max=3，真实旧 MCP health 的 Tunnel 仍 `running`。没有对旧 binary、数据库、LaunchAgent、Tunnel 或其他服务执行写入/重启。
 
 ### 未完成的唯一当前操作门槛
 
-尚未创建专属 Tunnel/新凭证/ChatGPT 绑定：真实 Chrome relay targets 枚举超时，备用 targets 没有可接管页面；新浏览器的 ChatGPT plugins 明确显示 Log in/Sign up，Platform tunnel 页面为空且没有可操作控件。下一步是让工具接入**已登录 Platform 与 ChatGPT 的浏览器会话**，再创建新 Tunnel、workspace association、专属 key 和独立 `CodeBridge Native Files` ChatGPT binding；先真实远程 tools/list 与拒绝测试。没有复用旧 key，也不把历史旧 connector PASS 作为本服务证据。
+独立 Tunnel 已真实接入；ChatGPT 绑定尚未核验。relay 超时原因已定位：本机 relay 正在 `127.0.0.1:9224` 监听，但 `/json/version` 返回 `503`、`extensionSeen=false`、`relay extension is not connected`，`/json/list` 为空。已转为用户在已登录 ChatGPT 中人工创建 `CodeBridge Native Files` 连接，选择新 Tunnel ID 和 No authentication。下一步从连接详情核验五个实际工具，并从真实对话调用 health 和未授权 read，保存真实调用结果；旧 connector 的历史 PASS 不作为本服务证据。所用 key 是用户明确指定的值，不宣称新铸造，也不记录秘密正文。
 
 现有 gate 只支持 Full File Access，不支持临时目录 scope：同 class 当前消费者共享授权，允许当前用户系统身份可读写的文本，包括敏感文件；仍受 TCC/ACL/syscall 限制，不是 macOS Full Disk Access。用户需另行确认后，**亲自在本机可信 Terminal 执行**（本轮未对生产执行）：
 
@@ -44,7 +44,7 @@ python3 deploy/native-files/lifecycle.py health
 python3 deploy/native-files/lifecycle.py rollback
 ```
 
-Tunnel 后续启用须先 stop/rollback，保留现有 prepared config 快照，再用新身份重新 prepare/install/start；不在线覆盖 config 或复用 legacy identity。新 Tunnel 尚不存在，因此真实 remote discovery、ChatGPT 工具注册、文件调用和验收后撤销仍为 BLOCKED，而不是完成。
+此次仅对独立服务执行 rollback→配置新 ID/所给凭证 reference→install/start；保留 `launchd.plist.before-tunnel` 作为关闭 Tunnel 的回滚配置。旧 v3 PID 仍为 `47617`、schema 3、旧 Tunnel `running`，其配置/身份未修改。真实 ChatGPT discovery、工具注册、未授权 read、授权后的文件调用及最终撤销验收仍待人工连接和本机授权；没有把它们标记完成。
 
 
 ## 接入路径与生产差异

@@ -1,0 +1,25 @@
+{
+  "identity_source": "User explicitly provided new distinct Tunnel ID and authorized supplied credential",
+  "identity_distinct_from_legacy": true,
+  "credential_mode": "0600",
+  "new_tunnel_liveness_status": 200,
+  "new_tunnel_readiness_status": 200,
+  "new_tunnel_readiness_body": "ready",
+  "native_pid": 72281,
+  "native_tunnel_pid": 72283,
+  "native_tunnel_state": "running",
+  "native_grants": {
+    "local_mcp": false,
+    "remote_ai": false
+  },
+  "old_pid": 47617,
+  "old_schema": 3,
+  "old_tunnel_state": "running",
+  "old_config_modified": false,
+  "chatgpt_binding_verified": false,
+  "chatgpt_remote_tools_list_verified": false,
+  "chatgpt_unauthorized_read_verified": false,
+  "observed_at_utc": "2026-10-13T14:43:28.710082+00:00",
+  "credential_policy": "User explicitly instructed use of supplied credential; no claim it was newly minted. Secret values and Tunnel IDs omitted.",
+  "automatic_browser_blocker": "Local relay returns extensionSeen=false; manual ChatGPT binding required."
+}
