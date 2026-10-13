@@ -16,6 +16,8 @@ Computer Use 是最高功能优先级，并且它与 files、shell 和 agents �
 
 当前状态：
 
+- [Phase 3 原生文件 MCP](evidence/phase3-native-files.md) —— 本机 full grant、无 Project 的 `read/write/edit/list`、真实隔离 MCP 验收及待批准的生产切换/回滚。
+
 - [Phase 0 最终收尾](evidence/phase0-final-closeout.zh-CN.md) —— **唯一的当前状态入口**：本地 gate PASS、F2 CLOSED、剩余外部/环境阻塞。
 - [架构收口本地 smoke —— 2026-10-04](evidence/architecture-closure-local-20261004.json) —— 针对 `computer.state` / store v2 / 安装器 / 信任优先级的已执行验证，含明确的限制。
 - [2026-10-04 架构收口评审](reviews/2026-10-04-architecture-closure-review.zh-CN.md) —— 对抗性论证（权威/崩溃/重放/IPC 安装/远程）、被接受/否决/修订/新增的发现、残余风险登记、验证记录。

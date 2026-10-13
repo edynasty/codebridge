@@ -120,6 +120,7 @@ func (d *Daemon) newMCPServer(class CallerClass, widgetSpike bool) *mcp.Server {
 	d.registerBrowserTools(s, class)
 	d.registerAgentTools(s, class)
 	d.registerProjectTools(s, class)
+	d.registerNativeFileTools(s, class)
 	// UI-only approval tools (approval_decide, approvals_pending): remote_ai
 	// only, because they are driven by the approval widget on the remote path.
 	// A local_mcp connection never sees or drives the approval surface.

@@ -41,6 +41,10 @@ type Daemon struct {
 	mcpSrv  *http.Server
 	mcpLn   net.Listener
 
+	// nativeFiles is memory-only, denied at each daemon construction.
+	nativeFiles    *nativeFileGate
+	filesControlLn *net.UnixListener
+
 	// computerState owns the single computer.state reporting connection, the
 	// report ordering and the fault latch; its mutex spans the durable commit.
 	computerState *computerStateGate
@@ -103,6 +107,10 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 		browser:       newBrowserBroker(),
 		redactor:      newSecretRedactor(),
 	}
+	audit, _ := cfg.Store.(NativeFileAuditStore)
+	d.nativeFiles = newNativeFileGate(audit)
+	d.redactor.register(token)
+	d.nativeFiles.redact = d.redactor.redact
 	if configurable, ok := cfg.Agents.(interface {
 		SetRedact(func(string) string) error
 	}); ok {
@@ -222,6 +230,10 @@ func (d *Daemon) Run(ctx context.Context) error {
 		_ = hostSrv.Close()
 		return err
 	}
+	if err := d.startNativeFileControl(); err != nil {
+		d.shutdown(context.Background())
+		return err
+	}
 
 	d.tunnel.Start(ctx)
 	d.log.Info("codebridged ready",
@@ -258,6 +270,7 @@ func (d *Daemon) shutdown(parent context.Context) {
 	d.stopOnce.Do(func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), d.cfg.ShutdownGrace)
 		defer cancel()
+		d.stopNativeFileControl()
 		d.tunnel.Stop()
 		d.stopMCPIngress(ctx)
 		if d.cfg.Agents != nil {

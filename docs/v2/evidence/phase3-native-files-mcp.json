@@ -1,0 +1,859 @@
+{
+  "scope": "Phase 3 native MCP filesystem P0 only",
+  "baseline_commit": "88afef8e8634e86e6bb07d9e5a417a27c8f78e0a",
+  "observed_at_utc": "2026-10-13T06:15:15.284040+00:00",
+  "tested_binary_sha256": "99b51ee85a87dd2d2047aac741c701903a1806ece0045b58899de21f879733df",
+  "production_read_only_observations": {
+    "daemon_binary_version": "dev",
+    "daemon_binary_sha256": "534b43710c6bdb0d0a6aa434c0aaa5abe23bc2d03fba0d9a2e04d5ef6bfb03a4",
+    "schema_version": 3,
+    "tools": [
+      "browser_navigate",
+      "browser_start",
+      "browser_status",
+      "browser_stop",
+      "computer_action",
+      "computer_observe",
+      "computer_start",
+      "computer_status",
+      "computer_stop",
+      "health",
+      "ping"
+    ],
+    "native_file_tools_present": false,
+    "daemon_restarted": false,
+    "database_migrated": false
+  },
+  "isolated_protocol": {
+    "transport": "real Streamable HTTP MCP over Unix socket",
+    "tools_call_client": "codebridged probe ingress using MCP SDK initialize and CallTool",
+    "tools_list_client": "curl Unix HTTP JSON-RPC (SSE data decoded)",
+    "tunnel_enabled": false,
+    "outside_project_fixture": true,
+    "no_project_session_run_or_provider_session_created": true,
+    "checks": [
+      {
+        "scenario": "fixed: unauthorized outside-Project read",
+        "pass": true,
+        "evidence": {
+          "expected": "authorized",
+          "is_error": true,
+          "meta": {
+            "io.modelcontextprotocol/serverInfo": {
+              "name": "CodeBridge",
+              "version": "0.1.0-phase0"
+            }
+          },
+          "observed": "authorized",
+          "result": {
+            "error": {
+              "category": "permission_denied",
+              "reason": "native_files_grant_required"
+            }
+          },
+          "text": "{\"error\":{\"category\":\"permission_denied\",\"reason\":\"native_files_grant_required\"}}",
+          "tool": "read"
+        }
+      },
+      {
+        "scenario": "fixed: grant confirmation required",
+        "pass": true,
+        "evidence": {
+          "exit": 2,
+          "status": null,
+          "error": "codebridged files: grant requires -confirm-full-access; no authority changed"
+        }
+      },
+      {
+        "scenario": "fixed: local full grant",
+        "pass": true,
+        "evidence": {
+          "exit": 0,
+          "status": {
+            "daemon_pid": 13624,
+            "daemon_started_at": "2026-10-13T06:03:30.5471Z",
+            "grant_generation": 1,
+            "grants": {
+              "local_mcp": false,
+              "remote_ai": true
+            },
+            "closed": false,
+            "wired": true
+          },
+          "error": ""
+        }
+      },
+      {
+        "scenario": "fixed: outside-Project read",
+        "pass": true,
+        "evidence": {
+          "expected": "authorized",
+          "is_error": false,
+          "meta": {
+            "io.modelcontextprotocol/serverInfo": {
+              "name": "CodeBridge",
+              "version": "0.1.0-phase0"
+            }
+          },
+          "observed": "authorized",
+          "result": {
+            "read": {
+              "content": "hello world\n",
+              "digest": "a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447",
+              "eof": true,
+              "next_offset": 12,
+              "path": "/private/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/cb2-files-mfma2u6h/outside/hello.txt",
+              "size": 12
+            }
+          },
+          "text": "{\"read\":{\"path\":\"/private/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/cb2-files-mfma2u6h/outside/hello.txt\",\"content\":\"hello world\\n\",\"digest\":\"a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447\",\"size\":12,\"next_offset\":12,\"eof\":true}}",
+          "tool": "read"
+        }
+      },
+      {
+        "scenario": "fixed: exact edit",
+        "pass": true,
+        "evidence": {
+          "expected": "authorized",
+          "is_error": false,
+          "meta": {
+            "io.modelcontextprotocol/serverInfo": {
+              "name": "CodeBridge",
+              "version": "0.1.0-phase0"
+            }
+          },
+          "observed": "authorized",
+          "result": {
+            "mutation": {
+              "committed": true,
+              "created": false,
+              "digest": "9bfe4a5faef292628659c182950dcd9adbd102c720fd232e9c7738bc122111d4",
+              "path": "/private/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/cb2-files-mfma2u6h/outside/hello.txt",
+              "previous_digest": "a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447"
+            }
+          },
+          "text": "{\"mutation\":{\"path\":\"/private/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/cb2-files-mfma2u6h/outside/hello.txt\",\"digest\":\"9bfe4a5faef292628659c182950dcd9adbd102c720fd232e9c7738bc122111d4\",\"previous_digest\":\"a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447\",\"created\":false,\"committed\":true}}",
+          "tool": "edit"
+        }
+      },
+      {
+        "scenario": "fixed: read verifies edit independently",
+        "pass": true,
+        "evidence": {
+          "expected": "authorized",
+          "is_error": false,
+          "meta": {
+            "io.modelcontextprotocol/serverInfo": {
+              "name": "CodeBridge",
+              "version": "0.1.0-phase0"
+            }
+          },
+          "observed": "authorized",
+          "result": {
+            "read": {
+              "content": "hello native\n",
+              "digest": "9bfe4a5faef292628659c182950dcd9adbd102c720fd232e9c7738bc122111d4",
+              "eof": true,
+              "next_offset": 13,
+              "path": "/private/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/cb2-files-mfma2u6h/outside/hello.txt",
+              "size": 13
+            }
+          },
+          "text": "{\"read\":{\"path\":\"/private/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/cb2-files-mfma2u6h/outside/hello.txt\",\"content\":\"hello native\\n\",\"digest\":\"9bfe4a5faef292628659c182950dcd9adbd102c720fd232e9c7738bc122111d4\",\"size\":13,\"next_offset\":13,\"eof\":true}}",
+          "tool": "read"
+        }
+      },
+      {
+        "scenario": "fixed: write creates",
+        "pass": true,
+        "evidence": {
+          "expected": "authorized",
+          "is_error": false,
+          "meta": {
+            "io.modelcontextprotocol/serverInfo": {
+              "name": "CodeBridge",
+              "version": "0.1.0-phase0"
+            }
+          },
+          "observed": "authorized",
+          "result": {
+            "mutation": {
+              "committed": true,
+              "created": true,
+              "digest": "44cb060c8285d6adc66c7c9c5774f62497878fda02227e35431c854b27fd331f",
+              "path": "/private/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/cb2-files-mfma2u6h/outside/fixed-created.txt"
+            }
+          },
+          "text": "{\"mutation\":{\"path\":\"/private/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/cb2-files-mfma2u6h/outside/fixed-created.txt\",\"digest\":\"44cb060c8285d6adc66c7c9c5774f62497878fda02227e35431c854b27fd331f\",\"created\":true,\"committed\":true}}",
+          "tool": "write"
+        }
+      },
+      {
+        "scenario": "fixed: read verifies create",
+        "pass": true,
+        "evidence": {
+          "expected": "authorized",
+          "is_error": false,
+          "meta": {
+            "io.modelcontextprotocol/serverInfo": {
+              "name": "CodeBridge",
+              "version": "0.1.0-phase0"
+            }
+          },
+          "observed": "authorized",
+          "result": {
+            "read": {
+              "content": "created through real MCP\n",
+              "digest": "44cb060c8285d6adc66c7c9c5774f62497878fda02227e35431c854b27fd331f",
+              "eof": true,
+              "next_offset": 25,
+              "path": "/private/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/cb2-files-mfma2u6h/outside/fixed-created.txt",
+              "size": 25
+            }
+          },
+          "text": "{\"read\":{\"path\":\"/private/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/cb2-files-mfma2u6h/outside/fixed-created.txt\",\"content\":\"created through real MCP\\n\",\"digest\":\"44cb060c8285d6adc66c7c9c5774f62497878fda02227e35431c854b27fd331f\",\"size\":25,\"next_offset\":25,\"eof\":true}}",
+          "tool": "read"
+        }
+      },
+      {
+        "scenario": "fixed: list directory",
+        "pass": true,
+        "evidence": {
+          "expected": "authorized",
+          "is_error": false,
+          "meta": {
+            "io.modelcontextprotocol/serverInfo": {
+              "name": "CodeBridge",
+              "version": "0.1.0-phase0"
+            }
+          },
+          "observed": "authorized",
+          "result": {
+            "list": {
+              "entries": [
+                {
+                  "kind": "file",
+                  "name": "daemon-token-fixture.txt"
+                },
+                {
+                  "kind": "file",
+                  "name": "ambiguous.txt"
+                },
+                {
+                  "kind": "file",
+                  "name": ".env"
+                },
+                {
+                  "kind": "file",
+                  "name": "created.txt"
+                },
+                {
+                  "kind": "file",
+                  "name": "fixed-created.txt"
+                },
+                {
+                  "kind": "file",
+                  "name": "hello.txt"
+                },
+                {
+                  "kind": "file",
+                  "name": "readonly.txt"
+                },
+                {
+                  "kind": "file",
+                  "name": "acl.txt"
+                }
+              ],
+              "eof": true,
+              "next_offset": 8,
+              "path": "/private/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/cb2-files-mfma2u6h/outside"
+            }
+          },
+          "text": "{\"list\":{\"path\":\"/private/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/cb2-files-mfma2u6h/outside\",\"entries\":[{\"name\":\"daemon-token-fixture.txt\",\"kind\":\"file\"},{\"name\":\"ambiguous.txt\",\"kind\":\"file\"},{\"name\":\".env\",\"kind\":\"file\"},{\"name\":\"created.txt\",\"kind\":\"file\"},{\"name\":\"fixed-created.txt\",\"kind\":\"file\"},{\"name\":\"hello.txt\",\"kind\":\"file\"},{\"name\":\"readonly.txt\",\"kind\":\"file\"},{\"name\":\"acl.txt\",\"kind\":\"file\"}],\"next_offset\":8,\"eof\":true}}",
+          "tool": "list"
+        }
+      },
+      {
+        "scenario": "fixed: Project sensitive-name boundary not imposed",
+        "pass": true,
+        "evidence": {
+          "expected": "authorized",
+          "is_error": false,
+          "meta": {
+            "io.modelcontextprotocol/serverInfo": {
+              "name": "CodeBridge",
+              "version": "0.1.0-phase0"
+            }
+          },
+          "observed": "authorized",
+          "result": {
+            "read": {
+              "content": "ordinary non-secret test fixture\n",
+              "digest": "5f19e20937fa21ca24773d9a8196bf86def5d77532b40a2c58faacae9668dda9",
+              "eof": true,
+              "next_offset": 33,
+              "path": "/private/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/cb2-files-mfma2u6h/outside/.env",
+              "size": 33
+            }
+          },
+          "text": "{\"read\":{\"path\":\"/private/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/cb2-files-mfma2u6h/outside/.env\",\"content\":\"ordinary non-secret test fixture\\n\",\"digest\":\"5f19e20937fa21ca24773d9a8196bf86def5d77532b40a2c58faacae9668dda9\",\"size\":33,\"next_offset\":33,\"eof\":true}}",
+          "tool": "read"
+        }
+      },
+      {
+        "scenario": "fixed: stale digest no corruption",
+        "pass": true,
+        "evidence": {
+          "expected": "authorized",
+          "is_error": true,
+          "meta": {
+            "io.modelcontextprotocol/serverInfo": {
+              "name": "CodeBridge",
+              "version": "0.1.0-phase0"
+            }
+          },
+          "observed": "authorized",
+          "result": {
+            "error": {
+              "category": "conflict",
+              "reason": "file_changed_or_edit_not_unique"
+            },
+            "mutation": {
+              "committed": false,
+              "created": false,
+              "digest": "",
+              "path": ""
+            }
+          },
+          "text": "{\"mutation\":{\"path\":\"\",\"digest\":\"\",\"created\":false,\"committed\":false},\"error\":{\"category\":\"conflict\",\"reason\":\"file_changed_or_edit_not_unique\"}}",
+          "tool": "edit"
+        }
+      },
+      {
+        "scenario": "fixed: create collision no corruption",
+        "pass": true,
+        "evidence": {
+          "expected": "authorized",
+          "is_error": true,
+          "meta": {
+            "io.modelcontextprotocol/serverInfo": {
+              "name": "CodeBridge",
+              "version": "0.1.0-phase0"
+            }
+          },
+          "observed": "authorized",
+          "result": {
+            "error": {
+              "category": "conflict",
+              "reason": "file_changed_or_edit_not_unique"
+            },
+            "mutation": {
+              "committed": false,
+              "created": false,
+              "digest": "",
+              "path": ""
+            }
+          },
+          "text": "{\"mutation\":{\"path\":\"\",\"digest\":\"\",\"created\":false,\"committed\":false},\"error\":{\"category\":\"conflict\",\"reason\":\"file_changed_or_edit_not_unique\"}}",
+          "tool": "write"
+        }
+      },
+      {
+        "scenario": "fixed: readonly write no corruption",
+        "pass": true,
+        "evidence": {
+          "expected": "authorized",
+          "is_error": true,
+          "meta": {
+            "io.modelcontextprotocol/serverInfo": {
+              "name": "CodeBridge",
+              "version": "0.1.0-phase0"
+            }
+          },
+          "observed": "authorized",
+          "result": {
+            "error": {
+              "category": "permission_denied",
+              "reason": "filesystem_permission_denied"
+            },
+            "mutation": {
+              "committed": false,
+              "created": false,
+              "digest": "",
+              "path": ""
+            }
+          },
+          "text": "{\"mutation\":{\"path\":\"\",\"digest\":\"\",\"created\":false,\"committed\":false},\"error\":{\"category\":\"permission_denied\",\"reason\":\"filesystem_permission_denied\"}}",
+          "tool": "write"
+        }
+      },
+      {
+        "scenario": "fixed: ACL write fails closed preserving bytes and ACL",
+        "pass": true,
+        "evidence": {
+          "expected": "authorized",
+          "is_error": true,
+          "meta": {
+            "io.modelcontextprotocol/serverInfo": {
+              "name": "CodeBridge",
+              "version": "0.1.0-phase0"
+            }
+          },
+          "observed": "authorized",
+          "result": {
+            "error": {
+              "category": "permission_denied",
+              "reason": "filesystem_permission_denied"
+            },
+            "mutation": {
+              "committed": false,
+              "created": false,
+              "digest": "",
+              "path": ""
+            }
+          },
+          "text": "{\"mutation\":{\"path\":\"\",\"digest\":\"\",\"created\":false,\"committed\":false},\"error\":{\"category\":\"permission_denied\",\"reason\":\"filesystem_permission_denied\"}}",
+          "tool": "write"
+        }
+      },
+      {
+        "scenario": "fixed: ACL edit fails closed preserving bytes and ACL",
+        "pass": true,
+        "evidence": {
+          "expected": "authorized",
+          "is_error": true,
+          "meta": {
+            "io.modelcontextprotocol/serverInfo": {
+              "name": "CodeBridge",
+              "version": "0.1.0-phase0"
+            }
+          },
+          "observed": "authorized",
+          "result": {
+            "error": {
+              "category": "permission_denied",
+              "reason": "filesystem_permission_denied"
+            },
+            "mutation": {
+              "committed": false,
+              "created": false,
+              "digest": "",
+              "path": ""
+            }
+          },
+          "text": "{\"mutation\":{\"path\":\"\",\"digest\":\"\",\"created\":false,\"committed\":false},\"error\":{\"category\":\"permission_denied\",\"reason\":\"filesystem_permission_denied\"}}",
+          "tool": "edit"
+        }
+      },
+      {
+        "scenario": "fixed: secret pagination masked",
+        "pass": true,
+        "evidence": {
+          "expected": "authorized",
+          "is_error": false,
+          "meta": {
+            "io.modelcontextprotocol/serverInfo": {
+              "name": "CodeBridge",
+              "version": "0.1.0-phase0"
+            }
+          },
+          "observed": "authorized",
+          "result": {
+            "read": {
+              "content": "*****",
+              "digest": "c41ff44ca24982e426e68d443db83d8b1e20ddac47f1c8f2ed20340020e852ef",
+              "eof": false,
+              "next_offset": 14,
+              "path": "/private/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/cb2-files-mfma2u6h/outside/daemon-token-fixture.txt",
+              "size": 78
+            }
+          },
+          "text": "{\"read\":{\"path\":\"/private/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/cb2-files-mfma2u6h/outside/daemon-token-fixture.txt\",\"content\":\"*****\",\"digest\":\"c41ff44ca24982e426e68d443db83d8b1e20ddac47f1c8f2ed20340020e852ef\",\"size\":78,\"next_offset\":14,\"eof\":false}}",
+          "tool": "read"
+        }
+      },
+      {
+        "scenario": "fixed: caller class isolation",
+        "pass": true,
+        "evidence": {
+          "expected": "authorized",
+          "is_error": true,
+          "meta": {
+            "io.modelcontextprotocol/serverInfo": {
+              "name": "CodeBridge",
+              "version": "0.1.0-phase0"
+            }
+          },
+          "observed": "authorized",
+          "result": {
+            "error": {
+              "category": "permission_denied",
+              "reason": "native_files_grant_required"
+            }
+          },
+          "text": "{\"error\":{\"category\":\"permission_denied\",\"reason\":\"native_files_grant_required\"}}",
+          "tool": "read"
+        }
+      },
+      {
+        "scenario": "fixed: local revoke",
+        "pass": true,
+        "evidence": {
+          "exit": 0,
+          "status": {
+            "daemon_pid": 13624,
+            "daemon_started_at": "2026-10-13T06:03:30.5471Z",
+            "grant_generation": 2,
+            "grants": {
+              "local_mcp": false,
+              "remote_ai": false
+            },
+            "closed": false,
+            "wired": true
+          },
+          "error": ""
+        }
+      },
+      {
+        "scenario": "fixed: revoked read",
+        "pass": true,
+        "evidence": {
+          "expected": "authorized",
+          "is_error": true,
+          "meta": {
+            "io.modelcontextprotocol/serverInfo": {
+              "name": "CodeBridge",
+              "version": "0.1.0-phase0"
+            }
+          },
+          "observed": "authorized",
+          "result": {
+            "error": {
+              "category": "permission_denied",
+              "reason": "native_files_grant_required"
+            }
+          },
+          "text": "{\"error\":{\"category\":\"permission_denied\",\"reason\":\"native_files_grant_required\"}}",
+          "tool": "read"
+        }
+      },
+      {
+        "scenario": "fixed: revoked write",
+        "pass": true,
+        "evidence": {
+          "expected": "authorized",
+          "is_error": true,
+          "meta": {
+            "io.modelcontextprotocol/serverInfo": {
+              "name": "CodeBridge",
+              "version": "0.1.0-phase0"
+            }
+          },
+          "observed": "authorized",
+          "result": {
+            "error": {
+              "category": "permission_denied",
+              "reason": "native_files_grant_required"
+            }
+          },
+          "text": "{\"error\":{\"category\":\"permission_denied\",\"reason\":\"native_files_grant_required\"}}",
+          "tool": "write"
+        }
+      },
+      {
+        "scenario": "fixed: revoked edit",
+        "pass": true,
+        "evidence": {
+          "expected": "authorized",
+          "is_error": true,
+          "meta": {
+            "io.modelcontextprotocol/serverInfo": {
+              "name": "CodeBridge",
+              "version": "0.1.0-phase0"
+            }
+          },
+          "observed": "authorized",
+          "result": {
+            "error": {
+              "category": "permission_denied",
+              "reason": "native_files_grant_required"
+            }
+          },
+          "text": "{\"error\":{\"category\":\"permission_denied\",\"reason\":\"native_files_grant_required\"}}",
+          "tool": "edit"
+        }
+      },
+      {
+        "scenario": "fixed: revoked list",
+        "pass": true,
+        "evidence": {
+          "expected": "authorized",
+          "is_error": true,
+          "meta": {
+            "io.modelcontextprotocol/serverInfo": {
+              "name": "CodeBridge",
+              "version": "0.1.0-phase0"
+            }
+          },
+          "observed": "authorized",
+          "result": {
+            "error": {
+              "category": "permission_denied",
+              "reason": "native_files_grant_required"
+            }
+          },
+          "text": "{\"error\":{\"category\":\"permission_denied\",\"reason\":\"native_files_grant_required\"}}",
+          "tool": "list"
+        }
+      },
+      {
+        "scenario": "fixed: metadata-only durable audit",
+        "pass": true,
+        "evidence": {
+          "event_count": 102,
+          "operations": [
+            "edit",
+            "grant",
+            "list",
+            "read",
+            "revoke",
+            "write"
+          ],
+          "phases": [
+            "completed",
+            "denied",
+            "failed",
+            "request"
+          ]
+        }
+      },
+      {
+        "scenario": "fixed: no Project or Agent dependencies used",
+        "pass": true,
+        "evidence": {
+          "projects": 0,
+          "sessions": 0,
+          "runs": 0,
+          "provider_sessions": 0
+        }
+      },
+      {
+        "scenario": "fixed: native MCP schemas have no Project Session or Run fields",
+        "pass": true,
+        "evidence": {
+          "read": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "offset": {
+                "type": "integer"
+              },
+              "limit": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "additionalProperties": false
+          },
+          "write": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "content": {
+                "type": "string"
+              },
+              "expected_digest": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "content"
+            ],
+            "additionalProperties": false
+          },
+          "edit": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "old_text": {
+                "type": "string"
+              },
+              "new_text": {
+                "type": "string"
+              },
+              "expected_digest": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "old_text",
+              "new_text",
+              "expected_digest"
+            ],
+            "additionalProperties": false
+          },
+          "list": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "offset": {
+                "type": "integer"
+              },
+              "limit": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "scenario": "fixed: invalid bearer HTTP denial",
+        "pass": true,
+        "evidence": {
+          "http_status": 401
+        }
+      },
+      {
+        "scenario": "fixed: remote authority input rejected",
+        "pass": true,
+        "evidence": {
+          "expected": "authorized",
+          "is_error": true,
+          "meta": {
+            "io.modelcontextprotocol/serverInfo": {
+              "name": "CodeBridge",
+              "version": "0.1.0-phase0"
+            }
+          },
+          "observed": "authorized",
+          "text": "validating \"arguments\": validating root: unexpected additional properties [\"confirm_full_access\"]",
+          "tool": "read"
+        }
+      },
+      {
+        "scenario": "fixed: no remote grant MCP tool",
+        "pass": true,
+        "evidence": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "error": {
+            "code": -32602,
+            "message": "unknown tool \"grant\""
+          }
+        }
+      },
+      {
+        "scenario": "fixed: restart clears full grants",
+        "pass": true,
+        "evidence": {
+          "exit": 0,
+          "status": {
+            "daemon_pid": 16966,
+            "daemon_started_at": "2026-10-13T06:07:37.991254Z",
+            "grant_generation": 0,
+            "grants": {
+              "local_mcp": false,
+              "remote_ai": false
+            },
+            "closed": false,
+            "wired": true
+          },
+          "error": ""
+        }
+      },
+      {
+        "scenario": "fixed: read denied after restart",
+        "pass": true,
+        "evidence": {
+          "expected": "authorized",
+          "is_error": true,
+          "meta": {
+            "io.modelcontextprotocol/serverInfo": {
+              "name": "CodeBridge",
+              "version": "0.1.0-phase0"
+            }
+          },
+          "observed": "authorized",
+          "result": {
+            "error": {
+              "category": "permission_denied",
+              "reason": "native_files_grant_required"
+            }
+          },
+          "text": "{\"error\":{\"category\":\"permission_denied\",\"reason\":\"native_files_grant_required\"}}",
+          "tool": "read"
+        }
+      }
+    ]
+  },
+  "confirmed_defect": {
+    "component": "NativeFiles atomic replacement security metadata",
+    "failing_before": "real MCP write succeeded and removed user:nobody deny read ACL on isolated owned fixture",
+    "passing_after": "real MCP write/edit return permission_denied; bytes and ACL unchanged",
+    "correction": "bounded native macOS ACL metadata query; fail closed for replacement requiring unsupported ACL preservation; preserve owner/group/mode"
+  },
+  "isolated_upgrade": {
+    "source_version": 3,
+    "copy_version": 6,
+    "existing_tables_preserved": [
+      "projects",
+      "project_roots",
+      "project_sensitive_paths",
+      "sessions",
+      "provider_sessions",
+      "runs",
+      "computer_sessions",
+      "computer_session_verbs",
+      "computer_session_apps",
+      "artifacts",
+      "policy_rules",
+      "approvals",
+      "grants",
+      "events",
+      "host_state",
+      "host_instances",
+      "browser_sessions"
+    ],
+    "source_database_write": false,
+    "upgrade_uses_runtime_open_only": true,
+    "integrity_check": "ok",
+    "backup_verified": true,
+    "backup_source_version": 3
+  },
+  "checks": [
+    {
+      "command": "go test ./internal/projectops ./internal/daemon ./cmd/codebridged",
+      "result": "PASS"
+    },
+    {
+      "command": "go test -race ./internal/projectops ./internal/daemon ./cmd/codebridged ./internal/runtime",
+      "result": "PASS"
+    }
+  ],
+  "limits": [
+    "No production cutover or real ChatGPT connector call performed",
+    "No TCC Full Disk Access grant changed; OS permission refusal remains authoritative",
+    "Same-UID local operator trust is not human attestation or OS sandbox",
+    "POSIX rename is not a CAS against uncooperative external writers",
+    "Text-only bounded files; ACL replacements fail closed; arbitrary xattr/resource-fork preservation not claimed",
+    "No actual hardware disk fault injected; partial-write/sync/audit fault regressions isolated",
+    "No different-UID process probe performed"
+  ],
+  "forbidden_work_performed": false
+}

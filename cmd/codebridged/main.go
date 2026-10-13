@@ -47,6 +47,8 @@ func main() {
 		os.Exit(runCtl(args))
 	case "tunnel":
 		os.Exit(runTunnel(args))
+	case "files":
+		os.Exit(runFileAccess(args))
 	case "agent-mcp-shim":
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -77,6 +79,7 @@ Usage:
   codebridged ctl probe [flags]           ask a RUNNING daemon to run a fixed harness or native probe
   codebridged ctl call -method M [flags]  ask a RUNNING daemon any Host IPC method (debugging)
   codebridged tunnel doctor [flags]       print the resolved tunnel-client configuration (no secrets)
+  codebridged files status|grant|revoke    local native-file authority; grant requires explicit confirmation
   codebridged agent-mcp-shim              internal run-scoped browser MCP stdio bridge
   codebridged version
 
