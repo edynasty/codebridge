@@ -6,6 +6,8 @@ import io
 import json
 from pathlib import Path
 import socket
+import os
+import signal
 import subprocess
 import struct
 import sys
@@ -59,6 +61,7 @@ class SyntheticTurn:
         self.methods = []
         self.payloads = []
         self.error = None
+        self.allocation_active = False
         self.thread = threading.Thread(target=self.run, daemon=True)
         self.thread.start()
 
@@ -69,7 +72,8 @@ class SyntheticTurn:
                 channel, _ = self.socket.accept()
                 channel.settimeout(2)
             key = hashlib.md5(CREDS[0].encode() + b':' + REALM + b':' + CREDS[1].encode()).digest()
-            for index in range(6):
+            challenged = False
+            for _ in range(8):
                 if self.transport == 'udp':
                     request, peer = channel.recvfrom(65536)
                 else:
@@ -77,16 +81,26 @@ class SyntheticTurn:
                     request = header + read_exact(channel, struct.unpack('!H', header[2:4])[0])
                 kind, _, _, tx = struct.unpack('!HHI12s', request[:20])
                 self.methods.append(kind)
-                packet = wire.Packet(request, tx, key if index and kind != probe.SEND else None,
-                                     require_integrity=bool(index and kind != probe.SEND))
-                if index == 0:
+                authenticated = challenged and kind not in (probe.SEND, wire.BINDING)
+                packet = wire.Packet(request, tx, key if authenticated else None,
+                                     require_integrity=authenticated)
+                if kind == wire.BINDING:
+                    response = wire.message(kind + 0x100, tx, [
+                        (wire.XOR_MAPPED, probe.xor_peer('127.0.0.1', 53000))])
+                elif kind == wire.ALLOCATE and not challenged:
+                    challenged = True
                     response = wire.message(wire.ALLOCATE + 0x110, tx, [
                         (wire.ERROR, b'\0\0\4\1'), (wire.REALM, REALM), (wire.NONCE, NONCE)])
                 elif kind == wire.ALLOCATE:
                     assert packet.required(wire.REQUESTED_TRANSPORT) == b'\x11\0\0\0'
+                    self.allocation_active = True
                     response = signed(kind + 0x100, tx, [
                         (wire.XOR_RELAYED, probe.xor_peer('127.0.0.1', 61001)),
                         (wire.LIFETIME, struct.pack('!I', 600))], key)
+                    if self.outcome in ('lost-allocate', 'lost-allocate-and-cleanup'):
+                        continue
+                    if self.outcome == 'corrupt-allocate':
+                        response = response[:-1] + bytes([response[-1] ^ 1])
                 elif kind == probe.PERMISSION:
                     assert probe.decoded_peer(packet, probe.XOR_PEER) == ('127.0.0.1', 62000)
                     response = signed(kind + 0x100, tx, [], key)
@@ -103,6 +117,9 @@ class SyntheticTurn:
                         (probe.XOR_PEER, probe.xor_peer(address, 62000)), (probe.PAYLOAD, value)])
                 elif kind == wire.REFRESH:
                     assert packet.required(wire.LIFETIME) == b'\0' * 4
+                    self.allocation_active = False
+                    if self.outcome == 'lost-allocate-and-cleanup':
+                        break
                     response = signed(kind + 0x100, tx, [(wire.LIFETIME, b'\0' * 4)], key)
                 else:
                     raise AssertionError('Unexpected protocol method')
@@ -115,7 +132,7 @@ class SyntheticTurn:
                     # Split every STUN frame across header and attribute boundaries.
                     for start, end in ((0, 3), (3, 13), (13, 19), (19, 27), (27, len(response))):
                         channel.sendall(response[start:end])
-                if kind == wire.REFRESH:
+                if kind == wire.REFRESH or (kind == wire.BINDING and self.outcome == 'binding-only'):
                     break
         except Exception as failure:
             self.error = failure
@@ -183,6 +200,25 @@ class RelayTests(unittest.TestCase):
         first, _, _ = self.run_peer()
         second, _, _ = self.run_peer()
         self.assertNotEqual(first.payloads[0], second.payloads[0])
+
+    def test_uncertain_authenticated_allocate_still_deallocates_without_claiming_success(self):
+        for outcome in ('lost-allocate', 'corrupt-allocate'):
+            peer, _, result = self.run_peer(outcome=outcome)
+            self.assertEqual(result['status'], 'unconfirmed')
+            self.assertEqual(result['teardown'], 'acknowledged')
+            self.assertFalse(result['permission'])
+            self.assertFalse(result['echo'])
+            self.assertFalse(peer.allocation_active)
+            self.assertEqual(peer.methods, [wire.ALLOCATE, wire.ALLOCATE, wire.REFRESH])
+
+    def test_lost_allocation_and_cleanup_replies_remain_unconfirmed_and_bounded(self):
+        start = time.monotonic()
+        peer, _, result = self.run_peer(outcome='lost-allocate-and-cleanup')
+        self.assertEqual(result['status'], 'unconfirmed')
+        self.assertEqual(result['teardown'], 'unconfirmed')
+        self.assertFalse(peer.allocation_active)
+        self.assertEqual(peer.methods[-1], wire.REFRESH)
+        self.assertLess(time.monotonic() - start, 3)
 
 
 SERVER = ('198.51.100.1', 3478)
@@ -255,14 +291,27 @@ class CaptureTests(unittest.TestCase):
 
     def test_invalid_capture_yields_unconfirmed_not_negative_missing(self):
         event = {'tx': probe.digest(TX), 'kind': wire.BINDING, 'direction': 'request'}
+        response = {**event, 'kind': wire.BINDING + 0x100, 'direction': 'response'}
         captures = {'mac': {'status': 'capture-valid', 'events': [event]},
                     'vps': {'status': 'unconfirmed', 'events': []}}
-        row = probe.correlate([event], captures, 'udp')[0]
-        self.assertEqual(row['mac_request'], 'observed')
-        self.assertEqual(row['mac_response'], 'missing')
-        self.assertEqual(row['vps_request'], 'unconfirmed')
-        tcp = probe.correlate([event], captures, 'tcp')[0]
-        self.assertEqual(tcp['mac_request'], 'unconfirmed')
+        rows = probe.correlate([event, response], captures, 'udp')
+        self.assertEqual(rows[0]['mac'], 'observed')
+        self.assertEqual(rows[1]['mac'], 'missing')
+        self.assertEqual(rows[0]['vps'], 'unconfirmed')
+        self.assertEqual(probe.correlate([event], captures, 'tcp')[0]['mac'], 'unconfirmed')
+
+    def test_send_and_data_require_exact_independent_capture_events(self):
+        send = {'tx': 'fresh-send', 'kind': probe.SEND, 'direction': 'request'}
+        data = {'tx': 'fresh-data', 'kind': probe.DATA, 'direction': 'response'}
+        captures = {side: {'status': 'capture-valid', 'events': []} for side in ('mac', 'vps')}
+        rows = probe.correlate([send, data], captures, 'udp')
+        self.assertTrue(all(row[side] == 'missing' for row in rows for side in captures))
+        for capture_result in captures.values():
+            capture_result['events'] = [send, data]
+        rows = probe.correlate([send, data], captures, 'udp')
+        self.assertTrue(all(row[side] == 'observed' for row in rows for side in captures))
+        captures['vps']['events'] = [send, {**data, 'kind': probe.SEND}]
+        self.assertEqual(probe.correlate([data], captures, 'udp')[0]['vps'], 'missing')
 
     def test_memory_budget_rejects_flood_and_oversized_record(self):
         observer = self.observe(pcap(controls() + [frame(CLIENT, SERVER,
@@ -297,15 +346,18 @@ s.settimeout(3)
 s.sendto(b"START",("127.0.0.1",int(sys.argv[1])))
 assert s.recv(8)==b"GO"
 s.close()
-print(json.dumps({"status":"READY","capture":"udp-only", "control":"captured-request-response"}),flush=True)
+identity=json.loads(sys.argv[2])
+print(json.dumps({"status":"READY","capture":"udp-only", "control":"captured-request-response",**identity}),flush=True)
 assert sys.stdin.readline()=="STOP\\n"
-print(json.dumps({"status":"capture-valid","events":[]}),flush=True)
+print(json.dumps({"status":"capture-valid","events":[],**identity}),flush=True)
 '''
         observers = {}
         try:
-            command = [sys.executable, '-c', script, str(port)]
-            probe.start_observers({'mac': command, 'vps': command}, observers,
-                                  time.monotonic() + 5)
+            expected = {side: probe.observer_identity(side, iface, SERVER)
+                        for side, iface in (('mac', 'en0'), ('vps', 'eth0'))}
+            commands = {side: [sys.executable, '-c', script, str(port), json.dumps(identity)]
+                        for side, identity in expected.items()}
+            probe.start_observers(commands, observers, time.monotonic() + 5, expected)
             for observer in observers.values():
                 self.assertEqual(observer.finish(time.monotonic() + 3)['status'], 'capture-valid')
         finally:
@@ -320,12 +372,82 @@ print(json.dumps({"status":"capture-valid","events":[]}),flush=True)
         for output in ('SSH banner', json.dumps({'status': 'unconfirmed'}),
                        json.dumps({'status': 'READY', 'capture': 'tcp'}),
                        json.dumps({'status': 'READY', 'capture': 'udp-only'})):
-            observer = probe.Observer([sys.executable, '-c', 'print(__import__("sys").argv[1])', output])
+            observer = probe.Observer([sys.executable, '-c', 'import sys;print(sys.argv[1])', output],
+                                      probe.observer_identity('mac', 'en0', SERVER))
             try:
                 with self.assertRaises(wire.CheckError):
                     observer.ready(time.monotonic() + 3)
             finally:
                 observer.close()
+
+    def test_miswired_role_or_interface_and_final_provenance_drift_fail_closed(self):
+        expected = probe.observer_identity('vps', 'eth0', SERVER)
+        for observed in (probe.observer_identity('mac', 'en0', SERVER),
+                         probe.observer_identity('vps', 'en0', SERVER)):
+            ready = {'status': 'READY', 'capture': 'udp-only',
+                     'control': 'captured-request-response', **observed}
+            observer = probe.Observer([sys.executable, '-c', 'import sys;print(sys.argv[1])',
+                                       json.dumps(ready)], expected)
+            try:
+                with self.assertRaises(wire.CheckError):
+                    observer.ready(time.monotonic() + 3)
+            finally:
+                observer.close()
+        ready = {'status': 'READY', 'capture': 'udp-only',
+                 'control': 'captured-request-response', **expected}
+        final = {'status': 'capture-valid', 'events': [], **expected, 'interface': 'en0'}
+        script = 'import sys;print(sys.argv[1],flush=True);sys.stdin.readline();print(sys.argv[2],flush=True)'
+        observer = probe.Observer([sys.executable, '-c', script, json.dumps(ready), json.dumps(final)], expected)
+        try:
+            observer.ready(time.monotonic() + 3)
+            self.assertEqual(observer.finish(time.monotonic() + 3)['status'], 'unconfirmed')
+        finally:
+            observer.close()
+
+    def test_wrapper_term_and_ssh_hangup_reap_owned_capture_child(self):
+        fake = r'''import os,socket,sys,time,struct
+s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+s.sendto(str(os.getpid()).encode(),("127.0.0.1",int(sys.argv[1])))
+s.close()
+sys.stderr.write("listening on fixture\n");sys.stderr.flush()
+sys.stdout.buffer.write(struct.pack("<IHHIIII",0xa1b2c3d4,2,4,0,0,2048,1))
+sys.stdout.buffer.flush()
+time.sleep(60)
+'''
+        for termination in (signal.SIGTERM, signal.SIGHUP):
+            rendezvous = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            rendezvous.bind(('127.0.0.1', 0))
+            rendezvous.settimeout(5)
+            script = ('import sys,time,json\n'
+                      'sys.path.insert(0,' + repr(str(Path(capture.__file__).parent)) + ')\n'
+                      'import turn_capture_observer as c\n'
+                      'old=c.subprocess.Popen\n'
+                      'code=' + repr(fake) + '\n'
+                      'c.subprocess.Popen=lambda argv,**kw:old([sys.executable,"-c",code,sys.argv[1]],**kw)\n'
+                      'c.DirectConnection=lambda *args:time.sleep(60)\n'
+                      'result=c.run({"interface":"fixture0","server_ipv4":"8.8.8.8",'
+                      '"server_port":3478,"control_ipv4":"1.1.1.1","control_port":3478,'
+                      '"role":"mac","duration":20})\n'
+                      'print(json.dumps(result),flush=True)\n')
+            observer = probe.Observer([sys.executable, '-c', script,
+                str(rendezvous.getsockname()[1])], probe.observer_identity('mac', 'fixture0', ('8.8.8.8', 3478)))
+            owned_pid = None
+            try:
+                owned_pid = int(rendezvous.recvfrom(64)[0])
+                if termination == signal.SIGHUP:
+                    observer.process.send_signal(termination)
+                    observer.process.wait(timeout=12)
+                observer.close()
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(owned_pid, 0)
+            finally:
+                observer.close()
+                if owned_pid is not None:
+                    try:
+                        os.kill(owned_pid, signal.SIGTERM)
+                    except ProcessLookupError:
+                        pass
+                rendezvous.close()
 
 
 class EchoTests(unittest.TestCase):
@@ -395,6 +517,19 @@ class EchoTests(unittest.TestCase):
 
 
 class TCPControlTests(unittest.TestCase):
+    def test_stun_url_over_fragmented_tcp_acknowledges_binding(self):
+        peer = SyntheticTurn('tcp', outcome='binding-only')
+        connection = wire.Connection(wire.endpoint(f'stun:127.0.0.1:{peer.port}?transport=tcp'),
+                                     time.monotonic() + 2)
+        try:
+            result = wire.binding(connection, time.monotonic() + 2)
+            self.assertEqual(result['status'], 'binding-acknowledged')
+            self.assertEqual(result['transport'], 'tcp')
+            self.assertEqual(peer.methods, [wire.BINDING])
+        finally:
+            connection.close()
+            peer.close()
+
     def test_tcp_protocol_remains_usable_without_udp_capture_controls(self):
         peer = SyntheticTurn('tcp')
         try:
@@ -416,6 +551,8 @@ class TCPControlTests(unittest.TestCase):
                     exit_code = probe.main(['--config-file', str(config)])
                 result = json.loads(output.getvalue())
                 self.assertEqual(result['protocol_status'], 'confirmed')
+                self.assertEqual(result['binding'], 'binding-acknowledged')
+                self.assertEqual(peer.methods[0], wire.BINDING)
                 self.assertEqual(result['relay']['teardown'], 'acknowledged')
                 self.assertEqual(result['correlation_status'], 'unsupported-tcp')
                 self.assertEqual(result['captures'], {})

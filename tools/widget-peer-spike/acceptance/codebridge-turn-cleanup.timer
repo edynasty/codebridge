@@ -1,8 +1,8 @@
 [Unit]
-Description=Twenty-minute CodeBridge Phase 2 TURN test cleanup deadline
+Description=Early CodeBridge Phase 2 TURN cleanup within twenty-minute window
 
 [Timer]
-OnActiveSec=20min
+OnActiveSec=15min
 AccuracySec=1s
 RandomizedDelaySec=0
 Unit=codebridge-turn-cleanup.service

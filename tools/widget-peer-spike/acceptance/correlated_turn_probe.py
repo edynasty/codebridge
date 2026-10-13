@@ -55,6 +55,15 @@ def digest(tx):
     return hashlib.sha256(tx).hexdigest()[:24]
 
 
+def observer_identity(role, interface, endpoint):
+    if role not in ('mac', 'vps') or not isinstance(interface, str) or not re.fullmatch(
+            r'[A-Za-z][A-Za-z0-9_.-]{0,31}', interface) or interface == 'any':
+        raise wire.CheckError()
+    return {'role': role, 'interface': interface,
+            'target_hash': digest((str(ipaddress.IPv4Address(endpoint[0])) + ':' +
+                                   str(int(endpoint[1]))).encode('ascii'))}
+
+
 def public_ipv4(value):
     address = ipaddress.IPv4Address(value)
     if not address.is_global:
@@ -131,7 +140,7 @@ class DirectConnection(wire.Connection):
 
 def relay_roundtrip(conn, credentials, echo, deadline, cleanup_timeout=5):
     username, password = credentials
-    allocated = False
+    cleanup_needed = False
     realm = nonce = None
     result = {'status': 'unconfirmed', 'relay_transport': 'udp',
               'client_transport': conn.transport, 'permission': False,
@@ -153,10 +162,11 @@ def relay_roundtrip(conn, credentials, echo, deadline, cleanup_timeout=5):
                 raise wire.CheckError()
             return packet
 
+        # The server may allocate before a lost/malformed authenticated reply.
+        cleanup_needed = True
         packet = authenticated(wire.ALLOCATE, [
             (wire.REQUESTED_TRANSPORT, b'\x11\0\0\0'),
             (wire.LIFETIME, struct.pack('!I', 60))], deadline)
-        allocated = True
         relay_address, relay_port = decoded_peer(packet, wire.XOR_RELAYED)
         lifetime = packet.required(wire.LIFETIME)
         if (relay_address != echo['source_ipv4'] or
@@ -185,7 +195,7 @@ def relay_roundtrip(conn, credentials, echo, deadline, cleanup_timeout=5):
     except Exception:
         result['status'] = 'unconfirmed'
     finally:
-        if allocated:
+        if cleanup_needed:
             result['teardown'] = 'unconfirmed'
             try:
                 packet = authenticated(wire.REFRESH, [(wire.LIFETIME, b'\0' * 4)],
@@ -200,10 +210,11 @@ def relay_roundtrip(conn, credentials, echo, deadline, cleanup_timeout=5):
 
 class Observer:
     """Bounded line reader prevents SSH banners/blocked pipes exposing data."""
-    def __init__(self, command):
+    def __init__(self, command, expected):
         if (not isinstance(command, list) or not command or len(command) > 32 or
                 not all(isinstance(x, str) and 0 < len(x) <= 4096 for x in command)):
             raise wire.CheckError()
+        self.expected = expected
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         self.lines = queue.Queue(maxsize=4)
@@ -229,13 +240,16 @@ class Observer:
         if (value.get('status') != 'READY' or value.get('capture') != 'udp-only' or
                 value.get('control') != 'captured-request-response'):
             raise wire.CheckError()
+        if any(value.get(key) != item for key, item in self.expected.items()):
+            raise wire.CheckError()
 
     def finish(self, deadline):
         self.process.stdin.write(b'STOP\n')
         self.process.stdin.flush()
         value = self.lines.get(timeout=wire.remaining(deadline))
         self.process.wait(timeout=wire.remaining(deadline))
-        if self.process.returncode or value.get('status') != 'capture-valid':
+        if (self.process.returncode or value.get('status') != 'capture-valid' or
+                any(value.get(key) != item for key, item in self.expected.items())):
             return {'status': 'unconfirmed', 'events': []}
         return value
 
@@ -244,7 +258,7 @@ class Observer:
             if self.process.poll() is None:
                 self.process.terminate()
                 try:
-                    self.process.wait(timeout=2)
+                    self.process.wait(timeout=12)
                 except subprocess.TimeoutExpired:
                     self.process.kill()
                     self.process.wait(timeout=2)
@@ -258,27 +272,25 @@ class Observer:
                 pass
 
 
-def start_observers(commands, observers, deadline):
+def start_observers(commands, observers, deadline, expected):
     # Launch every process before waiting on either remote readiness handshake.
     for side in ('mac', 'vps'):
-        observers[side] = Observer(commands[side])
+        observers[side] = Observer(commands[side], expected[side])
     for observer in observers.values():
         observer.ready(deadline)
 
 
 def correlate(events, captures, transport):
+    # Indications have independent transaction IDs, not request/reply pairs.
     result = []
     for event in events:
-        if event['direction'] != 'request' or event['kind'] & 0x110:
-            continue
-        row = {'tx': event['tx'], 'kind': event['kind']}
+        row = dict(event)
         for side in ('mac', 'vps'):
             cap = captures.get(side, {})
-            for direction in ('request', 'response'):
-                observed = any(e.get('tx') == event['tx'] and
-                    e.get('direction') == direction for e in cap.get('events', []))
-                row[side + '_' + direction] = ('observed' if observed else 'missing') if (
-                    transport == 'udp' and cap.get('status') == 'capture-valid') else 'unconfirmed'
+            observed = any(all(e.get(key) == event[key] for key in ('tx', 'kind', 'direction'))
+                           for e in cap.get('events', []))
+            row[side] = ('observed' if observed else 'missing') if (
+                transport == 'udp' and cap.get('status') == 'capture-valid') else 'unconfirmed'
         result.append(row)
     return result
 
@@ -330,7 +342,9 @@ def main(argv=None):
             raise wire.CheckError()
         if target[3] == 'udp':
             result['prerequisite'] = 'approved-capture-and-public-control-ready'
-            start_observers(config['observer_commands'], observers, time.monotonic() + 20)
+            expected = {side: observer_identity(side, interface, (server, target[2]))
+                        for side, interface in (('mac', config['mac_interface']), ('vps', 'eth0'))}
+            start_observers(config['observer_commands'], observers, time.monotonic() + 20, expected)
         # TCP control must remain usable when UDP public-control traffic is blocked.
         # No TCP capture attribution is claimed by this UDP-only implementation.
         result = {'status': 'unconfirmed', 'capture_scope': 'udp-only' if target[3] == 'udp' else 'unsupported-tcp',
@@ -341,8 +355,7 @@ def main(argv=None):
         conn = DirectConnection(target, time.monotonic() + 8)
         result['socket_interface_matches_capture'] = socket_interface_matches(
             conn, config['mac_interface'])
-        result['binding'] = wire.binding(conn, time.monotonic() + 8)['status'] if (
-            target[3] == 'udp') else 'not-applicable-tcp'
+        result['binding'] = wire.binding(conn, time.monotonic() + 8)['status']
         result['relay'] = relay_roundtrip(conn, credentials, echo, time.monotonic() + 15)
     except Exception:
         pass
@@ -365,8 +378,8 @@ def main(argv=None):
             result['relay'].get('teardown') == 'acknowledged') else 'unconfirmed')
         rows = result.get('transactions', [])
         result['correlation_status'] = ('unsupported-tcp' if conn and conn.transport == 'tcp' else
-            'confirmed' if rows and all(row.get(side + '_' + direction) == 'observed'
-                for row in rows for side in ('mac', 'vps') for direction in ('request', 'response'))
+            'confirmed' if rows and {row['kind'] for row in rows} >= {SEND, DATA} and
+                all(row.get(side) == 'observed' for row in rows for side in ('mac', 'vps'))
             else 'unconfirmed')
         if (result['protocol_status'] == 'confirmed' and
                 result['correlation_status'] == 'confirmed' and

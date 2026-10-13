@@ -15,9 +15,12 @@ import ipaddress
 import os
 from pathlib import Path
 import re
+import socket
+import struct
 import stat
 import subprocess
 import sys
+import time
 
 MANIFEST = "/var/lib/codebridge-turn-rollback/manifest.json"
 SERVICE = "codebridge-turn.service"
@@ -50,11 +53,126 @@ def command(argv, *, input=None):
                           timeout=45, check=False)
 
 
+class NftKernel:
+    """Only GETGEN and an ownership-validated, generation-guarded delete batch.
+
+    Linux nfnetlink rejects a stale NFNL_BATCH_GENID under its transaction lock.
+    A second userspace ownership check alone cannot close a replace-by-handle race.
+    Constants follow Linux UAPI nfnetlink.h/nf_tables.h, supported on VPS Linux6.1.
+    """
+    @staticmethod
+    def attribute(kind, value):
+        size = 4 + len(value)
+        return struct.pack('=HH', size, kind) + value + b'\0' * (-size % 4)
+
+    @staticmethod
+    def message(kind, flags, sequence, payload):
+        size = 16 + len(payload)
+        return struct.pack('=IHHII', size, kind, flags, sequence, 0) + payload
+
+    @staticmethod
+    def open_socket():
+        sock = None
+        try:
+            sock = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 12)
+            sock.bind((0, 0))
+            return sock
+        except Exception:
+            if sock is not None:
+                sock.close()
+            raise RollbackError('nft kernel interface unavailable') from None
+
+    @staticmethod
+    def replies(sock, deadline):
+        for _ in range(32):
+            duration = deadline - time.monotonic()
+            require(duration > 0, 'nft kernel reply deadline')
+            sock.settimeout(duration)
+            raw, sender = sock.recvfrom(65536)
+            require(sender[0] == 0, 'non-kernel nft reply')
+            position = 0
+            while position < len(raw):
+                require(len(raw) - position >= 16, 'truncated nft reply')
+                size, kind, flags, sequence, _ = struct.unpack_from('=IHHII', raw, position)
+                require(16 <= size <= len(raw) - position and not flags & 0x10,
+                        'invalid or interrupted nft reply')
+                yield kind, sequence, raw[position + 16:position + size]
+                position += (size + 3) & ~3
+        raise RollbackError('nft kernel reply budget')
+
+    def generation(self):
+        try:
+            with self.open_socket() as sock:
+                # NFT_MSG_GETGEN=16; reply NFT_MSG_NEWGEN=15, NFTA_GEN_ID=1.
+                sock.sendto(self.message(0xA10, 1, 1, struct.pack('!BBH', 0, 0, 0)), (0, 0))
+                for kind, sequence, payload in self.replies(sock, time.monotonic() + 5):
+                    require(sequence == 1 and kind == 0xA0F and len(payload) >= 4,
+                            'invalid nft generation reply')
+                    position = 4
+                    generation = None
+                    while position < len(payload):
+                        require(len(payload) - position >= 4, 'invalid nft generation attribute')
+                        size, attr = struct.unpack_from('=HH', payload, position)
+                        require(4 <= size <= len(payload) - position, 'invalid nft generation attribute')
+                        if attr & 0x3FFF == 1:
+                            require(size == 8 and generation is None, 'ambiguous nft generation')
+                            generation = struct.unpack_from('!I', payload, position + 4)[0]
+                        position += (size + 3) & ~3
+                    # Zero disables the kernel generation check: never submit it.
+                    require(type(generation) is int and generation > 0, 'nft generation unavailable')
+                    return generation
+        except Exception:
+            raise RollbackError('nft generation query failed') from None
+
+    def delete(self, generation, rules, chain_present):
+        require(type(generation) is int and 0 < generation < 2**32 and len(rules) <= 3,
+                'invalid nft guarded deletion')
+        # NFNL_MSG_BATCH_BEGIN=16 / END=17, NFNL_BATCH_GENID=1.
+        batch = self.message(16, 1, 1, struct.pack('!BBH', 0, 0, 10) +
+                             self.attribute(1, struct.pack('!I', generation)))
+        pending = set()
+        sequence = 2
+        for rule in rules:
+            require(rule['chain'] in ('input', 'codebridge_turn') and
+                    type(rule['handle']) is int and 0 < rule['handle'] < 2**64,
+                    'invalid owned rule deletion')
+            payload = (struct.pack('!BBH', 1, 0, 0) + self.attribute(1, b'filter\0') +
+                       self.attribute(2, rule['chain'].encode('ascii') + b'\0') +
+                       self.attribute(3, struct.pack('!Q', rule['handle'])))
+            batch += self.message(0xA08, 5, sequence, payload)  # DELRULE + REQUEST|ACK
+            pending.add(sequence)
+            sequence += 1
+        if chain_present:
+            payload = (struct.pack('!BBH', 1, 0, 0) + self.attribute(1, b'filter\0') +
+                       self.attribute(3, b'codebridge_turn\0'))
+            batch += self.message(0xA05, 5, sequence, payload)  # DELCHAIN
+            pending.add(sequence)
+            sequence += 1
+        require(pending, 'empty nft guarded deletion')
+        batch += self.message(17, 1, sequence, struct.pack('!BBH', 0, 0, 10))
+        try:
+            with self.open_socket() as sock:
+                sock.sendto(batch, (0, 0))
+                for kind, ack_sequence, payload in self.replies(sock, time.monotonic() + 5):
+                    require(kind == 2 and 1 <= ack_sequence <= sequence and len(payload) >= 4,
+                            'invalid nft batch acknowledgement')
+                    require(struct.unpack_from('=i', payload)[0] == 0,
+                            'nft guarded deletion rejected')
+                    require(ack_sequence in pending, 'unexpected nft batch acknowledgement')
+                    pending.remove(ack_sequence)
+                    if not pending:
+                        return
+        except Exception:
+            # No retry/rebase: a concurrent writer requires new ownership review.
+            raise RollbackError('nft guarded deletion failed') from None
+
+
 class Rollback:
-    def __init__(self, root=Path("/"), runner=command, owner_uid=0):
+    def __init__(self, root=Path('/'), runner=command, owner_uid=0, firewall=None):
         self.root = Path(root)
         self.runner = runner
         self.owner_uid = owner_uid
+        self.firewall = firewall if firewall is not None else NftKernel()
 
     def path(self, value):
         require(isinstance(value, str) and value.startswith("/") and
@@ -342,7 +460,9 @@ class Rollback:
                             "owned account process remains")
 
     def remove_firewall(self, receipt):
+        generation = self.firewall.generation()
         snapshot = json.loads(self.run(["nft", "-j", "list", "ruleset"]).stdout)
+        require(self.firewall.generation() == generation, 'nft snapshot generation changed')
         require(isinstance(snapshot.get("nftables"), list), "invalid firewall snapshot")
         expected = receipt["nft_rules"]
         matched = set()
@@ -384,12 +504,8 @@ class Rollback:
                                   ("family", "table", "chain", "handle")) for candidate in expected)
                 require(not claimed, "owned firewall identity changed")
                 require(not owned_chain and not reference, "foreign firewall reference refused")
-        lines = ["delete rule inet filter %s handle %d" % (r["chain"], r["handle"]) for r in delete]
-        if chain_present:
-            lines.append("delete chain inet filter codebridge_turn")
-        if lines:
-            # Atomic nft transaction: no flush, no whole-ruleset restoration.
-            self.run(["nft", "--file", "-"], input="\n".join(lines) + "\n")
+        if delete or chain_present:
+            self.firewall.delete(generation, delete, chain_present)
 
     def stop_unit(self, name):
         identity = self.run(["systemctl", "show", name, "--no-pager",
@@ -422,7 +538,6 @@ class Rollback:
             path = self.path(entry["path"])
             if path.exists():
                 path.unlink() if entry["kind"] == "file" else path.rmdir()
-        self.run(["systemctl", "daemon-reload"])
         if user or group:
             # Detect reuse outside the receipt, including mounted persistent filesystems.
             result = self.run(["find", "/", "-path", "/proc", "-prune", "-o",
@@ -439,6 +554,9 @@ class Rollback:
             if remaining.returncode == 0:
                 self.check_account(receipt)
                 self.run(["groupdel", "codebridge-turn"])
+        # Reload last: unloading our deleted unit resets its active startup timeout.
+        # Account audit/removal must remain covered by TimeoutStartSec.
+        self.run(["systemctl", "daemon-reload"])
         return {"rollback": "complete", "evidence": "scoped-local-cleanup"}
 
 

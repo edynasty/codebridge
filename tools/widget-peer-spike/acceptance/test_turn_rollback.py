@@ -92,6 +92,29 @@ class Runner:
         return SimpleNamespace(returncode=code, stdout=out, stderr="")
 
 
+class KernelFixture:
+    """Atomic generation/commit behavior; never opens a host netlink socket."""
+    def __init__(self, runner):
+        self.runner = runner
+        self.number = 1
+        self.before_delete = None
+        self.fail = False
+
+    def generation(self):
+        return self.number
+
+    def delete(self, generation, rules, chain_present):
+        if self.before_delete:
+            self.before_delete()
+        if self.fail or generation != self.number:
+            raise rollback.RollbackError('fixture kernel rejects stale generation')
+        lines = ['delete rule inet filter %s handle %d' % (r['chain'], r['handle']) for r in rules]
+        if chain_present:
+            lines.append('delete chain inet filter codebridge_turn')
+        self.runner(['nft', '--file', '-'], input='\n'.join(lines) + '\n')
+        self.number += 1
+
+
 class RollbackTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -119,7 +142,8 @@ class RollbackTests(unittest.TestCase):
         self.manifest.parent.mkdir(parents=True, mode=0o700)
         self.save()
         self.runner = Runner(self.receipt)
-        self.tool = rollback.Rollback(self.root, self.runner, owner_uid=os.getuid())
+        self.kernel = KernelFixture(self.runner)
+        self.tool = rollback.Rollback(self.root, self.runner, owner_uid=os.getuid(), firewall=self.kernel)
 
     def add_resource(self, name, *, directory=False, content=b""):
         path = self.root / name[1:]
@@ -152,9 +176,6 @@ class RollbackTests(unittest.TestCase):
         self.assertFalse((self.root / "etc/codebridge-turn").exists())
         self.assertTrue(self.manifest.exists())
         self.assertEqual(self.tool.execute()["rollback"], "complete")
-        nft_calls = [input for argv, input in self.runner.calls if argv == ["nft", "--file", "-"]]
-        self.assertEqual(len(nft_calls), 1)
-        self.assertNotIn("flush", nft_calls[0])
         stop = next(i for i, (argv, _) in enumerate(self.runner.calls) if argv[:2] == ["systemctl", "stop"])
         firewall = next(i for i, (argv, _) in enumerate(self.runner.calls) if argv == ["nft", "--file", "-"])
         self.assertLess(stop, firewall)
@@ -326,16 +347,41 @@ class RollbackTests(unittest.TestCase):
         self.assert_private_survives()
 
     def test_firewall_transaction_failure_preserves_private_resources(self):
-        runner = self.runner
-        def fail_nft(argv, *, input=None):
-            if argv == ["nft", "--file", "-"]:
-                return SimpleNamespace(returncode=1, stdout="", stderr="private failure details")
-            return runner(argv, input=input)
-        self.tool.runner = fail_nft
+        self.kernel.fail = True
         with self.assertRaises(rollback.RollbackError):
             self.tool.execute()
         self.assert_private_survives()
         self.assertTrue(self.runner.user)
+
+    def test_replacement_after_ownership_snapshot_preserves_foreign_rule(self):
+        replacement = None
+        def concurrent_writer():
+            nonlocal replacement
+            rule = next(item['rule'] for item in self.runner.rules
+                        if item.get('rule', {}).get('handle') == 26)
+            rule.update(expr=[{'accept': None}], comment='concurrent-business')
+            replacement = copy.deepcopy(rule)
+            self.kernel.number += 1
+        self.kernel.before_delete = concurrent_writer
+        with self.assertRaises(rollback.RollbackError):
+            self.tool.execute()
+        self.assertIn({'rule': replacement}, self.runner.rules)
+        self.assertTrue(any('chain' in item for item in self.runner.rules))
+        self.assert_private_survives()
+        self.assertTrue(self.runner.user)
+
+    def test_generation_drift_during_snapshot_has_no_firewall_or_private_deletion(self):
+        before = copy.deepcopy(self.runner.rules)
+        values = iter((1, 2))
+        self.kernel.generation = lambda: next(values)
+        with self.assertRaises(rollback.RollbackError):
+            self.tool.execute()
+        self.assertEqual(self.runner.rules, before)
+        self.assert_private_survives()
+
+    def test_zero_generation_never_reaches_kernel_wildcard_commit(self):
+        with self.assertRaises(rollback.RollbackError):
+            rollback.NftKernel().delete(0, [], True)
 
     def test_prepare_persists_private_receipt_before_any_exposure(self):
         self.manifest.unlink()

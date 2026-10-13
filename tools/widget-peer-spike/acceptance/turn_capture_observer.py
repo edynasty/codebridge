@@ -22,7 +22,7 @@ import threading
 import time
 
 import stun_turn_check as wire
-from correlated_turn_probe import DirectConnection, digest, public_ipv4, wait_for_stop
+from correlated_turn_probe import DirectConnection, digest, public_ipv4, wait_for_stop, observer_identity
 
 
 class PcapObserver:
@@ -179,40 +179,57 @@ def run(config):
             not isinstance(interface, str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_.-]{0,31}', interface) or
             interface == 'any' or not 20 <= duration <= 90 or config['role'] not in ('mac', 'vps')):
         raise wire.CheckError()
+    identity = observer_identity(config['role'], interface, server)
     observer = PcapObserver(server, control)
-    process = subprocess.Popen(['tcpdump', '-n', '-U', '-s', '2048', '-i', interface,
-        '-w', '-', capture_filter(server, control)], stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE, env={**os.environ, 'LC_ALL': 'C'})
     listening = threading.Event()
     dropped = [None]
     stopped = threading.Event()
-    reader = threading.Thread(target=observer.consume, args=(process.stdout,), daemon=True)
-    reader.start()
+    interruptible = [False]
+    process = None
+    readers = []
 
-    def errors():
-        try:
-            for _ in range(32):
-                line = process.stderr.readline(4097)
-                if not line:
-                    break
-                if len(line) > 4096:
-                    observer.invalid = True
-                    break
-                if b'listening on ' in line:
-                    listening.set()
-                match = re.search(rb'^(\d+) packets dropped by kernel\s*$', line)
-                if match:
-                    dropped[0] = int(match.group(1))
-        except Exception:
-            observer.invalid = True
+    def cancel(signum, frame):
+        stopped.set()
+        if interruptible[0]:
+            # Unwind once; subsequent signals must not interrupt child cleanup.
+            interruptible[0] = False
+            raise wire.CheckError()
 
-    errors_thread = threading.Thread(target=errors, daemon=True)
-    errors_thread.start()
-
-    threading.Thread(target=wait_for_stop, args=(stopped,), daemon=True).start()
+    signals = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+    previous = {kind: signal.signal(kind, cancel) for kind in signals}
     deadline = time.monotonic() + duration
     try:
-        if not listening.wait(4):
+        # Cancellation during spawn only records a request: do not lose the PID.
+        process = subprocess.Popen(['tcpdump', '-n', '-U', '-s', '2048', '-i', interface,
+            '-w', '-', capture_filter(server, control)], stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, env={**os.environ, 'LC_ALL': 'C'})
+        reader = threading.Thread(target=observer.consume, args=(process.stdout,), daemon=True)
+        readers.append(reader)
+        reader.start()
+
+        def errors():
+            try:
+                for _ in range(32):
+                    line = process.stderr.readline(4097)
+                    if not line:
+                        break
+                    if len(line) > 4096:
+                        observer.invalid = True
+                        break
+                    if b'listening on ' in line:
+                        listening.set()
+                    match = re.search(rb'^(\d+) packets dropped by kernel\s*$', line)
+                    if match:
+                        dropped[0] = int(match.group(1))
+            except Exception:
+                observer.invalid = True
+
+        errors_thread = threading.Thread(target=errors, daemon=True)
+        readers.append(errors_thread)
+        errors_thread.start()
+        threading.Thread(target=wait_for_stop, args=(stopped,), daemon=True).start()
+        interruptible[0] = True
+        if stopped.is_set() or not listening.wait(4):
             raise wire.CheckError()
         conn = DirectConnection(('stun', *control, 'udp'), time.monotonic() + 5)
         try:
@@ -223,33 +240,37 @@ def run(config):
         control_deadline = time.monotonic() + 3
         while not all((control_tx, direction) in observer.controls
                       for direction in ('request', 'response')):
-            if time.monotonic() >= control_deadline or observer.invalid:
+            if time.monotonic() >= control_deadline or observer.invalid or stopped.is_set():
                 raise wire.CheckError()
             time.sleep(0.01)
-        if not observer.header_ready.is_set() or observer.invalid:
+        if not observer.header_ready.is_set() or observer.invalid or stopped.is_set():
             raise wire.CheckError()
         print(json.dumps({'status': 'READY', 'capture': 'udp-only',
-                          'control': 'captured-request-response'}), flush=True)
+                          'control': 'captured-request-response', **identity}), flush=True)
         stopped.wait(max(0, deadline - time.monotonic()))
     except Exception:
         observer.invalid = True
     finally:
-        if process.poll() is None:
-            process.send_signal(signal.SIGINT)
-        try:
-            process.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait(timeout=2)
-            observer.invalid = True
-        reader.join(timeout=2)
-        errors_thread.join(timeout=2)
-        if reader.is_alive() or errors_thread.is_alive():
-            observer.invalid = True
-        process.stdout.close()
-        process.stderr.close()
-    valid = observer.valid(listening.is_set(), dropped[0], process.returncode)
-    return {'status': 'capture-valid' if valid else 'unconfirmed',
+        interruptible[0] = False
+        if process is not None:
+            if process.poll() is None:
+                process.send_signal(signal.SIGINT)
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=2)
+                observer.invalid = True
+            for reader in readers:
+                reader.join(timeout=2)
+                if reader.is_alive():
+                    observer.invalid = True
+            process.stdout.close()
+            process.stderr.close()
+        for kind, handler in previous.items():
+            signal.signal(kind, handler)
+    valid = process is not None and observer.valid(listening.is_set(), dropped[0], process.returncode)
+    return {'status': 'capture-valid' if valid else 'unconfirmed', **identity,
             'capture': 'udp-only', 'control_confirmed': observer.control_ready.is_set(),
             'events': observer.events if valid else []}
 

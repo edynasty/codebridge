@@ -137,7 +137,7 @@ def endpoint(url):
     if any(k != "transport" for k in params) or len(params.get("transport", [])) > 1:
         raise CheckError()
     transport = params.get("transport", ["udp"])[0]
-    if transport not in ("udp", "tcp") or (scheme == "stun" and transport != "udp"):
+    if transport not in ("udp", "tcp"):
         raise CheckError()
     port = 3478 if parsed.port is None else parsed.port
     if not 1 <= port <= 65535:
@@ -308,7 +308,7 @@ def binding(conn, deadline):
     if packet.kind != BINDING + 0x100:
         raise CheckError()
     packet.xor_address(XOR_MAPPED)
-    return {"status": "binding-acknowledged", "type": "mapped", "transport": "udp"}
+    return {"status": "binding-acknowledged", "type": "mapped", "transport": conn.transport}
 
 
 def turn(conn, credentials, expectation, deadline, cleanup_timeout):
@@ -323,6 +323,8 @@ def turn(conn, credentials, expectation, deadline, cleanup_timeout):
         if initial.kind != ALLOCATE + 0x110:
             raise CheckError()
         realm, nonce = challenge(initial, 401)
+        # Once sent, Allocate may succeed even if its reply is lost or invalid.
+        allocated = True
         packet, realm, nonce = authenticated_exchange(conn, ALLOCATE, [
             (REQUESTED_TRANSPORT, b"\x11\0\0\0"), (LIFETIME, struct.pack("!I", 60))],
             username, password, realm, nonce, deadline)
@@ -340,6 +342,7 @@ def turn(conn, credentials, expectation, deadline, cleanup_timeout):
                 raise CheckError()
             result.update(status="allocation-acknowledged", type="relay")
         elif expectation == "rejected" and credential_rejected(packet):
+            allocated = False  # A validated rejection proves no allocation exists.
             result["status"] = "credential-rejected"
         else:
             raise CheckError()
