@@ -20,13 +20,17 @@
 
 机器证据：[phase3-native-files-only.json](phase3-native-files-only.json)。真实隔离 MCP tools/list、四工具默认拒绝、本机 grant、远程 caller class read→edit→read、本机独立读取正文、write/list、local class 隔离、stale digest/create collision 原文不变、revoke 后四工具拒绝、restart 清 grant/换 bearer、零 Project/Session/Run/ProviderSession、durable audit：PASS。真实临时 launchd 和 foreground 生命周期、health、两 class 撤销后 rollback、DB 保留：PASS。首次生产 start→health 发现 readiness race；脚本加入 bounded readiness 检查，并以真实 start→health→stop 验证修复。
 
-独立签名生产服务真实 UDS MCP tools/list 为 `edit/health/list/read/write`，两 class grant 均 `false`；已完成四工具默认拒绝验收。用户随后提供与旧生产不同的新 Tunnel ID，并明确指示使用所给凭证；凭证已保存于独立目录，0600/current UID。仅停止、重新安装与启动独立服务，旧服务未停。当前独立 daemon PID `72281`，Tunnel child PID `72283`、状态 `running`，真实 `/healthz` 为 `200 live`，`/readyz` 为 `200 ready`。新接入证据：[phase3-native-files-remote.json](phase3-native-files-remote.json)。**这仍不是 ChatGPT 注册或远程调用验收。**
+独立签名生产服务真实 UDS MCP tools/list 为 `edit/health/list/read/write`，两 class grant 均 `false`；已完成四工具默认拒绝验收。用户提供与旧生产不同的新 Tunnel ID，并明确指示使用所给凭证；凭证已保存于独立目录，0600/current UID。最初只凭 `/healthz=200 live`、`/readyz=200 ready` 判定就绪不充分：后续实际 `/health?details=true` 显示 control-plane 持续 timeout、没有 last_success，而浅层 ready 仍为 true。已修复独立客户端控制面出站路由，当前 daemon PID `76251`、Tunnel child PID `76257`、状态 `running`，control-plane `ok/polling`、有近期 last_success、consecutive_failures=0；认证 GET Tunnel metadata 200 且存在 ChatGPT workspace association。历史快照：[phase3-native-files-remote.json](phase3-native-files-remote.json)；本次完整诊断：[phase3-native-files-tunnel-diagnostics.json](phase3-native-files-tunnel-diagnostics.json)。**本机/控制面就绪仍不是 ChatGPT 注册或远程调用验收。**
 
 已运行 `go test ./cmd/codebridged ./internal/daemon` 及新增定向 regression，未机械重复未修改的 projectops 全量/race。既有 v3 daemon PID `47617`、binary SHA `534b43710c6bdb0d0a6aa434c0aaa5abe23bc2d03fba0d9a2e04d5ef6bfb03a4` 前后相同，schema ledger max=3，真实旧 MCP health 的 Tunnel 仍 `running`。没有对旧 binary、数据库、LaunchAgent、Tunnel 或其他服务执行写入/重启。
 
+本次只新增独立发布脚本对 `ROOT/tunnel-client.yaml` 的 current-user/0600 检查及 `TUNNEL_CLIENT_CONFIG` 传递，YAML 只设置 `control_plane.http_proxy=http://127.0.0.1:7897`。利用已有代理，未修改系统代理、旧 LaunchAgent、旧 runtime binary、文件实现或 MCP Socket/身份/鉴权。只有独立服务做了 stop/install/start；实际日志确认 control-plane route=proxy、MCP route=direct+UDS，metadata fetched，轮询失败数清零。没有修改 OAuth 路由；optional no-OAuth discovery 的 runtime component 状态为 not_advertised。
+
+安装的 runtime-cloudflared v0.0.15 只有 run、没有 doctor。为满足诊断要求，临时下载官方 CLI v0.0.16，按 GitHub release asset SHA-256 验证后执行真实 `doctor --json --explain`，未替换任何运行 binary。doctor exit=2：mcp_server_reachable/oauth_metadata 的 preflight 忽略配置的 UDS，错误尝试 `[::1]:80`；独立临时 health socket 检查 PASS。正在运行的客户端已实际通过 UDS initialize，服务端五工具 tools/list HTTP 200，控制面认证/轮询成功，因此不把 doctor 的 TCP-only preflight 错误当作运行客户端认证失败，也不把 doctor 标记 PASS。临时 CLI 诊断后移除。
+
 ### 未完成的唯一当前操作门槛
 
-独立 Tunnel 已真实接入；ChatGPT 绑定尚未核验。relay 超时原因已定位：本机 relay 正在 `127.0.0.1:9224` 监听，但 `/json/version` 返回 `503`、`extensionSeen=false`、`relay extension is not connected`，`/json/list` 为空。已转为用户在已登录 ChatGPT 中人工创建 `CodeBridge Native Files` 连接，选择新 Tunnel ID 和 No authentication。下一步从连接详情核验五个实际工具，并从真实对话调用 health 和未授权 read，保存真实调用结果；旧 connector 的历史 PASS 不作为本服务证据。所用 key 是用户明确指定的值，不宣称新铸造，也不记录秘密正文。
+用户已在 Platform 创建并在 ChatGPT 选择新 Tunnel，但创建插件显示“应用配置受到速率限制”。这是用户报告的真实失败，未自动重复创建、未更换 ID；客户端保持运行。控制面网络故障已修复，平台限流是否与原故障同因尚未证实。下一步等待平台限流冷却后，在现有配置上手动点击创建一次，并查看实际五工具列表；之后从真实对话调用 health 和未授权 read，保存工具调用证据。relay 扩展未连接导致自动 UI 接入不可用，已转人工；不以本机工具列表或旧 connector PASS 替代 ChatGPT 验收。
 
 现有 gate 只支持 Full File Access，不支持临时目录 scope：同 class 当前消费者共享授权，允许当前用户系统身份可读写的文本，包括敏感文件；仍受 TCC/ACL/syscall 限制，不是 macOS Full Disk Access。用户需另行确认后，**亲自在本机可信 Terminal 执行**（本轮未对生产执行）：
 

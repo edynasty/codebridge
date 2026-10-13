@@ -1,0 +1,640 @@
+{
+  "observed_at_utc": "2026-10-13T15:05:33.104181+00:00",
+  "user_reported_chatgpt_error": "应用配置受到速率限制。请稍等片刻后重试。如果你正在使用隧道，也请检查隧道客户端是否正在运行并已经连接。",
+  "credential_posture": {
+    "exists": true,
+    "regular": true,
+    "current_uid": true,
+    "mode": "0600",
+    "non_hardlinked": true,
+    "value_printed": false
+  },
+  "configuration": {
+    "provided_new_id_matches": true,
+    "legacy_id_reused": false,
+    "mcp_socket": "/Users/tangxingpeng/Library/Application Support/CodeBridgeNativeFiles/run/mcp.sock",
+    "control_plane_proxy": "http://127.0.0.1:7897",
+    "mcp_route": "direct Unix socket",
+    "system_proxy_modified": false,
+    "runtime_binary_modified": false
+  },
+  "before_fix": {
+    "health": {
+      "/healthz": {
+        "status": 200,
+        "payload": {
+          "message": "live"
+        }
+      },
+      "/readyz": {
+        "status": 200,
+        "payload": {
+          "message": "ready"
+        }
+      },
+      "/health": {
+        "status": 200,
+        "payload": {
+          "schema_version": 1,
+          "live": true,
+          "ready": true,
+          "snapshot_at": "2026-10-13T14:51:17.52686Z",
+          "runtime": {
+            "instance_id": "0b3696bf337ae75c7c77ae315d344a47",
+            "version": "0.0.15+a390c168ff1b2d14e73a95991c186c6aba3ff5a0",
+            "flavor": "runtime-cloudflared",
+            "started_at": "2026-10-13T14:40:05.453591Z",
+            "uptime_seconds": 672.0725075,
+            "lifecycle": "running"
+          }
+        }
+      }
+    },
+    "detailed_health": {
+      "schema_version": 1,
+      "live": true,
+      "ready": true,
+      "snapshot_at": "2026-10-13T14:52:36.129698Z",
+      "runtime": {
+        "instance_id": "0b3696bf337ae75c7c77ae315d344a47",
+        "version": "0.0.15+a390c168ff1b2d14e73a95991c186c6aba3ff5a0",
+        "flavor": "runtime-cloudflared",
+        "started_at": "2026-10-13T14:40:05.453591Z",
+        "uptime_seconds": 750.675023,
+        "lifecycle": "running"
+      },
+      "components": {
+        "cloudflared": {
+          "status": "disabled",
+          "state": "disabled",
+          "limited": false,
+          "details": {
+            "enabled": false,
+            "ready": false
+          }
+        },
+        "control-plane": {
+          "status": "degraded",
+          "state": "polling",
+          "reason_code": "timeout",
+          "observed_at": "2026-10-13T14:52:35.70127Z",
+          "limited": false,
+          "details": {
+            "last_attempt": "2026-10-13T14:52:35.70127Z",
+            "last_error": "2026-10-13T14:52:25.699873Z",
+            "consecutive_failures": 20,
+            "current_poll_age_seconds": 0.428426208,
+            "configured_wait_seconds": 30,
+            "effective_wait_seconds": 30,
+            "deadline_seconds": 35,
+            "failure_category": "timeout"
+          }
+        },
+        "dispatcher": {
+          "status": "ok",
+          "state": "accepting",
+          "limited": false,
+          "details": {
+            "active": 0,
+            "pool_limit": 10,
+            "oldest_active_age_seconds": 0,
+            "completed": 0,
+            "failures": 0,
+            "timeouts": 0,
+            "accepting": true
+          }
+        },
+        "harpoon": {
+          "status": "ok",
+          "state": "settled",
+          "observed_at": "2026-10-13T14:40:05.471327Z",
+          "limited": false,
+          "details": {
+            "target_count": 0,
+            "catalog_state": "settled"
+          }
+        },
+        "mcp": {
+          "status": "unknown",
+          "state": "not_observed",
+          "reason_code": "same_child_evidence_unavailable",
+          "limited": false,
+          "details": {
+            "channel": "main",
+            "transport": "http-streamable",
+            "initialize_epoch": 0,
+            "evidence": "unsupported_transport",
+            "initialize": {
+              "ok": false,
+              "identity_complete": false,
+              "limited": false,
+              "capability_names": []
+            },
+            "tools_list": {
+              "ok": false,
+              "tool_names": [],
+              "retained_count": 0,
+              "complete": false,
+              "partial": false,
+              "limited": false
+            },
+            "startup_probe": {
+              "state": "succeeded",
+              "observed_at": "2026-10-13T14:40:05.473732Z"
+            }
+          }
+        },
+        "oauth": {
+          "status": "ok",
+          "state": "not_advertised",
+          "reason_code": "metadata_not_advertised",
+          "observed_at": "2026-10-13T14:40:05.471291Z",
+          "limited": false,
+          "details": {
+            "discovery_complete": true
+          }
+        },
+        "queue": {
+          "status": "ok",
+          "state": "available",
+          "limited": false,
+          "details": {
+            "depth": 0,
+            "capacity": 20,
+            "utilization": 0,
+            "enqueued": 0,
+            "dequeued": 0,
+            "backpressure_seconds": 0
+          }
+        },
+        "response-delivery": {
+          "status": "unknown",
+          "state": "not_observed",
+          "limited": false,
+          "details": {
+            "in_progress": 0,
+            "disposition": "not_observed",
+            "attempts": 0,
+            "retries": 0,
+            "accepted": 0,
+            "completed": 0,
+            "terminal_failures": 0
+          }
+        }
+      }
+    },
+    "control_plane_log": "metadata fetch and poll direct-connect timeout; no successful polls",
+    "oauth_discovery": [
+      {
+        "path": "/.well-known/oauth-protected-resource/mcp",
+        "status": 404,
+        "content_type": "text/plain; charset=utf-8",
+        "body": "404 page not found\n"
+      },
+      {
+        "path": "/.well-known/oauth-protected-resource",
+        "status": 404,
+        "content_type": "text/plain; charset=utf-8",
+        "body": "404 page not found\n"
+      },
+      {
+        "path": "/.well-known/oauth-authorization-server",
+        "status": 404,
+        "content_type": "text/plain; charset=utf-8",
+        "body": "404 page not found\n"
+      }
+    ]
+  },
+  "fix": {
+    "files_changed": [
+      "deploy/native-files/lifecycle.py",
+      "independent root/tunnel-client.yaml",
+      "independent root/launchd.plist"
+    ],
+    "behavior": "current-user 0600 optional YAML passed with TUNNEL_CLIENT_CONFIG only to independent service; existing control_plane.http_proxy configured",
+    "verification": "real launchd stop/install/start; runtime log control-plane proxy route, direct UDS MCP route, metadata fetched"
+  },
+  "after_fix": {
+    "health": {
+      "/healthz": {
+        "status": 200,
+        "payload": {
+          "message": "live"
+        }
+      },
+      "/readyz": {
+        "status": 200,
+        "payload": {
+          "message": "ready"
+        }
+      },
+      "/health?details=true": {
+        "status": 200,
+        "payload": {
+          "schema_version": 1,
+          "live": true,
+          "ready": true,
+          "snapshot_at": "2026-10-13T15:01:49.999202Z",
+          "runtime": {
+            "instance_id": "71ea3c9a85e8b57d5963e17c3bd7cb64",
+            "version": "0.0.15+a390c168ff1b2d14e73a95991c186c6aba3ff5a0",
+            "flavor": "runtime-cloudflared",
+            "started_at": "2026-10-13T14:56:44.886001Z",
+            "uptime_seconds": 305.1115065,
+            "lifecycle": "running"
+          },
+          "components": {
+            "cloudflared": {
+              "status": "disabled",
+              "state": "disabled",
+              "limited": false,
+              "details": {
+                "enabled": false,
+                "ready": false
+              }
+            },
+            "control-plane": {
+              "status": "ok",
+              "state": "polling",
+              "observed_at": "2026-10-13T15:01:49.689916Z",
+              "limited": false,
+              "details": {
+                "last_attempt": "2026-10-13T15:01:49.689916Z",
+                "last_success": "2026-10-13T15:01:49.689907Z",
+                "consecutive_failures": 0,
+                "current_poll_age_seconds": 0.309284834,
+                "configured_wait_seconds": 30,
+                "effective_wait_seconds": 30,
+                "deadline_seconds": 35
+              }
+            },
+            "dispatcher": {
+              "status": "ok",
+              "state": "accepting",
+              "limited": false,
+              "details": {
+                "active": 0,
+                "pool_limit": 10,
+                "oldest_active_age_seconds": 0,
+                "completed": 0,
+                "failures": 0,
+                "timeouts": 0,
+                "accepting": true
+              }
+            },
+            "harpoon": {
+              "status": "ok",
+              "state": "settled",
+              "observed_at": "2026-10-13T14:56:44.892946Z",
+              "limited": false,
+              "details": {
+                "target_count": 0,
+                "catalog_state": "settled"
+              }
+            },
+            "mcp": {
+              "status": "unknown",
+              "state": "not_observed",
+              "reason_code": "same_child_evidence_unavailable",
+              "limited": false,
+              "details": {
+                "channel": "main",
+                "transport": "http-streamable",
+                "initialize_epoch": 0,
+                "evidence": "unsupported_transport",
+                "initialize": {
+                  "ok": false,
+                  "identity_complete": false,
+                  "limited": false,
+                  "capability_names": []
+                },
+                "tools_list": {
+                  "ok": false,
+                  "tool_names": [],
+                  "retained_count": 0,
+                  "complete": false,
+                  "partial": false,
+                  "limited": false
+                },
+                "startup_probe": {
+                  "state": "succeeded",
+                  "observed_at": "2026-10-13T14:56:44.893508Z"
+                }
+              }
+            },
+            "oauth": {
+              "status": "ok",
+              "state": "not_advertised",
+              "reason_code": "metadata_not_advertised",
+              "observed_at": "2026-10-13T14:56:44.892903Z",
+              "limited": false,
+              "details": {
+                "discovery_complete": true
+              }
+            },
+            "queue": {
+              "status": "ok",
+              "state": "available",
+              "limited": false,
+              "details": {
+                "depth": 0,
+                "capacity": 20,
+                "utilization": 0,
+                "enqueued": 0,
+                "dequeued": 0,
+                "backpressure_seconds": 0
+              }
+            },
+            "response-delivery": {
+              "status": "unknown",
+              "state": "not_observed",
+              "limited": false,
+              "details": {
+                "in_progress": 0,
+                "disposition": "not_observed",
+                "attempts": 0,
+                "retries": 0,
+                "accepted": 0,
+                "completed": 0,
+                "terminal_failures": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    "daemon_pid": 76251,
+    "tunnel_pid": 76257,
+    "state": "running",
+    "control_plane_authenticated_metadata_http_status": 200,
+    "returned_metadata_id_matches": true,
+    "workspace_association_present": true
+  },
+  "doctor": {
+    "installed_runtime_supports_doctor": false,
+    "official_cli_version": "v0.0.16",
+    "archive_sha256": "a160820d45089b5253d8d671fe2a689bde0f73d78c135d1497a7b33f28a3ac62",
+    "running_client_replaced": false,
+    "initial_exit_code": 2,
+    "initial_report": {
+      "result": "fail",
+      "failed_checks": [
+        "mcp_server_reachable",
+        "oauth_metadata",
+        "health_listener"
+      ],
+      "checks": [
+        {
+          "id": "config_source",
+          "status": "PASS",
+          "summary": "/Users/tangxingpeng/Library/Application Support/CodeBridgeNativeFiles/tunnel-client.yaml"
+        },
+        {
+          "id": "profile_load",
+          "status": "PASS",
+          "summary": "/Users/tangxingpeng/Library/Application Support/CodeBridgeNativeFiles/tunnel-client.yaml"
+        },
+        {
+          "id": "tunnel_id",
+          "status": "PASS",
+          "summary": "<tunnel-id-redacted>"
+        },
+        {
+          "id": "control_plane_api_key",
+          "status": "PASS",
+          "summary": "file:/Users/tangxingpeng/Library/Application Support/CodeBridgeNativeFiles/credentials/api-key"
+        },
+        {
+          "id": "tunnels_management_url",
+          "status": "PASS",
+          "summary": "https://platform.openai.com/settings/organization/tunnels"
+        },
+        {
+          "id": "runtime_api_keys_url",
+          "status": "PASS",
+          "summary": "https://platform.openai.com/settings/organization/api-keys"
+        },
+        {
+          "id": "admin_api_keys_url",
+          "status": "PASS",
+          "summary": "https://platform.openai.com/settings/organization/admin-keys"
+        },
+        {
+          "id": "chatgpt_connector_settings_url",
+          "status": "PASS",
+          "summary": "https://chatgpt.com/#settings/Connectors"
+        },
+        {
+          "id": "mcp_target",
+          "status": "PASS",
+          "summary": "http://localhost/mcp"
+        },
+        {
+          "id": "mcp_server_reachable",
+          "status": "FAIL",
+          "summary": "dial tcp [::1]:80: connect: connection refused",
+          "why": "tunnel-client should be able to reach the main MCP target before the daemon starts polling.",
+          "evidence": [
+            "http://localhost/mcp",
+            "Get \"http://localhost\": dial tcp [::1]:80: connect: connection refused",
+            "dial tcp [::1]:80: connect: connection refused"
+          ],
+          "next": [
+            "start the local MCP server or fix the URL/host/port",
+            "rerun: tunnel-client doctor"
+          ]
+        },
+        {
+          "id": "oauth_metadata",
+          "status": "FAIL",
+          "summary": "oauth discovery GET http://localhost: Get \"http://localhost\": dial tcp [::1]:80: connect: connection refused",
+          "why": "HTTP MCP servers that rely on DCR/PRMD should expose the protected-resource metadata and authorization-server metadata contract or readiness can stay degraded.",
+          "evidence": [
+            "oauth discovery GET http://localhost: Get \"http://localhost\": dial tcp [::1]:80: connect: connection refused"
+          ],
+          "next": [
+            "verify the MCP server exposes GET /.well-known/oauth-protected-resource/mcp",
+            "verify authorization_servers[0] resolves to GET /.well-known/oauth-authorization-server",
+            "inspect /readyz and the logged oauth_discovery_urls after startup"
+          ]
+        },
+        {
+          "id": "health_listener",
+          "status": "FAIL",
+          "summary": "listen unix /Users/tangxingpeng/Library/Application Support/CodeBridgeNativeFiles/run/tunnel-health.sock: bind: address already in use",
+          "why": "tunnel-client must bind the local health/admin listener before it can serve /healthz, /readyz, or /ui.",
+          "evidence": [
+            "/Users/tangxingpeng/Library/Application Support/CodeBridgeNativeFiles/run/tunnel-health.sock",
+            "listen unix /Users/tangxingpeng/Library/Application Support/CodeBridgeNativeFiles/run/tunnel-health.sock: bind: address already in use"
+          ],
+          "next": [
+            "choose a different --health.unix-socket or remove the stale socket",
+            "rerun: tunnel-client doctor"
+          ]
+        },
+        {
+          "id": "ui",
+          "status": "SKIP",
+          "summary": "blocked by health listener check"
+        },
+        {
+          "id": "codex_plugin",
+          "status": "SKIP",
+          "summary": "Codex detected; Tunnel MCP plugin not installed (run `tunnel-client codex plugin install`)",
+          "why": "the optional Codex plugin gives tunnel-client a more discoverable Codex-native control surface.",
+          "evidence": [
+            "CODEX_HOME: /Users/tangxingpeng/.codex",
+            "expected plugin dir: /Users/tangxingpeng/.codex/plugins/cache/debug/tunnel-mcp/local"
+          ],
+          "next": [
+            "tunnel-client codex plugin install"
+          ]
+        }
+      ]
+    },
+    "corrected_private_health_socket_exit_code": 2,
+    "report": {
+      "result": "fail",
+      "failed_checks": [
+        "mcp_server_reachable",
+        "oauth_metadata"
+      ],
+      "checks": [
+        {
+          "id": "config_source",
+          "status": "PASS",
+          "summary": "/Users/tangxingpeng/Library/Application Support/CodeBridgeNativeFiles/tunnel-client.yaml"
+        },
+        {
+          "id": "profile_load",
+          "status": "PASS",
+          "summary": "/Users/tangxingpeng/Library/Application Support/CodeBridgeNativeFiles/tunnel-client.yaml"
+        },
+        {
+          "id": "tunnel_id",
+          "status": "PASS",
+          "summary": "<tunnel-id-redacted>"
+        },
+        {
+          "id": "control_plane_api_key",
+          "status": "PASS",
+          "summary": "file:/Users/tangxingpeng/Library/Application Support/CodeBridgeNativeFiles/credentials/api-key"
+        },
+        {
+          "id": "tunnels_management_url",
+          "status": "PASS",
+          "summary": "https://platform.openai.com/settings/organization/tunnels"
+        },
+        {
+          "id": "runtime_api_keys_url",
+          "status": "PASS",
+          "summary": "https://platform.openai.com/settings/organization/api-keys"
+        },
+        {
+          "id": "admin_api_keys_url",
+          "status": "PASS",
+          "summary": "https://platform.openai.com/settings/organization/admin-keys"
+        },
+        {
+          "id": "chatgpt_connector_settings_url",
+          "status": "PASS",
+          "summary": "https://chatgpt.com/#settings/Connectors"
+        },
+        {
+          "id": "mcp_target",
+          "status": "PASS",
+          "summary": "http://localhost/mcp"
+        },
+        {
+          "id": "mcp_server_reachable",
+          "status": "FAIL",
+          "summary": "dial tcp [::1]:80: connect: connection refused",
+          "why": "tunnel-client should be able to reach the main MCP target before the daemon starts polling.",
+          "evidence": [
+            "http://localhost/mcp",
+            "Get \"http://localhost\": dial tcp [::1]:80: connect: connection refused",
+            "dial tcp [::1]:80: connect: connection refused"
+          ],
+          "next": [
+            "start the local MCP server or fix the URL/host/port",
+            "rerun: tunnel-client doctor"
+          ]
+        },
+        {
+          "id": "oauth_metadata",
+          "status": "FAIL",
+          "summary": "oauth discovery GET http://localhost: Get \"http://localhost\": dial tcp [::1]:80: connect: connection refused",
+          "why": "HTTP MCP servers that rely on DCR/PRMD should expose the protected-resource metadata and authorization-server metadata contract or readiness can stay degraded.",
+          "evidence": [
+            "oauth discovery GET http://localhost: Get \"http://localhost\": dial tcp [::1]:80: connect: connection refused"
+          ],
+          "next": [
+            "verify the MCP server exposes GET /.well-known/oauth-protected-resource/mcp",
+            "verify authorization_servers[0] resolves to GET /.well-known/oauth-authorization-server",
+            "inspect /readyz and the logged oauth_discovery_urls after startup"
+          ]
+        },
+        {
+          "id": "health_listener",
+          "status": "PASS",
+          "summary": "will bind unix socket /private/tmp/cbnf-doctor-nt0ifur0/doctor-health.sock"
+        },
+        {
+          "id": "ui",
+          "status": "PASS",
+          "summary": "inspect startup summary or HEALTH_URL_FILE for the Unix-socket admin URL"
+        },
+        {
+          "id": "codex_plugin",
+          "status": "SKIP",
+          "summary": "Codex detected; Tunnel MCP plugin not installed (run `tunnel-client codex plugin install`)",
+          "why": "the optional Codex plugin gives tunnel-client a more discoverable Codex-native control surface.",
+          "evidence": [
+            "CODEX_HOME: /Users/tangxingpeng/.codex",
+            "expected plugin dir: /Users/tangxingpeng/.codex/plugins/cache/debug/tunnel-mcp/local"
+          ],
+          "next": [
+            "tunnel-client codex plugin install"
+          ]
+        }
+      ]
+    },
+    "limitation": "Doctor HTTP probes ignore the configured Unix socket and attempt TCP [::1]:80. Actual live runtime initializes MCP over UDS. Doctor is NOT marked PASS."
+  },
+  "tool_discovery": {
+    "evidence_level": "live native ingress over configured MCP Unix socket, NOT ChatGPT tool registration",
+    "http_status": 200,
+    "tools": [
+      "edit",
+      "health",
+      "list",
+      "read",
+      "write"
+    ],
+    "runtime_startup_initialize_succeeded": true,
+    "chatgpt_discovery_verified": false,
+    "remote_forwarded_tool_call_verified": false
+  },
+  "file_access": {
+    "grants": {
+      "local_mcp": false,
+      "remote_ai": false
+    },
+    "grant_executed": false
+  },
+  "old_production": {
+    "pid": 47617,
+    "schema_version": 3,
+    "tunnel_state": "running",
+    "binary_sha256": "534b43710c6bdb0d0a6aa434c0aaa5abe23bc2d03fba0d9a2e04d5ef6bfb03a4",
+    "launchagent_unchanged": true,
+    "restarted": false
+  },
+  "platform_action": {
+    "automatic_plugin_create_attempts": 0,
+    "tunnel_id_changed": false,
+    "new_client_left_running": true,
+    "rate_limit_resolution_verified": false,
+    "next": "Wait for platform cooldown, then manually click Create once using the existing selected Tunnel. If limited again, leave service running and stop retrying."
+  }
+}

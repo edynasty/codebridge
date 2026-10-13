@@ -26,6 +26,13 @@ Tunnel is OFF by default. Only prepare accepts tunnel settings. Enabling require
 The caller must separately provision a NEW 0600 key there, never copy/link an old
 key. Attestation means both ID and credential were newly authorized/provisioned;
 this script neither creates a tunnel nor reads/logs any API key or bearer secret.
+
+Optional runtime settings belong in current-user 0600 ROOT/tunnel-client.yaml.
+Create it before prepare (or after stopping the service) and retain it while the
+prepared service is installed. Its TUNNEL_CLIENT_CONFIG reference is passed only
+to this isolated service. CLI identity/socket flags still take precedence.
+For existing local egress proxies, use control_plane.http_proxy in this YAML;
+never a global http_proxy that would reroute the local MCP Unix-socket channel.
 """
 
 import argparse
@@ -92,6 +99,13 @@ def main():
     data = root
     logs = safe_path(root / "logs")
     env = {"HOME": str(Path.home()), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "TMPDIR": tempfile.gettempdir()}
+    # Optional runtime-only settings; identities and MCP sockets stay explicit.
+    tunnel_config = safe_path(root / "tunnel-client.yaml")
+    if tunnel_config.exists():
+        info = tunnel_config.stat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600:
+            fail("runtime YAML must be a current-user 0600 regular file")
+        env["TUNNEL_CLIENT_CONFIG"] = str(tunnel_config)
     os.umask(0o077)
 
     if args.operation != "prepare" and any((args.binary, args.enable_tunnel, args.confirm_new_tunnel_identity, args.tunnel_id, args.legacy_tunnel_id, args.tunnel_binary, args.api_key_file)):
