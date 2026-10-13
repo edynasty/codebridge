@@ -25,7 +25,7 @@ type benchmarkExecution struct {
 // Matched tasks retain the seven frozen partitions and independently checked
 // state transitions. They do not claim vendor discovery, remote connectivity,
 // real login, or production activation equivalence.
-func browserBenchmark(ctx context.Context, cfg daemon.Config, call func(string, map[string]any) (daemon.MCPProbeResult, error), model string, timeout int, baseline bool) error {
+func browserBenchmark(ctx context.Context, cfg daemon.Config, journal *runtime.Store, call func(string, map[string]any) (daemon.MCPProbeResult, error), model string, timeout int, baseline bool) error {
 	fixture := newA20MatchedFixture()
 	defer fixture.close()
 	approve := acceptanceApprover(call)
@@ -80,7 +80,7 @@ func browserBenchmark(ctx context.Context, cfg daemon.Config, call func(string, 
 		if baseline {
 			measured, err = benchmarkDirect(call, browser.ID, step.objective, timeout)
 		} else {
-			measured, err = benchmarkDelegate(ctx, cfg, approve, browser.ID, browser.Profile, step.base, step.objective, index, step.task, timeout)
+			measured, err = benchmarkDelegate(ctx, cfg, journal, approve, browser.ID, browser.Profile, step.base, step.objective, index, step.task, timeout)
 		}
 		report = append(report, measured)
 		if err != nil {
@@ -133,9 +133,17 @@ func browserBenchmark(ctx context.Context, cfg daemon.Config, call func(string, 
 	return failure
 }
 
-func benchmarkDelegate(ctx context.Context, cfg daemon.Config, approve func(string, map[string]any) (daemon.MCPProbeResult, error), browser, profile, site, objective string, index int, task string, timeout int) (benchmarkExecution, error) {
-	measurement := benchmarkExecution{Objective: objective}
+func benchmarkDelegate(ctx context.Context, cfg daemon.Config, runJournal *runtime.Store, approve func(string, map[string]any) (daemon.MCPProbeResult, error), browser, profile, site, objective string, index int, task string, timeout int) (measurement benchmarkExecution, err error) {
+	measurement.Objective = objective
 	began := time.Now()
+	defer func() {
+		if measurement.WallSeconds == 0 {
+			measurement.WallSeconds = time.Since(began).Seconds()
+		}
+		if err != nil && measurement.Status == "" {
+			measurement.Status = "failed"
+		}
+	}()
 	started, err := approve("agent_start", map[string]any{"session_id": "ses_smoke", "project_id": "prj_smoke", "role": "browser_executor", "task": task + " Reply exactly CODEBRIDGE_MATCHED_OK only after the requested observation proves completion.", "timeout_seconds": timeout, "idempotency_key": fmt.Sprintf("matched-%d", index), "browser_session_id": browser, "profile_id": profile, "site": site})
 	if err != nil {
 		return measurement, err
@@ -173,6 +181,7 @@ func benchmarkDelegate(ctx context.Context, cfg daemon.Config, approve func(stri
 		}
 		if run.Terminal {
 			measurement.Status = run.Status
+			measurement.WallSeconds = time.Since(began).Seconds()
 			break
 		}
 		if time.Now().After(run.Deadline.Add(10 * time.Second)) {
@@ -198,7 +207,7 @@ func benchmarkDelegate(ctx context.Context, cfg daemon.Config, approve func(stri
 	measurement.ProviderSessionID = final.Run.ProviderSessionID
 	afterSeq := int64(0)
 	for {
-		journal, err := cfg.Store.EventsForStream(runtime.StreamRun(admitted.Run.ID), afterSeq, 200)
+		journal, err := runJournal.EventsForStream(runtime.StreamRun(admitted.Run.ID), afterSeq, 200)
 		if err != nil {
 			return measurement, err
 		}
@@ -211,19 +220,18 @@ func benchmarkDelegate(ctx context.Context, cfg daemon.Config, approve func(stri
 				Kind string `json:"kind"`
 				Tool string `json:"tool"`
 			}
-			if event.Kind == "run.provider_event" && json.Unmarshal(event.Payload, &payload) == nil && payload.Kind == "tool_call" {
-				if strings.HasPrefix(payload.Tool, "browser_") {
+			if event.Kind == "run.provider_event" && json.Unmarshal([]byte(event.Payload), &payload) == nil && payload.Kind == "tool_call" {
+				if tool := browserCallbackTool(event); tool != "" {
 					measurement.BrowserCalls++
-				} else {
+					if tool == "browser_observe" {
+						measurement.ObserveCalls++
+					}
+				} else if !strings.HasPrefix(payload.Tool, "browser_") {
 					measurement.ProviderToolCalls++
-				}
-				if payload.Tool == "browser_observe" {
-					measurement.ObserveCalls++
 				}
 			}
 		}
 	}
-	measurement.WallSeconds = time.Since(began).Seconds()
 	if (objective == "O1" || objective == "O3") && measurement.ObserveCalls == 0 {
 		return measurement, fmt.Errorf("%s requires an actual observation, not just a claimed answer", objective)
 	}
@@ -231,4 +239,20 @@ func benchmarkDelegate(ctx context.Context, cfg daemon.Config, approve func(stri
 		return measurement, fmt.Errorf("%s native delegate failed: status=%s callbacks=%d", objective, measurement.Status, measurement.BrowserCalls)
 	}
 	return measurement, nil
+}
+
+// Callback admission has no native TurnRef. Assistant tool-call and tool-start
+// projections carry the native call ID; counting those again inflates operations.
+func browserCallbackTool(event runtime.Event) string {
+	if event.Kind != "run.provider_event" || event.TurnRef != "" {
+		return ""
+	}
+	var payload struct {
+		Kind string `json:"kind"`
+		Tool string `json:"tool"`
+	}
+	if json.Unmarshal([]byte(event.Payload), &payload) != nil || payload.Kind != "tool_call" || !strings.HasPrefix(payload.Tool, "browser_") {
+		return ""
+	}
+	return payload.Tool
 }

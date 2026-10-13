@@ -11,8 +11,10 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/edynasty/codebridge/internal/agentport"
 	"github.com/edynasty/codebridge/internal/hostipc"
@@ -51,7 +53,19 @@ func (p BrowserExecutorPolicy) effective() BrowserExecutorPolicy {
 }
 
 func (p BrowserExecutorPolicy) validBinding() bool {
-	return p.Thinking == "off" && (p.Provider == "omp" && p.Model == "local/deepseek-v4.1-flash" || p.Provider == "opencode" && p.Model != "")
+	if p.Provider == "opencode" {
+		return p.Model != "" && p.Thinking == "off"
+	}
+	provider, model, named := strings.Cut(p.Model, "/")
+	if p.Provider != "omp" || !named || provider != "local" || model == "" || len(model) > 128 || strings.ContainsAny(model, "/\\") || strings.ContainsFunc(model, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return false
+	}
+	switch p.Thinking {
+	case "off", "minimal", "low", "medium", "high", "xhigh", "max":
+		return true
+	default:
+		return false
+	}
 }
 
 type browserDelegateScope struct {
@@ -298,7 +312,7 @@ func (d *Daemon) prepareBrowserExecution(run AgentRunRecord, descriptor string, 
 	}
 	p := d.cfg.ModelPolicy.BrowserExecutor.effective()
 	var scope browserDelegateScope
-	if !p.Enabled || strictDelegateInput([]byte(descriptor), &scope) != nil || run.Provider != p.Provider || run.Model != p.Model || run.Autonomy != "browser-only" || !d.browserDelegateScopeLive(run.SessionID, run.ProjectID, scope) {
+	if !p.Enabled || !p.validBinding() || strictDelegateInput([]byte(descriptor), &scope) != nil || run.Provider != p.Provider || run.Model != p.Model || run.Autonomy != "browser-only" || spec.RunID != run.ID || spec.Role != run.Role || spec.Model != p.Model || spec.Thinking != p.Thinking || spec.Autonomy != "browser-only" || !d.browserDelegateScopeLive(run.SessionID, run.ProjectID, scope) {
 		return nil, errors.New("permission_denied: delegate_prepare")
 	}
 	brief, err := json.Marshal(struct {

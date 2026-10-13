@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/edynasty/codebridge/internal/agentport"
 )
@@ -22,8 +23,14 @@ func validateOMPBrowserSpec(s agentport.StartSpec) error {
 	if err := validateBrowserBoundary(s); err != nil {
 		return err
 	}
-	if s.Model != "local/deepseek-v4.1-flash" || s.Thinking != "off" {
-		return errors.New("OMP browser executor requires exact local/deepseek-v4.1-flash and thinking off")
+	provider, model, named := strings.Cut(s.Model, "/")
+	if !named || provider != "local" || model == "" || len(model) > 128 || strings.ContainsAny(model, "/\\") || strings.ContainsFunc(model, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return errors.New("OMP browser executor requires an exact configured local model selector")
+	}
+	switch s.Thinking {
+	case "off", "minimal", "low", "medium", "high", "xhigh", "max":
+	default:
+		return errors.New("OMP browser executor requires an explicit native thinking level")
 	}
 	if s.Session != nil {
 		return errors.New("OMP browser executor cannot resume an unrestricted native session")
@@ -131,7 +138,7 @@ func (p *Provider) prepareOMPBrowser(ctx context.Context, s agentport.StartSpec,
 	// Native watchdog/advisor ancestor discovery terminates at HOME. Set HOME
 	// to the empty delegate root, never the operator/project home.
 	clean = append(clean, "PI_CODING_AGENT_DIR="+state, "HOME="+s.Root, "XDG_CONFIG_HOME="+filepath.Join(dir, "config"), "XDG_DATA_HOME="+filepath.Join(dir, "data"), "XDG_CACHE_HOME="+filepath.Join(dir, "cache"))
-	config, _ := json.Marshal(map[string]any{"runtime": runtimeRoot, "source": source, "state": state, "root": s.Root, "server": json.RawMessage(server)})
+	config, _ := json.Marshal(map[string]any{"runtime": runtimeRoot, "source": source, "state": state, "root": s.Root, "model": s.Model, "thinking": s.Thinking, "server": json.RawMessage(server)})
 	configPath := filepath.Join(dir, "config.json")
 	if err := os.WriteFile(configPath, config, 0600); err != nil {
 		return fail(err)

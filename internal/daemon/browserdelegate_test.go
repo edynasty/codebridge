@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"os"
 	"strings"
 	"testing"
@@ -53,8 +54,8 @@ func delegateFixture(t *testing.T) (*Daemon, *runtimeStoreAdapter, AgentStartSpe
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.cfg.ModelPolicy.BrowserExecutor = BrowserExecutorPolicy{Enabled: true, ShimExecutable: executable}
-	run := AgentRunRecord{ID: "run_delegate", SessionID: in.SessionID, ProjectID: in.ProjectID, Provider: "omp", Model: "local/deepseek-v4.1-flash", Role: "browser_executor", Autonomy: "browser-only", Status: "running", Deadline: time.Now().Add(time.Minute)}
+	d.cfg.ModelPolicy.BrowserExecutor = BrowserExecutorPolicy{Enabled: true, ShimExecutable: executable, Provider: "omp", Model: "local/operator-browser-model", Thinking: "high"}
+	run := AgentRunRecord{ID: "run_delegate", SessionID: in.SessionID, ProjectID: in.ProjectID, Provider: d.cfg.ModelPolicy.BrowserExecutor.Provider, Model: d.cfg.ModelPolicy.BrowserExecutor.Model, Role: "browser_executor", Autonomy: "browser-only", Status: "running", Deadline: time.Now().Add(time.Minute)}
 	d.cfg.Agents = &delegateTestAgents{projectTestAgents: &projectTestAgents{runs: map[string]AgentRunRecord{run.ID: run}}, store: store.store}
 	if err := store.store.Update(func(tx *runtime.Tx) error {
 		return tx.PutRun(runtime.Run{ID: run.ID, SessionID: run.SessionID, ProjectID: run.ProjectID, Kind: runtime.RunAgent, Provider: run.Provider, Model: run.Model, Role: run.Role, Autonomy: run.Autonomy, Status: runtime.RunRunning, CreatedAt: time.Now(), StartedAt: time.Now()})
@@ -69,7 +70,7 @@ func delegateFixture(t *testing.T) (*Daemon, *runtimeStoreAdapter, AgentStartSpe
 }
 func delegateCallback(t *testing.T, d *Daemon, spec AgentStartSpec, run AgentRunRecord) (string, string, string, func()) {
 	t.Helper()
-	execution := agentport.StartSpec{RunID: run.ID, Role: run.Role, Model: run.Model, Thinking: "off", Autonomy: run.Autonomy}
+	execution := agentport.StartSpec{RunID: run.ID, Role: run.Role, Model: run.Model, Thinking: spec.Thinking, Autonomy: run.Autonomy}
 	cleanup, err := d.prepareBrowserExecution(run, spec.AuthorityDescriptor, &execution)
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +108,8 @@ func TestBrowserDelegateAdmissionAttenuation(t *testing.T) {
 		{"secret", func(s *AgentStartSpec) { s.CredentialIDs = []string{"sec_00000000000000000000000000000000"} }},
 		{"model", func(s *AgentStartSpec) { s.Model = "local/other" }},
 		{"provider", func(s *AgentStartSpec) { s.Provider = "opencode" }},
-		{"thinking", func(s *AgentStartSpec) { s.Thinking = "high" }},
+		{"thinking", func(s *AgentStartSpec) { s.Thinking = "off" }},
+		{"autonomy", func(s *AgentStartSpec) { s.Autonomy = "host-full" }},
 		{"wall", func(s *AgentStartSpec) { s.TimeoutSeconds = 121 }},
 		{"task", func(s *AgentStartSpec) { s.Task = strings.Repeat("x", 4097) }},
 	}
@@ -147,7 +149,7 @@ func TestBrowserDelegateActualCallbackLeaseAndCleanup(t *testing.T) {
 	if _, cerr := d.navigateBrowser(ctx, spec.BrowserSessionID, spec.SessionID, "https://example.test/"); cerr == nil {
 		t.Fatal("parent mutated leased browser")
 	}
-	execution := agentport.StartSpec{}
+	execution := agentport.StartSpec{RunID: run.ID, Role: run.Role, Model: spec.Model, Thinking: spec.Thinking, Autonomy: spec.Autonomy}
 	if _, err := d.prepareBrowserExecution(run, spec.AuthorityDescriptor, &execution); err == nil {
 		t.Fatal("second lease admitted")
 	}
@@ -222,29 +224,116 @@ func TestBrowserDelegateRejectsOnceInheritance(t *testing.T) {
 
 func TestBrowserDelegateOperatorBindingCannotFallback(t *testing.T) {
 	d, _, original, _ := delegateFixture(t)
+	base := d.cfg.ModelPolicy.BrowserExecutor
 	for _, change := range []func(*BrowserExecutorPolicy){
-		func(p *BrowserExecutorPolicy) { p.Model = "local/other" },
+		func(p *BrowserExecutorPolicy) { p.Model = "local/" },
+		func(p *BrowserExecutorPolicy) { p.Model = "ark/other" },
 		func(p *BrowserExecutorPolicy) { p.Provider = "codex" },
-		func(p *BrowserExecutorPolicy) { p.Thinking = "low" },
+		func(p *BrowserExecutorPolicy) { p.Thinking = "automatic" },
 	} {
-		policy := d.cfg.ModelPolicy.BrowserExecutor
+		policy := base
 		change(&policy)
 		d.cfg.ModelPolicy.BrowserExecutor = policy
 		spec := original
+		spec.Provider, spec.Model, spec.Thinking = "", "", ""
 		if err := d.prepareAgentStart(CallerLocalMCP, &spec); err == nil {
 			t.Fatal("unsafe operator binding admitted")
 		}
-		d.cfg.ModelPolicy.BrowserExecutor = BrowserExecutorPolicy{Enabled: true, ShimExecutable: policy.ShimExecutable}
 	}
-	// Explicit legacy selection remains usable, but cannot inherit OMP's model.
+	// Explicit legacy selection remains usable with its original off contract.
+	d.cfg.ModelPolicy.BrowserExecutor = base
 	d.cfg.ModelPolicy.BrowserExecutor.Provider = "opencode"
-	d.cfg.ModelPolicy.BrowserExecutor.Model = "ark-coding-plan/deepseek-v4.1-flash"
+	d.cfg.ModelPolicy.BrowserExecutor.Model = "ark-coding-plan/operator-browser-model"
+	d.cfg.ModelPolicy.BrowserExecutor.Thinking = "off"
 	spec := original
-	spec.Provider, spec.Model = "", ""
+	spec.Provider, spec.Model, spec.Thinking = "", "", ""
 	if err := d.prepareAgentStart(CallerLocalMCP, &spec); err != nil {
 		t.Fatal(err)
 	}
-	if spec.Provider != "opencode" || spec.Model != "ark-coding-plan/deepseek-v4.1-flash" || spec.Thinking != "off" || spec.Autonomy != "browser-only" {
+	if spec.Provider != "opencode" || spec.Model != d.cfg.ModelPolicy.BrowserExecutor.Model || spec.Thinking != "off" || spec.Autonomy != "browser-only" {
 		t.Fatal("explicit legacy binding lost")
+	}
+}
+
+func TestBrowserExecutorPolicyBindings(t *testing.T) {
+	for _, thinking := range []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"} {
+		if !(BrowserExecutorPolicy{Provider: "omp", Model: "local/operator-selected-model", Thinking: thinking}).validBinding() {
+			t.Fatalf("supported OMP thinking %q rejected", thinking)
+		}
+	}
+	for _, model := range []string{"", "local/", "other/model", "local/model/extra", "local/model\\extra", "local/model name", "local/model\tname", "local/model\x00name", "local/model\u00a0name", "local/" + strings.Repeat("x", 129)} {
+		if (BrowserExecutorPolicy{Provider: "omp", Model: model, Thinking: "high"}).validBinding() {
+			t.Fatalf("malformed OMP selector %q admitted", model)
+		}
+	}
+	for _, policy := range []BrowserExecutorPolicy{
+		{Provider: "codex", Model: "local/model", Thinking: "high"},
+		{Provider: "local", Model: "local/model", Thinking: "high"},
+		{Provider: "omp", Model: "local/model", Thinking: "automatic"},
+		{Provider: "opencode", Model: "ark/model", Thinking: "high"},
+	} {
+		if policy.validBinding() {
+			t.Fatalf("unsupported binding admitted: %+v", policy)
+		}
+	}
+}
+
+func TestBrowserDelegateConfiguredModelAndThinking(t *testing.T) {
+	d, _, spec, run := delegateFixture(t)
+	policy := d.cfg.ModelPolicy.BrowserExecutor
+	if spec.Provider != policy.Provider || spec.Model != policy.Model || spec.Thinking != policy.Thinking || spec.Autonomy != "browser-only" {
+		t.Fatal("operator model/thinking policy did not reach admitted start")
+	}
+	delegateCallback(t, d, spec, run)
+}
+
+func TestBrowserDelegateExecutionRechecksBinding(t *testing.T) {
+	d, _, admitted, run := delegateFixture(t)
+	base := agentport.StartSpec{RunID: run.ID, Role: run.Role, Model: admitted.Model, Thinking: admitted.Thinking, Autonomy: admitted.Autonomy}
+	for _, change := range []func(*agentport.StartSpec){
+		func(s *agentport.StartSpec) { s.RunID = "run_other" },
+		func(s *agentport.StartSpec) { s.Role = "main" },
+		func(s *agentport.StartSpec) { s.Model = "local/other" },
+		func(s *agentport.StartSpec) { s.Thinking = "off" },
+		func(s *agentport.StartSpec) { s.Autonomy = "host-full" },
+	} {
+		spec := base
+		change(&spec)
+		cleanup, err := d.prepareBrowserExecution(run, admitted.AuthorityDescriptor, &spec)
+		if cleanup != nil {
+			cleanup()
+		}
+		if err == nil {
+			t.Fatal("execution binding override admitted")
+		}
+	}
+	d.cfg.ModelPolicy.BrowserExecutor.Thinking = "low"
+	if cleanup, err := d.prepareBrowserExecution(run, admitted.AuthorityDescriptor, &base); err == nil {
+		cleanup()
+		t.Fatal("changed operator thinking not rechecked")
+	}
+}
+
+func TestBrowserExecutorOperatorFlags(t *testing.T) {
+	cfg := DefaultConfig()
+	fs := flag.NewFlagSet("browser-policy", flag.ContinueOnError)
+	cfg.RegisterFlags(fs)
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fs.Parse([]string{"-agent-browser-shim", executable, "-agent-browser-provider", "omp", "-agent-browser-model", "local/operator-selected-model", "-agent-browser-thinking", "high"}); err != nil {
+		t.Fatal(err)
+	}
+	p := cfg.ModelPolicy.BrowserExecutor
+	if p.Provider != "omp" || p.Model != "local/operator-selected-model" || p.Thinking != "high" || !p.validBinding() {
+		t.Fatal("operator flags did not set the complete binding")
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	cfg.ModelPolicy.BrowserExecutor.Thinking = "automatic"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("unsupported thinking admitted at startup")
 	}
 }

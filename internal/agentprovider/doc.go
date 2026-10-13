@@ -45,9 +45,9 @@ package agentprovider
 // Changes to same-uid native configuration are not a hostile-user boundary.
 //
 // OMP browser-only uses the inspected installed 18.10.0 native SDK, not the CLI
-// --no-tools flag. The exact local/deepseek-v4.1-flash model is resolved from
-// native model configuration without fuzzy selection; thinking off serializes
-// explicit disabled thinking. Isolated settings, HOME, agentDir and empty root
+// --no-tools flag. ModelPolicy's exact local model and thinking level are
+// resolved from native configuration without fuzzy selection or fallback.
+// Isolated settings, HOME, agentDir and empty root
 // suppress discovery, memory, rules, plugins, extensions, advisors and titles.
 // Native restrictToolNames plus allowRestrictedCustomTools admits only the six
 // explicit Run callback proxies; ambient MCP is disabled. Both callback discovery
@@ -56,11 +56,12 @@ package agentprovider
 // layouts fail closed. Ordinary OMP history/resume is unchanged; browser resume
 // is rejected rather than restoring ordinary project/Main-Agent history. All
 // restricted native session artifacts are private and removed at Run teardown.
-// Final wire model/off/tool definitions are checked per request; wrong returned
-// model identity or reasoning aborts and fences all subsequent callback effects.
-// Callback decisions are released only after complete response verification.
-// Current local gateway thinking-off acceptance fails; request serialization
-// and restricted registry proof do not establish full P20/browser acceptance.
+// Final wire model and six tool definitions are checked per request; missing
+// or wrong returned model identity aborts and fences callback effects. Native
+// model/thinking policy is rechecked before dispatch and callback admission.
+// Normal reasoning is allowed, not a security violation. Callback decisions
+// are released only after complete response verification. Native tool proof
+// does not establish real Chromium acceptance or end-to-end speed improvement.
 // The embedded runner's selfTest configuration injects simulated model calls
 // into the installed native agent loop to exercise denied-tool dispatch; it is
 // not selected-model or upstream-response evidence.

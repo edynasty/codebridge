@@ -54,10 +54,10 @@ try {
   });
   auth = await sdk.discoverAuthStorage(config.source, { settings, cwd: config.root });
   const registry = new ModelRegistry(auth, join(config.source, "models.yml"), { settings });
-  const selected = registry.find("local", "deepseek-v4.1-flash");
-  if (!selected || selected.provider !== "local" || selected.id !== "deepseek-v4.1-flash" || selected.api !== "openai-completions") throw new Error("exact configured local model unavailable");
-  // Native off must serialize explicit disabled thinking, never lowest effort.
-  const model = { ...selected, compat: { ...selected.compat, reasoningDisableMode: "zai-thinking-disabled" } };
+  const selector = typeof config.model === "string" ? /^local\/([^/\\\s\p{Cc}]+)$/u.exec(config.model) : null;
+  if (!selector || new TextEncoder().encode(selector[1]).length > 128 || !["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(config.thinking)) throw new Error("invalid native model policy");
+  const model = registry.find("local", selector[1]);
+  if (!model || model.provider !== "local" || model.id !== selector[1] || model.api !== "openai-completions") throw new Error("exact configured local model unavailable");
   let tools;
   let invoked: string[] = [];
   if (config.selfTest) {
@@ -78,7 +78,7 @@ try {
     tools = listed.map((tool: { name: string; description?: string; inputSchema: unknown }) => ({ name: tool.name, label: tool.name, description: tool.description ?? tool.name,
       parameters: tool.inputSchema,
       execute: async (_id: string, args: Record<string, unknown>, _onUpdate: unknown, _context: unknown, signal?: AbortSignal) => {
-        if (wireBoundaryFailed || !responseVerified) throw new Error("unverified native response cannot invoke browser authority");
+        if (wireBoundaryFailed || !responseVerified || session.model?.provider !== model.provider || session.model?.id !== model.id || session.model?.api !== model.api || session.thinkingLevel !== config.thinking) throw new Error("unverified native response cannot invoke browser authority");
         const result = await client.callTool(connection, tool.name, args, { signal });
         return { content: result.content, details: { isError: result.isError === true }, isError: result.isError === true };
       },
@@ -86,7 +86,7 @@ try {
   }
   const created = await sdk.createAgentSession({
     cwd: config.root, agentDir: config.state, settings, modelRegistry: registry, authStorage: auth, model,
-    thinkingLevel: "off", scopedModels: [{ model, thinkingLevel: "off" }],
+    thinkingLevel: config.thinking, scopedModels: [{ model, thinkingLevel: config.thinking }],
     sessionManager: SessionManager.create(config.root, join(config.state, "sessions")),
     restrictToolNames: true, allowRestrictedCustomTools: true, toolNames: names, customTools: tools,
     disableExtensionDiscovery: true, additionalExtensionPaths: [], preloadedPreparedExtensions: [], extensions: [],
@@ -110,7 +110,7 @@ try {
   exact(session.getAllToolInfos().map((tool: { name: string }) => tool.name));
   exact(session.getEnabledToolNames());
   exact(session.getActiveToolNames());
-  if (created.mcpManager || session.getMountedXdevToolNames().length !== 0 || session.model?.provider !== "local" || session.model?.id !== model.id || session.thinkingLevel !== "off") {
+  if (created.mcpManager || session.getMountedXdevToolNames().length !== 0 || session.model?.provider !== "local" || session.model?.id !== model.id || session.model?.api !== model.api || session.thinkingLevel !== config.thinking) {
     throw new Error("native browser boundary identity mismatch");
   }
   if (config.selfTest) {
@@ -134,7 +134,7 @@ try {
       if (!results.some((result: { toolName: string; isError: boolean; content: { text?: string }[] }) => result.toolName === name && result.isError && result.content.some(part => part.text?.includes("not found")))) throw new Error("unauthorized dispatch did not fail closed");
     }
     exact(invoked);
-    console.log(JSON.stringify({ status: "pass", nativeDispatch: true, simulatedModel: true, denied, approved: invoked }));
+    console.log(JSON.stringify({ status: "pass", nativeDispatch: true, simulatedModel: true, model: `${session.model.provider}/${session.model.id}`, thinking: session.thinkingLevel, denied, approved: invoked }));
     await session.dispose();
     auth.close();
     process.exit(0);
@@ -143,7 +143,7 @@ try {
   // on every dispatch while preserving the installed stream implementation.
   const nativeStream = session.agent.streamFn;
   const returnedModels = new Set<string>();
-  const evidence = { requestedModel: "local/deepseek-v4.1-flash", thinking: "off", simulatedModel: false,
+  const evidence = { requestedModel: config.model, thinking: config.thinking, simulatedModel: false,
     requests: 0, explicitOff: false, toolNames: names, returnedModels: [] as string[],
     reasoningCharacters: 0, reasoningTokens: undefined as number | undefined, wireBoundaryFailed: false };
   const publishEvidence = () => {
@@ -157,7 +157,7 @@ try {
     evidence.wireBoundaryFailed = true;
     publishEvidence();
     abort.abort();
-    throw new Error("native response violated exact model or thinking-off boundary");
+    throw new Error("native response violated exact model boundary");
   };
   session.agent.streamFn = (streamModel: WireModel, context: unknown, options: WireOptions = {}) => {
     if (wireBoundaryFailed) throw new Error("native wire boundary already failed");
@@ -165,18 +165,19 @@ try {
     let responseModelSeen = false;
     const abort = new AbortController();
     const signal = options.signal ? AbortSignal.any([options.signal, abort.signal]) : abort.signal;
-    if (streamModel.provider !== "local" || streamModel.id !== model.id || streamModel.api !== "openai-completions") {
-      throw new Error("native request model binding changed");
+    if (streamModel.provider !== "local" || streamModel.id !== model.id || streamModel.api !== "openai-completions" || session.model?.provider !== "local" || session.model?.id !== model.id || session.model?.api !== model.api || session.thinkingLevel !== config.thinking) {
+      throw new Error("native request model policy changed");
     }
-    const pinnedModel = { ...streamModel, compat: { ...streamModel.compat, reasoningDisableMode: "zai-thinking-disabled" } };
-    const native = nativeStream(pinnedModel, context, {
-      ...options, signal, disableReasoning: true, forceReasoningOff: true, reasoning: undefined,
+    if (options.reasoning !== session.agent.state.thinkingLevel || Boolean(options.disableReasoning) !== Boolean(session.agent.state.disableReasoning)) throw new Error("native request thinking binding changed");
+    exact(session.getAllToolInfos().map((tool: { name: string }) => tool.name));
+    exact(session.getEnabledToolNames());
+    exact(session.getActiveToolNames());
+    const native = nativeStream(streamModel, context, {
+      ...options, signal,
       onPayload: async (payload: unknown, requestModel: unknown, signal: AbortSignal) => {
         const replacement = await options.onPayload?.(payload, requestModel, signal);
         const body = record(replacement === undefined ? payload : replacement);
-        if (body.model !== model.id || record(body.thinking).type !== "disabled" || body.reasoning_effort !== undefined) {
-          throw new Error("native request does not explicitly disable thinking");
-        }
+        if (body.model !== model.id) throw new Error("native request model binding changed");
         if (!Array.isArray(body.tools)) throw new Error("native callback registry missing from request");
         exact(body.tools.map(tool => {
           const name = record(record(tool).function).name;
@@ -184,7 +185,7 @@ try {
           return name;
         }));
         evidence.requests++;
-        evidence.explicitOff = true;
+        evidence.explicitOff = record(body.thinking).type === "disabled" || body.reasoning_effort === "none";
         publishEvidence();
         return replacement;
       },
@@ -209,7 +210,6 @@ try {
         }
         const tokens = record(record(chunk.usage).completion_tokens_details).reasoning_tokens;
         if (typeof tokens === "number") evidence.reasoningTokens = tokens;
-        if (evidence.reasoningCharacters > 0 || (evidence.reasoningTokens ?? 0) > 0) failWireBoundary(abort);
         if (chunk.usage || choices.some(choice => choice.finish_reason)) publishEvidence();
       },
     });
@@ -219,15 +219,20 @@ try {
     void (async () => {
       try {
         const resolvedNative = await native;
+        let terminal;
         for await (const event of resolvedNative) {
           if (event.type === "done") {
-            if (wireBoundaryFailed || !responseModelSeen || event.message.content.some((part: { type: string; thinking?: string }) => part.type === "thinking" && part.thinking)) {
+            if (wireBoundaryFailed || !responseModelSeen || event.message.provider !== model.provider || event.message.model !== model.id || event.message.api !== model.api) {
               failWireBoundary(abort);
             }
-            responseVerified = true;
+            terminal = event;
+          } else {
+            guarded.push(event);
           }
-          guarded.push(event);
         }
+        if (wireBoundaryFailed || !terminal || signal.aborted) failWireBoundary(abort);
+        responseVerified = true;
+        guarded.push(terminal);
         guarded.end();
       } catch {
         wireBoundaryFailed = true;
@@ -235,7 +240,7 @@ try {
         evidence.wireBoundaryFailed = true;
         publishEvidence();
         abort.abort();
-        guarded.fail(new Error("native response failed exact model/thinking-off verification"));
+        guarded.fail(new Error("native response failed exact model verification"));
       }
     })();
     return guarded;

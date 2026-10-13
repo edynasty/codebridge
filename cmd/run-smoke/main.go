@@ -93,8 +93,8 @@ func smoke() error {
 		return fmt.Errorf("matched benchmark requires an explicit qualified browser")
 	}
 	if *browserBinary != "" {
-		if (*provider != "omp" && *provider != "opencode") || *model == "" || *browserShim == "" || *restart || *thinking != "off" {
-			return fmt.Errorf("browser acceptance requires omp or opencode, explicit model/shim, thinking off and no restart flag")
+		if (*provider != "omp" && *provider != "opencode") || *model == "" || *browserShim == "" || *restart {
+			return fmt.Errorf("browser acceptance requires omp or opencode, explicit model/shim, supported operator thinking and no restart flag")
 		}
 		cfg.BrowserBinary = *browserBinary
 		cfg.ModelPolicy.BrowserExecutor = daemon.BrowserExecutorPolicy{Enabled: true, ShimExecutable: *browserShim, Provider: *provider, Model: *model, Thinking: *thinking, MaxWallSeconds: *timeout}
@@ -157,10 +157,17 @@ func smoke() error {
 		return daemon.ProbeMCP(ctx, cfg.MCPSocket, d.Token(), name, args)
 	}
 	if *browserBinary != "" {
-		if *matchedBenchmark {
-			return browserBenchmark(ctx, cfg, call, *model, *timeout, *browserBaseline)
+		// The acceptance-only raw metadata port retains TurnRef, which separates
+		// actual callback admission from native assistant/tool-start projections.
+		journal, err := runtime.Open(cfg.RuntimeDB)
+		if err != nil {
+			return err
 		}
-		return browserAcceptance(ctx, cfg, call, *model, *timeout)
+		defer journal.Close()
+		if *matchedBenchmark {
+			return browserBenchmark(ctx, cfg, journal, call, *model, *timeout, *browserBaseline)
+		}
+		return browserAcceptance(ctx, cfg, journal, call, *model, *timeout)
 	}
 	previous := ""
 	providerSession := ""

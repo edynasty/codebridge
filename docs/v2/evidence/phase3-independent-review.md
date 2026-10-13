@@ -8,7 +8,7 @@ The reviewed commit was not acceptance-complete: ten implementation defects repr
 
 Provider restrictions, descriptor checks and process groups are not OS isolation. No new sandbox, native approval router, process reattachment or orchestration architecture was introduced.
 
-**Current P20 operator selection supersedes the historical Ark gate below:** OMP / `local/deepseek-v4.1-flash` / thinking off. See [OMP retarget acceptance](phase3-p20-omp-acceptance.md): native exact-model invocation and installed restricted dispatch are proven; effective thinking-off fails, and actual browser/Keychain and benchmark gates remain BLOCKED. No Ark renewal or OpenCode executor qualification is required. Historical ordinary-provider PASS and closure measurements below remain unchanged.
+**Current P20 objective supersedes the historical fixed-model/zero-reasoning gate below:** lower task completion time while preserving success/security/autonomy. Operator ModelPolicy chooses OMP local model/thinking; normal reasoning does not abort execution. [Current P20 evidence](phase3-p20-omp-acceptance.md) records real native `local/deepseek-v4-flash` controlled-engine Run/callback completion; actual Chromium/Keychain and comparable performance remain unproved. No gateway or global OMP/key change is needed. Ordinary-provider PASS and historical observations remain preserved.
 
 ## Confirmed findings
 
@@ -113,7 +113,7 @@ COMMON=(-launchd -provider opencode -binary /Users/tangxingpeng/.opencode/bin/op
 
 Each independent launch may need its own one-process human allowance. Stop on any unexpected requester, item, prompt or refusal. The flag records operator intent; it cannot approve a macOS prompt. Production Keychain/TCC/Local Network gates remain separate.
 
-Before crediting P20: require successful actual thinking-disabled request/response evidence, including returned model identity and no reasoning output/tokens; run the real smoke and both objective arms; require all seven objectives and zero wrong-target effects; independently inspect output confidentiality instead of inferring it from completion; preserve failed/incomplete measurements and setup exclusions. Full Main-Agent model-parity/latency comparison is not supplied by a scripted WITHOUT arm and remains unproved.
+Before crediting full P20: verify configured model identity, six-tool boundary and Run authorization; run real Chromium smoke and all seven objectives with independent oracles and zero wrong-target effects; independently inspect output confidentiality, preserving failures and setup exclusions. Compare same-task time, success, decision rounds and repeated operations before selecting defaults. Reasoning presence/usage is not a failure criterion. A scripted WITHOUT arm does not supply Main-Agent model-parity/latency evidence.
 
 ## Closure review of `7b6c99a`
 

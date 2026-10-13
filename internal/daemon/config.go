@@ -274,6 +274,7 @@ func (c *Config) RegisterFlags(fs *flag.FlagSet) {
 	})
 	fs.StringVar(&c.ModelPolicy.BrowserExecutor.Provider, "agent-browser-provider", c.ModelPolicy.BrowserExecutor.effective().Provider, "operator browser_executor provider binding (omp or opencode; never a request override)")
 	fs.StringVar(&c.ModelPolicy.BrowserExecutor.Model, "agent-browser-model", c.ModelPolicy.BrowserExecutor.effective().Model, "operator browser_executor model binding (never a request override)")
+	fs.StringVar(&c.ModelPolicy.BrowserExecutor.Thinking, "agent-browser-thinking", c.ModelPolicy.BrowserExecutor.effective().Thinking, "operator browser_executor thinking binding (OMP: off, minimal, low, medium, high, xhigh, max; OpenCode: off; never a request override)")
 	fs.StringVar(&c.BrowserBinary, "browser-binary", c.BrowserBinary, "dedicated qualified Chromium executable for the background browser (the user's installed daily Chrome is never used; empty checks the managed bundle location and otherwise fails closed)")
 	fs.StringVar(&c.BrowserTeamID, "browser-team-id", c.BrowserTeamID, "Team ID of the qualified dedicated Chromium bundle's signing identity")
 	fs.StringVar(&c.BrowserIdentifier, "browser-identifier", c.BrowserIdentifier, "bundle identifier of the qualified dedicated Chromium bundle")
@@ -420,7 +421,7 @@ func (c *Config) Validate() error {
 			return errors.New("daemon: browser shim executable unavailable")
 		}
 		if !p.validBinding() {
-			return errors.New("daemon: browser executor requires exact OMP local/deepseek-v4.1-flash or explicit OpenCode binding, thinking off")
+			return errors.New("daemon: browser executor requires an exact OMP local/model selector with supported thinking, or an explicit OpenCode binding with thinking off")
 		}
 	}
 	for label, v := range map[string]string{

@@ -1,5 +1,6 @@
 {
-  "status": "PREPARED_NOT_APPLIED_OPERATOR_APPROVAL_REQUIRED",
+  "status": "SUPERSEDED_NOT_APPLIED_NOT_REQUIRED_FOR_P20",
+  "superseded_reason": "Operator realigned P20 to task latency/success/security. Normal reasoning is allowed; this historical zero-reasoning routing plan is not a prerequisite or current execution instruction. No gateway/global configuration/key mutation is authorized. Exposed-key remediation remains an independent security issue.",
   "baseline_codebridge_commit": "a05860ec222e7c6d4c6514fd174829e4763378d7",
   "inspected_sub2api_source_commit": "77e5353c1b016a11e7a836d6bed789582ac97443",
   "source_attestation_limit": "Inspected checkout is not an attested deployed binary commit. Verify supported API/schema behavior before any live mutation; abort on mismatch.",

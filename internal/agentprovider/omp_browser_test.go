@@ -22,10 +22,16 @@ func TestOMPBrowserRejectsAuthorityWidening(t *testing.T) {
 	if _, err := p.args(ompBrowserSpec(t)); err != nil {
 		t.Fatal("valid restricted specification rejected", err)
 	}
+	configured := ompBrowserSpec(t)
+	configured.Model, configured.Thinking = "local/operator-selected-model", "high"
+	if _, err := p.args(configured); err != nil {
+		t.Fatal("configured model policy rejected", err)
+	}
 	for _, mutate := range []func(*agentport.StartSpec){
-		func(s *agentport.StartSpec) { s.Model = "local/deepseek-v4.1-flash-extra" },
+		func(s *agentport.StartSpec) { s.Model = "local/missing/name" },
 		func(s *agentport.StartSpec) { s.Model = "ark/deepseek-v4.1-flash" },
-		func(s *agentport.StartSpec) { s.Thinking = "low" },
+		func(s *agentport.StartSpec) { s.Model = "local/model\u0085name" },
+		func(s *agentport.StartSpec) { s.Thinking = "auto" },
 		func(s *agentport.StartSpec) { s.Tools = append(s.Tools, "bash") },
 		func(s *agentport.StartSpec) { s.Tools[0] = "read" },
 		func(s *agentport.StartSpec) { s.Session = &agentport.SessionRef{NativeID: "ordinary-main"} },
@@ -98,7 +104,7 @@ func TestOMPBrowserInstalledNativeDispatch(t *testing.T) {
 	if err := os.WriteFile(runner, ompBrowserRunner, 0600); err != nil {
 		t.Fatal(err)
 	}
-	config, err := json.Marshal(map[string]any{"runtime": runtimeRoot, "source": filepath.Join(home, ".omp", "agent"), "state": state, "root": root, "selfTest": true})
+	config, err := json.Marshal(map[string]any{"runtime": runtimeRoot, "source": filepath.Join(home, ".omp", "agent"), "state": state, "root": root, "model": "local/deepseek-v4.1-flash", "thinking": "off", "selfTest": true})
 	if err != nil {
 		t.Fatal(err)
 	}

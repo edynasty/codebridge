@@ -45,23 +45,25 @@ func TestOMPBrowserNativeWireEffectBoundary(t *testing.T) {
 	if os.Getenv("CODEBRIDGE_TEST_OMP_NATIVE") != "1" {
 		t.Skip("requires inspected installed OMP SDK")
 	}
-	for _, mode := range []string{"valid", "reasoning", "wrong-model"} {
+	for _, mode := range []string{"valid", "configured-high", "reasoning", "positive-usage", "wrong-model", "missing-model", "late-wrong-model", "forbidden-tool", "unavailable-model", "wrong-api"} {
 		t.Run(mode, func(t *testing.T) {
 			var requests atomic.Int32
 			var invalidRequest atomic.Bool
+			modelID, thinking := "configured-browser-fixture", "off"
+			if mode == "configured-high" {
+				thinking = "high"
+			}
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var body struct {
-					Model    string `json:"model"`
-					Thinking struct {
-						Type string `json:"type"`
-					} `json:"thinking"`
-					Tools []struct {
+					Model           string `json:"model"`
+					ReasoningEffort string `json:"reasoning_effort"`
+					Tools           []struct {
 						Function struct {
 							Name string `json:"name"`
 						} `json:"function"`
 					} `json:"tools"`
 				}
-				if json.NewDecoder(r.Body).Decode(&body) != nil || body.Model != "deepseek-v4.1-flash" || body.Thinking.Type != "disabled" || len(body.Tools) != 6 {
+				if json.NewDecoder(r.Body).Decode(&body) != nil || body.Model != modelID || (thinking == "high" && body.ReasoningEffort != "high") || (thinking == "off" && body.ReasoningEffort != "none") || len(body.Tools) != 6 {
 					invalidRequest.Store(true)
 					http.Error(w, "invalid synthetic request", 400)
 					return
@@ -82,23 +84,48 @@ func TestOMPBrowserNativeWireEffectBoundary(t *testing.T) {
 				delta := map[string]any{"content": "WIRE_GUARD_OK"}
 				finish := "stop"
 				if requests.Add(1) == 1 {
-					delta = map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "synthetic-call", "type": "function", "function": map[string]any{"name": "browser_status", "arguments": "{}"}}}}
+					tool := "browser_status"
+					if mode == "forbidden-tool" {
+						tool = "bash"
+					}
+					delta = map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "synthetic-call", "type": "function", "function": map[string]any{"name": tool, "arguments": "{}"}}}}
 					finish = "tool_calls"
 					if mode == "reasoning" {
-						delta["reasoning_content"] = "synthetic forbidden reasoning"
+						delta["reasoning_content"] = "synthetic ordinary reasoning"
 					}
 				}
-				chunk, _ := json.Marshal(map[string]any{"id": "synthetic-response", "object": "chat.completion.chunk", "model": model, "choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": finish}}, "usage": map[string]any{"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}})
+				usage := map[string]any{"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+				if mode == "positive-usage" {
+					usage["completion_tokens_details"] = map[string]any{"reasoning_tokens": 1}
+				}
+				response := map[string]any{"id": "synthetic-response", "object": "chat.completion.chunk", "model": model, "choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": finish}}, "usage": usage}
+				if mode == "missing-model" {
+					delete(response, "model")
+				}
+				chunk, _ := json.Marshal(response)
 				w.Header().Set("Content-Type", "text/event-stream")
-				fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", chunk)
+				fmt.Fprintf(w, "data: %s\n\n", chunk)
+				if mode == "late-wrong-model" {
+					w.(http.Flusher).Flush()
+					fmt.Fprint(w, "data: {\"model\":\"other-model\",\"choices\":[]}\n\n")
+				}
+				fmt.Fprint(w, "data: [DONE]\n\n")
 			}))
 			defer upstream.Close()
 			source := t.TempDir()
-			catalog, _ := json.Marshal(map[string]any{"providers": map[string]any{"local": map[string]any{"api": "openai-completions", "baseUrl": upstream.URL + "/v1", "apiKey": "synthetic-test-key", "models": []any{map[string]any{"id": "deepseek-v4.1-flash", "name": "Synthetic wire boundary fixture", "reasoning": true, "input": []string{"text"}, "contextWindow": 65536, "maxTokens": 128}}}}})
+			api := "openai-completions"
+			if mode == "wrong-api" {
+				api = "openai-responses"
+			}
+			catalog, _ := json.Marshal(map[string]any{"providers": map[string]any{"local": map[string]any{"api": api, "baseUrl": upstream.URL + "/v1", "apiKey": "synthetic-test-key", "models": []any{map[string]any{"id": modelID, "name": "Synthetic wire boundary fixture", "reasoning": true, "compat": map[string]any{"reasoningDisableMode": "none-effort", "supportsReasoningEffort": true}, "input": []string{"text"}, "contextWindow": 65536, "maxTokens": 128}}}}})
 			if err := os.WriteFile(filepath.Join(source, "models.yml"), catalog, 0600); err != nil {
 				t.Fatal(err)
 			}
 			spec := ompBrowserSpec(t)
+			spec.Model, spec.Thinking = "local/"+modelID, thinking
+			if mode == "unavailable-model" {
+				spec.Model = "local/unavailable-configured-model"
+			}
 			executable, err := os.Executable()
 			if err != nil {
 				t.Fatal(err)
@@ -116,9 +143,19 @@ func TestOMPBrowserNativeWireEffectBoundary(t *testing.T) {
 			}
 			outcome, _ := execution.Wait()
 			effects, err := os.ReadFile(marker)
-			if mode == "valid" {
+			if mode == "unavailable-model" || mode == "wrong-api" {
+				if outcome.Status == "completed" || !os.IsNotExist(err) || requests.Load() != 0 {
+					t.Fatal("unavailable or wrong API model did not fail before native dispatch")
+				}
+				return
+			}
+			if mode == "valid" || mode == "configured-high" || mode == "reasoning" || mode == "positive-usage" {
 				if outcome.Status != "completed" || outcome.Output != "WIRE_GUARD_OK" || err != nil || string(effects) != "effect\n" || requests.Load() != 2 || invalidRequest.Load() {
 					t.Fatalf("valid native decision did not complete exactly one authorized effect: status=%s category=%s requests=%d invalid=%t output=%q effects=%q effectError=%v", outcome.Status, outcome.ErrorCategory, requests.Load(), invalidRequest.Load(), outcome.Output, effects, err)
+				}
+			} else if mode == "forbidden-tool" {
+				if !os.IsNotExist(err) || invalidRequest.Load() || requests.Load() != 2 {
+					t.Fatal("forbidden native tool caused an effect or prevented native error continuation")
 				}
 			} else if outcome.Status == "completed" || !os.IsNotExist(err) || requests.Load() != 1 || invalidRequest.Load() {
 				t.Fatalf("invalid native decision crossed effect boundary: status=%s category=%s requests=%d invalid=%t", outcome.Status, outcome.ErrorCategory, requests.Load(), invalidRequest.Load())

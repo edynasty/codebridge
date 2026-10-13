@@ -1,10 +1,10 @@
-# P20 OMP executor retarget and acceptance — 2026-10-12
+# P20 OMP execution and latency acceptance — 2026-10-12
 
-**P20 overall BLOCKED. Exact native model invocation PASS; installed model-visible browser tool boundary PASS; unchanged loopback route thinking-off FAIL. The `43f6067` follow-on investigation below identifies a source conversion defect and independently demonstrates that the exact mapped upstream alias honors disabled thinking on Chat Completions but not the observed Responses rail. This is not an integrated P20 PASS. Real browser smoke and seven-objective comparison remain BLOCKED / NOT EXECUTED.** Starting implementation commit `6df8acf2719119193b85d127ce4b774f0f2a8a46`, worktree `codebridge-phase-3`, branch `phase-3-run-core`. This operator selection supersedes Ark/OpenCode qualification as P20 prerequisites; historical ordinary-provider acceptance remains PASS. No Phase 1.6 contract, Phase 2 implementation, Run Core architecture, active gateway configuration, production daemon/Tunnel, signing, Keychain ACL or TCC changes. No push/deployment.
+**Current verdict: real native `local/deepseek-v4-flash` bounded Run/callback completion PASS with a controlled browser engine; installed exact-six native tool restriction PASS. Full P20 remains BLOCKED on real Chromium/runtime/Keychain and comparable performance evidence.** The operator realigned P20 to task time, success, safety and independent execution: model/thinking are ModelPolicy settings; normal reasoning is allowed. The former fixed `local/deepseek-v4.1-flash` / zero-reasoning gate and routing plan are superseded, not current prerequisites. Historical wire failures and the separate converter patch remain valid observations. Current proof/protocol is recorded at the end of this document and in [phase3-p20-realignment.json](phase3-p20-realignment.json). Ordinary-provider real acceptance PASS remains; no global OMP/Sub2API/key/service/Phase 1.6/Phase 2 mutation, deployment or push.
 
 ## Exact binding and native authority decision
 
-ModelPolicy defaults to **provider `omp`, model `local/deepseek-v4.1-flash`, thinking `off`**, still disabled unless an absolute `--agent-browser-shim` is supplied. Requests cannot override provider/model/thinking/autonomy. Operator OMP bindings to another model or enabled thinking are refused, not silently replaced. `--agent-browser-provider` permits explicit legacy OpenCode selection with its explicit model; working OpenCode support and ordinary OMP/Codex/OpenCode paths are retained.
+ModelPolicy's inherited **OMP / `local/deepseek-v4.1-flash` / off** default remains provisional, not a fastest-model claim. Operators may select an exact configured `local/<model>` and native thinking level through `--agent-browser-model` / `--agent-browser-thinking`; role requests cannot override model/provider/thinking/autonomy. OMP uses native configured thinking semantics instead of forcing an off serialization override. Legacy OpenCode/Ark compatibility remains off-only; ordinary OMP/Codex/OpenCode paths are unchanged.
 
 Installed OMP is **18.10.0**, resolved from its real executable to `@oh-my-pi/pi-coding-agent`. Ordinary OMP remains honestly `host-full`. CLI `--no-tools` does not by itself establish this authority boundary. The installed SDK provides `restrictToolNames` and `allowRestrictedCustomTools`; this is the smaller native enforcement mechanism, not a new agent runtime or public service.
 
@@ -21,7 +21,7 @@ Native source evidence in the installed package: `src/sdk.ts` restricted MCP pat
 
 **Boundary limitation:** the native subprocess still has its OS UID's authority and the internal auth/catalog necessary to call the selected provider. A compromised native SDK, Bun or hostile same-UID process is not isolated by a model tool registry, source pins, private files or process groups. Page/model instructions cannot register shell/files/Computer/memory/plugin tools through this authorized interface; they can still steer damaging actions inside an already authorized signed-in site. Task framing is not intent-security proof.
 
-## Real selected model and thinking-off evidence
+## Historical selected-model thinking-off investigation — superseded acceptance gate
 
 Read installed model configuration privately: exact `local/deepseek-v4.1-flash` is registered as `openai-completions`, reasoning-capable, with credentials available. Endpoint is loopback; read-only socket/container inspection identifies the existing local `sub2api` container, image `sub2api-local:0.2.14-merged-v50`, healthy. Endpoint address, credentials, raw config and response content/reasoning are omitted. No service configuration/restart was performed.
 
@@ -42,7 +42,7 @@ The integrated current runner was also exercised with the **real selected native
 
 Initial integrated smoke failed before dispatch (`requests=0`): the native concurrency wrapper returns a Promise of the stream, which the newly added terminal guard initially iterated directly. Corrected by awaiting native stream construction; the subsequent real request reached the backend and reproduced the thinking violation above. The pre-dispatch failure is retained as an adapter defect, not mislabeled as backend failure.
 
-## Effective negative authorization proof
+## Historical negative authorization proof and former reasoning guard
 
 `CODEBRIDGE_TEST_OMP_NATIVE=1 go test ./internal/agentprovider -run '^TestOMPBrowserInstalledNativeDispatch$' -count=1 -v -timeout=90s`: **PASS**, 1.85 seconds test time.
 
@@ -74,10 +74,10 @@ Compiled the updated smoke and shim in an owned temporary directory. Invoked the
 
 No fresh paired measurements, turn/call reduction, latency improvement, wrong-target zero or confidentiality PASS is claimed. Historical 115 matched eval calls and 46 A20 browser calls remain reference measurements, not new P20 results. WITHOUT is scripted, not Main-Agent model parity. Actual browser smoke is BLOCKED, not failed by the model transport or presumed Keychain behavior.
 
-After thinking-off is genuinely honored and browser runtime/Keychain prerequisites are safely satisfied, use newly built independent binaries:
+After exact selected-model availability and browser runtime/Keychain prerequisites are safely satisfied, use newly built independent binaries. Choose `$P20_MODEL` and `$P20_THINKING` from verified operator configuration, not a zero-reasoning criterion:
 
 ```sh
-COMMON=( -provider omp -model local/deepseek-v4.1-flash -thinking off \
+COMMON=( -provider omp -model "$P20_MODEL" -thinking "$P20_THINKING" \
   -browser-binary "$QUALIFIED_BROWSER" -browser-shim "$ISOLATED_SHIM" \
   -timeout-seconds 120 -launchd -authorize-real-browser )
 "$SMOKE" "${COMMON[@]}"
@@ -89,12 +89,12 @@ These commands are a gated procedure, **not authorization to bypass current prer
 
 ## Next necessary operator action
 
-1. Approve the prepared **dedicated account-30 clone with an exact singleton mapping**, plus removal of that exact mapping from accounts **28/30/36**, as specified in the routing preparation below. Do **not** apply account-wide `force_chat_completions` to account 30. The existing raw Chat rail preserves the demonstrated supported `thinking.type=disabled` form; the separate converter patch is not a substitute for routing. After an approved change and coordinated local-key rotation, repeat real native OMP / exact model / six-tool runner acceptance and preserve raw upstream identity/usage; no reasoning suppression or model fallback.
-2. Separately authorize qualified temporary Chromium runtime/signing evaluation if needed, then a fresh controlled launch with live inspection of the exact Keychain requester/item. Previous temporary authorization/prompt evidence is not reusable permission. Production prompt-free Keychain release remains separate.
+1. No gateway routing change or key rotation is required to satisfy a zero-reasoning P20 gate: that gate is withdrawn. The historical route manifest is marked **SUPERSEDED / NOT APPLIED**. The exposed-key incident remains an independent security risk; this session does not authorize or perform remediation.
+2. Before actual browser acceptance, separately authorize a fresh controlled qualified Chromium launch and inspect its exact live Keychain requester/item; runtime/signing qualification may also be needed. Previous prompt evidence is not reusable permission. No Always Allow, ACL/TCC or identity change is authorized. Production prompt-free Keychain release remains separate.
 
 Until then, no full P20 PASS is possible even though native model invocation and the installed model-visible restricted tool boundary are proven.
 
-## Gateway trace from `43f6067` — 2026-10-12
+## Historical gateway trace from `43f6067` — 2026-10-12
 
 ### Exact instance and deployed/source provenance
 
@@ -167,7 +167,7 @@ Secret-handling incident: the first configuration-summary tool output accidental
 
 Machine-readable sanitized observations: [phase3-p20-gateway-trace.json](phase3-p20-gateway-trace.json). Phase 1.6 remains FROZEN; Phase 2 remains independently BLOCKED; ordinary-provider and native six-tool PASS remain intact. No active Sub2API/container/database/channel/account/key/config change, production daemon/Tunnel change, qualified-browser launch, ACL/TCC/signing change, push or deployment.
 
-## Routing preparation from `a05860e` — 2026-10-12
+## Historical routing preparation from `a05860e` — SUPERSEDED / NOT APPLIED
 
 **Decision: one dedicated paused clone of account 30, singleton target mapping, manual Chat mode; remove only the target mapping from 28/30/36. PREPARED, NOT APPLIED.** OMP 18.10.0 / `local/deepseek-v4.1-flash` / thinking off / exactly six callbacks remain fixed. No new routing implementation, CodeBridge runtime change, paid model request or browser launch was made in this preparation.
 
@@ -238,3 +238,55 @@ The test patch adds only isolated tests/fixture. To reproduce, archive the speci
 Fresh installed-native `TestOMPBrowserInstalledNativeDispatch` and `TestOMPBrowserNativeWireEffectBoundary`: **PASS**, package 28.918 s. Native six-tool positive/forbidden dispatch and reasoning/wrong-model zero-effect guards remain intact. These use controlled model/callback responses, not a new paid completion. `go test ./... && go test -race ./internal/daemon/ ./internal/runtime/ && go vet ./... && go build ./...`: **PASS**, 22 tested packages / 13 without tests; unchanged results cached. Ordinary-provider real acceptance PASS is preserved, not newly inferred from cached results.
 
 After approval and corrected live routing/key cutover, perform one bounded real installed OMP restricted-runner smoke with a controlled six-callback peer and exact-output oracle; it must complete without weakening guards. Observe the actual supported outgoing Chat disabled form, record raw upstream protocol identity separately from the gateway alias, and require no raw reasoning plus zero reasoning tokens where exposed (explicitly record missing counters). Reuse the prior real Chat probe only as protocol/capability evidence: it does not prove this unmodified live route or physical model identity. Preserve failures; no automatic paid retries. **P20 remains BLOCKED until that integrated live proof succeeds.** Chromium/Keychain/runtime and matched benchmark still require separate authorization and execution. No push/deploy; Phase 1.6 FROZEN and Phase 2 independently BLOCKED.
+
+## Current realignment from `719d937` — native execution before performance selection
+
+### Corrected scope and retained boundaries
+
+The original P20 role delegates bounded routine browser decisions to an ordinary AgentProvider Run; the daemon hosts no model. Its model/effort binding was always configuration, not a universal model-capability requirement. Hardcoded selection, forced disable serialization, nonempty reasoning/positive-token aborts and normalized thinking-block refusal were overconstraints and are removed from the OMP restricted path.
+
+The configured native model/API and thinking level are checked at session creation, every dispatch and before callback admission; exact request model and six tool names remain checked. Missing/mismatched raw returned model fails closed. Terminal decisions are held until the native stream completes and identity/cancellation checks pass, including a late wrong-model frame. Normal reasoning is processed by the native SDK; only the existing safe presentation projection reaches public Run output. No reasoning is suppressed or relabeled to claim thinking-off success.
+
+The installed source pins, denied tool/MCP/extension discovery, empty context/root, Run UDS bearer boundary, grant attenuation, owned Session/Project/profile/site, credential LOCAL_UI intersection, secure-fill effect checks, cancellation and cleanup remain. Native tool restriction is **not OS isolation**, nor protection against all harmful instructions inside an authorized site.
+
+### Exact model availability without global edits
+
+One unpaid authenticated loopback `GET /v1/models` returned HTTP 200 and listed exact **`deepseek-v4-flash`**. The existing global OMP file has no explicit entry for it and has no discovery setting; registry resolution cannot assume catalog listing implies native readiness. A **private temporary** copy of the already-configured local provider, with the installed SDK's existing `openai-models-list` discovery, resolved exact `local/deepseek-v4-flash`, `openai-completions`, reasoning-capable. Native discovery populated only the private cache. Neither global `models.yml`, gateway routing nor keys changed. No fuzzy alias or `v4.1` fallback was used.
+
+The inspected native discovery returned context/max-token metadata; these are SDK catalog values, not independently verified physical-model capabilities. The successful real Run below verifies actual inference and raw gateway-facing identity through unchanged response guards. It does **not** attest the gateway's physical upstream publisher/model. Do not equate rewritten aliases with physical identity.
+
+### Real native model + durable Run + six-callback authority closure
+
+Executed two bounded native Runs using OMP **18.10.0**, exact `local/deepseek-v4-flash`, ModelPolicy thinking **off**, and the existing local gateway credential/endpoint. Thinking off uses native semantics; zero reasoning was not required or asserted. No separate direct paid model probe was sent.
+
+The isolated test daemon used the actual Run manager/store/ProviderSession binding, inspected native provider, real callback shim, authenticated Run UDS, Session/Project and profile/site grants. The model independently requested `browser_status` → `browser_observe` → `browser_act` and verified the returned completion title before replying exactly **`P20_NATIVE_OK`**. The entire native registry still contained exactly six callbacks, not only the three used by this task. Unneeded navigation/stop/auth tools were not forced into a task merely to increase coverage.
+
+First Run completed with the exact output, one independent click effect, **29.253 s** task wall, but the throwaway driver's count assertion failed: each callback appeared three times through native assistant/tool-start projections plus actual callback admission. This was an accounting defect, not three repeated operations or a failed model task. The implemented smoke/benchmark correction counts authoritative callback admissions (no native TurnRef), not lifecycle projections. A regression preserves two genuinely repeated admissions while excluding duplicate native lifecycle records. Benchmark task wall now ends at observed terminal state, excluding subsequent journal audit, and failures retain elapsed time instead of zero.
+
+After that correction, the second real Run **PASS**: completed, exact output, ProviderSession bound, **one `browser_status`, one `browser_observe`, one `browser_act`, one independent click effect**, **9.252 s** task wall; terminal acknowledgment had no remaining callback lease. Preserve the first instrumentation failure. These two times are **not** a comparison between models/efforts or proof of latency improvement.
+
+**Controlled-engine limit:** the browser engine is the existing fake DOM/state fixture; signature/host-guard seams are acceptance-only, not production qualification. Real native model/Run/callback execution is proven, but no real Chromium, independent HTTP business POST, Keychain read, TCC attribution, production spawn guard or actual website success is proven. The test host emitted existing Computer-preflight warnings; a fixture guard bypass does not resolve them or attest the production daemon's permissions. No permissions changed. Raw real-run reasoning/token accounting and complete model decision-round/repeated-operation ledgers were not collected; record those as unmeasured, not zero.
+
+Reproduction source is retained in [phase3-p20-native-controlled-smoke.patch](phase3-p20-native-controlled-smoke.patch), application-checked, not installed as an always-running paid test. Apply only in an owned Phase 3 archive, compile `cmd/codebridged` as its callback shim, and explicitly set `P20_SMOKE_SOURCE` to a private native-resolvable catalog plus `P20_SMOKE_SHIM`/`P20_SMOKE_EVIDENCE`; run `go test ./internal/daemon -run '^TestP20RealNativeControlledBrowser$' -count=1 -v -timeout=150s`. It performs real model requests and requires an explicit isolated setup; it must not be described as real-browser acceptance. The exercised throwaway source and private state are removed after evidence retention.
+
+### Focused regressions
+
+Installed-native `TestOMPBrowserInstalledNativeDispatch` and expanded `TestOMPBrowserNativeWireEffectBoundary` **PASS**, package **19.284 s**. Valid, configured-high, ordinary reasoning and positive reasoning-token cases complete their authorized effect. Wrong/missing/late-wrong raw identity, forbidden tool, unavailable model and wrong API refuse effects. All twelve forbidden tool names remain refused and six approved callbacks remain available. Daemon policy tests cover alternate local model/high thinking, request override refusal, changed policy, exact execution binding and existing grant/lease/credential/cancellation paths. Callback accounting regression and frozen business-oracle tests pass. These deterministic native cases use controlled model HTTP responses, not additional real paid tasks.
+
+### Same-task performance protocol — prepared, not executed
+
+Reuse the existing **O1/O3/O5/O7/O8/O11b/O11c** matched workload unchanged; O1 has two site measurements aggregated as one objective. Keep task text, fixture dependencies, page initial state, auth/grants, observation/action contract, shim/SDK build, wall ceiling and success oracle identical. Fresh independent fixtures/profile state per arm; exclude fixture/sign-in/compilation setup and journal audit, separately report cold-start versus warm native setup. No Main-Agent intervention inside a bounded task; auth/ambiguity/out-of-scope termination is classified, not silently helped into success.
+
+Initial bounded candidate set: verified `local/deepseek-v4-flash` with **off vs low**, then the existing `local/deepseek-v4.1-flash` / off as reference if needed. Verify actual native availability of each exact pair first; unsupported/clamped levels are unavailable, not fallback. Thinking content/character counts are not a ranking criterion. Do not expand into a provider/subscription survey. Alternate candidate order over at least three complete repetitions per task/pair; record every failure and timeout, with no hidden retry. This sample supports an exploratory choice, not a statistically established SLA.
+
+Required ledger per task/pair: admission-to-terminal end-to-end time; independently verified success/attempts; complete native assistant decision rounds; actual browser callback operations/refusals; repeated typed operations classified as required recovery (notably O7) versus unnecessary redoing/polling; wrong-target effects and confidentiality refusals/exposures. Retain a private bounded native event/callback audit for rounds/repetitions, publishing only counts/classifications, never page values, tokens or raw reasoning. Do not infer rounds from tool count: one decision can batch several tools. Existing public journal deliberately lacks arguments/complete turn boundaries; current report's `model_turns=null` is honest. Collect and independently review the supplemental acceptance-only ledger before selecting defaults; do not add production telemetry or widen public journal disclosure merely to count repetitions.
+
+Selection order: **security/confidentiality violations disqualify; success must not regress; then compare per-objective and whole-workload time (median/range, failures/timeouts included separately), decision rounds and unnecessary repeated operations.** Preserve failure latency rather than selecting only fast successes. The scripted WITHOUT arm remains a mechanics reference, not a Main-Agent-model baseline; a claim that delegation is faster than Main-Agent execution needs a genuinely matched model-driven caller arm. Historical 115/46 counts are not fresh performance evidence.
+
+No default-model/effort change is justified by two trivial native smokes. The inherited default remains provisional; `local/deepseek-v4-flash` is the first **verified candidate**, not declared fastest. Real Chromium and matched task measurements remain **BLOCKED / NOT EXECUTED** pending environment authorization. Former zero-reasoning routing preparation is superseded and must not be executed for this objective. Exposed local-key remediation remains a separate risk, explicitly unperformed under the current no-key-change instruction.
+
+### Final verification and untouched boundaries
+
+`go test ./... && go test -race ./internal/daemon/ ./internal/runtime/ && go vet ./... && go build ./...` **PASS**: 22 tested packages / 13 without tests; changed daemon race package **114.510 s**, unchanged runtime race cached. Focused installed-native cases above ran explicitly, not as skipped default tests. Callback accounting/frozen business-oracle tests also passed in the fresh `cmd/run-smoke` package run. Ordinary-provider real acceptance remains prior PASS, not newly inferred from cached checks.
+
+Built the actual updated smoke and invoked `local/deepseek-v4-flash` / low with qualified-browser path and matched-benchmark flag **without** `-authorize-real-browser`: exit **1**, `real browser execution requires explicit -authorize-real-browser; no browser has been launched`. This exercises the unchanged authorization gate, not real-browser startup or benchmark. The isolated smoke patch passes `git apply --check`; changed evidence is checked for the known exposed key's absence and whitespace before commit. Throwaway source, compiled binaries and private credential/catalog/cache state are removed; no production/global mutation, browser launch, ACL/TCC/signing change, push or deployment. Phase 1.6 FROZEN; Phase 2 independently BLOCKED.

@@ -18,7 +18,7 @@ import (
 // browserAcceptance exercises the real qualified browser, native model, Policy
 // approvals and restricted callback. No test peers, guard/signature overrides,
 // mock keychain, certificate bypass or fake engine is installed.
-func browserAcceptance(ctx context.Context, cfg daemon.Config, call func(string, map[string]any) (daemon.MCPProbeResult, error), model string, timeout int) error {
+func browserAcceptance(ctx context.Context, cfg daemon.Config, runJournal *runtime.Store, call func(string, map[string]any) (daemon.MCPProbeResult, error), model string, timeout int) error {
 	var completed atomic.Bool
 	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/complete" && r.Method == http.MethodPost {
@@ -130,23 +130,19 @@ func browserAcceptance(ctx context.Context, cfg daemon.Config, call func(string,
 	if json.Unmarshal(result.Structured, &final) != nil || result.IsError || final.Run.Status != "completed" || strings.TrimSpace(final.Output) != "CODEBRIDGE_PHASE3_OK" || final.Run.ProviderSessionID == "" || !completed.Load() {
 		return fmt.Errorf("real browser executor acceptance failed (independent POST=%t): %s", completed.Load(), result.Structured)
 	}
-	journal, err := cfg.Store.EventsForStream(runtime.StreamRun(start.Run.ID), 0, 0)
+	journal, err := runJournal.EventsForStream(runtime.StreamRun(start.Run.ID), 0, 0)
 	if err != nil {
 		return err
 	}
 	for _, event := range journal {
-		var payload struct {
-			Kind string `json:"kind"`
-			Tool string `json:"tool"`
-		}
-		if event.Kind == "run.provider_event" && json.Unmarshal(event.Payload, &payload) == nil && payload.Kind == "tool_call" && strings.HasPrefix(payload.Tool, "browser_") {
+		if browserCallbackTool(event) != "" {
 			callbackEvents++
 		}
 	}
 	if callbackEvents < 2 {
 		return fmt.Errorf("missing actual authorized browser call evidence: %d", callbackEvents)
 	}
-	return json.NewEncoder(acceptanceWriter).Encode(map[string]any{"provider": cfg.ModelPolicy.BrowserExecutor.Provider, "model": model, "isolated": true, "browser_executor": true, "acceptance_pid": os.Getpid(), "acceptance_ppid": os.Getppid(), "browser_pid": browser.PID, "run_id": final.Run.ID, "provider_session_id": final.Run.ProviderSessionID, "status": final.Run.Status, "output": final.Output, "independent_business_post": completed.Load(), "journal_cursor": cursor, "callback_events": callbackEvents, "wall_seconds": time.Since(began).Seconds(), "benchmark_matched": false})
+	return json.NewEncoder(acceptanceWriter).Encode(map[string]any{"provider": cfg.ModelPolicy.BrowserExecutor.Provider, "model": model, "thinking": cfg.ModelPolicy.BrowserExecutor.Thinking, "isolated": true, "browser_executor": true, "acceptance_pid": os.Getpid(), "acceptance_ppid": os.Getppid(), "browser_pid": browser.PID, "run_id": final.Run.ID, "provider_session_id": final.Run.ProviderSessionID, "status": final.Run.Status, "output": final.Output, "independent_business_post": completed.Load(), "journal_cursor": cursor, "callback_events": callbackEvents, "wall_seconds": time.Since(began).Seconds(), "benchmark_matched": false})
 }
 
 // Approval is limited to this command's disposable fixture and local acceptance.

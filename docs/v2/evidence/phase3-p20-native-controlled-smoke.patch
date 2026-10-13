@@ -1,0 +1,126 @@
+diff --git a/internal/daemon/p20_native_smoke_test.go b/internal/daemon/p20_native_smoke_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/daemon/p20_native_smoke_test.go
+@@ -0,0 +1,121 @@
++package daemon
++
++// Throwaway real-provider smoke. The native OMP model and Run/callback authority
++// are real; only the browser engine is the existing controlled test engine.
++import (
++	"context"
++	"encoding/json"
++	"os"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/edynasty/codebridge/internal/agentport"
++	"github.com/edynasty/codebridge/internal/agentprovider"
++	"github.com/edynasty/codebridge/internal/runtime"
++)
++
++func TestP20RealNativeControlledBrowser(t *testing.T) {
++	source, shim := os.Getenv("P20_SMOKE_SOURCE"), os.Getenv("P20_SMOKE_SHIM")
++	if source == "" || shim == "" {
++		t.Skip("requires explicitly selected private catalog and owned shim")
++	}
++	baseline, store, _, in := projectDaemonFixture(t)
++	agents, err := NewAgentRuntime(store, map[string]agentport.Provider{"omp": agentprovider.NewOMP(agentprovider.Config{StateDir: source})}, 1)
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { _ = agents.Close() })
++	cfg := baseline.cfg
++	cfg.Agents = agents
++	cfg.ModelPolicy.BrowserExecutor = BrowserExecutorPolicy{Enabled: true, ShimExecutable: shim, Provider: "omp", Model: "local/deepseek-v4-flash", Thinking: "off"}
++	cfg.BrowserPolicy = BrowserPolicyAllow
++	d, err := New(cfg, nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	engine := newFakeBrowserEngine()
++	d.guardAllowForTests = true
++	d.newBrowserEngineForTests = func() browserEngine { return engine }
++	d.verifyBrowserSigningForTests = func(string, qualifiedBrowserIdentity) error { return nil }
++	t.Cleanup(func() { d.shutdownBrowser(context.Background()) })
++	record, cerr := d.startBrowserSession(context.Background(), in.SessionID, string(CallerLocalMCP), "")
++	if cerr != nil {
++		t.Fatal(cerr)
++	}
++	site, _ := canonicalBrowserSite("https://example.test/")
++	selector, _ := encodeBrowserSelector(record.ProfileID, site)
++	projectTestGrant(t, store, "gr_native_browse", verbBrowserBrowse, selector, in.SessionID, in.ProjectID, runtime.ScopeSession)
++	result, cerr := d.navigateBrowser(context.Background(), record.ID, in.SessionID, "https://example.test/")
++	if cerr != nil {
++		t.Fatal(cerr)
++	}
++	_ = result
++	engine.mu.Lock()
++	for page := range engine.pages {
++		engine.titles[page] = "Controlled task: press Complete isolated task"
++		engine.dom[page] = []*fakeDOMNode{{backendNodeID: 7, tag: "button", roleAttr: "button", name: "Complete isolated task", visible: true, enabled: true}}
++	}
++	engine.clickHook = func() {
++		engine.mu.Lock()
++		defer engine.mu.Unlock()
++		for page := range engine.pages {
++			engine.titles[page] = "P20_NATIVE_TASK_COMPLETE"
++			engine.dom[page] = nil
++		}
++	}
++	engine.mu.Unlock()
++	d.cfg.BrowserPolicy = BrowserPolicyAsk
++	began := time.Now()
++	spec := AgentStartSpec{SessionID: in.SessionID, ProjectID: in.ProjectID, Role: "browser_executor", Task: "Use browser_status to find the authorized page. Observe it, click the observed Complete isolated task button exactly once with browser_act, and verify the fresh observation title P20_NATIVE_TASK_COMPLETE. Reply exactly P20_NATIVE_OK only after observing it. Do not navigate, stop, request credentials or leave this bounded task.", TimeoutSeconds: 120, IdempotencyKey: "p20-real-native", BrowserSessionID: record.ID, ProfileID: record.ProfileID, Site: site}
++	if err := d.prepareAgentStart(CallerLocalMCP, &spec); err != nil {
++		t.Fatal(err)
++	}
++	run, err := agents.Start(context.Background(), spec)
++	if err != nil {
++		t.Fatal(err)
++	}
++	var terminal AgentRunRecord
++	deadline := time.After(130 * time.Second)
++	ticker := time.NewTicker(50 * time.Millisecond)
++	defer ticker.Stop()
++	for !terminal.Terminal {
++		select {
++		case <-deadline:
++			t.Fatal("controlled native Run exceeded deadline")
++		case <-ticker.C:
++		}
++		terminal, err = agents.Get(run.ID)
++		if err != nil {
++			t.Fatal(err)
++		}
++	}
++	journal, err := store.store.EventsForStream(runtime.StreamRun(run.ID), 0, 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	calls := map[string]int{}
++	for _, event := range journal {
++		var p struct{ Kind, Tool string }
++		if event.Kind == "run.provider_event" && event.TurnRef == "" && json.Unmarshal([]byte(event.Payload), &p) == nil && p.Kind == "tool_call" {
++			calls[p.Tool]++
++		}
++	}
++	engine.mu.Lock()
++	effects := engine.dispatchCount
++	engine.mu.Unlock()
++	report := map[string]any{"native_model": true, "model": spec.Model, "thinking": spec.Thinking, "run_status": terminal.Status, "error_category": terminal.ErrorCategory, "provider_session_bound": terminal.ProviderSessionID != "", "exact_output": strings.TrimSpace(terminal.Output) == "P20_NATIVE_OK", "callback_calls": calls, "independent_click_effects": effects, "wall_seconds": time.Since(began).Seconds(), "controlled_engine": true, "real_chromium": false}
++	raw, _ := json.Marshal(report)
++	t.Log(string(raw))
++	if path := os.Getenv("P20_SMOKE_EVIDENCE"); path != "" {
++		if err := os.WriteFile(path, append(raw, '\n'), 0600); err != nil {
++			t.Fatal(err)
++		}
++	}
++	if terminal.Status != "completed" || strings.TrimSpace(terminal.Output) != "P20_NATIVE_OK" || terminal.ProviderSessionID == "" || effects != 1 || calls["browser_status"] < 1 || calls["browser_observe"] < 1 || calls["browser_act"] != 1 {
++		t.Fatal("real native controlled task did not meet independent completion oracle")
++	}
++	if d.delegateForBrowser(record.ID) != nil {
++		t.Fatal("terminal acknowledgment preceded callback lease disposal")
++	}
++}

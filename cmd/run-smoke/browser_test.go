@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/edynasty/codebridge/internal/runtime"
 )
 
 func TestMatchedOracleCannotBeForgedByNavigation(t *testing.T) {
@@ -35,5 +37,27 @@ func TestMatchedAssociationRetainsAcknowledgedNonPersistence(t *testing.T) {
 		if response.Code != http.StatusOK || fixture.checkpoints["workspace_saved"] != want {
 			t.Fatalf("attempt %d lost A20 persistence recovery dependency: %d %s", attempt, response.Code, response.Body.String())
 		}
+	}
+}
+
+func TestBrowserCallbackAccountingExcludesNativeLifecycleDuplicates(t *testing.T) {
+	events := []runtime.Event{
+		{Kind: "run.provider_event", TurnRef: "native-call-1", Payload: `{"kind":"tool_call","tool":"browser_act"}`},
+		{Kind: "run.provider_event", TurnRef: "native-call-1", Payload: `{"kind":"tool_call","tool":"browser_act"}`},
+		{Kind: "run.provider_event", Payload: `{"kind":"tool_call","tool":"browser_act"}`},
+		{Kind: "run.provider_event", Payload: `{"kind":"tool_result","tool":"browser_act"}`},
+		// A second actual admission must count even for the same operation.
+		{Kind: "run.provider_event", Payload: `{"kind":"tool_call","tool":"browser_act"}`},
+		{Kind: "run.provider_event", TurnRef: "native-call-2", Payload: `{"kind":"tool_call","tool":"browser_observe"}`},
+		{Kind: "run.provider_event", Payload: `{"kind":"tool_call","tool":"browser_observe"}`},
+	}
+	counts := map[string]int{}
+	for _, event := range events {
+		if tool := browserCallbackTool(event); tool != "" {
+			counts[tool]++
+		}
+	}
+	if counts["browser_act"] != 2 || counts["browser_observe"] != 1 || len(counts) != 2 {
+		t.Fatalf("native lifecycle events changed admitted-operation accounting: %+v", counts)
 	}
 }

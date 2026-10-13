@@ -1,0 +1,76 @@
+{
+  "baseline_commit": "719d9371cf70294990134a890ff4aefa4032d8be",
+  "objective": "End-to-end browser task latency with success, security and autonomous bounded Run execution. Normal reasoning allowed; model/thinking configured by ModelPolicy.",
+  "availability": {
+    "loopback_discovery_http": 200,
+    "exact_model": "local/deepseek-v4-flash",
+    "exact_gateway_selector_listed": true,
+    "global_explicit_catalog_entry_present": false,
+    "isolated_native_discovery_exact_match": true,
+    "native_api": "openai-completions",
+    "global_config_changed": false,
+    "native_version": "18.10.0"
+  },
+  "real_native_controlled_run": {
+    "callback_calls": {
+      "browser_act": 1,
+      "browser_observe": 1,
+      "browser_status": 1
+    },
+    "controlled_engine": true,
+    "error_category": "",
+    "exact_output": true,
+    "independent_click_effects": 1,
+    "model": "local/deepseek-v4-flash",
+    "native_model": true,
+    "provider_session_bound": true,
+    "real_chromium": false,
+    "run_status": "completed",
+    "thinking": "off",
+    "wall_seconds": 9.2521805
+  },
+  "first_run": {
+    "status": "completed",
+    "exact_output": true,
+    "independent_click_effects": 1,
+    "wall_seconds": 29.252637084,
+    "acceptance_driver_status": "FAIL",
+    "reason": "Driver counted native assistant tool-call + tool-start + actual callback, producing 3 records per one operation. Source-backed correction uses authoritative callback admission (empty native TurnRef). Not a model-task failure; preserved rather than silently discarded."
+  },
+  "native_security_regressions": {
+    "package_seconds": 19.284,
+    "positive_cases": [
+      "valid",
+      "configured-high",
+      "reasoning",
+      "positive-usage"
+    ],
+    "negative_cases": [
+      "wrong-model",
+      "missing-model",
+      "late-wrong-model",
+      "forbidden-tool",
+      "unavailable-model",
+      "wrong-api"
+    ],
+    "native_dispatch_forbidden_names": 12,
+    "exact_allowed_callbacks": 6
+  },
+  "identity_limit": "Successful native guard validates returned raw gateway-facing deepseek-v4-flash selector. No direct upstream/physical model attestation or alias-equivalence claim.",
+  "thinking_limit": "Real run requested off through native OMP semantics; no zero-reasoning claim. Real raw reasoning/token accounting was not captured in this controlled Run; deterministic native tests explicitly admit content and positive tokens.",
+  "decision_rounds": null,
+  "repeated_operations": null,
+  "performance_selection": "NOT_EXECUTED; two smoke wall times are not a model comparison or fastest-default proof.",
+  "browser_limit": "Existing fake browser engine/signature/guard test seams only in an isolated test daemon; actual durable Run/ProviderSession/UDS/grants/callback lifecycle and real model execution. Not production guard/signature/TCC qualification, not real Chromium/business POST/browser performance acceptance.",
+  "live_model_runs": 2,
+  "new_direct_paid_model_probes": 0,
+  "real_chromium": "BLOCKED_NOT_EXECUTED",
+  "overall_p20": "BLOCKED_ON_REAL_BROWSER_AND_COMPARABLE_PERFORMANCE",
+  "frozen_boundaries": {
+    "phase1_6": "FROZEN",
+    "phase2": "INDEPENDENTLY_BLOCKED",
+    "gateway_global_omp_keys_services_modified": false,
+    "push_deploy": false
+  },
+  "reproduction_patch": "phase3-p20-native-controlled-smoke.patch"
+}

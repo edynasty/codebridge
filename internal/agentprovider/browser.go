@@ -35,9 +35,6 @@ func validateBrowserBoundary(s agentport.StartSpec) error {
 	if s.Role != "browser_executor" || s.Autonomy != "browser-only" {
 		return errors.New("browser-only requires browser_executor role")
 	}
-	if s.Thinking != "off" {
-		return errors.New("browser_executor requires thinking off")
-	}
 	if len(s.Tools) != len(browserTools) {
 		return errors.New("exact browser tool allowlist required")
 	}
