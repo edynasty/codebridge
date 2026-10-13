@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -45,7 +46,7 @@ func TestOMPBrowserNativeWireEffectBoundary(t *testing.T) {
 	if os.Getenv("CODEBRIDGE_TEST_OMP_NATIVE") != "1" {
 		t.Skip("requires inspected installed OMP SDK")
 	}
-	for _, mode := range []string{"valid", "configured-high", "reasoning", "positive-usage", "wrong-model", "missing-model", "late-wrong-model", "forbidden-tool", "unavailable-model", "wrong-api"} {
+	for _, mode := range []string{"valid", "configured-high", "reasoning", "positive-usage", "repeated-actions", "wrong-model", "missing-model", "late-wrong-model", "forbidden-tool", "unavailable-model", "wrong-api"} {
 		t.Run(mode, func(t *testing.T) {
 			var requests atomic.Int32
 			var invalidRequest atomic.Bool
@@ -83,12 +84,22 @@ func TestOMPBrowserNativeWireEffectBoundary(t *testing.T) {
 				}
 				delta := map[string]any{"content": "WIRE_GUARD_OK"}
 				finish := "stop"
-				if requests.Add(1) == 1 {
+				request := requests.Add(1)
+				if request == 1 || mode == "repeated-actions" && request <= 3 {
 					tool := "browser_status"
 					if mode == "forbidden-tool" {
 						tool = "bash"
 					}
-					delta = map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "synthetic-call", "type": "function", "function": map[string]any{"name": tool, "arguments": "{}"}}}}
+					arguments := "{}"
+					if mode == "repeated-actions" {
+						tool = "browser_act"
+						ref := "synthetic-ref-secret-one"
+						if request == 3 {
+							ref = "synthetic-ref-secret-two"
+						}
+						arguments = fmt.Sprintf(`{"operation":"click","ref":%q,"privateValue":"synthetic-argument-secret"}`, ref)
+					}
+					delta = map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": fmt.Sprintf("synthetic-call-%d", request), "type": "function", "function": map[string]any{"name": tool, "arguments": arguments}}}}
 					finish = "tool_calls"
 					if mode == "reasoning" {
 						delta["reasoning_content"] = "synthetic ordinary reasoning"
@@ -122,6 +133,7 @@ func TestOMPBrowserNativeWireEffectBoundary(t *testing.T) {
 				t.Fatal(err)
 			}
 			spec := ompBrowserSpec(t)
+			spec.RunID = "run_native_" + mode
 			spec.Model, spec.Thinking = "local/"+modelID, thinking
 			if mode == "unavailable-model" {
 				spec.Model = "local/unavailable-configured-model"
@@ -135,7 +147,11 @@ func TestOMPBrowserNativeWireEffectBoundary(t *testing.T) {
 			spec.Environment = []string{"OPENCODE_CONFIG_CONTENT=" + string(config)}
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			execution, err := NewOMP(Config{StateDir: source}).Start(ctx, spec)
+			evidenceDir := t.TempDir()
+			if err := os.Chmod(evidenceDir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			execution, err := NewOMP(Config{StateDir: source, BrowserEvidenceDir: evidenceDir}).Start(ctx, spec)
 			if err != nil {
 				t.Fatal("native restricted launch rejected")
 			}
@@ -149,9 +165,39 @@ func TestOMPBrowserNativeWireEffectBoundary(t *testing.T) {
 				}
 				return
 			}
-			if mode == "valid" || mode == "configured-high" || mode == "reasoning" || mode == "positive-usage" {
-				if outcome.Status != "completed" || outcome.Output != "WIRE_GUARD_OK" || err != nil || string(effects) != "effect\n" || requests.Load() != 2 || invalidRequest.Load() {
-					t.Fatalf("valid native decision did not complete exactly one authorized effect: status=%s category=%s requests=%d invalid=%t output=%q effects=%q effectError=%v", outcome.Status, outcome.ErrorCategory, requests.Load(), invalidRequest.Load(), outcome.Output, effects, err)
+			if mode == "valid" || mode == "configured-high" || mode == "reasoning" || mode == "positive-usage" || mode == "repeated-actions" {
+				calls, rounds, callback, repeats := 1, 2, "browser_status", 0
+				if mode == "repeated-actions" {
+					calls, rounds, callback, repeats = 3, 4, "browser_act", 1
+				}
+				if outcome.Status != "completed" || outcome.Output != "WIRE_GUARD_OK" || err != nil || string(effects) != strings.Repeat("effect\n", calls) || requests.Load() != int32(rounds) || invalidRequest.Load() {
+					t.Fatalf("valid native decision did not complete authorized effects: status=%s category=%s requests=%d invalid=%t output=%q effects=%q effectError=%v", outcome.Status, outcome.ErrorCategory, requests.Load(), invalidRequest.Load(), outcome.Output, effects, err)
+				}
+				raw, readErr := os.ReadFile(filepath.Join(evidenceDir, spec.RunID+".json"))
+				var summary struct {
+					Requests                 int `json:"requests"`
+					DecisionRounds           int `json:"decisionRounds"`
+					BrowserCalls             int `json:"browserCalls"`
+					RepeatedCallbackRequests int `json:"repeatedCallbackRequests"`
+					RepeatedExactActions     int `json:"repeatedExactActions"`
+					Callbacks                map[string]struct {
+						Attempted int `json:"attempted"`
+						Completed int `json:"completed"`
+						Refused   int `json:"refused"`
+						Failed    int `json:"failed"`
+					} `json:"callbacks"`
+				}
+				if readErr != nil || json.Unmarshal(raw, &summary) != nil {
+					t.Fatal("native acceptance evidence missing or invalid")
+				}
+				counts := summary.Callbacks[callback]
+				if summary.Requests != rounds || summary.DecisionRounds != rounds || summary.BrowserCalls != calls || counts.Attempted != calls || counts.Completed != calls || counts.Refused != 0 || counts.Failed != 0 || summary.RepeatedCallbackRequests != repeats || summary.RepeatedExactActions != repeats {
+					t.Fatal("native evidence did not distinguish verified decisions, callback admission, completion, and exact repeats")
+				}
+				for _, secret := range []string{"synthetic-test-key", "synthetic-run-token", "synthetic ordinary reasoning", "synthetic-ref-secret", "synthetic-argument-secret", "WIRE_GUARD_OK", "authorized synthetic observation", "fingerprint", "arguments"} {
+					if strings.Contains(string(raw), secret) {
+						t.Fatal("native evidence persisted content or secret material")
+					}
 				}
 			} else if mode == "forbidden-tool" {
 				if !os.IsNotExist(err) || invalidRequest.Load() || requests.Load() != 2 {

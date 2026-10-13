@@ -65,6 +65,12 @@ package agentprovider
 // The embedded runner's selfTest configuration injects simulated model calls
 // into the installed native agent loop to exercise denied-tool dispatch; it is
 // not selected-model or upstream-response evidence.
+// Explicit acceptance may opt into BrowserEvidenceDir: a private owned
+// per-Run file counts verified native decisions, attempted/returned/refused
+// callbacks and exact repeated arguments. No argument, fingerprint, content
+// or credential is retained. Fresh refs stay distinct; repeats are not errors.
+// Missing evidence is unavailable, never fabricated zero. Normal operation
+// leaves this unset and does not perform fingerprinting or evidence I/O.
 //
 // Live records are capped at 1 MiB, final output at 256 KiB and delivery at 256
 // events. Ordinary events may be dropped under backpressure; a slot is reserved

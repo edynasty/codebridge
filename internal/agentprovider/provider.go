@@ -23,6 +23,9 @@ type Config struct {
 	StateDir          string
 	Environment       []string
 	DeniedEnvironment []string
+	// BrowserEvidenceDir opts an operator acceptance run into private native counts.
+	// It must already exist, be absolute, owned by this user, and inaccessible to others.
+	BrowserEvidenceDir string
 }
 type Provider struct {
 	id      string

@@ -44,6 +44,43 @@ func TestOMPBrowserRejectsAuthorityWidening(t *testing.T) {
 	}
 }
 
+func TestOMPBrowserEvidencePrivatePath(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path, err := browserEvidencePath(dir, "run-123_test")
+	if err != nil || path != filepath.Join(dir, "run-123_test.json") {
+		t.Fatal("private owned evidence path rejected")
+	}
+	for _, id := range []string{"", ".", "..", "../escape", "run/file", `run\file`, "run.json", "run\nsecret", "-run"} {
+		if _, err := browserEvidencePath(dir, id); err == nil {
+			t.Fatal("unsafe evidence basename admitted")
+		}
+	}
+	if err := os.WriteFile(path, []byte("existing"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := browserEvidencePath(dir, "run-123_test"); err == nil {
+		t.Fatal("existing evidence permitted overwrite")
+	}
+	link := filepath.Join(t.TempDir(), "linked")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"relative", filepath.Join(dir, "missing"), link} {
+		if _, err := browserEvidencePath(bad, "run"); err == nil {
+			t.Fatal("non-owned evidence location admitted")
+		}
+	}
+	if err := os.Chmod(dir, 0750); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := browserEvidencePath(dir, "run"); err == nil {
+		t.Fatal("shared evidence directory admitted")
+	}
+}
+
 func TestOMPBrowserRejectsUnsupportedNativeRuntime(t *testing.T) {
 	exe := filepath.Join(t.TempDir(), "omp")
 	if err := os.WriteFile(exe, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {

@@ -1,7 +1,8 @@
 // Native SDK boundary, not a prompt-based restriction. Kept embedded so the
 // daemon owns the complete adapter and never discovers a user extension.
 import { readFile } from "node:fs/promises";
-import { writeFileSync } from "node:fs";
+import { openSync, ftruncateSync, writeSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 
@@ -58,6 +59,55 @@ try {
   if (!selector || new TextEncoder().encode(selector[1]).length > 128 || !["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(config.thinking)) throw new Error("invalid native model policy");
   const model = registry.find("local", selector[1]);
   if (!model || model.provider !== "local" || model.id !== selector[1] || model.api !== "openai-completions") throw new Error("exact configured local model unavailable");
+  // Acceptance-only accounting. No arguments, text, reasoning or fingerprints
+  // are written. Exact repeats are observations, not error classifications.
+  const evidence = config.evidencePath ? {
+    requestedModel: config.model, thinking: config.thinking, simulatedModel: false,
+    requests: 0, decisionRounds: 0, explicitOff: false, toolNames: names,
+    returnedModels: [] as string[], reasoningCharacters: 0,
+    reasoningTokens: undefined as number | undefined, wireBoundaryFailed: false,
+    browserCalls: 0, repeatedCallbackRequests: 0, repeatedExactActions: 0,
+    callbacks: Object.fromEntries(names.map(name => [name, { attempted: 0, completed: 0, refused: 0, failed: 0 }])),
+  } : undefined;
+  const returnedModels = evidence ? new Set<string>() : undefined;
+  const callbackFingerprints = evidence ? new Set<string>() : undefined;
+  const actionFingerprints = evidence ? new Set<string>() : undefined;
+  let evidenceFailed = false;
+  const evidenceFD = evidence ? openSync(config.evidencePath, "wx", 0o600) : undefined;
+  const publishEvidence = () => {
+    if (!evidence) return;
+    try {
+      evidence.returnedModels = [...returnedModels!];
+      const bytes = Buffer.from(JSON.stringify(evidence));
+      let offset = 0;
+      while (offset < bytes.length) offset += writeSync(evidenceFD!, bytes, offset, bytes.length - offset, offset);
+      ftruncateSync(evidenceFD!, bytes.length);
+    } catch {
+      evidenceFailed = true;
+      throw new Error("native acceptance evidence write failed");
+    }
+  };
+  // Object key order is irrelevant; ref values and every other argument are
+  // preserved exactly. Refreshed refs are never normalized into one operation.
+  const canonical = (value: unknown): string => {
+    if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+    if (value && typeof value === "object") return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical(record(value)[key])}`).join(",")}}`;
+    return JSON.stringify(value) ?? "undefined";
+  };
+  const admitCallback = (name: string, args: Record<string, unknown>) => {
+    if (!evidence) return;
+    evidence.browserCalls++;
+    evidence.callbacks[name].attempted++;
+    const fingerprint = createHash("sha256").update(name).update("\0").update(canonical(args)).digest("hex");
+    if (callbackFingerprints!.has(fingerprint)) evidence.repeatedCallbackRequests++;
+    callbackFingerprints!.add(fingerprint);
+    if (name === "browser_act") {
+      if (actionFingerprints!.has(fingerprint)) evidence.repeatedExactActions++;
+      actionFingerprints!.add(fingerprint);
+    }
+    publishEvidence();
+  };
+  publishEvidence();
   let tools;
   let invoked: string[] = [];
   if (config.selfTest) {
@@ -78,8 +128,20 @@ try {
     tools = listed.map((tool: { name: string; description?: string; inputSchema: unknown }) => ({ name: tool.name, label: tool.name, description: tool.description ?? tool.name,
       parameters: tool.inputSchema,
       execute: async (_id: string, args: Record<string, unknown>, _onUpdate: unknown, _context: unknown, signal?: AbortSignal) => {
-        if (wireBoundaryFailed || !responseVerified || session.model?.provider !== model.provider || session.model?.id !== model.id || session.model?.api !== model.api || session.thinkingLevel !== config.thinking) throw new Error("unverified native response cannot invoke browser authority");
-        const result = await client.callTool(connection, tool.name, args, { signal });
+        if (evidenceFailed || wireBoundaryFailed || !responseVerified || session.model?.provider !== model.provider || session.model?.id !== model.id || session.model?.api !== model.api || session.thinkingLevel !== config.thinking) throw new Error("unverified native response cannot invoke browser authority");
+        admitCallback(tool.name, args);
+        let result;
+        try {
+          result = await client.callTool(connection, tool.name, args, { signal });
+        } catch {
+          if (evidence) { evidence.callbacks[tool.name].failed++; publishEvidence(); }
+          throw new Error("native browser callback failed");
+        }
+        if (evidence) {
+          evidence.callbacks[tool.name].completed++;
+          if (result.isError === true) evidence.callbacks[tool.name].refused++;
+          publishEvidence();
+        }
         return { content: result.content, details: { isError: result.isError === true }, isError: result.isError === true };
       },
     }));
@@ -142,25 +204,15 @@ try {
   // SDK metadata refresh may replace the selected model. Reassert the binding
   // on every dispatch while preserving the installed stream implementation.
   const nativeStream = session.agent.streamFn;
-  const returnedModels = new Set<string>();
-  const evidence = { requestedModel: config.model, thinking: config.thinking, simulatedModel: false,
-    requests: 0, explicitOff: false, toolNames: names, returnedModels: [] as string[],
-    reasoningCharacters: 0, reasoningTokens: undefined as number | undefined, wireBoundaryFailed: false };
-  const publishEvidence = () => {
-    if (config.evidencePath) {
-      evidence.returnedModels = [...returnedModels];
-      writeFileSync(config.evidencePath, JSON.stringify(evidence), { mode: 0o600 });
-    }
-  };
   const failWireBoundary = (abort: AbortController): never => {
     wireBoundaryFailed = true;
-    evidence.wireBoundaryFailed = true;
+    if (evidence) evidence.wireBoundaryFailed = true;
     publishEvidence();
     abort.abort();
     throw new Error("native response violated exact model boundary");
   };
   session.agent.streamFn = (streamModel: WireModel, context: unknown, options: WireOptions = {}) => {
-    if (wireBoundaryFailed) throw new Error("native wire boundary already failed");
+    if (evidenceFailed || wireBoundaryFailed) throw new Error("native boundary or acceptance evidence already failed");
     responseVerified = false;
     let responseModelSeen = false;
     const abort = new AbortController();
@@ -184,8 +236,10 @@ try {
           if (typeof name !== "string") throw new Error("native callback name missing");
           return name;
         }));
-        evidence.requests++;
-        evidence.explicitOff = record(body.thinking).type === "disabled" || body.reasoning_effort === "none";
+        if (evidence) {
+          evidence.requests++;
+          evidence.explicitOff = record(body.thinking).type === "disabled" || body.reasoning_effort === "none";
+        }
         publishEvidence();
         return replacement;
       },
@@ -198,19 +252,21 @@ try {
         const chunk = record(parsed);
         if (typeof chunk.model === "string") {
           if (chunk.model !== model.id) failWireBoundary(abort);
-          returnedModels.add(chunk.model);
+          returnedModels?.add(chunk.model);
           responseModelSeen = true;
         }
-        const choices = Array.isArray(chunk.choices) ? chunk.choices.map(record) : [];
-        for (const choice of choices) {
-          for (const field of ["reasoning_content", "reasoning", "reasoning_text"]) {
-            const text = record(choice.delta)[field] ?? record(choice.message)[field];
-            if (typeof text === "string") evidence.reasoningCharacters += text.length;
+        const choices = evidence && Array.isArray(chunk.choices) ? chunk.choices.map(record) : [];
+        if (evidence) {
+          for (const choice of choices) {
+            for (const field of ["reasoning_content", "reasoning", "reasoning_text"]) {
+              const text = record(choice.delta)[field] ?? record(choice.message)[field];
+              if (typeof text === "string") evidence.reasoningCharacters += text.length;
+            }
           }
+          const tokens = record(record(chunk.usage).completion_tokens_details).reasoning_tokens;
+          if (typeof tokens === "number") evidence.reasoningTokens = tokens;
+          if (chunk.usage || choices.some(choice => choice.finish_reason)) publishEvidence();
         }
-        const tokens = record(record(chunk.usage).completion_tokens_details).reasoning_tokens;
-        if (typeof tokens === "number") evidence.reasoningTokens = tokens;
-        if (chunk.usage || choices.some(choice => choice.finish_reason)) publishEvidence();
       },
     });
     // No speculative callback effect may precede the complete wire check.
@@ -230,15 +286,16 @@ try {
             guarded.push(event);
           }
         }
-        if (wireBoundaryFailed || !terminal || signal.aborted) failWireBoundary(abort);
+        if (evidenceFailed || wireBoundaryFailed || !terminal || signal.aborted) failWireBoundary(abort);
+        if (evidence) { evidence.decisionRounds++; publishEvidence(); }
         responseVerified = true;
         guarded.push(terminal);
         guarded.end();
       } catch {
         wireBoundaryFailed = true;
         responseVerified = false;
-        evidence.wireBoundaryFailed = true;
-        publishEvidence();
+        if (evidence) evidence.wireBoundaryFailed = true;
+        try { publishEvidence(); } catch { /* Preserve the fail-closed terminal event. */ }
         abort.abort();
         guarded.fail(new Error("native response failed exact model verification"));
       }

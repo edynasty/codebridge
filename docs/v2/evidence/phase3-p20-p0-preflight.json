@@ -1,0 +1,91 @@
+{
+  "date": "2026-10-13",
+  "baseline": "8d16bb8470d43c87474bb9592e3307e03423d6c0",
+  "branch": "phase-3-run-core",
+  "verdict": "BLOCKED",
+  "blocker": "Operator confirmed Phase 2 TURN still occupies the shared Mac execution window; real browser launch and measurement are held until release.",
+  "p0_authorization": "Already granted; no repeat consent required for the same scope.",
+  "signature_preflight": {
+    "status": "PASS",
+    "bundle": "/tmp/codebridge-phase3-qualified-browser/chrome-mac-arm64/Google Chrome for Testing.app",
+    "verification": "codesign --verify --deep --strict with exact identifier, Apple generic anchor and leaf Team-ID requirement",
+    "identifier": "com.codebridge.chromium",
+    "team_id": "HXAV5ALQQG",
+    "main_executable_sha256": "d82b6972fd0cd81c9e916e6cc15a2018ae11c07147cb70675d94e9b708d399a5",
+    "renderer_identifier": "com.google.chrome.for.testing.helper.renderer",
+    "renderer_team_matches": true,
+    "framework_version": "154.0.8037.92",
+    "main_and_renderer_runtime_flag": "0x10000",
+    "main_and_renderer_entitlements_emitted": false,
+    "runtime_or_jit_qualification": "NOT EXECUTED",
+    "signature_changed": false
+  },
+  "keychain_preflight": {
+    "status": "METADATA ONLY",
+    "authentication_ui": "fail",
+    "secret_data_requested": false,
+    "acl_read_or_changed": false,
+    "default_keychain_query_status": 0,
+    "default_keychain_state_status": 0,
+    "default_keychain_unlocked": true,
+    "lookup_status": 0,
+    "service": "Chromium Safe Storage",
+    "account": "Chromium",
+    "service_and_account_metadata_match": true,
+    "fresh_request_triggered": false,
+    "fresh_request_identity_verified": false,
+    "browser_permission_proven": false,
+    "operator_action_after_window_release": "Inspect live requester process/path/signature and displayed item; only user may Allow once for the intended dedicated test request. Never Always Allow, automatic approval or ACL/TCC changes."
+  },
+  "acceptance_results": {
+    "real_chromium": "BLOCKED / NOT EXECUTED",
+    "real_browser_six_tool_integration": "BLOCKED / NOT EXECUTED",
+    "real_browser_safety_negatives": "BLOCKED / NOT EXECUTED",
+    "seven_objective_with_arm": "BLOCKED / NOT EXECUTED",
+    "seven_objective_scripted_without_arm": "BLOCKED / NOT EXECUTED",
+    "performance_default_selection": "NO CLAIM",
+    "ordinary_provider_real_acceptance": "PRIOR PASS RETAINED; not rerun",
+    "real_native_controlled_engine_acceptance": "PRIOR PASS RETAINED; not Chromium and not rerun"
+  },
+  "fresh_verification": {
+    "installed_native_sdk_dispatch_and_controlled_http_rpc": {
+      "status": "PASS",
+      "package_seconds": 18.109,
+      "cases": ["valid", "configured-high", "reasoning", "positive-usage", "repeated-actions", "wrong-model", "missing-model", "late-wrong-model", "forbidden-tool", "unavailable-model", "wrong-api"],
+      "paid_backend_or_real_browser": false
+    },
+    "go_full_tests": {"status": "PASS", "tested_packages": 22, "packages_without_tests": 13, "unchanged_packages_may_be_cached": true},
+    "go_race": {"status": "PASS", "cmd_run_smoke_seconds": 2.325, "internal_agentprovider_seconds": 34.072},
+    "go_vet": "PASS",
+    "go_build": "PASS",
+    "smoke_and_shim_build": "PASS",
+    "actual_cli_refusals": [
+      {"case": "benchmark without authorize-real-browser", "exit_code": 1, "message": "real browser execution requires explicit -authorize-real-browser; no browser has been launched"},
+      {"case": "browser-safety-checks without qualified browser", "exit_code": 1, "message": "-browser-safety-checks requires an explicit qualified browser and a separate non-benchmark invocation"}
+    ]
+  },
+  "prepared_entry_points": ["private provider-state-dir", "real browser smoke with independent POST and verified stop", "separate browser-safety-checks with stale/revoke/durable-cancel oracles", "unchanged seven-objective matched benchmark"],
+  "private_metrics": {
+    "enabled_only_for_explicit_acceptance": true,
+    "contains_page_arguments_content_credentials_or_reasoning_text": false,
+    "missing_counters": "Unavailable, never assumed zero",
+    "decisions": "Complete verified native assistant decisions, not inferred from tool count",
+    "repeats": "Exact full callback arguments including observation refs; lower bound, not semantic-repeat classification",
+    "scripted_baseline": "No model; model decision counts unavailable, not zero"
+  },
+  "initial_preparation_failures": [
+    "Exact temporary-grant restoration compared local-time and persisted UTC time.Time values; fixed to UTC millisecond precision, retaining exact unchanged-record validation.",
+    "New private-metrics test directories required explicit 0700 permissions.",
+    "Native wire fixture lacked a real safe Run ID; supplied an isolated fixture ID."
+  ],
+  "fresh_paid_model_requests": 0,
+  "new_browser_processes_or_profiles": 0,
+  "boundaries": {
+    "phase_1_6": "FROZEN",
+    "phase_2": "INDEPENDENTLY BLOCKED; active TURN window not disturbed",
+    "production_daemon_tunnel": "UNCHANGED",
+    "sub2api_global_omp_keys": "UNCHANGED",
+    "tcc_keychain_acl_signing_entitlements": "UNCHANGED",
+    "push_or_deploy": false
+  }
+}

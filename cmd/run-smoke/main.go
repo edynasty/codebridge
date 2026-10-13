@@ -39,6 +39,7 @@ func smoke() error {
 	model := flag.String("model", "", "provider model selection")
 	autonomy := flag.String("autonomy", "host-full", "explicit provider autonomy (not a sandbox claim)")
 	binary := flag.String("binary", "", "explicit supported provider binary (operator only)")
+	providerState := flag.String("provider-state-dir", "", "private acceptance provider catalog/state directory; does not modify global configuration")
 	thinking := flag.String("thinking", "off", "provider-supported thinking setting")
 	timeout := flag.Int("timeout-seconds", 90, "per-Run execution ceiling for acceptance")
 	restart := flag.Bool("restart-between-runs", false, "restart the isolated daemon before native continuation")
@@ -46,6 +47,7 @@ func smoke() error {
 	browserShim := flag.String("browser-shim", "", "isolated codebridged executable for the browser-only MCP shim")
 	matchedBenchmark := flag.Bool("browser-matched-benchmark", false, "explicitly authorized seven-objective B15.5/A20 fixture benchmark through real browser_executor Runs")
 	browserBaseline := flag.Bool("browser-baseline", false, "WITHOUT-delegate scripted direct caller arm; requires -browser-matched-benchmark, not a model-parity or speed claim")
+	browserSafety := flag.Bool("browser-safety-checks", false, "authorized real-browser stale observation, revoke and cancellation checks")
 	authorizeBrowser := flag.Bool("authorize-real-browser", false, "operator authorization to launch the qualified browser after inspecting its Keychain request")
 	launchd := flag.Bool("launchd", false, "run acceptance in a separate temporary launchd-owned process, retaining the TCC guard")
 	resultSocket := flag.String("result-socket", "", "internal owned acceptance completion socket")
@@ -54,6 +56,9 @@ func smoke() error {
 	flag.Parse()
 	if *browserBaseline && !*matchedBenchmark {
 		return fmt.Errorf("-browser-baseline requires -browser-matched-benchmark")
+	}
+	if *browserSafety && (*browserBinary == "" || *matchedBenchmark || *restart) {
+		return fmt.Errorf("-browser-safety-checks requires an explicit qualified browser and a separate non-benchmark invocation")
 	}
 	if (*browserBinary != "" || *matchedBenchmark) && !*authorizeBrowser {
 		return fmt.Errorf("real browser execution requires explicit -authorize-real-browser; no browser has been launched")
@@ -119,7 +124,14 @@ func smoke() error {
 		return err
 	}
 	defer cfg.Store.Close()
-	pc := agentprovider.Config{Executable: *binary}
+	metricsDir := ""
+	if *browserBinary != "" && *provider == "omp" && !*browserBaseline {
+		metricsDir = filepath.Join(base, "native-metrics")
+		if err := os.Mkdir(metricsDir, 0700); err != nil {
+			return err
+		}
+	}
+	pc := agentprovider.Config{Executable: *binary, StateDir: *providerState, BrowserEvidenceDir: metricsDir}
 	providers := map[string]agentport.Provider{}
 	switch *provider {
 	case "omp":
@@ -164,10 +176,13 @@ func smoke() error {
 			return err
 		}
 		defer journal.Close()
-		if *matchedBenchmark {
-			return browserBenchmark(ctx, cfg, journal, call, *model, *timeout, *browserBaseline)
+		if *browserSafety {
+			return browserSafetyAcceptance(ctx, cfg, journal, call, *model, *timeout)
 		}
-		return browserAcceptance(ctx, cfg, journal, call, *model, *timeout)
+		if *matchedBenchmark {
+			return browserBenchmark(ctx, cfg, journal, metricsDir, call, *model, *timeout, *browserBaseline)
+		}
+		return browserAcceptance(ctx, cfg, journal, metricsDir, call, *model, *timeout)
 	}
 	previous := ""
 	providerSession := ""

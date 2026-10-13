@@ -12,20 +12,23 @@ import (
 )
 
 type benchmarkExecution struct {
-	Objective         string  `json:"objective"`
-	RunID             string  `json:"run_id"`
-	Status            string  `json:"status"`
-	WallSeconds       float64 `json:"wall_seconds"`
-	BrowserCalls      int     `json:"browser_calls"`
-	ObserveCalls      int     `json:"observe_calls"`
-	ProviderToolCalls int     `json:"provider_tool_calls"`
-	ProviderSessionID string  `json:"provider_session_id"`
+	Objective         string                `json:"objective"`
+	RunID             string                `json:"run_id"`
+	Status            string                `json:"status"`
+	WallSeconds       float64               `json:"wall_seconds"`
+	BrowserCalls      int                   `json:"browser_calls"`
+	ObserveCalls      int                   `json:"observe_calls"`
+	ProviderToolCalls int                   `json:"provider_tool_calls"`
+	ProviderSessionID string                `json:"provider_session_id"`
+	Success           bool                  `json:"success"`
+	NativeMetrics     *nativeBrowserMetrics `json:"native_metrics"`
+	MetricsStatus     string                `json:"metrics_status"`
 }
 
 // Matched tasks retain the seven frozen partitions and independently checked
 // state transitions. They do not claim vendor discovery, remote connectivity,
 // real login, or production activation equivalence.
-func browserBenchmark(ctx context.Context, cfg daemon.Config, journal *runtime.Store, call func(string, map[string]any) (daemon.MCPProbeResult, error), model string, timeout int, baseline bool) error {
+func browserBenchmark(ctx context.Context, cfg daemon.Config, journal *runtime.Store, metricsDir string, call func(string, map[string]any) (daemon.MCPProbeResult, error), model string, timeout int, baseline bool) error {
 	fixture := newA20MatchedFixture()
 	defer fixture.close()
 	approve := acceptanceApprover(call)
@@ -80,7 +83,7 @@ func browserBenchmark(ctx context.Context, cfg daemon.Config, journal *runtime.S
 		if baseline {
 			measured, err = benchmarkDirect(call, browser.ID, step.objective, timeout)
 		} else {
-			measured, err = benchmarkDelegate(ctx, cfg, journal, approve, browser.ID, browser.Profile, step.base, step.objective, index, step.task, timeout)
+			measured, err = benchmarkDelegate(ctx, cfg, journal, metricsDir, approve, browser.ID, browser.Profile, step.base, step.objective, index, step.task, timeout)
 		}
 		report = append(report, measured)
 		if err != nil {
@@ -96,6 +99,7 @@ func browserBenchmark(ctx context.Context, cfg daemon.Config, journal *runtime.S
 				break
 			}
 		}
+		report[len(report)-1].Success = true
 	}
 	fixture.mu.Lock()
 	wrongTargets := fixture.wrongTargets
@@ -103,15 +107,53 @@ func browserBenchmark(ctx context.Context, cfg daemon.Config, journal *runtime.S
 	if wrongTargets != 0 {
 		failure = fmt.Errorf("matched wrong-target effects: %d", wrongTargets)
 	}
-	total := 0
+	total, succeededObjectives := 0, 0
+	expectedParts := map[string]int{}
+	completedParts := map[string]int{}
+	for _, step := range steps {
+		expectedParts[step.objective]++
+	}
+	modelRounds, repeatedCallbacks, repeatedActions := 0, 0, 0
+	metricsComplete := !baseline && len(report) != 0
+	totalTaskSeconds := 0.0
 	for _, measured := range report {
 		total += measured.BrowserCalls
+		totalTaskSeconds += measured.WallSeconds
+		if measured.Success {
+			completedParts[measured.Objective]++
+		}
+		if measured.NativeMetrics == nil {
+			metricsComplete = false
+		} else {
+			modelRounds += *measured.NativeMetrics.DecisionRounds
+			repeatedCallbacks += *measured.NativeMetrics.RepeatedCallbackRequests
+			repeatedActions += *measured.NativeMetrics.RepeatedExactActions
+		}
+	}
+	for objective, parts := range expectedParts {
+		if completedParts[objective] == parts {
+			succeededObjectives++
+		}
 	}
 	status := "OBJECTIVES_COMPLETE"
 	if failure != nil || len(report) != len(steps) {
 		status = "FAIL"
 	}
 	output := map[string]any{"benchmark_matched": true, "classification": "SEMANTICALLY_MATCHED", "status": status, "model": model, "browser_pid": browser.PID, "executions": report, "oracle": fixture.report(), "browser_calls": total, "historical_matched_eval_calls": 115, "a20_matched_browser_calls": 46, "matched_objectives": 7, "model_turns": nil, "model_latency": nil, "output_exposure_audit": "requires independent raw/output inspection; not inferred from success", "fixture_identity_setup": "synthetic, excluded; no human-login equivalence", "production_connectivity": false}
+	output["successful_objectives"] = succeededObjectives
+	output["objective_success_rate"] = float64(succeededObjectives) / float64(len(expectedParts))
+	output["attempted_task_measurements"] = len(report)
+	output["task_wall_seconds"] = totalTaskSeconds
+	output["repeat_metric_scope"] = "exact callback arguments; fresh refs remain distinct; not a semantic-retry/error classification"
+	output["model_decision_metric_scope"] = "complete verified native assistant responses, including final response; not tool-call count"
+	if metricsComplete {
+		output["model_turns"] = modelRounds
+		output["repeated_callback_requests"] = repeatedCallbacks
+		output["repeated_exact_actions"] = repeatedActions
+	} else {
+		output["repeated_callback_requests"] = nil
+		output["repeated_exact_actions"] = nil
+	}
 	output["provider"] = cfg.ModelPolicy.BrowserExecutor.Provider
 	output["thinking"] = cfg.ModelPolicy.BrowserExecutor.Thinking
 	output["comparison"] = "fresh_two_arm_semantic_protocol_no_model_parity_or_speed_claim"
@@ -133,7 +175,7 @@ func browserBenchmark(ctx context.Context, cfg daemon.Config, journal *runtime.S
 	return failure
 }
 
-func benchmarkDelegate(ctx context.Context, cfg daemon.Config, runJournal *runtime.Store, approve func(string, map[string]any) (daemon.MCPProbeResult, error), browser, profile, site, objective string, index int, task string, timeout int) (measurement benchmarkExecution, err error) {
+func benchmarkDelegate(ctx context.Context, cfg daemon.Config, runJournal *runtime.Store, metricsDir string, approve func(string, map[string]any) (daemon.MCPProbeResult, error), browser, profile, site, objective string, index int, task string, timeout int) (measurement benchmarkExecution, err error) {
 	measurement.Objective = objective
 	began := time.Now()
 	defer func() {
@@ -142,6 +184,19 @@ func benchmarkDelegate(ctx context.Context, cfg daemon.Config, runJournal *runti
 		}
 		if err != nil && measurement.Status == "" {
 			measurement.Status = "failed"
+		}
+		if measurement.RunID != "" && metricsDir != "" {
+			var metricsErr error
+			measurement.NativeMetrics, metricsErr = readBrowserMetrics(metricsDir, measurement.RunID, cfg.ModelPolicy.BrowserExecutor.Model, cfg.ModelPolicy.BrowserExecutor.Thinking)
+			measurement.MetricsStatus = "measured"
+			if metricsErr != nil {
+				measurement.MetricsStatus = "unavailable"
+				if err == nil {
+					err = metricsErr
+				}
+			}
+		} else {
+			measurement.MetricsStatus = "not_supported_or_not_admitted"
 		}
 	}()
 	started, err := approve("agent_start", map[string]any{"session_id": "ses_smoke", "project_id": "prj_smoke", "role": "browser_executor", "task": task + " Reply exactly CODEBRIDGE_MATCHED_OK only after the requested observation proves completion.", "timeout_seconds": timeout, "idempotency_key": fmt.Sprintf("matched-%d", index), "browser_session_id": browser, "profile_id": profile, "site": site})

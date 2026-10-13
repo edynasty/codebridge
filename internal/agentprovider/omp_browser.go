@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"unicode"
 
 	"github.com/edynasty/codebridge/internal/agentport"
@@ -88,8 +89,42 @@ func ompBrowserRuntime(executable string) (string, string, error) {
 	return root, bun, nil
 }
 
+func browserEvidencePath(dir, runID string) (string, error) {
+	if dir == "" {
+		return "", nil
+	}
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+		return "", errors.New("browser evidence requires an absolute private directory")
+	}
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+		return "", errors.New("browser evidence directory must be private")
+	}
+	owner, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || owner.Uid != uint32(os.Geteuid()) {
+		return "", errors.New("browser evidence directory must be owned by this user")
+	}
+	if len(runID) == 0 || len(runID) > 128 {
+		return "", errors.New("browser evidence requires a safe run ID")
+	}
+	for i, r := range runID {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || i > 0 && (r == '-' || r == '_')) {
+			return "", errors.New("browser evidence requires a safe run ID")
+		}
+	}
+	path := filepath.Join(dir, runID+".json")
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		return "", errors.New("browser evidence run file must not already exist")
+	}
+	return path, nil
+}
+
 func (p *Provider) prepareOMPBrowser(ctx context.Context, s agentport.StartSpec, env []string) (*exec.Cmd, func(), error) {
 	if err := validateOMPBrowserSpec(s); err != nil {
+		return nil, nil, err
+	}
+	evidencePath, err := browserEvidencePath(p.config.BrowserEvidenceDir, s.RunID)
+	if err != nil {
 		return nil, nil, err
 	}
 	entries, err := os.ReadDir(s.Root)
@@ -138,7 +173,11 @@ func (p *Provider) prepareOMPBrowser(ctx context.Context, s agentport.StartSpec,
 	// Native watchdog/advisor ancestor discovery terminates at HOME. Set HOME
 	// to the empty delegate root, never the operator/project home.
 	clean = append(clean, "PI_CODING_AGENT_DIR="+state, "HOME="+s.Root, "XDG_CONFIG_HOME="+filepath.Join(dir, "config"), "XDG_DATA_HOME="+filepath.Join(dir, "data"), "XDG_CACHE_HOME="+filepath.Join(dir, "cache"))
-	config, _ := json.Marshal(map[string]any{"runtime": runtimeRoot, "source": source, "state": state, "root": s.Root, "model": s.Model, "thinking": s.Thinking, "server": json.RawMessage(server)})
+	runnerConfig := map[string]any{"runtime": runtimeRoot, "source": source, "state": state, "root": s.Root, "model": s.Model, "thinking": s.Thinking, "server": json.RawMessage(server)}
+	if evidencePath != "" {
+		runnerConfig["evidencePath"] = evidencePath
+	}
+	config, _ := json.Marshal(runnerConfig)
 	configPath := filepath.Join(dir, "config.json")
 	if err := os.WriteFile(configPath, config, 0600); err != nil {
 		return fail(err)
