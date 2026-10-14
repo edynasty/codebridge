@@ -4,6 +4,409 @@
   "baseline_sha": "443947d4414ddf836ff78162c7e50ff8247acd0d",
   "initial_worktree_clean": true,
   "decision": "PRODUCTION_CUTOVER_BLOCKED; isolated rehearsal completed with two fixes",
+  "delivery_snapshot": {
+    "retained_package_strict_verification": "PASS; signed App and external daemon, exact source version 01841c8a5e72614417d4f5737e7ed75dceb70909",
+    "private_parent_scratch_removed": true,
+    "sensitive_runtime_resources_retained": false,
+    "production_processes": [
+      {"pid": 47617, "ppid": 1, "started": "2026-10-13 14:51:05", "comm": "codebridged"},
+      {"pid": 47633, "ppid": 47617, "started": "2026-10-13 14:51:06", "comm": "tunnel-client"},
+      {"pid": 76251, "ppid": 1, "started": "2026-10-13 22:56:44", "comm": "codebridged-nat"},
+      {"pid": 76257, "ppid": 76251, "started": "2026-10-13 22:56:44", "comm": "tunnel-client"}
+    ]
+  },
+  "authenticated_platform_access": {
+    "read_only_browser_targets": "unavailable: omp browser relay at 127.0.0.1:9224 reports extension never connected",
+    "global_extension_install_or_config_change": false,
+    "repository_platform_identity_is_not_live_binding_proof": true,
+    "real_refresh_and_handoff": "NOT_EXECUTED_PENDING_PRODUCTION_APPROVAL"
+  },
+  "final_candidate": {
+    "source_sha": "01841c8a5e72614417d4f5737e7ed75dceb70909",
+    "source_scope": "committed two minimal fixes and rehearsal docs; later evidence-only commit does not change compiled sources",
+    "bundle_path": "desktop/macos/build/release-rehearsal-01841c8-20261014/CodeBridge.app",
+    "external_daemon_path": "desktop/macos/build/release-rehearsal-01841c8-20261014/codebridged",
+    "entries": [
+      {
+        "path": "Contents/Info.plist",
+        "sha256": "2c150f6eaea0c327458ea97c8d128772673eba44812428449dd184fe2846f221",
+        "size": 1492
+      },
+      {
+        "path": "Contents/_CodeSignature/CodeResources",
+        "sha256": "f55a4d119f801e5e868e0cbe154b290ebfa6b17bca8382ab4a04168716b3b2c2",
+        "size": 2863
+      },
+      {
+        "path": "Contents/MacOS/codebridge-probe",
+        "sha256": "b60db35f69012dce41ef28a45fc656fed6bcb271d90f8b7fc5a7a443232ea43e",
+        "size": 2436896
+      },
+      {
+        "path": "Contents/MacOS/CodeBridge",
+        "sha256": "3e328bdd53d0d4c3d85e882c63845676e3fc00eb94c9e1692bf5055fb1f9b8a8",
+        "size": 3006064
+      },
+      {
+        "path": "Contents/Resources/DaemonPayload/codebridged",
+        "sha256": "212f106ddf73c9584713770016beeec9977e7a13817f12698074d5df40657682",
+        "size": 22833696
+      }
+    ],
+    "external_daemon_byte_identical_to_payload": true,
+    "app_cdhash": "443600164fe138d14bb546a836ffffe8dd45a688",
+    "daemon_cdhash": "26e2d19adcfb54a211cba04f722663324c6d89f6",
+    "team": "HXAV5ALQQG",
+    "hardened_runtime": true,
+    "strict_deep_signature_requirement": "PASS",
+    "timestamp": "none; genuine Apple Development LOCAL qualification, not completed timestamped release/distribution artifact",
+    "swift_scratch_clean_foreign_source_matches": 0,
+    "signed_app_cli_smoke": {
+      "daemon_version": "01841c8a5e72614417d4f5737e7ed75dceb70909",
+      "computer_tcc": {
+        "safe": true,
+        "screen_preflight_granted": false,
+        "ax_trusted": false,
+        "listen_preflight_granted": false,
+        "checked_at": "2026-10-14T06:10:50Z"
+      },
+      "final_app_health_success": true,
+      "commands": {
+        "project_register": {
+          "command": "project_register",
+          "detail": {
+            "name": "final",
+            "project_id": "prj_final",
+            "roots": 1
+          },
+          "ok": true
+        },
+        "session_open": {
+          "command": "session_open",
+          "detail": {
+            "caller_class": "remote_ai",
+            "project_id": "prj_final",
+            "session_id": "ses_final"
+          },
+          "ok": true
+        },
+        "ping": {
+          "command": "ping",
+          "detail": {
+            "status": "ok"
+          },
+          "ok": true
+        }
+      },
+      "authenticated_discovery": [
+        {
+          "path": "/.well-known/oauth-protected-resource",
+          "status": 404,
+          "body": "not_found"
+        },
+        {
+          "path": "/.well-known/oauth-authorization-server",
+          "status": 404,
+          "body": "not_found"
+        },
+        {
+          "path": "/.well-known/openid-configuration",
+          "status": 404,
+          "body": "not_found"
+        }
+      ],
+      "capture_or_input": false,
+      "isolated_job_absent": true,
+      "private_socket_gone": true
+    },
+    "unified_external_launchd_smoke": {
+      "evidence_level": "isolated-process-integration",
+      "checks": [
+        {
+          "name": "mcp_initialize_remote_ai_and_local",
+          "status": "PASS"
+        },
+        {
+          "name": "bridge_bearer_and_local_classification_runtime_store_health",
+          "status": "PASS"
+        },
+        {
+          "name": "approval_and_runtime_wait_app_only_discovery_metadata",
+          "status": "PASS"
+        },
+        {
+          "name": "tools_list_full",
+          "status": "PASS"
+        },
+        {
+          "name": "native_files_default_denied_both_classes",
+          "status": "PASS"
+        },
+        {
+          "name": "local_operator_remote_ai_grant",
+          "status": "PASS"
+        },
+        {
+          "name": "native_write_read_edit_read_list_and_stale_digest_conflict",
+          "status": "PASS"
+        },
+        {
+          "name": "local_class_remains_denied_after_remote_grant",
+          "status": "PASS"
+        },
+        {
+          "name": "computer_start_fail_closed_without_app_no_capture_or_input",
+          "status": "PASS",
+          "detail": "engine_unavailable"
+        },
+        {
+          "name": "computer_foreign_both_classes_four_operations_denied_sqlite_unchanged",
+          "status": "PASS"
+        },
+        {
+          "name": "computer_owner_both_classes_status_stop_terminal_status_without_app_or_grants",
+          "status": "PASS"
+        },
+        {
+          "name": "browser_missing_session_and_legacy_id_refused_no_launch",
+          "status": "PASS"
+        },
+        {
+          "name": "launchd_daemon_ppid_1",
+          "status": "PASS"
+        },
+        {
+          "name": "host_ipc_handshake_health_diagnostics_private_unix_no_tunnel",
+          "status": "PASS"
+        },
+        {
+          "name": "runtime_health_and_actual_runtime_command_diagnostics_role_forbidden",
+          "status": "PASS"
+        },
+        {
+          "name": "remote_revoke_effective",
+          "status": "PASS"
+        },
+        {
+          "name": "sqlite_read_only_system_native_file_audit_metadata",
+          "status": "PASS"
+        },
+        {
+          "name": "restart_clears_grant_rotates_bearer_and_rejects_old_bearer",
+          "status": "PASS"
+        },
+        {
+          "name": "files_only_full_native_input_output_schema_compatibility",
+          "status": "PASS"
+        },
+        {
+          "name": "signed_app_computer_positive",
+          "status": "BLOCKED",
+          "detail": "not exercised by offline isolated acceptance"
+        },
+        {
+          "name": "signed_app_runtime_health_positive",
+          "status": "BLOCKED",
+          "detail": "not exercised by offline isolated acceptance"
+        },
+        {
+          "name": "qualified_browser_positive",
+          "status": "BLOCKED",
+          "detail": "not exercised by offline isolated acceptance"
+        },
+        {
+          "name": "chatgpt_live_remote",
+          "status": "BLOCKED",
+          "detail": "not exercised by offline isolated acceptance"
+        }
+      ],
+      "tools": {
+        "files_only_remote_ai": [
+          "edit",
+          "health",
+          "list",
+          "read",
+          "write"
+        ],
+        "full_local": [
+          "agent_cancel",
+          "agent_result",
+          "agent_start",
+          "agent_status",
+          "apply_patch",
+          "browser_act",
+          "browser_auth_required",
+          "browser_credentials",
+          "browser_navigate",
+          "browser_observe",
+          "browser_start",
+          "browser_status",
+          "browser_stop",
+          "computer_action",
+          "computer_observe",
+          "computer_start",
+          "computer_status",
+          "computer_stop",
+          "edit",
+          "health",
+          "list",
+          "ping",
+          "project_checkpoint",
+          "project_read",
+          "project_write",
+          "read",
+          "rollback_patch",
+          "runs_list",
+          "write"
+        ],
+        "full_remote_ai": [
+          "agent_cancel",
+          "agent_result",
+          "agent_start",
+          "agent_status",
+          "apply_patch",
+          "approval_decide",
+          "approvals_pending",
+          "browser_act",
+          "browser_auth_required",
+          "browser_credentials",
+          "browser_navigate",
+          "browser_observe",
+          "browser_start",
+          "browser_status",
+          "browser_stop",
+          "computer_action",
+          "computer_observe",
+          "computer_start",
+          "computer_status",
+          "computer_stop",
+          "edit",
+          "events_wait",
+          "health",
+          "list",
+          "ping",
+          "project_checkpoint",
+          "project_read",
+          "project_write",
+          "read",
+          "rollback_patch",
+          "runs_list",
+          "write"
+        ]
+      },
+      "tool_registry_sha256": {
+        "files_only_remote_ai": {
+          "edit": "8f0f1a7cd4a05ea6ce93a8c2adc5f96604f48a724ebf6c24d80c93aefda95f44",
+          "health": "5316befd5bc4762325de33592a6778f60bb715eb0404e2ace24b104b775387b5",
+          "list": "9b2564266fbe18ecb8a2d3c21936679e1985abc7d2174cc5c8ed06518285fe0a",
+          "read": "a743a590a8ef8a73252eedb7ab1af23f7be0afa41645e8b40fd24fb49c0586e6",
+          "write": "8984182abaa520853b930c29c29e769dd4ba826d1047aa9e480da89a3d10538f"
+        },
+        "full_local": {
+          "agent_cancel": "44f3b15940940a7fc1ca71d9260727faeb7a64eff8ccf5c5298e118b636611a7",
+          "agent_result": "661f4975469a3099051aefe38066103a26879f1d30414208449cac73e62e4a18",
+          "agent_start": "d4c978c59d9be51ed74897885dda8cc6efdada291df5b100b6aa9ebae1a3fb07",
+          "agent_status": "757a79c1077ee0fab4e399bae33ccde2ab79c65908c84211a69236541ea484db",
+          "apply_patch": "b7bfb2c63a9ac3316d77fab032387fd74a5503698ae4e1a6ec105bcae6db6343",
+          "browser_act": "302ac807a58a90937c8d86ded9f8e89a3ee151f94392d0d9ec6d7268fc3e494d",
+          "browser_auth_required": "86428bda40b1a5ac160aa59713a60e303a8109fc95d51f11a0f42962046155b3",
+          "browser_credentials": "96db04263110d68e97f317e1c9f5a28a472aef706e5746306eb226cfaa20f62c",
+          "browser_navigate": "8aee432361e2368a8431bb51fafadd3bdfdab1e37c4d1421a3338f1dc6b6c2fc",
+          "browser_observe": "6eb6da2d034a753829be5726b187cfd2b6d8d61309597c254896ca413043649c",
+          "browser_start": "885a5d57fd06bc874939534496def8c31702979a85d171dd60042d30be141025",
+          "browser_status": "699e8a2aba0baecdfa017242fbf98c6896777198ef22a1cc4cda54f600832b23",
+          "browser_stop": "522b6812fd417331caf29016fdd5db8fd805e070d5093169dea662a5423fcf3c",
+          "computer_action": "c0706e01d5c62fec55bdfd2b3829c4caf7b669e48ab478cf1dade0b1da07f39a",
+          "computer_observe": "afbf27be25e19ea335b3e5825d9f040a5fc8ea68299c710d562e7760ac6a2611",
+          "computer_start": "c5567b52fc320806c43a88a05bd6ce10603d6f1ce7ff763aa2a3a8bae238537c",
+          "computer_status": "4f08ccb607cdd00c141ce490714bf79123bf762f348c75709634382386275f2f",
+          "computer_stop": "04a1077a2ded60ce499136c77d9fd9bfaa530cee3378eee4bf64fa8cc1acd74d",
+          "edit": "8f0f1a7cd4a05ea6ce93a8c2adc5f96604f48a724ebf6c24d80c93aefda95f44",
+          "health": "5316befd5bc4762325de33592a6778f60bb715eb0404e2ace24b104b775387b5",
+          "list": "9b2564266fbe18ecb8a2d3c21936679e1985abc7d2174cc5c8ed06518285fe0a",
+          "ping": "7a06fdf9034f1135e7e102e8eeedc455e58f140d896c559d744682f67ecae835",
+          "project_checkpoint": "cdc409dddede5a5f95db29e5dc3f16b01a2b50f57e087707256e09bfcea3fa62",
+          "project_read": "f7e0cfe839be1d7ccf618f860eab5566fd027b49b8336564bcf06d012bfc9595",
+          "project_write": "2e365e2f785034ee0edc30acdadffa4e1308ca0a394f7b83cb158bb9fbf6f7af",
+          "read": "a743a590a8ef8a73252eedb7ab1af23f7be0afa41645e8b40fd24fb49c0586e6",
+          "rollback_patch": "23306155d890b5533dde55ba11e412070d754eb59a989e2e1e181388fbc400a5",
+          "runs_list": "d01962833d99b0167b688cd3693c4e8f02d90fea2330ab1a3cdac4a5e6f71e94",
+          "write": "8984182abaa520853b930c29c29e769dd4ba826d1047aa9e480da89a3d10538f"
+        },
+        "full_remote_ai": {
+          "agent_cancel": "44f3b15940940a7fc1ca71d9260727faeb7a64eff8ccf5c5298e118b636611a7",
+          "agent_result": "661f4975469a3099051aefe38066103a26879f1d30414208449cac73e62e4a18",
+          "agent_start": "d4c978c59d9be51ed74897885dda8cc6efdada291df5b100b6aa9ebae1a3fb07",
+          "agent_status": "757a79c1077ee0fab4e399bae33ccde2ab79c65908c84211a69236541ea484db",
+          "apply_patch": "b7bfb2c63a9ac3316d77fab032387fd74a5503698ae4e1a6ec105bcae6db6343",
+          "approval_decide": "a9bde38cfcd3abfd5ecd70f15b25753f29bca9daab2b41e29389e654925ecbde",
+          "approvals_pending": "85e66a93e619003ad7259ea48e15b4b0e5cdec36970cdc310db1da00f231a917",
+          "browser_act": "302ac807a58a90937c8d86ded9f8e89a3ee151f94392d0d9ec6d7268fc3e494d",
+          "browser_auth_required": "86428bda40b1a5ac160aa59713a60e303a8109fc95d51f11a0f42962046155b3",
+          "browser_credentials": "96db04263110d68e97f317e1c9f5a28a472aef706e5746306eb226cfaa20f62c",
+          "browser_navigate": "8aee432361e2368a8431bb51fafadd3bdfdab1e37c4d1421a3338f1dc6b6c2fc",
+          "browser_observe": "6eb6da2d034a753829be5726b187cfd2b6d8d61309597c254896ca413043649c",
+          "browser_start": "885a5d57fd06bc874939534496def8c31702979a85d171dd60042d30be141025",
+          "browser_status": "699e8a2aba0baecdfa017242fbf98c6896777198ef22a1cc4cda54f600832b23",
+          "browser_stop": "522b6812fd417331caf29016fdd5db8fd805e070d5093169dea662a5423fcf3c",
+          "computer_action": "c0706e01d5c62fec55bdfd2b3829c4caf7b669e48ab478cf1dade0b1da07f39a",
+          "computer_observe": "afbf27be25e19ea335b3e5825d9f040a5fc8ea68299c710d562e7760ac6a2611",
+          "computer_start": "c5567b52fc320806c43a88a05bd6ce10603d6f1ce7ff763aa2a3a8bae238537c",
+          "computer_status": "4f08ccb607cdd00c141ce490714bf79123bf762f348c75709634382386275f2f",
+          "computer_stop": "04a1077a2ded60ce499136c77d9fd9bfaa530cee3378eee4bf64fa8cc1acd74d",
+          "edit": "8f0f1a7cd4a05ea6ce93a8c2adc5f96604f48a724ebf6c24d80c93aefda95f44",
+          "events_wait": "3db2600f8d970fd58ac693acbfe71e171bd9e0be28617427bf61362a1e8ea90e",
+          "health": "5316befd5bc4762325de33592a6778f60bb715eb0404e2ace24b104b775387b5",
+          "list": "9b2564266fbe18ecb8a2d3c21936679e1985abc7d2174cc5c8ed06518285fe0a",
+          "ping": "7a06fdf9034f1135e7e102e8eeedc455e58f140d896c559d744682f67ecae835",
+          "project_checkpoint": "cdc409dddede5a5f95db29e5dc3f16b01a2b50f57e087707256e09bfcea3fa62",
+          "project_read": "f7e0cfe839be1d7ccf618f860eab5566fd027b49b8336564bcf06d012bfc9595",
+          "project_write": "2e365e2f785034ee0edc30acdadffa4e1308ca0a394f7b83cb158bb9fbf6f7af",
+          "read": "a743a590a8ef8a73252eedb7ab1af23f7be0afa41645e8b40fd24fb49c0586e6",
+          "rollback_patch": "23306155d890b5533dde55ba11e412070d754eb59a989e2e1e181388fbc400a5",
+          "runs_list": "d01962833d99b0167b688cd3693c4e8f02d90fea2330ab1a3cdac4a5e6f71e94",
+          "write": "8984182abaa520853b930c29c29e769dd4ba826d1047aa9e480da89a3d10538f"
+        }
+      },
+      "audit_counts": {
+        "edit.completed": 1,
+        "edit.denied": 3,
+        "edit.failed": 1,
+        "edit.request": 5,
+        "grant.completed": 1,
+        "grant.request": 1,
+        "list.completed": 1,
+        "list.denied": 3,
+        "list.request": 4,
+        "native_file.completed": 7,
+        "native_file.denied": 13,
+        "native_file.failed": 1,
+        "native_file.request": 21,
+        "read.completed": 2,
+        "read.denied": 4,
+        "read.request": 6,
+        "revoke.completed": 1,
+        "revoke.request": 1,
+        "write.completed": 1,
+        "write.denied": 3,
+        "write.request": 4
+      },
+      "launchd": true,
+      "private_resources_removed": true,
+      "passive_daemon_computer_tcc": {
+        "ax_trusted": false,
+        "listen_preflight_granted": false,
+        "safe": true,
+        "screen_preflight_granted": false
+      }
+    },
+    "initial_topology_mistake": {
+      "description": "First final unified-smoke invocation used payload INSIDE .app; passive guard observed Screen preflight true, safe=false; Computer start refused daemon_tcc_unsafe. No capture/input or permission mutation. Corrected invocation uses external byte-identical signed copy.",
+      "not_accepted_as_production_topology_evidence": true,
+      "isolated_resources_removed": true
+    },
+    "unchanged_slice_evidence": "Installer readiness harness exact fixed Swift source and baseline daemon; DB startup fixed Go source before source commit; handoff baseline exact HEAD. Their binary SHAs remain explicit and are not relabeled final-package executions."
+  },
   "signed_cli_boundary": {
     "source_sha": "443947d4414ddf836ff78162c7e50ff8247acd0d",
     "same_uid": 501,

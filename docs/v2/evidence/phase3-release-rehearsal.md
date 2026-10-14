@@ -72,6 +72,29 @@ strict/deep requirement、DaemonPayload 及外置副本；不使用残留旧 App
 也不证明 Developer ID/notarization/public distribution。未找到当前候选 DMG/PKG。
 正式部署前必须明确本机发布产物政策，核验实际部署件的精确 SHA 和签名；不静默放宽 builder。
 
+修复后源码候选：`01841c8a5e72614417d4f5737e7ed75dceb70909`。后续提交仅补充
+这份候选的执行证据，不改变编译源码。保留本机资格验证件于
+`desktop/macos/build/release-rehearsal-01841c8-20261014/`（ignored、未安装）；
+内含 App、外置 daemon 和完整 `manifest.json`，无 DB、profile、bearer 或 API key。
+
+| 最终件 | SHA-256 |
+| --- | --- |
+| App executable | `3e328bdd53d0d4c3d85e882c63845676e3fc00eb94c9e1692bf5055fb1f9b8a8` |
+| DaemonPayload / 外置 daemon | `212f106ddf73c9584713770016beeec9977e7a13817f12698074d5df40657682` |
+
+最终 App/daemon strict/deep/Team/hardened-runtime 校验通过；全新 Swift scratch 中没有
+另一工作树源码根匹配。真实最终签名 App `runtime.health`、ping/project/session 与
+外置 launchd daemon 19 项 unified smoke PASS，daemon TCC 三项 false/safe=true。
+authenticated 三个 OAuth discovery endpoint 实测 404；不能据此宣称真实 Tunnel ready。
+Runtime+daemon 两个 Go 受影响包、legacy migration 定向回归、Swift 66 tests 均通过。
+
+初次最终 smoke 错把 payload bundle 内路径传给 runner，被动 guard 观察 Screen=true/
+safe=false，Computer start 拒绝 `daemon_tcc_unsafe`；未 capture/input 或修改权限。
+纠正为 byte-identical **外置** signed daemon 后验证上面的正确生产拓扑；不拿前一次
+结果当外置 daemon 的 TCC 证据。私有演练 job/DB/WAL/socket/token/profile 已清理。
+Installer harness、DB before/after 与 handoff 的具体二进制 SHA 各自保留，不把此前
+切片执行改记为最终 App 包验收；完整 Computer 正向验收按用户要求不重复。
+
 ## Tunnel 与平台刷新
 
 现有 handoff fixture 已用精确起点签名候选实际运行：absent/false/true 原态恢复、
@@ -105,6 +128,8 @@ plist 已有显式 HTTP proxy。catalog 与 OAuth 的因果关系仍是 [INFEREN
 [Submission / Rescan](https://developers.openai.com/plugins/deploy/submission#scan-your-latest-changes)。
 真实账户 binding/UI、Refresh/Rescan/Scan Tools、工具发现、UI-only host enforcement 与
 新统一入口远程调用均未执行，保持待批准；不得通过离线 fixture 记为成功。
+只读尝试枚举 authenticated Chrome targets 时，当前 relay 报 extension never connected。
+没有安装扩展、修改全局 browser 配置或创建新 app；实际账户 UI/binding 无法由本轮工具取证。
 
 ## 正式切换：授权、停止与恢复条件
 
