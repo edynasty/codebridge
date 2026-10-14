@@ -141,21 +141,146 @@ Swift `DaemonInstaller`/HostIPCClient 期待 `com.codebridge.daemon`，Native Fi
 identifier 不满足该信任合同。保留原主 daemon 的稳定外部安装路径、identifier 与
 Team；利用现有 Native Files Tunnel/app 的 identity 作最终 ingress。
 
-### A. 先验证新主 Daemon，Native Files 原服务继续不动
+### A. 主维护窗口：bootout → 全退出/句柄释放 → 冷快照 → 安装 → 验证
 
-1. 离线构建/签名主候选，使用既有 DaemonPayload/DaemonInstaller 的校验、staging、
-   原子安装/回滚路径。正式候选须重新记录 SHA/版本并接受现存 App 信任检查；
-   此次 temp binary 不是已安装发布件。
-2. 另行批准主服务维护窗口。确认 active Run/browser/ComputerSession 与恢复影响，
-   停主服务及其旧 Tunnel，制作一致的 v3 DB/WAL、profile/artifact/config/LaunchAgent/
-   binary 快照。不能只裸拷贝正在 WAL 模式的 `.db`。
-3. 只升级主服务；其旧 Tunnel 配置可暂时保持，或在已批准范围内暂禁 Tunnel 先做
-   本机验证。Native Files daemon/Tunnel/内存 grant 仍 untouched。新主启动既有 v3→v6
-   migration/recovery；禁止合并两个 runtime DB、拷贝 approval/grant/token/Keychain
-   记录或把旧 BrowserSession ID 升格为新身份。
-4. 验证新主 UDS registry fingerprint、默认文件 grant false、signed App handshake、
-   TCC guard、Browser/Computer/Runtime 能力与拒绝边界。App 不连、Schema 错、恢复
-   异常或 signed boundary 未证明则回滚 A，不动仍工作的 Native Files。
+**此窗口未批准、未执行；以下是维护申请与将来执行顺序，不是新生产验收。** Native
+Files 原 job/Tunnel/grant 全程不动。A 成功出口为 **A-exit：统一主本机可用、无 Tunnel**；
+不得在 A 重启原主 Tunnel，更不得提前使用 Native Files Tunnel。审核候选位于
+`deploy/launchd/production-review-20261014/A-exit.plist` 与 `B.plist`，是操作员配置，
+不是 Installer 会自动保留的配置；必须在第一次 bootstrap **之前**装入 A-exit。
+
+本轮可提交**有条件 A 维护窗口申请材料**，不是执行批准、更不是全部 P0 关闭。
+新 timestamped 发布件资格见
+[`phase3-production-release-manifest-20261014.json`](phase3-production-release-manifest-20261014.json)；
+候选 plutil 与签名发布 daemon 的 `tunnel doctor -exec=false` 两份离线验证见
+[`offline-validation.json`](../../../deploy/launchd/production-review-20261014/offline-validation.json)。
+它们不启动生产 job/Tunnel，不证明运行迁移/首启动/远程验收。P0-2 单系统 plist 无权
+排重、P0-4 真实 connection binding 仍 BLOCKED，须在对应批准前闭环。当前只读
+主 health 的 runs_active=0、computer_sessions_open=0、sessions_open=4 不是 active
+Run=4，也不能证明 BrowserSession 全无；A 前必须重新读取实际会话/进程状态。
+
+
+1. 申请中固定发布件 `desktop/macos/build/production-release-290d595-20261014/` 的
+   App/外置 daemon/manifest、编译源码基线 `01841c8`、实际签名与 timestamp 政策。
+   新包资格由本轮独立记录决定，不能把 §9–10 的旧 SHA/PASS 改记为新包验收。
+   记录旧主/Files job 的原 loaded、running、disabled **absent/false/true**，daemon/
+   child PID、PPID、可执行路径/签名、启动路径，以及原 App 与操作员 config。
+2. **active Run、BrowserSession、ComputerSession 任一存在即 STOP。** 包括 queued/
+   waiting/suspended 等非终态；状态读不到、无法判定、DB 与进程状态矛盾也 STOP。
+   由用户另行正常结束会话并重审窗口，不能 kill 活跃会话或让 recovery 强行清理后继续。
+   冻结主 App 安装/自动启动、updater、手工 start、会话创建与关联目录写入入口。
+3. 对已 loaded 的旧主 **先 `launchctl bootout` 原 job**（不是直接安装覆盖）；未 loaded
+   保持原态。等待已记录旧 daemon、Tunnel child 及派生进程全退出，检查 PID/启动时间
+   防复用，job 不存在，DB、WAL、SHM、profiles、artifact 文件句柄全释放。任一持有者/
+   自动复活/不明进程即 STOP，不能以删 socket、checkpoint 或 kill -9 代替静止证明。
+4. **只有此后制作冷快照。** 同一冻结边界内保存 v3 `.db`、存在的 `-wal/-shm` 与不存在
+   清单、全部 browser profiles、artifact（包含外置实际路径）、签名 binary/原 App、
+   plist/config、操作员配置（provider/browser/proxy 等批准 overrides）、原 path/mode/
+   owner 与 loaded/running/disabled 三态。**禁止复制整个 data root、run 目录/socket/
+   per-launch bearer、API key/token 正文或 hash**；secrets 只保留原受限 reference。
+   plist/config 复制前在内存确认只含 reference、不含 secret 正文；若有内嵌 secret，
+   保留原件不动并记录非敏感配置/路径，不输出或复制其正文，修改该原件前另审安全
+   恢复办法，未闭环即 STOP。非敏感 binary/profile/artifact 可记录 SHA-256。DB 在副本上
+   检查 schema=3、integrity=ok、foreign_key_check=0，与冷快照关联清单匹配。不全则停止。
+5. 安装使用已核验发布件与既有外置路径/签名/原子替换合同，**不直接点 App Install/
+   Repair 或调用当前 `DaemonInstaller.install()`**：它覆盖审核 plist，默认 Tunnel=true，
+   随即 bootstrap/kickstart，无法保证 A 第一次启动无 Tunnel。批准窗口内由操作员先
+   受控 staging/验签/同卷原子替换外置载荷与审核 A-exit plist，再 bootstrap；若只允许
+   原生 Installer，则缺少 bootstrap 前注入 A-exit 的受审入口，**A STOP，不执行安装**。
+   不以“安装后立即禁 Tunnel”补救违规首启动。**任意安装错误（包括 staging/签名/
+   readiness）都走 §6 完整 A 回滚**，不能凭自动恢复继续。预先 bootout 使 Installer
+   观察到未 loaded，可避免自动 bootstrap 旧 v3 binary 打开 v6 DB，但不能解决默认
+   Tunnel 首启动问题。Installer 15 秒 health/PID/TCC readiness 修复不涵盖 DB 或操作员
+   配置，也不保证恢复后旧服务 health；完整冷快照/恢复不可省略。
+6. A-exit 使用正式 `~/Library/Application Support/CodeBridge/bin/codebridged`（不是从
+   release bundle 执行），稳定主 data/run/runtime-db/socket/token reference，显式
+   `-tunnel=false`，保留审核原代理/环境 overrides。首启动前核对实际 argv/environment
+   与候选；启动后验证 launchd PPID=1、exe path/签名/SHA、health PID 与前后 job PID
+   相同、status=ok、computer_tcc.safe=true、schema=6、integrity/FK、migration/recovery
+   及 profile/artifact 关联完整、无 stuck retiring。signed App handshake/runtime.health、
+   UDS registry fingerprint、两 class 文件 grant 默认 false、既有拒绝边界须通过。
+   **A-exit 无 Tunnel child/连接；原主 Tunnel 在本机 A 不被重启。**
+7. 全部通过仅允许停在 A-exit 等待独立 B/C 批准，或按 §6 完整 A 回滚。任一检查失败
+   不允许留半安装状态或自行开 Tunnel；Native Files 原服务仍完整可用。
+
+#### A 窗口命令摘录（仅手册；本轮不运行）
+
+下列在批准窗口内由操作员执行；先按原 plist/config 在内存中确认实际路径与 PID。
+`OLD_PID`/`OLD_CHILD_PID` 为当次观察值（不得复用 §3 历史 PID）；`DATA`、`PROFILES`、
+`ARTIFACTS`、`OLD_BINARY`、`OP_CONFIG` 取实际配置，不假定全在默认 data 下。目录/配置
+不存在也须在批准清单记录 absent；命令不得为快照制造原本不存在的路径。`SNAP` 须为
+自动加载目录外、同卷受限目录；shell 禁止 `set -x`，不打印完整 plist/launchctl
+print/environment/argv/log（可能有 secret）。这些命令不自动作出 active-session 判定。
+
+```sh
+umask 077
+DOMAIN="gui/$(id -u)"
+MAIN_LABEL=com.codebridge.daemon
+MAIN_PLIST="$HOME/Library/LaunchAgents/com.codebridge.daemon.plist"
+RELEASE=desktop/macos/build/production-release-290d595-20261014
+# 路径/PID/SNAP 在批准清单中设置；任一未设置即退出
+: "${OLD_PID:?}" "${OLD_CHILD_PID:?}" "${DATA:?}" "${PROFILES:?}" "${ARTIFACTS:?}"
+: "${OLD_BINARY:?}" "${OP_CONFIG:?}" "${SNAP:?}"
+ps -p "$OLD_PID,$OLD_CHILD_PID" -o pid=,ppid=,lstart=,comm=
+lsof -a -p "$OLD_PID" -d txt -Fn
+codesign --verify --strict --test-requirement '=anchor apple generic and identifier "com.codebridge.daemon" and certificate leaf[subject.OU] = "HXAV5ALQQG"' "$OLD_BINARY"
+# 仅原 loaded=true 时 bootout；原未 loaded 不执行、不把其失败伪装成停机成功
+launchctl bootout "$DOMAIN/$MAIN_LABEL"
+if launchctl print "$DOMAIN/$MAIN_LABEL" >/dev/null 2>&1; then echo 'STOP: job still loaded'; exit 1; fi
+if kill -0 "$OLD_PID" 2>/dev/null || kill -0 "$OLD_CHILD_PID" 2>/dev/null; then echo 'STOP: old PID remains'; exit 1; fi
+# lsof 仅输出 PID；无输出且 exit=1 表示无匹配，其他错误必须人工排除
+for file in "$DATA/runtime.db" "$DATA/runtime.db-wal" "$DATA/runtime.db-shm"; do
+  if test -e "$file"; then lsof -t -- "$file"; fi
+done
+if test -d "$PROFILES"; then lsof -t +D "$PROFILES"; fi
+if test -d "$ARTIFACTS"; then lsof -t +D "$ARTIFACTS"; fi
+# 上述结果必须无持有者；另查其他已记录子进程/外置路径，失败不得执行下面复制
+# 从这里任何失败退出后立即走完整 A 回滚；不得跳过失败继续安装
+set -e
+mkdir -m 700 "$SNAP"
+mkdir -m 700 "$SNAP/data"
+for file in "$DATA/runtime.db" "$DATA/runtime.db-wal" "$DATA/runtime.db-shm"; do
+  if test -e "$file"; then ditto "$file" "$SNAP/data/$(basename "$file")"; fi
+done
+# 不复制整个DATA或run；profiles/artifacts/config先按清单排除key/token/bearer正文
+if test -d "$PROFILES"; then ditto "$PROFILES" "$SNAP/profiles"; else printf '%s\n' profiles >> "$SNAP/absent-paths"; fi
+if test -d "$ARTIFACTS"; then ditto "$ARTIFACTS" "$SNAP/artifacts"; else printf '%s\n' artifacts >> "$SNAP/absent-paths"; fi
+ditto "$OLD_BINARY" "$SNAP/codebridged"
+ditto "$MAIN_PLIST" "$SNAP/main.plist"
+if test -e "$OP_CONFIG"; then ditto "$OP_CONFIG" "$SNAP/operator-config"; else printf '%s\n' operator-config >> "$SNAP/absent-paths"; fi
+# 原 App、其他配置/外置关联目录按批准清单一并 ditto；缺失 WAL/SHM 记录 absent
+# 仅副本校验，不用 runtime.Open/daemon 打开快照；只输出 schema/完整性，不输出表正文
+sqlite3 -readonly "$SNAP/data/runtime.db" 'SELECT MAX(version) FROM schema_version; PRAGMA integrity_check; PRAGMA foreign_key_check;'
+shasum -a 256 "$OLD_BINARY" "$SNAP/codebridged" "$RELEASE/codebridged"
+codesign --verify --deep --strict "$RELEASE/CodeBridge.app"
+codesign --verify --strict --test-requirement '=anchor apple generic and identifier "com.codebridge.daemon" and certificate leaf[subject.OU] = "HXAV5ALQQG"' "$RELEASE/codebridged"
+# 仅在冷快照/全退出/审核配置验收已通过后安装；失败立即按 §6 完整 A 恢复
+test ! -L "$OLD_BINARY" && test ! -L "$MAIN_PLIST"
+BIN_STAGE=$(mktemp -d "$(dirname "$OLD_BINARY")/.release-stage.XXXXXX")
+PLIST_STAGE=$(mktemp -d "$(dirname "$MAIN_PLIST")/.release-stage.XXXXXX")
+ditto "$RELEASE/codebridged" "$BIN_STAGE/codebridged"
+chmod 755 "$BIN_STAGE/codebridged"
+codesign --verify --strict --test-requirement '=anchor apple generic and identifier "com.codebridge.daemon" and certificate leaf[subject.OU] = "HXAV5ALQQG"' "$BIN_STAGE/codebridged"
+ditto deploy/launchd/production-review-20261014/A-exit.plist "$PLIST_STAGE/main.plist"
+plutil -lint "$PLIST_STAGE/main.plist"
+# 配置代理的逐字段审核与 manifest SHA/外置非 App bundle 路径要求均先满足
+chmod 600 "$PLIST_STAGE/main.plist"
+mv -f "$BIN_STAGE/codebridged" "$OLD_BINARY"
+mv -f "$PLIST_STAGE/main.plist" "$MAIN_PLIST"
+rmdir "$BIN_STAGE" "$PLIST_STAGE"
+launchctl bootstrap "$DOMAIN" "$MAIN_PLIST"
+# 不调用 Install/Repair；按 A6 readiness/状态检查，不把 bootstrap exit=0 当成功
+# 安装/A-exit 加载后：只输出 health 的非敏感摘要，CLI 使用默认稳定 Host IPC 路径
+APP_EXEC=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$RELEASE/CodeBridge.app/Contents/Info.plist")
+"$RELEASE/CodeBridge.app/Contents/MacOS/$APP_EXEC" --runtime-health |
+  jq '{store_wired,schema_version,runs_active,computer_tcc_guard,computer_sessions: [.computer_sessions[]? | {state}],browser_sessions: [.browser_sessions[]? | {state,pid}]}'
+"$OLD_BINARY" ctl health -host-socket "$DATA/run/hostipc.sock" -timeout 5s |
+  jq '{status,pid,computer_tcc}'
+# 对新PID重复 ps/lsof txt/signature，health PID须与前后job PID一致；socket实际路径取候选
+```
+
+App executable 从 sealed Info.plist 读取，不猜路径。完整冷快照/原态清单与受控安装必须
+有人值守；以上不是一键切换脚本，缺任何验收项不可仅按命令 exit code 宣布 A 通过。
 
 ### B. 再交接既有 Native Files Tunnel 与同一个插件
 
@@ -167,6 +292,9 @@ Team；利用现有 Native Files Tunnel/app 的 identity 作最终 ingress。
 6. **新主接管之前完成持久停用与停止验证，任一步失败都不得启动接管客户端。**
    先暂停批准窗口内可能重装旧 plist 的 updater/install/login 流程；检查同 Label
    在所有自动加载 LaunchAgents/LaunchDaemons 目录及其他已知启动入口无额外副本。
+   **排重权限门槛：** 本轮 `/Library/LaunchDaemons/com.sangfor.eaio.service.plist`
+   无权只读，`sudo -n` 也未闭环；不能判断该项 Label/启动内容，更不能记成无重复。
+   B 前必须由有权限的操作员只读、内存核对，或保留 B BLOCKED；本轮不提权改文件。
    将 byte-exact 匹配的 installed plist 原子移到受限 rollback 目录（必须在所有
    自动加载目录之外；仅改扩展名不算），保留原路径/bytes/mode/owner；原 root
    `launchd.plist`、config、binary、v6 audit DB 保留，但禁止手工 lifecycle start。
@@ -178,17 +306,70 @@ Team；利用现有 Native Files Tunnel/app 的 identity 作最终 ingress。
    清理、自动加载路径无该 Label、override 符合上述分支。bootout 本身不持久；
    不能只等 socket 消失。登录/重启后不复活依赖持久 override/quarantine 和安装
    流程保持冻结，不能把手工 bootstrap/root plist 仍可启动说成系统阻止任意操作。
-   此后才重启新主，让唯一 TunnelSupervisor 使用既有 Native Files Tunnel
-   ID/credential reference 与已验证 proxy route；同一 ID 任何时刻最多一客户端。
+   此后才 bootout A-exit 新主、确认无 child，装入批准 **B 候选**再 bootstrap；唯一
+   TunnelSupervisor 使用既有 Native Files ID/credential reference 与已验证 proxy route。
+   同一 ID 任何时刻最多一客户端，原主 Tunnel 仍不重启。
 7. 保持主 daemon 稳定 Host IPC signing identity、主 data/run；Tunnel 的 MCP target
    指向主 mcp.sock，并使用主新的 per-launch bearer。credentials 保持受限 reference，
    不迁移旧 bearer、复制 grant、修改 TCC 或授权插件全局权限。
-8. 按下节刷新现有注册 app/插件，未授权 read 拒绝后，由用户在主 files-control.sock
-   **亲自重新授权** remote_ai；做无敏感文件 read→edit→read + 本机 oracle，验证
-   local class 与 Browser/Computer/Project/Agent 权限不继承。保留撤销操作可用。
-9. 真实 Schema/调用/签名 App 验收通过后，才单独批准退役旧主 Tunnel；Files Only
-   的持久停用已在 B6 完成，不得延后至此。保留受限历史 audit/config/回滚快照，
-   不提前删除当前生产入口，不把 P20/WebRTC 等未完成能力编进 cutover acceptance。
+8. **C 为独立真实账户批准窗口，未执行。** 按下节实际 connection 类型刷新现有注册
+   项；详细 control-plane/MCP probe、discovery/catalog、真实 tools/list/Schema 必须
+   验证，不以 shallow health/离线 fingerprint 冒充。未授权 read 拒绝后，由用户在主
+   files-control.sock **亲自重新授权** remote_ai；做无敏感文件 read→edit→read + 本机
+   独立正文 oracle，验证 local class 与 Browser/Computer/Project/Agent 权限不继承、
+   UI-only 不暴露模型，保留 revoke 可用。**C 任一步失败完整回滚 B，必要时再回滚 A。**
+9. 真实 Schema/调用/签名 App 验收全通过才另行批准 D 退役旧主 Tunnel（未执行）；
+   Files Only 持久停用已在 B6 完成，不得延后。保留受限 audit/config/回滚快照，
+   不提前删除生产入口，不把 P20/WebRTC/未合格 Browser 能力编进 cutover acceptance。
+   B 具体配置/逐字段脱敏差异与离线核对合同见
+   [`redacted-diff-report.md`](../../../deploy/launchd/production-review-20261014/redacted-diff-report.md)。
+   离线 `tunnel doctor -exec=false` 不开 store/服务；它为 A 渲染假想 args 不表示 A 启用
+   Tunnel，不能当实际 ready 或首次无 Tunnel 启动的证据。
+
+#### B 三态与 quarantine 命令摘录（仅批准窗口；本轮未运行）
+
+必须先把清单内所有自动入口闭环，不仅下面唯一常见路径；禁止输出完整 launchctl/plist。
+原 loaded/running/PID 与 override 分别记录，override=true 不意味着当前一定没进程。
+
+```sh
+FILES_LABEL=io.github.edynasty.codebridged.native-files
+FILES_PLIST="$HOME/Library/LaunchAgents/$FILES_LABEL.plist"
+export DOMAIN FILES_LABEL
+# 只在内存解析，证据仅输出该label的三态；原值保存到批准原态清单
+python3 - <<'PY'
+import os, re, subprocess
+r = subprocess.run(['launchctl', 'print-disabled', os.environ['DOMAIN']], capture_output=True, text=True, check=True)
+label = re.escape(os.environ['FILES_LABEL'])
+m = re.search(r'"' + label + r'"\s*=>\s*(true|false|enabled|disabled)', r.stdout)
+print('absent' if m is None else {'enabled':'false','disabled':'true'}.get(m[1], m[1]))
+PY
+: "${FILES_OVERRIDE:?set to recorded absent/false/true}" "${B_SNAP:?restricted same-volume directory}"
+case "$FILES_OVERRIDE" in
+  absent) ;; # 不enable/disable，靠所有自动入口quarantine持久停止
+  false|true) launchctl disable "$DOMAIN/$FILES_LABEL" ;;
+  *) echo 'STOP: invalid original override'; exit 1 ;;
+esac
+mkdir -m 700 "$B_SNAP"
+stat -f '%u:%g %Lp' "$FILES_PLIST" # 只记录owner/mode，不输出配置正文或hash
+mv "$FILES_PLIST" "$B_SNAP/installed.plist"
+# 对其他已核实匹配入口逐项quarantine；已运行时按既有lifecycle stop先revoke再bootout
+# 验证原PID/child退出、句柄释放后制作Files v6一致冷快照，才安装B候选/bootstrap主job
+# B/C回滚：先停接管主与child并恢复旧Files三件套/config/binary，之后再执行下列分支
+mv "$B_SNAP/installed.plist" "$FILES_PLIST"
+case "$FILES_OVERRIDE" in
+  absent) ;; # 禁止enable伪装成absent
+  false) launchctl enable "$DOMAIN/$FILES_LABEL" ;;
+  true) launchctl disable "$DOMAIN/$FILES_LABEL" ;;
+esac
+# 重跑上面三态只读命令，核对原path/bytes（内存比较）/mode/owner
+# 仅原loaded=true且running=true、原状态允许启动时bootstrap原plist；否则保持原态
+```
+
+**窗口停止条件：** active 会话/状态不明、入口排重或冷快照不全、PID/句柄未释放、
+自动复活、签名/路径/health PID/TCC/schema/recovery/关联文件不符、任意安装错误、
+双客户端、ready=false/discovery/catalog/MCP probe 失败、旧 Schema/Held/限流/新工具
+缺失、UI-only 误暴露或真实调用失败。按 §6 完整 B/C→必要 A 恢复，不退役旧主 Tunnel。
+
 
 ### Schema 刷新必须形成证据
 
@@ -217,21 +398,40 @@ version 不能刷新运行 daemon/平台缓存。本轮保持四个 Native Files
 
 ## 6. 回滚方案（未执行）
 
-- **A 失败：** 停候选主服务，保留新 v6 DB/audit 作受限事故快照；恢复原已签名 binary、
-  原配置及切换前一致 **v3** DB/关联文件快照，隔离新 `.db/-wal/-shm`，再启动原主。
-  旧 v3 binary 不能指向新 v6；不依赖 downgrade。Native Files 全程未动，无需重新授权。
-- **B 失败：** 先本机撤销新主两 class Native Files grant，停止新主及接管的 Tunnel
-  child，验证其 PID/job 均消失，才恢复旧入口；不允许双客户端并发回滚。恢复旧
-  config/签名 binary/原独立 v6 audit DB/启动路径，校验与 B5 快照一致。将 parked
-  plist 原子恢复到原 installed 路径，确认 bytes/mode/owner 不变。原 override false
-  用 `launchctl enable` 恢复并验证 false；原 true 保持/恢复 true；原 absent 从未
-  写 override，验证仍 absent（`enable` 不是删除 override）。原先未 loaded/running
-  不擅自 bootstrap；尤其原 true 不为“恢复可用”而开启。原先运行且恢复可启用
-  状态后才 bootstrap 原 plist/原 argv，再核对 daemon/child 与同 ID 单客户端。
-  主服务可配回原主 Tunnel，或按 A 恢复原 v3；严格依据预存配置，不创造新凭证。
-- 重启的 Files Only grant 默认关闭，用户需要重新本机确认；**回滚也无法恢复旧内存
-  grant**。插件/connector 刷新回五工具 Schema、旧包版本与绑定，真实 health/read
-  验证远程恢复。仅本机 health PASS 不足以宣称 ChatGPT 已恢复。
+- **A 完整恢复（任何安装/配置/验证错误均适用）：** 冻结入口保持，bootout 候选或
+  Installer 自动恢复的 job，确认 daemon/所有 Tunnel child 全退出、关联句柄释放；
+  保留新 v6 DB/WAL/SHM/audit/profile/config 的受限事故副本，不丢新审计。将新 DB 三件
+  套与新 profile/artifact 目录移到隔离目录，再按同一冷快照恢复原 v3 三件套（原 absent
+  sidecar 必须保持 absent）、所有 profile/artifact、原 signed binary/App、plist/config/
+  操作员 overrides/path/mode/owner。不能只恢复 DB 或只恢复 Installer 的 binary/plist。
+  **不恢复 run socket/per-launch bearer，不复制 key/token**；由原服务按原受限 credential
+  reference 生成新运行资源。按 data root 整目录覆盖不属于本手册的恢复路径。
+  **旧 v3 binary 绝不能打开 v6 DB，禁止隐式 downgrade。** 恢复前只读检查快照 schema=3/
+  integrity/FK；恢复后先字节/非敏感 SHA/关联清单核对，再恢复原 loaded/running/disabled
+  状态。原 absent 不写 override，false 用 enable，true 用 disable；未 loaded 不
+  bootstrap，loaded 但未 running 必须仍无 PID（RunAtLoad/KeepAlive 会启动则 STOP，
+  不靠 kickstart/改 override 伪装）。原 running 才按原 plist/启动路径启动并核验 PPID/
+  exe/签名、health PID、schema=3 与关联文件。Native Files 原 job/Tunnel/grant 必须仍
+  与 A 前一致。恢复原主 Tunnel 只属于明确批准的 A 回滚，不属于成功 A-exit。
+- **B/C 完整恢复：** 先本机 revoke 新主两 class（不可达不记 revoke 成功，进程退出后
+  内存 grant 清空），bootout 新主及接管 child，验证所有 PID/job/句柄退出；之后才能
+  恢复旧 Files Only，禁止双客户端并发。B 前须另做独立 v6 audit DB/WAL/SHM、config/
+  binary、全部 installed 启动入口与 loaded/running/override 冷快照；保存刚停旧入口的
+  一致审计状态，不能拿旧历史 backup 覆盖。恢复原配置、签名 binary、独立 DB 三件套、
+  原 argv/path/mode/owner，并将每份 quarantined plist byte-exact 还原原路径。false 用
+  `launchctl enable` 后验证 false；true 用 disable 后验证 true；absent 从未写 override，
+  验证仍 absent，`enable` 不是删除 override。原未 loaded 不 bootstrap，原 loaded/
+  未 running 不擅自起进程；尤其原 true 不为“恢复可用”而开启。原 loaded/running
+  组合无法原样恢复即 STOP/报告未恢复，不能临时改 disabled 状态掩盖。
+- 原运行且可启用的旧 Files job 才 bootstrap 原 plist/原 argv，核验 PPID/exe/签名/
+  schema=6/health 与原 Native Files ID 单客户端。统一主先恢复 **A-exit 无 Tunnel**
+  配置/状态，不在 B 回滚重启原主 Tunnel；若 A-exit 也不可用或用户要求原始主服务，
+  再完整回滚 A。待全部状态验收完成才解除入口冻结。`lifecycle.py rollback` 是卸载，
+  **不得冒充 A/B 迁移恢复**；`stop` 的 bootout 也不是持久停用。
+- Files Only 重启 grant 默认 false，旧内存授权无法恢复，必须用户重新本机确认；平台
+  按实际注册类型刷新回原五工具 Schema/包版本/绑定并真实 health/read 验证才称远程
+  恢复。本机 health、单客户端、原态三态、文件关联及远程调用必须分别记证据；远程
+  未成功或原运行状态未恢复则明确 BLOCKED，不宣称完整回滚成功。
 - DB rollback 不撤回已经写到用户文件的 edit；依据独立文件 backup/当前 digest 做
   经用户授权的补偿，不 blind retry，不丢弃新 audit。
 

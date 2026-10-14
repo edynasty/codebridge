@@ -1,0 +1,758 @@
+{
+  "date": "2026-10-14",
+  "base_sha": "290d5954b9e6666b06dea518cbaa7db1cb87c86b",
+  "P0-1": "CLOSED",
+  "P0-2": "BLOCKED: one unreadable LaunchDaemon Label prevents complete autoload audit",
+  "P0-3": "CLOSED: reviewed stop/cold-snapshot/install/verification/full rollback runbook; production execution not authorized",
+  "P0-4": "BLOCKED: authenticated platform binding unavailable",
+  "timestamp_diagnostics": {
+    "builder_sha256": "d4708061b4f7fb2d9a41b302b64595411fbce6b8d246b2ccc7e349ecaecaf898",
+    "identity": "B1DB75FAC36735E9BE6B1D0FA7A96BB60FD79649",
+    "team": "HXAV5ALQQG",
+    "proxy_env": {},
+    "dns": {
+      "command": [
+        "dscacheutil",
+        "-q",
+        "host",
+        "-a",
+        "name",
+        "timestamp.apple.com"
+      ],
+      "exit": 0,
+      "stdout": "name: timestamp.v.aaplimg.com\nalias: timestamp.apple.com \nipv6_address: 2620:149:980:500::101\n\nname: timestamp.v.aaplimg.com\nalias: timestamp.apple.com \nip_address: 17.157.80.35\n\n",
+      "stderr": ""
+    },
+    "direct_tsa": {
+      "command": [
+        "curl",
+        "--noproxy",
+        "*",
+        "-sS",
+        "-I",
+        "--connect-timeout",
+        "8",
+        "--max-time",
+        "15",
+        "http://timestamp.apple.com/ts01"
+      ],
+      "exit": 0,
+      "stdout": "HTTP/1.1 401 Unauthorized\nServer: Apple\nDate: Wed, 14 Oct 2026 07:41:24 GMT\nContent-Type: text/html\nContent-Length: 172\nConnection: keep-alive\nX-Frame-Options: SAMEORIGIN\n\n",
+      "stderr": ""
+    },
+    "proxy_tsa": {
+      "command": [
+        "curl",
+        "--proxy",
+        "http://127.0.0.1:7897",
+        "-sS",
+        "-I",
+        "--connect-timeout",
+        "8",
+        "--max-time",
+        "15",
+        "http://timestamp.apple.com/ts01"
+      ],
+      "exit": 0,
+      "stdout": "HTTP/1.1 401 Unauthorized\nContent-Length: 172\nConnection: keep-alive\nContent-Type: text/html\nDate: Wed, 14 Oct 2026 07:41:24 GMT\nKeep-Alive: timeout=4\nProxy-Connection: keep-alive\nServer: Apple\nX-Frame-Options: SAMEORIGIN\n\n",
+      "stderr": ""
+    },
+    "signing_probe": {
+      "command": [
+        "codesign",
+        "--force",
+        "--options",
+        "runtime",
+        "--timestamp",
+        "--verbose=4",
+        "--sign",
+        "B1DB75FAC36735E9BE6B1D0FA7A96BB60FD79649",
+        "--identifier",
+        "com.codebridge.timestamp-diagnostic",
+        "/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-290d595-20261014/timestamp-diagnostic"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": "/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-290d595-20261014/timestamp-diagnostic: replacing existing signature\n/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-290d595-20261014/timestamp-diagnostic: signed Mach-O universal (x86_64 arm64e arm64e.x1) [com.codebridge.timestamp-diagnostic]\n",
+      "metadata": "Executable=/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-290d595-20261014/timestamp-diagnostic\nIdentifier=com.codebridge.timestamp-diagnostic\nFormat=Mach-O universal (x86_64 arm64e arm64e.x1)\nCodeDirectory v=20500 size=271 flags=0x10000(runtime) hashes=2+2 location=embedded\nVersionPlatform=1\nVersionMin=1769472\nVersionSDK=1769472\nHash type=sha256 size=32\nCandidateCDHash sha256=197379c3ef7b8a690b0100ef8e0b80bb2bee3f61\nCandidateCDHashFull sha256=197379c3ef7b8a690b0100ef8e0b80bb2bee3f6184914578a5e81643091d7d89\nHash choices=sha256\nCMSDigest=197379c3ef7b8a690b0100ef8e0b80bb2bee3f6184914578a5e81643091d7d89\nCMSDigestType=2\nExecutable Segment base=0\nExecutable Segment limit=16384\nExecutable Segment flags=0x1\nPage size=16384\nCDHash=197379c3ef7b8a690b0100ef8e0b80bb2bee3f61\nSignature size=9099\nAuthority=Apple Development: tangxingpeng@hotmail.com (QC2AU8UDY6)\nAuthority=Apple Worldwide Developer Relations Certification Authority\nAuthority=Apple Root CA\nTimestamp=Oct 14, 2026 at 15:41:54\nInfo.plist=not bound\nTeamIdentifier=HXAV5ALQQG\nRuntime Version=27.0.0\nSealed Resources=none\nInternal requirements count=1 size=208\nTotal signatures=1\nChosen signature=1\n"
+    }
+  },
+  "release_manifest": "phase3-production-release-manifest-20261014.json",
+  "unified_smoke": {
+    "evidence_level": "isolated-process-integration",
+    "checks": [
+      {
+        "name": "mcp_initialize_remote_ai_and_local",
+        "status": "PASS"
+      },
+      {
+        "name": "bridge_bearer_and_local_classification_runtime_store_health",
+        "status": "PASS"
+      },
+      {
+        "name": "approval_and_runtime_wait_app_only_discovery_metadata",
+        "status": "PASS"
+      },
+      {
+        "name": "tools_list_full",
+        "status": "PASS"
+      },
+      {
+        "name": "native_files_default_denied_both_classes",
+        "status": "PASS"
+      },
+      {
+        "name": "local_operator_remote_ai_grant",
+        "status": "PASS"
+      },
+      {
+        "name": "native_write_read_edit_read_list_and_stale_digest_conflict",
+        "status": "PASS"
+      },
+      {
+        "name": "local_class_remains_denied_after_remote_grant",
+        "status": "PASS"
+      },
+      {
+        "name": "computer_start_fail_closed_without_app_no_capture_or_input",
+        "status": "PASS",
+        "detail": "engine_unavailable"
+      },
+      {
+        "name": "computer_foreign_both_classes_four_operations_denied_sqlite_unchanged",
+        "status": "PASS"
+      },
+      {
+        "name": "computer_owner_both_classes_status_stop_terminal_status_without_app_or_grants",
+        "status": "PASS"
+      },
+      {
+        "name": "browser_missing_session_and_legacy_id_refused_no_launch",
+        "status": "PASS"
+      },
+      {
+        "name": "launchd_daemon_ppid_1",
+        "status": "PASS"
+      },
+      {
+        "name": "host_ipc_handshake_health_diagnostics_private_unix_no_tunnel",
+        "status": "PASS"
+      },
+      {
+        "name": "runtime_health_and_actual_runtime_command_diagnostics_role_forbidden",
+        "status": "PASS"
+      },
+      {
+        "name": "remote_revoke_effective",
+        "status": "PASS"
+      },
+      {
+        "name": "sqlite_read_only_system_native_file_audit_metadata",
+        "status": "PASS"
+      },
+      {
+        "name": "restart_clears_grant_rotates_bearer_and_rejects_old_bearer",
+        "status": "PASS"
+      },
+      {
+        "name": "files_only_full_native_input_output_schema_compatibility",
+        "status": "PASS"
+      },
+      {
+        "name": "signed_app_computer_positive",
+        "status": "BLOCKED",
+        "detail": "not exercised by offline isolated acceptance"
+      },
+      {
+        "name": "signed_app_runtime_health_positive",
+        "status": "BLOCKED",
+        "detail": "not exercised by offline isolated acceptance"
+      },
+      {
+        "name": "qualified_browser_positive",
+        "status": "BLOCKED",
+        "detail": "not exercised by offline isolated acceptance"
+      },
+      {
+        "name": "chatgpt_live_remote",
+        "status": "BLOCKED",
+        "detail": "not exercised by offline isolated acceptance"
+      }
+    ],
+    "tools": {
+      "files_only_remote_ai": [
+        "edit",
+        "health",
+        "list",
+        "read",
+        "write"
+      ],
+      "full_local": [
+        "agent_cancel",
+        "agent_result",
+        "agent_start",
+        "agent_status",
+        "apply_patch",
+        "browser_act",
+        "browser_auth_required",
+        "browser_credentials",
+        "browser_navigate",
+        "browser_observe",
+        "browser_start",
+        "browser_status",
+        "browser_stop",
+        "computer_action",
+        "computer_observe",
+        "computer_start",
+        "computer_status",
+        "computer_stop",
+        "edit",
+        "health",
+        "list",
+        "ping",
+        "project_checkpoint",
+        "project_read",
+        "project_write",
+        "read",
+        "rollback_patch",
+        "runs_list",
+        "write"
+      ],
+      "full_remote_ai": [
+        "agent_cancel",
+        "agent_result",
+        "agent_start",
+        "agent_status",
+        "apply_patch",
+        "approval_decide",
+        "approvals_pending",
+        "browser_act",
+        "browser_auth_required",
+        "browser_credentials",
+        "browser_navigate",
+        "browser_observe",
+        "browser_start",
+        "browser_status",
+        "browser_stop",
+        "computer_action",
+        "computer_observe",
+        "computer_start",
+        "computer_status",
+        "computer_stop",
+        "edit",
+        "events_wait",
+        "health",
+        "list",
+        "ping",
+        "project_checkpoint",
+        "project_read",
+        "project_write",
+        "read",
+        "rollback_patch",
+        "runs_list",
+        "write"
+      ]
+    },
+    "tool_registry_sha256": {
+      "files_only_remote_ai": {
+        "edit": "8f0f1a7cd4a05ea6ce93a8c2adc5f96604f48a724ebf6c24d80c93aefda95f44",
+        "health": "5316befd5bc4762325de33592a6778f60bb715eb0404e2ace24b104b775387b5",
+        "list": "9b2564266fbe18ecb8a2d3c21936679e1985abc7d2174cc5c8ed06518285fe0a",
+        "read": "a743a590a8ef8a73252eedb7ab1af23f7be0afa41645e8b40fd24fb49c0586e6",
+        "write": "8984182abaa520853b930c29c29e769dd4ba826d1047aa9e480da89a3d10538f"
+      },
+      "full_local": {
+        "agent_cancel": "44f3b15940940a7fc1ca71d9260727faeb7a64eff8ccf5c5298e118b636611a7",
+        "agent_result": "661f4975469a3099051aefe38066103a26879f1d30414208449cac73e62e4a18",
+        "agent_start": "d4c978c59d9be51ed74897885dda8cc6efdada291df5b100b6aa9ebae1a3fb07",
+        "agent_status": "757a79c1077ee0fab4e399bae33ccde2ab79c65908c84211a69236541ea484db",
+        "apply_patch": "b7bfb2c63a9ac3316d77fab032387fd74a5503698ae4e1a6ec105bcae6db6343",
+        "browser_act": "302ac807a58a90937c8d86ded9f8e89a3ee151f94392d0d9ec6d7268fc3e494d",
+        "browser_auth_required": "86428bda40b1a5ac160aa59713a60e303a8109fc95d51f11a0f42962046155b3",
+        "browser_credentials": "96db04263110d68e97f317e1c9f5a28a472aef706e5746306eb226cfaa20f62c",
+        "browser_navigate": "8aee432361e2368a8431bb51fafadd3bdfdab1e37c4d1421a3338f1dc6b6c2fc",
+        "browser_observe": "6eb6da2d034a753829be5726b187cfd2b6d8d61309597c254896ca413043649c",
+        "browser_start": "885a5d57fd06bc874939534496def8c31702979a85d171dd60042d30be141025",
+        "browser_status": "699e8a2aba0baecdfa017242fbf98c6896777198ef22a1cc4cda54f600832b23",
+        "browser_stop": "522b6812fd417331caf29016fdd5db8fd805e070d5093169dea662a5423fcf3c",
+        "computer_action": "c0706e01d5c62fec55bdfd2b3829c4caf7b669e48ab478cf1dade0b1da07f39a",
+        "computer_observe": "afbf27be25e19ea335b3e5825d9f040a5fc8ea68299c710d562e7760ac6a2611",
+        "computer_start": "c5567b52fc320806c43a88a05bd6ce10603d6f1ce7ff763aa2a3a8bae238537c",
+        "computer_status": "4f08ccb607cdd00c141ce490714bf79123bf762f348c75709634382386275f2f",
+        "computer_stop": "04a1077a2ded60ce499136c77d9fd9bfaa530cee3378eee4bf64fa8cc1acd74d",
+        "edit": "8f0f1a7cd4a05ea6ce93a8c2adc5f96604f48a724ebf6c24d80c93aefda95f44",
+        "health": "5316befd5bc4762325de33592a6778f60bb715eb0404e2ace24b104b775387b5",
+        "list": "9b2564266fbe18ecb8a2d3c21936679e1985abc7d2174cc5c8ed06518285fe0a",
+        "ping": "7a06fdf9034f1135e7e102e8eeedc455e58f140d896c559d744682f67ecae835",
+        "project_checkpoint": "cdc409dddede5a5f95db29e5dc3f16b01a2b50f57e087707256e09bfcea3fa62",
+        "project_read": "f7e0cfe839be1d7ccf618f860eab5566fd027b49b8336564bcf06d012bfc9595",
+        "project_write": "2e365e2f785034ee0edc30acdadffa4e1308ca0a394f7b83cb158bb9fbf6f7af",
+        "read": "a743a590a8ef8a73252eedb7ab1af23f7be0afa41645e8b40fd24fb49c0586e6",
+        "rollback_patch": "23306155d890b5533dde55ba11e412070d754eb59a989e2e1e181388fbc400a5",
+        "runs_list": "d01962833d99b0167b688cd3693c4e8f02d90fea2330ab1a3cdac4a5e6f71e94",
+        "write": "8984182abaa520853b930c29c29e769dd4ba826d1047aa9e480da89a3d10538f"
+      },
+      "full_remote_ai": {
+        "agent_cancel": "44f3b15940940a7fc1ca71d9260727faeb7a64eff8ccf5c5298e118b636611a7",
+        "agent_result": "661f4975469a3099051aefe38066103a26879f1d30414208449cac73e62e4a18",
+        "agent_start": "d4c978c59d9be51ed74897885dda8cc6efdada291df5b100b6aa9ebae1a3fb07",
+        "agent_status": "757a79c1077ee0fab4e399bae33ccde2ab79c65908c84211a69236541ea484db",
+        "apply_patch": "b7bfb2c63a9ac3316d77fab032387fd74a5503698ae4e1a6ec105bcae6db6343",
+        "approval_decide": "a9bde38cfcd3abfd5ecd70f15b25753f29bca9daab2b41e29389e654925ecbde",
+        "approvals_pending": "85e66a93e619003ad7259ea48e15b4b0e5cdec36970cdc310db1da00f231a917",
+        "browser_act": "302ac807a58a90937c8d86ded9f8e89a3ee151f94392d0d9ec6d7268fc3e494d",
+        "browser_auth_required": "86428bda40b1a5ac160aa59713a60e303a8109fc95d51f11a0f42962046155b3",
+        "browser_credentials": "96db04263110d68e97f317e1c9f5a28a472aef706e5746306eb226cfaa20f62c",
+        "browser_navigate": "8aee432361e2368a8431bb51fafadd3bdfdab1e37c4d1421a3338f1dc6b6c2fc",
+        "browser_observe": "6eb6da2d034a753829be5726b187cfd2b6d8d61309597c254896ca413043649c",
+        "browser_start": "885a5d57fd06bc874939534496def8c31702979a85d171dd60042d30be141025",
+        "browser_status": "699e8a2aba0baecdfa017242fbf98c6896777198ef22a1cc4cda54f600832b23",
+        "browser_stop": "522b6812fd417331caf29016fdd5db8fd805e070d5093169dea662a5423fcf3c",
+        "computer_action": "c0706e01d5c62fec55bdfd2b3829c4caf7b669e48ab478cf1dade0b1da07f39a",
+        "computer_observe": "afbf27be25e19ea335b3e5825d9f040a5fc8ea68299c710d562e7760ac6a2611",
+        "computer_start": "c5567b52fc320806c43a88a05bd6ce10603d6f1ce7ff763aa2a3a8bae238537c",
+        "computer_status": "4f08ccb607cdd00c141ce490714bf79123bf762f348c75709634382386275f2f",
+        "computer_stop": "04a1077a2ded60ce499136c77d9fd9bfaa530cee3378eee4bf64fa8cc1acd74d",
+        "edit": "8f0f1a7cd4a05ea6ce93a8c2adc5f96604f48a724ebf6c24d80c93aefda95f44",
+        "events_wait": "3db2600f8d970fd58ac693acbfe71e171bd9e0be28617427bf61362a1e8ea90e",
+        "health": "5316befd5bc4762325de33592a6778f60bb715eb0404e2ace24b104b775387b5",
+        "list": "9b2564266fbe18ecb8a2d3c21936679e1985abc7d2174cc5c8ed06518285fe0a",
+        "ping": "7a06fdf9034f1135e7e102e8eeedc455e58f140d896c559d744682f67ecae835",
+        "project_checkpoint": "cdc409dddede5a5f95db29e5dc3f16b01a2b50f57e087707256e09bfcea3fa62",
+        "project_read": "f7e0cfe839be1d7ccf618f860eab5566fd027b49b8336564bcf06d012bfc9595",
+        "project_write": "2e365e2f785034ee0edc30acdadffa4e1308ca0a394f7b83cb158bb9fbf6f7af",
+        "read": "a743a590a8ef8a73252eedb7ab1af23f7be0afa41645e8b40fd24fb49c0586e6",
+        "rollback_patch": "23306155d890b5533dde55ba11e412070d754eb59a989e2e1e181388fbc400a5",
+        "runs_list": "d01962833d99b0167b688cd3693c4e8f02d90fea2330ab1a3cdac4a5e6f71e94",
+        "write": "8984182abaa520853b930c29c29e769dd4ba826d1047aa9e480da89a3d10538f"
+      }
+    },
+    "audit_counts": {
+      "edit.completed": 1,
+      "edit.denied": 3,
+      "edit.failed": 1,
+      "edit.request": 5,
+      "grant.completed": 1,
+      "grant.request": 1,
+      "list.completed": 1,
+      "list.denied": 3,
+      "list.request": 4,
+      "native_file.completed": 7,
+      "native_file.denied": 13,
+      "native_file.failed": 1,
+      "native_file.request": 21,
+      "read.completed": 2,
+      "read.denied": 4,
+      "read.request": 6,
+      "revoke.completed": 1,
+      "revoke.request": 1,
+      "write.completed": 1,
+      "write.denied": 3,
+      "write.request": 4
+    },
+    "launchd": true,
+    "private_resources_removed": true,
+    "passive_daemon_computer_tcc": {
+      "ax_trusted": false,
+      "listen_preflight_granted": false,
+      "safe": true,
+      "screen_preflight_granted": false
+    }
+  },
+  "signed_app_smoke": {
+    "commands": [
+      {
+        "command": [
+          "--runtime-health"
+        ],
+        "exit": 0,
+        "stdout": {
+          "approvals_pending": 0,
+          "computer_tcc_guard": {
+            "ax_trusted": false,
+            "checked_at": "2026-10-14T07:46:04Z",
+            "listen_preflight_granted": false,
+            "safe": true,
+            "screen_preflight_granted": false
+          },
+          "host": {
+            "environment": "unknown",
+            "perm_accessibility": "unknown",
+            "perm_input_monitoring": "unknown",
+            "perm_screen_recording": "unknown",
+            "reporting": false
+          },
+          "remote": false,
+          "runs_active": 0,
+          "schema_version": 6,
+          "sessions_open": 0,
+          "store_wired": true,
+          "tunnel": {
+            "api_key_file_configured": false,
+            "configured": false,
+            "control_plane_configured": false,
+            "health_socket": "/private/tmp/cb-release-o111rpwd/run/tunnel.sock",
+            "restarts": 0,
+            "server_url": "url=http://localhost/mcp,unix-socket=/private/tmp/cb-release-o111rpwd/run/mcp.sock",
+            "state": "disabled",
+            "supervised": false,
+            "token_env": "CODEBRIDGE_TUNNEL_TOKEN",
+            "token_file": "/private/tmp/cb-release-o111rpwd/run/tunnel-token"
+          }
+        },
+        "stderr": ""
+      },
+      {
+        "command": [
+          "--runtime-command",
+          "ping"
+        ],
+        "exit": 0,
+        "stdout": {
+          "command": "ping",
+          "detail": {
+            "status": "ok"
+          },
+          "ok": true
+        },
+        "stderr": ""
+      },
+      {
+        "command": [
+          "--runtime-command",
+          "project_register",
+          "--runtime-args-json",
+          "{\"project_id\": \"prj_release\", \"name\": \"release\", \"roots\": [{\"path\": \"/private/tmp/cb-release-o111rpwd/workspace\", \"writable\": true}]}"
+        ],
+        "exit": 0,
+        "stdout": {
+          "command": "project_register",
+          "detail": {
+            "name": "release",
+            "project_id": "prj_release",
+            "roots": 1
+          },
+          "ok": true
+        },
+        "stderr": ""
+      },
+      {
+        "command": [
+          "--runtime-command",
+          "session_open",
+          "--runtime-args-json",
+          "{\"session_id\": \"ses_release\", \"project_id\": \"prj_release\", \"caller_class\": \"remote_ai\"}"
+        ],
+        "exit": 0,
+        "stdout": {
+          "command": "session_open",
+          "detail": {
+            "caller_class": "remote_ai",
+            "project_id": "prj_release",
+            "session_id": "ses_release"
+          },
+          "ok": true
+        },
+        "stderr": ""
+      }
+    ],
+    "capture_or_input": false,
+    "production_data_used": false,
+    "launch_args": [
+      "/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-290d595-20261014/codebridged",
+      "run",
+      "-data-dir",
+      "/private/tmp/cb-release-o111rpwd/data",
+      "-run-dir",
+      "/private/tmp/cb-release-o111rpwd/run",
+      "-runtime-db",
+      "/private/tmp/cb-release-o111rpwd/data/runtime.db",
+      "-mcp-socket",
+      "/private/tmp/cb-release-o111rpwd/run/mcp.sock",
+      "-host-socket",
+      "/private/tmp/cb-release-o111rpwd/run/host.sock",
+      "-tunnel=false",
+      "-tunnel-token-file",
+      "/private/tmp/cb-release-o111rpwd/run/tunnel-token",
+      "-tunnel-health-socket",
+      "/private/tmp/cb-release-o111rpwd/run/tunnel.sock",
+      "-log",
+      "/private/tmp/cb-release-o111rpwd/logs/daemon.log",
+      "-app-team-id=HXAV5ALQQG",
+      "-app-bundle-id=com.codebridge.app",
+      "-phase0-debug=false",
+      "-widget-spike=false"
+    ],
+    "private_environment": {
+      "HOME": "/private/tmp/cb-release-o111rpwd/home",
+      "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+      "TMPDIR": "/private/tmp/cb-release-o111rpwd",
+      "LANG": "C"
+    },
+    "host_health": {
+      "status": "ok",
+      "daemon_version": "290d5954b9e6666b06dea518cbaa7db1cb87c86b",
+      "protocol": {
+        "major": 1,
+        "minor": 1
+      },
+      "uptime_ms": 210,
+      "pid": 9871,
+      "caller": {
+        "role": "diagnostics",
+        "class": "local_mcp",
+        "peer_uid": 501,
+        "peer_pid": 9897,
+        "signature_verified": false
+      },
+      "store": {
+        "schema_version": 6,
+        "stats": {
+          "schema_version": 6,
+          "runs_active": 0,
+          "runs_total": 0,
+          "sessions_open": 0,
+          "computer_sessions_open": 0,
+          "pending_approvals": 0,
+          "journal_pos": 1
+        },
+        "wired": true
+      },
+      "computer": {
+        "wired": true,
+        "reporting": false,
+        "faulted": false,
+        "sequence": 0,
+        "environment": "unknown",
+        "permissions": {
+          "screen_recording": "unknown",
+          "accessibility": "unknown",
+          "input_monitoring": "unknown"
+        },
+        "journal_pos": 1,
+        "updated_at": "2026-10-14T07:46:04.745Z"
+      },
+      "tunnel": {
+        "configured": false,
+        "supervised": false,
+        "state": "disabled",
+        "restarts": 0,
+        "server_url": "url=http://localhost/mcp,unix-socket=/private/tmp/cb-release-o111rpwd/run/mcp.sock",
+        "health_socket": "/private/tmp/cb-release-o111rpwd/run/tunnel.sock",
+        "token_env": "CODEBRIDGE_TUNNEL_TOKEN",
+        "token_file": "/private/tmp/cb-release-o111rpwd/run/tunnel-token",
+        "control_plane_configured": false,
+        "api_key_file_configured": false
+      },
+      "listeners": {
+        "mcp_socket": "/private/tmp/cb-release-o111rpwd/run/mcp.sock",
+        "mcp_socket_mode": "-rw-------",
+        "host_socket": "/private/tmp/cb-release-o111rpwd/run/host.sock",
+        "tcp_listeners": 0
+      },
+      "signing": {
+        "app_role_configured": true,
+        "team_id": "HXAV5ALQQG",
+        "bundle_id": "com.codebridge.app"
+      },
+      "probe_enabled": false,
+      "computer_tcc": {
+        "safe": true,
+        "screen_preflight_granted": false,
+        "ax_trusted": false,
+        "listen_preflight_granted": false,
+        "checked_at": "2026-10-14T07:46:04Z"
+      }
+    },
+    "database_integrity": "ok",
+    "isolated_job_absent": true,
+    "host_socket_gone": true
+  },
+  "offline_validation": "../../../deploy/launchd/production-review-20261014/offline-validation.json",
+  "offline_assertions": {
+    "A-exit.plist": "PASS",
+    "B.plist": "PASS"
+  },
+  "production_before": {
+    "com.codebridge.daemon": {
+      "label": "com.codebridge.daemon",
+      "pid": 47617,
+      "loaded": true,
+      "plist_sha256": "cc85633dbfc61f4c4be9260cc14b2ae5c18cef3e2e461c16050db9dc3f52fbb2",
+      "binary_path": "/Users/tangxingpeng/Library/Application Support/CodeBridge/bin/codebridged",
+      "binary_sha256": "534b43710c6bdb0d0a6aa434c0aaa5abe23bc2d03fba0d9a2e04d5ef6bfb03a4",
+      "children": [
+        "47633 47617 /Users/tangxingpeng/Library/Application Support/CodeBridge/vendor/tunnel-client/tunnel-client"
+      ]
+    },
+    "io.github.edynasty.codebridged.native-files": {
+      "label": "io.github.edynasty.codebridged.native-files",
+      "pid": 76251,
+      "loaded": true,
+      "plist_sha256": "d721a6bc036d065ea65f4fca0dd534002ddb0789ba171302a3e30a18d1c7bc94",
+      "binary_path": "/Users/tangxingpeng/Library/Application Support/CodeBridgeNativeFiles/bin/codebridged-native-files",
+      "binary_sha256": "75a144b1d812ad300b8b794436f8579db61967440fb1548ae6f1d85f66be43cc",
+      "children": [
+        "76257 76251 /Users/tangxingpeng/Library/Application Support/CodeBridge/vendor/tunnel-client/tunnel-client"
+      ]
+    }
+  },
+  "production_after": {
+    "com.codebridge.daemon": {
+      "pid": 47617,
+      "loaded": true,
+      "plist_sha256": "cc85633dbfc61f4c4be9260cc14b2ae5c18cef3e2e461c16050db9dc3f52fbb2",
+      "binary_sha256": "534b43710c6bdb0d0a6aa434c0aaa5abe23bc2d03fba0d9a2e04d5ef6bfb03a4",
+      "children": [
+        "47633 47617 /Users/tangxingpeng/Library/Application Support/CodeBridge/vendor/tunnel-client/tunnel-client"
+      ],
+      "signature": {
+        "Identifier": "com.codebridge.daemon",
+        "TeamIdentifier": "HXAV5ALQQG",
+        "CDHash": "35f901e66df54aa9124b671b152d022111862a4a"
+      },
+      "signature_strict_exit": 0,
+      "unchanged": true
+    },
+    "io.github.edynasty.codebridged.native-files": {
+      "pid": 76251,
+      "loaded": true,
+      "plist_sha256": "d721a6bc036d065ea65f4fca0dd534002ddb0789ba171302a3e30a18d1c7bc94",
+      "binary_sha256": "75a144b1d812ad300b8b794436f8579db61967440fb1548ae6f1d85f66be43cc",
+      "children": [
+        "76257 76251 /Users/tangxingpeng/Library/Application Support/CodeBridge/vendor/tunnel-client/tunnel-client"
+      ],
+      "signature": {
+        "Identifier": "com.codebridge.native-files-daemon",
+        "TeamIdentifier": "HXAV5ALQQG",
+        "CDHash": "f95f9fff113271274fbb25348c186d316a842a9f"
+      },
+      "signature_strict_exit": 0,
+      "unchanged": true
+    }
+  },
+  "production_main_readonly_health": {
+    "pid": 47617,
+    "status": "ok",
+    "daemon_version": "dev",
+    "store": {
+      "schema_version": 3,
+      "stats": {
+        "schema_version": 3,
+        "runs_active": 0,
+        "runs_total": 0,
+        "sessions_open": 4,
+        "computer_sessions_open": 0,
+        "pending_approvals": 0,
+        "journal_pos": 50
+      },
+      "wired": true
+    },
+    "computer": {
+      "wired": true,
+      "reporting": false,
+      "faulted": false,
+      "arbiter_instance": "97167EDE-E679-4DBF-A69C-878771F7B116",
+      "sequence": 1,
+      "reason": "reset",
+      "environment": "unknown",
+      "permissions": {
+        "screen_recording": "unknown",
+        "accessibility": "unknown",
+        "input_monitoring": "unknown"
+      },
+      "journal_pos": 50,
+      "updated_at": "2026-10-13T06:51:06.022Z"
+    },
+    "computer_tcc": {
+      "safe": true,
+      "screen_preflight_granted": false,
+      "ax_trusted": false,
+      "listen_preflight_granted": false,
+      "checked_at": "2026-10-14T07:47:35Z"
+    },
+    "tunnel": {
+      "configured": true,
+      "supervised": true,
+      "state": "running",
+      "pid": 47633,
+      "restarts": 0,
+      "binary": "/Users/tangxingpeng/Library/Application Support/CodeBridge/vendor/tunnel-client/tunnel-client",
+      "server_url": "url=http://localhost/mcp,unix-socket=/Users/tangxingpeng/Library/Application Support/CodeBridge/run/mcp.sock",
+      "health_socket": "/Users/tangxingpeng/Library/Application Support/CodeBridge/run/tunnel-health.sock",
+      "token_env": "CODEBRIDGE_TUNNEL_TOKEN",
+      "token_file": "/Users/tangxingpeng/Library/Application Support/CodeBridge/run/tunnel-token",
+      "control_plane_configured": true,
+      "api_key_file_configured": true
+    }
+  },
+  "native_files_status_before": {
+    "daemon_pid": 76251,
+    "daemon_started_at": "2026-10-13T14:56:44.872135Z",
+    "grant_generation": 2,
+    "grants": {
+      "local_mcp": false,
+      "remote_ai": true
+    },
+    "closed": false,
+    "wired": true
+  },
+  "native_files_status_after": {
+    "daemon_pid": 76251,
+    "daemon_started_at": "2026-10-13T14:56:44.872135Z",
+    "grant_generation": 2,
+    "grants": {
+      "local_mcp": false,
+      "remote_ai": true
+    },
+    "closed": false,
+    "wired": true
+  },
+  "production_db_state_counts": {
+    "runs": 0,
+    "computer_sessions": 0,
+    "browser_sessions": {
+      "closed": 1
+    }
+  },
+  "scope": {
+    "production_switch": false,
+    "production_restart": false,
+    "input_or_capture": false,
+    "tcc_or_keychain_change": false,
+    "global_config_change": false,
+    "push": false
+  },
+  "runbook_check": {
+    "bash_syntax": [
+      {
+        "block": 1,
+        "bash_n_exit": 0,
+        "stderr": ""
+      },
+      {
+        "block": 2,
+        "bash_n_exit": 0,
+        "stderr": ""
+      },
+      {
+        "block": 3,
+        "bash_n_exit": 0,
+        "stderr": ""
+      },
+      {
+        "block": 4,
+        "bash_n_exit": 0,
+        "stderr": ""
+      },
+      {
+        "block": 5,
+        "bash_n_exit": 0,
+        "stderr": ""
+      }
+    ],
+    "local_links_checked": 14,
+    "readonly_production_schema_query_result": 3,
+    "production_release_commands_executed": false
+  }
+}

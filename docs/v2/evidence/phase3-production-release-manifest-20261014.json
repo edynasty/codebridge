@@ -1,0 +1,161 @@
+{
+  "source_sha": "290d5954b9e6666b06dea518cbaa7db1cb87c86b",
+  "compiled_source_baseline": "01841c8a5e72614417d4f5737e7ed75dceb70909",
+  "builder_sha256": "d4708061b4f7fb2d9a41b302b64595411fbce6b8d246b2ccc7e349ecaecaf898",
+  "build_commands": [
+    [
+      "go",
+      "build",
+      "-ldflags",
+      "-X main.version=290d5954b9e6666b06dea518cbaa7db1cb87c86b",
+      "-o",
+      "/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-290d595-20261014/daemon-build-input",
+      "./cmd/codebridged"
+    ],
+    [
+      "bash",
+      "/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/Building/build-app.sh",
+      "--sign-identity",
+      "B1DB75FAC36735E9BE6B1D0FA7A96BB60FD79649",
+      "--team-id",
+      "HXAV5ALQQG",
+      "--daemon",
+      "/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-290d595-20261014/daemon-build-input",
+      "--build-number",
+      "290d5954b9e6666b06dea518cbaa7db1cb87c86b",
+      "--output-dir",
+      "/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-290d595-20261014"
+    ]
+  ],
+  "cwd": "/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3",
+  "timestamp_policy": "unchanged --timestamp; secure timestamps verified",
+  "distribution_scope": "Apple Development signed local production candidate; not Developer ID/notarized public distribution",
+  "entries": [
+    {
+      "name": "App",
+      "path": "desktop/macos/build/production-release-290d595-20261014/CodeBridge.app",
+      "sha256": "7e9bd124ad881bb52508aad6cd29c90a30532420dfa4b788e97a3c0fd50d8544",
+      "cdhash": "d6265ca33f6203c2ac5774ffae1ee1ed903358b1",
+      "timestamp": "Oct 14, 2026 at 15:43:11",
+      "identifier": "com.codebridge.app",
+      "team": "HXAV5ALQQG",
+      "hardened_runtime": true,
+      "strict_deep_requirement": "=anchor apple generic and identifier \"com.codebridge.app\" and certificate leaf[subject.OU] = \"HXAV5ALQQG\"",
+      "verification_exit": 0,
+      "verification_output": "--prepared:/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-290d595-20261014/CodeBridge.app/Contents/MacOS/codebridge-probe\n--validated:/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-290d595-20261014/CodeBridge.app/Contents/MacOS/codebridge-probe\n/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-290d595-20261014/CodeBridge.app: valid on disk\n/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-290d595-20261014/CodeBridge.app: satisfies its Designated Requirement\n/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-290d595-20261014/CodeBridge.app: explicit requirement satisfied\n"
+    },
+    {
+      "name": "Probe",
+      "path": "desktop/macos/build/production-release-290d595-20261014/CodeBridge.app/Contents/MacOS/codebridge-probe",
+      "sha256": "f6ad6aab07dadc65efb4cd2f2684b72dfa27d2064b18a6247e33a51436c0eadd",
+      "cdhash": "2c4044f2472f8ab951e819fb4fbcb837522bfb50",
+      "timestamp": "Oct 14, 2026 at 15:43:10",
+      "identifier": "com.codebridge.probe",
+      "team": "HXAV5ALQQG",
+      "hardened_runtime": true,
+      "strict_deep_requirement": "=anchor apple generic and identifier \"com.codebridge.probe\" and certificate leaf[subject.OU] = \"HXAV5ALQQG\"",
+      "verification_exit": 0,
+      "verification_output": "/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-290d595-20261014/CodeBridge.app/Contents/MacOS/codebridge-probe: valid on disk\n/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-290d595-20261014/CodeBridge.app/Contents/MacOS/codebridge-probe: satisfies its Designated Requirement\n/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-290d595-20261014/CodeBridge.app/Contents/MacOS/codebridge-probe: explicit requirement satisfied\n"
+    },
+    {
+      "name": "DaemonPayload",
+      "path": "desktop/macos/build/production-release-290d595-20261014/CodeBridge.app/Contents/Resources/DaemonPayload/codebridged",
+      "sha256": "f1979ebe484edad8f74697aa59497f2921ab7e4070252477b288e06472597d93",
+      "cdhash": "7f96e728bb8b80e6a2c60129dbc3bc0d79977d31",
+      "timestamp": "Oct 14, 2026 at 15:43:10",
+      "identifier": "com.codebridge.daemon",
+      "team": "HXAV5ALQQG",
+      "hardened_runtime": true,
+      "strict_deep_requirement": "=anchor apple generic and identifier \"com.codebridge.daemon\" and certificate leaf[subject.OU] = \"HXAV5ALQQG\"",
+      "verification_exit": 0,
+      "verification_output": "/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-290d595-20261014/CodeBridge.app/Contents/Resources/DaemonPayload/codebridged: valid on disk\n/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-290d595-20261014/CodeBridge.app/Contents/Resources/DaemonPayload/codebridged: satisfies its Designated Requirement\n/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-290d595-20261014/CodeBridge.app/Contents/Resources/DaemonPayload/codebridged: explicit requirement satisfied\n"
+    },
+    {
+      "name": "external_daemon",
+      "path": "desktop/macos/build/production-release-290d595-20261014/codebridged",
+      "sha256": "f1979ebe484edad8f74697aa59497f2921ab7e4070252477b288e06472597d93",
+      "cdhash": "7f96e728bb8b80e6a2c60129dbc3bc0d79977d31",
+      "timestamp": "Oct 14, 2026 at 15:43:10",
+      "identifier": "com.codebridge.daemon",
+      "team": "HXAV5ALQQG",
+      "hardened_runtime": true,
+      "strict_deep_requirement": "=anchor apple generic and identifier \"com.codebridge.daemon\" and certificate leaf[subject.OU] = \"HXAV5ALQQG\"",
+      "verification_exit": 0,
+      "verification_output": "/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-290d595-20261014/codebridged: valid on disk\n/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-290d595-20261014/codebridged: satisfies its Designated Requirement\n/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-290d595-20261014/codebridged: explicit requirement satisfied\n"
+    }
+  ],
+  "external_daemon_byte_identical_to_payload": true,
+  "prior_comparison": {
+    "App_sha256": "3e328bdd53d0d4c3d85e882c63845676e3fc00eb94c9e1692bf5055fb1f9b8a8",
+    "Daemon_sha256": "212f106ddf73c9584713770016beeec9977e7a13817f12698074d5df40657682",
+    "App_changed": true,
+    "Daemon_changed": true,
+    "reason": "fresh unchanged-builder Swift build, new source-identifying version metadata, secure timestamp signatures; no Runtime source edit"
+  },
+  "smoke": {
+    "unified_command": [
+      "go",
+      "run",
+      "./cmd/unified-smoke",
+      "-daemon-binary",
+      "/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-290d595-20261014/codebridged",
+      "-launchd",
+      "-timeout-seconds",
+      "120"
+    ],
+    "unified_exit": 0,
+    "unified_pass_checks": 19,
+    "signed_app_commands_exit": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "computer_tcc": {
+      "safe": true,
+      "screen_preflight_granted": false,
+      "ax_trusted": false,
+      "listen_preflight_granted": false,
+      "checked_at": "2026-10-14T07:46:04Z"
+    },
+    "schema_version": 6,
+    "isolated_job_absent": true,
+    "host_socket_gone": true,
+    "capture_or_input": false,
+    "first_harness_attempt": "retained: wrong -socket flag and roots string instead of typed objects; no source fix"
+  },
+  "bundle_files": [
+    {
+      "path": "Contents/Info.plist",
+      "size": 1525,
+      "sha256": "211f2429464dbd41d6af5480ca3fb525e4bfff59ebaf12a8332fd177255e2910"
+    },
+    {
+      "path": "Contents/MacOS/CodeBridge",
+      "size": 3007744,
+      "sha256": "7e9bd124ad881bb52508aad6cd29c90a30532420dfa4b788e97a3c0fd50d8544"
+    },
+    {
+      "path": "Contents/MacOS/codebridge-probe",
+      "size": 2438032,
+      "sha256": "f6ad6aab07dadc65efb4cd2f2684b72dfa27d2064b18a6247e33a51436c0eadd"
+    },
+    {
+      "path": "Contents/Resources/DaemonPayload/codebridged",
+      "size": 22833696,
+      "sha256": "f1979ebe484edad8f74697aa59497f2921ab7e4070252477b288e06472597d93"
+    },
+    {
+      "path": "Contents/_CodeSignature/CodeResources",
+      "size": 2863,
+      "sha256": "538301b68b20cc0690b41e0d12eb84d31344486acd05b3483c00aa5250913109"
+    }
+  ],
+  "timestamp_diagnosis": {
+    "prior_error": "A timestamp was expected but was not found",
+    "current_dns_and_tsa_transport": "reachable direct and proxy; HTTP HEAD 401 is transport only, not an RFC3161 success claim",
+    "current_codesign_probe": "secure timestamp signing exit=0",
+    "unchanged_builder": "exit=0, all nested and outer secure timestamps present",
+    "historical_root_cause": "NOT ESTABLISHED; no archived underlying TSA response. No global network/trust/keychain changes and no retry after signing failure."
+  }
+}

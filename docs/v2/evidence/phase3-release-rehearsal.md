@@ -136,41 +136,94 @@ plist 已有显式 HTTP proxy。catalog 与 OAuth 的因果关系仍是 [INFEREN
 沿用 [统一发布方案 §5–6](phase3-unified-daemon.md#5-最小逐步发布路径未执行须另行批准)，
 不新建 Tunnel、插件、迁移 bearer/grants 或合并两库。
 
-1. **批准 A：主服务维护窗口。** 先记录 active Run/Browser/Computer 状态、两个 daemon/
-   Tunnel PID、精确 config/plist/binary 与签名。停止主 daemon/Tunnel 后，制作一致 v3+
-   profile/artifact/config/plist/binary 快照；所有 WAL 已纳入已关闭快照。Native Files 保持不动。
-2. 用实际已核验 release App/DaemonInstaller 升级主服务。保留主稳定 signing identity/
-   data/run，核对 installer 重新生成的 plist，并只恢复已批准的配置；先禁主 Tunnel 做
-   本机验证。检查 migration/recovery、无 stuck retiring profiles、signed App、TCC guard、
-   Runtime、registry fingerprint、文件 grant 默认 false。**任一不符合则停止 A，完整恢复 v3。**
-3. **批准 B：Native Files Tunnel 交接。** 告知停止会丢失内存 grant；记录 installed plist
-   与 override absent/false/true；冻结重装/登录启动流程，quarantine 所有自动加载入口。
-   absent 不写 override，false/true 确认 disable；按现有 stop 先 revoke 再 bootout。
-   必须确认旧 job、daemon、Tunnel child 均退出、socket/bearer 清理且不会自动复活，
-   才允许唯一新主客户端使用原 Native Files ID/credential reference。
-4. **批准 C：真实现有 connector/plugin 刷新与远程验收。** 核实实际 binding，按上述
-   注册类型刷新；详细 Tunnel ready/discovery/catalog 与真实新 tools/list 验证，先确认
-   未授权 read 被拒绝。用户亲自在主 files-control 上重新授权 remote_ai，再做无敏感文件
-   read→edit→read 与独立正文 oracle；local_mcp 和其他领域不得继承旧授权。
-5. **停止条件：** 双客户端风险、旧服务无法持久停用、恢复/签名/TCC 不符合、ready=false、
-   Schema/Held update/限流、UI-only 误暴露或真实调用失败。此时不退役旧主 Tunnel。
-6. **恢复 B：** 先 revoke 新主两 class，停止新主与接管 child、确认退出，才恢复旧 Files
-   config/签名 binary/独立 v6 audit DB/plist/override。原 true 或未 loaded 不擅自启动，
-   absent 不用 enable 伪装恢复。恢复后 grant 默认 false，需用户重新授权；平台刷新回旧
-   五工具/包并实际调用成功才能称远程恢复。
-7. **恢复 A：** 停新主，保留受限 v6/audit 事故副本，隔离新 `.db/-wal/-shm`；恢复原 v3+
-   profile/artifact/config/plist/签名 binary 再启动，核验 health/签名/schema/关联文件。
-   禁止旧 binary 指向 v6，禁止隐式 downgrade。文件 edit 不因 DB 回滚撤销，只能经授权
-   按文件备份与当前 digest 补偿。
-8. **批准 D：退役旧主 Tunnel。** 仅在真实平台/统一入口验收全部通过后另行批准。
-   Browser qualified attach、P20、WebRTC 等历史 gate 未关闭；不能宣称这些能力可用。
+**A/B/C/D 均未批准执行、未执行生产。** 本节为申请 A 维护窗口的手册更新，不覆盖
+上文隔离件的旧 SHA/PASS；新发行物必须在独立 manifest/资格证据中核验。详细安全命令与
+原态恢复顺序见 [统一发布方案 §5–6](phase3-unified-daemon.md#5-最小逐步发布路径未执行须另行批准)。
+
+1. **批准 A：先停旧主，再冷快照，再安装。** 冻结主 App Install/Repair、updater、
+   手工启动及关联数据写入口；只读记录 active Run/BrowserSession/ComputerSession、两
+   daemon/Tunnel 的当次 PID/PPID/启动时间/可执行路径/签名，以及原 loaded/running/
+   disabled absent/false/true。**任一非终态活跃会话或无法判定即 STOP**；不得杀会话、
+   借 migration/recovery 强行继续。Native Files 原 job/Tunnel/内存 grant 保持不动。
+2. 对 loaded 旧主 `launchctl bootout`，验证 job 不存在、旧 daemon/Tunnel child 与派生
+   PID 全退出、DB/WAL/SHM/profile/artifact 文件句柄全释放、入口冻结且不会复活，然后
+   才制作一致冷快照。快照包含 v3 DB/WAL/SHM（不存在 sidecar 也记录）、全部 browser
+   profiles、artifact/外置目录、签名 binary/原 App、plist/config、操作员 overrides、
+   path/mode/owner 与原 loaded/running/disabled 状态。只读副本 schema=3、integrity=ok、
+   FK=0 与关联清单完整才可继续；不能用在线 backup 代替多资源一致静止快照。
+   **禁止复制整个 data root 或 key/token/bearer 正文/hash**；只复制清单中的 DB 三件套/
+   profiles/artifact/非敏感 config/binary/plist。配置先内存确认 secret 仅为原 reference；
+   如内嵌 secret，保留原件不动，安全恢复办法未闭环即 STOP。run socket/per-launch
+   bearer 不备份、不恢复，由重启服务生成新运行资源。
+3. 从 `desktop/macos/build/production-release-290d595-20261014/` 的核验发布件受控
+   staging/验签/同卷原子安装外置 binary，**首次 bootstrap 前**即装入审核候选
+   `deploy/launchd/production-review-20261014/A-exit.plist`。保留主稳定 signing identity/
+   data/run/runtime DB 与批准操作员配置，显式 `-tunnel=false`。**不能直接点 App
+   Install/Repair：当前 Installer 覆盖 plist 并立即启动默认 Tunnel=true 的 job**；
+   “之后再禁 Tunnel”不是安全路径。15 秒 readiness 已修复，但自动恢复不涵盖 DB/
+   操作员配置，亦不保证旧 job 恢复 health；任何安装错误必须完整 A 回滚。
+4. **A-exit：只验证本机、无 Tunnel。** 对实际加载配置/argv/environment、前后 launchd
+   PID 与 signed health PID、PPID=1、exe path/签名/SHA、status=ok/TCC.safe=true、
+   schema=6/integrity/FK、migration/recovery/profile/artifact、signed App handshake/
+   runtime.health、registry fingerprint、文件双 class 默认 false 分别验收。原主 Tunnel
+   不在本机 A 重启；任一不符完整 A 恢复。通过仅停在 A-exit，等独立 B 批准。
+5. **批准 B：先持久停旧 Files，再接唯一 ID。** 告知用户重启会丢内存 grant；冻结
+   installer/updater/login/manual 多入口，记录每个 installed plist/启动入口和三态。
+   将全部匹配入口移出所有自动加载目录 quarantine；原 absent 不写 override，false/
+   true 执行 disable 并确认 true。已运行旧 Files 先按既有 stop revoke 两 class，再
+   bootout；未运行不伪造 revoke。验证旧 job/daemon/Tunnel child 全退出、句柄/socket/
+   bearer 清理、不自动复活，并冷备份独立 v6 DB/WAL/SHM/config/binary/启动状态。
+   排重有无权读取目录/入口即 STOP，不能把未读项算“无重复”。之后才停 A-exit、
+   装审核 `B.plist`，使用原 Native Files ID/key reference、主新 bearer/mcp.sock 与
+   已验证代理 route；任何时刻同一 ID 最多一客户端。原主 Tunnel 仍不启动。
+6. **批准 C：按实际 connection 类型刷新并远程验收。** 先确认账户真实 binding，不
+   以仓库 manifest 当现存注册证据；按上节 Refresh/Rescan/Scan Tools/同名包分支处理。
+   验证详细 control-plane/discovery/catalog/MCP probe、真实 tools/list/Schema/UI-only
+   enforcement；先确认未授权 read 拒绝，用户亲自在主 files-control 重授 remote_ai，
+   做无敏感文件 read→edit→read + 独立正文 oracle，local/其他域不得继承。**C 失败
+   完整 B 回滚，必要时完整 A 回滚**，不能用 shallow health 或 lifecycle rollback 顶替。
+7. **STOP：** active 会话、状态/配置/快照缺失、旧 PID/句柄未释放、自动复活或排重缺口、
+   双客户端风险、签名/实际路径/health PID/TCC/schema/recovery/关联文件不符、任何
+   安装错误、ready=false/discovery/catalog failed、Schema/Held/限流、新工具缺失、
+   UI-only 误暴露或真实调用失败。停止不授权 D，也不允许杀进程硬继续。
+8. **完整 B 恢复：** revoke 新主两 class，停新主/接管 child 并确认全退出后，恢复原
+   Files config/签名 binary/独立 v6 三件套、所有 quarantine 入口原 bytes/path/mode/
+   owner、原 loaded/running/override；false 用 enable，true 用 disable，absent 仍
+   absent（enable 不是删除 override）。原未 loaded/未 running 不擅自启动；原 true
+   不为“可用”改 false。核对原运行状态/PPID/path/签名/schema/health/唯一 ID；主先
+   回 A-exit 无 Tunnel，必要再 A。Files grant 重启默认 false，用户重授后按实际注册
+   类型刷新回原五工具/包/绑定并真实调用成功才称远程恢复。
+9. **完整 A 恢复：** 停候选/Installer 自动恢复 job，确认全部 PID/句柄释放，保留受限
+   v6 DB/WAL/SHM/audit/profile/config 事故副本；隔离新三件套与关联目录，恢复同一冷
+   快照中的原 v3 三件套/profile/artifact/binary/App/plist/config/操作员 overrides
+   与原 mode/owner/启动状态。旧 v3 binary 绝不能打开 v6，禁止隐式 downgrade。启动
+   前只读 schema=3/integrity/FK/关联清单与非敏感 hashes，启动后验签/path/PPID/health
+   PID/schema；原 disabled 三态与 loaded/running 精确恢复，不可用则报告未恢复，不
+   凭本机 health 冒充完整回滚。Native Files 在 A 前后完全未动；原主 Tunnel 的启动
+   仅属明确 A 回滚恢复原态，不属 A 成功路径。DB 回滚不撤销文件 edit，补偿须用户
+   授权并按独立 backup/当前 digest；不丢新 audit。`lifecycle.py rollback` 是卸载，
+   不是迁移回滚。全部本机/原态/远程恢复验收完成才解除冻结。
+   不按 data root 整目录覆盖，不恢复 run socket/bearer；secrets 保留原受限 reference。
+10. **批准 D：退役旧主 Tunnel。** 仅真实平台/统一入口全通过后另行批准。Browser
+    qualified attach、P20、WebRTC 历史 gate 不变，不能宣称这些能力可用。
 
 ## 准确的上线阻塞项
 
-- 尚无按现有 timestamped builder 完成且对应修复后源码的正式部署产物；本轮 local
-  Apple Development/no-timestamp bundle 不是该发行证明。
-- 维护窗口、完整静止快照、生产 installer/plist override 恢复、v3→v6/recovery 与最终
-  本机签名验证尚未批准执行。隔离数据集安全不自动证明将来 active process 数据集安全。
+- P0-1 本轮已按未修改 builder、同一 Apple Development/Team 正常 `--timestamp`
+  构建核验新发布件；见独立
+  [`phase3-production-release-manifest-20261014.json`](phase3-production-release-manifest-20261014.json)。
+  新 App/Probe/Payload/外置 daemon 签名、runtime/timestamp 及隔离 smoke/签名 App Runtime
+  资格由该记录单独承载，不覆盖上文旧 no-timestamp 演练，也不等于 Developer ID/
+  notarization、生产安装或 A/C 验收。历史 timestamp 失败原因无证据，不猜测。
+- 维护窗口、完整静止快照、受控首次 A-exit 安装、v3→v6/recovery 与生产签名验证未
+  批准执行；当前 App Installer 默认 Tunnel=true，不可直接用于 A 首启动。隔离数据集
+  安全不证明 active process 安全；active Run/Browser/ComputerSession 一律 STOP。
+- 可以提交**有条件 A 维护窗口申请材料**，不代表可以批准执行或全部 P0 已关闭。
+  A/B 两审核候选离线 plutil/签名 daemon `tunnel doctor -exec=false` 结果见
+  [`offline-validation.json`](../../../deploy/launchd/production-review-20261014/offline-validation.json)，
+  不属于生产启动证据。P0-2 `/Library/LaunchDaemons/com.sangfor.eaio.service.plist`
+  当前无权只读且 sudo-n 未闭环，排重保持 BLOCKED，B 前须操作员只读权限闭环；
+  P0-4 真实 connection binding 仍 BLOCKED，不允许据仓库配置推定实际注册类型。
 - 真实 Native Files ID 单客户端交接/持久停用、详细 Tunnel ready/discovery/catalog、现有
   connection/platform binding 与 Schema 刷新、UI-only enforcement、远程调用未执行。
 - 既有 Browser attach 正向仍未通过；若正式发布宣称 Browser 可用，它仍阻塞该能力。

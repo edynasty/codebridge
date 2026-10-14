@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>CODEBRIDGE_APP_BUNDLE_ID</key>
+		<string>com.codebridge.app</string>
+		<key>CODEBRIDGE_APP_TEAM_ID</key>
+		<string>HXAV5ALQQG</string>
+		<key>CODEBRIDGE_PHASE0_DEBUG</key>
+		<string>1</string>
+		<key>CODEBRIDGE_PHASE0_PROBE</key>
+		<string>/Users/tangxingpeng/Library/Application Support/CodeBridge/bin/codebridge-probe</string>
+		<key>CODEBRIDGE_TUNNEL_BINARY</key>
+		<string>/Users/tangxingpeng/Library/Application Support/CodeBridge/vendor/tunnel-client/tunnel-client</string>
+		<key>CODEBRIDGE_TUNNEL_CONTROL_PLANE_API_KEY_FILE</key>
+		<string>/Users/tangxingpeng/Library/Application Support/CodeBridge/secrets/tunnel-control-plane-api-key</string>
+		<key>CODEBRIDGE_TUNNEL_CONTROL_PLANE_TUNNEL_ID</key>
+		<string>tunnel_6ac25525d0b08191b04a2cb39362ee9b</string>
+		<key>CODEBRIDGE_TUNNEL_TOKEN_ENV</key>
+		<string>CODEBRIDGE_TUNNEL_TOKEN</string>
+		<key>CODEBRIDGE_TUNNEL_TOKEN_FILE</key>
+		<string>/Users/tangxingpeng/Library/Application Support/CodeBridge/run/tunnel-token</string>
+	</dict>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>Label</key>
+	<string>com.codebridge.daemon</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Users/tangxingpeng/Library/Application Support/CodeBridge/bin/codebridged</string>
+		<string>run</string>
+		<string>-data-dir</string>
+		<string>/Users/tangxingpeng/Library/Application Support/CodeBridge</string>
+		<string>-run-dir</string>
+		<string>/Users/tangxingpeng/Library/Application Support/CodeBridge/run</string>
+		<string>-runtime-db</string>
+		<string>/Users/tangxingpeng/Library/Application Support/CodeBridge/runtime.db</string>
+		<string>-mcp-socket</string>
+		<string>/Users/tangxingpeng/Library/Application Support/CodeBridge/run/mcp.sock</string>
+		<string>-host-socket</string>
+		<string>/Users/tangxingpeng/Library/Application Support/CodeBridge/run/hostipc.sock</string>
+		<string>-tunnel-health-socket</string>
+		<string>/Users/tangxingpeng/Library/Application Support/CodeBridge/run/tunnel-health.sock</string>
+		<string>-tunnel-token-file</string>
+		<string>/Users/tangxingpeng/Library/Application Support/CodeBridge/run/tunnel-token</string>
+		<string>-tunnel=false</string>
+		<string>-tunnel-extra-arg=--control-plane.http-proxy=http://127.0.0.1:7897</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>/Users/tangxingpeng/Library/Application Support/CodeBridge/logs/daemon.stderr.log</string>
+	<key>StandardOutPath</key>
+	<string>/Users/tangxingpeng/Library/Application Support/CodeBridge/logs/daemon.stdout.log</string>
+	<key>ThrottleInterval</key>
+	<integer>5</integer>
+</dict>
+</plist>
