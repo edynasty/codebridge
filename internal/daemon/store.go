@@ -170,11 +170,17 @@ type ComputerBrokerStore interface {
 	// ResolveSession returns the parent Session, creating it open under the
 	// caller class when missing.
 	ResolveSession(id, callerClass string) error
+	// OwnedSession requires an existing open parent owned by callerClass for
+	// starting a new child; historical child operations use OwnedComputerSession.
+	OwnedSession(id, callerClass string) error
 	// CreateComputerSession creates the durable session (state starting,
 	// controller none) and journals computer.session.opened atomically.
 	CreateComputerSession(spec ComputerSessionSpec) (ComputerSessionRecord, error)
 	// GetComputerSession returns one durable session record.
 	GetComputerSession(id string) (ComputerSessionRecord, error)
+	// OwnedComputerSession returns the record only when its parent Session's
+	// caller class matches, regardless of lifecycle, without changing either.
+	OwnedComputerSession(id, callerClass string) (ComputerSessionRecord, error)
 	// RecordComputerSessionEvent appends a broker lifecycle event.
 	RecordComputerSessionEvent(id string, kind string, payload string) error
 	// CloseComputerSession terminates the session conservatively and journals.

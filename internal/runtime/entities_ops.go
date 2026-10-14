@@ -122,19 +122,25 @@ func putSession(q querier, s Session) error {
 	if err := checkID(s.ID, idSession); err != nil {
 		return err
 	}
-	if _, err := q.Exec(`INSERT INTO sessions
+	result, err := q.Exec(`INSERT INTO sessions
 		(id, project_id, title, caller_class, external_conversation, status, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			project_id = excluded.project_id,
 			title = excluded.title,
-			caller_class = excluded.caller_class,
 			external_conversation = excluded.external_conversation,
 			status = excluded.status,
-			updated_at = excluded.updated_at`,
+			updated_at = excluded.updated_at
+		WHERE sessions.caller_class = excluded.caller_class`,
 		s.ID, nullText(s.ProjectID), s.Title, string(s.CallerClass), s.ExternalConversation,
-		string(s.Status), ms(s.CreatedAt), ms(s.UpdatedAt)); err != nil {
+		string(s.Status), ms(s.CreatedAt), ms(s.UpdatedAt))
+	if err != nil {
 		return fmt.Errorf("runtime: put session: %w", err)
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return fmt.Errorf("runtime: put session: %w", err)
+	} else if n == 0 {
+		return fmt.Errorf("runtime: session caller class is immutable: %s", s.ID)
 	}
 	return nil
 }
@@ -166,7 +172,8 @@ func getSession(q querier, id string) (*Session, error) {
 	return session, nil
 }
 
-// PutSession stores a Session inside the caller's transaction.
+// PutSession stores a Session inside the caller's transaction. CallerClass is
+// immutable once inserted; lifecycle and context updates retain that identity.
 func (t *Tx) PutSession(s Session) error { return putSession(t.tx, s) }
 
 // GetSession returns one Session.

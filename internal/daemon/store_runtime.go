@@ -217,6 +217,26 @@ func (a *runtimeStoreAdapter) OwnedSession(id, callerClass string) error {
 	return nil
 }
 
+// OwnedComputerSession preserves historical status and owner cleanup after
+// parent archival; Browser OwnedSession deliberately still requires open.
+func (a *runtimeStoreAdapter) OwnedComputerSession(id, callerClass string) (ComputerSessionRecord, error) {
+	if callerClass == "" {
+		return ComputerSessionRecord{}, runtime.ErrNotFound
+	}
+	computer, err := a.store.GetComputerSession(id)
+	if err != nil {
+		return ComputerSessionRecord{}, err
+	}
+	parent, err := a.store.GetSession(computer.SessionID)
+	if err != nil {
+		return ComputerSessionRecord{}, err
+	}
+	if parent == nil || string(parent.CallerClass) != callerClass {
+		return ComputerSessionRecord{}, runtime.ErrNotFound
+	}
+	return toComputerSessionRecord(*computer), nil
+}
+
 // CreateComputerSession adapts the daemon port onto runtime.
 func (a *runtimeStoreAdapter) CreateComputerSession(spec ComputerSessionSpec) (ComputerSessionRecord, error) {
 	verbs := make([]runtime.Verb, 0, len(spec.GrantedVerbs))

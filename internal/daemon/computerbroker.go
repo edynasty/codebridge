@@ -199,14 +199,14 @@ func (d *Daemon) startComputerSession(
 	appSelectors []string,
 	idempotencyKey string,
 ) (hostipc.ComputerSessionStateResult, *computerError) {
-	if err := d.computerReady(sessionID, verbComputerObserve); err != nil {
-		return hostipc.ComputerSessionStateResult{}, err
-	}
 	if strings.TrimSpace(sessionID) == "" {
 		return hostipc.ComputerSessionStateResult{}, computerErr("invalid_state", "invalid_params", "session_id is required")
 	}
 	if strings.TrimSpace(idempotencyKey) == "" {
 		return hostipc.ComputerSessionStateResult{}, computerErr("invalid_state", "invalid_params", "idempotency_key is required")
+	}
+	if err := d.computerStoreReady(); err != nil {
+		return hostipc.ComputerSessionStateResult{}, err
 	}
 	store := computerBrokerStore(d.cfg.Store)
 
@@ -232,6 +232,12 @@ func (d *Daemon) startComputerSession(
 	}
 	if err := store.ResolveSession(sessionID, callerClass); err != nil {
 		return hostipc.ComputerSessionStateResult{}, computerErr("unavailable", "store_failure", err.Error())
+	}
+	if err := store.OwnedSession(sessionID, callerClass); err != nil {
+		return hostipc.ComputerSessionStateResult{}, computerErr("permission_denied", "session_not_owned", "computer_start requires an open parent session owned by this caller")
+	}
+	if err := d.computerReady(sessionID, verbComputerObserve); err != nil {
+		return hostipc.ComputerSessionStateResult{}, err
 	}
 	created, err := store.CreateComputerSession(spec)
 	if err != nil {
@@ -265,14 +271,14 @@ func (d *Daemon) startComputerSession(
 
 // observeComputer is computer_observe: engine frame + image attachment.
 // The frame metadata is journaled (metadata only, never pixels).
-func (d *Daemon) observeComputer(ctx context.Context, computerSessionID string) (hostipc.ComputerObserveResult, []byte, *computerError) {
+func (d *Daemon) observeComputer(ctx context.Context, class CallerClass, computerSessionID string) (hostipc.ComputerObserveResult, []byte, *computerError) {
 	if strings.TrimSpace(computerSessionID) == "" {
 		return hostipc.ComputerObserveResult{}, nil, computerErr("invalid_state", "invalid_params", "computer_session_id is required")
 	}
 	store := computerBrokerStore(d.cfg.Store)
-	record, err := store.GetComputerSession(computerSessionID)
-	if err != nil {
-		return hostipc.ComputerObserveResult{}, nil, computerErr("invalid_state", "unknown_session", "no such durable computer session")
+	record, cerr := d.statusComputer(class, computerSessionID)
+	if cerr != nil {
+		return hostipc.ComputerObserveResult{}, nil, cerr
 	}
 	if record.State == "closed" || record.State == "failed" {
 		return hostipc.ComputerObserveResult{}, nil, computerErr("invalid_state", "session_terminal", "session is "+record.State)
@@ -306,7 +312,7 @@ func (d *Daemon) observeComputer(ctx context.Context, computerSessionID string) 
 
 // actComputer is computer_action: forward the batch to the engine, map
 // refusals, journal a metadata-only action event.
-func (d *Daemon) actComputer(ctx context.Context, computerSessionID, frameID string, actions []hostipc.ComputerAction, observeAfter bool) (hostipc.ComputerActResult, []byte, *computerError) {
+func (d *Daemon) actComputer(ctx context.Context, class CallerClass, computerSessionID, frameID string, actions []hostipc.ComputerAction, observeAfter bool) (hostipc.ComputerActResult, []byte, *computerError) {
 	if strings.TrimSpace(computerSessionID) == "" || strings.TrimSpace(frameID) == "" || len(actions) == 0 {
 		return hostipc.ComputerActResult{}, nil, computerErr("invalid_state", "invalid_params", "computer_session_id, frame_id and at least one action are required")
 	}
@@ -317,9 +323,9 @@ func (d *Daemon) actComputer(ctx context.Context, computerSessionID, frameID str
 		}
 	}
 	store := computerBrokerStore(d.cfg.Store)
-	record, err := store.GetComputerSession(computerSessionID)
-	if err != nil {
-		return hostipc.ComputerActResult{}, nil, computerErr("invalid_state", "unknown_session", "no such durable computer session")
+	record, cerr := d.statusComputer(class, computerSessionID)
+	if cerr != nil {
+		return hostipc.ComputerActResult{}, nil, cerr
 	}
 	if record.State == "closed" || record.State == "failed" {
 		return hostipc.ComputerActResult{}, nil, computerErr("invalid_state", "session_terminal", "session is "+record.State)
@@ -387,14 +393,11 @@ func (d *Daemon) actComputer(ctx context.Context, computerSessionID, frameID str
 
 // stopComputer is computer_stop: engine close (held-input release) then
 // durable terminal close.
-func (d *Daemon) stopComputer(ctx context.Context, computerSessionID string) (ComputerSessionRecord, *computerError) {
+func (d *Daemon) stopComputer(ctx context.Context, class CallerClass, computerSessionID string) (ComputerSessionRecord, *computerError) {
+	if _, cerr := d.statusComputer(class, computerSessionID); cerr != nil {
+		return ComputerSessionRecord{}, cerr
+	}
 	store := computerBrokerStore(d.cfg.Store)
-	if store == nil {
-		return ComputerSessionRecord{}, computerErr("unavailable", "store_unavailable", "the durable Computer store is not wired")
-	}
-	if _, err := store.GetComputerSession(computerSessionID); err != nil {
-		return ComputerSessionRecord{}, computerErr("invalid_state", "unknown_session", "no such durable computer session")
-	}
 	// Best-effort engine close: if the App is gone the durable close still
 	// happens and the projection was already suspended on disconnect.
 	if conn := d.engineConn(); conn != nil {
@@ -410,14 +413,18 @@ func (d *Daemon) stopComputer(ctx context.Context, computerSessionID string) (Co
 // statusComputer is computer_status: durable projection read + fresh
 // human-hold/epoch semantics. The read-model is diagnostics; the MCP result
 // reflects the durable record.
-func (d *Daemon) statusComputer(computerSessionID string) (ComputerSessionRecord, *computerError) {
+func (d *Daemon) statusComputer(class CallerClass, computerSessionID string) (ComputerSessionRecord, *computerError) {
 	store := computerBrokerStore(d.cfg.Store)
 	if store == nil {
 		return ComputerSessionRecord{}, computerErr("unavailable", "store_unavailable", "the durable Computer store is not wired")
 	}
-	record, err := store.GetComputerSession(computerSessionID)
+	// Ownership is independent of lifecycle: historical status and owner stop
+	// remain valid for suspended/terminal children and archived parents.
+	// Runtime fixes both identity edges at insertion, so concurrent lifecycle
+	// updates cannot transfer ownership between this check and engine/SQLite use.
+	record, err := store.OwnedComputerSession(computerSessionID, string(class))
 	if err != nil {
-		return ComputerSessionRecord{}, computerErr("invalid_state", "unknown_session", "no such durable computer session")
+		return ComputerSessionRecord{}, computerErr("permission_denied", "session_not_owned", "computer operation requires a session owned by this caller")
 	}
 	return record, nil
 }

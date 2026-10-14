@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,6 +28,7 @@ type engineApp struct {
 	sessions map[string]hostipc.ComputerSessionStateResult
 	frames   map[string]bool
 	refuse   map[string]string // method -> stable refusal reason
+	calls    atomic.Int64      // all daemon -> engine operations, including control
 }
 
 // brokerStorePath seeds a durable store with the parent Session the broker
@@ -85,6 +87,7 @@ func newEngineApp(t *testing.T, d *Daemon) *engineApp {
 
 func (a *engineApp) registerHandlers(t *testing.T) {
 	a.client.Handle(hostipc.MethodComputerOpenSession, func(ctx context.Context, params json.RawMessage) (any, *hostipc.Error) {
+		a.calls.Add(1)
 		var p hostipc.ComputerOpenSessionParams
 		if err := hostipc.DecodeParams(params, &p); err != nil {
 			return nil, err
@@ -100,6 +103,7 @@ func (a *engineApp) registerHandlers(t *testing.T) {
 		return result, nil
 	})
 	a.client.Handle(hostipc.MethodComputerObserve, func(ctx context.Context, params json.RawMessage) (any, *hostipc.Error) {
+		a.calls.Add(1)
 		var p hostipc.ComputerObserveParams
 		if err := hostipc.DecodeParams(params, &p); err != nil {
 			return nil, err
@@ -131,6 +135,7 @@ func (a *engineApp) registerHandlers(t *testing.T) {
 		return result, nil
 	})
 	a.client.Handle(hostipc.MethodComputerAct, func(ctx context.Context, params json.RawMessage) (any, *hostipc.Error) {
+		a.calls.Add(1)
 		var p hostipc.ComputerActParams
 		if err := hostipc.DecodeParams(params, &p); err != nil {
 			return nil, err
@@ -151,6 +156,7 @@ func (a *engineApp) registerHandlers(t *testing.T) {
 		return hostipc.ComputerActResult{Results: results}, nil
 	})
 	a.client.Handle(hostipc.MethodComputerControl, func(ctx context.Context, params json.RawMessage) (any, *hostipc.Error) {
+		a.calls.Add(1)
 		var p hostipc.ComputerControlParams
 		if err := hostipc.DecodeParams(params, &p); err != nil {
 			return nil, err
@@ -169,6 +175,7 @@ func (a *engineApp) registerHandlers(t *testing.T) {
 		return result, nil
 	})
 	a.client.Handle(hostipc.MethodComputerCloseSession, func(ctx context.Context, params json.RawMessage) (any, *hostipc.Error) {
+		a.calls.Add(1)
 		var p hostipc.ComputerCloseSessionParams
 		if err := hostipc.DecodeParams(params, &p); err != nil {
 			return nil, err
@@ -234,7 +241,7 @@ func TestComputerBrokerLocalE2EFlow(t *testing.T) {
 	}
 
 	// observe: frame + attachment
-	frame, image, cerr := d.observeComputer(context.Background(), cmpID)
+	frame, image, cerr := d.observeComputer(context.Background(), CallerLocalMCP, cmpID)
 	if cerr != nil {
 		t.Fatalf("observe: %+v", cerr)
 	}
@@ -246,7 +253,7 @@ func TestComputerBrokerLocalE2EFlow(t *testing.T) {
 	}
 
 	// act: move accepted
-	act, _, cerr := d.actComputer(context.Background(), cmpID, frame.FrameID, []hostipc.ComputerAction{
+	act, _, cerr := d.actComputer(context.Background(), CallerLocalMCP, cmpID, frame.FrameID, []hostipc.ComputerAction{
 		{Kind: "move", X: new(50.0), Y: new(50.0)},
 	}, false)
 	if cerr != nil {
@@ -257,7 +264,7 @@ func TestComputerBrokerLocalE2EFlow(t *testing.T) {
 	}
 
 	// unsupported kind refused before the engine
-	_, _, cerr = d.actComputer(context.Background(), cmpID, frame.FrameID, []hostipc.ComputerAction{
+	_, _, cerr = d.actComputer(context.Background(), CallerLocalMCP, cmpID, frame.FrameID, []hostipc.ComputerAction{
 		{Kind: "type", Text: "hi"},
 	}, false)
 	if cerr == nil || cerr.Category != "unsupported" || cerr.Reason != "unsupported_action_kind" {
@@ -265,7 +272,7 @@ func TestComputerBrokerLocalE2EFlow(t *testing.T) {
 	}
 
 	// stop: durable terminal
-	record, cerr := d.stopComputer(context.Background(), cmpID)
+	record, cerr := d.stopComputer(context.Background(), CallerLocalMCP, cmpID)
 	if cerr != nil {
 		t.Fatalf("stop: %+v", cerr)
 	}
@@ -274,7 +281,7 @@ func TestComputerBrokerLocalE2EFlow(t *testing.T) {
 	}
 
 	// a terminal session refuses further observe
-	_, _, cerr = d.observeComputer(context.Background(), cmpID)
+	_, _, cerr = d.observeComputer(context.Background(), CallerLocalMCP, cmpID)
 	if cerr == nil || cerr.Reason != "session_terminal" {
 		t.Fatalf("observe after close must be refused: %+v", cerr)
 	}

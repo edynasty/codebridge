@@ -247,6 +247,9 @@ func run(ctx context.Context, binary string, launchd, compare bool, r *report) (
 		return errors.New("Computer did not fail closed without App")
 	}
 	r.Checks = append(r.Checks, check{"computer_start_fail_closed_without_app_no_capture_or_input", "PASS", computerOut.Error.Reason})
+	if err := computerOwnership(ctx, p, remote, local, r); err != nil {
+		return err
+	}
 	if err := refusal(ctx, remote, "browser_start", map[string]any{"session_id": ""}, "invalid_params"); err != nil {
 		return err
 	}
@@ -558,6 +561,93 @@ func bridge(ctx context.Context, p *process, r *report) error {
 	r.pass("runtime_health_and_actual_runtime_command_diagnostics_role_forbidden")
 	return nil
 }
+
+// computerOwnership seeds only the disposable SQLite store. The real daemon
+// serves every operation over Unix MCP without an App or Computer grants.
+func computerOwnership(ctx context.Context, p *process, remote, local *mcp.ClientSession, r *report) error {
+	store, err := daemon.OpenRuntimeStore(p.db)
+	if err != nil {
+		return errors.New("isolated Computer fixture store unavailable")
+	}
+	defer store.Close()
+	broker, ok := store.(daemon.ComputerBrokerStore)
+	if !ok {
+		return errors.New("isolated Computer fixture port unavailable")
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(p.db)+"?mode=ro")
+	if err != nil {
+		return errors.New("isolated Computer journal oracle unavailable")
+	}
+	defer db.Close()
+	journal := func() (int, error) {
+		var count int
+		err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM events WHERE kind LIKE 'computer.%'").Scan(&count)
+		return count, err
+	}
+	clients := []*mcp.ClientSession{remote, local}
+	for i, class := range []daemon.CallerClass{daemon.CallerRemoteAI, daemon.CallerLocalMCP} {
+		parent := fmt.Sprintf("ses_computer_smoke_%d", i)
+		id := fmt.Sprintf("cmp_computer_smoke_%d", i)
+		if broker.ResolveSession(parent, string(class)) != nil {
+			return errors.New("isolated Computer parent creation failed")
+		}
+		_, err := broker.CreateComputerSession(daemon.ComputerSessionSpec{
+			ID: id, SessionID: parent, Target: "display:main", CanObserve: true,
+			LeaseHolder: "caller:" + string(class), LeaseExpires: time.Now().Add(time.Minute),
+		})
+		if err != nil {
+			return errors.New("isolated Computer session creation failed")
+		}
+		before, err := broker.GetComputerSession(id)
+		if err != nil {
+			return errors.New("isolated Computer persisted snapshot unavailable")
+		}
+		count, err := journal()
+		if err != nil {
+			return errors.New("isolated Computer journal read failed")
+		}
+		for _, name := range []string{"computer_status", "computer_stop", "computer_observe", "computer_action"} {
+			args := map[string]any{"computer_session_id": id}
+			if name == "computer_stop" {
+				args["idempotency_key"] = "foreign-stop"
+			}
+			if name == "computer_action" {
+				args["frame_id"] = "frm_foreign"
+				args["actions"] = []map[string]any{{"kind": "wait", "duration_ms": 1}}
+			}
+			result, err := clients[1-i].CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+			if err != nil {
+				return errors.New("Computer foreign operation transport failed")
+			}
+			out, err := decode(result)
+			if err != nil || !result.IsError || out.Error == nil || out.Error.Category != "permission_denied" || out.Error.Reason != "session_not_owned" {
+				return fmt.Errorf("Computer foreign ownership refusal failed: %s", name)
+			}
+			after, err := broker.GetComputerSession(id)
+			afterCount, journalErr := journal()
+			if err != nil || journalErr != nil || !reflect.DeepEqual(before, after) || count != afterCount {
+				return errors.New("Computer foreign operation changed SQLite state or journal")
+			}
+		}
+		for _, name := range []string{"computer_status", "computer_stop", "computer_status"} {
+			args := map[string]any{"computer_session_id": id}
+			if name == "computer_stop" {
+				args["idempotency_key"] = "owner-stop"
+			}
+			if _, err := tool(ctx, clients[i], name, args); err != nil {
+				return err
+			}
+		}
+		closed, err := broker.GetComputerSession(id)
+		if err != nil || closed.State != "closed" || closed.ControllerKind != "none" {
+			return errors.New("Computer owner stop did not persist terminal state")
+		}
+	}
+	r.pass("computer_foreign_both_classes_four_operations_denied_sqlite_unchanged")
+	r.pass("computer_owner_both_classes_status_stop_terminal_status_without_app_or_grants")
+	return nil
+}
+
 func audit(ctx context.Context, path string, r *report) error {
 	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?mode=ro")
 	if err != nil {

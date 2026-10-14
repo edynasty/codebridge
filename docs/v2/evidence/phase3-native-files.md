@@ -10,6 +10,14 @@
 当前统一验证、上线门槛与**未执行**的发布/回滚路径见
 [单机统一 Daemon 工程收敛](phase3-unified-daemon.md)。
 
+统一 Tunnel 交接必须在新主接管**之前**持久停用旧 LaunchAgent，不能等验收后再做。
+现有 lifecycle `stop` 会先 revoke 两 class，但只 bootout，已安装 plist 会在登录时
+再加载；`rollback` 是独立安装的卸载，不是迁移回滚。按统一证据 §5/6 先记录
+absent/false/true override、原 installed 路径/bytes/mode/owner/config/binary/启动
+路径，将匹配 plist 移到自动加载目录外受限快照，适用时 disable 并验证，再 stop
+及确认旧 daemon/child 都退出；恢复时保持原 override 三态，不把 enable 当作恢复
+absent。该修复与隔离 fixture 尚未执行，不改变下文已运行的历史验收结论。
+
 ## Native Files Only 独立交付（2026-10-13 当前状态）
 
 后续基线为 `bcab17793d7e87d2f93aaa548907aa7a731b62cc`。下文原有整体 daemon 切换说明保留为历史方案，**没有执行整体切换**。当前采用最小独立发布，不改变未来整合回主 daemon 的设计。

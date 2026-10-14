@@ -19,6 +19,13 @@ fails they fail closed and leave the process running for operator investigation.
 Rollback removes only this exact installed LaunchAgent; user files, audit/runtime
 DB, logs and prepared config remain intact. The per-launch bearer and sockets are
 removed on shutdown. It never restarts legacy.
+stop is transient: bootout does not persistently disable an installed login job.
+rollback is standalone uninstall, NOT the unified-daemon Tunnel migration rollback.
+For that handoff, quarantine the installed plist outside auto-load directories
+before stop, preserve absent/false/true overrides and original bytes/mode/owner,
+and verify daemon AND tunnel-child exit before another owner starts. See
+docs/v2/evidence/phase3-unified-daemon.md sections 5/6; do not use rollback here
+to discard the installed-path snapshot required for migration restoration.
 
 Tunnel is OFF by default. Only prepare accepts tunnel settings. Enabling requires
 --enable-tunnel --confirm-new-tunnel-identity --tunnel-id NEW --legacy-tunnel-id OLD

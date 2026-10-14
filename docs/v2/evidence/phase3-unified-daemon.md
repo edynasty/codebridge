@@ -158,22 +158,35 @@ Team；利用现有 Native Files Tunnel/app 的 identity 作最终 ingress。
 ### B. 再交接既有 Native Files Tunnel 与同一个插件
 
 5. 在独立批准的维护窗口保存两服务/两个 Tunnel 的精确配置与 connector/package
-   绑定。明确告知用户：**停止/重启 Native Files 会清除当前 remote_ai 内存 grant**；
-   没有安全的无中断 grant 转移，也不把同意过去授权视为未来自动 regrant。
-6. 先受控停止 Native Files（其既有 lifecycle stop 会 revoke 两 class），等旧 Tunnel
-   child 与 bearer/socket 清理完成；再重启新主，让其唯一 TunnelSupervisor 使用
-   **既有 Native Files Tunnel ID/credential reference** 及已验证的出站 proxy route。
-   同一 Tunnel ID 不同时由两个客户端监管；不要把原主旧 Tunnel 改名/新建来绕开。
-   保留停用的 Files Only 配置/binary/v6 audit DB，仅作为回滚，不再另跑第二 authority。
+   绑定；记录旧 Files Only job 是否 loaded/running、daemon/child PID、`launchctl
+   print-disabled gui/$(id -u)` 中该 Label 的 **absent / false / true** 原状态，以及
+   installed plist 的原绝对路径、bytes、mode/owner、原 config/binary/启动 argv。
+   明确告知用户：停止/重启会清除 remote_ai 内存 grant，没有安全的无中断 grant 转移。
+6. **新主接管之前完成持久停用与停止验证，任一步失败都不得启动接管客户端。**
+   先暂停批准窗口内可能重装旧 plist 的 updater/install/login 流程；检查同 Label
+   在所有自动加载 LaunchAgents/LaunchDaemons 目录及其他已知启动入口无额外副本。
+   将 byte-exact 匹配的 installed plist 原子移到受限 rollback 目录（必须在所有
+   自动加载目录之外；仅改扩展名不算），保留原路径/bytes/mode/owner；原 root
+   `launchd.plist`、config、binary、v6 audit DB 保留，但禁止手工 lifecycle start。
+   对已有 false/true override 执行 `launchctl disable gui/<uid>/<label>` 并用
+   `print-disabled` 确认 true；对 absent **不写 override**，以移出全部自动加载
+   路径实现持久停用，避免 `enable` 将 absent 变为 false 而无法精确回滚。
+   再用既有 lifecycle stop 撤销两 class 并 bootout；原先未运行则不伪造 revoke
+   成功。验证 job 不存在、旧 daemon 与 Tunnel child PID 都已退出、socket/bearer
+   清理、自动加载路径无该 Label、override 符合上述分支。bootout 本身不持久；
+   不能只等 socket 消失。登录/重启后不复活依赖持久 override/quarantine 和安装
+   流程保持冻结，不能把手工 bootstrap/root plist 仍可启动说成系统阻止任意操作。
+   此后才重启新主，让唯一 TunnelSupervisor 使用既有 Native Files Tunnel
+   ID/credential reference 与已验证 proxy route；同一 ID 任何时刻最多一客户端。
 7. 保持主 daemon 稳定 Host IPC signing identity、主 data/run；Tunnel 的 MCP target
    指向主 mcp.sock，并使用主新的 per-launch bearer。credentials 保持受限 reference，
    不迁移旧 bearer、复制 grant、修改 TCC 或授权插件全局权限。
 8. 按下节刷新现有注册 app/插件，未授权 read 拒绝后，由用户在主 files-control.sock
    **亲自重新授权** remote_ai；做无敏感文件 read→edit→read + 本机 oracle，验证
    local class 与 Browser/Computer/Project/Agent 权限不继承。保留撤销操作可用。
-9. 真实 Schema/调用/签名 App 验收通过后，才单独批准退役旧主 Tunnel 及停用 Files
-   Only LaunchAgent；保留受限历史 audit/config，避免 launchd 下次登录复活第二服务。
-   不提前删除当前生产入口，不把 P20/WebRTC 等未完成能力编进本次 cutover acceptance。
+9. 真实 Schema/调用/签名 App 验收通过后，才单独批准退役旧主 Tunnel；Files Only
+   的持久停用已在 B6 完成，不得延后至此。保留受限历史 audit/config/回滚快照，
+   不提前删除当前生产入口，不把 P20/WebRTC 等未完成能力编进 cutover acceptance。
 
 ### Schema 刷新必须形成证据
 
@@ -200,20 +213,97 @@ version 不能刷新运行 daemon/平台缓存。本轮保持四个 Native Files
 - **A 失败：** 停候选主服务，保留新 v6 DB/audit 作受限事故快照；恢复原已签名 binary、
   原配置及切换前一致 **v3** DB/关联文件快照，隔离新 `.db/-wal/-shm`，再启动原主。
   旧 v3 binary 不能指向新 v6；不依赖 downgrade。Native Files 全程未动，无需重新授权。
-- **B 失败：** 先本机撤销新主 Native Files grant，再停止新主及新接管的 Tunnel child，
-  恢复 Files Only 原配置/原签名 binary/原独立 v6 audit DB，启动既有 Native Files
-  Tunnel；确保同 ID 无双客户端。主服务可保留已验证候选配回原主 Tunnel，或按 A
-  恢复原 v3；根据预存精确配置执行，不创造新的 endpoint/凭证。
+- **B 失败：** 先本机撤销新主两 class Native Files grant，停止新主及接管的 Tunnel
+  child，验证其 PID/job 均消失，才恢复旧入口；不允许双客户端并发回滚。恢复旧
+  config/签名 binary/原独立 v6 audit DB/启动路径，校验与 B5 快照一致。将 parked
+  plist 原子恢复到原 installed 路径，确认 bytes/mode/owner 不变。原 override false
+  用 `launchctl enable` 恢复并验证 false；原 true 保持/恢复 true；原 absent 从未
+  写 override，验证仍 absent（`enable` 不是删除 override）。原先未 loaded/running
+  不擅自 bootstrap；尤其原 true 不为“恢复可用”而开启。原先运行且恢复可启用
+  状态后才 bootstrap 原 plist/原 argv，再核对 daemon/child 与同 ID 单客户端。
+  主服务可配回原主 Tunnel，或按 A 恢复原 v3；严格依据预存配置，不创造新凭证。
 - 重启的 Files Only grant 默认关闭，用户需要重新本机确认；**回滚也无法恢复旧内存
   grant**。插件/connector 刷新回五工具 Schema、旧包版本与绑定，真实 health/read
   验证远程恢复。仅本机 health PASS 不足以宣称 ChatGPT 已恢复。
 - DB rollback 不撤回已经写到用户文件的 edit；依据独立文件 backup/当前 digest 做
   经用户授权的补偿，不 blind retry，不丢弃新 audit。
 
+### 隔离持久停用/回滚验收（P1 整改已执行）
+
+`deploy/native-files/handoff_fixture.py` 用唯一临时 LaunchAgent、真实私有
+files-only → 主 daemon 与同一个独占 `offline-fixture-*` ID，模拟无网络 Tunnel
+child；覆盖 absent/false/true、真实 disable/print-disabled/bootout/bootstrap、
+quarantine、旧 daemon/child 全退出、新主停止后恢复旧路径/bytes/mode/owner/override，
+child 的共享 PID ledger 检测交叠。true 原态不启动旧服务；absent 不写 override。
+没有执行真实 logout/reboot、控制面 Tunnel 或 ChatGPT 验收；本地启动拒绝与持久
+配置检查不冒充实际登录重启观察。fixture 不调用生产路径、ID、grants 或 App。
+
+```sh
+ROOT=$(mktemp -d /private/tmp/codebridge-handoff-build-XXXXXX)
+go build -o "$ROOT/codebridged" ./cmd/codebridged
+codesign --force --sign "$EXISTING_SIGNING_IDENTITY" --identifier com.codebridge.daemon --options runtime "$ROOT/codebridged"
+codesign --verify --strict "$ROOT/codebridged"
+python3 deploy/native-files/handoff_fixture.py --binary "$ROOT/codebridged" --evidence "$ROOT/handoff.json"
+# 实测 exit=0；absent/false/true 原态恢复、无 child 交叠、私有资源回收 PASS。
+# 完整结果见 phase3-unified-daemon-p1.json；不证明真实 login/reboot/control-plane。
+```
+
+fixture 删除其临时 plist/job/data；false/true 的唯一测试 Label override 原态保留，
+JSON 列出这些 Label，不执行全域 reset 或直接编辑 launchd override store。初次解析
+未识别本机 `enabled/disabled` 表示而失败，已兼容 true/false 与该表示并重跑通过；
+初次私有 failure root 已确认 child 全退出后删除，其唯一 enabled override 同样保留。
+`lifecycle.py stop` 先 revoke 两 class，仅 bootout，不持久停用；其 `rollback` 是
+独立安装的卸载（删除匹配 plist、保留 data），**不是 B 的迁移回滚**，不得代替上面
+持久停用/快照恢复步骤。本修复不改变该脚本已有 stop/rollback 行为。
+
 ## 7. 不变范围
 
 两个生产 daemon、两个 Tunnel、已授 Native Files grant 未改。未改 PVE、Sub2API、
 OMP 全局设置/模型/代理，未开发多机器/Gateway/Fleet、P20 或 WebRTC。未修改
 `desktop/macos/Building/build-app.sh` 或 AppIcon；未连接生产 App，未捕获画面/注入
-输入、未启动受管 Chromium、未写 Keychain/TCC、未 push。所有变更仅本地候选源码、
+输入、未修改生产受管 Chromium、未写 Keychain/TCC、未 push。所有变更仅本地候选源码、
 可复现验收、插件包说明和证据；本地提交不等于发布。
+
+## 8. CONDITIONAL PASS 后两个 P1 整改（基线 `7fa06b4`）
+
+完整本轮证据单独保存为 `phase3-unified-daemon-p1.json`，上文旧结果仍是前轮历史证据。
+
+### Computer ownership：关闭
+
+- `mcpcomputertools.go` 的 status/stop/observe/action 将真实 ingress CallerClass 传入
+  broker；`OwnedComputerSession` 从既有 SQLite child → parent Session 验证 caller class，
+  foreign/未知身份统一返回 `permission_denied/session_not_owned`，不泄露记录存在性。
+  校验先于受保护输出、审批 grant 消耗、control/acquire、Host IPC 和 durable 副作用。
+- 不以 parent/child 状态冒充身份：suspended/terminal child、archived parent 的 owner
+  status/stop 保留，stop 无 App/grant 仍可清理且不新增审批。observe/action 原有 terminal、
+  签名 App、TCC、frame、controller、lease、engine per-event 检查不放宽。
+- `computer_start` 另在审批/创建前核对既有 open-only `OwnedSession`，防止 foreign
+  parent 创建 child。Browser 的 OwnedSession/open-only/delegate lease 契约未改变。
+- `PutSession` 固定 caller_class、`PutComputerSession` 固定 parent SessionID；合法
+  lifecycle/context/controller/ordered-list 更新保留。身份变更在 SQL upsert 内拒绝，
+  防止 ownership check/use 之间换 owner；不跨 Host IPC 持有 SQLite 事务。
+- `computerownership_test.go` 用真实 Unix MCP + SQLite，双向四操作验证完整记录/journal
+  不变；私有 Host IPC engine fixture 证明 foreign 零 engine 请求、owner 正向
+  observe/control/action/stop，并覆盖 archived/suspended/terminal 与 in-flight parent
+  archival/身份变更拒绝。该 fixture 不是签名生产 App 或真实 OS capture/input 验收。
+
+### 本轮实际验证
+
+| 检查 | 结果 |
+| --- | --- |
+| Computer ownership/start/broker、Browser legacy/delegate、Native Files 定向回归 | PASS，daemon 3.177s |
+| `go test ./...` | PASS，22 包通过，14 包无测试；daemon 21.966s |
+| `go test -race ./internal/daemon/ ./internal/runtime/` | PASS，134.518s / 39.865s |
+| `go vet ./...`、`go build ./...`、`git diff --check` | PASS |
+| 签名私有 launchd `unified-smoke` | PASS，19 项；双向 foreign 四操作不改 SQLite、owner status/stop/terminal status；TCC 三项 false |
+| Native Files 四工具与 Files Only Schema、权限、正文 oracle、revoke/restart | PASS，复用上述真实进程 smoke；无生产授权变更 |
+| LaunchAgent 三态持久停用/回滚 | PASS，真实私有 files-only → run、无网络模拟 child，任意时刻同 fixture ID 无交叠 |
+| 专用 Chromium strict/deep/identifier/Team 静态校验 | PASS |
+| 额外真实 Chromium GrantedLoad / RedirectChain fixture | FAIL：两者 `NewPage: browser: attach wait: context deadline exceeded`；正向 runtime 未证实 |
+
+Chromium fixture 使用私有 wrapper 增加 `--use-mock-keychain --password-store=basic`，
+隔离 profile/loopback 页面，不请求真实 credentials；未改浏览器签名或生产配置。
+此超时不归因于本轮 P1，也不绕过既有 Browser release gate。Browser caller-class 的
+legacy/delegate 回归与统一进程拒绝边界已通过，但不冒充其真实正向运行验收。
+签名 App、生产安装/迁移/回滚维护窗口、真实登录重启观察、Tunnel 控制面/ChatGPT
+既有 app 刷新及远程调用仍须独立批准/证明；P20、WebRTC 原 blocker 不变。

@@ -112,14 +112,13 @@ func putComputerSession(q querier, c ComputerSession) error {
 	if err := checkID(c.ID, idComputerSession); err != nil {
 		return err
 	}
-	if _, err := q.Exec(`INSERT INTO computer_sessions
+	result, err := q.Exec(`INSERT INTO computer_sessions
 		(id, session_id, run_id, target, state, controller_kind, controller_holder,
 		 controller_channel, controller_epoch, arbiter_instance, lease_holder,
 		 lease_expires_at, can_observe, can_input, can_preview, last_frame_id,
 		 geometry_generation, human_hold, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
-			session_id = excluded.session_id,
 			run_id = excluded.run_id,
 			target = excluded.target,
 			state = excluded.state,
@@ -136,13 +135,20 @@ func putComputerSession(q querier, c ComputerSession) error {
 			last_frame_id = excluded.last_frame_id,
 			geometry_generation = excluded.geometry_generation,
 			human_hold = excluded.human_hold,
-			updated_at = excluded.updated_at`,
+			updated_at = excluded.updated_at
+		WHERE computer_sessions.session_id = excluded.session_id`,
 		c.ID, c.SessionID, nullText(c.RunID), c.Target, string(c.State), string(c.Controller.Kind),
 		c.Controller.Holder, string(c.Controller.Channel), c.ControllerEpoch, c.ArbiterInstance,
 		c.LeaseHolder, ms(c.LeaseExpiresAt), boolInt(c.CanObserve), boolInt(c.CanInput),
 		boolInt(c.CanPreview), c.LastFrameID, c.GeometryGeneration, boolInt(c.HumanHold),
-		ms(c.CreatedAt), ms(c.UpdatedAt)); err != nil {
+		ms(c.CreatedAt), ms(c.UpdatedAt))
+	if err != nil {
 		return fmt.Errorf("runtime: put computer session: %w", err)
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return fmt.Errorf("runtime: put computer session: %w", err)
+	} else if n == 0 {
+		return fmt.Errorf("runtime: computer session parent is immutable: %s", c.ID)
 	}
 	if _, err := q.Exec(`DELETE FROM computer_session_verbs WHERE computer_session_id = ?`, c.ID); err != nil {
 		return fmt.Errorf("runtime: replace computer session verbs: %w", err)
@@ -215,6 +221,7 @@ func getComputerSession(q querier, id string) (*ComputerSession, error) {
 
 // PutComputerSession stores a ComputerSession with its granted verbs and app
 // selectors inside the caller's transaction, replacing the previous lists.
+// SessionID is immutable once inserted; projection updates retain that parent.
 func (t *Tx) PutComputerSession(c ComputerSession) error { return putComputerSession(t.tx, c) }
 
 // GetComputerSession returns one ComputerSession.

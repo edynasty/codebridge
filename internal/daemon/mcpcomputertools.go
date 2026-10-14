@@ -260,6 +260,9 @@ func (d *Daemon) registerComputerStart(s *mcp.Server, class CallerClass) {
 		if err := computerBrokerStore(d.cfg.Store).ResolveSession(sessionID, string(class)); err != nil {
 			return toolErrorResult[computerSessionOutput](computerErr("invalid_state", "invalid_params", err.Error()))
 		}
+		if err := computerBrokerStore(d.cfg.Store).OwnedSession(sessionID, string(class)); err != nil {
+			return toolErrorResult[computerSessionOutput](computerErr("permission_denied", "session_not_owned", "computer_start requires an open parent session owned by this caller"))
+		}
 		// The gate runs before any durable side effect: under the ask policy it
 		// passes through on a live grant, or creates the approval the human must
 		// decide and returns approval_required without starting anything.
@@ -283,7 +286,7 @@ func (d *Daemon) registerComputerStart(s *mcp.Server, class CallerClass) {
 	})
 }
 
-func (d *Daemon) registerComputerObserve(s *mcp.Server, _ CallerClass) {
+func (d *Daemon) registerComputerObserve(s *mcp.Server, class CallerClass) {
 	tool := &mcp.Tool{
 		Name: "computer_observe",
 		Description: "Capture one fresh frame of the display bound to the ComputerSession. " +
@@ -291,7 +294,7 @@ func (d *Daemon) registerComputerObserve(s *mcp.Server, _ CallerClass) {
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)},
 	}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in computerObserveInput) (*mcp.CallToolResult, computerObserveOutput, error) {
-		frame, image, cerr := d.observeComputer(ctx, strings.TrimSpace(in.ComputerSessionID))
+		frame, image, cerr := d.observeComputer(ctx, class, strings.TrimSpace(in.ComputerSessionID))
 		if cerr != nil {
 			return toolErrorResult[computerObserveOutput](cerr)
 		}
@@ -312,7 +315,7 @@ func (d *Daemon) registerComputerObserve(s *mcp.Server, _ CallerClass) {
 	})
 }
 
-func (d *Daemon) registerComputerAction(s *mcp.Server, _ CallerClass) {
+func (d *Daemon) registerComputerAction(s *mcp.Server, class CallerClass) {
 	tool := &mcp.Tool{
 		Name: "computer_action",
 		Description: "Execute an ordered input batch against the cited frame through CodeBridge.app. " +
@@ -333,7 +336,7 @@ func (d *Daemon) registerComputerAction(s *mcp.Server, _ CallerClass) {
 				DurationMS: a.DurationMS,
 			})
 		}
-		result, image, cerr := d.actComputer(ctx, strings.TrimSpace(in.ComputerSessionID), strings.TrimSpace(in.FrameID), actions, in.ObserveAfter)
+		result, image, cerr := d.actComputer(ctx, class, strings.TrimSpace(in.ComputerSessionID), strings.TrimSpace(in.FrameID), actions, in.ObserveAfter)
 		if cerr != nil {
 			return toolErrorResult[computerActionOutput](cerr)
 		}
@@ -359,14 +362,14 @@ func (d *Daemon) registerComputerAction(s *mcp.Server, _ CallerClass) {
 	})
 }
 
-func (d *Daemon) registerComputerStatus(s *mcp.Server, _ CallerClass) {
+func (d *Daemon) registerComputerStatus(s *mcp.Server, class CallerClass) {
 	tool := &mcp.Tool{
 		Name:        "computer_status",
 		Description: "Read the durable ComputerSession projection: state, controller, epoch, human hold.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)},
 	}
 	mcp.AddTool(s, tool, func(_ context.Context, _ *mcp.CallToolRequest, in computerStatusInput) (*mcp.CallToolResult, computerStatusOutput, error) {
-		record, cerr := d.statusComputer(strings.TrimSpace(in.ComputerSessionID))
+		record, cerr := d.statusComputer(class, strings.TrimSpace(in.ComputerSessionID))
 		if cerr != nil {
 			return toolErrorResult[computerStatusOutput](cerr)
 		}
@@ -380,14 +383,14 @@ func (d *Daemon) registerComputerStatus(s *mcp.Server, _ CallerClass) {
 	})
 }
 
-func (d *Daemon) registerComputerStop(s *mcp.Server, _ CallerClass) {
+func (d *Daemon) registerComputerStop(s *mcp.Server, class CallerClass) {
 	tool := &mcp.Tool{
 		Name:        "computer_stop",
 		Description: "Close the ComputerSession: the App releases any held input and the durable session goes terminal (controller none).",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), OpenWorldHint: new(false)},
 	}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in computerStopInput) (*mcp.CallToolResult, computerStopOutput, error) {
-		record, cerr := d.stopComputer(ctx, strings.TrimSpace(in.ComputerSessionID))
+		record, cerr := d.stopComputer(ctx, class, strings.TrimSpace(in.ComputerSessionID))
 		if cerr != nil {
 			return toolErrorResult[computerStopOutput](cerr)
 		}
