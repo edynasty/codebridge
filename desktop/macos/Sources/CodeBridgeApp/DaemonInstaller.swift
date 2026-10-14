@@ -183,8 +183,44 @@ final class DaemonInstaller {
             if wasLoaded { try launchctl(["bootout", "gui/\(getuid())/\(label)"]) }
             try launchctl(["bootstrap", "gui/\(getuid())", plistURL.path])
             try launchctl(["kickstart", "-k", "gui/\(getuid())/\(label)"])
-            let info = try DaemonLaunchctl.inspect(label: label)
-            guard let pid = info.pid, pid > 0 else { throw DaemonInstallerError.daemonNotRunning }
+            // A launchd PID alone is not readiness: an immediately exiting signed
+            // payload can briefly have a PID and still leave a dead installed job.
+            let deadline = ProcessInfo.processInfo.systemUptime + 15
+            let team = Bundle.main.object(forInfoDictionaryKey: "CodeBridgeExpectedTeamIdentifier") as? String
+            var healthy = false
+            while ProcessInfo.processInfo.systemUptime < deadline {
+                let remaining = deadline - ProcessInfo.processInfo.systemUptime
+                let client = HostIPCClient(configuration: .init(
+                    socketPath: supportDirectory.appendingPathComponent("run/hostipc.sock").path,
+                    role: HostIPCRole.diagnostics,
+                    capabilities: ["host"],
+                    expectedDaemon: ExpectedPeerSignature(
+                        signingIdentifier: Self.daemonSigningIdentifier, teamIdentifier: team
+                    ),
+                    allowUnverifiedPeer: false,
+                    timeout: min(1, remaining / 3)
+                ))
+                do {
+                    let before = try DaemonLaunchctl.inspect(label: label)
+                    try client.connect()
+                    let health = try client.health()
+                    let after = try DaemonLaunchctl.inspect(label: label)
+                    if let pid = before.pid, pid > 0, after.pid == pid,
+                       health["pid"]?.intValue == Int(pid),
+                       health["status"]?.stringValue == "ok",
+                       health["computer_tcc"]?["safe"]?.boolValue == true {
+                        healthy = true
+                    }
+                } catch {
+                    // Startup may not have opened its listener yet. Retry only
+                    // within this transaction's bounded readiness window.
+                }
+                client.close()
+                if healthy { break }
+                let delay = min(0.1, deadline - ProcessInfo.processInfo.systemUptime)
+                if delay > 0 { Thread.sleep(forTimeInterval: delay) }
+            }
+            guard healthy else { throw DaemonInstallerError.daemonNotRunning }
             return try verifySignature(at: daemonURL)
         } catch {
             guard swapped else { throw error }

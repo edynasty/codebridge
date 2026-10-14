@@ -1,0 +1,1010 @@
+{
+  "schema": "codebridge.v2.preproduction-isolated-release-rehearsal.v1",
+  "date": "2026-10-14",
+  "baseline_sha": "443947d4414ddf836ff78162c7e50ff8247acd0d",
+  "initial_worktree_clean": true,
+  "decision": "PRODUCTION_CUTOVER_BLOCKED; isolated rehearsal completed with two fixes",
+  "signed_cli_boundary": {
+    "source_sha": "443947d4414ddf836ff78162c7e50ff8247acd0d",
+    "same_uid": 501,
+    "positive_commands": {
+      "project_register": {
+        "ok": true,
+        "project_id": "prj_cli_boundary",
+        "roots": 1
+      },
+      "session_open": {
+        "ok": true,
+        "session_id": "ses_cli_boundary",
+        "caller_class": "remote_ai"
+      },
+      "import_v1": {
+        "ok": true,
+        "runs": 1,
+        "events": 2,
+        "caller_class": "local_ui"
+      }
+    },
+    "role_denials": [
+      {
+        "role": "diagnostics",
+        "command": "project_register",
+        "exit": 1,
+        "error": "handshake: role=diagnostics class=local_mcp signature_verified=false protocol=1.1 daemon=443947d4414ddf836ff78162c7e50ff8247acd0d\nctl call runtime.command: role_forbidden (-32011): role \"diagnostics\" may not call runtime.command"
+      },
+      {
+        "role": "diagnostics",
+        "command": "session_open",
+        "exit": 1,
+        "error": "handshake: role=diagnostics class=local_mcp signature_verified=false protocol=1.1 daemon=443947d4414ddf836ff78162c7e50ff8247acd0d\nctl call runtime.command: role_forbidden (-32011): role \"diagnostics\" may not call runtime.command"
+      },
+      {
+        "role": "diagnostics",
+        "command": "import_v1",
+        "exit": 1,
+        "error": "handshake: role=diagnostics class=local_mcp signature_verified=false protocol=1.1 daemon=443947d4414ddf836ff78162c7e50ff8247acd0d\nctl call runtime.command: role_forbidden (-32011): role \"diagnostics\" may not call runtime.command"
+      },
+      {
+        "role": "harness",
+        "command": "project_register",
+        "exit": 1,
+        "error": "handshake: role=harness class=local_mcp signature_verified=false protocol=1.1 daemon=443947d4414ddf836ff78162c7e50ff8247acd0d\nctl call runtime.command: role_forbidden (-32011): role \"harness\" may not call runtime.command"
+      },
+      {
+        "role": "harness",
+        "command": "session_open",
+        "exit": 1,
+        "error": "handshake: role=harness class=local_mcp signature_verified=false protocol=1.1 daemon=443947d4414ddf836ff78162c7e50ff8247acd0d\nctl call runtime.command: role_forbidden (-32011): role \"harness\" may not call runtime.command"
+      },
+      {
+        "role": "harness",
+        "command": "import_v1",
+        "exit": 1,
+        "error": "handshake: role=harness class=local_mcp signature_verified=false protocol=1.1 daemon=443947d4414ddf836ff78162c7e50ff8247acd0d\nctl call runtime.command: role_forbidden (-32011): role \"harness\" may not call runtime.command"
+      },
+      {
+        "role": "app",
+        "command": "project_register",
+        "exit": 1,
+        "error": "codebridged ctl: connect /private/tmp/cb-release-n49frpgq/run/h.sock: app_signature_invalid (-32010): peer is not authorized: app_signature_invalid"
+      },
+      {
+        "role": "app",
+        "command": "session_open",
+        "exit": 1,
+        "error": "codebridged ctl: connect /private/tmp/cb-release-n49frpgq/run/h.sock: app_signature_invalid (-32010): peer is not authorized: app_signature_invalid"
+      },
+      {
+        "role": "app",
+        "command": "import_v1",
+        "exit": 1,
+        "error": "codebridged ctl: connect /private/tmp/cb-release-n49frpgq/run/h.sock: app_signature_invalid (-32010): peer is not authorized: app_signature_invalid"
+      }
+    ],
+    "source_v1_unchanged": true,
+    "historical_running_import": "interrupted; PID=0; no ProviderSession",
+    "grant_count": 0,
+    "project_reconfigure_and_session_owner_change": "refused",
+    "unsupported_permission_grant": "refused",
+    "production_connected": false,
+    "computer_capture_or_input": false,
+    "cleanup": {
+      "unique_job_absent": true,
+      "isolated_pid": 7753,
+      "socket_present_after_bootout": false,
+      "tunnel_disabled": true
+    }
+  },
+  "baseline_local_package": {
+    "entries": [
+      {
+        "path": "Contents/Info.plist",
+        "sha256": "e9dac97e77c886e279f45f7cfe4e675f3df02a708326f405ff6f82f443653bf3",
+        "size": 1492
+      },
+      {
+        "path": "Contents/_CodeSignature/CodeResources",
+        "sha256": "98ce2522624a00e1b2a115c3fa2a8f37d8839187c5a9421ead5a430413c502c4",
+        "size": 2863
+      },
+      {
+        "path": "Contents/MacOS/codebridge-probe",
+        "sha256": "072471fa6590609bc9e5a5e49e5fcdf0474c94b56693335c7e5529d55c8d20b8",
+        "size": 2438032
+      },
+      {
+        "path": "Contents/MacOS/CodeBridge",
+        "sha256": "6e1a48057cb2123663cdc5701424828ea732bab5764ae04e1dfc1e2be482a4d2",
+        "size": 3007600
+      },
+      {
+        "path": "Contents/Resources/DaemonPayload/codebridged",
+        "sha256": "3cc975fa8aff35b376089fc69cf1380f5cb9d7263ffa2803ee370544b7734d34",
+        "size": 22833696
+      }
+    ],
+    "strict_deep_requirement": "PASS: Apple anchor + identifier + Team HXAV5ALQQG",
+    "hardened_runtime": true,
+    "timestamp": "none; local Apple Development qualification only",
+    "existing_script_failure": "A timestamp was expected but was not found",
+    "previous_final_artifacts_unavailable": true,
+    "retained_repo_app_sha256": "d1adad95fc39d2ca292ed210d0defb81634d7ae78476773efb05a2c0c2711886",
+    "retained_repo_app_has_daemon_payload": false,
+    "dmg_or_pkg_found": false,
+    "clean_swift_metadata_foreign_source_matches": 0
+  },
+  "installer": {
+    "schema": "codebridge.installer-isolated-rehearsal.v1",
+    "source_baseline": "443947d4414ddf836ff78162c7e50ff8247acd0d",
+    "original_installer_sha256": "5b15363c0a82900b18c41b101442e538babc8f919d05bfa60c63ac4434e7c141",
+    "fixed_installer_sha256": "34ba2c9f473079a544e32e449b32d1d9a00ab1f5e7960e77bee9e076cf199f5e",
+    "temporary_harness_installer_sha256": "14800820735063caf6e500f976a1ede994a38d3c787bba906b41fb58548fb8a7",
+    "harness_executable_sha256": "6ea8244d30a34aac5b9d6d8045b24b76ab2382f51b4a859d56d2639fe7ba451d",
+    "candidate_payload_sha256": "3cc975fa8aff35b376089fc69cf1380f5cb9d7263ffa2803ee370544b7734d34",
+    "candidate_payload_path": "/private/tmp/cb-release-n49frpgq/package/CodeBridge.app/Contents/Resources/DaemonPayload/codebridged",
+    "harness_is_not_final_app": true,
+    "temporary_isolation_deviation": "        // Rehearsal-only confinement; transaction/signature implementation is unchanged.\n        let privateHome = ProcessInfo.processInfo.environment[\"REHEARSAL_HOME\"]!\n        environment[\"HOME\"] = privateHome\n        environment[\"CODEBRIDGE_DISABLE_TUNNEL\"] = \"1\"\n        environment[\"CODEBRIDGE_RUNTIME_DB\"] = supportDirectory.appendingPathComponent(\"runtime.db\").path\n        environment[\"CODEBRIDGE_MCP_SOCKET\"] = supportDirectory.appendingPathComponent(\"run/mcp.sock\").path\n        environment[\"CODEBRIDGE_HOSTIPC_SOCKET\"] = supportDirectory.appendingPathComponent(\"run/hostipc.sock\").path\n        environment[\"CODEBRIDGE_TUNNEL_TOKEN_FILE\"] = supportDirectory.appendingPathComponent(\"run/tunnel-token\").path\n        environment[\"CODEBRIDGE_TUNNEL_CONTROL_PLANE_TUNNEL_ID\"] = \"\"\n        environment[\"CODEBRIDGE_TUNNEL_CONTROL_PLANE_API_KEY_FILE\"] = \"\"\n        environment[\"CODEBRIDGE_TUNNEL_BINARY\"] = \"\"\n        environment[\"CODEBRIDGE_PHASE0_DEBUG\"] = \"0\"\n        environment[\"CODEBRIDGE_PHASE0_PROBE\"] = \"\"\n        environment[\"CODEBRIDGE_PHASE0_HARNESS\"] = \"\"\n        environment[\"CODEBRIDGE_BROWSER_BINARY\"] = \"\"\n",
+    "source_fix": "Bounded existing signed HostIPC diagnostics host.health; matching launchd PID before/after, status ok and Computer TCC safe required before commit. Immediate-exit signed payload rejected after prior false-success reproduction.",
+    "before_fix": "Immediate-exit correctly Apple-signed daemon accepted INSTALL_OK; 1 second later PID=0, no rollback. Signed dylib was likewise falsely accepted, illustrative only.",
+    "loaded_restore": {
+      "binary_equal": true,
+      "plist_equal": true
+    },
+    "unloaded_restore": {
+      "binary_equal": true,
+      "plist_equal": true
+    },
+    "fresh_restore": {
+      "binary_absent": true,
+      "plist_absent": true,
+      "stage_absent": true
+    },
+    "positive_update": "Exact signed candidate installed and replaced through real atomic transaction; installed daemon reached IPC health before success; update used identical signed release payload (not a new product version).",
+    "negative_signatures": {
+      "unsigned": -67062,
+      "adhoc": -67050,
+      "wrong_identifier": -67050,
+      "tampered": -67061
+    },
+    "limitations": [
+      "Rollback restores binary/plist and original loaded/unloaded state, not runtime.db or schema. Forward migration compatibility must be evaluated separately.",
+      "Rollback bootstraps old loaded job but does not wait for old daemon IPC readiness; new installer startup check cannot guarantee rollback compatibility with older schema.",
+      "Installer generates its own flags/environment, replacing preexisting plist contents on successful update; no preservation of arbitrary operator overrides promised.",
+      "Private harness plist adds confined HOME, disable-tunnel and private paths; unchanged production installer does not provide that private runtime environment.",
+      "Original final c3fbab/853002 artifacts unavailable; new candidate exact HEAD Apple Development local no-timestamp artifact differs from prior final hashes."
+    ],
+    "cleanup": {
+      "unique_label": "com.codebridge.rehearsal.installer.cb-installer-9mal7izt",
+      "job_unloaded": true,
+      "installed_binary_removed": true,
+      "installed_plist_removed": true,
+      "staging_removed": true,
+      "private_root_removed": true
+    },
+    "commands_results": [
+      {
+        "command": [
+          "/usr/bin/clang",
+          "/tmp/cb-installer-9mal7izt/exit.c",
+          "-o",
+          "/tmp/cb-installer-9mal7izt/failure"
+        ],
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/usr/bin/codesign",
+          "--force",
+          "--options",
+          "runtime",
+          "--sign",
+          "B1DB75FAC36735E9BE6B1D0FA7A96BB60FD79649",
+          "--identifier",
+          "com.codebridge.daemon",
+          "/tmp/cb-installer-9mal7izt/failure"
+        ],
+        "exit": 0,
+        "stdout": "",
+        "stderr": "/tmp/cb-installer-9mal7izt/failure: replacing existing signature\n"
+      },
+      {
+        "command": [
+          "/usr/bin/codesign",
+          "--force",
+          "--options",
+          "runtime",
+          "--sign",
+          "B1DB75FAC36735E9BE6B1D0FA7A96BB60FD79649",
+          "--identifier",
+          "com.codebridge.notdaemon",
+          "/tmp/cb-installer-9mal7izt/wrong-id"
+        ],
+        "exit": 0,
+        "stdout": "",
+        "stderr": "/tmp/cb-installer-9mal7izt/wrong-id: replacing existing signature\n"
+      },
+      {
+        "command": [
+          "/usr/bin/codesign",
+          "--force",
+          "--sign",
+          "-",
+          "--identifier",
+          "com.codebridge.daemon",
+          "/tmp/cb-installer-9mal7izt/adhoc"
+        ],
+        "exit": 0,
+        "stdout": "",
+        "stderr": "/tmp/cb-installer-9mal7izt/adhoc: replacing existing signature\n"
+      },
+      {
+        "command": [
+          "/usr/bin/codesign",
+          "--remove-signature",
+          "/tmp/cb-installer-9mal7izt/unsigned"
+        ],
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "verify",
+          "/tmp/cb-installer-9mal7izt/failure"
+        ],
+        "exit": 0,
+        "stdout": "VERIFY_OK 7c58b99635d40f1032f7ff5648f2f40e482057e3\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "verify",
+          "/tmp/cb-installer-9mal7izt/wrong-id"
+        ],
+        "exit": 1,
+        "stdout": "ERROR signature verification failed: SecCodeCheckValidity osStatus -67050 for /tmp/cb-installer-9mal7izt/wrong-id\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "verify",
+          "/tmp/cb-installer-9mal7izt/adhoc"
+        ],
+        "exit": 1,
+        "stdout": "ERROR signature verification failed: SecCodeCheckValidity osStatus -67050 for /tmp/cb-installer-9mal7izt/adhoc\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "verify",
+          "/tmp/cb-installer-9mal7izt/unsigned"
+        ],
+        "exit": 1,
+        "stdout": "ERROR signature verification failed: SecCodeCheckValidity osStatus -67062 for /tmp/cb-installer-9mal7izt/unsigned\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "verify",
+          "/tmp/cb-installer-9mal7izt/tampered"
+        ],
+        "exit": 1,
+        "stdout": "ERROR signature verification failed: SecCodeCheckValidity osStatus -67061 for /tmp/cb-installer-9mal7izt/tampered\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/usr/bin/codesign",
+          "--force",
+          "--options",
+          "runtime",
+          "--sign",
+          "B1DB75FAC36735E9BE6B1D0FA7A96BB60FD79649",
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app"
+        ],
+        "exit": 0,
+        "stdout": "",
+        "stderr": "/tmp/cb-installer-9mal7izt/InstallerHarness.app: replacing existing signature\n"
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "install"
+        ],
+        "exit": 0,
+        "stdout": "/tmp/cb-installer-9mal7izt/support/.install-staging/com.codebridge.rehearsal.installer.cb-installer-9mal7izt.plist: OK\nINSTALL_OK 7c58b99635d40f1032f7ff5648f2f40e482057e3\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "inspect"
+        ],
+        "exit": 0,
+        "stdout": "JOB 0 active /tmp/cb-installer-9mal7izt/support/bin/codebridged\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "uninstall"
+        ],
+        "exit": 0,
+        "stdout": "UNINSTALL_OK\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/usr/bin/clang",
+          "-dynamiclib",
+          "/tmp/cb-installer-9mal7izt/exit.c",
+          "-o",
+          "/tmp/cb-installer-9mal7izt/unlaunchable"
+        ],
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/usr/bin/codesign",
+          "--force",
+          "--options",
+          "runtime",
+          "--sign",
+          "B1DB75FAC36735E9BE6B1D0FA7A96BB60FD79649",
+          "--identifier",
+          "com.codebridge.daemon",
+          "/tmp/cb-installer-9mal7izt/unlaunchable"
+        ],
+        "exit": 0,
+        "stdout": "",
+        "stderr": "/tmp/cb-installer-9mal7izt/unlaunchable: replacing existing signature\n"
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "verify",
+          "/tmp/cb-installer-9mal7izt/unlaunchable"
+        ],
+        "exit": 0,
+        "stdout": "VERIFY_OK 91b623378f873809106afc8e8b25c417c413d29f\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/usr/bin/codesign",
+          "--force",
+          "--options",
+          "runtime",
+          "--sign",
+          "B1DB75FAC36735E9BE6B1D0FA7A96BB60FD79649",
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app"
+        ],
+        "exit": 0,
+        "stdout": "",
+        "stderr": "/tmp/cb-installer-9mal7izt/InstallerHarness.app: replacing existing signature\n"
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "install"
+        ],
+        "exit": 0,
+        "stdout": "/tmp/cb-installer-9mal7izt/support/.install-staging/com.codebridge.rehearsal.installer.cb-installer-9mal7izt.plist: OK\nINSTALL_OK 91b623378f873809106afc8e8b25c417c413d29f\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "inspect"
+        ],
+        "exit": 0,
+        "stdout": "JOB 0 active /tmp/cb-installer-9mal7izt/support/bin/codebridged\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "uninstall"
+        ],
+        "exit": 0,
+        "stdout": "UNINSTALL_OK\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/usr/bin/codesign",
+          "--force",
+          "--options",
+          "runtime",
+          "--timestamp=none",
+          "--sign",
+          "B1DB75FAC36735E9BE6B1D0FA7A96BB60FD79649",
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app"
+        ],
+        "exit": 0,
+        "stdout": "",
+        "stderr": "/tmp/cb-installer-9mal7izt/InstallerHarness.app: replacing existing signature\n"
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "verify",
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/Resources/DaemonPayload/codebridged"
+        ],
+        "exit": 0,
+        "stdout": "VERIFY_OK e8c73c79b92edc02f57c685238899018e5e6d494\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "install"
+        ],
+        "exit": 0,
+        "stdout": "/tmp/cb-installer-9mal7izt/support/.install-staging/com.codebridge.rehearsal.installer.cb-installer-9mal7izt.plist: OK\nINSTALL_OK e8c73c79b92edc02f57c685238899018e5e6d494\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "inspect"
+        ],
+        "exit": 0,
+        "stdout": "JOB 7879 active /tmp/cb-installer-9mal7izt/support/bin/codebridged\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "install"
+        ],
+        "exit": 0,
+        "stdout": "/tmp/cb-installer-9mal7izt/support/.install-staging/com.codebridge.rehearsal.installer.cb-installer-9mal7izt.plist: OK\nINSTALL_OK e8c73c79b92edc02f57c685238899018e5e6d494\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "inspect"
+        ],
+        "exit": 0,
+        "stdout": "JOB 7953 active /tmp/cb-installer-9mal7izt/support/bin/codebridged\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/usr/bin/swiftc",
+          "-I",
+          "/tmp/cb-installer-9mal7izt",
+          "-L",
+          "/tmp/cb-installer-9mal7izt",
+          "-lCodeBridgeIPC",
+          "-Xlinker",
+          "-rpath",
+          "-Xlinker",
+          "/tmp/cb-installer-9mal7izt",
+          "/tmp/cb-installer-9mal7izt/src/DaemonInstaller.swift",
+          "/tmp/cb-installer-9mal7izt/src/main.swift",
+          "-o",
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness"
+        ],
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/usr/bin/codesign",
+          "--force",
+          "--options",
+          "runtime",
+          "--timestamp=none",
+          "--sign",
+          "B1DB75FAC36735E9BE6B1D0FA7A96BB60FD79649",
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app"
+        ],
+        "exit": 0,
+        "stdout": "",
+        "stderr": "/tmp/cb-installer-9mal7izt/InstallerHarness.app: replacing existing signature\n"
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "install"
+        ],
+        "exit": 0,
+        "stdout": "/tmp/cb-installer-9mal7izt/support/.install-staging/com.codebridge.rehearsal.installer.cb-installer-9mal7izt.plist: OK\nINSTALL_OK e8c73c79b92edc02f57c685238899018e5e6d494\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "inspect"
+        ],
+        "exit": 0,
+        "stdout": "JOB 8839 active /tmp/cb-installer-9mal7izt/support/bin/codebridged\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/usr/bin/codesign",
+          "--force",
+          "--options",
+          "runtime",
+          "--timestamp=none",
+          "--sign",
+          "B1DB75FAC36735E9BE6B1D0FA7A96BB60FD79649",
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app"
+        ],
+        "exit": 0,
+        "stdout": "",
+        "stderr": "/tmp/cb-installer-9mal7izt/InstallerHarness.app: replacing existing signature\n"
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "install"
+        ],
+        "exit": 1,
+        "stdout": "/tmp/cb-installer-9mal7izt/support/.install-staging/com.codebridge.rehearsal.installer.cb-installer-9mal7izt.plist: OK\nERROR daemon is not running after bootstrap\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "inspect"
+        ],
+        "exit": 0,
+        "stdout": "JOB 9217 active /tmp/cb-installer-9mal7izt/support/bin/codebridged\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/bin/launchctl",
+          "bootout",
+          "gui/501/com.codebridge.rehearsal.installer.cb-installer-9mal7izt"
+        ],
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "install"
+        ],
+        "exit": 1,
+        "stdout": "/tmp/cb-installer-9mal7izt/support/.install-staging/com.codebridge.rehearsal.installer.cb-installer-9mal7izt.plist: OK\nERROR daemon is not running after bootstrap\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "inspect"
+        ],
+        "exit": 1,
+        "stdout": "ERROR launchctl print failed (exit 113): job not found\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "uninstall"
+        ],
+        "exit": 0,
+        "stdout": "UNINSTALL_OK\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "install"
+        ],
+        "exit": 1,
+        "stdout": "/tmp/cb-installer-9mal7izt/support/.install-staging/com.codebridge.rehearsal.installer.cb-installer-9mal7izt.plist: OK\nERROR daemon is not running after bootstrap\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "inspect"
+        ],
+        "exit": 1,
+        "stdout": "ERROR launchctl print failed (exit 113): job not found\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/usr/bin/codesign",
+          "--force",
+          "--options",
+          "runtime",
+          "--timestamp=none",
+          "--sign",
+          "B1DB75FAC36735E9BE6B1D0FA7A96BB60FD79649",
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app"
+        ],
+        "exit": 0,
+        "stdout": "",
+        "stderr": "/tmp/cb-installer-9mal7izt/InstallerHarness.app: replacing existing signature\n"
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "install"
+        ],
+        "exit": 0,
+        "stdout": "/tmp/cb-installer-9mal7izt/support/.install-staging/com.codebridge.rehearsal.installer.cb-installer-9mal7izt.plist: OK\nINSTALL_OK e8c73c79b92edc02f57c685238899018e5e6d494\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "install"
+        ],
+        "exit": 0,
+        "stdout": "/tmp/cb-installer-9mal7izt/support/.install-staging/com.codebridge.rehearsal.installer.cb-installer-9mal7izt.plist: OK\nINSTALL_OK e8c73c79b92edc02f57c685238899018e5e6d494\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "inspect"
+        ],
+        "exit": 0,
+        "stdout": "JOB 11618 active /tmp/cb-installer-9mal7izt/support/bin/codebridged\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/bin/ps",
+          "-p",
+          "11618",
+          "-o",
+          "pid=,ppid=,command="
+        ],
+        "exit": 0,
+        "stdout": "11618     1 /tmp/cb-installer-9mal7izt/support/bin/codebridged run -data-dir /tmp/cb-installer-9mal7izt/support -run-dir /tmp/cb-installer-9mal7izt/support/run -log /tmp/cb-installer-9mal7izt/support/logs/daemon.log\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "uninstall"
+        ],
+        "exit": 0,
+        "stdout": "UNINSTALL_OK\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "/tmp/cb-installer-9mal7izt/InstallerHarness.app/Contents/MacOS/InstallerHarness",
+          "inspect"
+        ],
+        "exit": 1,
+        "stdout": "ERROR launchctl print failed (exit 113): job not found\n",
+        "stderr": ""
+      }
+    ],
+    "sanitized_daemon_log": "time=2026-10-14T13:58:58.183+08:00 level=INFO msg=\"runtime store opened\" path=/tmp/cb-installer-9mal7izt/support/runtime.db schema_version=6\ntime=2026-10-14T13:58:58.273+08:00 level=INFO msg=\"hostipc listening\" socket=/tmp/cb-installer-9mal7izt/support/run/hostipc.sock protocol=1.1 uid=501\ntime=2026-10-14T13:58:58.273+08:00 level=INFO msg=\"mcp ingress listening\" transport=streamable-http+unix socket=/tmp/cb-installer-9mal7izt/support/run/mcp.sock tunnel_token_env=CODEBRIDGE_TUNNEL_TOKEN token_file=/tmp/cb-installer-9mal7izt/support/run/tunnel-token\ntime=2026-10-14T13:58:58.273+08:00 level=INFO msg=\"tunnel supervisor disabled\"\ntime=2026-10-14T13:58:58.273+08:00 level=INFO msg=\"codebridged ready\" version=443947d4414ddf836ff78162c7e50ff8247acd0d pid=7879 data_dir=/tmp/cb-installer-9mal7izt/support run_dir=/tmp/cb-installer-9mal7izt/support/run mcp_socket=/tmp/cb-installer-9mal7izt/support/run/mcp.sock host_socket=/tmp/cb-installer-9mal7izt/support/run/hostipc.sock protocol=1.1 tcp_listeners=0 store_wired=true app_signing_configured=true probe_enabled=false\ntime=2026-10-14T13:58:59.514+08:00 level=INFO msg=\"codebridged shutdown requested\"\ntime=2026-10-14T13:58:59.521+08:00 level=INFO msg=\"codebridged stopped\"\ntime=2026-10-14T13:59:04.755+08:00 level=INFO msg=\"runtime store opened\" path=/tmp/cb-installer-9mal7izt/support/runtime.db schema_version=6\ntime=2026-10-14T13:59:04.942+08:00 level=INFO msg=\"hostipc listening\" socket=/tmp/cb-installer-9mal7izt/support/run/hostipc.sock protocol=1.1 uid=501\ntime=2026-10-14T13:59:04.942+08:00 level=INFO msg=\"mcp ingress listening\" transport=streamable-http+unix socket=/tmp/cb-installer-9mal7izt/support/run/mcp.sock tunnel_token_env=CODEBRIDGE_TUNNEL_TOKEN token_file=/tmp/cb-installer-9mal7izt/support/run/tunnel-token\ntime=2026-10-14T13:59:04.942+08:00 level=INFO msg=\"tunnel supervisor disabled\"\ntime=2026-10-14T13:59:04.942+08:00 level=INFO msg=\"codebridged ready\" version=443947d4414ddf836ff78162c7e50ff8247acd0d pid=7953 data_dir=/tmp/cb-installer-9mal7izt/support run_dir=/tmp/cb-installer-9mal7izt/support/run mcp_socket=/tmp/cb-installer-9mal7izt/support/run/mcp.sock host_socket=/tmp/cb-installer-9mal7izt/support/run/hostipc.sock protocol=1.1 tcp_listeners=0 store_wired=true app_signing_configured=true probe_enabled=false\ntime=2026-10-14T13:59:57.296+08:00 level=INFO msg=\"codebridged shutdown requested\"\ntime=2026-10-14T13:59:57.306+08:00 level=INFO msg=\"codebridged stopped\"\ntime=2026-10-14T14:00:02.641+08:00 level=INFO msg=\"runtime store opened\" path=/tmp/cb-installer-9mal7izt/support/runtime.db schema_version=6\ntime=2026-10-14T14:00:02.745+08:00 level=INFO msg=\"mcp ingress listening\" transport=streamable-http+unix socket=/tmp/cb-installer-9mal7izt/support/run/mcp.sock tunnel_token_env=CODEBRIDGE_TUNNEL_TOKEN token_file=/tmp/cb-installer-9mal7izt/support/run/tunnel-token\ntime=2026-10-14T14:00:02.745+08:00 level=INFO msg=\"hostipc listening\" socket=/tmp/cb-installer-9mal7izt/support/run/hostipc.sock protocol=1.1 uid=501\ntime=2026-10-14T14:00:02.745+08:00 level=INFO msg=\"tunnel supervisor disabled\"\ntime=2026-10-14T14:00:02.745+08:00 level=INFO msg=\"codebridged ready\" version=443947d4414ddf836ff78162c7e50ff8247acd0d pid=8839 data_dir=/tmp/cb-installer-9mal7izt/support run_dir=/tmp/cb-installer-9mal7izt/support/run mcp_socket=/tmp/cb-installer-9mal7izt/support/run/mcp.sock host_socket=/tmp/cb-installer-9mal7izt/support/run/hostipc.sock protocol=1.1 tcp_listeners=0 store_wired=true app_signing_configured=true probe_enabled=false\ntime=2026-10-14T14:00:02.852+08:00 level=INFO msg=\"hostipc connection accepted\" peer_uid=501 peer_pid=8791\ntime=2026-10-14T14:00:02.880+08:00 level=INFO msg=\"hostipc handshake accepted\" role=diagnostics peer_pid=8791 class=local_mcp protocol=1.1 signature_verified=false client_version=0.1.0-phase0\ntime=2026-10-14T14:00:02.993+08:00 level=INFO msg=\"hostipc connection closed\" peer_uid=501 peer_pid=8791 role=diagnostics\ntime=2026-10-14T14:00:03.881+08:00 level=INFO msg=\"codebridged shutdown requested\"\ntime=2026-10-14T14:00:03.889+08:00 level=INFO msg=\"codebridged stopped\"\ntime=2026-10-14T14:00:24.719+08:00 level=INFO msg=\"runtime store opened\" path=/tmp/cb-installer-9mal7izt/support/runtime.db schema_version=6\ntime=2026-10-14T14:00:24.792+08:00 level=INFO msg=\"hostipc listening\" socket=/tmp/cb-installer-9mal7izt/support/run/hostipc.sock protocol=1.1 uid=501\ntime=2026-10-14T14:00:24.792+08:00 level=INFO msg=\"mcp ingress listening\" transport=streamable-http+unix socket=/tmp/cb-installer-9mal7izt/support/run/mcp.sock tunnel_token_env=CODEBRIDGE_TUNNEL_TOKEN token_file=/tmp/cb-installer-9mal7izt/support/run/tunnel-token\ntime=2026-10-14T14:00:24.792+08:00 level=INFO msg=\"tunnel supervisor disabled\"\ntime=2026-10-14T14:00:24.792+08:00 level=INFO msg=\"codebridged ready\" version=443947d4414ddf836ff78162c7e50ff8247acd0d pid=9217 data_dir=/tmp/cb-installer-9mal7izt/support run_dir=/tmp/cb-installer-9mal7izt/support/run mcp_socket=/tmp/cb-installer-9mal7izt/support/run/mcp.sock host_socket=/tmp/cb-installer-9mal7izt/support/run/hostipc.sock protocol=1.1 tcp_listeners=0 store_wired=true app_signing_configured=true probe_enabled=false\ntime=2026-10-14T14:00:24.877+08:00 level=INFO msg=\"codebridged shutdown requested\"\ntime=2026-10-14T14:00:24.878+08:00 level=INFO msg=\"codebridged stopped\"\ntime=2026-10-14T14:02:09.239+08:00 level=INFO msg=\"runtime store opened\" path=/tmp/cb-installer-9mal7izt/support/runtime.db schema_version=6\ntime=2026-10-14T14:02:09.308+08:00 level=INFO msg=\"mcp ingress listening\" transport=streamable-http+unix socket=/tmp/cb-installer-9mal7izt/support/run/mcp.sock tunnel_token_env=CODEBRIDGE_TUNNEL_TOKEN token_file=/tmp/cb-installer-9mal7izt/support/run/tunnel-token\ntime=2026-10-14T14:02:09.308+08:00 level=INFO msg=\"hostipc listening\" socket=/tmp/cb-installer-9mal7izt/support/run/hostipc.sock protocol=1.1 uid=501\ntime=2026-10-14T14:02:09.308+08:00 level=INFO msg=\"tunnel supervisor disabled\"\ntime=2026-10-14T14:02:09.308+08:00 level=INFO msg=\"codebridged ready\" version=443947d4414ddf836ff78162c7e50ff8247acd0d pid=11567 data_dir=/tmp/cb-installer-9mal7izt/support run_dir=/tmp/cb-installer-9mal7izt/support/run mcp_socket=/tmp/cb-installer-9mal7izt/support/run/mcp.sock host_socket=/tmp/cb-installer-9mal7izt/support/run/hostipc.sock protocol=1.1 tcp_listeners=0 store_wired=true app_signing_configured=true probe_enabled=false\ntime=2026-10-14T14:02:09.435+08:00 level=INFO msg=\"hostipc connection accepted\" peer_uid=501 peer_pid=11484\ntime=2026-10-14T14:02:09.455+08:00 level=INFO msg=\"hostipc handshake accepted\" role=diagnostics peer_pid=11484 class=local_mcp protocol=1.1 signature_verified=false client_version=0.1.0-phase0\ntime=2026-10-14T14:02:09.585+08:00 level=INFO msg=\"hostipc connection closed\" peer_uid=501 peer_pid=11484 role=diagnostics\ntime=2026-10-14T14:02:09.798+08:00 level=INFO msg=\"codebridged shutdown requested\"\ntime=2026-10-14T14:02:09.800+08:00 level=INFO msg=\"codebridged stopped\"\ntime=2026-10-14T14:02:15.039+08:00 level=INFO msg=\"runtime store opened\" path=/tmp/cb-installer-9mal7izt/support/runtime.db schema_version=6\ntime=2026-10-14T14:02:15.138+08:00 level=INFO msg=\"mcp ingress listening\" transport=streamable-http+unix socket=/tmp/cb-installer-9mal7izt/support/run/mcp.sock tunnel_token_env=CODEBRIDGE_TUNNEL_TOKEN token_file=/tmp/cb-installer-9mal7izt/support/run/tunnel-token\ntime=2026-10-14T14:02:15.138+08:00 level=INFO msg=\"hostipc listening\" socket=/tmp/cb-installer-9mal7izt/support/run/hostipc.sock protocol=1.1 uid=501\ntime=2026-10-14T14:02:15.138+08:00 level=INFO msg=\"tunnel supervisor disabled\"\ntime=2026-10-14T14:02:15.139+08:00 level=INFO msg=\"codebridged ready\" version=443947d4414ddf836ff78162c7e50ff8247acd0d pid=11618 data_dir=/tmp/cb-installer-9mal7izt/support run_dir=/tmp/cb-installer-9mal7izt/support/run mcp_socket=/tmp/cb-installer-9mal7izt/support/run/mcp.sock host_socket=/tmp/cb-installer-9mal7izt/support/run/hostipc.sock protocol=1.1 tcp_listeners=0 store_wired=true app_signing_configured=true probe_enabled=false\ntime=2026-10-14T14:02:15.222+08:00 level=INFO msg=\"hostipc connection accepted\" peer_uid=501 peer_pid=11571\ntime=2026-10-14T14:02:15.240+08:00 level=INFO msg=\"hostipc handshake accepted\" role=diagnostics peer_pid=11571 class=local_mcp protocol=1.1 signature_verified=false client_version=0.1.0-phase0\ntime=2026-10-14T14:02:15.311+08:00 level=INFO msg=\"hostipc connection closed\" peer_uid=501 peer_pid=11571 role=diagnostics\ntime=2026-10-14T14:02:15.439+08:00 level=INFO msg=\"codebridged shutdown requested\"\ntime=2026-10-14T14:02:15.447+08:00 level=INFO msg=\"codebridged stopped\"\n"
+  },
+  "database": {
+    "snapshot_integrity": "ok",
+    "snapshot_fk_violations": 0,
+    "schema_version": 3,
+    "table_counts": {
+      "approvals": 5,
+      "artifacts": 0,
+      "browser_sessions": 1,
+      "computer_session_apps": 0,
+      "computer_session_verbs": 0,
+      "computer_sessions": 0,
+      "events": 50,
+      "grants": 0,
+      "host_instances": 9,
+      "host_state": 1,
+      "policy_rules": 0,
+      "project_roots": 0,
+      "project_sensitive_paths": 0,
+      "projects": 0,
+      "provider_sessions": 0,
+      "runs": 0,
+      "schema_version": 3,
+      "sessions": 4,
+      "sqlite_sequence": 1
+    },
+    "active_runs": 0,
+    "active_browser_sessions": 0,
+    "credential_table_present": false,
+    "profile_count": 317,
+    "profile_hashes_stable": true,
+    "wal_handling": "SQLite Connection.backup() from URI mode=ro; committed WAL included, no raw WAL/SHM copy; destination closed before execution",
+    "db_file_sha256": "7c5e026eb360ec001d1926e8990557bbcf59d81b8312cca203de0b1dabb72e69",
+    "logical_v3_sha256": "cf22bbb77941cf527dce090392aa22c3fe8b2a6ff82a5235e2fbbc4185adf37a",
+    "production_binary_sha256": "534b43710c6bdb0d0a6aa434c0aaa5abe23bc2d03fba0d9a2e04d5ef6bfb03a4",
+    "production_launchagent_sha256": "cc85633dbfc61f4c4be9260cc14b2ae5c18cef3e2e461c16050db9dc3f52fbb2",
+    "production_daemon_pid": 47617,
+    "old_signed_team": "HXAV5ALQQG",
+    "old_signed_identifier": "com.codebridge.daemon",
+    "old_before_startup": "ready schema_version=3 tunnel disabled; private launchd label booted and unloaded",
+    "profile_snapshot_consistency": "317 files hashes equal before/after copy and copied files; no process argv references root; not an atomic transaction across DB/profile/config/binary",
+    "artifacts_count": 0,
+    "raw_configuration": "raw production LaunchAgent plist held privately, never executed; no production API-key/token file copied",
+    "exact_vs_execution": "exact readonly SQLite backup kept immutable; execution uses byte-identical DB plus relocated DataDir/HOME/socket paths, profile copy; original profile_path in DB retained until migration drops it",
+    "wal_evidence": {
+      "main_only_events": 49,
+      "live_readonly_events": 50,
+      "backup_events": 50
+    },
+    "migration_only": {
+      "ledger_max": 6,
+      "integrity": "ok",
+      "fk_violations": 0,
+      "pre_migration_backup_exact_logical_v3": true,
+      "profile_lifecycle": "deleting",
+      "host_reporting": 0,
+      "events": 50,
+      "no_daemon_recovery_invoked": true
+    },
+    "original_head_reproduction": {
+      "candidate_hash": "3cc975fa8aff35b376089fc69cf1380f5cb9d7263ffa2803ee370544b7734d34",
+      "ready": true,
+      "schema_version": 6,
+      "defect": "copied legacy directory deleted, but profile.deleted durable transition rejected bws_ identifier; profile stays deleting",
+      "production_profile_retained": true
+    },
+    "restoration": {
+      "unloaded_exact_logical_v3": true,
+      "profile_files_exact": true,
+      "old_signed_startup": "ready schema_version=3 tunnel disabled",
+      "old_launchd_loaded_then_unloaded": true,
+      "raw_launchagent_config_exact_hash": true,
+      "old_signed_binary_exact_hash": true
+    },
+    "production_associated_unchanged": true,
+    "source_wal_metadata": {
+      "main_size": 204800,
+      "wal_size": 16512,
+      "shm_size": 32768,
+      "main_only_event_count": 49,
+      "wal_consistent_backup_event_count": 50
+    },
+    "fixed_candidate": {
+      "sha256": "4ab981e93a4169236aed31cc9f32bba1c24cc79d5e1464775a84e7a09c1b54d1",
+      "version": "443947d-db-retirement-fix",
+      "ready": true,
+      "durable_state": {
+        "schema_version": 6,
+        "integrity": [
+          [
+            "ok"
+          ]
+        ],
+        "fk_violations": [],
+        "profile_lifecycle": [
+          [
+            "deleted"
+          ]
+        ],
+        "host_reporting_journal": [
+          [
+            0,
+            52
+          ]
+        ],
+        "new_event_kinds": [
+          [
+            "browser.profile.deleted"
+          ],
+          [
+            "computer.state.recovered"
+          ]
+        ],
+        "events": 52,
+        "credentials": 0,
+        "runs": 0,
+        "approvals": [
+          [
+            "expired",
+            5
+          ]
+        ]
+      },
+      "profile_directory_removed": true,
+      "deletion_durable_after_stop": true,
+      "migration_backup_exact_v3": true
+    },
+    "status": "complete",
+    "source_defect": {
+      "files": [
+        "internal/runtime/browser_profile_ops.go",
+        "internal/runtime/migrate_v4_test.go"
+      ],
+      "regression_test": "TestMigratedLegacyProfileRetirementCompletes",
+      "tests_run": false,
+      "fix": "Lifecycle updates an existing row; migrated legacy ephemeral IDs are retirement-only, cannot be created or made ready."
+    },
+    "recovery_before_after": {
+      "migration_only": {
+        "events": 50,
+        "profile": "deleting",
+        "host_reporting": 0
+      },
+      "normal_startup": {
+        "events": 52,
+        "profile": "deleted",
+        "host_reporting": 0,
+        "journal_pos": 52,
+        "new_events": [
+          "browser.profile.deleted",
+          "computer.state.recovered"
+        ]
+      },
+      "actual_active_records": {
+        "runs": 0,
+        "browser": 0,
+        "credentials": 0
+      },
+      "coverage_boundary": "No active-run or active-browser interruption asserted from this real dataset because none exist."
+    },
+    "commands": [
+      "sqlite3.connect(source.as_uri()+\"?mode=ro\", uri=True).backup(destination_connection)",
+      "readonly immutable main DB query events count=49 versus WAL-aware backup events count=50",
+      "go run <disposable repository-local main.go calling internal/runtime.Open/Close> <private migration-only runtime.db>",
+      "codesign --verify --strict <private signed daemon copy>",
+      "launchctl bootstrap gui/501 <unique isolated plist>",
+      "isolated plist ProgramArguments: /usr/bin/env -i HOME=<private-home> PATH=/usr/bin:/bin:/usr/sbin:/sbin <signed-daemon> run -data-dir=<private-data> -run-dir=<private-run> -runtime-db=<private-db> -mcp-socket=<private-socket> -host-socket=<private-socket> -tunnel-health-socket=<private-socket> -tunnel-token-file=<private-token> -log=<private-log> -tunnel=false -tunnel-control-plane-tunnel-id= -tunnel-control-plane-api-key-file=",
+      "launchctl bootout gui/501/<unique-isolated-label>",
+      "remove private DB/WAL/SHM and copy exact retained v3 database plus profile snapshot; restore raw private plist and old signed binary; start old binary with relocated isolated flags",
+      "PRAGMA integrity_check; PRAGMA foreign_key_check; SELECT max(version) FROM schema_version"
+    ],
+    "logs": {
+      "candidate": "time=2026-10-14T13:58:40.256+08:00 level=INFO msg=\"runtime store opened\" path=<private-scratch>/execution/runtime.db schema_version=6\ntime=2026-10-14T13:58:40.382+08:00 level=ERROR msg=\"browser profile deleted transition failed\" profile_id=bws_631b23cf71d06588fd28393e error=\"runtime: identifier \\\"bws_631b23cf71d06588fd28393e\\\" must start with \\\"bpr_\\\"\"\ntime=2026-10-14T13:58:40.388+08:00 level=INFO msg=\"mcp ingress listening\" transport=streamable-http+unix socket=<private-run>/mcp.sock tunnel_token_env=CODEBRIDGE_TUNNEL_TOKEN token_file=<private-run>/tunnel-token\ntime=2026-10-14T13:58:40.388+08:00 level=INFO msg=\"hostipc listening\" socket=<private-run>/hostipc.sock protocol=1.1 uid=501\ntime=2026-10-14T13:58:40.389+08:00 level=INFO msg=\"tunnel supervisor disabled\"\ntime=2026-10-14T13:58:40.389+08:00 level=INFO msg=\"codebridged ready\" version=443947d4414ddf836ff78162c7e50ff8247acd0d pid=7572 data_dir=<private-scratch>/execution run_dir=<private-run> mcp_socket=<private-run>/mcp.sock host_socket=<private-run>/hostipc.sock protocol=1.1 tcp_listeners=0 store_wired=true app_signing_configured=false probe_enabled=false\ntime=2026-10-14T13:58:40.389+08:00 level=WARN msg=\"app role refused: no signing identity configured; pass -app-team-id and -app-bundle-id\" reason=signing_identity_not_configured bypass=none\ntime=2026-10-14T14:00:02.398+08:00 level=INFO msg=\"codebridged shutdown requested\"\ntime=2026-10-14T14:00:02.401+08:00 level=INFO msg=\"codebridged stopped\"\n",
+      "fixed-candidate": "time=2026-10-14T14:01:23.207+08:00 level=INFO msg=\"runtime store opened\" path=<private-scratch>/execution/runtime.db schema_version=6\ntime=2026-10-14T14:01:23.379+08:00 level=INFO msg=\"mcp ingress listening\" transport=streamable-http+unix socket=<private-run>/mcp.sock tunnel_token_env=CODEBRIDGE_TUNNEL_TOKEN token_file=<private-run>/tunnel-token\ntime=2026-10-14T14:01:23.379+08:00 level=INFO msg=\"hostipc listening\" socket=<private-run>/hostipc.sock protocol=1.1 uid=501\ntime=2026-10-14T14:01:23.381+08:00 level=INFO msg=\"tunnel supervisor disabled\"\ntime=2026-10-14T14:01:23.381+08:00 level=INFO msg=\"codebridged ready\" version=443947d-db-retirement-fix pid=10938 data_dir=<private-scratch>/execution run_dir=<private-run> mcp_socket=<private-run>/mcp.sock host_socket=<private-run>/hostipc.sock protocol=1.1 tcp_listeners=0 store_wired=true app_signing_configured=false probe_enabled=false\ntime=2026-10-14T14:01:23.381+08:00 level=WARN msg=\"app role refused: no signing identity configured; pass -app-team-id and -app-bundle-id\" reason=signing_identity_not_configured bypass=none\ntime=2026-10-14T14:01:24.593+08:00 level=INFO msg=\"codebridged shutdown requested\"\ntime=2026-10-14T14:01:24.595+08:00 level=INFO msg=\"codebridged stopped\"\n",
+      "final-restored-old": "time=2026-10-14T14:01:25.013+08:00 level=INFO msg=\"runtime store opened\" path=<private-scratch>/execution/runtime.db schema_version=3\ntime=2026-10-14T14:01:25.105+08:00 level=INFO msg=\"mcp ingress listening\" transport=streamable-http+unix socket=<private-run>/mcp.sock tunnel_token_env=CODEBRIDGE_TUNNEL_TOKEN token_file=<private-run>/tunnel-token\ntime=2026-10-14T14:01:25.105+08:00 level=INFO msg=\"tunnel supervisor disabled\"\ntime=2026-10-14T14:01:25.105+08:00 level=INFO msg=\"codebridged ready\" version=dev pid=10998 data_dir=<private-scratch>/execution run_dir=<private-run> mcp_socket=<private-run>/mcp.sock host_socket=<private-run>/hostipc.sock protocol=1.1 tcp_listeners=0 store_wired=true app_signing_configured=false probe_enabled=false\ntime=2026-10-14T14:01:25.105+08:00 level=WARN msg=\"app role refused: no signing identity configured; pass -app-team-id and -app-bundle-id\" reason=signing_identity_not_configured bypass=none\ntime=2026-10-14T14:01:25.106+08:00 level=INFO msg=\"hostipc listening\" socket=<private-run>/hostipc.sock protocol=1.1 uid=501\ntime=2026-10-14T14:01:27.069+08:00 level=INFO msg=\"codebridged shutdown requested\"\ntime=2026-10-14T14:01:27.072+08:00 level=INFO msg=\"codebridged stopped\"\n"
+    },
+    "production_final": {
+      "daemon_pid_unchanged": true,
+      "binary_hash_unchanged": true,
+      "plist_hash_unchanged": true,
+      "profile_hashes_unchanged": true,
+      "tunnel_pid_unchanged": true,
+      "production_signals_sent": false,
+      "production_keychain_sweep_invoked": false,
+      "native_files_touched": false,
+      "pids": {
+        "47617": true,
+        "47633": true,
+        "76251": true,
+        "76257": true
+      },
+      "production_schema": 3,
+      "plist_config_hash_unchanged": true,
+      "native_files_grant_generation": "TunnelPlatformReadiness independent observation gen2 before/after; this slice never opened or changed Native Files grant"
+    },
+    "cleanup": {
+      "all_isolated_jobs_unloaded": true,
+      "private_db_wal_profile_config_binary_home_token_copies_removed": true,
+      "private_run_socket_token_directory_removed": true,
+      "disposable_runner_removed": true
+    }
+  },
+  "tunnel_platform": {
+    "scope": "isolated release rehearsal; handoff and read-only production readiness",
+    "source_head": "443947d4414ddf836ff78162c7e50ff8247acd0d",
+    "handoff": {
+      "command": "python3 deploy/native-files/handoff_fixture.py --binary /private/tmp/cb-handoff-release-MUgLeo/codebridged --evidence /private/tmp/cb-handoff-release-MUgLeo/handoff.json",
+      "exit_code": 0,
+      "elapsed_seconds": 5.72,
+      "binary_sha256": "3cc975fa8aff35b376089fc69cf1380f5cb9d7263ffa2803ee370544b7734d34",
+      "provenance": "byte-identical external copy of exact-HEAD App DaemonPayload supplied by Main; codesign --verify --strict succeeded; genuine Apple Development/HXAV5ALQQG/hardened runtime, timestamp=none LOCAL qualification, not a completed Developer ID distribution artifact",
+      "result": "PASS absent->absent / false->false / true->true",
+      "actual_assertions": [
+        "old daemon and simulated child gone before new client starts",
+        "same unique offline-fixture ID within each case",
+        "shared locked PID ledger observed no overlapping live clients",
+        "installed plist exact bytes/path/mode/uid/gid restored",
+        "false/true branch disabled and bootstrap refused while disabled",
+        "absent branch never wrote override; plist quarantined outside auto-load directories",
+        "original true state left unloaded; absent/false original running state restored then stopped",
+        "all owned jobs/plists/private fixture resources removed"
+      ],
+      "retained_override_labels": [
+        "com.codebridge.handoff-fixture.5600ff9b7c5b4c32a3963cb0ba52794c",
+        "com.codebridge.handoff-fixture.c000d8f46fae48e598af2a4851567086"
+      ],
+      "cleanup_caveat": "Unique launchd override rows retained exactly false/true as fixture reports; cannot safely remove one row using launchctl. No domain reset or override-store edit performed.",
+      "limitations": "Real isolated signed daemons/launchd used, but child is simulated no-network Python process. No real control-plane Tunnel, logout/reboot, ChatGPT acceptance, production-ID client, credential transfer or grant continuity claimed.",
+      "raw_sanitized_result": "Original /private/tmp/cb-handoff-release-MUgLeo/handoff.json read directly; exact case results and retained labels reproduced here before scratch cleanup",
+      "source_changes": "none; no handoff defect reproduced"
+    },
+    "main_tunnel": {
+      "snapshot_at": "2026-10-14T05:55:45.190081Z",
+      "live": true,
+      "ready": false,
+      "control_plane": {
+        "status": "ok",
+        "state": "polling",
+        "last_success": "2026-10-14T05:55:41.604084Z",
+        "consecutive_failures": 0,
+        "effective_wait_seconds": 5,
+        "deadline_seconds": 10
+      },
+      "failure_details": {
+        "harpoon": "degraded/failed catalog_failed; target_count=0 catalog_state=failed",
+        "oauth": "degraded/failed discovery_failed discovery_complete=true",
+        "mcp": "unknown/not_observed same_child_evidence_unavailable; http-streamable unsupported_transport; startup_probe succeeded"
+      },
+      "other_components": "dispatcher accepting, completed=7 failures=0; response delivery accepted HTTP200, accepted/completed=7 terminal_failures=0; queue available empty",
+      "exact_log": "2026/10/13 14:51:07 WARN OAuth discovery failed ... oauth discovery invalid metadata from http://localhost: decode protected resource metadata: invalid character 'M' looking for beginning of value",
+      "log_source": "CodeBridge/logs/daemon.stderr.log lines 8671-8683 for same current child (identity omitted); MCP session initialized CodeBridge/dev; explicit control-plane.http-proxy http://127.0.0.1:7897; direct MCP UDS route",
+      "interpretation": "Current ready=false reflects failed startup OAuth discovery and associated harpoon catalog, not current control-plane polling failure. Same as phase3-unified-daemon section 4 historical harpoon/oauth condition; differs from phase0-webrtc earlier direct-egress/timeout condition, whose no-proxy launchd fact is stale because current plist has explicit proxy arg. Historical failures must not be collapsed into one current cause.",
+      "precision": "No independent catalog error log or readiness aggregation source available in this repo. OAuth parse failure and failed catalog are directly observed; causal coupling of catalog to OAuth is INFERENCE, not separately proved.",
+      "unified_impact": "Exact-HEAD ingressHandler (internal/daemon/ingress.go:50-67) only sends /mcp to MCP transport and returns authenticated 404 for discovery. Native Files implements that behavior and currently reports OAuth not_advertised/ok, harpoon settled/ok. INFERENCE: unified upgrade should remove legacy MCP response being parsed as OAuth JSON. Not proved against real main Tunnel because production unchanged. Must retain detailed real control-plane/discovery/tool-list/remote-call release gate; daemon running or registry fingerprint alone insufficient."
+    },
+    "native_files_tunnel": {
+      "snapshot_at": "2026-10-14T05:56:01.689703Z",
+      "live": true,
+      "ready": true,
+      "control_plane": {
+        "status": "ok",
+        "state": "polling",
+        "last_success": "2026-10-14T05:55:57.396377Z",
+        "consecutive_failures": 0,
+        "effective_wait_seconds": 5,
+        "deadline_seconds": 10
+      },
+      "oauth": "ok/not_advertised metadata_not_advertised",
+      "harpoon": "ok/settled target_count=0 catalog_state=settled",
+      "mcp": "unknown/not_observed same_child_evidence_unavailable unsupported_transport; startup_probe succeeded; detailed health does not prove tools-list snapshot",
+      "dispatcher": "accepting completed=98 failures=0 timeouts=0",
+      "response_delivery": "accepted HTTP200 accepted/completed=98 terminal_failures=0; last_completed=2026-10-14T05:49:34.859921Z",
+      "read_only_local_health": "actual existing signed binary probe ingress bearer read from reference internally, health authorized remote_ai status=ok daemon_pid=76251 daemon_version=native-files-only-20261013 schema=6 Tunnel running child_pid=76257 restarts=0",
+      "grant_read_only_status": "remote_ai=true local_mcp=false grant_generation=2; no grant operation performed",
+      "limitation": "Healthy production route and prior accepted deliveries observed; no new real ChatGPT call/connector refresh performed"
+    },
+    "plugin_refresh": {
+      "actual_repo_format": "Agent Plugins schema 1.0.0 plugin.json plus Codex .codex-plugin/plugin.json, both version 2.0.0 same name dev-6ab63d167fbc819180d2386919fa3370. Packaged ./skills/ (codebridge-ops, codebridge-subagent, codebridge-write); .app.json maps existing package name to asdk_app_6ab63d167fbc819180d2386919fa3370. .mcp.json HTTP endpoint https://cb.edynasty.asia/mcp. This is existing packaged skills, not new SEP-2640 skills server.",
+      "registration_limit": "Repository identity is actual checked source; authenticated platform registration/current UI not inspected or changed. Cannot claim URL mapping equals current production Tunnel/app binding.",
+      "primary_sources": [
+        {
+          "url": "https://developers.openai.com/plugins/deploy/connect-chatgpt#refresh-metadata",
+          "observed": "After server deployment/restart open existing connection at ChatGPT Plugins, select Refresh, confirm advertised metadata changed, start new conversation, rerun affected tests. Explicitly for directly connected custom MCP servers; published plugins use continuous review."
+        },
+        {
+          "url": "https://developers.openai.com/plugins/build/mcp-server#plan-for-updates",
+          "observed": "Metadata changes require refresh custom MCP connection and rerun evaluation set. Scan Tools imports static SEP-2640 skills snapshots in drafts; resource changes require Scan Tools again, review skills and new plugin version."
+        },
+        {
+          "url": "https://developers.openai.com/plugins/deploy/submission#scan-your-latest-changes",
+          "observed": "Published hosted MCP tools are scanned daily; immediate flow is existing plugin > MCPs > connected server > Issues > Rescan, inspect result/tool availability. Eligible tool-only updates do not need ZIP or publish. Existing tool metadata retained when update held; new tools unavailable until approved. Packaged metadata/assets/skills need complete new ZIP on same plugin with version/review/publication."
+        },
+        {
+          "url": "https://developers.openai.com/plugins/deploy/submission#automatically-provide-submission-and-review-information",
+          "observed": "Current public submission rejects ZIP packages containing apps/.app.json references or lifecycle hooks. Existing MCP URL changes require support, not blind new app creation; Secure MCP Tunnel development is not sole public submission endpoint."
+        }
+      ],
+      "proposal": "After separately approved cutover: first inspect the existing registered identity and confirm Native Files binding preserved. If direct custom ChatGPT MCP, Refresh existing connection, confirm schemas, new chat and approved remote evaluation. If existing published plugin, use MCPs/Issues/Rescan for hosted tool changes and inspect Live definition/Held update; retain previously approved schemas until live. Re-upload same named complete versioned package only for packaged skills/metadata change and only through actual supported private/manual workflow: current .app.json format cannot simply be submitted to public directory. Scan Tools specifically applies to draft MCP-imported snapshots where supported; do not call it guaranteed universal current refresh button. No new app, URL replacement or SEP-2640 infrastructure necessary.",
+      "pending_approval": "Authenticated UI identity/binding inspection and real production Refresh/Rescan/Scan Tools/ZIP upload, remote new-tool discovery/UI-only enforcement and real tool calls NOT performed, unverified and pending explicit approval.",
+      "docs_section_correction": "Sections 5-6 should distinguish custom Refresh, published Rescan/daily scan, draft Scan Tools skills import; current sources do not support one universal Scan Tools path. Existing same app/identity remains intended, no public-submission migration in scope."
+    },
+    "safety": "No production process signal/restart/replacement, no production tunnel-client started, no credential content read/rendered, no external app or connector mutation, no Native Files grant change, no Keychain/TCC/global environment modification, no tests/build/lint/format by this worker, no shared evidence docs/source edits, no push."
+  },
+  "verification": {
+    "targeted_legacy_migration_regression": "PASS; runtime 0.568s",
+    "affected_go_packages": "PASS; runtime 1.906s; daemon 17.879s",
+    "swift_test": "PASS; 66 tests, 0 failures"
+  },
+  "production_writes_or_signals": false,
+  "tcc_keychain_global_environment_changed": false,
+  "push": false
+}

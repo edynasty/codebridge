@@ -236,3 +236,44 @@ func TestMigrateFreshStoreIsCurrent(t *testing.T) {
 		t.Fatal("the one-nonterminal-owner index is missing")
 	}
 }
+
+func TestMigratedLegacyProfileRetirementCompletes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "runtime.db")
+	buildV3Store(t, path)
+	s := openAt(t, path)
+	const id = "bws_aaabbbcccdddeeefffaaabbb"
+	if _, err := s.TransitionBrowserProfile(id, BrowserProfileReady, "repair"); err == nil {
+		t.Fatal("legacy profile became usable")
+	}
+	if _, err := s.CreateBrowserProfile(BrowserProfile{ID: id, Kind: BrowserProfileEphemeral}); err == nil {
+		t.Fatal("legacy ID accepted for new profile creation")
+	}
+	if _, err := s.TransitionBrowserProfile(id, BrowserProfileUnavailable, "cleanup_failed"); err != nil {
+		t.Fatalf("retain failed cleanup: %v", err)
+	}
+	if _, err := s.TransitionBrowserProfile(id, BrowserProfileDeleting, "retry"); err != nil {
+		t.Fatalf("retry cleanup: %v", err)
+	}
+	if _, err := s.TransitionBrowserProfile(id, BrowserProfileDeleted, "startup_cleanup"); err != nil {
+		t.Fatalf("complete cleanup: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = openAt(t, path)
+	profile, err := s.GetBrowserProfile(id)
+	if err != nil || profile.Lifecycle != BrowserProfileDeleted {
+		t.Fatalf("durable legacy retirement: %+v %v", profile, err)
+	}
+	var events int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = 'browser.profile.deleted'`).Scan(&events); err != nil || events != 1 {
+		t.Fatalf("deleted event count: %d %v", events, err)
+	}
+	if _, err := s.TransitionBrowserProfile(id, BrowserProfileReady, "repair"); err != nil {
+		t.Fatalf("sticky deletion: %v", err)
+	}
+	profile, err = s.GetBrowserProfile(id)
+	if err != nil || profile.Lifecycle != BrowserProfileDeleted {
+		t.Fatalf("legacy profile resurrected: %+v %v", profile, err)
+	}
+}

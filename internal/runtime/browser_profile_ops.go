@@ -147,8 +147,19 @@ func (t *Tx) putBrowserProfileLifecycle(p BrowserProfile, lifecycle BrowserProfi
 	updated := p
 	updated.Lifecycle = lifecycle
 	updated.UpdatedAt = now
-	if err := t.PutBrowserProfile(updated); err != nil {
+	if isLegacyBrowserProfileID(p.ID) {
+		// Migration creates legacy IDs only as retiring ephemeral profiles.
+		// They may finish cleanup, but must never become usable identities.
+		if p.Kind != BrowserProfileEphemeral || lifecycle == BrowserProfileReady ||
+			(p.Lifecycle != BrowserProfileDeleting && p.Lifecycle != BrowserProfileUnavailable) {
+			return fmt.Errorf("runtime: legacy browser profile %q is retirement-only", p.ID)
+		}
+	} else if err := checkID(p.ID, idBrowserProfile); err != nil {
 		return err
+	}
+	if _, err := t.tx.Exec(`UPDATE browser_profiles SET lifecycle = ?, updated_ms = ? WHERE id = ?`,
+		string(lifecycle), ms(now), p.ID); err != nil {
+		return fmt.Errorf("runtime: update browser profile lifecycle: %w", err)
 	}
 	kind := map[BrowserProfileLifecycle]string{
 		BrowserProfileDeleting:    "browser.profile.deleting",

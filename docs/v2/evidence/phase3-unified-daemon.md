@@ -197,18 +197,23 @@ version 不能刷新运行 daemon/平台缓存。本轮保持四个 Native Files
 重命名兼容 alias，新增工具靠真实刷新发现。
 
 - 先本机 initialize/tools/list；再核对 Tunnel 详细控制面/MCP probe，而非只看 ready。
-- 使用 ChatGPT developer mode 对**现有 custom MCP connection** 的 refresh/update。
-  若采用当前插件 draft submission，更新 MCP snapshot 要执行平台 **Scan Tools**；
-  本包仍是已有 packaged skills 模式，未新增 SEP-2640 skills server。
-- 重新加载同名候选 v2 插件并开新对话，检查新工具名/字段、UI-only metadata 的实际
-  host enforcement，保留真实工具调用证据。没有已确认刷新入口时，不盲目反复创建
-  app；在现有注册配置下由用户确认可用更新/重连流程。
-- 平台仍限流、缓存旧 Schema、缺新工具或 UI-only 暴露给模型：停止发布，保留旧
-  Native Files binding，不能声称 registry fingerprint 等于远程已发现。
+- 先核实**现有注册项的实际类型与绑定**，不要把仓库 `.app.json` 当成当前账户的
+  Native Files connection 映射。直接 custom MCP connection 用 **Refresh**，确认新
+  metadata 后开新对话；已发布插件用现有 MCPs → Issues → **Rescan** 检查 Live / Held
+  update，平台也有每日扫描。服务重启不保证平台缓存已刷新。
+- **Scan Tools** 是当前官方 draft MCP-imported skills snapshot 的导入/更新步骤，
+  不是所有现有 connector 通用的 Schema 刷新按钮。本仓库仍是 packaged `./skills`，
+  未新增 SEP-2640 skills server；技能/包元数据变更须按实际支持的同名插件更新流程处理。
+- 当前 public submission 不接受含 `apps/.app.json` 的 ZIP；不要把本仓库现有私有/手工
+  包直接当公开目录可提交产物。MCP URL 变更需走平台支持流程，不盲目重新创建 app。
+- Refresh / Rescan / Scan Tools / ZIP 更新以及现有 Tunnel 交接均未在真实账户执行。
+  平台限流、Held update、旧 Schema、新工具缺失或 UI-only 暴露给模型：停止发布，
+  保留旧 Native Files binding。离线 registry fingerprint 不等于远程已发现。
 
-官方依据：[Build an MCP server — Plan for updates](https://developers.openai.com/plugins/build/mcp-server#plan-for-updates)
-要求 metadata 改变后 refresh custom MCP connection 并重跑评估；同页说明 **Scan Tools**
-导入 snapshot。不是“重启 Tunnel 即强制清空 ChatGPT 缓存”的保证。
+官方依据：[Connect from ChatGPT](https://developers.openai.com/plugins/deploy/connect-chatgpt#refresh-metadata)、
+[Plan for updates](https://developers.openai.com/plugins/build/mcp-server#plan-for-updates)、
+[Submission / Rescan](https://developers.openai.com/plugins/deploy/submission#scan-your-latest-changes)。
+2026-10-14 只读核对与隔离发布证据见 §10；真实账户 UI、绑定与调用仍待批准验证。
 
 ## 6. 回滚方案（未执行）
 
@@ -335,3 +340,26 @@ Swift 66 tests、签名 build/strict verify 与真实最终 SHA smoke 均通过�
 演练仍须单独批准，并关闭已安装 App/daemon 更新回滚、旧 Native Files Tunnel 持久停用且
 零重叠、现有 ChatGPT app Scan Tools/Schema 刷新与远程调用等 exit gate。Chromium attach
 正向仍是独立 blocker；不得把 Browser 标为可用，也不得借本结论提前生产切换。
+
+## 10. 生产发布前隔离演练与两个实际缺陷修复
+
+本轮已获授权的隔离演练（不等于生产批准）完成签名 CLI 安全边界、Installer 更新/
+失败恢复、生产 v3 一致副本的 v6 migration/正常 startup recovery/恢复旧 v3、关联
+profile/config/plist/binary 核对与既有无网络 handoff fixture。
+
+签名 CLI 可由同 UID launcher 调用三个 setup 命令；现有 Runtime 合同仅要求签名
+App/capability/live peer，没有针对这些命令的 UI 手势要求。审批/credential 的显式
+手势合同不变，无权限 bypass 被证明，不扩大 Runtime 设计。
+
+真实演练修复：Installer 不再凭瞬时 PID 返回成功，改为 bounded signed Host IPC
+health；迁移出的 legacy `bws_` ephemeral profile 可以完成 durable retirement，
+不能新建或变 ready。实际 before/after、验证及完整上线授权/停止/恢复步骤见
+[生产发布前隔离演练](phase3-release-rehearsal.md) 与
+[机器证据](phase3-release-rehearsal-20261014.json)。
+
+生产切换仍 BLOCKED：正式 timestamped release artifact、维护窗口一致快照/安装/
+配置恢复、真实既有 ID 单客户端交接、平台 Refresh/Rescan 与远程调用未执行。
+当前主 Tunnel ready=false 是已观察到的 OAuth JSON discovery/catalog 失败，当前
+control-plane polling 正常；不得复用历史 no-proxy 超时作为当前诊断。Browser 正向
+attach 等历史 gate 原样保留，不以隔离工程结果宣称相关能力已发布。
+
