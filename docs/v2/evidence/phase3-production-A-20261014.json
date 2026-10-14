@@ -1,0 +1,949 @@
+{
+  "result": "ROLLED_BACK",
+  "release_scope": "Production A only; A1 stopped, A2/A3/A4 not executed",
+  "source_head": "e2559d760cf2802dc5975993aa04ad4b0044cd34",
+  "release_source": "290d5954b9e6666b06dea518cbaa7db1cb87c86b",
+  "compiled_baseline": "01841c8a5e72614417d4f5737e7ed75dceb70909",
+  "approval": "批准执行 CodeBridge 生产 A 阶段，包含失败时的完整 A 回滚。",
+  "before": {
+    "main_pid": 47617,
+    "main_tunnel_pid": 47633,
+    "main_schema": 3,
+    "main_health": "ok",
+    "main_tunnel_ready": false,
+    "main_disabled": false,
+    "native_files": {
+      "binary_sha256": "75a144b1d812ad300b8b794436f8579db61967440fb1548ae6f1d85f66be43cc",
+      "plist_sha256": "d721a6bc036d065ea65f4fca0dd534002ddb0789ba171302a3e30a18d1c7bc94",
+      "loaded_plist_sha256": "d721a6bc036d065ea65f4fca0dd534002ddb0789ba171302a3e30a18d1c7bc94",
+      "yaml_sha256": "765605c7088d0203b628b104b214f03de172e67e6fcfbbba63da2e2b0db11af0",
+      "status": {
+        "daemon_pid": 76251,
+        "daemon_started_at": "2026-10-13T14:56:44.872135Z",
+        "grant_generation": 2,
+        "grants": {
+          "local_mcp": false,
+          "remote_ai": true
+        },
+        "closed": false,
+        "wired": true
+      },
+      "daemon_pid": 76251,
+      "child_pid": 76257
+    },
+    "main_business": {
+      "runs": 0,
+      "provider_sessions": 0,
+      "computer_sessions": 0,
+      "browser_sessions": [
+        {
+          "state": "closed",
+          "pid": 0
+        }
+      ],
+      "sessions_open": 4
+    }
+  },
+  "stop": {
+    "phase": "A1",
+    "reason": "Database handle remained after old main and Tunnel exited",
+    "holder_pid": 27962,
+    "holder_fd": "8241r",
+    "holder_process": "Virtualization.framework com.apple.Virtualization.VirtualMachine XPC",
+    "db_path": "/Users/tangxingpeng/Library/Application Support/CodeBridge/runtime.db",
+    "docker_context": "desktop-linux",
+    "docker_mounts_covering_main_data": [
+      {
+        "container": "codebridge-local-client",
+        "id": "a0c283141fae",
+        "type": "bind",
+        "source": "/Users/tangxingpeng",
+        "destination": "/host",
+        "rw": true
+      }
+    ],
+    "facts_limit": "Read-only open host FD proven; this is not evidence of a concurrent DB writer or that the listed container caused that exact FD."
+  },
+  "after": {
+    "main_pid": 9200,
+    "main_tunnel_pid": 9206,
+    "main_schema": 3,
+    "main_health": "ok",
+    "main_tunnel_details": {
+      "live": true,
+      "ready": false,
+      "control_plane_status": "ok",
+      "control_plane_state": "polling",
+      "consecutive_failures": 0,
+      "harpoon_state": "failed",
+      "oauth_state": "failed"
+    },
+    "main_disabled": false,
+    "native_disabled": "absent",
+    "native_files": {
+      "binary_sha256": "75a144b1d812ad300b8b794436f8579db61967440fb1548ae6f1d85f66be43cc",
+      "plist_sha256": "d721a6bc036d065ea65f4fca0dd534002ddb0789ba171302a3e30a18d1c7bc94",
+      "loaded_plist_sha256": "d721a6bc036d065ea65f4fca0dd534002ddb0789ba171302a3e30a18d1c7bc94",
+      "yaml_sha256": "765605c7088d0203b628b104b214f03de172e67e6fcfbbba63da2e2b0db11af0",
+      "status": {
+        "daemon_pid": 76251,
+        "daemon_started_at": "2026-10-13T14:56:44.872135Z",
+        "grant_generation": 2,
+        "grants": {
+          "local_mcp": false,
+          "remote_ai": true
+        },
+        "closed": false,
+        "wired": true
+      },
+      "daemon_pid": 76251,
+      "child_pid": 76257
+    },
+    "computer_tcc": {
+      "safe": true,
+      "screen_preflight_granted": false,
+      "ax_trusted": false,
+      "listen_preflight_granted": false,
+      "checked_at": "2026-10-14T10:44:36Z"
+    },
+    "database": {
+      "schema": 3,
+      "integrity": [
+        [
+          "ok"
+        ]
+      ],
+      "foreign_key_errors": 0,
+      "runs": 0,
+      "computer_sessions": 0,
+      "browser": [
+        [
+          "closed",
+          0,
+          1
+        ]
+      ],
+      "artifacts": 0,
+      "events": 51,
+      "new_event_metadata": [
+        [
+          51,
+          "host",
+          "computer",
+          "computer.state.recovered"
+        ]
+      ]
+    },
+    "files": {
+      "main_binary_sha256": "534b43710c6bdb0d0a6aa434c0aaa5abe23bc2d03fba0d9a2e04d5ef6bfb03a4",
+      "main_plist_sha256": "cc85633dbfc61f4c4be9260cc14b2ae5c18cef3e2e461c16050db9dc3f52fbb2",
+      "main_plist_equal_original": true,
+      "old_app_sha256": "d1adad95fc39d2ca292ed210d0defb81634d7ae78476773efb05a2c0c2711886",
+      "old_probe_sha256": "8365c897d3885489385c40869769a95904c382aac3581a2e3bcbf220fb928f04",
+      "profile_file_count": 317,
+      "profile_bytes": 51524220,
+      "artifacts_directory_absent": true
+    },
+    "mcp": {
+      "main": {
+        "initialize_http": 200,
+        "tools_list_http": 200,
+        "health_http": 200,
+        "status": "ok",
+        "daemon_pid": 9200,
+        "tools": [
+          "approval_decide",
+          "approvals_pending",
+          "browser_navigate",
+          "browser_start",
+          "browser_status",
+          "browser_stop",
+          "computer_action",
+          "computer_observe",
+          "computer_start",
+          "computer_status",
+          "computer_stop",
+          "health",
+          "ping"
+        ],
+        "definitions_exactly_equal_preflight": true,
+        "caller_class": "remote_ai"
+      },
+      "native_files": {
+        "initialize_http": 200,
+        "tools_list_http": 200,
+        "health_http": 200,
+        "status": "ok",
+        "daemon_pid": 76251,
+        "tools": [
+          "edit",
+          "health",
+          "list",
+          "read",
+          "write"
+        ],
+        "definitions_exactly_equal_preflight": true,
+        "caller_class": "remote_ai"
+      }
+    }
+  },
+  "candidate_verification": [
+    {
+      "name": "App",
+      "sha256": "7e9bd124ad881bb52508aad6cd29c90a30532420dfa4b788e97a3c0fd50d8544",
+      "sha_matches": true,
+      "verify_exit": 0,
+      "display_exit": 0,
+      "Identifier": "com.codebridge.app",
+      "TeamIdentifier": "HXAV5ALQQG",
+      "CDHash": "d6265ca33f6203c2ac5774ffae1ee1ed903358b1",
+      "Timestamp": "Oct 14, 2026 at 15:43:11",
+      "runtime": true,
+      "matches_manifest": true
+    },
+    {
+      "name": "Probe",
+      "sha256": "f6ad6aab07dadc65efb4cd2f2684b72dfa27d2064b18a6247e33a51436c0eadd",
+      "sha_matches": true,
+      "verify_exit": 0,
+      "display_exit": 0,
+      "Identifier": "com.codebridge.probe",
+      "TeamIdentifier": "HXAV5ALQQG",
+      "CDHash": "2c4044f2472f8ab951e819fb4fbcb837522bfb50",
+      "Timestamp": "Oct 14, 2026 at 15:43:10",
+      "runtime": true,
+      "matches_manifest": true
+    },
+    {
+      "name": "DaemonPayload",
+      "sha256": "f1979ebe484edad8f74697aa59497f2921ab7e4070252477b288e06472597d93",
+      "sha_matches": true,
+      "verify_exit": 0,
+      "display_exit": 0,
+      "Identifier": "com.codebridge.daemon",
+      "TeamIdentifier": "HXAV5ALQQG",
+      "CDHash": "7f96e728bb8b80e6a2c60129dbc3bc0d79977d31",
+      "Timestamp": "Oct 14, 2026 at 15:43:10",
+      "runtime": true,
+      "matches_manifest": true
+    },
+    {
+      "name": "external_daemon",
+      "sha256": "f1979ebe484edad8f74697aa59497f2921ab7e4070252477b288e06472597d93",
+      "sha_matches": true,
+      "verify_exit": 0,
+      "display_exit": 0,
+      "Identifier": "com.codebridge.daemon",
+      "TeamIdentifier": "HXAV5ALQQG",
+      "CDHash": "7f96e728bb8b80e6a2c60129dbc3bc0d79977d31",
+      "Timestamp": "Oct 14, 2026 at 15:43:10",
+      "runtime": true,
+      "matches_manifest": true
+    }
+  ],
+  "cold_snapshot": {
+    "created": false,
+    "integrity_verified": false,
+    "directory_is_evidence_only": true,
+    "reason": "Stopped at quiescence gate before copying DB/profiles/artifacts"
+  },
+  "rollback": {
+    "performed": true,
+    "kind": "A1 original launch state restoration before any installation/migration",
+    "old_binary_never_opened_v6": true,
+    "candidate_never_started": true,
+    "database_or_associated_data_restored_from_snapshot": false,
+    "reason_no_snapshot_restore": "No candidate payload/config/data replacement or migration occurred; original v3 files remained in place. Preserve normal restart recovery audit.",
+    "original_daemon_and_tunnel_running_verified": true,
+    "database_integrity_fk_verified": true,
+    "native_files_process_configuration_authority_preserved": true,
+    "full_v6_to_v3_cold_snapshot_restore_proven_this_attempt": false
+  },
+  "scope_preserved": {
+    "no_BCD": true,
+    "no_push": true,
+    "no_build_or_sign": true,
+    "no_TCC_Keychain_proxy_OMP_change": true,
+    "no_container_or_VM_mutation": true,
+    "no_real_browser_or_computer_input": true,
+    "no_file_grant_or_file_content_mutation": true
+  },
+  "B_eligible": false,
+  "blocking_prerequisite": "Separate scoped authorization to resolve Docker/VM production DB holder and re-prove quiescence; then a new A attempt with verified cold snapshot.",
+  "private_evidence_directory": "/Users/tangxingpeng/Library/Application Support/CodeBridgeReleaseSnapshots/production-A-20261014/evidence",
+  "execution_events": [
+    {
+      "utc": "2026-10-14T10:41:57.456930+00:00",
+      "label": "command",
+      "detail": {
+        "argv": [
+          "codesign",
+          "--verify",
+          "--strict",
+          "--test-requirement",
+          "=anchor apple generic and identifier \"com.codebridge.daemon\" and certificate leaf[subject.OU] = \"HXAV5ALQQG\"",
+          "/Users/tangxingpeng/Library/Application Support/CodeBridge/bin/codebridged"
+        ],
+        "exit": 0,
+        "stderr_summary": ""
+      }
+    },
+    {
+      "utc": "2026-10-14T10:41:57.599325+00:00",
+      "label": "command",
+      "detail": {
+        "argv": [
+          "codesign",
+          "--verify",
+          "--strict",
+          "--test-requirement",
+          "=anchor apple generic and identifier \"com.codebridge.native-files-daemon\" and certificate leaf[subject.OU] = \"HXAV5ALQQG\"",
+          "/Users/tangxingpeng/Library/Application Support/CodeBridgeNativeFiles/bin/codebridged-native-files"
+        ],
+        "exit": 0,
+        "stderr_summary": ""
+      }
+    },
+    {
+      "utc": "2026-10-14T10:41:57.618603+00:00",
+      "label": "prestop_gate_pass",
+      "detail": {
+        "main_pid": 47617,
+        "main_child_pid": 47633,
+        "native_files": {
+          "binary_sha256": "75a144b1d812ad300b8b794436f8579db61967440fb1548ae6f1d85f66be43cc",
+          "plist_sha256": "d721a6bc036d065ea65f4fca0dd534002ddb0789ba171302a3e30a18d1c7bc94",
+          "loaded_plist_sha256": "d721a6bc036d065ea65f4fca0dd534002ddb0789ba171302a3e30a18d1c7bc94",
+          "yaml_sha256": "765605c7088d0203b628b104b214f03de172e67e6fcfbbba63da2e2b0db11af0",
+          "status": {
+            "daemon_pid": 76251,
+            "daemon_started_at": "2026-10-13T14:56:44.872135Z",
+            "grant_generation": 2,
+            "grants": {
+              "local_mcp": false,
+              "remote_ai": true
+            },
+            "closed": false,
+            "wired": true
+          },
+          "daemon_pid": 76251,
+          "child_pid": 76257
+        },
+        "freeze_scope": "No running main App/provider/browser process; operator install/manual-start/business entry freeze maintained; no launch override changes"
+      }
+    },
+    {
+      "utc": "2026-10-14T10:42:14.921360+00:00",
+      "label": "command",
+      "detail": {
+        "argv": [
+          "mkdir",
+          "-m",
+          "700",
+          "-p",
+          "/Users/tangxingpeng/Library/Application Support/CodeBridgeReleaseSnapshots"
+        ],
+        "exit": 0,
+        "stderr_summary": ""
+      }
+    },
+    {
+      "utc": "2026-10-14T10:42:14.931125+00:00",
+      "label": "command",
+      "detail": {
+        "argv": [
+          "mkdir",
+          "-m",
+          "700",
+          "/Users/tangxingpeng/Library/Application Support/CodeBridgeReleaseSnapshots/production-A-20261014"
+        ],
+        "exit": 0,
+        "stderr_summary": ""
+      }
+    },
+    {
+      "utc": "2026-10-14T10:42:14.983538+00:00",
+      "label": "command",
+      "detail": {
+        "argv": [
+          "mkdir",
+          "-m",
+          "700",
+          "/Users/tangxingpeng/Library/Application Support/CodeBridgeReleaseSnapshots/production-A-20261014/evidence"
+        ],
+        "exit": 0,
+        "stderr_summary": ""
+      }
+    },
+    {
+      "utc": "2026-10-14T10:43:08.369233+00:00",
+      "label": "command",
+      "detail": {
+        "argv": [
+          "chmod",
+          "600",
+          "/Users/tangxingpeng/Library/Application Support/CodeBridgeReleaseSnapshots/production-A-20261014/evidence/execution-log.json"
+        ],
+        "exit": 0,
+        "stderr_summary": ""
+      }
+    },
+    {
+      "utc": "2026-10-14T10:43:08.434675+00:00",
+      "label": "native_files_preserved",
+      "detail": {
+        "status": {
+          "daemon_pid": 76251,
+          "daemon_started_at": "2026-10-13T14:56:44.872135Z",
+          "grant_generation": 2,
+          "grants": {
+            "local_mcp": false,
+            "remote_ai": true
+          },
+          "closed": false,
+          "wired": true
+        },
+        "tunnel_live": true,
+        "tunnel_ready": true,
+        "control_plane_status": "ok",
+        "consecutive_failures": 0
+      }
+    },
+    {
+      "utc": "2026-10-14T10:43:08.444729+00:00",
+      "label": "command",
+      "detail": {
+        "argv": [
+          "launchctl",
+          "bootout",
+          "gui/501/com.codebridge.daemon"
+        ],
+        "exit": 0,
+        "stderr_summary": ""
+      }
+    },
+    {
+      "utc": "2026-10-14T10:43:09.186434+00:00",
+      "label": "A1_STOP",
+      "detail": {
+        "exception_type": "AssertionError",
+        "reason": "STOP: resource holder or unreadable /Users/tangxingpeng/Library/Application Support/CodeBridge/runtime.db"
+      }
+    },
+    {
+      "utc": "2026-10-14T10:43:09.203362+00:00",
+      "label": "command",
+      "detail": {
+        "argv": [
+          "chmod",
+          "600",
+          "/Users/tangxingpeng/Library/Application Support/CodeBridgeReleaseSnapshots/production-A-20261014/evidence/execution-log.json"
+        ],
+        "exit": 0,
+        "stderr_summary": ""
+      }
+    },
+    {
+      "utc": "2026-10-14T10:43:33.660055+00:00",
+      "label": "A1_holder_diagnostic",
+      "detail": {
+        "exit": 0,
+        "pid_output": "27962",
+        "stderr": ""
+      }
+    },
+    {
+      "utc": "2026-10-14T10:43:33.668408+00:00",
+      "label": "A1_holder_identity",
+      "detail": {
+        "exit": 0,
+        "identity": "27962     1   501 Sun Oct 11 20:34:03 2026     /System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine"
+      }
+    },
+    {
+      "utc": "2026-10-14T10:43:33.677629+00:00",
+      "label": "rollback_precheck_job",
+      "detail": {
+        "print_exit": 113,
+        "old_pid_alive": false,
+        "old_child_alive": false,
+        "candidate_never_installed": true
+      }
+    },
+    {
+      "utc": "2026-10-14T10:43:33.690234+00:00",
+      "label": "command",
+      "detail": {
+        "argv": [
+          "chmod",
+          "600",
+          "/Users/tangxingpeng/Library/Application Support/CodeBridgeReleaseSnapshots/production-A-20261014/evidence/execution-log.json"
+        ],
+        "exit": 0,
+        "stderr_summary": ""
+      }
+    },
+    {
+      "utc": "2026-10-14T10:44:00.103369+00:00",
+      "label": "A1_exact_holder_details",
+      "detail": {
+        "exit": 0,
+        "output": "COMMAND     PID         USER   FD   TYPE DEVICE SIZE/OFF      NODE NAME\ncom.apple 27962 tangxingpeng 8241r   REG   1,16   204800 381082487 /Users/tangxingpeng/Library/Application Support/CodeBridge/runtime.db",
+        "stderr": ""
+      }
+    },
+    {
+      "utc": "2026-10-14T10:44:00.150691+00:00",
+      "label": "A1_rollback_prestart_original_state",
+      "detail": {
+        "schema": 3,
+        "integrity": [
+          [
+            "ok"
+          ]
+        ],
+        "foreign_key_errors": 0,
+        "browser": [
+          [
+            "closed",
+            0,
+            1
+          ]
+        ],
+        "runs": 0,
+        "computer_sessions": 0,
+        "profile_files": 317
+      }
+    },
+    {
+      "utc": "2026-10-14T10:44:00.222568+00:00",
+      "label": "native_files_preserved",
+      "detail": {
+        "status": {
+          "daemon_pid": 76251,
+          "daemon_started_at": "2026-10-13T14:56:44.872135Z",
+          "grant_generation": 2,
+          "grants": {
+            "local_mcp": false,
+            "remote_ai": true
+          },
+          "closed": false,
+          "wired": true
+        },
+        "tunnel_live": true,
+        "tunnel_ready": true,
+        "control_plane_status": "ok",
+        "consecutive_failures": 0
+      }
+    },
+    {
+      "utc": "2026-10-14T10:44:00.235814+00:00",
+      "label": "command",
+      "detail": {
+        "argv": [
+          "chmod",
+          "600",
+          "/Users/tangxingpeng/Library/Application Support/CodeBridgeReleaseSnapshots/production-A-20261014/evidence/execution-log.json"
+        ],
+        "exit": 0,
+        "stderr_summary": ""
+      }
+    },
+    {
+      "utc": "2026-10-14T10:44:36.010195+00:00",
+      "label": "command",
+      "detail": {
+        "argv": [
+          "codesign",
+          "--verify",
+          "--strict",
+          "--test-requirement",
+          "=anchor apple generic and identifier \"com.codebridge.daemon\" and certificate leaf[subject.OU] = \"HXAV5ALQQG\"",
+          "/Users/tangxingpeng/Library/Application Support/CodeBridge/bin/codebridged"
+        ],
+        "exit": 0,
+        "stderr_summary": ""
+      }
+    },
+    {
+      "utc": "2026-10-14T10:44:36.020774+00:00",
+      "label": "command",
+      "detail": {
+        "argv": [
+          "launchctl",
+          "bootstrap",
+          "gui/501",
+          "/Users/tangxingpeng/Library/LaunchAgents/com.codebridge.daemon.plist"
+        ],
+        "exit": 0,
+        "stderr_summary": ""
+      }
+    },
+    {
+      "utc": "2026-10-14T10:44:36.472383+00:00",
+      "label": "A1_rollback_main_running",
+      "detail": {
+        "processes": "9200     1   501 Wed Oct 14 18:44:36 2026     /Users/tangxingpeng/Library/Application Support/CodeBridge/bin/codebridged\n 9206  9200   501 Wed Oct 14 18:44:36 2026     /Users/tangxingpeng/Library/Application Support/CodeBridge/vendor/tunnel-client/tunnel-client",
+        "health": {
+          "status": "ok",
+          "pid": 9200,
+          "schema": 3,
+          "stats": {
+            "schema_version": 3,
+            "runs_active": 0,
+            "runs_total": 0,
+            "sessions_open": 4,
+            "computer_sessions_open": 0,
+            "pending_approvals": 0,
+            "journal_pos": 51
+          },
+          "computer_tcc": {
+            "safe": true,
+            "screen_preflight_granted": false,
+            "ax_trusted": false,
+            "listen_preflight_granted": false,
+            "checked_at": "2026-10-14T10:44:36Z"
+          },
+          "tunnel_state": "running",
+          "tunnel_pid": 9206
+        },
+        "reason": "Original binary/plist/App/profile/v3 DB were never replaced; no snapshot restore or schema downgrade performed"
+      }
+    },
+    {
+      "utc": "2026-10-14T10:44:36.538666+00:00",
+      "label": "native_files_preserved",
+      "detail": {
+        "status": {
+          "daemon_pid": 76251,
+          "daemon_started_at": "2026-10-13T14:56:44.872135Z",
+          "grant_generation": 2,
+          "grants": {
+            "local_mcp": false,
+            "remote_ai": true
+          },
+          "closed": false,
+          "wired": true
+        },
+        "tunnel_live": true,
+        "tunnel_ready": true,
+        "control_plane_status": "ok",
+        "consecutive_failures": 0
+      }
+    },
+    {
+      "utc": "2026-10-14T10:44:36.549471+00:00",
+      "label": "A1_ROLLED_BACK",
+      "detail": {
+        "main_disabled": false,
+        "native_disabled": "absent",
+        "A2_executed": false,
+        "A3_executed": false,
+        "A4_executed": false,
+        "cold_snapshot_not_created": true,
+        "blocking_holder_pid": 27962,
+        "blocking_holder_fd": "8241r",
+        "blocking_holder_role": "Virtualization.framework VirtualMachine XPC",
+        "unrelated_process_not_stopped": true
+      }
+    },
+    {
+      "utc": "2026-10-14T10:44:36.563697+00:00",
+      "label": "command",
+      "detail": {
+        "argv": [
+          "chmod",
+          "600",
+          "/Users/tangxingpeng/Library/Application Support/CodeBridgeReleaseSnapshots/production-A-20261014/evidence/execution-log.json"
+        ],
+        "exit": 0,
+        "stderr_summary": ""
+      }
+    },
+    {
+      "utc": "2026-10-14T10:45:36.797215+00:00",
+      "label": "rollback_database_verified",
+      "detail": {
+        "schema": 3,
+        "integrity": [
+          [
+            "ok"
+          ]
+        ],
+        "foreign_key_errors": 0,
+        "runs": 0,
+        "computer_sessions": 0,
+        "browser": [
+          [
+            "closed",
+            0,
+            1
+          ]
+        ],
+        "artifacts": 0,
+        "events": 51,
+        "new_event_metadata": [
+          [
+            51,
+            "host",
+            "computer",
+            "computer.state.recovered"
+          ]
+        ]
+      }
+    },
+    {
+      "utc": "2026-10-14T10:45:36.964482+00:00",
+      "label": "rollback_files_verified",
+      "detail": {
+        "main_binary_sha256": "534b43710c6bdb0d0a6aa434c0aaa5abe23bc2d03fba0d9a2e04d5ef6bfb03a4",
+        "main_plist_sha256": "cc85633dbfc61f4c4be9260cc14b2ae5c18cef3e2e461c16050db9dc3f52fbb2",
+        "main_plist_equal_original": true,
+        "old_app_sha256": "d1adad95fc39d2ca292ed210d0defb81634d7ae78476773efb05a2c0c2711886",
+        "old_probe_sha256": "8365c897d3885489385c40869769a95904c382aac3581a2e3bcbf220fb928f04",
+        "profile_file_count": 317,
+        "profile_bytes": 51524220,
+        "artifacts_directory_absent": true
+      }
+    },
+    {
+      "utc": "2026-10-14T10:45:36.992126+00:00",
+      "label": "rollback_mcp_verified",
+      "detail": {
+        "service": "main",
+        "initialize_http": 200,
+        "tools_list_http": 200,
+        "health_http": 200,
+        "status": "ok",
+        "daemon_pid": 9200,
+        "tools": [
+          "approval_decide",
+          "approvals_pending",
+          "browser_navigate",
+          "browser_start",
+          "browser_status",
+          "browser_stop",
+          "computer_action",
+          "computer_observe",
+          "computer_start",
+          "computer_status",
+          "computer_stop",
+          "health",
+          "ping"
+        ],
+        "definitions_exactly_equal_preflight": true,
+        "caller_class": "remote_ai"
+      }
+    },
+    {
+      "utc": "2026-10-14T10:45:37.015509+00:00",
+      "label": "rollback_mcp_verified",
+      "detail": {
+        "service": "native_files",
+        "initialize_http": 200,
+        "tools_list_http": 200,
+        "health_http": 200,
+        "status": "ok",
+        "daemon_pid": 76251,
+        "tools": [
+          "edit",
+          "health",
+          "list",
+          "read",
+          "write"
+        ],
+        "definitions_exactly_equal_preflight": true,
+        "caller_class": "remote_ai"
+      }
+    },
+    {
+      "utc": "2026-10-14T10:45:37.089472+00:00",
+      "label": "native_files_preserved",
+      "detail": {
+        "status": {
+          "daemon_pid": 76251,
+          "daemon_started_at": "2026-10-13T14:56:44.872135Z",
+          "grant_generation": 2,
+          "grants": {
+            "local_mcp": false,
+            "remote_ai": true
+          },
+          "closed": false,
+          "wired": true
+        },
+        "tunnel_live": true,
+        "tunnel_ready": true,
+        "control_plane_status": "ok",
+        "consecutive_failures": 0
+      }
+    },
+    {
+      "utc": "2026-10-14T10:45:37.116542+00:00",
+      "label": "command",
+      "detail": {
+        "argv": [
+          "chmod",
+          "600",
+          "/Users/tangxingpeng/Library/Application Support/CodeBridgeReleaseSnapshots/production-A-20261014/evidence/execution-log.json"
+        ],
+        "exit": 0,
+        "stderr_summary": ""
+      }
+    },
+    {
+      "utc": "2026-10-14T10:46:13.607401+00:00",
+      "label": "blocking_vm_readonly_context",
+      "detail": {
+        "lsof_exit": 0,
+        "context_paths": [
+          "/Applications/Docker.app/Contents/Resources/linuxkit/desktop.img",
+          "/Applications/Docker.app/Contents/Resources/linuxkit/kernel",
+          "/Users/tangxingpeng/Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw"
+        ],
+        "attribution_limit": "Process binary and exact DB FD are proven; application ownership only if listed paths establish it. No VM/share change performed."
+      }
+    },
+    {
+      "utc": "2026-10-14T10:46:13.637408+00:00",
+      "label": "restored_original_tunnel_details",
+      "detail": {
+        "live": true,
+        "ready": false,
+        "control_plane_status": "ok",
+        "control_plane_state": "polling",
+        "consecutive_failures": 0,
+        "harpoon_state": "failed",
+        "oauth_state": "failed"
+      }
+    },
+    {
+      "utc": "2026-10-14T10:46:13.679042+00:00",
+      "label": "command",
+      "detail": {
+        "argv": [
+          "codesign",
+          "--verify",
+          "--deep",
+          "--strict",
+          "--test-requirement",
+          "=anchor apple generic and identifier \"com.codebridge.daemon\" and certificate leaf[subject.OU] = \"HXAV5ALQQG\"",
+          "/Users/tangxingpeng/Library/Application Support/CodeBridge/bin/codebridged"
+        ],
+        "exit": 0,
+        "stderr_summary": ""
+      }
+    },
+    {
+      "utc": "2026-10-14T10:46:13.736954+00:00",
+      "label": "command",
+      "detail": {
+        "argv": [
+          "codesign",
+          "--verify",
+          "--deep",
+          "--strict",
+          "--test-requirement",
+          "=anchor apple generic and identifier \"com.codebridge.app\" and certificate leaf[subject.OU] = \"HXAV5ALQQG\"",
+          "/Users/tangxingpeng/IdeaProjects/me/codebridge/desktop/macos/build/CodeBridge.app"
+        ],
+        "exit": 0,
+        "stderr_summary": ""
+      }
+    },
+    {
+      "utc": "2026-10-14T10:46:13.798846+00:00",
+      "label": "native_files_preserved",
+      "detail": {
+        "status": {
+          "daemon_pid": 76251,
+          "daemon_started_at": "2026-10-13T14:56:44.872135Z",
+          "grant_generation": 2,
+          "grants": {
+            "local_mcp": false,
+            "remote_ai": true
+          },
+          "closed": false,
+          "wired": true
+        },
+        "tunnel_live": true,
+        "tunnel_ready": true,
+        "control_plane_status": "ok",
+        "consecutive_failures": 0
+      }
+    },
+    {
+      "utc": "2026-10-14T10:46:13.814121+00:00",
+      "label": "command",
+      "detail": {
+        "argv": [
+          "chmod",
+          "600",
+          "/Users/tangxingpeng/Library/Application Support/CodeBridgeReleaseSnapshots/production-A-20261014/evidence/execution-log.json"
+        ],
+        "exit": 0,
+        "stderr_summary": ""
+      }
+    },
+    {
+      "utc": "2026-10-14T10:46:42.672018+00:00",
+      "label": "docker_readonly_context",
+      "detail": {
+        "context": "desktop-linux",
+        "endpoint": "unix:///Users/tangxingpeng/.docker/run/docker.sock",
+        "exit": 0
+      }
+    },
+    {
+      "utc": "2026-10-14T10:46:42.706199+00:00",
+      "label": "docker_running_inventory_read",
+      "detail": {
+        "exit": 0,
+        "container_count": 7
+      }
+    },
+    {
+      "utc": "2026-10-14T10:46:42.976618+00:00",
+      "label": "docker_mounts_covering_main_data",
+      "detail": {
+        "mounts": [
+          {
+            "container": "codebridge-local-client",
+            "id": "a0c283141fae",
+            "type": "bind",
+            "source": "/Users/tangxingpeng",
+            "destination": "/host",
+            "rw": true
+          }
+        ],
+        "no_mutation": true,
+        "limit": "An open host VM FD does not itself prove a container is writing the DB."
+      }
+    },
+    {
+      "utc": "2026-10-14T10:46:42.993059+00:00",
+      "label": "command",
+      "detail": {
+        "argv": [
+          "chmod",
+          "600",
+          "/Users/tangxingpeng/Library/Application Support/CodeBridgeReleaseSnapshots/production-A-20261014/evidence/execution-log.json"
+        ],
+        "exit": 0,
+        "stderr_summary": ""
+      }
+    },
+    {
+      "utc": "2026-10-14T10:47:36.360370+00:00",
+      "label": "command",
+      "detail": {
+        "argv": [
+          "chmod",
+          "600",
+          "/Users/tangxingpeng/Library/Application Support/CodeBridgeReleaseSnapshots/production-A-20261014/evidence/result.json"
+        ],
+        "exit": 0,
+        "stderr_summary": ""
+      }
+    }
+  ]
+}
