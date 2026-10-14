@@ -116,19 +116,21 @@ failed；Native Files Tunnel `ready=true`、control-plane polling/ok、连续失
 
 ## 4. 当前尚未满足的上线条件
 
-1. 签名 App ↔ 候选外部 `com.codebridge.daemon` 的真实 handshake、App-only
-   runtime.health/runtime.command、Computer reporting/capture/input 与授权 fail-closed
-   正向验收。本轮不改变生产 App/socket/LaunchAgent 来取得此证据。
-2. 已冻结 Browser 的真实 qualified-browser 正向路径。历史 P20/JIT/Keychain prompt
+签名 App ↔ 候选外部 `com.codebridge.daemon` 的 handshake、App-only Runtime、Computer
+正向/拒绝/恢复门槛已于本地隔离环境关闭，见 §9 与
+[`phase3-signed-app-unified-daemon-20261014.json`](phase3-signed-app-unified-daemon-20261014.json)。
+仍未满足：
+
+1. 已冻结 Browser 的真实 qualified-browser 正向路径。历史 P20/JIT/Keychain prompt
    gate 被用户停止，未重开；真实观察/动作及及时可确认 prompt closure 尚未验证。
    不能把 legacy-ID negative 或 fake-engine regression 说成实际浏览器 PASS。
-3. 真实 ChatGPT 账户中现有 Native Files app/connector 技术 ID、Tunnel 关联、工具刷新、
+2. 真实 ChatGPT 账户中现有 Native Files app/connector 技术 ID、Tunnel 关联、工具刷新、
    新 Schema 字段、UI-only 可调用隔离，以及 health/read/edit/read 对话证据。
    relay 报错“extension never connected”，未安装/修改 OMP 全局设置，也未自动重复
    用户已报告被限流的 app 创建动作。ZIP fixture 不代表真实 app ID。
-4. 主 v3 → v6 的维护窗口、domain recovery 影响、已安装 App 签名校验/安装流程及
+3. 主 v3 → v6 的维护窗口、domain recovery 影响、已安装 App 签名校验/安装流程及
    关联 profile/artifact/config 的一致 backup/rollback 演练，需单独生产批准。
-5. 原有 P20/browser_executor、生产 Browser credential/OS prompt release、WebRTC
+4. 原有 P20/browser_executor、生产 Browser credential/OS prompt release、WebRTC
    host/network 等 blocker 原样保留。它们不阻碍本轮 offline 工程收敛，但不能因
    一个统一 registry 就标记已实现或已发布。
 
@@ -259,10 +261,11 @@ JSON 列出这些 Label，不执行全域 reset 或直接编辑 launchd override
 ## 7. 不变范围
 
 两个生产 daemon、两个 Tunnel、已授 Native Files grant 未改。未改 PVE、Sub2API、
-OMP 全局设置/模型/代理，未开发多机器/Gateway/Fleet、P20 或 WebRTC。未修改
-`desktop/macos/Building/build-app.sh` 或 AppIcon；未连接生产 App，未捕获画面/注入
-输入、未修改生产受管 Chromium、未写 Keychain/TCC、未 push。所有变更仅本地候选源码、
-可复现验收、插件包说明和证据；本地提交不等于发布。
+OMP 全局设置/模型/代理，未开发多机器/Gateway/Fleet、P20 或 WebRTC。前轮工程收敛未修改
+App/build 脚本、未捕获画面/注入输入；后续 §9 的独立签名验收按用户逐次明确授权，仅在
+私有候选上执行观察与限定 mouseMoved，并修复签名构建 provenance、App Runtime 调用路径
+及 lease reporting。全程未修改生产 App/daemon/Tunnel/grant、受管 Chromium、Keychain/TCC，
+未 push；本地提交不等于发布。
 
 ## 8. CONDITIONAL PASS 后两个 P1 整改（基线 `7fa06b4`）
 
@@ -305,5 +308,30 @@ Chromium fixture 使用私有 wrapper 增加 `--use-mock-keychain --password-sto
 隔离 profile/loopback 页面，不请求真实 credentials；未改浏览器签名或生产配置。
 此超时不归因于本轮 P1，也不绕过既有 Browser release gate。Browser caller-class 的
 legacy/delegate 回归与统一进程拒绝边界已通过，但不冒充其真实正向运行验收。
-签名 App、生产安装/迁移/回滚维护窗口、真实登录重启观察、Tunnel 控制面/ChatGPT
-既有 app 刷新及远程调用仍须独立批准/证明；P20、WebRTC 原 blocker 不变。
+签名 App 的隔离正向门槛已由 §9 关闭；生产安装/迁移/回滚维护窗口、真实登录重启
+观察、Tunnel 控制面/ChatGPT 既有 app 刷新及远程调用仍须独立批准/证明；P20、WebRTC
+原 blocker 不变。
+
+## 9. 签名 App ↔ 统一 Daemon 正向集成验收
+
+最终签名候选 App SHA-256 为
+`c3fbab4112d09b23ae6efa432fab775bde0bdaf8ffbe23084bb7202b45da94e6`，外置 daemon
+SHA-256 为 `8530025d611259350f57f94781b654001fcd173705e9a47a8bad69b70faabd01`；两者均为
+Team `HXAV5ALQQG`、hardened runtime，daemon payload 与实际运行外置副本字节一致。
+私有 HOME/data/run/DB/socket、`-tunnel=false` 下完成：签名双向身份校验和 reporting
+连接/EOF/reconnect；App-only `runtime.health` 与 `runtime.command` 正向及 diagnostics/harness
+`role_forbidden`；真实 SCK frame、controller epoch、一次经明确授权的 `mouseMoved`、立即
+re-observe 精确 cursor oracle、stop；lease 过期 suspension；双向 caller ownership 拒绝且
+SQLite/Journal/host report 不变。两个生产 daemon/Tunnel PID 全程保持运行。
+
+验收发现并修复三项：SwiftPM 跨 worktree stale build metadata、缺少可执行的 signed-App
+Runtime command 路径，以及 lease 过期未上报 durable suspension（同时把 reason-bearing
+`-32603 not_active` 从 `unavailable` 修正为 `invalid_state`）。最终 Go 全量、race、vet、build、
+Swift 66 tests、签名 build/strict verify 与真实最终 SHA smoke 均通过。完整逐项证据、失败前后
+状态和未覆盖边界见
+[`phase3-signed-app-unified-daemon-20261014.json`](phase3-signed-app-unified-daemon-20261014.json)。
+
+结论：**已满足进入隔离统一 Tunnel 发布演练的本机前置条件，但不满足生产切换条件。**
+演练仍须单独批准，并关闭已安装 App/daemon 更新回滚、旧 Native Files Tunnel 持久停用且
+零重叠、现有 ChatGPT app Scan Tools/Schema 刷新与远程调用等 exit gate。Chromium attach
+正向仍是独立 blocker；不得把 Browser 标为可用，也不得借本结论提前生产切换。

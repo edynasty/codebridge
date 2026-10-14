@@ -1,0 +1,190 @@
+{
+  "schema": "codebridge.v2.signed-app-unified-daemon.acceptance.v1",
+  "date": "2026-10-14",
+  "scope": "signed CodeBridge.app and isolated external unified daemon on the local Mac; production daemons, tunnels, grants and TCC unchanged",
+  "source": {
+    "baseline": "b65d2207d00a26522fb3929b7e7b853326bbb9df",
+    "candidate_patch_sha256": "9adcd505834c88cca8aa1bc3b759f09841d3d3cb468a478b35844b5188565726",
+    "candidate_patch_scope": [
+      "desktop/macos/Building/build-app.sh",
+      "desktop/macos/Sources/CodeBridgeApp/ComputerEngine.swift",
+      "desktop/macos/Sources/CodeBridgeApp/SignedRuntimeCLI.swift",
+      "desktop/macos/Sources/CodeBridgeApp/main.swift",
+      "desktop/macos/Sources/CodeBridgeIPC/HostIPCClient.swift",
+      "internal/daemon/computerbroker.go",
+      "internal/daemon/computerbroker_test.go"
+    ]
+  },
+  "final_candidate": {
+    "app_executable_sha256": "c3fbab4112d09b23ae6efa432fab775bde0bdaf8ffbe23084bb7202b45da94e6",
+    "daemon_payload_sha256": "8530025d611259350f57f94781b654001fcd173705e9a47a8bad69b70faabd01",
+    "external_daemon_sha256": "8530025d611259350f57f94781b654001fcd173705e9a47a8bad69b70faabd01",
+    "app": {
+      "identifier": "com.codebridge.app",
+      "team_id": "HXAV5ALQQG",
+      "cdhash": "b462cad71d0fdcccc4ef8571d97f21f5234ae555",
+      "hardened_runtime": true
+    },
+    "daemon": {
+      "identifier": "com.codebridge.daemon",
+      "team_id": "HXAV5ALQQG",
+      "cdhash": "04fd1611975bb9ed761a615b5dd661375098bad3",
+      "hardened_runtime": true,
+      "physically_external_to_app_bundle": true
+    },
+    "strict_deep_requirement": "PASS: anchor apple generic + exact identifier + certificate leaf OU",
+    "launch_context": "isolated launchd jobs, both PPID 1",
+    "isolation": {
+      "private_home_data_run_db_sockets": true,
+      "tunnel_enabled": false,
+      "production_bearer_token_database_reused": false,
+      "production_native_files_grant_changed": false,
+      "production_jobs_remained_running": {
+        "com.codebridge.daemon_pid": 47617,
+        "io.github.edynasty.codebridged.native-files_pid": 76251
+      }
+    }
+  },
+  "results": {
+    "host_ipc": {
+      "status": "PASS",
+      "protocol": "1.1",
+      "signed_app_role_accepted": true,
+      "negotiated_capabilities": [
+        "computer_state",
+        "computer",
+        "credentials"
+      ],
+      "first_reset_acknowledged": true,
+      "reported_environment": "available",
+      "reported_permissions": {
+        "screen_recording": "granted",
+        "accessibility": "granted",
+        "input_monitoring": "granted"
+      },
+      "daemon_computer_tcc_guard": {
+        "safe": true,
+        "screen": false,
+        "accessibility": false,
+        "input_monitoring": false
+      },
+      "disconnect_recovery": "PASS: reporting false; open session suspended, controller none, human_hold true, lease and frame cleared",
+      "reconnect_recovery": "PASS: fresh arbiter reset; terminal sessions remained terminal"
+    },
+    "runtime": {
+      "status": "PASS",
+      "signed_app_health": "store schema 6 wired; host reporting true; daemon TCC safe; tunnel disabled",
+      "signed_app_commands": [
+        "ping",
+        "project_register prj_signed_acceptance",
+        "session_open ses_signed_local owner local_mcp",
+        "session_open ses_signed_remote owner remote_ai"
+      ],
+      "diagnostics_health": "role_forbidden -32011",
+      "diagnostics_command": "role_forbidden -32011",
+      "harness_health": "role_forbidden -32011",
+      "harness_command": "role_forbidden -32011"
+    },
+    "computer_positive": {
+      "status": "PASS",
+      "operator_authorization": "explicit permission obtained before each accepted pointer event; final instruction authorized exactly one final move on unchanged final SHA",
+      "final_session": "cmp_07e787eade0d332273018e07",
+      "start": "starting, controller none, epoch 0",
+      "first_observe": "real ScreenCaptureKit frame 1800x1169, geometry generation 1, controller epoch 0",
+      "acquire_boundary": "first move request posted zero events and was refused controller_changed after controller epoch advanced to 1",
+      "fresh_frame": "frm_0008F687-20C2-4ADD-AAB3-0A4D2CAE4B30, cursor (524.9296875,782.57421875), epoch 1",
+      "move": "target (530,783), accepted true, events_posted 1",
+      "immediate_reobserve": "cursor (530,783), frame frm_F10604FB-C95F-4099-B47A-738B3391F7E5, epoch 1",
+      "stop": "closed, controller none, epoch 2",
+      "prohibited_input": "no click, type, scroll or drag executed"
+    },
+    "lease": {
+      "status": "PASS_AFTER_FIX",
+      "before_fix": "expired lease returned unavailable/not_active but left durable projection active with controller agent",
+      "root_cause": "ComputerEngine suspended its local model on expiry but did not release held input or notify HostStateReporter; daemon also collapsed reason-bearing -32603 lifecycle refusals to unavailable",
+      "after_fix": "expired wait returned invalid_state/not_active; acknowledged report persisted suspended, controller none, epoch 2, geometry generation 2, lease 0 and empty frame",
+      "cleanup": "owner stop persisted closed, controller none"
+    },
+    "caller_ownership": {
+      "status": "PASS",
+      "remote_ai_against_local_mcp": [
+        "computer_start",
+        "computer_status",
+        "computer_observe",
+        "computer_action",
+        "computer_stop"
+      ],
+      "local_mcp_against_remote_ai": [
+        "computer_status",
+        "computer_observe",
+        "computer_action",
+        "computer_stop"
+      ],
+      "result": "all permission_denied/session_not_owned",
+      "side_effect_oracle": "before/after ComputerSession row, per-session Computer journal count/max position, and host report sequence/journal position byte-for-byte equal in both directions; owner stop remained available",
+      "host_ipc_conclusion": "ownership rejection occurred before any successful engine operation: no observed frame/action/close event, controller transition, host report or durable mutation"
+    }
+  },
+  "defects_fixed": [
+    {
+      "id": "SIGNED-BUILD-PROVENANCE",
+      "symptom": "SwiftPM release metadata referenced the other worktree's absolute source path and could link stale objects",
+      "fix": "build-app.sh removes its package-local generated .build metadata before assembling a signed bundle",
+      "verification": "clean signed release build compiled the phase-3 source and strict/deep signature verification passed"
+    },
+    {
+      "id": "APP-RUNTIME-COMMAND-PATH",
+      "symptom": "the App had a runtime.health menu client but no scriptable signed-App path to exercise runtime.command",
+      "fix": "added a typed HostIPCClient.runtimeCommand transport and signed App CLI for runtime health/typed commands; daemon remains the authority and exposes no shell or grant command",
+      "verification": "real signed App ping/project/session commands passed; diagnostics and harness remained role_forbidden"
+    },
+    {
+      "id": "COMPUTER-LEASE-REPORTING",
+      "symptom": "lease expiry suspended only App-local state and was reported as host unavailability while SQLite remained active/agent",
+      "fix": "release held input and queue a computer.state transition on expiry; map stable reason-bearing engine internal errors through the existing refusal taxonomy",
+      "verification": "live before/after signed App run plus Go regression for not_active => invalid_state"
+    }
+  ],
+  "verification": {
+    "signed_build_and_codesign": "PASS",
+    "swift_test": "PASS: 66 tests, 0 failures",
+    "targeted_go_computer_tests": "PASS",
+    "go_test_all": "PASS: 22 packages ok, 14 packages without tests; internal/daemon 21.090s",
+    "go_test_race": "PASS: internal/daemon 131.779s; internal/runtime cached",
+    "go_vet_all": "PASS",
+    "go_build_all": "PASS",
+    "git_diff_check": "PASS",
+    "real_final_sha_smoke": "PASS: signed handshake, Runtime positive/denials, real capture, one authorized move with immediate cursor oracle, stop, lease suspension, disconnect/reconnect recovery and bidirectional ownership refusal"
+  },
+  "not_exercised": [
+    "production daemon or Tunnel replacement",
+    "production Native Files grant or database migration",
+    "installed DaemonInstaller update/rollback transaction",
+    "real unified Tunnel and ChatGPT tool-schema refresh",
+    "Browser Chromium attach positive path",
+    "P20, WebRTC, multi-machine, Gateway or Fleet"
+  ],
+  "release_rehearsal_readiness": {
+    "decision": "READY_TO_ENTER_ISOLATED_UNIFIED_TUNNEL_REHEARSAL",
+    "not_ready_for_production_cutover": true,
+    "remaining_rehearsal_exit_gates": [
+      "separately approved maintenance window and installed App/Daemon update plus rollback rehearsal",
+      "single-client Tunnel handoff with durable old Native Files service disable and no overlap",
+      "real existing ChatGPT app Scan Tools/schema refresh and unified remote discovery/calls",
+      "Browser Chromium positive attach remains an explicit independent blocker; do not represent Browser as available",
+      "no production cutover until rollback, schema refresh and production-side health/Computer/Runtime checks pass"
+    ]
+  },
+  "cleanup": {
+    "isolated_app_pid": 29145,
+    "isolated_daemon_pid": 29114,
+    "both_processes_stopped": true,
+    "private_sockets_removed": true,
+    "private_root_removed": true,
+    "isolated_launchd_jobs_absent": true,
+    "production_jobs_still_running": {
+      "com.codebridge.daemon_pid": 47617,
+      "io.github.edynasty.codebridged.native-files_pid": 76251
+    }
+  }
+}

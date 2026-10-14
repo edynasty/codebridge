@@ -366,6 +366,20 @@ public final class HostIPCClient {
         try call(method: "runtime.health", params: nil, timeout: configuration.timeout)
     }
 
+    /// Typed local-UI runtime setup command. The daemon still validates the signed app role,
+    /// negotiated runtime capability, command name and arguments; this client only carries JSON.
+    public func runtimeCommand(
+        _ command: String,
+        args: JSONValue = .object([:]),
+        timeout: TimeInterval? = nil
+    ) throws -> JSONValue {
+        try call(
+            method: "runtime.command",
+            params: .object(["command": .string(command), "args": args]),
+            timeout: timeout ?? configuration.timeout
+        )
+    }
+
     public func prepareRestart() throws -> JSONValue {
         try call(method: HostIPCMethod.prepareRestart, params: nil, timeout: configuration.timeout)
     }

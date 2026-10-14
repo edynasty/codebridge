@@ -15,6 +15,14 @@ import CodeBridgeNativeProbe
 ///
 /// The raw probe JSON is written under `~/Library/Logs/CodeBridge/`.
 let arguments = CommandLine.arguments
+if SignedRuntimeCLI.requested(arguments) {
+    do {
+        exit(try SignedRuntimeCLI.run(arguments: arguments))
+    } catch {
+        FileHandle.standardError.write(Data(("CodeBridge runtime: \(error)\n").utf8))
+        exit(3)
+    }
+}
 if arguments.contains("--phase0b-probe") {
     do {
         exit(try Phase0BAcceptance.run(arguments: arguments))

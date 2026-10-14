@@ -483,7 +483,10 @@ func (d *Daemon) engineRequest(ctx context.Context, conn *hostipc.Conn, method s
 	case -32602:
 		return computerErr("invalid_state", orDefault(reason, "invalid_params"), rerr.Message)
 	case -32603:
-		return computerErr("unavailable", orDefault(reason, "engine_internal"), rerr.Message)
+		if reason == "" {
+			return computerErr("unavailable", "engine_internal", rerr.Message)
+		}
+		return computerErr(mapEngineCategory(reason), reason, rerr.Message)
 	default:
 		category := mapEngineCategory(reason)
 		return computerErr(category, orDefault(reason, "engine_error"), rerr.Message)

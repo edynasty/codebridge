@@ -131,7 +131,7 @@ else
   TEAM_ID=""
 fi
 echo
-echo "== build =="
+rm -rf "${PACKAGE_DIR}/.build" && echo "== build =="
 swift build -c "${CONFIGURATION}" --package-path "${PACKAGE_DIR}"
 BIN_DIR="$(swift build -c "${CONFIGURATION}" --package-path "${PACKAGE_DIR}" --show-bin-path)"
 

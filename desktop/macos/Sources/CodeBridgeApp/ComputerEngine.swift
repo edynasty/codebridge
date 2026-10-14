@@ -322,6 +322,8 @@ final class ComputerEngine {
             }
             guard Date() < session.leaseExpiresAt else {
                 _ = session.model.suspend(reason: .unknown)
+                injector.releaseHeldInput()
+                noteTransition(.controllerChanged)
                 throw ComputerEngineError(code: -32603, reason: .notActive, detail: "lease expired")
             }
             guard let frame = citedFrame(params.frame_id, session: session) else {

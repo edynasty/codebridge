@@ -224,7 +224,7 @@ func TestComputerBrokerLocalE2EFlow(t *testing.T) {
 		t.Fatalf("expected engine_unavailable, got %+v", cerr)
 	}
 
-	newEngineApp(t, d)
+	app := newEngineApp(t, d)
 
 	if cerr := d.computerReady("ses_e2e", verbComputerObserve); cerr != nil {
 		t.Fatalf("not ready after engine connect: %+v", cerr)
@@ -262,6 +262,16 @@ func TestComputerBrokerLocalE2EFlow(t *testing.T) {
 	if len(act.Results) != 1 || !act.Results[0].Accepted {
 		t.Fatalf("act result: %+v", act.Results)
 	}
+
+	// Engine lifecycle refusals are invalid session state, not host unavailability.
+	app.refuse["act"] = hostipc.ComputerReasonNotActive
+	_, _, cerr = d.actComputer(context.Background(), CallerLocalMCP, cmpID, frame.FrameID, []hostipc.ComputerAction{
+		{Kind: "wait", DurationMS: new(int64(1))},
+	}, false)
+	if cerr == nil || cerr.Category != "invalid_state" || cerr.Reason != hostipc.ComputerReasonNotActive {
+		t.Fatalf("not_active classification: %+v", cerr)
+	}
+	delete(app.refuse, "act")
 
 	// unsupported kind refused before the engine
 	_, _, cerr = d.actComputer(context.Background(), CallerLocalMCP, cmpID, frame.FrameID, []hostipc.ComputerAction{
