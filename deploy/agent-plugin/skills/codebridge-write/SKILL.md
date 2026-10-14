@@ -1,100 +1,50 @@
 ---
 name: codebridge-write
-description: Safely modify files in a CodeBridge workspace using write, edit, apply_patch, and rollback_patch. Use when the user asks to create, edit, replace, delete, patch, or roll back local project files. Prefer preview before confirm, verify writable workspace capability first, and preserve the checkpoint id for rollback.
+description: Modify native UTF-8 files through CodeBridge V2 absolute-path read/write/edit with locally granted authority and source digests. Keep Project-authorized patch/rollback operations separate; never invent native preview, confirm or checkpoints.
 ---
 
-# Modifying local files safely
+# Native file mutations
 
-CodeBridge write operations are local, workspace-scoped, and explicitly
-opted-in by the Client.
+Discover the connected tool schemas first. Native `read/write/edit/list` do not
+require a Project, Session, Run or workspace. They require a locally granted
+full-access opt-in for the caller class; remote tools cannot create that grant.
+Do not bypass a refusal through an agent, Browser or Computer capability.
 
-## Preflight
+## Create, replace or edit
 
-Before changing anything:
+1. Use the user's intended absolute `path`; never silently choose another file.
+2. For an existing file, `read` current content and retain its source `digest`.
+   Pagination uses source-byte offsets; do not compute a replacement digest from
+   masked output or assume a page is the complete file.
+3. `write {path, content}` without `expected_digest` creates only. Existing-file
+   replacement requires `expected_digest` equal to the current read digest.
+4. `edit {path, old_text, new_text, expected_digest}` requires nonempty old_text
+   occurring exactly once. Empty new_text removes that match, not the file.
+5. A conflict requires a fresh read and an intentional revised change. Never
+   broaden the match or retry with an empty digest to force an overwrite.
+6. After mutation, read back the relevant content and verify the user's goal.
 
-1. call `list_devices`;
-2. select the target online device;
-3. verify the target workspace is advertised with `writable: true`;
-4. inspect `tool_policy` and confirm the needed write tool is enabled;
-5. read the current file(s) before constructing an edit unless the operation
-   intentionally creates a new file.
+Native operations have no `preview`, `confirm`, `checkpoint_id`, parent-directory
+creation, multi-file transaction or file-delete tool. Explain the proposed change
+before a consequential mutation when needed; do not send invented schema fields.
+A compensating edit is another digest-checked mutation, not automatic rollback.
 
-If a workspace is not writable, do not try to bypass the local policy with
-`bash`.
+## Uncertain commits and filesystem boundaries
 
-## Pick the right primitive
+- `mutation.committed=true` with `commit_uncertain` means the file may already
+  have changed. Read and reconcile before retrying; do not claim unchanged data.
+- UTF-8 text only, no NUL; single file maximum 512 KiB, read page maximum 64 KiB.
+- OS/TCC/ACL/permissions and regular-file checks remain authoritative. Native
+  replacement can reject ACL-bearing files; do not remove ACLs to make it pass.
+- Atomic replacement does not promise preservation of all xattrs/resource forks
+  or hardlink topology. Do not use it for metadata-sensitive files without the
+  user's explicit intent and a suitable independent backup.
+- The full-access grant is not a filesystem sandbox or per-conversation grant.
+  Scope edits to the request and preserve unrelated existing changes.
 
-- `edit` — replace exactly one known text occurrence in an existing file.
-- `write` — create a new text file. The current Client rejects `write` when
-  the target already exists; use `edit` or `apply_patch` for existing files.
-- `apply_patch` — atomically modify several files, or combine
-  create/replace/delete edits in one operation. For a full-file replacement,
-  use the current complete file text as `old_text` and the desired complete
-  content as `new_text`.
-- `rollback_patch` — restore files from a checkpoint returned by a successful
-  write/edit/apply_patch.
+## Separate Project operations
 
-Prefer `edit` for small precise changes. Prefer `apply_patch` when several
-files form one logical change.
-
-## Preview then confirm
-
-Use the two-step flow for every non-trivial modification:
-
-1. call the write tool with `preview: true`;
-2. inspect the returned diff and affected file list;
-3. if it matches the intended change, repeat with `confirm: true`.
-
-Do not claim a preview changed files. If the preview differs from the user's
-intent, do not confirm it; rebuild the edit instead.
-
-A successful confirmed write returns a `checkpoint_id`. Preserve it until
-the change has been validated.
-
-## Exact-match semantics
-
-For `edit` and replacement entries in `apply_patch`:
-
-- `old_text` must match the current content exactly;
-- it must identify a unique occurrence;
-- if the file changed since you read it, read it again and rebuild the edit;
-- never make the match artificially broad just to force an update through.
-
-For deletion through `apply_patch`, use the current full file content as the
-expected `old_text` so deletion remains concurrency-safe.
-
-## Validation
-
-After applying a change:
-
-1. re-read the changed area or inspect the diff;
-2. run focused tests/build checks when relevant;
-3. if validation fails and the safest action is to undo the whole change, call
-   `rollback_patch` with the returned checkpoint.
-
-Do not use rollback as a substitute for understanding a partially correct
-change. If only part of the change is wrong, prepare a new precise patch.
-
-## Safety boundaries
-
-- Sensitive paths and binary content can be rejected by the Client. Respect
-  that policy.
-- Never use `bash` to write around a rejected CodeBridge write operation.
-- Do not expose physical host paths.
-- Keep edits scoped to the user's requested task.
-- Do not modify unrelated dirty worktree files.
-- When the working tree already has changes, inspect the relevant diff before
-  editing and preserve existing work.
-
-## Multi-file implementation pattern
-
-For a normal coding task:
-
-1. discover device/workspace and writable capability;
-2. read the relevant files;
-3. inspect existing local changes when necessary;
-4. preview one coherent `apply_patch`;
-5. confirm it;
-6. capture `checkpoint_id`;
-7. run focused validation;
-8. roll back only if the applied change should be reverted as a unit.
+If discovered, `project_read/project_write/apply_patch/rollback_patch/checkpoint`
+use their own Project + Session + Run authorization and exact current schemas.
+A native-file grant does not authorize them. Do not mix their artifacts/rollback
+contracts with Native Files or substitute one path to evade another's denial.

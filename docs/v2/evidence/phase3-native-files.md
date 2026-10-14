@@ -2,6 +2,14 @@
 
 基线：`88afef8e8634e86e6bb07d9e5a417a27c8f78e0a`。本轮只交付文件 P0；P20 停止，Phase 1.6 FROZEN，Phase 2 独立等待 PVE。未启动 Chromium、Keychain/JIT、Provider 或性能测试。
 
+## 2026-10-14 当前收敛入口
+
+以下部署与未授权状态属于各日期的历史记录，不覆盖当前授权。只读实测 Native Files
+生产 PID `76251`、`remote_ai=true`、`local_mcp=false`、generation `2`；本轮未撤销或
+重启。主 Daemon 源码已复用并注册同一套文件工具，无需第二套 FileService。
+当前统一验证、上线门槛与**未执行**的发布/回滚路径见
+[单机统一 Daemon 工程收敛](phase3-unified-daemon.md)。
+
 ## Native Files Only 独立交付（2026-10-13 当前状态）
 
 后续基线为 `bcab17793d7e87d2f93aaa548907aa7a731b62cc`。下文原有整体 daemon 切换说明保留为历史方案，**没有执行整体切换**。当前采用最小独立发布，不改变未来整合回主 daemon 的设计。

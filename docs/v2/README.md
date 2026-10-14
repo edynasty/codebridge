@@ -16,6 +16,8 @@ Computer Use is the highest interactive feature priority, and it ships through t
 
 Current state:
 
+- [Single-machine unified Daemon convergence](evidence/phase3-unified-daemon.md) — current isolated-process proof, frozen Browser ownership correction, V2 plugin compatibility, and staged release/rollback; production services and Native Files grants unchanged. Live App/Browser/ChatGPT release gates remain open.
+
 - [Phase 3 native file MCP](evidence/phase3-native-files.md) — local full-access grant, Project-independent `read/write/edit/list`, real isolated MCP acceptance, and the signed Native Files Only release with separate sockets/store/lifecycle. Real ChatGPT binding remains gated on account access.
 
 - [Phase 0 final closeout](evidence/phase0-final-closeout.md) — **single current-state entry**: local gates PASS, F2 CLOSED, remaining external/environment blockers.

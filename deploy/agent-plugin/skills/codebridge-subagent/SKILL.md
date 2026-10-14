@@ -1,141 +1,61 @@
 ---
 name: codebridge-subagent
-description: Delegate self-contained coding and investigation tasks to local subagents (omp by default; opencode or codex when a profile pins them) on the user's machine. Prefer persistent agent_start for work of unknown duration; do not keep the ChatGPT turn alive by polling agent_status/result.
+description: Use CodeBridge V2 discovered agent_start/status/result/cancel and runs_list for durable Project-bound work with explicit provider/autonomy Policy. Never treat Native Files authority as an agent grant or assume browser_executor readiness.
 ---
 
-# Delegating to local subagents
+# Durable local agent Runs
 
-CodeBridge runs local coding agents inside one logical workspace. A subagent
-does **not** inherit this conversation, so every delegated task must be
-self-contained.
+Use only discovered V2 schemas. A Files Only daemon has no agent tools. There
+are no V1 `agents_list`, synchronous `agent`, `agent_runs` or `permission_grant`
+tools. Tool availability does not prove a provider executable or model is ready.
 
-## Capability discovery
+## Admission
 
-Before delegating:
+- `agent_start` needs an existing locally registered `project_id`, an open
+  `session_id` owned by this caller and bound to that Project, explicit provider,
+  supported autonomy, task, timeout_seconds and idempotency_key per its schema.
+- Project/Session setup belongs to the signed local App's `runtime.command`,
+  not a remote model tool. Do not synthesize IDs or create a Project by writing
+  the daemon database/configuration.
+- Select the provider/model only from verified local configuration and the
+  user's intent; there is no profile-list discovery tool. Report missing setup
+  instead of inventing a provider binding.
+- Exact provider/autonomy Policy approval is separate from Native Files and
+  Browser/Computer authority. Models cannot invoke UI-only approval decisions.
+  On `approval_required`, let the local/host UI resolve it, then retry the same
+  request only after actual approval.
+- An existing idempotency key identifies the same request. Do not launch a
+  duplicate because MCP disconnected or the first result was delayed.
 
-1. call `list_devices` and select an online device;
-2. verify the target workspace is exposed;
-3. inspect the device `tool_policy` so you know whether Agent tools are
-   enabled;
-4. call `agents_list` to discover the actual profiles configured on that
-   device.
+## Lifetime and continuation
 
-Do not assume profile names. Prefer the description returned by
-`agents_list` over memorized names.
+Keep the returned `run_id`. A Run survives request disconnection; use
+`agent_status` for an explicit status question or recovery, not repeated polling.
+`runs_list {session_id, project_id, limit?}` recovers owned Run metadata.
 
-## Pick the execution mode
+Use `agent_result {run_id}` after terminal state; it returns bounded final output,
+not raw provider records or hidden reasoning. `agent_cancel` is separately
+policy-gated and acknowledges durable terminal cleanup, not merely a queued stop.
+A continuation supplies `continues_run_id` on a NEW `agent_start`; it creates a
+new Run on the existing native ProviderSession, not a resurrected old Run.
 
-Default to `agent_start` for delegated coding/research work. Task duration is
-usually unknown, and a persistent run survives an MCP/session interruption.
+Omitted/zero timeout_seconds means no wall-clock deadline. Choose a positive
+value only for a requested execution budget; do not guess task duration.
+UI-only `events_wait` uses a Session-scoped token from hidden `_meta`; a model
+must neither extract that token nor call the UI wait tool.
 
-Use synchronous `agent` only for a trivially bounded task where waiting for
-one MCP call is clearly appropriate. Do not choose `agent` merely because a
-task description looks short.
+## Task and result boundaries
 
-Typical long-task flow:
+Pass a self-contained goal, permitted edits, exact Project context, constraints,
+verification and expected output. Runs do not inherit this ChatGPT conversation.
+Distinguish native autonomy from an OS sandbox; full-host provider operation can
+access the user's files according to its own OS authority.
 
-1. `agent_start` → capture `run_id`;
-2. end the current assistant turn after the run is accepted; do **not** keep
-   the turn alive with repeated `agent_status` or `agent_result` calls;
-3. Runtime events continue independently of the MCP request and are replayed
-   after Client/Manager reconnects;
-4. when a terminal state is known, call `agent_result` once and report it;
-5. use `agent_status` only when the user explicitly asks for current status,
-   for diagnostics, or during recovery;
-6. use `agent_cancel` only when the run is no longer useful;
-7. use `agent_runs` to recover runs after a reconnect or when a `run_id`
-   was lost.
+P20 `browser_executor` remains independently release-blocked. Do not enable it,
+substitute a model, repair Keychain/JIT/TCC or widen a browser lease to make an
+ordinary task succeed. Only invoke a role when its actual configured readiness
+and bounded authority have separately been accepted.
 
-Do not start a second duplicate run merely because a connection or status
-check was interrupted. Check `agent_runs` first.
-
-## Timeout policy
-
-Do **not** guess how long an agent task should take.
-
-- Omit `timeout_seconds` by default.
-- `timeout_seconds: 0` or an omitted field means no wall-clock limit.
-- A no-limit `agent_start` run continues until the harness finishes or the
-  caller explicitly uses `agent_cancel`.
-- Set a positive timeout only when the user explicitly requested a deadline,
-  execution budget, or other hard wall-clock limit.
-- Do not convert phrases like "long task", "deep analysis", or "write the
-  documentation" into an invented timeout.
-
-When the user explicitly asks about a running task, use `agent_status` and
-the Runtime/session view to inspect health. Do not create a background polling
-loop merely to wait for completion; lack of a guessed deadline is not a reason
-to start a duplicate run.
-
-## Choosing a profile
-
-Always choose from `agents_list`.
-
-Match the returned profile description to the task, for example:
-
-- fast repository exploration → an exploration/read-oriented profile;
-- hard reasoning or architecture → a reasoning-heavy profile;
-- implementation → a coding/deep implementation profile;
-- UI/frontend → a visual/frontend profile;
-- documentation → a writing/documentation profile.
-
-Only override `model` or `thinking` when the user asked for it or the task
-has a clear requirement. Otherwise preserve the selected profile's defaults.
-
-A model string returned by `agents_list` may already encode an effort suffix
-(for example `provider/model:max`). Do not rewrite it unless the user asks
-for a different model or effort.
-
-## Permission flow
-
-Agent execution can be permission-gated by the local Client.
-
-If `agent` or `agent_start` reports a permission request:
-
-1. capture its `request_id`;
-2. use `permission_grant` with `once`, `always`, or `deny`;
-3. retry the same Agent call after approval.
-
-Do not assume an Agent permission also grants `bash`; permissions are
-tool-specific.
-
-## Writing a good delegated task
-
-Include:
-
-- the exact goal;
-- the workspace context;
-- the relevant files/modules or symptoms if known;
-- whether the subagent may edit files or must stay read-only;
-- required tests/verification;
-- constraints such as model/client/thinking when the user specified them;
-- the expected final output.
-
-Bad:
-
-```text
-fix the bug
-```
-
-Better:
-
-```text
-In this workspace, inspect the CodeBridge Agent permission flow. Find why a
-long-running run can survive an MCP disconnect, verify the relevant tests, and
-report the exact files and behavior. Do not modify files.
-```
-
-## Result handling
-
-Treat a completed subagent result as evidence, not as automatic truth.
-
-For consequential code changes:
-
-- inspect the changed files or diff;
-- run the relevant tests;
-- use CodeBridge write/rollback primitives rather than inventing an untracked
-  recovery mechanism;
-- if a run failed, inspect its error and progress before retrying.
-
-A terminal status can be `completed`, `failed`, `cancelled`, `timeout`,
-or `interrupted`.
+A successful Run is evidence to inspect, not automatic truth. Verify significant
+results using appropriate discovered primitives and respect each capability's
+separate grant. Native files do not provide automatic checkpoints/rollback.

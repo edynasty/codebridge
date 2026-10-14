@@ -16,6 +16,8 @@ Computer Use 是最高功能优先级，并且它与 files、shell 和 agents �
 
 当前状态：
 
+- [单机统一 Daemon 工程收敛](evidence/phase3-unified-daemon.md) —— 当前隔离进程证据、冻结 Browser ownership 修复、V2 插件兼容、分阶段发布/回滚；生产服务与 Native Files 授权不变。真实 App/Browser/ChatGPT 发布门槛仍未关闭。
+
 - [Phase 3 原生文件 MCP](evidence/phase3-native-files.md) —— 本机 full grant、无 Project 的 `read/write/edit/list`、真实隔离 MCP 验收、独立签名 Native Files Only 服务及回滚；真实 ChatGPT 绑定仍等待账户接入。
 
 - [Phase 0 最终收尾](evidence/phase0-final-closeout.zh-CN.md) —— **唯一的当前状态入口**：本地 gate PASS、F2 CLOSED、剩余外部/环境阻塞。

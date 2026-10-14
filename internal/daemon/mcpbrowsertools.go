@@ -142,6 +142,22 @@ func (d *Daemon) browserStartGate(sessionID, callerClass, profileID string, ephe
 	return gate, nil
 }
 
+// browserMCPSessionOwned binds ingress authority to an existing parent Session.
+// A delegate uses only the live lease injected by its authenticated callback
+// middleware; the agent_internal class alone never authorizes parent access.
+func (d *Daemon) browserMCPSessionOwned(ctx context.Context, class CallerClass, sessionID string) *browserError {
+	sessionID = strings.TrimSpace(sessionID)
+	if class == CallerAgentInternal {
+		lease, _ := ctx.Value(browserDelegateContextKey{}).(*browserDelegateLease)
+		if lease != nil && sessionID == lease.run.SessionID && d.browserDelegateLive(lease) {
+			return nil
+		}
+	} else if err := browserBrokerStore(d.cfg.Store).OwnedSession(sessionID, string(class)); err == nil {
+		return nil
+	}
+	return browserErr("permission_denied", "session_not_owned", "browser operation requires a session owned by this caller")
+}
+
 func (d *Daemon) registerBrowserStart(s *mcp.Server, class CallerClass) {
 	tool := &mcp.Tool{
 		Name: "browser_start",
@@ -164,6 +180,9 @@ func (d *Daemon) registerBrowserStart(s *mcp.Server, class CallerClass) {
 		// capability side effect. The later broker resolution is idempotent.
 		if err := browserBrokerStore(d.cfg.Store).ResolveSession(sessionID, string(class)); err != nil {
 			return toolErrorResult[browserSessionOutput](browserErr("invalid_state", "invalid_params", err.Error()))
+		}
+		if cerr := d.browserMCPSessionOwned(ctx, class, sessionID); cerr != nil {
+			return toolErrorResult[browserSessionOutput](cerr)
 		}
 		profileID := strings.TrimSpace(in.ProfileID)
 		// The daemon mints AND durably stages an ephemeral id here, before
@@ -223,7 +242,7 @@ func (d *Daemon) registerBrowserStart(s *mcp.Server, class CallerClass) {
 	})
 }
 
-func (d *Daemon) registerBrowserNavigate(s *mcp.Server, _ CallerClass) {
+func (d *Daemon) registerBrowserNavigate(s *mcp.Server, class CallerClass) {
 	tool := &mcp.Tool{
 		Name: "browser_navigate",
 		Description: "Navigate the managed background browser to an http(s) URL or internal about:blank (file/data/external schemes are refused; caller data: navigation is rejected) " +
@@ -238,6 +257,9 @@ func (d *Daemon) registerBrowserNavigate(s *mcp.Server, _ CallerClass) {
 		if id == "" {
 			return toolErrorResult[browserResultOutput](browserErr("invalid_state", "invalid_params", "browser_session_id is required"))
 		}
+		if cerr := d.browserMCPSessionOwned(ctx, class, in.SessionID); cerr != nil {
+			return toolErrorResult[browserResultOutput](cerr)
+		}
 		result, cerr := d.navigateBrowser(ctx, id, strings.TrimSpace(in.SessionID), in.URL)
 		if cerr != nil {
 			return toolErrorResult[browserResultOutput](cerr)
@@ -246,7 +268,7 @@ func (d *Daemon) registerBrowserNavigate(s *mcp.Server, _ CallerClass) {
 	})
 }
 
-func (d *Daemon) registerBrowserObserve(s *mcp.Server, _ CallerClass) {
+func (d *Daemon) registerBrowserObserve(s *mcp.Server, class CallerClass) {
 	tool := &mcp.Tool{
 		Name: "browser_observe",
 		Description: "Collect one bounded typed observation of a page: opaque observation-bound target refs with roles/names/state, frame scopes (ungranted frames are opaque with no descendants), " +
@@ -260,6 +282,9 @@ func (d *Daemon) registerBrowserObserve(s *mcp.Server, _ CallerClass) {
 		if id == "" {
 			return toolErrorResult[observationOutput](browserErr("invalid_state", "invalid_params", "browser_session_id is required"))
 		}
+		if cerr := d.browserMCPSessionOwned(ctx, class, in.SessionID); cerr != nil {
+			return toolErrorResult[observationOutput](cerr)
+		}
 		scope := observationScope{Kind: "page"}
 		if in.Scope != nil {
 			scope = observationScope{Kind: strings.TrimSpace(in.Scope.Kind), Ref: strings.TrimSpace(in.Scope.Ref), Role: strings.TrimSpace(in.Scope.Role), Text: in.Scope.Text}
@@ -272,7 +297,7 @@ func (d *Daemon) registerBrowserObserve(s *mcp.Server, _ CallerClass) {
 	})
 }
 
-func (d *Daemon) registerBrowserAct(s *mcp.Server, _ CallerClass) {
+func (d *Daemon) registerBrowserAct(s *mcp.Server, class CallerClass) {
 	tool := &mcp.Tool{
 		Name: "browser_act",
 		Description: "Execute a typed batch (1–16 actions: click, ordinary non-secret fill, select, restricted press Enter/Tab/Escape, dialog accept/dismiss, secure_fill) against the cited observation. " +
@@ -288,6 +313,9 @@ func (d *Daemon) registerBrowserAct(s *mcp.Server, _ CallerClass) {
 		in.BrowserSessionID = strings.TrimSpace(in.BrowserSessionID)
 		if in.BrowserSessionID == "" {
 			return toolErrorResult[browserResultOutput](browserErr("invalid_state", "invalid_params", "browser_session_id is required"))
+		}
+		if cerr := d.browserMCPSessionOwned(ctx, class, in.SessionID); cerr != nil {
+			return toolErrorResult[browserResultOutput](cerr)
 		}
 		result, cerr := d.actBrowser(ctx, in)
 		if cerr != nil {
@@ -352,7 +380,7 @@ func (d *Daemon) browserCredentialsForCaller(class CallerClass, sessionID string
 	return browserCredentialsOutput{V: 1, Credentials: list}, nil
 }
 
-func (d *Daemon) registerBrowserAuthRequired(s *mcp.Server, _ CallerClass) {
+func (d *Daemon) registerBrowserAuthRequired(s *mcp.Server, class CallerClass) {
 	tool := &mcp.Tool{
 		Name:        "browser_auth_required",
 		Description: "Declare that the page needs local human login (reason must be caller_declared). The browser session moves to auth_required: observe/act/navigate are refused until local login resolves it, while browser_status and browser_stop stay available. Returns safe status with a journal cursor, never page content.",
@@ -362,6 +390,9 @@ func (d *Daemon) registerBrowserAuthRequired(s *mcp.Server, _ CallerClass) {
 		if strings.TrimSpace(in.Reason) != "caller_declared" {
 			return toolErrorResult[browserSessionOutput](browserErr("invalid_state", "invalid_params", "reason must be caller_declared"))
 		}
+		if cerr := d.browserMCPSessionOwned(ctx, class, in.SessionID); cerr != nil {
+			return toolErrorResult[browserSessionOutput](cerr)
+		}
 		out, cerr := d.browserAuthRequiredCaller(ctx, strings.TrimSpace(in.BrowserSessionID), strings.TrimSpace(in.SessionID), strings.TrimSpace(in.PageID))
 		if cerr != nil {
 			return toolErrorResult[browserSessionOutput](cerr)
@@ -370,13 +401,16 @@ func (d *Daemon) registerBrowserAuthRequired(s *mcp.Server, _ CallerClass) {
 	})
 }
 
-func (d *Daemon) registerBrowserStatus(s *mcp.Server, _ CallerClass) {
+func (d *Daemon) registerBrowserStatus(s *mcp.Server, class CallerClass) {
 	tool := &mcp.Tool{
 		Name:        "browser_status",
 		Description: "Read the durable background browser session record and whether its engine is live. The caller's session must own the browser session.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)},
 	}
-	mcp.AddTool(s, tool, func(_ context.Context, _ *mcp.CallToolRequest, in browserStatusInput) (*mcp.CallToolResult, browserSessionOutput, error) {
+	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in browserStatusInput) (*mcp.CallToolResult, browserSessionOutput, error) {
+		if cerr := d.browserMCPSessionOwned(ctx, class, in.SessionID); cerr != nil {
+			return toolErrorResult[browserSessionOutput](cerr)
+		}
 		record, live, cerr := d.statusBrowser(strings.TrimSpace(in.BrowserSessionID), strings.TrimSpace(in.SessionID))
 		if cerr != nil {
 			return toolErrorResult[browserSessionOutput](cerr)
@@ -391,13 +425,16 @@ func (d *Daemon) registerBrowserStatus(s *mcp.Server, _ CallerClass) {
 	})
 }
 
-func (d *Daemon) registerBrowserStop(s *mcp.Server, _ CallerClass) {
+func (d *Daemon) registerBrowserStop(s *mcp.Server, class CallerClass) {
 	tool := &mcp.Tool{
 		Name:        "browser_stop",
 		Description: "Stop the managed background browser engine and close the durable session (terminal; sessions are never resurrected). The caller's session must own the browser session; an ephemeral profile is deleted, a named profile stays.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), OpenWorldHint: new(false)},
 	}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in browserStopInput) (*mcp.CallToolResult, browserSessionOutput, error) {
+		if cerr := d.browserMCPSessionOwned(ctx, class, in.SessionID); cerr != nil {
+			return toolErrorResult[browserSessionOutput](cerr)
+		}
 		record, cerr := d.stopBrowser(ctx, strings.TrimSpace(in.BrowserSessionID), strings.TrimSpace(in.SessionID))
 		if cerr != nil {
 			return toolErrorResult[browserSessionOutput](cerr)

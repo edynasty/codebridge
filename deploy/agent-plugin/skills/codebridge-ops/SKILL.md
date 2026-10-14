@@ -1,82 +1,54 @@
 ---
 name: codebridge-ops
-description: Operate the user's machines through CodeBridge — discover devices/workspaces, inspect files, understand local tool policy, and run permission-gated bash commands. Use when the user asks to inspect, search, diagnose, or run commands on their own computer. For file modifications use the codebridge-write skill; for delegated coding tasks use codebridge-subagent.
+description: Inspect the user's single-machine CodeBridge V2 daemon through discovered tools, native absolute-path files, managed Browser and permission-gated Computer capabilities. Use for read-only diagnosis; use codebridge-write for mutations and codebridge-subagent for authorized durable Runs.
 ---
 
-# Operating the user's machine
+# Operating CodeBridge V2
 
-CodeBridge connects ChatGPT to the user's own hardware. Remote callers work with
-**logical workspace names and workspace-relative paths**. Never invent or request
-a physical absolute path when a workspace-relative path can be used.
+Use only tools actually discovered on the connected daemon. Call `health` first;
+registration is not authorization or proof that a provider is ready. A Files Only
+connection exposes only `health/read/write/edit/list`; do not invent missing tools.
+There is no device selection, workspace discovery or arbitrary `bash` tool in V2.
 
-## Start with capability discovery
+## Native files
 
-1. Call `list_devices`.
-2. Pick the correct online device.
-3. Inspect its advertised:
-   - `workspaces`;
-   - each workspace's `writable` flag;
-   - `tool_policy.enabled_tools`, `disabled_tools`, and any
-     `custom_tools`.
-4. Call `list_workspaces` when you need a fresh workspace view or the device
-   result is ambiguous.
+- `list` takes an absolute native directory `path`, optional `offset/limit`.
+- `read` takes an absolute native file `path`, optional source-byte `offset/limit`.
+- File access requires the user's local full-access grant for this ingress caller
+  class. A remote model cannot grant, renew or revoke it; permission denial is not
+  an invitation to bypass through another capability.
+- This grant is not macOS Full Disk Access and does not authorize Browser,
+  Computer, Project tools or agent Runs. Sensitive files readable by the user's
+  OS identity may be reachable; never broaden the user's task to inspect secrets.
+- Native text files are bounded UTF-8, not binary files. Page offsets and digest
+  describe source bytes even when known daemon secrets are masked.
 
-Do not assume every device exposes every built-in tool. The local Client is the
-authority for tool policy.
+## Managed Browser
 
-## Reading and browsing
+Use the discovered `browser_*` schema. Start requires a parent `session_id`;
+returned `browser_session_id`, `profile_id`, page IDs and observation refs are
+locators, not grants. Old IDs never authorize a new managed identity or site.
+Browse/profile/site and credential authority are separate local Policy decisions.
 
-Prefer the smallest primitive that answers the question:
+Use `browser_observe` and target-cited `browser_act`. No caller JavaScript,
+selectors, coordinates, raw HTML, cookies or password reads. Respect
+`approval_required`, `auth_required`, stale observation and withheld-output
+responses. Human login belongs to the local UI; never silently acquire Computer
+control or retry a stale action against a rematched target.
 
-- `list` — list one workspace-relative directory.
-- `read` — read one bounded text file.
-- `bash` — use only when a command genuinely improves the task, such as
-  `git status`, `git diff`, `rg`, `find`, build/test commands, or
-  project-specific CLIs.
+## Computer and approvals
 
-For repository exploration:
+Use only discovered `computer_*` schemas. A live signed App, its OS grants,
+Policy and current observation/lease must all admit an action. Missing App,
+human hold, stale frame or unsafe daemon TCC means unavailable/refused, not a
+fallback to Browser or shell. Do not request OS permissions on behalf of the user.
 
-1. list the relevant directory;
-2. read the smallest useful files;
-3. use permission-gated `bash` for searches or commands that would otherwise
-   require many file reads.
+Approval decisions are UI-only. The model must not invoke `approval_decide`,
+`approvals_pending` or use tokens from hidden `_meta`. Do not claim an approval
+or action succeeded unless its returned result proves it.
 
-Do not use `bash` merely to bypass a dedicated CodeBridge primitive.
+## Scope
 
-## Permission-gated bash
-
-`bash` executes in the selected workspace root, with bounded output and a
-timeout.
-
-A command can return a permission request instead of executing. When that
-happens:
-
-1. read the returned `request_id`;
-2. call `permission_grant` with:
-   - `once` for a single execution;
-   - `always` only when the user clearly wants the command pattern persisted;
-   - `deny` when the command should not run;
-3. retry the exact same `bash` call after an approval.
-
-Never silently broaden a command just because a narrower one was denied.
-
-## Safety and privacy
-
-- Treat sensitive-path protections enforced by the Client as authoritative.
-- Do not ask the user to disable sensitive-file protection merely to make a
-  task easier.
-- Do not expose or echo physical workspace roots when logical workspace names
-  suffice.
-- Prefer read-only inspection unless the user's goal requires a modification.
-- If the device is offline or unknown, refresh with `list_devices` before
-  retrying.
-
-## Routing to other CodeBridge skills
-
-Use **codebridge-write** when the task requires creating, replacing, deleting,
-or rolling back files.
-
-Use **codebridge-subagent** whenever a local coding agent should investigate
-or implement autonomously. Prefer its persistent `agent_start` workflow when
-the task duration is unknown; do not invent a wall-clock timeout just because
-the task looks small.
+One daemon, one eventual Tunnel and one plugin; do not propose Fleet, Gateway or
+multi-machine routing. P20/browser_executor and WebRTC readiness are independent
+release gates, not capabilities enabled by Native Files authority.
