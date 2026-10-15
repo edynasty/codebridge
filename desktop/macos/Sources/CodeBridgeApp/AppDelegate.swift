@@ -110,6 +110,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApplication.shared.terminate(nil)
     }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "CodeBridge is running in Normal host mode"
+        alert.informativeText = "Reopening does not change startup mode. To use approvals-only, explicitly quit this App, then launch it with --approvals-only. No mode switch was performed."
+        alert.runModal()
+        return false
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
     }

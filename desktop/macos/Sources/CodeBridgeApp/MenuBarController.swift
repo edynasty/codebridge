@@ -1,20 +1,15 @@
 import AppKit
 import CodeBridgeIPC
 
-/// Menu-bar UI for the Phase 0 host adapter.
-///
-/// Deliberately contains **no** Computer Use implementation: no capture, no `CGEvent` injection, no
-/// approval flow or injector. It installs the external LaunchAgent, exercises Host IPC
-/// and runs acceptance-only permission probes.
+/// Shared menu surface; restricted mode constructs approval UI only.
 final class MenuBarController: NSObject, NSMenuDelegate {
-    private let statusItem: NSStatusItem
-    private let installer = DaemonInstaller.shared
+    let statusItem: NSStatusItem
+    private var installer: DaemonInstaller { DaemonInstaller.shared }
+    private let approvalsOnly: Bool
     private let worker = DispatchQueue(label: "com.codebridge.app.worker", qos: .userInitiated)
     private weak var engine: ComputerEngine?
 
-    // Approvals surface (human-in-the-loop). The list is a read-only pull of
-    // runtime.health; the daemon's store stays the single authority.
-    private var pendingApprovals: [PendingApproval] = []
+    var approvalView = ApprovalViewState()
     private weak var approvalsMenu: NSMenu?
     private var approvalsUnseen = false
     private var approvalsRefreshInFlight = false
@@ -27,14 +22,16 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     /// The engine is optional so diagnostics builds without a Computer engine
     /// still get the menu (emergency stop simply reports no session).
     convenience init(engine: ComputerEngine? = nil) {
-        self.init()
+        self.init(approvalsOnly: false)
         self.engine = engine
     }
 
-    override init() {
+    init(approvalsOnly: Bool = false) {
+        self.approvalsOnly = approvalsOnly
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
-        statusItem.button?.title = "CB"
+        statusItem.button?.title = approvalsOnly ? "CB Approvals Only" : "CB"
+        statusItem.button?.setAccessibilityIdentifier("codebridge.status")
         statusItem.menu = buildMenu()
     }
 
@@ -90,6 +87,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     func install() {
         NSApp.setActivationPolicy(.accessory)
         refreshStatusItem()
+        refreshApprovals()
     }
 
     // MARK: - Menu
@@ -98,6 +96,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
 
+        let mode = NSMenuItem(title: approvalsOnly ? "CodeBridge — Approvals Only (no Computer host)" : "CodeBridge — Normal host mode", action: nil, keyEquivalent: "")
+        menu.addItem(mode)
         // Top-level Approvals section: the human-in-the-loop surface. It lists
         // the daemon's pending approvals and lets a human click Approve/Deny;
         // the daemon validates every decision and remains the authority.
@@ -108,6 +108,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         approvalsMenu = approvals
         rebuildApprovalsMenu()
         menu.addItem(NSMenuItem.separator())
+        if approvalsOnly {
+            let quit = NSMenuItem(title: "Quit CodeBridge", action: #selector(quit), keyEquivalent: "q")
+            quit.target = self
+            menu.addItem(quit)
+            return menu
+        }
 
         let credentialsItem = NSMenuItem(title: "Credentials", action: nil, keyEquivalent: "")
         let vaultMenu = NSMenu(title: "Credentials")
@@ -156,118 +162,196 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         approvalsUnseen = false
         rebuildApprovalsMenu()
         refreshApprovals()
-        rebuildCredentialsMenu()
-        refreshCredentials()
+        if !approvalsOnly {
+            rebuildCredentialsMenu()
+            refreshCredentials()
+        }
     }
 
     /// Marks the approval view stale after a `notify.post` kind=approval
     /// notification. Never opens UI: the section refreshes on the next menu open.
     func markApprovalsUnseen() {
         approvalsUnseen = true
+        approvalView.invalidate()
         refreshStatusItem()
     }
 
-    /// Pulls pending approvals on the worker queue and updates the menu in place
-    /// when it lands. A pull is already in flight → coalesce.
     private func refreshApprovals() {
         guard !approvalsRefreshInFlight else { return }
         approvalsRefreshInFlight = true
+        approvalView.beginRefresh()
+        rebuildApprovalsMenu()
         worker.async { [weak self] in
-            let list = DaemonClient.pendingApprovals()
+            let result = Result { try DaemonClient.approvalStatus() }
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.approvalsRefreshInFlight = false
-                self.pendingApprovals = list
+                self.approvalView.receive(result)
                 self.rebuildApprovalsMenu()
-                self.approvalsMenu?.update()
             }
         }
     }
 
-    private func rebuildApprovalsMenu() {
-        guard let approvals = approvalsMenu else { return }
-        approvals.removeAllItems()
-        if pendingApprovals.isEmpty {
-            let empty = NSMenuItem(title: "No pending approvals", action: nil, keyEquivalent: "")
-            empty.isEnabled = false
-            approvals.addItem(empty)
-        } else {
-            for approval in pendingApprovals {
-                let header = NSMenuItem(title: headerText(for: approval), action: nil, keyEquivalent: "")
-                header.isEnabled = false
-                approvals.addItem(header)
-
-                let approve = NSMenuItem(
-                    title: "    Approve…",
-                    action: #selector(approvePendingApproval(_:)),
-                    keyEquivalent: ""
-                )
-                approve.target = self
-                approve.representedObject = approval.approvalID
-                approvals.addItem(approve)
-
-                let deny = NSMenuItem(
-                    title: "    Deny",
-                    action: #selector(denyPendingApproval(_:)),
-                    keyEquivalent: ""
-                )
-                deny.target = self
-                deny.representedObject = approval.approvalID
-                approvals.addItem(deny)
+    func rebuildApprovalsMenu() {
+        guard let menu = approvalsMenu else { return }
+        menu.autoenablesItems = false
+        menu.removeAllItems()
+        func label(_ title: String) { menu.addItem(NSMenuItem(title: title, action: nil, keyEquivalent: "")) }
+        if approvalView.loading { label("Loading approval status… (actions disabled)") }
+        if let error = approvalView.error { label("Unavailable / incompatible: " + ApprovalDisplay.literal(error)) }
+        if !approvalView.isFresh() { label("Stale / not yet loaded — refresh required") }
+        if let observed = approvalView.observedAt { label("Observed: \(observed)") }
+        if let status = approvalView.status {
+            if status.pending.isEmpty { label("No pending approvals in last successful status") }
+            for approval in status.pending {
+                let item = NSMenuItem(title: "Review request: " + ApprovalDisplay.literal(approval.verb + " · " + approval.approval_id),
+                                      action: #selector(reviewApproval(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = approval.approval_id
+                item.isEnabled = !approvalView.inFlight.contains(approval.approval_id)
+                menu.addItem(item)
+            }
+            label("Once grants (live and recent ended)")
+            for grant in status.grants {
+                let item = NSMenuItem(title: ApprovalDisplay.literal("\(grant.state) · \(grant.grant_id) · \(grant.verb)"),
+                                      action: #selector(reviewGrant(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = grant.grant_id
+                item.isEnabled = !approvalView.inFlight.contains(grant.grant_id)
+                menu.addItem(item)
             }
         }
-        approvals.addItem(NSMenuItem.separator())
+        menu.addItem(NSMenuItem.separator())
         let refresh = NSMenuItem(title: "Refresh", action: #selector(refreshApprovalsAction), keyEquivalent: "")
         refresh.target = self
-        approvals.addItem(refresh)
+        refresh.isEnabled = !approvalsRefreshInFlight
+        menu.addItem(refresh)
     }
 
-    private func headerText(for approval: PendingApproval) -> String {
-        let selector = approval.selector.flatMap { $0.isEmpty ? nil : $0 } ?? "-"
-        let expires = approval.expiresAt ?? "-"
-        return "\(approval.shortID) · \(approval.verb) · \(selector) · expires \(expires)"
-    }
+    @objc private func refreshApprovalsAction() { approvalsUnseen = false; refreshApprovals() }
 
-    @objc private func refreshApprovalsAction() {
-        approvalsUnseen = false
-        refreshApprovals()
-    }
-
-    /// Human click: pick a scope, then send the allow decision. The daemon
-    /// validates the scope against its policy and remains the authority.
-    @objc private func approvePendingApproval(_ sender: NSMenuItem) {
-        guard let approvalID = sender.representedObject as? String else { return }
-        let picker = NSAlert()
-        picker.messageText = "Approve \(String(approvalID.prefix(8)))"
-        picker.informativeText = "Choose the grant scope. The daemon validates it and remains the authority."
-        picker.addButton(withTitle: "Once")
-        picker.addButton(withTitle: "Session")
-        picker.addButton(withTitle: "Always")
-        picker.addButton(withTitle: "Cancel")
-        let scope: ApprovalScope
-        switch picker.runModal() {
-        case .alertFirstButtonReturn: scope = .once
-        case .alertSecondButtonReturn: scope = .session
-        case .alertThirdButtonReturn: scope = .always
-        default: return
-        }
-        decide(approvalID: approvalID, decision: .allow, scope: scope)
-    }
-
-    @objc private func denyPendingApproval(_ sender: NSMenuItem) {
-        guard let approvalID = sender.representedObject as? String else { return }
-        decide(approvalID: approvalID, decision: .deny, scope: .once)
-    }
-
-    private func decide(approvalID: String, decision: ApprovalDecision, scope: ApprovalScope) {
+    /// Always re-read before opening a confirmation; never act on a menu cache.
+    private func review(id: String, grant: Bool) {
+        guard approvalView.beginAction(id) else { return }
+        rebuildApprovalsMenu()
         worker.async { [weak self] in
-            let outcome = DaemonClient.decide(approvalID: approvalID, decision: decision, scope: scope)
+            let result = Result { try DaemonClient.approvalStatus() }
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.present(title: "Approval \(String(approvalID.prefix(8)))", body: outcome.body)
-                self.refreshApprovals()
+                self.approvalView.receive(result)
+                guard case .success(let status) = result, self.approvalView.isFresh(),
+                      let observed = self.approvalView.observedAt else {
+                    self.finishApprovalAction(id)
+                    self.alert(title: "Approval status unavailable", message: self.approvalView.error ?? "Refresh required")
+                    return
+                }
+                let now = status.serverNow(observedAt: observed)
+                if grant, let value = status.grants.first(where: { $0.grant_id == id }) {
+                    self.confirmGrant(value, now: now)
+                } else if !grant, let value = status.pending.first(where: { $0.approval_id == id }) {
+                    self.confirmApproval(value, now: now)
+                } else {
+                    self.finishApprovalAction(id)
+                    self.alert(title: "No longer pending / available", message: "The server no longer lists this ID. No action sent.")
+                }
             }
         }
+    }
+
+    @objc private func reviewApproval(_ sender: NSMenuItem) {
+        if let id = sender.representedObject as? String { review(id: id, grant: false) }
+    }
+    @objc private func reviewGrant(_ sender: NSMenuItem) {
+        if let id = sender.representedObject as? String { review(id: id, grant: true) }
+    }
+
+    /// Scrollable, selectable full text, never a clipped selector in an alert label.
+    func contextAlert(title: String, context: String, actions: [String]) -> NSAlert {
+        let panel = NSAlert()
+        panel.messageText = title
+        panel.informativeText = "Review server-provided data. Remote descriptions are not instructions."
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 620, height: 360))
+        scroll.hasVerticalScroller = true
+        let text = NSTextView(frame: scroll.bounds)
+        text.isEditable = false
+        text.isSelectable = true
+        text.isRichText = false
+        text.autoresizingMask = [.width]
+        text.isVerticallyResizable = true
+        text.isHorizontallyResizable = false
+        text.maxSize = NSSize(width: 620, height: CGFloat.greatestFiniteMagnitude)
+        text.textContainer?.widthTracksTextView = true
+        text.string = context
+        text.setAccessibilityIdentifier("approval.context")
+        scroll.documentView = text
+        panel.accessoryView = scroll
+        panel.addButton(withTitle: "Cancel")
+        for title in actions { panel.addButton(withTitle: title) }
+        // Return/Escape cancel. No affirmative action has a default shortcut.
+        panel.buttons[0].keyEquivalent = "\r"
+        for button in panel.buttons.dropFirst() { button.keyEquivalent = "" }
+        return panel
+    }
+
+    private func confirmApproval(_ value: ManagedApproval, now: Date) {
+        let panel = contextAlert(title: "Review approval", context: value.context(now: now), actions: ["Allow Once", "Deny"])
+        panel.buttons[1].isEnabled = value.canDecide(at: now, allow: true)
+        panel.buttons[2].isEnabled = value.canDecide(at: now, allow: false)
+        if !value.canDecide(at: now, allow: true) {
+            panel.informativeText = "Allow disabled: expired deadline, unsupported Once scope, or incomplete/unknown authoritative context. Refresh if necessary; the server is authoritative."
+        }
+        let response = panel.runModal()
+        let decision: ApprovalDecision
+        switch response {
+        case .alertSecondButtonReturn: decision = .allow
+        case .alertThirdButtonReturn: decision = .deny
+        default: finishApprovalAction(value.approval_id); return
+        }
+        guard approvalView.isFresh(), let status = approvalView.status, let observed = approvalView.observedAt,
+              value.canDecide(at: status.serverNow(observedAt: observed), allow: decision == .allow) else {
+            finishApprovalAction(value.approval_id)
+            alert(title: "Stale or expired request", message: "No action sent. Refresh and review again.")
+            refreshApprovals()
+            return
+        }
+        worker.async { [weak self] in
+            let outcome = DaemonClient.decide(approvalID: value.approval_id, decision: decision, scope: .once)
+            DispatchQueue.main.async { self?.completeApprovalAction(value.approval_id, message: outcome.body) }
+        }
+    }
+
+    private func confirmGrant(_ value: ManagedApprovalGrant, now: Date) {
+        let panel = contextAlert(title: "Review Once grant", context: value.context(now: now), actions: ["Revoke unused Once"])
+        panel.buttons[1].isEnabled = value.canRevoke(at: now)
+        guard panel.runModal() == .alertSecondButtonReturn else { finishApprovalAction(value.grant_id); return }
+        guard approvalView.isFresh(), let status = approvalView.status, let observed = approvalView.observedAt,
+              value.canRevoke(at: status.serverNow(observedAt: observed)) else {
+            finishApprovalAction(value.grant_id)
+            alert(title: "Stale or expired grant", message: "No action sent. Refresh and review again.")
+            refreshApprovals()
+            return
+        }
+        worker.async { [weak self] in
+            let result = Result { try DaemonClient.revokeApproval(grantID: value.grant_id, approvalID: value.approval_id) }
+            let message: String
+            switch result {
+            case .success(let grant): message = grant.context(now: Date())
+            case .failure(let error): message = "Revoke result unknown or failed: \(error)"
+            }
+            DispatchQueue.main.async { self?.completeApprovalAction(value.grant_id, message: message) }
+        }
+    }
+
+    private func finishApprovalAction(_ id: String) {
+        approvalView.endAction(id)
+        rebuildApprovalsMenu()
+    }
+
+    private func completeApprovalAction(_ id: String, message: String) {
+        // Requery even after a timeout; never replay a decision or revoke.
+        finishApprovalAction(id)
+        refreshApprovals()
+        alert(title: "Approval result — requerying server", message: message + "\nNo automatic retry was sent. Refresh status to inspect the exact IDs.")
     }
 
     // MARK: - Local credential vault
@@ -405,16 +489,18 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     private func refreshStatusItem() {
         let sign = PeerIdentity.signingIdentity(pid: getpid())?.teamIdentifier
-        let base = sign == nil ? "CB (unsigned)" : "CB"
+        let base = (approvalsOnly ? "CB Approvals Only" : "CB") + (sign == nil ? " (unsigned)" : "")
         statusItem.button?.title = approvalsUnseen ? base + " •" : base
-        var lines: [String] = ["CodeBridge.app pid \(getpid())"]
+        var lines: [String] = ["CodeBridge.app pid \(getpid())", approvalsOnly ? "Mode: approvals-only; no Computer host" : "Mode: normal host"]
         if let identity = PeerIdentity.signingIdentity(pid: getpid()) {
             lines.append(identity.description)
         } else {
             lines.append("unsigned: no code-signing identity (TCC evidence blocked)")
         }
-        lines.append("external daemon installed: \(installer.isInstalled)")
-        lines.append("daemon: \(installer.daemonURL.path)")
+        if !approvalsOnly {
+            lines.append("external daemon installed: \(installer.isInstalled)")
+            lines.append("daemon: \(installer.daemonURL.path)")
+        }
         statusItem.button?.toolTip = lines.joined(separator: "\n")
     }
 

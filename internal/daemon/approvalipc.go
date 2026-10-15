@@ -47,9 +47,12 @@ type approvalNotifyParams struct {
 // signature check is repeated here so an unsigned connection can never decide an
 // approval even if a future table row widened the role set.
 func (d *Daemon) handleApprovalDecision(_ context.Context, c *hostipc.Conn, params json.RawMessage) (any, *hostipc.Error) {
-	if c == nil || c.Role() != hostipc.RoleApp || !c.SignatureVerified() {
+	if c == nil || c.Role() != hostipc.RoleApp || !c.SignatureVerified() || !connHasCapability(c, hostipc.CapRuntime) {
 		return nil, hostipc.NewError(hostipc.CodeRoleForbidden, "approval_decision_app_only",
 			"approval.decision is app-only and requires a signature-verified app peer")
+	}
+	if err := d.verifyAppPeer(c.Peer().PID); err != nil {
+		return nil, hostipc.NewError(hostipc.CodeUnauthorizedPeer, "approval_decision_signature_invalid", "the live peer no longer satisfies the designated requirement")
 	}
 	if d.approvals == nil || d.approvals.store == nil {
 		return nil, hostipc.NewError(hostipc.CodeUnsupported, "unsupported", "the approval service is not wired")
@@ -73,6 +76,9 @@ func (d *Daemon) handleApprovalDecision(_ context.Context, c *hostipc.Conn, para
 	scope := ""
 	if rec.Status == approvalApproved {
 		scope = in.Scope
+		if scope == "" {
+			scope = scopeOnce
+		}
 	}
 	return approvalDecisionResult{
 		ApprovalID: rec.ID,

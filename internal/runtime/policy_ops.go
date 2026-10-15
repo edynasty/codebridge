@@ -2,9 +2,9 @@ package runtime
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 )
 
@@ -131,7 +131,9 @@ func putGrant(q querier, g Grant) error {
 			approval_id = excluded.approval_id,
 			channel = excluded.channel,
 			expires_at = excluded.expires_at,
-			revoked_at = excluded.revoked_at`,
+            revoked_at = excluded.revoked_at
+        WHERE grants.revoked_at = 0
+          AND NOT (grants.scope = 'once' AND grants.approval_id IS NOT NULL AND grants.approval_id <> '')`,
 		g.ID, string(g.Verb), g.Selector, string(g.Scope), nullText(g.SessionID),
 		nullText(g.ProjectID), nullText(g.RunID), nullText(g.ApprovalID), string(g.Channel),
 		ms(g.ExpiresAt), ms(g.CreatedAt), ms(g.RevokedAt)); err != nil {
@@ -187,31 +189,28 @@ const (
 // approvalPayload renders a bounded metadata payload for one approval event.
 // It never carries a token: tokens live only in daemon memory.
 func approvalPayload(a Approval, note string) string {
-	var b strings.Builder
-	b.WriteString(`{"approval_id":"`)
-	b.WriteString(boundText(a.ID, 64))
-	b.WriteString(`","verb":"`)
-	b.WriteString(boundText(string(a.Verb), 64))
-	b.WriteString(`","selector":"`)
-	b.WriteString(boundText(a.Selector, 128))
-	b.WriteString(`","status":"`)
-	b.WriteString(boundText(string(a.Status), 32))
-	b.WriteString(`","channel":"`)
-	b.WriteString(boundText(string(a.Channel), 32))
-	if a.SessionID != "" {
-		b.WriteString(`","session_id":"`)
-		b.WriteString(boundText(a.SessionID, 64))
+	payload := struct {
+		ApprovalID string `json:"approval_id"`
+		Verb       string `json:"verb"`
+		Selector   string `json:"selector"`
+		Status     string `json:"status"`
+		Channel    string `json:"channel"`
+		SessionID  string `json:"session_id,omitempty"`
+		Summary    string `json:"summary,omitempty"`
+		Note       string `json:"note,omitempty"`
+	}{
+		ApprovalID: boundText(a.ID, 64),
+		Verb:       boundText(string(a.Verb), 64),
+		Selector:   boundText(a.Selector, 128),
+		Status:     boundText(string(a.Status), 32),
+		Channel:    boundText(string(a.Channel), 32),
+		SessionID:  boundText(a.SessionID, 64),
+		Summary:    boundText(a.Reason, 256),
+		Note:       boundText(note, 256),
 	}
-	if a.Reason != "" {
-		b.WriteString(`","summary":"`)
-		b.WriteString(boundText(a.Reason, 256))
-	}
-	if note != "" {
-		b.WriteString(`","note":"`)
-		b.WriteString(boundText(note, 256))
-	}
-	b.WriteString(`"}`)
-	return b.String()
+	// A struct containing only strings cannot fail JSON marshaling.
+	encoded, _ := json.Marshal(payload)
+	return string(encoded)
 }
 
 func putApproval(q querier, a Approval) error {
@@ -231,7 +230,8 @@ func putApproval(q querier, a Approval) error {
 			status = excluded.status,
 			channel = excluded.channel,
 			reason = excluded.reason,
-			decided_at = excluded.decided_at`,
+            decided_at = excluded.decided_at
+        WHERE approvals.status = 'pending'`,
 		a.ID, nullText(a.RunID), nullText(a.SessionID), nullText(a.ProjectID), string(a.Verb),
 		a.Selector, string(a.Status), string(a.Channel), a.Reason, ms(a.RequestedAt),
 		ms(a.DecidedAt)); err != nil {
@@ -364,12 +364,18 @@ func (s *Store) LiveGrants(verb Verb, selector, sessionID string) ([]Grant, erro
 	return liveGrants(s.db, verb, selector, sessionID, time.Now())
 }
 
+// LiveGrantsAt uses the same exact-time admission predicate as consumption.
+func (s *Store) LiveGrantsAt(verb Verb, selector, sessionID string, at time.Time) ([]Grant, error) {
+	return liveGrants(s.db, verb, selector, sessionID, at)
+}
+
 func liveGrants(q querier, verb Verb, selector, sessionID string, at time.Time) ([]Grant, error) {
 	rows, err := q.Query(`SELECT id, verb, selector, scope, session_id, project_id, run_id,
 		approval_id, channel, expires_at, created_at, revoked_at FROM grants
 		WHERE verb = ? AND selector = ? AND revoked_at = 0
 		  AND (expires_at = 0 OR expires_at > ?)
 		  AND (? = '' OR session_id = ?)
+          AND `+approvalOncePredicate+`
 		ORDER BY CASE scope WHEN 'session' THEN 0 WHEN 'once' THEN 1 ELSE 2 END, created_at, id`,
 		string(verb), selector, ms(at), sessionID, sessionID)
 	if err != nil {
@@ -400,8 +406,20 @@ func liveGrants(q querier, verb Verb, selector, sessionID string, at time.Time) 
 // transaction, so a once grant can never be consumed twice. It returns a nil
 // grant (and nil error) when no live grant matches.
 func (s *Store) ConsumeGrant(verb Verb, selector, sessionID string, at time.Time) (*Grant, error) {
+	started := s.now()
 	var out *Grant
 	err := s.Update(func(t *Tx) error {
+		at = at.Add(s.now().Sub(started))
+		if err := t.closeApprovalOnce(at, sessionID, ""); err != nil {
+			return err
+		}
+		open, err := t.admissionSessionOpen(sessionID)
+		if err != nil {
+			return err
+		}
+		if !open {
+			return nil
+		}
 		grants, err := liveGrants(t.tx, verb, selector, sessionID, at)
 		if err != nil {
 			return err
@@ -411,11 +429,9 @@ func (s *Store) ConsumeGrant(verb Verb, selector, sessionID string, at time.Time
 		}
 		g := grants[0]
 		if g.Scope == ScopeOnce {
-			if _, err := t.tx.Exec(`UPDATE grants SET revoked_at = ? WHERE id = ? AND revoked_at = 0`,
-				ms(at), g.ID); err != nil {
-				return fmt.Errorf("runtime: revoke once grant: %w", err)
+			if err := t.endGrant(&g, "consumed", "admission", at); err != nil {
+				return err
 			}
-			g.RevokedAt = at
 		}
 		out = &g
 		return nil

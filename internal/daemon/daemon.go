@@ -206,7 +206,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 	// Fail-closed approval recovery: in-memory tokens do not survive a daemon
 	// restart, so every pending approval left behind is expired before any
 	// connection is accepted. A stale pending must never execute later.
-	d.approvals.expireAllPending()
+	if err := d.approvals.expireAllPending(); err != nil {
+		return err
+	}
 
 	// Host IPC listener (CodeBridge.app side).
 	hostSrv := hostipc.NewServer(hostipc.ServerOptions{

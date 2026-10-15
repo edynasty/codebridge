@@ -48,8 +48,47 @@
       "type": "object",
       "required": ["command"],
       "properties": {
-        "command": { "type": "string", "enum": ["ping", "status", "project_register", "session_open", "import_v1"] },
+        "command": { "type": "string", "enum": ["ping", "status", "project_register", "session_open", "import_v1", "approval_status", "approval_revoke"] },
         "args": { "type": "object" }
+      }
+    },
+    "approvalStatusArgs": { "type": "object", "additionalProperties": false },
+    "approvalRevokeArgs": {
+      "type": "object", "required": ["grant_id", "approval_id"], "additionalProperties": false,
+      "properties": { "grant_id": { "type": "string", "minLength": 1 }, "approval_id": { "type": "string", "minLength": 1 } }
+    },
+    "approvalPending": {
+      "type": "object",
+      "required": ["approval_id", "verb", "selector", "session_id", "summary", "expires_at", "request_channel", "session_caller_class", "allowed_scopes"],
+      "properties": {
+        "approval_id": { "type": "string" }, "verb": { "type": "string" }, "selector": { "type": "string" },
+        "session_id": { "type": "string" }, "summary": { "type": "string" },
+        "expires_at": { "type": "string", "format": "date-time" },
+        "request_channel": { "type": "string" }, "session_caller_class": { "type": "string" },
+        "allowed_scopes": { "type": "array", "items": { "enum": ["once", "session", "always", "project"] } },
+        "project_id": { "type": "string" }, "run_id": { "type": "string" }
+      }
+    },
+    "approvalGrant": {
+      "type": "object",
+      "required": ["grant_id", "approval_id", "verb", "selector", "session_id", "scope", "request_channel", "decision_channel", "session_caller_class", "expires_at", "state"],
+      "properties": {
+        "grant_id": { "type": "string" }, "approval_id": { "type": "string" }, "verb": { "type": "string" },
+        "selector": { "type": "string" }, "session_id": { "type": "string" }, "scope": { "const": "once" },
+        "request_channel": { "type": "string" }, "decision_channel": { "type": "string" },
+        "session_caller_class": { "type": "string" },
+        "expires_at": { "type": "string", "description": "UTC date-time; empty only for invalidated legacy unbounded records" },
+        "state": { "enum": ["live", "consumed", "revoked", "expired", "invalidated"] },
+        "ended_at": { "type": "string", "format": "date-time" }, "end_reason": { "type": "string" }
+      }
+    },
+    "approvalStatusDetail": {
+      "type": "object", "required": ["approval_api_version", "server_time", "once_ttl_seconds", "pending", "grants"],
+      "properties": {
+        "approval_api_version": { "const": 1 }, "server_time": { "type": "string", "format": "date-time" },
+        "once_ttl_seconds": { "const": 300 },
+        "pending": { "type": "array", "items": { "$ref": "#/$defs/approvalPending" } },
+        "grants": { "type": "array", "items": { "$ref": "#/$defs/approvalGrant" } }
       }
     },
     "commandResult": {

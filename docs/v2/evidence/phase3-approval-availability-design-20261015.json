@@ -1,0 +1,107 @@
+{
+  "date": "2026-10-15",
+  "status": "DESIGN_DECIDED_AND_ISOLATED_EVIDENCE_COMPLETE",
+  "production_local_approval_ready": false,
+  "implementation_status": "PLANNED_NOT_IMPLEMENTED",
+  "baseline_production_version": "13fda230b1e818c25d350ba542995dca8aad3725",
+  "scope": {
+    "production_state_changes": 0,
+    "production_socket_or_database_calls": 0,
+    "production_App_launches": 0,
+    "new_production_approvals": 0,
+    "production_approval_decisions": 0,
+    "Browser_Computer_Agent_execution": false,
+    "Widget_modified": false,
+    "permanent_product_source_or_schema_modified": false,
+    "temporary_probe_sources_archived_and_removed": true,
+    "D_executed": false,
+    "pushed": false
+  },
+  "answers": {
+    "existing_local_entry": "reuse existing signed App menu -> approval.decision -> existing service/store; not sufficiently reliable without the bounded patch",
+    "minimum_changes": [
+      "approvals-only launch branch before constructing engine/observer/reporter",
+      "full context, explicit unavailable/stale state, Once/Deny/revoke UI and in-flight handling",
+      "exact pending decision deadline independent of lazy sweep",
+      "request approval route ceiling independent of decision transport; preserve legitimate local-only secure-fill",
+      "finite approval-bound Once lifetime, audited guarded revoke/consume/expiry/startup invalidation",
+      "typed approval_status and approval_revoke under existing signed local runtime.command plus current schema enum/docs updates"
+    ],
+    "Once_end": {
+      "recommended_unused_TTL_seconds": 300,
+      "TTL_is_existing_behavior": false,
+      "ends": ["atomic consumption", "explicit unused-Grant revoke", "absolute deadline", "daemon startup invalidation", "Session no longer open"],
+      "approval_pending_TTL_seconds_unchanged": 600,
+      "no_refund_on_admission_then_effect_failure": true,
+      "revoke_is_not_stop_of_inflight_capability": true,
+      "no_record_deletion_or_SQL_cleanup": true,
+      "legacy_zero_expiry": "future signed update invalidates approval-bound once before ready; no grace extension from upgrade time",
+      "scope_exclusions": ["Files in-memory authorization", "credential project grants", "unrelated grants/data"]
+    },
+    "approval_only_needed": true,
+    "C_split_recommendation": "C-core may pass after local production acceptance and explicit release-owner agreement; C-widget remains OPEN",
+    "D_conditions": ["implemented/reviewed/signed candidate", "approved deployment", "human local Deny + Once + non-executing revoke and independent oracle", "no test grant/activity residue", "release owner accepts C split", "old service dependencies and recovery materials verified", "separate explicit D authorization"]
+  },
+  "source_authority_correction": {
+    "session_owner_is_not_exact_requester_identity": true,
+    "approval_request_route_is_not_decision_transport": true,
+    "ordinary_remote_human_request": "no Always/Project or remote-forbidden verbs even when locally decided",
+    "secure_fill_local_only_gate": "browsersecurefill.go deliberately requests secret.read with local_ui route even on remote-owned Session; preserve local human authority, never convert it to remote_human",
+    "new_approvals_channel_semantics": "preserve server-selected request route; grants.channel and decision journal identify decision transport",
+    "historical_terminal_channel": "may contain old decision transport; do not reinterpret or backfill it as true requester origin"
+  },
+  "isolated_execution": {
+    "store_program": {
+      "command": "go run ./cmd/approval-availability-design-smoke",
+      "started_at": "2026-10-15T10:40:56.573049Z",
+      "duration_seconds": 2.055072,
+      "exit_code": 0,
+      "observations": {
+        "unbounded_once_survived_reopen_and_supplied_7day_clock": true,
+        "finite_expiry_rejected_at_exact_boundary": true,
+        "cross_session_consume_rejected": true,
+        "concurrent_consumers": 16,
+        "winners": 1,
+        "ConsumeGrant_own_journal_event_exists": false,
+        "low_level_consume_rejected_archived_Session": false,
+        "transaction_revoke_and_event_commit_or_rollback": true
+      },
+      "limitations": "direct store-seeded grants, not all broker admission paths; manual Tx prototype is not an implemented product revoke; no Browser started"
+    },
+    "service_regression": {
+      "package": "./internal/daemon",
+      "cache_disabled": true,
+      "started_at": "2026-10-15T10:40:58.629314Z",
+      "duration_seconds": 9.026757,
+      "exit_code": 0,
+      "existing_top_level_cases": 9,
+      "temporary_reproduction_subcases": 2,
+      "observed_remote_request_local_Always_allowed": true,
+      "observed_local_allow_at_T_plus_10m1s_after_sweep_at_T_plus_9m50s": true,
+      "observed_new_once_expires_at_zero": true,
+      "duplicate_local_decision_rejected": true,
+      "signature_verifier_is_test_seam_not_real_signed_UI": true
+    },
+    "preparation_failure": "throwaway harness referenced nonexistent SessionClosed; corrected to actual SessionArchived, then succeeded; initial compiler error archived",
+    "not_proof_of": ["implemented fix", "approval-only UI behavior", "real signed App human click", "ChatGPT native Widget"]
+  },
+  "future_human_operations": [
+    "approve reviewed signed production candidate and deployment/App launch window",
+    "inspect approvals-only mode and full request context",
+    "Deny one fresh request-only non-sensitive test",
+    "Allow Once a separate fresh request, then explicitly revoke without capability retry",
+    "if deployment restarts daemon, separately perform Files remote_ai local authorization when required"
+  ],
+  "Widget": {
+    "status": "OPEN",
+    "new_platform_cache_evidence": "NOT_OBTAINED",
+    "E1_repeated": false,
+    "prompt_route_workaround_attempted": false,
+    "metadata_refresh": false
+  },
+  "C_status": "BLOCKED_UNTIL_LOCAL_IMPLEMENTATION_AND_ACCEPTANCE_OR_RELEASE_OWNER_CRITERIA_DECISION",
+  "D_eligible_now": false,
+  "design": "docs/v2/approval-availability.md",
+  "evidence_report": "docs/v2/evidence/phase3-approval-availability-design-20261015.md",
+  "restricted_evidence_directory": "~/Library/Application Support/CodeBridgeReleaseSnapshots/approval-availability-design-20261015T103514Z/"
+}

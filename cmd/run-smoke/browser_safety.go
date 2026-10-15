@@ -271,7 +271,7 @@ func browserSafetyAcceptance(ctx context.Context, cfg daemon.Config, runJournal 
 		return err
 	}
 	selector := browserSafetySelector(browser.Profile, site)
-	grant, revokedAt, err := revokeBrowserSafetyGrant(runJournal, selector)
+	grant, _, err := revokeBrowserSafetyGrant(runJournal, selector)
 	if err != nil {
 		return err
 	}
@@ -311,12 +311,12 @@ func browserSafetyAcceptance(ctx context.Context, cfg daemon.Config, runJournal 
 	}
 	cancelEvidence["existing_authority_negative"] = map[string]any{"status": "passed", "category": "permission_denied", "reason": "browser_delegate_scope", "run_admitted": false}
 	physical["status"] = "passed"
-	// Restore precisely the one real approval grant we revoked, solely for the
-	// separate cancellation exercise. No new grant, wildcard or scope is minted.
-	if err := restoreBrowserSafetyGrant(runJournal, grant, revokedAt); err != nil {
+	// Revocation is terminal. Obtain fresh human approval through the existing
+	// request path for the separate cancellation exercise; never revive a row.
+	if err := navigate("/after", true); err != nil {
 		return err
 	}
-	cancelEvidence["restored_own_fixture_grant"] = true
+	cancelEvidence["fresh_fixture_approval_required"] = true
 	before, err := browserSafetyReadEvents(runJournal, runtime.StreamBrowser(browser.ID))
 	if err != nil {
 		return err
@@ -570,22 +570,6 @@ func revokeBrowserSafetyGrant(store *runtime.Store, selector string) (runtime.Gr
 		return tx.PutGrant(*current)
 	})
 	return grant, at, err
-}
-
-func restoreBrowserSafetyGrant(store *runtime.Store, saved runtime.Grant, revokedAt time.Time) error {
-	return store.Update(func(tx *runtime.Tx) error {
-		current, err := tx.GetGrant(saved.ID)
-		if err != nil {
-			return err
-		}
-		expected := saved
-		expected.RevokedAt = revokedAt
-		if !browserSafetyOwnedGrant(saved, saved.Selector) || *current != expected || (!saved.ExpiresAt.IsZero() && !time.Now().Before(saved.ExpiresAt)) {
-			return errors.New("refusing to restore a changed, expired or unrelated fixture grant")
-		}
-		current.RevokedAt = saved.RevokedAt
-		return tx.PutGrant(*current)
-	})
 }
 
 func browserSafetyReadEvents(store *runtime.Store, stream string) ([]runtime.Event, error) {

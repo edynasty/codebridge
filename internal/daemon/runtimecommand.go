@@ -65,6 +65,18 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 	out := runtimeCommandOutput{Command: in.Command, OK: true}
 	var err error
 	switch in.Command {
+	case "approval_status":
+		var args struct{}
+		if perr := hostipc.DecodeParams(in.Args, &args); perr != nil {
+			return nil, perr
+		}
+		out.Detail, err = d.approvals.status()
+	case "approval_revoke":
+		var args approvalRevokeInput
+		if perr := hostipc.DecodeParams(in.Args, &args); perr != nil {
+			return nil, perr
+		}
+		out.Detail, err = d.approvals.revoke(args)
 	case "ping":
 		out.Detail = map[string]string{"status": "ok"}
 	case "status":
@@ -94,6 +106,13 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 		err = errors.New("unsupported runtime command")
 	}
 	if err != nil {
+		if in.Command == "approval_status" || in.Command == "approval_revoke" {
+			var aerr *approvalError
+			if errors.As(err, &aerr) {
+				return nil, hostipc.NewError(approvalErrorCode(aerr.category), aerr.reason, aerr.detail)
+			}
+			return nil, hostipc.NewError(hostipc.CodeInternal, "approval_management_failed", "the durable approval state could not be read or changed")
+		}
 		return nil, hostipc.NewError(hostipc.CodeInvalidParams, "runtime_command_refused", "the typed runtime command could not be applied")
 	}
 	return out, nil

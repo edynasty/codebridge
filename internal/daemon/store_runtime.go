@@ -527,17 +527,20 @@ func toBrowserProfileRecord(p runtime.BrowserProfile) BrowserProfileRecord {
 
 // --- Approval port ---
 
-// PutApproval adapts the daemon port onto one runtime transaction: the approval
-// row, an optional grant and every policy event commit together.
+// PutApproval creates a pending request and its journal facts. Decisions use
+// DecideApproval so no caller can bypass its transactional authority checks.
 func (a *runtimeStoreAdapter) PutApproval(rec ApprovalRecord, grant *GrantRecord, events []ApprovalEvent) error {
+	if rec.Status != "pending" || grant != nil {
+		return errors.New("approval_invalid_grant: use transactional decision")
+	}
 	return a.store.Update(func(t *runtime.Tx) error {
-		if err := t.PutApproval(toRuntimeApproval(rec)); err != nil {
+		if _, err := t.GetApproval(rec.ID); err == nil {
+			return errors.New("approval_not_pending: request id already exists")
+		} else if !errors.Is(err, runtime.ErrNotFound) {
 			return err
 		}
-		if grant != nil {
-			if err := t.PutGrant(toRuntimeGrant(*grant)); err != nil {
-				return err
-			}
+		if err := t.PutApproval(toRuntimeApproval(rec)); err != nil {
+			return err
 		}
 		for _, ev := range events {
 			stream := runtime.StreamSystem
@@ -558,13 +561,64 @@ func (a *runtimeStoreAdapter) PutApproval(rec ApprovalRecord, grant *GrantRecord
 	})
 }
 
+func (a *runtimeStoreAdapter) DecideApproval(rec ApprovalRecord, grant *GrantRecord, events []ApprovalEvent, clock func() time.Time, pendingTTL time.Duration) (ApprovalRecord, error) {
+	request := toRuntimeApproval(rec)
+	request.Channel = runtime.ApprovalChannel(rec.DecisionChannel)
+	var g *runtime.Grant
+	if grant != nil {
+		converted := toRuntimeGrant(*grant)
+		g = &converted
+	}
+	evs := make([]runtime.Event, 0, len(events))
+	for _, ev := range events {
+		evs = append(evs, runtime.Event{Kind: ev.Kind, Payload: ev.Payload})
+	}
+	result, err := a.store.DecideApproval(request, g, evs, clock, pendingTTL)
+	return toApprovalRecord(result), err
+}
+
+func toApprovalGrantRecord(g runtime.ApprovalGrant) ApprovalGrantRecord {
+	return ApprovalGrantRecord{GrantRecord: toGrantRecord(g.Grant), RequestChannel: g.RequestChannel, SessionCallerClass: g.SessionCallerClass, State: g.State, EndReason: g.EndReason, EndedAt: g.EndedAt}
+}
+
+func (a *runtimeStoreAdapter) ListApprovalGrants(at time.Time, recentLimit int) ([]ApprovalGrantRecord, error) {
+	grants, err := a.store.ListApprovalGrants(at, recentLimit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ApprovalGrantRecord, 0, len(grants))
+	for _, g := range grants {
+		out = append(out, toApprovalGrantRecord(g))
+	}
+	return out, nil
+}
+
+func (a *runtimeStoreAdapter) RevokeApprovalGrant(grantID, approvalID string, at time.Time) (ApprovalGrantRecord, error) {
+	grant, err := a.store.RevokeApprovalGrant(grantID, approvalID, at)
+	return toApprovalGrantRecord(grant), err
+}
+
+func (a *runtimeStoreAdapter) InitializeApprovalLifecycle(at time.Time) error {
+	return a.store.InitializeApprovalLifecycle(at)
+}
+
+func (a *runtimeStoreAdapter) decorateApproval(rec runtime.Approval) (ApprovalRecord, error) {
+	result := toApprovalRecord(rec)
+	session, err := a.store.GetSession(rec.SessionID)
+	if err != nil {
+		return ApprovalRecord{}, err
+	}
+	result.SessionCallerClass = string(session.CallerClass)
+	return result, nil
+}
+
 // GetApproval adapts the read path.
 func (a *runtimeStoreAdapter) GetApproval(id string) (ApprovalRecord, error) {
 	rec, err := a.store.GetApproval(id)
 	if err != nil {
 		return ApprovalRecord{}, err
 	}
-	return toApprovalRecord(*rec), nil
+	return a.decorateApproval(*rec)
 }
 
 // ListPendingApprovals adapts the pending read model.
@@ -573,7 +627,15 @@ func (a *runtimeStoreAdapter) ListPendingApprovals() ([]ApprovalRecord, error) {
 	if err != nil {
 		return nil, err
 	}
-	return toApprovalRecords(recs), nil
+	out := make([]ApprovalRecord, 0, len(recs))
+	for _, rec := range recs {
+		decorated, err := a.decorateApproval(rec)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, decorated)
+	}
+	return out, nil
 }
 
 // ExpirePendingApprovals adapts the fail-closed expiry sweep.
@@ -587,7 +649,7 @@ func (a *runtimeStoreAdapter) ExpirePendingApprovals(olderThan time.Time) ([]App
 
 // LiveGrants adapts the non-consuming grant lookup.
 func (a *runtimeStoreAdapter) LiveGrants(verb, selector, sessionID string, at time.Time) ([]GrantRecord, error) {
-	grants, err := a.store.LiveGrants(runtime.Verb(verb), selector, sessionID)
+	grants, err := a.store.LiveGrantsAt(runtime.Verb(verb), selector, sessionID, at)
 	if err != nil {
 		return nil, err
 	}

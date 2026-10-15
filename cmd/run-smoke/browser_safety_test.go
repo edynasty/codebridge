@@ -96,7 +96,7 @@ func TestBrowserSafetyCancellationFenceSeparatesNativeProjectionsFromAdmissions(
 	}
 }
 
-func TestBrowserSafetyExactOwnedGrantRevocationAndRestore(t *testing.T) {
+func TestBrowserSafetyExactOwnedGrantRevocationIsTerminal(t *testing.T) {
 	store, selector := browserSafetyGrantStore(t)
 	otherSite := browserSafetySelector("bpr_11111111111111111111111111111111", "http://127.0.0.1:23457")
 	otherProfile := browserSafetySelector("bpr_22222222222222222222222222222222", "http://127.0.0.1:23456")
@@ -118,34 +118,12 @@ func TestBrowserSafetyExactOwnedGrantRevocationAndRestore(t *testing.T) {
 			t.Fatalf("revocation touched incorrect authority %s: %+v %v", id, grant, err)
 		}
 	}
-	if err := restoreBrowserSafetyGrant(store, saved, revokedAt); err != nil {
+	if err := store.Update(func(tx *runtime.Tx) error { return tx.PutGrant(saved) }); err != nil {
 		t.Fatal(err)
 	}
-	restored, err := store.GetGrant(saved.ID)
-	if err != nil || *restored != saved {
-		t.Fatalf("restore widened or changed the original approval grant: %+v %v", restored, err)
-	}
-	// A concurrent authority edit must not be overwritten by acceptance cleanup.
-	saved, revokedAt, err = revokeBrowserSafetyGrant(store, selector)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Update(func(tx *runtime.Tx) error {
-		current, err := tx.GetGrant(saved.ID)
-		if err != nil {
-			return err
-		}
-		current.ExpiresAt = current.ExpiresAt.Add(-time.Minute)
-		return tx.PutGrant(*current)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := restoreBrowserSafetyGrant(store, saved, revokedAt); err == nil {
-		t.Fatal("restore overwrote a concurrently changed fixture grant")
-	}
-	changed, err := store.GetGrant(saved.ID)
-	if err != nil || changed.RevokedAt.IsZero() {
-		t.Fatal("failed restoration revived changed authority")
+	ended, err := store.GetGrant(saved.ID)
+	if err != nil || !ended.RevokedAt.Equal(revokedAt) {
+		t.Fatalf("revoked fixture authority reopened: %+v %v", ended, err)
 	}
 }
 

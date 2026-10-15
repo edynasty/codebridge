@@ -1,11 +1,12 @@
 import AppKit
 import Foundation
 import CodeBridgeNativeProbe
+import CodeBridgeIPC
 
-/// CodeBridge.app — menu-bar host adapter (Phase 0).
+/// CodeBridge.app — signed menu-bar host adapter.
 ///
-/// Normal start: accessory (menu-bar only) app; no production Computer Use engine. The opt-in
-/// `--phase0b-probe` path calls the shared probe in this process (matrix A), never as an App child.
+/// Normal startup enables the Computer host; `--approvals-only` never constructs it.
+/// The opt-in `--phase0b-probe` path runs the shared probe in this process.
 ///
 /// Scriptable Phase 0 path — `CodeBridge --phase0-probe <probe>` runs the bundled
 /// `codebridge-probe` **as a child of this app process** and exits. Used for the TCC attribution
@@ -15,6 +16,27 @@ import CodeBridgeNativeProbe
 ///
 /// The raw probe JSON is written under `~/Library/Logs/CodeBridge/`.
 let arguments = CommandLine.arguments
+let launchMode: AppLaunchMode
+do {
+    launchMode = try AppLaunchMode.parse(arguments)
+} catch {
+    FileHandle.standardError.write(Data(("CodeBridge: \(error)\n").utf8))
+    exit(2)
+}
+if launchMode == .approvalsOnly {
+    // Do not construct the normal delegate or silently switch another running App.
+    if let identity = Bundle.main.bundleIdentifier,
+       NSRunningApplication.runningApplications(withBundleIdentifier: identity).contains(where: { $0.processIdentifier != getpid() }) {
+        FileHandle.standardError.write(Data("CodeBridge: an instance is already running; mode unchanged. Quit it explicitly before launching approvals-only.\n".utf8))
+        exit(2)
+    }
+    let application = NSApplication.shared
+    let delegate = ApprovalsAppDelegate()
+    application.delegate = delegate
+    _ = application.setActivationPolicy(.accessory)
+    withExtendedLifetime(delegate) { application.run() }
+    exit(0)
+}
 if SignedRuntimeCLI.requested(arguments) {
     do {
         exit(try SignedRuntimeCLI.run(arguments: arguments))
@@ -41,6 +63,11 @@ if let flagIndex = arguments.firstIndex(of: "--phase0-probe"), flagIndex + 1 < a
     exit(outcome.ok ? 0 : 1)
 }
 
+if let identity = Bundle.main.bundleIdentifier,
+   NSRunningApplication.runningApplications(withBundleIdentifier: identity).contains(where: { $0.processIdentifier != getpid() }) {
+    FileHandle.standardError.write(Data("CodeBridge: an instance is already running; mode unchanged. Quit it explicitly before changing host mode.\n".utf8))
+    exit(2)
+}
 let application = NSApplication.shared
 let delegate = AppDelegate()
 application.delegate = delegate

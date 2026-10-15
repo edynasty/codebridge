@@ -158,7 +158,7 @@
       "result": "runtime.json#/$defs/commandResult",
       "phase0": "unsupported",
       "phase3": "implemented",
-      "note": "Signed local_ui only: typed project_register, session_open and explicit read-only import_v1. Requires negotiated runtime capability and live signature re-verification; no shell or model-callable permission grant."
+      "note": "Signed app only: typed setup/import plus approval_status (versioned token-free pending + live/bounded recent Once projection) and approval_revoke (exact grant_id + approval_id binding, terminal idempotence). Requires negotiated runtime capability and live signature re-verification; no shell or model-callable permission grant. See runtime.json and README section 11."
     },
     {
       "name": "approval.decision",
@@ -169,7 +169,7 @@
       "request": "approval.json#/$defs/decisionParams",
       "result": "approval.json#/$defs/decisionResult",
       "phase0": "unsupported",
-      "note": "The human decision is made in the app and reported to the daemon."
+      "note": "Human decision from signed App; requires runtime capability and live signature recheck. Store transaction enforces original request channel ceiling independently of decision channel, exact pending deadline and open Session. Preserves original approval channel; no token returned."
     },
     {
       "name": "computer.state",

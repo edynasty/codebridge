@@ -221,3 +221,103 @@ func TestCredentialGetMissing(t *testing.T) {
 		t.Fatalf("missing credential error = %v", err)
 	}
 }
+
+func TestCredentialDeleteEndsApprovalOnceAtomically(t *testing.T) {
+	s := openTemp(t)
+	seedGraph(t, s)
+	s.now = fixedLifecycleClock(testNow)
+	credential := readyTestCredential(t, s, "sec_approval_delete")
+	beforeCredential, err := s.GetCredential(credential.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var beforeGrants []Grant
+	for _, suffix := range []string{"first", "second"} {
+		approval := Approval{
+			ID: "approval-secret-" + suffix, SessionID: "ses_t", ProjectID: "prj_t",
+			Verb: VerbSecretRead, Selector: credential.ID, Status: ApprovalPending,
+			Channel: ApprovalLocalUI, RequestedAt: testNow,
+		}
+		mustWrite(t, s, func(tx *Tx) error { return tx.PutApproval(approval) })
+		approval.Status = ApprovalApproved
+		grant := Grant{ID: "grant-secret-" + suffix, Scope: ScopeOnce, Channel: ApprovalLocalUI}
+		if _, err := s.DecideApproval(approval, &grant, nil, fixedLifecycleClock(testNow), 2*ApprovalOnceTTL); err != nil {
+			t.Fatal(err)
+		}
+		stored, err := s.GetGrant(grant.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		beforeGrants = append(beforeGrants, *stored)
+	}
+	for _, spec := range []struct{ id, selector string }{
+		{"grant-project-matching", credential.ID},
+		{"grant-project-unrelated", "sec_other"},
+	} {
+		mustWrite(t, s, func(tx *Tx) error {
+			return tx.PutGrant(Grant{
+				ID: spec.id, Verb: VerbSecretRead, Selector: spec.selector, Scope: ScopeProject,
+				ProjectID: "prj_t", Channel: ApprovalLocalUI, CreatedAt: testNow,
+			})
+		})
+	}
+	if _, err := s.db.Exec(`CREATE TRIGGER reject_second_approval_end BEFORE INSERT ON events
+        WHEN NEW.kind = 'policy.grant.invalidated' AND json_extract(NEW.payload,'$.grant_id') = 'grant-secret-second'
+        BEGIN SELECT RAISE(ABORT,'injected second grant audit failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.StageCredentialDelete(credential.ID, credential.Revision); err == nil {
+		t.Fatal("credential deletion accepted a failed grant audit")
+	}
+	afterCredential, err := s.GetCredential(credential.ID)
+	if err != nil || !reflect.DeepEqual(beforeCredential, afterCredential) {
+		t.Fatalf("credential escaped audit rollback: %+v %v", afterCredential, err)
+	}
+	for _, before := range beforeGrants {
+		after, err := s.GetGrant(before.ID)
+		if err != nil || !reflect.DeepEqual(before, *after) {
+			t.Fatalf("grant escaped audit rollback: %+v %v", after, err)
+		}
+		if count := grantEventCount(t, s, before.ID); count != 0 {
+			t.Fatalf("partial grant audit survived rollback: %d", count)
+		}
+	}
+	project, err := s.GetGrant("grant-project-matching")
+	if err != nil || !project.RevokedAt.IsZero() {
+		t.Fatalf("Project grant escaped rollback: %+v %v", project, err)
+	}
+	if _, err := s.db.Exec(`DROP TRIGGER reject_second_approval_end`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.StageCredentialDelete(credential.ID, credential.Revision); err != nil {
+		t.Fatal(err)
+	}
+	for _, before := range beforeGrants {
+		ended, err := s.RevokeApprovalGrant(before.ID, before.ApprovalID, testNow)
+		if err != nil || ended.State != "invalidated" || ended.EndReason != "credential_deleted" {
+			t.Fatalf("credential grant end: %+v %v", ended, err)
+		}
+		if count := grantEventCount(t, s, before.ID); count != 1 {
+			t.Fatalf("credential grant end audit count: %d", count)
+		}
+	}
+	project, err = s.GetGrant("grant-project-matching")
+	if err != nil || project.RevokedAt.IsZero() {
+		t.Fatalf("matching Project grant not revoked: %+v %v", project, err)
+	}
+	unrelated, err := s.GetGrant("grant-project-unrelated")
+	if err != nil || !unrelated.RevokedAt.IsZero() {
+		t.Fatalf("unrelated Project grant changed: %+v %v", unrelated, err)
+	}
+	if _, err := s.FinalizeCredentialDelete(credential.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.StageCredentialDelete(credential.ID, credential.Revision); err != nil {
+		t.Fatal(err)
+	}
+	for _, before := range beforeGrants {
+		if count := grantEventCount(t, s, before.ID); count != 1 {
+			t.Fatalf("repeated deletion appended grant audit: %d", count)
+		}
+	}
+}

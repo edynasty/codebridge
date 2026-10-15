@@ -267,11 +267,12 @@ func selectBrowserGrants(q querier, verb Verb, sessionID, projectID string, sele
 		placeholders[i] = "?"
 		args = append(args, sel)
 	}
-	args = append(args, ms(at), sessionID, projectID, projectID)
+	args = append(args, ms(at), sessionID, projectID)
 	rows, err := q.Query(`SELECT id, verb, selector, scope, session_id, project_id, run_id,
 		approval_id, channel, expires_at, created_at, revoked_at FROM grants
 		WHERE verb = ? AND selector IN (`+strings.Join(placeholders, ",")+`) AND revoked_at = 0
 		  AND (expires_at = 0 OR expires_at > ?)
+          AND `+approvalOncePredicate+`
 		  AND (scope NOT IN ('once', 'session') OR session_id = ?)
 		  AND (scope <> 'project' OR (project_id IS NOT NULL AND project_id <> '' AND project_id = ?))
 		`+browserGrantOrder,
@@ -313,7 +314,19 @@ func (s *Store) LiveBrowserGrants(verb Verb, sessionID, projectID string, select
 // when nothing matches.
 func (s *Store) ConsumeBrowserGrant(verb Verb, sessionID, projectID string, selectors []string, at time.Time) (*Grant, error) {
 	var out *Grant
+	started := s.now()
 	err := s.Update(func(t *Tx) error {
+		at = at.Add(s.now().Sub(started))
+		if err := t.closeApprovalOnce(at, sessionID, ""); err != nil {
+			return err
+		}
+		open, err := t.admissionSessionOpen(sessionID)
+		if err != nil {
+			return err
+		}
+		if !open {
+			return nil
+		}
 		grants, err := selectBrowserGrants(t.tx, verb, sessionID, projectID, selectors, at)
 		if err != nil {
 			return err
@@ -323,11 +336,9 @@ func (s *Store) ConsumeBrowserGrant(verb Verb, sessionID, projectID string, sele
 		}
 		g := grants[0]
 		if g.Scope == ScopeOnce {
-			if _, err := t.tx.Exec(`UPDATE grants SET revoked_at = ? WHERE id = ? AND revoked_at = 0`,
-				ms(at), g.ID); err != nil {
-				return fmt.Errorf("runtime: revoke once browser grant: %w", err)
+			if err := t.endGrant(&g, "consumed", "admission", at); err != nil {
+				return err
 			}
-			g.RevokedAt = at
 		}
 		out = &g
 		return nil

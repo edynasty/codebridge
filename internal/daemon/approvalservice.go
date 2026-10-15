@@ -38,6 +38,8 @@ const (
 	// approvalTTL bounds how long a minted token (and its pending approval) is
 	// usable. After it, the pending approval is expired.
 	approvalTTL = 10 * time.Minute
+	// approvalOnceTTL is the fixed unused admission window, not an execution lease.
+	approvalOnceTTL = 5 * time.Minute
 	// approvalSessionTTL bounds a session-scoped grant.
 	approvalSessionTTL = time.Hour
 	// maxPendingPerSession caps pending approvals so a caller cannot flood the
@@ -89,12 +91,17 @@ type ApprovalRequest struct {
 // ApprovalSummary is the token-free projection of one pending approval, used by
 // runtime.health and the UI-only approvals_pending tool.
 type ApprovalSummary struct {
-	ApprovalID string `json:"approval_id"`
-	Verb       string `json:"verb"`
-	Selector   string `json:"selector,omitempty"`
-	SessionID  string `json:"session_id,omitempty"`
-	Summary    string `json:"summary,omitempty"`
-	ExpiresAt  string `json:"expires_at"`
+	ApprovalID         string   `json:"approval_id"`
+	Verb               string   `json:"verb"`
+	Selector           string   `json:"selector"`
+	SessionID          string   `json:"session_id"`
+	Summary            string   `json:"summary"`
+	ExpiresAt          string   `json:"expires_at"`
+	RequestChannel     string   `json:"request_channel"`
+	SessionCallerClass string   `json:"session_caller_class"`
+	AllowedScopes      []string `json:"allowed_scopes"`
+	ProjectID          string   `json:"project_id,omitempty"`
+	RunID              string   `json:"run_id,omitempty"`
 }
 
 // tokenEntry binds a token hash to the approval it was minted for, in memory
@@ -178,7 +185,7 @@ func newApprovalToken() (string, error) {
 
 // pendingChannel records which channel a pending approval belongs to. The
 // approvals table requires a non-empty channel, so the request records the
-// channel its caller arrived on; the decision overwrites it.
+// channel its caller arrived on; decisions preserve that original route.
 func pendingChannel(callerClass string) string {
 	if CallerClass(callerClass) == CallerRemoteAI {
 		return channelRemoteHuman
@@ -235,6 +242,8 @@ func (a *approvalService) requestApproval(sessionID, callerClass, verb, selector
 	if strings.TrimSpace(verb) == "" {
 		return ApprovalRequest{}, approvalErr("invalid_state", "invalid_params", "verb is required to request an approval")
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	now := a.now()
 	id, err := newApprovalID()
 	if err != nil {
@@ -255,8 +264,6 @@ func (a *approvalService) requestApproval(sessionID, callerClass, verb, selector
 		RequestedAt: now,
 	}
 
-	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.sweepLocked(now)
 	pending, err := a.store.ListPendingApprovals()
 	if err != nil {
@@ -314,12 +321,6 @@ func (a *approvalService) decideLocked(approvalID, token, decision, scope, chann
 		return ApprovalRecord{}, "", approvalErr("unavailable", "approval_store_unwired", "the durable runtime store is not wired")
 	}
 	approvalID = strings.TrimSpace(approvalID)
-	if approvalID == "" {
-		return ApprovalRecord{}, "", approvalErr("invalid_state", "invalid_params", "approval_id is required")
-	}
-	if decision != "allow" && decision != "deny" {
-		return ApprovalRecord{}, "", approvalErr("invalid_state", "invalid_params", "decision must be allow or deny")
-	}
 	now := a.now()
 
 	var entry tokenEntry
@@ -335,11 +336,6 @@ func (a *approvalService) decideLocked(approvalID, token, decision, scope, chann
 		if subtle.ConstantTimeCompare([]byte(found.approvalID), []byte(approvalID)) != 1 {
 			return ApprovalRecord{}, "", approvalErr("permission_denied", "approval_token_invalid", "the approval token does not match the approval id")
 		}
-		// The expiry check precedes the sweep so an expired token reports its
-		// real reason instead of looking unknown.
-		if !now.Before(found.expiresAt) {
-			return ApprovalRecord{}, "", approvalErr("invalid_state", "approval_expired", "the approval token has expired")
-		}
 		entry = found
 	} else {
 		// The local decision path has no token; invalidate any outstanding one
@@ -350,30 +346,28 @@ func (a *approvalService) decideLocked(approvalID, token, decision, scope, chann
 			}
 		}
 	}
-	a.sweepLocked(now)
-
+	if approvalID == "" {
+		return ApprovalRecord{}, "", approvalErr("invalid_state", "invalid_params", "approval_id is required")
+	}
+	if decision != "allow" && decision != "deny" {
+		return ApprovalRecord{}, "", approvalErr("invalid_state", "invalid_params", "decision must be allow or deny")
+	}
 	rec, err := a.store.GetApproval(approvalID)
 	if err != nil {
 		return ApprovalRecord{}, "", approvalErr("invalid_state", "unknown_approval", err.Error())
-	}
-	if rec.Status != approvalPending {
-		return ApprovalRecord{}, "", approvalErr("invalid_state", "approval_not_pending", "approval "+approvalID+" is "+rec.Status)
 	}
 	if requireToken && entry.sessionID != rec.SessionID {
 		return ApprovalRecord{}, "", approvalErr("permission_denied", "approval_binding_mismatch", "the approval token is not bound to this approval's session")
 	}
 
 	decided := rec
-	decided.Channel = channel
+	decided.DecisionChannel = channel
 	decided.DecidedAt = now
-
 	if decision == "deny" {
 		decided.Status = approvalDenied
 		event := ApprovalEvent{SessionID: rec.SessionID, Kind: "policy.approval.decided", Payload: approvalEventPayload(decided, "denied")}
-		if err := a.store.PutApproval(decided, nil, []ApprovalEvent{event}); err != nil {
-			return ApprovalRecord{}, "", approvalErr("invalid_state", "approval_store_rejected", err.Error())
-		}
-		return decided, "", nil
+		out, err := a.store.DecideApproval(decided, nil, []ApprovalEvent{event}, a.now, approvalTTL)
+		return checkedApprovalDecision(out, approvalDenied, "", err)
 	}
 
 	if scope == "" {
@@ -381,19 +375,6 @@ func (a *approvalService) decideLocked(approvalID, token, decision, scope, chann
 	}
 	if !validGrantScope(scope) {
 		return ApprovalRecord{}, "", approvalErr("invalid_state", "invalid_params", "scope must be once, session, always or project")
-	}
-	// Never widen: the remote human channel is limited to once/session, and the
-	// verb/selector come from the stored approval, never from caller input.
-	if channel == channelRemoteHuman && scope != scopeOnce && scope != scopeSession {
-		return ApprovalRecord{}, "", approvalErr("permission_denied", "approval_scope_widening", "the remote approval channel is limited to once or session scope")
-	}
-	// Architecture §13.2 / P27: the remote_human channel can NEVER grant
-	// secret.read (or cloud.upload), at any scope. The grants CHECK is the
-	// durable backstop; this is the stable caller-facing refusal so the
-	// attempt never reaches the store as an opaque rejection.
-	if channel == channelRemoteHuman && (rec.Verb == verbSecretRead || rec.Verb == "cloud.upload") {
-		return ApprovalRecord{}, "", approvalErr("permission_denied", "approval_verb_forbidden",
-			"the remote approval channel can never grant "+rec.Verb+"; secret authority is local_ui only")
 	}
 	grantID, err := newGrantID()
 	if err != nil {
@@ -410,17 +391,42 @@ func (a *approvalService) decideLocked(approvalID, token, decision, scope, chann
 		Channel:    channel,
 		CreatedAt:  now,
 	}
+	if scope == scopeOnce {
+		grant.ExpiresAt = now.Add(approvalOnceTTL)
+	}
 	if scope == scopeSession {
 		grant.ExpiresAt = now.Add(approvalSessionTTL)
 	}
 	decided.Status = approvalApproved
 	event := ApprovalEvent{SessionID: rec.SessionID, Kind: "policy.approval.decided", Payload: approvalEventPayload(decided, scope)}
-	if err := a.store.PutApproval(decided, &grant, []ApprovalEvent{event}); err != nil {
-		// A store rejection here is a real CHECK violation (for example a
-		// project-scoped computer verb): surface it, never retry widened.
-		return ApprovalRecord{}, "", approvalErr("invalid_state", "approval_store_rejected", err.Error())
+	out, err := a.store.DecideApproval(decided, &grant, []ApprovalEvent{event}, a.now, approvalTTL)
+	return checkedApprovalDecision(out, approvalApproved, scope, err)
+}
+
+func checkedApprovalDecision(rec ApprovalRecord, expected, scope string, err error) (ApprovalRecord, string, error) {
+	if err != nil {
+		var aerr *approvalError
+		if errors.As(err, &aerr) {
+			return rec, "", err
+		}
+		for _, reason := range []string{"approval_not_pending", "approval_invalid_channel", "approval_scope_denied", "approval_session_closed", "approval_invalid_grant", "approval_verb_forbidden", "approval_scope_widening"} {
+			if strings.Contains(err.Error(), reason) {
+				category := "invalid_state"
+				if reason == "approval_scope_denied" || reason == "approval_scope_widening" || reason == "approval_verb_forbidden" || reason == "approval_invalid_channel" {
+					category = "permission_denied"
+				}
+				return rec, "", approvalErr(category, reason, "the durable approval decision was refused")
+			}
+		}
+		return rec, "", approvalErr("invalid_state", "approval_store_rejected", err.Error())
 	}
-	return decided, scope, nil
+	if rec.Status == "expired" {
+		return rec, "", approvalErr("invalid_state", "approval_expired", "the approval deadline has passed")
+	}
+	if rec.Status != expected {
+		return rec, "", approvalErr("invalid_state", "approval_not_pending", "approval is "+rec.Status)
+	}
+	return rec, scope, nil
 }
 
 func validGrantScope(scope string) bool {
@@ -440,10 +446,10 @@ func (a *approvalService) grantAvailable(verb, selector, sessionID string) bool 
 	if a.store == nil || sessionID == "" {
 		return false
 	}
-	now := a.now()
 	a.mu.Lock()
-	a.sweepLocked(now)
+	a.sweepLocked(a.now())
 	a.mu.Unlock()
+	now := a.now()
 	grants, err := a.store.LiveGrants(verb, selector, sessionID, now)
 	if err != nil {
 		a.log.Error("approval grant lookup failed", "verb", verb, "error", err.Error())
@@ -459,10 +465,10 @@ func (a *approvalService) consumeGrant(verb, selector, sessionID string) bool {
 	if a.store == nil || sessionID == "" {
 		return false
 	}
-	now := a.now()
 	a.mu.Lock()
-	a.sweepLocked(now)
+	a.sweepLocked(a.now())
 	a.mu.Unlock()
+	now := a.now()
 	grant, err := a.store.ConsumeGrant(verb, selector, sessionID, now)
 	if err != nil {
 		a.log.Error("approval grant consumption failed", "verb", verb, "error", err.Error())
@@ -474,22 +480,19 @@ func (a *approvalService) consumeGrant(verb, selector, sessionID string) bool {
 // expireAllPending expires every pending approval. It runs at daemon startup:
 // in-memory tokens do not survive a restart, so a stale pending must never
 // execute later.
-func (a *approvalService) expireAllPending() {
+func (a *approvalService) expireAllPending() error {
 	if a.store == nil {
-		return
+		return nil
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.tokens = make(map[[32]byte]tokenEntry)
-	expired, err := a.store.ExpirePendingApprovals(a.now())
-	if err != nil {
-		a.log.Error("approval startup expiry failed", "error", err.Error())
-		return
+	now := a.now()
+	if err := a.store.InitializeApprovalLifecycle(now); err != nil {
+		return fmt.Errorf("approval startup invalidation: %w", err)
 	}
-	a.lastSweep = a.now()
-	if len(expired) > 0 {
-		a.log.Info("expired stale pending approvals at startup", "count", len(expired))
-	}
+	a.lastSweep = now
+	return nil
 }
 
 // sweepLocked drops expired in-memory tokens and, at most once per interval,
@@ -518,8 +521,8 @@ func (a *approvalService) pendingCount() int {
 	if a.store == nil {
 		return 0
 	}
-	now := a.now()
 	a.mu.Lock()
+	now := a.now()
 	a.sweepLocked(now)
 	a.mu.Unlock()
 	pending, err := a.store.ListPendingApprovals()
@@ -536,8 +539,8 @@ func (a *approvalService) pendingExists(verb, selector string) bool {
 	if a.store == nil {
 		return false
 	}
-	now := a.now()
 	a.mu.Lock()
+	now := a.now()
 	a.sweepLocked(now)
 	a.mu.Unlock()
 	pending, err := a.store.ListPendingApprovals()
@@ -558,8 +561,8 @@ func (a *approvalService) summaries() []ApprovalSummary {
 	if a.store == nil {
 		return nil
 	}
-	now := a.now()
 	a.mu.Lock()
+	now := a.now()
 	a.sweepLocked(now)
 	a.mu.Unlock()
 	pending, err := a.store.ListPendingApprovals()
@@ -582,16 +585,38 @@ func summaryOf(rec ApprovalRecord) ApprovalSummary {
 	}
 	expiresText := ""
 	if !expires.IsZero() {
-		expiresText = expires.UTC().Format(time.RFC3339)
+		expiresText = expires.UTC().Format(time.RFC3339Nano)
 	}
 	return ApprovalSummary{
-		ApprovalID: rec.ID,
-		Verb:       rec.Verb,
-		Selector:   rec.Selector,
-		SessionID:  rec.SessionID,
-		Summary:    rec.Reason,
-		ExpiresAt:  expiresText,
+		ApprovalID:         rec.ID,
+		Verb:               rec.Verb,
+		Selector:           rec.Selector,
+		SessionID:          rec.SessionID,
+		Summary:            rec.Reason,
+		ExpiresAt:          expiresText,
+		RequestChannel:     rec.Channel,
+		SessionCallerClass: rec.SessionCallerClass,
+		AllowedScopes:      approvalAllowedScopes(rec),
+		ProjectID:          rec.ProjectID,
+		RunID:              rec.RunID,
 	}
+}
+
+func approvalAllowedScopes(rec ApprovalRecord) []string {
+	if rec.SessionCallerClass == "" || (rec.Channel != channelLocalUI && rec.Channel != channelRemoteHuman) {
+		return []string{}
+	}
+	if rec.Channel == channelRemoteHuman {
+		if rec.Verb == verbSecretRead || rec.Verb == "cloud.upload" {
+			return []string{}
+		}
+		return []string{scopeOnce, scopeSession}
+	}
+	scopes := []string{scopeOnce, scopeSession, scopeAlways}
+	if rec.ProjectID != "" && rec.Verb != verbComputerObserve && rec.Verb != verbComputerInput {
+		scopes = append(scopes, scopeProject)
+	}
+	return scopes
 }
 
 // PendingApprovals reports the durable pending approval count for runtime.health.

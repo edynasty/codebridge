@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/edynasty/codebridge/internal/runtime"
 )
 
 // Phase 1.6 Slice 2 — daemon-side Policy v2 selector, profile lifecycle and
@@ -106,15 +108,32 @@ func seedV2GrantForSession(t *testing.T, d *Daemon, sessionID, selector, scope s
 	if err := browserBrokerStore(d.Config().Store).ResolveSession(sessionID, string(CallerLocalMCP)); err != nil {
 		t.Fatalf("resolve session: %v", err)
 	}
-	if err := approvalStore(d.Config().Store).PutApproval(ApprovalRecord{
+	seedApprovedGrant(t, d, ApprovalRecord{
 		ID:        "apr_" + strings.ToLower(strings.TrimPrefix(selector, `{"v":1,"profile_id":"`))[:12],
 		SessionID: sessionID, Verb: "browser.browse", Selector: selector,
-		Status: "approved", Channel: "local_ui", RequestedAt: d.approvals.now(),
-	}, &GrantRecord{
-		ID: "grt_" + selector[20:32], Verb: "browser.browse", Selector: selector,
-		Scope: scope, SessionID: sessionID, Channel: "local_ui", CreatedAt: d.approvals.now(),
-	}, nil); err != nil {
-		t.Fatalf("seed grant: %v", err)
+	}, GrantRecord{
+		ID: "grt_" + selector[20:32], Scope: scope,
+	})
+}
+
+// Exercise the same transaction as production rather than overwriting a decision.
+func seedApprovedGrant(t *testing.T, d *Daemon, rec ApprovalRecord, grant GrantRecord) {
+	t.Helper()
+	store := approvalStore(d.cfg.Store)
+	id, err := newApprovalID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.ID = id
+	grant.ID += "_" + strings.TrimPrefix(id, "apr_")
+	rec.Status, rec.Channel, rec.RequestedAt = approvalPending, channelLocalUI, d.approvals.now()
+	if err := store.PutApproval(rec, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	rec.Status, rec.DecisionChannel = approvalApproved, channelLocalUI
+	grant.Channel = channelLocalUI
+	if _, err := store.DecideApproval(rec, &grant, nil, d.approvals.now, approvalTTL); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -502,14 +521,19 @@ func TestEngineSiteGateRevalidatesLiveGrants(t *testing.T) {
 		t.Fatal("a live session grant did not revalidate")
 	}
 	// Revoke: the gate must now fail closed for the same site.
-	// Revoke via a raw grant update through the approval store.
-	if err := approvalStore(d.Config().Store).PutApproval(ApprovalRecord{
-		ID: "apr_revoke", SessionID: "ses_t", Verb: "browser.browse", Selector: sel,
-		Status: "approved", Channel: "local_ui",
-	}, &GrantRecord{
-		ID: "grt_" + sel[20:32], Verb: "browser.browse", Selector: sel, Scope: "session",
-		SessionID: "ses_t", Channel: "local_ui", RevokedAt: d.approvals.now(),
-	}, nil); err != nil {
+	live, err := approvalStore(d.cfg.Store).LiveGrants("browser.browse", sel, "ses_t", d.approvals.now())
+	if err != nil || len(live) != 1 {
+		t.Fatalf("expected exact live fixture grant: %+v %v", live, err)
+	}
+	adapter := d.cfg.Store.(*runtimeStoreAdapter)
+	if err := adapter.store.Update(func(tx *runtime.Tx) error {
+		grant, err := tx.GetGrant(live[0].ID)
+		if err != nil {
+			return err
+		}
+		grant.RevokedAt = d.approvals.now()
+		return tx.PutGrant(*grant)
+	}); err != nil {
 		t.Fatalf("revoke grant: %v", err)
 	}
 	if d.browserGrantLive("ses_t", v2ProfileEphemeral, v2SiteA, true) {

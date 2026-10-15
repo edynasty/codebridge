@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // This file holds the entity putters and getters plus their Tx and Store
@@ -174,7 +175,15 @@ func getSession(q querier, id string) (*Session, error) {
 
 // PutSession stores a Session inside the caller's transaction. CallerClass is
 // immutable once inserted; lifecycle and context updates retain that identity.
-func (t *Tx) PutSession(s Session) error { return putSession(t.tx, s) }
+func (t *Tx) PutSession(s Session) error {
+	if err := putSession(t.tx, s); err != nil {
+		return err
+	}
+	if s.Status != SessionOpen {
+		return t.closeApprovalOnce(time.Now(), s.ID, "session_closed")
+	}
+	return nil
+}
 
 // GetSession returns one Session.
 func (t *Tx) GetSession(id string) (*Session, error) { return getSession(t.tx, id) }

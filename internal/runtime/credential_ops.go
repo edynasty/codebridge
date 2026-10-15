@@ -374,6 +374,37 @@ func (s *Store) StageCredentialDelete(id string, expectedRevision int64) (Creden
 			return err
 		}
 		// Deletion revokes secret grants atomically with the tombstone.
+		rows, err := t.tx.Query(`SELECT id FROM grants
+            WHERE revoked_at = 0 AND verb = ? AND selector = ?
+              AND scope = 'once' AND approval_id IS NOT NULL AND approval_id <> '' ORDER BY id`,
+			string(VerbSecretRead), id)
+		if err != nil {
+			return fmt.Errorf("runtime: select credential approval grants: %w", err)
+		}
+		var approvalGrantIDs []string
+		for rows.Next() {
+			var grantID string
+			if err := rows.Scan(&grantID); err != nil {
+				rows.Close()
+				return err
+			}
+			approvalGrantIDs = append(approvalGrantIDs, grantID)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		for _, grantID := range approvalGrantIDs {
+			grant, err := t.GetGrant(grantID)
+			if err != nil {
+				return err
+			}
+			if err := t.endGrant(grant, "invalidated", "credential_deleted", now); err != nil {
+				return err
+			}
+		}
+		// Other secret grants retain their existing deletion semantics.
 		if _, err := t.tx.Exec(`UPDATE grants SET revoked_at = ?
 			WHERE revoked_at = 0 AND verb = ? AND selector = ?`,
 			ms(now), string(VerbSecretRead), id); err != nil {

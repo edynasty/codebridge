@@ -132,16 +132,10 @@ func newSlice3SecureFillRealServers(t *testing.T) *slice3SecureFillRealServers {
 func seedSecureFillSiteGrant(t *testing.T, d *Daemon, sessionID, selector string) {
 	t.Helper()
 	sum := sha256.Sum256([]byte(selector))
-	if err := approvalStore(d.Config().Store).PutApproval(ApprovalRecord{
+	seedApprovedGrant(t, d, ApprovalRecord{
 		ID: "apr_" + hex.EncodeToString(sum[8:14]), SessionID: sessionID,
 		Verb: "browser.browse", Selector: selector,
-		Status: "approved", Channel: "local_ui", RequestedAt: d.approvals.now(),
-	}, &GrantRecord{
-		ID: "grt_" + hex.EncodeToString(sum[:6]), Verb: "browser.browse", Selector: selector,
-		Scope: "session", SessionID: sessionID, Channel: "local_ui", CreatedAt: d.approvals.now(),
-	}, nil); err != nil {
-		t.Fatalf("seed site grant: %v", err)
-	}
+	}, GrantRecord{ID: "grt_" + hex.EncodeToString(sum[:6]), Scope: scopeSession})
 }
 
 // secureFillRealFixture runs the full daemon stack over the real qualified

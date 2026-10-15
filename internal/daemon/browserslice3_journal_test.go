@@ -191,16 +191,10 @@ func seedV2GrantUnique(t *testing.T, d *Daemon, sessionID, selector, idSuffix st
 	if err := browserBrokerStore(d.Config().Store).ResolveSession(sessionID, string(CallerLocalMCP)); err != nil {
 		t.Fatalf("resolve session: %v", err)
 	}
-	if err := approvalStore(d.Config().Store).PutApproval(ApprovalRecord{
-		ID:        "apr_" + idSuffix,
-		SessionID: sessionID, Verb: "browser.browse", Selector: selector,
-		Status: "approved", Channel: "local_ui", RequestedAt: d.approvals.now(),
-	}, &GrantRecord{
-		ID: "grt_" + idSuffix, Verb: "browser.browse", Selector: selector,
-		Scope: "session", SessionID: sessionID, Channel: "local_ui", CreatedAt: d.approvals.now(),
-	}, nil); err != nil {
-		t.Fatalf("seed grant: %v", err)
-	}
+	seedApprovedGrant(t, d, ApprovalRecord{
+		ID: "apr_" + idSuffix, SessionID: sessionID,
+		Verb: "browser.browse", Selector: selector,
+	}, GrantRecord{ID: "grt_" + idSuffix, Scope: scopeSession})
 }
 
 // TestSlice3PreEffectRefusalsNeverJournalStarted proves every refusal raised

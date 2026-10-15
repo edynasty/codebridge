@@ -362,11 +362,12 @@ func TestApprovalLocalDecideViaHostIPCAppRoleOnly(t *testing.T) {
 	}
 
 	app, err := hostipc.Dial(ctx, hostipc.ClientOptions{
-		SocketPath: d.Config().HostSocket,
-		Role:       hostipc.RoleApp,
-		AppVersion: "test-approval",
-		Protocol:   hostipc.Protocol{Major: 1, Minor: 1},
-		Timeout:    5 * time.Second,
+		SocketPath:   d.Config().HostSocket,
+		Role:         hostipc.RoleApp,
+		AppVersion:   "test-approval",
+		Capabilities: []hostipc.Capability{hostipc.CapRuntime},
+		Protocol:     hostipc.Protocol{Major: 1, Minor: 1},
+		Timeout:      5 * time.Second,
 	})
 	if err != nil {
 		t.Fatalf("app dial: %v", err)
@@ -681,7 +682,9 @@ func TestApprovalStartupExpiresPendingFailClosed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("requestApproval: %v", err)
 	}
-	d.approvals.expireAllPending()
+	if err := d.approvals.expireAllPending(); err != nil {
+		t.Fatal(err)
+	}
 
 	rec, err := approvalStore(store).GetApproval(req.ApprovalID)
 	if err != nil {

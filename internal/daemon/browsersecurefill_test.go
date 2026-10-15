@@ -485,10 +485,9 @@ func TestSecureFillBoundaryMutationBeforeEffect(t *testing.T) {
 			}
 			revoked := live[0]
 			revoked.RevokedAt = time.Now()
-			if err := approvalStore(f.d.cfg.Store).PutApproval(ApprovalRecord{
-				ID: "apr_boundary_revoke", SessionID: "ses_securefill", Verb: verbSecretRead, Selector: f.credential.ID,
-				Status: "approved", Channel: "local_ui",
-			}, &revoked, nil); err != nil {
+			if err := f.d.cfg.Store.(*runtimeStoreAdapter).store.Update(func(tx *runtime.Tx) error {
+				return tx.PutGrant(toRuntimeGrant(revoked))
+			}); err != nil {
 				t.Errorf("revoke: %v", err)
 			}
 		}},

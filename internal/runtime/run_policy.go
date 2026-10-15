@@ -29,9 +29,22 @@ func (s *Store) ListPolicyRules(verb Verb) ([]PolicyRule, error) {
 // their minting Session; Project grants may be shared only inside that Project.
 func (s *Store) ConsumeExactGrant(verb Verb, selector, sessionID, projectID, runID string, at time.Time) (*Grant, error) {
 	var out *Grant
+	started := s.now()
 	err := s.Update(func(t *Tx) error {
+		at = at.Add(s.now().Sub(started))
+		if err := t.closeApprovalOnce(at, sessionID, ""); err != nil {
+			return err
+		}
+		open, err := t.admissionSessionOpen(sessionID)
+		if err != nil {
+			return err
+		}
+		if !open {
+			return nil
+		}
 		rows, err := t.tx.Query(`SELECT id FROM grants WHERE verb = ? AND selector = ? AND revoked_at = 0
    AND (expires_at = 0 OR expires_at > ?)
+   AND `+approvalOncePredicate+`
    AND (run_id IS NULL OR run_id = '' OR run_id = ?)
    AND ((scope IN ('once','session') AND session_id = ?) OR (scope = 'project' AND project_id IS NOT NULL AND project_id <> '' AND project_id = ?) OR scope = 'always')
    ORDER BY CASE scope WHEN 'once' THEN 0 WHEN 'session' THEN 1 WHEN 'project' THEN 2 ELSE 3 END, created_at DESC,id LIMIT 1`, string(verb), selector, ms(at), runID, sessionID, projectID)
@@ -58,10 +71,9 @@ func (s *Store) ConsumeExactGrant(verb Verb, selector, sessionID, projectID, run
 			return err
 		}
 		if g.Scope == ScopeOnce {
-			if _, err := t.tx.Exec(`UPDATE grants SET revoked_at = ? WHERE id = ? AND revoked_at = 0`, ms(at), id); err != nil {
+			if err := t.endGrant(g, "consumed", "admission", at); err != nil {
 				return err
 			}
-			g.RevokedAt = at
 		}
 		out = g
 		return nil

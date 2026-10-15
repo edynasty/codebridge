@@ -120,8 +120,8 @@ Machine-readable table: `methods.json`. Directions:
 | `host.prepare_restart` | app → daemon | app | `-32601 unsupported` (frozen, not faked) |
 | `runtime.health` | app → daemon | app | served only when a runtime store is wired |
 | `runtime.events` | app → daemon | app | served only when a runtime store is wired |
-| `runtime.command` | app → daemon | app | `-32601 unsupported` (frozen, no fake no-op) |
-| `approval.decision` | app → daemon | app | `-32601 unsupported` |
+| `runtime.command` | app → daemon | app | typed setup/import and approval management; runtime capability + live signature recheck |
+| `approval.decision` | app → daemon | app | durable decision; runtime capability + live signature recheck |
 | `computer.state` | app → daemon | app | added in 1.1; store + capability gated (§10) |
 | `computer.describe` | **daemon → app** | app | `-32601 unsupported` (Phase 1 does not issue it) |
 | `computer.targets` | **daemon → app** | app | `-32601 unsupported` (Phase 1 does not issue it) |
@@ -258,3 +258,68 @@ not synchronously wait on the socket reader that delivers its own response.
 `display_off_awake` is distinct from `system_sleep`; both suspend Computer and invalidate
 authority, but display-off does not assert that daemon work or the OS slept. Permission readings
 are observations only: the OS must be queried again at actual capture/input boundaries.
+
+## 11. Local approval management (additive inside 1.1)
+
+The same signed App may run `--approvals-only`, negotiating only `runtime` and
+notification/host services. This mode is not a new identity or an authorization
+bypass. The daemon checks role, negotiated runtime capability, and the live peer
+signature on every `runtime.command` and `approval.decision` request. Diagnostics,
+harness, unsigned peers, peers without the capability, and changed live identities
+cannot decide or manage approvals.
+
+`runtime.command` retains `{command,args}` and `{command,ok,detail}`. New commands:
+
+```json
+{"command":"approval_status","args":{}}
+{"command":"approval_revoke","args":{"grant_id":"grt_example","approval_id":"apr_example"}}
+```
+
+`approval_status` detail is `runtime.json#/$defs/approvalStatusDetail`: required
+`approval_api_version:1`, `once_ttl_seconds:300`, UTC RFC3339 `server_time`, and
+non-null `pending`/`grants` arrays. It returns every live approval-bound Once and
+at most 100 recently ended Once records. No token is present in either projection.
+Pending includes the original request route, durable Session owner class, full
+verb/selector/Session, summary, deadline, and effective allowed scopes. Route and
+Session owner are separate: secure-fill intentionally requests local-only
+`secret.read` approval for a potentially remote-owned Session.
+
+`approval_revoke` detail is one `runtime.json#/$defs/approvalGrant`. The store
+transaction validates both IDs against the same approval-bound Once, atomically
+ends unused authority and journals the revoke. Repeats return the actual terminal
+state without another event. `consumed` means admission already happened: revoke
+does not undo or stop that operation. Status states are `live`, `consumed`,
+`revoked`, `expired`, `invalidated`, with terminal reason and observed end time.
+Historical terminal approvals may have ambiguous channel semantics; no historical
+origin is guessed or backfilled. Legacy invalidated unbounded grants have empty
+`expires_at`, never a newly issued five-minute window.
+
+Original `remote_human` requests remain once/session-only even when decided via
+`local_ui`, and cannot grant `secret.read`/`cloud.upload`. The actual store decision
+transaction checks pending status, the exact ten-minute deadline, open Session,
+original route and decision channel, using durable verb/selector/Session values.
+New Once grants expire exactly five minutes after decision. Revoke, consumption,
+expiry, Session closure and restart are terminal; the daemon invalidates all old
+approval-bound Once and pending requests before accepting connections. Cleanup
+failure aborts startup rather than continuing with old authority.
+
+Store/read/audit failures are explicit RPC errors (`approval_management_failed`
+for unavailable durable projections), never successful empty arrays. Invalid
+revoke parameters are `invalid_params`. Decision refusals preserve stable reasons
+such as `approval_expired`, `approval_not_pending`, `approval_scope_widening`, and
+`approval_verb_forbidden`. Clients must treat timeouts as unknown outcome and
+refresh status, not replay Allow. They must reject unsupported status API/TTL,
+show stale/unreachable separately from empty, and never automatically fall back
+to `runtime.health.approvals` as a complete management contract.
+
+Isolated signed acceptance uses a fresh daemon data/run directory and socket,
+explicit `CODEBRIDGE_HOSTIPC_SOCKET` in that process environment (never global
+`launchctl setenv`), and the signed App with `--approvals-only`. Create inert
+request-only fixtures through the durable approval service, with separate Session
+IDs for Deny, Once/Revoke and expiry. Read `approval_status`, decide the exact ID
+with `approval.decision`, reread status, then revoke the returned exact binding.
+Do not start Browser/Computer/Agent engines, read credentials, or use production
+directories. Unit IPC fixtures use `credentialIPCTestDaemon` /
+`credentialIPCTestDial`; their verifier seam proves protocol authorization logic,
+not the real Apple signature boundary or visible human UI acceptance.
+

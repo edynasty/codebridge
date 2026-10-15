@@ -88,28 +88,32 @@ enum DaemonClient {
         }
     }
 
-    /// Read-only pull of the daemon's pending approvals for the menu. Observer only:
-    /// the daemon's store stays the single authority. The list is decoded leniently
-    /// from `runtime.health`; an unreachable daemon yields an empty list.
-    static func pendingApprovals(
-        socketPath: String = HostIPCPaths.socketPath,
-        timeout: TimeInterval = 2
-    ) -> [PendingApproval] {
-        let configuration = HostIPCClient.Configuration(
-            socketPath: socketPath,
-            role: HostIPCRole.app,
-            capabilities: ["host", "runtime"],
-            timeout: timeout
-        )
-        let client = HostIPCClient(configuration: configuration)
+    static func approvalStatus(socketPath: String = HostIPCPaths.socketPath) throws -> ApprovalManagementStatus {
+        let client = HostIPCClient(configuration: .init(socketPath: socketPath, role: HostIPCRole.app,
+                                                       capabilities: ["host", "runtime"], timeout: 3))
         defer { client.close() }
-        do {
-            _ = try client.connect()
-            let health = try client.runtimeHealth()
-            return (health["approvals"]?.arrayValue ?? []).compactMap(PendingApproval.decode)
-        } catch {
-            return []
+        _ = try client.connect()
+        let result = try client.runtimeCommand("approval_status")
+        guard result["ok"]?.boolValue == true, let detail = result["detail"] else {
+            throw ApprovalManagementError.invalid("Approval status failed: \(result)")
         }
+        let status = try detail.decoded(as: ApprovalManagementStatus.self)
+        try status.validate()
+        return status
+    }
+
+    static func revokeApproval(grantID: String, approvalID: String) throws -> ManagedApprovalGrant {
+        let client = HostIPCClient(configuration: .init(role: HostIPCRole.app,
+                                                       capabilities: ["host", "runtime"], timeout: 3))
+        defer { client.close() }
+        _ = try client.connect()
+        let result = try client.runtimeCommand("approval_revoke", args: .object([
+            "grant_id": .string(grantID), "approval_id": .string(approvalID)
+        ]))
+        guard result["ok"]?.boolValue == true, let detail = result["detail"] else {
+            throw ApprovalManagementError.invalid("Approval revoke failed: \(result)")
+        }
+        return try detail.decoded(as: ManagedApprovalGrant.self)
     }
 
     /// Human-originated approval decision (`approval.decision`). Transport only: the

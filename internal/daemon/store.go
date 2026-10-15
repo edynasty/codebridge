@@ -346,17 +346,19 @@ func browserBrokerStore(s Store) BrowserBrokerStore {
 // ApprovalRecord is the daemon-local projection of one durable approval. It
 // never carries a token: the approval token lives only in daemon memory.
 type ApprovalRecord struct {
-	ID          string
-	RunID       string
-	SessionID   string
-	ProjectID   string
-	Verb        string
-	Selector    string
-	Status      string
-	Channel     string
-	Reason      string
-	RequestedAt time.Time
-	DecidedAt   time.Time
+	ID                 string
+	RunID              string
+	SessionID          string
+	ProjectID          string
+	Verb               string
+	Selector           string
+	Status             string
+	Channel            string
+	Reason             string
+	RequestedAt        time.Time
+	DecidedAt          time.Time
+	SessionCallerClass string
+	DecisionChannel    string
 }
 
 // GrantRecord is the daemon-local projection of one durable grant.
@@ -375,6 +377,16 @@ type GrantRecord struct {
 	RevokedAt  time.Time
 }
 
+// ApprovalGrantRecord is the durable, token-free Once management projection.
+type ApprovalGrantRecord struct {
+	GrantRecord
+	RequestChannel     string
+	SessionCallerClass string
+	State              string
+	EndReason          string
+	EndedAt            time.Time
+}
+
 // ApprovalEvent is one policy journal entry the approval service asks the store
 // to append in the same transaction as the state change it records. Its payload
 // never carries a token.
@@ -389,15 +401,23 @@ type ApprovalEvent struct {
 // that does not persist approvals makes the approval path answer unavailable
 // instead of faking a decision.
 //
-// PutApproval bundles the row write, an optional grant and the journal events
-// in ONE transaction (the same atomicity contract as CreateBrowserSession), so
-// a decision, its grant and its policy.approval.decided event can never be
-// half-committed. There is no standalone journal method: every policy event
-// belongs to a state change.
+// Request creation, decisions and grant ends journal in their state-changing
+// transaction. A decision clock is sampled only after acquiring the write lock.
 type ApprovalStore interface {
-	// PutApproval writes one approval row (creation or decision update), an
-	// optional grant and the given journal events in one transaction.
+	// PutApproval creates a new pending request; grant must be nil. Terminal
+	// changes are exclusively handled by the lifecycle methods below.
 	PutApproval(rec ApprovalRecord, grant *GrantRecord, events []ApprovalEvent) error
+	// DecideApproval validates durable identity, route, deadline and Session;
+	// an expired request commits expiry and returns its expired projection.
+	DecideApproval(rec ApprovalRecord, grant *GrantRecord, events []ApprovalEvent, clock func() time.Time, pendingTTL time.Duration) (ApprovalRecord, error)
+	// ListApprovalGrants observes expiry and returns all live Once plus at most
+	// recentLimit ended rows (maximum 200), without token material.
+	ListApprovalGrants(at time.Time, recentLimit int) ([]ApprovalGrantRecord, error)
+	// RevokeApprovalGrant validates exact binding and returns the actual end,
+	// including consumed; repeated calls do not append duplicate end events.
+	RevokeApprovalGrant(grantID, approvalID string, at time.Time) (ApprovalGrantRecord, error)
+	// InitializeApprovalLifecycle invalidates old Once and pending atomically.
+	InitializeApprovalLifecycle(at time.Time) error
 	// GetApproval returns one approval.
 	GetApproval(id string) (ApprovalRecord, error)
 	// ListPendingApprovals returns every pending approval ordered by

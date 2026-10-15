@@ -70,6 +70,11 @@ let package = Package(
             path: "Tests/CodeBridgeIPCTests"
         ),
         .testTarget(
+            name: "CodeBridgeAppTests",
+            dependencies: ["CodeBridgeApp", "CodeBridgeIPC"],
+            path: "Tests/CodeBridgeAppTests"
+        ),
+        .testTarget(
             name: "CodeBridgeComputerTests",
             dependencies: ["CodeBridgeComputer", "CodeBridgeIPC"],
             path: "Tests/CodeBridgeComputerTests"

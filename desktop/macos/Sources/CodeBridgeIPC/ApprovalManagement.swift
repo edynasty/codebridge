@@ -1,0 +1,174 @@
+import Foundation
+
+/// Startup selection is resolved before any host component is constructed.
+public enum AppLaunchMode: Equatable, Sendable {
+    case normal
+    case approvalsOnly
+
+    public static func parse(_ arguments: [String]) throws -> AppLaunchMode {
+        guard arguments.contains("--approvals-only") else { return .normal }
+        // Restrict this mode to its single flag (LaunchServices may add -psn_*).
+        guard arguments.dropFirst().allSatisfy({ $0 == "--approvals-only" || $0.hasPrefix("-psn_") }) else {
+            throw ApprovalManagementError.invalid("--approvals-only cannot be combined with runtime, probe, permission or other flags")
+        }
+        return .approvalsOnly
+    }
+}
+
+public enum ApprovalManagementError: Error, CustomStringConvertible {
+    case invalid(String)
+    public var description: String {
+        switch self { case .invalid(let message): return message }
+    }
+}
+
+public enum ApprovalDisplay {
+    /// Remote text remains data, including newlines and invisible controls.
+    public static func literal(_ text: String) -> String {
+        text.unicodeScalars.map { scalar in
+            if CharacterSet.controlCharacters.contains(scalar) || CharacterSet.newlines.contains(scalar) || scalar.properties.generalCategory == .format {
+                return String(format: "\\u{%04X}", scalar.value)
+            }
+            return String(scalar)
+        }.joined()
+    }
+
+    public static func date(_ text: String) -> Date? {
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let result = parser.date(from: text) { return result }
+        parser.formatOptions = [.withInternetDateTime]
+        return parser.date(from: text)
+    }
+
+    public static func deadline(_ text: String, now: Date) -> String {
+        guard let date = date(text) else { return "Invalid deadline: \(literal(text))" }
+        let local = DateFormatter()
+        local.dateStyle = .medium
+        local.timeStyle = .long
+        return "\(literal(text)) (UTC)\nLocal: \(local.string(from: date)) · \(max(0, Int(date.timeIntervalSince(now)))) seconds remaining"
+    }
+}
+
+public struct ManagedApproval: Codable, Equatable, Sendable {
+    public var approval_id: String
+    public var verb: String
+    public var selector: String
+    public var session_id: String
+    public var summary: String
+    public var expires_at: String
+    public var request_channel: String
+    public var session_caller_class: String
+    public var allowed_scopes: [String]
+    public var project_id: String?
+    public var run_id: String?
+
+    public func canDecide(at now: Date, allow: Bool) -> Bool {
+        guard !approval_id.isEmpty, !session_id.isEmpty, !verb.isEmpty,
+              ["local_ui", "remote_human"].contains(request_channel),
+              !session_caller_class.isEmpty,
+              let deadline = ApprovalDisplay.date(expires_at), now < deadline else { return false }
+        return !allow || allowed_scopes.contains("once")
+    }
+
+    public func context(now: Date) -> String {
+        var lines = ["Approval: \(approval_id)", "Request route: \(request_channel)",
+                     "Session owner class (not a verified person): \(session_caller_class)",
+                     "Decision channel: local_ui", "Session: \(session_id)",
+                     "Verb: \(verb)", "Selector: \(selector)", "Request description (untrusted): \(summary)"]
+        if let project_id { lines.append("Project: \(project_id)") }
+        if let run_id { lines.append("Run: \(run_id)") }
+        return lines.map(ApprovalDisplay.literal).joined(separator: "\n")
+            + "\nPending deadline: " + ApprovalDisplay.deadline(expires_at, now: now)
+            + "\nAllowed scopes: " + allowed_scopes.map(ApprovalDisplay.literal).joined(separator: ", ")
+            + "\nOnce permits one admission attempt within 5 minutes of approval. It does not automatically execute anything. Failed startup does not refund admission."
+    }
+}
+
+public struct ManagedApprovalGrant: Codable, Equatable, Sendable {
+    public var grant_id: String
+    public var approval_id: String
+    public var verb: String
+    public var selector: String
+    public var session_id: String
+    public var scope: String
+    public var request_channel: String
+    public var decision_channel: String
+    public var session_caller_class: String
+    public var expires_at: String
+    public var state: String
+    public var ended_at: String?
+    public var end_reason: String?
+
+    public func canRevoke(at now: Date) -> Bool {
+        state == "live" && scope == "once" && !grant_id.isEmpty && !approval_id.isEmpty
+            && ApprovalDisplay.date(expires_at).map { now < $0 } == true
+    }
+
+    public func context(now: Date) -> String {
+        ["Grant: \(grant_id)", "Approval: \(approval_id)", "State: \(state)",
+         "Request route: \(request_channel)", "Decision channel: \(decision_channel)",
+         "Session owner class (not a verified person): \(session_caller_class)",
+         "Session: \(session_id)", "Verb: \(verb)", "Selector: \(selector)", "Scope: \(scope)",
+         "Ended: \(ended_at ?? "—")", "End reason: \(end_reason ?? "—")"]
+            .map(ApprovalDisplay.literal).joined(separator: "\n")
+            + "\nGrant admission deadline: " + (expires_at.isEmpty && state != "live"
+                ? "Not recorded (historical terminal grant; no authority remains)"
+                : ApprovalDisplay.deadline(expires_at, now: now))
+            + "\nRevoking prevents unused admission only. Consumed admission cannot be undone and revocation does not stop a running operation."
+    }
+}
+
+public struct ApprovalManagementStatus: Codable, Equatable, Sendable {
+    public var approval_api_version: Int
+    public var server_time: String
+    public var once_ttl_seconds: Int
+    public var pending: [ManagedApproval]
+    public var grants: [ManagedApprovalGrant]
+
+    public func validate() throws {
+        guard approval_api_version == 1, once_ttl_seconds == 300,
+              ApprovalDisplay.date(server_time) != nil else {
+            throw ApprovalManagementError.invalid("Incompatible daemon approval API: requires version 1 and 300-second Once TTL")
+        }
+        guard pending.allSatisfy({ ApprovalDisplay.date($0.expires_at) != nil }),
+              grants.allSatisfy({ grant in
+                  ["live", "consumed", "revoked", "expired", "invalidated"].contains(grant.state)
+                      && (ApprovalDisplay.date(grant.expires_at) != nil
+                          || (grant.state != "live" && grant.expires_at.isEmpty))
+              }) else {
+            throw ApprovalManagementError.invalid("Malformed approval status/deadline; actions disabled")
+        }
+    }
+
+    public func serverNow(observedAt: Date, now: Date = Date()) -> Date {
+        (ApprovalDisplay.date(server_time) ?? now).addingTimeInterval(max(0, now.timeIntervalSince(observedAt)))
+    }
+}
+
+/// Shared value state: failures retain cache for inspection but never authorize an action.
+public struct ApprovalViewState {
+    public private(set) var status: ApprovalManagementStatus?
+    public private(set) var observedAt: Date?
+    public private(set) var loading = false
+    public private(set) var error: String?
+    public private(set) var stale = true
+    public private(set) var inFlight: Set<String> = []
+    public init() {}
+    public mutating func beginRefresh() { loading = true; stale = true }
+    public mutating func receive(_ result: Result<ApprovalManagementStatus, Error>, at now: Date = Date()) {
+        loading = false
+        switch result {
+        case .success(let value):
+            do { try value.validate(); status = value; observedAt = now; stale = false; error = nil }
+            catch { self.error = String(describing: error); stale = true }
+        case .failure(let failure): error = String(describing: failure); stale = true
+        }
+    }
+    public mutating func invalidate() { stale = true }
+    public mutating func beginAction(_ id: String) -> Bool { inFlight.insert(id).inserted }
+    public mutating func endAction(_ id: String) { inFlight.remove(id); stale = true }
+    public func isFresh(at now: Date = Date()) -> Bool {
+        !loading && !stale && observedAt.map { now.timeIntervalSince($0) < 30 } == true
+    }
+}

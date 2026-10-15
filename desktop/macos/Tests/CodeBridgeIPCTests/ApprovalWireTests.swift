@@ -171,32 +171,3 @@ final class ApprovalDecisionWireTests: XCTestCase {
     }
 }
 
-final class PendingApprovalDecodeTests: XCTestCase {
-    func testDecodesRuntimeHealthSummary() throws {
-        // Exact shape landed by the daemon: approval_id, verb, selector,
-        // session_id, summary, expires_at.
-        let raw = Data(#"""
-        {"approval_id":"ap_123456789","verb":"computer.input","selector":"com.apple.TextEdit","session_id":"ses_1","summary":"type text","expires_at":"2026-10-04T00:00:00Z"}
-        """#.utf8)
-        let value = try JSONValue.decode(from: raw)
-        let pending = try XCTUnwrap(PendingApproval.decode(value))
-
-        XCTAssertEqual(pending.approvalID, "ap_123456789")
-        XCTAssertEqual(pending.shortID, "ap_12345")
-        XCTAssertEqual(pending.verb, "computer.input")
-        XCTAssertEqual(pending.selector, "com.apple.TextEdit")
-        XCTAssertEqual(pending.expiresAt, "2026-10-04T00:00:00Z")
-    }
-
-    func testRejectsEntriesWithoutANonEmptyID() {
-        XCTAssertNil(PendingApproval.decode(.object(["verb": .string("computer.input")])))
-        XCTAssertNil(PendingApproval.decode(.object(["approval_id": .string("")])))
-    }
-
-    func testDecodesMinimalEntry() throws {
-        let pending = try XCTUnwrap(PendingApproval.decode(.object(["approval_id": .string("ap_1")])))
-        XCTAssertEqual(pending.verb, "unknown")
-        XCTAssertNil(pending.selector)
-        XCTAssertNil(pending.expiresAt)
-    }
-}
