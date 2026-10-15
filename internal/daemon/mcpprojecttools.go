@@ -366,7 +366,7 @@ func (d *Daemon) registerProjectTools(server *mcp.Server, class CallerClass) {
 	}
 	for _, tool := range tools {
 		operation := tool.name
-		mcp.AddTool(server, &mcp.Tool{Name: tool.name, Description: tool.description, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: tool.readOnly}}, func(ctx context.Context, _ *mcp.CallToolRequest, in projectToolInput) (*mcp.CallToolResult, projectToolOutput, error) {
+		mcp.AddTool(server, &mcp.Tool{Name: tool.name, Meta: d.approvalEntryMeta(class), Description: tool.description, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: tool.readOnly}}, func(ctx context.Context, _ *mcp.CallToolRequest, in projectToolInput) (*mcp.CallToolResult, projectToolOutput, error) {
 			return d.projectTool(ctx, class, operation, in)
 		})
 	}

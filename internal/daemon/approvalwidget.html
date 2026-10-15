@@ -4,21 +4,39 @@
 <style>body{font:15px system-ui;margin:20px;color:#20252b;background:#f5f7fa}section{max-width:560px;padding:22px;background:white;border:1px solid #d6dce3;border-radius:12px}button,select{font:inherit;padding:8px;margin:6px 8px 6px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}button:disabled{opacity:.5}</style>
 <section><h1>CodeBridge approval</h1>
 <p id="request">Waiting for ChatGPT widget metadata. Approval is unavailable outside its host.</p>
-<label>Scope <select id="scope"><option value="once">Once</option><option value="session">Session</option></select></label>
-<div><button id="allow" disabled>Approve</button><button id="deny" disabled>Deny</button></div>
+<div id="controls" hidden><label>Scope <select id="scope"><option value="once">Once</option><option value="session">Session</option></select></label>
+<div><button id="allow" disabled>Approve</button><button id="deny" disabled>Deny</button></div></div>
 <pre id="result" aria-live="polite"></pre></section>
 <script>
-let active=false;
+let active=false,closeRequested=false;
 const el=id=>document.getElementById(id);
 function state(){
  const host=window.openai;
  const envelope=host?.toolResponseMetadata;
- const meta=envelope?.mcp_tool_result?._meta??envelope?.call_tool_result?._meta??envelope?._meta??envelope;
- const approval=(meta&&(meta["codebridge/approval"]))||meta||{};
- const out=host?.toolOutput;
- return {host,token:approval.token,id:out?.approval_id??approval.approval_id,out};
+ const result=envelope?.mcp_tool_result??envelope?.call_tool_result;
+ const meta=result?._meta??envelope?._meta??envelope;
+ const approval=meta?.["codebridge/approval"]??{};
+ return {host,token:approval.token,id:approval.approval_id,approval,settled:!!result||host?.toolOutput!=null,failed:result?.isError===true||!!host?.toolOutput?.error};
 }
-function render(){const s=state();active=!!(s.token&&s.id&&s.host?.callTool);el('allow').disabled=!active;el('deny').disabled=!active;if(active)el('request').textContent=`${s.out.verb}: ${s.out.status??'pending'}; expires ${s.out.expires_at??''}`;}
+function render(){
+ const s=state();active=!!(s.token&&s.id&&s.host?.callTool);
+ el('controls').hidden=!active;el('allow').disabled=el('deny').disabled=!active;
+ if(active){
+  closeRequested=false;
+  el('request').textContent=`${s.approval.verb}: ${s.approval.summary}; resource ${s.approval.selector}; session ${s.approval.session_id}; expires ${s.approval.expires_at}`;
+ }else if(s.settled){
+  el('request').textContent=s.failed?'This operation was refused. No approval decision is available here; review the tool result in the conversation.':'No approval is pending for this tool result. Review the result in the conversation.';
+  el('result').textContent='';
+  // Closing is optional and host-controlled; the status above is the fallback.
+  if(!s.failed&&!closeRequested&&s.host?.requestClose){
+   closeRequested=true;
+   try{Promise.resolve(s.host.requestClose()).catch(()=>{});}catch{}
+  }
+ }else{
+  el('request').textContent=s.host?'Waiting for the tool result.':'Approval is unavailable outside its ChatGPT host.';
+  el('result').textContent='';
+ }
+}
 async function decide(decision){
  const s=state(); if(!active)return;
  el('allow').disabled=el('deny').disabled=true;

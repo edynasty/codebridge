@@ -161,6 +161,7 @@ func (d *Daemon) browserMCPSessionOwned(ctx context.Context, class CallerClass, 
 func (d *Daemon) registerBrowserStart(s *mcp.Server, class CallerClass) {
 	tool := &mcp.Tool{
 		Name: "browser_start",
+		Meta: d.approvalEntryMeta(class),
 		Description: "Start a managed headless background browser with its own dedicated profile " +
 			"(a trust domain separate from the user's daily browser; the user's sessions are never read, imported or attached). " +
 			"Pass profile_id to reuse a named durable identity or the ephemeral id from a previous approval; omit it to mint a fresh ephemeral profile. " +

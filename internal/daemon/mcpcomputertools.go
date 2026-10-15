@@ -235,6 +235,7 @@ func frameOutput(f *hostipc.ComputerObserveResult) *computerFrameOutput {
 func (d *Daemon) registerComputerStart(s *mcp.Server, class CallerClass) {
 	tool := &mcp.Tool{
 		Name: "computer_start",
+		Meta: d.approvalEntryMeta(class),
 		Description: "Open a ComputerSession on the real display, driven through CodeBridge.app. " +
 			"The session starts with controller none; observe and then acquire control are required before any input. " +
 			"Phase 1 local engine exposes observe and safe pointer movement only.",

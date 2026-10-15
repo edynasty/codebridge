@@ -88,7 +88,7 @@ func (d *Daemon) registerAgentTools(s *mcp.Server, class CallerClass) {
 	if d.cfg.Agents == nil || d.agentPolicyStore() == nil {
 		return
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "agent_start", Description: "Start durable agent work on a registered Project and owned Session. Requires exact provider/autonomy Policy approval. A continuation creates a NEW Run on the prior ProviderSession. Request disconnects do not cancel work.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, OpenWorldHint: new(true)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in AgentStartSpec) (*mcp.CallToolResult, agentOutput, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "agent_start", Meta: d.approvalEntryMeta(class), Description: "Start durable agent work on a registered Project and owned Session. Requires exact provider/autonomy Policy approval. A continuation creates a NEW Run on the prior ProviderSession. Request disconnects do not cancel work.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, OpenWorldHint: new(true)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in AgentStartSpec) (*mcp.CallToolResult, agentOutput, error) {
 		d.agentAdmission.Lock()
 		defer d.agentAdmission.Unlock()
 		if err := d.prepareAgentStart(class, &in); err != nil {
@@ -137,7 +137,7 @@ func (d *Daemon) registerAgentTools(s *mcp.Server, class CallerClass) {
 		output := boundApprovalText(d.redactor.redact(run.Output), 256*1024)
 		return nil, agentOutput{Run: &run, Output: output}, nil
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "agent_cancel", Description: "Cancel an owned Run under agent.cancel Policy. Idempotent; returns only after the process is stopped and terminal state is durable.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, IdempotentHint: true}}, func(_ context.Context, _ *mcp.CallToolRequest, in agentIDInput) (*mcp.CallToolResult, agentOutput, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "agent_cancel", Meta: d.approvalEntryMeta(class), Description: "Cancel an owned Run under agent.cancel Policy. Idempotent; returns only after the process is stopped and terminal state is durable.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, IdempotentHint: true}}, func(_ context.Context, _ *mcp.CallToolRequest, in agentIDInput) (*mcp.CallToolResult, agentOutput, error) {
 		run, err := d.agentRead(class, in.RunID)
 		if err != nil {
 			return agentRefusal(err)

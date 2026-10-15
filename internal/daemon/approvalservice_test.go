@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/edynasty/codebridge/internal/agentport"
 	"github.com/edynasty/codebridge/internal/hostipc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -458,13 +459,13 @@ func TestApprovalRequiredResultCarriesTokenOnlyInMeta(t *testing.T) {
 	}
 	approvalMeta, ok := first.Meta["codebridge/approval"].(map[string]any)
 	if !ok {
-		t.Fatalf("browser_start carried no codebridge/approval meta: %#v", first.Meta)
+		t.Fatal("browser_start carried no codebridge/approval meta")
 	}
 	rawToken, _ := approvalMeta["token"].(string)
 	approvalID, _ := approvalMeta["approval_id"].(string)
 	expiresAt, _ := approvalMeta["expires_at"].(string)
 	if rawToken == "" || approvalID == "" || expiresAt == "" {
-		t.Fatalf("approval meta incomplete: %#v", approvalMeta)
+		t.Fatal("approval meta incomplete")
 	}
 	if strings.Contains(contentText(first.Content), rawToken) {
 		t.Fatal("the approval token leaked into the result text")
@@ -482,6 +483,20 @@ func TestApprovalRequiredResultCarriesTokenOnlyInMeta(t *testing.T) {
 		t.Fatalf("approval_required output carried no staged profile_id: %+v", firstOut)
 	}
 	profileID := firstOut.ProfileID
+	selector, err := encodeBrowserSelector(profileID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if approvalMeta["verb"] != verbBrowserBrowse || approvalMeta["selector"] != selector || approvalMeta["session_id"] != "ses_mcp" || approvalMeta["summary"] == "" {
+		t.Fatal("widget cannot identify the exact pending operation, resource and session")
+	}
+	pending, err := remote.CallTool(ctx, &mcp.CallToolParams{Name: "approvals_pending", Arguments: map[string]any{}})
+	if err != nil || pending.IsError {
+		t.Fatal("cannot inspect pending approvals")
+	}
+	if strings.Contains(string(mustJSON(t, pending)), rawToken) {
+		t.Fatal("pending approval listing leaked the decision token")
+	}
 	if firstOut.Approval == nil || firstOut.Approval.ApprovalID != approvalID {
 		t.Fatalf("structured approval hint = %+v, want %s", firstOut.Approval, approvalID)
 	}
@@ -514,6 +529,9 @@ func TestApprovalRequiredResultCarriesTokenOnlyInMeta(t *testing.T) {
 	second := start(profileID)
 	if second.IsError {
 		t.Fatalf("approved browser_start refused: %v", second.Content)
+	}
+	if _, ok := second.Meta["codebridge/approval"]; ok {
+		t.Fatal("ordinary success retained approval authority")
 	}
 	var started browserSessionOutput
 	if err := json.Unmarshal(mustJSON(t, second.StructuredContent), &started); err != nil {
@@ -555,6 +573,100 @@ func TestApprovalToolsAreRemoteAIOnly(t *testing.T) {
 	for _, forbidden := range []string{"approval_decide", "approvals_pending"} {
 		if slices.Contains(localTools, forbidden) {
 			t.Fatalf("local_mcp sees %q: %v", forbidden, localTools)
+		}
+	}
+}
+
+// The host discovers renderers before calling tools. Private callbacks cannot
+// be ChatGPT render entries; only approval-producing model tools link the UI.
+func TestApprovalWidgetDiscovery(t *testing.T) {
+	store, err := OpenRuntimeStore(filepath.Join(t.TempDir(), "runtime.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents, err := NewAgentRuntime(store, map[string]agentport.Provider{"fixture": runtimeFixtureProvider{}}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := startDaemon(t, func(cfg *Config) { cfg.Store = store; cfg.Agents = agents })
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	remote := connectTestMCP(t, ctx, d.Config().MCPSocket, d.Token())
+	local := connectTestMCP(t, ctx, d.Config().MCPSocket, "")
+	entries := []string{"browser_start", "computer_start", "agent_start", "agent_cancel", "project_read", "project_write", "apply_patch", "rollback_patch", "project_checkpoint"}
+	for _, client := range []*mcp.ClientSession{remote, local} {
+		listed, err := client.ListTools(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen := map[string]bool{}
+		for _, tool := range listed.Tools {
+			seen[tool.Name] = true
+			ui, _ := tool.Meta["ui"].(map[string]any)
+			private := tool.Name == "approval_decide" || tool.Name == "approvals_pending"
+			entry := client == remote && slices.Contains(entries, tool.Name)
+			if entry {
+				if ui["resourceUri"] != approvalWidgetURI || tool.Meta["openai/outputTemplate"] != approvalWidgetURI {
+					t.Errorf("%s lacks a discoverable approval renderer", tool.Name)
+				}
+				if string(mustJSON(t, ui["visibility"])) != `["model","app"]` {
+					t.Errorf("%s render entry is not model/app visible", tool.Name)
+				}
+			} else if ui["resourceUri"] == approvalWidgetURI || tool.Meta["openai/outputTemplate"] == approvalWidgetURI {
+				t.Errorf("%s incorrectly declares an approval renderer", tool.Name)
+			}
+			if private && (client != remote || string(mustJSON(t, ui["visibility"])) != `["app"]` || tool.Meta["openai/widgetAccessible"] != true) {
+				t.Errorf("%s is not an app-only callback", tool.Name)
+			}
+		}
+		if client == remote {
+			for _, name := range append(entries, "approval_decide", "approvals_pending") {
+				if !seen[name] {
+					t.Errorf("missing %s", name)
+				}
+			}
+		}
+	}
+	resource, err := remote.ReadResource(ctx, &mcp.ReadResourceParams{URI: approvalWidgetURI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resource.Contents) != 1 || resource.Contents[0].MIMEType != "text/html;profile=mcp-app" || resource.Contents[0].Text != approvalWidgetHTML {
+		t.Fatal("renderer does not resolve to the embedded MCP App resource")
+	}
+	if resource.Contents[0].URI != approvalWidgetURI {
+		t.Fatal("resource readback does not match the advertised cache key")
+	}
+	if _, err := remote.ReadResource(ctx, &mcp.ReadResourceParams{URI: "ui://codebridge/approval.html"}); err == nil {
+		t.Fatal("obsolete unversioned approval resource remains reachable")
+	}
+	if _, err := local.ReadResource(ctx, &mcp.ReadResourceParams{URI: approvalWidgetURI}); err == nil {
+		t.Fatal("local_mcp unexpectedly exposes the remote approval resource")
+	}
+}
+
+func TestApprovalFreshTokenCannotDecideAnotherSessionRequest(t *testing.T) {
+	d, store := approvalTestDaemon(t, BrowserPolicyAsk)
+	seedApprovalSession(t, store, "ses_source", string(CallerRemoteAI))
+	seedApprovalSession(t, store, "ses_target", string(CallerRemoteAI))
+	source, err := d.approvals.requestApproval("ses_source", string(CallerRemoteAI), verbBrowserBrowse, "source", "source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := d.approvals.requestApproval("ses_target", string(CallerRemoteAI), verbBrowserBrowse, "target", "target")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.approvals.decideRemote(target.ApprovalID, source.Token, "allow", "session"); approvalErrReason(err) != "approval_token_invalid" {
+		t.Fatal("a fresh token was accepted for another session's approval")
+	}
+	if _, err := d.approvals.decideRemote(source.ApprovalID, source.Token, "allow", "once"); approvalErrReason(err) != "approval_token_invalid" {
+		t.Fatal("a mismatched attempt did not consume its token")
+	}
+	for _, req := range []ApprovalRequest{source, target} {
+		rec, err := approvalStore(store).GetApproval(req.ApprovalID)
+		if err != nil || rec.Status != approvalPending || d.approvals.grantAvailable(verbBrowserBrowse, req.Selector, req.SessionID) {
+			t.Fatal("a rejected cross-session decision changed authority")
 		}
 	}
 }
