@@ -93,9 +93,9 @@ type ApprovalRequest struct {
 type ApprovalSummary struct {
 	ApprovalID string `json:"approval_id"`
 	Verb       string `json:"verb"`
-	Selector   string `json:"selector"`
-	SessionID  string `json:"session_id"`
-	Summary    string `json:"summary"`
+	Selector   string `json:"selector,omitempty"`
+	SessionID  string `json:"session_id,omitempty"`
+	Summary    string `json:"summary,omitempty"`
 	ExpiresAt  string `json:"expires_at"`
 }
 

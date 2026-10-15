@@ -10,7 +10,12 @@ const approvalRecentGrantLimit = 100
 
 // Native management context is not part of the existing MCP Widget descriptor.
 type approvalPendingSummary struct {
-	ApprovalSummary
+	ApprovalID         string   `json:"approval_id"`
+	Verb               string   `json:"verb"`
+	Selector           string   `json:"selector"`
+	SessionID          string   `json:"session_id"`
+	Summary            string   `json:"summary"`
+	ExpiresAt          string   `json:"expires_at"`
 	RequestChannel     string   `json:"request_channel"`
 	SessionCallerClass string   `json:"session_caller_class"`
 	AllowedScopes      []string `json:"allowed_scopes"`
@@ -86,7 +91,8 @@ func (a *approvalService) status() (approvalStatusResult, error) {
 	}
 	out := approvalStatusResult{APIVersion: 1, ServerTime: a.now().UTC().Format(time.RFC3339Nano), OnceTTLSeconds: int(approvalOnceTTL / time.Second), Pending: make([]approvalPendingSummary, 0, len(pending)), Grants: make([]approvalGrantSummary, 0, len(grants))}
 	for _, rec := range pending {
-		out.Pending = append(out.Pending, approvalPendingSummary{ApprovalSummary: summaryOf(rec), RequestChannel: rec.Channel, SessionCallerClass: rec.SessionCallerClass, AllowedScopes: approvalAllowedScopes(rec), ProjectID: rec.ProjectID, RunID: rec.RunID})
+		summary := summaryOf(rec)
+		out.Pending = append(out.Pending, approvalPendingSummary{ApprovalID: summary.ApprovalID, Verb: summary.Verb, Selector: summary.Selector, SessionID: summary.SessionID, Summary: summary.Summary, ExpiresAt: summary.ExpiresAt, RequestChannel: rec.Channel, SessionCallerClass: rec.SessionCallerClass, AllowedScopes: approvalAllowedScopes(rec), ProjectID: rec.ProjectID, RunID: rec.RunID})
 	}
 	for _, rec := range grants {
 		out.Grants = append(out.Grants, approvalGrantSummaryOf(rec))
