@@ -1,0 +1,496 @@
+{
+  "status": "PASS",
+  "scope": "formal signed isolated candidate preparation; not production deployment or real ChatGPT C acceptance",
+  "source_sha": "13fda230b1e818c25d350ba542995dca8aad3725",
+  "source_parent": "2637a73f37ce69ce8304fff7acadef372007d1cc",
+  "candidate_directory": "/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-widget-13fda23-20261015",
+  "manifest": "/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-widget-13fda23-20261015/manifest.json",
+  "restricted_evidence_directory": "/Users/tangxingpeng/Library/Application Support/CodeBridgeReleaseSnapshots/widget-release-preparation-20261015T135745",
+  "version": "0.1.0",
+  "build_number": "13fda230b1e818c25d350ba542995dca8aad3725",
+  "daemon_version": "13fda230b1e818c25d350ba542995dca8aad3725",
+  "signatures": [
+    {
+      "name": "App",
+      "path": "/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-widget-13fda23-20261015/CodeBridge.app",
+      "sha256": "64e7e8415223e3e78bea4b37b2bf87166ef437f6d46af7ecc0a0fc0412a776ab",
+      "cdhash": "90452fce6d9f3665f0a411b0e36c045f8b7f6822",
+      "timestamp": "Oct 15, 2026 at 14:02:59",
+      "identifier": "com.codebridge.app",
+      "team": "HXAV5ALQQG",
+      "hardened_runtime": true,
+      "strict_deep_requirement": "=anchor apple generic and identifier \"com.codebridge.app\" and certificate leaf[subject.OU] = \"HXAV5ALQQG\"",
+      "verification_exit": 0,
+      "verification_output": "",
+      "metadata": "Executable=/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-widget-13fda23-20261015/CodeBridge.app/Contents/MacOS/CodeBridge\nIdentifier=com.codebridge.app\nFormat=app bundle with Mach-O thin (arm64)\nCodeDirectory v=20500 size=6078 flags=0x10000(runtime) hashes=183+3 location=embedded\nVersionPlatform=1\nVersionMin=851968\nVersionSDK=851968\nHash type=sha256 size=32\nCandidateCDHash sha256=90452fce6d9f3665f0a411b0e36c045f8b7f6822\nCandidateCDHashFull sha256=90452fce6d9f3665f0a411b0e36c045f8b7f682205dba0b09c274e15631dd7ad\nHash choices=sha256\nCMSDigest=90452fce6d9f3665f0a411b0e36c045f8b7f682205dba0b09c274e15631dd7ad\nCMSDigestType=2\nExecutable Segment base=0\nExecutable Segment limit=983040\nExecutable Segment flags=0x1\nPage size=16384\nCDHash=90452fce6d9f3665f0a411b0e36c045f8b7f6822\nSignature size=9100\nAuthority=Apple Development: tangxingpeng@hotmail.com (QC2AU8UDY6)\nAuthority=Apple Worldwide Developer Relations Certification Authority\nAuthority=Apple Root CA\nTimestamp=Oct 15, 2026 at 14:02:59\nInfo.plist entries=19\nTeamIdentifier=HXAV5ALQQG\nRuntime Version=13.0.0\nSealed Resources version=2 rules=13 files=2\nInternal requirements count=1 size=192\nTotal signatures=1\nChosen signature=1\n"
+    },
+    {
+      "name": "Probe",
+      "path": "/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-widget-13fda23-20261015/CodeBridge.app/Contents/MacOS/codebridge-probe",
+      "sha256": "13a01b0502a0afc2683556ebe181a422179d027f8f12e2ea64af5393dd9875b3",
+      "cdhash": "2c4044f2472f8ab951e819fb4fbcb837522bfb50",
+      "timestamp": "Oct 15, 2026 at 14:02:58",
+      "identifier": "com.codebridge.probe",
+      "team": "HXAV5ALQQG",
+      "hardened_runtime": true,
+      "strict_deep_requirement": "=anchor apple generic and identifier \"com.codebridge.probe\" and certificate leaf[subject.OU] = \"HXAV5ALQQG\"",
+      "verification_exit": 0,
+      "verification_output": "",
+      "metadata": "Executable=/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-widget-13fda23-20261015/CodeBridge.app/Contents/MacOS/codebridge-probe\nIdentifier=com.codebridge.probe\nFormat=Mach-O thin (arm64)\nCodeDirectory v=20500 size=4928 flags=0x10000(runtime) hashes=148+2 location=embedded\nVersionPlatform=1\nVersionMin=851968\nVersionSDK=851968\nHash type=sha256 size=32\nCandidateCDHash sha256=2c4044f2472f8ab951e819fb4fbcb837522bfb50\nCandidateCDHashFull sha256=2c4044f2472f8ab951e819fb4fbcb837522bfb50911515c11f7e2eca622ae623\nHash choices=sha256\nCMSDigest=2c4044f2472f8ab951e819fb4fbcb837522bfb50911515c11f7e2eca622ae623\nCMSDigestType=2\nExecutable Segment base=0\nExecutable Segment limit=704512\nExecutable Segment flags=0x1\nPage size=16384\nCDHash=2c4044f2472f8ab951e819fb4fbcb837522bfb50\nSignature size=9099\nAuthority=Apple Development: tangxingpeng@hotmail.com (QC2AU8UDY6)\nAuthority=Apple Worldwide Developer Relations Certification Authority\nAuthority=Apple Root CA\nTimestamp=Oct 15, 2026 at 14:02:58\nInfo.plist=not bound\nTeamIdentifier=HXAV5ALQQG\nRuntime Version=13.0.0\nSealed Resources=none\nInternal requirements count=1 size=192\nTotal signatures=1\nChosen signature=1\n"
+    },
+    {
+      "name": "DaemonPayload",
+      "path": "/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-widget-13fda23-20261015/CodeBridge.app/Contents/Resources/DaemonPayload/codebridged",
+      "sha256": "b996a84f67af6537c7915c7c4eb3ad107b3c24875f4eae198b323389a66ac844",
+      "cdhash": "5deaaa4ca51f0b7198c234bb9a3aac4072f56d62",
+      "timestamp": "Oct 15, 2026 at 14:02:59",
+      "identifier": "com.codebridge.daemon",
+      "team": "HXAV5ALQQG",
+      "hardened_runtime": true,
+      "strict_deep_requirement": "=anchor apple generic and identifier \"com.codebridge.daemon\" and certificate leaf[subject.OU] = \"HXAV5ALQQG\"",
+      "verification_exit": 0,
+      "verification_output": "",
+      "metadata": "Executable=/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-widget-13fda23-20261015/CodeBridge.app/Contents/Resources/DaemonPayload/codebridged\nIdentifier=com.codebridge.daemon\nFormat=Mach-O thin (arm64)\nCodeDirectory v=20500 size=44673 flags=0x10000(runtime) hashes=1390+2 location=embedded\nVersionPlatform=1\nVersionMin=1769472\nVersionSDK=1769472\nHash type=sha256 size=32\nCandidateCDHash sha256=5deaaa4ca51f0b7198c234bb9a3aac4072f56d62\nCandidateCDHashFull sha256=5deaaa4ca51f0b7198c234bb9a3aac4072f56d621cd5ad7960eb93819b1d5474\nHash choices=sha256\nCMSDigest=5deaaa4ca51f0b7198c234bb9a3aac4072f56d621cd5ad7960eb93819b1d5474\nCMSDigestType=2\nExecutable Segment base=0\nExecutable Segment limit=12992512\nExecutable Segment flags=0x1\nPage size=16384\nCDHash=5deaaa4ca51f0b7198c234bb9a3aac4072f56d62\nSignature size=9100\nAuthority=Apple Development: tangxingpeng@hotmail.com (QC2AU8UDY6)\nAuthority=Apple Worldwide Developer Relations Certification Authority\nAuthority=Apple Root CA\nTimestamp=Oct 15, 2026 at 14:02:59\nInfo.plist=not bound\nTeamIdentifier=HXAV5ALQQG\nRuntime Version=27.0.0\nSealed Resources=none\nInternal requirements count=1 size=196\nTotal signatures=1\nChosen signature=1\n"
+    },
+    {
+      "name": "external_daemon",
+      "path": "/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-widget-13fda23-20261015/codebridged",
+      "sha256": "b996a84f67af6537c7915c7c4eb3ad107b3c24875f4eae198b323389a66ac844",
+      "cdhash": "5deaaa4ca51f0b7198c234bb9a3aac4072f56d62",
+      "timestamp": "Oct 15, 2026 at 14:02:59",
+      "identifier": "com.codebridge.daemon",
+      "team": "HXAV5ALQQG",
+      "hardened_runtime": true,
+      "strict_deep_requirement": "=anchor apple generic and identifier \"com.codebridge.daemon\" and certificate leaf[subject.OU] = \"HXAV5ALQQG\"",
+      "verification_exit": 0,
+      "verification_output": "",
+      "metadata": "Executable=/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-widget-13fda23-20261015/codebridged\nIdentifier=com.codebridge.daemon\nFormat=Mach-O thin (arm64)\nCodeDirectory v=20500 size=44673 flags=0x10000(runtime) hashes=1390+2 location=embedded\nVersionPlatform=1\nVersionMin=1769472\nVersionSDK=1769472\nHash type=sha256 size=32\nCandidateCDHash sha256=5deaaa4ca51f0b7198c234bb9a3aac4072f56d62\nCandidateCDHashFull sha256=5deaaa4ca51f0b7198c234bb9a3aac4072f56d621cd5ad7960eb93819b1d5474\nHash choices=sha256\nCMSDigest=5deaaa4ca51f0b7198c234bb9a3aac4072f56d621cd5ad7960eb93819b1d5474\nCMSDigestType=2\nExecutable Segment base=0\nExecutable Segment limit=12992512\nExecutable Segment flags=0x1\nPage size=16384\nCDHash=5deaaa4ca51f0b7198c234bb9a3aac4072f56d62\nSignature size=9100\nAuthority=Apple Development: tangxingpeng@hotmail.com (QC2AU8UDY6)\nAuthority=Apple Worldwide Developer Relations Certification Authority\nAuthority=Apple Root CA\nTimestamp=Oct 15, 2026 at 14:02:59\nInfo.plist=not bound\nTeamIdentifier=HXAV5ALQQG\nRuntime Version=27.0.0\nSealed Resources=none\nInternal requirements count=1 size=196\nTotal signatures=1\nChosen signature=1\n"
+    }
+  ],
+  "builder_sha256": "d4708061b4f7fb2d9a41b302b64595411fbce6b8d246b2ccc7e349ecaecaf898",
+  "builder_unchanged": true,
+  "secure_timestamp_required_and_observed": true,
+  "source_qualification": {
+    "full_go_test_uncached": "PASS",
+    "command": "go test ./... -count=1",
+    "browser_cases": [
+      {
+        "case": "pre-result null output",
+        "pass": true
+      },
+      {
+        "case": "browser_start ordinary-output fixture (UI only)",
+        "pass": true
+      },
+      {
+        "case": "computer_start ordinary-output fixture (UI only)",
+        "pass": true
+      },
+      {
+        "case": "agent_start ordinary-output fixture (UI only)",
+        "pass": true
+      },
+      {
+        "case": "agent_cancel ordinary-output fixture (UI only)",
+        "pass": true
+      },
+      {
+        "case": "project_read ordinary-output fixture (UI only)",
+        "pass": true
+      },
+      {
+        "case": "project_write ordinary-output fixture (UI only)",
+        "pass": true
+      },
+      {
+        "case": "apply_patch ordinary-output fixture (UI only)",
+        "pass": true
+      },
+      {
+        "case": "rollback_patch ordinary-output fixture (UI only)",
+        "pass": true
+      },
+      {
+        "case": "project_checkpoint ordinary-output fixture (UI only)",
+        "pass": true
+      },
+      {
+        "case": "success missing requestClose",
+        "pass": true
+      },
+      {
+        "case": "success throwing requestClose",
+        "pass": true
+      },
+      {
+        "case": "success rejected requestClose",
+        "pass": true
+      },
+      {
+        "case": "success ignored requestClose",
+        "pass": true
+      },
+      {
+        "case": "mcp_tool_result non-approval error",
+        "pass": true
+      },
+      {
+        "case": "call_tool_result non-approval error",
+        "pass": true
+      },
+      {
+        "case": "toolOutput-only non-approval error",
+        "pass": true
+      }
+    ],
+    "browser_actual_success": {
+      "actualMCPSuccess": true,
+      "fakeBrowserEngine": true,
+      "controlsHidden": true,
+      "closeRequests": 1,
+      "staleContextCleared": true,
+      "status": "No approval is pending for this tool result. Review the result in the conversation."
+    },
+    "browser_allow_deny": [
+      {
+        "accepted": true,
+        "decision": "allow",
+        "grant": true,
+        "replay_rejected": true
+      },
+      {
+        "accepted": true,
+        "decision": "deny",
+        "grant": false,
+        "replay_rejected": true
+      }
+    ],
+    "real_ChatGPT": false,
+    "review": "Both concrete renderer/cache findings resolved; final reviewer correctness confidence 0.97"
+  },
+  "signed_qualification": {
+    "unified_checks": [
+      {
+        "name": "mcp_initialize_remote_ai_and_local",
+        "status": "PASS"
+      },
+      {
+        "name": "bridge_bearer_and_local_classification_runtime_store_health",
+        "status": "PASS"
+      },
+      {
+        "name": "approval_and_runtime_wait_app_only_discovery_metadata",
+        "status": "PASS"
+      },
+      {
+        "name": "tools_list_full",
+        "status": "PASS"
+      },
+      {
+        "name": "native_files_default_denied_both_classes",
+        "status": "PASS"
+      },
+      {
+        "name": "local_operator_remote_ai_grant",
+        "status": "PASS"
+      },
+      {
+        "name": "native_write_read_edit_read_list_and_stale_digest_conflict",
+        "status": "PASS"
+      },
+      {
+        "name": "local_class_remains_denied_after_remote_grant",
+        "status": "PASS"
+      },
+      {
+        "name": "computer_start_fail_closed_without_app_no_capture_or_input",
+        "status": "PASS",
+        "detail": "engine_unavailable"
+      },
+      {
+        "name": "computer_foreign_both_classes_four_operations_denied_sqlite_unchanged",
+        "status": "PASS"
+      },
+      {
+        "name": "computer_owner_both_classes_status_stop_terminal_status_without_app_or_grants",
+        "status": "PASS"
+      },
+      {
+        "name": "browser_missing_session_and_legacy_id_refused_no_launch",
+        "status": "PASS"
+      },
+      {
+        "name": "launchd_daemon_ppid_1",
+        "status": "PASS"
+      },
+      {
+        "name": "host_ipc_handshake_health_diagnostics_private_unix_no_tunnel",
+        "status": "PASS"
+      },
+      {
+        "name": "runtime_health_and_actual_runtime_command_diagnostics_role_forbidden",
+        "status": "PASS"
+      },
+      {
+        "name": "remote_revoke_effective",
+        "status": "PASS"
+      },
+      {
+        "name": "sqlite_read_only_system_native_file_audit_metadata",
+        "status": "PASS"
+      },
+      {
+        "name": "restart_clears_grant_rotates_bearer_and_rejects_old_bearer",
+        "status": "PASS"
+      },
+      {
+        "name": "files_only_full_native_input_output_schema_compatibility",
+        "status": "PASS"
+      },
+      {
+        "name": "signed_app_computer_positive",
+        "status": "BLOCKED",
+        "detail": "not exercised by offline isolated acceptance"
+      },
+      {
+        "name": "signed_app_runtime_health_positive",
+        "status": "BLOCKED",
+        "detail": "not exercised by offline isolated acceptance"
+      },
+      {
+        "name": "qualified_browser_positive",
+        "status": "BLOCKED",
+        "detail": "not exercised by offline isolated acceptance"
+      },
+      {
+        "name": "chatgpt_live_remote",
+        "status": "BLOCKED",
+        "detail": "not exercised by offline isolated acceptance"
+      }
+    ],
+    "tool_counts": {
+      "files_only_remote_ai": 5,
+      "full_local": 29,
+      "full_remote_ai": 32
+    },
+    "registry_changes": {
+      "files_only_remote_ai": [],
+      "full_local": [],
+      "full_remote_ai": [
+        "agent_cancel",
+        "agent_start",
+        "apply_patch",
+        "approval_decide",
+        "approvals_pending",
+        "browser_start",
+        "computer_start",
+        "project_checkpoint",
+        "project_read",
+        "project_write",
+        "rollback_patch"
+      ]
+    },
+    "complete_definitions_independently_match": true,
+    "tool_registry_sha256": {
+      "files_only_remote_ai": {
+        "edit": "8f0f1a7cd4a05ea6ce93a8c2adc5f96604f48a724ebf6c24d80c93aefda95f44",
+        "health": "5316befd5bc4762325de33592a6778f60bb715eb0404e2ace24b104b775387b5",
+        "list": "9b2564266fbe18ecb8a2d3c21936679e1985abc7d2174cc5c8ed06518285fe0a",
+        "read": "a743a590a8ef8a73252eedb7ab1af23f7be0afa41645e8b40fd24fb49c0586e6",
+        "write": "8984182abaa520853b930c29c29e769dd4ba826d1047aa9e480da89a3d10538f"
+      },
+      "full_local": {
+        "agent_cancel": "44f3b15940940a7fc1ca71d9260727faeb7a64eff8ccf5c5298e118b636611a7",
+        "agent_result": "661f4975469a3099051aefe38066103a26879f1d30414208449cac73e62e4a18",
+        "agent_start": "d4c978c59d9be51ed74897885dda8cc6efdada291df5b100b6aa9ebae1a3fb07",
+        "agent_status": "757a79c1077ee0fab4e399bae33ccde2ab79c65908c84211a69236541ea484db",
+        "apply_patch": "b7bfb2c63a9ac3316d77fab032387fd74a5503698ae4e1a6ec105bcae6db6343",
+        "browser_act": "302ac807a58a90937c8d86ded9f8e89a3ee151f94392d0d9ec6d7268fc3e494d",
+        "browser_auth_required": "86428bda40b1a5ac160aa59713a60e303a8109fc95d51f11a0f42962046155b3",
+        "browser_credentials": "96db04263110d68e97f317e1c9f5a28a472aef706e5746306eb226cfaa20f62c",
+        "browser_navigate": "8aee432361e2368a8431bb51fafadd3bdfdab1e37c4d1421a3338f1dc6b6c2fc",
+        "browser_observe": "6eb6da2d034a753829be5726b187cfd2b6d8d61309597c254896ca413043649c",
+        "browser_start": "885a5d57fd06bc874939534496def8c31702979a85d171dd60042d30be141025",
+        "browser_status": "699e8a2aba0baecdfa017242fbf98c6896777198ef22a1cc4cda54f600832b23",
+        "browser_stop": "522b6812fd417331caf29016fdd5db8fd805e070d5093169dea662a5423fcf3c",
+        "computer_action": "c0706e01d5c62fec55bdfd2b3829c4caf7b669e48ab478cf1dade0b1da07f39a",
+        "computer_observe": "afbf27be25e19ea335b3e5825d9f040a5fc8ea68299c710d562e7760ac6a2611",
+        "computer_start": "c5567b52fc320806c43a88a05bd6ce10603d6f1ce7ff763aa2a3a8bae238537c",
+        "computer_status": "4f08ccb607cdd00c141ce490714bf79123bf762f348c75709634382386275f2f",
+        "computer_stop": "04a1077a2ded60ce499136c77d9fd9bfaa530cee3378eee4bf64fa8cc1acd74d",
+        "edit": "8f0f1a7cd4a05ea6ce93a8c2adc5f96604f48a724ebf6c24d80c93aefda95f44",
+        "health": "5316befd5bc4762325de33592a6778f60bb715eb0404e2ace24b104b775387b5",
+        "list": "9b2564266fbe18ecb8a2d3c21936679e1985abc7d2174cc5c8ed06518285fe0a",
+        "ping": "7a06fdf9034f1135e7e102e8eeedc455e58f140d896c559d744682f67ecae835",
+        "project_checkpoint": "cdc409dddede5a5f95db29e5dc3f16b01a2b50f57e087707256e09bfcea3fa62",
+        "project_read": "f7e0cfe839be1d7ccf618f860eab5566fd027b49b8336564bcf06d012bfc9595",
+        "project_write": "2e365e2f785034ee0edc30acdadffa4e1308ca0a394f7b83cb158bb9fbf6f7af",
+        "read": "a743a590a8ef8a73252eedb7ab1af23f7be0afa41645e8b40fd24fb49c0586e6",
+        "rollback_patch": "23306155d890b5533dde55ba11e412070d754eb59a989e2e1e181388fbc400a5",
+        "runs_list": "d01962833d99b0167b688cd3693c4e8f02d90fea2330ab1a3cdac4a5e6f71e94",
+        "write": "8984182abaa520853b930c29c29e769dd4ba826d1047aa9e480da89a3d10538f"
+      },
+      "full_remote_ai": {
+        "agent_cancel": "b5d9fd040bebd17ee887bcd91e230bd41f8ada56768f76237293a053b1636ccf",
+        "agent_result": "661f4975469a3099051aefe38066103a26879f1d30414208449cac73e62e4a18",
+        "agent_start": "11a0b5772d7f668e91ee72499e8607b9c913cc8a1591370021346dec81a62b78",
+        "agent_status": "757a79c1077ee0fab4e399bae33ccde2ab79c65908c84211a69236541ea484db",
+        "apply_patch": "9176718c95b4f0f8a3882f59097b1fca75a1dcffc5997e9e35c941cfe484e9c3",
+        "approval_decide": "8f0ad18491b67fd3901229b2defdd07629f099716cdd4f51eef9bd701c13ac63",
+        "approvals_pending": "971c6cee15c42304d24f3f2fbc93d53711bd153b9fedc688e773f95c4da4e960",
+        "browser_act": "302ac807a58a90937c8d86ded9f8e89a3ee151f94392d0d9ec6d7268fc3e494d",
+        "browser_auth_required": "86428bda40b1a5ac160aa59713a60e303a8109fc95d51f11a0f42962046155b3",
+        "browser_credentials": "96db04263110d68e97f317e1c9f5a28a472aef706e5746306eb226cfaa20f62c",
+        "browser_navigate": "8aee432361e2368a8431bb51fafadd3bdfdab1e37c4d1421a3338f1dc6b6c2fc",
+        "browser_observe": "6eb6da2d034a753829be5726b187cfd2b6d8d61309597c254896ca413043649c",
+        "browser_start": "d8a1daddc4884c93b149e55a5d3117d811e5d94fb79493cdd96fd96a17499a24",
+        "browser_status": "699e8a2aba0baecdfa017242fbf98c6896777198ef22a1cc4cda54f600832b23",
+        "browser_stop": "522b6812fd417331caf29016fdd5db8fd805e070d5093169dea662a5423fcf3c",
+        "computer_action": "c0706e01d5c62fec55bdfd2b3829c4caf7b669e48ab478cf1dade0b1da07f39a",
+        "computer_observe": "afbf27be25e19ea335b3e5825d9f040a5fc8ea68299c710d562e7760ac6a2611",
+        "computer_start": "9a1647293f5909c5d9fbf2358b2ae22504593bb488044520361fc849559f865f",
+        "computer_status": "4f08ccb607cdd00c141ce490714bf79123bf762f348c75709634382386275f2f",
+        "computer_stop": "04a1077a2ded60ce499136c77d9fd9bfaa530cee3378eee4bf64fa8cc1acd74d",
+        "edit": "8f0f1a7cd4a05ea6ce93a8c2adc5f96604f48a724ebf6c24d80c93aefda95f44",
+        "events_wait": "3db2600f8d970fd58ac693acbfe71e171bd9e0be28617427bf61362a1e8ea90e",
+        "health": "5316befd5bc4762325de33592a6778f60bb715eb0404e2ace24b104b775387b5",
+        "list": "9b2564266fbe18ecb8a2d3c21936679e1985abc7d2174cc5c8ed06518285fe0a",
+        "ping": "7a06fdf9034f1135e7e102e8eeedc455e58f140d896c559d744682f67ecae835",
+        "project_checkpoint": "42ee2e9b59343d1555adcccbbde42d20248dd45937492105e633e8bf0d55648a",
+        "project_read": "71076bd25c4d7a11ffc07ff59feb9bb4bbf51b6cd8e44833bd53500782d6da46",
+        "project_write": "b96acc76884cdd9e1df4754a94d61d7bc847c53fc6d36c13e9279c6af298c47f",
+        "read": "a743a590a8ef8a73252eedb7ab1af23f7be0afa41645e8b40fd24fb49c0586e6",
+        "rollback_patch": "ae0c3ea2a47609613eaa5afd67f2b82dfbe9da2b29851aa8f5485b08238f4e6f",
+        "runs_list": "d01962833d99b0167b688cd3693c4e8f02d90fea2330ab1a3cdac4a5e6f71e94",
+        "write": "8984182abaa520853b930c29c29e769dd4ba826d1047aa9e480da89a3d10538f"
+      }
+    },
+    "signed_app_commands_exit": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "sqlite": {
+      "schema": 6,
+      "integrity": "ok",
+      "foreign_key_errors": 0
+    },
+    "computer_tcc": {
+      "safe": true,
+      "screen_preflight_granted": false,
+      "ax_trusted": false,
+      "listen_preflight_granted": false,
+      "checked_at": "2026-10-15T06:04:42Z"
+    },
+    "resource": {
+      "uri": "ui://codebridge/approval-v2.html",
+      "mimeType": "text/html;profile=mcp-app",
+      "html_sha256": "f5a4368d149b4a65215910502bf9b584982fe4c938851d3ab29e27ac9b804c81",
+      "meta": {
+        "ui": {
+          "csp": {
+            "connectDomains": [],
+            "resourceDomains": []
+          },
+          "prefersBorder": true
+        }
+      }
+    },
+    "diagnostics_runtime_refused": true,
+    "private_resources_removed": true
+  },
+  "resource_strategy": {
+    "uri": "ui://codebridge/approval-v2.html",
+    "old_uri_served": false,
+    "manual_version_bump_required_for_changed_published_bytes": true,
+    "success_behavior": "bounded neutral fallback, hidden approval controls, optional requestClose",
+    "close_is_host_controlled_not_guaranteed": true,
+    "IsError_remains_true_for_approval_required": true,
+    "app_only_callbacks": [
+      "approval_decide",
+      "approvals_pending"
+    ],
+    "no_new_tools": true
+  },
+  "production_preservation": {
+    "daemon_pid_before": 4104,
+    "daemon_pid_after": 4104,
+    "tunnel_pid_before": 4316,
+    "tunnel_pid_after": 4316,
+    "tunnel_restarts": 0,
+    "schema": 6,
+    "installed_hashes_unchanged": true,
+    "current_remote_ai": true,
+    "current_local_mcp": false,
+    "grants_generation": 1,
+    "grants_unchanged": true,
+    "same_seven_running_container_ids": true,
+    "AI_health": {
+      "sub2api": {
+        "http_status": 200
+      },
+      "agy-proxy": {
+        "http_status": 200
+      }
+    },
+    "B_plist_exact_match": true,
+    "B_plist_sha256": "f7bcd9056cf94ecac9e5968b31722d05f81a62dbb717c3cd76115ec1e73d4068"
+  },
+  "rollback_readiness": {
+    "old_source": "290d5954b9e6666b06dea518cbaa7db1cb87c86b",
+    "verified_signed_artifacts": [
+      {
+        "name": "App",
+        "path": "/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-290d595-20261014/CodeBridge.app",
+        "sha256": "7e9bd124ad881bb52508aad6cd29c90a30532420dfa4b788e97a3c0fd50d8544",
+        "strict_signature_verified": true,
+        "matches_current_installed": true
+      },
+      {
+        "name": "Daemon",
+        "path": "/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-290d595-20261014/codebridged",
+        "sha256": "f1979ebe484edad8f74697aa59497f2921ab7e4070252477b288e06472597d93",
+        "strict_signature_verified": true,
+        "matches_current_installed": true
+      },
+      {
+        "name": "Probe",
+        "path": "/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3/desktop/macos/build/production-release-290d595-20261014/CodeBridge.app/Contents/MacOS/codebridge-probe",
+        "sha256": "f6ad6aab07dadc65efb4cd2f2684b72dfa27d2064b18a6247e33a51436c0eadd",
+        "strict_signature_verified": true,
+        "matches_current_installed": true
+      }
+    ],
+    "same_B_config_and_schema6": true,
+    "no_old_Native_Files_reactivation": true,
+    "production_rollback_executed": false,
+    "Files_grants_do_not_automatically_restore": true
+  },
+  "existing_platform_target": {
+    "name": "CodeBridge Native Files",
+    "app_id": "asdk_app_6acecc3b5d488191912cbdf8414eacf2",
+    "tunnel_id": "tunnel_6ace4001a774819190343c58e84f70c0",
+    "source": "user-confirmed prior baseline, not re-observed on platform in this preparation"
+  },
+  "next_authorization_required": [
+    "controlled production App/Probe/Daemon replacement and sole existing Tunnel restart",
+    "failure restore to current signed B baseline",
+    "existing-app metadata refresh and real C verification",
+    "two approval-request-only browser_start calls, never retry capability execution"
+  ],
+  "user_local_Files_reauthorization_required": true,
+  "auto_grant_permitted": false,
+  "real_C_pending": [
+    "correct target health version/PID/schema/caller/socket via real ChatGPT",
+    "platform full definitions and private callback filtering",
+    "v2 URI cache cutover and IsError widget mounting",
+    "real human allow/deny with no actual Browser/Computer/provider execution",
+    "ordinary success/refusal/card-close behavior in actual ChatGPT",
+    "user local Files grant then non-sensitive read/edit/read with independent oracle"
+  ],
+  "provenance_note": "Optional vcs fields absent in go version -m; source trace established by clean committed baseline, build commands, embedded exact SHA and byte manifest. Initial overly strict optional-field assertion failure retained, not fabricated.",
+  "forbidden_actions_performed": [],
+  "D_executed": false,
+  "push_executed": false
+}
