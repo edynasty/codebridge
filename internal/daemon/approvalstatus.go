@@ -8,12 +8,22 @@ import (
 
 const approvalRecentGrantLimit = 100
 
+// Native management context is not part of the existing MCP Widget descriptor.
+type approvalPendingSummary struct {
+	ApprovalSummary
+	RequestChannel     string   `json:"request_channel"`
+	SessionCallerClass string   `json:"session_caller_class"`
+	AllowedScopes      []string `json:"allowed_scopes"`
+	ProjectID          string   `json:"project_id,omitempty"`
+	RunID              string   `json:"run_id,omitempty"`
+}
+
 type approvalStatusResult struct {
-	APIVersion     int                    `json:"approval_api_version"`
-	ServerTime     string                 `json:"server_time"`
-	OnceTTLSeconds int                    `json:"once_ttl_seconds"`
-	Pending        []ApprovalSummary      `json:"pending"`
-	Grants         []approvalGrantSummary `json:"grants"`
+	APIVersion     int                      `json:"approval_api_version"`
+	ServerTime     string                   `json:"server_time"`
+	OnceTTLSeconds int                      `json:"once_ttl_seconds"`
+	Pending        []approvalPendingSummary `json:"pending"`
+	Grants         []approvalGrantSummary   `json:"grants"`
 }
 
 type approvalGrantSummary struct {
@@ -74,9 +84,9 @@ func (a *approvalService) status() (approvalStatusResult, error) {
 	if err != nil {
 		return approvalStatusResult{}, err
 	}
-	out := approvalStatusResult{APIVersion: 1, ServerTime: a.now().UTC().Format(time.RFC3339Nano), OnceTTLSeconds: int(approvalOnceTTL / time.Second), Pending: make([]ApprovalSummary, 0, len(pending)), Grants: make([]approvalGrantSummary, 0, len(grants))}
+	out := approvalStatusResult{APIVersion: 1, ServerTime: a.now().UTC().Format(time.RFC3339Nano), OnceTTLSeconds: int(approvalOnceTTL / time.Second), Pending: make([]approvalPendingSummary, 0, len(pending)), Grants: make([]approvalGrantSummary, 0, len(grants))}
 	for _, rec := range pending {
-		out.Pending = append(out.Pending, summaryOf(rec))
+		out.Pending = append(out.Pending, approvalPendingSummary{ApprovalSummary: summaryOf(rec), RequestChannel: rec.Channel, SessionCallerClass: rec.SessionCallerClass, AllowedScopes: approvalAllowedScopes(rec), ProjectID: rec.ProjectID, RunID: rec.RunID})
 	}
 	for _, rec := range grants {
 		out.Grants = append(out.Grants, approvalGrantSummaryOf(rec))

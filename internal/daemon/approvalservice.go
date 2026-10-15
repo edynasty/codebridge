@@ -91,17 +91,12 @@ type ApprovalRequest struct {
 // ApprovalSummary is the token-free projection of one pending approval, used by
 // runtime.health and the UI-only approvals_pending tool.
 type ApprovalSummary struct {
-	ApprovalID         string   `json:"approval_id"`
-	Verb               string   `json:"verb"`
-	Selector           string   `json:"selector"`
-	SessionID          string   `json:"session_id"`
-	Summary            string   `json:"summary"`
-	ExpiresAt          string   `json:"expires_at"`
-	RequestChannel     string   `json:"request_channel"`
-	SessionCallerClass string   `json:"session_caller_class"`
-	AllowedScopes      []string `json:"allowed_scopes"`
-	ProjectID          string   `json:"project_id,omitempty"`
-	RunID              string   `json:"run_id,omitempty"`
+	ApprovalID string `json:"approval_id"`
+	Verb       string `json:"verb"`
+	Selector   string `json:"selector"`
+	SessionID  string `json:"session_id"`
+	Summary    string `json:"summary"`
+	ExpiresAt  string `json:"expires_at"`
 }
 
 // tokenEntry binds a token hash to the approval it was minted for, in memory
@@ -588,17 +583,12 @@ func summaryOf(rec ApprovalRecord) ApprovalSummary {
 		expiresText = expires.UTC().Format(time.RFC3339Nano)
 	}
 	return ApprovalSummary{
-		ApprovalID:         rec.ID,
-		Verb:               rec.Verb,
-		Selector:           rec.Selector,
-		SessionID:          rec.SessionID,
-		Summary:            rec.Reason,
-		ExpiresAt:          expiresText,
-		RequestChannel:     rec.Channel,
-		SessionCallerClass: rec.SessionCallerClass,
-		AllowedScopes:      approvalAllowedScopes(rec),
-		ProjectID:          rec.ProjectID,
-		RunID:              rec.RunID,
+		ApprovalID: rec.ID,
+		Verb:       rec.Verb,
+		Selector:   rec.Selector,
+		SessionID:  rec.SessionID,
+		Summary:    rec.Reason,
+		ExpiresAt:  expiresText,
 	}
 }
 
