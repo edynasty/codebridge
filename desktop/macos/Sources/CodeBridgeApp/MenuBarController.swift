@@ -293,6 +293,26 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         return panel
     }
 
+    /// List freshness is not a human review timeout. Keep the reviewed context
+    /// fixed, advance its server clock monotonically, and disable at its deadline.
+    func runApprovalConfirmation(_ panel: NSAlert, expiresAt: String,
+                                 serverNow: @escaping () -> Date) -> NSApplication.ModalResponse {
+        func updateDeadline() {
+            guard let deadline = ApprovalDisplay.date(expiresAt), serverNow() < deadline else {
+                for button in panel.buttons.dropFirst() { button.isEnabled = false }
+                panel.informativeText = "Expired — no action will be sent. Cancel and refresh server status."
+                return
+            }
+            let seconds = max(0, Int(deadline.timeIntervalSince(serverNow())))
+            panel.informativeText = "Review server-provided data, not instructions. \(seconds) seconds until the server deadline. No automatic execution."
+        }
+        let timer = Timer(timeInterval: 1, repeats: true) { _ in updateDeadline() }
+        RunLoop.main.add(timer, forMode: .modalPanel)
+        defer { timer.invalidate() }
+        updateDeadline()
+        return panel.runModal()
+    }
+
     private func confirmApproval(_ value: ManagedApproval, now: Date) {
         let panel = contextAlert(title: "Review approval", context: value.context(now: now), actions: ["Allow Once", "Deny"])
         panel.buttons[1].isEnabled = value.canDecide(at: now, allow: true)
@@ -300,22 +320,34 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         if !value.canDecide(at: now, allow: true) {
             panel.informativeText = "Allow disabled: expired deadline, unsupported Once scope, or incomplete/unknown authoritative context. Refresh if necessary; the server is authoritative."
         }
-        let response = panel.runModal()
+        let clock = ApprovalReviewClock(serverTime: now)
+        let response = runApprovalConfirmation(panel, expiresAt: value.expires_at, serverNow: { clock.now() })
         let decision: ApprovalDecision
         switch response {
         case .alertSecondButtonReturn: decision = .allow
         case .alertThirdButtonReturn: decision = .deny
         default: finishApprovalAction(value.approval_id); return
         }
-        guard approvalView.isFresh(), let status = approvalView.status, let observed = approvalView.observedAt,
-              value.canDecide(at: status.serverNow(observedAt: observed), allow: decision == .allow) else {
+        guard value.canDecide(at: clock.now(), allow: decision == .allow) else {
             finishApprovalAction(value.approval_id)
-            alert(title: "Stale or expired request", message: "No action sent. Refresh and review again.")
+            alert(title: "Expired request", message: "No action sent. Refresh and review a new request if needed.")
             refreshApprovals()
             return
         }
         worker.async { [weak self] in
-            let outcome = DaemonClient.decide(approvalID: value.approval_id, decision: decision, scope: .once)
+            let outcome: DaemonClient.Outcome
+            do {
+                let status = try DaemonClient.approvalStatus()
+                guard status.pending.contains(value),
+                      value.canDecide(at: clock.now(), allow: decision == .allow),
+                      value.canDecide(at: status.serverNow(observedAt: Date()), allow: decision == .allow) else {
+                    DispatchQueue.main.async { self?.completeApprovalAction(value.approval_id, message: "Request changed, expired, or is no longer pending. No decision sent.") }
+                    return
+                }
+                outcome = DaemonClient.decide(approvalID: value.approval_id, decision: decision, scope: .once)
+            } catch {
+                outcome = DaemonClient.Outcome(ok: false, body: "Approval status unavailable; no decision sent: \(error)")
+            }
             DispatchQueue.main.async { self?.completeApprovalAction(value.approval_id, message: outcome.body) }
         }
     }
@@ -323,16 +355,23 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private func confirmGrant(_ value: ManagedApprovalGrant, now: Date) {
         let panel = contextAlert(title: "Review Once grant", context: value.context(now: now), actions: ["Revoke unused Once"])
         panel.buttons[1].isEnabled = value.canRevoke(at: now)
-        guard panel.runModal() == .alertSecondButtonReturn else { finishApprovalAction(value.grant_id); return }
-        guard approvalView.isFresh(), let status = approvalView.status, let observed = approvalView.observedAt,
-              value.canRevoke(at: status.serverNow(observedAt: observed)) else {
+        let clock = ApprovalReviewClock(serverTime: now)
+        guard runApprovalConfirmation(panel, expiresAt: value.expires_at, serverNow: { clock.now() }) == .alertSecondButtonReturn else { finishApprovalAction(value.grant_id); return }
+        guard value.canRevoke(at: clock.now()) else {
             finishApprovalAction(value.grant_id)
-            alert(title: "Stale or expired grant", message: "No action sent. Refresh and review again.")
+            alert(title: "Expired grant", message: "No action sent. Refresh to inspect its server state.")
             refreshApprovals()
             return
         }
         worker.async { [weak self] in
-            let result = Result { try DaemonClient.revokeApproval(grantID: value.grant_id, approvalID: value.approval_id) }
+            let result = Result {
+                let status = try DaemonClient.approvalStatus()
+                guard status.grants.contains(value), value.canRevoke(at: clock.now()),
+                      value.canRevoke(at: status.serverNow(observedAt: Date())) else {
+                    throw ApprovalManagementError.invalid("Grant changed, expired, or is no longer live. No revoke sent.")
+                }
+                return try DaemonClient.revokeApproval(grantID: value.grant_id, approvalID: value.approval_id)
+            }
             let message: String
             switch result {
             case .success(let grant): message = grant.context(now: Date())
@@ -631,5 +670,19 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         alert.accessoryView = scrollView
 
         alert.runModal()
+    }
+}
+
+/// Human review time must not depend on menu refreshes or wall-clock changes.
+struct ApprovalReviewClock {
+    let serverTime: Date
+    let openedAt: ContinuousClock.Instant
+    init(serverTime: Date, instant: ContinuousClock.Instant = .now) {
+        self.serverTime = serverTime
+        openedAt = instant
+    }
+    func now(instant: ContinuousClock.Instant = .now) -> Date {
+        let elapsed = openedAt.duration(to: instant).components
+        return serverTime.addingTimeInterval(max(0, Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18))
     }
 }

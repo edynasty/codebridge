@@ -67,4 +67,61 @@ final class ApprovalNativeMenuTests: XCTestCase {
         DispatchQueue.main.async { panel.buttons[0].performClick(nil) }
         XCTAssertEqual(panel.runModal(), .alertFirstButtonReturn)
     }
+
+    func testHumanReviewOutlivesListCacheButNotRequestDeadline() throws {
+        let now = Date(timeIntervalSince1970: 1_792_022_400)
+        let opened = ContinuousClock.now
+        let clock = ApprovalReviewClock(serverTime: now, instant: opened)
+        let approval = try JSONDecoder().decode(ManagedApproval.self, from: Data(#"{"approval_id":"review","verb":"browser.browse","selector":"exact-profile","session_id":"full-session","summary":"request only","expires_at":"2026-10-15T00:10:00Z","request_channel":"remote_human","session_caller_class":"remote_ai","allowed_scopes":["once"]}"#.utf8))
+        for seconds in [30, 60, 120, 599] {
+            XCTAssertTrue(approval.canDecide(at: clock.now(instant: opened.advanced(by: .seconds(seconds))), allow: true))
+        }
+        XCTAssertFalse(approval.canDecide(at: clock.now(instant: opened.advanced(by: .seconds(600))), allow: true))
+        XCTAssertFalse(approval.canDecide(at: clock.now(instant: opened.advanced(by: .seconds(600))), allow: false))
+        XCTAssertFalse(approval.canDecide(at: clock.now(instant: opened.advanced(by: .seconds(900))), allow: true))
+    }
+
+    func testOnceReviewStillExpiresAtItsOwnAdmissionDeadline() throws {
+        let now = Date(timeIntervalSince1970: 1_792_022_400)
+        let opened = ContinuousClock.now
+        let clock = ApprovalReviewClock(serverTime: now, instant: opened)
+        let grant = try JSONDecoder().decode(ManagedApprovalGrant.self, from: Data(#"{"grant_id":"grant-review","approval_id":"review","verb":"browser.browse","selector":"exact-profile","session_id":"full-session","scope":"once","request_channel":"remote_human","decision_channel":"local_ui","session_caller_class":"remote_ai","expires_at":"2026-10-15T00:05:00Z","state":"live"}"#.utf8))
+        for seconds in [30, 60, 120, 299] {
+            XCTAssertTrue(grant.canRevoke(at: clock.now(instant: opened.advanced(by: .seconds(seconds)))))
+        }
+        XCTAssertFalse(grant.canRevoke(at: clock.now(instant: opened.advanced(by: .seconds(300)))))
+        XCTAssertFalse(grant.canRevoke(at: clock.now(instant: opened.advanced(by: .seconds(900)))))
+    }
+
+    @MainActor
+    func testOpenConfirmationDisablesBothDecisionsAtActualDeadline() throws {
+        _ = NSApplication.shared
+        let controller = MenuBarController(approvalsOnly: true)
+        defer { controller.shutdown() }
+        let panel = controller.contextAlert(title: "Isolated deadline exercise", context: "No capability execution", actions: ["Allow Once", "Deny"])
+        var serverNow = Date(timeIntervalSince1970: 1_792_022_400)
+        DispatchQueue.main.async { serverNow = serverNow.addingTimeInterval(600) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            XCTAssertTrue(panel.buttons[0].isEnabled)
+            XCTAssertFalse(panel.buttons[1].isEnabled)
+            XCTAssertFalse(panel.buttons[2].isEnabled)
+            panel.buttons[0].performClick(nil)
+        }
+        XCTAssertEqual(controller.runApprovalConfirmation(panel, expiresAt: "2026-10-15T00:10:00Z", serverNow: { serverNow }), .alertFirstButtonReturn)
+    }
+
+    @MainActor
+    func testDeadlineUpdatesNeverEnableUnsupportedAllowScope() throws {
+        _ = NSApplication.shared
+        let controller = MenuBarController(approvalsOnly: true)
+        defer { controller.shutdown() }
+        let panel = controller.contextAlert(title: "Isolated scope exercise", context: "Unsupported Once scope", actions: ["Allow Once", "Deny"])
+        panel.buttons[1].isEnabled = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            XCTAssertFalse(panel.buttons[1].isEnabled)
+            XCTAssertTrue(panel.buttons[2].isEnabled)
+            panel.buttons[0].performClick(nil)
+        }
+        XCTAssertEqual(controller.runApprovalConfirmation(panel, expiresAt: "2026-10-15T00:10:00Z", serverNow: { Date(timeIntervalSince1970: 1_792_022_400) }), .alertFirstButtonReturn)
+    }
 }
