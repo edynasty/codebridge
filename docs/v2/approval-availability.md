@@ -1,20 +1,20 @@
 # 本机审批可用性：最小设计裁决
 
-状态：**44a4fd5 已部署生产，生产工程门PASS；真人审批未完成，C-widget OPEN。30秒误拒绝修复的隔离签名UI/610秒实际过期验证及本轮生产烟测通过；见[修复发行证据](evidence/phase3-approval-review-fix-20261015.md)与[生产更新验收](evidence/phase3-approval-review-production-20261015.md)。**
+状态：**C-core工程验收PASS并收口，44a4fd5生产运行检查PASS；真人授权与C-widget分别OPEN，不重新打开已验证工程项。当前不要求用户逐项测试、不创建新生产审批；D仅有计划，仍需单独授权。见[自主收口证据](evidence/phase3-C-core-engineering-closeout-20261015.md)。**
 
-日期：2026-10-15。基线：生产签名版本 `13fda230b1e818c25d350ba542995dca8aad3725`；当前 Widget/服务保持不变。隔离证据见 [本轮调查与验证](evidence/phase3-approval-availability-design-20261015.md)。本文取代上轮“继续 E1 宿主实验优先”的推进顺序，不改变其历史证据，也不关闭远程 Widget 项目。
+日期：2026-10-15。初期调查基线为生产签名版本 `13fda230b1e818c25d350ba542995dca8aad3725`；当前生产为 `44a4fd568cd0ef524fee467b64d22794cae0b4b6`，Widget实现保持不变。初期隔离证据见 [调查与验证](evidence/phase3-approval-availability-design-20261015.md)。下文历史缺陷由后续实现与验收关闭，不改变其历史证据，也不关闭远程Widget项目。
 
 ## 1. 七项决策
 
 | 问题 | 决定 |
 |---|---|
-| 现有本机审批是否足够 | **可复用通路，不可直接宣告生产可用。** 缺少来源/Session 清晰呈现、不可达状态、受限启动、精确本机截止校验和 Once 结束/审计路径 |
+| 现有本机审批是否足够 | **修复后的签名App本机入口具备经验证的工程可用性。** 来源/Session、不可达状态、approvals-only、精确deadline和Once结束/审计均已验证；不等同于真人已授予任何权限 |
 | 最少修改 | 现有 App 增加 approvals-only 启动分支和审批详情/状态；现有服务补来源约束、精确 deadline、Once 有限 TTL；在现有 runtime.command 下增窄类型状态/撤销命令，复用存储事务和 Journal |
 | Once 如何结束 | 设固定 **5 分钟未使用有效期**；一次消费、用户显式撤销、到期、Daemon 重启失效、Session 不再 open 均终止再次入场；不删除记录，不执行能力来“清理” |
 | 是否要 approval-only | **要。** 现有普通启动会尝试输入监测并上报 Host 状态；审批不应要求启用这些能力。只加同一个签名 App 的启动模式，不新建 App/服务 |
-| 哪些现在可验证 | 源码、真实 store 临时程序、隔离审批/IPC 回归已完成。候选 UI/签名/部署、真人 Deny/Allow/revoke 要实现后与用户共同验收 |
-| C 是否调整 | 建议拆分 C-core（可用审批 + 已通过集成）与 C-widget（远程宿主）。本机通过不等于 Widget PASS；改变总体 C 门槛需发布负责人明确接受此分轨口径 |
-| 何时可 D | C-core 实现、签名部署、真人验收和无残留 Grant 全通过；用户接受 Widget 仍 OPEN 的发布边界；旧服务无依赖且恢复材料满足 D 手册；**另行批准 D**。当前不具备 |
+| 哪些现在可验证 | 签名原生AppKit、真实IPC、Policy/Grant/Journal、长时审阅和异常自动化，以及精确版本生产检查均PASS；不再要求重复生产真人点击来关闭工程项 |
+| C 是否调整 | 已按用户最新口径分开：C-core工程PASS、真实人类授权OPEN、C-widget OPEN。后两项不把已完成的工程测试重新打开，也不能伪报为真人或远程Widget通过 |
+| 何时可 D | 技术准备和安全文件清单可完成；永久退役仍须独立D授权，并明确处理旧手册的真人/Widget门及保留范围。不能仅据C-core工程PASS自行退役；当前不执行 |
 
 不新建 Web UI、代理、Tunnel、审批数据库或授权机制；不将 approval_decide 暴露给模型；不迁移 token/grant；不新增 MCP 工具或改变当前 Widget 的 descriptor/HTML/IsError。
 
@@ -34,7 +34,7 @@
 
 ## 3. approvals-only 启动合同
 
-命令标志：`--approvals-only`。已实现；仅允许在隔离候选中验收，生产启动须下一轮授权。
+命令标志：`--approvals-only`。已实现并经独立授权部署；当前签名生产App以该模式运行。本轮仅只读核对，不重新启动或切换模式。
 
 - 在 `main.swift` 解析并选择启动路径，**早于 AppDelegate/ComputerEngine/HostEnvironmentObserver/HostStateReporter 的实例化**。
 - 复用同一 App、签名身份、Host socket、MenuBarController 的审批视图和 DaemonClient；普通 Computer 模式保留，不能混合 flags 后悄悄退回普通模式。
@@ -143,27 +143,26 @@ stateDiagram-v2
 
 ## 7. 验收和授权点
 
-### 本轮已完成
+### 初期调查（历史，不覆盖当前工程PASS）
 
 真实临时 SQLite store 程序（go run）与现有服务隔离回归，覆盖当前问题和可复用事务基础；详细输出见本轮证据。它证明当前行为/原语，**不是修复后 PASS，也不是实际签名 App UI PASS**。临时源已受限归档并从工作树删除。
 
-### 实现阶段可自主完成，不需要生产真人授权
+### 已关闭的工程项（复用有效证据，不重复制造生产测试）
 
-1. 在隔离环境新增边界回归：local 在 exact deadline、deadline+1ms、sweep 尚未运行时均拒绝；原 remote_human 请求经 local_ui 不可 Always/Project/禁用 verb；未知路由 fail closed。另保留 secure-fill 本机专属 gate 的隔离回归：远程 Session + 本机专属审批不被误判为远程决定，仍禁止任何 remote_human secret.read 授权；不读取真实凭证或执行填充。
-2. 新 Once expires_at 固定；到期不能消费；历史零期限不可恢复；重启失效；Session archived 拒绝。消费/revoke race 恰一终态，事件与状态失败一起回滚，不因重复点击多 Grant/多事件。
-3. App launch-mode、错误/过时/未知来源、完整 Session/selector、双击/超时重查、普通模式互斥测试。新模式路径证明没有 ComputerEngine/tap/Reporter/TCC 请求，不仅用字符串测试断言。
-4. 对隔离 store/daemon 使用真实 IPC；生产签名候选验证 peer 身份、Host IPC、Runtime/TCC/MCP32/29及 Widget URI 未漂移。现有 test verifier seam 不能代替签名 proof。
-5. 隔离真实 UI 显示与人工点击/自动化可控夹具使用不敏感请求；所有 Browser/Computer/Agent engine 均不入场。签名/UI 验收不触碰生产目录。
+1. 已覆盖精确deadline、取得事务锁后计时、原remote_human渠道防扩权和secure-fill本机专属gate；未读取真实凭证或执行填充。
+2. 已覆盖Once固定300秒、不可复活、重启/Session失效、消费/revoke并发唯一终态及审计失败原子回滚。
+3. 已覆盖App受限模式、不可达/过期/未知来源、完整Session/selector、重复点击/超时不重试、普通模式互斥及无Computer副作用。
+4. 已使用真实签名进程/Host IPC验证身份、Runtime/TCC、MCP32/29、Widget不漂移，并完成精确候选44a4fd5生产安装检查；不是仅用verifier seam。
+5. 已通过自身真实AppKit控件自动化Deny、Allow Once、Revoke、30/60/90秒审阅及610秒实际到期，独立Oracle闭环；不等同于生产真人授权，不再为工程checklist重复这些点击。
 
-### 需要用户参与 / 新的生产授权
+### 独立授权与人工观察（不阻塞本次工程收口）
 
-- 先批准实现结果和正式签名候选；生产更新继续使用原 Tunnel/B/schema6 手册，不使用 Installer。部署、重启、生产 App 启动另行授权；告知重启清除 Files remote_ai 内存授权，由用户独立本机重新授予，不能自动复制。
-- 受控启动 approvals-only，用户核对模式、来源、完整 Session/资源；确认无 TCC 提示/Computer host 状态上报。
-- 两个新合法、不敏感且无 Grant 的独立测试 Session；每个只生成一次 request-only approval。用户在 App 分别 Deny / Allow Once，**都不重试 browser_start**。
-- Deny 对应无 Grant；Allow 后核对精确 scope/expiry，再由用户立即 Revoke 未使用 Grant；独立 Oracle 确认终态与唯一审计。隔离环境覆盖 TTL/重启；生产无需为了证明时间而额外停机或启动能力。
-- 全程 BrowserSession/ComputerSession/Agent Run 无测试执行记录；测试残留仅保留必要审批/撤销审计，不直接删库。若发现其他同选择器 Grant，不能把“撤销某一条”说成“总权限已清空”；必须逐条核对并只处理授权范围内的测试 Grant。
-
-当前生产 App 没启动、未创建或批准任何新生产请求。Widget 不做 E1、不提示词绕过 exec，不刷新/重建应用。现有安全通道没有新增可核验的真实平台缓存内容，按“未取得”保留，不阻塞本机设计推进。
+- 44a4fd5生产更新已获批准并完成，原B/schema6/Tunnel保留；本轮无需再次部署或启动。未来代码更新须先准备签名候选并另获生产批准。
+- 真实人类是否愿意授予某项受保护权限不能由夹具或Agent替代。该观察保持独立OPEN；不为收口创建新审批，不要求用户在线或反复点击。以后真实使用时按完整来源、Session、资源和期限自行作决定，不允许Agent自我批准。
+- 若用户主动选择生产人工观察，再按有效的新合法Session顺序进行Deny、Allow Once后Revoke，每个原始能力请求只调用一次且不重试执行。它不是工程PASS的前置任务，不自动安排。
+- 当前Files双类别未授权；只有用户实际需要广泛Files能力时才在可信Mac本机亲自授予remote_ai，local_mcp保持false。未授权是安全且如实报告的产品限制，不自动恢复。
+- 历史Session/profile/Journal保留，open Session不代表Run或Grant；没有活动授权时不靠删除生产数据或执行能力消耗授权来制造“清理完成”。
+- C-widget保持OPEN，不做E1或提示词绕过exec，不刷新/重建应用，不将隔离UI自动化冒充远程Widget或真人PASS。
 
 ## 8. C/D 发布口径
 
@@ -172,9 +171,9 @@ stateDiagram-v2
 - **C-core：** 已通过的签名/MCP/Tunnel/Files + 本机安全可靠审批 + Once 生命周期闭环 + 明确远程 pending 的使用说明。
 - **C-widget：** 原生宿主路由、实际缓存/资源、iframe、app-only 回调、真人 Allow/Deny、普通结果 UI；继续 OPEN，不再靠无判别力实验追赶。
 
-本机通过只能关闭 C-core 的本机审批项目。用户/发布负责人明确接受分轨验收后，可将发布记为 **C-core PASS / C-widget OPEN（可选远程 UI 限制）**，不能把总体远程 Widget 改写 PASS。
+已按用户本轮明确验收口径完成 **C-core工程PASS / 生产运行PASS**；真人授权、C-widget分别保留独立OPEN。缺少重复真人点击不重新打开已完成的工程测试，也不能把总体远程Widget改写PASS。
 
-D 的必要条件：最小补丁已实现并独立审核/隔离验证，正式签名更新和用户生产点击/撤销验收通过，零测试活动/残留权限，核心生产服务稳定；用户接受 C 分轨口径；旧 Native Files 确无运行/启动依赖、其恢复材料按 D 手册保护；最后获得单独 D 授权。D 只处理旧服务，不删除当前审批审计、数据或无关配置。**当前没有满足这些条件，本轮不申请或执行 D。**
+D的技术准备：精确签名生产稳定、零测试授权/执行、旧服务持久隔离、恢复材料保留和逐路径依赖清单。主B仍引用CodeBridgeNativeFiles下的凭证和YAML，绝不能整目录删除。旧D手册包含真人/Widget门，本轮不擅自豁免或伪造其完成；D执行前须发布负责人明确这些独立OPEN的处置和退役范围，并单独批准D。该待决不影响C-core工程收口，不在本轮制造人工等待点。计划见自主收口证据。
 
 ## 9. 实现裁决（2026-10-15）
 
@@ -187,5 +186,5 @@ D 的必要条件：最小补丁已实现并独立审核/隔离验证，正式�
 - 状态不支持、加载失败、缓存过期、重复点击和 RPC 超时不转换为“无请求”，不自动重放决定。历史已终止零期限 Grant 可显示，但不能撤销/使用或恢复。
 - 全量 Go `-count=1`、Swift clean suite 和 race 回归属于隔离工程证据；签名候选、真实本机 IPC/UI、旧二进制同库兼容性及生产真人验收必须单独记录。隔离 UI 自动化不等于真人或远程 Widget PASS。
 
-正式候选与下一轮生产/恢复流程见 [正式发布证据](evidence/phase3-approval-availability-release-20261015.md)；生产继续保留 B 配置、schema6、原 Tunnel 和现有 Files 授权，本轮不更改。
+初次正式候选与恢复流程见 [正式发布证据](evidence/phase3-approval-availability-release-20261015.md)；当前44a4fd5生产状态以[生产更新记录](evidence/phase3-approval-review-production-20261015.md)和[自主收口证据](evidence/phase3-C-core-engineering-closeout-20261015.md)为准。原B配置、schema6和Tunnel保留；当前Files双类别均未授权，本轮不改变。
 
