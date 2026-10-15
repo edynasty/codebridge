@@ -1,6 +1,6 @@
 # 本机审批可用性：最小设计裁决
 
-状态：**本机入口与 Once 生命周期补丁已实现并通过隔离回归；生产仍为 13fda23，正式候选与生产真人验收分别记录，不宣称生产已更新。**
+状态：**补丁已实现；正式签名候选 0689776 隔离验收 PASS。生产仍为 13fda23，生产真人验收与 C-widget OPEN。**
 
 日期：2026-10-15。基线：生产签名版本 `13fda230b1e818c25d350ba542995dca8aad3725`；当前 Widget/服务保持不变。隔离证据见 [本轮调查与验证](evidence/phase3-approval-availability-design-20261015.md)。本文取代上轮“继续 E1 宿主实验优先”的推进顺序，不改变其历史证据，也不关闭远程 Widget 项目。
 
@@ -185,5 +185,5 @@ D 的必要条件：最小补丁已实现并独立审核/隔离验证，正式�
 - 状态不支持、加载失败、缓存过期、重复点击和 RPC 超时不转换为“无请求”，不自动重放决定。历史已终止零期限 Grant 可显示，但不能撤销/使用或恢复。
 - 全量 Go `-count=1`、Swift clean suite 和 race 回归属于隔离工程证据；签名候选、真实本机 IPC/UI、旧二进制同库兼容性及生产真人验收必须单独记录。隔离 UI 自动化不等于真人或远程 Widget PASS。
 
-正式候选与下一轮生产/恢复流程见配套 `phase3-approval-availability-release-20261015` 发布证据；生产继续保留 B 配置、schema6、原 Tunnel 和现有 Files 授权，本轮不更改。
+正式候选与下一轮生产/恢复流程见 [正式发布证据](evidence/phase3-approval-availability-release-20261015.md)；生产继续保留 B 配置、schema6、原 Tunnel 和现有 Files 授权，本轮不更改。
 

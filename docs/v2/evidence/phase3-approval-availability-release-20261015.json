@@ -1,0 +1,124 @@
+{
+  "status": "PASS_ISOLATED_SIGNED_CANDIDATE_NOT_DEPLOYED",
+  "source_sha": "06897768110dfaa151d9eb087f70550409e5ab29",
+  "implementation_commit": "8e3c7e921ab17b30de9443ddc0f54126b08e2b86",
+  "candidate_path": "desktop/macos/build/production-release-approvals-0689776-20261015",
+  "manifest_sha256": "ea8314747880b29ed0a6d5747dcdd1b277ceb7e99633317d8a050c18aae62d46",
+  "restricted_evidence_root": "/Users/tangxingpeng/Library/Application Support/CodeBridgeReleaseSnapshots/approval-availability-release-20261015T110514Z",
+  "final_evidence": "/Users/tangxingpeng/Library/Application Support/CodeBridgeReleaseSnapshots/approval-availability-release-20261015T110514Z/candidate-0689776",
+  "entries": [
+    {
+      "name": "App",
+      "sha256": "3d4cafa649327631c83406b6244f76c76984a5022f39e508b61a21c3f1ef2e5f",
+      "CDHash": "66a35e5c2ebb3ae2f181061720a62e6372155071",
+      "Timestamp": "Oct 15, 2026 at 19:44:06",
+      "identifier": "com.codebridge.app",
+      "TeamIdentifier": "HXAV5ALQQG",
+      "hardened_runtime": true
+    },
+    {
+      "name": "Probe",
+      "sha256": "59494ec76652cf29290d7de067a9a5289c6df94b56bcc2b77e13861afa8448cb",
+      "CDHash": "9d75d0ea350f83532821f35fc5a3d76e58a801df",
+      "Timestamp": "Oct 15, 2026 at 19:44:05",
+      "identifier": "com.codebridge.probe",
+      "TeamIdentifier": "HXAV5ALQQG",
+      "hardened_runtime": true
+    },
+    {
+      "name": "DaemonPayload",
+      "sha256": "b8aae62d98137c208356401f04c1ea2876394d3588da837a46eee45e8542fb83",
+      "CDHash": "a8819fbc4fc4fa3a0dfed65c3d8daf1ffbb5d170",
+      "Timestamp": "Oct 15, 2026 at 19:44:05",
+      "identifier": "com.codebridge.daemon",
+      "TeamIdentifier": "HXAV5ALQQG",
+      "hardened_runtime": true
+    },
+    {
+      "name": "external_daemon",
+      "sha256": "b8aae62d98137c208356401f04c1ea2876394d3588da837a46eee45e8542fb83",
+      "CDHash": "a8819fbc4fc4fa3a0dfed65c3d8daf1ffbb5d170",
+      "Timestamp": "Oct 15, 2026 at 19:44:05",
+      "identifier": "com.codebridge.daemon",
+      "TeamIdentifier": "HXAV5ALQQG",
+      "hardened_runtime": true
+    }
+  ],
+  "tests": {
+    "go_full_final": {
+      "command": "env -u CODEBRIDGE_RUN_REAL_BROWSER_FIXTURES -u CODEBRIDGE_A20_BRIDGE go test ./... -count=1",
+      "packages_ok": 22,
+      "no_test_packages": 14,
+      "exit": 0
+    },
+    "swift_clean": {
+      "command": "swift package clean && swift test",
+      "exit": 0,
+      "suite_totals": [
+        [
+          "CodeBridgeIPCTests.xctest",
+          "66"
+        ],
+        [
+          "CodeBridgeComputerTests.xctest",
+          "66"
+        ],
+        [
+          "CodeBridgeAppTests.xctest",
+          "4"
+        ]
+      ]
+    },
+    "race": {
+      "command": "go test -race ./internal/runtime ./internal/daemon -run 'TestApproval|TestCredentialDeleteEndsApprovalOnceAtomically|TestMalformedHistoricalApprovalJournalDoesNotBlockLifecycle' -count=1",
+      "exit": 0,
+      "runtime_seconds": 13.868,
+      "daemon_seconds": 18.376
+    },
+    "sensitive_real_capability_optins": "unset; no real browser/input/capture/agent execution"
+  },
+  "final_go_full_log": "go-full-final.log: latest run after optionality fix, 22 packages PASS14 no tests",
+  "signed_acceptance": {
+    "schema": 6,
+    "integrity": "ok",
+    "foreign_key_errors": 0,
+    "Runtime_approval_status": "PASS real signed App",
+    "real_role_signature_denials": 6,
+    "approvals_only_pid": 55075,
+    "event_taps_for_candidate": 0,
+    "host_reporting": false,
+    "host_instances": 0,
+    "native_UI": "actual Menu/NSButton through separate signed driver, same Swift source and real final Daemon IPC; not production human",
+    "deny_approval": "apr_37a942622faa",
+    "allow_approval": "apr_d5e0e9a0aa11",
+    "Once_ttl_seconds": 300,
+    "Once_end": "revoked, exactly one audit",
+    "Browser_Computer_Run_ProviderSession_counts": 0,
+    "old_signed_schema6_reopen": "PASS zero live grant predicate",
+    "remote_tools": 32,
+    "local_tools": 29,
+    "all_definition_hashes_match_13fda23": true,
+    "Widget_uri": "ui://codebridge/approval-v2.html",
+    "Widget_sha256": "f5a4368d149b4a65215910502bf9b584982fe4c938851d3ab29e27ac9b804c81",
+    "passive_daemon_TCC": {
+      "ax_trusted": false,
+      "listen_preflight_granted": false,
+      "safe": true,
+      "screen_preflight_granted": false
+    }
+  },
+  "limitations": [
+    "production deployment and human decisions not performed",
+    "ChatGPT Widget host OPEN unchanged",
+    "own-view cached PNG cannot reliably composite vibrancy title/buttons; actual controls verified separately",
+    "old binary rollback requires terminalization; old App does not support approvals-only"
+  ],
+  "production_file_hashes_unchanged": true,
+  "production_socket_calls": 0,
+  "production_Docker_NativeFiles_Tunnel_Files_changes": false,
+  "isolated_cleanup": "all own launchd jobs unloaded; temp tree removed; consistent SQLite backup retained; rejected candidate directories removed",
+  "C_core": "candidate PASS; production human acceptance OPEN",
+  "C_widget": "OPEN",
+  "D": "not eligible and not authorized",
+  "push": false
+}
