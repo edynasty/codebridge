@@ -1,0 +1,1033 @@
+{
+  "result": "PASS",
+  "stage": "B-exit",
+  "completed_at": "2026-10-15T04:12:28.259366+00:00",
+  "authorization": "批准执行 CodeBridge 生产 B 阶段 Tunnel 排他交接，包含失败时恢复 A-exit 和独立 Native Files 服务。",
+  "evidence_root": "/Users/tangxingpeng/Library/Application Support/CodeBridgeReleaseSnapshots/production-B-preflight-20261015T114720",
+  "worktree": "/Users/tangxingpeng/IdeaProjects/me/codebridge-phase-3",
+  "A_evidence_commit": "6463ddee7600be1abd270ccceedbb953c35baed6",
+  "Tunnel_ID": "tunnel_6ace4001a774819190343c58e84f70c0",
+  "release_source_sha": "290d5954b9e6666b06dea518cbaa7db1cb87c86b",
+  "installed": [
+    {
+      "name": "App",
+      "sha256": "7e9bd124ad881bb52508aad6cd29c90a30532420dfa4b788e97a3c0fd50d8544",
+      "signature": {
+        "Identifier": "com.codebridge.app",
+        "CDHash": "d6265ca33f6203c2ac5774ffae1ee1ed903358b1",
+        "Timestamp": "Oct 14, 2026 at 15:43:11",
+        "TeamIdentifier": "HXAV5ALQQG"
+      },
+      "strict_requirement_pass": true
+    },
+    {
+      "name": "Probe",
+      "sha256": "f6ad6aab07dadc65efb4cd2f2684b72dfa27d2064b18a6247e33a51436c0eadd",
+      "signature": {
+        "Identifier": "com.codebridge.probe",
+        "CDHash": "2c4044f2472f8ab951e819fb4fbcb837522bfb50",
+        "Timestamp": "Oct 14, 2026 at 15:43:10",
+        "TeamIdentifier": "HXAV5ALQQG"
+      },
+      "strict_requirement_pass": true
+    },
+    {
+      "name": "external_daemon",
+      "sha256": "f1979ebe484edad8f74697aa59497f2921ab7e4070252477b288e06472597d93",
+      "signature": {
+        "Identifier": "com.codebridge.daemon",
+        "CDHash": "7f96e728bb8b80e6a2c60129dbc3bc0d79977d31",
+        "Timestamp": "Oct 14, 2026 at 15:43:10",
+        "TeamIdentifier": "HXAV5ALQQG"
+      },
+      "strict_requirement_pass": true
+    }
+  ],
+  "before": {
+    "main_pid": 11361,
+    "main_Tunnel": "disabled",
+    "Native_Files_pid": 76251,
+    "Native_Files_Tunnel_pid": 76257,
+    "Native_Files_authority": {
+      "daemon_pid": 76251,
+      "daemon_started_at": "2026-10-13T14:56:44.872135Z",
+      "grant_generation": 2,
+      "grants": {
+        "local_mcp": false,
+        "remote_ai": true
+      },
+      "closed": false,
+      "wired": true
+    },
+    "main_schema": 6
+  },
+  "after": {
+    "main_pid": 56025,
+    "Tunnel_pid": 56028,
+    "schema": 6,
+    "main_Tunnel_state": "running",
+    "main_Files_authority": {
+      "daemon_pid": 56025,
+      "daemon_started_at": "2026-10-15T04:08:33.821488Z",
+      "grant_generation": 0,
+      "grants": {
+        "local_mcp": false,
+        "remote_ai": false
+      },
+      "closed": false,
+      "wired": true
+    },
+    "old_Native_Files_job": "unloaded",
+    "old_installed_plist": "quarantined outside autoload directories",
+    "old_override": "absent",
+    "same_ID_local_clients": [
+      {
+        "pid": 56028,
+        "ppid": 56025,
+        "upstream_main": true,
+        "upstream_Native_Files": false,
+        "key_ref": true
+      }
+    ],
+    "old_original_and_interim_recovery_PIDs_exited": [
+      76251,
+      76257,
+      54761,
+      54762
+    ]
+  },
+  "configuration": {
+    "B_sha256": "f7bcd9056cf94ecac9e5968b31722d05f81a62dbb717c3cd76115ec1e73d4068",
+    "exact_reviewed_B": true,
+    "main_data_dir": "/Users/tangxingpeng/Library/Application Support/CodeBridge",
+    "main_Host_IPC": "/Users/tangxingpeng/Library/Application Support/CodeBridge/run/hostipc.sock",
+    "MCP_upstream": "url=http://localhost/mcp,unix-socket=/Users/tangxingpeng/Library/Application Support/CodeBridge/run/mcp.sock",
+    "control_plane_proxy": "http://127.0.0.1:7897",
+    "api_key_reference": "/Users/tangxingpeng/Library/Application Support/CodeBridgeNativeFiles/credentials/api-key",
+    "YAML_reference": "/Users/tangxingpeng/Library/Application Support/CodeBridgeNativeFiles/tunnel-client.yaml",
+    "vendor": "/Users/tangxingpeng/Library/Application Support/CodeBridge/vendor/tunnel-client/tunnel-client",
+    "new_main_per_launch_bearer_verified_in_child_environment": true,
+    "old_main_and_original_NF_bearers_HTTP401": true,
+    "bearer_or_key_values_and_hashes_not_recorded": true,
+    "Installer_not_called": true
+  },
+  "Tunnel_readiness": {
+    "schema_version": 1,
+    "live": true,
+    "ready": true,
+    "snapshot_at": "2026-10-15T04:11:44.422053Z",
+    "runtime": {
+      "instance_id": "3d4d06fcf0e04839a13af7551690aa5e",
+      "version": "0.0.15+a390c168ff1b2d14e73a95991c186c6aba3ff5a0",
+      "flavor": "runtime-cloudflared",
+      "started_at": "2026-10-15T04:08:34.086368Z",
+      "uptime_seconds": 190.334300167,
+      "lifecycle": "running"
+    },
+    "components": {
+      "cloudflared": {
+        "status": "disabled",
+        "state": "disabled",
+        "limited": false,
+        "details": {
+          "enabled": false,
+          "ready": false
+        }
+      },
+      "control-plane": {
+        "status": "ok",
+        "state": "polling",
+        "observed_at": "2026-10-15T04:11:38.050596Z",
+        "limited": false,
+        "details": {
+          "last_attempt": "2026-10-15T04:11:38.050596Z",
+          "last_success": "2026-10-15T04:11:38.050591Z",
+          "consecutive_failures": 0,
+          "current_poll_age_seconds": 6.371410834,
+          "configured_wait_seconds": 30,
+          "effective_wait_seconds": 30,
+          "deadline_seconds": 35
+        }
+      },
+      "dispatcher": {
+        "status": "ok",
+        "state": "accepting",
+        "limited": false,
+        "details": {
+          "active": 0,
+          "pool_limit": 10,
+          "oldest_active_age_seconds": 0,
+          "completed": 0,
+          "failures": 0,
+          "timeouts": 0,
+          "accepting": true
+        }
+      },
+      "harpoon": {
+        "status": "ok",
+        "state": "settled",
+        "observed_at": "2026-10-15T04:08:34.106586Z",
+        "limited": false,
+        "details": {
+          "target_count": 0,
+          "catalog_state": "settled"
+        }
+      },
+      "mcp": {
+        "status": "unknown",
+        "state": "not_observed",
+        "reason_code": "same_child_evidence_unavailable",
+        "limited": false,
+        "details": {
+          "channel": "main",
+          "transport": "http-streamable",
+          "initialize_epoch": 0,
+          "evidence": "unsupported_transport",
+          "initialize": {
+            "ok": false,
+            "identity_complete": false,
+            "limited": false,
+            "capability_names": []
+          },
+          "tools_list": {
+            "ok": false,
+            "tool_names": [],
+            "retained_count": 0,
+            "complete": false,
+            "partial": false,
+            "limited": false
+          },
+          "startup_probe": {
+            "state": "succeeded",
+            "observed_at": "2026-10-15T04:08:34.107487Z"
+          }
+        }
+      },
+      "oauth": {
+        "status": "ok",
+        "state": "not_advertised",
+        "reason_code": "metadata_not_advertised",
+        "observed_at": "2026-10-15T04:08:34.106525Z",
+        "limited": false,
+        "details": {
+          "discovery_complete": true
+        }
+      },
+      "queue": {
+        "status": "ok",
+        "state": "available",
+        "limited": false,
+        "details": {
+          "depth": 0,
+          "capacity": 20,
+          "utilization": 0,
+          "enqueued": 0,
+          "dequeued": 0,
+          "backpressure_seconds": 0
+        }
+      },
+      "response-delivery": {
+        "status": "unknown",
+        "state": "not_observed",
+        "limited": false,
+        "details": {
+          "in_progress": 0,
+          "disposition": "not_observed",
+          "attempts": 0,
+          "retries": 0,
+          "accepted": 0,
+          "completed": 0,
+          "terminal_failures": 0
+        }
+      }
+    }
+  },
+  "same_child_MCP_metadata": {
+    "status": "unknown",
+    "state": "not_observed",
+    "reason_code": "same_child_evidence_unavailable",
+    "evidence": "unsupported_transport",
+    "claimed_same_child_tools_metadata_PASS": false
+  },
+  "registry": {
+    "full_remote_ai": {
+      "count": 32,
+      "names": [
+        "agent_cancel",
+        "agent_result",
+        "agent_start",
+        "agent_status",
+        "apply_patch",
+        "approval_decide",
+        "approvals_pending",
+        "browser_act",
+        "browser_auth_required",
+        "browser_credentials",
+        "browser_navigate",
+        "browser_observe",
+        "browser_start",
+        "browser_status",
+        "browser_stop",
+        "computer_action",
+        "computer_observe",
+        "computer_start",
+        "computer_status",
+        "computer_stop",
+        "edit",
+        "events_wait",
+        "health",
+        "list",
+        "ping",
+        "project_checkpoint",
+        "project_read",
+        "project_write",
+        "read",
+        "rollback_patch",
+        "runs_list",
+        "write"
+      ],
+      "fingerprints": {
+        "agent_cancel": "44f3b15940940a7fc1ca71d9260727faeb7a64eff8ccf5c5298e118b636611a7",
+        "agent_result": "661f4975469a3099051aefe38066103a26879f1d30414208449cac73e62e4a18",
+        "agent_start": "d4c978c59d9be51ed74897885dda8cc6efdada291df5b100b6aa9ebae1a3fb07",
+        "agent_status": "757a79c1077ee0fab4e399bae33ccde2ab79c65908c84211a69236541ea484db",
+        "apply_patch": "b7bfb2c63a9ac3316d77fab032387fd74a5503698ae4e1a6ec105bcae6db6343",
+        "approval_decide": "a9bde38cfcd3abfd5ecd70f15b25753f29bca9daab2b41e29389e654925ecbde",
+        "approvals_pending": "85e66a93e619003ad7259ea48e15b4b0e5cdec36970cdc310db1da00f231a917",
+        "browser_act": "302ac807a58a90937c8d86ded9f8e89a3ee151f94392d0d9ec6d7268fc3e494d",
+        "browser_auth_required": "86428bda40b1a5ac160aa59713a60e303a8109fc95d51f11a0f42962046155b3",
+        "browser_credentials": "96db04263110d68e97f317e1c9f5a28a472aef706e5746306eb226cfaa20f62c",
+        "browser_navigate": "8aee432361e2368a8431bb51fafadd3bdfdab1e37c4d1421a3338f1dc6b6c2fc",
+        "browser_observe": "6eb6da2d034a753829be5726b187cfd2b6d8d61309597c254896ca413043649c",
+        "browser_start": "885a5d57fd06bc874939534496def8c31702979a85d171dd60042d30be141025",
+        "browser_status": "699e8a2aba0baecdfa017242fbf98c6896777198ef22a1cc4cda54f600832b23",
+        "browser_stop": "522b6812fd417331caf29016fdd5db8fd805e070d5093169dea662a5423fcf3c",
+        "computer_action": "c0706e01d5c62fec55bdfd2b3829c4caf7b669e48ab478cf1dade0b1da07f39a",
+        "computer_observe": "afbf27be25e19ea335b3e5825d9f040a5fc8ea68299c710d562e7760ac6a2611",
+        "computer_start": "c5567b52fc320806c43a88a05bd6ce10603d6f1ce7ff763aa2a3a8bae238537c",
+        "computer_status": "4f08ccb607cdd00c141ce490714bf79123bf762f348c75709634382386275f2f",
+        "computer_stop": "04a1077a2ded60ce499136c77d9fd9bfaa530cee3378eee4bf64fa8cc1acd74d",
+        "edit": "8f0f1a7cd4a05ea6ce93a8c2adc5f96604f48a724ebf6c24d80c93aefda95f44",
+        "events_wait": "3db2600f8d970fd58ac693acbfe71e171bd9e0be28617427bf61362a1e8ea90e",
+        "health": "5316befd5bc4762325de33592a6778f60bb715eb0404e2ace24b104b775387b5",
+        "list": "9b2564266fbe18ecb8a2d3c21936679e1985abc7d2174cc5c8ed06518285fe0a",
+        "ping": "7a06fdf9034f1135e7e102e8eeedc455e58f140d896c559d744682f67ecae835",
+        "project_checkpoint": "cdc409dddede5a5f95db29e5dc3f16b01a2b50f57e087707256e09bfcea3fa62",
+        "project_read": "f7e0cfe839be1d7ccf618f860eab5566fd027b49b8336564bcf06d012bfc9595",
+        "project_write": "2e365e2f785034ee0edc30acdadffa4e1308ca0a394f7b83cb158bb9fbf6f7af",
+        "read": "a743a590a8ef8a73252eedb7ab1af23f7be0afa41645e8b40fd24fb49c0586e6",
+        "rollback_patch": "23306155d890b5533dde55ba11e412070d754eb59a989e2e1e181388fbc400a5",
+        "runs_list": "d01962833d99b0167b688cd3693c4e8f02d90fea2330ab1a3cdac4a5e6f71e94",
+        "write": "8984182abaa520853b930c29c29e769dd4ba826d1047aa9e480da89a3d10538f"
+      },
+      "full_definition_match": true,
+      "protocol": "2025-03-26"
+    },
+    "full_local": {
+      "count": 29,
+      "names": [
+        "agent_cancel",
+        "agent_result",
+        "agent_start",
+        "agent_status",
+        "apply_patch",
+        "browser_act",
+        "browser_auth_required",
+        "browser_credentials",
+        "browser_navigate",
+        "browser_observe",
+        "browser_start",
+        "browser_status",
+        "browser_stop",
+        "computer_action",
+        "computer_observe",
+        "computer_start",
+        "computer_status",
+        "computer_stop",
+        "edit",
+        "health",
+        "list",
+        "ping",
+        "project_checkpoint",
+        "project_read",
+        "project_write",
+        "read",
+        "rollback_patch",
+        "runs_list",
+        "write"
+      ],
+      "fingerprints": {
+        "agent_cancel": "44f3b15940940a7fc1ca71d9260727faeb7a64eff8ccf5c5298e118b636611a7",
+        "agent_result": "661f4975469a3099051aefe38066103a26879f1d30414208449cac73e62e4a18",
+        "agent_start": "d4c978c59d9be51ed74897885dda8cc6efdada291df5b100b6aa9ebae1a3fb07",
+        "agent_status": "757a79c1077ee0fab4e399bae33ccde2ab79c65908c84211a69236541ea484db",
+        "apply_patch": "b7bfb2c63a9ac3316d77fab032387fd74a5503698ae4e1a6ec105bcae6db6343",
+        "browser_act": "302ac807a58a90937c8d86ded9f8e89a3ee151f94392d0d9ec6d7268fc3e494d",
+        "browser_auth_required": "86428bda40b1a5ac160aa59713a60e303a8109fc95d51f11a0f42962046155b3",
+        "browser_credentials": "96db04263110d68e97f317e1c9f5a28a472aef706e5746306eb226cfaa20f62c",
+        "browser_navigate": "8aee432361e2368a8431bb51fafadd3bdfdab1e37c4d1421a3338f1dc6b6c2fc",
+        "browser_observe": "6eb6da2d034a753829be5726b187cfd2b6d8d61309597c254896ca413043649c",
+        "browser_start": "885a5d57fd06bc874939534496def8c31702979a85d171dd60042d30be141025",
+        "browser_status": "699e8a2aba0baecdfa017242fbf98c6896777198ef22a1cc4cda54f600832b23",
+        "browser_stop": "522b6812fd417331caf29016fdd5db8fd805e070d5093169dea662a5423fcf3c",
+        "computer_action": "c0706e01d5c62fec55bdfd2b3829c4caf7b669e48ab478cf1dade0b1da07f39a",
+        "computer_observe": "afbf27be25e19ea335b3e5825d9f040a5fc8ea68299c710d562e7760ac6a2611",
+        "computer_start": "c5567b52fc320806c43a88a05bd6ce10603d6f1ce7ff763aa2a3a8bae238537c",
+        "computer_status": "4f08ccb607cdd00c141ce490714bf79123bf762f348c75709634382386275f2f",
+        "computer_stop": "04a1077a2ded60ce499136c77d9fd9bfaa530cee3378eee4bf64fa8cc1acd74d",
+        "edit": "8f0f1a7cd4a05ea6ce93a8c2adc5f96604f48a724ebf6c24d80c93aefda95f44",
+        "health": "5316befd5bc4762325de33592a6778f60bb715eb0404e2ace24b104b775387b5",
+        "list": "9b2564266fbe18ecb8a2d3c21936679e1985abc7d2174cc5c8ed06518285fe0a",
+        "ping": "7a06fdf9034f1135e7e102e8eeedc455e58f140d896c559d744682f67ecae835",
+        "project_checkpoint": "cdc409dddede5a5f95db29e5dc3f16b01a2b50f57e087707256e09bfcea3fa62",
+        "project_read": "f7e0cfe839be1d7ccf618f860eab5566fd027b49b8336564bcf06d012bfc9595",
+        "project_write": "2e365e2f785034ee0edc30acdadffa4e1308ca0a394f7b83cb158bb9fbf6f7af",
+        "read": "a743a590a8ef8a73252eedb7ab1af23f7be0afa41645e8b40fd24fb49c0586e6",
+        "rollback_patch": "23306155d890b5533dde55ba11e412070d754eb59a989e2e1e181388fbc400a5",
+        "runs_list": "d01962833d99b0167b688cd3693c4e8f02d90fea2330ab1a3cdac4a5e6f71e94",
+        "write": "8984182abaa520853b930c29c29e769dd4ba826d1047aa9e480da89a3d10538f"
+      },
+      "full_definition_match": true,
+      "protocol": "2025-03-26"
+    }
+  },
+  "database": {
+    "schema": 6,
+    "integrity": [
+      [
+        "ok"
+      ]
+    ],
+    "foreign_key_errors": [],
+    "domain_counts": {
+      "projects": 0,
+      "runs": 0,
+      "sessions": 0,
+      "provider_sessions": 0,
+      "computer_sessions": 0,
+      "browser_sessions": 0,
+      "browser_profiles": 0,
+      "credentials": 0,
+      "grants": 0
+    }
+  },
+  "main_DB_inode_unchanged": true,
+  "Runtime_TCC": {
+    "Host_IPC": {
+      "status": "ok",
+      "daemon_version": "290d5954b9e6666b06dea518cbaa7db1cb87c86b",
+      "protocol": {
+        "major": 1,
+        "minor": 1
+      },
+      "uptime_ms": 113712,
+      "pid": 56025,
+      "caller": {
+        "role": "diagnostics",
+        "class": "local_mcp",
+        "peer_uid": 501,
+        "peer_pid": 57316,
+        "signature_verified": false
+      },
+      "store": {
+        "schema_version": 6,
+        "stats": {
+          "schema_version": 6,
+          "runs_active": 0,
+          "runs_total": 0,
+          "sessions_open": 0,
+          "computer_sessions_open": 0,
+          "pending_approvals": 0,
+          "journal_pos": 38
+        },
+        "wired": true
+      },
+      "computer": {
+        "wired": true,
+        "reporting": false,
+        "faulted": false,
+        "sequence": 0,
+        "environment": "unknown",
+        "permissions": {
+          "screen_recording": "unknown",
+          "accessibility": "unknown",
+          "input_monitoring": "unknown"
+        },
+        "journal_pos": 22,
+        "updated_at": "2026-10-15T04:08:34.002Z"
+      },
+      "tunnel": {
+        "configured": true,
+        "supervised": true,
+        "state": "running",
+        "pid": 56028,
+        "restarts": 0,
+        "binary": "/Users/tangxingpeng/Library/Application Support/CodeBridge/vendor/tunnel-client/tunnel-client",
+        "server_url": "url=http://localhost/mcp,unix-socket=/Users/tangxingpeng/Library/Application Support/CodeBridge/run/mcp.sock",
+        "health_socket": "/Users/tangxingpeng/Library/Application Support/CodeBridge/run/tunnel-health.sock",
+        "token_env": "CODEBRIDGE_TUNNEL_TOKEN",
+        "token_file": "/Users/tangxingpeng/Library/Application Support/CodeBridge/run/tunnel-token",
+        "control_plane_configured": true,
+        "api_key_file_configured": true
+      },
+      "listeners": {
+        "mcp_socket": "/Users/tangxingpeng/Library/Application Support/CodeBridge/run/mcp.sock",
+        "mcp_socket_mode": "-rw-------",
+        "host_socket": "/Users/tangxingpeng/Library/Application Support/CodeBridge/run/hostipc.sock",
+        "tcp_listeners": 0
+      },
+      "signing": {
+        "app_role_configured": true,
+        "team_id": "HXAV5ALQQG",
+        "bundle_id": "com.codebridge.app"
+      },
+      "probe_enabled": true,
+      "computer_tcc": {
+        "safe": true,
+        "screen_preflight_granted": false,
+        "ax_trusted": false,
+        "listen_preflight_granted": false,
+        "checked_at": "2026-10-15T04:10:27Z"
+      }
+    },
+    "signed_App": [
+      {
+        "flags": [
+          "--runtime-health"
+        ],
+        "exit": 0,
+        "response": {
+          "approvals_pending": 0,
+          "computer_tcc_guard": {
+            "ax_trusted": false,
+            "checked_at": "2026-10-15T04:10:27Z",
+            "listen_preflight_granted": false,
+            "safe": true,
+            "screen_preflight_granted": false
+          },
+          "host": {
+            "environment": "unknown",
+            "perm_accessibility": "unknown",
+            "perm_input_monitoring": "unknown",
+            "perm_screen_recording": "unknown",
+            "reporting": false
+          },
+          "remote": false,
+          "runs_active": 0,
+          "schema_version": 6,
+          "sessions_open": 0,
+          "store_wired": true,
+          "tunnel": {
+            "api_key_file_configured": true,
+            "binary": "/Users/tangxingpeng/Library/Application Support/CodeBridge/vendor/tunnel-client/tunnel-client",
+            "configured": true,
+            "control_plane_configured": true,
+            "health_socket": "/Users/tangxingpeng/Library/Application Support/CodeBridge/run/tunnel-health.sock",
+            "pid": 56028,
+            "restarts": 0,
+            "server_url": "url=http://localhost/mcp,unix-socket=/Users/tangxingpeng/Library/Application Support/CodeBridge/run/mcp.sock",
+            "state": "running",
+            "supervised": true,
+            "token_env": "CODEBRIDGE_TUNNEL_TOKEN",
+            "token_file": "/Users/tangxingpeng/Library/Application Support/CodeBridge/run/tunnel-token"
+          }
+        }
+      },
+      {
+        "flags": [
+          "--runtime-command",
+          "ping"
+        ],
+        "exit": 0,
+        "response": {
+          "command": "ping",
+          "detail": {
+            "status": "ok"
+          },
+          "ok": true
+        }
+      }
+    ],
+    "roles_denied": [
+      {
+        "role": "diagnostics",
+        "method": "runtime.health",
+        "exit": 1,
+        "expected_error": "role_forbidden (-32011)"
+      },
+      {
+        "role": "diagnostics",
+        "method": "runtime.command",
+        "exit": 1,
+        "expected_error": "role_forbidden (-32011)"
+      },
+      {
+        "role": "harness",
+        "method": "runtime.health",
+        "exit": 1,
+        "expected_error": "role_forbidden (-32011)"
+      },
+      {
+        "role": "harness",
+        "method": "runtime.command",
+        "exit": 1,
+        "expected_error": "role_forbidden (-32011)"
+      }
+    ],
+    "unsigned_app_rejected": true,
+    "TCC": {
+      "safe": true,
+      "screen_preflight_granted": false,
+      "ax_trusted": false,
+      "listen_preflight_granted": false,
+      "checked_at": "2026-10-15T04:10:27Z"
+    }
+  },
+  "Files_Computer_denials": [
+    {
+      "caller": "remote_ai",
+      "tool": "read",
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"error\":{\"category\":\"permission_denied\",\"reason\":\"native_files_grant_required\"}}"
+            }
+          ],
+          "structuredContent": {
+            "error": {
+              "category": "permission_denied",
+              "reason": "native_files_grant_required"
+            }
+          },
+          "isError": true
+        }
+      }
+    },
+    {
+      "caller": "remote_ai",
+      "tool": "list",
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"error\":{\"category\":\"permission_denied\",\"reason\":\"native_files_grant_required\"}}"
+            }
+          ],
+          "structuredContent": {
+            "error": {
+              "category": "permission_denied",
+              "reason": "native_files_grant_required"
+            }
+          },
+          "isError": true
+        }
+      }
+    },
+    {
+      "caller": "remote_ai",
+      "tool": "write",
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"error\":{\"category\":\"permission_denied\",\"reason\":\"native_files_grant_required\"}}"
+            }
+          ],
+          "structuredContent": {
+            "error": {
+              "category": "permission_denied",
+              "reason": "native_files_grant_required"
+            }
+          },
+          "isError": true
+        }
+      }
+    },
+    {
+      "caller": "remote_ai",
+      "tool": "edit",
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"error\":{\"category\":\"permission_denied\",\"reason\":\"native_files_grant_required\"}}"
+            }
+          ],
+          "structuredContent": {
+            "error": {
+              "category": "permission_denied",
+              "reason": "native_files_grant_required"
+            }
+          },
+          "isError": true
+        }
+      }
+    },
+    {
+      "caller": "remote_ai",
+      "tool": "computer_status",
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "computer permission_denied: session_not_owned"
+            }
+          ],
+          "isError": true
+        }
+      }
+    },
+    {
+      "caller": "local_mcp",
+      "tool": "read",
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"error\":{\"category\":\"permission_denied\",\"reason\":\"native_files_grant_required\"}}"
+            }
+          ],
+          "structuredContent": {
+            "error": {
+              "category": "permission_denied",
+              "reason": "native_files_grant_required"
+            }
+          },
+          "isError": true
+        }
+      }
+    },
+    {
+      "caller": "local_mcp",
+      "tool": "list",
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"error\":{\"category\":\"permission_denied\",\"reason\":\"native_files_grant_required\"}}"
+            }
+          ],
+          "structuredContent": {
+            "error": {
+              "category": "permission_denied",
+              "reason": "native_files_grant_required"
+            }
+          },
+          "isError": true
+        }
+      }
+    },
+    {
+      "caller": "local_mcp",
+      "tool": "write",
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"error\":{\"category\":\"permission_denied\",\"reason\":\"native_files_grant_required\"}}"
+            }
+          ],
+          "structuredContent": {
+            "error": {
+              "category": "permission_denied",
+              "reason": "native_files_grant_required"
+            }
+          },
+          "isError": true
+        }
+      }
+    },
+    {
+      "caller": "local_mcp",
+      "tool": "edit",
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"error\":{\"category\":\"permission_denied\",\"reason\":\"native_files_grant_required\"}}"
+            }
+          ],
+          "structuredContent": {
+            "error": {
+              "category": "permission_denied",
+              "reason": "native_files_grant_required"
+            }
+          },
+          "isError": true
+        }
+      }
+    },
+    {
+      "caller": "local_mcp",
+      "tool": "computer_status",
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "computer permission_denied: session_not_owned"
+            }
+          ],
+          "isError": true
+        }
+      }
+    }
+  ],
+  "persistent_isolation": {
+    "quarantine": "/Users/tangxingpeng/Library/Application Support/CodeBridgeReleaseSnapshots/production-B-preflight-20261015T114720/quarantine/Native-Files-installed.plist",
+    "override_not_written": true,
+    "target_automatic_entries": [
+      {
+        "path": "/Users/tangxingpeng/Library/LaunchAgents/com.codebridge.daemon.plist",
+        "label": "com.codebridge.daemon"
+      }
+    ],
+    "old_loaded_job_absent": true,
+    "no_automatic_revival_observed": true,
+    "login_or_reboot_test_not_performed": true,
+    "no_active_NF_installers_at_entry": true,
+    "Sangfor_unreadable_label_user_verified_distinct": true,
+    "scope": "Same-Mac process and automatic-entry evidence; local health does not enumerate off-host clients"
+  },
+  "preserved_old_service": {
+    "root": "/Users/tangxingpeng/Library/Application Support/CodeBridgeNativeFiles",
+    "prepared_plist_bytes_preserved": true,
+    "binary_SHA_preserved": true,
+    "database_preserved": true,
+    "key_YAML_references_preserved": true,
+    "cold_DB_copy": "/Users/tangxingpeng/Library/Application Support/CodeBridgeReleaseSnapshots/production-B-preflight-20261015T114720/cold-Native-Files/runtime.db",
+    "cold_copy_manifest": [
+      {
+        "name": "runtime.db",
+        "state": "copied_after_writer_exit",
+        "sha256": "dbd9ba8227d2ad96c67e615dc4852e4cddc925f1657772f0c596a442ebba7ed0",
+        "bytes": 385024,
+        "source_inode": 381214873,
+        "source_stable_through_copy": true,
+        "mode": "0o600"
+      },
+      {
+        "name": "runtime.db-wal",
+        "state": "absent_after_clean_shutdown"
+      },
+      {
+        "name": "runtime.db-shm",
+        "state": "absent_after_clean_shutdown"
+      }
+    ],
+    "remaining_read_only_VM_holders_at_copy": [
+      {
+        "file": "runtime.db",
+        "pid": 68249,
+        "fd": "*133",
+        "access": "r",
+        "lock": "",
+        "inode": "381214873"
+      }
+    ],
+    "source_stable_through_copy": true,
+    "copy_schema": 6,
+    "copy_integrity": [
+      [
+        "ok"
+      ]
+    ],
+    "copy_FK": [],
+    "rollback_plists_and_binary": "/Users/tangxingpeng/Library/Application Support/CodeBridgeReleaseSnapshots/production-B-preflight-20261015T114720",
+    "grants_not_transferred_or_restorable_from_DB": true
+  },
+  "interim_recovery": {
+    "occurred": true,
+    "B_candidate_had_not_started": true,
+    "cause": "Snapshot helper mistakenly required zero FD holders and rejected VM read-only FD; no actual writer, DB consistency or Tunnel acceptance failure occurred.",
+    "recovered_old_daemon_pid": 54761,
+    "recovered_old_Tunnel_pid": 54762,
+    "old_override_restored_absent": true,
+    "old_five_tool_and_control_plane_recovery_verified": true,
+    "grant_cleared_not_auto_regranted": true,
+    "correction": "Aligned with approved no-writer gate; after old writer exited verified only read-only VM FD, stable inode/size/mtime and byte hashes during copy plus snapshot integrity/FK; resumed within B authorization.",
+    "second_handoff_succeeded": true,
+    "final_result_not_ROLLED_BACK": "PASS at B-exit"
+  },
+  "Docker_AI": {
+    "status": {
+      "PauseType": "",
+      "SessionID": "c8755eeb-d103-45bc-be39-806df5127916",
+      "Status": "running"
+    },
+    "original_seven_containers_unchanged": {
+      "2d6cfb636233f68d87b5365e9cf9f9635b610753bd80b3c04f7aa35712401216": {
+        "name": "/sub2api",
+        "image": "sha256:b8c62989f33445041c731081209df05cc58c9593c194f7226e420490667ace20",
+        "pid": 24347,
+        "started_at": "2026-10-15T02:55:36.877039507Z",
+        "status": "running",
+        "health": "healthy"
+      },
+      "bb59970afa2786e4c6bbd6f655201d98b1f88032af22fc4744eeb7b1b74f5a72": {
+        "name": "/wechat-sort",
+        "image": "sha256:5468b369a7084e7ee70037373ab09523a5c109435dac5b35b6855278057c54b9",
+        "pid": 848,
+        "started_at": "2026-10-15T01:54:20.453826125Z",
+        "status": "running",
+        "health": "healthy"
+      },
+      "bb0173d2d39e83a72af4d728cf3f04604d74b632fb3ff9ed411da9330577b71a": {
+        "name": "/agy-proxy-agy-proxy-1",
+        "image": "sha256:1e3894218bb513bd2bd3f063155ce713db4080b24782d8ffe1b82b1d61aaef0d",
+        "pid": 856,
+        "started_at": "2026-10-15T01:54:20.453150875Z",
+        "status": "running",
+        "health": "healthy"
+      },
+      "b9f32a4bf39221ee03ac7d15f7d5cd5605a3f1f7525aeca746403e18b09d589a": {
+        "name": "/sub2api-usage-sync",
+        "image": "sha256:fa96341f4d4e2fa0d5620104da95670a8f930f8822be467194e568731214a269",
+        "pid": 878,
+        "started_at": "2026-10-15T01:54:20.449343917Z",
+        "status": "running",
+        "health": null
+      },
+      "1b8be0024f5a9b0a4e1423b7d678b8ae3871b41fbcec0f08c9bea53225eea8fa": {
+        "name": "/sub2api-redis",
+        "image": "sha256:335368721d328df9bf4779e9af816b0c8d3a87eddf1865fad80402b6b468f426",
+        "pid": 847,
+        "started_at": "2026-10-15T01:54:20.451322292Z",
+        "status": "running",
+        "health": "healthy"
+      },
+      "a0c283141fae1ad94360c42675b2cac4864cec37b5d72cbda29bb26e40ea2026": {
+        "name": "/codebridge-local-client",
+        "image": "sha256:6ad3ef1d5e05e5fa319673a4398a633e6d93118a3a5e8e9ebd2e0b0ef190b6d3",
+        "pid": 876,
+        "started_at": "2026-10-15T01:54:20.449906209Z",
+        "status": "running",
+        "health": null
+      },
+      "43f3c79967f67d3e2d34df7fd221e9d56cdbfd89958116ba3a55aaf2002674b1": {
+        "name": "/sub2api-postgres",
+        "image": "sha256:d7a8005067f55a2f8ea369e767545fd467b1943a4f0f1a48b7dc44f06c366109",
+        "pid": 877,
+        "started_at": "2026-10-15T01:54:20.45922875Z",
+        "status": "running",
+        "health": "healthy"
+      }
+    },
+    "actual_HTTP_health": [
+      {
+        "service": "sub2api",
+        "HTTP": 200,
+        "path": "/health"
+      },
+      {
+        "service": "agy-proxy",
+        "HTTP": 200,
+        "path": "/v1"
+      }
+    ],
+    "no_stop_restart_or_reconfiguration": true
+  },
+  "C": {
+    "ready_for_separate_authorization": true,
+    "executed": false,
+    "ChatGPT_UI_not_refreshed_or_recreated": true,
+    "cached_tool_count_not_reverified_in_ChatGPT": "May still be five; local 32-tool registry is not ChatGPT schema-refresh proof",
+    "main_remote_ai_grant": false,
+    "user_local_grant_command_for_later_C_not_executed": "ROOT=\"$HOME/Library/Application Support/CodeBridge\"\n\"$ROOT/bin/codebridged\" files grant -control-socket \"$ROOT/run/files-control.sock\" -caller remote_ai -confirm-full-access",
+    "grant_scope_warning": "Full File Access for current remote_ai class to OS-user accessible text including sensitive files; not directory-scoped/macOS Full Disk Access",
+    "remaining": [
+      "refresh existing connection schema under C authorization",
+      "verify actual ChatGPT 32-tool definitions and application-only visibility",
+      "user personally reauthorizes remote_ai on Mac",
+      "real non-sensitive read/edit/read and independent local oracle"
+    ]
+  },
+  "D_executed": false,
+  "push": false,
+  "production_source_or_release_bytes_changed": false,
+  "no_manual_main_DB_update_migration_or_replacement": true,
+  "B_recovery_plan": [
+    "先停接管主job，确认其Tunnel child完全退出；如果不能证明退出，绝不启动旧同ID客户端。",
+    "将已验证A-exit原plist恢复原路径/mode/owner，bootstrap相同签名主Daemon，保持schema6原位，确认Tunnel disabled、Host IPC/Runtime/TCC正常；不回滚A。",
+    "恢复旧Native Files installed plist原路径、字节、mode/owner和原override：absent不执行enable/disable；原false/true才按原值处理。",
+    "确认全机无同ID接管客户端后，仅按本轮原loaded/running状态bootstrap旧Files服务；恢复live/ready、控制面和五工具，保护原DB/配置/二进制；不把卸载型lifecycle rollback当交接恢复。",
+    "旧grant无法从DB或bearer恢复；重启后如false，报告连接已恢复但文件调用等待用户Mac本机重授remote_ai，绝不自动grant或伪称授权恢复。"
+  ],
+  "timeline": [
+    {
+      "utc": "2026-10-15T03:59:37.373071+00:00",
+      "event": "old_Native_Files_persistently_quarantined_before_stop"
+    },
+    {
+      "utc": "2026-10-15T03:59:38.389763+00:00",
+      "event": "old_Native_Files_and_Tunnel_fully_exited",
+      "daemon_pid_exited": 76251,
+      "Tunnel_pid_exited": 76257
+    },
+    {
+      "utc": "2026-10-15T04:07:03.822551+00:00",
+      "event": "B_ROLLED_BACK"
+    },
+    {
+      "utc": "2026-10-15T04:07:51.616153+00:00",
+      "event": "old_Native_Files_persistently_quarantined_before_stop",
+      "attempt": 2
+    },
+    {
+      "utc": "2026-10-15T04:07:52.285549+00:00",
+      "event": "old_Native_Files_and_Tunnel_fully_exited",
+      "attempt": 2,
+      "daemon_pid_exited": 54761,
+      "Tunnel_pid_exited": 54762
+    },
+    {
+      "utc": "2026-10-15T04:08:32.976284+00:00",
+      "event": "Native_Files_consistent_cold_restore_copy_verified"
+    },
+    {
+      "utc": "2026-10-15T04:08:33.673650+00:00",
+      "event": "B_installed_before_receiving_Tunnel_bootstrap"
+    },
+    {
+      "utc": "2026-10-15T04:09:04.901912+00:00",
+      "event": "B_receiving_main_and_Tunnel_ready",
+      "new_main_pid": 56025,
+      "new_Tunnel_pid": 56028
+    },
+    {
+      "utc": "2026-10-15T04:11:44.425440+00:00",
+      "event": "B_exit_persistent_isolation_and_recovery_materials_verified"
+    }
+  ],
+  "main_DB_inode": 383929460
+}
