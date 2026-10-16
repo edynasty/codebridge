@@ -16,6 +16,7 @@ Computer Use 是最高功能优先级，并且它与 files、shell 和 agents �
 
 当前状态：
 
+- [C-widget最终宿主接入裁决 — 2026-10-16](evidence/phase3-C-widget-final-host-access-20261016.md) —— 已重新授权，但真实ChatGPT调用仍0：managed未登录、relay/Tern不可用、Chrome页面JS自动化关闭且所见端口非可用CDP。未开放公网租约、未推测性修改产品；剩余依赖是一次就绪账户操作窗口。
 - [最终集成版生产升级 — 2026-10-16](evidence/phase3-integrated-production-20261016.md) —— 精确签名`4f0a6c6`部署PASS；实际Runtime Only检查器/收件箱、schema6、MCP32/29、v2/v3/v4及唯一原Tunnel通过。Files两类false，Docker/D-R保留，未回滚。下方准备记录保留各自历史，不代表当前未部署；独立外部门槛不变。
 - [最终集成发布门禁 — 2026-10-16](evidence/phase3-final-release-gate-20261016.md) —— 新签名 `4f0a6c6` 可申请本机受控发布；精确旧 URI 读取修复已证明的 v2 缓存缺失。`2a6de82` 不再作为切换目标。未部署，C-widget 保持 BLOCKED。
 - [集成正式签名候选 — 2026-10-16](evidence/phase3-integrated-release-20261016.md) —— 精确 `2a6de82`，安全 `--runtime-only` 入口，Inspector/历史/完成通知/Follow-up 与安全补丁同构建；隔离签名 PASS，未部署。[生产升级及受限回滚合同](integrated-release-plan-20261016.md)。C-widget 保持 BLOCKED，Darwin ACL 分析与远程 CI 门槛继续 OPEN。
