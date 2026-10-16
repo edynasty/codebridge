@@ -106,3 +106,84 @@
 失败时先终止候选可能产生的未消费Once，保留脱敏事故证据，停候选及Tunnel、确认排他，再恢复44a4fd5原签名发行物与原B；不回滚schema、不恢复v3、不自动还原内存授权。候选与回滚版本的后端生命周期合同相同，但仍需独立查Grant/Journal，不能因为源码后端未变而跳过授权核对。
 
 平台元数据更新只能在已批准候选上线后针对原App进行一次；此前先取零调用平台只读证据。没有新原生宿主路径证据前，不重复E1、functions.exec或生产审批。最终C-widget仍OPEN，签名候选PASS不改变这一点。
+
+## 11. 新增29工具证据与同版原始线级判别
+
+### 11.1 新事实与解释边界
+
+用户新增独立ChatGPT证据：当前会话暴露29模型工具、插件版本1.0.0、manifest只有现有App绑定和基础描述，没有运行时结果/_meta/iframe证据。本轮接受这些观察，不重复请求生产审批。
+
+重新只读获取生产remote_ai tools/list：共32，按visibility投影为29；三个app-only精确为approval_decide、approvals_pending、events_wait。**数量吻合不是完整工具集合或元数据一致性证明。** 额外核对发现local_mcp也为29，且工具名称集合等于remote_ai模型投影；所以29这个数甚至不能单独证明caller_class。历史远程health有remote_ai证据，但不能用工具数代替当前调用身份与路径。
+
+插件1.0.0属于包身份版本，不是Daemon Git SHA、resource版本或平台工具缓存版本。[官方Package your plugin](https://developers.openai.com/plugins/build/plugins)明确UI和认证属于MCP集成，manifest负责连接包与现有注册资源。因此manifest缺少运行时结果、隐藏_meta和iframe记录本身不是缺陷，也不是需要重建插件的证据。没有修改App身份、manifest、版本或工具暴露范围。
+
+### 11.2 生产browser_start与资源声明
+
+实际远程descriptor（完整inputSchema/outputSchema已受限归档）：
+
+```json
+{
+  "_meta": {
+    "ui": {
+      "resourceUri": "ui://codebridge/approval-v2.html",
+      "visibility": ["model", "app"]
+    },
+    "openai/outputTemplate": "ui://codebridge/approval-v2.html"
+  }
+}
+```
+
+注意这是嵌套`_meta.ui.resourceUri`，不是平铺`_meta["ui/resourceUri"]`。当前用法符合标准及ChatGPT兼容别名。resources/list列出相同URI；真实resources/read返回相同URI、`text/html;profile=mcp-app`、HTML正文和contents._meta.ui.csp（connectDomains/resourceDomains均空）、prefersBorder=true。正文SHA仍`f5a4368d149b4a65215910502bf9b584982fe4c938851d3ab29e27ac9b804c81`。这证明服务端入口/资源互相对应，不证明平台缓存了该descriptor或已加载iframe。
+
+### 11.3 实际响应形状，而非SDK推断
+
+受限新增证据根：`~/Library/Application Support/CodeBridgeReleaseSnapshots/C-widget-wire-contract-20261016T112337/`。每个case保存实际请求、HTTP状态、SSE/JSON正文、原始正文SHA/长度及脱敏路径。Token值仅在内存中检查后丢弃，持久副本只替换`result._meta.codebridge/approval.token`为占位符；没有将bearer写入argv/报告。
+
+使用原始生产同版44a4fd5签名发行物，在独立临时HOME/DB/UDS、唯一临时launchd job、Tunnel=false、BrowserPolicy=ask下运行。通过同版签名App真实IPC登记Project与合法remote_ai Session。DB先证明open Session、Approval0/Grant0；仅一次带该Session的browser_start，得到一个pending，未决定、未重试、未运行Browser。其他browser_start仅为空Session的入参拒绝，不产生审批。
+
+| 实际case | HTTP | JSON-RPC顶层 | isError | 隐藏审批Meta |
+|---|---|---|---|---|
+| initialize | 200 | result | 缺省 | 无 |
+| health成功 | 200 | result | 缺省，按协议等价false | 无 |
+| browser_start空Session | 200 | result | true | 无 |
+| unknown tool | 200 | error，code=-32602 | 不适用 | 无 |
+| unknown method | 400 | 纯HTTP文本拒绝，非JSON-RPC对象 | 不适用 | 无 |
+| malformed JSON | 400 | 纯HTTP文本拒绝，非JSON-RPC对象 | 不适用 | 无 |
+| browser_start ask | 200 | result，**没有顶层error** | true | codebridge/approval存在 |
+
+关键ask响应实际具有`content`、`structuredContent`、`_meta`及`isError:true`。structuredContent含`approval`、空browser_session_id/state、engine_live=false、已staged的profile_id、`error={category:approval_required,reason:policy_ask}`。隐藏_meta含approval_id/token/expires_at/verb/selector/session_id/summary。独立python jsonschema Draft202012Validator验证该structuredContent与**实际生产descriptor.outputSchema**匹配；Token不在content或structuredContent中。
+
+普通入参拒绝走不同SDK错误路径：只有content与isError，没有structuredContent/_meta。源码toolErrorResult返回非nil Go error，SDK包装为MCP工具执行错误；它仍是JSON-RPC result，不是顶层协议error。不能把它与nil Go error、保留完整Meta的approvalRequiredResult混为一谈。没有为此修改普通错误语义；该差异不能解释已证明带structuredContent的ask为什么未挂载。
+
+隔离终态Oracle：Approval1（pending）、Grant0、Run/BrowserSession/ComputerSession/ProviderSession全0；随后bootout并删除自身隔离DB/目录。第一次删除与Daemon socket unlink竞争，已在确认bootout成功后完成剩余目录清理，无生产操作。原始SSE记录与脱敏JSON仍受限保留。**这证明生产同版的本机MCP输出，不证明真实历史请求在OpenAI接收端保持同一形状。**
+
+### 11.4 是否缺少“挂载必需结构化字段”
+
+本轮成功取得官方正文，不再仅依赖索引摘要：
+
+- [OpenAI Reference：Tool results](https://developers.openai.com/plugins/reference#tool-results)将structuredContent/content/_meta均列为可选；提供structuredContent且声明outputSchema时必须匹配。组件关联来自工具descriptor.ui.resourceUri，不是固定名为approval、status、success或widget的业务字段。
+- [OpenAI Add UI](https://developers.openai.com/plugins/build/chatgpt-ui)明确兼容别名仍适用于已有集成，推荐新UI使用标准ui/*桥；资源URI为缓存键。推荐data/render分离不是“九入口当前实现已无效”的证据，本轮不因此新增render工具或改安全模型。
+- [MCP 2025-11-25 Tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools#error-handling)区分result.isError=true工具执行错误和顶层JSON-RPC error。HTTP200加result加isError=true是协议成功、业务未执行，不能叫传输异常。
+- Reference中ui.domain有“提交带UI的插件时必填，其他情况下有默认origin”的条件。当前绑定的实际开发/提交类型尚无新平台截图，不能擅自套用发布提交条件修改配置；现有空domain也不能仅靠推测判定为不挂载根因。
+
+**裁决：没有发现缺少通用挂载字段的证据。** 本产品按钮需要codebridge/approval隐藏元数据；这是审批授权上下文，不是宿主创建iframe的通用先决字段。现有隔离脚本在只有隐藏审批元数据、无toolOutput时仍能显示审批上下文，证明客户端不依赖特定structuredContent挂载键；不等于证明平台会挂载。
+
+### 11.5 真正缺失的宿主原始证据
+
+1. 当前会话选择的**实际缓存browser_start descriptor**，尤其ui.resourceUri、别名、visibility和outputSchema；29工具数不能替代它。
+2. 同一次调用进入平台的CallToolResult原始层级：result还是error、isError、content/structuredContent的存在与类型、_meta键是否存在。只需存在性和脱敏形状，不需要Token值。
+3. 平台接收后到functions.exec/其他编排器前后的路由/接收端/关联ID，才能定位是否包装丢失；不能把外层RuntimeException直接当成原生宿主响应。
+4. 该descriptor是否触发资源解析；资源可能已命中缓存，**未发现新的resources/read不证明没加载**。需要资源/cache结果、iframe是否创建、CSP/脚本错误、初始化与globals/通知交付的对应观察。
+5. 只有在iframe确实存在后，才能讨论隐藏Meta交付、window.openai可用性、app-only callback和真人决定。没有iframe时反复改按钮或审批后端不能定位故障。
+
+本轮再次只读检查relay，仍是监听服务存在但扩展never connected；未安装扩展或操作用户页面。现有日志没有这些缺失的历史packet，无法倒推出“isError被平台禁止”或“原生宿主不存在”。
+
+### 11.6 下一步裁决与唯一最小用户操作
+
+不部署8ea14cf、不刷新、不重建、不改变IsError、不创建生产审批。保留现有候选manifest摘要不变。服务端合同与ask线级输出证据可关闭；真实ChatGPT渲染继续OPEN。
+
+**仅一次只读页面操作：**在当前真实ChatGPT客户端打开现有CodeBridge Native Files的详情，展开browser_start的工具定义/Schema详情，返回该页脱敏截图或其可导出的descriptor，以及当前客户端/模式名称。重点是页面实际是否展示renderer metadata与原生UI预览/调试入口；若页面不展示，明确“未展示”即可，不需要找不存在的按钮。不要调用工具、刷新、重新连接或导出HAR。此证据用于区分“平台缓存定义问题”和“调用路径/宿主问题”；不把截图当成Widget PASS。
+
+若仍无法观察平台缓存或原生宿主路径，则明确保持外部证据缺口，而非再做E1/提示词强制绕过exec。只有拿到可辨别的新宿主路径后才设计一次额外授权的真实调用；生产审批与真人决定不属于此次零调用页面请求。
+
+最终生产只读核对：仍44a4fd5、PID52761；审批5条且全expired，Grant0、Run/BrowserSession/ComputerSession/ProviderSession全0，原B摘要不变。没有新生产请求/重启/授权或源码修改，C-core和D-R不变，C-widget继续OPEN。
