@@ -1,12 +1,13 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>CodeBridge approval</title>
+<title>CodeBridge activity</title>
 <style>body{font:15px system-ui;margin:20px;color:#20252b;background:#f5f7fa}section{max-width:560px;padding:22px;background:white;border:1px solid #d6dce3;border-radius:12px}button,select{font:inherit;padding:8px;margin:6px 8px 6px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}button:disabled{opacity:.5}</style>
-<section><h1>CodeBridge approval</h1>
+<section><h1>CodeBridge activity</h1>
 <p id="request">Waiting for ChatGPT widget metadata. Approval is unavailable outside its host.</p>
 <div id="controls" hidden><label>Scope <select id="scope"><option value="once">Once</option><option value="session">Session</option></select></label>
 <div><button id="allow" disabled>Approve</button><button id="deny" disabled>Deny</button></div></div>
-<pre id="result" aria-live="polite"></pre></section>
+<pre id="result" aria-live="polite"></pre>
+<p id="followup" aria-live="polite" hidden></p></section>
 <script>
 let closeRequested=false;
 // A submitted token must never be retried by this iframe, even if the reply is lost.
@@ -19,13 +20,15 @@ function state(){
  const result=envelope?.mcp_tool_result??envelope?.call_tool_result;
  const meta=result?._meta??envelope?._meta??envelope;
  const approval=meta?.["codebridge/approval"]??{};
- return {host,token:approval.token,id:approval.approval_id,approval,settled:!!result||host?.toolOutput!=null,failed:result?.isError===true||!!host?.toolOutput?.error};
+ const watch=meta?.["codebridge/runtime_watch"];
+ return {host,token:approval.token,id:approval.approval_id,approval,watch,output:result?.structuredContent??host?.toolOutput,settled:!!result||host?.toolOutput!=null,failed:result?.isError===true||!!host?.toolOutput?.error};
 }
 function render(){
  const s=state(),available=!!(s.token&&s.id&&s.host?.callTool),submitted=decisions.get(s.id);
  el('controls').hidden=!available;
  el('allow').disabled=el('deny').disabled=el('scope').disabled=!available||!!submitted;
  el('result').textContent=submitted??'';
+ if(renderWatch(s))return;
  if(available){
   closeRequested=false;
   el('request').textContent=`${s.approval.verb}: ${s.approval.summary}; resource ${s.approval.selector}; session ${s.approval.session_id}; expires ${s.approval.expires_at}`;
@@ -61,5 +64,82 @@ async function decide(decision){
  decisions.set(s.id,message);render();
 }
 el('allow').onclick=()=>decide('allow');el('deny').onclick=()=>decide('deny');
+// A watch token is held only in this closure. It is never persisted, displayed,
+// logged or included in a follow-up. The Journal remains the status authority.
+const terminal=new Set(['completed','failed','cancelled','timeout','interrupted']);
+let watchState,watchBusy=false,watchTimer,watchSuspended=false;
+const attempted=new Set();
+const identifier=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value);
+function watchMessage(message){const e=el('followup');e.hidden=false;e.textContent=message;}
+function renderWatch(s){
+ const w=s.watch,run=s.output?.run;
+ const valid=!s.failed&&!s.token&&w&&identifier(w.run_id)&&identifier(w.session_id)&&identifier(w.project_id)&&typeof w.token==='string'&&w.token.length>0&&w.token.length<=512&&Number.isSafeInteger(w.cursor)&&w.cursor>=0&&w.expires_in_seconds===3600&&run?.run_id===w.run_id&&run?.session_id===w.session_id&&run?.project_id===w.project_id;
+ if(!valid){if(watchState){watchState=undefined;clearTimeout(watchTimer);}if(el('followup'))el('followup').hidden=true;return false;}
+ if(watchState?.token!==w.token||watchState?.run!==w.run_id||watchState?.session!==w.session_id||watchState?.project!==w.project_id){
+  watchState={run:w.run_id,session:w.session_id,project:w.project_id,token:w.token,cursor:w.cursor,deadline:Date.now()+3600000,stopped:false};
+  clearTimeout(watchTimer);
+ }
+ closeRequested=false;el('request').textContent=`Run ${w.run_id}. Completion updates are metadata only; no capability is executed by this widget.`;
+ const status=run.terminal&&terminal.has(run.status)?run.status:undefined;
+ if(status&&!watchState.stopped){finishWatch(watchState,status);}else if(!watchState.stopped){watchMessage('Waiting for Run completion while this widget is visible.');scheduleWatch();}
+ return true;
+}
+function scheduleWatch(){
+ clearTimeout(watchTimer);
+ if(watchState&&!watchState.stopped&&!watchSuspended&&document.visibilityState!=='hidden'){
+  if(watchState.pending){finishWatch(watchState,watchState.pending);return;}
+  if(!watchBusy)watchTimer=setTimeout(pollWatch,250);
+ }
+}
+async function finishWatch(w,status){
+ if(watchState!==w||w.stopped||w.finishing)return;
+ w.pending=status;clearTimeout(watchTimer);
+ if(watchSuspended||document.visibilityState==='hidden'){watchMessage(`Run ${w.run} ${status}. Follow-up is paused until this widget is visible.`);return;}
+ const host=window.openai,saved=host?.widgetState?.codebridge_followup;
+ if(!w.prepared&&(attempted.has(w.run)||saved?.run_id===w.run)){w.stopped=true;watchMessage(`Run ${w.run} ${status}. A follow-up was already attempted; check the conversation.`);return;}
+ if(typeof host?.sendFollowUpMessage!=='function'){w.stopped=true;watchMessage(`Run ${w.run} ${status}. This host cannot send a completion follow-up.`);return;}
+ w.finishing=true;
+ if(!w.prepared){
+  attempted.add(w.run);
+  // Retain only public identifiers before submission. A new iframe must not
+  // resend after an uncertain host acknowledgement or a lost page lifecycle.
+  try{if(typeof host.setWidgetState==='function')await host.setWidgetState({codebridge_followup:{run_id:w.run,status,attempted:true}});w.prepared=true;}
+  catch{if(watchState===w){w.stopped=true;watchMessage('Completion recorded, but follow-up state could not be saved. No message was submitted.');}return;}
+ }
+ w.finishing=false;
+ if(watchState!==w)return;
+ if(watchSuspended||document.visibilityState==='hidden'){watchMessage(`Run ${w.run} ${status}. Follow-up is paused until this widget is visible.`);return;}
+ w.stopped=true;
+ watchMessage(`Run ${w.run} ${status}. Submitting one completion follow-up…`);
+ try{
+  await host.sendFollowUpMessage({prompt:`CodeBridge Run ${w.run} reached terminal status ${status}. Inspect its result only if needed; do not restart work or repeat protected operations.`,scrollToBottom:false});
+  if(watchState===w)watchMessage(`Run ${w.run} ${status}. Completion follow-up submitted; delivery is controlled by the host.`);
+ }catch{if(watchState===w)watchMessage('Completion follow-up outcome is unconfirmed. Check the conversation; this widget will not resend.');}
+}
+async function pollWatch(){
+ const w=watchState,host=window.openai;
+ if(!w||w.stopped||watchBusy||watchSuspended||document.visibilityState==='hidden')return;
+ if(Date.now()>=w.deadline){w.stopped=true;watchMessage('Completion watch expired. Open the signed CodeBridge app to inspect current status.');return;}
+ if(typeof host?.callTool!=='function'){w.stopped=true;watchMessage('Completion watch is unavailable in this host.');return;}
+ watchBusy=true;
+ try{
+  const reply=toolResult(await host.callTool('events_wait',{session_id:w.session,project_id:w.project,token:w.token,cursor:w.cursor,timeout_seconds:25}));
+  if(watchState!==w)return;
+  const out=reply?.structuredContent;
+  if(reply?.isError||out?.error||!Number.isSafeInteger(out?.cursor)||out.cursor<w.cursor||!Array.isArray(out.events)||out.events.length>200)throw Error('watch_refused');
+  let pos=w.cursor,status;
+  for(const event of out.events){
+   if(!Number.isSafeInteger(event.pos)||event.pos<=pos||event.pos>out.cursor)throw Error('invalid_events');
+   pos=event.pos;
+   if(event.run_id===w.run&&typeof event.kind==='string'&&event.kind.startsWith('run.')&&terminal.has(event.kind.slice(4)))status=event.kind.slice(4);
+  }
+  w.cursor=out.cursor;
+  if(status)await finishWatch(w,status);
+ }catch{if(watchState===w){w.stopped=true;watchMessage('Completion watch stopped or was refused. Open the signed CodeBridge app for authoritative status.');}}
+ finally{watchBusy=false;scheduleWatch();}
+}
+window.addEventListener('visibilitychange',scheduleWatch);
+window.addEventListener('pagehide',()=>{watchSuspended=true;clearTimeout(watchTimer);});
+window.addEventListener('pageshow',()=>{watchSuspended=false;scheduleWatch();});
 window.addEventListener('openai:set_globals',render);render();
 </script></html>

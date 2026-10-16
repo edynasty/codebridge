@@ -14,9 +14,31 @@
         "body": { "type": "string" },
         "run_id": { "type": "string" },
         "session_id": { "type": "string" },
+        "project_id": { "type": "string", "description": "Optional Run project identity; empty when the Run has no project" },
+        "status": { "enum": ["completed", "failed", "cancelled", "timeout", "interrupted"] },
+        "journal_pos": { "type": "integer", "minimum": 1 },
+        "at": { "type": "string", "format": "date-time" },
         "computer_session_id": { "type": "string" },
         "urgency": { "type": "string", "enum": ["passive", "active", "time_sensitive"] }
       },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "const": "run" } }, "required": ["kind"] },
+          "then": {
+            "required": ["run_id", "session_id", "project_id", "status", "journal_pos", "at", "body", "urgency"],
+            "propertyNames": { "enum": ["notification_id", "kind", "title", "body", "run_id", "session_id", "project_id", "status", "journal_pos", "at", "urgency"] },
+            "properties": {
+              "notification_id": { "pattern": "^run:run_[A-Za-z0-9_-]+:[1-9][0-9]*$" },
+              "run_id": { "pattern": "^run_[A-Za-z0-9_-]+$", "maxLength": 256 },
+              "session_id": { "pattern": "^ses_[A-Za-z0-9_-]+$", "maxLength": 256 },
+              "project_id": { "pattern": "^(prj_[A-Za-z0-9_-]+)?$", "maxLength": 256 },
+              "title": { "const": "Run finished" },
+              "body": { "const": "Open CodeBridge to view the completion." },
+              "urgency": { "const": "passive" }
+            }
+          }
+        }
+      ],
       "additionalProperties": true
     }
   }

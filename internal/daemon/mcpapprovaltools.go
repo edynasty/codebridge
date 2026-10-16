@@ -97,7 +97,7 @@ type approvalsPendingOutput struct {
 // approvalWidgetURI is versioned because hosts cache HTML by resource URI.
 // Bump it whenever the embedded HTML/JS/CSS contract changes; never reuse an
 // old URI for changed bytes in a released candidate.
-const approvalWidgetURI = "ui://codebridge/approval-v3.html"
+const approvalWidgetURI = "ui://codebridge/approval-v4.html"
 
 //go:embed approvalwidget.html
 var approvalWidgetHTML string
@@ -114,16 +114,15 @@ func (d *Daemon) approvalEntryMeta(class CallerClass) mcp.Meta {
 	}
 }
 
-// registerApprovalTools installs the UI-only approval tools and the
-// approval-only widget resource on the remote_ai server. It is a no-op
+// registerApprovalTools installs the UI-only callbacks and the combined
+// approval/completion widget resource on the remote_ai server. It is a no-op
 // without a durable approval store.
 func (d *Daemon) registerApprovalTools(s *mcp.Server) {
 	if approvalStore(d.cfg.Store) == nil {
 		return
 	}
-	// The approval-only widget resource (MIME per the Apps SDK widget
-	// contract; connectDomains empty: the widget only calls approval_decide
-	// through the host bridge, never the network).
+	// The widget uses only the host bridge for approval and completion callbacks;
+	// no network origin or external resource is granted by its CSP.
 	s.AddResource(&mcp.Resource{
 		URI:      approvalWidgetURI,
 		Name:     "CodeBridge approval",

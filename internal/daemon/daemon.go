@@ -40,6 +40,10 @@ type Daemon struct {
 	hostLn  net.Listener
 	mcpSrv  *http.Server
 	mcpLn   net.Listener
+	// completion tailing owns no replay cursor for consumers. Cancellation and
+	// joining precede Store.Close; closing Host IPC unblocks outbound hints.
+	completionCancel context.CancelFunc
+	completionDone   chan struct{}
 
 	// nativeFiles is memory-only, denied at each daemon construction.
 	nativeFiles    *nativeFileGate
@@ -231,6 +235,10 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 	d.hostSrv = hostSrv
 	d.hostLn = hostLn
+	if err := d.startCompletionTail(ctx); err != nil {
+		d.shutdown(context.Background())
+		return err
+	}
 	go func() {
 		if err := hostSrv.Serve(hostLn); err != nil {
 			d.reportErr(fmt.Errorf("host ipc: %w", err))
@@ -239,7 +247,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 
 	// MCP ingress (tunnel-client side).
 	if err := d.startMCPIngress(); err != nil {
-		_ = hostSrv.Close()
+		d.shutdown(context.Background())
 		return err
 	}
 	if err := d.startNativeFileControl(); err != nil {
@@ -299,11 +307,17 @@ func (d *Daemon) shutdown(parent context.Context) {
 			// Suspend durable Computer authority before the store closes.
 			d.suspendComputerStateOnShutdown()
 		}
+		if d.completionCancel != nil {
+			d.completionCancel()
+		}
 		if d.hostSrv != nil {
 			_ = d.hostSrv.Close()
 		}
 		if d.hostLn != nil {
 			_ = d.hostLn.Close()
+		}
+		if d.completionDone != nil {
+			<-d.completionDone
 		}
 		if d.cfg.Store != nil {
 			if err := d.cfg.Store.Close(); err != nil {
@@ -342,6 +356,9 @@ func (d *Daemon) hostCapabilities() []hostipc.Capability {
 	caps := []hostipc.Capability{hostipc.CapHost, hostipc.CapNativeHostSmoke}
 	if d.cfg.Store != nil {
 		caps = append(caps, hostipc.CapRuntime)
+	}
+	if _, wired := d.cfg.Store.(runtimeCompletionStore); wired && !d.cfg.NativeFilesOnly {
+		caps = append(caps, hostipc.CapNotify)
 	}
 	if computerBrokerStore(d.cfg.Store) != nil {
 		// Phase 1 LOCAL engine: the daemon can issue the computer operation

@@ -224,22 +224,35 @@ func (p *Provider) ListSessions(ctx context.Context, root string, limit int) ([]
 }
 func projection(e agentops.SessionEntry) (agentport.Event, bool) {
 	switch e.Kind {
-	case "message", "tool_call", "tool_result", "file_change", "command", "error", "runtime":
+	case "message", "tool_call", "tool_result", "activity", "file_change", "command", "error", "runtime":
 	default:
 		return agentport.Event{}, false
 	}
-	return agentport.Event{Kind: e.Kind, TurnRef: e.ToolCall, Text: e.Text, ToolName: e.ToolName}, true
+	v := agentport.Event{Kind: e.Kind, TurnRef: e.ToolCall, Text: e.Text, ToolName: e.ToolName, Role: e.Role, Status: e.Status, ToolCallID: e.ToolCall}
+	if !e.At.IsZero() {
+		v.At = &e.At
+	}
+	return v, true
 }
 func (p *Provider) ReadSession(ctx context.Context, ref agentport.SessionRef, cursor int64, limit int) (agentport.SessionPage, error) {
 	page, err := p.history.Read(ctx, agentops.HarnessSessionRef{Harness: p.id, ID: ref.NativeID, Locator: ref.Locator}, agentops.SessionReadRequest{After: cursor, Limit: limit})
 	if err != nil {
 		return agentport.SessionPage{}, err
 	}
-	out := agentport.SessionPage{NextCursor: page.NextCursor, EOF: page.EOF}
+	out := agentport.SessionPage{Provider: p.id, Session: ref, NextCursor: page.NextCursor, EOF: page.EOF}
+	var sourceSeq int64
+	var sourceIndex int
 	for _, e := range page.Entries {
+		if e.SourceSeq != sourceSeq {
+			sourceSeq, sourceIndex = e.SourceSeq, 0
+		}
 		if v, ok := projection(e); ok {
+			if e.SourceSeq > 0 {
+				v.Source = &agentport.SourcePosition{Sequence: e.SourceSeq, Index: sourceIndex}
+			}
 			out.Entries = append(out.Entries, v)
 		}
+		sourceIndex++
 	}
 	return out, nil
 }

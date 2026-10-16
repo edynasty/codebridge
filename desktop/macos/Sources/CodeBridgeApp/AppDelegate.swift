@@ -5,6 +5,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBarController: MenuBarController?
     private let engine: ComputerEngine
     private let hostStateReporter: HostStateReporter
+    private let completionMonitor = CompletionMonitor()
 
     override init() {
         // One engine per App process: the volatile controller authority.
@@ -26,6 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller = MenuBarController(engine: engine)
         controller.install()
         menuBarController = controller
+        controller.attachCompletionMonitor(completionMonitor)
+        completionMonitor.start()
 
         // A daemon approval post only marks the read-only menu view stale; it
         // never opens UI and never grants anything. The human decides on the
@@ -62,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        completionMonitor.stop()
         // Close reporting first; EOF suspends the daemon's durable projection.
         // The engine releases held input and drops every session.
         hostStateReporter.stop()

@@ -18,6 +18,7 @@ Current state:
 
 - [Read-only native Runtime inspector and local CI gates — 2026-10-16](evidence/phase3-runtime-inspector-20261016.md) — source and isolated signed IPC/AppKit PASS, not deployed; persisted request/final result and sanitized metadata, not full native conversation history.
 - [Pinned security gates and source patch baseline — 2026-10-16](evidence/phase3-security-gates-20261016.md) — Go 1.26.9 / x/net 0.60.0, reachable advisories 19→0, exact reviewed secret exceptions and full-race PASS; native Darwin ACL API migration remains OPEN. Production binaries unchanged.
+- [Native completion delivery, client Follow-up and intermediate-history contract — 2026-10-16](evidence/phase3-runtime-delivery-20261016.md) — source/isolated signed IPC/AppKit and local browser PASS, not deployed; no new MCP tools, host validation still BLOCKED, complete native history UI remains OPEN.
 - [C-core engineering closeout](evidence/phase3-C-core-engineering-closeout-20261015.md) — approvals-only, lifecycle, audit and separate genuine human authorization observations.
 - [D-R reversible retirement](evidence/phase3-production-D-R-20261016.md) — five-file archive, shared credentials/YAML and production identity retained.
 - [C-widget trial disposition](evidence/phase3-C-widget-ChatGPT-trial-20261016.md) — real ChatGPT host BLOCKED; retained candidate `8ea14cf`, no repeated temporary ingress until user readiness.

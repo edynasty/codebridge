@@ -77,12 +77,26 @@ func (d *Daemon) agentRead(class CallerClass, id string) (AgentRunRecord, error)
 	}
 	return run, nil
 }
-func (d *Daemon) runtimeWatchMeta(sessionID string) mcp.Meta {
-	token, err := d.runtimeWatch.mint(sessionID)
+func (d *Daemon) runtimeWatchMeta(run AgentRunRecord) mcp.Meta {
+	// Replay from this Run's first observed event. Later artifacts can advance
+	// LastSeq beyond the terminal event; sampling the latest event would then
+	// permanently hide completion from a newly mounted client.
+	cursor := int64(0)
+	if run.LastSeq > 0 {
+		events, err := d.cfg.Store.EventsForStream("run:"+run.ID, 0, 1)
+		if err != nil || len(events) != 1 || events[0].Pos < 1 {
+			return nil
+		}
+		cursor = events[0].Pos - 1
+	}
+	token, err := d.runtimeWatch.mint(run.SessionID)
 	if err != nil {
 		return nil
 	}
-	return mcp.Meta{"codebridge/runtime_watch": map[string]any{"session_id": sessionID, "token": token, "expires_in_seconds": 3600}}
+	return mcp.Meta{"codebridge/runtime_watch": map[string]any{
+		"session_id": run.SessionID, "project_id": run.ProjectID, "run_id": run.ID,
+		"cursor": cursor, "token": token, "expires_in_seconds": 3600,
+	}}
 }
 func (d *Daemon) registerAgentTools(s *mcp.Server, class CallerClass) {
 	if d.cfg.Agents == nil || d.agentPolicyStore() == nil {
@@ -99,7 +113,7 @@ func (d *Daemon) registerAgentTools(s *mcp.Server, class CallerClass) {
 			return agentRefusal(err)
 		}
 		if prior != nil {
-			return &mcp.CallToolResult{Meta: d.runtimeWatchMeta(prior.SessionID)}, agentOutput{Run: prior}, nil
+			return &mcp.CallToolResult{Meta: d.runtimeWatchMeta(*prior)}, agentOutput{Run: prior}, nil
 		}
 		if in.ContinuesRunID != "" {
 			if _, err := d.agentRead(class, in.ContinuesRunID); err != nil {
@@ -117,14 +131,14 @@ func (d *Daemon) registerAgentTools(s *mcp.Server, class CallerClass) {
 		if err != nil {
 			return agentRefusal(err)
 		}
-		return &mcp.CallToolResult{Meta: d.runtimeWatchMeta(run.SessionID)}, agentOutput{Run: &run}, nil
+		return &mcp.CallToolResult{Meta: d.runtimeWatchMeta(run)}, agentOutput{Run: &run}, nil
 	})
 	mcp.AddTool(s, &mcp.Tool{Name: "agent_status", Description: "Explicitly inspect an owned Run. No provider raw records or local paths are returned; do not poll this tool.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}}, func(_ context.Context, _ *mcp.CallToolRequest, in agentIDInput) (*mcp.CallToolResult, agentOutput, error) {
 		run, err := d.agentRead(class, in.RunID)
 		if err != nil {
 			return agentRefusal(err)
 		}
-		return &mcp.CallToolResult{Meta: d.runtimeWatchMeta(run.SessionID)}, agentOutput{Run: &run}, nil
+		return &mcp.CallToolResult{Meta: d.runtimeWatchMeta(run)}, agentOutput{Run: &run}, nil
 	})
 	mcp.AddTool(s, &mcp.Tool{Name: "agent_result", Description: "Read the bounded final output of an owned terminal Run. No raw records or hidden reasoning.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}}, func(_ context.Context, _ *mcp.CallToolRequest, in agentIDInput) (*mcp.CallToolResult, agentOutput, error) {
 		run, err := d.agentRead(class, in.RunID)
@@ -195,8 +209,20 @@ func (d *Daemon) registerAgentTools(s *mcp.Server, class CallerClass) {
 		ticker := time.NewTicker(100 * time.Millisecond)
 		defer ticker.Stop()
 		for {
+			// Full unrelated pages must not postpone timeout/cancellation forever.
+			select {
+			case <-ctx.Done():
+				return nil, out, ctx.Err()
+			case <-timer.C:
+				return nil, out, nil
+			default:
+			}
 			if !d.runtimeWatch.valid(in.SessionID, in.Token) {
 				out.Error = agentError(errors.New("permission_denied: ui_capability_expired"))
+				return &mcp.CallToolResult{IsError: true}, out, nil
+			}
+			if err := d.ownedAgentSession(class, in.SessionID, in.ProjectID); err != nil {
+				out.Error = agentError(err)
 				return &mcp.CallToolResult{IsError: true}, out, nil
 			}
 			events, err := d.cfg.Store.EventsAfter(out.Cursor, 200)

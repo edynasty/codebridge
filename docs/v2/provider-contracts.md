@@ -85,6 +85,20 @@ V1 mapping: the launch code in `internal/agentops/subagent.go` and the `HarnessS
 
 Implementations: OMP, Codex and OpenCode (Phase 3); others later.
 
+### Native intermediate conversation presentation
+
+`agentport.History.ReadSession` reads the existing trusted provider-native store; it does not create a second transcript in Runtime or Journal. A page identifies its provider and native Session. It can span several continuation Runs and MUST NOT be labelled as the exact transcript of one Run.
+
+- Presentation entries retain adapter-supplied role, optional timestamp, tool name/call correlation and status. Absent metadata stays absent; `activity` is presentation metadata, not a new authority or execution event.
+- Durable history entries carry `source = {sequence, index}`: one-based adapter record sequence and zero-based presentation index within that record, assigned before presentation filtering. Identity is `(provider, native Session ID, sequence, index)`, not Runtime Journal `pos` or Run `seq`.
+- Start at cursor zero and pass `NextCursor` unchanged. Cursors count consumed native records, not returned entries. Empty filtered pages can advance; multiple entries can share a sequence. `EOF` describes only that read.
+- JSONL ordering and OpenCode's time/id-ordered offsets are not snapshots. Native rewrites or insertions into earlier ordering invalidate positions/cursors. No cross-provider cursor is meaningful.
+- Unknown kinds and hidden reasoning remain excluded. Raw records, tool arguments and local locators are not exported by this projection. Provider text/tool output can still be sensitive: this contract is not remote authorization, sanitization or permission to expose a native transcript to a model.
+- A future signed-App history reader must resolve an owned Run's durable ProviderSession binding on the server; it must not accept arbitrary client locators or pretend provider-wide history is Run-isolated. This contract adds no Host IPC/MCP endpoint or complete history UI.
+
+Deterministic fixtures exercise OMP JSONL, Codex rollout and OpenCode SQLite adapters, including hidden-record pagination and equal-time ordering. See [delivery/history evidence](evidence/phase3-runtime-delivery-20261016.md).
+
+
 ## 6. ComputerProvider (frozen v1)
 
 Purpose: expose computer targets behind an authoritative input arbiter. On macOS this is the Host IPC `computer` service implemented by CodeBridge.app.

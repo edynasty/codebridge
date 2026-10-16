@@ -437,6 +437,17 @@ Dependency rules:
 - No Manager, SSE relay or public push service is required.
 - The store moves from `~/Library/Caches` to `~/Library/Application Support/CodeBridge/`.
 
+### Completion delivery contract (source implementation, 2026-10-16)
+
+The signed normal App uses read-only `runtime.command completion_events` to recover terminal Run metadata. `notify.post(kind=run)` is only a coalescible wake hint; it is never the durable source or a grant. A new installation starts at the current Journal head without replaying old completions. Reconnect uses the existing Store install identity plus a global cursor; identity/cursor mismatch is explicit failure/reset, not an empty successful page. No new database schema, MCP tool or push service is introduced.
+
+The App atomically retains cursor and at most 100 inbox rows before optional OS submission. Failed retention never acknowledges a page. Inbox/error state remains useful without macOS notification permission; the presenter uses only already-authorized/provisional permission and never prompts at startup. This guarantees retained inbox replay, not exactly-once OS banner delivery: a crash after retention but before submission can omit a banner, and the OS controls presentation. Approvals-only does not start this monitor or add completion controls.
+
+The remote completion client reuses the existing versioned approval resource (new source URI `approval-v4.html`; production and the retained v3 candidate remain unchanged). Successful `agent_start` hidden metadata binds Run/Session/Project and a bounded Session watch token. A visible iframe invokes app-only `events_wait`, never model polling. It filters the exact Run, pauses when hidden, stops on expiry/refusal/transport uncertainty and makes at most one host follow-up attempt per Run per widget lifecycle/retained public state. It never retries protected work, calls `agent_result` automatically, persists a watch token or includes one in the follow-up. Optional host bridge support and real ChatGPT rendering/delivery remain separate **BLOCKED** host acceptance; local browser validation cannot close C-widget.
+
+Provider-native intermediate presentation metadata is defined in [Provider contracts §5](provider-contracts.md#native-intermediate-conversation-presentation); it does not turn Journal metadata into a conversation archive. Source verification and limits: [delivery evidence](evidence/phase3-runtime-delivery-20261016.md).
+
+
 ## 11. Computer
 
 ### 11.1 Components

@@ -66,6 +66,16 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 	out := runtimeCommandOutput{Command: in.Command, OK: true}
 	var err error
 	switch in.Command {
+	case "completion_events":
+		args, perr := completionArgs(in.Args)
+		if perr != nil {
+			return nil, perr
+		}
+		reader, wired := d.cfg.Store.(runtimeCompletionStore)
+		if !wired || d.cfg.NativeFilesOnly {
+			return nil, hostipc.NewError(hostipc.CodeUnsupported, "runtime_completion_unwired", "the durable completion journal is not wired")
+		}
+		out.Detail, err = reader.RuntimeCompletions(ctx, args, d.redactor.redact)
 	case "runs_list":
 		var args runtime.RunsListArgs
 		if perr := hostipc.DecodeParams(in.Args, &args); perr != nil {
@@ -127,6 +137,15 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 		err = errors.New("unsupported runtime command")
 	}
 	if err != nil {
+		if in.Command == "completion_events" {
+			if errors.Is(err, runtime.ErrCompletionStore) {
+				return nil, hostipc.NewError(hostipc.CodeInvalidParams, "runtime_completion_store_mismatch", "the completion cursor belongs to a different store")
+			}
+			if errors.Is(err, runtime.ErrCompletionCursor) {
+				return nil, hostipc.NewError(hostipc.CodeInvalidParams, "runtime_completion_cursor_invalid", "the completion cursor or limit is invalid")
+			}
+			return nil, hostipc.NewError(hostipc.CodeInternal, "runtime_completion_failed", "the durable completion journal could not be read")
+		}
 		if in.Command == "runs_list" || in.Command == "run_inspect" {
 			if errors.Is(err, runtime.ErrInspectorCursor) || errors.Is(err, runtime.ErrNotFound) {
 				return nil, hostipc.NewError(hostipc.CodeInvalidParams, "runtime_inspector_refused", "the Run or pagination cursor is invalid")

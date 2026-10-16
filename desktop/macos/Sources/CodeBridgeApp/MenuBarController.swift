@@ -9,6 +9,26 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let worker = DispatchQueue(label: "com.codebridge.app.worker", qos: .userInitiated)
     private weak var engine: ComputerEngine?
     private var runtimeInspector: RuntimeInspectorController?
+    private var completionMonitor: CompletionMonitor?
+    private var completionInbox: CompletionInboxController?
+    private var completionItem: NSMenuItem?
+
+    func attachCompletionMonitor(_ monitor: CompletionMonitor) {
+        guard !approvalsOnly else { return }
+        completionMonitor = monitor
+        monitor.onChange = { [weak self, weak monitor] in
+            guard let self, let monitor else { return }
+            self.completionInbox?.render()
+            self.completionItem?.title = "Completions: \(monitor.inbox?.events.count ?? 0)" + (monitor.stale ? " (stale)" : "")
+            self.refreshStatusItem()
+        }
+    }
+
+    @objc func showCompletionInbox() {
+        guard !approvalsOnly, let monitor = completionMonitor else { return }
+        if completionInbox == nil { completionInbox = CompletionInboxController(monitor: monitor) }
+        completionInbox?.present()
+    }
 
     var approvalView = ApprovalViewState()
     private weak var approvalsMenu: NSMenu?
@@ -88,6 +108,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     func shutdown() {
+        completionInbox?.close()
         runtimeInspector?.close()
         NSStatusBar.system.removeStatusItem(statusItem)
     }
@@ -123,6 +144,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             return menu
         }
 
+        let completions = NSMenuItem(title: "Completions: not yet loaded", action: #selector(showCompletionInbox), keyEquivalent: "")
+        completions.identifier = NSUserInterfaceItemIdentifier("completion.openInbox")
+        menu.addItem(completions)
+        completionItem = completions
         let credentialsItem = NSMenuItem(title: "Credentials", action: nil, keyEquivalent: "")
         let vaultMenu = NSMenu(title: "Credentials")
         credentialsItem.submenu = vaultMenu
@@ -540,7 +565,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private func refreshStatusItem() {
         let sign = PeerIdentity.signingIdentity(pid: getpid())?.teamIdentifier
         let base = (approvalsOnly ? "CB Approvals Only" : "CB") + (sign == nil ? " (unsigned)" : "")
-        statusItem.button?.title = approvalsUnseen ? base + " •" : base
+        let hasCompletions = !(completionMonitor?.inbox?.events.isEmpty ?? true)
+        statusItem.button?.title = approvalsUnseen || hasCompletions ? base + " •" : base
         var lines: [String] = ["CodeBridge.app pid \(getpid())", approvalsOnly ? "Mode: approvals-only; no Computer host" : "Mode: normal host"]
         if let identity = PeerIdentity.signingIdentity(pid: getpid()) {
             lines.append(identity.description)

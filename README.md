@@ -10,6 +10,8 @@ Run `make test-race` for the full native Go race gate (also configured as a sepa
 Linux CI job; requires a cgo toolchain). Both targets disable real capability and
 credential fixtures; neither signs, installs or deploys. macOS UI changes also
 require `swift test --package-path desktop/macos` and isolated UI verification.
+Widget/client JavaScript changes also require `node --test internal/daemon/*.test.cjs`
+and a local browser smoke; these are not real ChatGPT host acceptance.
 Pinned source security checks: `make vulncheck` and `make staticcheck`.
 The Go module requires Go 1.26.9 or newer; these checks never rebuild or update
 the installed production App/Daemon. Platform-specific findings and acceptance

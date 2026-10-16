@@ -48,8 +48,46 @@
       "type": "object",
       "required": ["command"],
       "properties": {
-        "command": { "type": "string", "enum": ["ping", "status", "project_register", "session_open", "import_v1", "approval_status", "approval_revoke", "runs_list", "run_inspect"] },
+        "command": { "type": "string", "enum": ["ping", "status", "project_register", "session_open", "import_v1", "approval_status", "approval_revoke", "runs_list", "run_inspect", "completion_events"] },
         "args": { "type": "object" }
+      }
+    },
+    "completionEventsArgs": {
+      "type": "object", "additionalProperties": false,
+      "description": "Omitting after_pos bootstraps at the current journal head without old events. Replay requires the exact StoreInstallID. No grant or capability execution.",
+      "dependentRequired": { "after_pos": ["store_id"] },
+      "properties": {
+        "store_id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+        "after_pos": { "type": "integer", "minimum": 0 },
+        "limit": { "type": "integer", "minimum": 0, "maximum": 200, "default": 200, "description": "Omitted or zero selects 200" }
+      }
+    },
+    "completionEvent": {
+      "type": "object", "additionalProperties": false,
+      "required": ["notification_id", "pos", "run_id", "session_id", "project_id", "status", "at"],
+      "description": "Only the first exact runtime terminal lifecycle event matching durable Run status, finish timestamp and identities; later artifact events do not hide it and duplicate claims are withheld. Never task/output/provider payload/token data.",
+      "properties": {
+        "notification_id": { "type": "string", "pattern": "^run:run_[A-Za-z0-9_-]+:[1-9][0-9]*$" },
+        "pos": { "type": "integer", "minimum": 1 },
+        "run_id": { "type": "string", "pattern": "^run_[A-Za-z0-9_-]+$", "maxLength": 256 },
+        "session_id": { "type": "string", "pattern": "^ses_[A-Za-z0-9_-]+$", "maxLength": 256 },
+        "project_id": { "type": "string", "pattern": "^(prj_[A-Za-z0-9_-]+)?$", "maxLength": 256 },
+        "status": { "enum": ["completed", "failed", "cancelled", "timeout", "interrupted"] },
+        "at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "completionEventsDetail": {
+      "type": "object", "additionalProperties": false,
+      "required": ["runtime_view_version", "store_id", "server_time", "head_pos", "next_pos", "has_more", "events"],
+      "description": "Identity, head and events share one read-only DB snapshot. Each global page visits at most 1000 journal rows, including filtered/foreign rows. Canonical terminal lookup may scan earlier rows of selected Run streams through the existing stream/seq index and respects request cancellation. next_pos advances past every visited global page row; has_more means next_pos < head_pos, even when events is empty.",
+      "properties": {
+        "runtime_view_version": { "const": 1 },
+        "store_id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+        "server_time": { "type": "string", "format": "date-time" },
+        "head_pos": { "type": "integer", "minimum": 0 },
+        "next_pos": { "type": "integer", "minimum": 0 },
+        "has_more": { "type": "boolean" },
+        "events": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/completionEvent" } }
       }
     },
     "runsListArgs": {

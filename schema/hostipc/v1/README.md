@@ -120,7 +120,7 @@ Machine-readable table: `methods.json`. Directions:
 | `host.prepare_restart` | app → daemon | app | `-32601 unsupported` (frozen, not faked) |
 | `runtime.health` | app → daemon | app | served only when a runtime store is wired |
 | `runtime.events` | app → daemon | app | served only when a runtime store is wired |
-| `runtime.command` | app → daemon | app | typed setup/import, read-only Run inspector and approval management; runtime capability + live signature recheck |
+| `runtime.command` | app → daemon | app | typed setup/import, read-only Run inspector/completion replay and approval management; runtime capability + live signature recheck |
 | `approval.decision` | app → daemon | app | durable decision; runtime capability + live signature recheck |
 | `computer.state` | app → daemon | app | added in 1.1; store + capability gated (§10) |
 | `computer.describe` | **daemon → app** | app | `-32601 unsupported` (Phase 1 does not issue it) |
@@ -389,4 +389,62 @@ arrays may shorten with their truncated flags. A store/serialization failure is
 `runtime_inspector_failed`; invalid Run/pagination is `runtime_inspector_refused`.
 The UI refreshes/loads more manually, invalidates late responses when switching
 Run, and distinguishes incompatible, stale, loading, failure and empty states.
+
+
+## 13. Native Run completion delivery (additive inside 1.1)
+
+The normal signed App reads `runtime.command` with `command:"completion_events"`.
+This read-only command uses the same role, runtime capability and live signature
+checks as the inspector. It is available only with the durable runtime store,
+never in NativeFilesOnly, and introduces no MCP tool, schema migration, grant,
+execution capability, notification service or parallel journal.
+
+```json
+{"command":"completion_events","args":{}}
+{"command":"completion_events","args":{"store_id":"0123456789abcdef0123456789abcdef","after_pos":42,"limit":200}}
+```
+
+Omitting `after_pos` bootstraps at the current journal head with no historical
+events. Replay requires the exact existing `StoreInstallID`; it must not be
+derived from the socket path or replaced by a new identity. Cursors are integers
+from zero through the snapshot head. Omitted/zero limit selects 200; limits above
+200 or below zero, null/mistyped/unknown arguments and future cursors are refused.
+`runtime_completion_store_mismatch` and `runtime_completion_cursor_invalid` are
+safe `invalid_params` refusals; `runtime_completion_args_invalid` reports malformed
+arguments, `runtime_completion_unwired` is unsupported, and
+`runtime_completion_failed` is an internal read failure. Never treat an error as
+empty successful replay or advance a retained cursor after it.
+
+`completionEventsDetail` returns version 1, exact store identity, server time,
+snapshot `head_pos`, `next_pos`, `has_more` and terminal metadata events. Identity,
+head, journal rows and Run state share one read-only transaction. A global page
+visits at most 1000 journal rows in position order, including unrelated/foreign
+rows, and returns at most 200 completions. Canonical terminal lookup uses the
+existing stream/sequence index and may scan earlier rows of selected Run streams;
+it respects request cancellation. Advance to `next_pos`, including on an empty
+filtered page; continue while `has_more` (`next_pos < head_pos`). Each request has
+its own coherent snapshot, so newer commits can appear on subsequent pages.
+
+Only runtime-origin `run.completed`, `run.failed`, `run.cancelled`, `run.timeout`
+and `run.interrupted` entries matching the durable terminal Run status, finish
+timestamp, session and project are eligible. The first exact matching terminal
+lifecycle claim is canonical: later `artifact.created` entries cannot hide a
+completion, and duplicate terminal claims do not create another completion.
+Identities are bounded safe opaque IDs; `project_id` can legitimately be empty.
+`notification_id` is deterministic `run:<run_id>:<seq>`. No task/title/output,
+provider/native payload, filesystem locator or token is selected from the DB.
+Known-secret identities are withheld rather than emitted under a changed ID.
+
+The daemon advertises `notify` only with a wired completion reader outside
+NativeFilesOnly. Its cancellable bounded Journal tailer captures head before
+accepting peers, so startup does not broadcast historical storms. Existing
+app-only `notify.post` broadcasts carry `kind:"run"`, the deterministic event ID,
+run/session/project/status/time and `journal_pos`, with fixed generic title/body
+and passive urgency. Diagnostics/harness peers are never recipients. These are
+best-effort wake hints, not completion authority or delivery receipts; the App
+must confirm through `completion_events` and own its persisted replay/dedupe.
+No notification permission is granted by this API. Tail read/identity failures
+fail the daemon safely rather than silently rebaselining or progressing stale
+state. Shutdown cancels the tailer, closes IPC to unblock any outbound write,
+and joins the tailer before closing the Store.
 
