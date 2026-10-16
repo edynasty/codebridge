@@ -6,6 +6,8 @@
 
 集成发布准备：精确签名候选 `2a6de829d96b57af61fe7e0a5a6548f4ba7fea18` 已[隔离集成 PASS](evidence/phase3-integrated-release-20261016.md)，包含不启动 Computer host 的 Runtime Only 入口、完整 MCP 对照及 schema6 新旧二进制重开。[后续升级/回滚合同](integrated-release-plan-20261016.md)已完成；生产仍为44a4fd5，部署另行授权。C-widget/真实 Follow-up、Darwin ACL/远程 CI 门槛不豁免。P20仍DRAFT，未启动。
 
+最终发布门禁更新执行身份：`2a6de82` 已复现缓存 v2 资源缺失；签名 `4f0a6c658b6e89520e0338026ec3acc9e3a413c0` 补齐精确 v2/v3 旧址读取，通过[本机受控窗口 GO](evidence/phase3-final-release-gate-20261016.md)。原完整集成证据经源码等价核对后复用；未执行生产/平台/Docker 变更，不豁免独立外部门槛。
+
 下方长状态段是 2026-10-04 历史 checkpoint，不代表上方当前生产状态。
 
 状态：**实现路线 —— Phase 0 BLOCKED（仅外部门槛）；Phase 1 LOCAL E2E PASS（2026-10-04，观察 → 一次无害移动 → 再观察）；Phase 1.5 执行模型基础已实现并已在生产运行（2026-10-04，store v1→v3 迁移、后台浏览器生产冒烟 PASS）；远程工程 READY（2026-10-04：审批集成 LIVE_LOCAL PASS、token 仅经 `_meta` 投递、UI-only 远程决策、tunnel-client v0.0.15 已获取并受监管、RR10 对已暴露动作面关闭（实测发现并修复越屏注入缺陷）、RR12 监控已实现并部署 —— [远程审批证据](evidence/remote-approval-e2e-20261004.json)、[tunnel 就绪](evidence/remote-readiness-20261004.json)、[RR10/RR12](evidence/rr10-rr12-20261004.json)）。** `PHASE_1_REMOTE_E2E` 仍为 **BLOCKED_EXTERNAL_CHATGPT_CREDENTIALS_OR_UI**（无 tunnel 凭证、无已认证 developer-mode 界面）。本地工程 PASS；FUS 环境阻塞；外部 ChatGPT 门槛阻塞。

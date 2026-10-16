@@ -16,6 +16,7 @@ Computer Use 是最高功能优先级，并且它与 files、shell 和 agents �
 
 当前状态：
 
+- [最终集成发布门禁 — 2026-10-16](evidence/phase3-final-release-gate-20261016.md) —— 新签名 `4f0a6c6` 可申请本机受控发布；精确旧 URI 读取修复已证明的 v2 缓存缺失。`2a6de82` 不再作为切换目标。未部署，C-widget 保持 BLOCKED。
 - [集成正式签名候选 — 2026-10-16](evidence/phase3-integrated-release-20261016.md) —— 精确 `2a6de82`，安全 `--runtime-only` 入口，Inspector/历史/完成通知/Follow-up 与安全补丁同构建；隔离签名 PASS，未部署。[生产升级及受限回滚合同](integrated-release-plan-20261016.md)。C-widget 保持 BLOCKED，Darwin ACL 分析与远程 CI 门槛继续 OPEN。
 - [只读原生 Runtime 检查器与本机 CI 门槛 — 2026-10-16](evidence/phase3-runtime-inspector-20261016.md) —— 源码与隔离签名 IPC/AppKit PASS，未部署；展示持久化请求/最终结果和脱敏元数据，不冒充完整原生对话历史。
 - [固定版本安全门槛与源码补丁基线 — 2026-10-16](evidence/phase3-security-gates-20261016.md) —— Go 1.26.9 / x/net 0.60.0，可达 advisory 19→0、精确审查 Secret 例外和全量 race PASS；Darwin ACL API 迁移仍 OPEN。生产二进制未变。
