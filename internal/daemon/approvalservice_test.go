@@ -628,21 +628,40 @@ func TestApprovalWidgetDiscovery(t *testing.T) {
 			}
 		}
 	}
-	resource, err := remote.ReadResource(ctx, &mcp.ReadResourceParams{URI: approvalWidgetURI})
+	listedResources, err := remote.ListResources(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(resource.Contents) != 1 || resource.Contents[0].MIMEType != "text/html;profile=mcp-app" || resource.Contents[0].Text != approvalWidgetHTML {
-		t.Fatal("renderer does not resolve to the embedded MCP App resource")
+	if len(listedResources.Resources) != 1 || listedResources.Resources[0].URI != approvalWidgetURI {
+		t.Fatal("discovery must advertise only the current canonical renderer")
 	}
-	if resource.Contents[0].URI != approvalWidgetURI {
-		t.Fatal("resource readback does not match the advertised cache key")
+	// A host may retain a released descriptor after the daemon is upgraded.
+	// Each exact old address must load the safety-fixed current renderer while
+	// preserving its requested URI; changing the canonical descriptors is not
+	// sufficient, and replaying historical unsafe HTML is not compatible safety.
+	for _, uri := range []string{approvalWidgetURI, "ui://codebridge/approval-v2.html", "ui://codebridge/approval-v3.html"} {
+		resource, err := remote.ReadResource(ctx, &mcp.ReadResourceParams{URI: uri})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(resource.Contents) != 1 || resource.Contents[0].MIMEType != "text/html;profile=mcp-app" || resource.Contents[0].Text != approvalWidgetHTML {
+			t.Fatalf("cached renderer %q did not resolve to the safety-fixed MCP App", uri)
+		}
+		if resource.Contents[0].URI != uri {
+			t.Fatalf("cached renderer %q returned a different resource identity", uri)
+		}
+		wantMeta := `{"ui":{"csp":{"connectDomains":[],"resourceDomains":[]},"prefersBorder":true}}`
+		if string(mustJSON(t, resource.Contents[0].Meta)) != wantMeta {
+			t.Fatalf("cached renderer %q changed the network isolation contract", uri)
+		}
+		if _, err := local.ReadResource(ctx, &mcp.ReadResourceParams{URI: uri}); err == nil {
+			t.Fatalf("local_mcp unexpectedly reads cached renderer %q", uri)
+		}
 	}
-	if _, err := remote.ReadResource(ctx, &mcp.ReadResourceParams{URI: "ui://codebridge/approval.html"}); err == nil {
-		t.Fatal("obsolete unversioned approval resource remains reachable")
-	}
-	if _, err := local.ReadResource(ctx, &mcp.ReadResourceParams{URI: approvalWidgetURI}); err == nil {
-		t.Fatal("local_mcp unexpectedly exposes the remote approval resource")
+	for _, uri := range []string{"ui://codebridge/approval.html", "ui://codebridge/approval-v1.html", "ui://codebridge/approval-v5.html", "ui://codebridge/approval-v2.html?token=untrusted", "ui://other/approval-v2.html"} {
+		if _, err := remote.ReadResource(ctx, &mcp.ReadResourceParams{URI: uri}); err == nil {
+			t.Fatalf("unregistered resource %q unexpectedly resolves", uri)
+		}
 	}
 }
 

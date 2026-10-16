@@ -94,9 +94,11 @@ type approvalsPendingOutput struct {
 	Approvals []ApprovalSummary `json:"approvals"`
 }
 
-// approvalWidgetURI is versioned because hosts cache HTML by resource URI.
-// Bump it whenever the embedded HTML/JS/CSS contract changes; never reuse an
-// old URI for changed bytes in a released candidate.
+// approvalWidgetURI is the canonical cache key for new tool descriptors. Bump
+// it when the embedded HTML contract changes so refreshed hosts fetch new bytes.
+// Released v2/v3 descriptors may remain cached: their exact read addresses below
+// resolve to the current safety-fixed renderer, not the vulnerable historical JS.
+// This cannot evict HTML already cached by a host or prove real-host rendering.
 const approvalWidgetURI = "ui://codebridge/approval-v4.html"
 
 //go:embed approvalwidget.html
@@ -123,20 +125,38 @@ func (d *Daemon) registerApprovalTools(s *mcp.Server) {
 	}
 	// The widget uses only the host bridge for approval and completion callbacks;
 	// no network origin or external resource is granted by its CSP.
-	s.AddResource(&mcp.Resource{
-		URI:      approvalWidgetURI,
-		Name:     "CodeBridge approval",
-		MIMEType: "text/html;profile=mcp-app",
-	}, func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+	readWidget := func(uri string) *mcp.ReadResourceResult {
 		return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{
-			URI:      approvalWidgetURI,
+			URI:      uri,
 			MIMEType: "text/html;profile=mcp-app",
 			Text:     approvalWidgetHTML,
 			Meta: mcp.Meta{"ui": map[string]any{
 				"csp":           map[string]any{"connectDomains": []string{}, "resourceDomains": []string{}},
 				"prefersBorder": true,
 			}},
-		}}}, nil
+		}}}
+	}
+	s.AddResource(&mcp.Resource{
+		URI:      approvalWidgetURI,
+		Name:     "CodeBridge approval",
+		MIMEType: "text/html;profile=mcp-app",
+	}, func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+		return readWidget(approvalWidgetURI), nil
+	})
+	// Read-only compatibility for cached descriptors, not new discovery entries.
+	// Keep exact matching: no URI templates, normalization or caller-selected HTML.
+	s.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method == "resources/read" {
+				if read, ok := req.(*mcp.ReadResourceRequest); ok && read.Params != nil {
+					switch read.Params.URI {
+					case "ui://codebridge/approval-v2.html", "ui://codebridge/approval-v3.html":
+						return readWidget(read.Params.URI), nil
+					}
+				}
+			}
+			return next(ctx, method, req)
+		}
 	})
 	decisionSchema := map[string]any{
 		"type": "object",
