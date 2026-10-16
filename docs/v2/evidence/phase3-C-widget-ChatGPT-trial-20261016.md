@@ -1,6 +1,6 @@
 # C-widget真实ChatGPT临时连接试验（2026-10-16）
 
-状态：**入口预检PASS，等待一次真实ChatGPT调用；C-widget仍OPEN。** 用户已授权本轮独立临时连接和短时HTTPS诊断，不授权生产部署。本文不把工程端预检调用计为真实ChatGPT验收。
+状态：**临时入口工程验证及清理PASS；真实ChatGPT调用未发生，C-widget仍OPEN。** 用户已授权本轮独立临时连接和短时HTTPS诊断，不授权生产部署。唯一外部阻塞是缺少可控制的已登录ChatGPT会话。已主动关闭本轮入口，不再等待或自动续期；不把工程端预检调用计为真实ChatGPT验收。
 
 ## 精确隔离边界
 
@@ -32,7 +32,7 @@
 
 TLS-preflight.json、public-MCP-preflight.json保存证书/合同证据；新入口guard与独立到期烟测见new-ingress-smoke.json。服务日志不记录请求头或完整URL，记录MCP方法、关联ID和固定阶段。预检工具调用基线为**1**；之后真实ChatGPT预期只增加**1**次。工具调用成功本身不等于Widget渲染。
 
-## 唯一用户操作节点
+## 已备妥的单次操作（本轮未执行）
 
 在ChatGPT Web插件管理页创建/安装上述临时名称的自定义MCP连接，使用操作消息中的完整URL，Authentication选择No authentication。不要选择或编辑原CodeBridge Native Files。
 
@@ -44,14 +44,45 @@ TLS-preflight.json、public-MCP-preflight.json保存证书/合同证据；新入
 
 服务端可观察请求和资源读取；真实iframe/Bridge表现必须来自该ChatGPT会话。结果到达后按[已批准的分层判定](phase3-C-widget-native-host-probe-20261016.md)收口，不将预检当真实宿主PASS。到期前未获得有效宿主证据则停止本轮并如实记录。
 
-## 清理合同（待真实操作或到期执行）
+## 实际清理结果
 
-入口与probe由租期独立结束；必要时提前创建证据根STOP文件。随后确认两个进程、独立端口和公网原URL不可服务，再bootout本轮临时launchd job。保留脱敏证据，清理不再需要的短期访问配置与运行资源。
+2026-10-16 12:26:10 +08:00确认账户控制不可用后，主动提交本轮STOP，不等待12:44到期。宿主supervisor于12:26:16.808598记录STOPPED；独立退出观察器于12:26:17.672310完成核验：本地端口关闭，原公开URL返回HTTP530且不再提供MCP。PID22234/22259/22265均不存在，临时launchd job查询返回不存在。没有为清理发送强制终止，也未控制任何生产进程。
 
-若用户创建了临时ChatGPT连接，由用户删除`CodeBridge UI Probe (temporary 121040)`，不删除原应用。未创建连接时不能报告已删除。没有常驻自启动、公开持久应用或生产配置迁移。
+lease.json与STOP已删除，public-state.json中的完整地址已脱敏。临时cloudflared二进制/下载包、依赖软链接（不删除原依赖目标）、已卸载的临时plist及空HOME已移除；保留源夹具、散列、最小日志与截图作为受限证据，不是可访问运行服务。ChatGPT测试浏览器页已关闭。本Agent没有创建账户端临时应用，故没有可声称已删除的App ID；若用户曾另行创建同名临时连接，只删除该临时连接，勿动生产应用。
 
 ## 生产与候选保护
 
 入口准备后只读核对：生产版本44a4fd5、PID52761；Approval5/Grant0，Run/BrowserSession/ComputerSession/ProviderSession均0。原B摘要及8ea14cf候选manifest不变。没有重启生产Daemon/Tunnel/App、修改Docker、恢复Files权限或创建生产审批。
 
-真实ChatGPT结果、故障边界与最终清理状态待本轮唯一真实操作后补充；当前不能写PASS或提前给出生产部署结论。
+## 自主续办：实际控制能力与地址核实
+
+12:25:54通过原完整URL只读tools/list返回HTTP200，工具精确为widget_probe，证明当时入口仍有效。用户报告此前收到的MCP地址为空；本机配置确有完整非空地址，无法观察用户端呈现环节，故只能记录“用户端未取得地址，呈现/传递原因未确定”，不能据此判定MCP或Tunnel缺陷。不为补发一个即将废弃的地址继续开放入口。
+
+本轮实际检查三条浏览器路径：managed tabs初始为空；relay报扩展从未连接；Tern报无可接管页面。另打开独立managed Chromium访问ChatGPT，真实页面显示Log in和Sign up for free，截图ChatGPT-unauthenticated.webp已受限保存，随后释放页面。没有读取cookie、导入登录态、安装扩展、绕过认证或变更账户。已有临时应用创建/调用授权不等于已经取得用户登录态，阻塞是技术控制通道而非再次索要普通操作批准。
+
+## 最终证据链与故障边界
+
+| 阶段 | 实际结果 | 证明边界 |
+|---|---|---|
+| 临时公网MCP/TLS | PASS；原预检initialize/list/read/call全部成功；续办只增加tools/list | HTTPS和服务合同可用，不是ChatGPT调用 |
+| 请求计数 | tools/call=1、resource-read=1、tool-result=1；均对应工程预检 | 新增实际ChatGPT工具调用0，不能虚构iframe/Bridge结果 |
+| 官方独立basic-host | 复用既有2.0.3实际iframe及Bridge全阶段PASS | 不替代ChatGPT宿主 |
+| ChatGPT账户控制 | relay未接入、无Tern页面、managed浏览器未登录 | 本轮止于认证会话/控制入口，未进入真实Widget渲染链 |
+| 原生产未挂载根因 | 尚不能唯一归因于路由、结果转交、资源、iframe或Bridge | 不把本轮账户阻塞当作原始Widget根因 |
+| 临时环境清理 | PASS_TEMPORARY_ENTRY_CLOSED | 公网530、loopback关闭、进程/job消失；DNS/Cloudflare错误页存在不等于仍有MCP服务 |
+
+核心证据：continuation-entry-check.json、ChatGPT-access-check.json、probe/trace.jsonl、automatic-cleanup-result.json、final-result.json与登录页截图。它们位于上述0700受限目录；文本证据0600，不在Git保存可用连接地址、凭据或全站HAR。
+
+## 安全复审与候选裁决
+
+复核实际server.mjs/lease.py及清理记录：只注册widget_probe和固定HTML资源；成功结果无审批Token/_meta；工具/资源/路径/方法均受限；只监听loopback；cloudflared只转发该端口，子进程使用显式最小环境，不读取用户配置；两层deadline与宿主STOP不依赖模型继续在线。无产品代码变更、生产工具扩容或新增信任边界。URL能力凭据并非OAuth，不能将本次短期无敏感探针的保护方式推广为生产认证方案。Quick Tunnel不支持SSE，本轮使用已验证的JSON Streamable HTTP；没有证据表明该差异造成ChatGPT挂载故障。
+
+最终只读保护核验：既有Daemon52761/Tunnel52794/ApprovalsOnly53860仍在原父子关系；schema_version表MAX(version)=6（PRAGMA user_version=0不是应用schema版本）；Approval5/Grant0、Run/BrowserSession/ComputerSession/ProviderSession全0。原B摘要仍f7bcd9056cf94ecac9e5968b31722d05f81a62dbb717c3cd76115ec1e73d4068；8ea14cf候选manifest仍b993612a5f0f10d3ca5848a4742bd8c0852710dec7e88c2d0026763c92e9060b。未操作Docker、生产Files、旧D-R归档或共享凭据；本轮不把这些保护检查夸大为重跑完整生产验收。
+
+8ea14cf仍是已通过隔离签名验收的独立安全修复候选，未部署。现无依据调整原App连接、缓存、IsError、HTML或Bridge；也无依据宣称它已修复ChatGPT原始挂载。作为安全补丁可另行提交既有受控发布方案，但不能以排障为由盲目部署，也不能称最终C-widget集成候选已通过宿主验收。
+
+## 唯一外部依赖及下一步
+
+本轮工程收口完成，真实宿主验收明确BLOCKED，C-widget OPEN；无运行中的诊断环境、自动续期或等待用户在线的后台任务。没有新证据要求修改生产或再次开展审批实验。
+
+未来只需选择一种账户可达方式：用户在自己已登录的ChatGPT中完成一次临时连接安装/选择/调用；或先使已授权浏览器relay连接到专用ChatGPT测试页，让Agent完成同一轮操作。无需提供密码、cookie、审批Token或再次查看生产Schema。控制通道具备后，才重新建立有限租期入口并一次性交付当轮完整URL、截止时间和上述唯一指令；当前旧URL已关闭，不再用于安装。本轮没有自动重新开放入口或重试探针。真实结果仍按官方宿主文档的阶段判别表处理；如只有exec包装而无iframe/Bridge证据，仍不宣称渲染PASS。

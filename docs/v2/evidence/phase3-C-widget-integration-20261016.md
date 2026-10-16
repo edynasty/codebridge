@@ -195,3 +195,9 @@
 [官方宿主验证与待批准方案](phase3-C-widget-native-host-probe-20261016.md)已完成：锁定官方ext-apps/basic-host 2.0.3，根构建及宿主构建均通过；真正浏览器、官方AppBridge和单工具确定性成功探针完成resources/read、sandbox/内层iframe、ui/initialize、initialized、tool-input/result，并显示WIDGET_PROBE_OK。无window.openai时标准桥仍工作。这不是setContent smoke、生产审批或真实ChatGPT PASS。
 
 不能安全复用原连接来承载探针：添加工具、改生产upstream或改App目标都会违反本轮边界。下一步只提出一次临时独立ChatGPT连接及短时HTTPS入口授权方案；尚未创建或公开暴露。现有App、Tunnel、生产32/29边界与8ea14cf候选均保留。当前确切已知阻塞是缺少真实ChatGPT的UI挂载链观察，无法在入口/结果转交/资源/iframe/Bridge中唯一归因；不为猜测而部署安全候选。
+
+## 13. 已授权临时试验与自主收口
+
+后续授权已执行到可安全完成的边界，详见[临时ChatGPT试验最终记录](phase3-C-widget-ChatGPT-trial-20261016.md)。独立HTTPS入口的TLS、发现、资源及一次工程预检成功；实际检查确认relay未连接、无Tern页面、managed ChatGPT未登录，无法代替用户接入真实账户。未创建临时账户应用、未发生真实ChatGPT工具调用；没有通过重试、提示词或生产审批制造证据。
+
+临时入口已于12:26:16 +08:00主动关闭，公网530、本地端口关闭、进程和launchd job消失；运行资源清理完成，受限日志保留。无需让公开服务等待用户在线。当前外部阻塞唯一是可控制的已登录ChatGPT会话；原未挂载问题在结果到iframe/Bridge的具体故障层级仍未确定。C-widget OPEN，8ea14cf签名候选保留且不部署，C-core/D-R既有PASS不变。没有新证据要求改应用身份、缓存或CodeBridge协议。
