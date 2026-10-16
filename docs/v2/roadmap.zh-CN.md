@@ -2,11 +2,11 @@
 
 当前执行状态（2026-10-16）：生产 A/B、C-core 工程及生产 PASS，D-R 五文件可逆退役 PASS。C-widget 为 **BLOCKED**，真实宿主测试仅在用户明确准备好后恢复（[试验收口](evidence/phase3-C-widget-ChatGPT-trial-20261016.md)）；这不是项目级冻结。Phase 3 后端交付以 [Run Core 验收](evidence/phase3-run-core-result.md)为据同步下方历史未勾选项，不重跑已通过验收。P20 真实浏览器资格、Phase 2 媒体及真实人类授权保留独立门槛。源码推进不构成生产部署批准。
 
-自主源码进展：[原生只读检查器 + CI-001/003](evidence/phase3-runtime-inspector-20261016.md)、[完成通知/客户端 Follow-up](evidence/phase3-runtime-delivery-20261016.md)和[可信原生历史读取/展示](evidence/phase3-native-history-20261016.md)均已源码/隔离工程 PASS，未部署、未冒充真实宿主验收。[CI-002/源码安全补丁](evidence/phase3-security-gates-20261016.md)可达 advisory 19→0、精确 Secret scan 反证 PASS；Darwin ACL API 迁移与远程 CI 强制门槛仍 OPEN。原生 source EOF 不代表完整对话覆盖。
+原生检查器、完成通知/Follow-up、可信原生历史及安全基线已有源码/隔离工程验收，现集成到下文已部署签名版本。真实宿主、OS banner与远程CI保持独立验收，原生source EOF不证明完整对话覆盖。
 
-集成发布准备：精确签名候选 `2a6de829d96b57af61fe7e0a5a6548f4ba7fea18` 已[隔离集成 PASS](evidence/phase3-integrated-release-20261016.md)，包含不启动 Computer host 的 Runtime Only 入口、完整 MCP 对照及 schema6 新旧二进制重开。[后续升级/回滚合同](integrated-release-plan-20261016.md)已完成；生产仍为44a4fd5，部署另行授权。C-widget/真实 Follow-up、Darwin ACL/远程 CI 门槛不豁免。P20仍DRAFT，未启动。
+集成生产升级 **PASS**：精确签名`4f0a6c658b6e89520e0338026ec3acc9e3a413c0`已安装；实际Runtime Only检查器/收件箱、schema6、MCP32/29及v2/v3/v4读取通过（[生产证据](evidence/phase3-integrated-production-20261016.md)）。验收Daemon/Tunnel/App为10019/10022/10185，Files两类false。原B/Tunnel、Docker、D-R保留，未回滚；[受限恢复合同](integrated-release-plan-20261016.md)继续有效。C-widget/真实Follow-up、Darwin ACL/远程CI、OS banner及真人观察不豁免；P20仍DRAFT。
 
-最终发布门禁更新执行身份：`2a6de82` 已复现缓存 v2 资源缺失；签名 `4f0a6c658b6e89520e0338026ec3acc9e3a413c0` 补齐精确 v2/v3 旧址读取，通过[本机受控窗口 GO](evidence/phase3-final-release-gate-20261016.md)。原完整集成证据经源码等价核对后复用；未执行生产/平台/Docker 变更，不豁免独立外部门槛。
+发布历史：`2a6de82`隔离通过后发现缓存v2读取失败；`4f0a6c6`补齐精确v2/v3兼容，经[最终门禁](evidence/phase3-final-release-gate-20261016.md)后另获本次生产授权。原回归按源码等价证据复用，不冒充外部门槛PASS。
 
 下方长状态段是 2026-10-04 历史 checkpoint，不代表上方当前生产状态。
 
@@ -233,9 +233,9 @@ Phase 1 退出评审：对照第一方 ChatGPT Computer Use 重新检查定位�
 - [x] 按 provider 设置 autonomy 模式；`agent.start` 按 autonomy 上限授予。
 - [x] `agent_start`、`agent_status`、`agent_result`、`agent_cancel`、`runs_list`；UI-only 的 `events_wait` 后端。
 - [ ] 浏览器 executor 切片（[P20](reviews/2026-10-05-fast-execution-architecture.zh-CN.md)，DRAFT）：ModelPolicy 的 role 表（role → provider / model / autonomy）与 Run 启动时应用的 role grant 上限；标准 `browser_executor` role —— 有界浏览器子任务、调用方指名的 (profile, site) grant 与凭证 grant、无记忆、wall-clock 上限；默认绑定 DeepSeek v4.1 Flash、thinking off（配置）；在 B15.5 形态上分别使用与不使用它进行 benchmark。只依赖 Phase 1.6 与上面的 run 核心 —— 不依赖 Phase 2 或 Phase 4 的 run 树 —— 因此可以在 Phase 2 完成之前落地。
-- [x] 完成投递源码与隔离工程验收：签名 App 完成收件箱/游标重放/可选已授权 OS 通知；可见 Widget 有界 `events_wait` + 单次 Follow-up。未部署；真实 ChatGPT 宿主/Follow-up 与 OS banner 实显分别保留外部门槛，不因此关闭 C-widget（[证据](evidence/phase3-runtime-delivery-20261016.md)）。
-- [x] CodeBridge.app 只读 Runtime 检查器：Conversation（持久化请求/最终结果）、Activity、Artifacts 元数据、Computer 元数据和保留的脱敏 Raw 元数据；仅签名 App IPC 与隔离真实原生 UI PASS（[证据](evidence/phase3-runtime-inspector-20261016.md)）。源码已实现，未部署生产。
-- [x] 可信原生中间历史读取与 Inspector 展示：签名 App Run-bound 查询、ProviderSession 投影、原生 role/time/tool correlation/status、有界 revision-fenced 分页，明确 partial/unavailable/stale。OMP/Codex/OpenCode 源码及隔离签名 IPC/AppKit PASS，未部署（[证据](evidence/phase3-native-history-20261016.md)）；不保证全部原生记录或精确单 Run transcript，排除隐藏推理。
+- [x] 完成投递工程PASS并随`4f0a6c6`部署，实际生产空收件箱通过；retention/cursor replay保留隔离证据。真实ChatGPT events_wait/Follow-up与OS banner仍独立OPEN（[工程](evidence/phase3-runtime-delivery-20261016.md)、[生产](evidence/phase3-integrated-production-20261016.md)）。
+- [x] 只读Runtime检查器：签名App IPC/隔离UI PASS；随`4f0a6c6`部署，真实生产菜单及成功空Run快照通过。Conversation/Activity/Artifacts/Computer/Raw均为本机持久化数据检查，不执行能力（[工程](evidence/phase3-runtime-inspector-20261016.md)）。
+- [x] 可信原生历史已部署、实际Inspector控件可达；生产无Run，有数据的OMP/Codex/OpenCode分页仍依据隔离签名IPC/AppKit证据，不伪造生产历史。ProviderSession投影有界、revision-fenced，明确partial/unavailable/stale，不保证完整或精确单Run，排除隐藏推理（[证据](evidence/phase3-native-history-20261016.md)）。
   - [x] 上轮原生数据合同/adapter 投影已由可信只读 reader/UI 接入，不新增 Runtime transcript store 或远程历史端点（[合同](provider-contracts.md#native-intermediate-conversation-presentation)）。
 - [x] 本机 Raw 事件保留上限（7天、4096条、16 MiB；不保存隐藏推理）。
 - [x] 一次性只读导入 V1 的 `runs.db`，不导入权限和进程所有权。

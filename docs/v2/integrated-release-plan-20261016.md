@@ -1,6 +1,6 @@
 # Integrated signed release: future upgrade and rollback contract — 2026-10-16
 
-**PLAN ONLY — no production authorization or action.** This document permits neither deployment nor production probes. Production remains `44a4fd568cd0ef524fee467b64d22794cae0b4b6`; C-core/D-R dispositions are unchanged. C-widget remains **BLOCKED / real-host experiments frozen**. P20 remains DRAFT, architecture-only, with no implementation authorized here.
+**Preparation contract, subsequently executed under separate explicit user authorization.** The original preparation work did not authorize deployment. Exact production `4f0a6c658b6e89520e0338026ec3acc9e3a413c0` is now installed with Runtime Only and [production acceptance PASS](evidence/phase3-integrated-production-20261016.md); no rollback triggered. The sequence/conditional recovery requirements below remain binding, not blanket permission for another maintenance window. C-core/D-R dispositions remain; C-widget is BLOCKED/FROZEN and P20 remains architecture-only DRAFT.
 
 ## 1. Release identity and scope
 

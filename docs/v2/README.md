@@ -16,6 +16,7 @@ Computer Use is the highest interactive feature priority, and it ships through t
 
 Current state:
 
+- [Integrated production upgrade — 2026-10-16](evidence/phase3-integrated-production-20261016.md) — exact signed `4f0a6c6` deployed PASS; actual Runtime Only Inspector/inbox, schema6, MCP32/29, v2/v3/v4 and exclusive original Tunnel verified. Files false, Docker/D-R preserved, no rollback. Preparation entries below describe historical runs, not current deployment state; independent external gates remain.
 - [Final release gate — 2026-10-16](evidence/phase3-final-release-gate-20261016.md) — new signed `4f0a6c6` GO for a separately approved local maintenance window; fixes proven cached-v2 resource failure via exact backward reads. `2a6de82` is no longer the rollout target. No deployment; C-widget remains BLOCKED.
 - [Integrated signed release candidate — 2026-10-16](evidence/phase3-integrated-release-20261016.md) — exact `2a6de82`, safe `--runtime-only` entry, Inspector/history/completion/Follow-up and security patches together; isolated signed PASS, not deployed. [Upgrade and guarded rollback contract](integrated-release-plan-20261016.md). C-widget stays BLOCKED; native ACL analysis and remote CI gates remain OPEN.
 - [Read-only native Runtime inspector and local CI gates — 2026-10-16](evidence/phase3-runtime-inspector-20261016.md) — source and isolated signed IPC/AppKit PASS, not deployed; persisted request/final result and sanitized metadata, not full native conversation history.
