@@ -77,3 +77,32 @@
 - Swift/AppKit及后端未改，复用44a4fd5既有140项Swift及真实签名IPC/UI工程证据，不重复其真人步骤。
 - 只读生产Oracle：Daemon52761/Tunnel52794/ApprovalsOnly53860，schema6、版本44a4fd5、MCP32/29、Grant0、审批5条；runs/browser_sessions/computer_sessions/provider_sessions/host_instances均0。B.plist摘要仍f7bcd9056cf94ecac9e5968b31722d05f81a62dbb717c3cd76115ec1e73d4068。七容器均running，五个已配置健康检查者healthy；D-R受限归档仍存在。
 - 新增永久回归仅Node内置测试文件；临时测试driver不进入生产，未增加自动批准开关。候选签名及启动验证在精确源码提交之后独立记录，生产不会自动升级。
+
+## 9. 正式签名候选验收
+
+**PASS_ISOLATED_SIGNED_CANDIDATE_NOT_DEPLOYED**。源码提交`8ea14cfba0fdc8404ed12370a02ca95d03767080`，与构建号及Daemon运行版本精确一致。目录：`desktop/macos/build/production-release-widget-lifecycle-8ea14cf-20261016/`。manifest SHA-256：`b993612a5f0f10d3ca5848a4742bd8c0852710dec7e88c2d0026763c92e9060b`。
+
+| 发行物 | 可执行文件SHA-256 | CDHash | Secure timestamp（本机时间） |
+|---|---|---|---|
+| App | dc50ed6123b1930ac5b962e527210e725b299881f9bb10cae1506d3de447b2b0 | 6c68caa55fd1e7e8a67dbb102058b4e9f7778960 | 2026-10-16 11:09:52 |
+| Probe | 37ea19781ebfb0d79532a774ba8bbb53551340c69dde4ab7abe4b526b5a30cc7 | 9d75d0ea350f83532821f35fc5a3d76e58a801df | 2026-10-16 11:09:50 |
+| DaemonPayload及外置同字节codebridged | 534323da675ad98e4b350611b47fc8197f3fcaa6851457a3f99c34bcd33dca06 | 03f4a454d9d2754e1e1444cbec75c246132f4b33 | 2026-10-16 11:09:51 |
+
+均Apple Development、Team HXAV5ALQQG、hardened runtime，严格deep签名与指定Identifier/Apple anchor/Team requirement通过；不是Developer ID或公证发布。manifest附完整Bundle文件摘要。没有重签当前生产发行物。
+
+- 签名Daemon经独立临时launchd执行现有unified-smoke：19项PASS、4个外部gate明确BLOCKED（该命令本身不验证真实App/Browser/ChatGPT），所有私有资源已清理。
+- 另外独立运行签名候选，真实MCP32/29、九入口v3、三个app-only无renderer、resources/read真实字节/MIME均通过；将URI还原为v2后全部远程描述符与当前生产逐项相等，本地完整描述符相等。HTML SHA：`d009d9be6d11c2e0166a90229b444d91953564fce47cee590f8338d959418d3b`。
+- 新隔离schema6、integrity=ok、FK=0、Approval/Grant/Run/Browser/Computer/Provider全0。
+- 另行通过签名App的现有`--runtime-health`/`--runtime-command ping`连接独立临时launchd的**物理外置**签名Daemon，真实双向签名Host IPC及Runtime通过，TCC screen/AX/listen全false、safe=true、host reporting=false。只运行早期CLI分支，没有普通App/审批UI/ComputerEngine。
+- 验收夹具最初误用Bundle内DaemonPayload，签名App正确以“非物理外置Daemon”拒绝；改用完全同字节的外置候选后通过。没有改弱peer guard、没有重新签名。最初一次codesign读取器遗漏literal requirement前缀亦已在读取器更正，不涉及产品修改。
+- 隔离进程、临时launchd job、数据库与浏览器页均已清理；候选、脱敏证据与D-R归档保留。
+
+## 10. 后续生产与恢复合同（仅计划，未执行）
+
+候选修复的是UI误导/重复提交，不是已证实的ChatGPT未挂载根因；没有理由为它自动部署或反复刷新。当前生产仍稳定，保留现状是安全默认。
+
+若单独批准部署精确8ea14cf候选，复用44a4fd5既有受控发布/恢复流程：重新核对空闲、pending/Once、原B摘要与唯一Tunnel、候选manifest/签名及44a4fd5恢复件；保持schema6/数据和共享key/YAML/Tunnel；停现主及App后受控交换App/Probe/外置Daemon，原B启动；严格确认版本/MCP32/29/资源v3/Runtime/TCC与Docker正常。禁止Installer、数据库初始化、旧NativeFiles恢复或D-R归档改动。内存Files授权随重启失效且不自动恢复。
+
+失败时先终止候选可能产生的未消费Once，保留脱敏事故证据，停候选及Tunnel、确认排他，再恢复44a4fd5原签名发行物与原B；不回滚schema、不恢复v3、不自动还原内存授权。候选与回滚版本的后端生命周期合同相同，但仍需独立查Grant/Journal，不能因为源码后端未变而跳过授权核对。
+
+平台元数据更新只能在已批准候选上线后针对原App进行一次；此前先取零调用平台只读证据。没有新原生宿主路径证据前，不重复E1、functions.exec或生产审批。最终C-widget仍OPEN，签名候选PASS不改变这一点。
