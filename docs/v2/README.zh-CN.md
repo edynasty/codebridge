@@ -16,9 +16,10 @@ Computer Use 是最高功能优先级，并且它与 files、shell 和 agents �
 
 当前状态：
 
+- [集成正式签名候选 — 2026-10-16](evidence/phase3-integrated-release-20261016.md) —— 精确 `2a6de82`，安全 `--runtime-only` 入口，Inspector/历史/完成通知/Follow-up 与安全补丁同构建；隔离签名 PASS，未部署。[生产升级及受限回滚合同](integrated-release-plan-20261016.md)。C-widget 保持 BLOCKED，Darwin ACL 分析与远程 CI 门槛继续 OPEN。
 - [只读原生 Runtime 检查器与本机 CI 门槛 — 2026-10-16](evidence/phase3-runtime-inspector-20261016.md) —— 源码与隔离签名 IPC/AppKit PASS，未部署；展示持久化请求/最终结果和脱敏元数据，不冒充完整原生对话历史。
 - [固定版本安全门槛与源码补丁基线 — 2026-10-16](evidence/phase3-security-gates-20261016.md) —— Go 1.26.9 / x/net 0.60.0，可达 advisory 19→0、精确审查 Secret 例外和全量 race PASS；Darwin ACL API 迁移仍 OPEN。生产二进制未变。
-- [本机完成通知、客户端 Follow-up 与中间对话合同 — 2026-10-16](evidence/phase3-runtime-delivery-20261016.md) —— 源码/隔离签名 IPC/AppKit 与本地浏览器 PASS，未部署；不新增 MCP 工具，真实宿主继续 BLOCKED，完整原生历史 UI 仍 OPEN。
+- [本机完成通知、客户端 Follow-up 与中间对话合同 — 2026-10-16](evidence/phase3-runtime-delivery-20261016.md) —— 源码/隔离签名 IPC/AppKit 与本地浏览器 PASS，未部署；不新增 MCP 工具，真实宿主继续 BLOCKED。其中历史 reader/UI 的原 OPEN 状态已由下方可信读取证据取代，不保证完整原生内容覆盖。
 - [可信原生历史读取与 Runtime Inspector — 2026-10-16](evidence/phase3-native-history-20261016.md) —— Run-bound 签名 IPC、source revision 游标、原生角色/工具关联和明确 partial/unavailable；三种真实 adapter + 隔离签名 AppKit PASS，未执行 Provider、未部署生产。
 - [C-core 工程收口](evidence/phase3-C-core-engineering-closeout-20261015.md) —— approvals-only、生命周期、审计与独立真人授权观察。
 - [D-R 可逆退役](evidence/phase3-production-D-R-20261016.md) —— 五文件归档，共享凭证/YAML 与生产身份保留。
