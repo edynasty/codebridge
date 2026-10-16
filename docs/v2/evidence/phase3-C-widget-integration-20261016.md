@@ -180,6 +180,8 @@
 
 ### 11.6 下一步裁决与唯一最小用户操作
 
+**后续口径更新：**用户已要求停止反复查看插件详情/Schema；本节页面请求仅保留为历史，不再作为下一步。已完成官方basic-host与无权限成功探针，见[最终宿主验证方案](phase3-C-widget-native-host-probe-20261016.md)。当前唯一待批准动作是独立临时测试连接的一次真实ChatGPT成功Widget实验，不改变现有连接。
+
 不部署8ea14cf、不刷新、不重建、不改变IsError、不创建生产审批。保留现有候选manifest摘要不变。服务端合同与ask线级输出证据可关闭；真实ChatGPT渲染继续OPEN。
 
 **仅一次只读页面操作：**在当前真实ChatGPT客户端打开现有CodeBridge Native Files的详情，展开browser_start的工具定义/Schema详情，返回该页脱敏截图或其可导出的descriptor，以及当前客户端/模式名称。重点是页面实际是否展示renderer metadata与原生UI预览/调试入口；若页面不展示，明确“未展示”即可，不需要找不存在的按钮。不要调用工具、刷新、重新连接或导出HAR。此证据用于区分“平台缓存定义问题”和“调用路径/宿主问题”；不把截图当成Widget PASS。
@@ -187,3 +189,9 @@
 若仍无法观察平台缓存或原生宿主路径，则明确保持外部证据缺口，而非再做E1/提示词强制绕过exec。只有拿到可辨别的新宿主路径后才设计一次额外授权的真实调用；生产审批与真人决定不属于此次零调用页面请求。
 
 最终生产只读核对：仍44a4fd5、PID52761；审批5条且全expired，Grant0、Run/BrowserSession/ComputerSession/ProviderSession全0，原B摘要不变。没有新生产请求/重启/授权或源码修改，C-core和D-R不变，C-widget继续OPEN。
+
+## 12. 官方独立宿主探针收口
+
+[官方宿主验证与待批准方案](phase3-C-widget-native-host-probe-20261016.md)已完成：锁定官方ext-apps/basic-host 2.0.3，根构建及宿主构建均通过；真正浏览器、官方AppBridge和单工具确定性成功探针完成resources/read、sandbox/内层iframe、ui/initialize、initialized、tool-input/result，并显示WIDGET_PROBE_OK。无window.openai时标准桥仍工作。这不是setContent smoke、生产审批或真实ChatGPT PASS。
+
+不能安全复用原连接来承载探针：添加工具、改生产upstream或改App目标都会违反本轮边界。下一步只提出一次临时独立ChatGPT连接及短时HTTPS入口授权方案；尚未创建或公开暴露。现有App、Tunnel、生产32/29边界与8ea14cf候选均保留。当前确切已知阻塞是缺少真实ChatGPT的UI挂载链观察，无法在入口/结果转交/资源/iframe/Bridge中唯一归因；不为猜测而部署安全候选。
