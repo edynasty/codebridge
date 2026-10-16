@@ -47,6 +47,30 @@ Widget客户端每个Approval在同一iframe内只提交一次；宿主globals�
 - 模式必须在 UI 标题明确显示。若普通 App 已运行，LaunchServices 的 `open --args` 不能被假定能切换其模式；应报告当前模式并要求受控窗口切换，不启动第二个互相争用的 host，不擅自退出旧 App。
 - 不新增 login item/LaunchAgent/长驻监控框架。可用性依靠明确的 App 启动入口、启动/菜单打开时刷新和手动 Refresh；不承诺自动弹窗。需要自动启动时另行授权，不暗中配置。
 
+### 同签名 App 的 Runtime Only 入口（候选实现，未部署）
+
+`--runtime-only` 是独立、显式启动模式，不扩大 `--approvals-only` 合同。三种模式使用同一 App/签名/现有 IPC；flag 不构成认证边界：
+
+| 启动参数 | 审批 UI | 只读 Runtime Inspector / Runtime status | Completion inbox / monitor | Computer / 凭证 / Installer / probes |
+|---|---|---|---|---|
+| 无模式 flag | 保留 | 保留 | 保留 | 保留原普通模式行为 |
+| `--approvals-only` | 保留 | 无 | 无，不创建 monitor | 无 |
+| `--runtime-only` | 保留 | 有 | 有 | 无 |
+
+- `AppLaunchMode` 在任何普通 delegate、ComputerEngine、observer、tap 或 reporter 构造前解析；两个受限模式均走 `RestrictedAppDelegate`。Runtime Only 只增加既有只读 Inspector 与 CompletionMonitor，不创建新服务、不注册 Computer handlers、不上报 Host 状态，退出仅停止 completion feed/计时器并关闭自己的窗口/菜单。
+- 受限模式只能搭配自身 flag 和 LaunchServices 的 `-psn_*` 参数；与另一模式、脚本化 runtime CLI、probe、permission、output、未知参数混用均 exit 2，不能落回普通 host。普通及既有 CLI 行为不变。
+- 菜单/状态项明确显示 **Runtime Only (no Computer host)**；只列 Approvals、Completions、Runtime status、只读 Inspector 和 Quit。不显示 Computer、Credentials、Installer、handshake diagnostics 或权限 probe。
+- CompletionMonitor 仍沿用只读签名连接和 socket/store-bound replay；不请求通知权限，无 OS 通知权限仍可读 inbox。默认 inbox 位于 `HostIPCPaths.applicationSupportDirectory`，与 socket 使用相同 HOME 解析并保留 socket hash 隔离。已有普通 HOME 下路径不变。
+- 不自动切模式、不退出另一个实例、不新增 login item/LaunchAgent。已有同 bundle identity 实例时直接启动返回 exit 2；LaunchServices reopen 仅提示当前模式及先显式退出，绝不当作切换成功。
+
+父级最终签名 UI 烟测应记录（本实现切片未执行 build/tests/App 启动）：
+
+1. 在获准的隔离环境中核对同一正式签名 App 与 daemon，记录精确版本、签名、HOME/socket/inbox 路径；生产实例存在时最终 App 入口应按现有互斥合同拒绝，不退出生产 App 来制造条件。
+2. 经明确退出隔离的旧实例后，以 `CodeBridge --runtime-only` 启动一个实例；核对状态项/菜单/reopen 文案，Approvals、只读 Inspector 与 Completions 可用，所有保护面不存在。
+3. 从隔离数据核对 Inspector 的 Run/Session、Journal/native-history 显式状态；完成事件到达 inbox 后可查看完整标识和终态，断线显示 stale，重连 replay 不重复；系统 banner 未实际展示则不可宣称通过。
+4. 核对该 PID 的 event tap 为 0、无 Computer HostStateReporter/host instance/Computer state 上报、无权限请求/Installer/凭证/probe 副作用；退出后 monitor/feed/窗口关闭，不调用普通 host teardown。
+5. 核对混合 flags exit 2、重复启动拒绝、reopen 不改模式；单独回归 approvals-only 仍无 Inspector/Completions/monitor，普通模式不受影响。签名临时驱动调用真实 delegate 可隔离验证 UI，但不得冒充最终 App 完整入口或真人权限验收。
+
 ## 4. 人机上下文与防误批准
 
 ### 4.1 服务端权威摘要

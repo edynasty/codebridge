@@ -5,7 +5,7 @@ import CodeBridgeIPC
 
 /// CodeBridge.app — signed menu-bar host adapter.
 ///
-/// Normal startup enables the Computer host; `--approvals-only` never constructs it.
+/// Normal startup enables Computer; `--approvals-only` and `--runtime-only` never construct it.
 /// The opt-in `--phase0b-probe` path runs the shared probe in this process.
 ///
 /// Scriptable Phase 0 path — `CodeBridge --phase0-probe <probe>` runs the bundled
@@ -23,15 +23,15 @@ do {
     FileHandle.standardError.write(Data(("CodeBridge: \(error)\n").utf8))
     exit(2)
 }
-if launchMode == .approvalsOnly {
+if !launchMode.hasComputerHost {
     // Do not construct the normal delegate or silently switch another running App.
     if let identity = Bundle.main.bundleIdentifier,
        NSRunningApplication.runningApplications(withBundleIdentifier: identity).contains(where: { $0.processIdentifier != getpid() }) {
-        FileHandle.standardError.write(Data("CodeBridge: an instance is already running; mode unchanged. Quit it explicitly before launching approvals-only.\n".utf8))
+        FileHandle.standardError.write(Data("CodeBridge: an instance is already running; mode unchanged. Quit it explicitly before launching \(launchMode.displayName).\n".utf8))
         exit(2)
     }
     let application = NSApplication.shared
-    let delegate = ApprovalsAppDelegate()
+    let delegate = RestrictedAppDelegate(mode: launchMode)
     application.delegate = delegate
     _ = application.setActivationPolicy(.accessory)
     withExtendedLifetime(delegate) { application.run() }

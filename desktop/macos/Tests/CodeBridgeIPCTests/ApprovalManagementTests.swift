@@ -16,6 +16,22 @@ final class ApprovalManagementTests: XCTestCase {
         XCTAssertEqual(try AppLaunchMode.parse(["app", "--runtime-health"]), .normal)
     }
 
+    func testRuntimeOnlyIsExplicitAndRejectsAllOtherModesAndOperations() throws {
+        XCTAssertEqual(try AppLaunchMode.parse(["app", "--runtime-only"]), .runtimeOnly)
+        XCTAssertEqual(try AppLaunchMode.parse(["app", "-psn_0_123", "--runtime-only"]), .runtimeOnly)
+        for flag in ["--approvals-only", "--runtime-health", "--runtime-command", "--phase0-probe", "--phase0b-probe", "--phase0b-request-permission", "--phase0b-self-synthetic", "--output", "--unknown", "permissions"] {
+            XCTAssertThrowsError(try AppLaunchMode.parse(["app", "--runtime-only", flag]))
+            XCTAssertThrowsError(try AppLaunchMode.parse(["app", flag, "--runtime-only"]))
+        }
+        XCTAssertThrowsError(try AppLaunchMode.parse(["app", "--approvals-only", "--runtime-only"]))
+        XCTAssertTrue(AppLaunchMode.normal.hasComputerHost)
+        XCTAssertTrue(AppLaunchMode.normal.hasRuntimeViews)
+        XCTAssertFalse(AppLaunchMode.approvalsOnly.hasComputerHost)
+        XCTAssertFalse(AppLaunchMode.approvalsOnly.hasRuntimeViews)
+        XCTAssertFalse(AppLaunchMode.runtimeOnly.hasComputerHost)
+        XCTAssertTrue(AppLaunchMode.runtimeOnly.hasRuntimeViews)
+    }
+
     func testRejectsIncompatibleAndMalformedStatus() throws {
         var value = try status()
         try value.validate()

@@ -7,7 +7,7 @@ final class ApprovalNativeMenuTests: XCTestCase {
     @MainActor
     func testRealMenuSeparatesLoadingFailureAndEmpty() throws {
         _ = NSApplication.shared
-        let controller = MenuBarController(approvalsOnly: true)
+        let controller = MenuBarController(mode: .approvalsOnly)
         defer { controller.shutdown() }
         let menu = try XCTUnwrap(controller.statusItem.menu?.items.first(where: { $0.title == "Approvals" })?.submenu)
         controller.approvalView.beginRefresh()
@@ -27,7 +27,7 @@ final class ApprovalNativeMenuTests: XCTestCase {
     @MainActor
     func testNativeMenuDisablesOnlyMatchingInFlightID() throws {
         _ = NSApplication.shared
-        let controller = MenuBarController(approvalsOnly: true)
+        let controller = MenuBarController(mode: .approvalsOnly)
         defer { controller.shutdown() }
         let status = try JSONDecoder().decode(ApprovalManagementStatus.self, from: Data(#"{"approval_api_version":1,"server_time":"2026-10-15T00:00:00Z","once_ttl_seconds":300,"pending":[{"approval_id":"first","verb":"browser.start","selector":"fixture","session_id":"session-full","summary":"request only","expires_at":"2026-10-15T00:10:00Z","request_channel":"local_ui","session_caller_class":"remote_ai","allowed_scopes":["once"]},{"approval_id":"second","verb":"browser.start","selector":"fixture","session_id":"session-full","summary":"request only","expires_at":"2026-10-15T00:10:00Z","request_channel":"local_ui","session_caller_class":"remote_ai","allowed_scopes":["once"]}],"grants":[]}"#.utf8))
         controller.approvalView.receive(.success(status))
@@ -43,7 +43,7 @@ final class ApprovalNativeMenuTests: XCTestCase {
     @MainActor
     func testConfirmationHasSelectableFullContextAndCancelDefault() throws {
         _ = NSApplication.shared
-        let controller = MenuBarController(approvalsOnly: true)
+        let controller = MenuBarController(mode: .approvalsOnly)
         defer { controller.shutdown() }
         let context = "Session: full-session-id\nSelector: " + String(repeating: "full-resource/", count: 300)
         let panel = controller.contextAlert(title: "Review approval", context: context, actions: ["Allow Once", "Deny"])
@@ -61,7 +61,7 @@ final class ApprovalNativeMenuTests: XCTestCase {
     @MainActor
     func testNativeCancelControlClosesConfirmationWithoutDecision() throws {
         _ = NSApplication.shared
-        let controller = MenuBarController(approvalsOnly: true)
+        let controller = MenuBarController(mode: .approvalsOnly)
         defer { controller.shutdown() }
         let panel = controller.contextAlert(title: "Isolated native Cancel exercise", context: "No request or capability is executed.", actions: ["Allow Once", "Deny"])
         DispatchQueue.main.async { panel.buttons[0].performClick(nil) }
@@ -96,7 +96,7 @@ final class ApprovalNativeMenuTests: XCTestCase {
     @MainActor
     func testOpenConfirmationDisablesBothDecisionsAtActualDeadline() throws {
         _ = NSApplication.shared
-        let controller = MenuBarController(approvalsOnly: true)
+        let controller = MenuBarController(mode: .approvalsOnly)
         defer { controller.shutdown() }
         let panel = controller.contextAlert(title: "Isolated deadline exercise", context: "No capability execution", actions: ["Allow Once", "Deny"])
         var serverNow = Date(timeIntervalSince1970: 1_792_022_400)
@@ -113,7 +113,7 @@ final class ApprovalNativeMenuTests: XCTestCase {
     @MainActor
     func testDeadlineUpdatesNeverEnableUnsupportedAllowScope() throws {
         _ = NSApplication.shared
-        let controller = MenuBarController(approvalsOnly: true)
+        let controller = MenuBarController(mode: .approvalsOnly)
         defer { controller.shutdown() }
         let panel = controller.contextAlert(title: "Isolated scope exercise", context: "Unsupported Once scope", actions: ["Allow Once", "Deny"])
         panel.buttons[1].isEnabled = false

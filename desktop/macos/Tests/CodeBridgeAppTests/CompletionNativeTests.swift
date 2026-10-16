@@ -24,6 +24,7 @@ private final class SyntheticCompletionFeed: CompletionFeed {
     var wake: (() -> Void)?
     var disconnect: (() -> Void)?
     var beforeRead: (() -> Void)?
+    var onClose: (() -> Void)?
     func set(head: Int, store: String = "store-A", fail: Bool = false) {
         lock.lock(); self.head = head; self.store = store; self.fail = fail; lock.unlock()
     }
@@ -37,7 +38,7 @@ private final class SyntheticCompletionFeed: CompletionFeed {
         let positions = after.map { cursor in cursor < head ? Array((cursor + 1)...head) : [] } ?? []
         return try completionPage(store: store, head: head, positions: positions)
     }
-    func close() {}
+    func close() { onClose?() }
 }
 
 private final class SyntheticCompletionPresenter: CompletionPresenting {
@@ -56,6 +57,70 @@ final class CompletionNativeTests: XCTestCase {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         XCTFail("Completion state transition did not settle", file: file, line: line)
+    }
+
+    @MainActor
+    func testRuntimeOnlyDelegateStartsReadonlyMonitorAndClosesItsOwnViewsAndFeed() async throws {
+        _ = NSApplication.shared
+        let feed = SyntheticCompletionFeed(), presenter = SyntheticCompletionPresenter()
+        let monitor = CompletionMonitor(socketPath: "/isolated/runtime-only", feed: feed, presenter: presenter,
+                                        load: { nil }, save: { _ in })
+        let closed = expectation(description: "Restricted completion feed closed")
+        feed.onClose = { closed.fulfill() }
+        var creations = 0
+        var menu: MenuBarController?
+        let delegate = RestrictedAppDelegate(mode: .runtimeOnly, makeCompletionMonitor: {
+            creations += 1
+            return monitor
+        }, installMenu: { menu = $0 }) // No production approval IPC during lifecycle tests.
+        var terminated = false
+        defer {
+            if !terminated {
+                delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+            }
+        }
+        XCTAssertEqual(creations, 0)
+        let note = Notification(name: NSApplication.didFinishLaunchingNotification)
+        delegate.applicationDidFinishLaunching(note)
+        XCTAssertEqual(creations, 1)
+        try await eventually { !monitor.stale }
+        feed.set(head: 1)
+        monitor.refresh()
+        try await eventually { monitor.inbox?.events.count == 1 }
+        XCTAssertEqual(presenter.events.count, 1)
+        let controller = try XCTUnwrap(menu)
+        let item = try XCTUnwrap(controller.statusItem.menu?.items.first { $0.identifier?.rawValue == "completion.openInbox" })
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
+        let inbox = try XCTUnwrap(NSApp.windows.first { $0.title == "CodeBridge — Completion inbox (read-only)" && $0.isVisible })
+        XCTAssertTrue(controller.statusItem.button?.title.contains("CB Runtime Only") == true)
+        XCTAssertTrue(controller.statusItem.menu?.items.contains { $0.title == "Completions: 1" } == true)
+        delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+        terminated = true
+        XCTAssertFalse(inbox.isVisible)
+        await fulfillment(of: [closed], timeout: 2)
+        feed.set(head: 2)
+        monitor.refresh()
+        XCTAssertEqual(monitor.inbox?.events.count, 1)
+        XCTAssertEqual(presenter.events.count, 1)
+    }
+
+    @MainActor
+    func testApprovalsOnlyDelegateNeverConstructsCompletionMonitor() throws {
+        _ = NSApplication.shared
+        var constructions = 0
+        var menu: MenuBarController?
+        let delegate = RestrictedAppDelegate(mode: .approvalsOnly, makeCompletionMonitor: {
+            constructions += 1
+            return CompletionMonitor(socketPath: "/unused/isolated/socket")
+        }, installMenu: { menu = $0 })
+        delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        XCTAssertEqual(constructions, 0)
+        let controller = try XCTUnwrap(menu)
+        XCTAssertEqual(controller.statusItem.menu?.items.filter { !$0.isSeparatorItem }.map(\.title), [
+            "CodeBridge — Approvals Only (no Computer host)", "Approvals", "Quit CodeBridge"
+        ])
+        delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+        XCTAssertEqual(constructions, 0)
     }
 
     func testStrictPageIdentityBoundsAndMetadata() throws {
@@ -100,7 +165,7 @@ final class CompletionNativeTests: XCTestCase {
             save: { value in lock.lock(); durable = value; lock.unlock() })
         presenter.beforeSubmit = { lock.lock(); defer { lock.unlock() }; XCTAssertGreaterThan(durable.cursor, 0) }
         let controller = CompletionInboxController(monitor: monitor)
-        let menu = MenuBarController(approvalsOnly: false)
+        let menu = MenuBarController(mode: .normal)
         menu.attachCompletionMonitor(monitor)
         let oldChange = monitor.onChange
         monitor.onChange = { oldChange?(); controller.render() }
@@ -118,7 +183,7 @@ final class CompletionNativeTests: XCTestCase {
         XCTAssertTrue(controller.detailLabel.stringValue.contains("2026-10-16"))
         XCTAssertEqual(presenter.events.count, 2)
         XCTAssertTrue(menu.statusItem.button?.title.contains("•") == true)
-        let restricted = MenuBarController(approvalsOnly: true)
+        let restricted = MenuBarController(mode: .approvalsOnly)
         defer { restricted.shutdown() }
         restricted.attachCompletionMonitor(monitor)
         XCTAssertFalse(restricted.statusItem.menu!.items.contains { $0.identifier?.rawValue == "completion.openInbox" })

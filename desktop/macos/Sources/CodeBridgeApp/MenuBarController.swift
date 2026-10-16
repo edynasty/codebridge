@@ -1,11 +1,11 @@
 import AppKit
 import CodeBridgeIPC
 
-/// Shared menu surface; restricted mode constructs approval UI only.
+/// Shared menu surface; restricted modes never expose Computer or host management.
 final class MenuBarController: NSObject, NSMenuDelegate {
     let statusItem: NSStatusItem
     private var installer: DaemonInstaller { DaemonInstaller.shared }
-    private let approvalsOnly: Bool
+    private let mode: AppLaunchMode
     private let worker = DispatchQueue(label: "com.codebridge.app.worker", qos: .userInitiated)
     private weak var engine: ComputerEngine?
     private var runtimeInspector: RuntimeInspectorController?
@@ -14,7 +14,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var completionItem: NSMenuItem?
 
     func attachCompletionMonitor(_ monitor: CompletionMonitor) {
-        guard !approvalsOnly else { return }
+        guard mode.hasRuntimeViews else { return }
         completionMonitor = monitor
         monitor.onChange = { [weak self, weak monitor] in
             guard let self, let monitor else { return }
@@ -25,7 +25,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     @objc func showCompletionInbox() {
-        guard !approvalsOnly, let monitor = completionMonitor else { return }
+        guard mode.hasRuntimeViews, let monitor = completionMonitor else { return }
         if completionInbox == nil { completionInbox = CompletionInboxController(monitor: monitor) }
         completionInbox?.present()
     }
@@ -43,15 +43,15 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     /// The engine is optional so diagnostics builds without a Computer engine
     /// still get the menu (emergency stop simply reports no session).
     convenience init(engine: ComputerEngine? = nil) {
-        self.init(approvalsOnly: false)
+        self.init(mode: .normal)
         self.engine = engine
     }
 
-    init(approvalsOnly: Bool = false) {
-        self.approvalsOnly = approvalsOnly
+    init(mode: AppLaunchMode) {
+        self.mode = mode
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
-        statusItem.button?.title = approvalsOnly ? "CB Approvals Only" : "CB"
+        statusItem.button?.title = mode.statusTitle
         statusItem.button?.setAccessibilityIdentifier("codebridge.status")
         statusItem.menu = buildMenu()
     }
@@ -95,7 +95,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     @objc func showRuntimeInspector() {
-        guard !approvalsOnly else { return }
+        guard mode.hasRuntimeViews else { return }
         if runtimeInspector == nil { runtimeInspector = RuntimeInspectorController() }
         runtimeInspector?.present()
     }
@@ -125,7 +125,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
 
-        let mode = NSMenuItem(title: approvalsOnly ? "CodeBridge — Approvals Only (no Computer host)" : "CodeBridge — Normal host mode", action: nil, keyEquivalent: "")
+        let mode = NSMenuItem(title: "CodeBridge — \(self.mode.displayName)" + (self.mode.hasComputerHost ? "" : " (no Computer host)"), action: nil, keyEquivalent: "")
         menu.addItem(mode)
         // Top-level Approvals section: the human-in-the-loop surface. It lists
         // the daemon's pending approvals and lets a human click Approve/Deny;
@@ -137,7 +137,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         approvalsMenu = approvals
         rebuildApprovalsMenu()
         menu.addItem(NSMenuItem.separator())
-        if approvalsOnly {
+        if !self.mode.hasRuntimeViews {
             let quit = NSMenuItem(title: "Quit CodeBridge", action: #selector(quit), keyEquivalent: "q")
             quit.target = self
             menu.addItem(quit)
@@ -148,6 +148,16 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         completions.identifier = NSUserInterfaceItemIdentifier("completion.openInbox")
         menu.addItem(completions)
         completionItem = completions
+        if !self.mode.hasComputerHost {
+            menu.addItem(withTitle: "Runtime: status (runs · channels · desktop)", action: #selector(showRuntimeStatus), keyEquivalent: "")
+            let inspector = NSMenuItem(title: "Runtime: Run inspector (read-only)", action: #selector(showRuntimeInspector), keyEquivalent: "")
+            inspector.identifier = NSUserInterfaceItemIdentifier("runtime.openInspector")
+            menu.addItem(inspector)
+            menu.addItem(NSMenuItem.separator())
+            menu.addItem(withTitle: "Quit CodeBridge", action: #selector(quit), keyEquivalent: "q")
+            for item in menu.items where item.action != nil { item.target = self }
+            return menu
+        }
         let credentialsItem = NSMenuItem(title: "Credentials", action: nil, keyEquivalent: "")
         let vaultMenu = NSMenu(title: "Credentials")
         credentialsItem.submenu = vaultMenu
@@ -198,7 +208,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         approvalsUnseen = false
         rebuildApprovalsMenu()
         refreshApprovals()
-        if !approvalsOnly {
+        if mode.hasComputerHost {
             rebuildCredentialsMenu()
             refreshCredentials()
         }
@@ -564,16 +574,16 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     private func refreshStatusItem() {
         let sign = PeerIdentity.signingIdentity(pid: getpid())?.teamIdentifier
-        let base = (approvalsOnly ? "CB Approvals Only" : "CB") + (sign == nil ? " (unsigned)" : "")
+        let base = mode.statusTitle + (sign == nil ? " (unsigned)" : "")
         let hasCompletions = !(completionMonitor?.inbox?.events.isEmpty ?? true)
         statusItem.button?.title = approvalsUnseen || hasCompletions ? base + " •" : base
-        var lines: [String] = ["CodeBridge.app pid \(getpid())", approvalsOnly ? "Mode: approvals-only; no Computer host" : "Mode: normal host"]
+        var lines: [String] = ["CodeBridge.app pid \(getpid())", "Mode: \(mode.displayName)" + (mode.hasComputerHost ? "" : "; no Computer host")]
         if let identity = PeerIdentity.signingIdentity(pid: getpid()) {
             lines.append(identity.description)
         } else {
             lines.append("unsigned: no code-signing identity (TCC evidence blocked)")
         }
-        if !approvalsOnly {
+        if mode.hasComputerHost {
             lines.append("external daemon installed: \(installer.isInstalled)")
             lines.append("daemon: \(installer.daemonURL.path)")
         }

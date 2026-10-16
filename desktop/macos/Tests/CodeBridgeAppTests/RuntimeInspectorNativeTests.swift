@@ -239,10 +239,12 @@ final class RuntimeInspectorNativeTests: XCTestCase {
     }
 
     @MainActor
-    func testOnlyNormalMenuContainsInspectorAndApprovalsRemain() throws {
+    func testNormalAndRuntimeOnlyMenusContainInspectorButApprovalsOnlyDoesNot() throws {
         _ = NSApplication.shared
-        let normal = MenuBarController(approvalsOnly: false)
-        let restricted = MenuBarController(approvalsOnly: true)
+        let normal = MenuBarController(mode: .normal)
+        let restricted = MenuBarController(mode: .approvalsOnly)
+        let runtime = MenuBarController(mode: .runtimeOnly)
+        defer { runtime.shutdown() }
         defer { normal.shutdown(); restricted.shutdown() }
         let normalMenu = try XCTUnwrap(normal.statusItem.menu)
         let restrictedMenu = try XCTUnwrap(restricted.statusItem.menu)
@@ -250,6 +252,19 @@ final class RuntimeInspectorNativeTests: XCTestCase {
         XCTAssertFalse(restrictedMenu.items.contains { $0.title.contains("inspector") })
         XCTAssertTrue(normalMenu.items.contains { $0.title == "Approvals" })
         XCTAssertTrue(restrictedMenu.items.contains { $0.title == "Approvals" && !$0.isHidden })
+        let runtimeMenu = try XCTUnwrap(runtime.statusItem.menu)
+        XCTAssertEqual(runtimeMenu.items.filter { !$0.isSeparatorItem }.map(\.title), [
+            "CodeBridge — Runtime Only (no Computer host)", "Approvals", "Completions: not yet loaded",
+            "Runtime: status (runs · channels · desktop)", "Runtime: Run inspector (read-only)", "Quit CodeBridge"
+        ])
+        XCTAssertTrue(runtime.statusItem.button?.title.contains("Runtime Only") == true)
+        for identifier in ["runtime.openInspector", "completion.openInbox"] {
+            let item = try XCTUnwrap(runtimeMenu.items.first { $0.identifier?.rawValue == identifier })
+            XCTAssertTrue(item.isEnabled)
+            XCTAssertFalse(item.isHidden)
+            XCTAssertTrue(item.target === runtime)
+            XCTAssertNotNil(item.action)
+        }
     }
 }
 

@@ -77,8 +77,8 @@ final class CompletionMonitor {
         self.feed = feed ?? HostCompletionFeed(socketPath: socketPath)
         self.presenter = presenter
         let socketKey = SHA256.hash(data: Data(socketPath.utf8)).map { String(format: "%02x", $0) }.joined()
-        let file = CompletionInboxFile(url: fileURL ?? FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/CodeBridge/completion-inbox-\(socketKey).json"))
+        let file = CompletionInboxFile(url: fileURL ?? URL(fileURLWithPath: HostIPCPaths.applicationSupportDirectory)
+            .appendingPathComponent("completion-inbox-\(socketKey).json"))
         self.load = load ?? { try file.load(socket: socketPath) }
         self.save = save ?? { try file.save($0) }
     }

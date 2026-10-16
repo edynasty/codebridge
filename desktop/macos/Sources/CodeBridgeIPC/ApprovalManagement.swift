@@ -4,14 +4,40 @@ import Foundation
 public enum AppLaunchMode: Equatable, Sendable {
     case normal
     case approvalsOnly
+    case runtimeOnly
+
+    public var hasComputerHost: Bool { self == .normal }
+    public var hasRuntimeViews: Bool { self != .approvalsOnly }
+    public var displayName: String {
+        switch self {
+        case .normal: return "Normal host mode"
+        case .approvalsOnly: return "Approvals Only"
+        case .runtimeOnly: return "Runtime Only"
+        }
+    }
+    public var statusTitle: String {
+        switch self {
+        case .normal: return "CB"
+        case .approvalsOnly: return "CB Approvals Only"
+        case .runtimeOnly: return "CB Runtime Only"
+        }
+    }
 
     public static func parse(_ arguments: [String]) throws -> AppLaunchMode {
-        guard arguments.contains("--approvals-only") else { return .normal }
-        // Restrict this mode to its single flag (LaunchServices may add -psn_*).
-        guard arguments.dropFirst().allSatisfy({ $0 == "--approvals-only" || $0.hasPrefix("-psn_") }) else {
-            throw ApprovalManagementError.invalid("--approvals-only cannot be combined with runtime, probe, permission or other flags")
+        let restrictedFlag: String
+        let mode: AppLaunchMode
+        if arguments.contains("--approvals-only") {
+            restrictedFlag = "--approvals-only"; mode = .approvalsOnly
+        } else if arguments.contains("--runtime-only") {
+            restrictedFlag = "--runtime-only"; mode = .runtimeOnly
+        } else {
+            return .normal
         }
-        return .approvalsOnly
+        // Restrict each mode to its single flag (LaunchServices may add -psn_*).
+        guard arguments.dropFirst().allSatisfy({ $0 == restrictedFlag || $0.hasPrefix("-psn_") }) else {
+            throw ApprovalManagementError.invalid("\(restrictedFlag) cannot be combined with runtime, probe, permission or other flags")
+        }
+        return mode
     }
 }
 
