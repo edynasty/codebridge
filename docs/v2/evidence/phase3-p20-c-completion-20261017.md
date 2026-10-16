@@ -127,3 +127,11 @@ Swift、Runtime Only App 控制器和 Host IPC Schema 未修改；复用 A+B 的
 剩余唯一外部执行门是精确原生推理配置与费用授权。之后先做无凭证真实model→RunManager→Browser→Chromium→Oracle，不先实现D-a凭证、D-b性能或D-c生产enable。P27 Developer ID Keychain release gate有自己的范围和授权；不能泛化成所有本机Apple Development发行都失败，也不能用本轮签名替代它。
 
 C-widget独立BLOCKED，不重开Probe/宿主测试；真实真人授权、远程Linux CI、OS Banner与Keychain trace未被伪造PASS。当前没有另一个未完成、明确批准且与上述外部门独立的功能实现项；产品未知ownership/超界的失败处理是明确安全合同，不以自动删除或吞错“收口”。
+
+## 7. 本地提交与最终安全门
+
+产品修复、隔离测试与上述设计/证据归档已本地提交：`410e0d80edb4da9a40b865ade7ae171c9452e508`。签名资格 manifest 的8个源文件 SHA 与提交前最终源码逐一匹配；不是以提交号代替实际运行验收。
+
+提交后执行既有 `make secrets`（gitleaks8.30.1、仓库原配置、全历史 `--all`、redact100）：扫描229 commits、约10.54MB，`no leaks found`，用时1.82秒。完整回归与真实签名运行发生在源/测试最后编辑之后；此后仅更新文档，不重复无判别力的Browser测试。
+
+受限目录新增 `verification-summary.json`，汇总实际gate、物理崩溃、两种Renderer、复审、授权阻塞与清理receipt；不包含凭证。既有5个无关文档工作树变更未纳入本轮提交；未push。
