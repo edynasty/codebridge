@@ -1,6 +1,6 @@
 # 本机审批可用性：最小设计裁决
 
-状态：**C-core工程验收PASS并收口，44a4fd5生产运行检查PASS；真人授权与C-widget分别OPEN，不重新打开已验证工程项。当前不要求用户逐项测试、不创建新生产审批；D仅有计划，仍需单独授权。见[自主收口证据](evidence/phase3-C-core-engineering-closeout-20261015.md)。**
+状态：**C-core工程验收PASS并收口，44a4fd5生产运行检查PASS；真人授权与C-widget分别OPEN，不重新打开已验证工程项。2026-10-16获批的五文件D-R可逆退役已实际完成并PASS，未重启服务；不包含永久删除或平台身份退役。见[工程收口](evidence/phase3-C-core-engineering-closeout-20261015.md)及[D-R执行验收](evidence/phase3-production-D-R-20261016.md)。**
 
 日期：2026-10-15。初期调查基线为生产签名版本 `13fda230b1e818c25d350ba542995dca8aad3725`；当前生产为 `44a4fd568cd0ef524fee467b64d22794cae0b4b6`，Widget实现保持不变。初期隔离证据见 [调查与验证](evidence/phase3-approval-availability-design-20261015.md)。下文历史缺陷由后续实现与验收关闭，不改变其历史证据，也不关闭远程Widget项目。
 
@@ -14,7 +14,7 @@
 | 是否要 approval-only | **要。** 现有普通启动会尝试输入监测并上报 Host 状态；审批不应要求启用这些能力。只加同一个签名 App 的启动模式，不新建 App/服务 |
 | 哪些现在可验证 | 签名原生AppKit、真实IPC、Policy/Grant/Journal、长时审阅和异常自动化，以及精确版本生产检查均PASS；不再要求重复生产真人点击来关闭工程项 |
 | C 是否调整 | 已按用户最新口径分开：C-core工程PASS、真实人类授权OPEN、C-widget OPEN。后两项不把已完成的工程测试重新打开，也不能伪报为真人或远程Widget通过 |
-| 何时可 D | 技术准备和安全文件清单可完成；永久退役仍须独立D授权，并明确处理旧手册的真人/Widget门及保留范围。不能仅据C-core工程PASS自行退役；当前不执行 |
+| D状态 | 五文件D-R已获独立授权并完成归档、烟测和独立核验，PASS；共享key/YAML、原Tunnel、ChatGPT连接、数据库与恢复材料保留。永久删除及原广义平台退役仍未执行，须另行授权 |
 
 不新建 Web UI、代理、Tunnel、审批数据库或授权机制；不将 approval_decide 暴露给模型；不迁移 token/grant；不新增 MCP 工具或改变当前 Widget 的 descriptor/HTML/IsError。
 
@@ -173,7 +173,7 @@ stateDiagram-v2
 
 已按用户本轮明确验收口径完成 **C-core工程PASS / 生产运行PASS**；真人授权、C-widget分别保留独立OPEN。缺少重复真人点击不重新打开已完成的工程测试，也不能把总体远程Widget改写PASS。
 
-D的最终只读预检、私有副本dry-run和独立安全复审已完成，见[2026-10-16退役裁决与精确方案](evidence/phase3-production-D-preflight-20261016.md)。推荐仅将五个旧专有启动文件可逆移入受限归档，不做永久删除；主B仍依赖CodeBridgeNativeFiles下的凭证和YAML，必须原路径保留。旧D手册的总体C门未自动豁免：需在同一次独立D-R批准中明确C-core分轨与陈旧socket门的有限替代，真人/C-widget仍OPEN。当前未移动生产文件、不改变override、不重启或恢复旧服务；该授权等待不重开C-core工程项。
+用户已明确批准[2026-10-16精确D-R方案](evidence/phase3-production-D-preflight-20261016.md)及其有限准入/恢复合同；五个旧专有启动文件已同卷移入0700受限归档，生产烟测与独立核验PASS，见[实际执行记录](evidence/phase3-production-D-R-20261016.md)。原路径五件不存在，归档SHA/inode/元数据保持，无永久删除；主B仍依赖的CodeBridgeNativeFiles凭证和YAML原路径保留，override仍absent，无服务重启/旧服务恢复。真人/C-widget仍OPEN；本次有限分轨批准不等同原广义D平台身份退役或总体远程验收完成。归档无限期保留，后续永久清理/旧服务接管均须另行授权。
 
 ## 9. 实现裁决（2026-10-15）
 
