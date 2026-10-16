@@ -1,5 +1,9 @@
 # CodeBridge V2 Roadmap
 
+Current execution status (2026-10-16): production A/B and C-core engineering/production PASS; D-R reversible retirement PASS. C-widget is **BLOCKED** and its real-host test is frozen until explicit user readiness ([trial disposition](evidence/phase3-C-widget-ChatGPT-trial-20261016.md)). This is not a project-wide freeze. Phase 3 backend delivery is recorded in [Run Core acceptance](evidence/phase3-run-core-result.md); historical unchecked backend items below are synchronized to that evidence, not rerun. P20 real-browser qualification, Phase 2 media and genuine human authorization retain their independent gates. No production update follows from source progress.
+
+The long status paragraph below is the historical 2026-10-04 checkpoint, not the current production disposition above.
+
 Status: **implementation roadmap — Phase 0 BLOCKED (external gates only); Phase 1 LOCAL live acceptance PASS 2026-10-04 (observe -> one harmless move -> re-observe, cursor displacement proven; five defects found and fixed by the run — [acceptance evidence](evidence/phase1-live-acceptance-20261004.json)); Phase 1.5 EXECUTION-MODEL FOUNDATION IMPLEMENTED and ROLLED OUT TO PRODUCTION 2026-10-04 (store v1→v3 live migration, background browser LIVE_PRODUCTION smoke PASS, interactive gate fail-closed — [production rollout evidence](evidence/production-foundation-rollout-20261004.json)); REMOTE ENGINEERING READY 2026-10-04 (production approval integration LIVE_LOCAL PASS with token-only-in-`_meta` and UI-only remote decide, tunnel-client v0.0.15 acquired + supervised with control-plane config, RR10 closed for the exposed surface after a live-found off-display injection defect was fixed with before/after proof, RR12 monitor implemented and deployed — [remote approval evidence](evidence/remote-approval-e2e-20261004.json), [tunnel readiness](evidence/remote-readiness-20261004.json), [RR10/RR12](evidence/rr10-rr12-20261004.json)).** `PHASE_1_REMOTE_E2E` remains **BLOCKED_EXTERNAL_CHATGPT_CREDENTIALS_OR_UI** (no tunnel credentials, no authenticated developer-mode surface). Local engineering PASS; FUS environment-blocked; external ChatGPT gates blocked. Phase 0 entry: [Phase 0 final closeout](evidence/phase0-final-closeout.md); Phase 1 engine entry:…
 
 The architecture is Bridge-first with **Background-by-default execution and Desktop-on-demand** ([Architecture](architecture.md) §5.8). Computer Use is the first major interactive feature; the background channel (managed browser, host shell) is its counterpart so long-running agents do not occupy the visible desktop by default.
@@ -213,23 +217,24 @@ Goal: long agent work runs under `codebridged` with the same Session, Policy and
 
 Lift from V1:
 
-- [ ] RunManager state machine, concurrency, cancellation, timeouts.
-- [ ] Subscriptions and cursor replay over the V2 journal.
-- [ ] OMP, Codex and OpenCode as AgentProviders (launch code + session adapters merged).
-- [ ] Sensitive-path, patch and checkpoint file tools behind Project.
+- [x] RunManager state machine, concurrency, cancellation, timeouts (V2 Run Core).
+- [x] Backend subscriptions and cursor replay over the V2 journal; host/client completion UX remains below.
+- [x] OMP, Codex and OpenCode as AgentProviders (launch code + session adapters merged); ordinary provider/continuation acceptance retained.
+- [x] Sensitive-path, patch and checkpoint file tools behind Project.
 
 Add:
 
-- [ ] ProviderSession binding from live output; resume as a new Run on the same ProviderSession.
-- [ ] Process identity and orphan handling; per-provider reattach decision (D10).
-- [ ] Autonomy modes per provider; `agent.start` granted per autonomy ceiling.
-- [ ] `agent_start`, `agent_status`, `agent_result`, `agent_cancel`, `runs_list`; UI-only `events_wait`.
+- [x] ProviderSession binding from live output; resume as a new Run on the same ProviderSession.
+- [x] Process identity and orphan handling; all current providers intentionally report reattach=false (D10).
+- [x] Autonomy modes per provider; `agent.start` granted per autonomy ceiling.
+- [x] `agent_start`, `agent_status`, `agent_result`, `agent_cancel`, `runs_list`; UI-only `events_wait` backend.
 - [ ] Browser executor slice ([P20](reviews/2026-10-05-fast-execution-architecture.md), DRAFT): ModelPolicy role table (role → provider / model / autonomy) and a role grant ceiling applied at Run start; the standard `browser_executor` role — bounded browser subtask, the (profile, site) and credential grants the caller names, no memory, wall-clock ceiling; default binding DeepSeek v4.1 Flash, thinking off (configuration); benchmarked with and without it on the B15.5 shape. Depends only on Phase 1.6 and the run core above — not on Phase 2 or the Phase 4 run tree — so it may land before Phase 2 completes.
 - [ ] Completion delivery: widget long-poll + follow-up message; local notifications.
-- [ ] Runtime views in CodeBridge.app: Conversation, Activity, Artifacts, Computer, Raw.
-- [ ] Raw-event retention limits.
-- [ ] One-time read-only import of V1 `runs.db`.
-- [ ] Evaluate Codex `app-server` for approval routing (D7).
+- [x] Read-only Runtime inspector in CodeBridge.app: Conversation (persisted request/final result), Activity, Artifacts metadata, Computer metadata and retained sanitized Raw metadata; signed-app-only IPC and isolated native UI PASS ([evidence](evidence/phase3-runtime-inspector-20261016.md)). Source implemented; not deployed to production.
+- [ ] Full native intermediate conversation history beyond the persisted request/final result; hidden reasoning is never part of this requirement.
+- [x] Bounded local raw-event retention (7 days, 4096 records, 16 MiB; hidden reasoning excluded).
+- [x] One-time read-only import of V1 `runs.db`, without permissions/process ownership.
+- [x] Evaluate Codex `app-server` for approval routing (D7); evaluation complete, approval mapping intentionally unsupported until authority semantics are proved.
 
 Exit:
 

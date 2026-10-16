@@ -1,6 +1,6 @@
 # CodeBridge V2 Design
 
-Status: **ARCHITECTURE FROZEN — 2026-10-02; amended 2026-10-03 (F2 external-daemon install) and 2026-10-04 (Computer state reporting, two-class input trust; execution model F18/F19 — background/interactive channels and the background browser). Phase 0 local gates PASS; external gates BLOCKED; Phase 1 local engine implemented and live-accepted; Phase 1.5 execution-model foundation implemented and rolled out to the production service 2026-10-04.**
+Status (2026-10-16): **architecture frozen; unified production A/B and C-core engineering/production PASS; D-R reversible retirement PASS. C-widget real-host acceptance remains BLOCKED and frozen until explicit user readiness, not a project-wide freeze.** New source work is not production deployment authorization. Earlier Phase 0/1 documents retain their dated evidence and independent gates.
 
 CodeBridge V2 connects AI clients to the user's real development environment through three first-class domains:
 
@@ -16,13 +16,16 @@ Computer Use is the highest interactive feature priority, and it ships through t
 
 Current state:
 
-- [Single-machine unified Daemon convergence](evidence/phase3-unified-daemon.md) — current isolated-process proof, frozen Browser ownership correction, V2 plugin compatibility, and staged release/rollback; production services and Native Files grants unchanged. Live App/Browser/ChatGPT release gates remain open.
-
-- [Phase 3 native file MCP](evidence/phase3-native-files.md) — local full-access grant, Project-independent `read/write/edit/list`, real isolated MCP acceptance, and the signed Native Files Only release with separate sockets/store/lifecycle. Real ChatGPT binding remains gated on account access.
-
-- [Phase 0 final closeout](evidence/phase0-final-closeout.md) — **single current-state entry**: local gates PASS, F2 CLOSED, remaining external/environment blockers.
-- [2026-10-04 execution model review](reviews/2026-10-04-execution-model-review.md) — adversarial rationale for the background/interactive execution model, background-browser trust model, Client scope, installer lifecycle and statistics.
-- [Architecture closure local smoke — 2026-10-04](evidence/architecture-closure-local-20261004.json) — executed verification for `computer.state` / store v2 / installer / trust precedence, with its explicit limits.
+- [Read-only native Runtime inspector and local CI gates — 2026-10-16](evidence/phase3-runtime-inspector-20261016.md) — source and isolated signed IPC/AppKit PASS, not deployed; persisted request/final result and sanitized metadata, not full native conversation history.
+- [C-core engineering closeout](evidence/phase3-C-core-engineering-closeout-20261015.md) — approvals-only, lifecycle, audit and separate genuine human authorization observations.
+- [D-R reversible retirement](evidence/phase3-production-D-R-20261016.md) — five-file archive, shared credentials/YAML and production identity retained.
+- [C-widget trial disposition](evidence/phase3-C-widget-ChatGPT-trial-20261016.md) — real ChatGPT host BLOCKED; retained candidate `8ea14cf`, no repeated temporary ingress until user readiness.
+- [Run Core acceptance](evidence/phase3-run-core-result.md) — durable provider/session/journal implementation and existing acceptance.
+- [Single-machine unified Daemon convergence](evidence/phase3-unified-daemon.md) — engineering history; later production A/B/C-core and D-R dispositions above supersede its staged-release status.
+- [Phase 3 native file MCP](evidence/phase3-native-files.md) — original independent-service engineering history, not the current production topology.
+- [Phase 0 final closeout](evidence/phase0-final-closeout.md) — dated baseline and remaining independent external/environment gates.
+- [2026-10-04 execution model review](reviews/2026-10-04-execution-model-review.md) — background/interactive execution boundaries.
+- [Architecture closure local smoke — 2026-10-04](evidence/architecture-closure-local-20261004.json) — historical executed verification with explicit limits.
 - [2026-10-04 architectural closure review](reviews/2026-10-04-architecture-closure-review.md) — adversarial rationale (authority/crash/replay/IPC install/remote), accepted/rejected/revised/new findings, residual-risk register, verification record.
 
 Design:

@@ -120,7 +120,7 @@ Machine-readable table: `methods.json`. Directions:
 | `host.prepare_restart` | app → daemon | app | `-32601 unsupported` (frozen, not faked) |
 | `runtime.health` | app → daemon | app | served only when a runtime store is wired |
 | `runtime.events` | app → daemon | app | served only when a runtime store is wired |
-| `runtime.command` | app → daemon | app | typed setup/import and approval management; runtime capability + live signature recheck |
+| `runtime.command` | app → daemon | app | typed setup/import, read-only Run inspector and approval management; runtime capability + live signature recheck |
 | `approval.decision` | app → daemon | app | durable decision; runtime capability + live signature recheck |
 | `computer.state` | app → daemon | app | added in 1.1; store + capability gated (§10) |
 | `computer.describe` | **daemon → app** | app | `-32601 unsupported` (Phase 1 does not issue it) |
@@ -322,4 +322,71 @@ Do not start Browser/Computer/Agent engines, read credentials, or use production
 directories. Unit IPC fixtures use `credentialIPCTestDaemon` /
 `credentialIPCTestDial`; their verifier seam proves protocol authorization logic,
 not the real Apple signature boundary or visible human UI acceptance.
+
+## 12. Read-only native Runtime inspector (additive inside 1.1)
+
+The normal signed App (not `--approvals-only`) reads the existing durable store
+through `runtime.command`; there is no new MCP tool, raw-ID endpoint, executor,
+authorization path or store migration. Every request retains role, negotiated
+runtime capability and live designated-signature revalidation. The response
+envelope remains `{command,ok,detail}`. Errors never become an empty success.
+
+```json
+{"command":"runs_list","args":{"session_id":"ses_example","limit":50}}
+{"command":"runs_list","args":{"before_run_id":"run_example","limit":50}}
+{"command":"run_inspect","args":{"run_id":"run_example","after_seq":0,"limit":50}}
+```
+
+Both detail shapes in `runtime.json` require `runtime_view_version:1` and UTC
+RFC3339 `server_time`; all collections are arrays, including when empty. List
+uses `created_at DESC,id DESC` keyset ordering, optional exact Session filtering,
+and an existing Run ID cursor that must match that filter. `next_cursor` is the
+last returned Run ID only when `has_more`; otherwise it is empty. Page limit
+defaults to 50 (zero also selects the default), maximum 100; negative/oversized
+limits, unknown/mismatched cursors, negative event cursors and event cursors
+beyond the selected Run's journal head are refused. Inspect events ascend by
+sequence; `next_seq` is the last returned sequence, or the supplied cursor when
+empty. Each request uses a read-only snapshot, not a multi-request snapshot.
+
+Conversation is the persisted request and final output, **not** a complete
+intermediate/native conversation transcript. Task/output are redacted and
+UTF-8-bounded to 8192 bytes apiece with `task_truncated`/`output_truncated`;
+`output_bytes` retains the persisted original count. `thinking` is only a known
+effort label, never free-form reasoning. Activity payload is a plain-text JSON
+projection of scalar lifecycle/provider metadata; unknown/nested/authority
+fields are withheld and `payload_truncated` discloses filtering or bounding.
+Raw shows retained sanitized metadata, **not** native transcript/history bodies.
+It accepts the existing ingestion shape: scalar-only
+`kind`, `type`, `event`, `session_id`, `thread_id`, `id`, `status`, `pid`.
+Known secrets are redacted in decoded string values, including JSON Unicode,
+quote and backslash escapes; changed records are reserialized and flagged
+`truncated:true`. Original JSON formatting is preserved only when values are
+unchanged. Display bounding follows redaction and any reserialization.
+Unknown keys, nested values or thinking/reasoning event kinds are withheld as
+`text:"{}",truncated:true`. Full legitimate source values (maximum 64 KiB)
+are loaded before known-secret redaction and the 8192-byte UTF-8-safe display
+bound, so a secret crossing that boundary cannot leak a prefix. Oversized
+persisted values fail explicitly, never unsafe pre-slicing. Raw can contain
+sensitive local metadata: signed local UI only, no remote exporter.
+Raw is returned only alongside the selected page's journal references joined
+to the same Run owner. Missing, wrong-owner or older-than-seven-days records
+are `available:false,text:"",truncated:false`; reads never prune or extend
+retention. Raw record IDs are never exposed or accepted as lookup authority.
+Hidden reasoning is excluded by both the existing ingestion path and raw shape
+check, not reconstructed. Opaque DTO IDs that would be changed by known-secret
+redaction fail closed; IDs are never silently rewritten into invalid cursors.
+
+Artifacts include direct Run producers and ComputerSession producers whose
+Run matches exactly. Computer metadata uses exact `run_id`, never all objects
+in the Session. Each metadata array is capped at 32 with its explicit truncated
+flag; artifact `mime_type` is empty because the current store does not record it.
+Metadata references/paths, credential refs, authority/request fingerprints,
+native session locators, approval tokens, screens and input are absent from DTO
+fields. Stored text (including retained raw) is untrusted
+plain text. Serialized detail is capped at 480 KiB (leaving framing headroom
+below 512 KiB); pages may shorten with truthful cursors/more flags. Metadata
+arrays may shorten with their truncated flags. A store/serialization failure is
+`runtime_inspector_failed`; invalid Run/pagination is `runtime_inspector_refused`.
+The UI refreshes/loads more manually, invalidates late responses when switching
+Run, and distinguishes incompatible, stale, loading, failure and empty states.
 

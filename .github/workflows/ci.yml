@@ -14,12 +14,18 @@ jobs:
           go-version: '1.26.x'
           cache: true
       - run: go mod download
-      - run: make fmt-check
-      - run: go test ./...
-      - name: Build ChatGPT plugin package
-        run: go run ./tools/pluginpack --mcp-url https://codebridge.example.com/mcp --app-id plugin_asdk_app_ci123 --out /tmp/codebridge-plugin.zip
-      - run: go vet ./...
-      - run: make build
+      - run: make ci
+
+  race:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.x'
+          cache: true
+      - run: go mod download
+      - run: make test-race
 
   cross-build:
     runs-on: ubuntu-latest

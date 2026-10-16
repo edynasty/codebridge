@@ -312,11 +312,20 @@ OS-specific filesystem behavior must have explicit tests/skips with a reason.
 At minimum:
 
 ```bash
-make fmt-check
-go test ./...
-go vet ./...
-make build
+make ci
+make test-race  # separate all-package native cgo race gate
 ```
+
+`make ci` is the same native Go source gate used by GitHub CI: formatting,
+non-cached tests, vet, all-package compilation, Manager/Client/Doctor packaging,
+and an isolated non-secret plugin archive smoke. Both it and `make test-race`
+explicitly unset the opt-in real Browser/A20, Keychain, native OMP and real Codex
+home fixture flags. Neither signs/installs/deploys. `make test-race` uses native
+cgo and is a separate Linux CI job; local success does not prove remote CI or
+branch-protection enforcement. Temporary plugin output is cleaned. On macOS,
+native UI changes additionally require `swift test --package-path desktop/macos`
+and an isolated actual-surface smoke; signed release/production and real ChatGPT
+acceptance remain separate gates.
 
 For security/concurrency changes, also run when practical:
 

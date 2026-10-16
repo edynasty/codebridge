@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/edynasty/codebridge/internal/hostipc"
+	"github.com/edynasty/codebridge/internal/runtime"
 )
 
 type projectRegisterInput struct {
@@ -65,6 +66,26 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 	out := runtimeCommandOutput{Command: in.Command, OK: true}
 	var err error
 	switch in.Command {
+	case "runs_list":
+		var args runtime.RunsListArgs
+		if perr := hostipc.DecodeParams(in.Args, &args); perr != nil {
+			return nil, perr
+		}
+		reader, wired := d.cfg.Store.(runtimeInspectorStore)
+		if !wired {
+			return nil, hostipc.NewError(hostipc.CodeUnsupported, "runtime_inspector_unwired", "the durable runtime inspector is not wired")
+		}
+		out.Detail, err = reader.RuntimeRuns(ctx, args, d.redactor.redact)
+	case "run_inspect":
+		var args runtime.RunInspectArgs
+		if perr := hostipc.DecodeParams(in.Args, &args); perr != nil {
+			return nil, perr
+		}
+		reader, wired := d.cfg.Store.(runtimeInspectorStore)
+		if !wired {
+			return nil, hostipc.NewError(hostipc.CodeUnsupported, "runtime_inspector_unwired", "the durable runtime inspector is not wired")
+		}
+		out.Detail, err = reader.RuntimeInspect(ctx, args, d.redactor.redact)
 	case "approval_status":
 		var args struct{}
 		if perr := hostipc.DecodeParams(in.Args, &args); perr != nil {
@@ -106,6 +127,12 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 		err = errors.New("unsupported runtime command")
 	}
 	if err != nil {
+		if in.Command == "runs_list" || in.Command == "run_inspect" {
+			if errors.Is(err, runtime.ErrInspectorCursor) || errors.Is(err, runtime.ErrNotFound) {
+				return nil, hostipc.NewError(hostipc.CodeInvalidParams, "runtime_inspector_refused", "the Run or pagination cursor is invalid")
+			}
+			return nil, hostipc.NewError(hostipc.CodeInternal, "runtime_inspector_failed", "the durable runtime view could not be read")
+		}
 		if in.Command == "approval_status" || in.Command == "approval_revoke" {
 			var aerr *approvalError
 			if errors.As(err, &aerr) {

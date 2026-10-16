@@ -1,5 +1,9 @@
 # CodeBridge V2 开发路线
 
+当前执行状态（2026-10-16）：生产 A/B、C-core 工程及生产 PASS，D-R 五文件可逆退役 PASS。C-widget 为 **BLOCKED**，真实宿主测试仅在用户明确准备好后恢复（[试验收口](evidence/phase3-C-widget-ChatGPT-trial-20261016.md)）；这不是项目级冻结。Phase 3 后端交付以 [Run Core 验收](evidence/phase3-run-core-result.md)为据同步下方历史未勾选项，不重跑已通过验收。P20 真实浏览器资格、Phase 2 媒体及真实人类授权保留独立门槛。源码推进不构成生产部署批准。
+
+下方长状态段是 2026-10-04 历史 checkpoint，不代表上方当前生产状态。
+
 状态：**实现路线 —— Phase 0 BLOCKED（仅外部门槛）；Phase 1 LOCAL E2E PASS（2026-10-04，观察 → 一次无害移动 → 再观察）；Phase 1.5 执行模型基础已实现并已在生产运行（2026-10-04，store v1→v3 迁移、后台浏览器生产冒烟 PASS）；远程工程 READY（2026-10-04：审批集成 LIVE_LOCAL PASS、token 仅经 `_meta` 投递、UI-only 远程决策、tunnel-client v0.0.15 已获取并受监管、RR10 对已暴露动作面关闭（实测发现并修复越屏注入缺陷）、RR12 监控已实现并部署 —— [远程审批证据](evidence/remote-approval-e2e-20261004.json)、[tunnel 就绪](evidence/remote-readiness-20261004.json)、[RR10/RR12](evidence/rr10-rr12-20261004.json)）。** `PHASE_1_REMOTE_E2E` 仍为 **BLOCKED_EXTERNAL_CHATGPT_CREDENTIALS_OR_UI**（无 tunnel 凭证、无已认证 developer-mode 界面）。本地工程 PASS；FUS 环境阻塞；外部 ChatGPT 门槛阻塞。
 
 架构是 Bridge-first，采用 **Background-by-default execution 与 Desktop-on-demand**（[总体架构](architecture.zh-CN.md) §5.8）。Computer Use 是第一个重大 interactive 功能；background 通道（受管浏览器、host shell）是它的对应面，使长时间运行的 agent 默认不占用可见桌面。
@@ -211,23 +215,24 @@ Phase 1 退出评审：对照第一方 ChatGPT Computer Use 重新检查定位�
 
 从 V1 迁移：
 
-- [ ] RunManager 状态机、并发、取消、超时。
-- [ ] 基于 V2 Journal 的订阅与游标重放。
-- [ ] OMP、Codex 和 OpenCode 作为 AgentProvider（启动代码 + session adapter 合并）。
-- [ ] 位于 Project 之下的敏感路径、patch 和检查点（checkpoint）文件工具。
+- [x] V2 RunManager 状态机、并发、取消、超时。
+- [x] 基于 V2 Journal 的后端订阅与游标重放；宿主/客户端完成投递体验仍见下方。
+- [x] OMP、Codex 和 OpenCode 作为 AgentProvider（启动代码 + session adapter 合并）；保留普通 provider/continuation 验收证据。
+- [x] 位于 Project 之下的敏感路径、patch 和检查点（checkpoint）文件工具。
 
 新增：
 
-- [ ] 从实时输出绑定 ProviderSession；在同一 ProviderSession 上以新 Run 的形式恢复。
-- [ ] 进程身份与孤儿进程处理；按 provider 决定是否 reattach（D10）。
-- [ ] 按 provider 设置 autonomy 模式；`agent.start` 按 autonomy 上限授予。
-- [ ] `agent_start`、`agent_status`、`agent_result`、`agent_cancel`、`runs_list`；UI-only 的 `events_wait`。
+- [x] 从实时输出绑定 ProviderSession；在同一 ProviderSession 上以新 Run 的形式恢复。
+- [x] 进程身份与孤儿进程处理；当前三种 provider 明确 reattach=false（D10）。
+- [x] 按 provider 设置 autonomy 模式；`agent.start` 按 autonomy 上限授予。
+- [x] `agent_start`、`agent_status`、`agent_result`、`agent_cancel`、`runs_list`；UI-only 的 `events_wait` 后端。
 - [ ] 浏览器 executor 切片（[P20](reviews/2026-10-05-fast-execution-architecture.zh-CN.md)，DRAFT）：ModelPolicy 的 role 表（role → provider / model / autonomy）与 Run 启动时应用的 role grant 上限；标准 `browser_executor` role —— 有界浏览器子任务、调用方指名的 (profile, site) grant 与凭证 grant、无记忆、wall-clock 上限；默认绑定 DeepSeek v4.1 Flash、thinking off（配置）；在 B15.5 形态上分别使用与不使用它进行 benchmark。只依赖 Phase 1.6 与上面的 run 核心 —— 不依赖 Phase 2 或 Phase 4 的 run 树 —— 因此可以在 Phase 2 完成之前落地。
 - [ ] 完成投递：widget 长轮询 + follow-up 消息；本地通知。
-- [ ] CodeBridge.app 中的 Runtime 视图：Conversation、Activity、Artifacts、Computer、Raw。
-- [ ] Raw 事件的保留上限。
-- [ ] 一次性只读导入 V1 的 `runs.db`。
-- [ ] 评估用 Codex `app-server` 做审批路由（D7）。
+- [x] CodeBridge.app 只读 Runtime 检查器：Conversation（持久化请求/最终结果）、Activity、Artifacts 元数据、Computer 元数据和保留的脱敏 Raw 元数据；仅签名 App IPC 与隔离真实原生 UI PASS（[证据](evidence/phase3-runtime-inspector-20261016.md)）。源码已实现，未部署生产。
+- [ ] 持久化请求/最终结果以外的完整原生中间对话历史；不包含隐藏推理。
+- [x] 本机 Raw 事件保留上限（7天、4096条、16 MiB；不保存隐藏推理）。
+- [x] 一次性只读导入 V1 的 `runs.db`，不导入权限和进程所有权。
+- [x] 评估 Codex `app-server` 审批路由（D7）；评估完成，在证明权限语义前明确不支持映射。
 
 完成标准：
 

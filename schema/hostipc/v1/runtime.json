@@ -48,8 +48,94 @@
       "type": "object",
       "required": ["command"],
       "properties": {
-        "command": { "type": "string", "enum": ["ping", "status", "project_register", "session_open", "import_v1", "approval_status", "approval_revoke"] },
+        "command": { "type": "string", "enum": ["ping", "status", "project_register", "session_open", "import_v1", "approval_status", "approval_revoke", "runs_list", "run_inspect"] },
         "args": { "type": "object" }
+      }
+    },
+    "runsListArgs": {
+      "type": "object",
+      "properties": {
+        "session_id": { "type": "string" }, "before_run_id": { "type": "string" },
+        "limit": { "type": "integer", "minimum": 0, "maximum": 100, "default": 50, "description": "Omitted or zero selects 50" }
+      }
+    },
+    "runInspectArgs": {
+      "type": "object", "required": ["run_id"],
+      "properties": {
+        "run_id": { "type": "string", "minLength": 1 },
+        "after_seq": { "type": "integer", "minimum": 0, "default": 0 },
+        "limit": { "type": "integer", "minimum": 0, "maximum": 100, "default": 50, "description": "Omitted or zero selects 50" }
+      }
+    },
+    "runSummary": {
+      "type": "object", "required": ["run_id", "session_id", "project_id", "provider", "model", "autonomy", "status", "created_at", "last_seq"],
+      "properties": {
+        "run_id": { "type": "string" }, "session_id": { "type": "string" }, "project_id": { "type": "string" },
+        "provider": { "type": "string" }, "model": { "type": "string" }, "autonomy": { "type": "string" }, "status": { "type": "string" },
+        "created_at": { "type": "string", "format": "date-time" }, "last_seq": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "inspectorRun": {
+      "allOf": [
+        { "$ref": "#/$defs/runSummary" },
+        { "type": "object", "required": ["task", "task_truncated", "output", "output_bytes", "output_truncated", "error_category", "provider_session_id", "started_at", "finished_at", "deadline", "thinking"],
+          "properties": {
+            "task": { "type": "string" }, "task_truncated": { "type": "boolean" },
+            "output": { "type": "string" }, "output_bytes": { "type": "integer" }, "output_truncated": { "type": "boolean" },
+            "error_category": { "type": "string" }, "provider_session_id": { "type": "string", "description": "Opaque durable psn_ ID, never native identity or locator" },
+            "started_at": { "type": "string", "format": "date-time" }, "finished_at": { "type": "string", "format": "date-time" },
+            "deadline": { "type": "string", "format": "date-time" }, "thinking": { "enum": ["", "none", "minimal", "low", "medium", "high", "xhigh", "max"] }
+          }
+        }
+      ]
+    },
+    "inspectorEvent": {
+      "type": "object", "required": ["seq", "kind", "at", "channel", "payload", "payload_truncated"],
+      "properties": {
+        "seq": { "type": "integer" }, "kind": { "type": "string" }, "at": { "type": "string", "format": "date-time" },
+        "channel": { "type": "string" }, "payload": { "type": "string", "description": "Sanitized scalar metadata encoded as plain text, not a native transcript" },
+        "payload_truncated": { "type": "boolean", "description": "Metadata was bounded, redacted or withheld" }
+      }
+    },
+    "inspectorRaw": {
+      "type": "object", "required": ["seq", "available", "text", "truncated"],
+      "description": "Run-scoped retained sanitized scalar metadata, not native transcript/history. All eight ingestion keys preserved; unknown/nested/hidden reasoning shapes withheld as {} with truncated=true. Known secrets are redacted in decoded string values before reserialization and UTF-8 display bounding; changed records have truncated=true. Original formatting preserved only when unchanged. Sensitive signed-local-UI data only.",
+      "properties": { "seq": { "type": "integer" }, "available": { "type": "boolean" }, "text": { "type": "string" }, "truncated": { "type": "boolean" } }
+    },
+    "inspectorArtifact": {
+      "type": "object", "required": ["artifact_id", "kind", "mime_type", "size_bytes", "digest"],
+      "properties": {
+        "artifact_id": { "type": "string" }, "kind": { "type": "string" },
+        "mime_type": { "const": "", "description": "Unknown: current store has no MIME field" },
+        "size_bytes": { "type": "integer" }, "digest": { "type": "string" }
+      }
+    },
+    "inspectorComputer": {
+      "type": "object", "required": ["computer_session_id", "run_id", "state", "controller_kind", "human_hold"],
+      "properties": {
+        "computer_session_id": { "type": "string" }, "run_id": { "type": "string" }, "state": { "type": "string" },
+        "controller_kind": { "type": "string" }, "human_hold": { "type": "boolean" }
+      }
+    },
+    "runsListDetail": {
+      "type": "object", "required": ["runtime_view_version", "server_time", "runs", "has_more", "next_cursor"],
+      "properties": {
+        "runtime_view_version": { "const": 1 }, "server_time": { "type": "string", "format": "date-time" },
+        "runs": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/runSummary" } },
+        "has_more": { "type": "boolean" }, "next_cursor": { "type": "string" }
+      }
+    },
+    "runInspectDetail": {
+      "type": "object", "required": ["runtime_view_version", "server_time", "run", "events", "raw", "artifacts", "computer_sessions", "artifacts_truncated", "computer_sessions_truncated", "next_seq", "has_more"],
+      "properties": {
+        "runtime_view_version": { "const": 1 }, "server_time": { "type": "string", "format": "date-time" },
+        "run": { "$ref": "#/$defs/inspectorRun" },
+        "events": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/inspectorEvent" } },
+        "raw": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/inspectorRaw" } },
+        "artifacts": { "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/inspectorArtifact" } },
+        "computer_sessions": { "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/inspectorComputer" } },
+        "artifacts_truncated": { "type": "boolean" }, "computer_sessions_truncated": { "type": "boolean" },
+        "next_seq": { "type": "integer", "minimum": 0 }, "has_more": { "type": "boolean" }
       }
     },
     "approvalStatusArgs": { "type": "object", "additionalProperties": false },

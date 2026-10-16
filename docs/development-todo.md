@@ -66,12 +66,12 @@ Todo IDs are stable references for implementation, commits, reviews, and test ev
 
 ### CI-001 Race detector gate
 
-- [ ] Add `make test-race`.
-- [ ] Run `go test -race ./...` in Linux CI.
-- [ ] Fix or explicitly document any package that cannot run under race detection.
-- [ ] Ensure Registry pending-call/disconnect/reconnect tests run under the race detector.
+- [x] Add `make test-race` (native cgo toolchain; real capability fixtures disabled).
+- [x] Add Linux CI `race` job using `go test -race ./... -count=1` through the Make target.
+- [x] Verify all Go packages locally under race detection: Darwin arm64 PASS, no package exclusion. Linux job execution remains unobserved until a future authorized push/CI run.
+- [x] Include Registry pending-call/disconnect/replacement tests in the all-package race gate.
 
-**Done when:** race CI is required and green.
+**Implementation acceptance:** local full non-cached race PASS ([evidence](v2/evidence/phase3-runtime-inspector-20261016.md)). **Remote gate still OPEN:** Linux CI green and required-check/branch-protection enforcement are not claimed; no push or remote settings change was authorized.
 
 ### CI-002 Static/security analysis
 
@@ -85,12 +85,12 @@ Todo IDs are stable references for implementation, commits, reviews, and test ev
 
 ### CI-003 Unified local CI command
 
-- [ ] Add `make ci`.
-- [ ] Include fmt check, tests, vet, build, and other mandatory local-safe gates.
-- [ ] Keep CI workflow commands aligned with `make ci`.
-- [ ] Document the command in README and development standards.
+- [x] Add `make ci`.
+- [x] Include fmt check, non-cached tests, vet, build/package, and isolated plugin archive smoke.
+- [x] Keep main CI workflow aligned with `make ci`; cross-build and race jobs remain separate.
+- [x] Document the command in README and development standards.
 
-**Done when:** one local command reproduces the main non-cross-platform CI gate.
+**Done:** local `make ci` PASS, including a countertest with real-fixture opt-in flags inherited but explicitly unset by the target ([evidence](v2/evidence/phase3-runtime-inspector-20261016.md)). No remote GitHub run is claimed.
 
 ### OPS-001 Production deployment smoke
 

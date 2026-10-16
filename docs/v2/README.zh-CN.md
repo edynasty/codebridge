@@ -1,6 +1,6 @@
 # CodeBridge V2 设计
 
-状态：**ARCHITECTURE FROZEN —— 2026-10-02；2026-10-03 修订（F2 外部 daemon 安装）、2026-10-04 修订（Computer 状态上报、双类输入信任）。Phase 0 本地 gate PASS；外部 gate BLOCKED；Phase 1 NOT READY。**
+状态（2026-10-16）：**架构冻结；统一生产 A/B、C-core 工程及生产 PASS；D-R 可逆退役 PASS。C-widget 真实宿主验收仍 BLOCKED，等待用户明确准备好后恢复，不构成项目级冻结。** 新源码工作不构成生产部署授权；旧 Phase 0/1 文档保留各自日期的证据和独立门槛。
 
 CodeBridge V2 通过三个一等领域（domain）把 AI client 连接到用户的真实开发环境：
 
@@ -16,12 +16,15 @@ Computer Use 是最高功能优先级，并且它与 files、shell 和 agents �
 
 当前状态：
 
-- [单机统一 Daemon 工程收敛](evidence/phase3-unified-daemon.md) —— 当前隔离进程证据、冻结 Browser ownership 修复、V2 插件兼容、分阶段发布/回滚；生产服务与 Native Files 授权不变。真实 App/Browser/ChatGPT 发布门槛仍未关闭。
-
-- [Phase 3 原生文件 MCP](evidence/phase3-native-files.md) —— 本机 full grant、无 Project 的 `read/write/edit/list`、真实隔离 MCP 验收、独立签名 Native Files Only 服务及回滚；真实 ChatGPT 绑定仍等待账户接入。
-
-- [Phase 0 最终收尾](evidence/phase0-final-closeout.zh-CN.md) —— **唯一的当前状态入口**：本地 gate PASS、F2 CLOSED、剩余外部/环境阻塞。
-- [架构收口本地 smoke —— 2026-10-04](evidence/architecture-closure-local-20261004.json) —— 针对 `computer.state` / store v2 / 安装器 / 信任优先级的已执行验证，含明确的限制。
+- [只读原生 Runtime 检查器与本机 CI 门槛 — 2026-10-16](evidence/phase3-runtime-inspector-20261016.md) —— 源码与隔离签名 IPC/AppKit PASS，未部署；展示持久化请求/最终结果和脱敏元数据，不冒充完整原生对话历史。
+- [C-core 工程收口](evidence/phase3-C-core-engineering-closeout-20261015.md) —— approvals-only、生命周期、审计与独立真人授权观察。
+- [D-R 可逆退役](evidence/phase3-production-D-R-20261016.md) —— 五文件归档，共享凭证/YAML 与生产身份保留。
+- [C-widget 试验收口](evidence/phase3-C-widget-ChatGPT-trial-20261016.md) —— 真实 ChatGPT 宿主 BLOCKED；保留 `8ea14cf` 候选，用户准备好前不重开临时入口。
+- [Run Core 验收](evidence/phase3-run-core-result.md) —— 持久化 provider/session/journal 实现与既有验收。
+- [单机统一 Daemon 工程收敛](evidence/phase3-unified-daemon.md) —— 工程历史，其分阶段发布状态以上方生产 A/B/C-core 与 D-R 记录为准。
+- [Phase 3 原生文件 MCP](evidence/phase3-native-files.md) —— 原独立服务工程历史，不代表当前生产拓扑。
+- [Phase 0 最终收尾](evidence/phase0-final-closeout.zh-CN.md) —— 带日期基线及独立外部/环境门槛。
+- [架构收口本地 smoke —— 2026-10-04](evidence/architecture-closure-local-20261004.json) —— 历史已执行验证及明确限制。
 - [2026-10-04 架构收口评审](reviews/2026-10-04-architecture-closure-review.zh-CN.md) —— 对抗性论证（权威/崩溃/重放/IPC 安装/远程）、被接受/否决/修订/新增的发现、残余风险登记、验证记录。
 
 设计：

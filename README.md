@@ -4,6 +4,13 @@ Self-hosted bridge from ChatGPT Web / any MCP client to source code on machines 
 
 > This README describes V1 (Manager + Client). The V2 native-host architecture — Bridge, Persistent Runtime and Computer — is defined in [docs/v2](docs/v2/README.md) ([中文](docs/v2/README.zh-CN.md)).
 
+Developer source verification: run `make ci` for the same native Go gate as
+GitHub CI (format, non-cached tests, vet, compile/package, isolated plugin smoke).
+Run `make test-race` for the full native Go race gate (also configured as a separate
+Linux CI job; requires a cgo toolchain). Both targets disable real capability and
+credential fixtures; neither signs, installs or deploys. macOS UI changes also
+require `swift test --package-path desktop/macos` and isolated UI verification.
+
 ```text
 ChatGPT Web / MCP client
         |

@@ -2,7 +2,7 @@ VERSION ?= dev
 LDFLAGS := -s -w -X main.version=$(VERSION)
 PLUGIN_OUT ?= dist/codebridge-plugin.zip
 
-.PHONY: fmt fmt-check test build build-daemon run-manager run-client run-doctor run-codebridged plugin plugin-web
+.PHONY: fmt fmt-check test test-race ci build build-daemon run-manager run-client run-doctor run-codebridged plugin plugin-web
 
 fmt:
 	gofmt -w ./cmd ./internal
@@ -18,6 +18,26 @@ fmt-check:
 
 test:
 	go test ./...
+
+# The race detector requires a native cgo toolchain. Never opt into host fixtures.
+test-race:
+	env -u CODEBRIDGE_RUN_REAL_BROWSER_FIXTURES -u CODEBRIDGE_A20_BRIDGE \
+	    -u CODEBRIDGE_RUN_KEYCHAIN_FIXTURES -u CODEBRIDGE_TEST_OMP_NATIVE \
+	    -u CODEBRIDGE_CODEX_REAL_HOME CGO_ENABLED=1 go test -race ./... -count=1
+
+# Local-safe, platform-native source gates only: no signing, deployment,
+# provider/model execution, real Browser fixtures or external credentials.
+ci:
+	$(MAKE) fmt-check
+	env -u CODEBRIDGE_RUN_REAL_BROWSER_FIXTURES -u CODEBRIDGE_A20_BRIDGE \
+	    -u CODEBRIDGE_RUN_KEYCHAIN_FIXTURES -u CODEBRIDGE_TEST_OMP_NATIVE \
+	    -u CODEBRIDGE_CODEX_REAL_HOME go test ./... -count=1
+	go vet ./...
+	go build ./...
+	$(MAKE) build
+	@out="$$(mktemp -d "$${TMPDIR:-/tmp}/codebridge-ci.XXXXXX")"; \
+	trap 'rm -rf "$$out"' EXIT; \
+	go run ./tools/pluginpack --mcp-url https://codebridge.example.com/mcp --app-id plugin_asdk_app_ci123 --out "$$out/codebridge-plugin.zip"
 
 build:
 	mkdir -p bin

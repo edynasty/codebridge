@@ -8,6 +8,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let approvalsOnly: Bool
     private let worker = DispatchQueue(label: "com.codebridge.app.worker", qos: .userInitiated)
     private weak var engine: ComputerEngine?
+    private var runtimeInspector: RuntimeInspectorController?
 
     var approvalView = ApprovalViewState()
     private weak var approvalsMenu: NSMenu?
@@ -73,6 +74,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
     }
 
+    @objc func showRuntimeInspector() {
+        guard !approvalsOnly else { return }
+        if runtimeInspector == nil { runtimeInspector = RuntimeInspectorController() }
+        runtimeInspector?.present()
+    }
+
     private func alert(title: String, message: String) {
         let alert = NSAlert()
         alert.messageText = title
@@ -81,6 +88,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     func shutdown() {
+        runtimeInspector?.close()
         NSStatusBar.system.removeStatusItem(statusItem)
     }
 
@@ -128,6 +136,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.addItem(emergency)
         menu.addItem(withTitle: "Computer: sessions + status", action: #selector(showEngineStatus), keyEquivalent: "")
         menu.addItem(withTitle: "Runtime: status (runs · channels · desktop)", action: #selector(showRuntimeStatus), keyEquivalent: "")
+        let inspectorItem = NSMenuItem(title: "Runtime: Run inspector (read-only)", action: #selector(showRuntimeInspector), keyEquivalent: "")
+        inspectorItem.identifier = NSUserInterfaceItemIdentifier("runtime.openInspector")
+        menu.addItem(inspectorItem)
         menu.addItem(NSMenuItem.separator())
         menu.addItem(withTitle: "Host IPC: handshake as app", action: #selector(handshakeAsApp), keyEquivalent: "")
         menu.addItem(withTitle: "Host IPC: handshake as diagnostics", action: #selector(handshakeAsDiagnostics), keyEquivalent: "")
