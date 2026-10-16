@@ -16,7 +16,7 @@ Computer Use 是最高功能优先级，并且它与 files、shell 和 agents �
 
 当前状态：
 
-- [C-widget最终工具入口裁决 — 2026-10-16](evidence/phase3-C-widget-tool-entry-verdict-20261016.md) —— functions.exec目录可见已证，直接UI调用未证，真实会话调用0。官方应用选择不是绕过编排的开关；停止原失败会话重复实验，先取得新增受支持宿主路由证据或OpenAI指引，再安排就绪窗口探针。不改协议/配置、不生成候选。[会话原始证据与清理](evidence/phase3-C-widget-session-divergence-20261016.md)保留；入口继续过期关闭。
+- [C-widget正式应用裁决与OpenAI支持工单 — 2026-10-16](evidence/phase3-C-widget-formal-app-20261016.md) —— 现有Native Files health可用，审批结果进入UI宿主尚未证明；本轮本机只读确认精确4f0a6c6/schema6、安全空闲、Files两类false。不新建Probe、生产请求、协议修改或候选；正式应用工单与有条件的单次真人Deny合同取代临时Probe计划。[历史入口调查](evidence/phase3-C-widget-tool-entry-verdict-20261016.md)保留，不作为新测试授权。
 - [最终集成版生产升级 — 2026-10-16](evidence/phase3-integrated-production-20261016.md) —— 精确签名`4f0a6c6`部署PASS；实际Runtime Only检查器/收件箱、schema6、MCP32/29、v2/v3/v4及唯一原Tunnel通过。Files两类false，Docker/D-R保留，未回滚。下方准备记录保留各自历史，不代表当前未部署；独立外部门槛不变。
 - [最终集成发布门禁 — 2026-10-16](evidence/phase3-final-release-gate-20261016.md) —— 新签名 `4f0a6c6` 可申请本机受控发布；精确旧 URI 读取修复已证明的 v2 缓存缺失。`2a6de82` 不再作为切换目标。未部署，C-widget 保持 BLOCKED。
 - [集成正式签名候选 — 2026-10-16](evidence/phase3-integrated-release-20261016.md) —— 精确 `2a6de82`，安全 `--runtime-only` 入口，Inspector/历史/完成通知/Follow-up 与安全补丁同构建；隔离签名 PASS，未部署。[生产升级及受限回滚合同](integrated-release-plan-20261016.md)。C-widget 保持 BLOCKED，Darwin ACL 分析与远程 CI 门槛继续 OPEN。

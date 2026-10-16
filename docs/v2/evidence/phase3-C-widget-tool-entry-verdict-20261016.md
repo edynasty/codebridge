@@ -1,5 +1,7 @@
 # C-widget — 最终工具入口裁决（2026-10-16）
 
+> **后续正式应用裁决：** [正式Native Files端到端收口与支持工单](phase3-C-widget-formal-app-20261016.md)已取代本文件的临时Probe后续计划。不再新建或重开Probe；其零调用结论不外推为正式应用无法调用。下文保留当时证据与裁决，新的生产审批仍需单独授权。
+
 ## 1. 执行结论
 
 **C-widget BLOCKED；已证实的阻塞是当前测试会话未完成工具分派，而非已证实的渲染故障。** Probe 的真实会话 `tools/call=0`。现有证据不能继续定位到结果转交、UI资源加载、iframe或Bridge，也不能认定ChatGPT全局不支持Widget。
