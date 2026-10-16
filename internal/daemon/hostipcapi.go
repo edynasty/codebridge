@@ -157,7 +157,7 @@ func (d *Daemon) registerHostServices(s *hostipc.Server) {
 	if d.ProbeEnabled() {
 		s.Handle(hostipc.MethodPhase0Probe, d.handlePhase0Probe)
 	}
-	if d.cfg.Store != nil {
+	if d.cfg.Store != nil && !d.cfg.NativeFilesOnly {
 		s.Handle(hostipc.MethodRuntimeHealth, d.handleRuntimeHealth)
 		s.Handle(hostipc.MethodRuntimeEvents, d.handleRuntimeEvents)
 		if _, ok := d.cfg.Store.(runtimeSetupStore); ok {
