@@ -121,6 +121,7 @@ SIGKILL 跳过 in-process cleanup，产品当前会留下 `/tmp/cbd-*/root` 与 
 - A+B Swift194、signed AppKit/IPC、wrong peer identity、安全审批反证按未修改源码复用，不虚构本轮重复运行。
 - 独立只读安全 reviewer 审查 grant pin、MCP role admission、callback 六工具、effect gating、proxy、TCC、owned SIGKILL、恢复与证据边界。发现并补齐 exact callback artifact handoff、grant 显式撤销和唯一 terminal Journal；没有新增授权旁路。
 - 既有 staticcheck `native_metadata_darwin.go` SA1019 未修改，不声称 analyzer 全绿；A+B 漏洞扫描结论不冒充本轮新执行。
+- 提交后 `make secrets`：PASS，复用已核验官方 gitleaks 8.30.1，扫描全部 227 commits / 10.45 MB，未发现泄露；未将未提交的用户文档纳入本轮提交。
 
 ## 7. 证据、清理与生产状态
 
@@ -131,6 +132,8 @@ SIGKILL 跳过 in-process cleanup，产品当前会留下 `/tmp/cbd-*/root` 与 
 最终独立进程扫描：owned process=0；一次性 launchd job 已 bootout。最终可归属 callback 目录、browser ephemeral profiles、fixture HTTP/proxy server 随测试清理；第一失败尝试未记录的可能 callback artifact 例外如上。没有公网入口。
 
 只读产品 `version` 实际仍返回完整 `4f0a6c658b6e89520e0338026ec3acc9e3a413c0`；installed Daemon SHA-256 `72c2c42899f7f8b05937c2d1a8f97a88e75052a9e1b59c51c29e38a55b275a4c`。没有生产 control 操作、service restart、Files grant、Docker、D-R、Tunnel、TCC 或生产 DB 操作；未主动调用 Keychain 工具或接口，浏览器内部 API 行为的可观测限制如 §1。不把未重新运行的生产全面健康检查冒充本轮结果。
+
+本轮实现与隔离资格源码提交：`466923340277b838e93f200d03cde802a2a5a766`。后续证据补充不改变已编译、签名和运行的 Go 源码。原有五项用户文档修改/未跟踪文件保留，未加入本轮提交；没有 push。
 
 ## 8. 后续准入
 
