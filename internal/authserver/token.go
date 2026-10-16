@@ -8,7 +8,6 @@ import (
 	"io"
 	"math/big"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -276,14 +275,4 @@ func (s *Server) fetchCIMD(clientID string) (*cimdDocument, error) {
 		return nil, fmt.Errorf("client metadata client_id mismatch")
 	}
 	return &doc, nil
-}
-
-// isChatGPTRedirect reports whether the URI is on the ChatGPT connector
-// callback host (the only legit destination for this personal deployment).
-func isChatGPTRedirect(uri string) bool {
-	u, err := url.Parse(uri)
-	if err != nil {
-		return false
-	}
-	return u.Scheme == "https" && (u.Host == "chatgpt.com" || u.Host == "www.chatgpt.com")
 }

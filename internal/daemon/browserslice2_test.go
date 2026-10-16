@@ -451,7 +451,7 @@ func TestBrowserStartFailsClosedOnUnqualifiedBuild(t *testing.T) {
 	if cerr == nil || cerr.Category != "unavailable" || cerr.Reason != "browser_unqualified" {
 		t.Fatalf("unqualified build: %+v", cerr)
 	}
-	if fake.pages != nil && len(fake.pages) != 0 {
+	if len(fake.pages) != 0 {
 		t.Fatalf("a page was created before qualification: %+v", fake.pages)
 	}
 	store := browserBrokerStore(d.Config().Store)

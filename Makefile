@@ -1,8 +1,9 @@
 VERSION ?= dev
 LDFLAGS := -s -w -X main.version=$(VERSION)
 PLUGIN_OUT ?= dist/codebridge-plugin.zip
+GITLEAKS ?= gitleaks
 
-.PHONY: fmt fmt-check test test-race ci build build-daemon run-manager run-client run-doctor run-codebridged plugin plugin-web
+.PHONY: fmt fmt-check test test-race ci vulncheck staticcheck secrets build build-daemon run-manager run-client run-doctor run-codebridged plugin plugin-web
 
 fmt:
 	gofmt -w ./cmd ./internal
@@ -24,6 +25,17 @@ test-race:
 	env -u CODEBRIDGE_RUN_REAL_BROWSER_FIXTURES -u CODEBRIDGE_A20_BRIDGE \
 	    -u CODEBRIDGE_RUN_KEYCHAIN_FIXTURES -u CODEBRIDGE_TEST_OMP_NATIVE \
 	    -u CODEBRIDGE_CODEX_REAL_HOME CGO_ENABLED=1 go test -race ./... -count=1
+
+# Pinned analyzers; inspect source only, never run product capabilities.
+vulncheck:
+	go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+
+staticcheck:
+	go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+
+secrets:
+	@test "$$('$(GITLEAKS)' version)" = "8.30.1" || { echo "gitleaks 8.30.1 is required (GITLEAKS=/path/to/verified/binary)"; exit 1; }
+	"$(GITLEAKS)" git --config .gitleaks.toml --ignore-gitleaks-allow --redact=100 --no-banner --log-opts=--all .
 
 # Local-safe, platform-native source gates only: no signing, deployment,
 # provider/model execution, real Browser fixtures or external credentials.

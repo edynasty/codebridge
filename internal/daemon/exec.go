@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 )
@@ -124,13 +123,4 @@ type envReport struct {
 	SHELL string `json:"SHELL,omitempty"`
 	USER  string `json:"USER,omitempty"`
 	Cwd   string `json:"cwd,omitempty"`
-}
-
-// sanitizeCell keeps a captured line printable and bounded for reports.
-func sanitizeCell(s string, max int) string {
-	s = strings.TrimRight(s, "\r\n")
-	if len(s) > max {
-		s = s[:max] + "…"
-	}
-	return s
 }

@@ -75,13 +75,13 @@ Todo IDs are stable references for implementation, commits, reviews, and test ev
 
 ### CI-002 Static/security analysis
 
-- [ ] Add `govulncheck ./...` CI.
-- [ ] Add `staticcheck ./...` CI.
-- [ ] Add a repository secret scan.
-- [ ] Pin tool versions in CI.
-- [ ] Document how developers run the same checks locally.
+- [x] Add pinned `govulncheck` v1.9.0 via `make vulncheck` and Linux CI.
+- [x] Add pinned `staticcheck` v0.8.2 via `make staticcheck` and Linux CI.
+- [x] Add Gitleaks 8.30.1 full-history gate with checksum-verified CI binary and exact independently reviewed nonsecret exceptions; credential-shaped same-line canaries remain detected.
+- [x] Pin all three analyzer versions.
+- [x] Document local commands and platform limits.
 
-**Done when:** new dependency vulnerabilities, common Go static-analysis defects, and committed secrets fail CI.
+**Implementation acceptance:** vulnerability scan 19→0 reachable advisories, Linux-target static analysis PASS, Secret scan/negative canaries PASS. **Overall OPEN:** native Darwin retains one ACL syscall SA1019 without a semantically equivalent no-cgo wrapper; remote Linux CI green / required checks remain unobserved ([evidence](v2/evidence/phase3-security-gates-20261016.md)). No warning suppression or security-policy relaxation.
 
 ### CI-003 Unified local CI command
 

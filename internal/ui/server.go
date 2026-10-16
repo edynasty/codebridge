@@ -86,8 +86,6 @@ type Server struct {
 	LogTail func(n int) []string
 
 	token string
-	mu    sync.Mutex
-	logs  []string
 	addr  string
 }
 

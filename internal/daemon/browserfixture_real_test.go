@@ -189,7 +189,6 @@ func (rw *recordingWriter) Close() error { return rw.w.Close() }
 // and 127.0.0.1 != localhost as IP-vs-name).
 type fixtureServer struct {
 	grantedURL   string // http://127.0.0.1:PORT
-	deniedHit    int32  // atomic count of hits to the denied endpoint
 	mu           sync.Mutex
 	deniedHits   int
 	downloadHits int

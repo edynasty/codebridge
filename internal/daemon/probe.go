@@ -62,7 +62,7 @@ func (d *Daemon) ProbeBinary(probe string) string {
 func (d *Daemon) RunPhase0Probe(ctx context.Context, probe string, timeoutMS int) (ProbeResult, error) {
 	// DAEMON_COMPUTER_TCC_MUST_BE_NONE: fail closed at this execution boundary. A daemon
 	// holding any Computer privilege must not run diagnostics that could exercise it.
-	if d.guardAllowForTests != true && d.GuardUnsafe() {
+	if !d.guardAllowForTests && d.GuardUnsafe() {
 		return ProbeResult{}, fmt.Errorf(
 			"host_permission_conflict: daemon holds a Computer TCC privilege; remove Screen Recording / Accessibility / Input Monitoring grants for the daemon and restart",
 		)

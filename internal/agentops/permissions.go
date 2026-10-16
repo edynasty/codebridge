@@ -188,15 +188,3 @@ func (s *Service) permissionGrant(requestID, decision string) (map[string]any, e
 		return nil, fmt.Errorf("decision must be once, always, or deny")
 	}
 }
-
-// consumeGrant reports whether a once-granted request has been used, and
-// consumes it.
-func consumeGrant(requestID string) bool {
-	perms.mu.Lock()
-	defer perms.mu.Unlock()
-	if perms.granted[requestID] {
-		delete(perms.granted, requestID)
-		return true
-	}
-	return false
-}

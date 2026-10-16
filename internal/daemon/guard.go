@@ -1,13 +1,9 @@
 package daemon
 
 import (
-	"encoding/json"
 	"fmt"
 	"time"
 )
-
-// jsonUnmarshalStrict is a tiny helper shared by the passive-TCC parser.
-func jsonUnmarshalStrict(data []byte, v any) error { return json.Unmarshal(data, v) }
 
 // computerTCCGuard evaluates the DAEMON_COMPUTER_TCC_MUST_BE_NONE invariant with
 // passive checks only. The result is cached per call site (each boundary performs

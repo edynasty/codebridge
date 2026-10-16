@@ -87,20 +87,6 @@ type SecretStore interface {
 	PurgeForeignNamespaces() error
 }
 
-// secretBackendName is the human-readable backend name for health output.
-func secretBackendName(s SecretStore) string {
-	switch s.(type) {
-	case *keychainSecretStore:
-		return "login_keychain"
-	case *memorySecretStore:
-		return "memory"
-	case nil:
-		return "none"
-	default:
-		return "unknown"
-	}
-}
-
 // memorySecretStore is the deterministic in-memory SecretStore used by
 // tests and by platforms without a supported backend. It is NEVER a
 // production solution (design §7: no mock keychain in production): the

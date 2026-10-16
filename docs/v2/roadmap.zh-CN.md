@@ -2,6 +2,8 @@
 
 当前执行状态（2026-10-16）：生产 A/B、C-core 工程及生产 PASS，D-R 五文件可逆退役 PASS。C-widget 为 **BLOCKED**，真实宿主测试仅在用户明确准备好后恢复（[试验收口](evidence/phase3-C-widget-ChatGPT-trial-20261016.md)）；这不是项目级冻结。Phase 3 后端交付以 [Run Core 验收](evidence/phase3-run-core-result.md)为据同步下方历史未勾选项，不重跑已通过验收。P20 真实浏览器资格、Phase 2 媒体及真实人类授权保留独立门槛。源码推进不构成生产部署批准。
 
+自主源码进展：[原生只读检查器 + CI-001/003](evidence/phase3-runtime-inspector-20261016.md) PASS；[CI-002/源码安全补丁](evidence/phase3-security-gates-20261016.md)已实现，可达 advisory 19→0、Secret scan 反证 PASS，但一条 Darwin ACL API 告警与远程 CI 强制门槛仍 OPEN。没有部署候选，也没有将完整原生历史/完成投递冒充关闭。
+
 下方长状态段是 2026-10-04 历史 checkpoint，不代表上方当前生产状态。
 
 状态：**实现路线 —— Phase 0 BLOCKED（仅外部门槛）；Phase 1 LOCAL E2E PASS（2026-10-04，观察 → 一次无害移动 → 再观察）；Phase 1.5 执行模型基础已实现并已在生产运行（2026-10-04，store v1→v3 迁移、后台浏览器生产冒烟 PASS）；远程工程 READY（2026-10-04：审批集成 LIVE_LOCAL PASS、token 仅经 `_meta` 投递、UI-only 远程决策、tunnel-client v0.0.15 已获取并受监管、RR10 对已暴露动作面关闭（实测发现并修复越屏注入缺陷）、RR12 监控已实现并部署 —— [远程审批证据](evidence/remote-approval-e2e-20261004.json)、[tunnel 就绪](evidence/remote-readiness-20261004.json)、[RR10/RR12](evidence/rr10-rr12-20261004.json)）。** `PHASE_1_REMOTE_E2E` 仍为 **BLOCKED_EXTERNAL_CHATGPT_CREDENTIALS_OR_UI**（无 tunnel 凭证、无已认证 developer-mode 界面）。本地工程 PASS；FUS 环境阻塞；外部 ChatGPT 门槛阻塞。

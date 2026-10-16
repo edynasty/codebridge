@@ -23,7 +23,6 @@ type fakeCDPBrowser struct {
 
 	mu        sync.Mutex
 	commands  []recordedCommand
-	nextID    int64
 	responses map[string]map[string]any // method -> result payload
 	close     chan struct{}
 }

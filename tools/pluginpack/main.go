@@ -280,7 +280,7 @@ func normalizeAppID(raw string) (string, error) {
 		id = strings.TrimPrefix(id, "plugin_")
 	}
 	if !appIDPattern.MatchString(id) {
-		return "", errors.New("--app-id must be plugin_asdk_app_..., asdk_app_..., connector_..., or templated_apps_...")
+		return "", errors.New("--app-id must have a plugin_asdk_app_, asdk_app_, connector_, or templated_apps_ prefix")
 	}
 	return id, nil
 }

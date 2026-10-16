@@ -189,16 +189,6 @@ func sessionOutput(r hostipc.ComputerSessionStateResult, freshRequired bool) com
 	}
 }
 
-func recordOutput(r ComputerSessionRecord) computerSessionOutput {
-	return computerSessionOutput{
-		ComputerSessionID:        r.ID,
-		State:                    r.State,
-		Controller:               computerControllerOutput{Kind: r.ControllerKind, Holder: r.ControllerHolder, Channel: r.ControllerChannel, Epoch: r.ControllerEpoch},
-		FreshObservationRequired: r.State != "active" || r.ControllerKind != "agent",
-		HumanHold:                r.HumanHold,
-	}
-}
-
 func controllerChannel(kind string) string {
 	if kind == "human" {
 		return "local"

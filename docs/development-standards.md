@@ -314,6 +314,9 @@ At minimum:
 ```bash
 make ci
 make test-race  # separate all-package native cgo race gate
+make vulncheck # govulncheck v1.9.0; source-reachable advisories
+make staticcheck # staticcheck v0.8.2; native platform analysis
+make secrets GITLEAKS=/path/to/gitleaks # verified official 8.30.1; redacted history
 ```
 
 `make ci` is the same native Go source gate used by GitHub CI: formatting,
@@ -326,6 +329,21 @@ branch-protection enforcement. Temporary plugin output is cleaned. On macOS,
 native UI changes additionally require `swift test --package-path desktop/macos`
 and an isolated actual-surface smoke; signed release/production and real ChatGPT
 acceptance remain separate gates.
+
+The source minimum is Go 1.26.9. Keep analyzer versions pinned in Makefile and
+run dependency/security checks before preparing a new signed release. A source
+dependency/toolchain update does not patch already-installed binaries. Linux
+analysis is a separate CI job; native Darwin findings must not be silently
+suppressed or represented as Linux coverage. See the [security gate evidence](v2/evidence/phase3-security-gates-20261016.md)
+for exact current results and unresolved platform contracts.
+
+The secret gate inherits default Gitleaks rules, scans all available local Git
+refs and disables inline allow annotations. CI fetches full history and verifies
+the pinned Linux archive SHA-256. Review any new match before adding an exception:
+use rule + exact path + exact nonsecret match conditions, never a file/commit
+baseline or generic hash exception. Keep all logs and reports redacted. The
+security evidence records the official Darwin/Linux asset digests and the
+same-JSON-line synthetic credential countertest.
 
 For security/concurrency changes, also run when practical:
 

@@ -257,7 +257,7 @@ func (s *NativeFiles) Edit(ctx context.Context, name, oldText, newText, expected
 		}
 		// Count overlapping occurrences too: "aa" in "aaa" is ambiguous.
 		first := bytes.Index(data, []byte(oldText))
-		if first < 0 || bytes.Index(data[first+1:], []byte(oldText)) >= 0 {
+		if first < 0 || bytes.Contains(data[first+1:], []byte(oldText)) {
 			return nil, ErrConflict
 		}
 		if len(data)-len(oldText)+len(newText) > MaxFileBytes {

@@ -245,7 +245,7 @@ func (e *execution) record(b []byte) {
 			native = frame.ThreadID
 		}
 		if frame.Type == "turn.failed" || frame.Type == "error" {
-			e.protocolErr = errors.New("Codex reported failed turn")
+			e.protocolErr = errors.New("codex reported failed turn")
 		}
 	case "opencode":
 		native = frame.SessionID

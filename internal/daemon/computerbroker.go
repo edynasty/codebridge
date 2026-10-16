@@ -64,16 +64,6 @@ func computerErr(category, reason, detail string) *computerError {
 	return &computerError{Category: category, Reason: reason, Detail: detail}
 }
 
-// computerVerbAllowed reports whether a verb is exposed by this build.
-func computerVerbAllowed(verb string) bool {
-	switch verb {
-	case "computer.observe", "computer.input":
-		return true
-	default:
-		return false
-	}
-}
-
 // computerActionKindAllowed reports which action kinds the broker forwards.
 // Exposure sequencing: move + wait first; click/drag/scroll/type/keypress
 // stay refused until their production injection path is accepted live.

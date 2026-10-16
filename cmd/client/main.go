@@ -41,7 +41,6 @@ const maxAgentResponseBytes = 768 * 1024
 // runtime is one fully-resolved connection attempt: everything runSession
 // needs, rebuilt from scratch whenever the UI saves a new configuration.
 type runtime struct {
-	managerURL     string
 	grpcTarget     string // host:port for the gRPC agent transport
 	reg            protocol.RegisterRequest
 	service        *agentops.Service
@@ -761,11 +760,6 @@ func hostOfTarget(target string) string {
 	return strings.Trim(host, "[]")
 }
 
-func envBool(name string, def bool) bool {
-	v, _ := envBoolPinned(name, def)
-	return v
-}
-
 // envBoolPinned reports whether the variable was explicitly set, so unset
 // values do not shadow settings coming from the JSON config file.
 func envBoolPinned(name string, def bool) (value, pinned bool) {
@@ -901,16 +895,6 @@ func startUI(addr string, state *clientState, boot bootOptions, rt *runtime, rel
 	return bound
 }
 
-func splitTrim(raw, sep string) []string {
-	var out []string
-	for _, part := range strings.Split(raw, sep) {
-		if part = strings.TrimSpace(part); part != "" {
-			out = append(out, part)
-		}
-	}
-	return out
-}
-
 func subagentProfilesToDTO(in []clientconfig.SubagentProfile) []agentops.SubagentProfileConfig {
 	out := make([]agentops.SubagentProfileConfig, 0, len(in))
 	for _, p := range in {
@@ -962,16 +946,6 @@ func subagentProfilesFrom(cfg clientconfig.Config) []agentops.SubagentProfile {
 			Name: name, Description: p.Description, Client: p.Client, Agent: p.Agent, Model: p.Model,
 			Thinking: p.Thinking, TimeoutSec: p.TimeoutSec, ExtraArgs: p.ExtraArgs, Tab: p.Tab,
 		})
-	}
-	return out
-}
-
-func disabledSet(names []string) map[string]bool {
-	out := map[string]bool{}
-	for _, name := range names {
-		if name = strings.TrimSpace(name); name != "" {
-			out[name] = true
-		}
 	}
 	return out
 }
@@ -1037,13 +1011,6 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
-}
-
-func env(k, def string) string {
-	if v := os.Getenv(k); v != "" {
-		return v
-	}
-	return def
 }
 
 func hostname() string {

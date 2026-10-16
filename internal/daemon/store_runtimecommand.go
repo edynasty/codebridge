@@ -37,7 +37,7 @@ func (a *runtimeStoreAdapter) RegisterRuntimeProject(ctx context.Context, in pro
 	project := runtime.Project{ID: in.ProjectID, Name: in.Name, SensitivePaths: in.SensitivePaths, CreatedAt: now, UpdatedAt: now}
 	for _, root := range in.Roots {
 		if !filepath.IsAbs(root.Path) {
-			return nil, errors.New("Project roots must be absolute")
+			return nil, errors.New("project roots must be absolute")
 		}
 		real, err := filepath.EvalSymlinks(root.Path)
 		if err != nil {
@@ -50,7 +50,7 @@ func (a *runtimeStoreAdapter) RegisterRuntimeProject(ctx context.Context, in pro
 		info, err := dir.Stat()
 		dir.Close()
 		if err != nil || !info.IsDir() {
-			return nil, errors.New("Project root is not an accessible directory")
+			return nil, errors.New("project root is not an accessible directory")
 		}
 		project.Roots = append(project.Roots, runtime.ProjectRoot{Path: real, Writable: root.Writable})
 	}

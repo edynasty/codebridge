@@ -277,7 +277,7 @@ func smoke() error {
 				lastRun = run
 			}
 			if !lastRun.Deadline.IsZero() && !lastRun.Terminal && time.Now().After(lastRun.Deadline.Add(10*time.Second)) {
-				return fmt.Errorf("Run remained %s beyond deadline=%s; runtime_close=%v", lastRun.Status, lastRun.Deadline.Format(time.RFC3339), cfg.Agents.Close())
+				return fmt.Errorf("run remained %s beyond deadline=%s; runtime_close=%v", lastRun.Status, lastRun.Deadline.Format(time.RFC3339), cfg.Agents.Close())
 			}
 			for _, event := range events.Events {
 				if len(trace) < 64 {

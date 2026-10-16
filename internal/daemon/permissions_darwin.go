@@ -11,6 +11,7 @@ package daemon
 import "C"
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"unsafe"
@@ -61,7 +62,7 @@ func passiveComputerTCCStatus() ComputerTCCStatus {
 	defer C.free(unsafe.Pointer(data))
 	jsonStr := C.GoString(data)
 	var status ComputerTCCStatus
-	if err := jsonUnmarshalStrict([]byte(jsonStr), &status); err != nil {
+	if err := json.Unmarshal([]byte(jsonStr), &status); err != nil {
 		return ComputerTCCStatus{Detail: fmt.Sprintf("parse passive report: %v", err)}
 	}
 	status.AnyComputerPrivilege = status.ScreenPreflightGranted || status.AXTrusted || status.ListenPreflightGranted

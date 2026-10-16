@@ -162,13 +162,6 @@ func (c *lspClient) notify(method string, params any) error {
 	return nil
 }
 
-type lspDocumentSymbol struct {
-	Name     string              `json:"name"`
-	Kind     int                 `json:"kind"`
-	Range    lspRange            `json:"range"`
-	Children []lspDocumentSymbol `json:"children,omitempty"`
-}
-
 type lspRange struct {
 	Start lspPosition `json:"start"`
 	End   lspPosition `json:"end"`
@@ -182,55 +175,6 @@ type lspPosition struct {
 type lspLocation struct {
 	URI   string   `json:"uri"`
 	Range lspRange `json:"range"`
-}
-
-// documentSymbols flattens the hierarchical symbol tree into our neutral form.
-func (c *lspClient) documentSymbols(ctx context.Context, absPath, rel string) ([]Symbol, error) {
-	result, err := c.request(ctx, "textDocument/documentSymbol", map[string]any{
-		"textDocument": map[string]string{"uri": "file://" + absPath},
-	})
-	if err != nil {
-		return nil, err
-	}
-	var hierarchical []lspDocumentSymbol
-	if err := json.Unmarshal(result, &hierarchical); err == nil && len(hierarchical) > 0 {
-		var out []Symbol
-		var flatten func(syms []lspDocumentSymbol, container string)
-		flatten = func(syms []lspDocumentSymbol, container string) {
-			for _, s := range syms {
-				out = append(out, Symbol{
-					Name:      s.Name,
-					Kind:      lspSymbolKind(s.Kind),
-					Path:      rel,
-					Line:      s.Range.Start.Line + 1,
-					EndLine:   s.Range.End.Line + 1,
-					Container: container,
-				})
-				flatten(s.Children, s.Name)
-			}
-		}
-		flatten(hierarchical, "")
-		return out, nil
-	}
-	var flat []struct {
-		Name     string      `json:"name"`
-		Kind     int         `json:"kind"`
-		Location lspLocation `json:"location"`
-	}
-	if err := json.Unmarshal(result, &flat); err != nil {
-		return nil, err
-	}
-	out := make([]Symbol, 0, len(flat))
-	for _, s := range flat {
-		out = append(out, Symbol{
-			Name:    s.Name,
-			Kind:    lspSymbolKind(s.Kind),
-			Path:    rel,
-			Line:    s.Location.Range.Start.Line + 1,
-			EndLine: s.Location.Range.End.Line + 1,
-		})
-	}
-	return out, nil
 }
 
 func (c *lspClient) references(ctx context.Context, absPath string, line, character int, includeDeclaration bool) ([]lspLocation, error) {
@@ -247,31 +191,6 @@ func (c *lspClient) references(ctx context.Context, absPath string, line, charac
 		return nil, err
 	}
 	return locations, nil
-}
-
-func lspSymbolKind(kind int) string {
-	switch kind {
-	case 1, 4, 5, 22:
-		return "class"
-	case 2:
-		return "method"
-	case 3, 12:
-		return "function"
-	case 6, 7, 9, 13:
-		return "var"
-	case 8:
-		return "struct"
-	case 10:
-		return "enum"
-	case 11, 23:
-		return "interface"
-	case 14:
-		return "const"
-	case 26:
-		return "type"
-	default:
-		return "symbol"
-	}
 }
 
 // languageForFile maps a logical path to an LSP language key.

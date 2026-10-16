@@ -1,7 +1,9 @@
 package oauthresource
 
 import (
+	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
@@ -21,8 +23,7 @@ func TestVerifyRSAJWT(t *testing.T) {
 		t.Fatal(err)
 	}
 	kid := "test-key"
-	var server *httptest.Server
-	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/jwks" {
 			http.NotFound(w, r)
 			return
@@ -179,5 +180,69 @@ func TestVerifySubjectAllowlist(t *testing.T) {
 	}
 	if _, err := v.Verify(context.Background(), makeToken("allowed-user"), nil); err != nil {
 		t.Fatalf("allowlisted subject was rejected: %v", err)
+	}
+}
+
+func TestParseJWKPreservesECDSACoordinates(t *testing.T) {
+	for _, name := range []string{"P-256", "P-384", "P-521"} {
+		t.Run(name, func(t *testing.T) {
+			private, err := ecdsa.GenerateKey(curveForName(name), rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			encoded, err := private.PublicKey.Bytes()
+			if err != nil {
+				t.Fatal(err)
+			}
+			size := (len(encoded) - 1) / 2
+			x, y := encoded[1:1+size], encoded[1+size:]
+			variants := []struct{ x, y []byte }{
+				{x, y},
+				{append([]byte{0, 0}, x...), append([]byte{0, 0}, y...)},
+				{bytes.TrimLeft(x, "\x00"), bytes.TrimLeft(y, "\x00")},
+			}
+			digest := []byte("jwk import regression digest")
+			signature, err := ecdsa.SignASN1(rand.Reader, private, digest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, variant := range variants {
+				parsed, err := parseJWK(jwk{
+					Kty: "EC", Crv: name,
+					X: base64.RawURLEncoding.EncodeToString(variant.x),
+					Y: base64.RawURLEncoding.EncodeToString(variant.y),
+				})
+				if err != nil {
+					t.Fatalf("variant %d: %v", i, err)
+				}
+				public, ok := parsed.(*ecdsa.PublicKey)
+				if !ok || !ecdsa.VerifyASN1(public, digest, signature) {
+					t.Fatalf("variant %d did not preserve the signing key", i)
+				}
+			}
+		})
+	}
+}
+
+func TestParseJWKRejectsMalformedECDSACoordinates(t *testing.T) {
+	for _, name := range []string{"P-256", "P-384", "P-521"} {
+		t.Run(name, func(t *testing.T) {
+			params := curveForName(name).Params()
+			for _, coordinates := range []struct{ x, y []byte }{
+				{nil, nil},
+				{[]byte{1}, []byte{1}},
+				{params.P.Bytes(), params.Gy.Bytes()},
+				{params.Gx.Bytes(), params.P.Bytes()},
+				{append([]byte{1}, make([]byte, (params.BitSize+7)/8)...), params.Gy.Bytes()},
+			} {
+				if _, err := parseJWK(jwk{
+					Kty: "EC", Crv: name,
+					X: base64.RawURLEncoding.EncodeToString(coordinates.x),
+					Y: base64.RawURLEncoding.EncodeToString(coordinates.y),
+				}); err == nil {
+					t.Fatal("malformed EC key was accepted")
+				}
+			}
+		})
 	}
 }

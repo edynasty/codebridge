@@ -161,7 +161,7 @@ func (p *Provider) args(s agentport.StartSpec) ([]string, error) {
 		a = append(a, "-c", "sandbox_mode=\""+sandbox+"\"", "-c", "approval_policy=\"never\"")
 		if s.Thinking != "" {
 			if s.Thinking == "off" {
-				return nil, errors.New("Codex off reasoning is not supported")
+				return nil, errors.New("codex off reasoning is not supported")
 			}
 			a = append(a, "-c", "model_reasoning_effort=\""+s.Thinking+"\"")
 		}

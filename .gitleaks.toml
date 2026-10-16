@@ -1,0 +1,76 @@
+title = "CodeBridge: default rules with exact reviewed nonsecret evidence exceptions"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+
+  [[rules.allowlists]]
+  description = "Numeric TCC request IDs in fixed text evidence; not credentials"
+  condition = "AND"
+  regexTarget = "match"
+  paths = ['''^docs/v2/evidence/(?:phase0b-tcc-signed-2026-10-03|phase0b-app-baseline-log-show-20261003T012940770Z|phase0b-app-gui-tcc-log-show-20261003T023754513Z)\.txt$''']
+  regexes = ['''^TCCAccessRequest, msgID=[0-9]+\.[0-9]+$''']
+
+  [[rules.allowlists]]
+  description = "Numeric TCC request IDs inside captured signed JSON log strings"
+  condition = "AND"
+  regexTarget = "match"
+  paths = ['''^docs/v2/evidence/phase0b-signed-2026-10-03\.json$''']
+  regexes = ['''^TCCAccessRequest, msgID=[0-9]+\.[0-9]+\\n$''']
+
+  [[rules.allowlists]]
+  description = "Numeric TCC request/set IDs in the fixed browser log extract"
+  condition = "AND"
+  regexTarget = "match"
+  paths = ['''^docs/v2/evidence/browser-spike-20261006/log-extract-tcc-keychain\.jsonl$''']
+  regexes = ['''^TCCAccess(?:Request|SetInternal), msgID=[0-9]+\.[0-9]+"$''']
+
+  [[rules.allowlists]]
+  description = "Two exact public MCP tool-definition fingerprints, not credential hashes"
+  condition = "AND"
+  regexTarget = "match"
+  paths = ['''^docs/v2/evidence/(?:phase3-approval-widget-release-candidate-20261015|phase3-production-A-fresh-db-20261015|phase3-production-B-20261015|phase3-production-preparation-20261014|phase3-release-rehearsal-20261014|phase3-unified-daemon-p1|phase3-unified-daemon)\.json$''']
+  regexes = [
+    '''^browser_auth_required": "86428bda40b1a5ac160aa59713a60e303a8109fc95d51f11a0f42962046155b3"$''',
+    '''^browser_credentials": "96db04263110d68e97f317e1c9f5a28a472aef706e5746306eb226cfaa20f62c"$'''
+  ]
+
+  [[rules.allowlists]]
+  description = "Exact authorization-lifecycle prose, not an authentication value"
+  condition = "AND"
+  regexTarget = "match"
+  paths = ['''^docs/v2/evidence/phase3-independent-review\.md$''']
+  regexes = ['''^credential IDs, expiry/revocation/cancellation $''']
+
+  [[rules.allowlists]]
+  description = "Exact recorded local container image version"
+  condition = "AND"
+  regexTarget = "match"
+  paths = ['''^docs/v2/evidence/phase3-p20-(?:gateway-trace\.json|routing-preparation\.json|omp-acceptance\.md)$''']
+  regexes = ['''^sub2api-local:0\.2\.14-merged-v50["`]$''']
+
+  [[rules.allowlists]]
+  description = "Exact inspected source checkout commit, not a key"
+  condition = "AND"
+  regexTarget = "match"
+  paths = ['''^docs/v2/evidence/phase3-p20-routing-preparation\.json$''']
+  regexes = ['''^inspected_sub2api_source_commit": "77e5353c1b016a11e7a836d6bed789582ac97443"$''']
+
+  [[rules.allowlists]]
+  description = "Exact explanatory browser operation names"
+  condition = "AND"
+  regexTarget = "match"
+  paths = ['''^internal/daemon/(?:mcpbrowsertools\.go|browserslice3_test\.go)$''']
+  regexes = ['''^auth_required: observe/act/navigate $''']
+
+[[rules]]
+id = "curl-auth-header"
+
+  [[rules.allowlists]]
+  description = "Only the explicitly instructional README placeholder"
+  condition = "AND"
+  regexTarget = "secret"
+  paths = ['''^README\.md$''']
+  regexes = ['''^replace-with-a-long-random-admin-token$''']

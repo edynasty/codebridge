@@ -70,7 +70,7 @@ func Run(ctx context.Context, opts Options) ([]Result, bool) {
 		results = append(results, Result{Name: name, OK: ok, Detail: detail})
 	}
 
-	status, body, headers, err := request(ctx, client, http.MethodGet, base+"/healthz", "")
+	status, body, _, err := request(ctx, client, http.MethodGet, base+"/healthz", "")
 	if err != nil {
 		add("health", false, err.Error())
 	} else {
@@ -102,7 +102,7 @@ func Run(ctx context.Context, opts Options) ([]Result, bool) {
 		add("oauth_metadata", !opts.ExpectOAuth, fmt.Sprintf("HTTP %d", status))
 	}
 
-	status, _, headers, err = request(ctx, client, http.MethodGet, base+"/mcp", "")
+	status, _, headers, err := request(ctx, client, http.MethodGet, base+"/mcp", "")
 	if err != nil {
 		add("mcp_auth_challenge", false, err.Error())
 	} else if opts.ExpectOAuth {

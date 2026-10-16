@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"sync"
-	"time"
 )
 
 // Phase 1.6 Slice 1 — ordered CDP event routing (design §3.1).
@@ -16,12 +15,9 @@ import (
 // or an unresolved control pause beyond the control-pause limit (initial 2 s)
 // closes the affected engine. Unknown targets are quarantined, not admitted
 // optimistically.
-
-// browserControlPauseLimit bounds how long a paused Document request may wait
-// for the engine's own control loop to resolve it (design §12). It bounds
-// engine-internal handling only: a paused request is never held for human
-// approval — missing authority fails it immediately with Fetch.failRequest.
-const browserControlPauseLimit = 2 * time.Second
+// The control-pause limit bounds engine-internal handling only: a paused
+// request is never held for human approval — missing authority fails it
+// immediately with Fetch.failRequest.
 
 // controlEventQueueCap bounds the per-session ordered event backlog. Overflow
 // fails the engine closed (design §3.1): a lost policy-critical event is safer
@@ -66,9 +62,6 @@ type cdpTargetState struct {
 	// url is the last TargetInfo.url reported for the target (committed
 	// document URL; engine-internal, used to derive frame origins).
 	url string
-	// firstPausedAt records when the first Fetch.requestPaused arrived, for the
-	// control-pause limit. Zero while none is outstanding.
-	firstPausedAt time.Time
 }
 
 // cdpTargetTable tracks every known target on one engine.
@@ -89,12 +82,6 @@ func (t *cdpTargetTable) get(id string) *cdpTargetState {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.byID[id]
-}
-
-func (t *cdpTargetTable) getBySession(sess string) *cdpTargetState {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.bySess[sess]
 }
 
 // upsert inserts or returns the target state for id.

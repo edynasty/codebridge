@@ -268,9 +268,8 @@ func (e *cdpError) String() string { return fmt.Sprintf("cdp error %d: %s", e.Co
 // reader goroutine routes responses by id and events by flattened CDP session
 // id to an ordered control queue (design §3.1): interception is never queued
 // behind a caller's readiness wait. Bounded queue overflow, malformed
-// policy-critical events, detach, pipe loss or an unresolved control pause
-// beyond browserControlPauseLimit closes the engine and is observed by the
-// broker as engine failure.
+// policy-critical events, detach or pipe loss close the engine and are
+// observed by the broker as engine failure.
 type cdpBrowser struct {
 	binary string
 

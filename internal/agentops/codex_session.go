@@ -438,12 +438,12 @@ func (a *CodexSessionAdapter) validateLocator(path string) error {
 		}
 		if ok {
 			if !strings.HasSuffix(strings.ToLower(filepath.Base(path)), ".jsonl") {
-				return errors.New("Codex session locator is not a rollout JSONL")
+				return errors.New("codex session locator is not a rollout JSONL")
 			}
 			return nil
 		}
 	}
-	return errors.New("Codex session locator escapes CODEX_HOME session roots")
+	return errors.New("codex session locator escapes CODEX_HOME session roots")
 }
 
 func pathWithinCodexRoot(root, target string) (bool, error) {
@@ -494,7 +494,7 @@ func (a *CodexSessionAdapter) indexSnapshot(path string) ([]codexRecordPos, erro
 	for {
 		line, readErr := reader.ReadBytes('\n')
 		if len(line) > maxCodexRecordBytes {
-			return nil, fmt.Errorf("Codex rollout record exceeds %d bytes", maxCodexRecordBytes)
+			return nil, fmt.Errorf("codex rollout record exceeds %d bytes", maxCodexRecordBytes)
 		}
 		if len(line) > 0 {
 			trimmed := bytes.TrimSpace(line)
@@ -593,7 +593,7 @@ func readCodexSessionMeta(path string) (codexSessionMeta, error) {
 		return codexSessionMeta{}, err
 	}
 	if meta.ref.ID == "" || meta.cwd == "" {
-		return codexSessionMeta{}, errors.New("Codex session metadata record not found")
+		return codexSessionMeta{}, errors.New("codex session metadata record not found")
 	}
 	if meta.ref.StartedAt.IsZero() && stat != nil {
 		meta.ref.StartedAt = stat.ModTime().UTC()

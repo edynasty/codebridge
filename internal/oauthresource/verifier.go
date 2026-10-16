@@ -1,6 +1,7 @@
 package oauthresource
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -249,11 +250,23 @@ func parseJWK(j jwk) (any, error) {
 		if err != nil {
 			return nil, errors.New("invalid EC y coordinate")
 		}
-		x, y := new(big.Int).SetBytes(xBytes), new(big.Int).SetBytes(yBytes)
-		if !curve.IsOnCurve(x, y) {
+		// Preserve integer-coordinate decoding, including omitted or extra leading
+		// zero bytes, while importing through the validated SEC 1 API.
+		xBytes = bytes.TrimLeft(xBytes, "\x00")
+		yBytes = bytes.TrimLeft(yBytes, "\x00")
+		size := (curve.Params().BitSize + 7) / 8
+		if len(xBytes) > size || len(yBytes) > size {
 			return nil, errors.New("EC key is not on the declared curve")
 		}
-		return &ecdsa.PublicKey{Curve: curve, X: x, Y: y}, nil
+		var encoded [1 + 2*((521+7)/8)]byte // largest supported curve: P-521
+		encoded[0] = 4
+		copy(encoded[1+size-len(xBytes):1+size], xBytes)
+		copy(encoded[1+2*size-len(yBytes):], yBytes)
+		key, err := ecdsa.ParseUncompressedPublicKey(curve, encoded[:1+2*size])
+		if err != nil {
+			return nil, errors.New("EC key is not on the declared curve")
+		}
+		return key, nil
 	default:
 		return nil, fmt.Errorf("unsupported jwk key type %q", j.Kty)
 	}

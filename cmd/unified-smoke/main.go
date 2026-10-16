@@ -240,11 +240,11 @@ func run(ctx context.Context, binary string, launchd, compare bool, r *report) (
 	r.pass("local_class_remains_denied_after_remote_grant")
 	computerResult, err := remote.CallTool(ctx, &mcp.CallToolParams{Name: "computer_start", Arguments: map[string]any{"session_id": "ses_acceptance", "target_display_id": "main", "input": false, "idempotency_key": "offline-negative"}})
 	if err != nil {
-		return errors.New("Computer negative transport failed")
+		return errors.New("computer negative transport failed")
 	}
 	computerOut, err := decode(computerResult)
 	if err != nil || !computerResult.IsError || computerOut.Error == nil || !contains([]string{"engine_unavailable", "daemon_tcc_unsafe"}, computerOut.Error.Reason) {
-		return errors.New("Computer did not fail closed without App")
+		return errors.New("computer did not fail closed without App")
 	}
 	r.Checks = append(r.Checks, check{"computer_start_fail_closed_without_app_no_capture_or_input", "PASS", computerOut.Error.Reason})
 	if err := computerOwnership(ctx, p, remote, local, r); err != nil {
@@ -508,7 +508,7 @@ func refusal(ctx context.Context, s *mcp.ClientSession, name string, args map[st
 func bridge(ctx context.Context, p *process, r *report) error {
 	c, err := hostipc.Dial(ctx, hostipc.ClientOptions{SocketPath: p.host, Role: hostipc.RoleDiagnostics, AppVersion: "isolated-acceptance", Timeout: 5 * time.Second})
 	if err != nil {
-		return errors.New("Host IPC diagnostics handshake failed")
+		return errors.New("host IPC diagnostics handshake failed")
 	}
 	defer c.Close()
 	var health struct {
@@ -532,13 +532,13 @@ func bridge(ctx context.Context, p *process, r *report) error {
 		} `json:"computer_tcc"`
 	}
 	if err := c.Call(ctx, hostipc.MethodHealth, map[string]any{}, &health); err != nil {
-		return errors.New("Host IPC health failed")
+		return errors.New("host IPC health failed")
 	}
 	if health.TCC != nil {
 		r.ComputerTCC = map[string]bool{"safe": health.TCC.Safe, "screen_preflight_granted": health.TCC.Screen, "ax_trusted": health.TCC.AX, "listen_preflight_granted": health.TCC.Listen}
 	}
 	if health.PID <= 0 || health.Caller.Role != "diagnostics" || health.Caller.SignatureVerified || health.Listeners.TCP != 0 || health.Tunnel.Configured {
-		return errors.New("Host IPC isolation metadata mismatch")
+		return errors.New("host IPC isolation metadata mismatch")
 	}
 	p.pid = health.PID
 	if p.launchd {
@@ -555,7 +555,7 @@ func bridge(ctx context.Context, p *process, r *report) error {
 			params = map[string]any{"command": "ping", "args": map[string]any{}}
 		}
 		if err := c.Call(ctx, method, params, nil); err == nil || err.Code != hostipc.CodeRoleForbidden {
-			return errors.New("Host IPC runtime role boundary failed")
+			return errors.New("host IPC runtime role boundary failed")
 		}
 	}
 	r.pass("runtime_health_and_actual_runtime_command_diagnostics_role_forbidden")
@@ -617,16 +617,16 @@ func computerOwnership(ctx context.Context, p *process, remote, local *mcp.Clien
 			}
 			result, err := clients[1-i].CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
 			if err != nil {
-				return errors.New("Computer foreign operation transport failed")
+				return errors.New("computer foreign operation transport failed")
 			}
 			out, err := decode(result)
 			if err != nil || !result.IsError || out.Error == nil || out.Error.Category != "permission_denied" || out.Error.Reason != "session_not_owned" {
-				return fmt.Errorf("Computer foreign ownership refusal failed: %s", name)
+				return fmt.Errorf("computer foreign ownership refusal failed: %s", name)
 			}
 			after, err := broker.GetComputerSession(id)
 			afterCount, journalErr := journal()
 			if err != nil || journalErr != nil || !reflect.DeepEqual(before, after) || count != afterCount {
-				return errors.New("Computer foreign operation changed SQLite state or journal")
+				return errors.New("computer foreign operation changed SQLite state or journal")
 			}
 		}
 		for _, name := range []string{"computer_status", "computer_stop", "computer_status"} {
@@ -640,7 +640,7 @@ func computerOwnership(ctx context.Context, p *process, remote, local *mcp.Clien
 		}
 		closed, err := broker.GetComputerSession(id)
 		if err != nil || closed.State != "closed" || closed.ControllerKind != "none" {
-			return errors.New("Computer owner stop did not persist terminal state")
+			return errors.New("computer owner stop did not persist terminal state")
 		}
 	}
 	r.pass("computer_foreign_both_classes_four_operations_denied_sqlite_unchanged")

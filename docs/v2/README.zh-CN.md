@@ -17,6 +17,7 @@ Computer Use 是最高功能优先级，并且它与 files、shell 和 agents �
 当前状态：
 
 - [只读原生 Runtime 检查器与本机 CI 门槛 — 2026-10-16](evidence/phase3-runtime-inspector-20261016.md) —— 源码与隔离签名 IPC/AppKit PASS，未部署；展示持久化请求/最终结果和脱敏元数据，不冒充完整原生对话历史。
+- [固定版本安全门槛与源码补丁基线 — 2026-10-16](evidence/phase3-security-gates-20261016.md) —— Go 1.26.9 / x/net 0.60.0，可达 advisory 19→0、精确审查 Secret 例外和全量 race PASS；Darwin ACL API 迁移仍 OPEN。生产二进制未变。
 - [C-core 工程收口](evidence/phase3-C-core-engineering-closeout-20261015.md) —— approvals-only、生命周期、审计与独立真人授权观察。
 - [D-R 可逆退役](evidence/phase3-production-D-R-20261016.md) —— 五文件归档，共享凭证/YAML 与生产身份保留。
 - [C-widget 试验收口](evidence/phase3-C-widget-ChatGPT-trial-20261016.md) —— 真实 ChatGPT 宿主 BLOCKED；保留 `8ea14cf` 候选，用户准备好前不重开临时入口。
