@@ -157,7 +157,7 @@ auth_required 不是隐式新 Run 状态：使用现有 BrowserSession 状态和
 | A：休眠合同收敛 | R1–R4；v2 role selector/authority；pin、Session-open、queue-inclusive deadline；旧路径兼容 | role-less 行为不变；角色仍默认 off；无新 MCP/Schema；未知/超长 envelope fail closed；旧普通 allow 不放大；旧 deny 不丢失 |
 | B：操作面闭环 | R6 Inspector/readiness/cancel/exact-grant revoke；同步 IPC/Swift | 真实签名 Runtime Only + 隔离 Daemon/store；无 ComputerEngine/tap/Reporter/Installer；状态不是浅层 health；错误不伪装空列表 |
 | C：真实运行资格 | 独立专用 Chromium 包及 OMP pins/transport；无 vault、无登录、受控 single-site fixture | 新授权受控窗口；真实 Renderer 两变体、CDP/build/identity/TCC；fixture 外网隔离；原生 Run 真实 DOM/POST Oracle；失败只保留证据，不动生产 |
-| D：可选凭证/性能/发布 | 本地工程已授权；synthetic-memory identity/credential + controlled Provider + 真实签名 Chromium PASS，复用既有产品 | 不等于真实 Keychain/login_keychain、真实账号或 P27 资格；D-b matched benchmark 未运行、无样本预算；D-c 生产 enable/operator binding 与部署另批 |
+| D：可选凭证/性能/发布 | 本地工程已授权；synthetic-memory identity/credential + controlled Provider + 真实签名 Chromium PASS，复用既有产品 | 不等于真实 Keychain/login_keychain、真实账号或 P27 资格；D-b 0个匹配样本，30次/USD3条件额度已授权但物理路由/适用单价门未过；D-c 生产 enable/operator binding 与部署另批 |
 
 每阶段不引入 run-tree/预算继承。第二个真实角色或明确 child-run 用例出现后，才评审 Phase4。若真实 Browser 资格仍失败，先解决该故障，不以新执行器掩盖失败；签名候选不得暗中启用未验收角色。
 
@@ -186,3 +186,7 @@ auth_required 不是隐式新 Run 状态：使用现有 BrowserSession 状态和
 **2026-10-16 原始建议（历史，非当前待审批项）：**整体批准 A+B 的隔离工程实施：R1–R6（含 role v2 deny 保留、pin+不可复活、含排队期限、签名取消与 exact-grant 撤销），不附带真实 Browser/Keychain/生产权限。C 的专用 Browser 实际运行及可能的系统提示、D 的凭证与生产 enable 分别另批。模型 selector/thinking 由操作员在 catalog 与 egress 风险判断后精确绑定。
 
 **2026-10-17 后续状态：**A+B 已通过，C+D 本地工程已授权，无需再次请求本地 D 批准。真实 StepFun `step-3.7-flash` / thinking `low` 的 4 次 HTTP 200、3 个 callback（status/observe/act）、Run completed 和恰好 1 次 POST 已观察；literal trace 测试断言在独立 final DOM 前中止，故历史运行 FAIL、final DOM unknown、C PARTIAL。已纠正验收断言，未付费重跑；剩余 1/5 请求不足完整重跑，不追认 PASS。D-a synthetic-memory 凭证/身份、controlled Provider 与真实签名 Chromium PASS，仅为既有产品的资格验收，不证明真实 Keychain/login_keychain、真实账号或 P27。D-b matched comparison NOT RUN、无匹配样本预算；D-c 生产未授权。已通过的 callback 崩溃清理和两 Renderer 门不重复列为任务。C-widget 保持 BLOCKED，远程 CI、OS Banner、真人授权与额外 analyzer 限制独立；operator ModelPolicy 默认 disabled、生产不变。
+
+### 7.1 最新指定模型裁决（2026-10-17）
+
+上述 StepFun 和1/5余量是历史，不再是后续资格的模型或预算。用户最新授权指定 `omp / local/deepseek-v4.1-flash / http://localhost:8080/v1 / openai-completions`，最多30次推理、累计USD3，计费须提前核定。固定SDK解析default thinking为medium，本轮夹具精确绑定medium；不换模型或fallback。key级GET只证明alias可见与倍率1，不能证明当前account/channel物理上游、映射和基础tariff；admin只读门仍不可达。真实DeepSeek推理0次、ledger未armed，C整体PARTIAL、指定模型资格BLOCKED、D-b BLOCKED/0samples。模拟HTTP上的原生SDK reasoning历史回放测试是基础设施合同，不是模型或性能资格。凭证工具会话暴露按potential compromise保留OPEN，未轮换或完整隔离；不通过继续原始会话来补证。详见 [指定DeepSeek资格与事件证据](../evidence/phase3-p20-deepseek-qualification-20261017.md)。

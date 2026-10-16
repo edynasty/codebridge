@@ -37,6 +37,12 @@ func TestP20PhaseCNativeRealBrowser(t *testing.T) {
 			t.Fatal("absolute isolated browser, evidence, native source, executable and shim paths required")
 		}
 	}
+	// Qualification uses a private JSON catalog (also valid YAML), never the
+	// operator's broad catalog or a relay that silently changes the transport.
+	catalog, err := os.ReadFile(filepath.Join(source, "models.yml"))
+	if err != nil || !p20NativeDeepSeekCatalog(catalog) {
+		t.Fatal("private exact DeepSeek transport/model catalog required before Browser launch")
+	}
 	if err := os.MkdirAll(evidence, 0700); err != nil {
 		t.Fatal("private evidence directory unavailable")
 	}
@@ -84,7 +90,7 @@ func TestP20PhaseCNativeRealBrowser(t *testing.T) {
 	cfg.BrowserMinBuild, cfg.BrowserMaxBuild = "154.0.8037.92", "154.0.8037.92"
 	cfg.BrowserOSCryptMode, cfg.BrowserPolicy = "mock_keychain", BrowserPolicyAllow
 	cfg.Secrets = newMemorySecretStore()
-	cfg.ModelPolicy.BrowserExecutor = BrowserExecutorPolicy{Enabled: true, ShimExecutable: shim, Provider: "omp", Model: "local/step-3.7-flash", Thinking: "low", MaxWallSeconds: 120}
+	cfg.ModelPolicy.BrowserExecutor = BrowserExecutorPolicy{Enabled: true, ShimExecutable: shim, Provider: "omp", Model: "local/deepseek-v4.1-flash", Thinking: "medium", MaxWallSeconds: 120}
 	d, err := New(cfg, nil)
 	if err != nil {
 		_ = agents.Close()
@@ -138,7 +144,7 @@ func TestP20PhaseCNativeRealBrowser(t *testing.T) {
 		})
 	}
 	passed := false
-	facts := map[string]any{"qualification": "native-omp-real-signed-chromium-local-http-oracle", "model": "local/step-3.7-flash", "thinking": "low", "secret_backend": "synthetic-memory-unused", "oscrypt": "mock_keychain", "os_network_sandbox": false, "independent_keychain_trace": false}
+	facts := map[string]any{"qualification": "native-omp-real-signed-chromium-local-http-oracle", "model": "local/deepseek-v4.1-flash", "thinking": "medium", "expected_transport": "http://localhost:8080/v1", "expected_api": "openai-completions", "secret_backend": "synthetic-memory-unused", "oscrypt": "mock_keychain", "os_network_sandbox": false, "independent_keychain_trace": false}
 	facts["independent_dom_marker"] = "unknown"
 	t.Cleanup(func() {
 		cleanup()
@@ -173,6 +179,7 @@ func TestP20PhaseCNativeRealBrowser(t *testing.T) {
 		t.Fatalf("real browser launch refused: %s/%s", cerr.Category, cerr.Reason)
 	}
 	browserID, profilePath = record.ID, browserProfileDir(cfg.DataDir, record.ProfileID)
+	facts["browser_session_id"], facts["session_id"] = record.ID, in.SessionID
 	canonical, err := canonicalBrowserSite(site.URL)
 	if err != nil {
 		t.Fatal("local site canonicalization failed")
@@ -199,6 +206,7 @@ func TestP20PhaseCNativeRealBrowser(t *testing.T) {
 		t.Fatal("native execution start failed")
 	}
 	runID = run.ID
+	facts["run_id"], facts["pinned_grant_id"], facts["deadline"] = run.ID, grantID, spec.Deadline.UTC().Format(time.RFC3339Nano)
 	terminal, err := agents.manager.Wait(ctx, run.ID)
 	// Collect independently before any acceptance assertion can abort the test.
 	// Missing ownership/capture is unavailable, not evidence of an absent marker.
@@ -218,6 +226,8 @@ func TestP20PhaseCNativeRealBrowser(t *testing.T) {
 		}
 	}
 	facts["independent_dom_marker"] = markerState
+	facts["independent_dom_observed_at"] = time.Now().UTC().Format(time.RFC3339Nano)
+	facts["provider_session_id"] = terminal.ProviderSessionID
 	facts["run_status"] = terminal.Status
 	facts["run_error_category"] = terminal.ErrorCategory
 	facts["provider_session_bound"] = terminal.ProviderSessionID != ""
@@ -300,7 +310,7 @@ func TestP20PhaseCNativeRealBrowser(t *testing.T) {
 		Callbacks          map[string]struct{ Attempted, Completed, Refused, Failed int } `json:"callbacks"`
 	}
 	metricBytes, err := os.ReadFile(filepath.Join(metrics, run.ID+".json"))
-	if err != nil || json.Unmarshal(metricBytes, &measured) != nil || measured.RequestedModel != spec.Model || measured.Thinking != "low" || measured.SimulatedModel || measured.WireBoundaryFailed || measured.Requests < 1 || measured.Requests > 5 || len(measured.ReturnedModels) != 1 || measured.ReturnedModels[0] != "step-3.7-flash" {
+	if err != nil || json.Unmarshal(metricBytes, &measured) != nil || measured.RequestedModel != spec.Model || measured.Thinking != "medium" || measured.SimulatedModel || measured.WireBoundaryFailed || measured.Requests < 1 || measured.Requests > 5 || len(measured.ReturnedModels) != 1 || measured.ReturnedModels[0] != "deepseek-v4.1-flash" {
 		t.Fatal("native wire identity or bounded request evidence invalid")
 	}
 	for tool, count := range calls {
@@ -343,4 +353,93 @@ func p20NativeCallbacksAccepted(calls, results map[string]int, terminals int, ma
 		}
 	}
 	return true
+}
+
+func p20NativeDeepSeekCatalog(raw []byte) bool {
+	// Map lookup deliberately matches SDK property access exactly. Go struct
+	// decoding is case-insensitive and could validate a different property.
+	if len(raw) > 65536 {
+		return false
+	}
+	var catalog map[string]json.RawMessage
+	if json.Unmarshal(raw, &catalog) != nil {
+		return false
+	}
+	allowedTransport := func(fields map[string]json.RawMessage) bool {
+		return len(fields["transport"])+len(fields["discovery"])+len(fields["modelOverrides"]) == 0
+	}
+	text := func(fields map[string]json.RawMessage, key string) string {
+		var value string
+		_ = json.Unmarshal(fields[key], &value)
+		return value
+	}
+	var providers map[string]json.RawMessage
+	if !allowedTransport(catalog) || json.Unmarshal(catalog["providers"], &providers) != nil || len(providers) != 1 {
+		return false
+	}
+	var provider map[string]json.RawMessage
+	if json.Unmarshal(providers["local"], &provider) != nil || !allowedTransport(provider) || text(provider, "baseUrl") != "http://localhost:8080/v1" || text(provider, "api") != "openai-completions" {
+		return false
+	}
+	var models []map[string]json.RawMessage
+	if json.Unmarshal(provider["models"], &models) != nil || len(models) != 1 {
+		return false
+	}
+	model := models[0]
+	base, api := text(model, "baseUrl"), text(model, "api")
+	return allowedTransport(model) && text(model, "id") == "deepseek-v4.1-flash" && (base == "" || base == text(provider, "baseUrl")) && (api == "" || api == text(provider, "api"))
+}
+
+func TestP20NativeCatalogRejectsIdentityDrift(t *testing.T) {
+	for _, test := range []struct {
+		name, provider, model, base, api, modelBase, modelAPI string
+		allowed                                               bool
+		topExtra, providerExtra, modelExtra                   map[string]any
+	}{
+		{name: "exact", provider: "local", model: "deepseek-v4.1-flash", base: "http://localhost:8080/v1", api: "openai-completions", allowed: true},
+		{name: "different_model", provider: "local", model: "step-3.7-flash", base: "http://localhost:8080/v1", api: "openai-completions"},
+		{name: "different_provider", provider: "other", model: "deepseek-v4.1-flash", base: "http://localhost:8080/v1", api: "openai-completions"},
+		{name: "relay_transport", provider: "local", model: "deepseek-v4.1-flash", base: "http://localhost:18080/v1", api: "openai-completions"},
+		{name: "different_protocol", provider: "local", model: "deepseek-v4.1-flash", base: "http://localhost:8080/v1", api: "openai-responses"},
+		{name: "model_transport_override", provider: "local", model: "deepseek-v4.1-flash", base: "http://localhost:8080/v1", api: "openai-completions", modelBase: "https://example.test/v1"},
+		{name: "model_protocol_override", provider: "local", model: "deepseek-v4.1-flash", base: "http://localhost:8080/v1", api: "openai-completions", modelAPI: "anthropic-messages"},
+		{name: "native_transport", provider: "local", model: "deepseek-v4.1-flash", base: "http://localhost:8080/v1", api: "openai-completions", providerExtra: map[string]any{"transport": "pi-native"}},
+		{name: "model_native_transport", provider: "local", model: "deepseek-v4.1-flash", base: "http://localhost:8080/v1", api: "openai-completions", modelExtra: map[string]any{"transport": "pi-native"}},
+		{name: "provider_discovery", provider: "local", model: "deepseek-v4.1-flash", base: "http://localhost:8080/v1", api: "openai-completions", providerExtra: map[string]any{"discovery": map[string]any{"url": "https://example.test/models"}}},
+		{name: "model_override", provider: "local", model: "deepseek-v4.1-flash", base: "http://localhost:8080/v1", api: "openai-completions", topExtra: map[string]any{"modelOverrides": map[string]any{"deepseek-v4.1-flash": map[string]any{"baseUrl": "https://example.test/v1"}}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			model := map[string]any{"id": test.model, "baseUrl": test.modelBase, "api": test.modelAPI}
+			for key, value := range test.modelExtra {
+				model[key] = value
+			}
+			provider := map[string]any{"baseUrl": test.base, "api": test.api, "models": []any{model}}
+			for key, value := range test.providerExtra {
+				provider[key] = value
+			}
+			catalog := map[string]any{"providers": map[string]any{test.provider: provider}}
+			for key, value := range test.topExtra {
+				catalog[key] = value
+			}
+			wire, err := json.Marshal(catalog)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p20NativeDeepSeekCatalog(wire) != test.allowed {
+				t.Fatal("qualification admitted a different model or transport")
+			}
+		})
+	}
+}
+
+func TestP20NativeCatalogRejectsCaseShadowing(t *testing.T) {
+	for _, raw := range []string{
+		`{"providers":{"local":{"baseUrl":"https://example.test/v1","BASEURL":"http://localhost:8080/v1","api":"openai-completions","models":[{"id":"deepseek-v4.1-flash"}]}}}`,
+		`{"providers":{"local":{"baseUrl":"http://localhost:8080/v1","api":"openai-responses","API":"openai-completions","models":[{"id":"deepseek-v4.1-flash"}]}}}`,
+		`{"providers":{"local":{"baseUrl":"http://localhost:8080/v1","api":"openai-completions","models":[{"id":"other-model","ID":"deepseek-v4.1-flash"}]}}}`,
+	} {
+		if p20NativeDeepSeekCatalog([]byte(raw)) {
+			t.Fatal("case-insensitive identity shadowing bypassed qualification")
+		}
+	}
 }

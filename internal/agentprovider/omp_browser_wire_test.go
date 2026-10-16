@@ -46,7 +46,7 @@ func TestOMPBrowserNativeWireEffectBoundary(t *testing.T) {
 	if os.Getenv("CODEBRIDGE_TEST_OMP_NATIVE") != "1" {
 		t.Skip("requires inspected installed OMP SDK")
 	}
-	for _, mode := range []string{"valid", "configured-high", "reasoning", "positive-usage", "repeated-actions", "wrong-model", "missing-model", "late-wrong-model", "forbidden-tool", "unavailable-model", "wrong-api"} {
+	for _, mode := range []string{"valid", "configured-high", "deepseek-medium-history", "reasoning", "positive-usage", "repeated-actions", "wrong-model", "missing-model", "late-wrong-model", "forbidden-tool", "unavailable-model", "wrong-api"} {
 		t.Run(mode, func(t *testing.T) {
 			var requests atomic.Int32
 			var invalidRequest atomic.Bool
@@ -54,17 +54,25 @@ func TestOMPBrowserNativeWireEffectBoundary(t *testing.T) {
 			if mode == "configured-high" {
 				thinking = "high"
 			}
+			if mode == "deepseek-medium-history" {
+				modelID, thinking = "deepseek-v4.1-flash", "medium"
+			}
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var body struct {
 					Model           string `json:"model"`
 					ReasoningEffort string `json:"reasoning_effort"`
-					Tools           []struct {
+					Messages        []struct {
+						Role             string            `json:"role"`
+						ReasoningContent string            `json:"reasoning_content"`
+						ToolCalls        []json.RawMessage `json:"tool_calls"`
+					} `json:"messages"`
+					Tools []struct {
 						Function struct {
 							Name string `json:"name"`
 						} `json:"function"`
 					} `json:"tools"`
 				}
-				if json.NewDecoder(r.Body).Decode(&body) != nil || body.Model != modelID || (thinking == "high" && body.ReasoningEffort != "high") || (thinking == "off" && body.ReasoningEffort != "none") || len(body.Tools) != 6 {
+				if json.NewDecoder(r.Body).Decode(&body) != nil || body.Model != modelID || (thinking != "off" && body.ReasoningEffort != thinking) || (thinking == "off" && body.ReasoningEffort != "none") || len(body.Tools) != 6 {
 					invalidRequest.Store(true)
 					http.Error(w, "invalid synthetic request", 400)
 					return
@@ -85,6 +93,17 @@ func TestOMPBrowserNativeWireEffectBoundary(t *testing.T) {
 				delta := map[string]any{"content": "WIRE_GUARD_OK"}
 				finish := "stop"
 				request := requests.Add(1)
+				if mode == "deepseek-medium-history" && request > 1 {
+					replayed := false
+					for _, message := range body.Messages {
+						if message.Role == "assistant" && len(message.ToolCalls) > 0 && message.ReasoningContent == "synthetic ordinary reasoning" {
+							replayed = true
+						}
+					}
+					if !replayed {
+						invalidRequest.Store(true)
+					}
+				}
 				if request == 1 || mode == "repeated-actions" && request <= 3 {
 					tool := "browser_status"
 					if mode == "forbidden-tool" {
@@ -101,7 +120,7 @@ func TestOMPBrowserNativeWireEffectBoundary(t *testing.T) {
 					}
 					delta = map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": fmt.Sprintf("synthetic-call-%d", request), "type": "function", "function": map[string]any{"name": tool, "arguments": arguments}}}}
 					finish = "tool_calls"
-					if mode == "reasoning" {
+					if mode == "reasoning" || mode == "deepseek-medium-history" {
 						delta["reasoning_content"] = "synthetic ordinary reasoning"
 					}
 				}
@@ -128,7 +147,18 @@ func TestOMPBrowserNativeWireEffectBoundary(t *testing.T) {
 			if mode == "wrong-api" {
 				api = "openai-responses"
 			}
-			catalog, _ := json.Marshal(map[string]any{"providers": map[string]any{"local": map[string]any{"api": api, "baseUrl": upstream.URL + "/v1", "apiKey": "synthetic-test-key", "models": []any{map[string]any{"id": modelID, "name": "Synthetic wire boundary fixture", "reasoning": true, "compat": map[string]any{"reasoningDisableMode": "none-effort", "supportsReasoningEffort": true}, "input": []string{"text"}, "contextWindow": 65536, "maxTokens": 128}}}}})
+			compat := map[string]any{"reasoningDisableMode": "none-effort", "supportsReasoningEffort": true}
+			entry := map[string]any{"id": modelID, "name": "Synthetic wire boundary fixture", "reasoning": true, "compat": compat, "input": []string{"text"}, "contextWindow": 65536, "maxTokens": 128}
+			if mode == "deepseek-medium-history" {
+				compat["reasoningDisableMode"] = "lowest-effort"
+				compat["reasoningContentField"] = "reasoning_content"
+				compat["requiresReasoningContentForToolCalls"] = true
+				compat["requiresReasoningContentForAllAssistantTurns"] = true
+				compat["allowsSyntheticReasoningContentForToolCalls"] = false
+				compat["replayReasoningContent"] = true
+				entry["thinking"] = map[string]any{"mode": "effort", "efforts": []string{"low", "medium", "high", "xhigh", "max"}, "defaultLevel": "medium", "requiresEffort": false}
+			}
+			catalog, _ := json.Marshal(map[string]any{"providers": map[string]any{"local": map[string]any{"api": api, "baseUrl": upstream.URL + "/v1", "apiKey": "synthetic-test-key", "models": []any{entry}}}})
 			if err := os.WriteFile(filepath.Join(source, "models.yml"), catalog, 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -165,7 +195,7 @@ func TestOMPBrowserNativeWireEffectBoundary(t *testing.T) {
 				}
 				return
 			}
-			if mode == "valid" || mode == "configured-high" || mode == "reasoning" || mode == "positive-usage" || mode == "repeated-actions" {
+			if mode == "valid" || mode == "configured-high" || mode == "deepseek-medium-history" || mode == "reasoning" || mode == "positive-usage" || mode == "repeated-actions" {
 				calls, rounds, callback, repeats := 1, 2, "browser_status", 0
 				if mode == "repeated-actions" {
 					calls, rounds, callback, repeats = 3, 4, "browser_act", 1
