@@ -2,7 +2,7 @@
 
 状态：**C-core工程验收PASS并收口，44a4fd5生产运行检查PASS；真人授权与C-widget分别OPEN，不重新打开已验证工程项。2026-10-16获批的五文件D-R可逆退役已实际完成并PASS，未重启服务；不包含永久删除或平台身份退役。见[工程收口](evidence/phase3-C-core-engineering-closeout-20261015.md)及[D-R执行验收](evidence/phase3-production-D-R-20261016.md)。**
 
-日期：2026-10-15。初期调查基线为生产签名版本 `13fda230b1e818c25d350ba542995dca8aad3725`；当前生产为 `44a4fd568cd0ef524fee467b64d22794cae0b4b6`，Widget实现保持不变。初期隔离证据见 [调查与验证](evidence/phase3-approval-availability-design-20261015.md)。下文历史缺陷由后续实现与验收关闭，不改变其历史证据，也不关闭远程Widget项目。
+日期：2026-10-15（2026-10-16补充Widget隔离修复）。初期调查基线为生产签名版本 `13fda230b1e818c25d350ba542995dca8aad3725`；当前生产仍为 `44a4fd568cd0ef524fee467b64d22794cae0b4b6`、Widget v2，未部署新候选。2026-10-16在隔离浏览器复现并修复Widget提交状态与传输不确定性问题，源码资源升为v3；原生ChatGPT未挂载的故障边界仍未证实，见[集成调查与修复](evidence/phase3-C-widget-integration-20261016.md)。初期隔离证据见[调查与验证](evidence/phase3-approval-availability-design-20261015.md)，不改写历史证据或远程Widget验收状态。
 
 ## 1. 七项决策
 
@@ -16,7 +16,9 @@
 | C 是否调整 | 已按用户最新口径分开：C-core工程PASS、真实人类授权OPEN、C-widget OPEN。后两项不把已完成的工程测试重新打开，也不能伪报为真人或远程Widget通过 |
 | D状态 | 五文件D-R已获独立授权并完成归档、烟测和独立核验，PASS；共享key/YAML、原Tunnel、ChatGPT连接、数据库与恢复材料保留。永久删除及原广义平台退役仍未执行，须另行授权 |
 
-不新建 Web UI、代理、Tunnel、审批数据库或授权机制；不将 approval_decide 暴露给模型；不迁移 token/grant；不新增 MCP 工具或改变当前 Widget 的 descriptor/HTML/IsError。
+不新建 Web UI、代理、Tunnel、审批数据库或授权机制；不将 approval_decide 暴露给模型；不迁移 token/grant；不新增 MCP 工具或改变 IsError。2026-10-16已授权的隔离Widget修复仅改变HTML提交生命周期与版本化资源URI，不部署生产、不改变服务端审批安全模型。
+
+Widget客户端每个Approval在同一iframe内只提交一次；宿主globals更新不得重启正在提交或已终态的按钮。传输失败视为“结果未知，可能已提交”，不自动重试，不声称没有授权；提示用户通过现有签名App核对并撤销不需要的未消费Once。回调必须返回匹配的Approval ID及对应approved/denied状态才显示已确认结果，任意返回内容和token不进入DOM。页面重新创建不构成服务端重试保证，最终防重放/期限/Session/Scope裁决仍由服务端负责。回归命令：`node --test internal/daemon/approvalwidget.test.cjs`（Node内置测试，无新增依赖）；真实浏览器烟测与真实ChatGPT验收分开记录。
 
 ## 2. 为什么不能直接复用后宣布通过
 

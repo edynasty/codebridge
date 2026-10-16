@@ -8,8 +8,11 @@
 <div><button id="allow" disabled>Approve</button><button id="deny" disabled>Deny</button></div></div>
 <pre id="result" aria-live="polite"></pre></section>
 <script>
-let active=false,closeRequested=false;
+let closeRequested=false;
+// A submitted token must never be retried by this iframe, even if the reply is lost.
+const decisions=new Map();
 const el=id=>document.getElementById(id);
+const toolResult=value=>value?.mcp_tool_result??value?.call_tool_result??value;
 function state(){
  const host=window.openai;
  const envelope=host?.toolResponseMetadata;
@@ -19,14 +22,15 @@ function state(){
  return {host,token:approval.token,id:approval.approval_id,approval,settled:!!result||host?.toolOutput!=null,failed:result?.isError===true||!!host?.toolOutput?.error};
 }
 function render(){
- const s=state();active=!!(s.token&&s.id&&s.host?.callTool);
- el('controls').hidden=!active;el('allow').disabled=el('deny').disabled=!active;
- if(active){
+ const s=state(),available=!!(s.token&&s.id&&s.host?.callTool),submitted=decisions.get(s.id);
+ el('controls').hidden=!available;
+ el('allow').disabled=el('deny').disabled=el('scope').disabled=!available||!!submitted;
+ el('result').textContent=submitted??'';
+ if(available){
   closeRequested=false;
   el('request').textContent=`${s.approval.verb}: ${s.approval.summary}; resource ${s.approval.selector}; session ${s.approval.session_id}; expires ${s.approval.expires_at}`;
  }else if(s.settled){
   el('request').textContent=s.failed?'This operation was refused. No approval decision is available here; review the tool result in the conversation.':'No approval is pending for this tool result. Review the result in the conversation.';
-  el('result').textContent='';
   // Closing is optional and host-controlled; the status above is the fallback.
   if(!s.failed&&!closeRequested&&s.host?.requestClose){
    closeRequested=true;
@@ -34,16 +38,27 @@ function render(){
   }
  }else{
   el('request').textContent=s.host?'Waiting for the tool result.':'Approval is unavailable outside its ChatGPT host.';
-  el('result').textContent='';
  }
 }
 async function decide(decision){
- const s=state(); if(!active)return;
- el('allow').disabled=el('deny').disabled=true;
- try{const r=await s.host.callTool('approval_decide',{approval_id:s.id,token:s.token,decision,scope:el('scope').value});
- const out=r.structuredContent;el('result').textContent=r.isError?('Refused: '+(out&&out.status||'server')):JSON.stringify(out,null,2);if(!r.isError)active=false;
- }catch{el('result').textContent='Approval transport failed; no permission was granted.';}
- if(active){el('allow').disabled=el('deny').disabled=false;}
+ const s=state();
+ if(!s.token||!s.id||!s.host?.callTool||decisions.has(s.id))return;
+ decisions.set(s.id,'Submitting approval decision…');render();
+ let message;
+ try{
+  const r=toolResult(await s.host.callTool('approval_decide',{approval_id:s.id,token:s.token,decision,scope:el('scope').value}));
+  const out=r?.structuredContent;
+  if(r?.isError===true){
+   message='Decision refused by the server. Check the signed CodeBridge app for current approval and grant status.';
+  }else if(out?.approval_id===s.id&&out.status===(decision==='allow'?'approved':'denied')){
+   message=`Approval ${out.status}. No capability was executed by this widget.`;
+  }else{
+   message='Approval outcome unconfirmed. Check the signed CodeBridge app before taking further action; do not resubmit here.';
+  }
+ }catch{
+  message='Approval transport failed; the decision may have been committed. Check the signed CodeBridge app and revoke any unwanted unused Once grant. Do not resubmit here.';
+ }
+ decisions.set(s.id,message);render();
 }
 el('allow').onclick=()=>decide('allow');el('deny').onclick=()=>decide('deny');
 window.addEventListener('openai:set_globals',render);render();

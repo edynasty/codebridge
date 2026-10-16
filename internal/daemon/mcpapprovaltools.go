@@ -97,7 +97,7 @@ type approvalsPendingOutput struct {
 // approvalWidgetURI is versioned because hosts cache HTML by resource URI.
 // Bump it whenever the embedded HTML/JS/CSS contract changes; never reuse an
 // old URI for changed bytes in a released candidate.
-const approvalWidgetURI = "ui://codebridge/approval-v2.html"
+const approvalWidgetURI = "ui://codebridge/approval-v3.html"
 
 //go:embed approvalwidget.html
 var approvalWidgetHTML string
