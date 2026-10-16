@@ -48,8 +48,56 @@
       "type": "object",
       "required": ["command"],
       "properties": {
-        "command": { "type": "string", "enum": ["ping", "status", "project_register", "session_open", "import_v1", "approval_status", "approval_revoke", "runs_list", "run_inspect", "run_history", "completion_events"] },
+        "command": { "type": "string", "enum": ["ping", "status", "project_register", "session_open", "import_v1", "approval_status", "approval_revoke", "runs_list", "run_inspect", "run_history", "completion_events", "model_policy_status", "run_cancel", "browser_delegate_revoke"] },
         "args": { "type": "object" }
+      }
+    },
+    "modelPolicyStatusArgs": { "type": "object", "additionalProperties": false },
+    "delegateCancelArgs": {
+      "type": "object", "additionalProperties": false, "required": ["run_id"],
+      "properties": { "run_id": { "type": "string", "pattern": "^run_[A-Za-z0-9_-]+$", "maxLength": 256 } }
+    },
+    "delegateRevokeArgs": {
+      "type": "object", "additionalProperties": false, "required": ["run_id", "grant_id"],
+      "properties": {
+        "run_id": { "type": "string", "pattern": "^run_[A-Za-z0-9_-]+$", "maxLength": 256 },
+        "grant_id": { "type": "string", "minLength": 1, "maxLength": 256 }
+      }
+    },
+    "modelPolicyStatusDetail": {
+      "type": "object", "additionalProperties": false,
+      "required": ["role", "enabled", "provider", "model", "thinking", "max_task_bytes", "max_wall_seconds", "binding_revision", "qualification"],
+      "properties": {
+        "role": { "const": "browser_executor" }, "enabled": { "type": "boolean" },
+        "provider": { "type": "string", "maxLength": 128 }, "model": { "type": "string", "maxLength": 256 }, "thinking": { "type": "string", "maxLength": 128 },
+        "max_task_bytes": { "type": "integer", "minimum": 1, "maximum": 4096 }, "max_wall_seconds": { "type": "integer", "minimum": 1, "maximum": 120 },
+        "binding_revision": { "type": "string", "pattern": "^[0-9a-f]{64}$" }, "qualification": { "const": "unknown" }
+      }
+    },
+    "delegateControlDetail": {
+      "type": "object", "additionalProperties": false, "required": ["run_id", "status", "cancel_requested", "cleanup_complete"],
+      "properties": { "run_id": { "type": "string" }, "status": { "type": "string" }, "cancel_requested": { "type": "boolean" }, "cleanup_complete": { "type": "boolean" } }
+    },
+    "delegateRevokeDetail": {
+      "type": "object", "additionalProperties": false, "required": ["grant_id", "revoked", "affected_run_ids", "cleanup_complete"],
+      "properties": { "grant_id": { "type": "string" }, "revoked": { "type": "boolean" }, "affected_run_ids": { "type": "array", "items": { "type": "string" } }, "cleanup_complete": { "type": "boolean" } }
+    },
+    "delegatedGrant": {
+      "type": "object", "additionalProperties": false, "required": ["id", "verb", "selector", "scope", "session_id", "project_id", "expires_at"],
+      "properties": {
+        "id": { "type": "string", "maxLength": 256 }, "verb": { "const": "browser.browse" }, "selector": { "type": "string", "maxLength": 1024 },
+        "scope": { "enum": ["session", "project", "always"] }, "session_id": { "type": "string", "maxLength": 256 }, "project_id": { "type": "string", "maxLength": 256 }, "expires_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "delegatedAuthority": {
+      "type": "object", "additionalProperties": false,
+      "required": ["version", "state", "reason", "binding_revision", "browser_session_id", "profile_id", "site", "deadline", "remaining_seconds", "affected_run_ids", "affected_run_count", "affected_runs_truncated", "can_revoke"],
+      "properties": {
+        "version": { "enum": [0, 2] }, "state": { "enum": ["live", "inactive", "unknown"] }, "reason": { "type": "string" }, "binding_revision": { "type": "string", "maxLength": 64 },
+        "browser_session_id": { "type": "string", "maxLength": 256 }, "profile_id": { "type": "string", "maxLength": 256 }, "site": { "type": "string", "maxLength": 512 },
+        "deadline": { "type": "string", "format": "date-time" }, "remaining_seconds": { "type": "integer", "minimum": 0, "maximum": 120 }, "grant": { "$ref": "#/$defs/delegatedGrant" },
+        "affected_run_ids": { "type": "array", "maxItems": 100, "items": { "type": "string", "maxLength": 256 } }, "affected_run_count": { "type": "integer", "minimum": 0 },
+        "affected_runs_truncated": { "type": "boolean" }, "can_revoke": { "type": "boolean" }
       }
     },
     "runHistoryArgs": {
@@ -137,6 +185,7 @@
       "properties": {
         "run_id": { "type": "string" }, "session_id": { "type": "string" }, "project_id": { "type": "string" },
         "provider": { "type": "string" }, "model": { "type": "string" }, "autonomy": { "type": "string" }, "status": { "type": "string" },
+        "role": { "type": "string", "maxLength": 128 },
         "created_at": { "type": "string", "format": "date-time" }, "last_seq": { "type": "integer", "minimum": 0 }
       }
     },
@@ -149,7 +198,7 @@
             "output": { "type": "string" }, "output_bytes": { "type": "integer" }, "output_truncated": { "type": "boolean" },
             "error_category": { "type": "string" }, "provider_session_id": { "type": "string", "description": "Opaque durable psn_ ID, never native identity or locator" },
             "started_at": { "type": "string", "format": "date-time" }, "finished_at": { "type": "string", "format": "date-time" },
-            "deadline": { "type": "string", "format": "date-time" }, "thinking": { "enum": ["", "none", "minimal", "low", "medium", "high", "xhigh", "max"] }
+            "deadline": { "type": "string", "format": "date-time" }, "thinking": { "enum": ["", "off", "none", "minimal", "low", "medium", "high", "xhigh", "max"] }
           }
         }
       ]
@@ -195,6 +244,7 @@
       "properties": {
         "runtime_view_version": { "const": 1 }, "server_time": { "type": "string", "format": "date-time" },
         "run": { "$ref": "#/$defs/inspectorRun" },
+        "delegated_authority": { "$ref": "#/$defs/delegatedAuthority" },
         "events": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/inspectorEvent" } },
         "raw": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/inspectorRaw" } },
         "artifacts": { "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/inspectorArtifact" } },

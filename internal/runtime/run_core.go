@@ -58,6 +58,11 @@ func (s *Store) AdmitRun(r Run) (Run, bool, error) {
 				return err
 			}
 		}
+		if r.Role == "browser_executor" {
+			if err := checkDelegateRunAdmission(t, r, s.now()); err != nil {
+				return err
+			}
+		}
 		session, err := t.GetSession(r.SessionID)
 		if err != nil {
 			return err
@@ -240,19 +245,26 @@ func (s *Store) RequestRunCancel(id string, at time.Time) (Run, error) {
 		if err != nil {
 			return err
 		}
-		if !r.Status.Terminal() && r.CancelRequestedAt.IsZero() {
-			r.CancelRequestedAt = at
-			if err := t.PutRun(*r); err != nil {
-				return err
-			}
-			if err := runEvent(t, r, "run.cancel_requested", at, `{}`, ""); err != nil {
-				return err
-			}
+		if err := requestRunCancel(t, r, at, `{}`); err != nil {
+			return err
 		}
 		out = *r
 		return nil
 	})
 	return out, err
+}
+
+// requestRunCancel is shared by ordinary cancellation and atomic operator
+// revoke fanout; it never opens a nested transaction or signals a Manager.
+func requestRunCancel(t *Tx, r *Run, at time.Time, payload string) error {
+	if r.Status.Terminal() || !r.CancelRequestedAt.IsZero() {
+		return nil
+	}
+	r.CancelRequestedAt = at
+	if err := t.PutRun(*r); err != nil {
+		return err
+	}
+	return runEvent(t, r, "run.cancel_requested", at, payload, "")
 }
 
 // FinishRun commits bounded result and lifecycle together. Queued interruption
@@ -267,6 +279,11 @@ func (s *Store) FinishRun(id string, status RunStatus, result RunResult, categor
 		if r.Status.Terminal() {
 			out = *r
 			return nil
+		}
+		// A signed operator revoke can commit while execution is finishing.
+		// Durable cancellation wins that race without changing ordinary Runs.
+		if r.Role == "browser_executor" && !r.CancelRequestedAt.IsZero() && status != RunInterrupted {
+			status, category = RunCancelled, ""
 		}
 		if !status.Terminal() || (!canTransition(r.Status, status) && !(interruptQueued && r.Status == RunQueued && status == RunInterrupted)) {
 			return ErrIllegalTransition

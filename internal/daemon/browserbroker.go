@@ -497,6 +497,9 @@ func (d *Daemon) navigateBrowser(ctx context.Context, browserSessionID, sessionI
 	var navJournalErr error
 	navStarted := false
 	beforeEffect := func() error {
+		if lease, _ := ctx.Value(browserDelegateContextKey{}).(*browserDelegateLease); lease != nil && !d.browserDelegateLive(lease) {
+			return errors.New("permission_denied: delegate_inactive")
+		}
 		if jerr := store.BrowserOperationEvent(browserSessionID, operationID, "navigate", "", "", admittedSite, "started", 0, nil); jerr != nil {
 			navJournalErr = jerr
 			return jerr

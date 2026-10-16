@@ -28,44 +28,46 @@ type AgentRuntime interface {
 	Close() error
 }
 type AgentStartSpec struct {
-	SessionID           string   `json:"session_id"`
-	ProjectID           string   `json:"project_id"`
-	Provider            string   `json:"provider"`
-	Model               string   `json:"model,omitempty"`
-	Task                string   `json:"task"`
-	Thinking            string   `json:"thinking,omitempty"`
-	Autonomy            string   `json:"autonomy"`
-	Role                string   `json:"role,omitempty"`
-	ContinuesRunID      string   `json:"continues_run_id,omitempty"`
-	TimeoutSeconds      int      `json:"timeout_seconds"`
-	IdempotencyKey      string   `json:"idempotency_key"`
-	Root                string   `json:"-"`
-	BrowserSessionID    string   `json:"browser_session_id,omitempty"`
-	ProfileID           string   `json:"profile_id,omitempty"`
-	Site                string   `json:"site,omitempty"`
-	CredentialIDs       []string `json:"credential_ids,omitempty"`
-	AuthorityDescriptor string   `json:"-"`
+	SessionID           string    `json:"session_id"`
+	ProjectID           string    `json:"project_id"`
+	Provider            string    `json:"provider"`
+	Model               string    `json:"model,omitempty"`
+	Task                string    `json:"task"`
+	Thinking            string    `json:"thinking,omitempty"`
+	Autonomy            string    `json:"autonomy"`
+	Role                string    `json:"role,omitempty"`
+	ContinuesRunID      string    `json:"continues_run_id,omitempty"`
+	TimeoutSeconds      int       `json:"timeout_seconds"`
+	IdempotencyKey      string    `json:"idempotency_key"`
+	Root                string    `json:"-"`
+	BrowserSessionID    string    `json:"browser_session_id,omitempty"`
+	ProfileID           string    `json:"profile_id,omitempty"`
+	Site                string    `json:"site,omitempty"`
+	CredentialIDs       []string  `json:"credential_ids,omitempty"`
+	AuthorityDescriptor string    `json:"-"`
+	Deadline            time.Time `json:"-"`
 }
 type AgentRunRecord struct {
-	ID                string    `json:"run_id"`
-	SessionID         string    `json:"session_id"`
-	ProjectID         string    `json:"project_id"`
-	Provider          string    `json:"provider"`
-	Model             string    `json:"model,omitempty"`
-	Autonomy          string    `json:"autonomy"`
-	Role              string    `json:"role,omitempty"`
-	ContinuesRunID    string    `json:"continues_run_id,omitempty"`
-	ProviderSessionID string    `json:"provider_session_id,omitempty"`
-	Status            string    `json:"status"`
-	Terminal          bool      `json:"terminal"`
-	LastSeq           int64     `json:"last_seq"`
-	Deadline          time.Time `json:"-"`
-	CancelRequestedAt time.Time `json:"-"`
-	CreatedAt         time.Time `json:"created_at"`
-	StartedAt         time.Time `json:"started_at"`
-	FinishedAt        time.Time `json:"finished_at"`
-	ErrorCategory     string    `json:"error_category,omitempty"`
-	Output            string    `json:"-"`
+	ID                  string    `json:"run_id"`
+	SessionID           string    `json:"session_id"`
+	ProjectID           string    `json:"project_id"`
+	Provider            string    `json:"provider"`
+	Model               string    `json:"model,omitempty"`
+	Autonomy            string    `json:"autonomy"`
+	Role                string    `json:"role,omitempty"`
+	ContinuesRunID      string    `json:"continues_run_id,omitempty"`
+	ProviderSessionID   string    `json:"provider_session_id,omitempty"`
+	Status              string    `json:"status"`
+	Terminal            bool      `json:"terminal"`
+	LastSeq             int64     `json:"last_seq"`
+	Deadline            time.Time `json:"-"`
+	CancelRequestedAt   time.Time `json:"-"`
+	CreatedAt           time.Time `json:"created_at"`
+	StartedAt           time.Time `json:"started_at"`
+	FinishedAt          time.Time `json:"finished_at"`
+	ErrorCategory       string    `json:"error_category,omitempty"`
+	Output              string    `json:"-"`
+	AuthorityDescriptor string    `json:"-"`
 }
 type AgentProjectRoot struct {
 	Path     string
@@ -95,6 +97,16 @@ func autonomyRank(mode string) int {
 	return 0
 }
 func agentSelector(spec AgentStartSpec) string {
+	if spec.Role == "browser_executor" {
+		b, _ := json.Marshal(struct {
+			V         int    `json:"v"`
+			ProjectID string `json:"project_id"`
+			Provider  string `json:"provider"`
+			Autonomy  string `json:"autonomy"`
+			Role      string `json:"role"`
+		}{2, spec.ProjectID, spec.Provider, spec.Autonomy, spec.Role})
+		return string(b)
+	}
 	b, _ := json.Marshal(struct {
 		V         int    `json:"v"`
 		ProjectID string `json:"project_id"`
@@ -181,6 +193,17 @@ func (d *Daemon) prepareAgentStart(class CallerClass, spec *AgentStartSpec) erro
 func (d *Daemon) authorizeAgent(class CallerClass, spec AgentStartSpec, verb, runID string) (*ApprovalRequest, error) {
 	s := d.agentPolicyStore()
 	selector := agentSelector(spec)
+	if spec.Role != "" {
+		legacy := spec
+		legacy.Role = ""
+		legacyEffect, legacyErr := s.AgentPolicyEffect(verb, agentSelector(legacy))
+		if legacyErr != nil {
+			return nil, errors.New("unavailable: policy_store_failed")
+		}
+		if legacyEffect == "deny" {
+			return nil, errors.New("permission_denied: policy_deny")
+		}
+	}
 	effect, err := s.AgentPolicyEffect(verb, selector)
 	if err != nil {
 		return nil, errors.New("unavailable: policy_store_failed")

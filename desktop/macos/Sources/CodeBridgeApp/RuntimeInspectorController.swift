@@ -1,15 +1,26 @@
 import AppKit
 import CodeBridgeIPC
 
-/// Native observer only. Fetch closures allow isolated UI use without a host or Computer engine.
+/// Native persisted-data inspector with explicit signed operator controls; no Computer host.
 final class RuntimeInspectorController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate {
     typealias FetchRuns = (_ sessionID: String?, _ beforeRunID: String?) throws -> RuntimeRunsPage
     typealias FetchInspect = (_ runID: String, _ afterSeq: Int) throws -> RuntimeInspectPage
     typealias FetchHistory = (_ runID: String, _ cursor: String?) throws -> RuntimeHistoryPage
+    typealias FetchModelPolicy = () throws -> RuntimeModelPolicyStatus
+    typealias CancelRun = (_ runID: String) throws -> RuntimeCancelResult
+    typealias RevokeGrant = (_ runID: String, _ grantID: String) throws -> RuntimeDelegateRevokeResult
+    typealias ConfirmRevoke = (_ ticket: RuntimeDelegateControlTicket) -> Bool
 
     private let fetchRuns: FetchRuns
     private let fetchInspect: FetchInspect
     private let fetchHistory: FetchHistory
+    private let fetchModelPolicy: FetchModelPolicy
+    private let cancelRun: CancelRun
+    private let revokeGrant: RevokeGrant
+    private let confirmRevoke: ConfirmRevoke?
+    private(set) var modelPolicy: RuntimeModelPolicyStatus?
+    private(set) var modelPolicyLoading = false
+    private(set) var modelPolicyError: String?
     private(set) var historyState = RuntimeHistoryState()
     private let worker: DispatchQueue
     private(set) var state = RuntimeInspectorState()
@@ -26,6 +37,10 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
     let moreEventsButton = NSButton(title: "Load More Activity / Raw", target: nil, action: nil)
     let refreshHistoryButton = NSButton(title: "Refresh Native History", target: nil, action: nil)
     let moreHistoryButton = NSButton(title: "Load More Native History", target: nil, action: nil)
+    let modelPolicyButton = NSButton(title: "Refresh Model Policy", target: nil, action: nil)
+    let cancelButton = NSButton(title: "Cancel Delegated Run", target: nil, action: nil)
+    let revokeButton = NSButton(title: "Revoke Original Browse Grant…", target: nil, action: nil)
+    let controlStatus = NSTextField(wrappingLabelWithString: "Controls require a fresh known delegated scope. No automatic approvals.")
     let historyStatus = NSTextField(wrappingLabelWithString: "Native history not loaded. Manual refresh only.")
     let listStatus = NSTextField(wrappingLabelWithString: "Not connected — use Refresh Runs.")
     let detailStatus = NSTextField(wrappingLabelWithString: "Select a Run.")
@@ -34,20 +49,35 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
     private(set) var tabTexts: [String: NSTextView] = [:]
 
     init(fetchRuns: FetchRuns? = nil, fetchInspect: FetchInspect? = nil,
-         fetchHistory: FetchHistory? = nil,
+         fetchHistory: FetchHistory? = nil, fetchModelPolicy: FetchModelPolicy? = nil,
+         cancelRun: CancelRun? = nil, revokeGrant: RevokeGrant? = nil, confirmRevoke: ConfirmRevoke? = nil,
          worker: DispatchQueue = DispatchQueue(label: "com.codebridge.runtime.inspector", qos: .userInitiated, attributes: .concurrent)) {
-        self.fetchRuns = fetchRuns ?? { try RuntimeReadClient().runs(sessionID: $0, before: $1) }
-        self.fetchInspect = fetchInspect ?? { try RuntimeReadClient().inspect(runID: $0, after: $1) }
-        // An isolated inspector must opt in to history, never silently contact production IPC.
-        if let fetchHistory { self.fetchHistory = fetchHistory }
-        else if fetchRuns != nil || fetchInspect != nil {
-            self.fetchHistory = { _, _ in throw RuntimeReadError.failed("Native history unavailable in this isolated inspector (no reader injected).") }
-        } else { self.fetchHistory = { try RuntimeReadClient().history(runID: $0, cursor: $1) } }
+        let isolated = fetchRuns != nil || fetchInspect != nil || fetchHistory != nil || fetchModelPolicy != nil
+            || cancelRun != nil || revokeGrant != nil || confirmRevoke != nil
+        self.fetchRuns = fetchRuns ?? (isolated
+            ? { _, _ in throw RuntimeReadError.failed("No Runs reader injected in isolated inspector.") }
+            : { try RuntimeReadClient().runs(sessionID: $0, before: $1) })
+        self.fetchInspect = fetchInspect ?? (isolated
+            ? { _, _ in throw RuntimeReadError.failed("No inspect reader injected in isolated inspector.") }
+            : { try RuntimeReadClient().inspect(runID: $0, after: $1) })
+        self.fetchHistory = fetchHistory ?? (isolated
+            ? { _, _ in throw RuntimeReadError.failed("Native history unavailable in this isolated inspector (no reader injected).") }
+            : { try RuntimeReadClient().history(runID: $0, cursor: $1) })
+        self.fetchModelPolicy = fetchModelPolicy ?? (isolated
+            ? { throw RuntimeReadError.failed("No model policy reader injected in isolated inspector.") }
+            : { try RuntimeDelegateClient().modelPolicyStatus() })
+        self.cancelRun = cancelRun ?? (isolated
+            ? { _ in throw RuntimeReadError.failed("No cancel action injected in isolated inspector.") }
+            : { try RuntimeDelegateClient().cancel(runID: $0) })
+        self.revokeGrant = revokeGrant ?? (isolated
+            ? { _, _ in throw RuntimeReadError.failed("No revoke action injected in isolated inspector.") }
+            : { try RuntimeDelegateClient().revoke(runID: $0, grantID: $1) })
+        self.confirmRevoke = confirmRevoke
         self.worker = worker
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 740),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
-        window.title = "CodeBridge — Runtime Inspector (read-only)"
+        window.title = "CodeBridge — Runtime Inspector"
         window.setAccessibilityIdentifier("runtime.window")
         window.minSize = NSSize(width: 900, height: 580)
         window.isReleasedWhenClosed = false
@@ -79,7 +109,7 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
             root.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14)
         ])
         let disclosure = NSTextField(wrappingLabelWithString:
-            "Read-only persisted Runtime data. No execution, approvals, grants, file opening or links. Manual refresh only; snapshots may be stale. Stored control/format characters are escaped.")
+            "Persisted Runtime data; manual refresh only. Delegated Cancel/Revoke require explicit operator actions and live server revalidation. No execution, automatic approvals, file opening or links. Stored control/format characters are escaped.")
         root.addArrangedSubview(disclosure)
         sessionField.placeholderString = "Optional exact Session ID (empty = all Runs)"
         sessionField.setAccessibilityIdentifier("runtime.sessionFilter")
@@ -117,6 +147,14 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
         detailPane.addArrangedSubview(detailActions)
         detailStatus.setAccessibilityIdentifier("runtime.detailStatus")
         detailPane.addArrangedSubview(detailStatus)
+        configure(modelPolicyButton, action: #selector(refreshModelPolicy), id: "runtime.modelPolicy")
+        configure(cancelButton, action: #selector(cancelDelegatedRun), id: "runtime.cancelDelegate")
+        configure(revokeButton, action: #selector(revokeDelegatedGrant), id: "runtime.revokeDelegate")
+        let controls = NSStackView(views: [modelPolicyButton, cancelButton, revokeButton])
+        controls.orientation = .horizontal; controls.spacing = 8
+        detailPane.addArrangedSubview(controls)
+        controlStatus.setAccessibilityIdentifier("runtime.controlStatus")
+        detailPane.addArrangedSubview(controlStatus)
         configure(refreshHistoryButton, action: #selector(refreshHistory), id: "runtime.refreshHistory")
         configure(moreHistoryButton, action: #selector(loadMoreHistory), id: "runtime.moreHistory")
         let historyActions = NSStackView(views: [refreshHistoryButton, moreHistoryButton])
@@ -125,7 +163,7 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
         historyStatus.setAccessibilityIdentifier("runtime.historyStatus")
         detailPane.addArrangedSubview(historyStatus)
         tabs.setAccessibilityIdentifier("runtime.tabs")
-        for title in ["Conversation", "Activity", "Artifacts", "Computer", "Raw"] {
+        for title in ["Conversation", "Activity", "Artifacts", "Computer", "Raw", "Delegated Authority"] {
             let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 680, height: 500))
             text.isEditable = false; text.isSelectable = true; text.isRichText = false
             text.importsGraphics = false
@@ -155,7 +193,7 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
         split.translatesAutoresizingMaskIntoConstraints = false
         listScroll.widthAnchor.constraint(greaterThanOrEqualToConstant: 260).isActive = true
         detailPane.widthAnchor.constraint(greaterThanOrEqualToConstant: 570).isActive = true
-        for view in [detailStatus, tabs] {
+        for view in [detailStatus, controlStatus, tabs] {
             view.widthAnchor.constraint(equalTo: detailPane.widthAnchor).isActive = true
         }
         tabs.heightAnchor.constraint(greaterThanOrEqualToConstant: 300).isActive = true
@@ -244,6 +282,123 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
         }
     }
 
+    @objc func refreshModelPolicy() {
+        guard !modelPolicyLoading else { return }
+        modelPolicyLoading = true; modelPolicyError = nil
+        let fetch = fetchModelPolicy
+        render()
+        worker.async { [weak self] in
+            let result = Result { let policy = try fetch(); try policy.validate(); return policy }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.modelPolicyLoading = false
+                switch result {
+                case .success(let policy): self.modelPolicy = policy
+                case .failure(let error): self.modelPolicyError = String(describing: error)
+                }
+                self.render()
+            }
+        }
+    }
+
+    @objc func cancelDelegatedRun() { beginControl(.cancel) }
+    @objc func revokeDelegatedGrant() { beginControl(.revoke) }
+
+    private func beginControl(_ action: RuntimeDelegateAction) {
+        guard let ticket = state.controlTarget(action), state.beginControl(ticket) else { render(); return }
+        let fetch = fetchInspect
+        render()
+        // Read the original target, never whichever row is selected when the worker executes.
+        worker.async { [weak self] in
+            let result = Result { try fetch(ticket.run.run_id, 0) }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                do {
+                    let fresh = try self.state.prepareControl(ticket, page: result.get())
+                    if action == .revoke && !(self.confirmRevoke?(fresh) ?? self.presentRevokeConfirmation(fresh)) {
+                        self.state.finishControl(fresh, result: .success("Revocation not submitted. Refresh manually before another control."))
+                        self.render()
+                        return
+                    }
+                    guard self.state.isCurrentControl(fresh) else { throw RuntimeReadError.failed("Selection changed; no control submitted.") }
+                    self.submitControl(fresh)
+                } catch {
+                    self.state.finishControl(ticket, result: .failure(error))
+                    self.render()
+                }
+            }
+        }
+    }
+
+    private func submitControl(_ ticket: RuntimeDelegateControlTicket) {
+        guard ticket.action == .revoke else { executeControl(ticket); return }
+        let fetch = fetchInspect
+        worker.async { [weak self] in
+            let result = Result { try fetch(ticket.run.run_id, 0) }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                do {
+                    // Reviewing a modal has no arbitrary local TTL. Recheck the original
+                    // confirmed binding and full fanout, then Core revalidates at submission.
+                    let current = try self.state.prepareControl(ticket, page: result.get())
+                    guard current.authority.affected_run_ids == ticket.authority.affected_run_ids,
+                          current.authority.affected_run_count == ticket.authority.affected_run_count else {
+                        throw RuntimeReadError.failed("Confirmed fanout changed. Refresh and confirm again; no revoke submitted.")
+                    }
+                    self.executeControl(ticket)
+                } catch {
+                    self.state.finishControl(ticket, result: .failure(error))
+                    self.render()
+                }
+            }
+        }
+    }
+
+    private func executeControl(_ ticket: RuntimeDelegateControlTicket) {
+        guard state.isCurrentControl(ticket) else { return }
+        let cancel = cancelRun, revoke = revokeGrant
+        render()
+        worker.async { [weak self] in
+            let result: Result<String, Error> = Result {
+                if ticket.action == .cancel {
+                    let response = try cancel(ticket.run.run_id)
+                    try response.validate(runID: ticket.run.run_id)
+                    return "Cancel acknowledged: \(response.status); cleanup " + (response.cleanup_complete ? "complete." : "NOT confirmed complete.") + " Refresh manually."
+                }
+                guard let grantID = ticket.authority.grant?.id else { throw RuntimeReadError.failed("Unknown original grant.") }
+                let response = try revoke(ticket.run.run_id, grantID)
+                try response.validate(grantID: grantID)
+                return "Original grant \(grantID) revoked; \(response.affected_run_ids.count) affected Runs reported; cleanup "
+                    + (response.cleanup_complete ? "complete." : "NOT confirmed complete.") + " Refresh manually."
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.state.finishControl(ticket, result: result)
+                self.render()
+            }
+        }
+    }
+
+    private func presentRevokeConfirmation(_ ticket: RuntimeDelegateControlTicket) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Revoke the original browse grant?"
+        alert.informativeText = "Review the complete original scope and affected delegated Runs. This is not only a cancellation of the selected task."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Keep Grant")
+        alert.addButton(withTitle: "Revoke Original Grant")
+        let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 420))
+        text.isEditable = false; text.isSelectable = true; text.isRichText = false
+        text.isAutomaticLinkDetectionEnabled = false
+        text.string = ticket.authority.confirmation(run: ticket.run)
+        text.setAccessibilityIdentifier("runtime.revokeConfirmation.scope")
+        let scroll = NSScrollView(frame: text.frame)
+        scroll.hasVerticalScroller = true; scroll.documentView = text
+        text.isVerticallyResizable = true; text.autoresizingMask = [.width]
+        text.textContainer?.widthTracksTextView = true
+        alert.accessoryView = scroll
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
     func numberOfRows(in tableView: NSTableView) -> Int { state.runs.count }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let run = state.runs[row]
@@ -272,10 +427,15 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
         rendering = false
         refreshRunsButton.isEnabled = !state.listLoading
         moreRunsButton.isEnabled = state.canAppendList
-        refreshDetailButton.isEnabled = state.selectedRunID != nil && !state.detailLoading
-        moreEventsButton.isEnabled = state.canAppendDetail
+        refreshDetailButton.isEnabled = state.selectedRunID != nil && !state.detailLoading && state.controlInFlight == nil
+        moreEventsButton.isEnabled = state.canAppendDetail && state.controlInFlight == nil
         refreshHistoryButton.isEnabled = state.detail != nil && !state.detailStale && !historyState.loading
         moreHistoryButton.isEnabled = historyState.canAppend && !state.detailStale
+        modelPolicyButton.isEnabled = !modelPolicyLoading
+        cancelButton.isEnabled = state.controlTarget(.cancel) != nil
+        revokeButton.isEnabled = state.controlTarget(.revoke) != nil
+        controlStatus.stringValue = state.controlMessage.map(literal)
+            ?? "Only known, untruncated delegated scopes support controls. Cancel/Revoke reread the original Run; no automatic approval or retry."
         historyStatus.stringValue = nativeHistoryStatus()
         var listLines: [String] = []
         if state.listLoading { listLines.append("Loading Runs…") }
@@ -310,6 +470,7 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
             renderedDetailRevision = state.detailRevision
         }
         tabTexts["Conversation"]?.string = content(for: "Conversation")
+        tabTexts["Delegated Authority"]?.string = delegatedAuthorityContent()
     }
 
     func content(for tab: String) -> String {
@@ -321,7 +482,7 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
         case "Conversation":
             return "Persisted request + final result only. This is NOT a full intermediate/native conversation transcript. No hidden reasoning is displayed. Native provider-session history is separated below.\n\n"
                 + fields([("Run", run.run_id), ("Session", run.session_id), ("Project", run.project_id),
-                          ("Provider", run.provider), ("Model", run.model), ("Autonomy", run.autonomy),
+                          ("Provider", run.provider), ("Model", run.model), ("Role", run.role), ("Autonomy", run.autonomy),
                           ("Status", run.status), ("Created", run.created_at), ("Started", recordedDate(run.started_at)),
                           ("Finished", recordedDate(run.finished_at)), ("Deadline", recordedDate(run.deadline)), ("Thinking effort label only", run.thinking),
                           ("Error category", run.error_category), ("Provider session ID (not a locator)", run.provider_session_id)])
@@ -362,6 +523,32 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
                 }.joined(separator: "\n\n────────\n\n")) + pagingNotice(page)
         default: return ""
         }
+    }
+
+    private func delegatedAuthorityContent() -> String {
+        var lines = ["ModelPolicy is configuration metadata, not Browser/provider qualification or a grant. No probes or automatic approvals are performed."]
+        if modelPolicyLoading { lines.append("Loading configured policy…") }
+        if let error = modelPolicyError { lines.append("Policy failed / unknown; any displayed configuration is stale: " + literal(error)) }
+        if let policy = modelPolicy {
+            lines.append(fields([("Configured role", policy.role), ("Enabled", String(policy.enabled)),
+                ("Provider", policy.provider), ("Model", policy.model), ("Thinking", policy.thinking),
+                ("Task byte ceiling", String(policy.max_task_bytes)), ("Wall seconds ceiling", String(policy.max_wall_seconds)),
+                ("Binding revision", policy.binding_revision), ("Runtime qualification (server metadata only)", policy.qualification)]))
+        } else { lines.append("Model policy not loaded. Use Refresh Model Policy; unavailable is not disabled or qualified.") }
+        guard let page = state.detail else { return lines.joined(separator: "\n\n") }
+        lines.append(fields([("Role", page.run.role), ("Effective provider", page.run.provider), ("Effective model", page.run.model),
+            ("Thinking", page.run.thinking), ("Termination reason", page.run.error_category)]))
+        if state.detailStale { lines.append("STALE: cached authority does not enable controls. Refresh Selected Run.") }
+        if let authority = page.delegated_authority {
+            lines.append(fields([("Binding revision", authority.binding_revision), ("BrowserSession", authority.browser_session_id),
+                ("Profile", authority.profile_id), ("Canonical site group", authority.site), ("Deadline", authority.deadline)]))
+            lines.append(fields([("Authority version", String(authority.version)), ("State", authority.state), ("Reason", authority.reason),
+                ("Remaining wall seconds at server snapshot (not cleanup guarantee)", String(authority.remaining_seconds))]))
+            lines.append(authority.confirmation(run: page.run))
+            if !authority.isKnown { lines.append("UNKNOWN authority: no controls. A read response never grants permission.") }
+            if authority.affected_runs_truncated { lines.append("TRUNCATED affected Run scope: confirmation and controls blocked; refresh required.") }
+        } else { lines.append("No delegated authority projection (ordinary/legacy Run or unsupported daemon). No delegated controls.") }
+        return lines.joined(separator: "\n\n")
     }
 
     private func nativeHistoryStatus() -> String {

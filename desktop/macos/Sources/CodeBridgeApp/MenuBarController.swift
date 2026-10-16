@@ -150,7 +150,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         completionItem = completions
         if !self.mode.hasComputerHost {
             menu.addItem(withTitle: "Runtime: status (runs · channels · desktop)", action: #selector(showRuntimeStatus), keyEquivalent: "")
-            let inspector = NSMenuItem(title: "Runtime: Run inspector (read-only)", action: #selector(showRuntimeInspector), keyEquivalent: "")
+            let inspector = NSMenuItem(title: "Runtime: Run inspector", action: #selector(showRuntimeInspector), keyEquivalent: "")
             inspector.identifier = NSUserInterfaceItemIdentifier("runtime.openInspector")
             menu.addItem(inspector)
             menu.addItem(NSMenuItem.separator())
@@ -171,7 +171,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.addItem(emergency)
         menu.addItem(withTitle: "Computer: sessions + status", action: #selector(showEngineStatus), keyEquivalent: "")
         menu.addItem(withTitle: "Runtime: status (runs · channels · desktop)", action: #selector(showRuntimeStatus), keyEquivalent: "")
-        let inspectorItem = NSMenuItem(title: "Runtime: Run inspector (read-only)", action: #selector(showRuntimeInspector), keyEquivalent: "")
+        let inspectorItem = NSMenuItem(title: "Runtime: Run inspector", action: #selector(showRuntimeInspector), keyEquivalent: "")
         inspectorItem.identifier = NSUserInterfaceItemIdentifier("runtime.openInspector")
         menu.addItem(inspectorItem)
         menu.addItem(NSMenuItem.separator())

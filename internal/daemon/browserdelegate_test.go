@@ -25,6 +25,10 @@ func (*delegateTestAgents) Describe(string) (agentport.Description, error) {
 func (a *delegateTestAgents) RecordBrowserCallback(id, tool, kind string) error {
 	return a.store.RecordRunEvent(id, kind, "", tool, 0, nil, false)
 }
+func (a *delegateTestAgents) RequestCancel(id string) error {
+	_, err := a.store.RequestDelegateCancel(id, time.Now())
+	return err
+}
 
 // This fixture controls only the existing browser engine. Callback transport,
 // ownership, grants, policy and lifecycle are real daemon/store operations.
@@ -66,10 +70,23 @@ func delegateFixture(t *testing.T) (*Daemon, *runtimeStoreAdapter, AgentStartSpe
 	if err := d.prepareAgentStart(CallerLocalMCP, &spec); err != nil {
 		t.Fatal(err)
 	}
+	run.Deadline, run.AuthorityDescriptor = spec.Deadline, spec.AuthorityDescriptor
+	d.cfg.Agents.(*delegateTestAgents).runs[run.ID] = run
+	if err := store.store.Update(func(tx *runtime.Tx) error {
+		r, err := tx.GetRun(run.ID)
+		if err != nil {
+			return err
+		}
+		r.AuthorityDescriptor, r.Deadline = spec.AuthorityDescriptor, spec.Deadline
+		return tx.PutRun(*r)
+	}); err != nil {
+		t.Fatal(err)
+	}
 	return d, store, spec, run
 }
 func delegateCallback(t *testing.T, d *Daemon, spec AgentStartSpec, run AgentRunRecord) (string, string, string, func()) {
 	t.Helper()
+	run.Deadline = spec.Deadline
 	execution := agentport.StartSpec{RunID: run.ID, Role: run.Role, Model: run.Model, Thinking: spec.Thinking, Autonomy: run.Autonomy}
 	cleanup, err := d.prepareBrowserExecution(run, spec.AuthorityDescriptor, &execution)
 	if err != nil {

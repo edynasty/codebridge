@@ -219,7 +219,7 @@ func (m *Manager) Validate(spec StartSpec) error {
 	for _, v := range []struct {
 		s string
 		n int
-	}{{spec.Task, runtime.MaxRunTaskBytes}, {spec.Root, 4096}, {spec.Thinking, 128}, {spec.IdempotencyKey, 256}, {spec.Model, 256}, {spec.Role, 128}, {spec.Autonomy, 128}, {spec.Provider, 128}, {spec.AuthorityDescriptor, 512}} {
+	}{{spec.Task, runtime.MaxRunTaskBytes}, {spec.Root, 4096}, {spec.Thinking, 128}, {spec.IdempotencyKey, 256}, {spec.Model, 256}, {spec.Role, 128}, {spec.Autonomy, 128}, {spec.Provider, 128}, {spec.AuthorityDescriptor, runtime.MaxStoredDelegateAuthorityBytes}} {
 		if len(v.s) > v.n || !utf8.ValidString(v.s) || strings.ContainsRune(v.s, 0) {
 			return errors.New("runengine: invalid or oversized input")
 		}
@@ -227,8 +227,20 @@ func (m *Manager) Validate(spec StartSpec) error {
 	if spec.AuthorityDescriptor != "" && spec.Role != "browser_executor" {
 		return errors.New("runengine: authority descriptor requires browser_executor")
 	}
-	if spec.Role == "browser_executor" && (spec.AuthorityDescriptor == "" || !json.Valid([]byte(spec.AuthorityDescriptor))) {
-		return errors.New("runengine: browser executor authority required")
+	if spec.Role != "" && spec.Role != "browser_executor" {
+		return errors.New("runengine: unknown role")
+	}
+	if spec.Role == "browser_executor" {
+		authority, err := runtime.ParseDelegateAuthority(spec.AuthorityDescriptor)
+		if err != nil {
+			return fmt.Errorf("%w: browser executor authority: %v", runtime.ErrRunConflict, err)
+		}
+		if !isolatedBrowser || spec.ContinuesRunID != "" || spec.Deadline.IsZero() || !spec.Deadline.Equal(authority.Deadline) ||
+			spec.Provider != authority.Provider || spec.Model != authority.Model || spec.Thinking != authority.Thinking ||
+			len(spec.Task) > authority.MaxTaskBytes || spec.TimeoutSeconds > authority.MaxWallSeconds ||
+			(spec.TimeoutSeconds > 0 && spec.Deadline.After(authority.AdmittedAt.Add(time.Duration(spec.TimeoutSeconds)*time.Second))) {
+			return fmt.Errorf("%w: browser executor snapshot mismatch", runtime.ErrRunConflict)
+		}
 	}
 	if spec.Deadline.Year() < 1 || spec.Deadline.Year() > 9999 {
 		return errors.New("runengine: invalid deadline")
@@ -405,9 +417,10 @@ func (m *Manager) List(sessionID string, limit int) ([]runtime.Run, error) {
 	return m.store.ListRuns(sessionID, limit)
 }
 
-// Cancel acknowledges only after the execution Wait has reaped the process and
-// its terminal result commits. Repeated cancellation does not append duplicates.
-func (m *Manager) Cancel(id string) error {
+// RequestCancel durably requests cancellation before signalling active work. It
+// never waits for process or callback cleanup, so lifecycle notifications may use
+// it without waiting on the callback that triggered cancellation.
+func (m *Manager) RequestCancel(id string) error {
 	m.mu.Lock()
 	r, err := m.store.RequestRunCancel(id, time.Now())
 	if err != nil {
@@ -429,6 +442,21 @@ func (m *Manager) Cancel(id string) error {
 	rs.run.CancelRequestedAt = r.CancelRequestedAt
 	rs.stop()
 	m.mu.Unlock()
+	return nil
+}
+
+// Cancel acknowledges only after execution and authority cleanup have finished
+// and the terminal result commits. Repeated cancellation appends no duplicates.
+func (m *Manager) Cancel(id string) error {
+	if err := m.RequestCancel(id); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	rs := m.active[id]
+	m.mu.Unlock()
+	if rs == nil {
+		return nil
+	}
 	<-rs.done
 	return rs.err
 }
@@ -498,6 +526,15 @@ func (m *Manager) stopStatus(rs *runState, ctx context.Context) runtime.RunStatu
 		return runtime.RunTimeout
 	}
 	return runtime.RunCancelled
+}
+
+func (m *Manager) queuedStopStatus(rs *runState, ctx context.Context) (runtime.RunStatus, string) {
+	status := m.stopStatus(rs, ctx)
+	if status == runtime.RunTimeout || (status == runtime.RunCancelled && ctx.Err() == nil && rs.spec.Role == "browser_executor" && !time.Now().Before(rs.spec.Deadline)) {
+		// Queued -> timeout is intentionally not part of the durable state machine.
+		return runtime.RunCancelled, "deadline_before_execution"
+	}
+	return status, ""
 }
 
 func safeCancel(ex agentport.Execution) (err error) {
@@ -646,37 +683,52 @@ func (m *Manager) execute(rs *runState) {
 		close(rs.done)
 		m.mu.Unlock()
 	}()
+	if rs.spec.Role == "browser_executor" {
+		var stop context.CancelFunc
+		execCtx, stop = context.WithDeadline(rs.ctx, rs.run.Deadline)
+		defer stop()
+	}
 	select {
 	case m.sem <- struct{}{}:
 		acquired = true
-	case <-rs.ctx.Done():
-		cause = m.stopStatus(rs, rs.ctx)
+	case <-execCtx.Done():
+		cause, category = m.queuedStopStatus(rs, execCtx)
 		return
 	}
-	if rs.ctx.Err() != nil {
-		cause = m.stopStatus(rs, rs.ctx)
+	if execCtx.Err() != nil {
+		cause, category = m.queuedStopStatus(rs, execCtx)
 		return
 	}
 	started := time.Now()
 	deadline := rs.spec.Deadline
-	if rs.spec.TimeoutSeconds > 0 {
+	if rs.spec.Role == "" && rs.spec.TimeoutSeconds > 0 {
 		budget := started.Add(time.Duration(rs.spec.TimeoutSeconds) * time.Second)
 		if deadline.IsZero() || budget.Before(deadline) {
 			deadline = budget
 		}
 	}
-	var stop context.CancelFunc
-	if deadline.IsZero() {
-		execCtx, stop = context.WithCancel(rs.ctx)
-	} else {
-		execCtx, stop = context.WithDeadline(rs.ctx, deadline)
+	if rs.spec.Role == "" {
+		var stop context.CancelFunc
+		if deadline.IsZero() {
+			execCtx, stop = context.WithCancel(rs.ctx)
+		} else {
+			execCtx, stop = context.WithDeadline(rs.ctx, deadline)
+		}
+		defer stop()
 	}
-	defer stop()
 	m.mu.Lock()
+	if rs.spec.Role == "browser_executor" && !time.Now().Before(deadline) {
+		m.mu.Unlock()
+		cause, category = m.queuedStopStatus(rs, execCtx)
+		return
+	}
 	running, err := m.store.BeginRun(rs.run.ID, deadline, started)
 	if err == nil {
-		running.CancelRequestedAt = rs.run.CancelRequestedAt
+		// BeginRun includes cancel requests committed outside this Manager.
 		rs.run = running
+		if !running.CancelRequestedAt.IsZero() {
+			rs.stop()
+		}
 	} else {
 		m.failLocked(err)
 	}
@@ -708,8 +760,15 @@ func (m *Manager) execute(rs *runState) {
 		cleanup, err = rs.prepare(prepareRun, &spec)
 		if err != nil {
 			cause, category = runtime.RunFailed, "authority_prepare_failed"
+			if execCtx.Err() != nil {
+				cause = m.stopStatus(rs, execCtx)
+			}
 			return
 		}
+	}
+	if execCtx.Err() != nil {
+		cause = m.stopStatus(rs, execCtx)
+		return
 	}
 	ex, err = provider.Start(execCtx, spec)
 	if err != nil || ex == nil {

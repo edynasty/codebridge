@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 
 	"github.com/edynasty/codebridge/internal/hostipc"
 	"github.com/edynasty/codebridge/internal/runtime"
@@ -63,9 +64,32 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 	if perr := hostipc.DecodeParams(params, &in); perr != nil {
 		return nil, perr
 	}
+	if in.Command == "model_policy_status" || in.Command == "run_cancel" || in.Command == "browser_delegate_revoke" {
+		if c.Peer().UID != uint32(os.Getuid()) || d.cfg.NativeFilesOnly {
+			return nil, hostipc.NewError(hostipc.CodeRoleForbidden, "delegate_operator_required", "delegation control requires the signed same-user operator of the unified daemon")
+		}
+	}
 	out := runtimeCommandOutput{Command: in.Command, OK: true}
 	var err error
 	switch in.Command {
+	case "model_policy_status":
+		var args struct{}
+		if perr := decodeDelegateParams(in.Args, &args); perr != nil {
+			return nil, perr
+		}
+		out.Detail = d.delegatePolicyStatus()
+	case "run_cancel":
+		var args delegateCancelInput
+		if perr := decodeDelegateParams(in.Args, &args); perr != nil {
+			return nil, perr
+		}
+		out.Detail, err = d.cancelDelegateRun(args)
+	case "browser_delegate_revoke":
+		var args delegateRevokeInput
+		if perr := decodeDelegateParams(in.Args, &args); perr != nil {
+			return nil, perr
+		}
+		out.Detail, err = d.revokeDelegateGrant(args)
 	case "run_history":
 		args, perr := nativeHistoryParams(in.Args)
 		if perr != nil {
@@ -147,6 +171,12 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 		err = errors.New("unsupported runtime command")
 	}
 	if err != nil {
+		if in.Command == "run_cancel" || in.Command == "browser_delegate_revoke" {
+			if errors.Is(err, runtime.ErrRunConflict) || errors.Is(err, runtime.ErrNotFound) {
+				return nil, hostipc.NewError(hostipc.CodeRoleForbidden, "delegate_control_refused", "the role or original grant is not eligible for this operator action")
+			}
+			return nil, hostipc.NewError(hostipc.CodeInternal, "delegate_control_failed", "delegation state or cleanup could not be confirmed; refresh before any further action")
+		}
 		if in.Command == "completion_events" {
 			if errors.Is(err, runtime.ErrCompletionStore) {
 				return nil, hostipc.NewError(hostipc.CodeInvalidParams, "runtime_completion_store_mismatch", "the completion cursor belongs to a different store")

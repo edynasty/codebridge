@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -38,10 +39,26 @@ func (a *agentRuntimeAdapter) Describe(id string) (agentport.Description, error)
 	return p.Describe(), nil
 }
 func agentEngineSpec(s AgentStartSpec) runengine.StartSpec {
-	return runengine.StartSpec{SessionID: s.SessionID, ProjectID: s.ProjectID, Root: s.Root, Task: s.Task, Provider: s.Provider, Model: s.Model, Thinking: s.Thinking, Autonomy: s.Autonomy, Role: s.Role, ContinuesRunID: s.ContinuesRunID, TimeoutSeconds: s.TimeoutSeconds, IdempotencyKey: s.IdempotencyKey, AuthorityDescriptor: s.AuthorityDescriptor}
+	return runengine.StartSpec{SessionID: s.SessionID, ProjectID: s.ProjectID, Root: s.Root, Task: s.Task, Provider: s.Provider, Model: s.Model, Thinking: s.Thinking, Autonomy: s.Autonomy, Role: s.Role, ContinuesRunID: s.ContinuesRunID, TimeoutSeconds: s.TimeoutSeconds, IdempotencyKey: s.IdempotencyKey, AuthorityDescriptor: s.AuthorityDescriptor, Deadline: s.Deadline}
 }
 func (a *agentRuntimeAdapter) Validate(s AgentStartSpec) error {
 	return a.manager.Validate(agentEngineSpec(s))
+}
+
+// LookupAdmission reads existing private facts before any fresh grant or clock selection.
+func (a *agentRuntimeAdapter) LookupAdmission(sessionID, key string) (*AgentRunRecord, error) {
+	if key == "" {
+		return nil, nil
+	}
+	r, err := a.manager.Lookup(sessionID, key)
+	if errors.Is(err, runtime.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := agentRecord(r)
+	return &out, nil
 }
 func (a *agentRuntimeAdapter) Lookup(s AgentStartSpec) (*AgentRunRecord, error) {
 	r, err := a.manager.Lookup(s.SessionID, s.IdempotencyKey)
@@ -76,8 +93,9 @@ func (a *agentRuntimeAdapter) List(id string, limit int) ([]AgentRunRecord, erro
 	}
 	return out, nil
 }
-func (a *agentRuntimeAdapter) Cancel(id string) error { return a.manager.Cancel(id) }
-func (a *agentRuntimeAdapter) Close() error           { return a.manager.Close() }
+func (a *agentRuntimeAdapter) Cancel(id string) error        { return a.manager.Cancel(id) }
+func (a *agentRuntimeAdapter) RequestCancel(id string) error { return a.manager.RequestCancel(id) }
+func (a *agentRuntimeAdapter) Close() error                  { return a.manager.Close() }
 func (a *agentRuntimeAdapter) SetRedact(redact func(string) string) error {
 	return a.manager.SetRedact(redact)
 }
@@ -90,7 +108,7 @@ func (a *agentRuntimeAdapter) RecordBrowserCallback(runID, tool, kind string) er
 	return a.store.RecordRunEvent(runID, kind, "", tool, 0, nil, false)
 }
 func agentRecord(r runtime.Run) AgentRunRecord {
-	return AgentRunRecord{ID: r.ID, SessionID: r.SessionID, ProjectID: r.ProjectID, Provider: r.Provider, Model: r.Model, Autonomy: r.Autonomy, Role: r.Role, ContinuesRunID: r.ContinuesRunID, ProviderSessionID: r.ProviderSessionID, Status: string(r.Status), Terminal: r.Status.Terminal(), LastSeq: r.LastSeq, CreatedAt: r.CreatedAt, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt, ErrorCategory: r.ErrorCategory, Output: r.Result.Output, Deadline: r.Deadline, CancelRequestedAt: r.CancelRequestedAt}
+	return AgentRunRecord{ID: r.ID, SessionID: r.SessionID, ProjectID: r.ProjectID, Provider: r.Provider, Model: r.Model, Autonomy: r.Autonomy, Role: r.Role, ContinuesRunID: r.ContinuesRunID, ProviderSessionID: r.ProviderSessionID, Status: string(r.Status), Terminal: r.Status.Terminal(), LastSeq: r.LastSeq, CreatedAt: r.CreatedAt, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt, ErrorCategory: r.ErrorCategory, Output: r.Result.Output, Deadline: r.Deadline, CancelRequestedAt: r.CancelRequestedAt, AuthorityDescriptor: r.AuthorityDescriptor}
 }
 func (a *runtimeStoreAdapter) AgentProject(id string) (AgentProject, error) {
 	p, err := a.store.GetProject(id)
@@ -108,6 +126,12 @@ func (a *runtimeStoreAdapter) AgentPolicyEffect(verb, selector string) (string, 
 	if err != nil {
 		return "", err
 	}
+	var roleSelector struct {
+		V    int    `json:"v"`
+		Role string `json:"role"`
+	}
+	_ = json.Unmarshal([]byte(selector), &roleSelector)
+	roleScoped := roleSelector.V == 2 && roleSelector.Role != ""
 	effect := "ask"
 	for _, rule := range rules {
 		if rule.Selector != selector && rule.Selector != "*" {
@@ -117,7 +141,9 @@ func (a *runtimeStoreAdapter) AgentPolicyEffect(verb, selector string) (string, 
 		case runtime.EffectDeny:
 			return "deny", nil
 		case runtime.EffectAllow:
-			effect = "allow"
+			if !roleScoped || rule.Selector == selector {
+				effect = "allow"
+			}
 		}
 	}
 	return effect, nil

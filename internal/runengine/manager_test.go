@@ -447,15 +447,16 @@ func TestShutdownInterruptsQueuedAndRunningWithoutClosingSharedStore(t *testing.
 
 func TestPrepareAuthorityPersistsWithoutEphemeralTokenAndCleansPanic(t *testing.T) {
 	var cleaned atomic.Int32
-	p := testProvider{start: func(_ context.Context, s agentport.StartSpec) (agentport.Execution, error) {
+	p := delegateTestProvider{testProvider{start: func(_ context.Context, s agentport.StartSpec) (agentport.Execution, error) {
 		if len(s.Environment) != 1 || s.Environment[0] != "TOKEN=ephemeral" {
 			t.Fatal("missing prepared environment")
 		}
 		panic("launch failed")
-	}}
+	}}}
 	m, s, spec := setup(t, p, 1)
+	spec = delegateSpec(t, s, spec, 2*time.Second)
 	if err := m.SetPrepareExecution(func(r runtime.Run, out *agentport.StartSpec) (func(), error) {
-		if r.Status != runtime.RunRunning || r.AuthorityDescriptor != `{"site":"https://allowed.test"}` {
+		if r.Status != runtime.RunRunning || r.AuthorityDescriptor != spec.AuthorityDescriptor {
 			t.Fatal("authority was not durable before preparation")
 		}
 		out.Environment = []string{"TOKEN=ephemeral"}
@@ -463,8 +464,6 @@ func TestPrepareAuthorityPersistsWithoutEphemeralTokenAndCleansPanic(t *testing.
 	}); err != nil {
 		t.Fatal(err)
 	}
-	spec.Role = "browser_executor"
-	spec.AuthorityDescriptor = `{"site":"https://allowed.test"}`
 	spec.IdempotencyKey = "authority"
 	r, err := m.Start(context.Background(), spec)
 	if err != nil {
@@ -488,7 +487,7 @@ func TestPrepareAuthorityPersistsWithoutEphemeralTokenAndCleansPanic(t *testing.
 	}
 	events, _ := s.EventsForStream(runtime.StreamRun(r.ID), 0, 100)
 	for _, event := range events {
-		if strings.Contains(event.Payload, "ephemeral") || strings.Contains(event.Payload, "allowed.test") {
+		if strings.Contains(event.Payload, "ephemeral") || strings.Contains(event.Payload, delegateSite) {
 			t.Fatal("authority/token leaked to journal")
 		}
 	}

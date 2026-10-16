@@ -157,7 +157,7 @@ func (d *Daemon) registerAgentTools(s *mcp.Server, class CallerClass) {
 			return agentRefusal(err)
 		}
 		if !run.Terminal {
-			spec := AgentStartSpec{SessionID: run.SessionID, ProjectID: run.ProjectID, Provider: run.Provider, Autonomy: run.Autonomy}
+			spec := AgentStartSpec{SessionID: run.SessionID, ProjectID: run.ProjectID, Provider: run.Provider, Autonomy: run.Autonomy, Role: run.Role}
 			approval, err := d.authorizeAgent(class, spec, "agent.cancel", run.ID)
 			if err != nil {
 				return agentRefusal(err)

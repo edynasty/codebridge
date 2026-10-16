@@ -239,7 +239,6 @@ func DefaultConfig() Config {
 			RestartBackoffMax: 60 * time.Second,
 		},
 	}
-	cfg.ModelPolicy.BrowserExecutor = cfg.ModelPolicy.BrowserExecutor.effective()
 	cfg.RuntimeDB = filepath.Join(cfg.DataDir, "runtime.db")
 	cfg.MCPSocket = filepath.Join(cfg.RunDir, "mcp.sock")
 	cfg.HostSocket = filepath.Join(cfg.RunDir, "hostipc.sock")
@@ -274,9 +273,11 @@ func (c *Config) RegisterFlags(fs *flag.FlagSet) {
 		c.ModelPolicy.BrowserExecutor.Enabled = true
 		return nil
 	})
-	fs.StringVar(&c.ModelPolicy.BrowserExecutor.Provider, "agent-browser-provider", c.ModelPolicy.BrowserExecutor.effective().Provider, "operator browser_executor provider binding (omp or opencode; never a request override)")
-	fs.StringVar(&c.ModelPolicy.BrowserExecutor.Model, "agent-browser-model", c.ModelPolicy.BrowserExecutor.effective().Model, "operator browser_executor model binding (never a request override)")
-	fs.StringVar(&c.ModelPolicy.BrowserExecutor.Thinking, "agent-browser-thinking", c.ModelPolicy.BrowserExecutor.effective().Thinking, "operator browser_executor thinking binding (OMP: off, minimal, low, medium, high, xhigh, max; OpenCode: off; never a request override)")
+	fs.StringVar(&c.ModelPolicy.BrowserExecutor.Provider, "agent-browser-provider", c.ModelPolicy.BrowserExecutor.Provider, "explicit operator browser_executor provider binding (omp or opencode)")
+	fs.StringVar(&c.ModelPolicy.BrowserExecutor.Model, "agent-browser-model", c.ModelPolicy.BrowserExecutor.Model, "explicit exact operator model selector (never a request override)")
+	fs.StringVar(&c.ModelPolicy.BrowserExecutor.Thinking, "agent-browser-thinking", c.ModelPolicy.BrowserExecutor.Thinking, "explicit thinking binding (OMP: off, minimal, low, medium, high, xhigh, max; OpenCode: off)")
+	fs.IntVar(&c.ModelPolicy.BrowserExecutor.MaxTaskBytes, "agent-browser-max-task-bytes", c.ModelPolicy.BrowserExecutor.effective().MaxTaskBytes, "browser task byte ceiling (1..4096)")
+	fs.IntVar(&c.ModelPolicy.BrowserExecutor.MaxWallSeconds, "agent-browser-max-wall-seconds", c.ModelPolicy.BrowserExecutor.effective().MaxWallSeconds, "admission-through-execution ceiling including queue (1..120 seconds)")
 	fs.StringVar(&c.BrowserBinary, "browser-binary", c.BrowserBinary, "dedicated qualified Chromium executable for the background browser (the user's installed daily Chrome is never used; empty checks the managed bundle location and otherwise fails closed)")
 	fs.StringVar(&c.BrowserTeamID, "browser-team-id", c.BrowserTeamID, "Team ID of the qualified dedicated Chromium bundle's signing identity")
 	fs.StringVar(&c.BrowserIdentifier, "browser-identifier", c.BrowserIdentifier, "bundle identifier of the qualified dedicated Chromium bundle")

@@ -1,6 +1,6 @@
 # P20-R：现有 Browser Delegate 的安全合同收敛与资格验证
 
-日期：2026-10-16。状态：**架构裁决提案 / implementation-ready，等待功能开发授权**。不冻结 P20，不修改生产。
+日期：2026-10-16。状态：**P20-R A+B 已获明确隔离实现授权并完成工程验收；C/D 仍待独立授权，不修改生产**。实现与设计偏差见 [A+B 证据](../evidence/phase3-p20-ab-implementation-20261016.md)。
 
 ## 1. 决策摘要
 
@@ -67,7 +67,7 @@ ModelPolicy enabled 不是 Policy allow。角色准入与后续 Browser 能力�
 
 当前 Session-state 检查缺口是防御纵深事项：生产没有 archive/close Session 写入路径，不能称为已证实可利用漏洞。现有 caller-owned admission 检查 Session open，但 `SessionProject` / delegate live-grant 查询不检查；隔离回归应明确覆盖这条内部 callback 路径，不能顺便增加 Session 生命周期功能。
 
-现有 `AuthorityDescriptor` 有 512-byte 上限；不得直接塞入无界 JSON。建议固定 v2 allowlist envelope，最多 **4096 bytes**，含 binding revision/digest、canonical browser scope、固定 GrantIDs/expiry、admitted-at/deadline。不存 Token、bearer、网页文本或 credential value。保持 v1 可读以识别旧记录；旧/未知 envelope 不得用于新执行。使用已有 TEXT 字段，不加 Schema。指纹包括完整已解析合同；同一幂等 key 改 scope/config 必须冲突或明确拒绝，不默默开启新执行。
+实际 schema6 对 `AuthorityDescriptor` 存在 **512-byte SQLite CHECK**。A+B 保留该上限与 Schema，以 canonical compact v2 envelope 保存固定授权身份、规范 scope、binding revision、admitted-at/deadline；展开逻辑合同另限 **4096 bytes**。超过任一上限明确 `oversized_descriptor`，不截断、不丢权限字段。旧/未知 envelope 仅用于状态识别，不能执行或扩大控制权限。指纹包括完整不可变合同；同一 key 改 scope/config 必须冲突或拒绝，不能开启新执行。初稿“4096 raw bytes 且不改 Schema”的建议由实际 SQLite 证据修正。
 
 **幂等顺序：** 先验证 caller ownership 和 canonical caller intent，以 Session/key 查已有 Run，再为新 key 选择授权、计算 admitted-at/deadline。已有 key 从原记录恢复完整 descriptor/deadline/binding，再比对原始 task/timeout/scope/continuation 与当前适用的静态 operator binding；不可重新挑 GrantID、更新时间或延长期限。配置漂移可明确冲突/拒绝，已有状态另由只读 status 获取；原 grant 失效不允许把 replay 变成新准入。新 key 的授权选择与撤销在 Store/broker 的同一序列化边界校验并提交，重复并发准入返回持久 winner 或 conflict，不产生第二个执行。当前 prepare→Lookup 顺序须针对 role 调整；不改变 role-less 幂等语义。
 
@@ -185,4 +185,4 @@ auth_required 不是隐式新 Run 状态：使用现有 BrowserSession 状态和
 
 建议整体批准 **A+B 的隔离工程实施**：R1–R6（含 role v2 deny 保留、pin+不可复活、含排队期限、签名取消与 exact-grant 撤销）。不附带真实 Browser/Keychain/生产权限。C 的专用 Browser 实际运行及可能的系统提示、D 的凭证与生产 enable 分别另批。模型 selector/thinking 在有真实 catalog 与 egress 风险判断后由操作员精确绑定，不要求此刻猜选型号。
 
-当前没有发现另一个尚未完成、明确批准且可直接实现的独立 Roadmap 功能。P20 仍是 DRAFT，不能用项目级自主权替代本次明确的实现批准门。C-widget 不作为 A/B 的依赖，不据此关闭其宿主验收。远程 CI、OS Banner、真实人类授权保持原状态，不在本提案内制造新测试。
+当前没有另一个尚未完成、明确批准且与 P20 独立的 Roadmap 实现项。用户已明确批准本提案 A+B 隔离开发；真实 Browser 资格 C、可选凭证/性能/生产启用 D 仍未批准。C-widget、远程 CI、OS Banner、真人授权与额外 analyzer 限制保持独立，不因 A+B 工程验收关闭。

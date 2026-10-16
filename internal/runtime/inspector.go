@@ -28,6 +28,7 @@ type RunSummary struct {
 	Provider  string    `json:"provider"`
 	Model     string    `json:"model"`
 	Autonomy  string    `json:"autonomy"`
+	Role      string    `json:"role,omitempty"`
 	Status    string    `json:"status"`
 	CreatedAt time.Time `json:"created_at"`
 	LastSeq   int64     `json:"last_seq"`
@@ -82,17 +83,37 @@ type RunsListDetail struct {
 	NextCursor         string       `json:"next_cursor"`
 }
 type RunInspectDetail struct {
-	RuntimeViewVersion        int                 `json:"runtime_view_version"`
-	ServerTime                time.Time           `json:"server_time"`
-	Run                       InspectorRun        `json:"run"`
-	Events                    []InspectorEvent    `json:"events"`
-	Raw                       []InspectorRaw      `json:"raw"`
-	Artifacts                 []InspectorArtifact `json:"artifacts"`
-	ComputerSessions          []InspectorComputer `json:"computer_sessions"`
-	ArtifactsTruncated        bool                `json:"artifacts_truncated"`
-	ComputerSessionsTruncated bool                `json:"computer_sessions_truncated"`
-	NextSeq                   int64               `json:"next_seq"`
-	HasMore                   bool                `json:"has_more"`
+	RuntimeViewVersion        int                         `json:"runtime_view_version"`
+	ServerTime                time.Time                   `json:"server_time"`
+	Run                       InspectorRun                `json:"run"`
+	Events                    []InspectorEvent            `json:"events"`
+	Raw                       []InspectorRaw              `json:"raw"`
+	Artifacts                 []InspectorArtifact         `json:"artifacts"`
+	ComputerSessions          []InspectorComputer         `json:"computer_sessions"`
+	ArtifactsTruncated        bool                        `json:"artifacts_truncated"`
+	ComputerSessionsTruncated bool                        `json:"computer_sessions_truncated"`
+	NextSeq                   int64                       `json:"next_seq"`
+	HasMore                   bool                        `json:"has_more"`
+	DelegatedAuthority        *InspectorDelegateAuthority `json:"delegated_authority,omitempty"`
+}
+
+// InspectorDelegateAuthority is an allowlisted observation of durable facts,
+// not a lease, full descriptor, credential list or authorization response.
+type InspectorDelegateAuthority struct {
+	Version               int            `json:"version"`
+	State                 string         `json:"state"`
+	Reason                string         `json:"reason"`
+	BindingRevision       string         `json:"binding_revision"`
+	BrowserSessionID      string         `json:"browser_session_id"`
+	ProfileID             string         `json:"profile_id"`
+	Site                  string         `json:"site"`
+	Deadline              time.Time      `json:"deadline"`
+	RemainingSeconds      int            `json:"remaining_seconds"`
+	Grant                 *DelegateGrant `json:"grant,omitempty"`
+	AffectedRunIDs        []string       `json:"affected_run_ids"`
+	AffectedRunCount      int            `json:"affected_run_count"`
+	AffectedRunsTruncated bool           `json:"affected_runs_truncated"`
+	CanRevoke             bool           `json:"can_revoke"`
 }
 
 var ErrInspectorCursor = errors.New("runtime: invalid inspector pagination")
@@ -160,12 +181,12 @@ func inspectorRawText(text string, redact func(string) string) (string, bool) {
 	return bounded, changed || len(bounded) < len(text)
 }
 
-const inspectorSummaryColumns = `substr(id,1,257),substr(session_id,1,257),substr(COALESCE(project_id,''),1,257),CASE WHEN length(CAST(provider AS BLOB))<=65536 THEN provider ELSE NULL END,CASE WHEN length(CAST(model AS BLOB))<=65536 THEN model ELSE NULL END,CASE WHEN length(CAST(autonomy AS BLOB))<=65536 THEN autonomy ELSE NULL END,CASE WHEN length(CAST(status AS BLOB))<=65536 THEN status ELSE NULL END,created_at,last_seq`
+const inspectorSummaryColumns = `substr(id,1,257),substr(session_id,1,257),substr(COALESCE(project_id,''),1,257),CASE WHEN length(CAST(provider AS BLOB))<=65536 THEN provider ELSE NULL END,CASE WHEN length(CAST(model AS BLOB))<=65536 THEN model ELSE NULL END,CASE WHEN length(CAST(autonomy AS BLOB))<=65536 THEN autonomy ELSE NULL END,CASE WHEN length(CAST(status AS BLOB))<=65536 THEN status ELSE NULL END,created_at,last_seq,substr(role,1,129)`
 
 func scanInspectorSummary(row rowScanner) (RunSummary, error) {
 	var r RunSummary
 	var at int64
-	err := row.Scan(&r.RunID, &r.SessionID, &r.ProjectID, &r.Provider, &r.Model, &r.Autonomy, &r.Status, &at, &r.LastSeq)
+	err := row.Scan(&r.RunID, &r.SessionID, &r.ProjectID, &r.Provider, &r.Model, &r.Autonomy, &r.Status, &at, &r.LastSeq, &r.Role)
 	if len(r.RunID) > 256 || len(r.SessionID) > 256 || len(r.ProjectID) > 256 {
 		return r, errors.New("runtime: oversized inspector identity")
 	}
@@ -177,11 +198,12 @@ func cleanSummary(r *RunSummary, redact func(string) string) {
 	r.Model = inspectorText(r.Model, 256, redact)
 	r.Autonomy = inspectorText(r.Autonomy, 256, redact)
 	r.Status = inspectorText(r.Status, 64, redact)
+	r.Role = inspectorText(r.Role, 128, redact)
 }
 
 // InspectorRuns uses an existing, filter-matching Run as its keyset cursor.
 func (s *Store) InspectorRuns(ctx context.Context, in RunsListArgs, redact func(string) string) (RunsListDetail, error) {
-	out := RunsListDetail{RuntimeViewVersion: 1, ServerTime: time.Now().UTC(), Runs: []RunSummary{}}
+	out := RunsListDetail{RuntimeViewVersion: 1, ServerTime: s.now().UTC(), Runs: []RunSummary{}}
 	limit, err := inspectorLimit(in.Limit)
 	if err != nil {
 		return out, err
@@ -297,7 +319,7 @@ func inspectorMetadata(text string, redact func(string) string) (string, bool) {
 // paged journal references AND raw ownership; expiration is absence, never a read
 // of another Run or an on-read retention mutation.
 func (s *Store) InspectRun(ctx context.Context, in RunInspectArgs, redact func(string) string) (RunInspectDetail, error) {
-	out := RunInspectDetail{RuntimeViewVersion: 1, ServerTime: time.Now().UTC(), Events: []InspectorEvent{}, Raw: []InspectorRaw{}, Artifacts: []InspectorArtifact{}, ComputerSessions: []InspectorComputer{}, NextSeq: in.AfterSeq}
+	out := RunInspectDetail{RuntimeViewVersion: 1, ServerTime: s.now().UTC(), Events: []InspectorEvent{}, Raw: []InspectorRaw{}, Artifacts: []InspectorArtifact{}, ComputerSessions: []InspectorComputer{}, NextSeq: in.AfterSeq}
 	limit, err := inspectorLimit(in.Limit)
 	if err != nil || in.AfterSeq < 0 || len(in.RunID) > 256 || checkID(in.RunID, idRun) != nil {
 		return out, ErrInspectorCursor
@@ -311,7 +333,7 @@ func (s *Store) InspectRun(ctx context.Context, in RunInspectArgs, redact func(s
 	var created, started, finished, deadline int64
 	var taskBytes, outputStoredBytes int
 	var truncated int
-	err = tx.QueryRowContext(ctx, `SELECT `+inspectorSummaryColumns+`,CASE WHEN length(CAST(task AS BLOB))<=65536 THEN task ELSE NULL END,length(CAST(task AS BLOB)),CASE WHEN length(CAST(result_output AS BLOB))<=65536 THEN result_output ELSE NULL END,length(CAST(result_output AS BLOB)),result_output_bytes,result_truncated,CASE WHEN length(CAST(error_category AS BLOB))<=65536 THEN error_category ELSE NULL END,substr(COALESCE(provider_session_id,''),1,257),started_at,finished_at,deadline_at,substr(thinking,1,64) FROM runs WHERE id=?`, in.RunID).Scan(&r.RunID, &r.SessionID, &r.ProjectID, &r.Provider, &r.Model, &r.Autonomy, &r.Status, &created, &r.LastSeq, &r.Task, &taskBytes, &r.Output, &outputStoredBytes, &r.OutputBytes, &truncated, &r.ErrorCategory, &r.ProviderSessionID, &started, &finished, &deadline, &r.Thinking)
+	err = tx.QueryRowContext(ctx, `SELECT `+inspectorSummaryColumns+`,CASE WHEN length(CAST(task AS BLOB))<=65536 THEN task ELSE NULL END,length(CAST(task AS BLOB)),CASE WHEN length(CAST(result_output AS BLOB))<=65536 THEN result_output ELSE NULL END,length(CAST(result_output AS BLOB)),result_output_bytes,result_truncated,CASE WHEN length(CAST(error_category AS BLOB))<=65536 THEN error_category ELSE NULL END,substr(COALESCE(provider_session_id,''),1,257),started_at,finished_at,deadline_at,substr(thinking,1,64) FROM runs WHERE id=?`, in.RunID).Scan(&r.RunID, &r.SessionID, &r.ProjectID, &r.Provider, &r.Model, &r.Autonomy, &r.Status, &created, &r.LastSeq, &r.Role, &r.Task, &taskBytes, &r.Output, &outputStoredBytes, &r.OutputBytes, &truncated, &r.ErrorCategory, &r.ProviderSessionID, &started, &finished, &deadline, &r.Thinking)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, ErrNotFound
 	}
@@ -328,6 +350,12 @@ func (s *Store) InspectRun(ctx context.Context, in RunInspectArgs, redact func(s
 		return out, ErrInspectorCursor
 	}
 	r.CreatedAt, r.StartedAt, r.FinishedAt, r.Deadline = timeFromMS(created), timeFromMS(started), timeFromMS(finished), timeFromMS(deadline)
+	if r.Role == "browser_executor" {
+		out.DelegatedAuthority, err = inspectorDelegateAuthority(tx, r, out.ServerTime, redact)
+		if err != nil {
+			return out, err
+		}
+	}
 	cleanSummary(&r.RunSummary, redact)
 	r.TaskTruncated = taskBytes > len(r.Task)
 	r.OutputTruncated = truncated != 0 || outputStoredBytes > len(r.Output)
@@ -342,7 +370,7 @@ func (s *Store) InspectRun(ctx context.Context, in RunInspectArgs, redact func(s
 	r.ErrorCategory = inspectorText(r.ErrorCategory, 256, redact)
 	// Thinking is an effort label, not free-form provider reasoning.
 	switch r.Thinking {
-	case "", "none", "minimal", "low", "medium", "high", "xhigh", "max":
+	case "", "off", "none", "minimal", "low", "medium", "high", "xhigh", "max":
 	default:
 		r.Thinking = ""
 	}
@@ -472,6 +500,74 @@ func (s *Store) InspectRun(ctx context.Context, in RunInspectArgs, redact func(s
 			continue
 		}
 		return out, errors.New("runtime: inspector response exceeds bound")
+	}
+	return out, nil
+}
+
+func inspectorDelegateAuthority(q querier, r InspectorRun, at time.Time, redact func(string) string) (*InspectorDelegateAuthority, error) {
+	out := &InspectorDelegateAuthority{State: "unknown", Reason: "unsupported_descriptor", AffectedRunIDs: []string{}}
+	var descriptor string
+	var cancelAt int64
+	if err := q.QueryRow(`SELECT CASE WHEN length(CAST(authority_descriptor AS BLOB))<=? THEN authority_descriptor ELSE '' END,cancel_requested_at FROM runs WHERE id=?`, MaxStoredDelegateAuthorityBytes, r.RunID).Scan(&descriptor, &cancelAt); err != nil {
+		return nil, err
+	}
+	a, err := ParseDelegateAuthority(descriptor)
+	if err != nil {
+		return out, nil
+	}
+	if a.Provider != r.Provider || a.Model != r.Model || a.Thinking != r.Thinking || r.Autonomy != "browser-only" || !a.Deadline.Equal(r.Deadline) {
+		out.Reason = "snapshot_mismatch"
+		return out, nil
+	}
+	out.Version, out.State, out.Reason = 2, "live", "authority_live"
+	out.BindingRevision, out.BrowserSessionID, out.ProfileID, out.Site, out.Deadline = a.BindingRevision, a.BrowserSessionID, a.ProfileID, a.Site, a.Deadline
+	if remaining := a.Deadline.Sub(at); remaining > 0 {
+		out.RemainingSeconds = int((remaining + time.Second - 1) / time.Second)
+	}
+	for i := range a.Grants {
+		if a.Grants[i].Verb == VerbBrowserBrowse {
+			grant := a.Grants[i]
+			out.Grant = &grant
+			break
+		}
+	}
+	if err := checkDelegateAuthority(q, r.SessionID, r.ProjectID, a, at); err != nil {
+		var denied delegateAuthorityError
+		if !errors.As(err, &denied) {
+			return nil, err
+		}
+		out.State, out.Reason = "inactive", denied.reason
+	} else if RunStatus(r.Status).Terminal() {
+		out.State, out.Reason = "inactive", "run_terminal"
+	} else if cancelAt != 0 {
+		out.State, out.Reason = "inactive", "cancel_requested"
+	}
+	ids, count, err := delegateAffectedRuns(q, out.Grant.ID, 100)
+	if err != nil {
+		return nil, err
+	}
+	out.AffectedRunIDs, out.AffectedRunCount, out.AffectedRunsTruncated = ids, count, count > len(ids)
+	g, err := getGrant(q, out.Grant.ID)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+	out.CanRevoke = err == nil && delegateGrantMatches(*g, *out.Grant) && g.RevokedAt.IsZero() && !out.AffectedRunsTruncated && (g.Scope != ScopeSession || g.SessionID == r.SessionID) && (g.Scope != ScopeProject || g.ProjectID == r.ProjectID)
+	// Redaction/truncation makes the confirmation scope uncertain, never an
+	// actionable partial identity. Empty unknown values reveal no descriptor.
+	unsafe := false
+	for _, field := range []*string{&out.BindingRevision, &out.BrowserSessionID, &out.ProfileID, &out.Site, &out.Grant.ID, &out.Grant.Selector, &out.Grant.SessionID, &out.Grant.ProjectID} {
+		clean := inspectorText(*field, 1024, redact)
+		unsafe = unsafe || clean != *field
+		*field = clean
+	}
+	for i, id := range out.AffectedRunIDs {
+		if !inspectorIDSafe(id, redact) {
+			out.AffectedRunIDs[i] = inspectorText(id, 256, redact)
+			unsafe = true
+		}
+	}
+	if unsafe {
+		out.State, out.Reason, out.CanRevoke = "unknown", "redacted_scope", false
 	}
 	return out, nil
 }

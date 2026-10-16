@@ -8,6 +8,8 @@
 
 发布历史：`2a6de82`隔离通过后发现缓存v2读取失败；`4f0a6c6`补齐精确v2/v3兼容，经[最终门禁](evidence/phase3-final-release-gate-20261016.md)后另获本次生产授权。原回归按源码等价证据复用，不冒充外部门槛PASS。
 
+P20-R 更新：已明确授权的 **A+B 隔离工程 PASS**（[实现与证据](evidence/phase3-p20-ab-implementation-20261016.md)），含不可变授权 pin、排队期限、实时失效与签名 Inspector 取消/精确撤销。未部署或执行真实 Browser 资格；原 P20 产品资格仍 OPEN，C/D 独立另批。额外 analyzer 限制已记录，不作豁免。
+
 下方长状态段是 2026-10-04 历史 checkpoint，不代表上方当前生产状态。
 
 状态：**实现路线 —— Phase 0 BLOCKED（仅外部门槛）；Phase 1 LOCAL E2E PASS（2026-10-04，观察 → 一次无害移动 → 再观察）；Phase 1.5 执行模型基础已实现并已在生产运行（2026-10-04，store v1→v3 迁移、后台浏览器生产冒烟 PASS）；远程工程 READY（2026-10-04：审批集成 LIVE_LOCAL PASS、token 仅经 `_meta` 投递、UI-only 远程决策、tunnel-client v0.0.15 已获取并受监管、RR10 对已暴露动作面关闭（实测发现并修复越屏注入缺陷）、RR12 监控已实现并部署 —— [远程审批证据](evidence/remote-approval-e2e-20261004.json)、[tunnel 就绪](evidence/remote-readiness-20261004.json)、[RR10/RR12](evidence/rr10-rr12-20261004.json)）。** `PHASE_1_REMOTE_E2E` 仍为 **BLOCKED_EXTERNAL_CHATGPT_CREDENTIALS_OR_UI**（无 tunnel 凭证、无已认证 developer-mode 界面）。本地工程 PASS；FUS 环境阻塞；外部 ChatGPT 门槛阻塞。
@@ -232,7 +234,7 @@ Phase 1 退出评审：对照第一方 ChatGPT Computer Use 重新检查定位�
 - [x] 进程身份与孤儿进程处理；当前三种 provider 明确 reattach=false（D10）。
 - [x] 按 provider 设置 autonomy 模式；`agent.start` 按 autonomy 上限授予。
 - [x] `agent_start`、`agent_status`、`agent_result`、`agent_cancel`、`runs_list`；UI-only 的 `events_wait` 后端。
-- [ ] 浏览器 executor 切片（P20，DRAFT）：单角色 ModelPolicy 与受限 delegate 已有实现；下一项为 [P20-R 权限/生命周期收敛与真实浏览器资格验证](reviews/2026-10-16-p20-architecture-decision.md)，等待功能实施批准。复用普通 Run、exact BrowserSite 与 operator 模型/thinking 绑定；不声称已有通用 role 表、树预算继承或性能提升。第一交付提案不含凭证。只依赖 Phase 1.6/Run Core，不依赖 Phase 2/C-widget 或 Phase 4。
+- [ ] 浏览器 executor 产品资格（P20-R）：**A+B 隔离实现与工程验收完成**（[证据](evidence/phase3-p20-ab-implementation-20261016.md)）。C 真实浏览器资格、D 可选凭证/性能/生产启用均未授权、未执行。复用普通 Run、exact BrowserSite 与显式 operator binding，不引入通用角色、树预算继承或宣称性能提升。首轮真实资格不含凭证；不依赖 Phase 2/C-widget 或 Phase 4。
 - [x] 完成投递工程PASS并随`4f0a6c6`部署，实际生产空收件箱通过；retention/cursor replay保留隔离证据。真实ChatGPT events_wait/Follow-up与OS banner仍独立OPEN（[工程](evidence/phase3-runtime-delivery-20261016.md)、[生产](evidence/phase3-integrated-production-20261016.md)）。
 - [x] 只读Runtime检查器：签名App IPC/隔离UI PASS；随`4f0a6c6`部署，真实生产菜单及成功空Run快照通过。Conversation/Activity/Artifacts/Computer/Raw均为本机持久化数据检查，不执行能力（[工程](evidence/phase3-runtime-inspector-20261016.md)）。
 - [x] 可信原生历史已部署、实际Inspector控件可达；生产无Run，有数据的OMP/Codex/OpenCode分页仍依据隔离签名IPC/AppKit证据，不伪造生产历史。ProviderSession投影有界、revision-fenced，明确partial/unavailable/stale，不保证完整或精确单Run，排除隐藏推理（[证据](evidence/phase3-native-history-20261016.md)）。

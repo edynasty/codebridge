@@ -18,6 +18,7 @@ import (
 
 	"github.com/edynasty/codebridge/internal/agentport"
 	"github.com/edynasty/codebridge/internal/hostipc"
+	"github.com/edynasty/codebridge/internal/runtime"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -34,25 +35,19 @@ type BrowserExecutorPolicy struct {
 }
 
 func (p BrowserExecutorPolicy) effective() BrowserExecutorPolicy {
-	if p.Provider == "" {
-		p.Provider = "omp"
-	}
-	if p.Model == "" {
-		p.Model = "local/deepseek-v4.1-flash"
-	}
-	if p.Thinking == "" {
-		p.Thinking = "off"
-	}
-	if p.MaxTaskBytes <= 0 || p.MaxTaskBytes > 4096 {
+	if p.MaxTaskBytes == 0 {
 		p.MaxTaskBytes = 4096
 	}
-	if p.MaxWallSeconds <= 0 || p.MaxWallSeconds > 120 {
+	if p.MaxWallSeconds == 0 {
 		p.MaxWallSeconds = 120
 	}
 	return p
 }
 
 func (p BrowserExecutorPolicy) validBinding() bool {
+	if p.MaxTaskBytes < 0 || p.MaxTaskBytes > 4096 || p.MaxWallSeconds < 0 || p.MaxWallSeconds > 120 {
+		return false
+	}
 	if p.Provider == "opencode" {
 		return p.Model != "" && p.Thinking == "off"
 	}
@@ -75,12 +70,16 @@ type browserDelegateScope struct {
 	CredentialIDs    []string `json:"credential_ids,omitempty"`
 }
 type browserDelegateLease struct {
-	run     AgentRunRecord
-	scope   browserDelegateScope
-	expires time.Time
-	mu      sync.Mutex
-	closed  bool
-	active  sync.WaitGroup
+	run         AgentRunRecord
+	scope       browserDelegateScope
+	expires     time.Time
+	mu          sync.Mutex
+	closed      bool
+	active      sync.WaitGroup
+	authority   runtime.DelegateAuthority
+	descriptor  string
+	invalid     chan struct{}
+	invalidOnce sync.Once
 }
 type browserDelegateContextKey struct{}
 
@@ -118,29 +117,21 @@ func (d *Daemon) prepareBrowserDelegate(class CallerClass, s *AgentStartSpec) er
 		}
 	}
 	scope := browserDelegateScope{s.BrowserSessionID, s.ProfileID, s.Site, ids}
+	s.Provider, s.Model, s.Thinking, s.Autonomy, s.Root = p.Provider, p.Model, p.Thinking, "browser-only", ""
+	s.CredentialIDs = ids
+	if restored, err := d.restoreDelegateAdmission(s, p, scope); restored || err != nil {
+		return err
+	}
+	if d.delegateForBrowser(s.BrowserSessionID) != nil {
+		return errors.New("conflict: browser_delegate_lease")
+	}
 	if !d.browserDelegateScopeLive(s.SessionID, s.ProjectID, scope) {
 		return errors.New("permission_denied: browser_delegate_scope")
 	}
-	lease := d.delegateForBrowser(s.BrowserSessionID)
-	raw, err := json.Marshal(scope)
-	if err != nil || len(raw) > 512 {
-		return errors.New("invalid_state: browser_scope_oversized")
-	}
-	s.Provider, s.Model, s.Thinking, s.Autonomy, s.Root = p.Provider, p.Model, p.Thinking, "browser-only", ""
-	s.CredentialIDs, s.AuthorityDescriptor = ids, string(raw)
-	if err := d.cfg.Agents.Validate(*s); err != nil {
+	if err := d.bindDelegateAdmission(s, p, scope); err != nil {
 		return err
 	}
-	if lease != nil {
-		prior, err := d.cfg.Agents.Lookup(*s)
-		if err != nil {
-			return err
-		}
-		if prior == nil || prior.ID != lease.run.ID {
-			return errors.New("conflict: browser_delegate_lease")
-		}
-	}
-	return nil
+	return d.cfg.Agents.Validate(*s)
 }
 
 // No once grants, wildcard policy bypass, or unrelated Run grants are inherited.
@@ -221,7 +212,11 @@ func (d *Daemon) browserDelegateLive(lease *browserDelegateLease) bool {
 	if err != nil || run.Terminal || !run.CancelRequestedAt.IsZero() || run.Status != "running" || run.SessionID != lease.run.SessionID || run.ProjectID != lease.run.ProjectID {
 		return false
 	}
-	return d.browserDelegateScopeLive(run.SessionID, run.ProjectID, lease.scope)
+	if !d.delegateAuthorityLive(run.SessionID, run.ProjectID, lease.descriptor) || !d.browserDelegateScopeLive(run.SessionID, run.ProjectID, lease.scope) {
+		d.invalidateDelegate(lease)
+		return false
+	}
+	return true
 }
 func (d *Daemon) delegateForBrowser(id string) *browserDelegateLease {
 	d.delegateMu.Lock()
@@ -307,12 +302,14 @@ func (d *Daemon) prepareBrowserExecution(run AgentRunRecord, descriptor string, 
 	}
 	if _, ok := d.cfg.Agents.(interface {
 		RecordBrowserCallback(string, string, string) error
+		RequestCancel(string) error
 	}); !ok {
-		return nil, errors.New("unavailable: delegate_journal_unwired")
+		return nil, errors.New("unavailable: delegate_lifecycle_unwired")
 	}
 	p := d.cfg.ModelPolicy.BrowserExecutor.effective()
-	var scope browserDelegateScope
-	if !p.Enabled || !p.validBinding() || strictDelegateInput([]byte(descriptor), &scope) != nil || run.Provider != p.Provider || run.Model != p.Model || run.Autonomy != "browser-only" || spec.RunID != run.ID || spec.Role != run.Role || spec.Model != p.Model || spec.Thinking != p.Thinking || spec.Autonomy != "browser-only" || !d.browserDelegateScopeLive(run.SessionID, run.ProjectID, scope) {
+	authority, authorityErr := runtime.ParseDelegateAuthority(descriptor)
+	scope := browserDelegateScope{authority.BrowserSessionID, authority.ProfileID, authority.Site, authority.CredentialIDs}
+	if !p.Enabled || !p.validBinding() || authorityErr != nil || authority.BindingRevision != p.revision() || !run.Deadline.Equal(authority.Deadline) || run.Provider != p.Provider || run.Model != p.Model || run.Autonomy != "browser-only" || spec.RunID != run.ID || spec.Role != run.Role || spec.Model != p.Model || spec.Thinking != p.Thinking || spec.Autonomy != "browser-only" || !d.delegateAuthorityLive(run.SessionID, run.ProjectID, descriptor) || !d.browserDelegateScopeLive(run.SessionID, run.ProjectID, scope) {
 		return nil, errors.New("permission_denied: delegate_prepare")
 	}
 	brief, err := json.Marshal(struct {
@@ -336,17 +333,13 @@ func (d *Daemon) prepareBrowserExecution(run AgentRunRecord, descriptor string, 
 	}
 	open.opMu.Lock()
 	defer open.opMu.Unlock()
-	if !d.browserDelegateScopeLive(run.SessionID, run.ProjectID, scope) {
+	if !d.delegateAuthorityLive(run.SessionID, run.ProjectID, descriptor) || !d.browserDelegateScopeLive(run.SessionID, run.ProjectID, scope) {
 		_ = os.RemoveAll(dir)
 		return nil, errors.New("permission_denied: delegate_prepare")
 	}
-	deadline := run.Deadline
-	ceiling := time.Now().Add(time.Duration(p.MaxWallSeconds) * time.Second)
-	if deadline.IsZero() || deadline.After(ceiling) {
-		deadline = ceiling
-	}
+	deadline := authority.Deadline
 	life, cancel := context.WithDeadline(context.Background(), deadline)
-	lease := &browserDelegateLease{run: run, scope: scope, expires: deadline}
+	lease := &browserDelegateLease{run: run, scope: scope, expires: deadline, authority: authority, descriptor: descriptor, invalid: make(chan struct{})}
 	d.delegateMu.Lock()
 	if d.delegates == nil {
 		d.delegates = map[string]*browserDelegateLease{}
@@ -359,6 +352,22 @@ func (d *Daemon) prepareBrowserExecution(run AgentRunRecord, descriptor string, 
 	}
 	d.delegates[scope.BrowserSessionID] = lease
 	d.delegateMu.Unlock()
+	var lifecycle sync.WaitGroup
+	observerDone := make(chan struct{})
+	lifecycle.Add(1)
+	go func() {
+		defer lifecycle.Done()
+		select {
+		case <-lease.invalid:
+			_ = d.cfg.Agents.(interface{ RequestCancel(string) error }).RequestCancel(run.ID)
+		case <-observerDone:
+			select {
+			case <-lease.invalid:
+				_ = d.cfg.Agents.(interface{ RequestCancel(string) error }).RequestCancel(run.ID)
+			default:
+			}
+		}
+	}()
 	var srv *http.Server
 	var ln net.Listener
 	var once sync.Once
@@ -375,6 +384,8 @@ func (d *Daemon) prepareBrowserExecution(run AgentRunRecord, descriptor string, 
 				_ = ln.Close()
 			}
 			lease.active.Wait()
+			close(observerDone)
+			lifecycle.Wait()
 			d.delegateMu.Lock()
 			if d.delegates[scope.BrowserSessionID] == lease {
 				delete(d.delegates, scope.BrowserSessionID)
@@ -434,6 +445,7 @@ func (d *Daemon) prepareBrowserExecution(run AgentRunRecord, descriptor string, 
 					return nil, errors.New("unavailable: delegate_journal_unwired")
 				}
 				if err := recorder.RecordBrowserCallback(run.ID, call.Params.Name, "tool_call"); err != nil {
+					d.invalidateDelegate(lease)
 					return nil, err
 				}
 			}
@@ -444,6 +456,7 @@ func (d *Daemon) prepareBrowserExecution(run AgentRunRecord, descriptor string, 
 					RecordBrowserCallback(string, string, string) error
 				})
 				if journalErr := recorder.RecordBrowserCallback(run.ID, call.Params.Name, "tool_result"); journalErr != nil {
+					d.invalidateDelegate(lease)
 					return nil, journalErr
 				}
 			}
@@ -511,8 +524,15 @@ func (d *Daemon) delegateSecretGrant(lease *browserDelegateLease, id string) (*G
 			continue
 		}
 		grants := d.delegateGrants(lease.run.SessionID, lease.run.ProjectID, verbSecretRead, id)
-		if len(grants) > 0 {
-			return &grants[0], nil
+		for _, pinned := range lease.authority.Grants {
+			if string(pinned.Verb) != verbSecretRead || pinned.Selector != id {
+				continue
+			}
+			for _, grant := range grants {
+				if grant.ID == pinned.ID {
+					return &grant, nil
+				}
+			}
 		}
 	}
 	return nil, browserErr("permission_denied", "credential_not_granted", "credential is outside live Run authority")

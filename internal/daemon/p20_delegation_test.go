@@ -1,0 +1,299 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"os"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/edynasty/codebridge/internal/agentport"
+	"github.com/edynasty/codebridge/internal/hostipc"
+	"github.com/edynasty/codebridge/internal/runtime"
+)
+
+func p20ManagedFixture(t *testing.T) (*Daemon, *runtimeStoreAdapter, *agentRuntimeAdapter, *delegateLifecycleProvider, AgentStartSpec) {
+	t.Helper()
+	d, store, spec, seed := delegateFixture(t)
+	if _, err := store.store.FinishRun(seed.ID, runtime.RunCancelled, runtime.RunResult{}, "isolated_fixture_replaced", time.Now(), false); err != nil {
+		t.Fatal(err)
+	}
+	provider := &delegateLifecycleProvider{launched: make(chan agentport.StartSpec, 8)}
+	raw, err := NewAgentRuntime(store, map[string]agentport.Provider{"omp": provider}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents := raw.(*agentRuntimeAdapter)
+	t.Cleanup(func() {
+		if err := agents.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	d.cfg.Agents = agents
+	if err := agents.SetPrepareExecution(d.prepareBrowserExecution); err != nil {
+		t.Fatal(err)
+	}
+	spec.IdempotencyKey = "p20-managed"
+	spec.AuthorityDescriptor = ""
+	spec.Deadline = time.Time{}
+	return d, store, agents, provider, spec
+}
+func p20Start(t *testing.T, d *Daemon, a *agentRuntimeAdapter, p *delegateLifecycleProvider, spec *AgentStartSpec) (AgentRunRecord, agentport.StartSpec) {
+	t.Helper()
+	if err := d.prepareAgentStart(CallerLocalMCP, spec); err != nil {
+		t.Fatal(err)
+	}
+	run, err := a.Start(context.Background(), *spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case execution := <-p.launched:
+		return run, execution
+	case <-time.After(5 * time.Second):
+		t.Fatal("controlled provider never launched")
+	}
+	return AgentRunRecord{}, agentport.StartSpec{}
+}
+func p20CallbackTransport(t *testing.T, execution agentport.StartSpec) (string, string) {
+	t.Helper()
+	var cfg struct {
+		MCP map[string]struct {
+			Environment map[string]string `json:"environment"`
+		} `json:"mcp"`
+	}
+	const prefix = "OPENCODE_CONFIG_CONTENT="
+	if len(execution.Environment) != 1 || len(execution.Environment[0]) < len(prefix) || json.Unmarshal([]byte(execution.Environment[0][len(prefix):]), &cfg) != nil {
+		t.Fatal("missing callback transport")
+	}
+	env := cfg.MCP["codebridge"].Environment
+	return env[AgentMCPSocketEnv], env[AgentMCPTokenEnv]
+}
+
+func TestP20ReplayNeverAcquiresRegrantOrExtendsDeadline(t *testing.T) {
+	d, store, a, p, spec := p20ManagedFixture(t)
+	run, execution := p20Start(t, d, a, p, &spec)
+	original, err := runtime.ParseDelegateAuthority(spec.AuthorityDescriptor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grantID := original.Grants[0].ID
+	if err := store.store.Update(func(tx *runtime.Tx) error {
+		g, e := tx.GetGrant(grantID)
+		if e != nil {
+			return e
+		}
+		g.RevokedAt = time.Now()
+		return tx.PutGrant(*g)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	projectTestGrant(t, store, "gr_new_equivalent", verbBrowserBrowse, original.Selector, spec.SessionID, spec.ProjectID, runtime.ScopeSession)
+	replay := spec
+	if err := d.prepareAgentStart(CallerLocalMCP, &replay); err != nil {
+		t.Fatal("status replay refused", err)
+	}
+	prior, err := a.Lookup(replay)
+	if err != nil || prior == nil || prior.ID != run.ID || replay.AuthorityDescriptor != spec.AuthorityDescriptor || !replay.Deadline.Equal(spec.Deadline) {
+		t.Fatal("replay changed admission facts", err)
+	}
+	socket, token := p20CallbackTransport(t, execution)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := ListMCPTools(ctx, socket, token); err == nil {
+		t.Fatal("equivalent new grant revived old callback")
+	}
+	terminal, err := a.manager.Wait(ctx, run.ID)
+	if err != nil || terminal.Status != runtime.RunCancelled {
+		t.Fatal("invalidated Run did not drain", terminal.Status, err)
+	}
+	if _, err := os.Stat(execution.Root); !os.IsNotExist(err) {
+		t.Fatal("invalidated root survived terminal")
+	}
+	select {
+	case <-p.launched:
+		t.Fatal("replay launched second execution")
+	default:
+	}
+	replacement, err := store.store.GetGrant("gr_new_equivalent")
+	if err != nil || !replacement.RevokedAt.IsZero() {
+		t.Fatal("old Run affected new authority")
+	}
+}
+
+func TestP20ArchivedSessionInvalidatesLiveInternalCallback(t *testing.T) {
+	d, store, a, p, spec := p20ManagedFixture(t)
+	run, execution := p20Start(t, d, a, p, &spec)
+	socket, token := p20CallbackTransport(t, execution)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := ListMCPTools(ctx, socket, token); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.store.Update(func(tx *runtime.Tx) error {
+		s, e := tx.GetSession(spec.SessionID)
+		if e != nil {
+			return e
+		}
+		s.Status = runtime.SessionArchived
+		return tx.PutSession(*s)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ListMCPTools(ctx, socket, token); err == nil {
+		t.Fatal("archived Session kept delegate authority")
+	}
+	terminal, err := a.manager.Wait(ctx, run.ID)
+	if err != nil || terminal.Status != runtime.RunCancelled {
+		t.Fatal("callback invalidation self-waited or failed to cancel", err)
+	}
+	if d.delegateForBrowser(spec.BrowserSessionID) != nil {
+		t.Fatal("invalidated lease survived")
+	}
+}
+
+func TestP20ConcurrentReplayHasOneExecution(t *testing.T) {
+	d, _, a, p, original := p20ManagedFixture(t)
+	var wg sync.WaitGroup
+	ids := make(chan string, 8)
+	errs := make(chan error, 8)
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			spec := original
+			d.agentAdmission.Lock()
+			defer d.agentAdmission.Unlock()
+			if err := d.prepareAgentStart(CallerLocalMCP, &spec); err != nil {
+				errs <- err
+				return
+			}
+			run, err := a.Start(context.Background(), spec)
+			if err != nil {
+				errs <- err
+				return
+			}
+			ids <- run.ID
+		}()
+	}
+	wg.Wait()
+	close(ids)
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	unique := map[string]bool{}
+	for id := range ids {
+		unique[id] = true
+	}
+	if len(unique) != 1 {
+		t.Fatal("duplicate admissions", unique)
+	}
+	select {
+	case <-p.launched:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no execution")
+	}
+	for id := range unique {
+		if err := a.Cancel(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	select {
+	case <-p.launched:
+		t.Fatal("duplicate execution")
+	default:
+	}
+}
+
+func TestP20RolePolicyPreservesDenyWithoutLegacyAllow(t *testing.T) {
+	for _, kind := range []string{"legacy_allow", "blanket_allow", "legacy_deny", "role_allow", "role_deny"} {
+		t.Run(kind, func(t *testing.T) {
+			d, store, spec, _ := delegateFixture(t)
+			legacy := spec
+			legacy.Role = ""
+			selector := agentSelector(spec)
+			effect := "allow"
+			switch kind {
+			case "legacy_allow":
+				selector = agentSelector(legacy)
+			case "blanket_allow":
+				selector = "*"
+			case "legacy_deny":
+				selector = agentSelector(legacy)
+				effect = "deny"
+			case "role_deny":
+				effect = "deny"
+			}
+			projectTestRule(t, store, "p20_role_rule", effect, "agent.start", selector)
+			approval, err := d.authorizeAgent(CallerLocalMCP, spec, "agent.start", "")
+			switch kind {
+			case "legacy_allow", "blanket_allow":
+				if err != nil || approval == nil {
+					t.Fatal("old allow bypassed role approval", err)
+				}
+			case "legacy_deny", "role_deny":
+				if err == nil || approval != nil {
+					t.Fatal("deny was not preserved")
+				}
+			case "role_allow":
+				if err != nil || approval != nil {
+					t.Fatal("explicit role binding not honored", err)
+				}
+			}
+		})
+	}
+}
+
+func TestP20SignedOperatorControlRequiresActualAppRoleAndCapability(t *testing.T) {
+	d := credentialIPCTestDaemon(t, func(int) error { return nil })
+	for _, command := range []string{"model_policy_status", "run_cancel", "browser_delegate_revoke"} {
+		for _, role := range []hostipc.Role{hostipc.RoleDiagnostics, hostipc.RoleHarness} {
+			client, ctx := credentialIPCTestDial(t, d, role, hostipc.CapRuntime)
+			var out runtimeCommandOutput
+			err := client.Call(ctx, hostipc.MethodRuntimeCommand, runtimeCommandInput{Command: command, Args: json.RawMessage(`{}`)}, &out)
+			if err == nil {
+				t.Fatalf("%s accepted %s", command, role)
+			}
+		}
+	}
+	noCap, ctx := credentialIPCTestDial(t, d, hostipc.RoleApp)
+	var out runtimeCommandOutput
+	credentialIPCRequireError(t, noCap.Call(ctx, hostipc.MethodRuntimeCommand, runtimeCommandInput{Command: "model_policy_status", Args: json.RawMessage(`{}`)}, &out), hostipc.CodeRoleForbidden, "runtime_command_app_only")
+	app, ctx := credentialIPCTestDial(t, d, hostipc.RoleApp, hostipc.CapRuntime)
+	if err := app.Call(ctx, hostipc.MethodRuntimeCommand, runtimeCommandInput{Command: "model_policy_status", Args: json.RawMessage(`{}`)}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Call(ctx, hostipc.MethodRuntimeCommand, runtimeCommandInput{Command: "model_policy_status", Args: json.RawMessage(`{"caller_class":"remote_ai"}`)}, &out); err == nil {
+		t.Fatal("caller-controlled operator identity accepted")
+	}
+}
+
+func TestP20EnabledRoleRequiresExplicitCompleteOperatorBinding(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, missing := range []string{"provider", "model", "thinking"} {
+		t.Run(missing, func(t *testing.T) {
+			cfg := DefaultConfig()
+			cfg.Version = "isolated-p20-config"
+			fs := flag.NewFlagSet("p20", flag.ContinueOnError)
+			cfg.RegisterFlags(fs)
+			args := []string{"-agent-browser-shim", executable}
+			for _, entry := range [][2]string{{"provider", "omp"}, {"model", "local/operator-selected"}, {"thinking", "high"}} {
+				if entry[0] != missing {
+					args = append(args, "-agent-browser-"+entry[0], entry[1])
+				}
+			}
+			if err := fs.Parse(args); err != nil {
+				t.Fatal(err)
+			}
+			if err := cfg.Validate(); err == nil {
+				t.Fatal("incomplete operator binding silently defaulted")
+			}
+		})
+	}
+}

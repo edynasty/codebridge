@@ -59,7 +59,7 @@ func TestBrowserDelegateRunOwnedCancellationCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.ModelPolicy.BrowserExecutor = BrowserExecutorPolicy{Enabled: true, ShimExecutable: executable}
+	cfg.ModelPolicy.BrowserExecutor = BrowserExecutorPolicy{Enabled: true, ShimExecutable: executable, Provider: "omp", Model: "local/operator-browser-model", Thinking: "high"}
 	cfg.BrowserPolicy = BrowserPolicyAllow
 	d, err := New(cfg, nil)
 	if err != nil {

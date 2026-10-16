@@ -32,6 +32,7 @@ public struct RuntimeRun: Codable, Equatable, Sendable {
     public var finished_at: String?
     public var deadline: String?
     public var thinking: String?
+    public var role: String?
 }
 
 public struct RuntimeEvent: Codable, Equatable, Sendable {
@@ -75,6 +76,7 @@ public struct RuntimeRunsPage: Codable, Equatable, Sendable {
 
     public func validate() throws {
         try validateRuntimeVersion(runtime_view_version, server_time)
+        for run in runs { try RuntimeDelegateBounds.text([run.role ?? ""], maximum: 128) }
         guard Set(runs.map(\.run_id)).count == runs.count,
               runs.allSatisfy({ !$0.run_id.isEmpty && $0.last_seq >= 0 }),
               has_more ? (!runs.isEmpty && next_cursor == runs.last?.run_id) : next_cursor.isEmpty else {
@@ -95,9 +97,12 @@ public struct RuntimeInspectPage: Codable, Equatable, Sendable {
     public var computer_sessions_truncated: Bool
     public var next_seq: Int
     public var has_more: Bool
+    public var delegated_authority: RuntimeDelegatedAuthority?
 
     public func validate(runID: String, after: Int) throws {
         try validateRuntimeVersion(runtime_view_version, server_time)
+        try RuntimeDelegateBounds.text([run.role ?? ""], maximum: 128)
+        try delegated_authority?.validate()
         guard run.run_id == runID, !runID.isEmpty, next_seq >= after,
               run.last_seq >= 0,
               run.task != nil, run.output != nil, run.output_bytes.map({ $0 >= 0 }) == true,
@@ -197,6 +202,8 @@ public struct RuntimeInspectorState {
     public private(set) var detailLimitReached = false
     public private(set) var detailRequiresRefresh = false
     public private(set) var detailRevision = 0
+    public private(set) var controlInFlight: RuntimeDelegateControlTicket?
+    public private(set) var controlMessage: String?
     private var listGeneration = UUID()
     private var detailGeneration = UUID()
     public init() {}
@@ -206,6 +213,73 @@ public struct RuntimeInspectorState {
     }
     public var canAppendDetail: Bool {
         !detailLoading && detail?.has_more == true && !detailLimitReached && !detailRequiresRefresh
+    }
+
+    /// Explicit stale/error gates; each control additionally reads and compares live server metadata.
+    public func controlTarget(_ action: RuntimeDelegateAction) -> RuntimeDelegateControlTicket? {
+        guard controlInFlight == nil, !detailLoading, !detailStale, detailError == nil,
+              !detailRequiresRefresh, !detailLimitReached,
+              let page = detail, page.run.run_id == selectedRunID, page.run.role == "browser_executor",
+              let authority = page.delegated_authority, authority.isKnown,
+              !authority.affected_runs_truncated, (try? authority.validate()) != nil else { return nil }
+        if action == .cancel && !["queued", "running"].contains(page.run.status) { return nil }
+        if action == .revoke && !authority.canRevoke(run: page.run) { return nil }
+        return RuntimeDelegateControlTicket(id: UUID(), generation: detailGeneration, action: action,
+                                            run: page.run, authority: authority)
+    }
+
+    public mutating func beginControl(_ ticket: RuntimeDelegateControlTicket) -> Bool {
+        guard let current = controlTarget(ticket.action), current.generation == ticket.generation,
+              current.run == ticket.run, current.authority == ticket.authority else { return false }
+        controlInFlight = ticket; controlMessage = "Run \(ticket.run.run_id): \(ticket.action.rawValue) requested; waiting for server acknowledgement and cleanup."
+        return true
+    }
+
+    public func isCurrentControl(_ ticket: RuntimeDelegateControlTicket) -> Bool {
+        controlInFlight?.id == ticket.id && ticket.generation == detailGeneration && selectedRunID == ticket.run.run_id
+    }
+
+    public mutating func prepareControl(_ ticket: RuntimeDelegateControlTicket, page: RuntimeInspectPage) throws -> RuntimeDelegateControlTicket {
+        guard isCurrentControl(ticket) else { throw RuntimeReadError.failed("Selection changed; no control submitted.") }
+        try page.validate(runID: ticket.run.run_id, after: 0)
+        guard let authority = page.delegated_authority, authority.isKnown, !authority.affected_runs_truncated,
+              RuntimeDelegateControlTicket.sameBinding(ticket.run, page.run),
+              ticket.authority.sameBinding(as: authority),
+              ticket.action != .cancel || ["queued", "running"].contains(page.run.status),
+              ticket.action != .revoke || authority.canRevoke(run: page.run),
+              ticket.action != .revoke || authority.grantIsCurrent(serverTime: page.server_time) else {
+            throw RuntimeReadError.failed("Delegated binding, authority or scope changed / unavailable. Refresh and review again; no control submitted.")
+        }
+        let fresh = RuntimeDelegateControlTicket(id: ticket.id, generation: ticket.generation, action: ticket.action,
+                                                run: page.run, authority: authority)
+        controlInFlight = fresh
+        return fresh
+    }
+
+    public mutating func finishControl(_ ticket: RuntimeDelegateControlTicket, result: Result<String, Error>) {
+        guard let active = controlInFlight, active.id == ticket.id else { return }
+        controlInFlight = nil
+        switch result {
+        case .success(let message): controlMessage = "Run \(ticket.run.run_id): " + message
+        case .failure(let error): controlMessage = "Run \(ticket.run.run_id): control failed / outcome unknown: \(error). No automatic retry."
+        }
+        // A read started before acknowledgement cannot prove post-command state.
+        // Revocation can affect any Run pinned to the original grant, not only the
+        // selected target. An outstanding read has not disclosed its grant yet;
+        // fence it conservatively rather than accepting an unknown old snapshot.
+        let selectedSharesGrant = (ticket.authority.grant?.id).map { grantID in
+            detail?.delegated_authority?.grant?.id == grantID
+        } ?? false
+        let selectedInFanout = selectedRunID.map {
+            ticket.authority.affected_run_ids.contains($0) || active.authority.affected_run_ids.contains($0)
+        } ?? false
+        if selectedRunID == ticket.run.run_id
+            || (ticket.action == .revoke && (selectedSharesGrant || selectedInFanout || detailLoading)) {
+            detailGeneration = UUID()
+            detailLoading = false
+            detailStale = true
+            detailRequiresRefresh = true
+        }
     }
 
     public mutating func resetList() {
@@ -297,13 +371,14 @@ private extension RuntimeRun {
         count += provider.utf8.count + model.utf8.count + autonomy.utf8.count + status.utf8.count + created_at.utf8.count
         count += (task?.utf8.count ?? 0) + (output?.utf8.count ?? 0) + (error_category?.utf8.count ?? 0)
         count += (provider_session_id?.utf8.count ?? 0) + (started_at?.utf8.count ?? 0) + (finished_at?.utf8.count ?? 0)
-        return count + (deadline?.utf8.count ?? 0) + (thinking?.utf8.count ?? 0)
+        return count + (deadline?.utf8.count ?? 0) + (thinking?.utf8.count ?? 0) + (role?.utf8.count ?? 0)
     }
 }
 
 private extension RuntimeInspectPage {
     var retainedTextBytes: Int {
         var count = run.retainedTextBytes + server_time.utf8.count
+        count += delegated_authority?.retainedTextBytes ?? 0
         for event in events { count += event.kind.utf8.count + event.at.utf8.count + event.channel.utf8.count + event.payload.utf8.count }
         for record in raw { count += record.text.utf8.count }
         for artifact in artifacts {

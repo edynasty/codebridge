@@ -303,6 +303,9 @@ func (d *Daemon) actBrowser(ctx context.Context, in browserActInput) (browserRes
 		started := false
 		credID := credentialIDForAction(action)
 		beforeEffect := func() error {
+			if lease, _ := ctx.Value(browserDelegateContextKey{}).(*browserDelegateLease); lease != nil && !d.browserDelegateLive(lease) {
+				return errors.New("permission_denied: delegate_inactive")
+			}
 			if jerr := store.BrowserOperationEvent(in.BrowserSessionID, operationID, action.Kind, obs.id, credID, open.admittedSite, "started", i, nil); jerr != nil {
 				journalErr = jerr
 				return jerr
