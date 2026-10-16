@@ -734,7 +734,7 @@ CodexBridge is an implementation source, not an owner. Phase 0 pinned `7844bb608
 
 | ID | Proposal | Review status |
 | --- | --- | --- |
-| P20 | `codebridged` hosts no decision model; browser decisions belong to the caller or a delegated Run, and routine steps may go to the standard `browser_executor` ModelPolicy role (bounded subtask, browser-only attenuation, no memory, inherited budget; default binding DeepSeek v4.1 Flash, thinking off, as configuration) | DRAFT |
+| P20 | No daemon decision model; reuse the implemented single `browser_executor` role and ordinary Run. [P20-R proposal](reviews/2026-10-16-p20-architecture-decision.md): operator binding, pinned live authority, finite admission-to-terminal deadline, signed observation/cancel/revoke, then real-browser qualification. No tree budget inheritance, generic role table or production model default approved. | DRAFT — implementation approval pending |
 | P21 | Browser actions cite targets from a compact, scopable observation; no caller-supplied selectors, coordinates or JavaScript | DRAFT |
 | P22 | F7-style batch with per-action document/target/origin/Policy validation; stop at first mismatch/transition; fused mechanics and bounded waits; fresh observation only when state/output gates allow it, otherwise explicit withholding | DRAFT |
 | P23 | Ephemeral default; explicit local user-level named identities; browse authority on (profile, BrowserSite), scheme/PSL-host/port, not cookie scope; instrumented Document requests intercepted before continue and independent caller-output gate; no universal no-egress or old-page guarantee | DRAFT |

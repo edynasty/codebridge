@@ -234,7 +234,7 @@ Add:
 - [x] Process identity and orphan handling; all current providers intentionally report reattach=false (D10).
 - [x] Autonomy modes per provider; `agent.start` granted per autonomy ceiling.
 - [x] `agent_start`, `agent_status`, `agent_result`, `agent_cancel`, `runs_list`; UI-only `events_wait` backend.
-- [ ] Browser executor slice ([P20](reviews/2026-10-05-fast-execution-architecture.md), DRAFT): ModelPolicy role table (role → provider / model / autonomy) and a role grant ceiling applied at Run start; the standard `browser_executor` role — bounded browser subtask, the (profile, site) and credential grants the caller names, no memory, wall-clock ceiling; default binding DeepSeek v4.1 Flash, thinking off (configuration); benchmarked with and without it on the B15.5 shape. Depends only on Phase 1.6 and the run core above — not on Phase 2 or the Phase 4 run tree — so it may land before Phase 2 completes.
+- [ ] Browser executor slice (P20, DRAFT): the single-role ModelPolicy and restricted delegate already exist; next work is [P20-R authority/lifecycle convergence and real-browser qualification](reviews/2026-10-16-p20-architecture-decision.md), pending implementation approval. Reuse ordinary Runs, exact BrowserSite scope and operator model/thinking binding; no generic role table, tree inheritance or measured speedup is claimed. Initial proposed delivery excludes credentials. Depends on Phase 1.6 and Run Core, not Phase 2/C-widget or Phase 4.
 - [x] Completion delivery engineering PASS; deployed in `4f0a6c6`, actual empty production inbox verified. Signed-App retention/cursor replay retains isolated evidence; real ChatGPT events_wait/Follow-up and OS banner remain separate OPEN gates ([engineering](evidence/phase3-runtime-delivery-20261016.md), [production](evidence/phase3-integrated-production-20261016.md)).
 - [x] Read-only Runtime inspector: signed-App IPC/isolated UI PASS; deployed in `4f0a6c6`, actual production menu and successful empty Run snapshot verified. Conversation/Activity/Artifacts/Computer/Raw are persisted local inspection, not execution ([engineering](evidence/phase3-runtime-inspector-20261016.md)).
 - [x] Trusted native history deployed with actual Inspector controls accessible; production has no Run, so populated OMP/Codex/OpenCode paging retains isolated signed IPC/AppKit evidence, not invented production rows. Bounded revision-fenced ProviderSession projection is partial/unavailable/stale-aware, not complete or exact per-Run; hidden reasoning excluded ([evidence](evidence/phase3-native-history-20261016.md)).
@@ -245,7 +245,7 @@ Add:
 
 Exit:
 
-> Long work continues across ChatGPT, tunnel, UI and daemon restarts; state is recoverable from the local journal; the model never polls.
+> Long work survives ChatGPT/tunnel/UI disconnection. After a daemon restart, durable state is recovered and orphan execution is reconciled as interrupted, not transparently resumed; continuation requires a supported new Run. The model never polls.
 
 ## Phase 4 — Orchestration (minimal)
 
@@ -253,7 +253,7 @@ Goal: cross-provider work without CodeBridge re-implementing multi-agent protoco
 
 - [ ] Run tree: `parent_run_id`, `role`; children created by `agent_internal` callers are linked automatically.
 - [ ] Permission attenuation and budget inheritance across the tree.
-- [ ] ModelPolicy for every role (the role table lands with the Phase 3 browser executor slice).
+- [ ] ModelPolicy across multiple concrete roles; a generic role table is deferred until a second demonstrated role, not required by the single-role P20 slice.
 - [ ] BudgetPolicy: wall-clock, token and cost ceilings.
 - [ ] Cross-provider correlation in the journal.
 - [ ] OMP-first orchestrator working through CodeBridge tools.

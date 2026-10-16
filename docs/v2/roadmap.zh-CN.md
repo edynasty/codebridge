@@ -232,7 +232,7 @@ Phase 1 退出评审：对照第一方 ChatGPT Computer Use 重新检查定位�
 - [x] 进程身份与孤儿进程处理；当前三种 provider 明确 reattach=false（D10）。
 - [x] 按 provider 设置 autonomy 模式；`agent.start` 按 autonomy 上限授予。
 - [x] `agent_start`、`agent_status`、`agent_result`、`agent_cancel`、`runs_list`；UI-only 的 `events_wait` 后端。
-- [ ] 浏览器 executor 切片（[P20](reviews/2026-10-05-fast-execution-architecture.zh-CN.md)，DRAFT）：ModelPolicy 的 role 表（role → provider / model / autonomy）与 Run 启动时应用的 role grant 上限；标准 `browser_executor` role —— 有界浏览器子任务、调用方指名的 (profile, site) grant 与凭证 grant、无记忆、wall-clock 上限；默认绑定 DeepSeek v4.1 Flash、thinking off（配置）；在 B15.5 形态上分别使用与不使用它进行 benchmark。只依赖 Phase 1.6 与上面的 run 核心 —— 不依赖 Phase 2 或 Phase 4 的 run 树 —— 因此可以在 Phase 2 完成之前落地。
+- [ ] 浏览器 executor 切片（P20，DRAFT）：单角色 ModelPolicy 与受限 delegate 已有实现；下一项为 [P20-R 权限/生命周期收敛与真实浏览器资格验证](reviews/2026-10-16-p20-architecture-decision.md)，等待功能实施批准。复用普通 Run、exact BrowserSite 与 operator 模型/thinking 绑定；不声称已有通用 role 表、树预算继承或性能提升。第一交付提案不含凭证。只依赖 Phase 1.6/Run Core，不依赖 Phase 2/C-widget 或 Phase 4。
 - [x] 完成投递工程PASS并随`4f0a6c6`部署，实际生产空收件箱通过；retention/cursor replay保留隔离证据。真实ChatGPT events_wait/Follow-up与OS banner仍独立OPEN（[工程](evidence/phase3-runtime-delivery-20261016.md)、[生产](evidence/phase3-integrated-production-20261016.md)）。
 - [x] 只读Runtime检查器：签名App IPC/隔离UI PASS；随`4f0a6c6`部署，真实生产菜单及成功空Run快照通过。Conversation/Activity/Artifacts/Computer/Raw均为本机持久化数据检查，不执行能力（[工程](evidence/phase3-runtime-inspector-20261016.md)）。
 - [x] 可信原生历史已部署、实际Inspector控件可达；生产无Run，有数据的OMP/Codex/OpenCode分页仍依据隔离签名IPC/AppKit证据，不伪造生产历史。ProviderSession投影有界、revision-fenced，明确partial/unavailable/stale，不保证完整或精确单Run，排除隐藏推理（[证据](evidence/phase3-native-history-20261016.md)）。
@@ -243,7 +243,7 @@ Phase 1 退出评审：对照第一方 ChatGPT Computer Use 重新检查定位�
 
 完成标准：
 
-> 长时间工作能够跨越 ChatGPT、tunnel、UI 和 daemon 重启继续；状态可以从本地 Journal 恢复；模型从不轮询。
+> 长任务可跨 ChatGPT/tunnel/UI 断连继续；daemon 重启恢复持久状态并核对孤儿执行为 interrupted，不透明续跑旧进程；续接须以受支持的新 Run 进行。模型不轮询。
 
 ## Phase 4 — 编排（最小化）
 
@@ -251,7 +251,7 @@ Phase 1 退出评审：对照第一方 ChatGPT Computer Use 重新检查定位�
 
 - [ ] Run 树：`parent_run_id`、`role`；由 `agent_internal` 调用方创建的子节点自动建立关联。
 - [ ] 沿整棵树进行权限衰减（attenuation）与预算继承。
-- [ ] 所有 role 的 ModelPolicy（role 表随 Phase 3 的浏览器 executor 切片落地）。
+- [ ] 多个真实 role 的 ModelPolicy；通用 role 表延后到第二个已证实角色出现，不作为单角色 P20 的前置条件。
 - [ ] BudgetPolicy：wall-clock、token 与成本上限。
 - [ ] Journal 中的跨 provider 关联。
 - [ ] OMP-first 的 orchestrator，通过 CodeBridge 工具工作。

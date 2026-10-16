@@ -2,6 +2,8 @@
 
 Status: **DRAFT / FOR REVIEW — revised 2026-10-06 by the principal architecture review. The 2026-10-05 Fast Execution Plane (an in-daemon decision model) is withdrawn; this document states the proposed design P20–P27. Architecture only: no implementation, no freeze, no change to F1–F19.**
 
+2026-10-16 status correction: the browser delegate now has source and partial acceptance evidence. The [P20-R architecture decision proposal](2026-10-16-p20-architecture-decision.md) supersedes this document's next-phase recommendations for P20 only (generic role table, default model, inherited budget). It remains a proposal, not implementation authorization; frozen P21–P27 contracts are unchanged. Historical benchmark and gate statements below are retained as historical evidence.
+
 Scope: browser capability authority and delegated decision ownership, grounded in the [B15.5 latency audit](2026-10-05-b155-omp-session-latency-audit.md), frozen register [Architecture](../architecture.md) §19.1, [execution model review](2026-10-04-execution-model-review.md) and current code. Schemas, tool contracts, observation format and migration are now specified by the detailed design linked below. "Architecture §N" refers to the architecture document.
 
 Implementation detail: [2026-10-06 browser contract](2026-10-06-browser-contract-detailed-design.md). It defines the first Phase 1.6 slice and takes precedence over DRAFT claims corrected by the real CDP spike: BrowserSite is CodeBridge's own scheme/PSL-host/port authorization grouping, not cookie scope; caller-content isolation is guaranteed, not universal no-egress or old-page preservation. P20–P27 remain DRAFT.

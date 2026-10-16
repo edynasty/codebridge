@@ -705,7 +705,7 @@ CodexBridge 是实现来源，而不是拥有者。Phase 0 已固定 `7844bb608a
 
 | ID | 提案 | 评审状态 |
 | --- | --- | --- |
-| P20 | `codebridged` 不承载决策模型；浏览器决策属于调用方或委派的 Run，常规步骤可交给标准 `browser_executor` ModelPolicy role（有界子任务、仅限浏览器的权限衰减、无记忆、继承预算；默认绑定 DeepSeek v4.1 Flash、thinking off，属于配置） | DRAFT |
+| P20 | daemon 不承载决策模型，复用已实现的单一 `browser_executor` role 与普通 Run。[P20-R 提案](reviews/2026-10-16-p20-architecture-decision.md)：operator 绑定、pin 且持续有效的权限、从准入起算的有限期限、签名观察/取消/撤销，再验证真实浏览器。未批准树预算继承、通用 role 表或生产默认模型。 | DRAFT — 等待功能实施批准 |
 | P21 | 浏览器动作引用紧凑、可限定范围的 observation 中的目标；调用方不得提供 selector、坐标或 JavaScript | DRAFT |
 | P22 | F7 式批量，逐动作复核 document/target/origin/Policy；首个 mismatch/transition 即停止；融合机械步骤与有界 wait；仅 state/output gate 允许时带 fresh observation，否则显式 withheld | DRAFT |
 | P23 | 默认临时、显式本地用户级命名身份；browse 权限限定 (profile, BrowserSite)，scheme/PSL-host/port，不是 cookie scope；Document 请求在 continue 前拦截，独立 caller-output gate；不保证全局无 egress 或保留旧 page | DRAFT |

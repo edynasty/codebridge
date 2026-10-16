@@ -2,6 +2,8 @@
 
 状态：**DRAFT / 待评审 —— 2026-10-06 经首席架构评审修订：撤回 2026-10-05 的 Fast Execution Plane（daemon 内决策模型）；本文陈述提案设计 P20–P27。只涉及架构：不实施、不冻结、不改变 F1–F19。**
 
+2026-10-16 状态更正：browser delegate 已有源码与部分验收证据。[P20-R 架构裁决提案](2026-10-16-p20-architecture-decision.md)取代本文对 P20 下一阶段的通用 role 表、默认模型与继承预算建议；仍是提案，不是功能实施授权。已冻结 P21–P27 契约不变；下方历史 benchmark 与门槛声明保留为历史证据。
+
 范围：浏览器 capability 权限与委派决策归属，依据 [B15.5 延迟审计](2026-10-05-b155-omp-session-latency-audit.md)、[总体架构](../architecture.zh-CN.md) §19.1 冻结登记、[执行模型评审](2026-10-04-execution-model-review.zh-CN.md)与当前代码。schema、tool contract、observation 格式与 migration 已由下方链接的详细设计规定。“总体架构 §N”指总体架构文档。
 
 实现细节：[2026-10-06 浏览器契约](2026-10-06-browser-contract-detailed-design.zh-CN.md)。它定义 Phase 1.6 首个切片，并优先于经真实 CDP spike 修正的 DRAFT 声明：BrowserSite 是 CodeBridge 自己的 scheme/PSL-host/port 授权分组，不是 cookie scope；保证调用方内容隔离，不保证全局无 egress 或保留旧 page。P20–P27 仍为 DRAFT。
