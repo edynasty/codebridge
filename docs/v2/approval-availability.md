@@ -173,7 +173,7 @@ stateDiagram-v2
 
 已按用户本轮明确验收口径完成 **C-core工程PASS / 生产运行PASS**；真人授权、C-widget分别保留独立OPEN。缺少重复真人点击不重新打开已完成的工程测试，也不能把总体远程Widget改写PASS。
 
-D的技术准备：精确签名生产稳定、零测试授权/执行、旧服务持久隔离、恢复材料保留和逐路径依赖清单。主B仍引用CodeBridgeNativeFiles下的凭证和YAML，绝不能整目录删除。旧D手册包含真人/Widget门，本轮不擅自豁免或伪造其完成；D执行前须发布负责人明确这些独立OPEN的处置和退役范围，并单独批准D。该待决不影响C-core工程收口，不在本轮制造人工等待点。计划见自主收口证据。
+D的最终只读预检、私有副本dry-run和独立安全复审已完成，见[2026-10-16退役裁决与精确方案](evidence/phase3-production-D-preflight-20261016.md)。推荐仅将五个旧专有启动文件可逆移入受限归档，不做永久删除；主B仍依赖CodeBridgeNativeFiles下的凭证和YAML，必须原路径保留。旧D手册的总体C门未自动豁免：需在同一次独立D-R批准中明确C-core分轨与陈旧socket门的有限替代，真人/C-widget仍OPEN。当前未移动生产文件、不改变override、不重启或恢复旧服务；该授权等待不重开C-core工程项。
 
 ## 9. 实现裁决（2026-10-15）
 
