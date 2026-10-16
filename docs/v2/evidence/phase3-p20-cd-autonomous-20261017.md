@@ -128,3 +128,11 @@ relay 最终以 SIGTERM 退出（监督器 exit 143）；原 receipt 的 `closed
 5. **C-widget**：独立 BLOCKED；本轮未重开 probe、刷新平台、改变 app-only 或创建生产审批。
 
 本轮没有其他可安全独立执行而尚未实施的产品子系统；余项是有明确证据要求的外部资格/预算/生产门，不通过新增抽象或重复既有测试制造进度。五个无关文档工作树变更保持原样、不得纳入本轮提交。
+
+## 8. 本地提交与最后安全门
+
+资格实现、回归、Makefile、ADR/readiness 与双语 Roadmap 已提交：`3e2c13a244b510608cd6065fd99973aa27dab0ea`。最终源码 hashes 与签名隔离工件记录在受限 manifest；提交不替代真实运行证据。
+
+提交后 `make secrets` 使用仓库既有 gitleaks 8.30.1 / 原配置 / 全历史 `--all` / redact100：231 commits、约 10.62 MB，`no leaks found`（扫描 1.07 秒，命令 wall 1.59 秒）。另对受限目录文本独立扫描约 68.49 KB，`no leaks found`；明确跳过三个大于 2 MB 的 Mach-O，不宣称已扫描其二进制内容。
+
+最终工作树仅保留任务开始前的五个无关文档修改/未跟踪文件，均未纳入提交。没有 push、生产部署、真实批准、生产 Grant 或 Files 权限恢复。本轮剩余原生推理次数不会因进程退出或本地提交而重置。
