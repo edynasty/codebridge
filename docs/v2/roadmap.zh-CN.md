@@ -1,6 +1,6 @@
 # CodeBridge V2 开发路线
 
-当前执行状态（2026-10-16）：生产A/B、C-core工程及生产PASS，D-R可逆退役PASS。C-widget虽已重新获准推进，仍因缺少可安全操作的已登录宿主而 **BLOCKED**；临时入口仅在实际账户操作窗口就绪后启动（[最新宿主证据](evidence/phase3-C-widget-final-host-access-20261016.md)）。不重复协议/审批实验，也不构成项目级冻结。Phase3后端仍依据[Run Core验收](evidence/phase3-run-core-result.md)，P20/Browser、媒体和真人观察保持独立门槛；源码推进不自动构成生产授权。
+当前执行状态（2026-10-16）：生产A/B、C-core工程及生产PASS，D-R可逆退役PASS。C-widget仍因真实执行/渲染未验收而 **BLOCKED**，不再笼统归因于插件未发现：一个真实ChatGPT会话已暴露原生widget_probe，另一个没有；服务端另有发现/资源读取，但除工程预检外没有tools/call（[会话差异证据](evidence/phase3-C-widget-session-divergence-20261016.md)）。租约已过期并清理，不调用/重开；下轮保留已有原生工具的会话、模型和应用选择，等待用户明确准备。Run Core/P20/媒体/真人门槛独立，不据此修改生产或协议。
 
 原生检查器、完成通知/Follow-up、可信原生历史及安全基线已有源码/隔离工程验收，现集成到下文已部署签名版本。真实宿主、OS banner与远程CI保持独立验收，原生source EOF不证明完整对话覆盖。
 
