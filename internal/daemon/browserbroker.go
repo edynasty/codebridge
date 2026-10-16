@@ -757,7 +757,9 @@ func (d *Daemon) newBrowserEngine() browserEngine {
 	if d.newBrowserEngineForTests != nil {
 		return d.newBrowserEngineForTests()
 	}
-	return newCDPBrowser(d.browserBinary())
+	engine := newCDPBrowser(d.browserBinary())
+	engine.oscryptMode = d.cfg.BrowserOSCryptMode
+	return engine
 }
 
 // browserEnginePID reports the engine child pid when the engine exposes one.

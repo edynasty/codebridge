@@ -8,7 +8,7 @@
 
 发布历史：`2a6de82`隔离通过后发现缓存v2读取失败；`4f0a6c6`补齐精确v2/v3兼容，经[最终门禁](evidence/phase3-final-release-gate-20261016.md)后另获本次生产授权。原回归按源码等价证据复用，不冒充外部门槛PASS。
 
-P20-R 更新：已明确授权的 **A+B 隔离工程 PASS**（[实现与证据](evidence/phase3-p20-ab-implementation-20261016.md)），含不可变授权 pin、排队期限、实时失效与签名 Inspector 取消/精确撤销。未部署或执行真实 Browser 资格；原 P20 产品资格仍 OPEN，C/D 独立另批。额外 analyzer 限制已记录，不作豁免。
+P20-R 更新：**A+B 隔离工程 PASS**（[证据](evidence/phase3-p20-ab-implementation-20261016.md)）；另获授权的 **C 阶段 PARTIAL**（[真实浏览器证据](evidence/phase3-p20-c-real-browser-20261016.md)）。已执行真实 Chromium/CDP、localhost POST、受控 Provider 生命周期及物理崩溃恢复；原生 SDK 受控线级测试通过，但付费真实模型尚缺精确 transport/model/thinking/费用授权，突发退出后的 callback 文件清理不完整。未生产启用，D 未授权；analyzer 与 C-widget 限制独立保留。
 
 下方长状态段是 2026-10-04 历史 checkpoint，不代表上方当前生产状态。
 
@@ -234,7 +234,7 @@ Phase 1 退出评审：对照第一方 ChatGPT Computer Use 重新检查定位�
 - [x] 进程身份与孤儿进程处理；当前三种 provider 明确 reattach=false（D10）。
 - [x] 按 provider 设置 autonomy 模式；`agent.start` 按 autonomy 上限授予。
 - [x] `agent_start`、`agent_status`、`agent_result`、`agent_cancel`、`runs_list`；UI-only 的 `events_wait` 后端。
-- [ ] 浏览器 executor 产品资格（P20-R）：**A+B 隔离实现与工程验收完成**（[证据](evidence/phase3-p20-ab-implementation-20261016.md)）。C 真实浏览器资格、D 可选凭证/性能/生产启用均未授权、未执行。复用普通 Run、exact BrowserSite 与显式 operator binding，不引入通用角色、树预算继承或宣称性能提升。首轮真实资格不含凭证；不依赖 Phase 2/C-widget 或 Phase 4。
+- [ ] 浏览器 executor 产品资格（P20-R）：A+B PASS；C 已授权、结果 PARTIAL。真实 Chromium/受控 Provider 的 DOM、POST、生命周期和物理崩溃不冒充原生模型资格；精确付费 Provider 授权和 callback 自动崩溃清理仍 OPEN（[证据](evidence/phase3-p20-c-real-browser-20261016.md)）。D 凭证/性能/生产启用未授权。复用普通 Run、exact BrowserSite 与显式 operator binding，不引入通用角色、树预算继承或宣称性能提升；不依赖 Phase 2/C-widget 或 Phase 4。
 - [x] 完成投递工程PASS并随`4f0a6c6`部署，实际生产空收件箱通过；retention/cursor replay保留隔离证据。真实ChatGPT events_wait/Follow-up与OS banner仍独立OPEN（[工程](evidence/phase3-runtime-delivery-20261016.md)、[生产](evidence/phase3-integrated-production-20261016.md)）。
 - [x] 只读Runtime检查器：签名App IPC/隔离UI PASS；随`4f0a6c6`部署，真实生产菜单及成功空Run快照通过。Conversation/Activity/Artifacts/Computer/Raw均为本机持久化数据检查，不执行能力（[工程](evidence/phase3-runtime-inspector-20261016.md)）。
 - [x] 可信原生历史已部署、实际Inspector控件可达；生产无Run，有数据的OMP/Codex/OpenCode分页仍依据隔离签名IPC/AppKit证据，不伪造生产历史。ProviderSession投影有界、revision-fenced，明确partial/unavailable/stale，不保证完整或精确单Run，排除隐藏推理（[证据](evidence/phase3-native-history-20261016.md)）。

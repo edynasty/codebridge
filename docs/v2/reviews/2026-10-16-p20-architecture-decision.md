@@ -1,6 +1,6 @@
 # P20-R：现有 Browser Delegate 的安全合同收敛与资格验证
 
-日期：2026-10-16。状态：**P20-R A+B 已获明确隔离实现授权并完成工程验收；C/D 仍待独立授权，不修改生产**。实现与设计偏差见 [A+B 证据](../evidence/phase3-p20-ab-implementation-20261016.md)。
+日期：2026-10-16。状态：**P20-R A+B 隔离工程 PASS；C 另获隔离资格授权、结果 PARTIAL；D 未授权，不修改生产**。实现与偏差见 [A+B 证据](../evidence/phase3-p20-ab-implementation-20261016.md)及 [C 真实浏览器证据](../evidence/phase3-p20-c-real-browser-20261016.md)。真实受控 Chromium 不替代付费原生模型资格，未解除 callback 崩溃文件清理限制。
 
 ## 1. 决策摘要
 
@@ -185,4 +185,4 @@ auth_required 不是隐式新 Run 状态：使用现有 BrowserSession 状态和
 
 建议整体批准 **A+B 的隔离工程实施**：R1–R6（含 role v2 deny 保留、pin+不可复活、含排队期限、签名取消与 exact-grant 撤销）。不附带真实 Browser/Keychain/生产权限。C 的专用 Browser 实际运行及可能的系统提示、D 的凭证与生产 enable 分别另批。模型 selector/thinking 在有真实 catalog 与 egress 风险判断后由操作员精确绑定，不要求此刻猜选型号。
 
-当前没有另一个尚未完成、明确批准且与 P20 独立的 Roadmap 实现项。用户已明确批准本提案 A+B 隔离开发；真实 Browser 资格 C、可选凭证/性能/生产启用 D 仍未批准。C-widget、远程 CI、OS Banner、真人授权与额外 analyzer 限制保持独立，不因 A+B 工程验收关闭。
+当前没有另一个尚未完成、明确批准且与 P20 独立的 Roadmap 实现项。A+B 已通过；C 已另获授权，真实浏览器/受控 Provider 路径已验证，原生模型调用仍等待精确配置与费用授权。可选凭证/性能/生产启用 D 未批准。C-widget、远程 CI、OS Banner、真人授权与额外 analyzer 限制保持独立，不因本轮工程证据关闭。

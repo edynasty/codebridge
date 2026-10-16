@@ -306,13 +306,24 @@ type cdpBrowser struct {
 	// testHostResolverRules is a test-only Chrome flag so a fixture can map
 	// sibling hosts onto a local TLS server. Production leaves it empty.
 	testHostResolverRules string
+	// testProxyServer is an owned deny-only proxy used by no-login fixtures.
+	// It never changes production proxy configuration.
+	testProxyServer string
+	testProxyBypass string
 	// testIgnoreCertErrors is a test-only launch flag for fixtures whose
 	// names do not match the local certificate. Production leaves it false.
 	testIgnoreCertErrors bool
+	// testStderr captures owned, non-sensitive fixture startup diagnostics.
+	// Production leaves it nil; no browser content is added to daemon logs.
+	testStderr           io.Writer
 	isolatedWorldCreates int
 	// headedLogin is set only for the explicit local Open Login launch.
 	// Background launches stay headless and never raise a window.
 	headedLogin bool
+	// oscryptMode is fixed by the broker's recorded profile identity. Only the
+	// explicit non-production mode avoids macOS Keychain; zero preserves normal
+	// login-keychain behavior for internal engine fixtures.
+	oscryptMode string
 	launchMode  string
 	waitOnce    sync.Once
 	waitErr     error
@@ -422,6 +433,9 @@ func (b *cdpBrowser) Launch(ctx context.Context, profileDir string, gate EngineS
 		"--disable-background-timer-throttling",
 		"--disable-extensions",
 	}
+	if b.oscryptMode == "mock_keychain" {
+		args = append(args, "--use-mock-keychain")
+	}
 	if b.headedLogin {
 		b.launchMode = "headed"
 		b.headedLogin = false
@@ -430,13 +444,23 @@ func (b *cdpBrowser) Launch(ctx context.Context, profileDir string, gate EngineS
 		b.launchMode = "headless"
 	}
 	if b.testHostResolverRules != "" {
-		args = append(args, "--host-resolver-rules="+b.testHostResolverRules, "--no-proxy-server")
+		args = append(args, "--host-resolver-rules="+b.testHostResolverRules)
+		if b.testProxyServer == "" {
+			args = append(args, "--no-proxy-server")
+		}
+	}
+	if b.testProxyServer != "" {
+		args = append(args, "--proxy-server="+b.testProxyServer, "--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--disable-background-networking")
+		if b.testProxyBypass != "" {
+			args = append(args, "--proxy-bypass-list="+b.testProxyBypass)
+		}
 	}
 	if b.testIgnoreCertErrors {
 		args = append(args, "--ignore-certificate-errors")
 	}
 	args = append(args, "about:blank")
 	cmd := exec.Command(binary, args...)
+	cmd.Stderr = b.testStderr
 	cmd.ExtraFiles = []*os.File{cmdInR, outW}
 	if err := cmd.Start(); err != nil {
 		cmdInR.Close()
