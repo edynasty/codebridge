@@ -191,6 +191,13 @@ func (d *Daemon) Run(ctx context.Context) error {
 		defer func() { _ = os.Remove(d.cfg.Tunnel.TokenFile) }()
 	}
 
+	// RunManager construction has already disposed verified provider orphans
+	// and terminalized interrupted Runs. Reconcile only our inode-bound callback
+	// namespace before either Host IPC or MCP can accept new work.
+	if err := d.recoverBrowserDelegateWorkspaces(); err != nil {
+		return fmt.Errorf("daemon: recover browser callback workspaces: %w", err)
+	}
+
 	// Fail-closed browser recovery: engines do not survive daemon death (the
 	// CDP pipe closes and exits Chrome), so nonterminal records are failed.
 	d.recoverBrowserSessionsOnStartup()

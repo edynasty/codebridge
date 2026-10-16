@@ -313,6 +313,9 @@ type cdpBrowser struct {
 	// testIgnoreCertErrors is a test-only launch flag for fixtures whose
 	// names do not match the local certificate. Production leaves it false.
 	testIgnoreCertErrors bool
+	// Select the standard helper variant only in explicit qualification fixtures.
+	// Production keeps Chromium's default feature selection.
+	testDisableAperitifHelpers bool
 	// testStderr captures owned, non-sensitive fixture startup diagnostics.
 	// Production leaves it nil; no browser content is added to daemon logs.
 	testStderr           io.Writer
@@ -454,6 +457,9 @@ func (b *cdpBrowser) Launch(ctx context.Context, profileDir string, gate EngineS
 		if b.testProxyBypass != "" {
 			args = append(args, "--proxy-bypass-list="+b.testProxyBypass)
 		}
+	}
+	if b.testDisableAperitifHelpers {
+		args = append(args, "--disable-features=AperitifHelpers")
 	}
 	if b.testIgnoreCertErrors {
 		args = append(args, "--ignore-certificate-errors")

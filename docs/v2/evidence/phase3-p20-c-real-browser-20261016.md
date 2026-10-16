@@ -4,6 +4,8 @@
 
 依据：[批准架构](../reviews/2026-10-16-p20-architecture-decision.md)、[A+B 实现](phase3-p20-ab-implementation-20261016.md)及本轮用户对 Phase C 的隔离授权。用户明确禁止 Keychain、既有浏览器资料、外部网站副作用和未经精确授权的 Provider 调用。
 
+后续2026-10-17：[自主收口证据](phase3-p20-c-completion-20261017.md)已通过产品级 callback 自动恢复与两 Renderer 实际运行；本文件 §4.1 保留原始缺口/失败现场，不代表后续产品仍未修复。真实模型授权门仍 BLOCKED。
+
 ## 1. 执行边界与修复
 
 没有新增 executor、Provider loop、RunManager、Schema、MCP 工具或授权系统。复用真实 Browser broker/CDP、MCP `agent_start`、RunManager、ModelPolicy、Grant、Journal、Inspector 与私有六工具 callback。

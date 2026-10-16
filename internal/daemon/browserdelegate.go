@@ -319,7 +319,7 @@ func (d *Daemon) prepareBrowserExecution(run AgentRunRecord, descriptor string, 
 	if err != nil || len(brief) > 1024 {
 		return nil, errors.New("permission_denied: delegate_brief_bounds")
 	}
-	dir, err := os.MkdirTemp("/tmp", "cbd-")
+	dir, cleanupWorkspace, err := d.createBrowserDelegateWorkspace(run.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -328,14 +328,12 @@ func (d *Daemon) prepareBrowserExecution(run AgentRunRecord, descriptor string, 
 	open := d.browser.engines[scope.BrowserSessionID]
 	d.browser.mu.Unlock()
 	if open == nil {
-		_ = os.RemoveAll(dir)
-		return nil, errors.New("permission_denied: delegate_browser_closed")
+		return nil, errors.Join(errors.New("permission_denied: delegate_browser_closed"), cleanupWorkspace())
 	}
 	open.opMu.Lock()
 	defer open.opMu.Unlock()
 	if !d.delegateAuthorityLive(run.SessionID, run.ProjectID, descriptor) || !d.browserDelegateScopeLive(run.SessionID, run.ProjectID, scope) {
-		_ = os.RemoveAll(dir)
-		return nil, errors.New("permission_denied: delegate_prepare")
+		return nil, errors.Join(errors.New("permission_denied: delegate_prepare"), cleanupWorkspace())
 	}
 	deadline := authority.Deadline
 	life, cancel := context.WithDeadline(context.Background(), deadline)
@@ -347,8 +345,7 @@ func (d *Daemon) prepareBrowserExecution(run AgentRunRecord, descriptor string, 
 	if d.delegates[scope.BrowserSessionID] != nil {
 		d.delegateMu.Unlock()
 		cancel()
-		_ = os.RemoveAll(dir)
-		return nil, errors.New("conflict: browser_delegate_lease")
+		return nil, errors.Join(errors.New("conflict: browser_delegate_lease"), cleanupWorkspace())
 	}
 	d.delegates[scope.BrowserSessionID] = lease
 	d.delegateMu.Unlock()
@@ -371,6 +368,7 @@ func (d *Daemon) prepareBrowserExecution(run AgentRunRecord, descriptor string, 
 	var srv *http.Server
 	var ln net.Listener
 	var once sync.Once
+	var cleanupErr error
 	cleanup := func() {
 		once.Do(func() {
 			lease.mu.Lock()
@@ -391,24 +389,31 @@ func (d *Daemon) prepareBrowserExecution(run AgentRunRecord, descriptor string, 
 				delete(d.delegates, scope.BrowserSessionID)
 			}
 			d.delegateMu.Unlock()
-			_ = os.RemoveAll(dir)
+			cleanupErr = cleanupWorkspace()
 		})
 	}
 	root := filepath.Join(dir, "root")
-	if err := os.Mkdir(root, 0700); err != nil {
-		cleanup()
-		return nil, err
-	}
 	token, err := newIngressToken()
 	if err != nil {
 		cleanup()
-		return nil, err
+		return nil, errors.Join(err, cleanupErr)
 	}
 	socket := filepath.Join(dir, "mcp.sock")
-	ln, err = hostipc.ListenUnix(socket)
+	var callbackListener *net.UnixListener
+	callbackListener, err = net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	if err == nil {
+		// Only the owned descriptor-relative cleanup may unlink this entry.
+		callbackListener.SetUnlinkOnClose(false)
+		ln = callbackListener
+		err = os.Chmod(socket, 0600)
+	}
 	if err != nil {
 		cleanup()
-		return nil, err
+		return nil, errors.Join(err, cleanupErr)
+	}
+	if err := d.validateBrowserDelegateWorkspace(dir, run.ID); err != nil {
+		cleanup()
+		return nil, errors.Join(err, cleanupErr)
 	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "codebridge-browser-delegate", Version: "2"}, nil)
 	d.registerBrowserObserve(server, CallerAgentInternal)
@@ -499,11 +504,18 @@ func (d *Daemon) prepareBrowserExecution(run AgentRunRecord, descriptor string, 
 	encoded, err := json.Marshal(config)
 	if err != nil {
 		cleanup()
-		return nil, err
+		return nil, errors.Join(err, cleanupErr)
 	}
 	spec.Root, spec.Tools, spec.Environment = root, []string{"browser_observe", "browser_act", "browser_navigate", "browser_status", "browser_stop", "browser_auth_required"}, []string{"OPENCODE_CONFIG_CONTENT=" + string(encoded)}
 	spec.Task = "Browser-only binding (use these exact IDs; only this profile/site and listed credential IDs are authorized):\n" + string(brief) + "\nUse browser_status to obtain current page IDs. Credential values are never provided; use secure_fill with an authorized credential ID, or browser_auth_required for local human login.\nBounded task:\n" + spec.Task
-	return cleanup, nil
+	return func() {
+		cleanup()
+		if cleanupErr != nil {
+			// runengine.safeCleanup converts this existing func() failure
+			// contract to authority_cleanup_failed and closes admission.
+			panic(cleanupErr)
+		}
+	}, nil
 }
 func (d *Daemon) delegateForProfile(session, profile string) *browserDelegateLease {
 	d.delegateMu.Lock()

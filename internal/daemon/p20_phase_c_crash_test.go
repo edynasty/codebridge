@@ -4,6 +4,8 @@ package daemon
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -157,7 +159,7 @@ func TestP20PhaseCRealCrashRecovery(t *testing.T) {
 	if ready.DaemonPID != cmd.Process.Pid || ready.BrowserPID <= 1 || ready.DBPath != filepath.Join(root, "runtime.db") || ready.RunID == "" || ready.ProfileID == "" || ready.BrowserID == "" {
 		t.Fatal("invalid owned child ready metadata")
 	}
-	callbackDir, callbackIdentity = p20PhaseCCallbackOwnership(t, ready.CallbackRoot, ready.CallbackSocket)
+	callbackDir, callbackIdentity = p20PhaseCCallbackOwnership(t, filepath.Join(root, "run"), ready.CallbackRoot, ready.CallbackSocket)
 	observed = p20PhaseCOwnedDescendants(t, cmd.Process.Pid)
 	browserObserved := false
 	for _, p := range observed {
@@ -266,22 +268,58 @@ func TestP20PhaseCRealCrashRecovery(t *testing.T) {
 	if err != nil || len(active) != 0 {
 		t.Fatal("recovery retained active Run before evidence")
 	}
-	// Product recovery does not currently own a durable callback-workspace
-	// registry. Record leftovers before exact fixture cleanup, never claim
-	// RemoveAll here is automatic recovery, and never sweep /tmp/cbd-*.
-	_, callbackRootErr := os.Lstat(ready.CallbackRoot)
-	_, callbackSocketErr := os.Lstat(ready.CallbackSocket)
-	if callbackRootErr != nil && !errors.Is(callbackRootErr, os.ErrNotExist) {
-		t.Fatal("cannot inspect recorded callback root")
-	}
-	if callbackSocketErr != nil && !errors.Is(callbackSocketErr, os.ErrNotExist) {
-		t.Fatal("cannot inspect recorded callback socket")
-	}
-	callbackRootLeft, callbackSocketLeft := callbackRootErr == nil, callbackSocketErr == nil
-	if err := p20PhaseCRemoveCallback(callbackDir, callbackIdentity); err != nil {
-		t.Fatalf("exact callback fixture cleanup: %v", err)
+	// Product startup, not the fixture, must remove the exact old workspace.
+	// The failure-only t.Cleanup above remains a bounded emergency fallback.
+	for _, path := range []string{callbackDir, ready.CallbackRoot, ready.CallbackSocket} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("product recovery retained callback artifact or cannot establish absence")
+		}
 	}
 	callbackIdentity = nil
+	countRecoveryAudit := func() (int, int) {
+		t.Helper()
+		events, err := store.store.EventsForStream(runtime.StreamSystem, 0, 1000)
+		if err != nil || len(events) == 1000 {
+			t.Fatal("cannot establish bounded cleanup audit")
+		}
+		planned, completed := 0, 0
+		for _, event := range events {
+			if event.Kind != "browser_delegate.workspace_cleanup" {
+				continue
+			}
+			var payload struct {
+				RunID  string `json:"run_id"`
+				Reason string `json:"reason"`
+				Phase  string `json:"phase"`
+			}
+			if err := json.Unmarshal([]byte(event.Payload), &payload); err != nil {
+				t.Fatal("invalid cleanup audit")
+			}
+			if payload.RunID != ready.RunID || payload.Reason != "recovery" {
+				continue
+			}
+			switch payload.Phase {
+			case "planned":
+				planned++
+			case "completed":
+				completed++
+			default:
+				t.Fatal("failed or unknown recovery audit outcome")
+			}
+		}
+		return planned, completed
+	}
+	planned, completed := countRecoveryAudit()
+	if planned != 1 || completed != 1 {
+		t.Fatal("missing unique durable recovery cleanup audit")
+	}
+	if err := d.recoverBrowserDelegateWorkspaces(); err != nil {
+		t.Fatal("idempotent product workspace reconciliation failed")
+	}
+	p2, c2 := countRecoveryAudit()
+	if p2 != planned || c2 != completed {
+		t.Fatal("repeated reconciliation duplicated cleanup audit")
+	}
 	facts := struct {
 		Qualification          string `json:"qualification"`
 		Schema                 int    `json:"schema"`
@@ -298,11 +336,12 @@ func TestP20PhaseCRealCrashRecovery(t *testing.T) {
 		InterruptedEvents      int    `json:"matching_unique_interrupted_terminal_events"`
 		RunErrorCategory       string `json:"run_error_category"`
 		LatestJournal          string `json:"latest_run_journal_kind"`
-		CallbackRootLeft       bool   `json:"automatic_recovery_callback_root_leftover"`
-		CallbackSocketLeft     bool   `json:"automatic_recovery_callback_socket_leftover"`
-		CallbackFixtureCleanup bool   `json:"recorded_owned_callback_directory_fixture_removed"`
+		CallbackRootRemoved    bool   `json:"automatic_recovery_callback_root_removed"`
+		CallbackSocketRemoved  bool   `json:"automatic_recovery_callback_socket_removed"`
+		CallbackFixtureCleanup bool   `json:"fixture_removed_callback_before_pass"`
+		RecoveryAuditEvents    int    `json:"recovery_planned_and_completed_events"`
 		Scope                  string `json:"scope"`
-	}{"isolated-real-daemon-crash-controlled-provider", 6, true, true, len(observed), run.Status, browser.State, true, provider.launches.Load(), posts.Load(), true, len(active), interruptedEvents, run.ErrorCategory, events[len(events)-1].Kind, callbackRootLeft, callbackSocketLeft, true, "real-cdp-mock-keychain-no-login; in-process controlled Provider tied to daemon identity; callback artifacts require exact fixture cleanup, not automatic product recovery; no native inference; no OS network sandbox claim"}
+	}{"isolated-real-daemon-crash-controlled-provider", 6, true, true, len(observed), run.Status, browser.State, true, provider.launches.Load(), posts.Load(), true, len(active), interruptedEvents, run.ErrorCategory, events[len(events)-1].Kind, true, true, false, planned + completed, "real-cdp-mock-keychain-no-login; controlled Provider tied to daemon identity; automatic product callback cleanup with durable audit; no native inference; no OS network sandbox claim"}
 	data, err := json.MarshalIndent(facts, "", "  ")
 	if err != nil || len(data) > 4096 {
 		t.Fatal("invalid bounded crash evidence")
@@ -574,6 +613,12 @@ func p20PhaseCCrashChild(t *testing.T, binary, evidence string) {
 	// Leave a fresh actionable observation and a running finite Run at death.
 	call("browser_navigate", map[string]any{"url": siteURL + "/"})
 	_ = observeAction()
+	if err := d.recoverBrowserDelegateWorkspaces(); err != nil {
+		t.Fatal("live workspace reconciliation failed")
+	}
+	// A successful callback after reconciliation proves the live lease/socket
+	// was preserved; this observes only, and does not repeat the POST action.
+	_ = observeAction()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		run, err := store.store.GetRun(admitted.Run.ID)
@@ -673,10 +718,22 @@ func p20PhaseCOwnedDescendants(t *testing.T, parent int) []p20PhaseCProcess {
 
 // Paths originate only in this child's actual controlled StartSpec and callback
 // transport, and must match the existing broker's exact private layout.
-func p20PhaseCCallbackOwnership(t *testing.T, root, socket string) (string, os.FileInfo) {
+func p20PhaseCCallbackOwnership(t *testing.T, runDir, root, socket string) (string, os.FileInfo) {
 	t.Helper()
+	canonicalRunDir, err := filepath.EvalSymlinks(runDir)
+	if err != nil {
+		t.Fatal("owned RunDir unavailable")
+	}
+	canonicalTmp, err := filepath.EvalSymlinks("/tmp")
+	if err != nil {
+		t.Fatal("canonical temporary directory unavailable")
+	}
+	sum := sha256.Sum256([]byte(canonicalRunDir))
+	namespace := filepath.Join(canonicalTmp, fmt.Sprintf("cbw-%d-%s", os.Getuid(), hex.EncodeToString(sum[:12])))
 	dir := filepath.Dir(root)
-	if !filepath.IsAbs(root) || filepath.Clean(root) != root || filepath.Dir(dir) != "/tmp" || !strings.HasPrefix(filepath.Base(dir), "cbd-") || filepath.Base(root) != "root" || socket != filepath.Join(dir, "mcp.sock") {
+	name := filepath.Base(dir)
+	_, hexErr := hex.DecodeString(strings.TrimPrefix(name, "w-"))
+	if !filepath.IsAbs(root) || filepath.Clean(root) != root || filepath.Dir(dir) != namespace || len(name) != 18 || !strings.HasPrefix(name, "w-") || hexErr != nil || filepath.Base(root) != "root" || socket != filepath.Join(dir, "mcp.sock") {
 		t.Fatal("ready callback paths do not match exact broker-owned layout")
 	}
 	var identity os.FileInfo

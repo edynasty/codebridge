@@ -32,6 +32,9 @@ func TestP20PhaseCRealLifecycle(t *testing.T) {
 	if binary == "" || evidence == "" || !filepath.IsAbs(binary) || !filepath.IsAbs(evidence) {
 		t.Fatal("absolute CODEBRIDGE_PHASE_C_BINARY and CODEBRIDGE_PHASE_C_EVIDENCE required")
 	}
+	if variant := os.Getenv("CODEBRIDGE_PHASE_C_RENDERER_VARIANT"); variant != "" && variant != "standard" {
+		t.Fatal("unknown isolated renderer variant")
+	}
 	if err := os.MkdirAll(evidence, 0o700); err != nil {
 		t.Fatal("cannot create isolated evidence directory")
 	}
@@ -117,6 +120,7 @@ func p20PhaseCRealCase(t *testing.T, binary, evidence, mode string) {
 	realEngine.testHostResolverRules = resolverRules
 	realEngine.testProxyServer = denyProxy.URL
 	realEngine.testProxyBypass = proxyBypass
+	realEngine.testDisableAperitifHelpers = os.Getenv("CODEBRIDGE_PHASE_C_RENDERER_VARIANT") == "standard"
 	stderrFile, err := os.OpenFile(filepath.Join(evidence, "real-chromium-"+mode+".stderr.log"), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
 		t.Fatal("cannot create owned Chromium stderr evidence")
@@ -558,7 +562,8 @@ func p20PhaseCRealCase(t *testing.T, binary, evidence, mode string) {
 		OwnedGrantsRevoked       bool     `json:"fixture_owned_grants_revoked"`
 		ActiveRuns               int      `json:"residual_active_runs"`
 		TerminalEvents           int      `json:"matching_unique_terminal_events"`
-	}{mode, "isolated-no-login-real-cdp-controlled-provider", false, "mock_keychain", cfg.BrowserMinBuild, string(terminal.Status), queuedID != "", posts.Load(), kinds, inspected.DelegatedAuthority.State, true, "real-cdp-dns-deny-proxy-only", mockKeychainFlag, proxyFlag, resolverFlag, "registered-local-mcp-v2-deny-then-allow", "internal-pre-admitted-only-not-queued-mcp-admission", proxyDenials.Load() >= 1, !sandboxDisabled, false, false, true, len(activeRuns), matchingTerminalEvents}
+		RequestedStandardHelper  bool     `json:"requested_standard_helper_not_runtime_path_proof"`
+	}{mode, "isolated-no-login-real-cdp-controlled-provider", false, "mock_keychain", cfg.BrowserMinBuild, string(terminal.Status), queuedID != "", posts.Load(), kinds, inspected.DelegatedAuthority.State, true, "real-cdp-dns-deny-proxy-only", mockKeychainFlag, proxyFlag, resolverFlag, "registered-local-mcp-v2-deny-then-allow", "internal-pre-admitted-only-not-queued-mcp-admission", proxyDenials.Load() >= 1, !sandboxDisabled, false, false, true, len(activeRuns), matchingTerminalEvents, realEngine.testDisableAperitifHelpers}
 	data, err := json.MarshalIndent(facts, "", "  ")
 	if err != nil || len(data) > 8192 {
 		t.Fatal("evidence exceeds bounded schema")

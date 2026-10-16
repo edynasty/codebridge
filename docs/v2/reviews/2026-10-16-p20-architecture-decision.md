@@ -1,6 +1,6 @@
 # P20-R：现有 Browser Delegate 的安全合同收敛与资格验证
 
-日期：2026-10-16。状态：**P20-R A+B 隔离工程 PASS；C 另获隔离资格授权、结果 PARTIAL；D 未授权，不修改生产**。实现与偏差见 [A+B 证据](../evidence/phase3-p20-ab-implementation-20261016.md)及 [C 真实浏览器证据](../evidence/phase3-p20-c-real-browser-20261016.md)。真实受控 Chromium 不替代付费原生模型资格，未解除 callback 崩溃文件清理限制。
+日期：2026-10-16，状态更新2026-10-17。**A+B 隔离工程 PASS；C PARTIAL；D 未授权，不修改生产**。[A+B 证据](../evidence/phase3-p20-ab-implementation-20261016.md)、[C 原始记录](../evidence/phase3-p20-c-real-browser-20261016.md)及[自主收口](../evidence/phase3-p20-c-completion-20261017.md)：产品 callback 崩溃清理与两 Renderer 门已通过，真实原生模型仍缺精确配置/费用授权。受控 Chromium 不替代真实推理；[D 就绪评估](../p20-phase-d-readiness-20261017.md)只做设计，NO-GO。
 
 ## 1. 决策摘要
 
