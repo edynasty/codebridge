@@ -9,7 +9,7 @@ final class RuntimeInspectorNativeTests: XCTestCase {
     }
     private func detail(after: Int) throws -> RuntimeInspectPage {
         let run: [String: Any] = ["run_id": "run-fixture", "session_id": "session", "project_id": "", "provider": "fixture",
-            "model": "fixture", "autonomy": "supervised", "status": "completed", "created_at": "2026-10-16T00:00:00Z",
+            "model": "fixture", "autonomy": "supervised", "status": "completed", "created_at": "2026-10-16T00:00:00Z", "provider_session_id": "native-binding",
             "last_seq": 2, "task": "request\u{202e}\n<script>not markup</script>", "output": "persisted final",
             "output_bytes": 15, "output_truncated": true, "task_truncated": true,
             "started_at": "0001-01-01T00:00:00Z", "finished_at": "0001-01-01T00:00:00Z",
@@ -23,6 +23,140 @@ final class RuntimeInspectorNativeTests: XCTestCase {
                                    "controller_kind": "none", "human_hold": true]],
             "artifacts_truncated": true, "computer_sessions_truncated": true, "next_seq": after + 1, "has_more": after == 0]
         return try JSONDecoder().decode(RuntimeInspectPage.self, from: JSONSerialization.data(withJSONObject: object))
+    }
+
+    private func history(cursor: String?) throws -> RuntimeHistoryPage {
+        let object: [String: Any] = ["runtime_view_version": 1, "run_id": "run-fixture", "session_id": "session", "project_id": "",
+            "provider_session_id": "native-binding", "provider": "fixture", "server_time": "2026-10-16T00:00:00Z",
+            "status": "available", "reason": "", "scope": "provider_session", "coverage": "partial",
+            "source_eof": cursor != nil, "next_cursor": cursor == nil ? "opaque-next" : "", "truncated": true,
+            "entries": [["sequence": cursor == nil ? 0 : 1, "index": 0, "kind": "tool", "role": "", "at": "",
+                         "tool_name": "read", "tool_call_id": "", "status": "running", "text": "native\u{1b}text https://invalid.example/history", "truncated": true]]]
+        return try JSONDecoder().decode(RuntimeHistoryPage.self, from: JSONSerialization.data(withJSONObject: object))
+    }
+
+    @MainActor
+    func testNativeHistoryManualButtonsPartialEOFAndEscapedPlainRows() async throws {
+        _ = NSApplication.shared
+        let list = try runs(), detail = try detail(after: 0), first = try history(cursor: nil), second = try history(cursor: "opaque-next")
+        let controller = RuntimeInspectorController(fetchRuns: { _, _ in list }, fetchInspect: { _, _ in detail },
+            fetchHistory: { run, cursor in
+                XCTAssertEqual(run, "run-fixture")
+                XCTAssertTrue(cursor == nil || cursor == "opaque-next")
+                return cursor == nil ? first : second
+            })
+        defer { controller.close() }
+        controller.refreshRunsButton.performClick(nil)
+        try await eventually { controller.state.listLoaded }
+        controller.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        try await eventually { controller.state.detail != nil }
+        XCTAssertNil(controller.historyState.page)
+        XCTAssertTrue(controller.refreshHistoryButton.isEnabled)
+        XCTAssertFalse(controller.moreHistoryButton.isEnabled)
+        controller.refreshHistoryButton.performClick(nil)
+        try await eventually { controller.historyState.page != nil }
+        XCTAssertTrue(controller.moreHistoryButton.isEnabled)
+        let text = try XCTUnwrap(controller.tabTexts["Conversation"])
+        XCTAssertTrue(text.string.contains("Persisted final output"))
+        XCTAssertTrue(text.string.contains("may span continuations"))
+        XCTAssertTrue(text.string.contains("native\\u{001B}text"))
+        XCTAssertTrue(text.string.contains("At: Not recorded"))
+        XCTAssertTrue(text.string.contains("Role: Not recorded"))
+        XCTAssertTrue(text.string.contains("Status: running"))
+        XCTAssertTrue(text.string.contains("Native row truncated"))
+        XCTAssertFalse(text.isRichText)
+        let range = (text.string as NSString).range(of: "https://invalid.example/history")
+        XCTAssertNotEqual(range.location, NSNotFound)
+        XCTAssertNil(text.textStorage?.attribute(.link, at: range.location, effectiveRange: nil))
+        controller.moreHistoryButton.performClick(nil)
+        try await eventually { controller.historyState.page?.source_eof == true }
+        XCTAssertEqual(controller.historyState.page?.entries.count, 2)
+        XCTAssertFalse(controller.moreHistoryButton.isEnabled)
+        XCTAssertTrue(controller.historyStatus.stringValue.contains("NOT guaranteed full history"))
+        controller.selectRun(nil)
+        XCTAssertNil(controller.historyState.page)
+        XCTAssertFalse(controller.refreshHistoryButton.isEnabled)
+    }
+
+    @MainActor
+    func testIsolatedInspectorMissingHistoryReaderNeverUsesProduction() async throws {
+        _ = NSApplication.shared
+        let list = try runs(), detail = try detail(after: 0)
+        let controller = RuntimeInspectorController(fetchRuns: { _, _ in list }, fetchInspect: { _, _ in detail })
+        defer { controller.close() }
+        controller.refreshRuns()
+        try await eventually { controller.state.listLoaded }
+        controller.selectRun("run-fixture")
+        try await eventually { controller.state.detail != nil }
+        controller.refreshHistoryButton.performClick(nil)
+        try await eventually { controller.historyState.error != nil }
+        XCTAssertTrue(controller.historyStatus.stringValue.contains("no reader injected"))
+        XCTAssertNil(controller.historyState.page)
+        XCTAssertFalse(controller.moreHistoryButton.isEnabled)
+    }
+
+    @MainActor
+    func testUnavailableNativeSourceDoesNotMasqueradeAsEmptyComplete() async throws {
+        _ = NSApplication.shared
+        let list = try runs(), detail = try detail(after: 0)
+        var unavailable = try history(cursor: nil)
+        unavailable.status = "unavailable"; unavailable.reason = "source_unavailable"
+        unavailable.entries = []; unavailable.next_cursor = ""; unavailable.source_eof = false
+        let fixture = unavailable
+        let controller = RuntimeInspectorController(fetchRuns: { _, _ in list }, fetchInspect: { _, _ in detail }, fetchHistory: { _, _ in fixture })
+        defer { controller.close() }
+        controller.refreshRuns()
+        try await eventually { controller.state.listLoaded }
+        controller.selectRun("run-fixture")
+        try await eventually { controller.state.detail != nil }
+        controller.refreshHistoryButton.performClick(nil)
+        try await eventually { controller.historyState.page != nil }
+        XCTAssertEqual(controller.historyState.page?.status, "unavailable")
+        XCTAssertTrue(controller.historyStatus.stringValue.contains("not empty or complete history"))
+        XCTAssertFalse(controller.historyStatus.stringValue.contains("Source EOF reached"))
+        XCTAssertFalse(controller.moreHistoryButton.isEnabled)
+        XCTAssertTrue(controller.refreshHistoryButton.isEnabled)
+    }
+
+    @MainActor
+    func testOldHistoryResponseAfterSameRunReselectionCannotEraseNewBinding() async throws {
+        _ = NSApplication.shared
+        let list = try runs(), originalDetail = try detail(after: 0), originalHistory = try history(cursor: nil)
+        var changedDetail = originalDetail; changedDetail.run.provider_session_id = "replacement-binding"
+        var changedHistory = originalHistory; changedHistory.provider_session_id = "replacement-binding"
+        let replacementDetail = changedDetail, replacementHistory = changedHistory
+        let inspectCalls = NativeHistoryCallCounter(), historyCalls = NativeHistoryCallCounter()
+        let releaseOld = DispatchSemaphore(value: 0)
+        let oldStarted = expectation(description: "Old history read started")
+        let worker = DispatchQueue(label: "runtime.history.reselection.fixture", attributes: .concurrent)
+        let controller = RuntimeInspectorController(fetchRuns: { _, _ in list }, fetchInspect: { _, _ in
+            inspectCalls.next() == 1 ? originalDetail : replacementDetail
+        }, fetchHistory: { _, _ in
+            if historyCalls.next() == 1 {
+                oldStarted.fulfill()
+                releaseOld.wait()
+                return originalHistory
+            }
+            return replacementHistory
+        }, worker: worker)
+        defer { releaseOld.signal(); controller.close() }
+        controller.selectRun("run-fixture")
+        try await eventually { controller.state.detail != nil }
+        controller.refreshHistoryButton.performClick(nil)
+        await fulfillment(of: [oldStarted], timeout: 3)
+        controller.selectRun("run-fixture")
+        try await eventually { controller.state.detail?.run.provider_session_id == "replacement-binding" }
+        controller.refreshHistoryButton.performClick(nil)
+        try await eventually { controller.historyState.page?.provider_session_id == "replacement-binding" }
+        releaseOld.signal()
+        let drained = expectation(description: "Old completion delivered to main queue")
+        worker.async(flags: .barrier) { DispatchQueue.main.async { drained.fulfill() } }
+        await fulfillment(of: [drained], timeout: 3)
+        XCTAssertEqual(controller.historyState.page?.provider_session_id, "replacement-binding")
+        XCTAssertFalse(controller.historyState.stale)
+        XCTAssertNil(controller.historyState.error)
+        XCTAssertTrue(controller.moreHistoryButton.isEnabled)
+        XCTAssertTrue(controller.tabTexts["Conversation"]?.string.contains("replacement-binding") == true)
     }
 
     @MainActor
@@ -116,5 +250,15 @@ final class RuntimeInspectorNativeTests: XCTestCase {
         XCTAssertFalse(restrictedMenu.items.contains { $0.title.contains("inspector") })
         XCTAssertTrue(normalMenu.items.contains { $0.title == "Approvals" })
         XCTAssertTrue(restrictedMenu.items.contains { $0.title == "Approvals" && !$0.isHidden })
+    }
+}
+
+private final class NativeHistoryCallCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func next() -> Int {
+        lock.lock(); defer { lock.unlock() }
+        count += 1
+        return count
     }
 }

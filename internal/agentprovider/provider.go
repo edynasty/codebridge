@@ -239,7 +239,11 @@ func (p *Provider) ReadSession(ctx context.Context, ref agentport.SessionRef, cu
 	if err != nil {
 		return agentport.SessionPage{}, err
 	}
-	out := agentport.SessionPage{Provider: p.id, Session: ref, NextCursor: page.NextCursor, EOF: page.EOF}
+	return projectSessionPage(p.id, ref, page), nil
+}
+
+func projectSessionPage(provider string, ref agentport.SessionRef, page agentops.SessionPage) agentport.SessionPage {
+	out := agentport.SessionPage{Provider: provider, Session: ref, NextCursor: page.NextCursor, EOF: page.EOF}
 	var sourceSeq int64
 	var sourceIndex int
 	for _, e := range page.Entries {
@@ -254,7 +258,7 @@ func (p *Provider) ReadSession(ctx context.Context, ref agentport.SessionRef, cu
 		}
 		sourceIndex++
 	}
-	return out, nil
+	return out
 }
 
 var _ agentport.Provider = (*Provider)(nil)

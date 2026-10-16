@@ -5,6 +5,31 @@ This directory is the source of truth for the `codebridged` ↔ `CodeBridge.app`
 Swift bindings are hand-written against these files; the schema is never generated from Go or
 Swift structs.
 
+`runtime.command run_history` is a read-only signed-App command, still requiring the
+negotiated runtime capability and live signature verification on every request.
+Arguments are exactly `{run_id, cursor?, limit?}`; limit defaults to 20 and is
+1–50 consumed native records. Paths, providers and native IDs are never accepted.
+The daemon resolves the durable Run/ProviderSession/Session/Project binding and
+checks every linked Run before and after reading. Archived Sessions are readable.
+No provider execution, discovery, health probe, grants or transcript persistence
+are involved; this adds no MCP tool or native-store schema.
+
+The `runHistoryDetail` projection is always `scope=provider_session` and
+`coverage=partial`: continuation Runs can share it, and native records may be
+filtered or trimmed. Each field is redacted before an 8KiB display bound; pages
+contain at most 200 rows and 480KiB serialized detail. `truncated` discloses
+redaction/bounding; source cursors advance over omitted rows. Treat every field as
+untrusted plain text. `at=""` means no timestamp. `unavailable` has a bounded reason
+code, no entries/cursor and `source_eof=false`; it is not a complete empty history.
+Missing bindings, missing sources, unsupported readers and unsafe sources remain
+distinct. HMAC cursors bind the Run, Store installation, full durable binding,
+source revision and position to this daemon instance. Invalid/replayed cursors,
+changed bindings and source revisions return typed `runtime_history_*` errors:
+refresh explicitly rather than appending to old rows. Native sources remain
+mutable by the same UID; revision checks detect observed changes, not malicious
+same-UID tampering outside the daemon trust boundary.
+
+
 ## 1. Transport
 
 - Unix domain socket in a `0700` per-user directory.

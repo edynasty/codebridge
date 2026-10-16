@@ -142,6 +142,17 @@ public struct RuntimeReadClient {
         return page
     }
 
+    public func history(runID: String, cursor: String? = nil, limit: Int = 20) throws -> RuntimeHistoryPage {
+        guard !runID.isEmpty, (1...50).contains(limit), (cursor?.utf8.count ?? 0) <= 8192 else {
+            throw RuntimeReadError.incompatible("invalid native history request")
+        }
+        var args: [String: JSONValue] = ["run_id": .string(runID), "limit": .int(limit)]
+        if let cursor, !cursor.isEmpty { args["cursor"] = .string(cursor) }
+        let page: RuntimeHistoryPage = try read("run_history", args: args)
+        try page.validate(runID: runID, cursor: cursor)
+        return page
+    }
+
     private func read<T: Decodable>(_ command: String, args: [String: JSONValue]) throws -> T {
         let client = HostIPCClient(configuration: .init(socketPath: socketPath, role: HostIPCRole.app,
                                                        capabilities: ["host", "runtime"], timeout: 5))

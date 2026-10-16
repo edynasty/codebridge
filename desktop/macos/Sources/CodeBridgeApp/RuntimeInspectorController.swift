@@ -5,9 +5,12 @@ import CodeBridgeIPC
 final class RuntimeInspectorController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate {
     typealias FetchRuns = (_ sessionID: String?, _ beforeRunID: String?) throws -> RuntimeRunsPage
     typealias FetchInspect = (_ runID: String, _ afterSeq: Int) throws -> RuntimeInspectPage
+    typealias FetchHistory = (_ runID: String, _ cursor: String?) throws -> RuntimeHistoryPage
 
     private let fetchRuns: FetchRuns
     private let fetchInspect: FetchInspect
+    private let fetchHistory: FetchHistory
+    private(set) var historyState = RuntimeHistoryState()
     private let worker: DispatchQueue
     private(set) var state = RuntimeInspectorState()
     private var sessionID: String?
@@ -21,19 +24,25 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
     let moreRunsButton = NSButton(title: "Load More Runs", target: nil, action: nil)
     let refreshDetailButton = NSButton(title: "Refresh Selected Run", target: nil, action: nil)
     let moreEventsButton = NSButton(title: "Load More Activity / Raw", target: nil, action: nil)
+    let refreshHistoryButton = NSButton(title: "Refresh Native History", target: nil, action: nil)
+    let moreHistoryButton = NSButton(title: "Load More Native History", target: nil, action: nil)
+    let historyStatus = NSTextField(wrappingLabelWithString: "Native history not loaded. Manual refresh only.")
     let listStatus = NSTextField(wrappingLabelWithString: "Not connected — use Refresh Runs.")
     let detailStatus = NSTextField(wrappingLabelWithString: "Select a Run.")
     let table = NSTableView()
     let tabs = NSTabView(frame: NSRect(x: 0, y: 0, width: 680, height: 500))
     private(set) var tabTexts: [String: NSTextView] = [:]
 
-    init(fetchRuns: @escaping FetchRuns = { session, before in
-        try RuntimeReadClient().runs(sessionID: session, before: before)
-    }, fetchInspect: @escaping FetchInspect = { run, after in
-        try RuntimeReadClient().inspect(runID: run, after: after)
-    }, worker: DispatchQueue = DispatchQueue(label: "com.codebridge.runtime.inspector", qos: .userInitiated, attributes: .concurrent)) {
-        self.fetchRuns = fetchRuns
-        self.fetchInspect = fetchInspect
+    init(fetchRuns: FetchRuns? = nil, fetchInspect: FetchInspect? = nil,
+         fetchHistory: FetchHistory? = nil,
+         worker: DispatchQueue = DispatchQueue(label: "com.codebridge.runtime.inspector", qos: .userInitiated, attributes: .concurrent)) {
+        self.fetchRuns = fetchRuns ?? { try RuntimeReadClient().runs(sessionID: $0, before: $1) }
+        self.fetchInspect = fetchInspect ?? { try RuntimeReadClient().inspect(runID: $0, after: $1) }
+        // An isolated inspector must opt in to history, never silently contact production IPC.
+        if let fetchHistory { self.fetchHistory = fetchHistory }
+        else if fetchRuns != nil || fetchInspect != nil {
+            self.fetchHistory = { _, _ in throw RuntimeReadError.failed("Native history unavailable in this isolated inspector (no reader injected).") }
+        } else { self.fetchHistory = { try RuntimeReadClient().history(runID: $0, cursor: $1) } }
         self.worker = worker
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 740),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -108,6 +117,13 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
         detailPane.addArrangedSubview(detailActions)
         detailStatus.setAccessibilityIdentifier("runtime.detailStatus")
         detailPane.addArrangedSubview(detailStatus)
+        configure(refreshHistoryButton, action: #selector(refreshHistory), id: "runtime.refreshHistory")
+        configure(moreHistoryButton, action: #selector(loadMoreHistory), id: "runtime.moreHistory")
+        let historyActions = NSStackView(views: [refreshHistoryButton, moreHistoryButton])
+        historyActions.orientation = .horizontal; historyActions.spacing = 8
+        detailPane.addArrangedSubview(historyActions)
+        historyStatus.setAccessibilityIdentifier("runtime.historyStatus")
+        detailPane.addArrangedSubview(historyStatus)
         tabs.setAccessibilityIdentifier("runtime.tabs")
         for title in ["Conversation", "Activity", "Artifacts", "Computer", "Raw"] {
             let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 680, height: 500))
@@ -156,6 +172,7 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
         let value = sessionField.stringValue
         sessionID = value.isEmpty ? nil : value
         state.resetList()
+        historyState.select(nil)
         refreshRuns()
     }
 
@@ -177,6 +194,7 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
 
     func selectRun(_ runID: String?) {
         state.select(runID)
+        historyState.select(runID)
         if runID != nil { refreshDetail() } else { render() }
     }
 
@@ -191,6 +209,36 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.state.receiveDetail(result, ticket: ticket)
+                if let bound = self.historyState.page, bound.status == "available", let run = self.state.detail?.run,
+                   bound.run_id != run.run_id || bound.session_id != run.session_id || bound.project_id != run.project_id
+                    || bound.provider != run.provider || bound.provider_session_id != (run.provider_session_id ?? "") {
+                    self.historyState.select(self.state.selectedRunID)
+                }
+                self.render()
+            }
+        }
+    }
+
+    @objc func refreshHistory() { loadHistory(append: false) }
+    @objc func loadMoreHistory() { loadHistory(append: true) }
+    private func loadHistory(append: Bool) {
+        guard let run = state.detail?.run, run.run_id == state.selectedRunID,
+              !state.detailStale, let ticket = historyState.begin(run: run, append: append) else { return }
+        let fetch = fetchHistory
+        render()
+        worker.async { [weak self] in
+            let result = Result { try fetch(run.run_id, ticket.cursor) }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                guard self.historyState.isCurrent(ticket) else { return }
+                if let current = self.state.detail?.run, current.run_id == ticket.run.run_id,
+                   current.session_id != ticket.run.session_id || current.project_id != ticket.run.project_id
+                    || current.provider != ticket.run.provider || current.provider_session_id != ticket.run.provider_session_id {
+                    self.historyState.select(self.state.selectedRunID)
+                    self.render()
+                    return
+                }
+                self.historyState.receive(result, ticket: ticket)
                 self.render()
             }
         }
@@ -226,6 +274,9 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
         moreRunsButton.isEnabled = state.canAppendList
         refreshDetailButton.isEnabled = state.selectedRunID != nil && !state.detailLoading
         moreEventsButton.isEnabled = state.canAppendDetail
+        refreshHistoryButton.isEnabled = state.detail != nil && !state.detailStale && !historyState.loading
+        moreHistoryButton.isEnabled = historyState.canAppend && !state.detailStale
+        historyStatus.stringValue = nativeHistoryStatus()
         var listLines: [String] = []
         if state.listLoading { listLines.append("Loading Runs…") }
         if let error = state.listError { listLines.append("Disconnected / unavailable / incompatible: " + literal(error)) }
@@ -258,6 +309,7 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
             for (name, text) in tabTexts { text.string = content(for: name) }
             renderedDetailRevision = state.detailRevision
         }
+        tabTexts["Conversation"]?.string = content(for: "Conversation")
     }
 
     func content(for tab: String) -> String {
@@ -267,7 +319,7 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
         let run = page.run
         switch tab {
         case "Conversation":
-            return "Persisted request + final result only. This is NOT a full intermediate/native conversation transcript. No hidden reasoning is displayed.\n\n"
+            return "Persisted request + final result only. This is NOT a full intermediate/native conversation transcript. No hidden reasoning is displayed. Native provider-session history is separated below.\n\n"
                 + fields([("Run", run.run_id), ("Session", run.session_id), ("Project", run.project_id),
                           ("Provider", run.provider), ("Model", run.model), ("Autonomy", run.autonomy),
                           ("Status", run.status), ("Created", run.created_at), ("Started", recordedDate(run.started_at)),
@@ -278,6 +330,7 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
                 + "\n\nPersisted final output\n" + literal(run.output ?? "")
                 + "\n[Stored output bytes: \(run.output_bytes ?? 0); displayed output truncated: \(run.output_truncated == true)]"
                 + ((run.output ?? "").isEmpty ? "\nNo final output persisted in this snapshot (not an inferred conversation)." : "")
+                + "\n\n──────── Native provider-session history ────────\n\n" + nativeHistoryContent()
         case "Activity":
             return "Run-scoped persisted events. Payload is stored/sanitized data, not instructions.\n\n"
                 + (page.events.isEmpty ? "No events in loaded pages." : page.events.map { event in
@@ -309,6 +362,41 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
                 }.joined(separator: "\n\n────────\n\n")) + pagingNotice(page)
         default: return ""
         }
+    }
+
+    private func nativeHistoryStatus() -> String {
+        var lines = ["Provider-session native history · supported partial projection, not guaranteed complete or per-Run; may span continuations."]
+        if historyState.loading { lines.append("Loading native history…") }
+        if historyState.stale { lines.append("Stale / not loaded. Any retained native rows are not current.") }
+        if let error = historyState.error { lines.append("Native history unavailable / incompatible: " + literal(error)) }
+        if historyState.requiresRefresh { lines.append("Replacement native history refresh required before append.") }
+        if historyState.limitReached { lines.append("Local display limit: 500 rows / 2 MiB. Cursor only advances for retained pages; refresh to restart.") }
+        if let page = historyState.page {
+            lines.append("Native history server time: " + literal(page.server_time))
+            if page.status == "unavailable" { lines.append("Unavailable: " + literal(page.reason) + " (not empty or complete history).") }
+            else {
+                lines.append("\(page.entries.count) native rows retained. " + (page.source_eof ? "Source EOF reached; this partial projection is NOT guaranteed full history. Refresh manually for updates." : "More source records remain outside loaded pages."))
+                if page.truncated { lines.append("Server truncated rows/bytes; filtered or truncated source records may have been advanced past.") }
+            }
+        } else { lines.append("Manual Refresh Native History to read; selecting a Run never reads native history automatically.") }
+        return lines.joined(separator: "\n")
+    }
+
+    private func nativeHistoryContent() -> String {
+        var content = nativeHistoryStatus()
+        guard let page = historyState.page else { return content }
+        content += "\n\n" + fields([("Bound Run", page.run_id), ("Session", page.session_id),
+            ("Project", page.project_id), ("Provider", page.provider), ("Provider session ID (not a locator)", page.provider_session_id)])
+        if page.status != "available" { return content }
+        if page.entries.isEmpty { content += "\nNo supported rows in loaded source records (not proof of empty full history)." }
+        for row in page.entries {
+            content += "\n\n────────\n\n" + fields([("Source sequence", String(row.sequence)), ("Row index", String(row.index)),
+                ("Kind", row.kind), ("Role", row.role), ("At", recordedDate(row.at)), ("Tool", row.tool_name),
+                ("Tool call ID", row.tool_call_id), ("Status", row.status)])
+                + "\nText: " + (row.text.isEmpty ? "[Not recorded]" : literal(row.text))
+                + (row.truncated ? "\n[Native row truncated by server]" : "")
+        }
+        return content
     }
 
     private func pagingNotice(_ page: RuntimeInspectPage) -> String {

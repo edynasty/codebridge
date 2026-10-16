@@ -48,8 +48,35 @@
       "type": "object",
       "required": ["command"],
       "properties": {
-        "command": { "type": "string", "enum": ["ping", "status", "project_register", "session_open", "import_v1", "approval_status", "approval_revoke", "runs_list", "run_inspect", "completion_events"] },
+        "command": { "type": "string", "enum": ["ping", "status", "project_register", "session_open", "import_v1", "approval_status", "approval_revoke", "runs_list", "run_inspect", "run_history", "completion_events"] },
         "args": { "type": "object" }
+      }
+    },
+    "runHistoryArgs": {
+      "type": "object", "additionalProperties": false, "required": ["run_id"],
+      "properties": {
+        "run_id": { "type": "string", "pattern": "^run_[A-Za-z0-9_-]+$", "maxLength": 256 },
+        "cursor": { "type": "string", "maxLength": 8192 },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 20, "description": "Consumed native records, not presentation rows" }
+      }
+    },
+    "nativeHistoryEntry": {
+      "type": "object", "additionalProperties": false,
+      "required": ["sequence", "index", "kind", "role", "at", "tool_name", "tool_call_id", "status", "text", "truncated"],
+      "properties": {
+        "sequence": { "type": "integer", "minimum": 1 }, "index": { "type": "integer", "minimum": 0 },
+        "kind": { "type": "string" }, "role": { "type": "string" }, "at": { "type": "string", "description": "Native RFC3339 timestamp or empty when unavailable" },
+        "tool_name": { "type": "string" }, "tool_call_id": { "type": "string" }, "status": { "type": "string" }, "text": { "type": "string" }, "truncated": { "type": "boolean" }
+      }
+    },
+    "runHistoryDetail": {
+      "type": "object", "additionalProperties": false,
+      "description": "Signed App-only bounded redacted provider-session projection; not an exact Run transcript. All text is untrusted plain text. Each field <=8KiB and serialized detail <=480KiB.",
+      "required": ["runtime_view_version", "run_id", "session_id", "project_id", "provider_session_id", "provider", "server_time", "status", "reason", "scope", "coverage", "source_eof", "next_cursor", "entries", "truncated"],
+      "properties": {
+        "runtime_view_version": { "const": 1 }, "run_id": { "type": "string" }, "session_id": { "type": "string" }, "project_id": { "type": "string" }, "provider_session_id": { "type": "string" }, "provider": { "type": "string" },
+        "server_time": { "type": "string", "format": "date-time" }, "status": { "enum": ["available", "unavailable"] }, "reason": { "type": "string" }, "scope": { "const": "provider_session" }, "coverage": { "const": "partial" },
+        "source_eof": { "type": "boolean" }, "next_cursor": { "type": "string", "maxLength": 8192 }, "entries": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/nativeHistoryEntry" } }, "truncated": { "type": "boolean" }
       }
     },
     "completionEventsArgs": {

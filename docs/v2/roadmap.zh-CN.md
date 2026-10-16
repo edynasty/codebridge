@@ -2,7 +2,7 @@
 
 当前执行状态（2026-10-16）：生产 A/B、C-core 工程及生产 PASS，D-R 五文件可逆退役 PASS。C-widget 为 **BLOCKED**，真实宿主测试仅在用户明确准备好后恢复（[试验收口](evidence/phase3-C-widget-ChatGPT-trial-20261016.md)）；这不是项目级冻结。Phase 3 后端交付以 [Run Core 验收](evidence/phase3-run-core-result.md)为据同步下方历史未勾选项，不重跑已通过验收。P20 真实浏览器资格、Phase 2 媒体及真实人类授权保留独立门槛。源码推进不构成生产部署批准。
 
-自主源码进展：[原生只读检查器 + CI-001/003](evidence/phase3-runtime-inspector-20261016.md) PASS；[CI-002/源码安全补丁](evidence/phase3-security-gates-20261016.md)已实现，可达 advisory 19→0、Secret scan 反证 PASS，但一条 Darwin ACL API 告警与远程 CI 强制门槛仍 OPEN。没有部署候选，也没有将完整原生历史/完成投递冒充关闭。
+自主源码进展：[原生只读检查器 + CI-001/003](evidence/phase3-runtime-inspector-20261016.md)、[完成通知/客户端 Follow-up](evidence/phase3-runtime-delivery-20261016.md)和[可信原生历史读取/展示](evidence/phase3-native-history-20261016.md)均已源码/隔离工程 PASS，未部署、未冒充真实宿主验收。[CI-002/源码安全补丁](evidence/phase3-security-gates-20261016.md)可达 advisory 19→0、精确 Secret scan 反证 PASS；Darwin ACL API 迁移与远程 CI 强制门槛仍 OPEN。原生 source EOF 不代表完整对话覆盖。
 
 下方长状态段是 2026-10-04 历史 checkpoint，不代表上方当前生产状态。
 
@@ -231,8 +231,8 @@ Phase 1 退出评审：对照第一方 ChatGPT Computer Use 重新检查定位�
 - [ ] 浏览器 executor 切片（[P20](reviews/2026-10-05-fast-execution-architecture.zh-CN.md)，DRAFT）：ModelPolicy 的 role 表（role → provider / model / autonomy）与 Run 启动时应用的 role grant 上限；标准 `browser_executor` role —— 有界浏览器子任务、调用方指名的 (profile, site) grant 与凭证 grant、无记忆、wall-clock 上限；默认绑定 DeepSeek v4.1 Flash、thinking off（配置）；在 B15.5 形态上分别使用与不使用它进行 benchmark。只依赖 Phase 1.6 与上面的 run 核心 —— 不依赖 Phase 2 或 Phase 4 的 run 树 —— 因此可以在 Phase 2 完成之前落地。
 - [x] 完成投递源码与隔离工程验收：签名 App 完成收件箱/游标重放/可选已授权 OS 通知；可见 Widget 有界 `events_wait` + 单次 Follow-up。未部署；真实 ChatGPT 宿主/Follow-up 与 OS banner 实显分别保留外部门槛，不因此关闭 C-widget（[证据](evidence/phase3-runtime-delivery-20261016.md)）。
 - [x] CodeBridge.app 只读 Runtime 检查器：Conversation（持久化请求/最终结果）、Activity、Artifacts 元数据、Computer 元数据和保留的脱敏 Raw 元数据；仅签名 App IPC 与隔离真实原生 UI PASS（[证据](evidence/phase3-runtime-inspector-20261016.md)）。源码已实现，未部署生产。
-- [ ] 持久化请求/最终结果以外的完整原生中间对话历史；不包含隐藏推理。
-  - [x] 原生中间对话数据合同与三 Provider adapter 投影：role/time/tool status/correlation、原生 sequence/index、分页与隐藏推理排除；不新增 Runtime transcript、远程历史端点或冒充完整 UI。完整历史 UI 项继续 OPEN（[合同](provider-contracts.md#native-intermediate-conversation-presentation)）。
+- [x] 可信原生中间历史读取与 Inspector 展示：签名 App Run-bound 查询、ProviderSession 投影、原生 role/time/tool correlation/status、有界 revision-fenced 分页，明确 partial/unavailable/stale。OMP/Codex/OpenCode 源码及隔离签名 IPC/AppKit PASS，未部署（[证据](evidence/phase3-native-history-20261016.md)）；不保证全部原生记录或精确单 Run transcript，排除隐藏推理。
+  - [x] 上轮原生数据合同/adapter 投影已由可信只读 reader/UI 接入，不新增 Runtime transcript store 或远程历史端点（[合同](provider-contracts.md#native-intermediate-conversation-presentation)）。
 - [x] 本机 Raw 事件保留上限（7天、4096条、16 MiB；不保存隐藏推理）。
 - [x] 一次性只读导入 V1 的 `runs.db`，不导入权限和进程所有权。
 - [x] 评估 Codex `app-server` 审批路由（D7）；评估完成，在证明权限语义前明确不支持映射。

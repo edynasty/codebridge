@@ -85,6 +85,7 @@ type codexResponseItem struct {
 	Type      string             `json:"type"`
 	ID        string             `json:"id"`
 	Role      string             `json:"role"`
+	Channel   string             `json:"channel"`
 	Name      string             `json:"name"`
 	CallID    string             `json:"call_id"`
 	Input     string             `json:"input"`
@@ -659,6 +660,13 @@ func normalizeCodexResponseItem(item codexResponseItem, seq int64, at time.Time)
 	case "message":
 		if item.Role != "user" && item.Role != "assistant" {
 			return nil
+		}
+		if item.Role == "assistant" {
+			switch item.Channel {
+			case "", "final", "commentary":
+			default:
+				return nil
+			}
 		}
 		text := strings.Join(codexContentTexts(item.Content), "\n")
 		if strings.TrimSpace(text) == "" {

@@ -58,6 +58,7 @@ type Daemon struct {
 	browser *browserBroker
 	// runtimeWatch grants bounded UI-only journal replay; tokens never enter model output.
 	runtimeWatch   runtimeWatchGate
+	nativeHistory  nativeHistoryGate
 	agentAdmission sync.Mutex
 	delegateMu     sync.Mutex
 	delegates      map[string]*browserDelegateLease

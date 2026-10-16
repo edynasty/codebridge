@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -190,6 +191,10 @@ func (a *OpenCodeSessionAdapter) Read(ctx context.Context, ref HarnessSessionRef
 		return SessionPage{}, err
 	}
 	defer db.Close()
+	return a.readWithDB(ctx, db, ref, req)
+}
+
+func (a *OpenCodeSessionAdapter) readWithDB(ctx context.Context, db *sql.DB, ref HarnessSessionRef, req SessionReadRequest) (SessionPage, error) {
 	srow, err := queryOpenCodeSession(ctx, db, ref.ID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -209,8 +214,10 @@ func (a *OpenCodeSessionAdapter) Read(ctx context.Context, ref HarnessSessionRef
 		offset = 0
 	}
 	rows, err := db.QueryContext(ctx, `
-SELECT p.id,p.message_id,p.time_created,p.data,m.data
-FROM part p JOIN message m ON m.id=p.message_id
+SELECT p.id,p.message_id,p.time_created,
+CASE WHEN length(CAST(p.data AS BLOB))<=8388608 THEN p.data ELSE NULL END,
+CASE WHEN length(CAST(m.data AS BLOB))<=8388608 THEN m.data ELSE NULL END
+FROM part p JOIN message m ON m.id=p.message_id AND m.session_id=p.session_id
 WHERE p.session_id=?
 ORDER BY p.time_created ASC,p.id ASC
 LIMIT ? OFFSET ?`, ref.ID, limit+1, offset)
@@ -284,7 +291,8 @@ func (a *OpenCodeSessionAdapter) openReadOnly(ctx context.Context) (*sql.DB, err
 	if _, err := os.Stat(a.dbPath); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", a.dbPath+"?_pragma=busy_timeout(5000)")
+	uri := (&url.URL{Scheme: "file", Path: a.dbPath}).String()
+	db, err := sql.Open("sqlite", uri+"?mode=ro&_pragma=busy_timeout(5000)&_pragma=query_only(1)")
 	if err != nil {
 		return nil, err
 	}

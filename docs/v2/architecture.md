@@ -447,6 +447,8 @@ The remote completion client reuses the existing versioned approval resource (ne
 
 Provider-native intermediate presentation metadata is defined in [Provider contracts §5](provider-contracts.md#native-intermediate-conversation-presentation); it does not turn Journal metadata into a conversation archive. Source verification and limits: [delivery evidence](evidence/phase3-runtime-delivery-20261016.md).
 
+**Native history reader (source/isolated verification, 2026-10-16):** the normal App's existing Runtime Inspector Conversation tab separates persisted Run request/final result from manually loaded provider-native intermediate history. The only new entry is signed-App `runtime.command run_history`; no remote MCP/history endpoint, transcript store or execution path is added. Run/ProviderSession/Session/Project and all linked Runs must agree before any source read and remain unchanged afterward. Opaque daemon-scoped HMAC cursors bind Store install identity, full durable binding, revision and native position; native IDs/locators never leave the server. Source change invalidates pagination instead of silently reordering it. Available content is always labelled a supported **partial provider-session projection**, possibly spanning continuation Runs; source EOF never proves complete conversation history. Missing/native-unsupported/corrupt sources are not replaced by inferred content or Journal bodies. See [reader contract](provider-contracts.md#native-intermediate-conversation-presentation) and [signed read-only evidence](evidence/phase3-native-history-20261016.md). Production and C-widget gates are unchanged.
+
 
 ## 11. Computer
 

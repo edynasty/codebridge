@@ -66,6 +66,16 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 	out := runtimeCommandOutput{Command: in.Command, OK: true}
 	var err error
 	switch in.Command {
+	case "run_history":
+		args, perr := nativeHistoryParams(in.Args)
+		if perr != nil {
+			return nil, perr
+		}
+		detail, perr := d.runNativeHistory(ctx, args)
+		if perr != nil {
+			return nil, perr
+		}
+		out.Detail = detail
 	case "completion_events":
 		args, perr := completionArgs(in.Args)
 		if perr != nil {
