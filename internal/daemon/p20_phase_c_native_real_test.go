@@ -1,0 +1,346 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/edynasty/codebridge/internal/agentport"
+	"github.com/edynasty/codebridge/internal/agentprovider"
+	"github.com/edynasty/codebridge/internal/runtime"
+)
+
+// This is an explicitly authorized native-inference qualification, not a mock
+// provider smoke. The operator must independently bound the upstream relay's
+// request count, request/response bytes and spend before enabling this gate.
+func TestP20PhaseCNativeRealBrowser(t *testing.T) {
+	if os.Getenv("CODEBRIDGE_RUN_P20_NATIVE") != "1" {
+		t.Skip("requires explicit isolated native inference opt-in")
+	}
+	if os.Getenv("CODEBRIDGE_PHASE_C_NO_KEYCHAIN_TEST_MODE") != "1" {
+		t.Fatal("explicit no-Keychain mode required")
+	}
+	binary, evidence := os.Getenv("CODEBRIDGE_PHASE_C_BINARY"), os.Getenv("CODEBRIDGE_PHASE_C_EVIDENCE")
+	source, executable, shim := os.Getenv("P20_NATIVE_SOURCE"), os.Getenv("P20_NATIVE_EXECUTABLE"), os.Getenv("P20_NATIVE_SHIM")
+	for _, path := range []string{binary, evidence, source, executable, shim} {
+		if !filepath.IsAbs(path) {
+			t.Fatal("absolute isolated browser, evidence, native source, executable and shim paths required")
+		}
+	}
+	if err := os.MkdirAll(evidence, 0700); err != nil {
+		t.Fatal("private evidence directory unavailable")
+	}
+	metrics, err := os.MkdirTemp(evidence, "native-metrics-")
+	if err != nil {
+		t.Fatal("private native metrics directory unavailable")
+	}
+	var posts, processed atomic.Int64
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if r.URL.Path == "/commit" {
+			if r.Method != http.MethodPost {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			posts.Add(1)
+			processed.Add(1)
+			fmt.Fprint(w, "<!doctype html><title>P20_NATIVE_TASK_COMPLETE</title><p>P20_NATIVE_TASK_COMPLETE</p>")
+			return
+		}
+		if r.URL.Path != "/" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		fmt.Fprint(w, `<!doctype html><title>Native isolated task</title><form method="POST" action="/commit"><button type="submit">Commit task</button></form>`)
+	}))
+	t.Cleanup(site.Close)
+	deny := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }))
+	t.Cleanup(deny.Close)
+	target, err := url.Parse(site.URL)
+	if err != nil {
+		t.Fatal("invalid local oracle address")
+	}
+	baseline, store, _, in := projectDaemonFixture(t)
+	provider := agentprovider.NewOMP(agentprovider.Config{Executable: executable, StateDir: source, BrowserEvidenceDir: metrics})
+	raw, err := NewAgentRuntime(store, map[string]agentport.Provider{"omp": provider}, 1)
+	if err != nil {
+		t.Fatal("native runtime construction failed")
+	}
+	agents := raw.(*agentRuntimeAdapter)
+	cfg := baseline.cfg
+	cfg.Agents = agents
+	cfg.BrowserBinary, cfg.BrowserTeamID, cfg.BrowserIdentifier = binary, "HXAV5ALQQG", "com.codebridge.chromium"
+	cfg.BrowserProduct, cfg.BrowserProtocol = "Chrome", "1.3"
+	cfg.BrowserMinBuild, cfg.BrowserMaxBuild = "154.0.8037.92", "154.0.8037.92"
+	cfg.BrowserOSCryptMode, cfg.BrowserPolicy = "mock_keychain", BrowserPolicyAllow
+	cfg.Secrets = newMemorySecretStore()
+	cfg.ModelPolicy.BrowserExecutor = BrowserExecutorPolicy{Enabled: true, ShimExecutable: shim, Provider: "omp", Model: "local/step-3.7-flash", Thinking: "low", MaxWallSeconds: 120}
+	d, err := New(cfg, nil)
+	if err != nil {
+		_ = agents.Close()
+		t.Fatal("native daemon construction failed")
+	}
+	var runID, browserID, profilePath string
+	var cleanupOnce sync.Once
+	cleanupOK := true
+	const grantID = "gr_p20_native_browse"
+	cleanup := func() {
+		cleanupOnce.Do(func() {
+			if runID != "" {
+				if err := agents.Cancel(runID); err != nil {
+					cleanupOK = false
+				}
+			}
+			// Stop Run-owned native execution and callback before Browser teardown.
+			if err := agents.Close(); err != nil {
+				cleanupOK = false
+			}
+			if browserID != "" {
+				stopCtx, stopCancel := context.WithTimeout(context.Background(), 30*time.Second)
+				if _, cerr := d.stopBrowser(stopCtx, browserID, in.SessionID); cerr != nil {
+					cleanupOK = false
+				}
+				stopCancel()
+			}
+			d.shutdownBrowser(context.Background())
+			if err := store.store.Update(func(tx *runtime.Tx) error {
+				g, err := tx.GetGrant(grantID)
+				if err == runtime.ErrNotFound {
+					return nil
+				}
+				if err != nil {
+					return err
+				}
+				g.RevokedAt = time.Now()
+				return tx.PutGrant(*g)
+			}); err != nil {
+				cleanupOK = false
+			}
+			active, err := store.store.ActiveRuns()
+			if err != nil || len(active) != 0 {
+				cleanupOK = false
+			}
+			if profilePath != "" {
+				if _, err := os.Stat(profilePath); !os.IsNotExist(err) {
+					cleanupOK = false
+				}
+			}
+		})
+	}
+	passed := false
+	facts := map[string]any{"qualification": "native-omp-real-signed-chromium-local-http-oracle", "model": "local/step-3.7-flash", "thinking": "low", "secret_backend": "synthetic-memory-unused", "oscrypt": "mock_keychain", "os_network_sandbox": false, "independent_keychain_trace": false}
+	facts["independent_dom_marker"] = "unknown"
+	t.Cleanup(func() {
+		cleanup()
+		facts["passed"], facts["cleanup_complete"] = passed && !t.Failed(), cleanupOK
+		facts["independent_local_posts"], facts["oracle_processed_posts"] = posts.Load(), processed.Load()
+		name := "p20-phase-c-native-failure.json"
+		if passed && !t.Failed() && cleanupOK {
+			name = "p20-phase-c-native.json"
+		}
+		data, err := json.MarshalIndent(facts, "", "  ")
+		if err != nil || os.WriteFile(filepath.Join(evidence, name), append(data, '\n'), 0600) != nil {
+			t.Error("native qualification evidence write failed")
+		}
+		if !cleanupOK {
+			t.Error("native qualification resource cleanup incomplete")
+		}
+	})
+	if guard := d.computerTCCGuard(); guard == nil || !guard.Safe {
+		t.Fatal("signed launchd fixture required: passive TCC guard refused")
+	}
+	engine, ok := d.newBrowserEngine().(*cdpBrowser)
+	if !ok {
+		t.Fatal("real product CDP constructor required")
+	}
+	engine.testHostResolverRules = "MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1"
+	engine.testProxyServer, engine.testProxyBypass = deny.URL, "<-loopback>;"+target.Host
+	d.newBrowserEngineForTests = func() browserEngine { return engine }
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
+	defer cancel()
+	record, cerr := d.startBrowserSession(ctx, in.SessionID, string(CallerLocalMCP), "")
+	if cerr != nil {
+		t.Fatalf("real browser launch refused: %s/%s", cerr.Category, cerr.Reason)
+	}
+	browserID, profilePath = record.ID, browserProfileDir(cfg.DataDir, record.ProfileID)
+	canonical, err := canonicalBrowserSite(site.URL)
+	if err != nil {
+		t.Fatal("local site canonicalization failed")
+	}
+	selector, err := encodeBrowserSelector(record.ProfileID, canonical)
+	if err != nil {
+		t.Fatal("local browser selector failed")
+	}
+	projectTestGrant(t, store, grantID, verbBrowserBrowse, selector, in.SessionID, in.ProjectID, runtime.ScopeSession)
+	if _, cerr := d.navigateBrowser(ctx, record.ID, in.SessionID, site.URL+"/"); cerr != nil {
+		t.Fatal("local task navigation failed")
+	}
+	d.cfg.BrowserPolicy = BrowserPolicyAsk
+	spec := AgentStartSpec{SessionID: in.SessionID, ProjectID: in.ProjectID, Role: "browser_executor", Task: "Use browser_status to obtain the current page ID. Observe that page. Click the Commit task button exactly once. If the fresh action observation contains P20_NATIVE_TASK_COMPLETE, use it as verification; otherwise obtain a new observation and verify that marker. Then reply exactly P20_NATIVE_OK. Do not navigate, submit again, perform any other operation, use credentials, or wait for human action. Stop if any required operation is refused.", TimeoutSeconds: 120, IdempotencyKey: "p20-native-isolated", BrowserSessionID: record.ID, ProfileID: record.ProfileID, Site: canonical}
+	if err := d.prepareAgentStart(CallerLocalMCP, &spec); err != nil {
+		t.Fatal("native delegation admission refused")
+	}
+	authority, err := runtime.ParseDelegateAuthority(spec.AuthorityDescriptor)
+	if err != nil || len(authority.Grants) != 1 || authority.Grants[0].ID != grantID || len(authority.CredentialIDs) != 0 {
+		t.Fatal("native admission did not pin exact empty-credential authority")
+	}
+	run, err := agents.Start(ctx, spec)
+	if err != nil {
+		t.Fatal("native execution start failed")
+	}
+	runID = run.ID
+	terminal, err := agents.manager.Wait(ctx, run.ID)
+	// Collect independently before any acceptance assertion can abort the test.
+	// Missing ownership/capture is unavailable, not evidence of an absent marker.
+	d.browser.mu.Lock()
+	open := d.browser.engines[record.ID]
+	d.browser.mu.Unlock()
+	markerState := "unavailable"
+	if open != nil {
+		oracleCtx, oracleCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		oracleObservation, oracleErr := d.observeBrowser(oracleCtx, record.ID, in.SessionID, open.pageID, observationScope{Kind: "page"}, 0, 0)
+		oracleCancel()
+		if oracleErr == nil && oracleObservation != nil {
+			markerState = "absent"
+			if p20NativeMarkerPresent(oracleObservation) {
+				markerState = "present"
+			}
+		}
+	}
+	facts["independent_dom_marker"] = markerState
+	facts["run_status"] = terminal.Status
+	facts["run_error_category"] = terminal.ErrorCategory
+	facts["provider_session_bound"] = terminal.ProviderSessionID != ""
+	if err != nil || terminal.Status != runtime.RunCompleted || strings.TrimSpace(terminal.Result.Output) != "P20_NATIVE_OK" || terminal.ProviderSessionID == "" {
+		t.Fatal("native execution did not produce required completed output and session binding")
+	}
+	ps, err := store.store.GetProviderSession(terminal.ProviderSessionID)
+	if err != nil || ps.Provider != "omp" || ps.NativeID == "" {
+		t.Fatal("native provider session binding missing")
+	}
+	if posts.Load() != 1 || processed.Load() != 1 {
+		t.Fatal("independent POST oracle requires exactly one processed commit")
+	}
+	if terminal.AuthorityDescriptor != spec.AuthorityDescriptor || !terminal.Deadline.Equal(spec.Deadline) {
+		t.Fatal("native execution changed pinned authority or deadline")
+	}
+	replay := spec
+	if err := d.prepareAgentStart(CallerLocalMCP, &replay); err != nil {
+		t.Fatal("terminal replay lookup failed")
+	}
+	prior, err := agents.Start(ctx, replay)
+	if err != nil || prior.ID != run.ID || replay.AuthorityDescriptor != spec.AuthorityDescriptor || !replay.Deadline.Equal(spec.Deadline) || posts.Load() != 1 {
+		t.Fatal("idempotent replay changed execution or immutable authority")
+	}
+	inspected, err := store.store.InspectRun(ctx, runtime.RunInspectArgs{RunID: run.ID, Limit: 100}, func(s string) string { return s })
+	if err != nil || inspected.DelegatedAuthority == nil || inspected.DelegatedAuthority.State != "inactive" || inspected.DelegatedAuthority.Grant == nil || inspected.DelegatedAuthority.Grant.ID != grantID {
+		t.Fatal("terminal Inspector authority projection invalid")
+	}
+	if d.delegateForBrowser(record.ID) != nil {
+		t.Fatal("terminal native callback lease remained live")
+	}
+	events, err := store.store.EventsForStream(runtime.StreamRun(run.ID), 0, 0)
+	if err != nil {
+		t.Fatal("native run journal unavailable")
+	}
+	calls, results := map[string]int{}, map[string]int{}
+	terminals := 0
+	for _, event := range events {
+		if event.Kind == "run.completed" {
+			terminals++
+		}
+		if event.Kind != "run.provider_event" || event.TurnRef != "" {
+			continue
+		}
+		var payload struct {
+			Kind string `json:"kind"`
+			Tool string `json:"tool"`
+		}
+		if json.Unmarshal([]byte(event.Payload), &payload) != nil {
+			t.Fatal("invalid callback journal payload")
+		}
+		if !browserOnlyTool(payload.Tool) {
+			continue
+		}
+		switch payload.Kind {
+		case "tool_call":
+			calls[payload.Tool]++
+		case "tool_result":
+			results[payload.Tool]++
+		}
+	}
+	facts["callback_calls"], facts["callback_results"], facts["matching_terminal_events"] = calls, results, terminals
+	// A stable action may return a fresh observation; transitions can withhold
+	// it, requiring another observe. Accept behavior, never a literal trace.
+	if !p20NativeCallbacksAccepted(calls, results, terminals, markerState) {
+		t.Fatal("native callback journal lacks required observation or exact single effect")
+	}
+	for tool, count := range calls {
+		if results[tool] != count || (tool != "browser_status" && tool != "browser_observe" && tool != "browser_act") {
+			t.Fatal("native callback result count or allowed operation mismatch")
+		}
+	}
+	var measured struct {
+		RequestedModel     string                                                         `json:"requestedModel"`
+		Thinking           string                                                         `json:"thinking"`
+		SimulatedModel     bool                                                           `json:"simulatedModel"`
+		WireBoundaryFailed bool                                                           `json:"wireBoundaryFailed"`
+		Requests           int                                                            `json:"requests"`
+		ReturnedModels     []string                                                       `json:"returnedModels"`
+		Callbacks          map[string]struct{ Attempted, Completed, Refused, Failed int } `json:"callbacks"`
+	}
+	metricBytes, err := os.ReadFile(filepath.Join(metrics, run.ID+".json"))
+	if err != nil || json.Unmarshal(metricBytes, &measured) != nil || measured.RequestedModel != spec.Model || measured.Thinking != "low" || measured.SimulatedModel || measured.WireBoundaryFailed || measured.Requests < 1 || measured.Requests > 5 || len(measured.ReturnedModels) != 1 || measured.ReturnedModels[0] != "step-3.7-flash" {
+		t.Fatal("native wire identity or bounded request evidence invalid")
+	}
+	for tool, count := range calls {
+		outcome := measured.Callbacks[tool]
+		if outcome.Attempted != count || outcome.Completed != count || outcome.Refused != 0 || outcome.Failed != 0 {
+			t.Fatal("required native callback did not complete successfully")
+		}
+	}
+	facts["verified_native_requests"], facts["required_callbacks_succeeded"] = measured.Requests, true
+	engine.mu.Lock()
+	process := engine.cmd
+	engine.mu.Unlock()
+	cleanup()
+	if !cleanupOK || process == nil || process.ProcessState == nil {
+		t.Fatal("native owned processes, callback, profile or grant cleanup incomplete")
+	}
+	facts["run_status"], facts["provider_session_bound"], facts["native_output_exact"] = terminal.Status, true, true
+	facts["callback_calls"], facts["callback_results"] = calls, results
+	facts["callback_turn_refs_empty"], facts["immutable_replay"], facts["inspector_inactive"] = true, true, true
+	facts["browser_process_wait_completed"], facts["residual_active_runs"], facts["owned_grant_revoked"] = true, 0, true
+	passed = true
+}
+
+func p20NativeMarkerPresent(obs *observationOutput) bool {
+	return obs != nil && (strings.Contains(obs.Title, "P20_NATIVE_TASK_COMPLETE") || strings.Contains(obs.TextExcerpt, "P20_NATIVE_TASK_COMPLETE"))
+}
+
+func p20NativeCallbacksAccepted(calls, results map[string]int, terminals int, markerState string) bool {
+	if terminals != 1 || markerState != "present" || calls["browser_status"] < 1 || calls["browser_observe"] < 1 || calls["browser_act"] != 1 {
+		return false
+	}
+	for tool, count := range calls {
+		if (tool != "browser_status" && tool != "browser_observe" && tool != "browser_act") || count != results[tool] {
+			return false
+		}
+	}
+	for tool, count := range results {
+		if count != calls[tool] {
+			return false
+		}
+	}
+	return true
+}

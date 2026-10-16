@@ -8,7 +8,7 @@
 
 发布历史：`2a6de82`隔离通过后发现缓存v2读取失败；`4f0a6c6`补齐精确v2/v3兼容，经[最终门禁](evidence/phase3-final-release-gate-20261016.md)后另获本次生产授权。原回归按源码等价证据复用，不冒充外部门槛PASS。
 
-P20-R 更新：**A+B 隔离工程 PASS**（[证据](evidence/phase3-p20-ab-implementation-20261016.md)）；**C 阶段 PARTIAL**（[自主收口证据](evidence/phase3-p20-c-completion-20261017.md)）。产品归属 callback 自动崩溃清理、审计/中断重续、真实 SIGKILL 不重放 POST 与两种 Renderer 实际运行已通过；真实原生模型仍缺精确上游/model/thinking/计费/预算授权，受控 SDK 线级证据不冒充推理。[D 就绪评估](p20-phase-d-readiness-20261017.md)完成、结论 NO-GO；未实现 D 或生产启用。C-widget/analyzer/系统 API trace 限制独立保留。
+P20-R 更新：**A+B 隔离工程 PASS；C PARTIAL；C+D 本地工程已授权**（[最新证据](evidence/phase3-p20-cd-autonomous-20261017.md)，取代[C 早期收口](evidence/phase3-p20-c-completion-20261017.md)中 D 未授权/原生授权不足的旧阻塞）。真实 StepFun `step-3.7-flash` / thinking `low` 原生 Run completed：4 次 HTTP 200、3 个 callback（status/observe/act）、服务端恰好 1 次 POST。literal trace 测试断言在独立 final DOM 检查前中止，历史运行 FAIL、final DOM unknown，不追认 PASS；断言已纠正，未付费重跑，剩余 1/5 请求不足完整重跑。callback 崩溃清理与两 Renderer 门继续 PASS，不重复列任务。**D-a synthetic-memory 身份/凭证 + controlled Provider + 真实签名 Chromium PASS**，证明既有产品能力的受控资格，不是真实 Keychain/login_keychain、真实账号或 P27。**D-b 匹配比较 NOT RUN**、无样本预算；**D-c 生产未授权**（[分轨状态](p20-phase-d-readiness-20261017.md)）。operator ModelPolicy 默认 disabled，生产未改动；C-widget 保持 BLOCKED，其他外部门独立。上文生产检查点的 P20 DRAFT 发布标签不阻塞本次已授权本地工程。
 
 下方长状态段是 2026-10-04 历史 checkpoint，不代表上方当前生产状态。
 
@@ -234,7 +234,7 @@ Phase 1 退出评审：对照第一方 ChatGPT Computer Use 重新检查定位�
 - [x] 进程身份与孤儿进程处理；当前三种 provider 明确 reattach=false（D10）。
 - [x] 按 provider 设置 autonomy 模式；`agent.start` 按 autonomy 上限授予。
 - [x] `agent_start`、`agent_status`、`agent_result`、`agent_cancel`、`runs_list`；UI-only 的 `events_wait` 后端。
-- [ ] 浏览器 executor 产品资格（P20-R）：A+B PASS；C PARTIAL。有归属 callback 自动崩溃清理与两种 Chromium Renderer 实际运行 PASS；真实原生模型→Chromium 仍因精确配置/预算授权 BLOCKED（[证据](evidence/phase3-p20-c-completion-20261017.md)）。未知/部分 metadata 保留并 fail closed，不扫删旧目录。D 凭证/性能/生产启用未授权（[就绪评估](p20-phase-d-readiness-20261017.md)）；复用普通 Run/exact BrowserSite，不引入通用角色、树预算或宣称加速，不依赖 C-widget/Phase4。
+- [ ] 浏览器 executor 产品资格（P20-R）：A+B PASS；C PARTIAL，尚缺真实原生运行独立 final DOM 门。真实 StepFun Run completed、4 次 HTTP 200、3 个 callback、恰好 1 次 POST，但测试断言在 final DOM 前中止；保留历史 FAIL，已纠正断言、未付费重跑。D-a synthetic-memory/controlled Provider + 真实签名 Chromium 对既有产品资格 PASS，不是真实 Keychain/账号/P27。D-b 无样本预算、匹配比较 NOT RUN；D-c 生产未批准。C+D 本地工程已授权，不再要求本地 D 批准（[最新证据](evidence/phase3-p20-cd-autonomous-20261017.md)、[分轨状态](p20-phase-d-readiness-20261017.md)）。复用已通过的 callback/Renderer 门，未知 metadata 保留并 fail closed。operator ModelPolicy 默认 disabled、生产不变；不引入通用角色、树预算或宣称加速。C-widget 保持 BLOCKED，Phase4 独立。
 - [x] 完成投递工程PASS并随`4f0a6c6`部署，实际生产空收件箱通过；retention/cursor replay保留隔离证据。真实ChatGPT events_wait/Follow-up与OS banner仍独立OPEN（[工程](evidence/phase3-runtime-delivery-20261016.md)、[生产](evidence/phase3-integrated-production-20261016.md)）。
 - [x] 只读Runtime检查器：签名App IPC/隔离UI PASS；随`4f0a6c6`部署，真实生产菜单及成功空Run快照通过。Conversation/Activity/Artifacts/Computer/Raw均为本机持久化数据检查，不执行能力（[工程](evidence/phase3-runtime-inspector-20261016.md)）。
 - [x] 可信原生历史已部署、实际Inspector控件可达；生产无Run，有数据的OMP/Codex/OpenCode分页仍依据隔离签名IPC/AppKit证据，不伪造生产历史。ProviderSession投影有界、revision-fenced，明确partial/unavailable/stale，不保证完整或精确单Run，排除隐藏推理（[证据](evidence/phase3-native-history-20261016.md)）。

@@ -297,3 +297,122 @@ func TestP20EnabledRoleRequiresExplicitCompleteOperatorBinding(t *testing.T) {
 		})
 	}
 }
+
+// This controlled provider exposes the real callback transport; only the DOM
+// and its transition are scripted. No native inference or browser is launched.
+func TestP20NativeAcceptanceUsesDecodedActionObservation(t *testing.T) {
+	for _, mode := range []string{"fresh", "transition", "absent", "duplicate"} {
+		t.Run(mode, func(t *testing.T) {
+			d, _, agents, provider, spec := p20ManagedFixture(t)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if _, cerr := d.navigateBrowser(ctx, spec.BrowserSessionID, spec.SessionID, "https://example.test/"); cerr != nil {
+				t.Fatal(cerr)
+			}
+			d.browser.mu.Lock()
+			open := d.browser.engines[spec.BrowserSessionID]
+			d.browser.mu.Unlock()
+			fake := open.engine.(*fakeBrowserEngine)
+			node := &fakeDOMNode{backendNodeID: 101, tag: "button", name: "Commit task", visible: true, enabled: true}
+			if mode == "transition" {
+				node.behavior = "navigate"
+			}
+			fake.mu.Lock()
+			fake.dom[open.session] = []*fakeDOMNode{node}
+			fake.clickHook = func() {
+				fake.mu.Lock()
+				defer fake.mu.Unlock()
+				if mode != "absent" {
+					fake.titles[open.session] = "P20_NATIVE_TASK_COMPLETE"
+				}
+			}
+			fake.mu.Unlock()
+			run, execution := p20Start(t, d, agents, provider, &spec)
+			socket, token := p20CallbackTransport(t, execution)
+			calls, results := map[string]int{}, map[string]int{}
+			callback := func(tool string, args map[string]any, out any) {
+				t.Helper()
+				args["session_id"], args["browser_session_id"] = spec.SessionID, spec.BrowserSessionID
+				calls[tool]++
+				result, err := ProbeMCP(ctx, socket, token, tool, args)
+				if err != nil || result.IsError {
+					t.Fatalf("%s callback failed: %+v %v", tool, result, err)
+				}
+				results[tool]++
+				if out != nil {
+					if err := json.Unmarshal(result.Structured, out); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			callback("browser_status", map[string]any{}, nil)
+			var observed observationOutput
+			observe := func() {
+				callback("browser_observe", map[string]any{"page_id": open.pageID, "scope": map[string]any{"kind": "page"}}, &observed)
+			}
+			observe()
+			act := func() browserResultOutput {
+				target := slice3FindTarget(t, &observed, "button", "Commit task")
+				var result browserResultOutput
+				callback("browser_act", map[string]any{"page_id": open.pageID, "observation_id": observed.ObservationID, "actions": []any{map[string]any{"kind": "click", "ref": target.Ref}}}, &result)
+				return result
+			}
+			action := act()
+			if mode == "transition" {
+				if action.Observation != nil || action.ObservationUnavailable == "" {
+					t.Fatal("transition did not exercise withheld action observation")
+				}
+			} else if action.Observation == nil {
+				t.Fatal("stable action did not return fresh observation")
+			}
+			// The decoded broker result, not the scripted mode, chooses fallback.
+			verification := action.Observation
+			if !p20NativeMarkerPresent(verification) {
+				observe()
+				verification = &observed
+			}
+			if mode == "duplicate" {
+				observed = *action.Observation
+				act()
+			}
+			// Parent observation must wait until the live delegation releases its
+			// exclusive Browser lease; never bypass the callback authority context.
+			if err := agents.Cancel(run.ID); err != nil {
+				t.Fatal(err)
+			}
+			if terminal, err := agents.manager.Wait(ctx, run.ID); err != nil || terminal.Status != runtime.RunCancelled {
+				t.Fatal("controlled execution did not release its lease", err)
+			}
+			oracle, cerr := d.observeBrowser(ctx, spec.BrowserSessionID, spec.SessionID, open.pageID, observationScope{Kind: "page"}, 0, 0)
+			if cerr != nil {
+				t.Fatal(cerr)
+			}
+			markerState := "absent"
+			if p20NativeMarkerPresent(oracle) && p20NativeMarkerPresent(verification) {
+				markerState = "present"
+			}
+			accepted := p20NativeCallbacksAccepted(calls, results, 1, markerState)
+			if accepted != (mode == "fresh" || mode == "transition") {
+				t.Fatalf("semantic acceptance=%v calls=%v marker=%s", accepted, calls, markerState)
+			}
+			wantObserves, wantEffects := 1, 1
+			if mode == "transition" || mode == "absent" {
+				wantObserves = 2
+			}
+			if mode == "duplicate" {
+				wantEffects = 2
+			}
+			fake.mu.Lock()
+			actualEffects := fake.dispatchCount
+			fake.mu.Unlock()
+			if calls["browser_observe"] != wantObserves || actualEffects != wantEffects {
+				t.Fatalf("observes=%d effects=%d", calls["browser_observe"], actualEffects)
+			}
+			for _, missing := range []string{"unknown", "unavailable", "absent"} {
+				if p20NativeCallbacksAccepted(calls, results, 1, missing) {
+					t.Fatalf("accepted missing independent DOM evidence: %s", missing)
+				}
+			}
+		})
+	}
+}

@@ -1,6 +1,6 @@
 # P20-R Phase D：实施就绪评估与授权分轨（2026-10-17）
 
-状态：**NO-GO；本文件只完成 D 的架构、安全与测试准备，不实现 D，不启用生产。** 依据 [批准架构 §5](reviews/2026-10-16-p20-architecture-decision.md) 与 [Phase C 基线证据](evidence/phase3-p20-c-real-browser-20261016.md)。本轮 callback 产品修复依据用户另行批准的 C 收口任务，不属于 D 实现；新资格结果在 completion 证据单独落账，不反向改写历史结果。
+状态：**C+D 隔离本地工程已获授权；C PARTIAL；D-a synthetic-memory 资格 PASS；D-b 未运行；D-c 生产未授权。** 本次授权取代先前“只准备、不实现 D”的限制，但不包含真实 Keychain、真实账号或生产启用。最新事实见 [C+D 自主证据](evidence/phase3-p20-cd-autonomous-20261017.md)；[批准架构 §5](reviews/2026-10-16-p20-architecture-decision.md)、[Phase C 基线](evidence/phase3-p20-c-real-browser-20261016.md)保留历史语境。当前复用产品能力，新增资格验收不等于新增产品子系统；operator ModelPolicy 默认 disabled，生产未改动。
 
 ## 1. 裁决
 
@@ -27,20 +27,20 @@ C-widget 是独立宿主问题，不是通过扩大 app-only 可见性或启用 
 
 以下门禁按真实 completion 证据更新，不由 Todo 数量推导：
 
-1. 精确原生 transport/物理上游、model/thinking、离机内容、计费与预算已获得批准；真实模型有独立 DOM/POST 完成标记，没有伪造工具回调。
+1. 精确原生 transport/物理上游、model/thinking、离机内容、计费与预算已获得本次授权。真实 StepFun `step-3.7-flash` / thinking `low` 已执行：4 次 HTTP 200、3 个真实 callback（status/observe/act）、Run completed、独立服务端恰好 1 次 POST。测试的 literal trace 断言在独立 final DOM 检查前中止，故历史运行仍 FAIL，final DOM unknown，C PARTIAL；断言已纠正，未付费重跑，不能追认 PASS。
 2. callback 自动异常恢复已在独立真实 Daemon/SIGKILL 下验证；活跃资源不被删除，未知/替换资源不被采纳；不遗留测试 live Grant、active Run 或可调用 callback。可归属的崩溃 workspace 应自动清理；无法归属的文件证据必须保留并明确报告，不能冒充活跃服务或“已清零”。
 3. 专用 Chromium 两种 Renderer 路径实际执行被观察；静态签名仅证明静态身份，不替代运行证据。
 4. 复用 A+B/C 已通过的真实 native SDK pins、模型/工具/reasoning/usage wire guards、authority_descriptor 512-byte stored / 4096-byte logical 边界、事务/并发和普通 Agent 回归；只对实际变更重跑相关及最终集成 gate，不制造新 D 工作项。
 5. 网络与 Keychain 的证据边界明确。显式 mock-keychain 参数不是零 API 调用 trace；deny-only proxy/resolver 不是 OS-wide 零出站证明。不将缺少 trace 虚构为违反权限，也不将它标记为已验证保证。
 6. 无凭证 qualification 不要求实际凭证读取，但也不能豁免未来凭证轨的真实系统权限和安全签名门。
 
-未取得原生模型授权/真实闭环时，D 仍 NO-GO；callback 和 Renderer 门即使关闭，也不能单独宣称 D ready。
+原生模型授权已落实，不再是本轮阻塞；尚缺真实原生运行的独立 final DOM 完成门。剩余 1/5 请求不足以完整重跑，不执行付费重跑，也不以 controlled Provider 的 PASS 补齐该未知项。已通过的 callback/Renderer 门继续复用，不重复列为待办。
 
 ## 4. D-a：可选凭证与登录资格
 
 ### 最小范围
 
-单独授权后使用全新 ephemeral、`login_keychain` profile identity，精确 origin、至多四个 credential IDs、Session/Project 和操作范围；期限约束属于 Grant/authority/Run deadline，不新增 profile 到期功能。先用 synthetic credential/自有受控站点，不从旧生产会话、日常 Chrome 或旧 Files grant 推导权限。named identity/既有 cookies/vault 仍须作为后续独立范围裁定，本方案不默认授权。
+本轮已获准并完成 synthetic-memory identity/credential、controlled Provider 与真实签名 Chromium 的隔离资格验收，结果 PASS；现有产品合同足够，无需另建子系统。该结果不是 `login_keychain`、真实 Keychain、真实账号登录或 P27 release 资格。真实系统凭证范围仍须独立授权：全新 ephemeral、`login_keychain` profile identity，精确 origin、至多四个 credential IDs、Session/Project 和操作范围；期限约束属于 Grant/authority/Run deadline，不新增 profile 到期功能。不从旧生产会话、日常 Chrome 或旧 Files grant 推导权限；named identity/既有 cookies/vault 不默认授权。
 
 - 保持 `secret.read` 只能走原 local_ui Gate；remote_human 不能批准 secret.read，模型不获得凭证正文。
 - secure_fill 仍在最终效果边界复核 pinned grant、revision/origin、Policy 和 Session；撤销后旧 Run 不可用等价新 grant 复活。
@@ -58,7 +58,7 @@ C-widget 是独立宿主问题，不是通过扩大 app-only 可见性或启用 
 - [Roadmap](roadmap.md) 的 P27 **Keychain release gate**另明确要求 Developer ID Application 构建并安装当前 Slice4 Daemon；Apple Development 不构成该项证明。
 - 两者不是同一门。若 D-a 要关闭 P27 gate，需要该精确身份与系统实测的单独授权；不能借本机通用签名 PASS 代替。
 
-本轮不读取 Keychain、不登录、不实际运行此轨。
+本轮实际运行的只是上述 synthetic-memory 隔离轨；未读取真实 Keychain、未登录真实账号，未关闭 P27 Keychain release gate。无需再次申请已获准的本地 D 工程授权。
 
 ## 5. D-b：性能资格，不先做性能重构
 
@@ -66,7 +66,7 @@ C-widget 是独立宿主问题，不是通过扩大 app-only 可见性或启用 
 
 记录总时长、Provider首/末事件、callbacks、失败、排队与真人等待；字段不可观测则 null。至少区分启动、模型推理、Browser动作和清理。历史 115/46 调用数以及受控 fixture 运行秒数不是速度提升证明。失败样本保留，不通过重试筛选好结果。
 
-先决定评估问题和样本/费用预算，再执行已授权比较；不在本轮添加 benchmark framework、缓存、第二执行器或 speculative fast path。
+D-b matched benchmark **NOT RUN**，没有已批准的匹配样本/费用预算，不报告加速或生成比较指标。待真实原生 final DOM 门关闭并有匹配比较预算后再执行；不添加 benchmark framework、缓存、第二执行器或 speculative fast path。
 
 ## 6. D-c：生产 enable 与恢复
 
@@ -82,4 +82,4 @@ ModelPolicy 默认 disabled 直到 operator 精确绑定，不能由请求传入
 
 callback 的未知/部分 metadata、锁冲突、路径替换和审计失败必须分别记录。保留资源不等于恢复权限；严格停止启动与保留但 degraded 的可用性选择应依据产品恢复实现及安全审查决定，不能为浅层 health PASS 吞掉错误。
 
-本文件及 D 轨本轮只有设计与测试准备；C 收口另获批准的 callback 修复与隔离验收不构成 D 授权。不实现以上 D-a/b/c，也不改变生产或 C-widget。需要用户处理的决策应在 C completion 最终报告集中提出：精确原生推理授权与费用；以后需要时再分别授权凭证轨、匹配性能和生产发布，不能捆绑默认批准。
+最新 C+D 本地授权已取代本文件先前的“D 仅设计、未授权”结论。D-a synthetic-memory/controlled Provider + 真实签名 Chromium PASS 不扩大为真实 Keychain/账号资格；C 仍因真实原生 final DOM 未知而 PARTIAL。D-b 没有匹配比较，D-c 生产仍单独授权，C-widget 保持 BLOCKED。复用已完成的验收，不为已通过项制造重复任务；默认 operator ModelPolicy disabled，不改变生产。完整分层结果见 [C+D 自主证据](evidence/phase3-p20-cd-autonomous-20261017.md)。

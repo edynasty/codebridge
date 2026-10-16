@@ -1,6 +1,6 @@
 # P20-R：现有 Browser Delegate 的安全合同收敛与资格验证
 
-日期：2026-10-16，状态更新2026-10-17。**A+B 隔离工程 PASS；C PARTIAL；D 未授权，不修改生产**。[A+B 证据](../evidence/phase3-p20-ab-implementation-20261016.md)、[C 原始记录](../evidence/phase3-p20-c-real-browser-20261016.md)及[自主收口](../evidence/phase3-p20-c-completion-20261017.md)：产品 callback 崩溃清理与两 Renderer 门已通过，真实原生模型仍缺精确配置/费用授权。受控 Chromium 不替代真实推理；[D 就绪评估](../p20-phase-d-readiness-20261017.md)只做设计，NO-GO。
+日期：2026-10-16，状态更新2026-10-17。**A+B 隔离工程 PASS；C PARTIAL；C+D 本地工程已授权；D-a synthetic-memory 资格 PASS；生产未授权、未修改。** [A+B 证据](../evidence/phase3-p20-ab-implementation-20261016.md)、[C 原始记录](../evidence/phase3-p20-c-real-browser-20261016.md)及[C 早期收口](../evidence/phase3-p20-c-completion-20261017.md)保留历史；后续以 [C+D 自主证据](../evidence/phase3-p20-cd-autonomous-20261017.md)和 [D 分轨状态](../p20-phase-d-readiness-20261017.md)为准。先前“D 未授权/仅设计、原生模型等待授权”已被后续本地授权取代，不代表生产资格。
 
 ## 1. 决策摘要
 
@@ -13,7 +13,7 @@
 - 第一可交付范围：**单 Session、单 Project、单 BrowserSession、单 exact site、无凭证委派；一个新鲜原生 Provider 会话执行一个有限子任务**。
   资格验证先使用全新 ephemeral、未登录 profile 与非敏感受控站点；`credential_ids=[]` 不等于没有 cookies/登录权限，故不借用既有 named 身份。后续保留同一隔离 BrowserSession 运行新任务，不引入原生 resume。named 身份/已有 cookies 与 vault 属于后续独立 release scope。
 - 完整复杂任务规划继续属于上层 Provider/调用者。CodeBridge 管理生命周期和权限，不接管模型推理。
-- 真实 Browser 资格验证、真实人类权限与生产部署分别设门；本轮不开展这些动作。
+- 真实 Browser 资格验证、真实人类权限与生产部署分别设门；提案当日未开展，后续隔离执行状态见文首更新，不追改当日事实。
 
 ## 2. 事实基线与成熟度
 
@@ -157,7 +157,7 @@ auth_required 不是隐式新 Run 状态：使用现有 BrowserSession 状态和
 | A：休眠合同收敛 | R1–R4；v2 role selector/authority；pin、Session-open、queue-inclusive deadline；旧路径兼容 | role-less 行为不变；角色仍默认 off；无新 MCP/Schema；未知/超长 envelope fail closed；旧普通 allow 不放大；旧 deny 不丢失 |
 | B：操作面闭环 | R6 Inspector/readiness/cancel/exact-grant revoke；同步 IPC/Swift | 真实签名 Runtime Only + 隔离 Daemon/store；无 ComputerEngine/tap/Reporter/Installer；状态不是浅层 health；错误不伪装空列表 |
 | C：真实运行资格 | 独立专用 Chromium 包及 OMP pins/transport；无 vault、无登录、受控 single-site fixture | 新授权受控窗口；真实 Renderer 两变体、CDP/build/identity/TCC；fixture 外网隔离；原生 Run 真实 DOM/POST Oracle；失败只保留证据，不动生产 |
-| D：可选凭证/性能/发布 | 仅在无凭证闭环之后；原 secret.read Gate；匹配 benchmark；精确签名候选 | Keychain/有效登录须单独授权；业务副作用独立 Oracle；真实对照前不宣称更快；生产 enable/operator model binding 与部署另批 |
+| D：可选凭证/性能/发布 | 本地工程已授权；synthetic-memory identity/credential + controlled Provider + 真实签名 Chromium PASS，复用既有产品 | 不等于真实 Keychain/login_keychain、真实账号或 P27 资格；D-b matched benchmark 未运行、无样本预算；D-c 生产 enable/operator binding 与部署另批 |
 
 每阶段不引入 run-tree/预算继承。第二个真实角色或明确 child-run 用例出现后，才评审 Phase4。若真实 Browser 资格仍失败，先解决该故障，不以新执行器掩盖失败；签名候选不得暗中启用未验收角色。
 
@@ -177,12 +177,12 @@ auth_required 不是隐式新 Run 状态：使用现有 BrowserSession 状态和
 
 ## 6. 失败、恢复与发布边界
 
-本轮仅文档和 metadata-only 配置 smoke，无生产或 Provider 执行。未来开发仍在隔离环境，默认 disabled。任何候选都保留原 B.plist/Tunnel/共享身份、schema6 与 Files 未授权状态；不调用 Installer、不修改 D-R。生产升级需精确 manifest/SHA/签名与单独审批。
+提案当日仅文档和 metadata-only 配置 smoke，无生产或 Provider 执行；这是历史范围，后续 C+D 隔离授权与执行见文首新证据。operator ModelPolicy 仍默认 disabled，生产未改动。任何候选都保留原 B.plist/Tunnel/共享身份、schema6 与 Files 未授权状态；不调用 Installer、不修改 D-R。生产升级需精确 manifest/SHA/签名与单独审批。
 
 新 role selector/authority 版本不要求新表。降级时新 role 不得由旧二进制自动重启或恢复；先取消并证实无 active P20 Run/lease/未终止授权，角色配置禁用后才切回。历史记录可读不等于可执行。无法确认 grant、Provider 身份或 callback 退出则停止降级并 fail closed，不删数据制造恢复。
 
-## 7. 需要一次性确认的决策
+## 7. 原始批准建议与后续授权状态
 
-建议整体批准 **A+B 的隔离工程实施**：R1–R6（含 role v2 deny 保留、pin+不可复活、含排队期限、签名取消与 exact-grant 撤销）。不附带真实 Browser/Keychain/生产权限。C 的专用 Browser 实际运行及可能的系统提示、D 的凭证与生产 enable 分别另批。模型 selector/thinking 在有真实 catalog 与 egress 风险判断后由操作员精确绑定，不要求此刻猜选型号。
+**2026-10-16 原始建议（历史，非当前待审批项）：**整体批准 A+B 的隔离工程实施：R1–R6（含 role v2 deny 保留、pin+不可复活、含排队期限、签名取消与 exact-grant 撤销），不附带真实 Browser/Keychain/生产权限。C 的专用 Browser 实际运行及可能的系统提示、D 的凭证与生产 enable 分别另批。模型 selector/thinking 由操作员在 catalog 与 egress 风险判断后精确绑定。
 
-当前没有另一个尚未完成、明确批准且与 P20 独立的 Roadmap 实现项。A+B 已通过；C 已另获授权，真实浏览器/受控 Provider 路径已验证，原生模型调用仍等待精确配置与费用授权。可选凭证/性能/生产启用 D 未批准。C-widget、远程 CI、OS Banner、真人授权与额外 analyzer 限制保持独立，不因本轮工程证据关闭。
+**2026-10-17 后续状态：**A+B 已通过，C+D 本地工程已授权，无需再次请求本地 D 批准。真实 StepFun `step-3.7-flash` / thinking `low` 的 4 次 HTTP 200、3 个 callback（status/observe/act）、Run completed 和恰好 1 次 POST 已观察；literal trace 测试断言在独立 final DOM 前中止，故历史运行 FAIL、final DOM unknown、C PARTIAL。已纠正验收断言，未付费重跑；剩余 1/5 请求不足完整重跑，不追认 PASS。D-a synthetic-memory 凭证/身份、controlled Provider 与真实签名 Chromium PASS，仅为既有产品的资格验收，不证明真实 Keychain/login_keychain、真实账号或 P27。D-b matched comparison NOT RUN、无匹配样本预算；D-c 生产未授权。已通过的 callback 崩溃清理和两 Renderer 门不重复列为任务。C-widget 保持 BLOCKED，远程 CI、OS Banner、真人授权与额外 analyzer 限制独立；operator ModelPolicy 默认 disabled、生产不变。
