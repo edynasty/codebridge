@@ -20,7 +20,7 @@
 - 两个独立安全审查均判定应停止复用该绑定，保持事件potential compromise/OPEN。仅将key保留内存不会消除先前暴露。
 - 本轮没有轮换、撤销、修改全局配置、隔离原记录或改变生产服务。那些操作可能影响AI服务，不能静默执行。
 
-**恢复真实资格的最小条件：**所有者在可信本机完成受影响测试凭证绑定的受控替换/停用，并配置干净的、已授权的同一路由测试凭证，确认完成即可；不要向模型发送值、JWT、完整account JSON或秘密hash。原记录与派生副本的受限取证/隔离另行跟踪，不要求所有事件处理完毕才使用已确认干净的新测试绑定。无需价格导出、admin登录、模型更换或额外本地阶段批准。
+**恢复真实资格的最小条件：**使用来源明确、未受事件影响且获准同一路由隔离测试的独立凭证；不要求先轮换仍被共享服务使用的全部旧凭证。已暴露绑定不得继续复用。若没有可证明干净的现有绑定，由所有者在可信本机新建专用短期测试key并通过本机隐藏输入交接，不能向模型发送值、JWT、完整account JSON或秘密hash。共享旧key的停用/轮换、原记录与派生副本的受限取证/隔离作为独立OPEN事件处理；不要求所有事件处置完毕才使用已确认干净的新测试绑定。无需价格导出、admin登录、模型更换或额外本地阶段批准。
 
 ## 3. 已实现：有界真实请求，不是计费系统
 
@@ -102,3 +102,42 @@ D-b最小有价值测量为同一原生链在明确冷/暖条件下的重复等�
 没有生产进程切换、数据库/Grant/Policy/Files改动、Docker调用/变更、真实浏览器账号、Keychain、自动批准、外站副作用或push。没有新的真实Browser Run、Grant、ProviderSession、callback socket或临时公网服务需要清理。合成进程由测试等待结束；原有真实Chromium/物理SIGKILL及自动callback清理证据复用，不重复执行。
 
 证据根：`~/Library/Application Support/CodeBridgeReleaseSnapshots/p20-deepseek-execution-20261017/`；原ledger持续位于前轮目录。五个原有无关文档修改不纳入本轮提交。唯一外部依赖是干净、已授权的测试凭证绑定；无需再次申请普通本地阶段或未知价格。C/D-b仍诚实保留未完成，C-widget独立BLOCKED，生产部署仍需单独授权。
+
+## 7. 后续：干净绑定调查与最小所有者交接
+
+最新用户要求优先寻找现成干净凭证，不读取旧key正文、不扩散事件、不影响共享服务。以下调查仅使用脱敏报告、文件名、环境变量存在性、文件stat以及不含凭证的SDK/UI源码。
+
+### 7.1 调查结论与证明限度
+
+- 脱敏事件记录原始三条工具输出涉及OMP/OpenCode的agentrouter-family和sub字段；随后调查又涉及OMP的local/local-anthropic字段。不同字段是否同一秘密、是否仍有效未知；没有通过读取、hash或探活重新识别。原始接收工具会话可见模型为`local/deepseek-v4.1-flash/openai-completions`，后续assistant continuation已观察到；同次出站payload、物理接收端未捕获，外部披露仍是potential compromise，不能宣称已证实或已排除。
+- 当前执行环境的`CODEBRIDGE_P20_QUALIFICATION_KEY`、`CODEBRIDGE_P20_CLEAN_TEST_KEY`、`CODEBRIDGE_P20_TEST_KEY_FILE`、`P20_NATIVE_SOURCE`、`OPENAI_API_KEY`、`LOCAL_API_KEY`、`OMP_API_KEY`均未设置。仅证明本执行环境，不代表其他进程或账户不存在key。
+- 仅stat两个已知配置：OMP models.yml mtime为`2026-10-09T12:29:10.342009Z`，OpenCode opencode.jsonc为`2026-10-15T05:46:29.758847Z`，均为本机普通非symlink文件、mode0644。未读取内容。时间早于事件不是干净凭证证明，也不证明当前值与已暴露值相同；没有chmod或修改这些共享配置。
+- ReleaseSnapshots按credential/entitlement/rotation/authorization文件名及既有脱敏P20 JSON的定向检查，没有找到可证明已授权干净绑定的新建/轮换回执。该结论限于已检查范围，不声称账户内没有其他key。
+- `phase3-p20-routing-preparation.json`中的`local-gateway-rotated`是**SUPERSEDED_NOT_APPLIED_NOT_REQUIRED_FOR_P20**草案的拟用名称，不是新key已经生成的证据；没有执行其旧group/account变更、替换共享配置或停用key计划。
+- 固定SDK的`CredentialsApi.list()`返回`StoredAuthCredential[]`；`AuthPool.list()`实际包含`entry.credential`，`snapshot()`仅承诺OAuth refresh token脱敏。故没有实例化AuthStorage、调用list/snapshot/reload或打开其SQLite/auth文件来假装做无密钥枚举。没有为了消除不确定性重新读取旧凭证。
+
+未发现来源可证明干净、已获授权且可直接用于指定路由的现有绑定。唯一执行阻塞是安全测试绑定，不是价格、倍率、上游物理位置或普通工程批准。真实资格仍0请求，C整体PARTIAL/指定DeepSeek资格BLOCKED，D-b0真实样本；没有新增Run、Browser、Grant或生产操作。
+
+### 7.2 已准备的一次性交接
+
+匿名只读`GET http://localhost:8080/`返回Sub2API页面；没有登录、读取账户keys、调用管理API或进行模型请求。已知网关源码的`frontend/src/router/index.ts`为`/keys`声明requiresAuth；KeysView提供创建key、现有group选择、额度与到期日期，api/keys.ts的create通过用户API创建独立key。源码不是已部署版本证明，实际UI若不匹配应停止，不改用受保护管理接口。
+
+**所有者最小操作：**在可信Mac打开`http://localhost:8080/keys`，登录已有账户，新建一个仅供P20合成测试的独立随机key（建议名称`codebridge-p20-deepseek-test-20261017`），选择已有、允许指定DeepSeek的同一分组，不新建/修改上游或分组，不复制旧key，不替换全局配置。启用到期日期并选择约一天的短期窗口；当前源码create按天向上取整，不能声称一小时精确失效。可使用已有UI的有限额度作为辅助保护，不把价格或美元硬限额作为执行前置。
+
+然后只在可信Mac本机终端执行：
+
+```bash
+/usr/bin/python3 "$HOME/Library/Application Support/CodeBridgeReleaseSnapshots/p20-deepseek-execution-20261017/prepare-clean-test-binding.py"
+```
+
+输入`NEW TEST KEY`确认是新建专用测试key，随后在隐藏提示中粘贴新值。不要把key、前缀、hash、截图或完整API返回发给Agent；只回复“干净测试绑定已准备好”。脚本不访问网关、不读取既有配置、不调用模型、不写shell历史/全局模型配置、不自动启动任何任务。它在现有0700证据目录下排他创建`clean-test-binding/`（0700），仅写`key`和无秘密`receipt.json`（各0600），拒绝覆盖与symlink路径；回执仅为所有者来源声明，不伪称网关签发的证明。交接后只允许Provider私有进程环境使用该新值，不进入Browser/callback/日志/argv；消耗原ledger额度，不重置30次上限。当前没有真实绑定目录。
+
+### 7.3 实际交接检查及安全自检
+
+私有一次性脚本SHA-256：`8a4c331c847e427c089768c536be8e239467dd80cb0bb3cef301cbe712a9a3a7`。该脚本不是产品Provider/执行架构或新的凭证管理服务，不加入生产发行物。
+
+实际PTY和合成HOME检查7项PASS：非交互拒绝、缺失所有者声明拒绝、隐藏输入和准确合成字节及权限、已有绑定不覆盖、leaf symlink拒绝、非私有目录拒绝、祖先symlink拒绝。回执不含合成值，所有合成目录已删除；真实密钥读取0、账户变更0、推理0。首轮测试harness的EOF drain被中断后修正；macOS `/var`临时目录别名被脚本按设计拒绝，最终改用真实`/private/tmp`隔离HOME完成检查，不将最初harness失败冒充PASS。
+
+安全自检：逐层`O_NOFOLLOW`目录FD、uid/0700检查、排他创建与0600文件、无echo fallback、无异常正文输出、失败仅清理本次新建文件；不进行任何网络或子进程调用。它不抵御同一OS用户已经被恶意进程控制，也不保证终端/剪贴板安全；须由所有者在可信本机使用。没有重新委派会读秘密的子代理；复用前节独立安全复审，不把本节自检称为新独立安全审查。
+
+证据：原目录新增`clean-handoff-smoke.json`和`credential-provenance-followup.json`；目录0700、脚本0700、证据JSON0600。没有真实绑定、常驻任务、公网入口或待恢复服务。生产及5份无关工作树文档保持原状；本次只提交本证据文档。已有SDK/CI/race/签名smoke证据复用，未无理由重跑或重新构建。D-b仍须在真实DeepSeek同次Oracle成功后取得匹配样本，不能用本次交接合成测试替代。
