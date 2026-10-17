@@ -37,6 +37,8 @@ Runtime Only保留Approvals/Inspector/收件箱，刻意在Credentials/Computer�
 3. 只在新随机install namespace使用合成item，实际无prompt create/read/update/delete并跨LaunchAgent restart验证；同时保留wrong identity/namespace/refusal和cleanup证据。不能用ad-hoc helper、自编模拟ACL或Apple Development替代明确身份条件。
 4. 项目没有新schema/Provider/executor需求；P26 browser identity/OSCrypt、真实账户、真实secret与产品部署分别落证，不用本轮候选PASS兜底。
 
+具体Q0–Q7、现有fixture的证据缺口、隔离Installer合同、目标Daemon内布尔读值Oracle与cleanup责任已整理为[系统资格实施计划](p27-keychain-qualification-plan-20261017.md)。本轮仅完成原fixture安全输出/cleanup适配及纯内存race验证；新acceptance harness尚未实现，真实Developer ID/installed-Daemon/restart门不冒充只差一个环境变量。新测试seam需要独立评审且形成另外精确资格制品，不更换当前09c39ea候选。
+
 这些是外部身份/授权与真实系统证明，不是需要继续编写重复vault的工程任务。对无凭证ephemeral P20候选采用独立分轨；不因P27未通过就阻塞disabled代码更新准备，也不把候选默认disabled安装当作已启用带凭证Browser。
 
 ## 5. 独立风险
@@ -44,6 +46,8 @@ Runtime Only保留Approvals/Inspector/收件箱，刻意在Credentials/Computer�
 历史凭证事件继续potential compromise/OPEN，已有隔离模型绑定使用批准不证明轮换或外部接收已排除。另本轮`launchctl print`自己隔离job时，默认输出意外包含宿主继承的`MCP_JENKINS_API_TOKEN`字段值：未主动查询该值、未再次输出/哈希/探活/使用；原工具响应是否越过外部模型边界未捕获，不能宣称安全。后续所有隔离job通过`env -i`限制子进程环境，不再输出完整launchd状态。生产共享服务未改，所有者若确认有效应通过可信账户流程处置；本轮不能自动轮换造成共享服务中断。
 
 该事件与代码中的known-secret exact reflection是不同问题，不能用修复redactor或秘密扫描未命中来关闭账户风险。
+
+后续诊断已采用[metadata-only工具与白名单输出合同](safe-diagnostics.md)，[事件整改证据](evidence/phase3-jenkins-diagnostic-containment-20261017.md)区分已实施复发防护与仍OPEN的账户处置。未重新读取值、验证有效性或Jenkins探活；原共享服务保持。
 
 ## 6. 当前可交付边界
 

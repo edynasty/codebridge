@@ -321,8 +321,14 @@ launchctl kickstart -k gui/$(id -u)/io.github.edynasty.codebridge-client
 Status:
 
 ```bash
-launchctl print gui/$(id -u)/io.github.edynasty.codebridge-client
+python3 deploy/launchd/status.py io.github.edynasty.codebridge-client
 ```
+
+Run the status helper from the repository root. It reports only the exact label,
+current bootstrap-context PID/exit status and GUI-domain override. Do not paste
+`launchctl print <job/domain>`, `launchctl list <label>`, environment dumps or raw
+command errors into support/AI sessions; these can contain inherited credentials.
+See [safe diagnostics](v2/safe-diagnostics.md).
 
 To unload:
 

@@ -23,7 +23,7 @@
 
 ## 3. 未来维护前置与停止条件
 
-由所有者另行批准精确manifest、App退出/Runtime Only启动、Daemon/Tunnel短时中断、Files内存授权丢失及本节恢复范围。独立Mac控制通道必须可用。
+由所有者另行批准精确manifest、App退出/Runtime Only启动、Daemon/Tunnel短时中断及本节恢复范围。影响不止Files：startup事务使全部pending到期并使所有尚未终止的approval-bound Once失效（包括历史无期限Once）；Files两类内存grant、approval token及runtime-watch token不跨重启保存。记录精确受影响清单与审计预期，不复制或恢复这些临时权限。独立Mac控制通道必须可用。
 
 只读刷新实际PID/签名/启动时间、唯一Tunnel、schema6/integrity/FK、active Run/Provider/Browser/Computer、pending/Once/其他相关liveGrant及callback进程归属。Session open不等于业务执行。存在活跃任务、未知writer/authority/进程、配置漂移、签名或manifest不符时STOP，不制造空闲。
 
@@ -52,8 +52,15 @@
 - 在排他退出后恢复精确4f0a6c6签名App/Probe/Daemon与原B，继续使用当前schema6DB/Journal；不回滚A、恢复v3、恢复旧Native Files或改D-R。4f0a6c6支持Runtime Only，不使用更早版本的mode假设。
 - 恢复原launchd三态与原Runtime Only，验证签名/version/health/schema/terminal authority/唯一Tunnel/TCC/MCP。Files仍false；Browser/外部副作用和OS通知不能由binary rollback补偿。
 
+`browser_delegate_revoke`只支持Run已pin的非Once `browser.browse`；`approval_revoke`只支持approval-bound Once。两者不是任意 `secret.read`、未pin Grant或Policy rule的通用撤销器。未来role enablement前必须逐authority类映射到已有且获授权的终止操作；没有该通路则保持off并STOP，不能据本候选的空authority证据宣称通用enabled恢复资格。
+
 ## 6. 独立门与最小下一步
 
 默认disabled候选的本地签名、MCP/IPC、schema6和empty-authority升级/回滚资格已完成，详见[验收证据](evidence/phase3-p20-release-readiness-20261017.md)。无需重复真实DeepSeek、SIGKILL或Widget探针。
 
 生产部署和实际role enablement分别需要明确批准。真实Keychain资格需符合原门的Developer ID身份及外部Daemon/LaunchAgent系统实测，并明确允许隔离Keychain item操作；当前主机只有Apple Development，不擅自更改该门。历史凭证事件及本轮意外继承环境输出独立OPEN，不自动轮换共享账户。D-b若没有明确优化目标无需追加额度，不阻塞disabled安装准备。
+
+## 7. 本机精确执行卡与最终门禁
+
+下一次受控窗口使用[最终发布门禁与本机操作卡](evidence/phase3-p20-production-release-gate-20261017.md)，其中固定当前App/外部Daemon/B路径、同卷staging/恢复动作、override不变原则、恢复版本与停止条件。该卡不替代获批后即时重新检查，不是本轮生产执行记录。
+

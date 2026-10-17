@@ -12,6 +12,8 @@ P20-R 更新（2026-10-17，指定DeepSeek真实执行）：**A+B PASS；C隔离
 
 发布准备更新（2026-10-17）：精确本地签名候选 **`09c39ea2bc963f88950c5bf1ec4560b4ec8e080e` 默认disabled代码更新评审资格通过，未部署、未启用**。修复已证实的P27短凭证反射缺口，采用缓存/单次过滤；全量非缓存Go CI/race、签名AppKit/IPC控制及真实旧→新→旧同schema6DB资格通过。初始`1d693e5`候选已被替代，不是生产获批发行物。[证据](evidence/phase3-p20-release-readiness-20261017.md)、[受控发布恢复计划](p20-integrated-release-plan-20261017.md)、[P27身份系统门](p27-release-readiness-20261017.md)明确区分代码可交付、真实凭证资格与role启用。D-b是独立优化资格；C-widget和凭证事件独立OPEN。本轮无新增推理或生产变更。
 
+P20最终代码发布门：**原B不变/default-disabled范围READY**，候选和manifest原样保留；[本机精确操作/恢复卡](evidence/phase3-p20-production-release-gate-20261017.md)包含全部重启权限失效、排他切换和同current DB回滚，不授权部署/启用。[P27准备](p27-keychain-qualification-plan-20261017.md)完成fixture安全修复与纯内存race PASS，真实Keychain fixtures保持SKIP；Developer ID外部Daemon/restart及未来受审acceptance harness仍OPEN。[Jenkins事件整改](evidence/phase3-jenkins-diagnostic-containment-20261017.md)增加已实跑metadata-only诊断，不读取/探活凭证，账户处置由所有者独立完成。无新产品变更、无重复模型/Chromium资格。
+
 下方长状态段是 2026-10-04 历史 checkpoint，不代表上方当前生产状态。
 
 状态：**实现路线 —— Phase 0 BLOCKED（仅外部门槛）；Phase 1 LOCAL E2E PASS（2026-10-04，观察 → 一次无害移动 → 再观察）；Phase 1.5 执行模型基础已实现并已在生产运行（2026-10-04，store v1→v3 迁移、后台浏览器生产冒烟 PASS）；远程工程 READY（2026-10-04：审批集成 LIVE_LOCAL PASS、token 仅经 `_meta` 投递、UI-only 远程决策、tunnel-client v0.0.15 已获取并受监管、RR10 对已暴露动作面关闭（实测发现并修复越屏注入缺陷）、RR12 监控已实现并部署 —— [远程审批证据](evidence/remote-approval-e2e-20261004.json)、[tunnel 就绪](evidence/remote-readiness-20261004.json)、[RR10/RR12](evidence/rr10-rr12-20261004.json)）。** `PHASE_1_REMOTE_E2E` 仍为 **BLOCKED_EXTERNAL_CHATGPT_CREDENTIALS_OR_UI**（无 tunnel 凭证、无已认证 developer-mode 界面）。本地工程 PASS；FUS 环境阻塞；外部 ChatGPT 门槛阻塞。
