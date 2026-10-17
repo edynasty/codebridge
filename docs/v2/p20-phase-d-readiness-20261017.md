@@ -1,6 +1,6 @@
 # P20-R Phase D：实施就绪评估与授权分轨（2026-10-17）
 
-状态：**C+D 隔离本地工程已授权；C PARTIAL，指定 DeepSeek 原生资格 BLOCKED；D-a synthetic-memory 资格 PASS；D-b BLOCKED；D-c 生产未授权。** 最新授权要求仅用 `omp / local/deepseek-v4.1-flash / http://localhost:8080/v1 / openai-completions`，thinking 显式 `medium`；30次/USD3已条件授权，物理路由与适用channel基础单价仍未核验，资格调用0次。以 [精确路由与安全事件证据](evidence/phase3-p20-deepseek-qualification-20261017.md)为当前状态；[较早C+D证据](evidence/phase3-p20-cd-autonomous-20261017.md)保留历史，不将StepFun当指定模型资格。真实Keychain/账号和生产启用仍未授权；不新增产品子系统，ModelPolicy默认disabled，生产不变。
+状态：**C+D隔离本地工程已授权；C PARTIAL，指定DeepSeek资格因受影响凭证不能复用而BLOCKED；D-a synthetic-memory PASS；D-b真实样本0；D-c生产未授权。** 固定 `omp / local/deepseek-v4.1-flash / http://localhost:8080/v1 / openai-completions / medium`，fallback disabled。最新用户纠偏保留最多30次串行请求，上游、单价、倍率只作参考UNKNOWN，不再要求admin/DB或美元费用硬门。当前local key绑定已有暴露、未轮换/完整隔离，按同一指令安全条款停止复用；未做新的凭证探活/推理。最新事实见 [执行纠偏证据](evidence/phase3-p20-execution-correction-20261017.md)；旧价格门证据保留历史。真实Keychain/账号与生产启用仍未授权，ModelPolicy默认disabled，生产不变。
 
 ## 1. 裁决
 
@@ -27,14 +27,14 @@ C-widget 是独立宿主问题，不是通过扩大 app-only 可见性或启用 
 
 以下门禁按真实 completion 证据更新，不由 Todo 数量推导：
 
-1. 当前必须精确绑定 DeepSeek route、显式 medium 和合成内容。原生 SDK 解析和本地模拟HTTP reasoning-history合同已验证；key级alias/倍率1不能证明物理上游、模型映射或channel基础单价。admin只读接口401、无匹配DBX连接；因此真实资格0次，DOM/POST当前无样本。旧StepFun Run及独立DOM未观测的历史FAIL不追认，也不作为替代模型PASS。
+1. 精确DeepSeek/medium/fallback-disabled与合成内容必须绑定。模型发现采用标准 `/v1/models`；请求和响应身份必须可验证。物理上游/价格/倍率缺失记UNKNOWN，不能阻塞核心资格或转为admin/DB调查。真实资格当前0次是独立的credential安全停止：local绑定出现在工具记录且无轮换证据，不得复用。已有模拟HTTP/固定原生SDK回归仅为基础设施合同；历史StepFun不作替代PASS。
 2. callback 自动异常恢复已在独立真实 Daemon/SIGKILL 下验证；活跃资源不被删除，未知/替换资源不被采纳；不遗留测试 live Grant、active Run 或可调用 callback。可归属的崩溃 workspace 应自动清理；无法归属的文件证据必须保留并明确报告，不能冒充活跃服务或“已清零”。
 3. 专用 Chromium 两种 Renderer 路径实际执行被观察；静态签名仅证明静态身份，不替代运行证据。
 4. 复用 A+B/C 已通过的真实 native SDK pins、模型/工具/reasoning/usage wire guards、authority_descriptor 512-byte stored / 4096-byte logical 边界、事务/并发和普通 Agent 回归；只对实际变更重跑相关及最终集成 gate，不制造新 D 工作项。
 5. 网络与 Keychain 的证据边界明确。显式 mock-keychain 参数不是零 API 调用 trace；deny-only proxy/resolver 不是 OS-wide 零出站证明。不将缺少 trace 虚构为违反权限，也不将它标记为已验证保证。
 6. 无凭证 qualification 不要求实际凭证读取，但也不能豁免未来凭证轨的真实系统权限和安全签名门。
 
-本轮最多30次/USD3的条件授权已经落实；不再要求用户重新选择模型或批准普通本地阶段。缺的是指定路由的可核验上游/模型映射/适用单价，不是扩大额度。持久ledger保持未armed/0次dispatch，不声称已建立在线跨进程费用硬限额。取得非秘密admin导出或受限只读入口后，先完成保守费用核验及累计dispatch约束，再运行原生final DOM/POST门。
+最多30次真实推理限制继续有效；按每个串行sample最多5次实际fetch的保守预约，最多6次sample启动，包括失败样本，不回收不确定请求。fetch边界拒绝第6次并拒绝redirect；503/网络失败中止owned signal，阻止固定SDK内部重试。输出1…2048 tokens，medium wire漂移直接拒绝。无跨进程美元引擎、无精确费用前置门；当前累计真实请求仍0。恢复真实资格唯一前置是干净的已授权测试凭证，不是追加额度或上游价格导出。
 
 ## 4. D-a：可选凭证与登录资格
 
@@ -66,9 +66,9 @@ C-widget 是独立宿主问题，不是通过扩大 app-only 可见性或启用 
 
 记录总时长、Provider首/末事件、callbacks、失败、排队与真人等待；字段不可观测则 null。至少区分启动、模型推理、Browser动作和清理。历史 115/46 调用数以及受控 fixture 运行秒数不是速度提升证明。失败样本保留，不通过重试筛选好结果。
 
-D-b matched benchmark **BLOCKED / 0 samples**。30次/USD3已条件授权，但与C共用的物理路由/计费门未过，不能推理或报告加速。既有 `benchmarkDirect` 明确为 scripted caller、`model_invoked=false`，不能作为同模型WITHOUT臂；也不能改用危险的普通host-full Agent来凑基线。不添加第二executor或新的性能框架。
+D-b **BLOCKED / 0 genuine samples**，独立阻塞为同一测试凭证安全状态，非价格UNKNOWN。既有 `benchmarkDirect` 是scripted caller、`model_invoked=false`，不能当同模型WITHOUT臂；也不能用host-full Agent扩大工具面。最小可行测量先是同一真实native链的冷/暖条件配对，不是委派vs无委派加速证明。现有native fixture仍为单次cold，尚无warm样本或比较数据；不添加第二executor或性能框架。
 
-下一次可执行协议：固定相同合成single-POST任务、site/data、精确DeepSeek/medium、Browser build/profile/network/授权和Oracle；两臂都必须使用真实原生模型，仅委派路径不同。冷样本标记新Daemon/Provider/Browser启动；暖样本仅指已声明复用的Daemon/Browser缓存，不默认复用ProviderSession（browser-only禁止native resume），无法控制的模型服务器缓存状态记unknown。交替臂顺序并保存全部成功/失败样本，独立验证DOM及单次POST；记录总时长、可观测Provider首末事件、callback起止、启动/清理、tokens及按适用单价计算费用。字段未采集则null，少量样本只报告描述性波动，不制造显著性/生产SLA。
+下一次协议：同一合成single-POST任务、精确DeepSeek/medium、相同Browser build/profile/network与授权；原生模型决定全部Browser动作。冷样本包括新Daemon/Provider/Browser启动，暖样本只能声明实际复用的Daemon/Browser缓存，不得resume browser-only ProviderSession；模型服务器缓存unknown。保存全部成功/失败，采集独立final DOM、单次POST、Run/Session/Journal/Inspector，及Provider decision/callback时长、启动/清理、可得usage。Provider间隔含准备/认证/排队/流，不称纯GPU时间；缺usage保留null，流式累计快照不重复相加，费用unknown也可完成资格。原始样本尚不存在，少量样本只作描述，不宣称加速/显著性。若后续真正比较WITH/WITHOUT，两臂都必须原生且权限等价，MCP-front-door与in-process只测入口开销。
 
 ## 6. D-c：生产 enable 与恢复
 
@@ -84,4 +84,4 @@ ModelPolicy 默认 disabled 直到 operator 精确绑定，不能由请求传入
 
 callback 的未知/部分 metadata、锁冲突、路径替换和审计失败必须分别记录。保留资源不等于恢复权限；严格停止启动与保留但 degraded 的可用性选择应依据产品恢复实现及安全审查决定，不能为浅层 health PASS 吞掉错误。
 
-最新 C+D 本地授权已取代本文件先前的“D 仅设计、未授权”结论。D-a synthetic-memory/controlled Provider + 真实签名 Chromium PASS 不扩大为真实 Keychain/账号资格；C 整体仍 PARTIAL，最新强制模型 DeepSeek 资格为 BLOCKED / 0 次推理，不能用历史 StepFun 结果替代。D-b BLOCKED / 0 个匹配样本；30次/USD3条件额度不解决物理上游和适用单价未知。D-c 生产仍单独授权，C-widget 保持 BLOCKED。复用已完成的验收，不为已通过项制造重复任务；默认 operator ModelPolicy disabled，不改变生产。最新分层结果和未完成凭证处置见 [指定 DeepSeek 资格证据](evidence/phase3-p20-deepseek-qualification-20261017.md)，历史结果保留在 [C+D 自主证据](evidence/phase3-p20-cd-autonomous-20261017.md)。
+本地C+D工程授权有效，价格门已由最新纠偏明确取消。D-a合成/真实Chromium PASS不扩大为Keychain/账号资格；C整体PARTIAL、指定DeepSeek与D-b因受影响local凭证而BLOCKED，真实推理/性能样本0。已实现并隔离验证计数、重试/redirect与medium/输出围栏、无内容计时和usage未知处理；不冒充真实端到端。D-c另批、C-widget独立BLOCKED；生产不变。当前安全停止和执行证据见 [执行纠偏](evidence/phase3-p20-execution-correction-20261017.md)，旧证据按历史保留。

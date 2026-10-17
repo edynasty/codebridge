@@ -1,5 +1,7 @@
 # P20-R：指定 DeepSeek 路由资格与凭证事件收口（2026-10-17）
 
+> **历史授权快照，价格门已被后续用户纠偏取消。** 本文件保留当时的调查/测试/事件记录，不再要求admin路由、适用单价或美元硬限额作为真实资格前提。最新合同固定DeepSeek/medium、最多30次串行请求，辅助信息UNKNOWN即可。当前阻塞是独立的受影响local凭证不得复用，见 [执行纠偏与安全停止](phase3-p20-execution-correction-20261017.md)。
+
 结论：**C 整体 PARTIAL；指定 DeepSeek 真实资格 BLOCKED（0 次推理）；D-a 合成凭证资格保持 PASS；D-b BLOCKED（0 个匹配样本）；D-c 生产未授权。** C-widget 独立 BLOCKED。凭证事件为 **potential compromise / 未完成处置**，不能以“没有新增归档副本”宣称已经隔离。
 
 本轮用户要求后续原生资格和匹配性能仅使用 `omp / local/deepseek-v4.1-flash / http://localhost:8080/v1 / openai-completions`；最多30次推理、总计USD3，费用必须调用前独立保守核定。该授权已存在，不需要重新选择模型或批准普通本地阶段。**未调用StepFun或其他替代模型，旧StepFun记录仅为历史，不作为本轮资格。** 不改变生产、Docker、授权或Keychain，不push。

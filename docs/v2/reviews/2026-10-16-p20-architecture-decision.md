@@ -1,6 +1,6 @@
 # P20-R：现有 Browser Delegate 的安全合同收敛与资格验证
 
-日期：2026-10-16，状态更新2026-10-17。**A+B 隔离工程 PASS；C PARTIAL；C+D 本地工程已授权；D-a synthetic-memory 资格 PASS；生产未授权、未修改。** [A+B 证据](../evidence/phase3-p20-ab-implementation-20261016.md)、[C 原始记录](../evidence/phase3-p20-c-real-browser-20261016.md)及[C 早期收口](../evidence/phase3-p20-c-completion-20261017.md)保留历史；后续以 [C+D 自主证据](../evidence/phase3-p20-cd-autonomous-20261017.md)和 [D 分轨状态](../p20-phase-d-readiness-20261017.md)为准。先前“D 未授权/仅设计、原生模型等待授权”已被后续本地授权取代，不代表生产资格。
+日期：2026-10-16，状态更新2026-10-17。**A+B隔离工程PASS；C PARTIAL；C+D本地工程已授权；D-a synthetic-memory PASS；D-b真实样本0；生产未授权、未修改。** [A+B证据](../evidence/phase3-p20-ab-implementation-20261016.md)、[C原始记录](../evidence/phase3-p20-c-real-browser-20261016.md)、[C早期收口](../evidence/phase3-p20-c-completion-20261017.md)及[C+D自主证据](../evidence/phase3-p20-cd-autonomous-20261017.md)按历史保留。最新合同及独立credential安全停止以 [执行纠偏证据](../evidence/phase3-p20-execution-correction-20261017.md)、本文7.2与[D分轨状态](../p20-phase-d-readiness-20261017.md)为准；不再以价格/物理上游为资格前提。旧“D未授权/仅设计”已被本地授权取代，但不代表生产或真实模型资格。
 
 ## 1. 决策摘要
 
@@ -157,7 +157,7 @@ auth_required 不是隐式新 Run 状态：使用现有 BrowserSession 状态和
 | A：休眠合同收敛 | R1–R4；v2 role selector/authority；pin、Session-open、queue-inclusive deadline；旧路径兼容 | role-less 行为不变；角色仍默认 off；无新 MCP/Schema；未知/超长 envelope fail closed；旧普通 allow 不放大；旧 deny 不丢失 |
 | B：操作面闭环 | R6 Inspector/readiness/cancel/exact-grant revoke；同步 IPC/Swift | 真实签名 Runtime Only + 隔离 Daemon/store；无 ComputerEngine/tap/Reporter/Installer；状态不是浅层 health；错误不伪装空列表 |
 | C：真实运行资格 | 独立专用 Chromium 包及 OMP pins/transport；无 vault、无登录、受控 single-site fixture | 新授权受控窗口；真实 Renderer 两变体、CDP/build/identity/TCC；fixture 外网隔离；原生 Run 真实 DOM/POST Oracle；失败只保留证据，不动生产 |
-| D：可选凭证/性能/发布 | 本地工程已授权；synthetic-memory identity/credential + controlled Provider + 真实签名 Chromium PASS，复用既有产品 | 不等于真实 Keychain/login_keychain、真实账号或 P27 资格；D-b 0个匹配样本，30次/USD3条件额度已授权但物理路由/适用单价门未过；D-c 生产 enable/operator binding 与部署另批 |
+| D：可选凭证/性能/发布 | 本地工程已授权；synthetic-memory identity/credential + controlled Provider + 真实签名 Chromium PASS，复用既有产品 | 不等于真实Keychain/账号/P27；D-b真实样本0，最新30次串行额度不以价格/上游为门槛；独立的受影响测试凭证停止仍有效；D-c生产另批 |
 
 每阶段不引入 run-tree/预算继承。第二个真实角色或明确 child-run 用例出现后，才评审 Phase4。若真实 Browser 资格仍失败，先解决该故障，不以新执行器掩盖失败；签名候选不得暗中启用未验收角色。
 
@@ -190,3 +190,13 @@ auth_required 不是隐式新 Run 状态：使用现有 BrowserSession 状态和
 ### 7.1 最新指定模型裁决（2026-10-17）
 
 上述 StepFun 和1/5余量是历史，不再是后续资格的模型或预算。用户最新授权指定 `omp / local/deepseek-v4.1-flash / http://localhost:8080/v1 / openai-completions`，最多30次推理、累计USD3，计费须提前核定。固定SDK解析default thinking为medium，本轮夹具精确绑定medium；不换模型或fallback。key级GET只证明alias可见与倍率1，不能证明当前account/channel物理上游、映射和基础tariff；admin只读门仍不可达。真实DeepSeek推理0次、ledger未armed，C整体PARTIAL、指定模型资格BLOCKED、D-b BLOCKED/0samples。模拟HTTP上的原生SDK reasoning历史回放测试是基础设施合同，不是模型或性能资格。凭证工具会话暴露按potential compromise保留OPEN，未轮换或完整隔离；不通过继续原始会话来补证。详见 [指定DeepSeek资格与事件证据](../evidence/phase3-p20-deepseek-qualification-20261017.md)。
+
+### 7.2 执行纠偏与独立凭证停止（2026-10-17，取代7.1价格门）
+
+用户明确：物理上游、价格、倍率仅为参考，缺失记UNKNOWN；标准 `/v1/models` 和同次精确请求/响应合同足以进入真实小规模资格，不再调查admin/内部DB，不开发美元预算组件。固定DeepSeek/medium/fallback-disabled和最多30次真实请求，串行、有界tokens、保留失败证据。原价格门已取消，不作为继续工作的外部请求。
+
+独立安全事实未被豁免：local凭证字段已进入工具记录、轮换/记录隔离未完成；先前GET200只证明last-known-functional绑定，不证明当前有效值身份。按本轮明确“有效凭证泄露风险阻止进一步使用”的条款，停止复用该绑定，不为证明风险而再次探活、读取原秘密或轮换生产凭证。需要干净的已授权测试entitlement，不是新的模型选择或价格导出。
+
+验收只在现有native runner的evidence opt-in边界增加最多5次实际fetch、redirect拒绝、错误abort、最大2048输出、medium wire校验与无内容计时/usage。独立复审最初误读global SDK并声称`maxHttpAttempts`有效；真实503/redirect回归推翻该结论，实际固定SDK硬编码6次重试。最终以实际fetch边界和owned abort修正，保留失败及修复后证据，不采用无效参数。没有第二executor/通用role/计费引擎，未改生产。
+
+D-b最小真实测量可先比较同一既有native链的冷/暖条件，不等于WITH/WITHOUT-delegation；后者当前脚本基线不能替代相同模型，不能通过扩大host-full权限或复制生命周期来凑比较臂。当前fixture仍为单cold，暖样本/性能均未执行。详见 [执行纠偏证据](../evidence/phase3-p20-execution-correction-20261017.md)。

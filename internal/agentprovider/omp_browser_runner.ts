@@ -37,6 +37,7 @@ interface WireModel extends Record<string, unknown> {
 
 interface WireOptions extends Record<string, unknown> {
   signal?: AbortSignal;
+  fetch?: typeof globalThis.fetch;
   onPayload?: (payload: unknown, model?: unknown, signal?: AbortSignal) => unknown | Promise<unknown>;
   onSseEvent?: (event: { data?: string }, model?: unknown) => void;
 }
@@ -51,7 +52,8 @@ try {
   const { SessionManager } = await load("session/session-manager.ts");
   const settings = sdk.Settings.isolated({
     "memory.backend": "off", "title.refreshOnReplan": false,
-    "retry.fallbackChains": {}, "compaction.enabled": false,
+    "retry.fallbackChains": {}, "retry.modelFallback": false, "compaction.enabled": false,
+    ...(config.evidencePath ? { "retry.enabled": false } : {}),
   });
   auth = await sdk.discoverAuthStorage(config.source, { settings, cwd: config.root });
   const registry = new ModelRegistry(auth, join(config.source, "models.yml"), { settings });
@@ -64,8 +66,11 @@ try {
   const evidence = config.evidencePath ? {
     requestedModel: config.model, thinking: config.thinking, simulatedModel: false,
     requests: 0, decisionRounds: 0, explicitOff: false, toolNames: names,
+    httpAttempts: 0,
+    nativeDecisions: [] as { elapsedMs: number; firstEventMs: number | null; verified: boolean; usage: Record<string, number> | null }[],
+    callbackTimings: [] as { tool: string; elapsedMs: number; outcome: string }[],
     returnedModels: [] as string[], reasoningCharacters: 0,
-    reasoningTokens: undefined as number | undefined, wireBoundaryFailed: false,
+    wireBoundaryFailed: false,
     browserCalls: 0, repeatedCallbackRequests: 0, repeatedExactActions: 0,
     callbacks: Object.fromEntries(names.map(name => [name, { attempted: 0, completed: 0, refused: 0, failed: 0 }])),
   } : undefined;
@@ -117,7 +122,8 @@ try {
   } else {
     client = await load("mcp/client.ts");
     connection = await client.connectToServer("codebridge", {
-      type: "stdio", command: config.server.command[0], args: config.server.command.slice(1), env: config.server.environment,
+      type: "stdio", command: config.server.command[0], args: config.server.command.slice(1),
+      env: { ...config.server.environment, CODEBRIDGE_P20_QUALIFICATION_KEY: "" },
     }, { onRequest: async (method: string) => {
       if (method === "ping") return {};
       if (method === "roots/list") return { roots: [] };
@@ -130,12 +136,20 @@ try {
       execute: async (_id: string, args: Record<string, unknown>, _onUpdate: unknown, _context: unknown, signal?: AbortSignal) => {
         if (evidenceFailed || wireBoundaryFailed || !responseVerified || session.model?.provider !== model.provider || session.model?.id !== model.id || session.model?.api !== model.api || session.thinkingLevel !== config.thinking) throw new Error("unverified native response cannot invoke browser authority");
         admitCallback(tool.name, args);
+        const started = performance.now();
+        let outcome = "failed";
         let result;
         try {
           result = await client.callTool(connection, tool.name, args, { signal });
         } catch {
           if (evidence) { evidence.callbacks[tool.name].failed++; publishEvidence(); }
           throw new Error("native browser callback failed");
+        } finally {
+          if (evidence) {
+            if (result) outcome = result.isError === true ? "refused" : "completed";
+            evidence.callbackTimings.push({ tool: tool.name, elapsedMs: performance.now() - started, outcome });
+            publishEvidence();
+          }
         }
         if (evidence) {
           evidence.callbacks[tool.name].completed++;
@@ -215,6 +229,9 @@ try {
     if (evidenceFailed || wireBoundaryFailed) throw new Error("native boundary or acceptance evidence already failed");
     responseVerified = false;
     let responseModelSeen = false;
+    const started = performance.now();
+    let firstEventMs: number | null = null;
+    let rawUsage: Record<string, number> | null = null;
     const abort = new AbortController();
     const signal = options.signal ? AbortSignal.any([options.signal, abort.signal]) : abort.signal;
     if (streamModel.provider !== "local" || streamModel.id !== model.id || streamModel.api !== "openai-completions" || session.model?.provider !== "local" || session.model?.id !== model.id || session.model?.api !== model.api || session.thinkingLevel !== config.thinking) {
@@ -226,6 +243,25 @@ try {
     exact(session.getActiveToolNames());
     const native = nativeStream(streamModel, context, {
       ...options, signal,
+      ...(evidence ? { maxTokens: Math.min(Number(model.maxTokens) || 2048, 2048) } : {}),
+      ...(evidence ? { fetch: async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+        if (evidenceFailed || wireBoundaryFailed || evidence.httpAttempts >= 5 || signal.aborted) {
+          abort.abort();
+          throw new Error("native acceptance HTTP attempt limit reached or cancelled");
+        }
+        try {
+          evidence.httpAttempts++;
+          publishEvidence();
+          const response = await (options.fetch ?? globalThis.fetch)(input, { ...init, redirect: "error" });
+          // The pinned SDK retries HTTP internally. Abort the owned signal on
+          // failure so no hidden transport retry can outlive this admission.
+          if (!response.ok) abort.abort();
+          return response;
+        } catch {
+          abort.abort();
+          throw new Error("native acceptance transport failed");
+        }
+      } } : {}),
       onPayload: async (payload: unknown, requestModel: unknown, signal: AbortSignal) => {
         const replacement = await options.onPayload?.(payload, requestModel, signal);
         const body = record(replacement === undefined ? payload : replacement);
@@ -236,7 +272,13 @@ try {
           if (typeof name !== "string") throw new Error("native callback name missing");
           return name;
         }));
+        if (evidence && config.thinking === "medium" && (body.reasoning_effort !== "medium" || record(body.thinking).type === "disabled")) throw new Error("native acceptance thinking binding changed");
         if (evidence) {
+          // Explicit isolated qualification only; never add a billing engine or
+          // alter ordinary Provider execution. Refuse before the sixth send.
+          if (evidence.requests >= 5) throw new Error("native acceptance request limit reached");
+          const outputLimit = body.max_completion_tokens ?? body.max_tokens;
+          if (!Number.isSafeInteger(outputLimit) || Number(outputLimit) < 1 || Number(outputLimit) > 2048) throw new Error("native acceptance output limit missing or excessive");
           evidence.requests++;
           evidence.explicitOff = record(body.thinking).type === "disabled" || body.reasoning_effort === "none";
         }
@@ -245,6 +287,7 @@ try {
       },
       onSseEvent: (event: { data?: string }, requestModel: unknown) => {
         options.onSseEvent?.(event, requestModel);
+        if (firstEventMs === null) firstEventMs = performance.now() - started;
         if (event.data === "[DONE]") { publishEvidence(); return; }
         if (!event.data) return;
         let parsed: unknown;
@@ -257,14 +300,25 @@ try {
         }
         const choices = evidence && Array.isArray(chunk.choices) ? chunk.choices.map(record) : [];
         if (evidence) {
+          if (chunk.usage && typeof chunk.usage === "object") {
+            const usage = record(chunk.usage);
+            // Streaming snapshots are cumulative: retain the latest, never sum
+            // every SSE chunk or fabricate usage from SDK zero defaults.
+            rawUsage = {};
+            for (const field of ["prompt_tokens", "completion_tokens", "total_tokens", "prompt_cache_hit_tokens", "prompt_cache_miss_tokens"]) {
+              if (typeof usage[field] === "number" && Number.isFinite(usage[field]) && Number(usage[field]) >= 0) rawUsage[field] = Number(usage[field]);
+            }
+            const cached = record(usage.prompt_tokens_details).cached_tokens;
+            const reasoning = record(usage.completion_tokens_details).reasoning_tokens;
+            if (typeof cached === "number" && Number.isFinite(cached) && cached >= 0) rawUsage.cached_tokens = cached;
+            if (typeof reasoning === "number" && Number.isFinite(reasoning) && reasoning >= 0) rawUsage.reasoning_tokens = reasoning;
+          }
           for (const choice of choices) {
             for (const field of ["reasoning_content", "reasoning", "reasoning_text"]) {
               const text = record(choice.delta)[field] ?? record(choice.message)[field];
               if (typeof text === "string") evidence.reasoningCharacters += text.length;
             }
           }
-          const tokens = record(record(chunk.usage).completion_tokens_details).reasoning_tokens;
-          if (typeof tokens === "number") evidence.reasoningTokens = tokens;
           if (chunk.usage || choices.some(choice => choice.finish_reason)) publishEvidence();
         }
       },
@@ -287,7 +341,11 @@ try {
           }
         }
         if (evidenceFailed || wireBoundaryFailed || !terminal || signal.aborted) failWireBoundary(abort);
-        if (evidence) { evidence.decisionRounds++; publishEvidence(); }
+        if (evidence) {
+          evidence.decisionRounds++;
+          evidence.nativeDecisions.push({ elapsedMs: performance.now() - started, firstEventMs, verified: true, usage: rawUsage });
+          publishEvidence();
+        }
         responseVerified = true;
         guarded.push(terminal);
         guarded.end();
@@ -295,6 +353,7 @@ try {
         wireBoundaryFailed = true;
         responseVerified = false;
         if (evidence) evidence.wireBoundaryFailed = true;
+        if (evidence) evidence.nativeDecisions.push({ elapsedMs: performance.now() - started, firstEventMs, verified: false, usage: rawUsage });
         try { publishEvidence(); } catch { /* Preserve the fail-closed terminal event. */ }
         abort.abort();
         guarded.fail(new Error("native response failed exact model verification"));
