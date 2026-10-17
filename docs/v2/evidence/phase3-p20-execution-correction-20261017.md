@@ -1,5 +1,7 @@
 # P20-R：执行纠偏、请求边界修复与独立凭证停止（2026-10-17）
 
+> 后续状态：用户随后明确允许使用现有models.yml绑定，已完成指定DeepSeek真实资格，累计30/30次请求；C隔离工程PASS、D-b冷/暖测量完成但严格比较PARTIAL，生产不变。本文原停止/0请求/新key交接为当时历史，不再是当前待用户操作。凭证事件仍OPEN。详见[后续真实证据](phase3-p20-deepseek-native-20261017.md)。
+
 ## 1. 当前裁决
 
 **A+B保持PASS；C整体PARTIAL；指定DeepSeek真实资格BLOCKED；D-a合成资格保持PASS；D-b真实样本0；D-c生产未授权。C-widget独立BLOCKED。**
@@ -141,3 +143,9 @@ D-b最小有价值测量为同一原生链在明确冷/暖条件下的重复等�
 安全自检：逐层`O_NOFOLLOW`目录FD、uid/0700检查、排他创建与0600文件、无echo fallback、无异常正文输出、失败仅清理本次新建文件；不进行任何网络或子进程调用。它不抵御同一OS用户已经被恶意进程控制，也不保证终端/剪贴板安全；须由所有者在可信本机使用。没有重新委派会读秘密的子代理；复用前节独立安全复审，不把本节自检称为新独立安全审查。
 
 证据：原目录新增`clean-handoff-smoke.json`和`credential-provenance-followup.json`；目录0700、脚本0700、证据JSON0600。没有真实绑定、常驻任务、公网入口或待恢复服务。生产及5份无关工作树文档保持原状；本次只提交本证据文档。已有SDK/CI/race/签名smoke证据复用，未无理由重跑或重新构建。D-b仍须在真实DeepSeek同次Oracle成功后取得匹配样本，不能用本次交接合成测试替代。
+
+## 8. 后续现有绑定批准与资格结果
+
+用户明确允许现有models.yml绑定后，恢复同一累计ledger而非重置。没有账户凭证创建/轮换/撤销或管理调查；现有绑定仅在本机Provider内存使用，不输出正文、不交给Browser/callback/reviewer。此前交接脚本不再是完成本轮资格的必需人工步骤，未运行真实key交接。
+
+最终三个Run固定DeepSeek/medium/fallback-disabled，实际原生模型→RunManager→broker→签名Chromium→独立DOM/POST全部通过；每Run五次HTTP、一次POST、唯一completed、精确ProviderSession/Journal/Inspector，结束后清理与撤销完成。累计30/30包括失败，无未结算预约、不再推理。D-b仅一cold两warm描述性测量，严格WITH/WITHOUT未完成；C-widget/Keychain/P27/生产各门不豁免。详见[真实验收](phase3-p20-deepseek-native-20261017.md)。历史事件仍potential compromise/OPEN，最新使用批准不证明已轮换或外部披露已排除。

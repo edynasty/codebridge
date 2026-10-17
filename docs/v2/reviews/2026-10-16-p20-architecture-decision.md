@@ -1,6 +1,6 @@
 # P20-R：现有 Browser Delegate 的安全合同收敛与资格验证
 
-日期：2026-10-16，状态更新2026-10-17。**A+B隔离工程PASS；C PARTIAL；C+D本地工程已授权；D-a synthetic-memory PASS；D-b真实样本0；生产未授权、未修改。** [A+B证据](../evidence/phase3-p20-ab-implementation-20261016.md)、[C原始记录](../evidence/phase3-p20-c-real-browser-20261016.md)、[C早期收口](../evidence/phase3-p20-c-completion-20261017.md)及[C+D自主证据](../evidence/phase3-p20-cd-autonomous-20261017.md)按历史保留。最新合同及独立credential安全停止以 [执行纠偏证据](../evidence/phase3-p20-execution-correction-20261017.md)、本文7.2与[D分轨状态](../p20-phase-d-readiness-20261017.md)为准；不再以价格/物理上游为资格前提。旧“D未授权/仅设计”已被本地授权取代，但不代表生产或真实模型资格。
+日期：2026-10-16，状态更新2026-10-17。**A+B隔离工程PASS；C真实指定DeepSeek隔离资格PASS；D-a synthetic-memory PASS；D-b PARTIAL（真实冷/暖测量完成，非WITH/WITHOUT）；生产未授权、未修改。** 最新事实见[原生DeepSeek证据](../evidence/phase3-p20-deepseek-native-20261017.md)、本文7.3与[D分轨状态](../p20-phase-d-readiness-20261017.md)。用户明确允许现有models.yml绑定，历史credential事件仍OPEN；累计30/30请求、失败保留。旧A+B/C/价格/凭证停止证据按历史保留，不覆盖后来真实模型验收，不等于生产enable、真实Keychain或C-widget通过。
 
 ## 1. 决策摘要
 
@@ -157,7 +157,7 @@ auth_required 不是隐式新 Run 状态：使用现有 BrowserSession 状态和
 | A：休眠合同收敛 | R1–R4；v2 role selector/authority；pin、Session-open、queue-inclusive deadline；旧路径兼容 | role-less 行为不变；角色仍默认 off；无新 MCP/Schema；未知/超长 envelope fail closed；旧普通 allow 不放大；旧 deny 不丢失 |
 | B：操作面闭环 | R6 Inspector/readiness/cancel/exact-grant revoke；同步 IPC/Swift | 真实签名 Runtime Only + 隔离 Daemon/store；无 ComputerEngine/tap/Reporter/Installer；状态不是浅层 health；错误不伪装空列表 |
 | C：真实运行资格 | 独立专用 Chromium 包及 OMP pins/transport；无 vault、无登录、受控 single-site fixture | 新授权受控窗口；真实 Renderer 两变体、CDP/build/identity/TCC；fixture 外网隔离；原生 Run 真实 DOM/POST Oracle；失败只保留证据，不动生产 |
-| D：可选凭证/性能/发布 | 本地工程已授权；synthetic-memory identity/credential + controlled Provider + 真实签名 Chromium PASS，复用既有产品 | 不等于真实Keychain/账号/P27；D-b真实样本0，最新30次串行额度不以价格/上游为门槛；独立的受影响测试凭证停止仍有效；D-c生产另批 |
+| D：可选凭证/性能/发布 | 本地工程已授权；synthetic-memory + controlled Provider + 签名Chromium PASS；指定DeepSeek冷/暖测量完成 | 不等于真实Keychain/账号/P27；D-b严格WITH/WITHOUT仍PARTIAL，30/30请求已满；credential事件OPEN但现有绑定已获用户明确使用批准；D-c生产另批 |
 
 每阶段不引入 run-tree/预算继承。第二个真实角色或明确 child-run 用例出现后，才评审 Phase4。若真实 Browser 资格仍失败，先解决该故障，不以新执行器掩盖失败；签名候选不得暗中启用未验收角色。
 
@@ -200,3 +200,9 @@ auth_required 不是隐式新 Run 状态：使用现有 BrowserSession 状态和
 验收只在现有native runner的evidence opt-in边界增加最多5次实际fetch、redirect拒绝、错误abort、最大2048输出、medium wire校验与无内容计时/usage。独立复审最初误读global SDK并声称`maxHttpAttempts`有效；真实503/redirect回归推翻该结论，实际固定SDK硬编码6次重试。最终以实际fetch边界和owned abort修正，保留失败及修复后证据，不采用无效参数。没有第二executor/通用role/计费引擎，未改生产。
 
 D-b最小真实测量可先比较同一既有native链的冷/暖条件，不等于WITH/WITHOUT-delegation；后者当前脚本基线不能替代相同模型，不能通过扩大host-full权限或复制生命周期来凑比较臂。当前fixture仍为单cold，暖样本/性能均未执行。详见 [执行纠偏证据](../evidence/phase3-p20-execution-correction-20261017.md)。
+
+### 7.3 现有绑定获批后的真实指定模型验收（2026-10-17，取代7.2执行停止）
+
+用户明确“models.yml你用这个没事”，仅在本机Provider内存使用精确既有绑定，不再要求所有者新建key；不等于凭证事件已轮换或排除外泄。标准models发现200，私有catalog显式thinking ladder/default medium消除SDK medium→low归一差异，产品guard未放宽。三个最终Run全部通过真实DeepSeek→既有RunManager→六工具broker→签名Chromium→独立POST/DOM，同次ProviderSession/Journal/Inspector、模型可见提交、唯一action/终态和资源清理均一致，C隔离资格PASS。
+
+累计30/30真实fetch，最终cold/warm/warm各5次；历史失败不追认。修复live验收oracle、分页、warm watermark、observer同步和三样本总超时；独立复审finding关闭，全CI/race及固定SDK wire反证通过。cold/warm terminal为12.363/14.799/12.940秒，不宣称warm更快；D-b仅描述性同模型测量，非WITH/WITHOUT。请求上限已满，不自动追加。无第二executor、计费框架或生产部署。精确证据、失败与安全边界见[真实验收](../evidence/phase3-p20-deepseek-native-20261017.md)。

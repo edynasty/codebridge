@@ -8,7 +8,7 @@
 
 发布历史：`2a6de82`隔离通过后发现缓存v2读取失败；`4f0a6c6`补齐精确v2/v3兼容，经[最终门禁](evidence/phase3-final-release-gate-20261016.md)后另获本次生产授权。原回归按源码等价证据复用，不冒充外部门槛PASS。
 
-P20-R 更新（2026-10-17，执行纠偏）：**A+B PASS；C PARTIAL；指定DeepSeek原生资格仅因干净测试凭证缺失而BLOCKED；D-a合成资格PASS；D-b真实样本0；D-c生产未批。** 固定 `omp / local/deepseek-v4.1-flash / http://localhost:8080/v1 / openai-completions / medium`，fallback disabled，最多30次串行推理。上游、价格、倍率不可得即UNKNOWN，不再是门槛；不继续admin/DB调查或开发美元预算系统。事件已涉及local key绑定、无轮换证据、曾有成功GET，按用户安全停止条款不得复用；本轮没有新探活或推理。验收专用fetch上限、重试/重定向围栏、有界输出和无内容计时/usage反证通过，但不冒充真实模型/Browser资格。[当前执行证据](evidence/phase3-p20-execution-correction-20261017.md)取代旧价格门。复用已通过生命周期/Renderer/App证据，生产不变，C-widget BLOCKED。
+P20-R 更新（2026-10-17，指定DeepSeek真实执行）：**A+B PASS；C隔离工程资格PASS；D-a合成PASS；D-b PARTIAL（真实cold/warm/warm描述性测量，非WITH/WITHOUT）；D-c生产未批。** 所有者明确允许现有models.yml绑定，历史凭证事件仍OPEN，不冒充已轮换或排除外泄。精确 `omp / local/deepseek-v4.1-flash / http://localhost:8080/v1 / openai-completions / medium`，fallback disabled：最终三个Run各自completed、POST1、模型可见提交、独立final DOM、ProviderSession/Journal/Inspector一致并完成清理。累计30/30次请求，失败保留、无预约未结算，不再推理；上游/费用UNKNOWN仅作参考。[最新证据](evidence/phase3-p20-deepseek-native-20261017.md)、[D分轨](p20-phase-d-readiness-20261017.md)。生产不变；C-widget BLOCKED。
 
 下方长状态段是 2026-10-04 历史 checkpoint，不代表上方当前生产状态。
 
@@ -234,7 +234,7 @@ Phase 1 退出评审：对照第一方 ChatGPT Computer Use 重新检查定位�
 - [x] 进程身份与孤儿进程处理；当前三种 provider 明确 reattach=false（D10）。
 - [x] 按 provider 设置 autonomy 模式；`agent.start` 按 autonomy 上限授予。
 - [x] `agent_start`、`agent_status`、`agent_result`、`agent_cancel`、`runs_list`；UI-only 的 `events_wait` 后端。
-- [ ] 浏览器executor资格（P20-R）：A+B PASS；C PARTIAL，精确DeepSeek/medium真实调用0，原因是现有local凭证绑定尚受安全事件影响，不是上游/价格UNKNOWN。保留最多30次串行请求，不建计费系统。隔离原生SDK验证五次实际fetch上限、503/redirect停止、输出上限、medium漂移、reasoning历史、usage未知及callback凭证排除。当前冷启动夹具不等于暖样本或WITH/WITHOUT性能证据；既有脚本基线不具模型等价性。D-a合成PASS、D-b真实样本0、D-c未批。[当前证据](evidence/phase3-p20-execution-correction-20261017.md)、[分轨状态](p20-phase-d-readiness-20261017.md)。不新增executor/RBAC/自动路由，不改生产；C-widget BLOCKED。
+- [x] 浏览器executor隔离资格（P20-R C）：精确DeepSeek/medium原生Provider→RunManager→broker→签名Chromium→独立DOM/POST PASS；最终cold/warm/warm各恰好一个效果，绑定/重放/Inspector/资源清理正确。复用物理SIGKILL、生命周期和授权证据，不代表生产enable。D-a合成PASS；D-b PARTIAL（同模型冷/暖描述性数据，不声称委派加速），D-c未批，凭证事件OPEN。累计30/30次请求、失败保留。[证据](evidence/phase3-p20-deepseek-native-20261017.md)、[分轨](p20-phase-d-readiness-20261017.md)。不新增executor/RBAC/自动路由；C-widget BLOCKED。
 - [x] 完成投递工程PASS并随`4f0a6c6`部署，实际生产空收件箱通过；retention/cursor replay保留隔离证据。真实ChatGPT events_wait/Follow-up与OS banner仍独立OPEN（[工程](evidence/phase3-runtime-delivery-20261016.md)、[生产](evidence/phase3-integrated-production-20261016.md)）。
 - [x] 只读Runtime检查器：签名App IPC/隔离UI PASS；随`4f0a6c6`部署，真实生产菜单及成功空Run快照通过。Conversation/Activity/Artifacts/Computer/Raw均为本机持久化数据检查，不执行能力（[工程](evidence/phase3-runtime-inspector-20261016.md)）。
 - [x] 可信原生历史已部署、实际Inspector控件可达；生产无Run，有数据的OMP/Codex/OpenCode分页仍依据隔离签名IPC/AppKit证据，不伪造生产历史。ProviderSession投影有界、revision-fenced，明确partial/unavailable/stale，不保证完整或精确单Run，排除隐藏推理（[证据](evidence/phase3-native-history-20261016.md)）。

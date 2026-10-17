@@ -16,6 +16,7 @@ let connection;
 let client;
 let wireBoundaryFailed = false;
 let responseVerified = false;
+let publishFailureEvidence: (() => void) | undefined;
 
 function exact(actual: string[]) {
   if (actual.length !== names.length || new Set(actual).size !== names.length || actual.some(name => !names.includes(name))) {
@@ -67,6 +68,7 @@ try {
     requestedModel: config.model, thinking: config.thinking, simulatedModel: false,
     requests: 0, decisionRounds: 0, explicitOff: false, toolNames: names,
     httpAttempts: 0,
+    initializationStage: "callback_connect",
     nativeDecisions: [] as { elapsedMs: number; firstEventMs: number | null; verified: boolean; usage: Record<string, number> | null }[],
     callbackTimings: [] as { tool: string; elapsedMs: number; outcome: string }[],
     returnedModels: [] as string[], reasoningCharacters: 0,
@@ -92,6 +94,7 @@ try {
       throw new Error("native acceptance evidence write failed");
     }
   };
+  publishFailureEvidence = publishEvidence;
   // Object key order is irrelevant; ref values and every other argument are
   // preserved exactly. Refreshed refs are never normalized into one operation.
   const canonical = (value: unknown): string => {
@@ -130,6 +133,7 @@ try {
       throw new Error("unsupported callback request");
     } });
     const listed = await client.listTools(connection);
+    if (evidence) evidence.initializationStage = "callback_registry";
     exact(listed.map((tool: { name: string }) => tool.name));
     tools = listed.map((tool: { name: string; description?: string; inputSchema: unknown }) => ({ name: tool.name, label: tool.name, description: tool.description ?? tool.name,
       parameters: tool.inputSchema,
@@ -160,6 +164,7 @@ try {
       },
     }));
   }
+  if (evidence) evidence.initializationStage = "session_create";
   const created = await sdk.createAgentSession({
     cwd: config.root, agentDir: config.state, settings, modelRegistry: registry, authStorage: auth, model,
     thinkingLevel: config.thinking, scopedModels: [{ model, thinkingLevel: config.thinking }],
@@ -172,6 +177,7 @@ try {
     ...(config.selfTest ? { getApiKey: () => "simulated-native-dispatch-test" } : {}),
   });
   session = created.session;
+  if (evidence) evidence.initializationStage = "session_boundary";
   // Restricted SDK sessions deliberately have no MCP manager; this adapter
   // owns the one transport and must retire it before native RPC exits.
   const disposeNative = session.dispose.bind(session);
@@ -362,8 +368,10 @@ try {
     return guarded;
   };
   const rpc = await load("modes/rpc/rpc-mode.ts");
+  if (evidence) evidence.initializationStage = "rpc";
   await rpc.runRpcMode(session, { headless: true });
 } catch {
+  try { publishFailureEvidence?.(); } catch { /* Preserve sanitized failure. */ }
   // Do not forward native exception text: config/transport errors can carry
   // credentials. The daemon treats missing RPC binding as provider failure.
   if (session) await session.dispose().catch(() => {});
