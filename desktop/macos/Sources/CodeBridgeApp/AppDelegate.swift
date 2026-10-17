@@ -33,12 +33,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 		completionMonitor.start()
 		approvalMonitor.start()
 
-        // Phase 1 LOCAL engine: the listen-only preemption tap and the
-        // daemon -> app computer.* handlers live on the same authenticated
-        // reporting connection. No permission is ever requested; the engine
-        // fails closed when the daemon does not negotiate the computer
-        // capability or the grants are absent.
-        engine.startMonitor()
+        // Phase 1 LOCAL engine handlers live on the authenticated reporting
+        // connection. The input preemption tap is created lazily only when an
+        // input-capable session opens; observe-only mode never creates it.
+        // No permission is requested automatically and absent grants fail closed.
         hostStateReporter.start()
 
         if CommandLine.arguments.contains("--phase0b-self-synthetic") {

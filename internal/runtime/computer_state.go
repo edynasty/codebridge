@@ -95,13 +95,20 @@ type ComputerPermissions struct {
 	InputMonitoring ComputerPermissionPosture
 }
 
-// AllGranted reports whether every Computer permission is explicitly granted.
+// PermitsObservation keeps read-only capture independent from input-only TCC.
+func (p ComputerPermissions) PermitsObservation() bool {
+	return p.ScreenRecording == ComputerPermissionGranted
+}
+
+// PermitsInput requires every Computer permission explicitly granted.
 // Unknown and denied both fail closed.
-func (p ComputerPermissions) AllGranted() bool {
+func (p ComputerPermissions) PermitsInput() bool {
 	return p.ScreenRecording == ComputerPermissionGranted &&
 		p.Accessibility == ComputerPermissionGranted &&
 		p.InputMonitoring == ComputerPermissionGranted
 }
+
+func (p ComputerPermissions) AllGranted() bool { return p.PermitsInput() }
 
 func (p ComputerPermissions) valid() error {
 	for name, v := range map[string]ComputerPermissionPosture{
@@ -395,16 +402,21 @@ func (s *Store) ApplyComputerState(u ComputerStateUpdate) (ComputerStateReceipt,
 				}
 			}
 		}
-		// A host that is not fully available cannot run an active session or agent
-		// control: fail closed instead of projecting authority the host lacks.
-		unsafe := u.Environment != ComputerEnvAvailable || !u.Permissions.AllGranted()
-		if unsafe {
-			for _, snap := range u.Sessions {
-				if snap.State == ComputerActive || snap.Controller == ControllerAgent {
-					return rejectState(RejectHostUnsafe,
-						"host is %s with permissions not all granted; session %s reports state %q controller %q",
-						u.Environment, snap.ComputerSessionID, snap.State, snap.Controller)
-				}
+		// An active controller-none session is observation only: it needs Screen
+		// Recording but not input-only Accessibility/Input Monitoring. Any input
+		// controller continues to require the complete posture.
+		observationUnsafe := u.Environment != ComputerEnvAvailable || !u.Permissions.PermitsObservation()
+		inputUnsafe := !u.Permissions.PermitsInput()
+		for _, snap := range u.Sessions {
+			if snap.State == ComputerActive && observationUnsafe {
+				return rejectState(RejectHostUnsafe,
+					"host is %s without Screen Recording; session %s reports active observation",
+					u.Environment, snap.ComputerSessionID)
+			}
+			if snap.Controller != ControllerNone && inputUnsafe {
+				return rejectState(RejectHostUnsafe,
+					"input permissions are not all granted; session %s reports controller %q",
+					snap.ComputerSessionID, snap.Controller)
 			}
 		}
 

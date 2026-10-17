@@ -110,7 +110,7 @@ func (a *approvalService) revoke(in approvalRevokeInput) (approvalGrantSummary, 
 	rec, err := a.store.RevokeApprovalGrant(in.GrantID, in.ApprovalID, a.now())
 	if err != nil {
 		if strings.Contains(err.Error(), "approval_grant_binding_mismatch") {
-			return approvalGrantSummary{}, approvalErr("invalid_params", "approval_grant_binding_mismatch", "grant_id and approval_id must bind the same approval-bound Once grant")
+			return approvalGrantSummary{}, approvalErr("invalid_params", "approval_grant_binding_mismatch", "grant_id and approval_id must bind the same approval-issued grant")
 		}
 		return approvalGrantSummary{}, err
 	}

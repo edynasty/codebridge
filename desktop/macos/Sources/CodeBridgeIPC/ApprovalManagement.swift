@@ -167,7 +167,7 @@ public struct ManagedApprovalGrant: Codable, Equatable, Sendable {
     public var end_reason: String?
 
     public func canRevoke(at now: Date) -> Bool {
-        state == "live" && scope == "once" && !grant_id.isEmpty && !approval_id.isEmpty
+        state == "live" && ["once", "session"].contains(scope) && !grant_id.isEmpty && !approval_id.isEmpty
             && ApprovalDisplay.date(expires_at).map { now < $0 } == true
     }
 
@@ -181,7 +181,7 @@ public struct ManagedApprovalGrant: Codable, Equatable, Sendable {
             + "\nGrant admission deadline: " + (expires_at.isEmpty && state != "live"
                 ? "Not recorded (historical terminal grant; no authority remains)"
                 : ApprovalDisplay.deadline(expires_at, now: now))
-            + "\nRevoking prevents unused admission only. Consumed admission cannot be undone and revocation does not stop a running operation."
+            + "\nRevoking prevents future admissions under this exact grant. It cannot undo an already consumed Once admission or stop work that already started."
     }
 }
 
@@ -199,7 +199,8 @@ public struct ApprovalManagementStatus: Codable, Equatable, Sendable {
         }
         guard pending.allSatisfy({ ApprovalDisplay.date($0.expires_at) != nil }),
               grants.allSatisfy({ grant in
-                  ["live", "consumed", "revoked", "expired", "invalidated"].contains(grant.state)
+                  ["once", "session"].contains(grant.scope)
+                      && ["live", "consumed", "revoked", "expired", "invalidated"].contains(grant.state)
                       && (ApprovalDisplay.date(grant.expires_at) != nil
                           || (grant.state != "live" && grant.expires_at.isEmpty))
               }) else {

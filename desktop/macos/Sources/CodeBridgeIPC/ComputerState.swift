@@ -75,9 +75,15 @@ public struct ComputerStatePermissions: Codable, Equatable, Sendable {
         inputMonitoring: .unknown
     )
 
-    public var allGranted: Bool {
+    /// Observation needs only Screen Recording. Accessibility and Input Monitoring
+    /// remain input-only privileges and must not be required for controller none.
+    public var permitsObservation: Bool { screen_recording == .granted }
+
+    public var permitsInput: Bool {
         screen_recording == .granted && accessibility == .granted && input_monitoring == .granted
     }
+
+    public var allGranted: Bool { permitsInput }
 }
 
 public enum ComputerStateSessionState: String, Codable, Equatable, Sendable {
@@ -188,9 +194,13 @@ public struct ComputerStateParams: Codable, Equatable, Sendable {
             guard session.geometry_generation >= 0, session.geometry_generation <= ComputerStateBounds.maxSafeInteger else {
                 return .invalid("geometry_generation \(session.geometry_generation) is out of range")
             }
-            let active = session.state == .active || session.controller == .agent
-            if active && (!environment.permitsActiveControl || !permissions.allGranted) {
-                return .invalid("active/agent session requires environment available and every permission granted")
+            let observing = session.state == .active
+            let controlling = session.controller != .none
+            if observing && (!environment.permitsActiveControl || !permissions.permitsObservation) {
+                return .invalid("active observation requires environment available and Screen Recording granted")
+            }
+            if controlling && !permissions.permitsInput {
+                return .invalid("input control requires Screen Recording, Accessibility and Input Monitoring granted")
             }
         }
         return .valid

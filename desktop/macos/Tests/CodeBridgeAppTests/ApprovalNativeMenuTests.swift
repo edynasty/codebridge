@@ -94,6 +94,16 @@ final class ApprovalNativeMenuTests: XCTestCase {
     }
 
     @MainActor
+    func testReusableGrantConfirmationOffersExactRevoke() throws {
+        _ = NSApplication.shared
+        let controller = MenuBarController(mode: .runtimeOnly)
+        defer { controller.shutdown() }
+        let grant = try JSONDecoder().decode(ManagedApprovalGrant.self, from: Data(#"{"grant_id":"grant-session","approval_id":"approval-session","verb":"computer.observe","selector":"","session_id":"session-full","scope":"session","request_channel":"local_ui","decision_channel":"local_ui","session_caller_class":"remote_ai","expires_at":"2030-01-01T01:00:00Z","state":"live"}"#.utf8))
+        XCTAssertTrue(grant.canRevoke(at: Date(timeIntervalSince1970: 1_792_022_400)))
+        XCTAssertTrue(grant.context(now: Date(timeIntervalSince1970: 1_792_022_400)).contains("future admissions"))
+    }
+
+    @MainActor
     func testOpenConfirmationDisablesBothDecisionsAtActualDeadline() throws {
         _ = NSApplication.shared
         let controller = MenuBarController(mode: .approvalsOnly)

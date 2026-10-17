@@ -506,24 +506,30 @@ func TestComputerStateRejectsUnsafeHostPosture(t *testing.T) {
 		t.Fatalf("reason = %q, want %q", reason, RejectHostUnsafe)
 	}
 
-	revoked := report(arbiterA, 2, ComputerReasonPermissionChanged,
-		snap("cmp_a", ComputerActive, ControllerAgent, 1, 0, false))
+	observeOnly := report(arbiterA, 2, ComputerReasonPermissionChanged,
+		snap("cmp_a", ComputerActive, ControllerNone, 1, 0, false))
+	observeOnly.Permissions.Accessibility = ComputerPermissionDenied
+	observeOnly.Permissions.InputMonitoring = ComputerPermissionDenied
+	mustApply(t, s, observeOnly)
+
+	revoked := report(arbiterA, 3, ComputerReasonPermissionChanged,
+		snap("cmp_a", ComputerActive, ControllerAgent, 2, 0, false))
 	revoked.Permissions.InputMonitoring = ComputerPermissionDenied
 	if _, err := s.ApplyComputerState(revoked); err == nil {
-		t.Fatal("agent control without every permission granted was accepted")
+		t.Fatal("agent control without every input permission granted was accepted")
 	} else if reason := rejectionReason(t, err); reason != RejectHostUnsafe {
 		t.Fatalf("reason = %q, want %q", reason, RejectHostUnsafe)
 	}
-	// Unknown permission postures fail closed too.
-	unknown := report(arbiterA, 2, ComputerReasonPermissionChanged,
-		snap("cmp_a", ComputerActive, ControllerAgent, 1, 0, false))
+	// Unknown input permission postures fail closed for control too.
+	unknown := report(arbiterA, 3, ComputerReasonPermissionChanged,
+		snap("cmp_a", ComputerActive, ControllerAgent, 2, 0, false))
 	unknown.Permissions.Accessibility = ComputerPermissionUnknown
 	if _, err := s.ApplyComputerState(unknown); err == nil {
-		t.Fatal("an unknown permission posture was treated as granted")
+		t.Fatal("an unknown input permission posture was treated as granted")
 	}
 	// The host is safe again once the posture is available and granted.
-	mustApply(t, s, report(arbiterA, 2, ComputerReasonPermissionChanged,
-		snap("cmp_a", ComputerActive, ControllerAgent, 1, 0, false)))
+	mustApply(t, s, report(arbiterA, 3, ComputerReasonPermissionChanged,
+		snap("cmp_a", ComputerActive, ControllerAgent, 2, 0, false)))
 }
 
 func TestComputerStateResetSnapshotMustBeIdle(t *testing.T) {

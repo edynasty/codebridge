@@ -294,6 +294,47 @@ func TestApprovalOnceRevokeConsumeRaceAndBinding(t *testing.T) {
 	}
 }
 
+func TestApprovalReusableGrantStatusAndExactRevoke(t *testing.T) {
+	for _, scope := range []GrantScope{ScopeSession} {
+		t.Run(string(scope), func(t *testing.T) {
+			s := openTemp(t)
+			seedGraph(t, s)
+			approval := Approval{ID: "approval-reusable-" + string(scope), SessionID: "ses_t", ProjectID: "prj_t",
+				Verb: VerbBrowserBrowse, Selector: `{"v":1,"profile_id":"bpr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","site":"https://exact.test:443"}`,
+				Status: ApprovalPending, Channel: ApprovalLocalUI, RequestedAt: testNow}
+			mustWrite(t, s, func(tx *Tx) error { return tx.PutApproval(approval) })
+			approval.Status = ApprovalApproved
+			grant := Grant{ID: "grant-" + approval.ID, Scope: scope, Channel: ApprovalLocalUI}
+			if scope == ScopeSession {
+				grant.ExpiresAt = testNow.Add(time.Hour)
+			} else {
+				grant.ExpiresAt = time.Time{}
+			}
+			if _, err := s.DecideApproval(approval, &grant, nil, fixedLifecycleClock(testNow), 10*time.Minute); err != nil {
+				t.Fatal(err)
+			}
+			rows, err := s.ListApprovalGrants(testNow.Add(time.Second), 20)
+			if err != nil || len(rows) != 1 || rows[0].ID != grant.ID || rows[0].State != "live" {
+				t.Fatalf("live reusable status: %+v %v", rows, err)
+			}
+			if !rows[0].ExpiresAt.Equal(grant.ExpiresAt) {
+				t.Fatalf("session deadline changed: %+v", rows[0])
+			}
+			if _, err := s.RevokeApprovalGrant(grant.ID, "wrong", testNow.Add(2*time.Second)); err == nil {
+				t.Fatal("cross-approval reusable revoke succeeded")
+			}
+			ended, err := s.RevokeApprovalGrant(grant.ID, approval.ID, testNow.Add(3*time.Second))
+			if err != nil || ended.State != "revoked" || ended.EndReason != "user_revoke" {
+				t.Fatalf("reusable revoke: %+v %v", ended, err)
+			}
+			live, err := s.LiveGrantsAt(grant.Verb, grant.Selector, grant.SessionID, testNow.Add(4*time.Second))
+			if err != nil || len(live) != 0 {
+				t.Fatalf("revoked reusable grant remained live: %+v %v", live, err)
+			}
+		})
+	}
+}
+
 func TestApprovalOnceStartupSessionAndRevokeRollback(t *testing.T) {
 	for _, operation := range []string{"startup", "session", "revoke", "expiry"} {
 		t.Run(operation, func(t *testing.T) {

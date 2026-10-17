@@ -32,7 +32,7 @@ func (s *Store) ConsumeExactGrant(verb Verb, selector, sessionID, projectID, run
 	started := s.now()
 	err := s.Update(func(t *Tx) error {
 		at = at.Add(s.now().Sub(started))
-		if err := t.closeApprovalOnce(at, sessionID, ""); err != nil {
+		if err := t.closeApprovalManaged(at, sessionID, ""); err != nil {
 			return err
 		}
 		open, err := t.admissionSessionOpen(sessionID)

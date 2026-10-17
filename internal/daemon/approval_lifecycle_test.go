@@ -196,6 +196,33 @@ func TestApprovalManagementRealIPCStatusRevokeAndConsumedTerminal(t *testing.T) 
 	}
 }
 
+func TestApprovalManagementRevokesSessionGrant(t *testing.T) {
+	d := credentialIPCTestDaemon(t, func(int) error { return nil })
+	seedApprovalSession(t, d.cfg.Store, "ses_management_reusable", string(CallerRemoteAI))
+	req, err := d.approvals.requestApproval("ses_management_reusable", string(CallerRemoteAI), verbComputerObserve, "", "observe this Session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.approvals.decideLocal(req.ApprovalID, "allow", scopeSession); err != nil {
+		t.Fatal(err)
+	}
+	status, err := d.approvals.status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(status.Grants) != 1 || status.Grants[0].Scope != scopeSession || status.Grants[0].State != "live" {
+		t.Fatalf("reusable status: %+v", status.Grants)
+	}
+	grant := status.Grants[0]
+	out, err := d.approvals.revoke(approvalRevokeInput{GrantID: grant.GrantID, ApprovalID: grant.ApprovalID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.State != "revoked" || d.approvals.grantAvailable(verbComputerObserve, "", "ses_management_reusable") {
+		t.Fatalf("reusable revoke: %+v", out)
+	}
+}
+
 func TestApprovalManagementRealIPCAuthorization(t *testing.T) {
 	var rejected atomic.Bool
 	d := credentialIPCTestDaemon(t, func(int) error {

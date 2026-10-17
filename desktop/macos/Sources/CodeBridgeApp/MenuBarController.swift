@@ -284,7 +284,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 item.isEnabled = !approvalView.inFlight.contains(approval.approval_id)
                 menu.addItem(item)
             }
-            label("Once grants (live and recent ended)")
+            label("Approval grants (live and recent ended)")
             for grant in status.grants {
                 let item = NSMenuItem(title: ApprovalDisplay.literal("\(grant.state) · \(grant.grant_id) · \(grant.verb)"),
                                       action: #selector(reviewGrant(_:)), keyEquivalent: "")
@@ -468,13 +468,16 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 	}
 
     private func confirmGrant(_ value: ManagedApprovalGrant, now: Date) {
-        let panel = contextAlert(title: "Review Once grant", context: value.context(now: now), actions: ["Revoke unused Once"])
+        let panel = contextAlert(title: "Review approval grant", context: value.context(now: now), actions: ["Revoke exact grant"])
         panel.buttons[1].isEnabled = value.canRevoke(at: now)
         let clock = ApprovalReviewClock(serverTime: now)
-        guard runApprovalConfirmation(panel, expiresAt: value.expires_at, serverNow: { clock.now() }) == .alertSecondButtonReturn else { finishApprovalAction(value.grant_id); return }
+        let response = value.expires_at.isEmpty
+            ? panel.runModal()
+            : runApprovalConfirmation(panel, expiresAt: value.expires_at, serverNow: { clock.now() })
+        guard response == .alertSecondButtonReturn else { finishApprovalAction(value.grant_id); return }
         guard value.canRevoke(at: clock.now()) else {
             finishApprovalAction(value.grant_id)
-            alert(title: "Expired grant", message: "No action sent. Refresh to inspect its server state.")
+            alert(title: "Ended grant", message: "No action sent. Refresh to inspect its server state.")
             refreshApprovals()
             return
         }

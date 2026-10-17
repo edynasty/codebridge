@@ -20,6 +20,21 @@ Run `make secrets GITLEAKS=/path/to/gitleaks` with the checksum-verified officia
 8.30.1 binary for a redacted all-local-ref history scan; exact reviewed evidence
 exceptions do not exempt other credentials in those files or JSON lines.
 
+## macOS notifications and read-only Computer observation
+
+The signed `CodeBridge.app` keeps notification, capture, and input permissions separate:
+
+- **Approval notifications:** in the CodeBridge menu, open **Approvals** and choose **Enable Approval Notifications…**. The signed app calls `UNUserNotificationCenter.requestAuthorization` directly; no System Settings navigation is needed while the OS status is not yet determined. If macOS already records a denial, enable **CodeBridge** under **System Settings → Notifications**.
+- **Read-only desktop viewing:** quit **Runtime Only**, launch the same installed signed app in **Normal host mode**, then run its explicit Screen Recording permission request. In **System Settings → Privacy & Security → Screen & System Audio Recording**, enable **CodeBridge** and restart the app when macOS requests it. Start Computer with `input=false`. This path needs Screen Recording only; it neither needs nor enables Accessibility or Input Monitoring and never injects input.
+- **Interactive Computer input:** separate feature. Accessibility and Input Monitoring are needed in addition to Screen Recording. Do not enable either for read-only viewing.
+- **Unrelated permissions:** Files and Folders, browser site policy, Keychain credential access, Docker, and production credentials are separate scopes. Notification or screen consent does not grant them.
+
+Computer activation is fail closed: `--runtime-only` and `--approvals-only` intentionally have no Computer host. Normal mode exposes the signed engine only while its authenticated Host IPC connection is live. The external daemon must retain **no** Screen Recording, Accessibility, or Input Monitoring TCC authority.
+
+Approval grants are exact and reviewable. Once grants expire after five minutes if unused; Session grants expire after one hour and become inert when their Session closes. Runtime Only can revoke live approval-issued Once/Session grants by exact grant and approval IDs; its paged Browse Grants manager separately revokes durable exact Project/Always browser grants. Revocation prevents future admissions but cannot undo already-started work.
+
+Engineering evidence and Mac release limits: [permission prerequisites candidate](docs/v2/evidence/phase3-permission-prerequisites-candidate-20261018.md).
+
 ```text
 ChatGPT Web / MCP client
         |

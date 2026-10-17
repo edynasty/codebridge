@@ -74,6 +74,22 @@ final class ApprovalManagementTests: XCTestCase {
         }
     }
 
+    func testReusableGrantRevocationAndUnboundedDurableDeadline() throws {
+        var grant = try status().grants[0]
+        let beforeDeadline = try XCTUnwrap(ApprovalDisplay.date(grant.expires_at)).addingTimeInterval(-1)
+        grant.scope = "session"
+        XCTAssertTrue(grant.canRevoke(at: beforeDeadline))
+        grant.scope = "project"
+        grant.expires_at = ""
+        XCTAssertTrue(grant.canRevoke(at: instant))
+        grant.scope = "always"
+        XCTAssertTrue(grant.canRevoke(at: instant))
+
+        var value = try status()
+        value.grants[0] = grant
+        try value.validate()
+    }
+
     func testTerminalLegacyGrantWithoutDeadlineDoesNotBlockStatus() throws {
         var value = try status()
         value.grants[0].expires_at = ""

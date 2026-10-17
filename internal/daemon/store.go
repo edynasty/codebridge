@@ -75,9 +75,15 @@ type ComputerPermissions struct {
 	InputMonitoring ComputerPermission
 }
 
-// AllGranted reports whether every Computer permission is explicitly granted.
+// PermitsObservation reports whether read-only ScreenCaptureKit use is proven.
+func (p ComputerPermissions) PermitsObservation() bool {
+	return p.ScreenRecording == ComputerPermissionGranted
+}
+
+// AllGranted reports whether input-capable Computer use is proven. Unknown and
+// denied both fail closed; observe-only sessions do not call this gate.
 func (p ComputerPermissions) AllGranted() bool {
-	return p.ScreenRecording == ComputerPermissionGranted &&
+	return p.PermitsObservation() &&
 		p.Accessibility == ComputerPermissionGranted &&
 		p.InputMonitoring == ComputerPermissionGranted
 }
@@ -410,11 +416,12 @@ type ApprovalStore interface {
 	// DecideApproval validates durable identity, route, deadline and Session;
 	// an expired request commits expiry and returns its expired projection.
 	DecideApproval(rec ApprovalRecord, grant *GrantRecord, events []ApprovalEvent, clock func() time.Time, pendingTTL time.Duration) (ApprovalRecord, error)
-	// ListApprovalGrants observes expiry and returns all live Once plus at most
-	// recentLimit ended rows (maximum 200), without token material.
+	// ListApprovalGrants observes expiry and returns all live approval-bound
+	// Once/Session grants plus bounded ended history. Project/Always browser
+	// grants use the paged exact browse-grant manager.
 	ListApprovalGrants(at time.Time, recentLimit int) ([]ApprovalGrantRecord, error)
-	// RevokeApprovalGrant validates exact binding and returns the actual end,
-	// including consumed; repeated calls do not append duplicate end events.
+	// RevokeApprovalGrant validates exact approval binding for a managed Once or
+	// Session grant and returns the actual end; retries do not duplicate events.
 	RevokeApprovalGrant(grantID, approvalID string, at time.Time) (ApprovalGrantRecord, error)
 	// InitializeApprovalLifecycle invalidates old Once and pending atomically.
 	InitializeApprovalLifecycle(at time.Time) error

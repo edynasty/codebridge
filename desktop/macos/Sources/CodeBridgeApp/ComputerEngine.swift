@@ -80,8 +80,11 @@ final class ComputerEngine {
         }
     }
 
-    /// Installs the preemption tap. Input is unavailable without it.
-    func startMonitor() {
+    /// Installs the preemption tap only for an input-capable session. Observation
+    /// never calls this path and therefore needs no Input Monitoring privilege.
+    @discardableResult
+    private func ensureInputMonitorStarted() -> Bool {
+        if inputMonitorUsable { return true }
         let monitor = TapMonitor(
             queue: DispatchQueue(label: "com.codebridge.app.tap"),
             markerProvider: { [weak self] in
@@ -95,9 +98,9 @@ final class ComputerEngine {
                 self?.suspendAll(reason: .permissionRevoked)
             }
         )
-        if monitor.start() {
-            tapMonitor = monitor
-        }
+        guard monitor.start() else { return false }
+        tapMonitor = monitor
+        return true
     }
 
     func stopMonitor() {
@@ -201,7 +204,7 @@ final class ComputerEngine {
             do {
                 (display, _) = try ScreenCapture.resolveDisplay(targetID: targetID)
             } catch ScreenCapture.CaptureError.denied {
-                throw ComputerEngineError(code: -32603, reason: .permissionDenied, detail: "screen recording denied")
+                throw ComputerEngineError(code: -32603, reason: .permissionDenied, detail: "Screen Recording permission denied; observe-only mode does not require Accessibility or Input Monitoring")
             } catch {
                 throw ComputerEngineError(code: -32603, reason: .displayUnavailable, detail: "\(error)")
             }
@@ -210,6 +213,9 @@ final class ComputerEngine {
                 leaseExpiry = date
             }
             let canInput = params.grants?.verbs?.contains("computer.input") ?? false
+            if canInput && !ensureInputMonitorStarted() {
+                throw ComputerEngineError(code: -32603, reason: .inputUnavailable, detail: "Input Monitoring permission denied; observe-only mode remains available with input=false")
+            }
             let selectors = params.grants?.app_selectors ?? ["*"]
             let model = ComputerSuspensionModel(arbiterInstance: arbiterInstance, maxFrameAge: Self.maxFrameAge)
             sessions[id] = EngineSession(
@@ -255,7 +261,7 @@ final class ComputerEngine {
             do {
                 captured = try ScreenCapture.captureStill(display: display, excludingWindows: [])
             } catch ScreenCapture.CaptureError.denied {
-                throw ComputerEngineError(code: -32603, reason: .permissionDenied, detail: "screen recording denied")
+                throw ComputerEngineError(code: -32603, reason: .permissionDenied, detail: "Screen Recording permission denied; observe-only mode does not require Accessibility or Input Monitoring")
             } catch {
                 throw ComputerEngineError(code: -32603, reason: .engineUnavailable, detail: "\(error)")
             }
@@ -583,6 +589,7 @@ final class ComputerEngine {
             session.model.close()
             injector.releaseHeldInput()
             sessions.removeValue(forKey: id)
+            if !sessions.values.contains(where: { $0.canInput }) { stopMonitor() }
             noteTransition(.sessionClosed)
             return ComputerSessionStateResult(
                 computer_session_id: id,
@@ -606,6 +613,7 @@ final class ComputerEngine {
             }
             sessions.removeAll()
             injector.releaseHeldInput()
+            stopMonitor()
         }
     }
 

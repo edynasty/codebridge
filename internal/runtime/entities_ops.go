@@ -181,7 +181,7 @@ func (t *Tx) PutSession(s Session) error {
 	}
 	if s.Status != SessionOpen {
 		at := time.Now().UTC().Truncate(time.Millisecond)
-		if err := t.closeApprovalOnce(at, s.ID, "session_closed"); err != nil {
+		if err := t.closeApprovalManaged(at, s.ID, "session_closed"); err != nil {
 			return err
 		}
 		return t.closeSessionBrowseAuthority(s, at)

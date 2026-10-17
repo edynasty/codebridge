@@ -146,11 +146,19 @@ final class ComputerStateWireTests: XCTestCase {
         if case .invalid = params(sequence: 2, reason: .controllerChanged, environment: .systemSleep, sessions: [active]).validation() {} else {
             XCTFail("an active/agent session outside an available environment must be refused")
         }
+        let observeOnlyPermissions = ComputerStatePermissions(
+            screenRecording: .granted, accessibility: .denied, inputMonitoring: .denied
+        )
+        let observeOnly = ComputerStateSessionSnapshot(
+            computerSessionID: "cmp_observe", state: .active, controller: .none,
+            controllerEpoch: 0, geometryGeneration: 2, humanHold: false
+        )
+        XCTAssertEqual(params(sequence: 2, reason: .controllerChanged,
+            permissions: observeOnlyPermissions, sessions: [observeOnly]).validation(), .valid)
         if case .invalid = params(sequence: 2, reason: .controllerChanged,
-            permissions: .init(screenRecording: .denied, accessibility: .granted, inputMonitoring: .granted),
-            sessions: [active]
+            permissions: observeOnlyPermissions, sessions: [active]
         ).validation() {} else {
-            XCTFail("an active/agent session without every permission granted must be refused")
+            XCTFail("agent control without input-only permissions must be refused")
         }
         XCTAssertEqual(params(sequence: 2, reason: .controllerChanged, sessions: [active]).validation(), .valid)
 

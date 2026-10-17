@@ -137,10 +137,11 @@ func (t *Tx) endGrant(g *Grant, state, reason string, at time.Time) error {
 	return nil
 }
 
-// closeApprovalOnce observes terminal conditions before an admission or status
-// read. The caller's transaction owns both tombstones and their journal facts.
-func (t *Tx) closeApprovalOnce(at time.Time, sessionID, startup string) error {
-	query := `SELECT id FROM grants WHERE scope = 'once' AND approval_id IS NOT NULL AND approval_id <> '' AND revoked_at = 0`
+// closeApprovalManaged observes terminal conditions for approval-bound Once and
+// Session grants before admission or status reads. Project/Always browse grants
+// use their separately paged exact retirement surface.
+func (t *Tx) closeApprovalManaged(at time.Time, sessionID, startup string) error {
+	query := `SELECT id FROM grants WHERE scope IN ('once','session') AND approval_id IS NOT NULL AND approval_id <> '' AND revoked_at = 0`
 	args := []any{}
 	if sessionID != "" {
 		query += ` AND session_id = ?`
@@ -173,7 +174,7 @@ func (t *Tx) closeApprovalOnce(at time.Time, sessionID, startup string) error {
 		switch {
 		case g.ExpiresAt.IsZero():
 			state, reason = "invalidated", "legacy_unbounded"
-		case startup != "":
+		case g.Scope == ScopeOnce && startup != "":
 			state, reason = "invalidated", startup
 		case !at.Before(g.ExpiresAt):
 			state, reason = "expired", "ttl_elapsed"
@@ -213,7 +214,7 @@ func (s *Store) InitializeApprovalLifecycle(at time.Time) error {
 				return err
 			}
 		}
-		return t.closeApprovalOnce(at, "", "daemon_restart")
+		return t.closeApprovalManaged(at, "", "daemon_restart")
 	})
 }
 
@@ -360,8 +361,9 @@ func (s *Store) DecideApproval(request Approval, grant *Grant, events []Event, c
 	return out, err
 }
 
-// ListApprovalGrants includes every live approval Once and a bounded recent
-// terminal history, while recording newly observed expiry atomically.
+// ListApprovalGrants includes every live approval-bound Once/Session grant and
+// a bounded recent terminal history, observing expiry atomically. Durable
+// Project/Always browse grants use BrowseGrantsStatus pagination.
 func (s *Store) ListApprovalGrants(at time.Time, recentLimit int) ([]ApprovalGrant, error) {
 	var out []ApprovalGrant
 	started := s.now()
@@ -373,11 +375,11 @@ func (s *Store) ListApprovalGrants(at time.Time, recentLimit int) ([]ApprovalGra
 	}
 	err := s.Update(func(t *Tx) error {
 		at = at.Add(s.now().Sub(started))
-		if err := t.closeApprovalOnce(at, "", ""); err != nil {
+		if err := t.closeApprovalManaged(at, "", ""); err != nil {
 			return err
 		}
-		rows, err := t.tx.Query(`SELECT id FROM grants WHERE scope = 'once' AND approval_id IS NOT NULL AND approval_id <> '' AND revoked_at = 0
-   UNION ALL SELECT id FROM (SELECT id FROM grants WHERE scope = 'once' AND approval_id IS NOT NULL AND approval_id <> '' AND revoked_at <> 0 ORDER BY revoked_at DESC, created_at DESC, id LIMIT ?)`, recentLimit)
+		rows, err := t.tx.Query(`SELECT id FROM grants WHERE scope IN ('once','session') AND approval_id IS NOT NULL AND approval_id <> '' AND revoked_at = 0
+   UNION ALL SELECT id FROM (SELECT id FROM grants WHERE scope IN ('once','session') AND approval_id IS NOT NULL AND approval_id <> '' AND revoked_at <> 0 ORDER BY revoked_at DESC, created_at DESC, id LIMIT ?)`, recentLimit)
 		if err != nil {
 			return err
 		}
@@ -462,6 +464,8 @@ func (t *Tx) approvalGrant(g Grant) (ApprovalGrant, error) {
 	return p, nil
 }
 
+// RevokeApprovalGrant retires one exact approval-bound grant. Binding the grant
+// to its immutable approval id prevents a stale UI from revoking a substitute.
 func (s *Store) RevokeApprovalGrant(grantID, approvalID string, at time.Time) (ApprovalGrant, error) {
 	var out ApprovalGrant
 	started := s.now()
@@ -471,10 +475,10 @@ func (s *Store) RevokeApprovalGrant(grantID, approvalID string, at time.Time) (A
 		if err != nil {
 			return err
 		}
-		if approvalID == "" || g.ApprovalID != approvalID || g.Scope != ScopeOnce {
+		if approvalID == "" || g.ApprovalID != approvalID || (g.Scope != ScopeOnce && g.Scope != ScopeSession) {
 			return fmt.Errorf("approval_grant_binding_mismatch")
 		}
-		if err := t.closeApprovalOnce(at, g.SessionID, ""); err != nil {
+		if err := t.closeApprovalManaged(at, g.SessionID, ""); err != nil {
 			return err
 		}
 		g, err = t.GetGrant(grantID)
