@@ -63,7 +63,7 @@ UI观察是实际安装App的AX树和原生控件动作，不是单元测试替�
 
 未触发恢复。已验证旧4f0a6c6签名完整App/外部Daemon/Probe、B及一致备份，**不将恢复材料存在冒充生产回滚实测PASS**。后续如需binary rollback：即时再核对authority，正常退出候选App、停止主和Tunnel并确认排他退出，只恢复精确旧签名二进制/原B/原launchd三态；继续使用当前live schema6DB和Journal，禁止恢复旧snapshot/WAL/SHM。任何新增authority未知、无法安全终止或配置漂移均STOP，不SQL墓碑、不复活旧Native Files。旧新两边role保持off。
 
-发布后独立兼容与安全复审分别覆盖identity/MCP/UI/config，以及authority/history/snapshot/recovery；复审报告与最终收据保存在现场。安全复审无阻断发现；复审结论不替代父执行者实际Oracle，也不扩展成活跃delegation降级资格。
+发布后独立兼容与安全复审分别覆盖identity/MCP/UI/config，以及authority/history/snapshot/recovery，**两项均无阻断发现**；复审报告与最终收据保存在现场。兼容review独立比较保存的完整MCP JSON定义一致，UI覆盖空态/刷新，不冒充选中Run历史/Cancel/Revoke生产执行；Computer非创建结论来自启动分流源码与实际reporting/TCC/host_instances交叉证据，不是新进程instrumentation。复审结论不替代父执行者实际Oracle，也不扩展成活跃delegation降级资格。
 
 ## 6. 保留的独立门与后续
 
