@@ -115,7 +115,7 @@ public struct ManagedApproval: Codable, Equatable, Sendable {
 		guard allowed_scopes.contains(scope.rawValue) else { return false }
 		switch scope {
 		case .once: return true
-		case .session: return verb == "agent.start" || verb == "secret.read" || verb == "cloud.upload" || hasExactBrowserSelector
+		case .session: return verb == "browser.browse" ? hasExactBrowserSelector : true
 		case .project: return hasExactBrowserSelector && project_id?.isEmpty == false
 		case .always: return hasExactBrowserSelector
 		}

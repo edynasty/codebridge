@@ -31,6 +31,14 @@ final class ApprovalBrowseSessionTests: XCTestCase {
 			XCTAssertTrue(value.canDecide(at: now, allow: true, scope: .session), verb)
 			XCTAssertFalse(value.canDecide(at: now, allow: true, scope: .always), verb)
 		}
+		// The Core default tier grants once/session for every gated verb; the
+		// native session choice must not hide a legal one.
+		for verb in ["agent.start", "filesystem.read", "filesystem.write", "computer.observe"] {
+			let value = try approval(["verb": verb, "selector": "resource", "allowed_scopes": ["once", "session"]])
+			XCTAssertTrue(value.canDecide(at: now, allow: true, scope: .session), verb)
+			XCTAssertFalse(value.canDecide(at: now, allow: true, scope: .project), verb)
+			XCTAssertFalse(value.canDecide(at: now, allow: true, scope: .always), verb)
+		}
 		let fieldCases: [[String: Any]] = [["allowed_scopes": ["once"]], ["request_channel": "unknown"], ["session_id": ""], ["selector": "*"]]
 		for changes in fieldCases {
 			XCTAssertFalse(try approval(changes).canDecide(at: now, allow: true, scope: .session))
