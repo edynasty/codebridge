@@ -2,20 +2,16 @@
 
 状态：**候选构建/回滚验证 PASS；受控代码更新已获用户书面授权（§8，仅代码，权限状态保持）；本文档记录完整链条。**
 
-## 候选身份
-
-- 源码提交：`410d57236aa18f713e69eb31de8444bc0e147f02`（20138bf 审批UX实现 + 410d572 Session档对齐与继续执行回归）。
+- 源码提交：`80f01e8124d88e7f9383d5a49c5bae00403c6fde`（20138bf 审批UX实现 + 410d572 Session档对齐与继续执行回归 + 80f01e8 Widget 首渲染 scope 哨兵修复）。首个 `410d572` 候选因该源码变更被取代，仅保留 manifest 记录、不用于部署。
 - 构建：`git archive` 精确提交 → `make build-daemon VERSION=<sha>` → `Building/build-app.sh --daemon ... --build-number <sha>`。App build number 与 `codebridged version` 均为完整提交 SHA。
-- 目录：`desktop/macos/build/production-release-approval-410d572-20261017/`；manifest SHA-256 `b3df81e07764fd4c2942be07e23877d66ac86a823a1ddd55d3ccdbdaa095b826`。
+- 目录：`desktop/macos/build/production-release-approval-80f01e8-20261018/`；manifest SHA-256 `eaa831e367cce15627d12c17e463f12b53a14a67a7b00f250f3fd848d9e885de`。
 - 外部 Daemon 与 bundle 内 payload 字节一致；Apple Development、Team `HXAV5ALQQG`、hardened runtime、secure timestamp、strict/deep 验证通过。不是 Developer ID/notarized 公共发行。
 
 | 发行物 | SHA-256 | CDHash |
 |---|---|---|
-| App 可执行件 | `1dbfa6f46572004271ae19d2c82d34e167f34dfca3c90f12ada882ed1062beb1` | `f637f7a82fc926d0b7534a632239ee42db233016` |
-| Probe | `89b845bc86af902e53c34e1efaaaf1247cafd36312e4dc45e125eba30d5c1f30` | `074275247a0771357b359929be721a5f49c9ad11` |
-| Daemon/payload | `315df902431cbc86964fe6ffff313643cd43e06d5b350b59f909f1c8bc77bf2f` | `8bd6ddf47e5a370fb80f3d160c259b65fdfdd3d8` |
-
-## 相对 b6a78d5 的产品变化（仅审批UX）
+| App 可执行件 | `430dcdf3fe407cd6f49890955856ac6c6e6c7f6b5320d2b791b0059653ab5653` | `3b167f9c395971d128d2f817a0c9d424daa9cc7c` |
+| Probe | `8eb0bc0c5001f2cc174d9477c8ea7d5ded0cb7f67a59366dc460e0aa3b1ae726` | `3e9a0bbc0319cee5cf5648b591b0f9d5c42d83df` |
+| Daemon/payload | `d8e2d8086d08342bf2f18885a16b379bced15b433806711226a0313053a667e4` | `f83f3cd4fa86f78fd46aec1e36f010d7e37543fb` |
 
 1. `approvalAllowedScopes` 是 scope 唯一权威；`approval_status` 以 local_ui 决定渠道投影。
 2. 原生 `canDecide` Session 档与 Core 逐字镜像（410d572 修复：`filesystem.read/write`、`computer.observe` 等默认档动词不再被误隐藏；`browser.browse` 仍要求 exact selector）。
@@ -32,6 +28,7 @@
 - `node --test internal/daemon/approvalwidget.test.cjs`：13/13。
 - 继续执行回归（新增 `approval_continue_lifecycle_test.go`）：拒绝/到期/重启三态等待全部 fail-closed 零引擎启动；批准-撤销-续行失败关闭；N 并发续行恰好一次引擎启动一个 browser session；并发决定恰好一个 Grant；批准后会话归档续行失败且不自动新建审批；幂等 agent_start 并发重放共享一次审批、一个 Run、一次 provider 启动。
 - 独立审查（reviewer 代理）：20138bf 全 diff 追踪——无权限扩大、并发安全、fail-closed 通知回退、测试诚实性全部核验通过；唯一 P3（死代码）已修复回归。
+- 发布复审（reviewer 代理，`20138bf`+`410d572` 全 diff）：**correct，批准受控代码更新**。核验：Swift Session 档无法为服务端禁止的动词启用（客户端仅按服务端 allowed_scopes 门控，伪造响应最多产生被服务端拒绝的按钮，fail-closed）；继续执行回归全部为真实 fail-closed 断言，无同义反复、无侥幸通过；无 schema/新工具/信任变更。其 P3 发现（Widget 首渲染空 allowed_scopes 时静态 once/session 选项残留）已在 `80f01e8` 修复并以 cjs 回归（当前守护进程投影下不可达，服务端亦 fail-closed，纯防御性收口）。
 
 ## 隔离升级/回滚（真实二进制同库）
 
