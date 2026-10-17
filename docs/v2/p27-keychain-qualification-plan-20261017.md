@@ -2,7 +2,7 @@
 
 ## 1. 裁决与边界
 
-**状态：本地synthetic memory + 真实双向签名IPC子集已构建、执行并PASS，独立代码安全/生命周期复审无阻断发现；真实系统资格NOT RUN / OPEN。** 详见[本次实测](evidence/phase3-p27-local-harness-20261017.md)。新增入口只在Darwin `_test.go`、独立Swift fixture与`deploy/p27`，不改产品/IPC，不将memory或临时test-job冒充Developer ID/installed externalDaemon/Keychain资格。
+**状态：本地 synthetic memory、真实双向签名IPC与 external Apple Development memory/LaunchAgent restart 均PASS；真实 Developer ID / Keychain / no-prompt 系统资格 NOT RUN / OPEN。** harness 已增加两支不同 Team 的 Developer ID 前置门、禁止sandbox/access-group/application-group entitlement的当前file-Keychain兼容门、run-owned artifact SHA/CDHash/DR封存，以及失败后可恢复的`--cleanup-owned-root`。这些是执行准备，不是real Keychain或精确生产字节PASS。
 
 关联：[发布就绪裁决](p27-release-readiness-20261017.md)、[Roadmap P27](roadmap.md)、[既有 A01–A20 矩阵](reviews/2026-10-06-browser-contract-detailed-design.md#12-acceptance-matrix-and-gates)。P20 精确候选 `09c39ea2bc963f88950c5bf1ec4560b4ec8e080e`、manifest `e16d3f8ff1bc010c34d40ede7f0e19aa723f099c6ab1d76540b4a723eb31d6d9` 不包含本次新增 harness；生产状态以主执行者的生产发布证据为准，本地 harness 不改生产、原 B/Tunnel/Files/Docker。新 acceptance 制品必须另记 source/build/manifest/CDHash；不能把其证据倒填为上述精确候选的实测。
 
@@ -36,7 +36,7 @@ Roadmap 的原文门要求 **Developer ID Application** 经 `build-app.sh` / `Da
 - 新 App 驱动使用 `CODEBRIDGE_HOSTIPC_SOCKET=<private-run>/hostipc.sock` 指向隔离 socket；`HostIPCPaths.swift` 明确该 override 只选择连接位置，不放松签名。保留真实双向 peer 验证、credentials capability，不使用 allow-unverified、test verifier 或 mock SecretStore。
 - Installer 当前 `DaemonLaunchctl.inspect` 在内部执行 `launchctl print` 并解析整段输出（`:362–395`）。资格路径需改为不读 raw launchd 状态的 PID/进程路径证明（已验证 Host IPC health PID + `ps -p <pid> -o pid=,ppid=,comm=` + 代码签名/运行路径校验），并通过目标 job 命令退出状态判断生命周期；不读取或打印 raw `launchctl print`。不能只把原输出隐藏在 artifact 中。此项同样仅设计，交集源码修改由集成者先审定。
 
-**现状缺口：上述 acceptance 入口、隔离 plist 配置和安全 inspector 尚不存在，没有可执行的 `--p27-*` 开关。** 先完成这段小型 harness 接线，再申请执行。若只手工复制 signed daemon + 自写 plist，能作为 backend 辅助证据，但未满足 Roadmap 的 Installer 路径，不能关闭原门。无需修改门文本来绕过 Installer。
+**该缺口已由§11的 acceptance-only external-system harness 闭合：** 现有签名App驱动复用隔离`DaemonInstaller`事务、固定私有plist/env-i/tunnel=false、安全metadata inspector、真实external process restart和窄布尔Oracle。它不改生产shared Installer；真实Developer ID/Keychain及byte-exact正式Daemon资格仍按§11保持OPEN。
 
 ## 4. 最小读值 Oracle：必须在目标 daemon 内，不扩大产品 API
 
@@ -103,9 +103,9 @@ shasum -a 256 "$OWN_INSTALLED_DAEMON"
 /usr/bin/env -i PATH=/usr/bin:/bin /bin/launchctl bootout "gui/$OWNER_UID/$OWN_LABEL"
 ```
 
-签名步骤可能联网 timestamp，须包含在未来批准范围；本轮未运行。`OWNER_UID`/HOME/OWN_* 是非敏感已审核参数，不从 raw environment dump 导出。health 输出只保留 PID/status 等批准字段，非整段未知诊断结果。
+本节命令保留为早期设计背景；当前实际harness命令及签名边界以§11为准。§11本地Apple Development构建明确使用`--timestamp=none`且不能关闭Developer ID门；未来正式Developer ID/secure-timestamp产品制品需要单独批准。本轮未运行真实Keychain。
 
-**目前仍没有命令直接完成系统 Q1 隔离 Installer 配置或 Q2–Q7 externalDaemon 联合驱动。** §10 新增的是 memory backend + 真实签名 IPC + 目标 Daemon 实例内 equality + 同进程 stop/reopen/restart 子集，不是系统 Q3 process restart。原真实 fixture 的 opt-in 仍只有 `CODEBRIDGE_RUN_KEYCHAIN_FIXTURES=1`；即使未来运行 `go test ./internal/daemon -run '^TestFixtureKeychain' -count=1` 并设置该 opt-in，owner 仍是 test binary，不能关闭 Developer ID externalDaemon restart 门。不要发明 `--keychain-fixture`、`--p27-qualification` 或用 `ctl call -role app` 充当现成驱动。
+**§11现已有命令完成隔离Installer和Q2–Q7 externalDaemon联合驱动，但仅在编译隔离的acceptance制品中。** Apple Development memory运行证明外部进程、LaunchAgent restart、namespace和cleanup接线；真实Keychain仍被严格Developer ID/不同Team preflight挡在任何data创建前。Roadmap要求的byte-exact正式`cmd/codebridged`资格仍需受控产品Oracle，不能由该harness倒推。
 
 ## 8. 证据、失败与清理所有权
 
@@ -190,6 +190,8 @@ Swift物理路径检查采用`Darwin.realpath`，不是会把`/private/tmp`改�
 
 `deploy/p27/build-system-qualification.sh` 只在新 `/private/tmp/cbp27-system-build.*` 构建并签名 acceptance-only App bundle 与 `cmd/p27qualification`。Go 必须显式 `-tags p27qualification`；Swift 必须显式 `-D P27_SYSTEM_QUALIFICATION`。普通产品构建不含 `p27.qualify`、Swift transport 或 Installer qualification override。未改生产候选或 shared Installer 的默认路径。
 
+该harness仍是`p27qualification` build-tag acceptance executable，`p27.qualify`不在普通产品字节内，且本地资格签名使用`--timestamp=none`。因此即使未来真实Keychain PASS，也只证明该隔离制品；Roadmap要求的**当前正式`cmd/codebridged`、`build-app.sh` secure timestamp、byte-exact external Daemon**仍需经现有产品credential写接口与受控`secure_fill`读值Oracle，或另行批准把窄资格模式纳入精确可发布字节。不得以同源复用关闭此门。
+
 `P27SystemQualificationDriver.swift` 复用同一 `DaemonInstaller.install()` transaction：新 A/B private support/DB、随机 job label、run-owned plist、payload staging/signature check/atomic swap/bootstrap/readiness/rollback；重启再次调用同一事务，核对实际新 PID。LaunchAgent 经 env -i 只获显式 PATH/Team/App identifier，固定 tunnel=false。Inspector 仅执行无 label 参数的 `launchctl list` 三列 metadata 表，精确匹配 label 且严格拒绝畸形/重复行；运行中 PID 通过 `ps -p PID -o comm=` 取 executable path，再次 list 核对 PID 未改变。**不执行或读取 raw launchctl print，也不执行 `list <label>` 字典**，不接触 argv/environment；对外仍只返回 PID/state/program。`DaemonLaunchctlTests` 覆盖 exact-label、stopped、missing/duplicate/malformed/invalid-label 拒绝。签名 App self-child 的材料与请求只走 private stdin/stdout pipes，child 通过真实双向 HostIPC peer trust 和目标 PID 检查调用编译隔离布尔 oracle；无通用 secret read API。
 
 每个 qualification 调用还要求安全 metadata 的 executable path 与该 slot 实际 installed daemon 路径精确相等、PPID=1；`ps` 只读取 `ppid=`/`comm=`，不读取 argv/environment。纯 helper 回归覆盖 wrong path/wrong parent/multiline metadata 拒绝，以及 job absence 不能替代 PID exit、EPERM 不能冒充 ESRCH。
@@ -201,26 +203,32 @@ Driver stderr 增加固定 closed-enum `phase=<stage> receipt=begin|received|ref
 精确父执行者命令（本节不构成 PASS 证据）：
 
 ```sh
+# memory wiring：单一已授权身份即可；foreign默认等于owner，绝不用于Keychain结论。
 /usr/bin/env -i HOME="$HOME" TMPDIR=/private/tmp PATH="$APPROVED_BUILD_PATH" \
   /bin/bash deploy/p27/build-system-qualification.sh \
   --sign-identity "$APPROVED_LOCAL_IDENTITY" --team-id "$APPROVED_TEAM"
-
-# OWN_APP 必须是上条命令新输出的 P27Qualification.app，不得指向产品候选。
-# 现有 Apple Development 应在任何 DB/Keychain 创建前固定 STOP，退出78。
-/bin/bash deploy/p27/run-system-qualification.sh "$OWN_APP" --preflight keychain
-
-# 仅 memory 的真实外部进程/安装接线；不会调用真实 Keychain。
 /bin/bash deploy/p27/run-system-qualification.sh "$OWN_APP" --run memory
 
-# 仅在实际 Developer ID Application、隔离 namespace 合同与本地系统授权齐备时：
+# Keychain：必须是两个不同Team且均有私钥的Developer ID Application身份。
+/usr/bin/env -i HOME="$HOME" TMPDIR=/private/tmp PATH="$APPROVED_BUILD_PATH" \
+  /bin/bash deploy/p27/build-system-qualification.sh \
+  --sign-identity "$APPROVED_OWNER_DEVELOPER_ID" --team-id "$APPROVED_OWNER_TEAM" \
+  --foreign-sign-identity "$APPROVED_FOREIGN_DEVELOPER_ID" \
+  --foreign-team-id "$APPROVED_FOREIGN_TEAM"
+/bin/bash deploy/p27/run-system-qualification.sh "$OWN_APP" --preflight keychain
 /bin/bash deploy/p27/run-system-qualification.sh "$OWN_APP" --run keychain
+
+# 仅处理该次失败输出记录的canonical owned root；使用原签名App/retained artifacts。
+/bin/bash deploy/p27/run-system-qualification.sh "$OWN_APP" --cleanup-owned-root "$OWN_ROOT"
 ```
 
 memory 路径执行 create/read-equality/update/read-equality、A/B install namespace isolation、delete，然后写 orphan 并真实进程 restart，检查 orphan absence 与同 install ID；**不保存 memory material，不声称 secret persistence**。keychain 路径在新 PID 下 read-equality v2 → update v3/revision3 → read-equality v3 → delete v3 → 再次 restart/not-found。两条路径最后验证各自 registered namespace empty 与 ledger CLOSED，再严格 bootout 精确 owned label，并在限时内通过有效 metadata table 确认 job absent、`kill(oldPID,0)` 仅以 ESRCH 确认旧进程退出；所有 job 均满足后才移除 owned root/binaries/plists/DB。任何失败保留 run-owned root/DB/ledger/binary，defer 只 best-effort bootout 自己的 job 并固定输出 cleanup_pending，绝不在 defer 偷删证据，也不使用忽略 bootout 错误的 uninstall 来宣称成功。
 
-`--preflight keychain` 和 `--run keychain` 在创建 run-owned data 之前验证刚构建 App/Daemon 实际 Developer ID Application authority、Team、identifier、strict signature；仅 Apple Development 一律 STOP，不能设置 marker 来绕过。Daemon 自身还在 DB/vault startup 前独立验证 gate。真实 Keychain no-prompt、不同 DR/不同 Team refusal、fresh same-DR control、后续符号化资格证据仍须实际执行相应系统门；memory PASS 或构建成功都不能替代。环境清理不是 TCC/responsible-process 隔离，readiness 保留 `computer_tcc.safe=true`，若当前 Agent 上下文被拒绝则 STOP，并使用经批准的独立临时 job 上下文，而非关闭 guard。
+`--preflight keychain` 和 `--run keychain` 在创建run-owned data之前验证App/Daemon是owner Team Developer ID、helper是**不同Team** Developer ID，三者identifier/strict signature/DR/entitlement姿态匹配；当前file-Keychain模型不需要`keychain-access-groups`，反而拒绝App Sandbox、Keychain access groups与application groups以免换模型。仅Apple Development、同Team helper或身份元数据漂移一律STOP。Daemon在DB/vault startup前再次核对封存的自身SHA/CDHash/DR；helper同样核对封存身份。
 
-不同 DR helper 由同一 acceptance Go 源新副本独立签为 `com.codebridge.p27.identity-helper`。driver 在任何系统数据创建前验证其 Developer ID/Team/identifier，并测量 owner/helper 的实际 designated requirement，要求不同；对 A 的 ready item，先运行 helper 自己 namespace 的 create/read 随机材料正对照（exit0），再要求读取 A 只以 exit2 的明确 interaction/auth denial 通过，exit3 not-found 是 INCONCLUSIVE、不能当拒绝证据。最后 helper 自己清理并验证 namespace empty/ledger CLOSED。其参数只有 run-owned data/ref/action，无材料；失败保留 helper-ledger。不同 Team 签名能力仍是单独外部门，不能用同 Team 不同 identifier 冒充。
+不同Team helper由同一acceptance Go源新副本独立签为`com.codebridge.p27.identity-helper`。对A的ready item，先完成helper自身namespace写/读正对照，再要求owner item读取只以明确interaction/auth denial通过；not-found为INCONCLUSIVE。不同Team签名是硬门，不能用同Team不同identifier/CDHash替代。
+
+失败恢复入口逐slot独立验证并尽可能清理完整owner namespace；任一slot或helper未知时保留root且不宣称closed。只有两slot own vault empty、helper ledger closed、各job/PID退出后才移除root。marker封存daemon/helper SHA-256、CDHash与DR，恢复前逐项比对，拒绝same-Team替换。该源码路径已编译；无真实Keychain残留可用于执行恢复，故不冒充实际recovery PASS。
 
 
 父执行者可独立运行无真实 Keychain 的 tagged gate test（本节没有运行声明）：
@@ -233,5 +241,5 @@ memory 路径执行 create/read-equality/update/read-equality、A/B install name
 
 该测试覆盖 pre-DB gate、marker permissions、symlink refusal 与 memory 非持久化/保密合同。external ledger 登记 namespace 与非敏感 owned_refs，create 在 KeychainWrite 前先持久化 staged metadata/ref；orphan/helper 使用写前登记的确定性 run-owned ref。账本使用唯一0600临时文件、file/dir fsync 与 atomic rename，崩溃遗留 temp 不应阻止下一次启动。helper cleanup 可在 owner metadata 删除后执行，但必须保留原 owner DB/ledger 与原 helper 签名身份；不能重建另一 namespace 后将其 empty 冒充原 namespace 清理成功。
 
-已执行（2026-10-17，Apple Development，不是 Developer ID）：`--preflight keychain` 在创建任何数据前 STOP，退出 78。独立 launchd 上下文中的 `--run memory` PASS：`process_restart=true persistence_proof=false cleanup=closed`；成功 root 已移除，失败现场按合同保留。创建/更新曾被一个空的 `*browserError` 赋给已有 `error` 接口而误拒绝，现保留具体指针。真实 Keychain、no-prompt、不同 Team 仍 OPEN。生产 Daemon PID 30914、原 B 与 role off 未变。
+已执行（2026-10-17，Apple Development，不是 Developer ID）：最新 artifact-bound harness 的`--preflight keychain`在创建任何data前STOP/78；`--run memory` PASS（真实外部进程/LaunchAgent restart，`persistence_proof=false cleanup=closed`）；tagged gate race PASS。真实Keychain、no-prompt、不同Team ACL、恢复入口实跑及精确产品字节资格均OPEN。当前主机只观察到Apple Development Team `HXAV5ALQQG`，缺owner Developer ID私钥与另一个Team的Developer ID私钥；生产Daemon与role off未由本轮修改。
 

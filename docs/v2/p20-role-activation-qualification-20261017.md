@@ -2,7 +2,7 @@
 
 ## 1. 裁决与授权边界
 
-**文档状态：原零执行合同已有独立架构/安全复审；本次新增本地 P20 exact browse management 与原生 Session 授权操作面，待主代理统一验证/复审，不是 READY_TO_ENABLE。生产角色启用 BLOCKED（尚无该操作的明确授权，且其他逐 authority/P26 门仍适用）。** 本轮实现不执行 Browser/Provider/生产操作、不授予权限；下述测试仅为新增回归，运行结论由主代理另记，不能从源码推定 PASS。
+**文档状态：P20 exact browse management、原生 Session 授权面与 Session-close 主动 drainage 已完成非缓存 CI/race、Swift、签名隔离控制及两轮独立安全/兼容复审；本地工程合同 READY_FOR_CODE_RELEASE，仍不是 READY_TO_ENABLE。** 精确签名候选为 `b6a78d5fc919ba4dcfb50778da5a354a6bdb8d10`，manifest SHA-256 `6add45a55b2a0319846ebe70ddd150dd02b97b3b6408adf0decd823bcd8f5ffb`；生产仍为 `09c39ea2bc963f88950c5bf1ec4560b4ec8e080e` 且 role disabled。本轮未执行 Browser/Provider/生产操作、未授予权限。
 
 最新精确代码更新已经另获批准并完成：`09c39ea2bc963f88950c5bf1ec4560b4ec8e080e`，manifest SHA-256 `e16d3f8ff1bc010c34d40ede7f0e19aa723f099c6ab1d76540b4a723eb31d6d9`；[生产执行与Oracle](evidence/phase3-p20-production-integration-20261017.md)记录原B不变且role仍disabled。该发布授权不扩展为enablement授权。旧文档中的“部署未授权”保留为当时事实。
 
@@ -75,7 +75,7 @@ C-widget、真人观察、OS Banner、远程CI、D-b、账户事件分别保留�
 
 ## 6. 审查通过条件与未来最窄批准
 
-READY_FOR_REVIEW仅指具备实际 flags/pins/效果门与未pin失败窗口的本地实现合同；新增实现仍需统一验证和复审，**不是READY_TO_ENABLE**。未来生产批准必须精确包含：已部署版本与manifest、另审本地新源码候选（不冒充09c39ea）、唯一配置diff及Browser制品身份、单一Session/Project/新ephemeral/site、scope及真人操作面、exact立即退休面或预批有限expiry/冻结方案、单任务/墙钟及独立模型请求上限、所采用transport及非敏感数据离机、维护中断/startup失效影响、独立恢复通道，以及仅本次authority的退休和off配置恢复。未覆盖任一项则保持BLOCKED，不发额外执行请求补证。
+READY_FOR_SIGNED_RELEASE只指本地产品合同已验证并可形成精确候选，**不是READY_TO_ENABLE**。未来生产批准必须精确包含：已部署版本与manifest、唯一配置diff及Browser制品身份、单一Session/Project/新ephemeral/site、scope及真人操作面、exact立即退休面或预批有限expiry/冻结方案、单任务/墙钟及独立模型请求上限、所采用transport及非敏感数据离机、维护中断/startup失效影响、独立恢复通道，以及仅本次authority的退休和off配置恢复。未覆盖任一项则保持BLOCKED，不发额外执行请求补证。
 
 原审查确认的管理边界是未pin非Once browse 无立即退休面。本轮按最新本地实现授权闭合这个窄缺口，不更换已授权候选、不启用生产、不改MCP工具数、不新增executor/RBAC/secret-read或通用Grant/Policy rule revoker。原 `approval_revoke` 的 approval-bound Once 语义不变。
 
@@ -87,15 +87,14 @@ READY_FOR_REVIEW仅指具备实际 flags/pins/效果门与未pin失败窗口的�
 - active grant的影响集合需在事务内与确认的排序IDs精确相等，>100或发生新admission即stale拒绝。原生按钮提交前再读相同页并比较整个选定快照，任何lifecycle/identity/fanout漂移都要求重新人工确认。真正安全边界是服务端事务复核，不是按钮。分页不是快照锁，未来生产资格仍须事先冻结入口并复读。
 - 新旧两条撤销入口共用 `revokeBrowseGrant` 事务：Grant tombstone + `policy.grant.revoked` + 全部持久queued/running role Run cancel请求一次提交。新面audit在原Session stream，已pin旧面保留Run stream；actor=local_ui。提交前与MCP admission及受影响Browser operation lane序列化；退出Store事务/锁后关闭lease和Manager Cancel/drain。不撤回已准入页面效果；cleanup失败明确unknown，冻结后续准入/回退，不伪装成功。
 - 重复exact退休不重复事件；tombstone已持久后，即使原影响Run已drain，原target重提仍幂等。等价selector重新授予必须是不同GrantID；不复活旧snapshot、旧幂等键或旧Run。
-- Session archive：同事务持久取消该Session所有nonterminal browser_executor Run；只将该Session的exact session-scope非Once browse Grant durable退休（actor=runtime, reason=session_closed）。project/always authority不因某Session关闭而撤销其他Session权限；legacy/其他verb不扩大处理。即使内部重新open Session元数据，旧session Grant与已cancel Run不复活。模型无Session close API，本改动不增加Session生命周期功能；Session无TTL字段，expiry明确指Grant expiry。
+- Session archive：同事务持久取消该Session所有nonterminal browser_executor Run；只将该Session的exact session-scope非Once browse Grant durable退休（actor=runtime, reason=session_closed）。事务提交后，Store把本次受影响Run IDs交给唯一RunManager生命周期所有者，在SQLite事务外执行幂等`Cancel`并等待Provider、callback workspace与browser lease终结；无需等下一次Browser callback。drain失败返回可由`errors.Is(..., ErrPostCommitCleanup)`识别的“已提交但cleanup unknown”，不能误判回滚；精确重试可继续drain。project/always authority不因某Session关闭而撤销其他Session权限；legacy/其他verb不扩大处理。即使内部重新open Session元数据，旧session Grant、已cancel Run、lease与callback都不复活。
 - role off不是撤销权限。现有配置/独立bootout/restart/recovery合同不改：先合法Cancel/精确退休并确认drain，再按授权恢复off；重启保留Journal/tombstone、原Run interrupted不自动重放。off/on不恢复revoked Grant或旧Run；仍live无关authority不得被暗中扩大或笼统认领为已退休。
 - 原生入口：Runtime Inspector顶部 **Manage Browse Grants…** 独立窗口，不依赖选中Run；手工刷新/分页、完整scope/site广度/expiry/impact确认、显式Revoke按钮。未知/截断/失败不可当成功；isolated controller未注入方法时不回退真实IPC。
 
-### 6.2 待主代理执行的新增回归（不是PASS声明）
+### 6.2 已执行回归与复审
 
-- Go `internal/runtime/browse_grant_management_test.go`：未pin、原Session archived/Grant expired仍可退休；所有exact字段错配拒绝；不扩旧pin/secret/Once/wildcard/Run-bound；unsupported计数与分页；fanout变化拒绝；Journal失败全回滚；并发admission排序；revoke→regrant/旧key不repin；archive→reopen不复活；Store reopen与原请求幂等。
-- Go `internal/daemon/p20_delegation_test.go`：两条新命令纳入RoleHarness/非App拒绝；严格typed args拒绝caller_class/自由selector；disabled状态可退休，off/on不重新准入/启动Provider。旧角色/旧pin/Once回归继续适用。
-- Swift `RuntimeBrowseGrantNativeTests`：真正NSButton、无Run选择的archived+expired exact退休、拒绝/断连/truncated/unsupported、提交前fanout漂移、cleanup unknown不报成功。
-- `SignedRuntimeDelegateFixture`新增 `grants` / `revoke-unpinned`（无需--run-id）；`TestP20SignedNativeOperatorAcceptance`新增真正签名AppKit按钮→新IPC→durable Session audit，role disabled、从未创建Run pin、不启动Provider/Browser；既有cancel/pinned revoke继续回归。仅独立隔离签名夹具，非真人权限批准/生产/真实模型/Keychain资格。
-- 签名夹具进程生命周期：同步入口启动真正 `NSApplication.run()`；强持有fixture-only delegate，在 `applicationDidFinishLaunching` 后开始异步操作。窗口关闭/系统terminate请求不能在receipt前制造exit0，event loop意外返回明确exit1；只有完成typed IPC/写入receipt的操作路径才exit0。父代理还必须复核freshreceipt和durable Journal，不能只看子进程退出码。此修正不修改产品App生命周期、权限或guard；实际失败/后续重验结论由统一证据另记。
-- 建议统一命令：`go test ./internal/runtime ./internal/daemon`；`cd desktop/macos && swift test --filter 'RuntimeBrowseGrantNativeTests|RuntimeDelegationTests|RuntimeDelegateNativeTests|ApprovalBrowseSessionTests'`。签名opt-in：显式设置隔离绝对路径 `CODEBRIDGE_P20_SIGNED_UI_DRIVER`、`CODEBRIDGE_P20_SIGNED_EVIDENCE`、`CODEBRIDGE_P20_SIGNED_TEAM` 后运行已按批准身份签名的Go test binary `-test.run '^TestP20SignedNativeOperatorAcceptance$' -test.count=1 -test.timeout=180s`，由主代理按原独立launchd/TCC合同执行；本轮不执行这些命令。
+- Go Core/Daemon覆盖未pin、archived/expired退休、全部exact错配、Once/wildcard/Run-bound/legacy隔离、分页/unsupported、fanout变化、Journal回滚、并发admission、revoke→regrant、旧幂等key、Store reopen、role off/on，以及Session archive无需后续callback即可主动终结真实受控Provider/lease/workspace。另验证post-commit drainage失败会保留durable tombstone/cancel/audit并显式返回cleanup unknown。
+- Swift覆盖真正NSButton、无Run选择的archived+expired exact退休、拒绝/断连/truncated/unsupported、提交前fanout漂移与cleanup unknown；完整`swift test` 50项PASS。
+- 本轮完整`make ci` PASS；`make test-race`全仓非缓存PASS；P27 tagged gate另以race PASS。没有重复DeepSeek/Chromium或生产操作。
+- 由精确提交 `b6a78d5fc919ba4dcfb50778da5a354a6bdb8d10` 的 `git archive` 构建正式本机候选；App/Probe/Daemon secure timestamp、Team/Identifier/CDHash/严格签名通过。签名AppKit真实控件→live Host IPC→durable Grant/Run/Journal Oracle PASS（3.62s），无Browser/Provider/Keychain。
+- 真实签名旧 `09c39ea2` → 新 `b6a78d5` → 旧 `09c39ea2` 在同一隔离schema6数据库顺序打开PASS；integrity=ok、FK=0、原12条Journal前缀逐字段不变，只追加每次启动预期的3条`computer.state.recovered`。范围为role-off、Runs/Grants/Pending=0；不冒充活跃authority回滚资格。独立安全复审最初发现Session archive只持久cancel、需下一callback才drain；最小修复后复审PASS。独立发布兼容复审确认schema6、原B/default-disabled、App模式与加法IPC兼容；新App+旧Daemon不具备新即时退休合同，App/Daemon必须匹配发布。
