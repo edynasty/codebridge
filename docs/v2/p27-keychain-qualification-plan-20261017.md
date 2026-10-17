@@ -2,9 +2,9 @@
 
 ## 1. 裁决与边界
 
-**状态：PLAN READY；fixture本地安全适配与纯内存race回归PASS；真实系统资格NOT RUN / OPEN，不是PASS。** 本轮修改test-only fixture与文档，不改产品/IPC；只运行纯内存cleanup回归，四个真实fixtures均确认SKIP。未构建新资格制品、未安装、未操作真实Keychain、未获取签名身份、未重启服务、未执行模型或push。
+**状态：本地synthetic memory + 真实双向签名IPC子集已构建、执行并PASS，独立代码安全/生命周期复审无阻断发现；真实系统资格NOT RUN / OPEN。** 详见[本次实测](evidence/phase3-p27-local-harness-20261017.md)。新增入口只在Darwin `_test.go`、独立Swift fixture与`deploy/p27`，不改产品/IPC，不将memory或临时test-job冒充Developer ID/installed externalDaemon/Keychain资格。
 
-关联：[发布就绪裁决](p27-release-readiness-20261017.md)、[Roadmap P27](roadmap.md)、[既有 A01–A20 矩阵](reviews/2026-10-06-browser-contract-detailed-design.md#12-acceptance-matrix-and-gates)。P20 精确候选 `09c39ea2bc963f88950c5bf1ec4560b4ec8e080e`、manifest `e16d3f8ff1bc010c34d40ede7f0e19aa723f099c6ab1d76540b4a723eb31d6d9` 的无凭证/default-disabled 资格不变；生产 `4f0a6c6`、原 B/Tunnel/Files/Docker 均不动。未来新增 acceptance harness 会形成新的制品，必须另记 source/build/manifest/CDHash；不能把新制品的证据倒填为上述精确候选的实测。
+关联：[发布就绪裁决](p27-release-readiness-20261017.md)、[Roadmap P27](roadmap.md)、[既有 A01–A20 矩阵](reviews/2026-10-06-browser-contract-detailed-design.md#12-acceptance-matrix-and-gates)。P20 精确候选 `09c39ea2bc963f88950c5bf1ec4560b4ec8e080e`、manifest `e16d3f8ff1bc010c34d40ede7f0e19aa723f099c6ab1d76540b4a723eb31d6d9` 不包含本次新增 harness；生产状态以主执行者的生产发布证据为准，本地 harness 不改生产、原 B/Tunnel/Files/Docker。新 acceptance 制品必须另记 source/build/manifest/CDHash；不能把其证据倒填为上述精确候选的实测。
 
 Roadmap 的原文门要求 **Developer ID Application** 经 `build-app.sh` / `DaemonInstaller` 构建和安装**当前 external codebridged**，由该进程跨 LaunchAgent restart 静默读取、更新和删除隔离 item。Apple Development 满足既有单机更新合同，并不满足这个更窄的 P27 身份条件。无需新增 vault、服务、schema、Provider 或 login executor；也不从这个门推导所有本机发布都必须 notarize。
 
@@ -105,7 +105,7 @@ shasum -a 256 "$OWN_INSTALLED_DAEMON"
 
 签名步骤可能联网 timestamp，须包含在未来批准范围；本轮未运行。`OWNER_UID`/HOME/OWN_* 是非敏感已审核参数，不从 raw environment dump 导出。health 输出只保留 PID/status 等批准字段，非整段未知诊断结果。
 
-**目前没有命令可直接完成 Q1 隔离 Installer 配置、Q2/Q3 daemon 内 read equality、Q4–Q7 联合驱动。** 原真实 fixture 的唯一 opt-in 是 `CODEBRIDGE_RUN_KEYCHAIN_FIXTURES=1`；即使未来运行 `go test ./internal/daemon -run '^TestFixtureKeychain' -count=1` 并设置该 opt-in，owner 仍是 test binary，不能关闭 Developer ID externalDaemon restart 门。不要发明 `--keychain-fixture`、`--p27-qualification` 或用 `ctl call -role app` 充当现成驱动。
+**目前仍没有命令直接完成系统 Q1 隔离 Installer 配置或 Q2–Q7 externalDaemon 联合驱动。** §10 新增的是 memory backend + 真实签名 IPC + 目标 Daemon 实例内 equality + 同进程 stop/reopen/restart 子集，不是系统 Q3 process restart。原真实 fixture 的 opt-in 仍只有 `CODEBRIDGE_RUN_KEYCHAIN_FIXTURES=1`；即使未来运行 `go test ./internal/daemon -run '^TestFixtureKeychain' -count=1` 并设置该 opt-in，owner 仍是 test binary，不能关闭 Developer ID externalDaemon restart 门。不要发明 `--keychain-fixture`、`--p27-qualification` 或用 `ctl call -role app` 充当现成驱动。
 
 ## 8. 证据、失败与清理所有权
 
@@ -124,7 +124,64 @@ shasum -a 256 "$OWN_INSTALLED_DAEMON"
 
 1. **已完成并验证：** 原四个真实fixtures的安全失败输出、material Clear、写前cleanup、Delete/helper错误传播、owned-ref absence Oracle与纯内存回归；独立源码安全复审无阻断发现。跨崩溃持久账本与所有owned namespace最终empty仍需未来资格harness，不由此测试替代。
 2. signed App acceptance-only 隔离 Installer 入口及最小配置注入（private paths/label、env -i、tunnel=false、安全进程 inspection），复用现有安装事务，生产 shared 路径不变。
-3. 同一 qualification 驱动接线现有 typed credentials API 与目标 daemon 内受限布尔 Read Oracle、跨 restart 状态及 namespace/orphan/已验证不同 DR helper 负例。最终 harness 变更需独立审查并形成新精确 artifact。
-4. 之后才是外部前置：所有者提供 Developer ID 可用性与一次合并执行授权，再跑这份系统增量。上述大型 acceptance seam 需另行审查及绑定精确未来 Developer ID 制品，不为通过本次候选而实现；现有计划不是执行授权。
+3. §10 test-only typed credentials驱动、目标Daemon实例内布尔Read Oracle、DB reopen、memory namespace/orphan/cleanup子集已验证。真正externalDaemon的编译隔离Oracle、跨进程restart、真实namespace/不同DR helper与crash账本仍缺；不能用保活memory backend冒充进程持久化。
+4. Developer ID、真实Keychain及真实产品安装/服务重启仍须一次合并授权。本轮仅在已有本地工程授权内构建、运行并移除独立随机label的临时memory测试job；这不授权生产Installer/LaunchAgent、真实Keychain或产品制品替换。
 
 本轮test-only适配已由主执行者运行`go test -race ./internal/daemon -run '^(TestKeychainFixtureCleanupContract|TestFixtureKeychain.*)$' -count=1 -v`，显式清除真实Keychain/Browser/Provider opt-in：纯内存5子例PASS，真实fixtures4个SKIP，package1.769s。独立review只读，无系统资格执行。产品构建不编译`_test.go`，因此原09c39ea候选身份不变；没有新产品构建或真实Keychain证据。此计划已满足当前P20发布准备所需的资格范围裁决，不为关闭独立系统门而向当前产品增加读secret API。
+
+## 10. 新增本地安全子集：接口、命令与准确剩余门
+
+新增文件（由主执行者完成本地构建、memory race、signed IPC及负例；原始失败保留，不等于真实系统门）：
+
+- `internal/daemon/p27_local_qualification_test.go`：Darwin `_test.go`，正常 `go build ./cmd/codebridged` 不编译。`TestP27LocalMemoryQualification` 直接复用 vault lifecycle；`TestP27SignedCredentialQualification` 仅在显式 `CODEBRIDGE_P27_SIGNED_DRIVER` / `CODEBRIDGE_P27_SIGNED_TEAM` 后，通过真实双向签名 peer 与既有 create/update/delete/list IPC 驱动同一个子集。没有新增 IPC 方法、服务、schema、Provider、executor 或产品 flag。
+- `desktop/macos/Tests/SignedCredentialQualificationFixture.swift`：不加入 Package target、不与产品 main 链接的 standalone signed executable。只接受 `--owned-root <fresh canonical cbp27-root>`；没有 socket/id/secret 任意参数入口。通过 root 内 `owner.json` 的 schema/run/nonce/backend/PID/DB install ID/owned credential revision/phase 白名单，以及 private run socket、同 UID、0700/0600、ancestor 非 symlink 检查，限制到本轮 root。signed client 显式 `allowUnverifiedPeer=false`，仅请求 local_ui/credentials，没有 Computer host、AppKit 或自动审批。它是符合 App signing identifier 的 fixture，不冒充完整产品 App bundle。
+- `deploy/p27/build-local-qualification.sh`：只在新 `/private/tmp/cbp27-build.*` 中编译独立静态 IPC library、Swift fixture 与 Go test executable，并以显式身份签为 `com.codebridge.app` / `com.codebridge.daemon`；`--timestamp=none` 不请求 timestamp。不调用产品 build-app/Installer，也不触碰已有候选。输出目录由脚本打印；Team 参数只是期望值，实际由 peer 检查及主执行者签名核对证明。不会枚举身份或生成/导入身份。
+
+本地实际动作的完整合同：新私有 root、新 A/B SQLite install ID、A/B 独立 memory backend；create v1 → 目标 `d.secretStore().Read` 比较 v1 → update v2/revision2 → 比较 v2 → stop Daemon / SQLite reopen / 新 Daemon instance startup → 同 install ID 下比较 v2 → update v3/revision3 → 比较 v3 → delete → backend not-found / 幂等 Delete / owned namespace empty。restart 前加入 own memory orphan，startup 后要求 not-found，B 的自有 material 仍 matched；跨 namespace read 必须 not-found。新增 wrong install ID / wrong ref 不触及 backend、wrong expected material 不 matched 的负对照。signed fixture 每次 mutation 还核对前后 metadata list，主测试要求新 nonce 匹配的 bounded receipt，不能以 exit0 代替回执。
+
+Oracle `p27Matched` 只存在于 `_test.go`，不是 IPC/HTTP 入口：要求明确 `*memorySecretStore`、本次 marker、当前 DB install ID、ready row/ref/label/revision 与 private socket/PID 匹配后才 Read，返回单 bool 并 Clear。它不接受任意 namespace；输出不含值或 hash。期望材料由 Go test 的 cryptographic random 生成，v1/v2/v3 仅保留内存，向签名 fixture 的输入走私有 stdin pipe（不走 argv/env/file），fixture stdout 只有固定 metadata receipt，stderr 固定 refusal，父测试丢弃 stderr 且 bounded 捕获 stdout，从不在失败时回显内容。String/编码临时副本不能保证安全擦除，不作虚假承诺。
+
+这里的 memory backend 故意由同一 test process 保持存活，以测试现有 DB/startup 恢复而不碰系统 item；**PID 没变，不是外部进程/LaunchAgent restart，更不是 OS ACL 或持久化证明**。cleanup 在首次写之前登记整个 fresh owned memory namespace；即使 create 的随机 ref 尚未知，失败时也仅枚举/删除该 memory 实例并验证 absence/empty，不触及真实 backend。memory process 死亡后不存在持久系统 item，因此这不是可推广到 Keychain 的 crash 账本方案。
+
+主执行者可运行的精确命令（不是本 agent 的运行记录）：
+
+```sh
+# Repo root；只跑本轮 local memory test，不开启任何真实 fixture opt-in。
+/usr/bin/env -i HOME="$HOME" TMPDIR=/private/tmp \
+  PATH="$APPROVED_BUILD_PATH" \
+  go test -race ./internal/daemon -run '^TestP27LocalMemoryQualification$' -count=1 -v
+
+# APPPROVED_BUILD_PATH 是显式审核过、含 go/xcrun 工具的 PATH，不是原环境 dump。
+# 仅新 acceptance 制品；身份可为本地已授权 Apple Development，不能关闭 Developer ID 门。
+/usr/bin/env -i HOME="$HOME" TMPDIR=/private/tmp \
+  PATH="$APPROVED_BUILD_PATH" \
+  /bin/bash deploy/p27/build-local-qualification.sh \
+  --sign-identity "$APPROVED_LOCAL_IDENTITY" --team-id "$APPROVED_TEAM"
+
+# OWN_BUILD 取上述脚本刚输出的 canonical 新目录；不指向产品候选。
+# 先记录实际签名身份/DR/CDHash，再在干净的macOS进程身份/TCC上下文执行。
+# env -i仅清理环境，不隔离responsible-process/TCC归属；健康不为ok则STOP。
+# 本轮实测使用独立临时launchd test-job；下方是其env-i argv，不保证从Agent父进程直接执行会通过。
+/usr/bin/env -i HOME="$HOME" TMPDIR=/private/tmp \
+  PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+  CODEBRIDGE_P27_SIGNED_DRIVER="$OWN_BUILD/p27-signed-credentials" \
+  CODEBRIDGE_P27_SIGNED_TEAM="$APPROVED_TEAM" \
+  "$OWN_BUILD/p27-daemon.test" \
+  -test.run '^TestP27SignedCredentialQualification$' -test.count=1 -test.v
+```
+
+`APPROVED_BUILD_PATH`/identity/Team 都是非敏感已审核输入；不得运行 `env`/`printenv`/raw launchctl print。signed child 的 `cmd.Env` 只有固定 PATH、fresh private HOME/TMPDIR，等价 `env -i`；tunnel=false 固定注入，未启动 Computer、Browser 或模型。测试二进制只选精确 P27 test；不运行整包 signed binary，以免触发其他已有 opt-in。没有真实 Keychain 开关或 backend 切换入口。
+
+**实际临时test-job重现合同：** 在新0700证据目录创建0600 plist，随机label仅`com.codebridge.qualification.p27local.<unique>`，`RunAtLoad=true`、无KeepAlive，ProgramArguments为`/usr/bin/env`, `-i`, 明确的`HOME=...`, `TMPDIR=/private/tmp`, `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, 上述两项`CODEBRIDGE_P27_SIGNED_*`以及刚校验的`OWN_BUILD/p27-daemon.test -test.run ^TestP27SignedCredentialQualification$ -test.count=1 -test.v`。stdout/stderr只到该私有目录。bootstrap仅这个plist到当前gui/UID，限时等待固定PASS/FAIL与exit状态，使用`deploy/launchd/status.py <own-label>`取metadata，最后无论成功失败均bootout这个精确label并核实移除。不读raw launchctl print、不操作production label、不修改TCC、没有服务重启循环。实际环境中直接Agent父进程运行被phase53拒绝；经临时launchd上下文同一健康Gate通过。该证据只确认本次上下文差异，不把所有非ok归因为TCC，也不以env-i宣称TCC隔离。严格保留拒绝，不关闭guard。
+
+Swift物理路径检查采用`Darwin.realpath`，不是会把`/private/tmp`改写为`/tmp`的Foundation convenience API；仍逐ancestor lstat拒绝symlink。失败只返回固定phase数字，父进程不回显子进程数据。该修复是测试夹具兼容性问题，不更改生产路径/授权合同。
+
+独立安全复审需回答：
+
+1. `_test.go` / standalone fixture 是否确实与正常产品构建隔离，没有 secret-read API/环境开关泄入产品？
+2. 是否所有运行路径只来自新 root，DB/socket/marker/二进制无 symlink/生产引用；marker 是 ownership guard 而非对恶意 same-UID 进程的沙箱，是否证据如实限缩？
+3. 真实 mutual peer 与 live re-verification / credentials gate 是否没有替换成 mock verifier；签名身份/DR 是否是刚构建制品而非生产候选？
+4. pipe/transport/error/receipt/cleanup 路径是否可能回显 secret 或稳定 hash；不匹配/错 ref/错 install ID 是否 fail closed 且 Clear？
+5. 是否准确区分 memory namespace 与真实 Keychain ACL、Daemon instance restart 与 OS process restart，cleanup 是否在失败后仍记录并验证 owned refs absence/empty？
+
+**准确剩余 prerequisite / OPEN：** 本地memory/真实signed IPC子集已通过；系统链仍缺§3的acceptance-only Installer plist/env-i/tunnel=false与安全inspector注入，以及§4真正外部daemon制品内的编译隔离、own-DB/marker保护的布尔Oracle/私有signed input接线。这些不是现成环境参数，不得执行生产Installer来“试”。memory backend不能跨真实进程restart，必须在获准Developer ID和run-owned Keychain合同后才取得真实持久化/no-prompt/不同DR/cleanup证据；不新增文件落secret的假持久化backend。新增本地资格制品与生产09c39ea严格分开。

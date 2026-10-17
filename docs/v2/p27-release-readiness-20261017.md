@@ -37,7 +37,7 @@ Runtime Only保留Approvals/Inspector/收件箱，刻意在Credentials/Computer�
 3. 只在新随机install namespace使用合成item，实际无prompt create/read/update/delete并跨LaunchAgent restart验证；同时保留wrong identity/namespace/refusal和cleanup证据。不能用ad-hoc helper、自编模拟ACL或Apple Development替代明确身份条件。
 4. 项目没有新schema/Provider/executor需求；P26 browser identity/OSCrypt、真实账户、真实secret与产品部署分别落证，不用本轮候选PASS兜底。
 
-具体Q0–Q7、现有fixture的证据缺口、隔离Installer合同、目标Daemon内布尔读值Oracle与cleanup责任已整理为[系统资格实施计划](p27-keychain-qualification-plan-20261017.md)。本轮仅完成原fixture安全输出/cleanup适配及纯内存race验证；新acceptance harness尚未实现，真实Developer ID/installed-Daemon/restart门不冒充只差一个环境变量。新测试seam需要独立评审且形成另外精确资格制品，不更换当前09c39ea候选。
+具体Q0–Q7与独立系统缺口见[资格实施计划](p27-keychain-qualification-plan-20261017.md)。§10本地子集已完成memory race、真实双向signed credentials IPC、Daemon实例/DB reopen、orphan/isolation/cleanup、错误签名身份和路径负例；新测试所在整个daemon包非缓存race PASS。详见[本地实测](evidence/phase3-p27-local-harness-20261017.md)。没有产品secret-read API；真实Developer ID/installed externalDaemon/Installer/process-restart链仍OPEN。新资格制品单独绑定source摘要/签名，绝不替换已批准09c39ea。
 
 这些是外部身份/授权与真实系统证明，不是需要继续编写重复vault的工程任务。对无凭证ephemeral P20候选采用独立分轨；不因P27未通过就阻塞disabled代码更新准备，也不把候选默认disabled安装当作已启用带凭证Browser。
 
@@ -51,4 +51,4 @@ Runtime Only保留Approvals/Inspector/收件箱，刻意在Credentials/Computer�
 
 ## 6. 当前可交付边界
 
-已完成的本地产品修复、回归、复审和精确替换候选最终状态见[发布就绪证据](evidence/phase3-p20-release-readiness-20261017.md)及[更新/恢复计划](p20-integrated-release-plan-20261017.md)。生产保持4f0a6c6、schema6、原B/Tunnel/Files/Docker不变；未进行真实Keychain授权、生产部署或push。C-widget独立BLOCKED，D-b优化PARTIAL不构成此无凭证候选的依赖。
+精确09c39ea已获单独批准并完成[默认disabled生产代码更新](evidence/phase3-p20-production-integration-20261017.md)，schema6、原B/Tunnel/共享配置/Docker保持，Files两类false。后续P27本地memory/signed IPC工程不改此生产制品，不执行真实Keychain、角色启用或push。C-widget独立BLOCKED，D-b优化PARTIAL不构成此次代码发布依赖。
