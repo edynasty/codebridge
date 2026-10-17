@@ -33,6 +33,8 @@ func TestP20SignedNativeOperatorAcceptance(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := testConfig(t)
+	// Signed IPC qualification must not enumerate the operator's real Keychain.
+	cfg.Secrets = newMemorySecretStore()
 	cfg.Version = "p20-ab-isolated-signed-acceptance"
 	cfg.AppTeamID, cfg.AppBundleID = team, "com.codebridge.app"
 	port, err := OpenRuntimeStore(filepath.Join(cfg.DataDir, "runtime.db"))
@@ -147,6 +149,22 @@ func TestP20SignedNativeOperatorAcceptance(t *testing.T) {
 		}
 		if runErr != nil {
 			t.Fatalf("actual signed AppKit %s failed: %v; evidence=%s", action, runErr, out)
+		}
+		// AppKit may terminate before async main resumes; exit zero is not an IPC ack.
+		var receipt struct {
+			RunID        string `json:"run_id"`
+			Socket       string `json:"socket"`
+			GrantID      string `json:"grant_id"`
+			Action       string `json:"action"`
+			Acknowledged bool   `json:"control_dispatched_and_acknowledged"`
+		}
+		expectedGrant := ""
+		if action == "revoke" {
+			expectedGrant = grantID
+		}
+		data, receiptErr := os.ReadFile(out)
+		if receiptErr != nil || json.Unmarshal(data, &receipt) != nil || receipt.RunID != run.ID || receipt.Action != action || receipt.Socket != cfg.HostSocket || receipt.GrantID != expectedGrant || !receipt.Acknowledged {
+			t.Fatal("signed UI child exited without a fresh matching control acknowledgement", action)
 		}
 		actual, err := agents.Get(run.ID)
 		if err != nil || actual.Status != "cancelled" || !actual.Terminal {

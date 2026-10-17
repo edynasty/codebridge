@@ -395,6 +395,8 @@ func (p *p20PhaseCCrashProvider) Start(ctx context.Context, spec agentport.Start
 func p20PhaseCCrashConfig(t *testing.T, root, binary string) (Config, *runtimeStoreAdapter, *p20PhaseCCrashProvider) {
 	t.Helper()
 	cfg := DefaultConfig()
+	// mock_keychain governs Chromium only; isolate the daemon backend separately.
+	cfg.Secrets = newMemorySecretStore()
 	cfg.DataDir, cfg.RunDir = filepath.Join(root, "data"), filepath.Join(root, "run")
 	cfg.RuntimeDB = filepath.Join(root, "runtime.db")
 	cfg.MCPSocket, cfg.HostSocket = filepath.Join(cfg.RunDir, "mcp.sock"), filepath.Join(cfg.RunDir, "host.sock")

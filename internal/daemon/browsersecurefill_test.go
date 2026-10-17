@@ -157,6 +157,77 @@ func TestSecureFillHappyPath(t *testing.T) {
 	}
 }
 
+func TestSecureFillShortCredentialReflection(t *testing.T) {
+	for _, tc := range []struct{ name, username, password string }{
+		{"one_byte", "Q", "Z"},
+		{"two_bytes", "UV", "XY"},
+		{"three_bytes", "UVW", "XYZ"},
+		{"two_byte_unicode", "λ", "π"},
+		{"three_byte_unicode", "界", "密"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSecureFillFixture(t, true, "session")
+			updated, cerr := f.d.credentialUpdate(f.credential.ID, f.credential.Revision, "Synthetic short login", f.credential.Origin, tc.username, tc.password)
+			if cerr != nil {
+				t.Fatal("valid short synthetic credential update refused", cerr)
+			}
+			f.credential = updated
+			f.fake.secureFillHook = func() {
+				f.fake.mu.Lock()
+				f.fake.titles[f.session] = tc.username + " / " + tc.password
+				f.fake.mu.Unlock()
+			}
+			res, cerr := f.d.actBrowser(context.Background(), f.input)
+			if cerr != nil || res.Error != nil || len(res.Actions) != 1 || res.Actions[0].Status != "completed" {
+				t.Fatal("authorized synthetic fill failed", cerr)
+			}
+			f.fake.mu.Lock()
+			filled := f.fake.filled[102] == tc.username && f.fake.filled[103] == tc.password
+			f.fake.mu.Unlock()
+			if !filled {
+				t.Fatal("authorized fill did not preserve exact synthetic input")
+			}
+			fresh := slice3ObserveOne(t, f.d, f.bws, "ses_securefill", f.page)
+			for _, obs := range []*observationOutput{res.Observation, fresh} {
+				if obs == nil || obs.Title != redactedPlaceholder+" / "+redactedPlaceholder {
+					t.Fatal("accepted short credential reflected into immediate or subsequent observation")
+				}
+			}
+			f.assertPhases(t, res, "completed")
+		})
+	}
+}
+
+func TestKnownSecretRedactionSinglePass(t *testing.T) {
+	for _, tc := range []struct {
+		name, input, want string
+		values            []string
+	}{
+		{"empty_ignored", "public", "public", []string{""}},
+		{"placeholder_not_rescanned", "a e d r c t", strings.TrimSpace(strings.Repeat(redactedPlaceholder+" ", 6)), []string{"a", "e", "d", "r", "c", "t"}},
+		{"overlap_longest_first", "abc abc", redactedPlaceholder + " " + redactedPlaceholder, []string{"a", "abc", "bc"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSecretRedactor()
+			for _, value := range tc.values {
+				r.register(value)
+			}
+			if got := r.redact(tc.input); got != tc.want {
+				t.Fatalf("single-pass redaction: %q, want %q", got, tc.want)
+			}
+		})
+	}
+	r := newSecretRedactor()
+	r.max = 2
+	r.register("first-value")
+	r.register("second-value")
+	r.register("second-value")
+	r.register("third-value")
+	if got := r.redact("first-value second-value third-value"); got != "first-value "+redactedPlaceholder+" "+redactedPlaceholder {
+		t.Fatal("bounded cache did not retire exactly the evicted value")
+	}
+}
+
 func TestSecureFillPreflightRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name, reason string

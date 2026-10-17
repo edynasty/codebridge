@@ -13,7 +13,9 @@ struct SignedRuntimeDelegateFixture {
 
     @MainActor
     static func main() async {
-        do { try await run(); exit(0) }
+        trace("main-start")
+        atexit { FileHandle.standardError.write(Data("signed-fixture: process-exit\n".utf8)) }
+        do { try await run(); trace("main-complete"); exit(0) }
         catch {
             FileHandle.standardError.write(Data("\(error)\n".utf8))
             exit(1)
@@ -66,6 +68,7 @@ struct SignedRuntimeDelegateFixture {
         controller.modelPolicyButton.performClick(nil)
         controller.selectRun(runID)
         try await until { !controller.state.detailLoading && !controller.modelPolicyLoading }
+        trace("reads-complete")
         guard controller.state.detail?.run.run_id == runID, !controller.state.detailStale,
               controller.modelPolicyError == nil else {
             throw FixtureError(description: "Signed fixture read unavailable: \(controller.detailStatus.stringValue); \(controller.modelPolicyError ?? "")")
@@ -74,17 +77,25 @@ struct SignedRuntimeDelegateFixture {
             let button = action == "cancel" ? controller.cancelButton : controller.revokeButton
             guard button.isEnabled else { throw FixtureError(description: "Actual control button is disabled for this snapshot: \(controller.tabTexts["Delegated Authority"]?.string ?? "")") }
             button.performClick(nil)
+            trace("control-clicked")
             try await until { controller.state.controlInFlight == nil }
+            trace("control-wait-complete")
         }
         let expectedCommand = action == "cancel" ? "run_cancel" : "browser_delegate_revoke"
         let succeeded = action == "inspect" || recorder.commands.contains(expectedCommand)
         let evidence: [String: Any] = ["signed_ipc": true, "socket": socket, "run_id": runID, "action": action,
+            "grant_id": confirmedGrant ?? "",
             "control_dispatched_and_acknowledged": action == "inspect" ? false : succeeded,
             "control_status": controller.controlStatus.stringValue, "detail_stale_after_control": controller.state.detailStale,
             "authority_text": controller.tabTexts["Delegated Authority"]?.string ?? "", "records": recorder.records,
             "confirmation": recorder.confirmation ?? "", "computer_host_constructed": false]
         try JSONSerialization.data(withJSONObject: evidence, options: [.prettyPrinted, .sortedKeys]).write(to: URL(fileURLWithPath: output), options: .atomic)
+        trace("report-written")
         guard succeeded else { throw FixtureError(description: "No acknowledged control; see \(output)") }
+    }
+
+    private static func trace(_ phase: StaticString) {
+        FileHandle.standardError.write(Data("signed-fixture: \(phase)\n".utf8))
     }
 
     @MainActor

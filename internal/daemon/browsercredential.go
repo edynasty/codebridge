@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 )
@@ -137,10 +138,11 @@ func splitCanonicalOrigin(raw string) (scheme, host, port string, err error) {
 // stop being filtered; the authorized-origin confidentiality limit already
 // bounds this).
 type secretRedactor struct {
-	mu      sync.Mutex
-	secrets []string
-	order   map[string]int
-	max     int
+	mu       sync.Mutex
+	secrets  []string
+	order    map[string]int
+	max      int
+	replacer *strings.Replacer
 }
 
 const secretRedactorMax = 512
@@ -151,11 +153,10 @@ func newSecretRedactor() *secretRedactor {
 	return &secretRedactor{order: map[string]int{}, max: secretRedactorMax}
 }
 
-// register adds a known-secret exact string (best effort; empty/too-short
-// strings are ignored to avoid over-redaction). Secrets shorter than 4 bytes
-// are not filtered (a 1-3 byte "secret" would redact ordinary text).
+// register adds every nonempty known-secret exact string. Short credentials are
+// accepted by the vault, so conservative over-redaction is safer than disclosure.
 func (r *secretRedactor) register(secret string) {
-	if len(secret) < 4 {
+	if secret == "" {
 		return
 	}
 	r.mu.Lock()
@@ -171,6 +172,15 @@ func (r *secretRedactor) register(secret string) {
 	}
 	r.order[secret] = len(r.secrets)
 	r.secrets = append(r.secrets, secret)
+	// Longest first preserves overlapping exact values; a single pass never
+	// scans an inserted placeholder as input to another short-secret rule.
+	ordered := append([]string(nil), r.secrets...)
+	sort.SliceStable(ordered, func(i, j int) bool { return len(ordered[i]) > len(ordered[j]) })
+	pairs := make([]string, 0, 2*len(ordered))
+	for _, value := range ordered {
+		pairs = append(pairs, value, redactedPlaceholder)
+	}
+	r.replacer = strings.NewReplacer(pairs...)
 }
 
 // registerBytes adds known-secret bytes.
@@ -188,15 +198,12 @@ func (r *secretRedactor) redact(s string) string {
 		return s
 	}
 	r.mu.Lock()
-	secrets := make([]string, len(r.secrets))
-	copy(secrets, r.secrets)
+	replacer := r.replacer
 	r.mu.Unlock()
-	for _, sec := range secrets {
-		if sec != "" && strings.Contains(s, sec) {
-			s = strings.ReplaceAll(s, sec, redactedPlaceholder)
-		}
+	if replacer == nil {
+		return s
 	}
-	return s
+	return replacer.Replace(s)
 }
 
 // --- lazy platform secret backend ---
