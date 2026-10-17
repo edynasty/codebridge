@@ -32,7 +32,7 @@
 
 ## 隔离升级/回滚（真实二进制同库）
 
-以生产 schema6 库一致备份在 `/tmp/cb-rollout` 驱动真实 old(b6a78d5)→new(410d572)→old 三轮完整启动+MCP initialize+工具面：
+以生产 schema6 库一致备份驱动真实 old(b6a78d5)→new→old 三轮完整启动+MCP initialize+工具面（`410d572` 与最终 `80f01e8` 候选各执行一轮）：
 
 - 三轮 `PRAGMA integrity_check` 均 ok，FK 0；pending/live Grant 全程 0。
 - Journal 只追加 `computer.state.recovered`（每轮启动的预期事件），无覆盖、无 schema 降级。
@@ -46,5 +46,40 @@
 - B plist 为原 role-off 配置（SHA `f7bcd905…`，无激活 flags）。
 - 无未决执行/权限转换（journal 尾部为取消清理与重启恢复事件）。
 - 回滚材料：`~/Library/Application Support/CodeBridgeReleaseSnapshots/approval-ux-release-20261017T154611Z/`（0700；一致 DB 备份、旧 App/Probe/Daemon/B、preflight.json 0600）。
-- 独立复审：见下（发布时以实际结果替换）。
-- 无关源码变更：`21876ed..410d572` 仅审批UX与文档。
+- 独立复审：`ReleaseCommitsReview` 批准（correct，0.9 置信），唯一 P3 已修复；P27/外部门槛不变。
+- 无关源码变更：`21876ed..80f01e8` 仅审批UX与文档/证据。
+
+## 实际受控代码更新（2026-10-18 00:05–00:16 +08:00）
+
+按既有合同执行，无 Installer、无 schema/DB 初始化、无 Docker/Tunnel 配置变更：
+
+1. 终检：active_runs 0、pending 0、live_grants 0、journal 295；Runtime Only App 正常退出。
+2. `launchctl bootout` 原主进程（Tunnel 子进程随其退出）；Daemon 同卷原子替换（`bin/codebridged` → `d8e2d808…`）；App 同卷原子交换（`/Applications/CodeBridge.app` → `430dcdf3…`），旧物已从生产目录清除。
+3. 以未改动的原 B plist（SHA `f7bcd905…`）bootstrap：新主 PID 98030、Tunnel 子进程 98038。
+
+## 部署后实测（2026-10-18 00:16）
+
+| 项 | 实测 |
+|---|---|
+| Daemon 版本 | `80f01e8124d88e7f9383d5a49c5bae00403c6fde`（`codebridged version` 与装机哈希一致） |
+| DB | integrity ok、FK 0、schema 6；journal 296（仅追加 1 条预期 `computer.state.recovered`）；active_runs/pending/live_grants 0、open_sessions 6 |
+| 权限 | model_policy_status（签名 App 实读）：enabled=false、provider/model/thinking 空、limits 4096/120；approval_status：pending 0、grants 0、api 1、once_ttl 300；host_instances/computer/browser/provider 活动会话 0 |
+| TCC | runtime-health：guard safe=true，Screen/AX/Input 均 false；host_reporting=false |
+| MCP | 本地 29 / 远程 32（Bearer 实测）；远程资源 `ui://codebridge/approval-v5.html`，MIME `text/html;profile=mcp-app`，含新 `renderedScopes` 修复 |
+| Tunnel | health live/ready，控制面身份不变 |
+| App | 新签名 App `--runtime-only` PID 5698；ApprovalMonitor 真实 UNUserNotificationCenter 建立并查询设置（统一日志实证），与 Daemon 保持两条已验签 app-role Host IPC 连接 |
+
+## 隔离真机通知验证（部署窗口内）
+
+部署替换后的窗口（无 com.codebridge.app 实例运行）用最终签名 App 做了真实隔离验证：临时 gui launchd job 运行隔离 Daemon（含生产同款 `CODEBRIDGE_APP_TEAM_ID/BUNDLE_ID` 环境），经本机 MCP 真实请求 browser_start 产生一条真实 pending `browser.browse` 审批，App 以 `--approvals-only` + `CODEBRIDGE_HOSTIPC_SOCKET` 指向隔离实例：
+
+- App 与隔离 Daemon 建立持久、双向的已验签 app-role Host IPC 会话（lsof 双端 FD 实证）。
+- 统一日志实证：真实 `Creating a user notification center` + 对新 pending 的 `submit` 设置查询（3 次 getNotificationSettings，对应 activate 与 submit 路径）。
+- 横幅按设计被设置门控抑制（com.codebridge.app 从未被授予通知授权，未弹任何系统提示、未请求权限）；监控器保持连接、无崩溃、TERM 退出干净。
+- **剩余人工观察（一项）**：用户在菜单点击一次 "Enable Approval Notifications…" 授权后，真实 pending 到达时将出现系统横幅；授权前菜单计数与详情均正常工作。此为产品设计的一次性人类权限决定，不自动绕过。
+
+## 生产状态与回滚
+
+- 生产现为 `80f01e8`，角色保持 role-off；Files、Docker、凭证引用、Tunnel 身份未动。
+- 回滚：先经新服务终止候选遗留 Once（当前为 0），再恢复快照 `approval-ux-release-20261017T154611Z` 中旧 App/Probe/Daemon 与原 B；不得用旧快照覆盖新 Journal/DB。
+- 隔离/临时材料已清理：`/tmp/cb-*`、临时 launchd job 已 bootout，生产 bin 目录无残留。
