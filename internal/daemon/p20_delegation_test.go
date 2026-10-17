@@ -123,7 +123,7 @@ func TestP20ReplayNeverAcquiresRegrantOrExtendsDeadline(t *testing.T) {
 	}
 }
 
-func TestP20ArchivedSessionInvalidatesLiveInternalCallback(t *testing.T) {
+func TestP20ArchivedSessionDrainsWithoutAnotherCallback(t *testing.T) {
 	d, store, a, p, spec := p20ManagedFixture(t)
 	run, execution := p20Start(t, d, a, p, &spec)
 	socket, token := p20CallbackTransport(t, execution)
@@ -146,8 +146,17 @@ func TestP20ArchivedSessionInvalidatesLiveInternalCallback(t *testing.T) {
 	if err != nil || persisted.CancelRequestedAt.IsZero() {
 		t.Fatal("archive did not durably cancel live role Run", err)
 	}
-	// Even an internal metadata reopen before the next callback must not mask
-	// that persisted cancellation or strand the Provider/lease until deadline.
+	terminal, err := a.manager.Wait(ctx, run.ID)
+	if err != nil || terminal.Status != runtime.RunCancelled {
+		t.Fatal("archive did not actively drain Provider without callback", err)
+	}
+	if d.delegateForBrowser(spec.BrowserSessionID) != nil {
+		t.Fatal("archive retained browser lease")
+	}
+	if _, err := os.Stat(execution.Root); !os.IsNotExist(err) {
+		t.Fatal("archive retained Provider workspace", err)
+	}
+	// Reopening metadata cannot recreate the terminal Run, lease or callback.
 	if err := store.store.Update(func(tx *runtime.Tx) error {
 		s, e := tx.GetSession(spec.SessionID)
 		if e != nil {
@@ -159,17 +168,7 @@ func TestP20ArchivedSessionInvalidatesLiveInternalCallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := ListMCPTools(ctx, socket, token); err == nil {
-		t.Fatal("archived Session kept delegate authority")
-	}
-	terminal, err := a.manager.Wait(ctx, run.ID)
-	if err != nil || terminal.Status != runtime.RunCancelled {
-		t.Fatal("callback invalidation self-waited or failed to cancel", err)
-	}
-	if d.delegateForBrowser(spec.BrowserSessionID) != nil {
-		t.Fatal("invalidated lease survived")
-	}
-	if _, err := os.Stat(execution.Root); !os.IsNotExist(err) {
-		t.Fatal("archive cancellation retained Provider workspace", err)
+		t.Fatal("reopened Session revived terminal callback")
 	}
 }
 

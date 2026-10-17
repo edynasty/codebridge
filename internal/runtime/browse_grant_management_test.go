@@ -224,6 +224,37 @@ func TestBrowseGrantArchiveMonotonicAndBoundedDiscovery(t *testing.T) {
 	}
 }
 
+func TestSessionArchiveSurfacesPostCommitCleanupUnknown(t *testing.T) {
+	s, a, r := delegateFixture(t)
+	g, _ := s.GetGrant(a.Grants[0].ID)
+	g.Scope = ScopeSession
+	mustWrite(t, s, func(tx *Tx) error { return tx.PutGrant(*g) })
+	a.Grants[0].Scope = ScopeSession
+	r = delegateRun(t, a, r.ID)
+	admitDelegate(t, s, r)
+
+	var notified []string
+	s.SetSessionCloseHandler(func(ids []string) error {
+		notified = append(notified, ids...)
+		return errors.New("isolated drain failure")
+	})
+	session, _ := s.GetSession("ses_t")
+	session.Status = SessionArchived
+	err := s.Update(func(tx *Tx) error { return tx.PutSession(*session) })
+	if !errors.Is(err, ErrPostCommitCleanup) {
+		t.Fatal("committed cleanup uncertainty was hidden", err)
+	}
+	if !reflect.DeepEqual(notified, []string{r.ID}) {
+		t.Fatal("post-commit cleanup received wrong Runs", notified)
+	}
+	stored, _ := s.GetRun(r.ID)
+	retired, _ := s.GetGrant(g.ID)
+	archived, _ := s.GetSession(session.ID)
+	if stored.CancelRequestedAt.IsZero() || retired.RevokedAt.IsZero() || archived.Status != SessionArchived {
+		t.Fatal("cleanup failure rolled back durable authority termination")
+	}
+}
+
 func TestBrowseGrantUnsupportedCandidatesRemainVisibleAndNonActionable(t *testing.T) {
 	s, a, _ := delegateFixture(t)
 	original, _ := s.GetGrant(a.Grants[0].ID)

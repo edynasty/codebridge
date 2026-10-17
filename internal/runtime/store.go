@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -31,6 +32,9 @@ var (
 	ErrNotFound = errors.New("runtime: not found")
 	// ErrSchemaNewer reports a store written by a newer binary.
 	ErrSchemaNewer = errors.New("runtime: store schema is newer than this binary")
+	// ErrPostCommitCleanup reports that durable state committed but its
+	// process-owned cleanup could not be confirmed. Retrying is safe.
+	ErrPostCommitCleanup = errors.New("runtime: post-commit cleanup incomplete")
 	// ErrIllegalTransition reports a run status change the V1 state machine does
 	// not allow; consumers map it to the invalid_state error category.
 	ErrIllegalTransition = errors.New("runtime: illegal transition")
@@ -44,6 +48,9 @@ type Store struct {
 	db   *sql.DB
 	path string
 	now  func() time.Time
+
+	lifecycleMu         sync.RWMutex
+	sessionCloseHandler func([]string) error
 }
 
 // Open opens, creating or migrating as needed, the runtime store at path. An
@@ -95,6 +102,28 @@ func (s *Store) Close() error {
 // Path is the absolute path of the open database file.
 func (s *Store) Path() string { return s.path }
 
+// SetSessionCloseHandler installs the single process-lifecycle owner for Runs
+// durably cancelled by Session closure. Core commits authorization and audit
+// first; the handler drains Provider/lease resources outside the transaction.
+func (s *Store) SetSessionCloseHandler(handler func([]string) error) {
+	s.lifecycleMu.Lock()
+	s.sessionCloseHandler = handler
+	s.lifecycleMu.Unlock()
+}
+
+func (s *Store) handleSessionClose(ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	s.lifecycleMu.RLock()
+	handler := s.sessionCloseHandler
+	s.lifecycleMu.RUnlock()
+	if handler == nil {
+		return nil
+	}
+	return handler(ids)
+}
+
 // prepare brings the database to SchemaVersion: it validates the ledger, backs
 // up an existing store before a migration and applies pending migrations in one
 // transaction.
@@ -125,6 +154,11 @@ func (s *Store) prepare(migs []migration) error {
 // rolls the whole transaction back, so a caller can write a state change and its
 // journal event together and never leave one without the other.
 //
+// A Session-close lifecycle handler runs only after a successful commit and
+// outside the transaction. ErrPostCommitCleanup means the durable close/cancel
+// committed but process-owned cleanup was not confirmed; callers must not infer
+// rollback and may safely retry the exact transition.
+//
 // Update is the only way to write: the store exposes no standalone mutator, so
 // every state change that has a lifecycle event must append that event
 // (Tx.AppendEvent) in the same transaction (architecture §8).
@@ -150,6 +184,9 @@ func (s *Store) UpdateContext(ctx context.Context, fn func(*Tx) error) error {
 	if err := tx.Commit(); err != nil {
 		_ = tx.Rollback()
 		return fmt.Errorf("runtime: commit transaction: %w", err)
+	}
+	if err := s.handleSessionClose(t.sessionCloseRunIDs); err != nil {
+		return fmt.Errorf("%w: session close: %v", ErrPostCommitCleanup, err)
 	}
 	return nil
 }

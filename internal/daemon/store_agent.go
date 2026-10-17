@@ -22,6 +22,14 @@ func NewAgentRuntime(store Store, providers map[string]agentport.Provider, maxCo
 	if err != nil {
 		return nil, err
 	}
+	a.store.SetSessionCloseHandler(func(ids []string) error {
+		for _, id := range ids {
+			if err := manager.Cancel(id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 	return &agentRuntimeAdapter{manager: manager, providers: providers, store: a.store}, nil
 }
 
@@ -95,7 +103,10 @@ func (a *agentRuntimeAdapter) List(id string, limit int) ([]AgentRunRecord, erro
 }
 func (a *agentRuntimeAdapter) Cancel(id string) error        { return a.manager.Cancel(id) }
 func (a *agentRuntimeAdapter) RequestCancel(id string) error { return a.manager.RequestCancel(id) }
-func (a *agentRuntimeAdapter) Close() error                  { return a.manager.Close() }
+func (a *agentRuntimeAdapter) Close() error {
+	a.store.SetSessionCloseHandler(nil)
+	return a.manager.Close()
+}
 func (a *agentRuntimeAdapter) SetRedact(redact func(string) string) error {
 	return a.manager.SetRedact(redact)
 }

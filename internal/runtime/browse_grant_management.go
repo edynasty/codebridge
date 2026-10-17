@@ -219,7 +219,7 @@ func (t *Tx) closeSessionBrowseAuthority(session Session, at time.Time) error {
 			return err
 		}
 	}
-	rows, err = t.tx.Query(`SELECT id FROM runs WHERE role='browser_executor' AND session_id=? AND status IN ('queued','running')`, session.ID)
+	rows, err = t.tx.Query(`SELECT id FROM runs WHERE role='browser_executor' AND session_id=? AND status IN ('queued','running') ORDER BY id`, session.ID)
 	if err != nil {
 		return err
 	}
@@ -245,6 +245,7 @@ func (t *Tx) closeSessionBrowseAuthority(session Session, at time.Time) error {
 		if err := requestRunCancel(t, r, at, `{"actor":"runtime","reason":"session_closed"}`); err != nil {
 			return err
 		}
+		t.addSessionCloseRun(id)
 	}
 	return nil
 }
