@@ -1,0 +1,27 @@
+{
+  "base_plist_sha256": "f7bcd9056cf94ecac9e5968b31722d05f81a62dbb717c3cd76115ec1e73d4068",
+  "activation_plist_sha256": "9b53a49533f2711d0a47e387b1486cb165b78290d5569b7a93d1f81bad9a838c",
+  "base_program_arguments_preserved_as_exact_prefix": true,
+  "existing_environment_preserved": true,
+  "only_environment_key_added": "PATH",
+  "added_flag_names": [
+    "-agent-browser-shim",
+    "-agent-browser-provider",
+    "-agent-browser-model",
+    "-agent-browser-thinking",
+    "-agent-browser-max-task-bytes",
+    "-agent-browser-max-wall-seconds",
+    "-agent-omp-binary",
+    "-browser-policy",
+    "-browser-binary",
+    "-browser-team-id",
+    "-browser-identifier",
+    "-browser-product",
+    "-browser-min-build",
+    "-browser-max-build",
+    "-browser-protocol",
+    "-browser-oscrypt-mode"
+  ],
+  "other_plist_keys_equal": true,
+  "production_mutation": false
+}

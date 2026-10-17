@@ -2,13 +2,13 @@
 
 ## 1. 裁决与授权边界
 
-**文档状态：P20 exact browse management、原生 Session 授权面与 Session-close 主动 drainage 已完成非缓存 CI/race、Swift、签名隔离控制及两轮独立安全/兼容复审；本地工程合同 READY_FOR_CODE_RELEASE，仍不是 READY_TO_ENABLE。** 精确签名候选为 `b6a78d5fc919ba4dcfb50778da5a354a6bdb8d10`，manifest SHA-256 `6add45a55b2a0319846ebe70ddd150dd02b97b3b6408adf0decd823bcd8f5ffb`；生产仍为 `09c39ea2bc963f88950c5bf1ec4560b4ec8e080e` 且 role disabled。本轮未执行 Browser/Provider/生产操作、未授予权限。
+**文档状态：P20 exact browse management、原生 Session 授权面与 Session-close 主动 drainage 已完成非缓存 CI/race、Swift、签名隔离控制及独立安全/兼容复审；精确源码 `b6a78d5fc919ba4dcfb50778da5a354a6bdb8d10`、manifest SHA-256 `6add45a55b2a0319846ebe70ddd150dd02b97b3b6408adf0decd823bcd8f5ffb` 已于 2026-10-17 受控部署。生产继续使用原 B、schema6、原 Tunnel；`browser_executor` / operator 仍为 disabled，active Run/Pending/Grant 均为零。** [生产更新与激活门证据](evidence/phase3-p20-activation-production-20261017.md)。代码发布 PASS 不扩展为 enablement 授权。
 
-最新精确代码更新已经另获批准并完成：`09c39ea2bc963f88950c5bf1ec4560b4ec8e080e`，manifest SHA-256 `e16d3f8ff1bc010c34d40ede7f0e19aa723f099c6ab1d76540b4a723eb31d6d9`；[生产执行与Oracle](evidence/phase3-p20-production-integration-20261017.md)记录原B不变且role仍disabled。该发布授权不扩展为enablement授权。旧文档中的“部署未授权”保留为当时事实。
+零推理 Q0/Q1 已完成：保留的 OMP SDK/CLI **18.10.0** 与四个源码 pin 精确匹配；操作员现有 `~/.omp/agent/models.yml` 在不请求凭证、不发推理的原生 Session 中绑定 `local/deepseek-v4.1-flash / openai-completions / medium`，只暴露既定六个 Browser callback、无 MCP/mounted tool/fallback。精确已部署 Daemon 另在私有 launchd/data/socket 下以未来完整 flags 启动；真实签名 app-role IPC 读取 `enabled=true / omp / local/deepseek-v4.1-flash / medium / 4096 / 120`，Run=0、无 authority、未启动 Browser，随后两个隔离 job 均 bootout、私有根已删除。
 
-代码更新继续遵守[最终发布卡](evidence/phase3-p20-production-release-gate-20261017.md)：原 B 不变、role disabled，原 B SHA `f7bcd9056cf94ecac9e5968b31722d05f81a62dbb717c3cd76115ec1e73d4068`。本文件不修改该卡或候选，不把之后的本地源码/资格 harness 放入已签名候选。
+生产代码更新遵守[最终发布卡](evidence/phase3-p20-production-release-gate-20261017.md)：原 B SHA `f7bcd9056cf94ecac9e5968b31722d05f81a62dbb717c3cd76115ec1e73d4068`、override、Files=false、Tunnel identity 与数据均未改变。恢复材料保留；未触发回滚。
 
-唯一拟议的下一操作是：**先完成零推理隔离的配置/权限退休合同审查；随后只有另行精确批准才能在生产做一次无凭证、单任务、受控站点 activation。** 两个步骤不合并执行。本轮不提出追加模型额度、Phase C 重跑、D-b 比较、价格/admin 查询或新通用撤销器。
+下一操作仍须独立精确批准：**一次无凭证、单 Session、单 ephemeral profile、单 canonical BrowserSite、单 Run 的受限生产 activation。** 批准必须同时绑定配置 diff、retained OMP/Chromium 身份、模型 transport、真人产生的 exact authority、立即退休与 emergency-off、P26/login-keychain prompt 停止条件。当前不追加模型请求（既有 30/30 已用满）、不创建生产 Grant、不执行 Browser、不以 `mock_keychain` 绕过系统资格。
 
 ## 2. 实际绑定清单（不是待执行命令）
 
@@ -19,6 +19,7 @@
 | binding | 明确 `-agent-browser-provider omp -agent-browser-model local/deepseek-v4.1-flash -agent-browser-thinking medium`。不换 OpenCode、不以源码默认值选生产模型；请求中的 provider/model/thinking/autonomy 必须为空或精确相等，autonomy 为 `browser-only`。 |
 | limits | 明确 `-agent-browser-max-task-bytes 4096 -agent-browser-max-wall-seconds 120`；任务非空、请求 timeout 1..120，可缩短不可加长。Go 内部零值经 effective() 归一为 4096/120，**0 不是禁用或无限**。准入 deadline 含排队，并取 pinned grant expiry 的更早值；cleanup 可超过 deadline。没有 token/cost/tree-budget 硬上限。 |
 | OMP/native | `internal/agentprovider/omp_browser.go:44–89`：`@oh-my-pi/pi-coding-agent` **18.10.0**；检查 sdk/model-registry/mcp-client/rpc-mode 文件存在；对 sdk、tools/index、session-tools、pi-agent-core agent-loop 做源码 SHA pins。Bun 必须可用；不能仅凭 CLI version 通过。 |
+| Bun / stable assets | `ompBrowserRuntime` resolves `bun` through daemon `PATH`; current B lacks Homebrew in its explicit environment. Future plist therefore adds only `PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin` and still passes an exact OMP path. Before bootstrap, retained OMP must be atomically staged to `$ROOT/vendor/omp/18.10.0`, and qualified Chromium to `$ROOT/browser/bundle/CodeBridge Chromium.app`; snapshot paths are source/recovery material, not long-lived production runtime paths. Missing/stale asset, Bun drift or partial copy is STOP. |
 | 四个安全源码 pins | `src/sdk.ts=3f3a0575b0aa0e12d83fa0b6d0fe831ff919c6b3a0739ca80b10a273074d569d`；`src/tools/index.ts=e780d857623ac151af25794a468def855d15479cae9886e4610bc1a15cf85ddd`；`src/session/session-tools.ts=f4e7696489cb7993c611d693719ca419c7287a997063fcb9f62b74eb95ba9db2`；`../pi-agent-core/src/agent-loop.ts=d915b5de80fe4e2f0e025142b9b236be2d4f10ad9089d85dd470c97ee776d5ef`。漂移 STOP，不现场升级或改 pins。 |
 | native 配置/transport | `omp_browser.go:155–176`：未指定 StateDir 时选操作员 `~/.omp/agent`，空 HOME 不会收回这项显式读取。既有批准 catalog selector 的 transport 为 `http://localhost:8080/v1` / `openai-completions`；`local/` 不保证本地推理，物理上游 UNKNOWN。未来授权须明确是否允许此既有绑定和页面数据离机；本轮不读 catalog/credential 正文、不探活、不复制凭证。 |
 | thinking / fallback | OMP 支持 off/minimal/low/medium/high/xhigh/max，目标固定 medium；既有资格使用显式 thinking ladder/default medium，不能借 SDK medium→low 归一化接受漂移。没有自动 provider/model fallback；缺失/身份不符/pins 漂移 fail closed。mock_keychain 也不是生产解锁 fallback。 |
@@ -27,12 +28,14 @@
 
 源码基础：`browserdelegate.go:27–64,88–162`、`config.go:214–229,264–288`；历史模型/浏览器实证：[DeepSeek 资格](evidence/phase3-p20-deepseek-native-20261017.md)。当前累计 **30/30** 已用满；所有已通过运行只复用，不进行一次“免费探测”式推理。
 
+Reviewed but **not installed** activation artifacts: `deploy/launchd/production-review-20261017/P20-activation.plist` (SHA-256 `9b53a49533f2711d0a47e387b1486cb165b78290d5569b7a93d1f81bad9a838c`), `activation-assets.json` and `offline-validation.json`. Offline validation proves the existing B argv is an exact prefix, every prior environment value and non-argv plist key is unchanged, and the sole environment addition is the bounded PATH above. The remaining appended arguments are exactly the listed role/OMP/Browser settings. These files are execution input only after separate production activation approval and successful stable-asset staging.
+
 ## 3. 合法权限和效果门
 
 1. 使用现有 caller-owned open Session / Project / BrowserSession，单一新 ephemeral profile、单 canonical BrowserSite。BrowserSite 是 scheme + pinned PSL host group + effective port，**不是单 hostname 的 exact HTTPS origin，也不是网络 sandbox**。明确记录实际 selector 广度和 fixture 的非敏感数据。
 2. operator binding 只选执行合同，不授予权限。`agent_start` 仍需 role-aware **v2 `agent.start`** 授权；旧 role-less v1/wildcard allow 不能授权该角色，旧/global deny 仍优先。最窄选择是这一个请求的 approval-bound **Once agent.start**；拒绝自动重试，真人决定后由原调用者明确重提，原幂等键不得改变任务/绑定/期限。
 3. 另需 exact `(profile, BrowserSite)` 的 **非 Once、非 Run-bound `browser.browse` Grant**。最小合法选择是现有审批服务产生的 session grant；`approvalservice.go:389–393` 对 session 给一小时 expiry。`browserdelegate.go:137–160` 明确拒绝 Once/wildcard/无关 Run grant 继承。普通 browser_start 的 Once 成功不等于可委派。不能用测试 PutGrant/SQL/PolicyAllow 在生产补权限。
-4. `local_ui` 必须经 live signed App 合法管理/真人动作；remote_human 只可 once/session，且永不可 secret.read/cloud.upload。本地原生 Approvals 现增加仅针对 authoritative allowed_scopes 含 session 的 exact `browser.browse` 的明确 **Allow for Session** 选择，仍走现有 `approval.decision` 服务、原 channel/上下文/expiry 复核；默认 Once、Deny 与其他 verb 不扩权。不开放 project/always/secret scope，不自动批准、不自动重试执行。本轮不作真人决定或授予权限；已部署09c39ea不因此获得该本地新操作面。
+4. `local_ui` 必须经 live signed App 合法管理/真人动作；remote_human 只可 once/session，且永不可 secret.read/cloud.upload。本地原生 Approvals 现增加仅针对 authoritative allowed_scopes 含 session 的 exact `browser.browse` 的明确 **Allow for Session** 选择，仍走现有 `approval.decision` 服务、原 channel/上下文/expiry 复核；默认 Once、Deny 与其他 verb 不扩权。不开放 project/always/secret scope，不自动批准、不自动重试执行。本轮不作真人决定或授予权限；已部署 `b6a78d5` 提供该本地操作面，但 role disabled 且零 authority，不会自行启用。
 5. pin 后的 GrantID/scope/expiry、Session-open、Project/profile/BrowserSession/site、Run running、deadline、cancel 和 Policy deny 在启动/导航/callback/最终效果边界持续复核；同 selector regrant 不复活旧 Run。六工具仅 `browser_observe/act/navigate/status/stop/auth_required`，没有 browser_start、shell、Files、Computer 或 child agent_start；新鲜 native ProviderSession，不 resume。
 6. observe/ref/文档代际/role/name/可见可用/精确目标及 origin 仍逐 action 复核，首个 mismatch/导航/dialog/popup/origin 变化停止后缀。禁止以批量“已接收”推断所有动作成功，禁止重放不确定 submit。授权站点仍可能诱导错误意图；同 UID Provider 不是 OS sandbox。
 
@@ -43,13 +46,13 @@
 | 阶段/一次操作 | 必备证据和 STOP | 原有合法停止/恢复路径 |
 |---|---|---|
 | Q0 零推理合同冻结 | 复用 A+B、C、D-a、精确 release/签名证据；确认 artifact 与 source 边界。缺 manifest/绑定/Browser 身份、把 metadata 当 runtime-qualified、需要新模型请求则 STOP。 | 不改 B、不启动生产；`model_policy_status` 的 qualification 固定 unknown 不是失败探测，也不是准入许可。 |
-| Q1 隔离零推理 readiness | 若后续由主代理安排，只用单独私有 store/data/IPC、无 Tunnel/共享 data/named profile/真实 SecretStore；受控 Provider，不接真实 endpoint；合成 authority 明标非真人。复用既有签名 IPC 拒绝/取消/撤销证据，不重复整套 Phase C/D-b。新进程使用 allowlisted `env -i`，只输出 metadata，绝不 raw launchctl/env。 | 原归属生命周期 cleanup；保留隔离 receipt。任何测试 seam 或新二进制另立本地资格制品，不替换09c39ea，也不声称其结果已在09c39ea实跑。 |
+| Q1 隔离零推理 readiness | 已使用单独私有 store/data/IPC、无 Tunnel/共享 data/named profile/真实 SecretStore：当前操作员 models 配置的原生 Session 精确绑定与六工具合同 PASS；精确已部署 Daemon 以未来完整 flags 启动，真实签名 app-role IPC 读取 binding PASS。Provider请求0、Browser启动0、authority0。 | 两个 run-owned launchd job 均bootout，私有根删除，receipt保留。结果证明配置可装载，不是生产 role 已启用或新的模型/Browser资格。 |
 | P0 未来生产 admission 冻结/配置前检查 | 先由所有者记录已部署精确版本、即时无 active work/未知 writer、配置/签名、独立宿主通道。列出全部相关 Grant/Policy/Pending，逐项映射下表退休通路。无法冻结入口、存在未知/不退休 authority、P26 所需 build/prompt 资格无适用证据则 STOP。 | 保持 off，无新审批。不能借现有 disabled 发布授权改 B 或重启以 enable。 |
 | P1 未来一次配置 activation | 另批精确 B diff/hash、上述 shim/provider/model/thinking/limits/Browser pins 和短时 App/Daemon/Tunnel维护影响。先形成一致恢复材料，按最终发布卡做排他切换；该卡的“B不变”不覆盖新配置批准。 | 配置启用异常且尚无 authority：恢复本次批准前的 off B，遵守三态/单主/数据合同。startup pending/approval-bound Once及内存token失效须明确接受，Files不恢复。 |
-| P2 未来一组最窄真人 authority | 一次 session browse + 一次 role v2 agent.start Once；记录 GrantID/ApprovalID/scope/expiry/selector/渠道/Journal。**browse授予到 durable pin 之前仍有未pin窗口，但本地新增 exact 管理面不依赖 pin。** | 新版原生 Inspector → Manage Browse Grants，从有界分页状态定位 exact Grant，确认原 Session/Project/profile/site/scope/channel/created/expiry 与完整影响集合，签名 `browser_grant_revoke` durable 退休并 drain；失败/未知保持准入冻结并重读。旧09c39ea仍只有原有预批 bounded-expiry 方案，不能把新源码能力记为已部署。不得启动探针 Run 来取得pin。 |
+| P2 未来一组最窄真人 authority | 一次 session browse + 一次 role v2 agent.start Once；记录 GrantID/ApprovalID/scope/expiry/selector/渠道/Journal。**browse授予到 durable pin 之前仍有未pin窗口，但已部署 exact 管理面不依赖 pin。** | 原生 Inspector → Manage Browse Grants，从有界分页状态定位 exact Grant，确认原 Session/Project/profile/site/scope/channel/created/expiry 与完整影响集合，签名 `browser_grant_revoke` durable 退休并 drain；失败/未知保持准入冻结并重读。不得启动探针 Run 来取得pin。 |
 | P3 未来至多一个有界 Run | 新 idempotency key；单任务、受控未登录站点、无业务外部效果。记录 descriptor pin/期限及 Inspector、terminal/cleanup 字段；任务/数据/transport/额度必须在未来批准内明确。现30/30不允许现在执行。 | 真人签名 `run_cancel {run_id}`，不是 OS signal；停止新 dispatch、drain Provider/callback/root。cleanup unknown 时保持关闭、保留证据，不换旧二进制。 |
 | P4 正常/失败精确退休 | 已pin可查看 `run_inspect.delegated_authority`，也可独立查看 `browser_grants_status`；确认完整影响集合，truncated/stale/unknown 则 STOP。Run terminal 或 grant expired 不等于 durable revoked。 | 原签名 `browser_delegate_revoke {run_id,grant_id}` 语义不变；新签名 `browser_grant_revoke {target,affected_run_ids}` 无需Run，事务 revoke+Journal+全部受影响 nonterminal Run cancel（含queued），随后按原 broker/Manager 路径 drain。核对 revoked/affected IDs/cleanup_complete，不扩大撤销范围。终态Run descriptor仍可用于原pin核验。 |
-| P5 收尾/必要回退 | 无 active Run/lease/callback/owned Provider，authority 已durable终止或预批 bounded expiry 已证实到期；通过原 Browser owner路径 stop，确认 ephemeral 清理。Browser不因Run完成自动销毁。 | 先恢复 role off 配置并确认，再考虑最终发布卡的4f0a6c6二进制回退；新旧均off、当前schema6/Journal不回卷。不能恢复旧DB、SQL墓碑、重启旧Native Files、杀无关进程/改Docker/共享凭证。外部页面效果不可由回退补偿。 |
+| P5 收尾/必要回退 | 无 active Run/lease/callback/owned Provider，authority 已durable终止或预批 bounded expiry 已证实到期；通过原 Browser owner路径 stop，确认 ephemeral 清理。Browser不因Run完成自动销毁。 | 先恢复 role off 配置并确认；只有再次满足 role-off、zero-authority、cleanup complete，才可考虑回退上一生产 `09c39ea2` 二进制。当前schema6/Journal不回卷；不能恢复旧DB、SQL墓碑、重启旧Native Files、杀无关进程/改Docker/共享凭证。外部页面效果不可由回退补偿。 |
 
 ### Authority 类型的退休精度（不能泛称“都有 revoke”）
 
@@ -57,7 +60,7 @@
 |---|---|---|
 | role v2 agent.start approval-bound Once | 原 `approval_revoke` 精确 ApprovalID/GrantID，或既有合法准入原子consume；查看 durable audit。 | cancel不终止未使用grant；不实际执行来凑consume。没有approval绑定的Once不冒用此API。 |
 | 已pin非Once browser.browse | 原 `browser_delegate_revoke`，服务端对 descriptor/GrantID/verb/selector/scope/Session/Project复核；签名同用户 unified daemon operator。新 exact 管理面也可处理相同类型。 | 原命令仍拒绝无pin/不匹配，不能凭已知GrantID任意撤销；新命令必须提交状态所示完整 exact target 与当前有界影响确认。 |
-| **未pin非Once exact browse**（包括授予后首Run失败） | **本地新增** `browser_grants_status` + 原生 Manage Browse Grants + `browser_grant_revoke`；同一现有 Store/Journal 事务及 broker/admission 序列化。Session archived、grant expired、role disabled均不阻止退休。 | 不适用于09c39ea；不支持Once、Run-bound、wildcard/legacy非canonical selector、无可核对原Session/Project、secret或Policy rule。unsupported按页显式计数，不伪装无authority；未知/截断影响集合不能确认。 |
+| **未pin非Once exact browse**（包括授予后首Run失败） | **已部署** `browser_grants_status` + 原生 Manage Browse Grants + `browser_grant_revoke`；同一现有 Store/Journal 事务及 broker/admission 序列化。Session archived、grant expired、role disabled均不阻止退休。 | 不支持Once、Run-bound、wildcard/legacy非canonical selector、无可核对原Session/Project、secret或Policy rule。unsupported按页显式计数，不伪装无authority；未知/截断影响集合不能确认。 |
 | secret.read，含被pin非Once | 本无凭证范围禁止创建/采用。approval-bound Once只按其原窄API；credential delete不是通用grant revoke。 | delegate revoke刻意拒绝secret.read；不靠删vault/修改revision代替退休authority，更不触真实Keychain。 |
 | Policy rule / 非Once agent.start / 其他未pinGrant | 本操作不创建或采用；存在时逐条确认其已有获授权管理面或有限expiry。 | 没有证据支持通用Policy rule或任意grant revoker；不能按SQL/测试Store API修改。未定义退休通路即BLOCKED。 |
 

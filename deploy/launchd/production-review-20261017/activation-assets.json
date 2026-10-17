@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "status": "REVIEWED_NOT_INSTALLED",
+  "source_version": "b6a78d5fc919ba4dcfb50778da5a354a6bdb8d10",
+  "production_activation_authorized": false,
+  "plist": {
+    "path": "deploy/launchd/production-review-20261017/P20-activation.plist",
+    "sha256": "9b53a49533f2711d0a47e387b1486cb165b78290d5569b7a93d1f81bad9a838c",
+    "base_sha256": "f7bcd9056cf94ecac9e5968b31722d05f81a62dbb717c3cd76115ec1e73d4068",
+    "role_enabled_by_agent_browser_shim": true,
+    "tunnel_identity_changed": false,
+    "path_added_for_bun": "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  },
+  "omp": {
+    "source_root": "/Users/tangxingpeng/Library/Application Support/CodeBridgeReleaseSnapshots/p20-phase-c-20261016/native-sdk",
+    "planned_destination_root": "/Users/tangxingpeng/Library/Application Support/CodeBridge/vendor/omp/18.10.0",
+    "package": "@oh-my-pi/pi-coding-agent",
+    "version": "18.10.0",
+    "cli_relative_path": "node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js",
+    "cli_sha256": "6eef202ac779f0c0c79c2ff30ad0e3b5942fd1af1f1de83c4cbef8142883a591",
+    "security_source_pins_match": true,
+    "ambient_omp_allowed": false,
+    "installed": false
+  },
+  "bun": {
+    "qualification_path": "/opt/homebrew/bin/bun",
+    "observed_version": "1.3.14",
+    "resolved_by_exact_launchd_path": true,
+    "automatic_fallback_allowed": false
+  },
+  "browser": {
+    "source_bundle": "/Users/tangxingpeng/Library/Application Support/CodeBridgeReleaseSnapshots/p20-phase-c-20261016/browser/CodeBridge Chromium.app",
+    "planned_destination_bundle": "/Users/tangxingpeng/Library/Application Support/CodeBridge/browser/bundle/CodeBridge Chromium.app",
+    "executable_relative_path": "Contents/MacOS/CodeBridge Chromium",
+    "executable_sha256": "c5f320070819cf56235fa1fff9734a7145ca9bc1923e98e4684b6a8cdfe9b58c",
+    "identifier": "com.codebridge.chromium",
+    "team_id": "HXAV5ALQQG",
+    "cdhash": "c8be0ae47450d0bfa42bea3a5dac11d05ea350e9",
+    "secure_timestamp": "2026-10-16T23:32:32+08:00",
+    "product": "Chrome",
+    "build": "154.0.8037.92",
+    "cdp_protocol": "1.3",
+    "oscrypt_mode": "login_keychain",
+    "installed": false
+  },
+  "model_policy": {
+    "provider": "omp",
+    "model": "local/deepseek-v4.1-flash",
+    "thinking": "medium",
+    "max_task_bytes": 4096,
+    "max_wall_seconds": 120,
+    "fallback": false
+  },
+  "stop_conditions": [
+    "asset identity or digest drift",
+    "B plist differs outside the reviewed activation delta",
+    "active or unknown Run, Pending approval, Grant, BrowserSession or writer",
+    "login-keychain, TCC or Local Network prompt",
+    "model, thinking, transport or SDK pin drift",
+    "authority cannot be precisely retired or cleanup cannot be proven"
+  ]
+}

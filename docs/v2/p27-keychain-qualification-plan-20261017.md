@@ -4,9 +4,11 @@
 
 **状态：本地 synthetic memory、真实双向签名IPC与 external Apple Development memory/LaunchAgent restart 均PASS；真实 Developer ID / Keychain / no-prompt 系统资格 NOT RUN / OPEN。** harness 已增加两支不同 Team 的 Developer ID 前置门、禁止sandbox/access-group/application-group entitlement的当前file-Keychain兼容门、run-owned artifact SHA/CDHash/DR封存，以及失败后可恢复的`--cleanup-owned-root`。这些是执行准备，不是real Keychain或精确生产字节PASS。
 
-关联：[发布就绪裁决](p27-release-readiness-20261017.md)、[Roadmap P27](roadmap.md)、[既有 A01–A20 矩阵](reviews/2026-10-06-browser-contract-detailed-design.md#12-acceptance-matrix-and-gates)。P20 精确候选 `09c39ea2bc963f88950c5bf1ec4560b4ec8e080e`、manifest `e16d3f8ff1bc010c34d40ede7f0e19aa723f099c6ab1d76540b4a723eb31d6d9` 不包含本次新增 harness；生产状态以主执行者的生产发布证据为准，本地 harness 不改生产、原 B/Tunnel/Files/Docker。新 acceptance 制品必须另记 source/build/manifest/CDHash；不能把其证据倒填为上述精确候选的实测。
+关联：[发布就绪裁决](p27-release-readiness-20261017.md)、[Roadmap P27](roadmap.md)、[既有 A01–A20 矩阵](reviews/2026-10-06-browser-contract-detailed-design.md#12-acceptance-matrix-and-gates)。P20 精确 `b6a78d5fc919ba4dcfb50778da5a354a6bdb8d10` 已按 manifest `6add45a55b2a0319846ebe70ddd150dd02b97b3b6408adf0decd823bcd8f5ffb` 部署；P27 acceptance-only harness 仍是独立制品，不倒填为正式 product bytes 的 Keychain 实测。生产原 B/Tunnel/Files/Docker/Keychain 未因 harness 改变。
 
-Roadmap 的原文门要求 **Developer ID Application** 经 `build-app.sh` / `DaemonInstaller` 构建和安装**当前 external codebridged**，由该进程跨 LaunchAgent restart 静默读取、更新和删除隔离 item。Apple Development 满足既有单机更新合同，并不满足这个更窄的 P27 身份条件。无需新增 vault、服务、schema、Provider 或 login executor；也不从这个门推导所有本机发布都必须 notarize。
+Roadmap 的原文门要求 **Developer ID Application** 经 `build-app.sh` / `DaemonInstaller` 构建和安装当前 external `codebridged`，由该进程跨 LaunchAgent restart 静默读取、更新和删除隔离 item。Apple TN2206 说明 Keychain ACL 默认按 designated requirement 跟踪，稳定的其他签名可验证局部 Security.framework 行为；但 Apple 的 Developer ID 与 notarization 文档明确要求直接分发产品使用 Developer ID Application，而不是 Apple Development。故 Apple Development 不是本门的官方等价替代：它不能证明正式分发身份、notarization姿态或Developer ID更新连续性。当前仅有一个Apple Development身份，没有owner及不同Team的Developer ID私钥；保持BLOCKED，不降低门槛。
+
+官方依据：[Developer ID certificates](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/)、[Notarizing macOS software before distribution](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)、[TN2206: Keychain Access Controls / designated requirements](https://developer.apple.com/library/archive/technotes/tn2206/_index.html)。
 
 ## 2. 源码证明到哪里，缺口在哪里
 

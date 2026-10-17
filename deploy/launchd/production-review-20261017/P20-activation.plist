@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>CODEBRIDGE_APP_BUNDLE_ID</key>
+		<string>com.codebridge.app</string>
+		<key>CODEBRIDGE_APP_TEAM_ID</key>
+		<string>HXAV5ALQQG</string>
+		<key>CODEBRIDGE_PHASE0_DEBUG</key>
+		<string>1</string>
+		<key>CODEBRIDGE_PHASE0_PROBE</key>
+		<string>/Users/tangxingpeng/Library/Application Support/CodeBridge/bin/codebridge-probe</string>
+		<key>CODEBRIDGE_TUNNEL_BINARY</key>
+		<string>/Users/tangxingpeng/Library/Application Support/CodeBridge/vendor/tunnel-client/tunnel-client</string>
+		<key>CODEBRIDGE_TUNNEL_CONTROL_PLANE_API_KEY_FILE</key>
+		<string>/Users/tangxingpeng/Library/Application Support/CodeBridgeNativeFiles/credentials/api-key</string>
+		<key>CODEBRIDGE_TUNNEL_CONTROL_PLANE_TUNNEL_ID</key>
+		<string>tunnel_6ace4001a774819190343c58e84f70c0</string>
+		<key>CODEBRIDGE_TUNNEL_TOKEN_ENV</key>
+		<string>CODEBRIDGE_TUNNEL_TOKEN</string>
+		<key>CODEBRIDGE_TUNNEL_TOKEN_FILE</key>
+		<string>/Users/tangxingpeng/Library/Application Support/CodeBridge/run/tunnel-token</string>
+		<key>PATH</key>
+		<string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+		<key>TUNNEL_CLIENT_CONFIG</key>
+		<string>/Users/tangxingpeng/Library/Application Support/CodeBridgeNativeFiles/tunnel-client.yaml</string>
+	</dict>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>Label</key>
+	<string>com.codebridge.daemon</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Users/tangxingpeng/Library/Application Support/CodeBridge/bin/codebridged</string>
+		<string>run</string>
+		<string>-data-dir</string>
+		<string>/Users/tangxingpeng/Library/Application Support/CodeBridge</string>
+		<string>-run-dir</string>
+		<string>/Users/tangxingpeng/Library/Application Support/CodeBridge/run</string>
+		<string>-runtime-db</string>
+		<string>/Users/tangxingpeng/Library/Application Support/CodeBridge/runtime.db</string>
+		<string>-mcp-socket</string>
+		<string>/Users/tangxingpeng/Library/Application Support/CodeBridge/run/mcp.sock</string>
+		<string>-host-socket</string>
+		<string>/Users/tangxingpeng/Library/Application Support/CodeBridge/run/hostipc.sock</string>
+		<string>-tunnel-health-socket</string>
+		<string>/Users/tangxingpeng/Library/Application Support/CodeBridge/run/tunnel-health.sock</string>
+		<string>-tunnel-token-file</string>
+		<string>/Users/tangxingpeng/Library/Application Support/CodeBridge/run/tunnel-token</string>
+		<string>-tunnel=true</string>
+		<string>-tunnel-extra-arg=--control-plane.http-proxy=http://127.0.0.1:7897</string>
+		<string>-agent-browser-shim</string>
+		<string>/Users/tangxingpeng/Library/Application Support/CodeBridge/bin/codebridged</string>
+		<string>-agent-browser-provider</string>
+		<string>omp</string>
+		<string>-agent-browser-model</string>
+		<string>local/deepseek-v4.1-flash</string>
+		<string>-agent-browser-thinking</string>
+		<string>medium</string>
+		<string>-agent-browser-max-task-bytes</string>
+		<string>4096</string>
+		<string>-agent-browser-max-wall-seconds</string>
+		<string>120</string>
+		<string>-agent-omp-binary</string>
+		<string>/Users/tangxingpeng/Library/Application Support/CodeBridge/vendor/omp/18.10.0/node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js</string>
+		<string>-browser-policy</string>
+		<string>ask</string>
+		<string>-browser-binary</string>
+		<string>/Users/tangxingpeng/Library/Application Support/CodeBridge/browser/bundle/CodeBridge Chromium.app/Contents/MacOS/CodeBridge Chromium</string>
+		<string>-browser-team-id</string>
+		<string>HXAV5ALQQG</string>
+		<string>-browser-identifier</string>
+		<string>com.codebridge.chromium</string>
+		<string>-browser-product</string>
+		<string>Chrome</string>
+		<string>-browser-min-build</string>
+		<string>154.0.8037.92</string>
+		<string>-browser-max-build</string>
+		<string>154.0.8037.92</string>
+		<string>-browser-protocol</string>
+		<string>1.3</string>
+		<string>-browser-oscrypt-mode</string>
+		<string>login_keychain</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>/Users/tangxingpeng/Library/Application Support/CodeBridge/logs/daemon.stderr.log</string>
+	<key>StandardOutPath</key>
+	<string>/Users/tangxingpeng/Library/Application Support/CodeBridge/logs/daemon.stdout.log</string>
+	<key>ThrottleInterval</key>
+	<integer>5</integer>
+</dict>
+</plist>
