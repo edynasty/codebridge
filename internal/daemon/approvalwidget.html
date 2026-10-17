@@ -12,6 +12,8 @@
 let closeRequested=false;
 // A submitted token must never be retried by this iframe, even if the reply is lost.
 const decisions=new Map();
+const followed=new Set();
+let renderedScopes="";
 const el=id=>document.getElementById(id);
 const toolResult=value=>value?.mcp_tool_result??value?.call_tool_result??value;
 function state(){
@@ -23,10 +25,20 @@ function state(){
  const watch=meta?.["codebridge/runtime_watch"];
  return {host,token:approval.token,id:approval.approval_id,approval,watch,output:result?.structuredContent??host?.toolOutput,settled:!!result||host?.toolOutput!=null,failed:result?.isError===true||!!host?.toolOutput?.error};
 }
+function renderScopes(approval){
+ const scopes=Array.isArray(approval?.allowed_scopes)?approval.allowed_scopes.filter(v=>v==='once'||v==='session'):[];
+ const key=scopes.join(',');if(key===renderedScopes)return;renderedScopes=key;
+ const select=el('scope');select.replaceChildren();
+ for(const value of scopes){const option=document.createElement('option');option.value=value;option.textContent=value==='once'?'Once':'Session';select.appendChild(option);}
+}
 function render(){
  const s=state(),available=!!(s.token&&s.id&&s.host?.callTool),submitted=decisions.get(s.id);
+ renderScopes(s.approval);
+ const hasScope=el('scope').options.length>0;
  el('controls').hidden=!available;
- el('allow').disabled=el('deny').disabled=el('scope').disabled=!available||!!submitted;
+ el('allow').disabled=!available||!hasScope||!!submitted;
+ el('deny').disabled=!available||!!submitted;
+ el('scope').disabled=!available||!hasScope||!!submitted;
  el('result').textContent=submitted??'';
  if(renderWatch(s))return;
  if(available){
@@ -46,15 +58,16 @@ function render(){
 async function decide(decision){
  const s=state();
  if(!s.token||!s.id||!s.host?.callTool||decisions.has(s.id))return;
+ const scope=el('scope').value;
  decisions.set(s.id,'Submitting approval decision…');render();
- let message;
+ let message,approved=false;
  try{
-  const r=toolResult(await s.host.callTool('approval_decide',{approval_id:s.id,token:s.token,decision,scope:el('scope').value}));
+  const r=toolResult(await s.host.callTool('approval_decide',{approval_id:s.id,token:s.token,decision,scope}));
   const out=r?.structuredContent;
   if(r?.isError===true){
    message='Decision refused by the server. Check the signed CodeBridge app for current approval and grant status.';
   }else if(out?.approval_id===s.id&&out.status===(decision==='allow'?'approved':'denied')){
-   message=`Approval ${out.status}. No capability was executed by this widget.`;
+   approved=decision==='allow';message=`Approval ${out.status}. No capability was executed by this widget.`;
   }else{
    message='Approval outcome unconfirmed. Check the signed CodeBridge app before taking further action; do not resubmit here.';
   }
@@ -62,6 +75,18 @@ async function decide(decision){
   message='Approval transport failed; the decision may have been committed. Check the signed CodeBridge app and revoke any unwanted unused Once grant. Do not resubmit here.';
  }
  decisions.set(s.id,message);render();
+ if(approved&&!followed.has(s.id)&&typeof s.host?.sendFollowUpMessage==='function'){
+  followed.add(s.id);
+  const saved=s.host?.widgetState?.codebridge_approval_followup;
+  if(saved?.approval_id===s.id)return;
+  if(typeof s.host?.setWidgetState!=='function'){
+   decisions.set(s.id,message+' This host cannot durably fence automatic continuation; continue manually from the conversation.');render();return;
+  }
+  try{await s.host.setWidgetState({codebridge_approval_followup:{approval_id:s.id,attempted:true}});}
+  catch{decisions.set(s.id,message+' Automatic continuation was not requested because its replay fence could not be saved.');render();return;}
+  try{await s.host.sendFollowUpMessage({prompt:`CodeBridge approval ${s.id} was approved for ${scope} scope. Continue the single pending request with its exact original parameters. Do not broaden its scope or repeat a protected effect after success.`,scrollToBottom:false});}
+  catch{decisions.set(s.id,message+' Automatic continuation outcome is unknown; this widget will not request it again.');render();}
+ }
 }
 el('allow').onclick=()=>decide('allow');el('deny').onclick=()=>decide('deny');
 // A watch token is held only in this closure. It is never persisted, displayed,

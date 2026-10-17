@@ -191,6 +191,13 @@ func (d *Daemon) prepareAgentStart(class CallerClass, spec *AgentStartSpec) erro
 	return d.cfg.Agents.Validate(*spec)
 }
 func (d *Daemon) authorizeAgent(class CallerClass, spec AgentStartSpec, verb, runID string) (*ApprovalRequest, error) {
+	return d.authorizeAgentMode(class, spec, verb, runID, true)
+}
+
+// authorizeAgentMode lets a caller that already waited for a human decision
+// revalidate and consume only the resulting authority. requestMissing=false
+// must never create a second approval after denial, revoke, expiry, or a race.
+func (d *Daemon) authorizeAgentMode(class CallerClass, spec AgentStartSpec, verb, runID string, requestMissing bool) (*ApprovalRequest, error) {
 	s := d.agentPolicyStore()
 	selector := agentSelector(spec)
 	if spec.Role != "" {
@@ -220,6 +227,12 @@ func (d *Daemon) authorizeAgent(class CallerClass, spec AgentStartSpec, verb, ru
 	}
 	if allowed {
 		return nil, nil
+	}
+	if !requestMissing {
+		return nil, errors.New("permission_denied: approval_grant_unavailable")
+	}
+	if d.approvals == nil {
+		return nil, errors.New("unavailable: approval_store_unwired")
 	}
 	req, err := d.approvals.requestApproval(spec.SessionID, string(class), verb, selector, fmt.Sprintf("%s %s on Project %s with %s autonomy", verb, spec.Provider, spec.ProjectID, spec.Autonomy))
 	if err != nil {

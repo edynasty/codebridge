@@ -2,6 +2,8 @@
 
 状态：**C-core工程验收PASS并收口，44a4fd5生产运行检查PASS；真人授权与C-widget分别OPEN，不重新打开已验证工程项。2026-10-16获批的五文件D-R可逆退役已实际完成并PASS，未重启服务；不包含永久删除或平台身份退役。见[工程收口](evidence/phase3-C-core-engineering-closeout-20261015.md)及[D-R执行验收](evidence/phase3-production-D-R-20261016.md)。**
 
+2026-10-17 补充：范围合同对齐（原生 Session 档补 secret.read/cloud.upload）、审批后继续执行（browser/agent 同调用原子续行）、原生主动通知 ApprovalMonitor 与死代码清理已工程收口并经独立审查，见[体验对齐证据](evidence/phase3-approval-ux-alignment-20261017.md)。未部署生产、未新建签名候选。
+
 日期：2026-10-15（2026-10-16补充Widget隔离修复）。初期调查基线为生产签名版本 `13fda230b1e818c25d350ba542995dca8aad3725`；当前生产仍为 `44a4fd568cd0ef524fee467b64d22794cae0b4b6`、Widget v2，未部署新候选。2026-10-16在隔离浏览器复现并修复Widget提交状态与传输不确定性问题，源码资源升为v3；原生ChatGPT未挂载的故障边界仍未证实，见[集成调查与修复](evidence/phase3-C-widget-integration-20261016.md)。初期隔离证据见[调查与验证](evidence/phase3-approval-availability-design-20261015.md)，不改写历史证据或远程Widget验收状态。
 
 ## 1. 七项决策

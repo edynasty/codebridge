@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -142,6 +143,52 @@ func (d *Daemon) browserStartGate(sessionID, callerClass, profileID string, ephe
 	return gate, nil
 }
 
+func browserApprovalWaitError(err error) *browserError {
+	var aerr *approvalError
+	if errors.As(err, &aerr) {
+		return browserErr(aerr.category, aerr.reason, aerr.detail)
+	}
+	return browserErr("unavailable", "approval_wait_failed", "the approval outcome could not be established")
+}
+
+func (d *Daemon) waitForLocalBrowserApproval(ctx context.Context, class CallerClass, req ApprovalRequest) *browserError {
+	if class != CallerLocalMCP {
+		return browserErr("invalid_state", "approval_wait_unsupported", "only a local MCP caller may wait for the signed App decision")
+	}
+	if _, err := d.approvals.waitForDecision(ctx, req); err != nil {
+		return browserApprovalWaitError(err)
+	}
+	return nil
+}
+
+// browserSiteGate names the exact profile+canonical-site authority that a
+// refused navigation needs. It is called only after navigateBrowser proved
+// that no effect was dispatched because authority was absent.
+func (d *Daemon) browserApprovalSiteGate(browserSessionID, sessionID string, class CallerClass, rawURL string) (gateOutcome, *browserError) {
+	site, err := admittedBrowserSite(strings.TrimSpace(rawURL))
+	if err != nil {
+		return gateOutcome{}, browserErr("invalid_state", "invalid_params", err.Error())
+	}
+	if site == "" {
+		return gateOutcome{allow: true}, nil
+	}
+	d.browser.mu.Lock()
+	open, live := d.browser.engines[browserSessionID]
+	d.browser.mu.Unlock()
+	if !live || sessionID == "" || open.sessionID != sessionID {
+		return gateOutcome{}, browserErr("permission_denied", "session_not_owned", "browser operation requires a live session owned by this caller")
+	}
+	selector, err := encodeBrowserSelector(open.profileID, site)
+	if err != nil {
+		return gateOutcome{}, browserErr("invalid_state", "invalid_params", err.Error())
+	}
+	gate := d.approvalGate(true, verbBrowserBrowse, selector, sessionID, string(class), browserSelectorLabel(open.profileID, site))
+	if gate.err != nil {
+		return gateOutcome{}, gate.err
+	}
+	return gate, nil
+}
+
 // browserMCPSessionOwned binds ingress authority to an existing parent Session.
 // A delegate uses only the live lease injected by its authenticated callback
 // middleware; the agent_internal class alone never authorizes parent access.
@@ -219,15 +266,23 @@ func (d *Daemon) registerBrowserStart(s *mcp.Server, class CallerClass) {
 			return toolErrorResult[browserSessionOutput](gerr)
 		}
 		if gate.required != nil {
-			out := browserSessionOutput{
-				// The minted/staged profile id travels with the refusal so
-				// the caller retries browser_start with exactly this id and
-				// consumes the approved selector.
-				ProfileID: profileID,
-				Error:     approvalRequiredErrorOutput(),
-				Approval:  approvalHint(*gate.required),
+			if class == CallerLocalMCP {
+				if werr := d.waitForLocalBrowserApproval(ctx, class, *gate.required); werr != nil {
+					return toolErrorResult[browserSessionOutput](werr)
+				}
+			} else if class != CallerAgentInternal {
+				out := browserSessionOutput{
+					// The minted/staged profile id travels with the refusal so
+					// the caller retries browser_start with exactly this id and
+					// consumes the approved selector.
+					ProfileID: profileID,
+					Error:     approvalRequiredErrorOutput(),
+					Approval:  approvalHint(*gate.required),
+				}
+				return approvalRequiredResult(out, *gate.required)
+			} else {
+				return toolErrorResult[browserSessionOutput](browserErr("permission_denied", "approval_channel_unavailable", "an internal delegate cannot request new authority"))
 			}
-			return approvalRequiredResult(out, *gate.required)
 		}
 		result, cerr := d.startBrowserSession(ctx, sessionID, string(class), profileID)
 		if cerr != nil {
@@ -246,6 +301,7 @@ func (d *Daemon) registerBrowserStart(s *mcp.Server, class CallerClass) {
 func (d *Daemon) registerBrowserNavigate(s *mcp.Server, class CallerClass) {
 	tool := &mcp.Tool{
 		Name: "browser_navigate",
+		Meta: d.approvalEntryMeta(class),
 		Description: "Navigate the managed background browser to an http(s) URL or internal about:blank (file/data/external schemes are refused; caller data: navigation is rejected) " +
 			"and return the Result envelope with a fresh gated observation of the committed page. Each navigation consumes its own browse grant (a once grant covers exactly this call); " +
 			"redirects, popups and any other document transition are denied at the CDP pipe before the request continues; on an unsafe transition all page content is withheld and the session fails closed. " +
@@ -255,13 +311,39 @@ func (d *Daemon) registerBrowserNavigate(s *mcp.Server, class CallerClass) {
 	}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in browserNavigateInput) (*mcp.CallToolResult, browserResultOutput, error) {
 		id := strings.TrimSpace(in.BrowserSessionID)
+		sessionID := strings.TrimSpace(in.SessionID)
 		if id == "" {
 			return toolErrorResult[browserResultOutput](browserErr("invalid_state", "invalid_params", "browser_session_id is required"))
 		}
-		if cerr := d.browserMCPSessionOwned(ctx, class, in.SessionID); cerr != nil {
+		if cerr := d.browserMCPSessionOwned(ctx, class, sessionID); cerr != nil {
 			return toolErrorResult[browserResultOutput](cerr)
 		}
-		result, cerr := d.navigateBrowser(ctx, id, strings.TrimSpace(in.SessionID), in.URL)
+		result, cerr := d.navigateBrowser(ctx, id, sessionID, in.URL)
+		if cerr == nil {
+			return nil, result, nil
+		}
+		if cerr.Reason != "site_not_granted" || class == CallerAgentInternal {
+			return toolErrorResult[browserResultOutput](cerr)
+		}
+		gate, gerr := d.browserApprovalSiteGate(id, sessionID, class, in.URL)
+		if gerr != nil {
+			return toolErrorResult[browserResultOutput](gerr)
+		}
+		if gate.required != nil {
+			if class == CallerLocalMCP {
+				if werr := d.waitForLocalBrowserApproval(ctx, class, *gate.required); werr != nil {
+					return toolErrorResult[browserResultOutput](werr)
+				}
+			} else if class != CallerAgentInternal {
+				out := browserResultOutput{V: 1, BrowserSessionID: id, State: "waiting_for_approval", Actions: []browserActionResult{},
+					Error:    &browserOperationError{Category: "approval_required", Reason: "policy_ask", Dispatch: "none", Retry: "approval_then_replan"},
+					Approval: approvalHint(*gate.required)}
+				return approvalRequiredResult(out, *gate.required)
+			} else {
+				return toolErrorResult[browserResultOutput](browserErr("permission_denied", "approval_channel_unavailable", "an internal delegate cannot request new authority"))
+			}
+		}
+		result, cerr = d.navigateBrowser(ctx, id, sessionID, in.URL)
 		if cerr != nil {
 			return toolErrorResult[browserResultOutput](cerr)
 		}

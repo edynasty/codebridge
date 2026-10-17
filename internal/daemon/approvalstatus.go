@@ -92,7 +92,7 @@ func (a *approvalService) status() (approvalStatusResult, error) {
 	out := approvalStatusResult{APIVersion: 1, ServerTime: a.now().UTC().Format(time.RFC3339Nano), OnceTTLSeconds: int(approvalOnceTTL / time.Second), Pending: make([]approvalPendingSummary, 0, len(pending)), Grants: make([]approvalGrantSummary, 0, len(grants))}
 	for _, rec := range pending {
 		summary := summaryOf(rec)
-		out.Pending = append(out.Pending, approvalPendingSummary{ApprovalID: summary.ApprovalID, Verb: summary.Verb, Selector: summary.Selector, SessionID: summary.SessionID, Summary: summary.Summary, ExpiresAt: summary.ExpiresAt, RequestChannel: rec.Channel, SessionCallerClass: rec.SessionCallerClass, AllowedScopes: approvalAllowedScopes(rec), ProjectID: rec.ProjectID, RunID: rec.RunID})
+		out.Pending = append(out.Pending, approvalPendingSummary{ApprovalID: summary.ApprovalID, Verb: summary.Verb, Selector: summary.Selector, SessionID: summary.SessionID, Summary: summary.Summary, ExpiresAt: summary.ExpiresAt, RequestChannel: rec.Channel, SessionCallerClass: rec.SessionCallerClass, AllowedScopes: approvalAllowedScopes(rec, channelLocalUI), ProjectID: rec.ProjectID, RunID: rec.RunID})
 	}
 	for _, rec := range grants {
 		out.Grants = append(out.Grants, approvalGrantSummaryOf(rec))

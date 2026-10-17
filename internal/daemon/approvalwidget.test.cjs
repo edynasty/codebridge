@@ -4,13 +4,14 @@ const {readFileSync}=require('node:fs');
 const vm=require('node:vm');
 const html=readFileSync(process.env.CODEBRIDGE_WIDGET_HTML||`${__dirname}/approvalwidget.html`,'utf8');
 const script=html.match(/<script>([\s\S]*?)<\/script>/)[1];
-const approval=id=>({approval_id:id,token:'synthetic-secret-not-for-display',verb:'browser.browse',summary:'Test only',selector:'profile-test',session_id:'session-test',expires_at:'2030-01-01T00:00:00Z'});
-function fixture(callTool){
- const elements=Object.fromEntries(['controls','allow','deny','scope','request','result'].map(id=>[id,{disabled:false,hidden:false,textContent:'',value:'once'}]));
+const approval=id=>({approval_id:id,token:'synthetic-secret-not-for-display',verb:'browser.browse',summary:'Test only',selector:'profile-test',session_id:'session-test',expires_at:'2030-01-01T00:00:00Z',allowed_scopes:['once','session']});
+function fixture(callTool,hostOverrides={}){
+ const elements=Object.fromEntries(['controls','allow','deny','scope','request','result','followup'].map(id=>[id,{disabled:false,hidden:false,textContent:'',value:'once',options:[],replaceChildren(...nodes){this.options=nodes;if(nodes.length&&!nodes.some(n=>n.value===this.value))this.value=nodes[0].value;},appendChild(node){this.options.push(node);}}]));
  const listeners={};let closes=0;
- const host={toolResponseMetadata:{'codebridge/approval':approval('A')},callTool,requestClose(){closes++;}};
+ const host={toolResponseMetadata:{'codebridge/approval':approval('A')},callTool,requestClose(){closes++;},...hostOverrides};
  const window={openai:host,addEventListener(name,fn){listeners[name]=fn;}};
- vm.runInNewContext(script,{window,document:{getElementById:id=>elements[id]}});
+ const document={getElementById:id=>elements[id],createElement:()=>({value:'',textContent:''}),visibilityState:'visible'};
+ vm.runInNewContext(script,{window,document,setTimeout,clearTimeout,Date});
  return {host,elements,update(){listeners['openai:set_globals']();},closes:()=>closes,
   click(decision){const button=elements[decision];return button.disabled?Promise.resolve():button.onclick();}};
 }
@@ -74,4 +75,50 @@ test('metadata prefetch is not a completed operation and cannot close the widget
   assert.equal(f.closes(),0);assert.equal(f.elements.controls.hidden,true);
   assert.match(f.elements.request.textContent,/Waiting for the tool result/);
  }
+});
+
+test('remote widget renders only host-actionable once and session scopes',()=>{
+ const f=fixture(async()=>{});
+ assert.deepEqual(Array.from(f.elements.scope.options,option=>option.value),['once','session']);
+ f.host.toolResponseMetadata={'codebridge/approval':{...approval('B'),allowed_scopes:['project','always']}};
+ f.update();
+ assert.deepEqual(Array.from(f.elements.scope.options,option=>option.value),[]);
+ assert.equal(f.elements.allow.disabled,true);
+ assert.equal(f.elements.deny.disabled,false);
+});
+
+test('confirmed approval sends one replay-fenced follow-up without persisting authority',async()=>{
+ const states=[],messages=[];
+ const f=fixture(async()=>result('A','approved'),{
+  widgetState:{},
+  async setWidgetState(value){states.push(value);this.widgetState=value;},
+  async sendFollowUpMessage(value){messages.push(value);}
+ });
+ await f.click('allow');
+ f.update();
+ await f.click('allow');
+ assert.equal(states.length,1);assert.equal(messages.length,1);
+ assert.deepEqual(JSON.parse(JSON.stringify(states[0])),{codebridge_approval_followup:{approval_id:'A',attempted:true}});
+ const serialized=JSON.stringify([states,messages]);
+ assert.ok(!serialized.includes(approval('A').token));
+ assert.match(messages[0].prompt,/exact original parameters/);
+});
+
+test('deny and unconfirmed decisions never submit a follow-up',async()=>{
+ for(const reply of [result('A','denied'),{},result('other','approved')]){
+  let followups=0,stateWrites=0;
+  const f=fixture(async()=>reply,{async setWidgetState(){stateWrites++;},async sendFollowUpMessage(){followups++;}});
+  await f.click(reply.structuredContent?.status==='denied'?'deny':'allow');
+  assert.equal(stateWrites,0);assert.equal(followups,0);
+ }
+});
+
+test('persisted approval follow-up fence suppresses lifecycle replay',async()=>{
+ let followups=0,stateWrites=0;
+ const f=fixture(async()=>result('A','approved'),{
+  widgetState:{codebridge_approval_followup:{approval_id:'A',attempted:true}},
+  async setWidgetState(){stateWrites++;},async sendFollowUpMessage(){followups++;}
+ });
+ await f.click('allow');
+ assert.equal(stateWrites,0);assert.equal(followups,0);
 });

@@ -13,16 +13,21 @@ import (
 )
 
 func TestApprovalLocalDecisionCannotWidenOriginalRemoteRoute(t *testing.T) {
-	for _, tc := range []struct{ verb, scope, reason string }{
-		{verbBrowserBrowse, scopeAlways, "approval_scope_widening"},
-		{verbBrowserBrowse, scopeProject, "approval_scope_widening"},
-		{verbSecretRead, scopeOnce, "approval_verb_forbidden"},
-		{"cloud.upload", scopeOnce, "approval_verb_forbidden"},
+	profile := "bpr_" + strings.Repeat("a", 32)
+	exact, err := encodeBrowserSelector(profile, "https://exact.test:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ verb, selector, scope, reason string }{
+		{verbBrowserBrowse, "exact-resource", scopeAlways, "approval_scope_widening"},
+		{verbBrowserBrowse, "exact-resource", scopeProject, "approval_scope_widening"},
+		{verbSecretRead, "exact-resource", scopeAlways, "approval_scope_widening"},
+		{"cloud.upload", "exact-resource", scopeAlways, "approval_scope_widening"},
 	} {
 		t.Run(tc.verb+"/"+tc.scope, func(t *testing.T) {
 			d, store := approvalTestDaemon(t, BrowserPolicyAsk)
 			seedApprovalSession(t, store, "ses_origin", string(CallerRemoteAI))
-			req, err := d.approvals.requestApproval("ses_origin", string(CallerRemoteAI), tc.verb, "exact-resource", "test only")
+			req, err := d.approvals.requestApproval("ses_origin", string(CallerRemoteAI), tc.verb, tc.selector, "test only")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -37,6 +42,13 @@ func TestApprovalLocalDecisionCannotWidenOriginalRemoteRoute(t *testing.T) {
 				t.Fatal("refused decision created authority")
 			}
 		})
+	}
+	// A signed local decision may intentionally promote an exact browser site.
+	d, store := approvalTestDaemon(t, BrowserPolicyAsk)
+	seedApprovalSession(t, store, "ses_origin", string(CallerRemoteAI))
+	req, _ := d.approvals.requestApproval("ses_origin", string(CallerRemoteAI), verbBrowserBrowse, exact, "exact browse")
+	if _, err := d.approvals.decideLocal(req.ApprovalID, "allow", scopeAlways); err != nil {
+		t.Fatalf("exact local durable decision: %v", err)
 	}
 }
 

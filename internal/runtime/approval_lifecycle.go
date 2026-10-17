@@ -1,10 +1,12 @@
 package runtime
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -13,6 +15,36 @@ const ApprovalOnceTTL = 5 * time.Minute
 
 const approvalOncePredicate = `(scope <> 'once' OR approval_id IS NULL OR approval_id = '' OR
  (expires_at > 0 AND EXISTS (SELECT 1 FROM sessions WHERE sessions.id = grants.session_id AND sessions.status = 'open')))`
+
+type approvalBrowserSelector struct {
+	V         int     `json:"v"`
+	ProfileID string  `json:"profile_id"`
+	Site      *string `json:"site"`
+}
+
+// persistentApprovalBrowserSelector accepts only the exact canonical v1
+// profile+site selector already enforced by the Browser broker. site:null and
+// wildcard requests can never become persistent authorization.
+func persistentApprovalBrowserSelector(raw string) bool {
+	dec := json.NewDecoder(bytes.NewReader([]byte(raw)))
+	dec.DisallowUnknownFields()
+	var selector approvalBrowserSelector
+	if dec.Decode(&selector) != nil || dec.More() || selector.V != 1 || len(selector.ProfileID) != 36 || !strings.HasPrefix(selector.ProfileID, "bpr_") || selector.Site == nil || *selector.Site == "" || *selector.Site == "*" {
+		return false
+	}
+	for _, char := range selector.ProfileID[4:] {
+		if (char < '0' || char > '9') && (char < 'a' || char > 'f') {
+			return false
+		}
+	}
+	site := *selector.Site
+	separator := strings.Index(site, "://")
+	if separator < 1 || (site[:separator] != "http" && site[:separator] != "https") {
+		return false
+	}
+	hostPort := site[separator+3:]
+	return hostPort != "" && strings.Contains(hostPort, ":") && !strings.ContainsAny(hostPort, "/?#@")
+}
 
 // ApprovalGrant is a token-free management projection. Terminal causes are
 // durable journal facts; revoked_at remains compatible with schema-6 readers.
@@ -257,11 +289,16 @@ func (s *Store) DecideApproval(request Approval, grant *Grant, events []Event, c
 			if err := requireText("grant id", grant.ID); err != nil {
 				return fmt.Errorf("approval_invalid_grant: %w", err)
 			}
-			if original.Channel == ApprovalRemoteHuman || request.Channel == ApprovalRemoteHuman {
-				if grant.Scope != ScopeOnce && grant.Scope != ScopeSession {
+			remoteRequest := original.Channel == ApprovalRemoteHuman
+			remoteDecision := request.Channel == ApprovalRemoteHuman
+			if remoteRequest || remoteDecision {
+				persistentLocalBrowse := remoteRequest && !remoteDecision &&
+					(grant.Scope == ScopeProject || grant.Scope == ScopeAlways) &&
+					original.Verb == "browser.browse" && persistentApprovalBrowserSelector(original.Selector)
+				if grant.Scope != ScopeOnce && grant.Scope != ScopeSession && !persistentLocalBrowse {
 					return fmt.Errorf("approval_scope_widening")
 				}
-				if original.Verb == "secret.read" || original.Verb == "cloud.upload" {
+				if (remoteRequest || remoteDecision) && (original.Verb == "secret.read" || original.Verb == "cloud.upload") {
 					return fmt.Errorf("approval_verb_forbidden")
 				}
 			}

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -79,13 +80,14 @@ const (
 // ApprovalRequest is one minted approval. The token is returned exactly once
 // and never persisted.
 type ApprovalRequest struct {
-	ApprovalID string
-	Token      string
-	ExpiresAt  time.Time
-	Verb       string
-	Selector   string
-	SessionID  string
-	Summary    string
+	ApprovalID    string
+	Token         string
+	ExpiresAt     time.Time
+	Verb          string
+	Selector      string
+	SessionID     string
+	Summary       string
+	AllowedScopes []string
 }
 
 // ApprovalSummary is the token-free projection of one pending approval, used by
@@ -224,8 +226,10 @@ func boundApprovalText(s string, max int) string {
 }
 
 // requestApproval creates a durable pending approval and mints its in-memory
-// token. It fails closed when the store is not wired, when no session context
-// is supplied, or when the session already has the maximum pending approvals.
+// token. Repeated local requests for the same Session/verb/selector reuse the
+// pending record, so a caller waiting on a human cannot flood the surface.
+// Remote requests retain one result-bound token per request: replacing a token
+// behind an already-mounted Widget would make a legitimate human decision fail.
 func (a *approvalService) requestApproval(sessionID, callerClass, verb, selector, summary string) (ApprovalRequest, error) {
 	if a.store == nil {
 		return ApprovalRequest{}, approvalErr("unavailable", "approval_store_unwired", "the durable runtime store is not wired")
@@ -238,52 +242,76 @@ func (a *approvalService) requestApproval(sessionID, callerClass, verb, selector
 		return ApprovalRequest{}, approvalErr("invalid_state", "invalid_params", "verb is required to request an approval")
 	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	now := a.now()
-	id, err := newApprovalID()
+	req, rec, err := a.requestApprovalLocked(sessionID, callerClass, verb, selector, summary)
+	a.mu.Unlock()
 	if err != nil {
-		return ApprovalRequest{}, approvalErr("unavailable", "internal", err.Error())
+		return ApprovalRequest{}, err
 	}
-	token, err := newApprovalToken()
-	if err != nil {
-		return ApprovalRequest{}, approvalErr("unavailable", "internal", err.Error())
+	if a.notify != nil {
+		a.notify(rec, "pending")
 	}
-	rec := ApprovalRecord{
-		ID:          id,
-		SessionID:   sessionID,
-		Verb:        verb,
-		Selector:    selector,
-		Status:      approvalPending,
-		Channel:     pendingChannel(callerClass),
-		Reason:      summary,
-		RequestedAt: now,
-	}
+	return req, nil
+}
 
+func (a *approvalService) requestApprovalLocked(sessionID, callerClass, verb, selector, summary string) (ApprovalRequest, ApprovalRecord, error) {
+	now := a.now()
 	a.sweepLocked(now)
 	pending, err := a.store.ListPendingApprovals()
 	if err != nil {
-		return ApprovalRequest{}, approvalErr("unavailable", "internal", err.Error())
+		return ApprovalRequest{}, ApprovalRecord{}, approvalErr("unavailable", "internal", err.Error())
 	}
+	channel := pendingChannel(callerClass)
 	count := 0
-	for _, p := range pending {
-		if p.SessionID == sessionID {
-			count++
+	if CallerClass(callerClass) != CallerRemoteAI {
+		for _, existing := range pending {
+			if existing.SessionID == sessionID {
+				count++
+			}
+			if existing.SessionID == sessionID && existing.Verb == verb && existing.Selector == selector && existing.Channel == channel {
+				token, terr := newApprovalToken()
+				if terr != nil {
+					return ApprovalRequest{}, ApprovalRecord{}, approvalErr("unavailable", "internal", terr.Error())
+				}
+				for key, entry := range a.tokens {
+					if entry.approvalID == existing.ID {
+						delete(a.tokens, key)
+					}
+				}
+				expires := existing.RequestedAt.Add(approvalTTL)
+				a.tokens[sha256.Sum256([]byte(token))] = tokenEntry{approvalID: existing.ID, sessionID: sessionID, expiresAt: expires}
+				return ApprovalRequest{ApprovalID: existing.ID, Token: token, ExpiresAt: expires, Verb: existing.Verb, Selector: existing.Selector, SessionID: sessionID, Summary: existing.Reason, AllowedScopes: approvalAllowedScopes(existing, channelRemoteHuman)}, existing, nil
+			}
+		}
+	} else {
+		for _, existing := range pending {
+			if existing.SessionID == sessionID {
+				count++
+			}
 		}
 	}
 	if count >= maxPendingPerSession {
-		return ApprovalRequest{}, approvalErr("invalid_state", "approval_pending_overflow",
-			fmt.Sprintf("session %s already has %d pending approvals", sessionID, count))
+		return ApprovalRequest{}, ApprovalRecord{}, approvalErr("invalid_state", "approval_pending_overflow", fmt.Sprintf("session %s already has %d pending approvals", sessionID, count))
 	}
+	id, err := newApprovalID()
+	if err != nil {
+		return ApprovalRequest{}, ApprovalRecord{}, approvalErr("unavailable", "internal", err.Error())
+	}
+	token, err := newApprovalToken()
+	if err != nil {
+		return ApprovalRequest{}, ApprovalRecord{}, approvalErr("unavailable", "internal", err.Error())
+	}
+	rec := ApprovalRecord{ID: id, SessionID: sessionID, Verb: verb, Selector: selector, Status: approvalPending, Channel: channel, Reason: summary, RequestedAt: now}
 	event := ApprovalEvent{SessionID: sessionID, Kind: "policy.approval.requested", Payload: approvalEventPayload(rec, "requested")}
 	if err := a.store.PutApproval(rec, nil, []ApprovalEvent{event}); err != nil {
-		return ApprovalRequest{}, approvalErr("invalid_state", "approval_store_rejected", err.Error())
+		return ApprovalRequest{}, ApprovalRecord{}, approvalErr("invalid_state", "approval_store_rejected", err.Error())
+	}
+	decorated, err := a.store.GetApproval(id)
+	if err != nil {
+		return ApprovalRequest{}, ApprovalRecord{}, approvalErr("unavailable", "approval_store_failed", err.Error())
 	}
 	expires := now.Add(approvalTTL)
 	a.tokens[sha256.Sum256([]byte(token))] = tokenEntry{approvalID: id, sessionID: sessionID, expiresAt: expires}
-	return ApprovalRequest{
-		ApprovalID: id, Token: token, ExpiresAt: expires,
-		Verb: verb, Selector: selector, SessionID: sessionID, Summary: summary,
-	}, nil
+	return ApprovalRequest{ApprovalID: id, Token: token, ExpiresAt: expires, Verb: verb, Selector: selector, SessionID: sessionID, Summary: summary, AllowedScopes: approvalAllowedScopes(decorated, channelRemoteHuman)}, decorated, nil
 }
 
 // decideRemote records a decision that arrived through the remote human channel
@@ -371,6 +399,24 @@ func (a *approvalService) decideLocked(approvalID, token, decision, scope, chann
 	if !validGrantScope(scope) {
 		return ApprovalRecord{}, "", approvalErr("invalid_state", "invalid_params", "scope must be once, session, always or project")
 	}
+	if channel == channelRemoteHuman && rec.Channel != channelRemoteHuman {
+		return ApprovalRecord{}, "", approvalErr("permission_denied", "approval_invalid_channel", "a remote callback cannot decide a local-only request")
+	}
+	if channel == channelRemoteHuman && (rec.Verb == verbSecretRead || rec.Verb == "cloud.upload") {
+		return ApprovalRecord{}, "", approvalErr("permission_denied", "approval_verb_forbidden", "this capability requires the signed local App")
+	}
+	if channel == channelRemoteHuman && (scope == scopeProject || scope == scopeAlways) {
+		return ApprovalRecord{}, "", approvalErr("permission_denied", "approval_scope_widening", "a remote callback cannot create durable authority")
+	}
+	if rec.Channel == channelRemoteHuman && channel == channelLocalUI && (scope == scopeProject || scope == scopeAlways) {
+		_, site, err := decodeBrowserSelector(rec.Selector)
+		if rec.Verb != verbBrowserBrowse || err != nil || site == "" || site == "*" {
+			return ApprovalRecord{}, "", approvalErr("permission_denied", "approval_scope_widening", "durable local approval requires an exact browser profile and canonical site")
+		}
+	}
+	if !approvalScopeAllowed(rec, channel, scope) {
+		return ApprovalRecord{}, "", approvalErr("permission_denied", "approval_scope_denied", "the requested scope is not valid for this approval resource and decision channel")
+	}
 	grantID, err := newGrantID()
 	if err != nil {
 		return ApprovalRecord{}, "", approvalErr("unavailable", "internal", err.Error())
@@ -451,6 +497,65 @@ func (a *approvalService) grantAvailable(verb, selector, sessionID string) bool 
 		return false
 	}
 	return len(grants) > 0
+}
+
+// waitForDecision waits only for a human decision on an already-created local
+// approval. It never decides, retries, or extends the request. The durable
+// approval row remains authoritative, so notification loss and App reconnects
+// cannot grant authority or strand the caller indefinitely.
+func (a *approvalService) waitForDecision(ctx context.Context, req ApprovalRequest) (ApprovalRecord, error) {
+	if a == nil || a.store == nil {
+		return ApprovalRecord{}, approvalErr("unavailable", "approval_store_unwired", "the durable runtime store is not wired")
+	}
+	deadline := req.ExpiresAt
+	if deadline.IsZero() {
+		deadline = a.now().Add(approvalTTL)
+	}
+	wait := deadline.Sub(a.now())
+	if wait < 0 {
+		wait = 0
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	read := func() (ApprovalRecord, error) {
+		rec, err := a.store.GetApproval(req.ApprovalID)
+		if err != nil {
+			return ApprovalRecord{}, approvalErr("unavailable", "approval_store_failed", err.Error())
+		}
+		if rec.SessionID != req.SessionID || rec.Verb != req.Verb || rec.Selector != req.Selector {
+			return rec, approvalErr("permission_denied", "approval_binding_mismatch", "the durable approval no longer matches the requested capability")
+		}
+		switch rec.Status {
+		case approvalApproved:
+			return rec, nil
+		case approvalDenied:
+			return rec, approvalErr("permission_denied", "approval_denied", "the human denied this request")
+		case "expired":
+			return rec, approvalErr("invalid_state", "approval_expired", "the approval deadline has passed")
+		case approvalPending:
+			return rec, nil
+		default:
+			return rec, approvalErr("invalid_state", "approval_not_pending", "the approval entered an unknown terminal state")
+		}
+	}
+	for {
+		rec, err := read()
+		if err != nil || rec.Status == approvalApproved {
+			return rec, err
+		}
+		select {
+		case <-ctx.Done():
+			return ApprovalRecord{}, approvalErr("invalid_state", "approval_wait_cancelled", "the local caller stopped waiting; the pending request remains governed by its original deadline")
+		case <-timer.C:
+			if _, err := a.store.ExpirePendingApprovals(a.now().Add(-approvalTTL)); err != nil {
+				return ApprovalRecord{}, approvalErr("unavailable", "approval_store_failed", err.Error())
+			}
+			return read()
+		case <-ticker.C:
+		}
+	}
 }
 
 // consumeGrant atomically consumes a live grant matching verb+selector for the
@@ -592,21 +697,50 @@ func summaryOf(rec ApprovalRecord) ApprovalSummary {
 	}
 }
 
-func approvalAllowedScopes(rec ApprovalRecord) []string {
-	if rec.SessionCallerClass == "" || (rec.Channel != channelLocalUI && rec.Channel != channelRemoteHuman) {
+func approvalAllowedScopes(rec ApprovalRecord, decisionChannel string) []string {
+	if rec.SessionCallerClass == "" || (rec.Channel != channelLocalUI && rec.Channel != channelRemoteHuman) ||
+		(decisionChannel != channelLocalUI && decisionChannel != channelRemoteHuman) {
 		return []string{}
 	}
-	if rec.Channel == channelRemoteHuman {
-		if rec.Verb == verbSecretRead || rec.Verb == "cloud.upload" {
+	if decisionChannel == channelRemoteHuman && rec.Channel != channelRemoteHuman {
+		return []string{}
+	}
+	if rec.Verb == verbSecretRead || rec.Verb == "cloud.upload" {
+		if decisionChannel == channelRemoteHuman {
 			return []string{}
 		}
 		return []string{scopeOnce, scopeSession}
 	}
-	scopes := []string{scopeOnce, scopeSession, scopeAlways}
-	if rec.ProjectID != "" && rec.Verb != verbComputerObserve && rec.Verb != verbComputerInput {
-		scopes = append(scopes, scopeProject)
+	if rec.Verb == verbBrowserBrowse {
+		_, site, err := decodeBrowserSelector(rec.Selector)
+		if err != nil || site == "" || site == "*" {
+			// site:null is only qualified-browser startup authority; a durable
+			// scope would not authorize a site and would outlive its useful
+			// staged profile. Wildcards are never promoted by a human decision.
+			return []string{scopeOnce}
+		}
+		scopes := []string{scopeOnce, scopeSession}
+		if decisionChannel == channelLocalUI {
+			if rec.ProjectID != "" {
+				scopes = append(scopes, scopeProject)
+			}
+			scopes = append(scopes, scopeAlways)
+		}
+		return scopes
 	}
-	return scopes
+	if rec.Verb == "agent.start" {
+		return []string{scopeOnce, scopeSession}
+	}
+	return []string{scopeOnce, scopeSession}
+}
+
+func approvalScopeAllowed(rec ApprovalRecord, decisionChannel, scope string) bool {
+	for _, allowed := range approvalAllowedScopes(rec, decisionChannel) {
+		if allowed == scope {
+			return true
+		}
+	}
+	return false
 }
 
 // PendingApprovals reports the durable pending approval count for runtime.health.

@@ -1,0 +1,274 @@
+import Foundation
+import CodeBridgeIPC
+import UserNotifications
+
+protocol ApprovalFeed: AnyObject {
+    func connect(wake: @escaping (String?) -> Void, disconnected: @escaping () -> Void) throws
+    func read() throws -> ApprovalManagementStatus
+    func close()
+}
+
+/// A dedicated signed-App connection. It has no Computer capability and never
+/// sends approval decisions; notify.post only wakes an authoritative status read.
+final class HostApprovalFeed: ApprovalFeed {
+    private let socketPath: String
+    private var session: HostIPCSession?
+
+    init(socketPath: String) { self.socketPath = socketPath }
+
+    func connect(wake: @escaping (String?) -> Void, disconnected: @escaping () -> Void) throws {
+        if session?.isConnected == true { return }
+        close()
+        let session = HostIPCSession(configuration: .init(
+            socketPath: socketPath,
+            role: HostIPCRole.app,
+            capabilities: ["host", "runtime", "notify"],
+            onNotification: { note in
+                guard let post = NotifyPostParams.decode(note), post.kind == HostIPCNotificationKind.approval else { return }
+                wake(post.approval_id)
+            }
+        ))
+        _ = try session.connect(arbiterInstance: UUID().uuidString)
+        session.onPeerDisconnect(disconnected)
+        self.session = session
+    }
+
+    func read() throws -> ApprovalManagementStatus {
+        try DaemonClient.approvalStatus(socketPath: socketPath)
+    }
+
+    func close() {
+        session?.onPeerDisconnect(nil)
+        session?.shutdown()
+        session = nil
+    }
+}
+
+protocol ApprovalNotificationPresenting: AnyObject {
+    var authorizationDescription: String { get }
+    func activate(open: @escaping (String) -> Void)
+    func submit(approvalID: String, failed: @escaping (String) -> Void)
+    func requestAuthorization(completion: @escaping (Result<Bool, Error>) -> Void)
+}
+
+/// Notification content deliberately excludes selector, Session, summary and
+/// every token. Clicking only asks the menu to re-read and review the exact ID.
+final class SystemApprovalNotificationPresenter: NSObject, ApprovalNotificationPresenting, UNUserNotificationCenterDelegate {
+    private let center: UNUserNotificationCenter
+    private var open: ((String) -> Void)?
+    private(set) var authorizationDescription = "Not checked"
+
+    init(center: UNUserNotificationCenter = .current()) {
+        self.center = center
+        super.init()
+    }
+
+    func activate(open: @escaping (String) -> Void) {
+        self.open = open
+        center.delegate = self
+        refreshAuthorizationDescription()
+    }
+
+    private func refreshAuthorizationDescription() {
+        center.getNotificationSettings { [weak self] settings in
+            let text: String
+            switch settings.authorizationStatus {
+            case .authorized, .provisional, .ephemeral: text = "Enabled"
+            case .denied: text = "Denied in System Settings"
+            case .notDetermined: text = "Not enabled"
+            @unknown default: text = "Unknown"
+            }
+            DispatchQueue.main.async { self?.authorizationDescription = text }
+        }
+    }
+
+    func submit(approvalID: String, failed: @escaping (String) -> Void) {
+        center.getNotificationSettings { [weak self] settings in
+            guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
+                self?.refreshAuthorizationDescription()
+                return
+            }
+            let content = UNMutableNotificationContent()
+            content.title = "CodeBridge approval ready"
+            content.body = "Open the signed CodeBridge app to review the pending request."
+            content.userInfo = ["approval_id": approvalID]
+            self?.center.add(UNNotificationRequest(identifier: "codebridge.approval.\(approvalID)", content: content, trigger: nil)) { error in
+                if let error { failed("Approval notification failed: \(error.localizedDescription)") }
+            }
+        }
+    }
+
+    func requestAuthorization(completion: @escaping (Result<Bool, Error>) -> Void) {
+        center.requestAuthorization(options: [.alert, .sound]) { [weak self] granted, error in
+            self?.refreshAuthorizationDescription()
+            if let error { completion(.failure(error)) } else { completion(.success(granted)) }
+        }
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        defer { completionHandler() }
+        guard let approvalID = response.notification.request.content.userInfo["approval_id"] as? String,
+              approvalID.hasPrefix("apr_"), approvalID.utf8.count <= 64 else { return }
+        DispatchQueue.main.async { [weak self] in self?.open?(approvalID) }
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .sound])
+    }
+}
+
+/// Notification-less fallback for processes without a real app bundle (the
+/// xctest runner): authoritative status reads and the menu counter keep
+/// working; only the banner is absent.
+final class UnavailableApprovalNotificationPresenter: ApprovalNotificationPresenting {
+    var authorizationDescription = "Unavailable"
+    func activate(open: @escaping (String) -> Void) {}
+    func submit(approvalID: String, failed: @escaping (String) -> Void) {
+        failed("Approval notifications are unavailable in this process.")
+    }
+    func requestAuthorization(completion: @escaping (Result<Bool, Error>) -> Void) {
+        completion(.success(false))
+    }
+}
+
+/// Main-thread state with one serialized transport worker. Notifications are
+/// hints; every count, deadline and click is derived from approval_status.
+final class ApprovalMonitor {
+    private let feed: ApprovalFeed
+    private let presenter: ApprovalNotificationPresenting
+    private let worker = DispatchQueue(label: "com.codebridge.approval.monitor")
+    private var generation = UUID()
+    private var timer: Timer?
+    private var running = false
+    private var busy = false
+    private var again = false
+    private var requestedReviewID: String?
+    private var announced: Set<String> = []
+
+    private(set) var status: ApprovalManagementStatus?
+    private(set) var observedAt: Date?
+    private(set) var error: String?
+    private(set) var stale = true
+    var onChange: (() -> Void)?
+    var onReview: ((String) -> Void)?
+
+    init(socketPath: String = HostIPCPaths.socketPath,
+         feed: ApprovalFeed? = nil,
+         presenter: ApprovalNotificationPresenting? = nil) {
+        self.feed = feed ?? HostApprovalFeed(socketPath: socketPath)
+        self.presenter = presenter ?? Self.defaultPresenter()
+    }
+
+    /// UNUserNotificationCenter needs a real .app bundle proxy; the xctest
+    /// runner's main bundle (Developer/usr/bin) is not one and `.current()`
+    /// raises there. A non-app process degrades to the notification-less
+    /// presenter; authoritative status reads and the menu counter continue.
+    private static func defaultPresenter() -> ApprovalNotificationPresenting {
+        Bundle.main.bundleURL.pathExtension == "app" ? SystemApprovalNotificationPresenter() : UnavailableApprovalNotificationPresenter()
+    }
+
+    var pendingCount: Int { status?.pending.count ?? 0 }
+    var notificationAuthorization: String { presenter.authorizationDescription }
+
+    func start() {
+        guard !running else { return }
+        running = true
+        generation = UUID()
+        presenter.activate { [weak self] approvalID in self?.open(approvalID) }
+        timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in self?.refresh() }
+        refresh()
+    }
+
+    func stop() {
+        running = false
+        generation = UUID()
+        busy = false
+        again = false
+        timer?.invalidate()
+        timer = nil
+        worker.async { [feed] in feed.close() }
+    }
+
+    func requestNotificationAuthorization(completion: @escaping (String) -> Void) {
+        presenter.requestAuthorization { result in
+            DispatchQueue.main.async {
+                switch result {
+                case .success(true): completion("Approval notifications enabled.")
+                case .success(false): completion("Approval notifications remain disabled. Pending counts still update in the menu bar.")
+                case .failure(let error): completion("Approval notification request failed: \(error.localizedDescription). Pending counts still update in the menu bar.")
+                }
+                self.onChange?()
+            }
+        }
+    }
+
+    func refresh() {
+        guard running else { return }
+        guard !busy else { again = true; return }
+        busy = true
+        let token = generation
+        let wake: (String?) -> Void = { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self, self.running, self.generation == token else { return }
+                self.refresh()
+            }
+        }
+        let disconnected: () -> Void = { [weak self] in
+            DispatchQueue.main.async {
+                guard let self, self.running, self.generation == token else { return }
+                self.stale = true
+                self.error = "Approval connection lost; retrying"
+                self.onChange?()
+            }
+        }
+        worker.async { [self] in
+            let result = Result { () throws -> ApprovalManagementStatus in
+                try feed.connect(wake: wake, disconnected: disconnected)
+                let value = try feed.read()
+                try value.validate()
+                return value
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.running, self.generation == token else { return }
+                self.busy = false
+                switch result {
+                case .success(let value):
+                    let live = Set(value.pending.map(\.approval_id))
+                    let fresh = live.subtracting(self.announced)
+                    self.announced = live
+                    self.status = value
+                    self.observedAt = Date()
+                    self.stale = false
+                    self.error = nil
+                    if let requested = self.requestedReviewID {
+                        self.requestedReviewID = nil
+                        if value.pending.contains(where: { $0.approval_id == requested }) {
+                            self.onReview?(requested)
+                        }
+                    }
+                    for approvalID in fresh.sorted() {
+                        self.presenter.submit(approvalID: approvalID) { [weak self] message in
+                            DispatchQueue.main.async {
+                                self?.error = message
+                                self?.onChange?()
+                            }
+                        }
+                    }
+                case .failure(let failure):
+                    self.stale = true
+                    self.error = String(describing: failure)
+                }
+                self.onChange?()
+                if self.again { self.again = false; self.refresh() }
+            }
+        }
+    }
+
+    private func open(_ approvalID: String) {
+        requestedReviewID = approvalID
+        refresh()
+    }
+}

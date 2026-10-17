@@ -121,6 +121,41 @@ func TestBrowserGrantSelectorIsolation(t *testing.T) {
 	}
 }
 
+// Approval-created durable grants retain their originating caller class. This
+// lets a human approve the same exact profile/site for later Sessions without
+// turning a remote_ai approval into local_mcp authority. Legacy operator grants
+// without approval provenance retain their existing compatibility behavior.
+func TestBrowserApprovalDurableGrantBindsCallerClass(t *testing.T) {
+	s := openTemp(t)
+	seedGraph(t, s)
+	mustWrite(t, s, func(tx *Tx) error {
+		for _, session := range []Session{
+			{ID: "ses_same", ProjectID: "prj_t", CallerClass: CallerLocalUI, Status: SessionOpen, CreatedAt: testNow, UpdatedAt: testNow},
+			{ID: "ses_remote", ProjectID: "prj_t", CallerClass: CallerRemoteAI, Status: SessionOpen, CreatedAt: testNow, UpdatedAt: testNow},
+		} {
+			if err := tx.PutSession(session); err != nil {
+				return err
+			}
+		}
+		if err := tx.PutApproval(Approval{ID: "apr_durable", SessionID: "ses_t", ProjectID: "prj_t", Verb: VerbBrowserBrowse, Selector: selSiteA, Status: ApprovalApproved, Channel: ApprovalLocalUI, RequestedAt: testNow, DecidedAt: testNow}); err != nil {
+			return err
+		}
+		if err := tx.PutGrant(Grant{ID: "grt_durable", Verb: VerbBrowserBrowse, Selector: selSiteA, Scope: ScopeAlways, SessionID: "ses_t", ProjectID: "prj_t", ApprovalID: "apr_durable", Channel: ApprovalLocalUI, CreatedAt: testNow}); err != nil {
+			return err
+		}
+		return tx.PutGrant(Grant{ID: "grt_legacy_compatible", Verb: VerbBrowserBrowse, Selector: selSiteB, Scope: ScopeAlways, Channel: ApprovalLocalUI, CreatedAt: testNow})
+	})
+	if live, err := s.LiveBrowserGrants(VerbBrowserBrowse, "ses_same", "prj_t", []string{selSiteA}, testNow); err != nil || len(live) != 1 {
+		t.Fatalf("same caller class: %+v %v", live, err)
+	}
+	if live, err := s.LiveBrowserGrants(VerbBrowserBrowse, "ses_remote", "prj_t", []string{selSiteA}, testNow); err != nil || len(live) != 0 {
+		t.Fatalf("cross caller class: %+v %v", live, err)
+	}
+	if live, err := s.LiveBrowserGrants(VerbBrowserBrowse, "ses_remote", "prj_t", []string{selSiteB}, testNow); err != nil || len(live) != 1 {
+		t.Fatalf("legacy operator grant compatibility: %+v %v", live, err)
+	}
+}
+
 // TestBrowserProfileLifecycleStates proves the §9 profile state machine:
 // ready -> deleting -> deleted, sticky deleted, and unavailable as the
 // uncertain-state park.

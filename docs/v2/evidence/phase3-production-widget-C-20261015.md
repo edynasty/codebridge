@@ -66,3 +66,21 @@ Team `HXAV5ALQQG`，Apple Development本机签名、hardened runtime；不是Dev
 5. 已准备独立非敏感文件 `/private/tmp/codebridge-widget-C-20261015.txt`（0600），初始内容两行：`CodeBridge Widget C isolated file check`、`state=before`。授权后通过真实ChatGPT read→edit（state=before改为state=after，使用本次read返回的digest）→read，并返回结果；再由本机独立读取核对。Files工具不绑定审批Widget，因此该成功路径不能替代九个业务入口的普通成功渲染验收；此项仍待独立安全场景验证，不能通过批准后重试Browser来补证。不能承诺宿主不保留外层卡片。
 
 C目前为BLOCKED（等待真人和平台操作），不是生产更新失败。D准入尚未满足；不安排任何后台刷新、重启或自动授权任务。
+
+## C 收尾续验：文件 Oracle 与有效 Session 已完成，真人审批仍待验证
+
+本节为后续当前状态，前文记录保留为部署窗口的历史事实。用户确认真实 ChatGPT 新版本health、remote_ai重新授权及read→edit→read已实际通过；本轮不重做构建、部署、刷新或A/B调查。
+
+- Mac本机独立读取 `/private/tmp/codebridge-widget-C-20261015.txt`：两行内容为 `CodeBridge Widget C isolated file check`、`state=after`，SHA256精确为 `7b193306748eae3f2df71bacc0cde921523765668553f19b9b267cf90bd83b46`。
+- 当前主PID53704、完整版本13fda230b1e818c25d350ba542995dca8aad3725；Files generation=1，remote_ai=true、local_mcp=false。local_mcp实际读取测试文件被拒绝；本机diagnostics的Runtime请求、local_mcp对remote_ai Session的Browser status、remote_ai对不存在ComputerSession的status均被拒绝。没有为这些拒绝测试调用start、输入或采集。
+- 服务端完整32/29描述符逐项摘要仍与签名manifest一致，Widget v2资源摘要匹配；三个私有工具仍只有app visibility且无renderer links。实际ChatGPT缓存Schema仍没有直接取证通道，不能把这些本地结果冒充平台目录。浏览器relay本轮一次检查仍为extension never connected；没有再次刷新。
+- 通过**安装的真实签名App runtime.command** 注册一个专用read-only空根Project `prj_d488d65b8cb9ed6b66443983b6b15a17`，再由服务端生成两个Session，不直接写生产SQL。Oracle确认均为remote_ai、open且属于该Project：Deny=`ses_032d06db9a2048274c6ed354c3be884d`；Allow once=`ses_96215c2ce5b4c829fff5ae969a2be06b`。这仅建立工作上下文，没有授权Browser/Project/Agent能力。
+- 当前真实进程配置BrowserPolicy=ask、TCC safe=true；Approval和Grant均0，BrowserSession、ComputerSession、Agent Run均0。源码确认Browser start在owned Session及Policy gate后、返回approval_required前不会启动engine；真实空Session调用返回invalid_params，且未创建审批或执行Browser。
+- 下一步必须在现有ChatGPT应用分别以这两个**已存在**Session调用一次browser_start，省略profile_id；每次请求后结束模型操作，由用户分别点击Deny和Scope=Once的Approve。token有效期10分钟。两个结果均禁止重试browser_start。不要使用前文旧的计划Session ID，不打印token或原始_meta。
+- 收到真人结果后再独立查询审批状态、remote_human channel、原verb/selector、once scope、专用Session绑定及无BrowserSession/Run。当前尚未生成这两次真实平台审批，不提前声称Oracle或清理PASS。
+
+**临时Allow once授权的清理限制：**当前正式源码的once grant不设置墙钟expiry，仅在真实能力dispatch时消费；session scope的一小时TTL不适用于once。窄范围检查没有找到对外的grant-revoke/session-close命令。staged profile的正常清扫会跳过有live grant的profile。因此不能声称点击后会自动过期/清除，不能为消费grant而启动Browser，也不能擅自直接更新生产SQL或重启服务。真人Allow后必须如实列出可能保留的精确Session/profile once grant，核实不能跨Session复用；若要求显式撤销而没有安全受支持入口，保留BLOCKED并另行提出最小处理方案。
+
+**普通结果限制：**Files成功不绑定审批Widget；九个业务入口的成功路径不能凭空用本地HTML fixture或Files成功代替。当前无Agent Run，Project工具要求owned Run再走Policy；不为制作成功卡片而启动Agent或扩大授权。非审批拒绝可用browser_start空session_id的invalid_params路径在真实ChatGPT观察，无Browser副作用；真实宿主卡片/关闭行为仍须截图或人工观察，不能承诺无空卡片。
+
+当前C结论仍为 **BLOCKED（真人Widget、平台目录及普通结果实际显示证据未齐）**。新增受限证据在原目录 `C-finalization/`，包括file-oracle、current-files-health、live-tools-resource、valid-sessions、authorization-isolation、request-only-preconditions及before-human-oracle。没有生产部署、服务重启、授权扩大、D或push。

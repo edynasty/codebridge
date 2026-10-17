@@ -117,7 +117,7 @@ final class CompletionNativeTests: XCTestCase {
         XCTAssertEqual(constructions, 0)
         let controller = try XCTUnwrap(menu)
         XCTAssertEqual(controller.statusItem.menu?.items.filter { !$0.isSeparatorItem }.map(\.title), [
-            "CodeBridge — Approvals Only (no Computer host)", "Approvals", "Quit CodeBridge"
+            "CodeBridge — Approvals Only (no Computer host)", "Approvals: 0 (stale)", "Quit CodeBridge"
         ])
         delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
         XCTAssertEqual(constructions, 0)

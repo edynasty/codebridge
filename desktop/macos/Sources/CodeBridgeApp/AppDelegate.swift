@@ -6,6 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let engine: ComputerEngine
     private let hostStateReporter: HostStateReporter
     private let completionMonitor = CompletionMonitor()
+	private let approvalMonitor = ApprovalMonitor()
 
     override init() {
         // One engine per App process: the volatile controller authority.
@@ -25,19 +26,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let controller = MenuBarController(engine: engine)
+		controller.attachApprovalMonitor(approvalMonitor)
         controller.install()
         menuBarController = controller
-        controller.attachCompletionMonitor(completionMonitor)
-        completionMonitor.start()
-
-        // A daemon approval post only marks the read-only menu view stale; it
-        // never opens UI and never grants anything. The human decides on the
-        // next menu open.
-        hostStateReporter.setApprovalNotificationListener { [weak controller] in
-            DispatchQueue.main.async {
-                controller?.markApprovalsUnseen()
-            }
-        }
+		controller.attachCompletionMonitor(completionMonitor)
+		completionMonitor.start()
+		approvalMonitor.start()
 
         // Phase 1 LOCAL engine: the listen-only preemption tap and the
         // daemon -> app computer.* handlers live on the same authenticated
@@ -65,6 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+		approvalMonitor.stop()
         completionMonitor.stop()
         // Close reporting first; EOF suspends the daemon's durable projection.
         // The engine releases held input and drops every session.

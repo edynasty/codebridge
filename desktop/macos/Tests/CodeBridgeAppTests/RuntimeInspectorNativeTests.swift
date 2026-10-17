@@ -248,8 +248,8 @@ final class RuntimeInspectorNativeTests: XCTestCase {
         let normalMenu = try XCTUnwrap(normal.statusItem.menu)
         let restrictedMenu = try XCTUnwrap(restricted.statusItem.menu)
         XCTAssertFalse(restrictedMenu.items.contains { $0.title.contains("inspector") })
-        XCTAssertTrue(normalMenu.items.contains { $0.title == "Approvals" })
-        XCTAssertTrue(restrictedMenu.items.contains { $0.title == "Approvals" && !$0.isHidden })
+        XCTAssertTrue(normalMenu.items.contains { $0.title.hasPrefix("Approvals") })
+        XCTAssertTrue(restrictedMenu.items.contains { $0.title.hasPrefix("Approvals") && !$0.isHidden })
         let runtimeMenu = try XCTUnwrap(runtime.statusItem.menu)
         XCTAssertTrue(runtime.statusItem.button?.title.contains("Runtime Only") == true)
         for identifier in ["runtime.openInspector", "completion.openInbox"] {

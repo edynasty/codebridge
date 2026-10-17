@@ -25,50 +25,49 @@ final class ApprovalBrowseSessionTests: XCTestCase {
         XCTAssertTrue(value.canDecide(at: deadline.addingTimeInterval(-0.001), allow: true, scope: .session))
     }
 
-    func testSessionChoiceCannotWidenAnotherVerbChannelOrSelector() throws {
-        let fieldCases: [[String: Any]] = [["verb": "secret.read"], ["verb": "agent.start"], ["allowed_scopes": ["once"]], ["request_channel": "unknown"], ["project_id": ""], ["session_id": ""], ["selector": "*"]]
-        for changes in fieldCases {
-            XCTAssertFalse(try approval(changes).canDecide(at: now, allow: true, scope: .session))
-        }
-        let selectorCases: [[String: Any]] = [["profile_id": "*"], ["site": "https://*.test:443"], ["site": "https://example.test:443/path"], ["site": "https://user@example.test:443"], ["site": "https://example.test"], ["site": "https://example.test:443?x=1"], ["v": true], ["extra": "field"]]
-        for changes in selectorCases {
-            XCTAssertFalse(try approval(selectorChanges: changes).canDecide(at: now, allow: true, scope: .session))
-        }
-        XCTAssertTrue(try approval(["allowed_scopes": ["once"]]).canDecide(at: now, allow: false))
-    }
+	func testSessionChoiceCannotWidenChannelOrSelector() throws {
+		for verb in ["secret.read", "cloud.upload"] {
+			let value = try approval(["verb": verb, "allowed_scopes": ["once", "session"]])
+			XCTAssertTrue(value.canDecide(at: now, allow: true, scope: .session), verb)
+			XCTAssertFalse(value.canDecide(at: now, allow: true, scope: .always), verb)
+		}
+		let fieldCases: [[String: Any]] = [["allowed_scopes": ["once"]], ["request_channel": "unknown"], ["session_id": ""], ["selector": "*"]]
+		for changes in fieldCases {
+			XCTAssertFalse(try approval(changes).canDecide(at: now, allow: true, scope: .session))
+		}
+		let selectorCases: [[String: Any]] = [["profile_id": "*"], ["site": "https://*.test:443"], ["site": "https://example.test:443/path"], ["site": "https://user@example.test:443"], ["site": "https://example.test"], ["site": "https://example.test:443?x=1"], ["v": true], ["extra": "field"]]
+		for changes in selectorCases {
+			XCTAssertFalse(try approval(selectorChanges: changes).canDecide(at: now, allow: true, scope: .session))
+		}
+		XCTAssertTrue(try approval(["allowed_scopes": ["once"]]).canDecide(at: now, allow: false))
+	}
+
+	@MainActor
+	func testNativeSessionChoiceIsExplicitAndDoesNotReplaceOnceOrDeny() throws {
+		_ = NSApplication.shared
+		let controller = MenuBarController(mode: .runtimeOnly)
+		defer { controller.shutdown() }
+		let panel = controller.approvalConfirmation(try approval(), now: now)
+		XCTAssertEqual(panel.buttons.map(\.title), ["Cancel", "Allow Once", "Allow for Session", "Deny"])
+		XCTAssertTrue(panel.buttons[0].isEnabled)
+		XCTAssertEqual(panel.buttons[0].keyEquivalent, "\r")
+		XCTAssertTrue(panel.buttons.dropFirst().allSatisfy { $0.keyEquivalent.isEmpty && $0.isEnabled })
+		let unsupported = controller.approvalConfirmation(try approval(["verb": "secret.read", "allowed_scopes": ["once"]]), now: now)
+		XCTAssertEqual(unsupported.buttons.map(\.title), ["Cancel", "Allow Once", "Deny"])
+		let expired = controller.approvalConfirmation(try approval(), now: now.addingTimeInterval(600))
+		XCTAssertEqual(expired.buttons.map(\.title), ["Cancel"])
+	}
 
     @MainActor
-    func testNativeSessionChoiceIsExplicitAndDoesNotReplaceOnceOrDeny() throws {
-        _ = NSApplication.shared
-        let controller = MenuBarController(mode: .runtimeOnly)
-        defer { controller.shutdown() }
-        let panel = controller.approvalConfirmation(try approval(), now: now)
-        XCTAssertTrue(panel.buttons[0].isEnabled)
-        XCTAssertEqual(panel.buttons[0].keyEquivalent, "\r")
-        XCTAssertTrue(panel.buttons.dropFirst().allSatisfy { $0.keyEquivalent.isEmpty })
-        XCTAssertTrue(panel.buttons[1].isEnabled)
-        XCTAssertTrue(panel.buttons[2].isEnabled)
-        XCTAssertTrue(panel.buttons[3].isEnabled)
-        let unsupported = controller.approvalConfirmation(try approval(["verb": "secret.read"]), now: now)
-        XCTAssertFalse(unsupported.buttons[3].isEnabled)
-        XCTAssertTrue(unsupported.buttons[1].isEnabled)
-        let expired = controller.approvalConfirmation(try approval(), now: now.addingTimeInterval(600))
-        XCTAssertTrue(expired.buttons[0].isEnabled)
-        XCTAssertTrue(expired.buttons.dropFirst().allSatisfy { !$0.isEnabled })
-    }
-
-    @MainActor
-    func testApprovalsOnlyCannotIssueAuthorityWithoutItsRetirementSurface() throws {
-        _ = NSApplication.shared
-        let controller = MenuBarController(mode: .approvalsOnly)
-        defer { controller.shutdown() }
-        let value = try approval()
-        let panel = controller.approvalConfirmation(value, now: now)
-        XCTAssertFalse(panel.buttons[3].isEnabled)
-        XCTAssertTrue(panel.buttons[1].isEnabled)
-        XCTAssertTrue(panel.buttons[2].isEnabled)
-        XCTAssertNil(controller.approvalDecision(value, response: .init(rawValue: 1003), now: now, currentPending: [value]))
-    }
+	func testApprovalsOnlyCannotIssueAuthorityWithoutItsRetirementSurface() throws {
+		_ = NSApplication.shared
+		let controller = MenuBarController(mode: .approvalsOnly)
+		defer { controller.shutdown() }
+		let value = try approval(["allowed_scopes": ["once", "session", "always"]])
+		let panel = controller.approvalConfirmation(value, now: now)
+		XCTAssertEqual(panel.buttons.map(\.title), ["Cancel", "Allow Once", "Deny"])
+		XCTAssertNil(controller.approvalDecision(value, response: .init(rawValue: 1003), now: now, currentPending: [value]))
+	}
 
     @MainActor
     func testNativeSelectionCreatesOnlyTheReviewedScopedDecision() throws {
@@ -76,14 +75,14 @@ final class ApprovalBrowseSessionTests: XCTestCase {
         let controller = MenuBarController(mode: .runtimeOnly)
         defer { controller.shutdown() }
         let value = try approval()
-        let panel = controller.approvalConfirmation(value, now: now)
-        DispatchQueue.main.async { panel.buttons[3].performClick(nil) }
-        let response = panel.runModal()
-        XCTAssertEqual(controller.approvalDecision(value, response: response, now: now, currentPending: [value]),
-                       ApprovalDecisionParams(approvalID: value.approval_id, decision: .allow, scope: .session))
-        XCTAssertEqual(controller.approvalDecision(value, response: .alertSecondButtonReturn, now: now, currentPending: [value])?.scope, .once)
-        XCTAssertEqual(controller.approvalDecision(value, response: .alertThirdButtonReturn, now: now, currentPending: [value])?.decision, .deny)
-        XCTAssertNil(controller.approvalDecision(value, response: .alertFirstButtonReturn, now: now, currentPending: [value]))
+		let panel = controller.approvalConfirmation(value, now: now)
+		DispatchQueue.main.async { panel.buttons[2].performClick(nil) }
+		let response = panel.runModal()
+		XCTAssertEqual(controller.approvalDecision(value, response: response, now: now, currentPending: [value]),
+					   ApprovalDecisionParams(approvalID: value.approval_id, decision: .allow, scope: .session))
+		XCTAssertEqual(controller.approvalDecision(value, response: .alertSecondButtonReturn, now: now, currentPending: [value])?.scope, .once)
+		XCTAssertEqual(controller.approvalDecision(value, response: .init(rawValue: 1003), now: now, currentPending: [value])?.decision, .deny)
+		XCTAssertNil(controller.approvalDecision(value, response: .alertFirstButtonReturn, now: now, currentPending: [value]))
         XCTAssertNil(controller.approvalDecision(value, response: response, now: now, currentPending: []))
         var changed = value; changed.selector = "different-authority"
         XCTAssertNil(controller.approvalDecision(value, response: response, now: now, currentPending: [changed]))

@@ -1,0 +1,124 @@
+{
+  "investigation": "CodeBridge V2 ChatGPT native Widget host integration",
+  "date": "2026-10-15",
+  "status": "INVESTIGATION_COMPLETE",
+  "C_status": "BLOCKED",
+  "D_entry_eligible": false,
+  "production_modified": false,
+  "new_tool_calls": 0,
+  "new_resources_read": 0,
+  "new_approvals": 0,
+  "production_restarts": 0,
+  "app_launched": false,
+  "source_modified": false,
+  "pushed": false,
+  "observed_at": "2026-10-15T09:28:55.960562Z",
+  "production": {
+    "version": "13fda230b1e818c25d350ba542995dca8aad3725",
+    "daemon_pid": 53704,
+    "tunnel_pid": 53714,
+    "schema": 6,
+    "daemon_tcc_safe": true,
+    "files_remote_ai": true,
+    "files_local_mcp": false,
+    "files_generation": 1,
+    "actual_App_ID_user_confirmed": "asdk_app_6acecc3b5d488191912cbdf8414eacf2",
+    "Tunnel_ID": "tunnel_6ace4001a774819190343c58e84f70c0"
+  },
+  "incident": {
+    "session_id": "ses_032d06db9a2048274c6ed354c3be884d",
+    "approval_id": "apr_55cd5f4f7719",
+    "entry_user_confirmed": "functions.exec -> tools.mcp__CodeBridge_Native_Files__browser_start",
+    "calls": 1,
+    "approval_creation": "PASS",
+    "control_plane_delivery": "PASS; time-correlated, not original-packet trace",
+    "orchestration_exception_wrapping": "OBSERVED",
+    "widget_host_rendering": "UNVERIFIED",
+    "raw_JSON_RPC_result_or_error": "NOT_CAPTURED",
+    "hidden_meta_delivery": "NOT_CAPTURED",
+    "resource_load_and_iframe": "NOT_CAPTURED",
+    "historical_approval_expiry_UTC": "2026-10-15T07:44:18.443Z",
+    "stored_status_at_read_only_observation": "pending",
+    "status_caveat": "expired by TTL; readonly SQL does not trigger lazy expiry sweep",
+    "associated_grants": 0,
+    "browser_sessions": 0,
+    "computer_sessions": 0,
+    "runs": 0,
+    "later_at_mention_attempt": "model declined direct invocation; no tool call; not proof ChatGPT globally lacks a native host"
+  },
+  "decision": {
+    "root_cause_unique": false,
+    "established_gap": "data/control MCP path verified; this conversation route's Widget host integration is not established",
+    "priority_hypothesis": "orchestration/host association or actual cached descriptor; inference, not a proven drop boundary",
+    "do_not_change_IsError_without_causal_evidence": true,
+    "keep_callbacks_app_only": ["approval_decide", "approvals_pending", "events_wait"],
+    "keep_tokens_meta_only": true,
+    "no_current_proven_required_code_or_config_fix": true,
+    "recommended_next": "zero-call read of existing actual App/descriptor/history, then a separately approved single no-approval host probe if a meaningful receiver can be observed",
+    "availability_direction": "reuse existing signed CodeBridge.app human approval surface, same central policy/approval/store, optional remote Widget",
+    "local_UI_limit": "not a substitute for real remote Widget acceptance; launch attempts input monitoring and host-state reporting, so not executed under read-only scope",
+    "local_channel_limit": "local_ui is stronger than remote_human; restrict any future test to exact Session/selector and Once/Deny",
+    "unconsumed_once_grant_limit": "no TTL assigned on once creation; non-executing cleanup must be reviewed before future production Allow test",
+    "nine_entry_render_binding": "tactical compatibility choice, not preferred long-term data/render split; no immediate change"
+  },
+  "tunnel_source_scope": {
+    "reported_revision": "a390c168ff1b2d14e73a95991c186c6aba3ff5a0",
+    "module": "github.com/openai/tunnel-client",
+    "vcs_revision_in_go_build_info": false,
+    "inspected_forwarding_behavior": "generic jsonrpc.Response encode and forward; no CallToolResult.IsError branch",
+    "limitation": "reported revision source is not reproducible binary proof or an incident packet capture"
+  },
+  "repository_plugin_scope": {
+    "packaged_App_ID": "asdk_app_6ab63d167fbc819180d2386919fa3370",
+    "status": "candidate not installed, not the actual hosted App",
+    "action": "do not retarget or install it to repair current hosted App"
+  },
+  "future_experiments_not_authorized_or_executed": [
+    {
+      "name": "E0",
+      "action": "read current App connection, cached descriptor if exposed, and historical call details; no call or refresh",
+      "expected": "separate wrong/stale descriptor from unknown host route"
+    },
+    {
+      "name": "E1",
+      "action": "one explicitly approved browser_start with empty session_id only if actual host boundary is observable",
+      "safety": "handler rejects before readiness, ResolveSession, profile staging, Policy Gate or Browser start; no model correction/retry",
+      "limit": "ordinary error-result host probe only; platform prevalidation may prevent reaching handler"
+    },
+    {
+      "name": "E2",
+      "action": "only after host qualification and new approval, create valid fresh Session and one request-only approval",
+      "safety": "no Browser execution; Deny first; Allow only after reviewed non-executing cleanup plan"
+    },
+    {
+      "name": "conditional_nonproduction_AB",
+      "action": "only if unresolved and separately authorized, same-host isolated success/error+token-free-meta/callback probe",
+      "limit": "not permission to create another production App or Tunnel; local fixtures cannot prove ChatGPT rendering"
+    }
+  ],
+  "C_open": [
+    "actual platform v2 descriptor and host route",
+    "native iframe rendering and hidden meta delivery",
+    "real human Deny and Allow once with app-only callbacks",
+    "real-session scope oracle and non-executing grant cleanup",
+    "ordinary success/refusal/pending card behavior"
+  ],
+  "sources": [
+    "https://developers.openai.com/plugins/build/chatgpt-ui.md",
+    "https://developers.openai.com/plugins/reference.md",
+    "https://developers.openai.com/plugins/deploy/connect-chatgpt.md",
+    "https://developers.openai.com/plugins/deploy/app-review.md",
+    "https://developers.openai.com/plugins/deploy/troubleshooting.md",
+    "https://developers.openai.com/plugins/changelog",
+    "https://developers.openai.com/plugins/build/plugins.md",
+    "https://developers.openai.com/api/docs/guides/secure-mcp-tunnels.md",
+    "https://developers.openai.com/api/docs/guides/tools-programmatic-tool-calling.md",
+    "https://modelcontextprotocol.io/extensions/client-matrix",
+    "https://modelcontextprotocol.io/specification/2025-11-25/server/tools",
+    "https://raw.githubusercontent.com/modelcontextprotocol/ext-apps/main/specification/2026-01-26/apps.mdx",
+    "https://github.com/openai/tunnel-client/blob/a390c168ff1b2d14e73a95991c186c6aba3ff5a0/pkg/dispatcher/internal/processor.go#L875-L1007",
+    "https://github.com/openai/tunnel-client/blob/a390c168ff1b2d14e73a95991c186c6aba3ff5a0/pkg/mcpclient/forwarding_transport_impl.go"
+  ],
+  "restricted_evidence_directory": "~/Library/Application Support/CodeBridgeReleaseSnapshots/production-widget-C-20261015T144253/host-integration-decision/",
+  "report": "phase3-widget-host-integration-decision-20261015.md"
+}

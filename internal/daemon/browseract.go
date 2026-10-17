@@ -97,7 +97,10 @@ type browserResultOutput struct {
 	Observation            *observationOutput     `json:"observation,omitempty"`
 	ObservationUnavailable string                 `json:"observation_unavailable,omitempty"`
 	Error                  *browserOperationError `json:"error,omitempty"`
-	JournalCursor          int64                  `json:"journal_cursor"`
+	// Approval is set only on a pre-effect approval_required result. The token
+	// remains exclusively in CallToolResult._meta.
+	Approval      *approvalHintOutput `json:"approval,omitempty"`
+	JournalCursor int64               `json:"journal_cursor"`
 }
 
 // browserActInput is the browser_act request.

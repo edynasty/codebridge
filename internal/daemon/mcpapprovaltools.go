@@ -64,13 +64,14 @@ func approvalRequiredResult[Out any](out Out, req ApprovalRequest) (*mcp.CallToo
 		IsError: true,
 		Meta: mcp.Meta{
 			"codebridge/approval": map[string]any{
-				"approval_id": req.ApprovalID,
-				"token":       req.Token,
-				"expires_at":  req.ExpiresAt.UTC().Format(time.RFC3339),
-				"verb":        req.Verb,
-				"selector":    req.Selector,
-				"session_id":  req.SessionID,
-				"summary":     req.Summary,
+				"approval_id":    req.ApprovalID,
+				"token":          req.Token,
+				"expires_at":     req.ExpiresAt.UTC().Format(time.RFC3339),
+				"verb":           req.Verb,
+				"selector":       req.Selector,
+				"session_id":     req.SessionID,
+				"summary":        req.Summary,
+				"allowed_scopes": append([]string(nil), req.AllowedScopes...),
 			},
 		},
 	}, out, nil
@@ -99,7 +100,7 @@ type approvalsPendingOutput struct {
 // Released v2/v3 descriptors may remain cached: their exact read addresses below
 // resolve to the current safety-fixed renderer, not the vulnerable historical JS.
 // This cannot evict HTML already cached by a host or prove real-host rendering.
-const approvalWidgetURI = "ui://codebridge/approval-v4.html"
+const approvalWidgetURI = "ui://codebridge/approval-v5.html"
 
 //go:embed approvalwidget.html
 var approvalWidgetHTML string
@@ -150,7 +151,7 @@ func (d *Daemon) registerApprovalTools(s *mcp.Server) {
 			if method == "resources/read" {
 				if read, ok := req.(*mcp.ReadResourceRequest); ok && read.Params != nil {
 					switch read.Params.URI {
-					case "ui://codebridge/approval-v2.html", "ui://codebridge/approval-v3.html":
+					case "ui://codebridge/approval-v2.html", "ui://codebridge/approval-v3.html", "ui://codebridge/approval-v4.html":
 						return readWidget(read.Params.URI), nil
 					}
 				}

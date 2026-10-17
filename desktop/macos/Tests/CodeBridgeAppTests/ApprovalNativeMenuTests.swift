@@ -9,7 +9,7 @@ final class ApprovalNativeMenuTests: XCTestCase {
         _ = NSApplication.shared
         let controller = MenuBarController(mode: .approvalsOnly)
         defer { controller.shutdown() }
-        let menu = try XCTUnwrap(controller.statusItem.menu?.items.first(where: { $0.title == "Approvals" })?.submenu)
+		let menu = try XCTUnwrap(controller.statusItem.menu?.items.first(where: { $0.identifier?.rawValue == "approval.menu" })?.submenu)
         controller.approvalView.beginRefresh()
         controller.rebuildApprovalsMenu()
         XCTAssertTrue(menu.items.contains(where: { $0.title.contains("Loading") }))
@@ -33,7 +33,7 @@ final class ApprovalNativeMenuTests: XCTestCase {
         controller.approvalView.receive(.success(status))
         XCTAssertTrue(controller.approvalView.beginAction("first"))
         controller.rebuildApprovalsMenu()
-        let menu = try XCTUnwrap(controller.statusItem.menu?.items.first(where: { $0.title == "Approvals" })?.submenu)
+		let menu = try XCTUnwrap(controller.statusItem.menu?.items.first(where: { $0.identifier?.rawValue == "approval.menu" })?.submenu)
         let first = try XCTUnwrap(menu.items.first(where: { ($0.representedObject as? String) == "first" }))
         let second = try XCTUnwrap(menu.items.first(where: { ($0.representedObject as? String) == "second" }))
         XCTAssertFalse(first.isEnabled)

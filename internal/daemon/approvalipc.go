@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 
 	"github.com/edynasty/codebridge/internal/hostipc"
 )
@@ -103,19 +102,22 @@ func approvalErrorCode(category string) int {
 	}
 }
 
-// broadcastApprovalNotify signals every connected app that the approval surface
-// changed so it can refresh. It carries the approval id and nothing secret.
+// broadcastApprovalNotify signals every connected App that the approval
+// surface changed. Request notifications make the Native App proactive;
+// decision notifications close the loop. Neither carries a token or selector.
 func (d *Daemon) broadcastApprovalNotify(rec ApprovalRecord, scope string) {
 	if d.hostSrv == nil {
 		return
 	}
 	body := "Approval " + rec.ID + " was " + rec.Status + "."
-	if scope != "" {
+	if rec.Status == approvalPending {
+		body = "A CodeBridge approval is ready for review in the signed App."
+	} else if scope != "" && scope != "pending" {
 		body += " Scope: " + scope + "."
 	}
 	if err := d.hostSrv.Broadcast(hostipc.MethodNotifyPost, approvalNotifyParams{
 		Kind:       "approval",
-		Title:      "Approval " + strings.TrimSpace(rec.Verb),
+		Title:      "CodeBridge approval",
 		Body:       body,
 		ApprovalID: rec.ID,
 	}); err != nil {

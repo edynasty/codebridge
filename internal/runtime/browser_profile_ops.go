@@ -267,7 +267,7 @@ func selectBrowserGrants(q querier, verb Verb, sessionID, projectID string, sele
 		placeholders[i] = "?"
 		args = append(args, sel)
 	}
-	args = append(args, ms(at), sessionID, projectID)
+	args = append(args, ms(at), sessionID, projectID, sessionID)
 	rows, err := q.Query(`SELECT id, verb, selector, scope, session_id, project_id, run_id,
 		approval_id, channel, expires_at, created_at, revoked_at FROM grants
 		WHERE verb = ? AND selector IN (`+strings.Join(placeholders, ",")+`) AND revoked_at = 0
@@ -275,6 +275,10 @@ func selectBrowserGrants(q querier, verb Verb, sessionID, projectID string, sele
           AND `+approvalOncePredicate+`
 		  AND (scope NOT IN ('once', 'session') OR session_id = ?)
 		  AND (scope <> 'project' OR (project_id IS NOT NULL AND project_id <> '' AND project_id = ?))
+		  AND (approval_id IS NULL OR approval_id = '' OR scope NOT IN ('project', 'always') OR EXISTS (
+			SELECT 1 FROM sessions origin_session, sessions requesting_session
+			WHERE origin_session.id = grants.session_id AND requesting_session.id = ?
+			  AND origin_session.caller_class = requesting_session.caller_class))
 		`+browserGrantOrder,
 		args...)
 	if err != nil {

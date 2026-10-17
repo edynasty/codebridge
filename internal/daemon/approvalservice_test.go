@@ -236,23 +236,28 @@ func TestApprovalWrongSessionRejected(t *testing.T) {
 	seedApprovalSession(t, store, "ses_a", string(CallerRemoteAI))
 	seedApprovalSession(t, store, "ses_b", string(CallerRemoteAI))
 
-	req, err := d.approvals.requestApproval("ses_a", string(CallerRemoteAI), verbBrowserBrowse, "", "start")
+	profileID := "bpr_" + strings.Repeat("a", 32)
+	selector, serr := encodeBrowserSelector(profileID, "https://example.test:443")
+	if serr != nil {
+		t.Fatal(serr)
+	}
+	req, err := d.approvals.requestApproval("ses_a", string(CallerRemoteAI), verbBrowserBrowse, selector, "browse")
 	if err != nil {
 		t.Fatalf("requestApproval: %v", err)
 	}
 	if _, err := d.approvals.decideRemote(req.ApprovalID, req.Token, "allow", "session"); err != nil {
 		t.Fatalf("decideRemote: %v", err)
 	}
-	if !d.approvals.grantAvailable(verbBrowserBrowse, "", "ses_a") {
+	if !d.approvals.grantAvailable(verbBrowserBrowse, selector, "ses_a") {
 		t.Fatal("the grant must cover its own session")
 	}
-	if d.approvals.grantAvailable(verbBrowserBrowse, "", "ses_b") {
+	if d.approvals.grantAvailable(verbBrowserBrowse, selector, "ses_b") {
 		t.Fatal("the grant must not cover another session")
 	}
-	if d.approvals.consumeGrant(verbBrowserBrowse, "", "ses_b") {
+	if d.approvals.consumeGrant(verbBrowserBrowse, selector, "ses_b") {
 		t.Fatal("another session consumed the grant")
 	}
-	gate := d.approvalGate(true, verbBrowserBrowse, "", "ses_b", string(CallerRemoteAI), "start")
+	gate := d.approvalGate(true, verbBrowserBrowse, selector, "ses_b", string(CallerRemoteAI), "browse")
 	if gate.required == nil {
 		t.Fatal("a different session must need its own approval")
 	}
@@ -356,7 +361,12 @@ func TestApprovalLocalDecideViaHostIPCAppRoleOnly(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	req, err := d.approvals.requestApproval("ses_ipc", testCallerLocalUI, verbBrowserBrowse, "", "start")
+	profileID := "bpr_" + strings.Repeat("a", 32)
+	selector, serr := encodeBrowserSelector(profileID, "https://ipc.test:443")
+	if serr != nil {
+		t.Fatal(serr)
+	}
+	req, err := d.approvals.requestApproval("ses_ipc", testCallerLocalUI, verbBrowserBrowse, selector, "browse exact site")
 	if err != nil {
 		t.Fatalf("requestApproval: %v", err)
 	}
@@ -383,7 +393,7 @@ func TestApprovalLocalDecideViaHostIPCAppRoleOnly(t *testing.T) {
 	if out.Status != approvalApproved || out.Decision != "allow" || out.Scope != "session" {
 		t.Fatalf("decision result = %+v", out)
 	}
-	if !d.approvals.grantAvailable(verbBrowserBrowse, "", "ses_ipc") {
+	if !d.approvals.grantAvailable(verbBrowserBrowse, selector, "ses_ipc") {
 		t.Fatal("a local allow must create a grant")
 	}
 
@@ -594,7 +604,7 @@ func TestApprovalWidgetDiscovery(t *testing.T) {
 	defer cancel()
 	remote := connectTestMCP(t, ctx, d.Config().MCPSocket, d.Token())
 	local := connectTestMCP(t, ctx, d.Config().MCPSocket, "")
-	entries := []string{"browser_start", "computer_start", "agent_start", "agent_cancel", "project_read", "project_write", "apply_patch", "rollback_patch", "project_checkpoint"}
+	entries := []string{"browser_start", "browser_navigate", "computer_start", "agent_start", "agent_cancel", "project_read", "project_write", "apply_patch", "rollback_patch", "project_checkpoint"}
 	for _, client := range []*mcp.ClientSession{remote, local} {
 		listed, err := client.ListTools(ctx, nil)
 		if err != nil {
@@ -639,7 +649,7 @@ func TestApprovalWidgetDiscovery(t *testing.T) {
 	// Each exact old address must load the safety-fixed current renderer while
 	// preserving its requested URI; changing the canonical descriptors is not
 	// sufficient, and replaying historical unsafe HTML is not compatible safety.
-	for _, uri := range []string{approvalWidgetURI, "ui://codebridge/approval-v2.html", "ui://codebridge/approval-v3.html"} {
+	for _, uri := range []string{approvalWidgetURI, "ui://codebridge/approval-v2.html", "ui://codebridge/approval-v3.html", "ui://codebridge/approval-v4.html"} {
 		resource, err := remote.ReadResource(ctx, &mcp.ReadResourceParams{URI: uri})
 		if err != nil {
 			t.Fatal(err)
@@ -658,7 +668,7 @@ func TestApprovalWidgetDiscovery(t *testing.T) {
 			t.Fatalf("local_mcp unexpectedly reads cached renderer %q", uri)
 		}
 	}
-	for _, uri := range []string{"ui://codebridge/approval.html", "ui://codebridge/approval-v1.html", "ui://codebridge/approval-v5.html", "ui://codebridge/approval-v2.html?token=untrusted", "ui://other/approval-v2.html"} {
+	for _, uri := range []string{"ui://codebridge/approval.html", "ui://codebridge/approval-v1.html", "ui://codebridge/approval-v6.html", "ui://codebridge/approval-v2.html?token=untrusted", "ui://other/approval-v2.html"} {
 		if _, err := remote.ReadResource(ctx, &mcp.ReadResourceParams{URI: uri}); err == nil {
 			t.Fatalf("unregistered resource %q unexpectedly resolves", uri)
 		}
@@ -729,7 +739,12 @@ func TestApprovalJournalRecordsPolicyEvents(t *testing.T) {
 	d, store := approvalTestDaemon(t, BrowserPolicyAsk)
 	seedApprovalSession(t, store, "ses_j", string(CallerRemoteAI))
 
-	req, err := d.approvals.requestApproval("ses_j", string(CallerRemoteAI), verbBrowserBrowse, "", "human readable summary")
+	profileID := "bpr_" + strings.Repeat("b", 32)
+	selector, serr := encodeBrowserSelector(profileID, "https://journal.test:443")
+	if serr != nil {
+		t.Fatal(serr)
+	}
+	req, err := d.approvals.requestApproval("ses_j", string(CallerRemoteAI), verbBrowserBrowse, selector, "human readable summary")
 	if err != nil {
 		t.Fatalf("requestApproval: %v", err)
 	}
@@ -906,5 +921,167 @@ func TestApprovalComputerGateRequiresApproval(t *testing.T) {
 	}
 	if _, cerr := d.startComputerSession(context.Background(), string(CallerLocalMCP), "ses_cgate", "main", false, nil, "idem-approved"); cerr != nil {
 		t.Fatalf("start after local allow: %+v", cerr)
+	}
+}
+
+func TestApprovalAllowedScopesMatchResourceAndDecisionChannel(t *testing.T) {
+	profileID := "bpr_" + strings.Repeat("a", 32)
+	nullSite, err := encodeBrowserSelector(profileID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exactSite, err := encodeBrowserSelector(profileID, "https://exact.test:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := ApprovalRecord{SessionID: "ses_scope", SessionCallerClass: string(CallerRemoteAI), Channel: channelRemoteHuman, Verb: verbBrowserBrowse, Selector: exactSite, ProjectID: "prj_scope"}
+	assertScopes := func(label string, rec ApprovalRecord, channel string, want ...string) {
+		t.Helper()
+		if got := approvalAllowedScopes(rec, channel); strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Fatalf("%s scopes = %v, want %v", label, got, want)
+		}
+	}
+	assertScopes("remote exact site", base, channelRemoteHuman, scopeOnce, scopeSession)
+	assertScopes("signed local exact site", base, channelLocalUI, scopeOnce, scopeSession, scopeProject, scopeAlways)
+	base.Selector = nullSite
+	assertScopes("site-null startup", base, channelLocalUI, scopeOnce)
+	base.Channel, base.Verb, base.Selector, base.ProjectID = channelLocalUI, verbSecretRead, "sec_inert", ""
+	assertScopes("signed local secret", base, channelLocalUI, scopeOnce, scopeSession)
+	assertScopes("remote cannot decide local secret", base, channelRemoteHuman)
+	base.Channel, base.Verb = channelRemoteHuman, "agent.start"
+	assertScopes("agent start", base, channelLocalUI, scopeOnce, scopeSession)
+}
+
+func TestApprovalWaitUsesDurableTerminalState(t *testing.T) {
+	d, store := approvalTestDaemon(t, BrowserPolicyAsk)
+	seedApprovalSession(t, store, "ses_wait", string(CallerLocalMCP))
+
+	approved, err := d.approvals.requestApproval("ses_wait", string(CallerLocalMCP), "agent.start", "role:browser_executor", "test only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.approvals.decideLocal(approved.ApprovalID, "allow", scopeOnce); err != nil {
+		t.Fatal(err)
+	}
+	if rec, err := d.approvals.waitForDecision(context.Background(), approved); err != nil || rec.Status != approvalApproved {
+		t.Fatalf("approved wait = %+v, %v", rec, err)
+	}
+
+	denied, err := d.approvals.requestApproval("ses_wait", string(CallerLocalMCP), "agent.start", "role:other", "test only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.approvals.decideLocal(denied.ApprovalID, "deny", scopeOnce); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.approvals.waitForDecision(context.Background(), denied); approvalErrReason(err) != "approval_denied" {
+		t.Fatalf("denied wait = %v", err)
+	}
+
+	pending, err := d.approvals.requestApproval("ses_wait", string(CallerLocalMCP), "agent.start", "role:cancelled", "test only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := d.approvals.waitForDecision(ctx, pending); approvalErrReason(err) != "approval_wait_cancelled" {
+		t.Fatalf("cancelled wait = %v", err)
+	}
+	rec, err := approvalStore(store).GetApproval(pending.ApprovalID)
+	if err != nil || rec.Status != approvalPending {
+		t.Fatalf("cancelled caller changed durable request: %+v %v", rec, err)
+	}
+}
+
+func TestLocalBrowserApprovalContinuesAndPersistentSiteAvoidsRepeatPrompt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "runtime.db")
+	store, err := OpenRuntimeStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := startDaemon(t, func(cfg *Config) {
+		cfg.Store = store
+		cfg.BrowserPolicy = BrowserPolicyAsk
+	})
+	d.guardAllowForTests = true
+	d.verifyBrowserSigningForTests = func(string, qualifiedBrowserIdentity) error { return nil }
+	d.newBrowserEngineForTests = func() browserEngine { return newFakeBrowserEngine() }
+	seedApprovalSession(t, store, "ses_local_continue", string(CallerLocalMCP))
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	client := connectTestMCP(t, ctx, d.Config().MCPSocket, "")
+
+	type outcome struct {
+		result *mcp.CallToolResult
+		err    error
+	}
+	call := func(name string, arguments map[string]any) <-chan outcome {
+		ch := make(chan outcome, 1)
+		go func() {
+			result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: arguments})
+			ch <- outcome{result: result, err: err}
+		}()
+		return ch
+	}
+	waitPending := func(verb string) approvalPendingSummary {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			status, err := d.approvals.status()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, pending := range status.Pending {
+				if pending.Verb == verb {
+					return pending
+				}
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("no pending %s approval", verb)
+		return approvalPendingSummary{}
+	}
+
+	startCall := call("browser_start", map[string]any{"session_id": "ses_local_continue"})
+	startApproval := waitPending(verbBrowserBrowse)
+	if !strings.Contains(startApproval.Selector, `"site":null`) || strings.Join(startApproval.AllowedScopes, ",") != scopeOnce {
+		t.Fatalf("start approval = %+v", startApproval)
+	}
+	if _, err := d.approvals.decideLocal(startApproval.ApprovalID, "allow", scopeOnce); err != nil {
+		t.Fatal(err)
+	}
+	started := <-startCall
+	if started.err != nil || started.result == nil || started.result.IsError {
+		t.Fatalf("continued browser_start = %+v, %v", started.result, started.err)
+	}
+	var browser browserSessionOutput
+	if err := json.Unmarshal(mustJSON(t, started.result.StructuredContent), &browser); err != nil || browser.BrowserSessionID == "" {
+		t.Fatalf("decode browser start: %+v %v", browser, err)
+	}
+
+	url := "https://exact.test:443/"
+	navigateCall := call("browser_navigate", map[string]any{"session_id": "ses_local_continue", "browser_session_id": browser.BrowserSessionID, "url": url})
+	navigateApproval := waitPending(verbBrowserBrowse)
+	if !strings.Contains(navigateApproval.Selector, `"site":"https://exact.test:443"`) || !slices.Contains(navigateApproval.AllowedScopes, scopeAlways) {
+		t.Fatalf("navigate approval = %+v", navigateApproval)
+	}
+	if _, err := d.approvals.decideLocal(navigateApproval.ApprovalID, "allow", scopeAlways); err != nil {
+		t.Fatal(err)
+	}
+	navigated := <-navigateCall
+	if navigated.err != nil || navigated.result == nil || navigated.result.IsError {
+		t.Fatalf("continued browser_navigate = %+v, %v", navigated.result, navigated.err)
+	}
+
+	second, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "browser_navigate", Arguments: map[string]any{"session_id": "ses_local_continue", "browser_session_id": browser.BrowserSessionID, "url": url}})
+	if err != nil || second.IsError {
+		t.Fatalf("persistent exact-site navigation = %+v, %v", second, err)
+	}
+	status, err := d.approvals.status()
+	if err != nil || len(status.Pending) != 0 {
+		t.Fatalf("repeat navigation created approval: %+v %v", status.Pending, err)
+	}
+	if got := approvalJournalCount(t, store, "policy.approval.requested"); got != 2 {
+		t.Fatalf("approval requests = %d, want start + exact site only", got)
 	}
 }

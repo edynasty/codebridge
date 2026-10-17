@@ -90,45 +90,65 @@ public struct ManagedApproval: Codable, Equatable, Sendable {
     public var project_id: String?
     public var run_id: String?
 
-    public func canDecide(at now: Date, allow: Bool, scope: ApprovalScope = .once) -> Bool {
-        guard !approval_id.isEmpty, !session_id.isEmpty, !verb.isEmpty,
-              ["local_ui", "remote_human"].contains(request_channel),
-              !session_caller_class.isEmpty,
-              let deadline = ApprovalDisplay.date(expires_at), now < deadline else { return false }
-        guard allow else { return true }
-        if scope == .once { return allowed_scopes.contains("once") }
-        guard scope == .session, verb == "browser.browse", allowed_scopes.contains("session"),
-              let project_id, !project_id.isEmpty,
-              let data = selector.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              Set(object.keys) == Set(["v", "profile_id", "site"]),
-              let version = object["v"] as? NSNumber, CFGetTypeID(version) != CFBooleanGetTypeID(), version == 1,
-              let profile = object["profile_id"] as? String, profile.hasPrefix("bpr_"), profile.utf8.count == 36,
-              profile.dropFirst(4).utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
-              let site = object["site"] as? String, !site.contains("*"),
-              let url = URLComponents(string: site), let host = url.host, !host.isEmpty,
-              let scheme = url.scheme, ["http", "https"].contains(scheme), let port = url.port,
-              (1...65535).contains(port), host == host.lowercased(),
-              site == "\(scheme)://\(host):\(port)", url.user == nil, url.password == nil,
-              url.path.isEmpty, url.query == nil, url.fragment == nil else { return false }
-        return true
-    }
+	private var hasExactBrowserSelector: Bool {
+		guard verb == "browser.browse", let data = selector.data(using: .utf8),
+			  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+			  Set(object.keys) == Set(["v", "profile_id", "site"]),
+			  let version = object["v"] as? NSNumber, CFGetTypeID(version) != CFBooleanGetTypeID(), version == 1,
+			  let profile = object["profile_id"] as? String, profile.hasPrefix("bpr_"), profile.utf8.count == 36,
+			  profile.dropFirst(4).utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+			  let site = object["site"] as? String, !site.contains("*"),
+			  let url = URLComponents(string: site), let host = url.host, !host.isEmpty,
+			  let scheme = url.scheme, ["http", "https"].contains(scheme), let port = url.port,
+			  (1...65535).contains(port), host == host.lowercased(),
+			  site == "\(scheme)://\(host):\(port)", url.user == nil, url.password == nil,
+			  url.path.isEmpty, url.query == nil, url.fragment == nil else { return false }
+		return true
+	}
 
-    public func context(now: Date) -> String {
-        var lines = ["Approval: \(approval_id)", "Request route: \(request_channel)",
-                     "Session owner class (not a verified person): \(session_caller_class)",
-                     "Decision channel: local_ui", "Session: \(session_id)",
-                     "Verb: \(verb)", "Selector: \(selector)", "Request description (untrusted): \(summary)"]
-        if let project_id { lines.append("Project: \(project_id)") }
-        if let run_id { lines.append("Run: \(run_id)") }
-        return lines.map(ApprovalDisplay.literal).joined(separator: "\n")
-            + "\nPending deadline: " + ApprovalDisplay.deadline(expires_at, now: now)
-            + "\nAllowed scopes: " + allowed_scopes.map(ApprovalDisplay.literal).joined(separator: ", ")
-            + "\nOnce permits one admission attempt within 5 minutes of approval. It does not automatically execute anything. Failed startup does not refund admission."
-            + (canDecide(at: now, allow: true, scope: .session)
-                ? "\nSession browse permits repeated access to this exact profile/site while the Session remains open, for at most the server's one-hour grant lifetime. It does not execute or approve agent.start. Revoke it from Browser Grants even if no Run starts."
-                : "")
-    }
+	public func canDecide(at now: Date, allow: Bool, scope: ApprovalScope = .once) -> Bool {
+		guard !approval_id.isEmpty, !session_id.isEmpty, !verb.isEmpty,
+			  ["local_ui", "remote_human"].contains(request_channel),
+			  !session_caller_class.isEmpty,
+			  let deadline = ApprovalDisplay.date(expires_at), now < deadline else { return false }
+		guard allow else { return true }
+		guard allowed_scopes.contains(scope.rawValue) else { return false }
+		switch scope {
+		case .once: return true
+		case .session: return verb == "agent.start" || verb == "secret.read" || verb == "cloud.upload" || hasExactBrowserSelector
+		case .project: return hasExactBrowserSelector && project_id?.isEmpty == false
+		case .always: return hasExactBrowserSelector
+		}
+	}
+
+	public func actionableScopes(at now: Date, hasRetirementSurface: Bool) -> [ApprovalScope] {
+		ApprovalScope.allCases.filter { scope in
+			(scope == .once || hasRetirementSurface) && canDecide(at: now, allow: true, scope: scope)
+		}
+	}
+
+	public func context(now: Date) -> String {
+		var lines = ["Approval: \(approval_id)", "Request route: \(request_channel)",
+					 "Session owner class (not a verified person): \(session_caller_class)",
+					 "Decision channel: local_ui", "Session: \(session_id)",
+					 "Verb: \(verb)", "Selector: \(selector)", "Request description (untrusted): \(summary)"]
+		if let project_id { lines.append("Project: \(project_id)") }
+		if let run_id { lines.append("Run: \(run_id)") }
+		var result = lines.map(ApprovalDisplay.literal).joined(separator: "\n")
+			+ "\nPending deadline: " + ApprovalDisplay.deadline(expires_at, now: now)
+			+ "\nAllowed scopes: " + allowed_scopes.map(ApprovalDisplay.literal).joined(separator: ", ")
+			+ "\nOnce permits one admission attempt within 5 minutes of approval. It does not automatically execute anything. Failed startup does not refund admission."
+		if canDecide(at: now, allow: true, scope: .session) {
+			result += "\nSession permits repeated use of this exact requested capability only while this Session remains open, for at most the server's one-hour grant lifetime."
+		}
+		if canDecide(at: now, allow: true, scope: .project) {
+			result += "\nProject permits this caller class to reuse the exact profile/site capability in this Project. Revoke the exact grant from Runtime Inspector."
+		}
+		if canDecide(at: now, allow: true, scope: .always) {
+			result += "\nAlways permits this caller class to reuse only this exact profile and canonical site. It is not global web access and becomes inert when the profile is deleted. Revoke the exact grant from Runtime Inspector."
+		}
+		return result
+	}
 }
 
 public struct ManagedApprovalGrant: Codable, Equatable, Sendable {

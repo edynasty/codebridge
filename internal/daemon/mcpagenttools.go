@@ -103,35 +103,60 @@ func (d *Daemon) registerAgentTools(s *mcp.Server, class CallerClass) {
 		return
 	}
 	mcp.AddTool(s, &mcp.Tool{Name: "agent_start", Meta: d.approvalEntryMeta(class), Description: "Start durable agent work on a registered Project and owned Session. Requires exact provider/autonomy Policy approval. A continuation creates a NEW Run on the prior ProviderSession. Request disconnects do not cancel work.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, OpenWorldHint: new(true)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in AgentStartSpec) (*mcp.CallToolResult, agentOutput, error) {
-		d.agentAdmission.Lock()
-		defer d.agentAdmission.Unlock()
-		if err := d.prepareAgentStart(class, &in); err != nil {
-			return agentRefusal(err)
-		}
-		prior, err := d.cfg.Agents.Lookup(in)
-		if err != nil {
-			return agentRefusal(err)
-		}
-		if prior != nil {
-			return &mcp.CallToolResult{Meta: d.runtimeWatchMeta(*prior)}, agentOutput{Run: prior}, nil
-		}
-		if in.ContinuesRunID != "" {
-			if _, err := d.agentRead(class, in.ContinuesRunID); err != nil {
-				return agentRefusal(err)
+		admit := func(requestMissing bool) (*AgentRunRecord, *ApprovalRequest, error) {
+			if err := d.prepareAgentStart(class, &in); err != nil {
+				return nil, nil, err
 			}
+			prior, err := d.cfg.Agents.Lookup(in)
+			if err != nil {
+				return nil, nil, err
+			}
+			if prior != nil {
+				return prior, nil, nil
+			}
+			if in.ContinuesRunID != "" {
+				if _, err := d.agentRead(class, in.ContinuesRunID); err != nil {
+					return nil, nil, err
+				}
+			}
+			approval, err := d.authorizeAgentMode(class, in, "agent.start", "", requestMissing)
+			if err != nil || approval != nil {
+				return nil, approval, err
+			}
+			run, err := d.cfg.Agents.Start(ctx, in)
+			return &run, nil, err
 		}
-		approval, err := d.authorizeAgent(class, in, "agent.start", "")
+
+		d.agentAdmission.Lock()
+		run, approval, err := admit(true)
+		d.agentAdmission.Unlock()
 		if err != nil {
 			return agentRefusal(err)
 		}
 		if approval != nil {
-			return approvalRequiredResult(agentOutput{Error: approvalRequiredErrorOutput(), Approval: approvalHint(*approval)}, *approval)
+			if class == CallerRemoteAI {
+				return approvalRequiredResult(agentOutput{Error: approvalRequiredErrorOutput(), Approval: approvalHint(*approval)}, *approval)
+			}
+			if class != CallerLocalMCP {
+				return agentRefusal(errors.New("permission_denied: approval_channel_unavailable"))
+			}
+			if _, err := d.approvals.waitForDecision(ctx, *approval); err != nil {
+				return agentRefusal(err)
+			}
+			d.agentAdmission.Lock()
+			run, approval, err = admit(false)
+			d.agentAdmission.Unlock()
+			if err != nil {
+				return agentRefusal(err)
+			}
+			if approval != nil {
+				return agentRefusal(errors.New("permission_denied: approval_grant_unavailable"))
+			}
 		}
-		run, err := d.cfg.Agents.Start(ctx, in)
-		if err != nil {
-			return agentRefusal(err)
+		if run == nil {
+			return agentRefusal(errors.New("unavailable: agent_runtime_failed"))
 		}
-		return &mcp.CallToolResult{Meta: d.runtimeWatchMeta(run)}, agentOutput{Run: &run}, nil
+		return &mcp.CallToolResult{Meta: d.runtimeWatchMeta(*run)}, agentOutput{Run: run}, nil
 	})
 	mcp.AddTool(s, &mcp.Tool{Name: "agent_status", Description: "Explicitly inspect an owned Run. No provider raw records or local paths are returned; do not poll this tool.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}}, func(_ context.Context, _ *mcp.CallToolRequest, in agentIDInput) (*mcp.CallToolResult, agentOutput, error) {
 		run, err := d.agentRead(class, in.RunID)

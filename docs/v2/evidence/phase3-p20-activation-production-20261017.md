@@ -111,3 +111,9 @@ Restricted evidence root (0700):
 `~/Library/Application Support/CodeBridgeReleaseSnapshots/p20-activation-production-20261017T153643/`
 
 Key receipts: `preflight.json`, `recovery-material.json`, `transaction.json`, `post-deployment-acceptance.json`, `mcp-registry-production.json`, `signed-production-runtime-read.json`, `omp-runtime-activation-contract.json`, `model-binding-redacted.json`, `session-contract-current.json`, `isolated-role-readiness.json`. Credential values are absent.
+
+## Cancelled activation cleanup closure
+
+The later single-activation attempt did not receive a timely human decision and was cancelled without reusing the expired approval. Cleanup archived test Session `ses_e1eb0a4edc5388c97caad844f01d7538`, deleted both owned ephemeral profiles, and left zero active Runs and zero BrowserSessions. The signed Host IPC oracle then read ModelPolicy/operator as disabled with no provider, model, or thinking binding and zero Runs. Approval state contained zero pending requests and zero approval-bound Once Grants. The preserved role-off B plist remains the recovery configuration.
+
+Restricted receipts: `activation-cancel-cleanup.json`, `approval-status-cleanup.json`, `role-off-after-cancel.json`, and `recovery-B.plist` under the evidence root above. No expired approval, Grant, Session authority, or Browser resource was reused.
