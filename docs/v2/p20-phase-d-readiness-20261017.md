@@ -2,6 +2,8 @@
 
 状态：**C隔离工程资格PASS；D-a synthetic-memory PASS；D-b PARTIAL（真实cold/warm/warm测量完成，非WITH/WITHOUT）；D-c生产未授权。** 最新用户明确允许现有models.yml绑定；历史凭证事件仍potential compromise/OPEN，不冒充已轮换。精确 `omp / local/deepseek-v4.1-flash / http://localhost:8080/v1 / openai-completions / medium`、fallback disabled，最终三个Run各自完成恰好一次POST、独立final DOM、模型可见提交、Session/Journal/Inspector与清理验收。累计30/30请求、无未结算预约、不再推理；上游/费用UNKNOWN仅作参考。[最新真实证据](evidence/phase3-p20-deepseek-native-20261017.md)取代旧credential等待状态；旧失败/停止记录按历史保留。真实Keychain/账号/P27与生产启用独立，ModelPolicy默认disabled，生产不变，C-widget BLOCKED。
 
+发布准备补充：精确 `09c39ea2bc963f88950c5bf1ec4560b4ec8e080e` 已形成Apple Development secure-timestamp签名候选，完成实际旧→新→旧同DB（空authority、role disabled）及签名控制验证，详见[发布证据](evidence/phase3-p20-release-readiness-20261017.md)。P27短值反射缺陷已修复，但Developer ID/真实Keychain系统门不豁免。默认disabled代码更新与生产role enablement必须分开批准；旧v1 selector与新v2权限混用的回滚限制见[精确恢复合同](p20-integrated-release-plan-20261017.md#5-严格回滚合同)。D-b无明确发布依赖，不阻塞该候选准备；生产仍4f0a6c6。
+
 ## 1. 裁决
 
 D 不是一个必须整体开发的新子系统，而是三个分别授权的交付轨：凭证/登录资格、匹配性能比较、生产 enable。最小产品价值是先完成无凭证的真实原生 Provider→既有 RunManager→六工具 callback→真实 Chromium→独立 DOM/POST Oracle；不能用 mock Provider 或当前既有 C-core 验收替代。

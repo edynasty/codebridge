@@ -206,3 +206,10 @@ D-b最小真实测量可先比较同一既有native链的冷/暖条件，不等�
 用户明确“models.yml你用这个没事”，仅在本机Provider内存使用精确既有绑定，不再要求所有者新建key；不等于凭证事件已轮换或排除外泄。标准models发现200，私有catalog显式thinking ladder/default medium消除SDK medium→low归一差异，产品guard未放宽。三个最终Run全部通过真实DeepSeek→既有RunManager→六工具broker→签名Chromium→独立POST/DOM，同次ProviderSession/Journal/Inspector、模型可见提交、唯一action/终态和资源清理均一致，C隔离资格PASS。
 
 累计30/30真实fetch，最终cold/warm/warm各5次；历史失败不追认。修复live验收oracle、分页、warm watermark、observer同步和三样本总超时；独立复审finding关闭，全CI/race及固定SDK wire反证通过。cold/warm terminal为12.363/14.799/12.940秒，不宣称warm更快；D-b仅描述性同模型测量，非WITH/WITHOUT。请求上限已满，不自动追加。无第二executor、计费框架或生产部署。精确证据、失败与安全边界见[真实验收](../evidence/phase3-p20-deepseek-native-20261017.md)。
+
+### 7.4 集成发布准备裁决（2026-10-17）
+
+在已有架构内形成精确 `09c39ea2bc963f88950c5bf1ec4560b4ec8e080e` 本地签名候选，无新executor/Schema/角色/路由。默认disabled代码升级与role启用是不同授权：真实DeepSeek C资格不自动修改生产ModelPolicy。空authority下旧4f0a6c6→候选→旧4f0a6c6在同一个schema6 DB保留Project/Session/Journal的实际签名二进制验证通过，不外推为活跃authority降级保证。降级必须先候选侧冻结/取消/drain和精确撤销、审计保留，新旧role均off；Cancel不等于Revoke，旧v1 wildcard不能依赖新v2 deny防护。
+
+独立复审发现并修复P27已接受短凭证未登记过滤器的真实缺陷；最长优先、单pass、缓存替换，不改凭证准入和授权。全CI/race及真实Core合成反射回归通过；现有vault不需要重建。P27 Developer ID外部Daemon/LaunchAgent与真实Keychain资格仍独立OPEN，Runtime Only也不是新的服务端OS身份或模式沙箱。D-b严格匹配优化不阻塞默认disabled候选；C-widget保持BLOCKED。完整身份、失败记录、系统门及下一步见[发布证据](../evidence/phase3-p20-release-readiness-20261017.md)、[发布恢复合同](../p20-integrated-release-plan-20261017.md)与[P27裁决](../p27-release-readiness-20261017.md)。生产未变，无额外推理。
+
