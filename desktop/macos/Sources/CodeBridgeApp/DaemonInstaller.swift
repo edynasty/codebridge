@@ -59,6 +59,14 @@ final class DaemonInstaller {
     let stagingDirectory: URL
     let plistURL: URL
     let label: String
+#if P27_SYSTEM_QUALIFICATION
+    struct QualificationLaunch {
+        let payload: URL
+        let arguments: [String]
+        let environment: [String: String]
+    }
+    var qualificationLaunch: QualificationLaunch?
+#endif
 
     init(supportDirectory: URL = FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -82,7 +90,10 @@ final class DaemonInstaller {
     // MARK: - Paths
 
     var payloadURL: URL {
-        Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/DaemonPayload/\(HostIPCPaths.daemonExecutableName)")
+#if P27_SYSTEM_QUALIFICATION
+        if let qualificationLaunch { return qualificationLaunch.payload }
+#endif
+        return Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/DaemonPayload/\(HostIPCPaths.daemonExecutableName)")
     }
 
     var isInstalled: Bool {
@@ -272,7 +283,7 @@ final class DaemonInstaller {
         let agentsDirectory = plistURL.deletingLastPathComponent()
         try fm.createDirectory(at: agentsDirectory, withIntermediateDirectories: true)
 
-        let programArguments = [daemonURL.path, "run",
+        var programArguments = [daemonURL.path, "run",
                                 "-data-dir", supportDirectory.path,
                                 "-run-dir", supportDirectory.appendingPathComponent("run").path,
                                 "-log", supportDirectory.appendingPathComponent("logs/daemon.log").path]
@@ -285,6 +296,17 @@ final class DaemonInstaller {
             environment["CODEBRIDGE_PHASE0_DEBUG"] = "1"
             environment["CODEBRIDGE_PHASE0_PROBE"] = Bundle.main.bundlePath + "/Contents/MacOS/codebridge-probe"
         }
+#if P27_SYSTEM_QUALIFICATION
+        if let qualificationLaunch {
+            // LaunchAgent EnvironmentVariables augments launchd's environment;
+            // only env -i actually prevents inherited secrets/configuration.
+            let assignments = qualificationLaunch.environment.keys.sorted().map {
+                "\($0)=\(qualificationLaunch.environment[$0]!)"
+            }
+            programArguments = ["/usr/bin/env", "-i"] + assignments + [daemonURL.path] + qualificationLaunch.arguments
+            environment = [:]
+        }
+#endif
         let plist: [String: Any] = [
             "Label": label,
             "ProgramArguments": programArguments,
@@ -326,6 +348,7 @@ final class DaemonInstaller {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
         process.arguments = arguments
+        process.environment = ["PATH": "/usr/bin:/bin"]
         let out = Pipe()
         let err = Pipe()
         process.standardOutput = out
@@ -357,41 +380,91 @@ enum DaemonLaunchctl {
         let pid: Int32?
         let state: String?
         let program: String?
+        let parentPID: Int32?
+        init(pid: Int32?, state: String?, program: String?, parentPID: Int32? = nil) {
+            self.pid = pid; self.state = state; self.program = program; self.parentPID = parentPID
+        }
+    }
+
+    private static func refused() -> DaemonInstallerError {
+        .launchctlFailed(command: "metadata inspection", exitCode: -1, stderr: "job metadata unavailable")
+    }
+
+    /// Parses only the three-column, environment-free `launchctl list` table.
+    /// Never use `print` or `list <label>`: those expose job configuration.
+    static func parseListIfPresent(_ text: String, label: String) throws -> JobSnapshot? {
+        guard !label.isEmpty, label.utf8.allSatisfy({
+            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45, 46, 95].contains($0)
+        }) else { throw refused() }
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: true)
+        guard let header = lines.first,
+              header.split(whereSeparator: { $0.isWhitespace }).map(String.init) == ["PID", "Status", "Label"] else { throw refused() }
+        var found: JobSnapshot?
+        for line in lines.dropFirst() {
+            let columns = line.split(whereSeparator: { $0.isWhitespace })
+            guard columns.count == 3, Int32(columns[1]) != nil else { throw refused() }
+            let pid: Int32?
+            if columns[0] == "-" { pid = nil }
+            else {
+                guard let parsed = Int32(columns[0]), parsed > 1 else { throw refused() }
+                pid = parsed
+            }
+            if columns[2] == label {
+                guard found == nil else { throw refused() }
+                found = JobSnapshot(pid: pid, state: pid == nil ? "not running" : "running", program: nil)
+            }
+        }
+        return found
+    }
+
+    static func parseList(_ text: String, label: String) throws -> JobSnapshot {
+        guard let job = try parseListIfPresent(text, label: label) else { throw refused() }
+        return job
+    }
+
+    static func parseProcessMetadata(_ text: String, pid: Int32) throws -> JobSnapshot {
+        let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fields = line.split(maxSplits: 1, whereSeparator: { $0.isWhitespace })
+        guard fields.count == 2, let parent = Int32(fields[0]), parent > 0 else { throw refused() }
+        let program = fields[1].trimmingCharacters(in: .whitespaces)
+        guard program.hasPrefix("/"), !program.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { throw refused() }
+        return JobSnapshot(pid: pid, state: "running", program: program, parentPID: parent)
+    }
+
+    static func matchesInstalledLaunchdProcess(_ job: JobSnapshot, installedPath: String) -> Bool {
+        (job.pid ?? 0) > 1 && job.parentPID == 1 && job.program == installedPath
+    }
+
+    static func removalConfirmed(jobPresent: Bool, processProbe: Int32, processErrno: Int32) -> Bool {
+        !jobPresent && processProbe == -1 && processErrno == ESRCH
+    }
+
+    static func containsJob(label: String) throws -> Bool {
+        try parseListIfPresent(metadata("/bin/launchctl", ["list"]), label: label) != nil
+    }
+
+    private static func metadata(_ executable: String, _ arguments: [String]) throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+        process.environment = ["PATH": "/usr/bin:/bin"]
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0, let text = String(data: data, encoding: .utf8) else { throw refused() }
+        return text
     }
 
     static func inspect(label: String) throws -> JobSnapshot {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-        process.arguments = ["print", "gui/\(getuid())/\(label)"]
-        let out = Pipe()
-        process.standardOutput = out
-        process.standardError = Pipe()
-        try process.run()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else {
-            throw DaemonInstallerError.launchctlFailed(
-                command: "print", exitCode: process.terminationStatus,
-                stderr: "job not found"
-            )
-        }
-        let text = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        var pid: Int32?
-        var state: String?
-        var program: String?
-        for line in text.split(separator: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("pid ="), let value = Int32(trimmed.split(separator: "=")[1].trimmingCharacters(in: .whitespaces)) {
-                pid = value
-            }
-            if trimmed.hasPrefix("state =") {
-                state = trimmed.split(separator: "=", maxSplits: 1)[1]
-                    .trimmingCharacters(in: .whitespaces)
-            }
-            if trimmed.hasPrefix("program =") {
-                program = trimmed.split(separator: "=", maxSplits: 1)[1]
-                    .trimmingCharacters(in: .whitespaces)
-            }
-        }
-        return JobSnapshot(pid: pid, state: state, program: program)
+        let before = try parseList(metadata("/bin/launchctl", ["list"]), label: label)
+        guard let pid = before.pid else { return before }
+        // Only PPID and executable path; never argv or environment.
+        let process = try parseProcessMetadata(metadata("/bin/ps", ["-p", String(pid), "-o", "ppid=", "-o", "comm="]), pid: pid)
+        let after = try parseList(metadata("/bin/launchctl", ["list"]), label: label)
+        guard after.pid == pid else { throw refused() }
+        return JobSnapshot(pid: pid, state: after.state, program: process.program, parentPID: process.parentPID)
     }
 }

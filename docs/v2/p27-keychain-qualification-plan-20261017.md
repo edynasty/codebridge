@@ -123,9 +123,9 @@ shasum -a 256 "$OWN_INSTALLED_DAEMON"
 ## 9. 真正剩余的本地工程
 
 1. **已完成并验证：** 原四个真实fixtures的安全失败输出、material Clear、写前cleanup、Delete/helper错误传播、owned-ref absence Oracle与纯内存回归；独立源码安全复审无阻断发现。跨崩溃持久账本与所有owned namespace最终empty仍需未来资格harness，不由此测试替代。
-2. signed App acceptance-only 隔离 Installer 入口及最小配置注入（private paths/label、env -i、tunnel=false、安全进程 inspection），复用现有安装事务，生产 shared 路径不变。
-3. §10 test-only typed credentials驱动、目标Daemon实例内布尔Read Oracle、DB reopen、memory namespace/orphan/cleanup子集已验证。真正externalDaemon的编译隔离Oracle、跨进程restart、真实namespace/不同DR helper与crash账本仍缺；不能用保活memory backend冒充进程持久化。
-4. Developer ID、真实Keychain及真实产品安装/服务重启仍须一次合并授权。本轮仅在已有本地工程授权内构建、运行并移除独立随机label的临时memory测试job；这不授权生产Installer/LaunchAgent、真实Keychain或产品制品替换。
+2. §11 现已提供 signed App acceptance-only 隔离 Installer 与最小编译期配置注入（private paths/label、env -i、tunnel=false、安全 inspection），复用现有安装事务，生产 shared 路径不变；执行证据另记。
+3. §10 test-only typed credentials、目标实例布尔 Read Oracle、DB reopen、memory namespace/orphan/cleanup 子集已有验证；§11 新增真正 externalDaemon 编译隔离 Oracle、真实跨进程 restart、不同DR helper 和 durable cleanup ledger，仍须父执行者实际构建/执行，不以源码存在替代系统门证据。
+4. 当前本地授权覆盖独立随机 namespace 的 system harness 工程与安全 memory wiring；只有 Apple Development 时，真实 Keychain 路径必须严格 Developer ID preflight STOP。生产09c39ea、生产 Installer/LaunchAgent/Keychain/items/shared credentials 均不在操作范围。真实系统门受缺少 Developer ID/不同 Team 身份等外部能力阻挡，不能降级签名或伪造持久化证明。
 
 本轮test-only适配已由主执行者运行`go test -race ./internal/daemon -run '^(TestKeychainFixtureCleanupContract|TestFixtureKeychain.*)$' -count=1 -v`，显式清除真实Keychain/Browser/Provider opt-in：纯内存5子例PASS，真实fixtures4个SKIP，package1.769s。独立review只读，无系统资格执行。产品构建不编译`_test.go`，因此原09c39ea候选身份不变；没有新产品构建或真实Keychain证据。此计划已满足当前P20发布准备所需的资格范围裁决，不为关闭独立系统门而向当前产品增加读secret API。
 
@@ -184,4 +184,54 @@ Swift物理路径检查采用`Darwin.realpath`，不是会把`/private/tmp`改�
 4. pipe/transport/error/receipt/cleanup 路径是否可能回显 secret 或稳定 hash；不匹配/错 ref/错 install ID 是否 fail closed 且 Clear？
 5. 是否准确区分 memory namespace 与真实 Keychain ACL、Daemon instance restart 与 OS process restart，cleanup 是否在失败后仍记录并验证 owned refs absence/empty？
 
-**准确剩余 prerequisite / OPEN：** 本地memory/真实signed IPC子集已通过；系统链仍缺§3的acceptance-only Installer plist/env-i/tunnel=false与安全inspector注入，以及§4真正外部daemon制品内的编译隔离、own-DB/marker保护的布尔Oracle/私有signed input接线。这些不是现成环境参数，不得执行生产Installer来“试”。memory backend不能跨真实进程restart，必须在获准Developer ID和run-owned Keychain合同后才取得真实持久化/no-prompt/不同DR/cleanup证据；不新增文件落secret的假持久化backend。新增本地资格制品与生产09c39ea严格分开。
+**§10 当时的剩余 prerequisite / OPEN（源码接线现已由§11补齐）：** 本地memory/真实signed IPC子集已通过；external Installer/编译隔离Oracle此前尚缺，现有独立 system harness 提供源码实现，但构建、Apple Development wiring、严格 Developer ID preflight 与真实系统资格仍须分别记录执行证据。memory backend不能跨真实进程restart；获准Developer ID与run-owned Keychain合同后才能取得真实持久化/no-prompt/不同DR/cleanup证据，不新增文件落secret的假持久化backend。新增资格制品与生产09c39ea严格分开。
+
+## 11. 独立 external-system harness
+
+`deploy/p27/build-system-qualification.sh` 只在新 `/private/tmp/cbp27-system-build.*` 构建并签名 acceptance-only App bundle 与 `cmd/p27qualification`。Go 必须显式 `-tags p27qualification`；Swift 必须显式 `-D P27_SYSTEM_QUALIFICATION`。普通产品构建不含 `p27.qualify`、Swift transport 或 Installer qualification override。未改生产候选或 shared Installer 的默认路径。
+
+`P27SystemQualificationDriver.swift` 复用同一 `DaemonInstaller.install()` transaction：新 A/B private support/DB、随机 job label、run-owned plist、payload staging/signature check/atomic swap/bootstrap/readiness/rollback；重启再次调用同一事务，核对实际新 PID。LaunchAgent 经 env -i 只获显式 PATH/Team/App identifier，固定 tunnel=false。Inspector 仅执行无 label 参数的 `launchctl list` 三列 metadata 表，精确匹配 label 且严格拒绝畸形/重复行；运行中 PID 通过 `ps -p PID -o comm=` 取 executable path，再次 list 核对 PID 未改变。**不执行或读取 raw launchctl print，也不执行 `list <label>` 字典**，不接触 argv/environment；对外仍只返回 PID/state/program。`DaemonLaunchctlTests` 覆盖 exact-label、stopped、missing/duplicate/malformed/invalid-label 拒绝。签名 App self-child 的材料与请求只走 private stdin/stdout pipes，child 通过真实双向 HostIPC peer trust 和目标 PID 检查调用编译隔离布尔 oracle；无通用 secret read API。
+
+每个 qualification 调用还要求安全 metadata 的 executable path 与该 slot 实际 installed daemon 路径精确相等、PPID=1；`ps` 只读取 `ppid=`/`comm=`，不读取 argv/environment。纯 helper 回归覆盖 wrong path/wrong parent/multiline metadata 拒绝，以及 job absence 不能替代 PID exit、EPERM 不能冒充 ESRCH。
+
+Driver stderr 增加固定 closed-enum `phase=<stage> receipt=begin|received|refused`，区分 initial A/B install、各 slot/action/revision、helper、restart 与 teardown。`received` 只表示经过 PID/run/backend 检查的 bounded private receipt 已收到，不代替调用方的 matched/revision/absence 断言；失败的最后 stage 指明需排查的资格操作。字段不来自动态错误、请求、材料或 backend 输出；child stderr 仍不转发。
+
+当实际 mutation 已发生却没有 private receipt 时，oracle 额外用 closed-enum 标记 input/connect/peer/health/call/result/write/written 子阶段。parent 只为该 self-child 私有捕获 stderr，要求小于4096 bytes、UTF-8、每行精确匹配编译期 enum phase/receipt 或固定 refusal 文本；重新从 enum 构造 `child_phase=...` 输出，绝不转发捕获行或任意错误。parent 另标记 childSucceeded/decoded，以区分 child 退出、receipt decode 与 run/backend 后置检查；仍不打印 response payload 或材料。
+
+精确父执行者命令（本节不构成 PASS 证据）：
+
+```sh
+/usr/bin/env -i HOME="$HOME" TMPDIR=/private/tmp PATH="$APPROVED_BUILD_PATH" \
+  /bin/bash deploy/p27/build-system-qualification.sh \
+  --sign-identity "$APPROVED_LOCAL_IDENTITY" --team-id "$APPROVED_TEAM"
+
+# OWN_APP 必须是上条命令新输出的 P27Qualification.app，不得指向产品候选。
+# 现有 Apple Development 应在任何 DB/Keychain 创建前固定 STOP，退出78。
+/bin/bash deploy/p27/run-system-qualification.sh "$OWN_APP" --preflight keychain
+
+# 仅 memory 的真实外部进程/安装接线；不会调用真实 Keychain。
+/bin/bash deploy/p27/run-system-qualification.sh "$OWN_APP" --run memory
+
+# 仅在实际 Developer ID Application、隔离 namespace 合同与本地系统授权齐备时：
+/bin/bash deploy/p27/run-system-qualification.sh "$OWN_APP" --run keychain
+```
+
+memory 路径执行 create/read-equality/update/read-equality、A/B install namespace isolation、delete，然后写 orphan 并真实进程 restart，检查 orphan absence 与同 install ID；**不保存 memory material，不声称 secret persistence**。keychain 路径在新 PID 下 read-equality v2 → update v3/revision3 → read-equality v3 → delete v3 → 再次 restart/not-found。两条路径最后验证各自 registered namespace empty 与 ledger CLOSED，再严格 bootout 精确 owned label，并在限时内通过有效 metadata table 确认 job absent、`kill(oldPID,0)` 仅以 ESRCH 确认旧进程退出；所有 job 均满足后才移除 owned root/binaries/plists/DB。任何失败保留 run-owned root/DB/ledger/binary，defer 只 best-effort bootout 自己的 job 并固定输出 cleanup_pending，绝不在 defer 偷删证据，也不使用忽略 bootout 错误的 uninstall 来宣称成功。
+
+`--preflight keychain` 和 `--run keychain` 在创建 run-owned data 之前验证刚构建 App/Daemon 实际 Developer ID Application authority、Team、identifier、strict signature；仅 Apple Development 一律 STOP，不能设置 marker 来绕过。Daemon 自身还在 DB/vault startup 前独立验证 gate。真实 Keychain no-prompt、不同 DR/不同 Team refusal、fresh same-DR control、后续符号化资格证据仍须实际执行相应系统门；memory PASS 或构建成功都不能替代。环境清理不是 TCC/responsible-process 隔离，readiness 保留 `computer_tcc.safe=true`，若当前 Agent 上下文被拒绝则 STOP，并使用经批准的独立临时 job 上下文，而非关闭 guard。
+
+不同 DR helper 由同一 acceptance Go 源新副本独立签为 `com.codebridge.p27.identity-helper`。driver 在任何系统数据创建前验证其 Developer ID/Team/identifier，并测量 owner/helper 的实际 designated requirement，要求不同；对 A 的 ready item，先运行 helper 自己 namespace 的 create/read 随机材料正对照（exit0），再要求读取 A 只以 exit2 的明确 interaction/auth denial 通过，exit3 not-found 是 INCONCLUSIVE、不能当拒绝证据。最后 helper 自己清理并验证 namespace empty/ledger CLOSED。其参数只有 run-owned data/ref/action，无材料；失败保留 helper-ledger。不同 Team 签名能力仍是单独外部门，不能用同 Team 不同 identifier 冒充。
+
+
+父执行者可独立运行无真实 Keychain 的 tagged gate test（本节没有运行声明）：
+
+```sh
+/usr/bin/env -i HOME="$HOME" TMPDIR=/private/tmp PATH="$APPROVED_BUILD_PATH" \
+  go test -tags p27qualification ./internal/daemon \
+  -run '^TestP27ExternalQualificationGate$' -count=1 -v
+```
+
+该测试覆盖 pre-DB gate、marker permissions、symlink refusal 与 memory 非持久化/保密合同。external ledger 登记 namespace 与非敏感 owned_refs，create 在 KeychainWrite 前先持久化 staged metadata/ref；orphan/helper 使用写前登记的确定性 run-owned ref。账本使用唯一0600临时文件、file/dir fsync 与 atomic rename，崩溃遗留 temp 不应阻止下一次启动。helper cleanup 可在 owner metadata 删除后执行，但必须保留原 owner DB/ledger 与原 helper 签名身份；不能重建另一 namespace 后将其 empty 冒充原 namespace 清理成功。
+
+已执行（2026-10-17，Apple Development，不是 Developer ID）：`--preflight keychain` 在创建任何数据前 STOP，退出 78。独立 launchd 上下文中的 `--run memory` PASS：`process_restart=true persistence_proof=false cleanup=closed`；成功 root 已移除，失败现场按合同保留。创建/更新曾被一个空的 `*browserError` 赋给已有 `error` 接口而误拒绝，现保留具体指针。真实 Keychain、no-prompt、不同 Team 仍 OPEN。生产 Daemon PID 30914、原 B 与 role off 未变。
+

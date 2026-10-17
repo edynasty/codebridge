@@ -209,7 +209,14 @@ func (d *Daemon) browserDelegateLive(lease *browserDelegateLease) bool {
 		return false
 	}
 	run, err := d.cfg.Agents.Get(lease.run.ID)
-	if err != nil || run.Terminal || !run.CancelRequestedAt.IsZero() || run.Status != "running" || run.SessionID != lease.run.SessionID || run.ProjectID != lease.run.ProjectID {
+	if err != nil || run.Terminal || run.Status != "running" || run.SessionID != lease.run.SessionID || run.ProjectID != lease.run.ProjectID {
+		return false
+	}
+	if !run.CancelRequestedAt.IsZero() {
+		// Session archive can persist cancellation without a Manager call on
+		// this stack. Latch/notify the Run-owned observer; never wait for cleanup
+		// from a counted callback, which would wait for itself to return.
+		d.invalidateDelegate(lease)
 		return false
 	}
 	if !d.delegateAuthorityLive(run.SessionID, run.ProjectID, lease.descriptor) || !d.browserDelegateScopeLive(run.SessionID, run.ProjectID, lease.scope) {

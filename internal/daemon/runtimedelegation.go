@@ -32,6 +32,32 @@ type delegateRevokeInput struct {
 	RunID   string `json:"run_id"`
 	GrantID string `json:"grant_id"`
 }
+type browseGrantsInput struct {
+	After string `json:"after"`
+}
+type browseGrantRevokeInput struct {
+	Target         runtime.BrowseGrantTarget `json:"target"`
+	AffectedRunIDs []string                  `json:"affected_run_ids"`
+}
+
+func (d *Daemon) browseGrantsStatus(in browseGrantsInput) (runtime.BrowseGrantsPage, error) {
+	store, ok := d.cfg.Store.(*runtimeStoreAdapter)
+	if !ok {
+		return runtime.BrowseGrantsPage{}, errors.New("unavailable: delegate_control_unwired")
+	}
+	return store.store.BrowseGrantsStatus(in.After, time.Now())
+}
+
+func (d *Daemon) revokeBrowseGrant(in browseGrantRevokeInput) (runtime.DelegateRevokeResult, error) {
+	store, ok := d.cfg.Store.(*runtimeStoreAdapter)
+	if !ok || d.cfg.Agents == nil {
+		return runtime.DelegateRevokeResult{}, errors.New("unavailable: delegate_control_unwired")
+	}
+	return d.revokeBrowserAuthority(in.Target.GrantID, func() (runtime.DelegateRevokeResult, error) {
+		return store.store.RevokeBrowseGrant(in.Target, in.AffectedRunIDs, time.Now())
+	})
+}
+
 type delegateControlResult struct {
 	RunID           string `json:"run_id"`
 	Status          string `json:"status"`
@@ -120,6 +146,20 @@ func (d *Daemon) revokeDelegateGrant(in delegateRevokeInput) (runtime.DelegateRe
 	if !validRuntimeID(in.RunID, "run_") || in.GrantID == "" || len(in.GrantID) > 256 {
 		return out, errors.New("invalid_state: delegate_target_invalid")
 	}
+	return d.revokeBrowserAuthority(in.GrantID, func() (runtime.DelegateRevokeResult, error) {
+		return store.store.RevokeDelegateGrant(in.RunID, in.GrantID, time.Now())
+	})
+}
+
+func (d *Daemon) revokeBrowserAuthority(grantID string, commit func() (runtime.DelegateRevokeResult, error)) (runtime.DelegateRevokeResult, error) {
+	var out runtime.DelegateRevokeResult
+	if grantID == "" || len(grantID) > 256 {
+		return out, errors.New("invalid_state: delegate_target_invalid")
+	}
+	store, ok := d.cfg.Store.(*runtimeStoreAdapter)
+	if !ok || d.cfg.Agents == nil {
+		return out, errors.New("unavailable: delegate_control_unwired")
+	}
 	d.agentAdmission.Lock()
 	runs, err := store.store.ActiveRuns()
 	if err != nil {
@@ -136,7 +176,7 @@ func (d *Daemon) revokeDelegateGrant(in delegateRevokeInput) (runtime.DelegateRe
 			continue
 		}
 		for _, grant := range authority.Grants {
-			if grant.ID == in.GrantID {
+			if grant.ID == grantID {
 				browserIDs[authority.BrowserSessionID] = true
 			}
 		}
@@ -158,7 +198,7 @@ func (d *Daemon) revokeDelegateGrant(in delegateRevokeInput) (runtime.DelegateRe
 	for _, open := range opens {
 		open.opMu.Lock()
 	}
-	out, err = store.store.RevokeDelegateGrant(in.RunID, in.GrantID, time.Now())
+	out, err = commit()
 	for i := len(opens) - 1; i >= 0; i-- {
 		opens[i].opMu.Unlock()
 	}

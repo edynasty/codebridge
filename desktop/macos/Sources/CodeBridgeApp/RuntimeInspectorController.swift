@@ -28,6 +28,9 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
     private var rendering = false
     private var renderedListRevision = -1
     private var renderedDetailRevision = -1
+    private var browseGrantsController: RuntimeBrowseGrantsController?
+    private let browseGrantsAvailable: Bool
+    let browseGrantsButton = NSButton(title: "Manage Browse Grants…", target: nil, action: nil)
 
     let sessionField = NSTextField(string: "")
     let filterButton = NSButton(title: "Apply session", target: nil, action: nil)
@@ -54,6 +57,7 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
          worker: DispatchQueue = DispatchQueue(label: "com.codebridge.runtime.inspector", qos: .userInitiated, attributes: .concurrent)) {
         let isolated = fetchRuns != nil || fetchInspect != nil || fetchHistory != nil || fetchModelPolicy != nil
             || cancelRun != nil || revokeGrant != nil || confirmRevoke != nil
+        self.browseGrantsAvailable = !isolated
         self.fetchRuns = fetchRuns ?? (isolated
             ? { _, _ in throw RuntimeReadError.failed("No Runs reader injected in isolated inspector.") }
             : { try RuntimeReadClient().runs(sessionID: $0, before: $1) })
@@ -121,6 +125,9 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
         filters.orientation = .horizontal; filters.spacing = 8
         sessionField.widthAnchor.constraint(greaterThanOrEqualToConstant: 250).isActive = true
         root.addArrangedSubview(filters)
+        configure(browseGrantsButton, action: #selector(manageBrowseGrants), id: "runtime.browseGrants")
+        browseGrantsButton.isEnabled = browseGrantsAvailable
+        root.addArrangedSubview(browseGrantsButton)
         listStatus.setAccessibilityIdentifier("runtime.listStatus")
         root.addArrangedSubview(listStatus)
 
@@ -204,6 +211,12 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
         button.target = self; button.action = action
         button.bezelStyle = .rounded
         button.setAccessibilityIdentifier(id)
+    }
+
+    @objc func manageBrowseGrants() {
+        guard browseGrantsAvailable else { return }
+        if browseGrantsController == nil { browseGrantsController = RuntimeBrowseGrantsController() }
+        browseGrantsController?.present()
     }
 
     @objc func applySession() {
@@ -599,5 +612,162 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
         values.map { name, value in
             name + ": " + (value.flatMap { $0.isEmpty ? nil : $0 }.map(literal) ?? "Not recorded")
         }.joined(separator: "\n")
+    }
+}
+
+/// Exact non-Once browse retirement is independent of Run selection and role
+/// enablement. A failed first admission must not require a fabricated Run pin.
+final class RuntimeBrowseGrantsController: NSWindowController {
+    typealias Fetch = (String?) throws -> RuntimeBrowseGrantsPage
+    typealias Revoke = (RuntimeBrowseGrantStatus) throws -> RuntimeDelegateRevokeResult
+    private let fetch: Fetch
+    private let revoke: Revoke
+    private let confirm: ((RuntimeBrowseGrantStatus) -> Bool)?
+    private let worker: DispatchQueue
+    private var cursor: String?
+    private var generation = 0
+    private(set) var page: RuntimeBrowseGrantsPage?
+    private(set) var busy = false
+    private(set) var stale = true
+    let selection = NSPopUpButton()
+    let refreshButton = NSButton(title: "Refresh Browse Grants", target: nil, action: nil)
+    let nextButton = NSButton(title: "Next Page", target: nil, action: nil)
+    let firstButton = NSButton(title: "First Page", target: nil, action: nil)
+    let revokeButton = NSButton(title: "Revoke Exact Browse Grant…", target: nil, action: nil)
+    let status = NSTextField(wrappingLabelWithString: "Not loaded. No permissions are granted here.")
+    let details = NSTextView()
+
+    init(fetch: Fetch? = nil, revoke: Revoke? = nil,
+         confirm: ((RuntimeBrowseGrantStatus) -> Bool)? = nil,
+         worker: DispatchQueue = DispatchQueue(label: "com.codebridge.runtime.browse-grants")) {
+        let isolated = fetch != nil || revoke != nil || confirm != nil
+        self.fetch = fetch ?? (isolated ? { _ in throw RuntimeReadError.failed("No isolated grant reader.") }
+            : { try RuntimeDelegateClient().browseGrants(after: $0) })
+        self.revoke = revoke ?? (isolated ? { _ in throw RuntimeReadError.failed("No isolated retirement action.") }
+            : { try RuntimeDelegateClient().revokeBrowseGrant($0) })
+        self.confirm = confirm
+        self.worker = worker
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 680),
+            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.title = "CodeBridge — Exact Browse Grants"
+        window.isReleasedWhenClosed = false
+        super.init(window: window)
+        let root = NSStackView()
+        root.orientation = .vertical; root.alignment = .leading; root.spacing = 10
+        root.translatesAutoresizingMaskIntoConstraints = false
+        window.contentView?.addSubview(root)
+        if let content = window.contentView {
+            NSLayoutConstraint.activate([root.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 14),
+                root.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
+                root.topAnchor.constraint(equalTo: content.topAnchor, constant: 14),
+                root.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14)])
+        }
+        let disclosure = NSTextField(wrappingLabelWithString: "Signed same-user operator management of exact non-Once browser.browse grants only. Includes closed/archived Sessions and expired/revoked grants. Not a general permission manager. Role may remain disabled. Manual refresh; bounded pages of at most 100 candidates.")
+        root.addArrangedSubview(disclosure)
+        let actions = NSStackView(views: [refreshButton, firstButton, nextButton, revokeButton])
+        actions.spacing = 8
+        for (button, action) in [(refreshButton, #selector(refresh)), (firstButton, #selector(firstPage)),
+                                 (nextButton, #selector(nextPage)), (revokeButton, #selector(retire))] {
+            button.target = self; button.action = action; button.bezelStyle = .rounded
+        }
+        root.addArrangedSubview(actions)
+        selection.target = self; selection.action = #selector(selected)
+        selection.setAccessibilityIdentifier("runtime.browseGrants.selection")
+        root.addArrangedSubview(selection)
+        status.setAccessibilityIdentifier("runtime.browseGrants.status")
+        root.addArrangedSubview(status)
+        details.isEditable = false; details.isSelectable = true; details.isRichText = false
+        details.isAutomaticLinkDetectionEnabled = false; details.isAutomaticDataDetectionEnabled = false
+        details.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true; scroll.documentView = details
+        root.addArrangedSubview(scroll)
+        for view in [disclosure, selection, status, scroll] { view.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true }
+        scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 450).isActive = true
+        render()
+    }
+
+    required init?(coder: NSCoder) { fatalError("Exact browse manager requires readers") }
+    func present() { showWindow(nil); if page == nil && !busy { refresh() } }
+    @objc func firstPage() { guard !busy else { return }; cursor = nil; refresh() }
+    @objc func nextPage() { guard !busy, let page, page.has_more else { return }; cursor = page.next_after; refresh() }
+    @objc func refresh() {
+        guard !busy else { return }
+        busy = true; stale = true; generation += 1
+        let ticket = generation, cursor = cursor, fetch = fetch
+        status.stringValue = "Loading; previous scope is not actionable."
+        render()
+        worker.async { [weak self] in
+            let result = Result { let value = try fetch(cursor); try value.validate(after: cursor); return value }
+            DispatchQueue.main.async {
+                guard let self, self.generation == ticket else { return }
+                self.busy = false
+                switch result {
+                case .success(let value):
+                    self.page = value; self.stale = false
+                    self.selection.removeAllItems()
+                    self.selection.addItems(withTitles: value.grants.map { ApprovalDisplay.literal($0.target.grant_id + " — " + $0.state + " / " + $0.session_status) })
+                    self.status.stringValue = "\(value.grants.count) exact grants; \(value.unsupported_count) unsupported browse authorities on this page. "
+                        + (value.unsupported_count > 0 ? "STOP activation: map unsupported authority to its own authorized retirement path. " : "")
+                        + (value.has_more ? "More candidates: Next Page. All pages must be reviewed." : "End of this paged snapshot; not a global readiness verdict.")
+                case .failure:
+                    self.page = nil; self.selection.removeAllItems()
+                    self.status.stringValue = "Unknown: signed status unavailable, refused or incompatible. No retirement confirmed."
+                }
+                self.render()
+            }
+        }
+    }
+    @objc func selected() { render() }
+    private var selectedGrant: RuntimeBrowseGrantStatus? {
+        guard let page, page.grants.indices.contains(selection.indexOfSelectedItem) else { return nil }
+        return page.grants[selection.indexOfSelectedItem]
+    }
+    private func render() {
+        refreshButton.isEnabled = !busy; firstButton.isEnabled = !busy
+        nextButton.isEnabled = !busy && !stale && page?.has_more == true
+        selection.isEnabled = !busy && !stale
+        revokeButton.isEnabled = !busy && !stale && selectedGrant.map { !$0.affected_runs_truncated } == true
+        details.string = selectedGrant?.confirmation ?? "No exact authority selected. Legacy/unrelated grants are not managed by this surface."
+    }
+    @objc func retire() {
+        guard !busy, !stale, let original = selectedGrant, !original.affected_runs_truncated else { return }
+        let accepted: Bool
+        if let confirm { accepted = confirm(original) }
+        else {
+            let alert = NSAlert(); alert.messageText = "Permanently revoke this exact browse grant?"
+            alert.informativeText = original.confirmation
+            alert.addButton(withTitle: "Revoke Exact Grant"); alert.addButton(withTitle: "Cancel")
+            accepted = alert.runModal() == .alertFirstButtonReturn
+        }
+        guard accepted else { return }
+        busy = true; stale = true; generation += 1
+        let ticket = generation, cursor = cursor, fetch = fetch, revoke = revoke
+        status.stringValue = "Revalidating exact identity and complete impact; no new dispatch is authorized."
+        render()
+        worker.async { [weak self] in
+            let result = Result {
+                let fresh = try fetch(cursor); try fresh.validate(after: cursor)
+                guard let current = fresh.grants.first(where: { $0.target.grant_id == original.target.grant_id }),
+                      current == original, !current.affected_runs_truncated else {
+                    throw RuntimeReadError.failed("Authority or impact changed. Refresh and confirm again.")
+                }
+                let value = try revoke(current); try value.validate(grantID: original.target.grant_id)
+                return value
+            }
+            DispatchQueue.main.async {
+                guard let self, self.generation == ticket else { return }
+                self.busy = false
+                self.page = nil; self.selection.removeAllItems()
+                switch result {
+                case .success(let value):
+                    self.status.stringValue = value.cleanup_complete ? "Exact grant durably revoked; affected delegated Runs drained. Refresh for current state."
+                        : "Exact revoke recorded; cleanup UNKNOWN. Keep admission closed; refresh before any further action."
+                case .failure:
+                    self.status.stringValue = "Retirement UNKNOWN or stale/refused. No success assumed. Refresh and confirm scope again; never retry execution."
+                }
+                self.render()
+            }
+        }
     }
 }

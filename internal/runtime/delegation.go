@@ -147,22 +147,30 @@ func delegateTime(t time.Time, optional bool) bool {
 	return t.Year() >= 1 && t.Year() <= 9999 && t.UnixMilli() > 0 && offset == 0 && t.Nanosecond()%int(time.Millisecond) == 0
 }
 
+func validateBrowseBinding(profileID, site string) error {
+	if len(profileID) != 36 || !strings.HasPrefix(profileID, "bpr_") || strings.Trim(profileID[4:], "0123456789abcdef") != "" {
+		return delegateDenied("invalid_binding")
+	}
+	u, err := url.Parse(site)
+	if err != nil || len(site) > 512 || u == nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" || u.Hostname() == "" || strings.ToLower(u.Hostname()) != u.Hostname() || site != u.Scheme+"://"+u.Host {
+		return delegateDenied("invalid_site")
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil || port < 1 || port > 65535 || strconv.Itoa(port) != u.Port() || u.Host != net.JoinHostPort(u.Hostname(), u.Port()) || !delegateText(site, 512) {
+		return delegateDenied("invalid_site")
+	}
+	return nil
+}
+
 func validateDelegateAuthority(a DelegateAuthority) error {
 	if a.V != 2 {
 		return delegateDenied("unsupported_descriptor")
 	}
-	if !delegateID(a.BrowserSessionID, "bws_") || len(a.ProfileID) != 36 || !strings.HasPrefix(a.ProfileID, "bpr_") || strings.Trim(a.ProfileID[4:], "0123456789abcdef") != "" {
+	if !delegateID(a.BrowserSessionID, "bws_") {
 		return delegateDenied("invalid_binding")
 	}
-	// The daemon derives PSL BrowserSite semantics. Core validates the frozen
-	// canonical serialization and exact selector/profile/site agreement.
-	u, err := url.Parse(a.Site)
-	if err != nil || len(a.Site) > 512 || u == nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" || u.Hostname() == "" || strings.ToLower(u.Hostname()) != u.Hostname() || a.Site != u.Scheme+"://"+u.Host {
-		return delegateDenied("invalid_site")
-	}
-	port, err := strconv.Atoi(u.Port())
-	if err != nil || port < 1 || port > 65535 || strconv.Itoa(port) != u.Port() || u.Host != net.JoinHostPort(u.Hostname(), u.Port()) || !delegateText(a.Site, 512) {
-		return delegateDenied("invalid_site")
+	if err := validateBrowseBinding(a.ProfileID, a.Site); err != nil {
+		return err
 	}
 	if a.Selector != delegateBrowseSelector(a.ProfileID, a.Site) || !delegateText(a.Provider, 128) || !delegateText(a.Model, 256) || !delegateText(a.Thinking, 64) || len(a.BindingRevision) != 64 || strings.Trim(a.BindingRevision, "0123456789abcdef") != "" {
 		return delegateDenied("invalid_binding")
@@ -512,39 +520,49 @@ func (s *Store) RevokeDelegateGrant(runID, grantID string, at time.Time) (Delega
 		if !delegateGrantMatches(*g, *pin) || (g.Scope == ScopeSession && g.SessionID != r.SessionID) || (g.Scope == ScopeProject && g.ProjectID != r.ProjectID) {
 			return delegateDenied("grant_binding_mismatch")
 		}
-		ids, _, err := delegateAffectedRuns(t.tx, grantID, 0)
-		if err != nil {
-			return err
-		}
-		if g.RevokedAt.IsZero() {
-			if _, err := t.tx.Exec(`UPDATE grants SET revoked_at=? WHERE id=? AND revoked_at=0`, ms(at), grantID); err != nil {
-				return err
-			}
-			payload, _ := json.Marshal(struct {
-				GrantID string `json:"grant_id"`
-				Actor   string `json:"actor"`
-				Reason  string `json:"reason"`
-			}{grantID, "local_ui", "delegate_revoke"})
-			if _, err := t.AppendEvent(Event{Stream: StreamRun(r.ID), At: at, SessionID: r.SessionID, ProjectID: r.ProjectID, Source: SourcePolicy, Kind: "policy.grant.revoked", Payload: string(payload)}); err != nil {
-				return err
-			}
-		}
-		for _, id := range ids {
-			affected, err := t.GetRun(id)
-			if err != nil {
-				return err
-			}
-			if err := requestRunCancel(t, affected, at, `{"actor":"local_ui","reason":"delegate_revoke"}`); err != nil {
-				return err
-			}
-		}
-		out.Revoked, out.AffectedRunIDs = true, ids
-		return nil
+		return revokeBrowseGrant(t, *g, StreamRun(r.ID), r.SessionID, r.ProjectID, "local_ui", "delegate_revoke", at, &out)
 	})
 	if err != nil {
 		return DelegateRevokeResult{}, err
 	}
 	return out, nil
+}
+
+// Both management surfaces share this transaction: no cancellation or revoke
+// event can commit without the exact grant tombstone, including queued Runs.
+func revokeBrowseGrant(t *Tx, g Grant, stream, sessionID, projectID, actor, reason string, at time.Time, out *DelegateRevokeResult) error {
+	ids, _, err := delegateAffectedRuns(t.tx, g.ID, 0)
+	if err != nil {
+		return err
+	}
+	if g.RevokedAt.IsZero() {
+		if _, err := t.tx.Exec(`UPDATE grants SET revoked_at=? WHERE id=? AND revoked_at=0`, ms(at), g.ID); err != nil {
+			return err
+		}
+		payload, _ := json.Marshal(struct {
+			GrantID string `json:"grant_id"`
+			Actor   string `json:"actor"`
+			Reason  string `json:"reason"`
+		}{g.ID, actor, reason})
+		if _, err := t.AppendEvent(Event{Stream: stream, At: at, SessionID: sessionID, ProjectID: projectID, Source: SourcePolicy, Kind: "policy.grant.revoked", Payload: string(payload)}); err != nil {
+			return err
+		}
+	}
+	cancelPayload, _ := json.Marshal(struct {
+		Actor  string `json:"actor"`
+		Reason string `json:"reason"`
+	}{actor, reason})
+	for _, id := range ids {
+		affected, err := t.GetRun(id)
+		if err != nil {
+			return err
+		}
+		if err := requestRunCancel(t, affected, at, string(cancelPayload)); err != nil {
+			return err
+		}
+	}
+	out.Revoked, out.AffectedRunIDs = true, ids
+	return nil
 }
 
 func checkDelegateRunAdmission(t *Tx, r Run, at time.Time) error {

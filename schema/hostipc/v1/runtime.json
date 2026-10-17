@@ -48,7 +48,7 @@
       "type": "object",
       "required": ["command"],
       "properties": {
-        "command": { "type": "string", "enum": ["ping", "status", "project_register", "session_open", "import_v1", "approval_status", "approval_revoke", "runs_list", "run_inspect", "run_history", "completion_events", "model_policy_status", "run_cancel", "browser_delegate_revoke"] },
+        "command": { "type": "string", "enum": ["ping", "status", "project_register", "session_open", "import_v1", "approval_status", "approval_revoke", "runs_list", "run_inspect", "run_history", "completion_events", "model_policy_status", "run_cancel", "browser_delegate_revoke", "browser_grants_status", "browser_grant_revoke"] },
         "args": { "type": "object" }
       }
     },
@@ -62,6 +62,50 @@
       "properties": {
         "run_id": { "type": "string", "pattern": "^run_[A-Za-z0-9_-]+$", "maxLength": 256 },
         "grant_id": { "type": "string", "minLength": 1, "maxLength": 256 }
+      }
+    },
+    "browseGrantsArgs": {
+      "type": "object", "additionalProperties": false,
+      "properties": { "after": { "type": "string", "maxLength": 256 } }
+    },
+    "browseGrantTarget": {
+      "type": "object", "additionalProperties": false,
+      "required": ["grant_id", "session_id", "project_id", "profile_id", "site", "scope", "channel", "created_at", "expires_at"],
+      "properties": {
+        "grant_id": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "session_id": { "type": "string", "pattern": "^ses_[A-Za-z0-9_-]+$", "maxLength": 256 },
+        "project_id": { "type": "string", "pattern": "^prj_[A-Za-z0-9_-]+$", "maxLength": 256 },
+        "profile_id": { "type": "string", "pattern": "^bpr_[0-9a-f]{32}$" },
+        "site": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "scope": { "enum": ["session", "project", "always"] },
+        "channel": { "enum": ["local_ui", "remote_human"] },
+        "created_at": { "type": "string", "format": "date-time" },
+        "expires_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "browseGrantRevokeArgs": {
+      "type": "object", "additionalProperties": false, "required": ["target", "affected_run_ids"],
+      "properties": {
+        "target": { "$ref": "#/$defs/browseGrantTarget" },
+        "affected_run_ids": { "type": "array", "maxItems": 100, "uniqueItems": true, "items": { "type": "string", "maxLength": 256 } }
+      }
+    },
+    "browseGrantsDetail": {
+      "type": "object", "additionalProperties": false, "required": ["grants", "next_after", "has_more", "unsupported_count"],
+      "properties": {
+        "next_after": { "type": "string", "maxLength": 256 }, "has_more": { "type": "boolean" },
+        "unsupported_count": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "grants": { "type": "array", "maxItems": 100, "items": {
+          "type": "object", "additionalProperties": false,
+          "required": ["target", "session_status", "state", "revoked_at", "affected_run_ids", "affected_run_count", "affected_runs_truncated"],
+          "properties": {
+            "target": { "$ref": "#/$defs/browseGrantTarget" },
+            "session_status": { "enum": ["open", "closed", "archived"] }, "state": { "enum": ["active", "expired", "revoked"] },
+            "revoked_at": { "type": "string", "format": "date-time" },
+            "affected_run_ids": { "type": "array", "maxItems": 100, "uniqueItems": true, "items": { "type": "string", "maxLength": 256 } },
+            "affected_run_count": { "type": "integer", "minimum": 0 }, "affected_runs_truncated": { "type": "boolean" }
+          }
+        } }
       }
     },
     "modelPolicyStatusDetail": {

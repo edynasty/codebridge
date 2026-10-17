@@ -152,6 +152,7 @@ type runtimeEventsResult struct {
 // part of the frozen contract but not implemented in Phase 0 stay unregistered
 // and answer unsupported.
 func (d *Daemon) registerHostServices(s *hostipc.Server) {
+	registerP27Qualification(d, s)
 	s.Handle(hostipc.MethodHealth, d.handleHostHealth)
 	s.Handle(hostipc.MethodNativeHostSmoke, d.handleNativeHostSmoke)
 	if d.ProbeEnabled() {

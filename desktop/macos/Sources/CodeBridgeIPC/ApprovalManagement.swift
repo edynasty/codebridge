@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 
 /// Startup selection is resolved before any host component is constructed.
 public enum AppLaunchMode: Equatable, Sendable {
@@ -89,12 +90,28 @@ public struct ManagedApproval: Codable, Equatable, Sendable {
     public var project_id: String?
     public var run_id: String?
 
-    public func canDecide(at now: Date, allow: Bool) -> Bool {
+    public func canDecide(at now: Date, allow: Bool, scope: ApprovalScope = .once) -> Bool {
         guard !approval_id.isEmpty, !session_id.isEmpty, !verb.isEmpty,
               ["local_ui", "remote_human"].contains(request_channel),
               !session_caller_class.isEmpty,
               let deadline = ApprovalDisplay.date(expires_at), now < deadline else { return false }
-        return !allow || allowed_scopes.contains("once")
+        guard allow else { return true }
+        if scope == .once { return allowed_scopes.contains("once") }
+        guard scope == .session, verb == "browser.browse", allowed_scopes.contains("session"),
+              let project_id, !project_id.isEmpty,
+              let data = selector.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              Set(object.keys) == Set(["v", "profile_id", "site"]),
+              let version = object["v"] as? NSNumber, CFGetTypeID(version) != CFBooleanGetTypeID(), version == 1,
+              let profile = object["profile_id"] as? String, profile.hasPrefix("bpr_"), profile.utf8.count == 36,
+              profile.dropFirst(4).utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+              let site = object["site"] as? String, !site.contains("*"),
+              let url = URLComponents(string: site), let host = url.host, !host.isEmpty,
+              let scheme = url.scheme, ["http", "https"].contains(scheme), let port = url.port,
+              (1...65535).contains(port), host == host.lowercased(),
+              site == "\(scheme)://\(host):\(port)", url.user == nil, url.password == nil,
+              url.path.isEmpty, url.query == nil, url.fragment == nil else { return false }
+        return true
     }
 
     public func context(now: Date) -> String {
@@ -108,6 +125,9 @@ public struct ManagedApproval: Codable, Equatable, Sendable {
             + "\nPending deadline: " + ApprovalDisplay.deadline(expires_at, now: now)
             + "\nAllowed scopes: " + allowed_scopes.map(ApprovalDisplay.literal).joined(separator: ", ")
             + "\nOnce permits one admission attempt within 5 minutes of approval. It does not automatically execute anything. Failed startup does not refund admission."
+            + (canDecide(at: now, allow: true, scope: .session)
+                ? "\nSession browse permits repeated access to this exact profile/site while the Session remains open, for at most the server's one-hour grant lifetime. It does not execute or approve agent.start. Revoke it from Browser Grants even if no Run starts."
+                : "")
     }
 }
 

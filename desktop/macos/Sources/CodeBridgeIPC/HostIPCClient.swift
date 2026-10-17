@@ -492,6 +492,13 @@ public final class HostIPCClient {
         return try value.decoded(as: CredentialListResult.self)
     }
 
+#if P27_SYSTEM_QUALIFICATION
+    /// Only compiled into fresh qualification artifacts, never the product IPC API.
+    public func p27Qualify(_ input: JSONValue) throws -> JSONValue {
+        try call(method: "p27.qualify", params: input, timeout: configuration.timeout)
+    }
+#endif
+
     /// Reads the next inbound JSON frame, or reports peer EOF through the public socket read path.
     /// This exists for the persistent `computer.state` reporting connection: between acknowledged
     /// updates the socket is idle and a disconnect must be noticed without polling the daemon for

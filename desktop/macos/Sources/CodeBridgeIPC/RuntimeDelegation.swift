@@ -160,6 +160,90 @@ public struct RuntimeDelegateRevokeResult: Codable, Equatable, Sendable {
     }
 }
 
+public struct RuntimeBrowseGrantTarget: Codable, Equatable, Sendable {
+    public var grant_id: String
+    public var session_id: String
+    public var project_id: String
+    public var profile_id: String
+    public var site: String
+    public var scope: String
+    public var channel: String
+    public var created_at: String
+    public var expires_at: String
+
+    public func validate() throws {
+        try RuntimeDelegateBounds.text([grant_id, session_id, project_id, profile_id], maximum: 256)
+        try RuntimeDelegateBounds.text([site], maximum: 512)
+        guard !grant_id.isEmpty, session_id.hasPrefix("ses_"), project_id.hasPrefix("prj_"),
+              profile_id.hasPrefix("bpr_"), profile_id.utf8.count == 36,
+              ["session", "project", "always"].contains(scope), ["local_ui", "remote_human"].contains(channel),
+              created_at.utf8.count <= 64, expires_at.utf8.count <= 64,
+              ApprovalDisplay.date(created_at) != nil, ApprovalDisplay.date(expires_at) != nil,
+              !created_at.hasPrefix("0001-"), !site.isEmpty else {
+            throw RuntimeReadError.incompatible("unknown exact browse grant identity")
+        }
+    }
+
+    var arguments: JSONValue {
+        .object(["grant_id": .string(grant_id), "session_id": .string(session_id),
+                 "project_id": .string(project_id), "profile_id": .string(profile_id), "site": .string(site),
+                 "scope": .string(scope), "channel": .string(channel),
+                 "created_at": .string(created_at), "expires_at": .string(expires_at)])
+    }
+}
+
+public struct RuntimeBrowseGrantStatus: Codable, Equatable, Sendable {
+    public var target: RuntimeBrowseGrantTarget
+    public var session_status: String
+    public var state: String
+    public var revoked_at: String
+    public var affected_run_ids: [String]
+    public var affected_run_count: Int
+    public var affected_runs_truncated: Bool
+
+    public func validate() throws {
+        try target.validate()
+        try RuntimeDelegateBounds.runIDs(affected_run_ids)
+        guard ["open", "closed", "archived"].contains(session_status), ["active", "expired", "revoked"].contains(state),
+              revoked_at.utf8.count <= 64, ApprovalDisplay.date(revoked_at) != nil,
+              affected_run_count >= affected_run_ids.count,
+              affected_runs_truncated ? affected_run_count > affected_run_ids.count : affected_run_count == affected_run_ids.count else {
+            throw RuntimeReadError.incompatible("unknown browse grant lifecycle or impact")
+        }
+    }
+
+    public var confirmation: String {
+        let t = target
+        let fields = [("Grant", t.grant_id), ("Verb", "browser.browse"), ("Original Session", t.session_id),
+            ("Original Project", t.project_id), ("Session lifecycle", session_status), ("Authority lifecycle", state),
+            ("Profile", t.profile_id), ("Canonical site group", t.site), ("Original scope", t.scope),
+            ("Channel", t.channel), ("Created", t.created_at), ("Expiry", t.expires_at), ("Revoked", revoked_at)]
+        return fields.map { $0.0 + ": " + ApprovalDisplay.literal($0.1) }.joined(separator: "\n")
+            + "\nEffective scope: " + (t.scope == "always" ? "All Sessions and Projects; provenance is not a restriction."
+                : t.scope == "project" ? "All Sessions in this Project; Session is provenance." : "Only this Session.")
+            + "\nAffected nonterminal delegated Runs (including queued): \(affected_run_count)"
+            + (affected_runs_truncated ? " — TRUNCATED; cannot confirm." : "")
+            + "\n" + affected_run_ids.map(ApprovalDisplay.literal).joined(separator: "\n")
+            + "\n\nNo Run pin is required. Revoke permanently retires this exact grant, including after Session close or expiry. It does not revoke a replacement grant. The canonical site group may include subdomains; it is not an exact hostname or network sandbox. Already-admitted effects cannot be undone. No permission is granted and no execution is started."
+    }
+}
+
+public struct RuntimeBrowseGrantsPage: Codable, Equatable, Sendable {
+    public var grants: [RuntimeBrowseGrantStatus]
+    public var next_after: String
+    public var has_more: Bool
+    public var unsupported_count: Int
+
+    public func validate(after: String?) throws {
+        guard (0...100).contains(unsupported_count), grants.count + unsupported_count <= 100,
+              Set(grants.map { $0.target.grant_id }).count == grants.count,
+              next_after.utf8.count <= 256, has_more ? !next_after.isEmpty && next_after != after : next_after.isEmpty else {
+            throw RuntimeReadError.incompatible("invalid browse grant page bounds or cursor")
+        }
+        for grant in grants { try grant.validate() }
+    }
+}
+
 /// Explicit signed operator controls. No caller identity, selector or approval is supplied by the UI.
 public struct RuntimeDelegateClient {
     public var socketPath: String
@@ -184,6 +268,22 @@ public struct RuntimeDelegateClient {
             "run_id": .string(runID), "grant_id": .string(grantID)
         ])
         try result.validate(grantID: grantID)
+        return result
+    }
+
+    public func browseGrants(after: String? = nil) throws -> RuntimeBrowseGrantsPage {
+        if let after { try RuntimeDelegateBounds.text([after], maximum: 256) }
+        let page: RuntimeBrowseGrantsPage = try command("browser_grants_status", args: after.map { ["after": .string($0)] } ?? [:])
+        try page.validate(after: after)
+        return page
+    }
+
+    public func revokeBrowseGrant(_ status: RuntimeBrowseGrantStatus) throws -> RuntimeDelegateRevokeResult {
+        try status.validate()
+        guard !status.affected_runs_truncated else { throw RuntimeReadError.failed("Refresh required: impact is truncated.") }
+        let result: RuntimeDelegateRevokeResult = try command("browser_grant_revoke", args: [
+            "target": status.target.arguments, "affected_run_ids": .array(status.affected_run_ids.map { .string($0) })])
+        try result.validate(grantID: status.target.grant_id)
         return result
     }
 

@@ -64,7 +64,7 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 	if perr := hostipc.DecodeParams(params, &in); perr != nil {
 		return nil, perr
 	}
-	if in.Command == "model_policy_status" || in.Command == "run_cancel" || in.Command == "browser_delegate_revoke" {
+	if in.Command == "model_policy_status" || in.Command == "run_cancel" || in.Command == "browser_delegate_revoke" || in.Command == "browser_grants_status" || in.Command == "browser_grant_revoke" {
 		if c.Peer().UID != uint32(os.Getuid()) || d.cfg.NativeFilesOnly {
 			return nil, hostipc.NewError(hostipc.CodeRoleForbidden, "delegate_operator_required", "delegation control requires the signed same-user operator of the unified daemon")
 		}
@@ -90,6 +90,18 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 			return nil, perr
 		}
 		out.Detail, err = d.revokeDelegateGrant(args)
+	case "browser_grants_status":
+		var args browseGrantsInput
+		if perr := decodeDelegateParams(in.Args, &args); perr != nil {
+			return nil, perr
+		}
+		out.Detail, err = d.browseGrantsStatus(args)
+	case "browser_grant_revoke":
+		var args browseGrantRevokeInput
+		if perr := decodeDelegateParams(in.Args, &args); perr != nil {
+			return nil, perr
+		}
+		out.Detail, err = d.revokeBrowseGrant(args)
 	case "run_history":
 		args, perr := nativeHistoryParams(in.Args)
 		if perr != nil {
@@ -171,7 +183,7 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 		err = errors.New("unsupported runtime command")
 	}
 	if err != nil {
-		if in.Command == "run_cancel" || in.Command == "browser_delegate_revoke" {
+		if in.Command == "run_cancel" || in.Command == "browser_delegate_revoke" || in.Command == "browser_grants_status" || in.Command == "browser_grant_revoke" {
 			if errors.Is(err, runtime.ErrRunConflict) || errors.Is(err, runtime.ErrNotFound) {
 				return nil, hostipc.NewError(hostipc.CodeRoleForbidden, "delegate_control_refused", "the role or original grant is not eligible for this operator action")
 			}

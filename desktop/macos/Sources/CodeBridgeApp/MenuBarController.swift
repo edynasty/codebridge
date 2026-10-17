@@ -359,22 +359,40 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         return panel.runModal()
     }
 
-    private func confirmApproval(_ value: ManagedApproval, now: Date) {
-        let panel = contextAlert(title: "Review approval", context: value.context(now: now), actions: ["Allow Once", "Deny"])
+    func approvalConfirmation(_ value: ManagedApproval, now: Date) -> NSAlert {
+        let context = value.context(now: now) + (mode.hasRuntimeViews ? "" : "\nSession browse approval is unavailable in Approvals Only. Use Runtime Only, which also provides exact Browser Grant inspection and revocation.")
+        let panel = contextAlert(title: "Review approval", context: context, actions: ["Allow Once", "Deny", "Allow Browse for Session"])
         panel.buttons[1].isEnabled = value.canDecide(at: now, allow: true)
         panel.buttons[2].isEnabled = value.canDecide(at: now, allow: false)
-        if !value.canDecide(at: now, allow: true) {
-            panel.informativeText = "Allow disabled: expired deadline, unsupported Once scope, or incomplete/unknown authoritative context. Refresh if necessary; the server is authoritative."
+        panel.buttons[3].isEnabled = mode.hasRuntimeViews && value.canDecide(at: now, allow: true, scope: .session)
+        return panel
+    }
+
+    func approvalDecision(_ value: ManagedApproval, response: NSApplication.ModalResponse,
+                          now: Date, currentPending: [ManagedApproval]) -> ApprovalDecisionParams? {
+        let decision: ApprovalDecision
+        let scope: ApprovalScope
+        switch response {
+        case .alertSecondButtonReturn: decision = .allow; scope = .once
+        case .alertThirdButtonReturn: decision = .deny; scope = .once
+        case NSApplication.ModalResponse(rawValue: 1003):
+            guard mode.hasRuntimeViews else { return nil }
+            decision = .allow; scope = .session
+        default: return nil
         }
+        guard currentPending.contains(value), value.canDecide(at: now, allow: decision == .allow, scope: scope) else { return nil }
+        return ApprovalDecisionParams(approvalID: value.approval_id, decision: decision, scope: scope)
+    }
+
+    private func confirmApproval(_ value: ManagedApproval, now: Date) {
+        let panel = approvalConfirmation(value, now: now)
         let clock = ApprovalReviewClock(serverTime: now)
         let response = runApprovalConfirmation(panel, expiresAt: value.expires_at, serverNow: { clock.now() })
-        let decision: ApprovalDecision
-        switch response {
-        case .alertSecondButtonReturn: decision = .allow
-        case .alertThirdButtonReturn: decision = .deny
-        default: finishApprovalAction(value.approval_id); return
+        guard [NSApplication.ModalResponse.alertSecondButtonReturn, .alertThirdButtonReturn,
+               NSApplication.ModalResponse(rawValue: 1003)].contains(response) else {
+            finishApprovalAction(value.approval_id); return
         }
-        guard value.canDecide(at: clock.now(), allow: decision == .allow) else {
+        guard let ticket = approvalDecision(value, response: response, now: clock.now(), currentPending: [value]) else {
             finishApprovalAction(value.approval_id)
             alert(title: "Expired request", message: "No action sent. Refresh and review a new request if needed.")
             refreshApprovals()
@@ -384,13 +402,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             let outcome: DaemonClient.Outcome
             do {
                 let status = try DaemonClient.approvalStatus()
-                guard status.pending.contains(value),
-                      value.canDecide(at: clock.now(), allow: decision == .allow),
-                      value.canDecide(at: status.serverNow(observedAt: Date()), allow: decision == .allow) else {
+                guard self?.approvalDecision(value, response: response, now: clock.now(), currentPending: status.pending) == ticket,
+                      value.canDecide(at: status.serverNow(observedAt: Date()), allow: ticket.decision == .allow, scope: ticket.scope) else {
                     DispatchQueue.main.async { self?.completeApprovalAction(value.approval_id, message: "Request changed, expired, or is no longer pending. No decision sent.") }
                     return
                 }
-                outcome = DaemonClient.decide(approvalID: value.approval_id, decision: decision, scope: .once)
+                outcome = DaemonClient.decide(approvalID: ticket.approval_id, decision: ticket.decision, scope: ticket.scope)
             } catch {
                 outcome = DaemonClient.Outcome(ok: false, body: "Approval status unavailable; no decision sent: \(error)")
             }

@@ -92,6 +92,54 @@ func TestP20SignedNativeOperatorAcceptance(t *testing.T) {
 		t.Fatal(err)
 	}
 	var reports []map[string]any
+	// Genuine signed native control, without ever manufacturing a Run pin or
+	// launching the controlled Provider. The profile selector is synthetic; no
+	// Browser construction or Keychain operation is required for retirement.
+	const unpinnedID = "gr_signed_p20_unpinned"
+	selector, err := encodeBrowserSelector("bpr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "https://signed-fixture.test:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	projectTestGrant(t, store, unpinnedID, verbBrowserBrowse, selector, "ses_signed_p20", "prj_signed_p20", runtime.ScopeSession)
+	d.cfg.ModelPolicy.BrowserExecutor.Enabled = false
+	unpinnedOutput := filepath.Join(evidence, "signed-revoke-unpinned.json")
+	unpinnedCtx, unpinnedCancel := context.WithTimeout(context.Background(), 90*time.Second)
+	unpinnedCommand := exec.CommandContext(unpinnedCtx, driver, "--socket", cfg.HostSocket, "--action", "revoke-unpinned", "--confirm-grant", unpinnedID, "--output", unpinnedOutput)
+	unpinnedCommand.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + root, "CODEBRIDGE_EXPECT_DAEMON_SIGNING_ID=com.codebridge.daemon", "CODEBRIDGE_EXPECT_TEAM_ID=" + team, "CODEBRIDGE_HOSTIPC_ALLOW_UNVERIFIED_DAEMON_PEER=0"}
+	unpinnedLog, unpinnedErr := unpinnedCommand.CombinedOutput()
+	unpinnedCancel()
+	if err := os.WriteFile(filepath.Join(evidence, "signed-revoke-unpinned.log"), unpinnedLog, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if unpinnedErr != nil {
+		t.Fatalf("signed unpinned retirement failed: %v", unpinnedErr)
+	}
+	var unpinnedReceipt struct {
+		GrantID      string `json:"grant_id"`
+		RunID        string `json:"run_id"`
+		Socket       string `json:"socket"`
+		Action       string `json:"action"`
+		Acknowledged bool   `json:"control_dispatched_and_acknowledged"`
+	}
+	unpinnedData, err := os.ReadFile(unpinnedOutput)
+	if err != nil || json.Unmarshal(unpinnedData, &unpinnedReceipt) != nil || unpinnedReceipt.GrantID != unpinnedID || unpinnedReceipt.RunID != "" || unpinnedReceipt.Socket != cfg.HostSocket || unpinnedReceipt.Action != "revoke-unpinned" || !unpinnedReceipt.Acknowledged {
+		t.Fatal("no matching fresh unpinned signed IPC receipt")
+	}
+	unpinnedGrant, err := store.store.GetGrant(unpinnedID)
+	if err != nil || unpinnedGrant.RevokedAt.IsZero() {
+		t.Fatal("signed unpinned retirement not durable", err)
+	}
+	unpinnedEvents, err := store.store.EventsForStream(runtime.StreamSession("ses_signed_p20"), 0, 100)
+	if err != nil || len(unpinnedEvents) != 1 || unpinnedEvents[0].Kind != "policy.grant.revoked" {
+		t.Fatal("unpinned Session audit missing", err)
+	}
+	select {
+	case <-provider.launched:
+		t.Fatal("unpinned retirement launched Provider")
+	default:
+	}
+	reports = append(reports, map[string]any{"action": "revoke-unpinned", "grant_id": unpinnedID, "run_pin_required": false, "role_enabled": false, "revoke_events": 1, "real_browser": false, "real_provider": false})
+	d.cfg.ModelPolicy.BrowserExecutor.Enabled = true
 	for _, action := range []string{"cancel", "revoke"} {
 		record, cerr := d.startBrowserSession(context.Background(), "ses_signed_p20", string(CallerRemoteAI), "")
 		if cerr != nil {

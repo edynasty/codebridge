@@ -142,6 +142,22 @@ func TestP20ArchivedSessionInvalidatesLiveInternalCallback(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	persisted, err := store.store.GetRun(run.ID)
+	if err != nil || persisted.CancelRequestedAt.IsZero() {
+		t.Fatal("archive did not durably cancel live role Run", err)
+	}
+	// Even an internal metadata reopen before the next callback must not mask
+	// that persisted cancellation or strand the Provider/lease until deadline.
+	if err := store.store.Update(func(tx *runtime.Tx) error {
+		s, e := tx.GetSession(spec.SessionID)
+		if e != nil {
+			return e
+		}
+		s.Status = runtime.SessionOpen
+		return tx.PutSession(*s)
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := ListMCPTools(ctx, socket, token); err == nil {
 		t.Fatal("archived Session kept delegate authority")
 	}
@@ -151,6 +167,9 @@ func TestP20ArchivedSessionInvalidatesLiveInternalCallback(t *testing.T) {
 	}
 	if d.delegateForBrowser(spec.BrowserSessionID) != nil {
 		t.Fatal("invalidated lease survived")
+	}
+	if _, err := os.Stat(execution.Root); !os.IsNotExist(err) {
+		t.Fatal("archive cancellation retained Provider workspace", err)
 	}
 }
 
@@ -249,7 +268,7 @@ func TestP20RolePolicyPreservesDenyWithoutLegacyAllow(t *testing.T) {
 
 func TestP20SignedOperatorControlRequiresActualAppRoleAndCapability(t *testing.T) {
 	d := credentialIPCTestDaemon(t, func(int) error { return nil })
-	for _, command := range []string{"model_policy_status", "run_cancel", "browser_delegate_revoke"} {
+	for _, command := range []string{"model_policy_status", "run_cancel", "browser_delegate_revoke", "browser_grants_status", "browser_grant_revoke"} {
 		for _, role := range []hostipc.Role{hostipc.RoleDiagnostics, hostipc.RoleHarness} {
 			client, ctx := credentialIPCTestDial(t, d, role, hostipc.CapRuntime)
 			var out runtimeCommandOutput
@@ -268,6 +287,49 @@ func TestP20SignedOperatorControlRequiresActualAppRoleAndCapability(t *testing.T
 	}
 	if err := app.Call(ctx, hostipc.MethodRuntimeCommand, runtimeCommandInput{Command: "model_policy_status", Args: json.RawMessage(`{"caller_class":"remote_ai"}`)}, &out); err == nil {
 		t.Fatal("caller-controlled operator identity accepted")
+	}
+}
+
+func TestP20ExactBrowseRetirementWhileDisabledAndStrictArgs(t *testing.T) {
+	d, store, agents, provider, spec := p20ManagedFixture(t)
+	// A synthetic grant exists before any new role Run; disabled/off does not
+	// remove the signed operator's ability to retire it.
+	d.cfg.ModelPolicy.BrowserExecutor.Enabled = false
+	page, err := d.browseGrantsStatus(browseGrantsInput{})
+	if err != nil || len(page.Grants) != 1 {
+		t.Fatalf("unpinned discovery: %+v %v", page, err)
+	}
+	status := page.Grants[0]
+	if len(status.AffectedRunIDs) != 0 {
+		t.Fatal("fixture did not begin unpinned")
+	}
+	out, err := d.revokeBrowseGrant(browseGrantRevokeInput{Target: status.Target, AffectedRunIDs: status.AffectedRunIDs})
+	if err != nil || !out.Revoked || !out.CleanupComplete {
+		t.Fatalf("disabled retirement: %+v %v", out, err)
+	}
+	d.cfg.ModelPolicy.BrowserExecutor.Enabled = true
+	if err := d.prepareAgentStart(CallerLocalMCP, &spec); err == nil {
+		t.Fatal("off/on revived revoked grant")
+	}
+	g, _ := store.store.GetGrant(status.Target.GrantID)
+	if g.RevokedAt.IsZero() {
+		t.Fatal("retirement not durable")
+	}
+	select {
+	case <-provider.launched:
+		t.Fatal("retirement or enable transition launched Provider")
+	default:
+	}
+	_ = agents
+	for _, raw := range []string{`{"after":"","caller_class":"local_ui"}`, `null`, `{} {}`} {
+		var args browseGrantsInput
+		if perr := decodeDelegateParams(json.RawMessage(raw), &args); perr == nil {
+			t.Fatal("nonexact typed args accepted", raw)
+		}
+	}
+	var input browseGrantRevokeInput
+	if perr := decodeDelegateParams(json.RawMessage(`{"target":{"grant_id":"x","selector":"*"},"affected_run_ids":[]}`), &input); perr == nil {
+		t.Fatal("caller selector accepted")
 	}
 }
 
