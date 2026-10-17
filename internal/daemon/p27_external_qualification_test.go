@@ -25,7 +25,7 @@ func p27ExternalTestData(t *testing.T, backend string) (string, string) {
 	if os.Mkdir(data, 0700) != nil {
 		t.Fatal("private slot unavailable")
 	}
-	owner := P27Owner{Schema: "codebridge.p27.external.v1", RunID: strings.Repeat("a", 48), Backend: backend, Team: "ABCDEFGHIJ"}
+	owner := P27Owner{Schema: "codebridge.p27.external.v1", RunID: strings.Repeat("a", 48), Backend: backend, Team: "ABCDEFGHIJ", HelperTeam: "ABCDEFGHIJ", DaemonSHA256: strings.Repeat("f", 64), DaemonCDHash: strings.Repeat("0", 40), DaemonRequirement: "designated => daemon", HelperSHA256: strings.Repeat("e", 64), HelperCDHash: strings.Repeat("1", 40), HelperRequirement: "designated => helper"}
 	body, _ := json.Marshal(owner)
 	if os.WriteFile(filepath.Join(data, "owner.json"), body, 0600) != nil {
 		t.Fatal("private marker unavailable")
@@ -41,6 +41,29 @@ func TestP27ExternalQualificationGate(t *testing.T) {
 		}
 		if _, err := os.Stat(filepath.Join(data, "runtime.db")); !os.IsNotExist(err) {
 			t.Fatal("blocked gate touched DB")
+		}
+	})
+	t.Run("KeychainRequiresDistinctHelperTeamBeforeDB", func(t *testing.T) {
+		data, run := p27ExternalTestData(t, "keychain")
+		marker := filepath.Join(data, "owner.json")
+		body, err := os.ReadFile(marker)
+		if err != nil {
+			t.Fatal("marker unavailable")
+		}
+		var owner P27Owner
+		if json.Unmarshal(body, &owner) != nil {
+			t.Fatal("marker invalid")
+		}
+		owner.SystemApproved = true
+		body, _ = json.Marshal(owner)
+		if os.WriteFile(marker, body, 0600) != nil {
+			t.Fatal("marker update failed")
+		}
+		if _, err := NewP27Qualification(data, run, "ABCDEFGHIJ"); err == nil {
+			t.Fatal("same-Team helper accepted")
+		}
+		if _, err := os.Stat(filepath.Join(data, "runtime.db")); !os.IsNotExist(err) {
+			t.Fatal("distinct-Team gate touched DB")
 		}
 	})
 	t.Run("PrivateMarkerRequired", func(t *testing.T) {

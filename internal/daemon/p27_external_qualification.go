@@ -7,6 +7,8 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -23,11 +25,18 @@ import (
 )
 
 type P27Owner struct {
-	Schema         string `json:"schema"`
-	RunID          string `json:"run_id"`
-	Backend        string `json:"backend"`
-	Team           string `json:"team"`
-	SystemApproved bool   `json:"system_approved"`
+	Schema            string `json:"schema"`
+	RunID             string `json:"run_id"`
+	Backend           string `json:"backend"`
+	Team              string `json:"team"`
+	HelperTeam        string `json:"helper_team"`
+	DaemonSHA256      string `json:"daemon_sha256"`
+	DaemonCDHash      string `json:"daemon_cdhash"`
+	DaemonRequirement string `json:"daemon_requirement"`
+	HelperSHA256      string `json:"helper_sha256"`
+	HelperCDHash      string `json:"helper_cdhash"`
+	HelperRequirement string `json:"helper_requirement"`
+	SystemApproved    bool   `json:"system_approved"`
 }
 
 type p27Ledger struct {
@@ -49,6 +58,8 @@ type p27ExternalState struct {
 
 var p27States sync.Map
 var p27Hex = regexp.MustCompile(`^[a-f0-9]{48}$`)
+var p27SHA = regexp.MustCompile(`^[a-f0-9]{64}$`)
+var p27CDHash = regexp.MustCompile(`^[a-f0-9]{40}$`)
 var p27Ref = regexp.MustCompile(`^sec_[a-f0-9]{32}$`)
 
 func p27Private(path string, dir bool) error {
@@ -103,14 +114,16 @@ func NewP27Qualification(data, run, team string) (*Daemon, error) {
 	var trailing any
 	end := dec.Decode(&trailing)
 	f.Close()
-	if err != nil || end != io.EOF || owner.Schema != "codebridge.p27.external.v1" || !p27Hex.MatchString(owner.RunID) || owner.Team != team || !regexp.MustCompile(`^[A-Z0-9]{10}$`).MatchString(team) {
+	teamPattern := regexp.MustCompile(`^[A-Z0-9]{10}$`)
+	identityMetadata := p27SHA.MatchString(owner.DaemonSHA256) && p27CDHash.MatchString(owner.DaemonCDHash) && len(owner.DaemonRequirement) > 0 && len(owner.DaemonRequirement) <= 1024 && p27SHA.MatchString(owner.HelperSHA256) && p27CDHash.MatchString(owner.HelperCDHash) && len(owner.HelperRequirement) > 0 && len(owner.HelperRequirement) <= 1024
+	if err != nil || end != io.EOF || owner.Schema != "codebridge.p27.external.v1" || !p27Hex.MatchString(owner.RunID) || owner.Team != team || !teamPattern.MatchString(team) || !teamPattern.MatchString(owner.HelperTeam) || !identityMetadata {
 		return nil, refuse
 	}
 	if owner.Backend != "memory" && owner.Backend != "keychain" {
 		return nil, refuse
 	}
 	if owner.Backend == "keychain" {
-		if !owner.SystemApproved {
+		if !owner.SystemApproved || owner.HelperTeam == owner.Team {
 			return nil, errors.New("p27 DeveloperID gate blocked")
 		}
 		self, err := os.Executable()
@@ -127,7 +140,12 @@ func NewP27Qualification(data, run, team string) (*Daemon, error) {
 		cmd := exec.Command("/usr/bin/codesign", "-dv", "--verbose=4", self)
 		cmd.Env = []string{"PATH=/usr/bin:/bin"}
 		out, err := cmd.CombinedOutput()
-		if err != nil || !bytes.Contains(out, []byte("Authority=Developer ID Application:")) || !bytes.Contains(out, []byte("TeamIdentifier="+team+"\n")) || !bytes.Contains(out, []byte("Identifier=com.codebridge.daemon\n")) {
+		body, readErr := os.ReadFile(self)
+		sum := sha256.Sum256(body)
+		dr := exec.Command("/usr/bin/codesign", "-d", "-r-", self)
+		dr.Env = []string{"PATH=/usr/bin:/bin"}
+		designated, drErr := dr.CombinedOutput()
+		if err != nil || readErr != nil || drErr != nil || hex.EncodeToString(sum[:]) != owner.DaemonSHA256 || !bytes.Contains(out, []byte("Authority=Developer ID Application:")) || !bytes.Contains(out, []byte("TeamIdentifier="+team+"\n")) || !bytes.Contains(out, []byte("Identifier=com.codebridge.daemon\n")) || !bytes.Contains(out, []byte("CDHash="+owner.DaemonCDHash+"\n")) || !bytes.Contains(designated, []byte(owner.DaemonRequirement)) {
 			return nil, errors.New("p27 DeveloperID gate blocked")
 		}
 	}

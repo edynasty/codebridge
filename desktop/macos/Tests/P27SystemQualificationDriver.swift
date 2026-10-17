@@ -1,4 +1,5 @@
 import CodeBridgeIPC
+import CryptoKit
 import Darwin
 import Foundation
 import Security
@@ -12,6 +13,7 @@ struct P27SystemQualificationDriver {
         case aCreate, aMatchV1, aMatchV2, aMatchV3, aUpdateV2, aUpdateV3, aDelete, aAbsent, aOrphan, aNamespace, aCleanup
         case bCreate, bMatch, bDelete, bNamespace, bCleanup
         case helperControl, helperReject, helperCleanup, restartA, restartAfterDelete, teardown, removeOwnedRoot, oracle
+        case recoverSetup, recoverA, recoverB, recoverHelper, recoverTeardown
         case oracleInput, oracleConnect, oraclePeer, oracleHealth, oracleCall, oracleResult, oracleWrite, oracleWritten
         case callTimeout, callTransport, callMalformed, callFrame, callRefused, callInvalidParams, callRoleForbidden, callUnauthorized, callUnsupported, callInternal, callUnexpected
     }
@@ -100,6 +102,17 @@ struct P27SystemQualificationDriver {
         let text = String(data: data, encoding: .utf8) ?? ""
         try require(p.terminationStatus == 0 && text.contains("Authority=Developer ID Application:") && text.contains("TeamIdentifier=\(team)\n") && text.contains("Identifier=\(identifier)\n"))
     }
+    static func keychainEntitlementsCompatible(_ path: String) throws {
+        var staticCode: SecStaticCode?
+        try require(SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &staticCode) == errSecSuccess && staticCode != nil)
+        var info: CFDictionary?
+        try require(SecCodeCopySigningInformation(staticCode!, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess)
+        guard let signing = info as? [String: Any] else { throw Refused() }
+        let entitlements = signing[kSecCodeInfoEntitlementsDict as String] as? [String: Any] ?? [:]
+        try require((entitlements["com.apple.security.app-sandbox"] as? Bool) != true)
+        try require(entitlements["keychain-access-groups"] == nil)
+        try require(entitlements["com.apple.security.application-groups"] == nil)
+    }
     static func designatedRequirement(_ path: String) throws -> String {
         let p = Process(), pipe = Pipe()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
@@ -113,6 +126,124 @@ struct P27SystemQualificationDriver {
         guard p.terminationStatus == 0, let dr = lines.first(where: { $0.hasPrefix("designated => ") }) else { throw Refused() }
         return String(dr)
     }
+
+    static func artifactIdentity(_ path: String) throws -> (sha256: String, cdhash: String, requirement: String) {
+        let bytes = try Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe)
+        let sha = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        var staticCode: SecStaticCode?
+        try require(SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &staticCode) == errSecSuccess && staticCode != nil)
+        var info: CFDictionary?
+        try require(SecCodeCopySigningInformation(staticCode!, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess)
+        guard let signing = info as? [String: Any], let unique = signing[kSecCodeInfoUnique as String] as? Data else { throw Refused() }
+        let cdhash = unique.map { String(format: "%02x", $0) }.joined()
+        let requirement = try designatedRequirement(path)
+        try require(sha.utf8.count == 64 && cdhash.utf8.count == 40 && !requirement.isEmpty && requirement.utf8.count <= 1024)
+        return (sha, cdhash, requirement)
+    }
+
+    static func cleanupOwnedRoot(_ raw: String, team: String, foreignTeam: String) throws {
+        enter(.recoverSetup)
+        let root = URL(fileURLWithPath: raw, isDirectory: true)
+        try require(root.path.hasPrefix("/private/tmp/cbp27-system.") && root.deletingLastPathComponent().path == "/private/tmp")
+        guard let physical = realpath(root.path, nil) else { throw Refused() }
+        defer { free(physical) }
+        try require(String(cString: physical) == root.path)
+        var rootInfo = stat()
+        try require(lstat(root.path, &rootInfo) == 0 && rootInfo.st_mode & S_IFMT == S_IFDIR && rootInfo.st_uid == getuid() && rootInfo.st_mode & 0o777 == 0o700)
+
+        let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/p27-identity-helper")
+        try require(foreignTeam != team)
+        try developerID(Bundle.main.bundlePath, identifier: "com.codebridge.app", team: team)
+        try developerID(helper.path, identifier: "com.codebridge.p27.identity-helper", team: foreignTeam)
+        try keychainEntitlementsCompatible(Bundle.main.bundlePath)
+        try keychainEntitlementsCompatible(helper.path)
+        let helperIdentity = try artifactIdentity(helper.path)
+        var installers: [DaemonInstaller] = []
+        var runID = ""
+        defer {
+            for installer in installers { _ = try? installer.launchctl(["bootout", "gui/\(getuid())/\(installer.label)"]) }
+        }
+        var failures = 0
+        for index in 0...1 {
+            enter(index == 0 ? .recoverA : .recoverB)
+            do {
+            let data = root.appendingPathComponent(index == 0 ? "a" : "b", isDirectory: true)
+            var dataInfo = stat()
+            try require(lstat(data.path, &dataInfo) == 0 && dataInfo.st_mode & S_IFMT == S_IFDIR && dataInfo.st_uid == getuid() && dataInfo.st_mode & 0o777 == 0o700)
+            for name in ["owner.json", "ledger.json", "runtime.db"] {
+                var info = stat()
+                let path = data.appendingPathComponent(name).path
+                try require(lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG && info.st_uid == getuid() && info.st_mode & 0o777 == 0o600)
+            }
+            let marker = try JSONValue.decode(from: Data(contentsOf: data.appendingPathComponent("owner.json")))
+            guard let markerRun = marker["run_id"]?.stringValue else { throw Refused() }
+            let hex = CharacterSet(charactersIn: "0123456789abcdef")
+            try require(markerRun.utf8.count == 48 && markerRun.unicodeScalars.allSatisfy { hex.contains($0) })
+            if runID.isEmpty { runID = markerRun } else { try require(runID == markerRun) }
+            let daemonIdentity = try artifactIdentity(data.appendingPathComponent("bin/codebridged").path)
+            try require(marker["schema"]?.stringValue == "codebridge.p27.external.v1" && marker["backend"]?.stringValue == "keychain" && marker["team"]?.stringValue == team && marker["helper_team"]?.stringValue == foreignTeam && marker["system_approved"]?.boolValue == true && marker["daemon_sha256"]?.stringValue == daemonIdentity.sha256 && marker["daemon_cdhash"]?.stringValue == daemonIdentity.cdhash && marker["daemon_requirement"]?.stringValue == daemonIdentity.requirement && marker["helper_sha256"]?.stringValue == helperIdentity.sha256 && marker["helper_cdhash"]?.stringValue == helperIdentity.cdhash && marker["helper_requirement"]?.stringValue == helperIdentity.requirement)
+            let label = "com.codebridge.p27.\(runID).\(index)"
+            let installer = DaemonInstaller(supportDirectory: data, launchAgentsDirectory: root.appendingPathComponent("LaunchAgents"), label: label)
+            installers.append(installer)
+            try developerID(installer.daemonURL.path, identifier: "com.codebridge.daemon", team: team)
+            try keychainEntitlementsCompatible(installer.daemonURL.path)
+            let plistData = try Data(contentsOf: installer.plistURL)
+            var plistFormat = PropertyListSerialization.PropertyListFormat.xml
+            guard let plist = try PropertyListSerialization.propertyList(from: plistData, options: [], format: &plistFormat) as? [String: Any],
+                  let arguments = plist["ProgramArguments"] as? [String],
+                  let environment = plist["EnvironmentVariables"] as? [String: String] else { throw Refused() }
+            let expectedArguments = ["/usr/bin/env", "-i", "CODEBRIDGE_APP_BUNDLE_ID=com.codebridge.app", "CODEBRIDGE_APP_TEAM_ID=\(team)", "PATH=/usr/bin:/bin", installer.daemonURL.path, "run", "-data-dir", data.path, "-run-dir", data.appendingPathComponent("run").path, "-log", data.appendingPathComponent("logs/daemon.log").path, "-tunnel=false", "-app-team-id", team, "-app-bundle-id", "com.codebridge.app"]
+            try require(plist["Label"] as? String == label && arguments == expectedArguments && environment.isEmpty)
+
+            if (try? DaemonLaunchctl.inspect(label: label)) == nil {
+                try installer.launchctl(["bootstrap", "gui/\(getuid())", installer.plistURL.path])
+            }
+            try installer.launchctl(["kickstart", "-k", "gui/\(getuid())/\(label)"])
+            let deadline = ProcessInfo.processInfo.systemUptime + 15
+            var job: DaemonLaunchctl.JobSnapshot?
+            repeat {
+                job = try? DaemonLaunchctl.inspect(label: label)
+                if let job, DaemonLaunchctl.matchesInstalledLaunchdProcess(job, installedPath: installer.daemonURL.path) { break }
+                Thread.sleep(forTimeInterval: 0.05)
+            } while ProcessInfo.processInfo.systemUptime < deadline
+            guard let live = job, DaemonLaunchctl.matchesInstalledLaunchdProcess(live, installedPath: installer.daemonURL.path), let pid = live.pid else { throw Refused() }
+
+            let object: [String: Any] = ["socket": data.appendingPathComponent("run/hostipc.sock").path, "pid": Int(pid), "input": ["action": "cleanup", "run_id": runID, "credential_id": "", "revision": 0, "username": "", "password": "", "foreign_ref": ""]]
+            let result = try process(Bundle.main.executablePath!, ["--oracle"], input: JSONSerialization.data(withJSONObject: object), oracleDiagnostics: true)
+            try require(result.0 == 0 && result.1.count < 4096)
+            let receipt = try JSONValue.decode(from: result.1)
+            try require(receipt["run_id"]?.stringValue == runID && receipt["backend"]?.stringValue == "keychain" && receipt["empty"]?.boolValue == true && receipt["absent"]?.boolValue == true)
+
+            if index == 0 && FileManager.default.fileExists(atPath: data.appendingPathComponent("helper-ledger.json").path) {
+                enter(.recoverHelper)
+                let ownedRef = "sec_" + String(runID.prefix(32))
+                try require(try process(helper.path, ["identity-probe", "--owned-data", data.path, "--credential-id", ownedRef, "--action", "cleanup"]).0 == 0)
+            }
+            } catch {
+                failures += 1
+            }
+        }
+
+        for installer in installers {
+            enter(.recoverTeardown)
+            let job = try DaemonLaunchctl.inspect(label: installer.label)
+            guard let pid = job.pid else { throw Refused() }
+            try installer.launchctl(["bootout", "gui/\(getuid())/\(installer.label)"])
+            let deadline = ProcessInfo.processInfo.systemUptime + 15
+            var removed = false
+            repeat {
+                let present = try DaemonLaunchctl.containsJob(label: installer.label)
+                errno = 0
+                let probe = Darwin.kill(pid, 0)
+                removed = DaemonLaunchctl.removalConfirmed(jobPresent: present, processProbe: probe, processErrno: errno)
+                if !removed { Thread.sleep(forTimeInterval: 0.05) }
+            } while !removed && ProcessInfo.processInfo.systemUptime < deadline
+            try require(removed)
+        }
+        try require(failures == 0 && installers.count == 2)
+        try FileManager.default.removeItem(at: root)
+        print("p27-system: recovery_cleanup=closed")
+    }
     static func main() {
         do { try run() }
         catch {
@@ -125,21 +256,29 @@ struct P27SystemQualificationDriver {
     static func run() throws {
         let args = Array(CommandLine.arguments.dropFirst())
         let team = Bundle.main.object(forInfoDictionaryKey: "CodeBridgeExpectedTeamIdentifier") as? String ?? ""
-        try require(team.count == 10)
-        if args == ["--oracle"] { enter(.oracle); try oracle(team: team); return }
+        let foreignTeam = Bundle.main.object(forInfoDictionaryKey: "CodeBridgeExpectedForeignTeamIdentifier") as? String ?? ""
+        try require(team.count == 10 && foreignTeam.count == 10)
+        if args == ["--oracle"] { enter(.oracle); try oracle(team: team, foreignTeam: foreignTeam); return }
+        if args.count == 2 && args[0] == "--cleanup-owned-root" { try cleanupOwnedRoot(args[1], team: team, foreignTeam: foreignTeam); return }
         try require(args.count == 2 && ["--preflight", "--run"].contains(args[0]) && ["memory", "keychain"].contains(args[1]))
         let backend = args[1]
         let payload = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/DaemonPayload/codebridged")
         let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/p27-identity-helper")
+        let payloadIdentity = try artifactIdentity(payload.path)
+        let helperIdentity = try artifactIdentity(helper.path)
         if backend == "keychain" || args[0] == "--preflight" {
             enter(.developerID)
             do {
+                try require(foreignTeam != team)
                 try developerID(Bundle.main.bundlePath, identifier: "com.codebridge.app", team: team)
                 try developerID(payload.path, identifier: "com.codebridge.daemon", team: team)
-                try developerID(helper.path, identifier: "com.codebridge.p27.identity-helper", team: team)
+                try developerID(helper.path, identifier: "com.codebridge.p27.identity-helper", team: foreignTeam)
+                try keychainEntitlementsCompatible(Bundle.main.bundlePath)
+                try keychainEntitlementsCompatible(payload.path)
+                try keychainEntitlementsCompatible(helper.path)
                 try require(try designatedRequirement(payload.path) != designatedRequirement(helper.path))
             } catch {
-                FileHandle.standardError.write(Data("p27-system: STOP DeveloperID missing/invalid; keychain=false data_created=false\n".utf8))
+                FileHandle.standardError.write(Data("p27-system: STOP DeveloperID/different-Team/entitlements invalid; keychain=false data_created=false\n".utf8))
                 throw Refused()
             }
         }
@@ -167,7 +306,7 @@ struct P27SystemQualificationDriver {
         }
         for (index, data) in dataDirectories.enumerated() {
             try FileManager.default.createDirectory(at: data, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-            let marker: [String: Any] = ["schema": "codebridge.p27.external.v1", "run_id": runID, "backend": backend, "team": team, "system_approved": backend == "keychain"]
+            let marker: [String: Any] = ["schema": "codebridge.p27.external.v1", "run_id": runID, "backend": backend, "team": team, "helper_team": foreignTeam, "daemon_sha256": payloadIdentity.sha256, "daemon_cdhash": payloadIdentity.cdhash, "daemon_requirement": payloadIdentity.requirement, "helper_sha256": helperIdentity.sha256, "helper_cdhash": helperIdentity.cdhash, "helper_requirement": helperIdentity.requirement, "system_approved": backend == "keychain"]
             let markerURL = data.appendingPathComponent("owner.json")
             try JSONSerialization.data(withJSONObject: marker).write(to: markerURL)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: markerURL.path)
@@ -296,7 +435,7 @@ struct P27SystemQualificationDriver {
         }
     }
 
-    static func oracle(team: String) throws {
+    static func oracle(team: String, foreignTeam: String) throws {
         enter(.oracleInput)
         try require(isatty(STDIN_FILENO) == 0)
         var bytes = FileHandle.standardInput.readDataToEndOfFile()
@@ -319,10 +458,11 @@ struct P27SystemQualificationDriver {
         var markerInfo = stat()
         try require(lstat(markerURL.path, &markerInfo) == 0 && markerInfo.st_mode & S_IFMT == S_IFREG && markerInfo.st_uid == getuid() && markerInfo.st_mode & 0o777 == 0o600 && markerInfo.st_size < 4096)
         let marker = try JSONValue.decode(from: Data(contentsOf: markerURL))
-        try require(marker["schema"]?.stringValue == "codebridge.p27.external.v1" && marker["run_id"]?.stringValue == input["run_id"]?.stringValue && marker["team"]?.stringValue == team)
+        try require(marker["schema"]?.stringValue == "codebridge.p27.external.v1" && marker["run_id"]?.stringValue == input["run_id"]?.stringValue && marker["team"]?.stringValue == team && marker["helper_team"]?.stringValue == foreignTeam)
         if marker["backend"]?.stringValue == "keychain" {
-            try require(marker["system_approved"]?.boolValue == true)
+            try require(marker["system_approved"]?.boolValue == true && foreignTeam != team)
             try developerID(Bundle.main.bundlePath, identifier: "com.codebridge.app", team: team)
+            try keychainEntitlementsCompatible(Bundle.main.bundlePath)
         } else { try require(marker["backend"]?.stringValue == "memory") }
         let client = HostIPCClient(configuration: .init(socketPath: socket, role: HostIPCRole.app,
             appVersion: "p27-system-only", bundleIdentifier: "com.codebridge.app",

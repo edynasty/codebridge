@@ -5,6 +5,7 @@ package daemon
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -49,7 +50,12 @@ func P27IdentityProbe(data, ref, action string) int {
 	cmd := exec.Command("/usr/bin/codesign", "-dv", "--verbose=4", self)
 	cmd.Env = []string{"PATH=/usr/bin:/bin"}
 	signature, err := cmd.CombinedOutput()
-	if err != nil || !bytes.Contains(signature, []byte("Authority=Developer ID Application:")) || !bytes.Contains(signature, []byte("TeamIdentifier="+owner.Team+"\n")) || !bytes.Contains(signature, []byte("Identifier=com.codebridge.p27.identity-helper\n")) {
+	selfBody, readErr := os.ReadFile(self)
+	sum := sha256.Sum256(selfBody)
+	dr := exec.Command("/usr/bin/codesign", "-d", "-r-", self)
+	dr.Env = []string{"PATH=/usr/bin:/bin"}
+	designated, drErr := dr.CombinedOutput()
+	if err != nil || readErr != nil || drErr != nil || hex.EncodeToString(sum[:]) != owner.HelperSHA256 || !bytes.Contains(signature, []byte("Authority=Developer ID Application:")) || !bytes.Contains(signature, []byte("TeamIdentifier="+owner.HelperTeam+"\n")) || !bytes.Contains(signature, []byte("Identifier=com.codebridge.p27.identity-helper\n")) || !bytes.Contains(signature, []byte("CDHash="+owner.HelperCDHash+"\n")) || !bytes.Contains(designated, []byte(owner.HelperRequirement)) {
 		return 1
 	}
 	ledgerPath := filepath.Join(data, "ledger.json")
