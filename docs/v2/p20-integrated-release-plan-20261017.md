@@ -1,6 +1,6 @@
 # P20 integrated candidate：受控发布与恢复合同（2026-10-17）
 
-状态：**仅本地候选与隔离资格，未批准生产部署或启用 browser_executor。** 本计划继承 [既有集成发布合同](integrated-release-plan-20261016.md) 的签名、互斥、schema6、Files、B/Tunnel 与数据保护约束，更新恢复基线为当前实际生产 `4f0a6c658b6e89520e0338026ec3acc9e3a413c0`，不是更早的44a4fd5/v3恢复。
+状态：**精确09c39ea生产代码更新已获独立批准并实测PASS；原B不变，browser_executor/operator继续disabled。** [实际生产执行与Oracle](evidence/phase3-p20-production-integration-20261017.md)记录30914/30930/31260、schema6与Journal保留。以下计划继承签名、互斥、Files、B/Tunnel及数据保护约束；旧`4f0a6c658b6e89520e0338026ec3acc9e3a413c0`仅作为本次精确签名恢复基线。候选manifest不修改，后续本地harness不部署。
 
 ## 1. 唯一候选身份
 
@@ -21,7 +21,7 @@
 
 无凭证ephemeral执行与named/login_keychain/secure_fill是不同发布范围。P27真实Keychain gate OPEN不得通过合成凭证、mock_keychain或Apple Development冒充关闭；本候选不建议同时启用真实身份凭证能力。
 
-## 3. 未来维护前置与停止条件
+## 3. 维护前置与停止条件（本次已执行，未来维护仍须重检）
 
 由所有者另行批准精确manifest、App退出/Runtime Only启动、Daemon/Tunnel短时中断及本节恢复范围。影响不止Files：startup事务使全部pending到期并使所有尚未终止的approval-bound Once失效（包括历史无期限Once）；Files两类内存grant、approval token及runtime-watch token不跨重启保存。记录精确受影响清单与审计预期，不复制或恢复这些临时权限。独立Mac控制通道必须可用。
 
@@ -29,7 +29,7 @@
 
 冻结Install/Repair/updater和新入口；记录原App模式与launchd loaded/running/disabled absent/false/true。按原合同保留0700恢复材料和一致SQLite backup以及必要关联文件；不复制密钥、bearer或临时socket。Docker只读FD不是writer证明；不能因此停Docker或替换仍被未知写入者使用的DB。
 
-## 4. 未来生产操作顺序（本轮未执行）
+## 4. 生产操作顺序（本次实测记录另见生产证据）
 
 1. 优雅退出已有Runtime Only App并证明退出；只停止原统一Daemon及其Tunnel，确认排他退出，无旧Native Files复活。
 2. 验证恢复材料、候选签名和同卷stage后，只替换App/Probe/外部Daemon；DB/配置/B原字节不变，不调用Installer。
@@ -58,9 +58,9 @@
 
 默认disabled候选的本地签名、MCP/IPC、schema6和empty-authority升级/回滚资格已完成，详见[验收证据](evidence/phase3-p20-release-readiness-20261017.md)。无需重复真实DeepSeek、SIGKILL或Widget探针。
 
-生产部署和实际role enablement分别需要明确批准。真实Keychain资格需符合原门的Developer ID身份及外部Daemon/LaunchAgent系统实测，并明确允许隔离Keychain item操作；当前主机只有Apple Development，不擅自更改该门。历史凭证事件及本轮意外继承环境输出独立OPEN，不自动轮换共享账户。D-b若没有明确优化目标无需追加额度，不阻塞disabled安装准备。
+精确代码部署已获独立批准并完成；实际role enablement仍需要明确批准，不能继承本次默认disabled更新授权。真实Keychain资格需符合原门的Developer ID身份及外部Daemon/LaunchAgent系统实测，并明确允许隔离Keychain item操作；Apple Development不擅自替换该门。历史凭证事件独立OPEN，不自动轮换共享账户。D-b若没有明确优化目标无需追加额度，不阻塞本次disabled代码发布。
 
 ## 7. 本机精确执行卡与最终门禁
 
-下一次受控窗口使用[最终发布门禁与本机操作卡](evidence/phase3-p20-production-release-gate-20261017.md)，其中固定当前App/外部Daemon/B路径、同卷staging/恢复动作、override不变原则、恢复版本与停止条件。该卡不替代获批后即时重新检查，不是本轮生产执行记录。
+本次受控窗口遵循[最终发布门禁与本机操作卡](evidence/phase3-p20-production-release-gate-20261017.md)，实际结果见[生产集成证据](evidence/phase3-p20-production-integration-20261017.md)。该卡中未来式/旧PID是发布前历史快照；启动失效、排他切换、override与当前DB恢复合同继续有效，不能视作下次维护免检票。
 
