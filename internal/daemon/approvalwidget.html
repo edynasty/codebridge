@@ -13,7 +13,7 @@ let closeRequested=false;
 // A submitted token must never be retried by this iframe, even if the reply is lost.
 const decisions=new Map();
 const followed=new Set();
-let renderedScopes="";
+let renderedScopes=null;
 const el=id=>document.getElementById(id);
 const toolResult=value=>value?.mcp_tool_result??value?.call_tool_result??value;
 function state(){
