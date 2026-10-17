@@ -12,15 +12,15 @@ import (
 	"testing"
 )
 
-// Phase 1.6 Slice 4 — production Keychain proof (design §7; release gate:
-// "secure fill passes A13–A14 and the production-signed Keychain proof").
+// Phase 1.6 Slice 4 — backend fixtures supporting the production Keychain gate.
+// These do not qualify an installed Developer ID daemon or LaunchAgent restart.
 //
 // Opt-in via CODEBRIDGE_RUN_KEYCHAIN_FIXTURES=1: these tests touch the REAL
 // login keychain of the running user. Every namespace is a fresh random
-// install id, so no production item is ever read, written or deleted, and
-// every item a test creates is deleted on the path that created it.
+// install id, so no production item is targeted. Cleanup is registered before
+// writes and verified; failure is reported, not treated as guaranteed deletion.
 //
-// Proven here:
+// When explicitly executed, these fixtures exercise:
 //   - same-identity silent roundtrip: write -> read -> list -> delete against
 //     the real backend with user interaction disabled process-wide; success
 //     means no prompt was possible and none was needed;
@@ -28,11 +28,11 @@ import (
 //     item (read answers not-found, list excludes it) — items of one store
 //     install are never read or adopted by another;
 //   - orphan sweep: an item whose store row is gone is purged, never adopted;
-//   - cross-identity refusal: a SECOND binary with a different code signature
-//     (compiled ad-hoc at test time, so its cdhash differs) cannot read an
-//     item the test identity created — it answers unavailable WITHOUT a
-//     prompt (its own process also disables keychain user interaction),
-//     while that same binary reads an item it created itself silently.
+//   - cross-identity refusal: a SECOND helper attempts to read the test item's
+//     exact service/ref and must answer unavailable, while its own item works.
+//     This helper is compiled ad-hoc; a different cdhash is not proof of a
+//     different designated requirement. The release gate separately needs
+//     verified identities, the installed external daemon and restart evidence.
 
 const keychainFixtureSecretUser = "kc-fixture-user"
 const keychainFixtureSecretPass = "kc-fixture-pass-9Qz!"
@@ -45,16 +45,15 @@ func keychainFixtureInstallID(t *testing.T, tag string) string {
 	t.Helper()
 	var buf [8]byte
 	if _, err := rand.Read(buf[:]); err != nil {
-		t.Fatalf("install id: %v", err)
+		t.Fatal("install id generation failed")
 	}
 	return "fixture-" + tag + "-" + hex.EncodeToString(buf[:])
 }
 
-// keychainHelperSrc is a standalone program with its OWN minimal Security
-// framework access and its own process-wide interaction disable. It is
-// compiled at test time, so its code signature (cdhash) differs from the test
-// binary's: exactly the "second identity" the ACL proof needs. Exit codes:
-// 0 success, 2 interaction-not-allowed/auth-failed, 3 item not found.
+// keychainHelperSrc is a standalone program with minimal Security-framework
+// access and its own process-wide interaction disable. It is compiled at test
+// time, not a qualified Developer ID identity; see the gate limitation above.
+// Exit codes: 0 success, 2 interaction-not-allowed/auth-failed, 3 item not found.
 const keychainHelperSrc = `package main
 
 /*
@@ -161,20 +160,109 @@ func buildKeychainHelper(t *testing.T) string {
 	dir := t.TempDir()
 	gomod := filepath.Join(dir, "go.mod")
 	if err := os.WriteFile(gomod, []byte("module kchelper\n\ngo 1.24\n"), 0o600); err != nil {
-		t.Fatalf("write go.mod: %v", err)
+		t.Fatal("write go.mod failed")
 	}
 	src := filepath.Join(dir, "main.go")
 	if err := os.WriteFile(src, []byte(keychainHelperSrc), 0o600); err != nil {
-		t.Fatalf("write helper source: %v", err)
+		t.Fatal("write helper source failed")
 	}
 	bin := filepath.Join(dir, "kchelper")
 	cmd := exec.Command("go", "build", "-o", bin, ".")
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=1")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build helper: %v\n%s", err, out)
+	if err := cmd.Run(); err != nil {
+		t.Fatal("build helper failed")
 	}
 	return bin
+}
+
+// Read even after a failed delete: absence and successful cleanup are separate
+// requirements. Always clear any material returned by a surprising backend.
+func keychainFixtureCleanup(store SecretStore, ref string) (deleted, absent bool) {
+	deleted = store.Delete(ref) == nil
+	absent = keychainFixtureAbsent(store, ref)
+	return
+}
+
+func keychainFixtureAbsent(store SecretStore, ref string) bool {
+	got, err := store.Read(ref)
+	defer got.Clear()
+	return errors.Is(err, ErrSecretNotFound)
+}
+
+func keychainFixtureOwn(t *testing.T, store SecretStore, namespace, ref string) {
+	t.Helper()
+	t.Cleanup(func() {
+		deleted, absent := keychainFixtureCleanup(store, ref)
+		if !deleted {
+			t.Errorf("cleanup delete failed: namespace=%s ref=%s", namespace, ref)
+		}
+		if !absent {
+			t.Errorf("cleanup absence not proven: namespace=%s ref=%s", namespace, ref)
+		}
+	})
+}
+
+func keychainFixtureWrite(store SecretStore, ref string, material SecretMaterial) error {
+	defer material.Clear()
+	return store.Write(ref, material)
+}
+
+// This stub exercises cleanup without calling any platform backend. Embedded
+// unused methods deliberately have no implementation: cleanup only deletes/reads.
+type keychainFixtureCleanupStub struct {
+	SecretStore
+	deleteErr error
+	readErr   error
+	material  SecretMaterial
+	deleted   bool
+	read      bool
+}
+
+func (s *keychainFixtureCleanupStub) Delete(string) error {
+	s.deleted = true
+	return s.deleteErr
+}
+
+func (s *keychainFixtureCleanupStub) Read(string) (SecretMaterial, error) {
+	s.read = true
+	return s.material, s.readErr
+}
+
+func TestKeychainFixtureCleanupContract(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		deleteErr   error
+		readErr     error
+		wantDeleted bool
+		wantAbsent  bool
+	}{
+		{"absent", nil, ErrSecretNotFound, true, true},
+		{"delete_failure_even_if_absent", ErrSecretUnavailable, ErrSecretNotFound, false, true},
+		{"item_remains", nil, nil, true, false},
+		{"read_unavailable", nil, ErrSecretUnavailable, true, false},
+		{"both_unavailable", ErrSecretUnavailable, ErrSecretUnavailable, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			material := SecretMaterial{Username: []byte("synthetic-user"), Password: []byte("synthetic-pass")}
+			defer material.Clear()
+			store := &keychainFixtureCleanupStub{deleteErr: tc.deleteErr, readErr: tc.readErr, material: material}
+			deleted, absent := keychainFixtureCleanup(store, "sec_fixture_cleanup")
+			if deleted != tc.wantDeleted || absent != tc.wantAbsent {
+				t.Fatal("cleanup classification mismatch")
+			}
+			if !store.deleted || !store.read {
+				t.Fatal("cleanup must attempt deletion and verify absence even after failure")
+			}
+			for _, buf := range [][]byte{material.Username, material.Password} {
+				for _, b := range buf {
+					if b != 0 {
+						t.Fatal("cleanup read material was not cleared")
+					}
+				}
+			}
+		})
+	}
 }
 
 // TestFixtureKeychainSameIdentityAndNamespace proves the silent same-identity
@@ -187,43 +275,43 @@ func TestFixtureKeychainSameIdentityAndNamespace(t *testing.T) {
 	install := keychainFixtureInstallID(t, "a")
 	store := newKeychainSecretStore(install)
 	ref := "sec_fixture_roundtrip"
-	m := SecretMaterial{Username: []byte(keychainFixtureSecretUser), Password: []byte(keychainFixtureSecretPass)}
-	if err := store.Write(ref, m); err != nil {
-		t.Fatalf("write: %v", err)
+	keychainFixtureOwn(t, store, keychainServiceName(install), ref)
+	if err := keychainFixtureWrite(store, ref, SecretMaterial{Username: []byte(keychainFixtureSecretUser), Password: []byte(keychainFixtureSecretPass)}); err != nil {
+		t.Fatal("write failed")
 	}
-	t.Cleanup(func() { _ = store.Delete(ref) })
 	// Same identity reads its own item back, silently (interaction is
 	// disabled process-wide: a prompt would have surfaced as an error).
 	got, err := store.Read(ref)
+	defer got.Clear()
 	if err != nil {
-		t.Fatalf("read own item: %v", err)
+		t.Fatal("read own item failed")
 	}
 	if string(got.Username) != keychainFixtureSecretUser || string(got.Password) != keychainFixtureSecretPass {
-		t.Fatalf("roundtrip values: %+v", got)
+		t.Fatal("roundtrip values did not match")
 	}
 	got.Clear()
 	refs, err := store.List()
 	if err != nil || len(refs) != 1 || refs[0] != ref {
-		t.Fatalf("list own namespace: %v %v", refs, err)
+		t.Fatal("list own namespace failed or did not contain exactly the owned ref")
 	}
 	// A different install id never sees the item.
 	other := newKeychainSecretStore(keychainFixtureInstallID(t, "b"))
-	if _, rerr := other.Read(ref); !errors.Is(rerr, ErrSecretNotFound) {
-		t.Fatalf("foreign install read: %v, want ErrSecretNotFound", rerr)
+	if !keychainFixtureAbsent(other, ref) {
+		t.Fatal("foreign install read did not answer not-found")
 	}
 	otherRefs, err := other.List()
 	if err != nil || len(otherRefs) != 0 {
-		t.Fatalf("foreign install list: %v %v", otherRefs, err)
+		t.Fatal("foreign install list failed or was not empty")
 	}
 	// Delete is idempotent and removes the item from the namespace.
 	if err := store.Delete(ref); err != nil {
-		t.Fatalf("delete: %v", err)
+		t.Fatal("delete failed")
 	}
 	if err := store.Delete(ref); err != nil {
-		t.Fatalf("second delete must be idempotent: %v", err)
+		t.Fatal("second delete failed")
 	}
-	if _, rerr := store.Read(ref); !errors.Is(rerr, ErrSecretNotFound) {
-		t.Fatalf("read after delete: %v, want ErrSecretNotFound", rerr)
+	if !keychainFixtureAbsent(store, ref) {
+		t.Fatal("read after delete did not answer not-found")
 	}
 }
 
@@ -236,21 +324,21 @@ func TestFixtureKeychainOrphanSweep(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "runtime.db")
 	storeRT, err := OpenRuntimeStore(path)
 	if err != nil {
-		t.Fatalf("OpenRuntimeStore: %v", err)
+		t.Fatal("OpenRuntimeStore failed")
 	}
 	d := testDaemon(t, func(cfg *Config) { cfg.Store = storeRT })
 	install := keychainFixtureInstallID(t, "sweep")
 	secrets := newKeychainSecretStore(install)
 	orphan := "sec_fixture_orphan"
-	if err := secrets.Write(orphan, SecretMaterial{Username: []byte("orphan-user"), Password: []byte("orphan-pass")}); err != nil {
-		t.Fatalf("write orphan: %v", err)
+	keychainFixtureOwn(t, secrets, keychainServiceName(install), orphan)
+	if err := keychainFixtureWrite(secrets, orphan, SecretMaterial{Username: []byte("orphan-user"), Password: []byte("orphan-pass")}); err != nil {
+		t.Fatal("write orphan failed")
 	}
-	t.Cleanup(func() { _ = secrets.Delete(orphan) })
 	// An empty credential store means no row backs the ref: the sweep must
 	// purge it.
 	d.sweepOrphanSecrets(credentialStore(d.cfg.Store), secrets)
-	if _, rerr := secrets.Read(orphan); !errors.Is(rerr, ErrSecretNotFound) {
-		t.Fatalf("orphan survived the sweep: %v", rerr)
+	if !keychainFixtureAbsent(secrets, orphan) {
+		t.Fatal("orphan absence after sweep not proven")
 	}
 }
 
@@ -269,15 +357,15 @@ func TestFixtureKeychainCrossIdentityRefusal(t *testing.T) {
 
 	// The test identity creates the item in the real keychain.
 	store := newKeychainSecretStore(install)
-	if err := store.Write(ref, SecretMaterial{Username: []byte("acl-user"), Password: []byte("acl-pass")}); err != nil {
-		t.Fatalf("write: %v", err)
+	keychainFixtureOwn(t, store, service, ref)
+	if err := keychainFixtureWrite(store, ref, SecretMaterial{Username: []byte("acl-user"), Password: []byte("acl-pass")}); err != nil {
+		t.Fatal("write failed")
 	}
-	t.Cleanup(func() { _ = store.Delete(ref) })
 
 	// Second identity: reading the test identity's item must be refused
 	// without a prompt (exit 2), never silently granted (exit 0).
 	cmd := exec.Command(helper, service, ref, "read")
-	out, err := cmd.CombinedOutput()
+	err := cmd.Run()
 	code := 1
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
@@ -287,21 +375,30 @@ func TestFixtureKeychainCrossIdentityRefusal(t *testing.T) {
 		code = 0
 	}
 	if code == 0 {
-		t.Fatalf("a differently signed binary read the item silently: %s", out)
+		t.Fatal("a differently signed binary read the item silently")
 	}
 	if code != 2 {
-		t.Fatalf("cross-identity read exit = %d (%s), want 2 (unavailable, no prompt)", code, out)
+		t.Fatal("cross-identity read did not answer unavailable without a prompt")
 	}
 
 	// Same identity (the helper's own namespace): write then read stays
 	// silent, and the helper cleans up after itself.
 	ownService := service + "-helper"
-	t.Cleanup(func() { _ = exec.Command(helper, ownService, ref, "delete").Run() })
-	if out, err := exec.Command(helper, ownService, ref, "write").CombinedOutput(); err != nil {
-		t.Fatalf("helper write own item: %v\n%s", err, out)
+	t.Cleanup(func() {
+		if err := exec.Command(helper, ownService, ref, "delete").Run(); err != nil {
+			t.Errorf("helper cleanup delete failed: namespace=%s ref=%s", ownService, ref)
+		}
+		err := exec.Command(helper, ownService, ref, "read").Run()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 3 {
+			t.Errorf("helper cleanup absence not proven: namespace=%s ref=%s", ownService, ref)
+		}
+	})
+	if err := exec.Command(helper, ownService, ref, "write").Run(); err != nil {
+		t.Fatal("helper write own item failed")
 	}
-	if out, err := exec.Command(helper, ownService, ref, "read").CombinedOutput(); err != nil {
-		t.Fatalf("helper read own item: %v\n%s", err, out)
+	if err := exec.Command(helper, ownService, ref, "read").Run(); err != nil {
+		t.Fatal("helper read own item failed")
 	}
 }
 
@@ -314,23 +411,25 @@ func TestFixtureKeychainInstallCoexistence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "runtime.db")
 	storeRT, err := OpenRuntimeStore(path)
 	if err != nil {
-		t.Fatalf("OpenRuntimeStore: %v", err)
+		t.Fatal("OpenRuntimeStore failed")
 	}
 	d := testDaemon(t, func(cfg *Config) { cfg.Store = storeRT })
 	own := newKeychainSecretStore(keychainFixtureInstallID(t, "own"))
-	other := newKeychainSecretStore(keychainFixtureInstallID(t, "other"))
+	otherInstall := keychainFixtureInstallID(t, "other")
+	other := newKeychainSecretStore(otherInstall)
 	ref := "sec_fixture_coexist"
-	if err := other.Write(ref, SecretMaterial{Username: []byte("other-user"), Password: []byte("other-pass")}); err != nil {
-		t.Fatalf("write other install: %v", err)
+	keychainFixtureOwn(t, other, keychainServiceName(otherInstall), ref)
+	if err := keychainFixtureWrite(other, ref, SecretMaterial{Username: []byte("other-user"), Password: []byte("other-pass")}); err != nil {
+		t.Fatal("write other install failed")
 	}
-	t.Cleanup(func() { _ = other.Delete(ref) })
 	d.cfg.Secrets = own
 	d.recoverCredentialsOnStartup()
 	got, rerr := other.Read(ref)
+	defer got.Clear()
 	if rerr != nil || string(got.Password) != "other-pass" {
-		t.Fatalf("other install did not survive startup recovery: %+v, %v", got, rerr)
+		t.Fatal("other install did not survive startup recovery")
 	}
-	if _, rerr := own.Read(ref); !errors.Is(rerr, ErrSecretNotFound) {
-		t.Fatalf("startup adopted the other install's item: %v", rerr)
+	if !keychainFixtureAbsent(own, ref) {
+		t.Fatal("startup namespace isolation not proven")
 	}
 }
