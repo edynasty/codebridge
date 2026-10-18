@@ -71,7 +71,7 @@ An old binary must not open a v7 database. Restoring v6 intentionally removes v7
 ## V1, V2 and OMP interoperability
 
 - V1 run history remains an explicit read-only import into a V2 Project/Session. This change does not reinterpret a V1 run ID as a V2 provider continuation.
-- The prior OMP JSONL was used as historical engineering evidence only. No native conversation was resumed and no `--resume` support is claimed.
+- The original Linux OMP session was transferred with OMP's native `session pack` / `session unpack --cwd`, resumed once on macOS under the same Session ID to finish this candidate, and then exited. It is not a V2/OpenAI provider continuation and is not used for subsequent work.
 - Native Files trust authorizes only the selected file operations for the bound ingress principal. It does not authorize agent launch, shell, Browser, Computer, project registration or approval decisions.
 - OMP session reuse remains the Runtime contract: an already registered owner Project/Session may supply a legitimate provider `continues_run_id` where the OpenAI Native Files provider supports it. A V1 OMP run ID is not assumed compatible.
 
