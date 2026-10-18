@@ -1,6 +1,6 @@
 # CodeBridge V2 设计
 
-状态（2026-10-18）：**架构冻结；统一生产 A/B、C-core 工程及生产 PASS；D-R 可逆退役 PASS。原生 Pi `read/write/edit/bash/grep/find/ls`、schema 8 与中英双语“完整开发权限”统一授权界面已按精确版本 `e4e1026` 部署；隔离签名授权/重启/撤销及生产健康检查 PASS。生产当前将部署前已有的 Shell-only 授权准确显示为 `partial`；最终 ChatGPT 原生验收只剩一次真人统一授权与连接器刷新。C-widget 真实宿主验收仍独立 BLOCKED。** 旧 Phase 0/1 文档保留各自日期的证据和独立门槛。
+状态（2026-10-18）：**架构冻结；统一生产 A/B、C-core 工程及生产 PASS；D-R 可逆退役 PASS。原生 Pi `read/write/edit/bash/grep/find/ls`、schema 8 与中英双语“完整开发权限”统一授权界面已按精确版本 `6fb9aa6` 部署；隔离签名授权/重启/撤销、`zh-Hans-CN` 自动中文选择及生产健康检查 PASS。生产当前将部署前已有的 Shell-only 授权准确显示为 `partial`；最终 ChatGPT 原生验收只剩一次真人统一授权与连接器刷新。C-widget 真实宿主验收仍独立 BLOCKED。** 旧 Phase 0/1 文档保留各自日期的证据和独立门槛。
 
 CodeBridge V2 通过三个一等领域（domain）把 AI client 连接到用户的真实开发环境：
 
@@ -16,7 +16,7 @@ Computer Use 是最高功能优先级，并且它与 files、shell 和 agents �
 
 当前状态：
 
-- [原生 Pi 七工具生产发布与统一授权 UX — 2026-10-18](evidence/phase3-native-pi-tools-20261018.md) —— 精确 `read/write/edit/bash/grep/find/ls`、schema v8、身份绑定的持久 Files/Shell 授权、原子“完整开发权限”授予/撤销、紧凑双语 App 界面，以及签名 Darwin MCP、重启和撤销验证均 PASS。精确生产源码 `e4e1026`；生产健康，部署前已有的一条 Shell-only 授权被准确投影为 `partial`。最终 ChatGPT 原生验收需一次真人统一授权和连接器刷新。
+- [原生 Pi 七工具生产发布与统一授权 UX — 2026-10-18](evidence/phase3-native-pi-tools-20261018.md) —— 精确 `read/write/edit/bash/grep/find/ls`、schema v8、身份绑定的持久 Files/Shell 授权、原子“完整开发权限”授予/撤销、紧凑双语 App 界面，以及签名 Darwin MCP、重启和撤销验证均 PASS。精确生产源码 `6fb9aa6`；生产健康，`zh-Hans-CN` 自动中文选择已验证，部署前已有的一条 Shell-only 授权被准确投影为 `partial`。最终 ChatGPT 原生验收需一次真人统一授权和连接器刷新。
 - [C-widget正式应用裁决与OpenAI支持工单 — 2026-10-16](evidence/phase3-C-widget-formal-app-20261016.md) —— 现有Native Files health可用，审批结果进入UI宿主尚未证明；本轮本机只读确认精确4f0a6c6/schema6、安全空闲、Files两类false。不新建Probe、生产请求、协议修改或候选；正式应用工单与有条件的单次真人Deny合同取代临时Probe计划。[历史入口调查](evidence/phase3-C-widget-tool-entry-verdict-20261016.md)保留，不作为新测试授权。
 - [最终集成版生产升级 — 2026-10-16](evidence/phase3-integrated-production-20261016.md) —— 精确签名`4f0a6c6`部署PASS；实际Runtime Only检查器/收件箱、schema6、MCP32/29、v2/v3/v4及唯一原Tunnel通过。Files两类false，Docker/D-R保留，未回滚。下方准备记录保留各自历史，不代表当前未部署；独立外部门槛不变。
 - [最终集成发布门禁 — 2026-10-16](evidence/phase3-final-release-gate-20261016.md) —— 新签名 `4f0a6c6` 可申请本机受控发布；精确旧 URI 读取修复已证明的 v2 缓存缺失。`2a6de82` 不再作为切换目标。未部署，C-widget 保持 BLOCKED。

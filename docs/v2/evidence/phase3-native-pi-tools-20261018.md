@@ -1,6 +1,6 @@
 # Phase 3 Native Pi tools signed release candidate — 2026-10-18
 
-Status: **native Pi seven-tool core and unified bilingual authorization UX are deployed in production at `e4e1026998f682b23e50c84c7efe02509e7713b2`, schema 8. Signed isolated grant/restart/revoke PASS; production is healthy and currently has a pre-existing Shell-only grant, so the new unified status correctly reports `partial`. Real ChatGPT seven-tool acceptance still requires one human unified grant and connector refresh.**
+Status: **native Pi seven-tool core and unified bilingual authorization UX are deployed in production at `6fb9aa6676d4df0f0c4b9ca25230add98b658798`, schema 8. Signed isolated grant/restart/revoke PASS; automatic Simplified Chinese selection for the host's `zh-Hans-CN` preference is fixed and verified from the installed signed App. Production is healthy and currently has a pre-existing Shell-only grant, so unified status correctly reports `partial`. Real ChatGPT seven-tool acceptance still requires one human unified grant and connector refresh.**
 
 ## Product contract
 
@@ -39,7 +39,7 @@ Observed on the candidate source:
 - `go test ./...`: 22 packages passed, 16 packages had no tests.
 - `go vet ./...` and `go build ./...`: PASS.
 - `go test -race ./internal/runtime ./internal/projectops ./internal/daemon`: PASS; daemon package completed in 259.416 seconds.
-- `swift test --package-path desktop/macos`: PASS; CodeBridgeApp suite reported 62 tests with zero failures. Existing compiler warnings were unchanged and non-fatal.
+- `swift test --package-path desktop/macos`: PASS; CodeBridgeApp suite reported 63 tests with zero failures. Existing compiler warnings were unchanged and non-fatal.
 - plugin package verification: 14 local checks passed; live MCP was correctly skipped without production credentials.
 - real Unix MCP regression calls all seven tools, validates Darwin/pwd and the write-read-edit-read-search-Bash lifecycle, persists authority across daemon restart, then proves revoke denial.
 - timeout, request cancellation, revocation, daemon shutdown, background-descendant cleanup, output bounds, secret redaction, pre-authority cwd non-disclosure, audit and migration failure paths are covered by behavioral tests.
@@ -130,6 +130,35 @@ Post-deployment observations:
 - unified status `partial`, accurately projecting that pre-existing Shell-only authority for the production tunnel principal; deployment neither widened nor revoked it;
 - deployed hashes exactly match the candidate; plist SHA remains `f7bcd9056cf94ecac9e5968b31722d05f81a62dbb717c3cd76115ec1e73d4068`;
 - installed signed App rendered English disabled and Simplified Chinese partial windows via the read-only native demo.
+
+## Automatic Simplified Chinese correction
+
+The first production UX build still displayed English under the host preference list `[zh-Hans-CN, ko]`. This was reproduced directly: the packaged resource bundle contained `zh-Hans` and `en`, but Foundation selected `en` because the main App bundle declared only its English development region and production lookup delegated entirely to `Bundle.module`.
+
+Commit `6fb9aa6676d4df0f0c4b9ca25230add98b658798` fixes the actual selection and packaging boundary:
+
+- production lookup now resolves region-specific preferred languages against available localizations, including `zh-Hans-CN` and `zh_CN` to `zh-Hans`;
+- the main App declares `en` and `zh-Hans` and carries both `.lproj` directories, so AppKit and `InfoPlist.strings` share the same language contract as the SwiftPM resource bundle;
+- a regression exercises the host's exact `[zh-Hans-CN, ko]` preference and the region-specific localized string path.
+
+Corrected signed candidate:
+
+`desktop/macos/build/production-release-development-ux-6fb9aa6-20261018`
+
+| Artifact | SHA-256 |
+| --- | --- |
+| App executable | `b1579108f4e0a674f590d734c8639866bda5e8dfe27e3c3e3381b8a32044a21a` |
+| Probe | `dece67d939047ef6e471c029f3553b37559fc2b565f11c780c4686e365326ae6` |
+| Signed daemon payload | `40d4fff7746610bf445e7c139ab90ef381332f5f2bb2767eec35ffa9f5223f84` |
+| Info.plist | `da6e36fe319c3c8a8f3ec2cfb57a0cdb38838f14e3063e93cc52670b4ad1120a` |
+
+`CFBundleVersion` and `codebridged version` equal the full `6fb9aa6…` commit. Strict/deep verification passed. The signed candidate, and then the installed production App, rendered the partial Full Development Access window in Simplified Chinese **without** a demo language override.
+
+The same quiescent deployment procedure replaced App, daemon and probe while preserving the reviewed launch plist. Recovery snapshot:
+
+`~/Library/Application Support/CodeBridge/recovery-locale-6fb9aa6-20261018T173154`
+
+Post-correction production observations: daemon/tunnel/App PIDs `18544` / `18549` / `18554`; Tunnel `/readyz` returned `ready`; database integrity `ok`, schema 8, zero active Runs, zero pending approvals, zero live Native Files grants and the same one live Shell grant. Installed hashes match the corrected candidate and plist SHA remains `f7bcd9056cf94ecac9e5968b31722d05f81a62dbb717c3cd76115ec1e73d4068`.
 
 ## Remaining acceptance gates
 
