@@ -1,6 +1,6 @@
 # Phase 3 Native Pi tools signed release candidate — 2026-10-18
 
-Status: **native Pi seven-tool core and unified bilingual authorization UX are deployed in production at `6fb9aa6676d4df0f0c4b9ca25230add98b658798`, schema 8. Signed isolated grant/restart/revoke PASS; automatic Simplified Chinese selection for the host's `zh-Hans-CN` preference is fixed and verified from the installed signed App. Production is healthy and currently has a pre-existing Shell-only grant, so unified status correctly reports `partial`. Real ChatGPT seven-tool acceptance still requires one human unified grant and connector refresh.**
+Status: **native Pi seven-tool core and unified bilingual authorization UX are deployed in production at `f5a618c62e0bef9fba6a09f253ac80aaefc7ec60`, schema 8. Signed isolated grant/restart/revoke PASS; automatic Simplified Chinese selection and settled progress-indicator behavior are verified from the installed signed App. Production is healthy with matching Files+Shell Full Development Access grants. Real ChatGPT seven-tool acceptance still requires connector refresh into a session with the production MCP mounted.**
 
 ## Product contract
 
@@ -160,12 +160,23 @@ The same quiescent deployment procedure replaced App, daemon and probe while pre
 
 Post-correction production observations: daemon/tunnel/App PIDs `18544` / `18549` / `18554`; Tunnel `/readyz` returned `ready`; database integrity `ok`, schema 8, zero active Runs, zero pending approvals, zero live Native Files grants and the same one live Shell grant. Installed hashes match the corrected candidate and plist SHA remains `f7bcd9056cf94ecac9e5968b31722d05f81a62dbb717c3cd76115ec1e73d4068`.
 
-## Remaining acceptance gates
+## Settled progress-indicator correction
 
-Engineering, signed-candidate and production deployment gates are complete. The remaining product acceptance is deliberately human/platform-bound:
+The enabled window screenshot exposed a static progress glyph next to **Revoke Full Development Access**. It was not an active request: `stopAnimation` had run, but AppKit's `NSProgressIndicator.isDisplayedWhenStopped` default left the stopped indicator visible. Commit `f5a618c62e0bef9fba6a09f253ac80aaefc7ec60` disables stopped display while retaining the indicator during real status reads and grant/revoke mutations.
 
-1. In the CodeBridge menu, open **Development Access Needs Attention… / 开发权限需要处理…**, acknowledge the Shell scope, and click **Enable Full Development Access / 开启完整开发权限** once. This atomically replaces the current Shell-only state with a matching Files+Shell pair for the authenticated production tunnel principal.
-2. Refresh the existing ChatGPT CodeBridge connector so the platform discovers the seven native Pi tool schemas.
-3. From ChatGPT, execute the required `uname -s`, repository `pwd`/`git status`, write/read/edit/read, grep/find/ls and Bash cross-check sequence. Then exercise daemon restart persistence and use the same native window to revoke; both Files and Bash must fail closed afterward.
+`swift test --package-path desktop/macos` remained PASS at 63 tests, and debug, signed-candidate and installed-production enabled-state renders no longer contain the settled indicator. Corrected signed candidate:
 
-The current engineering session does not have the production CodeBridge MCP connector mounted, so it cannot truthfully substitute local ingress smoke for the final ChatGPT-origin call. No OMP session, V1 or Docker path is involved.
+`desktop/macos/build/production-release-development-ux-f5a618c-20261018`
+
+| Artifact | SHA-256 |
+| --- | --- |
+| App executable | `c4e1a8726d56980642d7f5d4723676e67dd2b3ad4a13b234deed7353d4eaa0f4` |
+| Probe | `b7298fa2c1cae75162d9975215a21f2cb9ad8bfd1fc696726a8b2358d2d540d8` |
+| Signed daemon payload | `c224ff8a3b3deef4e649f0355bd3a097fc1d7c035a891e16f31fce18167e94eb` |
+| Info.plist | `ba8e6dbbfb3ffe1738f3d1e013f57d3aece60d4f0709375e08d89d30371d4cb0` |
+
+Strict/deep verification passed and both App/daemon versions equal the full commit. The same quiescent replacement procedure used recovery snapshot `~/Library/Application Support/CodeBridge/recovery-spinner-f5a618c-20261018T174032`. Post-deployment daemon/tunnel/App PIDs were `25372` / `25390` / `25987`; Tunnel `/readyz` returned `ready`; database integrity remained `ok`, schema 8, zero active Runs and pending approvals. The matching Files and Shell grant IDs, principal and creation timestamp were unchanged across deployment, proving the user's completed unified authorization was preserved. The reviewed launch plist SHA remains `f7bcd9056cf94ecac9e5968b31722d05f81a62dbb717c3cd76115ec1e73d4068`.
+
+## Remaining acceptance gate
+
+The user completed the signed native Full Development Access ceremony; production now has one matching Files+Shell pair for the authenticated tunnel principal. The remaining platform gate is to refresh the ChatGPT CodeBridge connector into a session that mounts the seven native schemas, then execute `uname -s`, repository `pwd`/`git status`, write/read/edit/read, grep/find/ls and the Bash cross-check. The current engineering session cannot dynamically add the production connector and cannot truthfully substitute local ingress smoke for a ChatGPT-origin call. No OMP session, V1 or Docker path is involved.
