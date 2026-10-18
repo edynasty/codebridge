@@ -1,6 +1,6 @@
 # M3 Live Desktop candidate — 2026-10-18
 
-Status: **live preview transport + remote-human arbitration PASS on the real Mac (isolated acceptance below); not deployed.** Production remains `f5a618c`, schema 8, Runtime Only.
+Status: **live preview transport + remote-human arbitration PASS on the real Mac (isolated acceptance below) at `41e535a`; not deployed.** Production remains `f5a618c`, schema 8, Runtime Only.
 
 ## Architecture placement (amendment)
 
