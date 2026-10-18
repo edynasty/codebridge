@@ -4,14 +4,16 @@ import CoreFoundation
 /// Startup selection is resolved before any host component is constructed.
 public enum AppLaunchMode: Equatable, Sendable {
     case normal
+    case desktopHost
     case approvalsOnly
     case runtimeOnly
 
-    public var hasComputerHost: Bool { self == .normal }
+    public var hasComputerHost: Bool { self == .normal || self == .desktopHost }
     public var hasRuntimeViews: Bool { self != .approvalsOnly }
     public var displayName: String {
         switch self {
         case .normal: return "Normal"
+        case .desktopHost: return "Desktop Host"
         case .approvalsOnly: return "Approvals"
         case .runtimeOnly: return "Background"
         }
@@ -25,6 +27,8 @@ public enum AppLaunchMode: Equatable, Sendable {
             restrictedFlag = "--approvals-only"; mode = .approvalsOnly
         } else if arguments.contains("--runtime-only") {
             restrictedFlag = "--runtime-only"; mode = .runtimeOnly
+        } else if arguments.contains("--desktop-host") {
+            restrictedFlag = "--desktop-host"; mode = .desktopHost
         } else {
             return .normal
         }

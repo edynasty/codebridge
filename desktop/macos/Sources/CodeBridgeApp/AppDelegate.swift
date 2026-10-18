@@ -3,12 +3,13 @@ import CodeBridgeIPC
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBarController: MenuBarController?
+    private let mode: AppLaunchMode
     private let engine: ComputerEngine
     private let hostStateReporter: HostStateReporter
     private let completionMonitor = CompletionMonitor()
 	private let approvalMonitor = ApprovalMonitor()
 
-    override init() {
+    init(mode: AppLaunchMode = .normal) {
         // One engine per App process: the volatile controller authority.
         // The environment provider reads the shared passive observer's
         // current environment (available/locked/...); the engine suspends
@@ -18,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             observer.currentEnvironment()
         })
         hostStateReporter = HostStateReporter(engine: engine)
+        self.mode = mode
         super.init()
         observer.setSuspensionSink { [engine] reason in
             engine.applyEnvironmentTransition(reason)
@@ -25,7 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let controller = MenuBarController(engine: engine)
+        let controller = MenuBarController(mode: mode, engine: engine)
 		controller.attachApprovalMonitor(approvalMonitor)
         controller.install()
         menuBarController = controller

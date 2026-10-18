@@ -103,7 +103,7 @@ var methodTable = []MethodSpec{
 	{Name: MethodBrowserOpenLogin, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 
 	{Name: MethodComputerDescribe, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: false},
-	{Name: MethodComputerTargets, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: false},
+	{Name: MethodComputerTargets, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodComputerOpenSession, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodComputerObserve, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodComputerAct, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: true},

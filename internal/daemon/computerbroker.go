@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -64,12 +65,12 @@ func computerErr(category, reason, detail string) *computerError {
 	return &computerError{Category: category, Reason: reason, Detail: detail}
 }
 
-// computerActionKindAllowed reports which action kinds the broker forwards.
-// Exposure sequencing: move + wait first; click/drag/scroll/type/keypress
-// stay refused until their production injection path is accepted live.
+// computerActionKindAllowed reports the complete engine action surface. Every
+// event still requires a cited fresh frame, live scope/focus, controller epoch,
+// environment, TCC and protected-surface validation inside CodeBridge.app.
 func computerActionKindAllowed(kind string) bool {
 	switch kind {
-	case "move", "wait":
+	case "move", "click", "double_click", "drag", "scroll", "type", "keypress", "wait":
 		return true
 	default:
 		return false
@@ -108,24 +109,53 @@ func (d *Daemon) engineConn() *hostipc.Conn {
 // Computer privilege (DAEMON_COMPUTER_TCC_MUST_BE_NONE) must never serve
 // Computer operations, whatever the configuration says.
 //
-// Under the default ask policy the call is authorized only by a live approval
-// grant for the verb and parent Session; the grant is consumed here, so a once
-// grant authorizes exactly one call.
-func (d *Daemon) computerReady(parentSessionID, verb string) *computerError {
+// computerAuthorization admits one bounded App operation. Persistent native
+// Computer trust is evaluated against the authenticated principal on every
+// call and held through the operation so revocation cannot race admission.
+// The legacy approval/explicit-local-policy path remains a fallback.
+func (d *Daemon) computerAuthorization(class CallerClass, parentSessionID, verb, display string) (*NativeComputerGrant, func(), *computerError) {
 	if cerr := d.computerGuard(); cerr != nil {
-		return cerr
+		return nil, func() {}, cerr
 	}
 	if cerr := d.computerStoreReady(); cerr != nil {
-		return cerr
+		return nil, func() {}, cerr
 	}
-	if d.cfg.ComputerPolicy != ComputerPolicyAllow {
-		if d.approvals != nil && d.approvals.consumeGrant(verb, "", parentSessionID) {
-			return nil
-		}
-		return computerErr("approval_required", "policy_ask",
-			"computer verbs default to ask; approve the request (approval_decide or the App approval UI) or start the daemon with -computer-policy allow for the explicit local opt-in")
+	if cerr := d.computerEngineReady(); cerr != nil {
+		return nil, func() {}, cerr
 	}
-	return d.computerEngineReady()
+	if d.cfg.ComputerPolicy == ComputerPolicyAllow {
+		return nil, func() {}, nil
+	}
+	grant, release, grantErr := d.lockNativeComputerGrant(class, verb, display)
+	if grantErr == nil {
+		return grant, release, nil
+	}
+	if grantErr.Error() == "native_computer_scope_denied" {
+		return nil, func() {}, computerErr("permission_denied", "native_computer_scope_denied",
+			"the requested display or input operation exceeds the durable desktop grant")
+	}
+	if d.approvals != nil && d.approvals.consumeGrant(verb, "", parentSessionID) {
+		return nil, func() {}, nil
+	}
+	return nil, func() {}, computerErr("approval_required", "native_computer_grant_required",
+		"desktop access requires one explicit, principal-bound grant in CodeBridge.app; macOS privacy permissions remain separate")
+}
+
+// computerReady is retained for readiness tests and diagnostics. Real broker
+// operations use computerAuthorization and hold its release through Host IPC.
+func (d *Daemon) computerReady(parentSessionID, verb string) *computerError {
+	_, release, cerr := d.computerAuthorization(CallerLocalMCP, parentSessionID, verb, "")
+	release()
+	return cerr
+}
+
+func (d *Daemon) nativeComputerGrantAvailable(class CallerClass, verb, display string) bool {
+	_, release, err := d.lockNativeComputerGrant(class, verb, display)
+	if err != nil {
+		return false
+	}
+	release()
+	return true
 }
 
 // computerPreflight is the policy-independent readiness of the Computer broker.
@@ -175,6 +205,24 @@ func newComputerSessionID() string {
 	return "cmp_" + hex.EncodeToString(b[:])
 }
 
+func effectiveComputerSelectors(requested []string, grant *NativeComputerGrant) ([]string, error) {
+	if grant == nil {
+		if len(requested) == 0 {
+			return []string{"*"}, nil
+		}
+		return append([]string(nil), requested...), nil
+	}
+	if len(requested) == 0 {
+		return append([]string(nil), grant.AppSelectors...), nil
+	}
+	for _, selector := range requested {
+		if !scopeContains(grant.AppSelectors, selector) {
+			return nil, errors.New("requested app selector exceeds the desktop grant")
+		}
+	}
+	return append([]string(nil), requested...), nil
+}
+
 // startComputerSession is computer_start: policy gate -> durable creation ->
 // computer.open_session (engine session, controller none) -> optional agent
 // acquisition. The App reports the resulting volatile state through
@@ -209,25 +257,29 @@ func (d *Daemon) startComputerSession(
 	}
 
 	lease := hostipc.ComputerLease{Holder: "caller:" + callerClass, ExpiresAt: time.Now().Add(computerLeaseDuration).UTC().Format(time.RFC3339Nano)}
-	spec := ComputerSessionSpec{
-		ID:           newComputerSessionID(),
-		SessionID:    sessionID,
-		Target:       "display:" + targetDisplayID,
-		CanObserve:   true,
-		CanInput:     input,
-		GrantedVerbs: verbs,
-		AppSelectors: appSelectors,
-		LeaseHolder:  lease.Holder,
-		LeaseExpires: time.Now().Add(computerLeaseDuration),
-	}
 	if err := store.ResolveSession(sessionID, callerClass); err != nil {
 		return hostipc.ComputerSessionStateResult{}, computerErr("unavailable", "store_failure", err.Error())
 	}
 	if err := store.OwnedSession(sessionID, callerClass); err != nil {
 		return hostipc.ComputerSessionStateResult{}, computerErr("permission_denied", "session_not_owned", "computer_start requires an open parent session owned by this caller")
 	}
-	if err := d.computerReady(sessionID, verbComputerObserve); err != nil {
-		return hostipc.ComputerSessionStateResult{}, err
+	authorityVerb := verbComputerObserve
+	if input {
+		authorityVerb = verbComputerInput
+	}
+	grant, release, cerr := d.computerAuthorization(CallerClass(callerClass), sessionID, authorityVerb, targetDisplayID)
+	if cerr != nil {
+		return hostipc.ComputerSessionStateResult{}, cerr
+	}
+	defer release()
+	effectiveSelectors, scopeErr := effectiveComputerSelectors(appSelectors, grant)
+	if scopeErr != nil {
+		return hostipc.ComputerSessionStateResult{}, computerErr("permission_denied", "native_computer_scope_denied", scopeErr.Error())
+	}
+	spec := ComputerSessionSpec{
+		ID: newComputerSessionID(), SessionID: sessionID, Target: "display:" + targetDisplayID,
+		CanObserve: true, CanInput: input, GrantedVerbs: verbs, AppSelectors: effectiveSelectors,
+		LeaseHolder: lease.Holder, LeaseExpires: time.Now().Add(computerLeaseDuration),
 	}
 	created, err := store.CreateComputerSession(spec)
 	if err != nil {
@@ -244,7 +296,7 @@ func (d *Daemon) startComputerSession(
 		TargetID:          targetDisplayID,
 		Grants: hostipc.ComputerGrant{
 			Verbs:        verbs,
-			AppSelectors: appSelectors,
+			AppSelectors: effectiveSelectors,
 		},
 		Lease: &lease,
 	}
@@ -273,9 +325,12 @@ func (d *Daemon) observeComputer(ctx context.Context, class CallerClass, compute
 	if record.State == "closed" || record.State == "failed" {
 		return hostipc.ComputerObserveResult{}, nil, computerErr("invalid_state", "session_terminal", "session is "+record.State)
 	}
-	if err := d.computerReady(record.SessionID, verbComputerObserve); err != nil {
-		return hostipc.ComputerObserveResult{}, nil, err
+	display := strings.TrimPrefix(record.Target, "display:")
+	_, release, authErr := d.computerAuthorization(class, record.SessionID, verbComputerObserve, display)
+	if authErr != nil {
+		return hostipc.ComputerObserveResult{}, nil, authErr
 	}
+	defer release()
 	conn := d.engineConn()
 	if conn == nil {
 		return hostipc.ComputerObserveResult{}, nil, computerErr("unavailable", "engine_unavailable", "no engine connection")
@@ -309,7 +364,7 @@ func (d *Daemon) actComputer(ctx context.Context, class CallerClass, computerSes
 	for i, a := range actions {
 		if !computerActionKindAllowed(a.Kind) {
 			return hostipc.ComputerActResult{}, nil, computerErr("unsupported", "unsupported_action_kind",
-				fmt.Sprintf("action %d kind %q is not exposed in this build; exposed kinds: move, wait", i, a.Kind))
+				fmt.Sprintf("action %d kind %q is not supported", i, a.Kind))
 		}
 	}
 	store := computerBrokerStore(d.cfg.Store)
@@ -320,9 +375,12 @@ func (d *Daemon) actComputer(ctx context.Context, class CallerClass, computerSes
 	if record.State == "closed" || record.State == "failed" {
 		return hostipc.ComputerActResult{}, nil, computerErr("invalid_state", "session_terminal", "session is "+record.State)
 	}
-	if err := d.computerReady(record.SessionID, verbComputerInput); err != nil {
-		return hostipc.ComputerActResult{}, nil, err
+	display := strings.TrimPrefix(record.Target, "display:")
+	_, release, authErr := d.computerAuthorization(class, record.SessionID, verbComputerInput, display)
+	if authErr != nil {
+		return hostipc.ComputerActResult{}, nil, authErr
 	}
+	defer release()
 	// Input actions require agent control (architecture §11.4: the engine
 	// refuses batches while controller != agent). The model path into
 	// controller = agent is acquire_agent with the same cited frame; the
@@ -429,12 +487,9 @@ func (d *Daemon) acquireAgentControl(ctx context.Context, computerSessionID, fra
 		return hostipc.ComputerSessionStateResult{}, computerErr("invalid_state", "invalid_params", "frame_id is required to acquire control")
 	}
 	store := computerBrokerStore(d.cfg.Store)
-	record, err := store.GetComputerSession(computerSessionID)
+	_, err := store.GetComputerSession(computerSessionID)
 	if err != nil {
 		return hostipc.ComputerSessionStateResult{}, computerErr("invalid_state", "unknown_session", "no such durable computer session")
-	}
-	if err := d.computerReady(record.SessionID, verbComputerObserve); err != nil {
-		return hostipc.ComputerSessionStateResult{}, err
 	}
 	conn := d.engineConn()
 	if conn == nil {

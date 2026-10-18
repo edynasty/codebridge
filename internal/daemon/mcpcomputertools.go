@@ -156,6 +156,7 @@ func (d *Daemon) registerComputerTools(s *mcp.Server, class CallerClass) {
 	if computerBrokerStore(d.cfg.Store) == nil {
 		return
 	}
+	d.registerComputerDisplays(s)
 	d.registerComputerStart(s, class)
 	d.registerComputerObserve(s, class)
 	d.registerComputerAction(s, class)
@@ -222,13 +223,46 @@ func frameOutput(f *hostipc.ComputerObserveResult) *computerFrameOutput {
 	}
 }
 
+type computerDisplaysInput struct{}
+type computerDisplayOutput struct {
+	DisplayID   string  `json:"display_id"`
+	Label       string  `json:"label"`
+	Main        bool    `json:"main"`
+	Width       float64 `json:"width"`
+	Height      float64 `json:"height"`
+	ScaleFactor float64 `json:"scale_factor"`
+	OriginX     float64 `json:"origin_x"`
+	OriginY     float64 `json:"origin_y"`
+}
+type computerDisplaysOutput struct {
+	Displays           []computerDisplayOutput `json:"displays"`
+	GeometryGeneration int64                   `json:"geometry_generation"`
+}
+
+func (d *Daemon) registerComputerDisplays(s *mcp.Server) {
+	tool := &mcp.Tool{Name: "computer_displays", Description: "List active Mac displays and their current logical geometry. This does not capture pixels or inject input.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)}}
+	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, _ computerDisplaysInput) (*mcp.CallToolResult, computerDisplaysOutput, error) {
+		if cerr := d.computerPreflight(); cerr != nil {
+			return toolErrorResult[computerDisplaysOutput](cerr)
+		}
+		var targets hostipc.ComputerTargetsResult
+		if cerr := d.engineRequest(ctx, d.engineConn(), hostipc.MethodComputerTargets, struct{}{}, &targets); cerr != nil {
+			return toolErrorResult[computerDisplaysOutput](cerr)
+		}
+		out := computerDisplaysOutput{GeometryGeneration: targets.GeometryGeneration, Displays: make([]computerDisplayOutput, 0, len(targets.Targets))}
+		for _, target := range targets.Targets {
+			out.Displays = append(out.Displays, computerDisplayOutput{DisplayID: target.TargetID, Label: target.Label, Main: target.IsMain, Width: target.Geometry.Width, Height: target.Geometry.Height, ScaleFactor: target.Geometry.Scale, OriginX: target.Geometry.OriginX, OriginY: target.Geometry.OriginY})
+		}
+		return nil, out, nil
+	})
+}
 func (d *Daemon) registerComputerStart(s *mcp.Server, class CallerClass) {
 	tool := &mcp.Tool{
 		Name: "computer_start",
-		Meta: d.approvalEntryMeta(class),
-		Description: "Open a ComputerSession on the real display, driven through CodeBridge.app. " +
-			"The session starts with controller none; observe and then acquire control are required before any input. " +
-			"Phase 1 local engine exposes observe and safe pointer movement only.",
+		Description: "Open a ComputerSession on the real display through the signed CodeBridge.app. " +
+			"Persistent desktop delegation is bound to the authenticated caller; macOS privacy permissions remain independent. " +
+			"The session starts with controller none and requires a fresh observation before input.",
+		Meta:        d.approvalEntryMeta(class),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), OpenWorldHint: new(false)},
 	}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in computerStartInput) (*mcp.CallToolResult, computerSessionOutput, error) {
@@ -254,19 +288,19 @@ func (d *Daemon) registerComputerStart(s *mcp.Server, class CallerClass) {
 		if err := computerBrokerStore(d.cfg.Store).OwnedSession(sessionID, string(class)); err != nil {
 			return toolErrorResult[computerSessionOutput](computerErr("permission_denied", "session_not_owned", "computer_start requires an open parent session owned by this caller"))
 		}
-		// The gate runs before any durable side effect: under the ask policy it
-		// passes through on a live grant, or creates the approval the human must
-		// decide and returns approval_required without starting anything.
-		gate := d.approvalGate(d.cfg.ComputerPolicy != ComputerPolicyAllow, verbComputerObserve, "", sessionID, string(class),
-			"open a ComputerSession on the real display")
+		// A matching persistent desktop grant makes normal use automatic. If no
+		// durable grant exists, retain the decision-then-continue approval path.
+		authorityVerb := verbComputerObserve
+		if in.Input {
+			authorityVerb = verbComputerInput
+		}
+		needsApproval := d.cfg.ComputerPolicy != ComputerPolicyAllow && !d.nativeComputerGrantAvailable(class, authorityVerb, display)
+		gate := d.approvalGate(needsApproval, authorityVerb, "", sessionID, string(class), "open a ComputerSession on the real display")
 		if gate.err != nil {
 			return toolErrorResult[computerSessionOutput](gate.err)
 		}
 		if gate.required != nil {
-			out := computerSessionOutput{
-				Error:    approvalRequiredErrorOutput(),
-				Approval: approvalHint(*gate.required),
-			}
+			out := computerSessionOutput{Error: approvalRequiredErrorOutput(), Approval: approvalHint(*gate.required)}
 			return approvalRequiredResult(out, *gate.required)
 		}
 		result, cerr := d.startComputerSession(ctx, string(class), sessionID, display, in.Input, in.AppSelectors, strings.TrimSpace(in.IdempotencyKey))
@@ -309,9 +343,8 @@ func (d *Daemon) registerComputerObserve(s *mcp.Server, class CallerClass) {
 func (d *Daemon) registerComputerAction(s *mcp.Server, class CallerClass) {
 	tool := &mcp.Tool{
 		Name: "computer_action",
-		Description: "Execute an ordered input batch against the cited frame through CodeBridge.app. " +
-			"Every action is revalidated per event (frame freshness, controller epoch, geometry, scope, protected surfaces) " +
-			"inside the App before injection; the batch stops at the first refusal. Exposed kinds: move, wait.",
+		Description: "Execute an ordered mouse, keyboard, text, scroll, drag, wait or click batch against the cited fresh frame through CodeBridge.app. " +
+			"Every event is revalidated for frame age, controller epoch, geometry, focus, app scope, protected surfaces, TCC and human takeover before injection.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), OpenWorldHint: new(false)},
 	}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in computerActionInput) (*mcp.CallToolResult, computerActionOutput, error) {

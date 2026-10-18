@@ -28,30 +28,35 @@ final class TapMonitor {
         case verifiedRunningButDisabled
     }
 
-    private let queue: DispatchQueue
     private let engineProcessID: Int32
     private let onPreempt: (_ reason: String) -> Void
     private let onDisabled: () -> Void
     private var tap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
+    private var tapRunLoop: CFRunLoop?
+    private var tapThread: Thread?
     private(set) var state: MonitorState = .unavailable
-    private var markerProvider: () -> Int64
+    private let markerProvider: () -> Int64
 
     init(
-        queue: DispatchQueue,
         markerProvider: @escaping () -> Int64,
         onPreempt: @escaping (_ reason: String) -> Void,
         onDisabled: @escaping () -> Void
     ) {
-        self.queue = queue
         self.engineProcessID = ProcessInfo.processInfo.processIdentifier
         self.markerProvider = markerProvider
         self.onPreempt = onPreempt
         self.onDisabled = onDisabled
     }
 
-    /// Installs the listen-only tap on `queue`'s run loop. Returns whether a
-    /// usable monitor is running.
+    /// Installs the listen-only tap and services it on a dedicated thread.
+    ///
+    /// A dispatch queue's thread never runs its run loop, so a tap source
+    /// attached via `queue.async` never delivers — the defect found by the M2
+    /// live run (external input moved the cursor but never preempted). The
+    /// dedicated thread below adds the source and enters `CFRunLoopRun()` for
+    /// the monitor's lifetime; `stop()` disables the tap and stops that loop.
+    /// Returns whether a usable monitor is running.
     func start() -> Bool {
         let mask = eventMask()
         let opaque = UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque())
@@ -71,36 +76,49 @@ final class TapMonitor {
             state = .unavailable
             return false
         }
-        self.tap = tap
-        queue.async { [self] in
-            let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-            self.runLoopSource = source
-            CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
-            CGEvent.tapEnable(tap: tap, enable: true)
+        guard CGPreflightListenEventAccess() else {
+            state = .unavailable
+            return false
         }
+        self.tap = tap
+        state = .installedUnverified
         // Preflight says the grant exists; delivery is proven lazily by the
         // first classified event. Conservative: installed but not yet
-        // verified, and the engine treats input as unavailable until the
-        // monitor is verified OR the preflight path is granted and tap is
-        // live; verification flag flips on first observed event.
-        state = CGPreflightListenEventAccess() ? .installedUnverified : .unavailable
-        return state != .unavailable
+        // verified; verification flips on the first observed event.
+
+        // The thread holds a strong reference on purpose: it keeps the
+        // monitor (and the unretained callback context) alive until stop()
+        // ends the run loop.
+        let monitor = self
+        let thread = Thread {
+            guard let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0) else { return }
+            let runLoop = CFRunLoopGetCurrent()
+            monitor.tapRunLoop = runLoop
+            monitor.runLoopSource = source
+            CFRunLoopAddSource(runLoop, source, .commonModes)
+            CGEvent.tapEnable(tap: tap, enable: true)
+            CFRunLoopRun()
+        }
+        thread.name = "com.codebridge.app.tap-monitor"
+        thread.start()
+        tapThread = thread
+        return true
     }
 
     func stop() {
-        queue.async { [self] in
-            if let tap {
-                CGEvent.tapEnable(tap: tap, enable: false)
-            }
-            if let source = runLoopSource {
-                CFRunLoopRemoveSource(CFRunLoopGetCurrent(), source, .commonModes)
-            }
-            if let tap {
-                CFMachPortInvalidate(tap)
-            }
-            self.tap = nil
-            self.runLoopSource = nil
+        if let tap {
+            CGEvent.tapEnable(tap: tap, enable: false)
         }
+        if let runLoop = tapRunLoop {
+            CFRunLoopStop(runLoop)
+        }
+        if let tap {
+            CFMachPortInvalidate(tap)
+        }
+        tap = nil
+        runLoopSource = nil
+        tapRunLoop = nil
+        tapThread = nil
         state = .unavailable
     }
 

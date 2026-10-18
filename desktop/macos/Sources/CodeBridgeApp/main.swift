@@ -5,8 +5,8 @@ import CodeBridgeIPC
 
 /// CodeBridge.app — signed menu-bar host adapter.
 ///
-/// Normal startup enables Computer; `--approvals-only` and `--runtime-only` never construct it.
-/// The opt-in `--phase0b-probe` path runs the shared probe in this process.
+/// Normal startup and the explicit `--desktop-host` mode enable Computer;
+/// `--approvals-only` and `--runtime-only` never construct it.
 ///
 /// Scriptable Phase 0 path — `CodeBridge --phase0-probe <probe>` runs the bundled
 /// `codebridge-probe` **as a child of this app process** and exits. Used for the TCC attribution
@@ -75,7 +75,7 @@ if let identity = Bundle.main.bundleIdentifier,
     exit(2)
 }
 let application = NSApplication.shared
-let delegate = AppDelegate()
+let delegate = AppDelegate(mode: launchMode)
 application.delegate = delegate
 _ = application.setActivationPolicy(.accessory)
 application.run()

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	storev1 "github.com/edynasty/codebridge/schema/store/v1"
+	storev10 "github.com/edynasty/codebridge/schema/store/v10"
 	storev2 "github.com/edynasty/codebridge/schema/store/v2"
 	storev3 "github.com/edynasty/codebridge/schema/store/v3"
 	storev4 "github.com/edynasty/codebridge/schema/store/v4"
@@ -45,6 +46,7 @@ var migrations = []migration{
 	{version: 7, apply: schemaV7},
 	{version: 8, apply: schemaV8},
 	{version: 9, apply: schemaV9},
+	{version: 10, apply: schemaV10},
 }
 
 func schemaV1(tx *sql.Tx) error {
@@ -249,6 +251,13 @@ func schemaV8(tx *sql.Tx) error {
 // remain active; archiving never deletes files or historical runtime records.
 func schemaV9(tx *sql.Tx) error {
 	_, err := tx.Exec(storev9.SQL())
+	return err
+}
+
+// schemaV10 adds persistent, principal-bound Computer observe/input policy.
+// It does not grant or alter macOS TCC permissions.
+func schemaV10(tx *sql.Tx) error {
+	_, err := tx.Exec(storev10.SQL)
 	return err
 }
 

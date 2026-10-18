@@ -1,0 +1,71 @@
+import Foundation
+
+public struct NativeComputerGrantRecord: Codable, Equatable, Sendable {
+    public var grant_id: String
+    public var caller_class: String
+    public var principal_id: String
+    public var principal_label: String
+    public var can_observe: Bool
+    public var can_input: Bool
+    public var displays: [String]
+    public var app_selectors: [String]
+    public var created_at: String
+    public var revoked_at: String?
+    public var revoke_reason: String?
+}
+
+public struct NativeComputerTrustStatus: Codable, Equatable, Sendable {
+    public var principal_id: String?
+    public var principal_label: String?
+    public var generation: UInt64
+    public var grants: [NativeComputerGrantRecord]
+
+    public var liveGrant: NativeComputerGrantRecord? {
+        grants.first { $0.revoked_at == nil }
+    }
+
+    public func validate() throws {
+        guard generation < UInt64.max,
+              grants.count <= 200,
+              grants.allSatisfy({ $0.grant_id.hasPrefix("ncg_") && $0.principal_id.utf8.count <= 512 && $0.can_observe && !$0.displays.isEmpty && !$0.app_selectors.isEmpty }) else {
+            throw ApprovalManagementError.invalid("Invalid desktop-access status")
+        }
+    }
+}
+
+public struct NativeComputerTrustClient {
+    public var socketPath: String
+    public init(socketPath: String = HostIPCPaths.socketPath) { self.socketPath = socketPath }
+
+    public func status(callerClass: String = "remote_ai") throws -> NativeComputerTrustStatus {
+        try command("native_computer_trust_status", args: ["caller_class": .string(callerClass)])
+    }
+
+    public func grant(input: Bool, displays: [String] = ["*"], appSelectors: [String] = ["*"], callerClass: String = "remote_ai") throws -> NativeComputerGrantRecord {
+        try command("native_computer_trust_grant", args: [
+            "caller_class": .string(callerClass), "can_input": .bool(input),
+            "displays": .array(displays.map(JSONValue.string)),
+            "app_selectors": .array(appSelectors.map(JSONValue.string)),
+            "confirm_desktop_access": .bool(true), "confirm_input_control": .bool(input),
+        ])
+    }
+
+    public func revoke(grantID: String) throws -> NativeComputerGrantRecord {
+        try command("native_computer_trust_revoke", args: ["grant_id": .string(grantID)])
+    }
+
+    private func command<T: Decodable>(_ name: String, args: [String: JSONValue]) throws -> T {
+        let client = HostIPCClient(configuration: .init(socketPath: socketPath, role: HostIPCRole.app,
+                                                       capabilities: ["host", "runtime"], timeout: 30))
+        defer { client.close() }
+        _ = try client.connect()
+        let response = try client.runtimeCommand(name, args: .object(args))
+        guard response["command"]?.stringValue == name, response["ok"]?.boolValue == true,
+              let detail = response["detail"] else {
+            throw ApprovalManagementError.invalid("Signed owner desktop command was not confirmed")
+        }
+        let result = try detail.decoded(as: T.self)
+        if let status = result as? NativeComputerTrustStatus { try status.validate() }
+        return result
+    }
+}

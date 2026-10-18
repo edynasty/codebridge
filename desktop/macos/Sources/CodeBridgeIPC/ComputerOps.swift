@@ -42,6 +42,36 @@ public enum ComputerRefusal: String {
     case sessionTerminal = "session_terminal"
 }
 
+public struct ComputerDisplayGeometry: Codable, Sendable {
+    public var width: Double
+    public var height: Double
+    public var scale: Double
+    public var origin_x: Double
+    public var origin_y: Double
+    public init(width: Double, height: Double, scale: Double, origin_x: Double, origin_y: Double) {
+        self.width = width; self.height = height; self.scale = scale; self.origin_x = origin_x; self.origin_y = origin_y
+    }
+}
+
+public struct ComputerDisplayTarget: Codable, Sendable {
+    public var target_id: String
+    public var kind: String
+    public var label: String
+    public var is_main: Bool
+    public var geometry: ComputerDisplayGeometry
+    public init(target_id: String, kind: String, label: String, is_main: Bool, geometry: ComputerDisplayGeometry) {
+        self.target_id = target_id; self.kind = kind; self.label = label; self.is_main = is_main; self.geometry = geometry
+    }
+}
+
+public struct ComputerTargetsResult: Codable, Sendable {
+    public var targets: [ComputerDisplayTarget]
+    public var geometry_generation: Int64
+    public init(targets: [ComputerDisplayTarget], geometry_generation: Int64) {
+        self.targets = targets; self.geometry_generation = geometry_generation
+    }
+}
+
 /// computer.open_session params.
 public struct ComputerOpenSessionParams: Codable, Sendable {
     public var computer_session_id: String

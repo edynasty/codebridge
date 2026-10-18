@@ -39,15 +39,18 @@ final class CGEventInjector {
     }
 
     /// Posts one mouse event at a global point. Button tracking keeps
-    /// held-input state consistent for cleanup.
+    /// held-input state consistent for cleanup. Returns false if CoreGraphics
+    /// could not construct the event, so callers never report phantom input.
+    @discardableResult
     func postMouseEvent(
         type: CGEventType,
         button: CGMouseButton,
         globalPoint: CGPoint,
-        scrollDelta: (x: Int32, y: Int32)? = nil
-    ) {
-        queue.sync { [self] () -> Void in
-            guard let source = CGEventSource(stateID: .combinedSessionState) else { return }
+        scrollDelta: (x: Int32, y: Int32)? = nil,
+        clickCount: Int64 = 1
+    ) -> Bool {
+        queue.sync { [self] () -> Bool in
+            guard let source = CGEventSource(stateID: .combinedSessionState) else { return false }
             let event: CGEvent?
             if let scrollDelta, type == .scrollWheel {
                 event = CGEvent(
@@ -58,6 +61,7 @@ final class CGEventInjector {
                     wheel2: scrollDelta.x,
                     wheel3: 0
                 )
+                event?.location = globalPoint
             } else {
                 event = CGEvent(
                     mouseEventSource: source,
@@ -66,7 +70,10 @@ final class CGEventInjector {
                     mouseButton: button
                 )
             }
-            guard let event else { return }
+            guard let event else { return false }
+            if clickCount > 1 {
+                event.setIntegerValueField(.mouseEventClickState, value: clickCount)
+            }
             event.setIntegerValueField(.eventSourceUserData, value: marker)
             switch type {
             case .leftMouseDown, .rightMouseDown, .otherMouseDown:
@@ -77,28 +84,21 @@ final class CGEventInjector {
                 break
             }
             event.post(tap: .cghidEventTap)
+            return true
         }
     }
 
     /// Posts a key event with the marker; tracks held keys and modifier
-    /// flags for cleanup.
-    func postKeyEvent(keyCode: CGKeyCode, keyDown: Bool, flags: CGEventFlags = []) {
-        queue.sync { [self] () -> Void in
-            guard let source = CGEventSource(stateID: .combinedSessionState) else { return }
-            let type: CGEventType
-            let isModifier = Self.isModifierKey(keyCode)
-            if isModifier {
-                type = .flagsChanged
-            } else {
-                type = keyDown ? .keyDown : .keyUp
-            }
-            guard let event = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: keyDown) else { return }
-            if isModifier {
+    /// flags for cleanup. Returns false if CoreGraphics could not construct it.
+    @discardableResult
+    func postKeyEvent(keyCode: CGKeyCode, keyDown: Bool, flags: CGEventFlags = []) -> Bool {
+        queue.sync { [self] () -> Bool in
+            guard let source = CGEventSource(stateID: .combinedSessionState),
+                  let event = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: keyDown) else { return false }
+            if Self.isModifierKey(keyCode) {
                 event.type = .flagsChanged
-                event.flags = flags
-            } else {
-                event.flags = flags
             }
+            event.flags = flags
             event.setIntegerValueField(.eventSourceUserData, value: marker)
             if keyDown {
                 heldKeys.insert(keyCode)
@@ -107,6 +107,45 @@ final class CGEventInjector {
             }
             currentFlags = flags
             event.post(tap: .cghidEventTap)
+            return true
+        }
+    }
+
+    /// Types arbitrary Unicode without pretending ANSI keycodes are Unicode.
+    /// CoreGraphics text events are bounded into small UTF-16 chunks and never
+    /// split a grapheme cluster.
+    func postUnicodeText(_ text: String) -> Int {
+        let chunks = Self.unicodeChunks(of: text)
+        return queue.sync { [self] in
+            guard let source = CGEventSource(stateID: .combinedSessionState) else { return 0 }
+            var posted = 0
+            for var units in chunks {
+                for keyDown in [true, false] {
+                    guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: keyDown) else { continue }
+                    units.withUnsafeMutableBufferPointer { buffer in
+                        if let base = buffer.baseAddress {
+                            event.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: base)
+                        }
+                    }
+                    event.setIntegerValueField(.eventSourceUserData, value: marker)
+                    event.post(tap: .cghidEventTap)
+                    posted += 1
+                }
+            }
+            return posted
+        }
+    }
+
+    /// Splits text into UTF-16 chunks of at most 20 units that never split a
+    /// grapheme cluster (emoji, ZWJ sequences and combined accents stay whole).
+    static func unicodeChunks(of text: String) -> [[UInt16]] {
+        text.reduce(into: [[UInt16]]()) { result, character in
+            let units = Array(String(character).utf16)
+            if result.last == nil || result[result.count - 1].count + units.count > 20 {
+                result.append(units)
+            } else {
+                result[result.count - 1].append(contentsOf: units)
+            }
         }
     }
 
@@ -175,46 +214,43 @@ final class CGEventInjector {
         }
     }
 
-    static let modifierKeyCodes: [CGKeyCode] = [55, 54, 56, 58, 59, 62]
+    private static let keyCodes: [String: CGKeyCode] = [
+        "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7,
+        "c": 8, "v": 9, "b": 11, "q": 12, "w": 13, "e": 14, "r": 15,
+        "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22,
+        "5": 23, "=": 24, "9": 25, "7": 26, "-": 27, "8": 28, "0": 29,
+        "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35, "return": 36,
+        "enter": 36, "l": 37, "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42,
+        ",": 43, "/": 44, "n": 45, "m": 46, ".": 47, "tab": 48, "space": 49,
+        "`": 50, "delete": 51, "backspace": 51, "escape": 53, "esc": 53,
+        "command": 55, "cmd": 55, "meta": 55, "rightcommand": 54, "rightcmd": 54,
+        "shift": 56, "capslock": 57, "option": 58, "alt": 58, "control": 59,
+        "ctrl": 59, "rightshift": 60, "rightoption": 61, "rightalt": 61,
+        "rightcontrol": 62, "rightctrl": 62, "fn": 63, "function": 63,
+        "f17": 64, "volumeup": 72, "volumedown": 73, "mute": 74, "f18": 79,
+        "f19": 80, "f20": 90, "f5": 96, "f6": 97, "f7": 98, "f3": 99,
+        "f8": 100, "f9": 101, "f11": 103, "f13": 105, "f16": 106,
+        "f14": 107, "f10": 109, "f12": 111, "f15": 113, "help": 114,
+        "home": 115, "pageup": 116, "forwarddelete": 117, "end": 119,
+        "f2": 120, "pagedown": 121, "f1": 122, "leftarrow": 123, "left": 123,
+        "rightarrow": 124, "right": 124, "downarrow": 125, "down": 125,
+        "uparrow": 126, "up": 126
+    ]
 
-    /// Maps a key name (letters, digits, named keys like "enter", "tab",
-    /// "shift") to a virtual key code. Unknown names are rejected by the
-    /// engine before they reach the injector.
+    /// Maps a Pi-style key name to the physical ANSI virtual key used by
+    /// macOS. Letter keycodes are intentionally not alphabetical.
     static func keyCode(for name: String) -> CGKeyCode? {
-        let lowered = name.lowercased()
-        if lowered.count == 1, let scalar = lowered.unicodeScalars.first, scalar.isASCII {
-            let value = Int(scalar.value)
-            if (0x41...0x5A).contains(value) || (0x61...0x7A).contains(value) {
-                // a = 0 ... z = 25
-                return CGKeyCode(Int(scalar.value) - (scalar.value >= 0x61 ? 0x61 : 0x41))
-            }
-            if (0x30...0x39).contains(value) {
-                return CGKeyCode(Int(scalar.value) - 0x30 + 29)
-            }
-        }
-        switch lowered {
-        case "return", "enter": return 36
-        case "tab": return 48
-        case "space": return 49
-        case "delete", "backspace": return 51
-        case "escape", "esc": return 53
-        case "command", "cmd", "meta": return 55
-        case "shift": return 56
-        case "capslock": return 57
-        case "option", "alt": return 58
-        case "control", "ctrl": return 59
-        case "rightshift": return 60
-        case "rightoption", "rightalt": return 61
-        case "rightcontrol", "rightctrl": return 62
-        case "fn", "function": return 63
-        case "leftarrow", "left": return 123
-        case "rightarrow", "right": return 124
-        case "downarrow", "down": return 125
-        case "uparrow", "up": return 126
-        case "home": return 115
-        case "end": return 119
-        case "pageup": return 116
-        case "pagedown": return 121
+        keyCodes[name.lowercased()]
+    }
+
+    static func modifierFlag(for name: String) -> CGEventFlags? {
+        switch name.lowercased() {
+        case "command", "cmd", "meta", "rightcommand", "rightcmd": return .maskCommand
+        case "shift", "rightshift": return .maskShift
+        case "capslock": return .maskAlphaShift
+        case "option", "alt", "rightoption", "rightalt": return .maskAlternate
+        case "control", "ctrl", "rightcontrol", "rightctrl": return .maskControl
+        case "fn", "function": return .maskSecondaryFn
         default: return nil
         }
     }

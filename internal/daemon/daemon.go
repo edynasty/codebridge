@@ -52,6 +52,9 @@ type Daemon struct {
 	// nativeShell owns broad, separately consented host command execution.
 	// Native Files roots never imply shell authority.
 	nativeShell *nativeShellGate
+	// nativeComputer is separate, principal-bound desktop delegation. It does
+	// not imply or request macOS TCC permission.
+	nativeComputer *nativeComputerGate
 
 	// computerState owns the single computer.state reporting connection, the
 	// report ordering and the fault latch; its mutex spans the durable commit.
@@ -127,6 +130,8 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 	shellAudit, _ := cfg.Store.(NativeShellAuditStore)
 	shellTrust, _ := cfg.Store.(NativeShellTrustStore)
 	d.nativeShell = newNativeShellGate(shellAudit, shellTrust)
+	computerTrust, _ := cfg.Store.(NativeComputerTrustStore)
+	d.nativeComputer = &nativeComputerGate{trust: computerTrust}
 	d.redactor.register(token)
 	d.nativeFiles.redact = d.redactor.redact
 	d.nativeShell.redact = d.redactor.redact

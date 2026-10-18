@@ -9,6 +9,27 @@ package hostipc
 // daemon never issues them; the broker derives what it needs from
 // open_session/observe results.
 
+type ComputerDisplayGeometry struct {
+	Width   float64 `json:"width"`
+	Height  float64 `json:"height"`
+	Scale   float64 `json:"scale"`
+	OriginX float64 `json:"origin_x"`
+	OriginY float64 `json:"origin_y"`
+}
+
+type ComputerDisplayTarget struct {
+	TargetID string                  `json:"target_id"`
+	Kind     string                  `json:"kind"`
+	Label    string                  `json:"label"`
+	IsMain   bool                    `json:"is_main"`
+	Geometry ComputerDisplayGeometry `json:"geometry"`
+}
+
+type ComputerTargetsResult struct {
+	Targets            []ComputerDisplayTarget `json:"targets"`
+	GeometryGeneration int64                   `json:"geometry_generation"`
+}
+
 // ComputerGrant wire object.
 type ComputerGrant struct {
 	Verbs        []string `json:"verbs"`

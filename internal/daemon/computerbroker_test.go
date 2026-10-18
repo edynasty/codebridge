@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -273,12 +274,17 @@ func TestComputerBrokerLocalE2EFlow(t *testing.T) {
 	}
 	delete(app.refuse, "act")
 
-	// unsupported kind refused before the engine
+	// Full validated input kinds are exposed; an unknown kind is still refused
+	// before the engine.
 	_, _, cerr = d.actComputer(context.Background(), CallerLocalMCP, cmpID, frame.FrameID, []hostipc.ComputerAction{
 		{Kind: "type", Text: "hi"},
 	}, false)
+	if cerr != nil {
+		t.Fatalf("type must be exposed: %+v", cerr)
+	}
+	_, _, cerr = d.actComputer(context.Background(), CallerLocalMCP, cmpID, frame.FrameID, []hostipc.ComputerAction{{Kind: "teleport"}}, false)
 	if cerr == nil || cerr.Category != "unsupported" || cerr.Reason != "unsupported_action_kind" {
-		t.Fatalf("type must be unsupported in this build: %+v", cerr)
+		t.Fatalf("unknown kind must be refused: %+v", cerr)
 	}
 
 	// stop: durable terminal
@@ -347,6 +353,70 @@ func TestComputerToolsRegisteredOnlyWithStore(t *testing.T) {
 		}
 	}
 	_ = d
+}
+
+func TestNativeComputerTrustStatusIsPrincipalScoped(t *testing.T) {
+	store, err := OpenRuntimeStore(brokerStorePath(t, "ses_trust"))
+	if err != nil {
+		t.Fatalf("OpenRuntimeStore: %v", err)
+	}
+	d := startDaemon(t, func(cfg *Config) { cfg.Store = store })
+	newEngineApp(t, d)
+
+	grant, err := d.createNativeComputerTrust(nativeComputerTrustGrantInput{
+		CallerClass: CallerLocalMCP, CanInput: false, Displays: []string{"main"},
+		ConfirmAccess: true,
+	})
+	if err != nil {
+		t.Fatalf("grant: %v", err)
+	}
+	status, err := d.nativeComputerTrustStatus(CallerLocalMCP)
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if len(status.Grants) != 1 || status.Grants[0].ID != grant.ID {
+		t.Fatalf("status must show exactly this principal's live grant: %+v", status.Grants)
+	}
+	wantPrincipal := fmt.Sprintf("uid:%d:local_mcp", os.Getuid())
+	if status.PrincipalID != wantPrincipal || status.Grants[0].PrincipalID != wantPrincipal {
+		t.Fatalf("principal mismatch: %q vs %q", status.PrincipalID, wantPrincipal)
+	}
+}
+
+func TestNativeComputerTrustScopeDenialIsNotApprovalRequired(t *testing.T) {
+	store, err := OpenRuntimeStore(brokerStorePath(t, "ses_scope"))
+	if err != nil {
+		t.Fatalf("OpenRuntimeStore: %v", err)
+	}
+	d := startDaemon(t, func(cfg *Config) { cfg.Store = store })
+	d.guardAllowForTests = true
+	newEngineApp(t, d)
+
+	if _, err := d.createNativeComputerTrust(nativeComputerTrustGrantInput{
+		CallerClass: CallerLocalMCP, CanInput: false, Displays: []string{"main"},
+		ConfirmAccess: true,
+	}); err != nil {
+		t.Fatalf("grant: %v", err)
+	}
+	// The grant is observe-only on display "main": an input session on any
+	// display must be a hard scope denial, never a fallback approval prompt.
+	_, cerr := d.startComputerSession(context.Background(), "local_mcp", "ses_scope", "main", true, nil, "idem-scope")
+	if cerr == nil || cerr.Category != "permission_denied" || cerr.Reason != "native_computer_scope_denied" {
+		t.Fatalf("input over an observe-only grant must be scope-denied: %+v", cerr)
+	}
+	// Observe on a display outside the grant scope is equally denied.
+	_, cerr = d.startComputerSession(context.Background(), "local_mcp", "ses_scope", "other", false, nil, "idem-scope-2")
+	if cerr == nil || cerr.Category != "permission_denied" || cerr.Reason != "native_computer_scope_denied" {
+		t.Fatalf("observe outside the granted display must be scope-denied: %+v", cerr)
+	}
+	// The granted shape passes the gate and reaches the engine.
+	result, cerr := d.startComputerSession(context.Background(), "local_mcp", "ses_scope", "main", false, nil, "idem-scope-3")
+	if cerr != nil {
+		t.Fatalf("granted observe session must start: %+v", cerr)
+	}
+	if result.State != "starting" {
+		t.Fatalf("unexpected state: %+v", result)
+	}
 }
 
 // listMCPTools performs a real tools/list over the daemon's MCP ingress.

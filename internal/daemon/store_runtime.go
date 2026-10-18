@@ -123,6 +123,50 @@ func (a *runtimeStoreAdapter) RevokeNativeShellGrant(id, reason string) (NativeS
 	return nativeShellGrantFromRuntime(g), err
 }
 
+func nativeComputerGrantFromRuntime(g runtime.NativeComputerGrant) NativeComputerGrant {
+	return NativeComputerGrant{ID: g.ID, CallerClass: CallerClass(g.CallerClass), PrincipalID: g.PrincipalID,
+		PrincipalLabel: g.PrincipalLabel, CanObserve: g.CanObserve, CanInput: g.CanInput,
+		Displays: append([]string(nil), g.Displays...), AppSelectors: append([]string(nil), g.AppSelectors...),
+		CreatedAt: g.CreatedAt, RevokedAt: g.RevokedAt, RevokeReason: g.RevokeReason}
+}
+
+func (a *runtimeStoreAdapter) CreateNativeComputerGrant(g NativeComputerGrant) (NativeComputerGrant, error) {
+	out, err := a.store.CreateNativeComputerGrant(runtime.NativeComputerGrant{CallerClass: runtime.CallerClass(g.CallerClass),
+		PrincipalID: g.PrincipalID, PrincipalLabel: g.PrincipalLabel, CanObserve: g.CanObserve, CanInput: g.CanInput,
+		Displays: g.Displays, AppSelectors: g.AppSelectors})
+	return nativeComputerGrantFromRuntime(out), err
+}
+
+func (a *runtimeStoreAdapter) LiveNativeComputerGrant(class CallerClass, principalID string) (*NativeComputerGrant, error) {
+	g, err := a.store.LiveNativeComputerGrant(runtime.CallerClass(class), principalID)
+	if g == nil || err != nil {
+		return nil, err
+	}
+	out := nativeComputerGrantFromRuntime(*g)
+	return &out, nil
+}
+
+func (a *runtimeStoreAdapter) ListNativeComputerGrants() ([]NativeComputerGrant, error) {
+	grants, err := a.store.ListNativeComputerGrants()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]NativeComputerGrant, 0, len(grants))
+	for _, g := range grants {
+		out = append(out, nativeComputerGrantFromRuntime(g))
+	}
+	return out, nil
+}
+
+func (a *runtimeStoreAdapter) RevokeNativeComputerGrant(id, reason string) (NativeComputerGrant, error) {
+	g, err := a.store.RevokeNativeComputerGrant(id, reason)
+	return nativeComputerGrantFromRuntime(g), err
+}
+
+func (a *runtimeStoreAdapter) ActiveComputerSessionIDs(class CallerClass) ([]string, error) {
+	return a.store.ActiveComputerSessionIDs(runtime.CallerClass(class))
+}
+
 func (a *runtimeStoreAdapter) ReplaceNativeDevelopmentGrants(files NativeFileGrant, shell NativeShellGrant) (NativeDevelopmentGrants, error) {
 	pair, err := a.store.ReplaceNativeDevelopmentGrants(
 		runtime.NativeFileGrant{CallerClass: runtime.CallerClass(files.CallerClass), PrincipalID: files.PrincipalID,

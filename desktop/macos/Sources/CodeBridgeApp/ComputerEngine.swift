@@ -86,7 +86,6 @@ final class ComputerEngine {
     private func ensureInputMonitorStarted() -> Bool {
         if inputMonitorUsable { return true }
         let monitor = TapMonitor(
-            queue: DispatchQueue(label: "com.codebridge.app.tap"),
             markerProvider: { [weak self] in
                 self?.injector.currentMarker ?? 0
             },
@@ -183,6 +182,21 @@ final class ComputerEngine {
         }
     }
 
+
+    func handleTargets() -> ComputerTargetsResult {
+        queue.sync { [self] in
+            ComputerTargetsResult(targets: geometry.displays().map { display in
+                ComputerDisplayTarget(
+                    target_id: String(display.displayID), kind: "display",
+                    label: display.isMain ? "Main Display" : "Display \(display.displayID)", is_main: display.isMain,
+                    geometry: ComputerDisplayGeometry(
+                        width: display.logicalWidth, height: display.logicalHeight, scale: display.scaleFactor,
+                        origin_x: display.originX, origin_y: display.originY
+                    )
+                )
+            }, geometry_generation: geometry.currentGeneration)
+        }
+    }
     // MARK: - Host IPC computer.* handlers
 
     enum EngineFailure: Error {
@@ -305,9 +319,9 @@ final class ComputerEngine {
         return (result: outcome.result, png: outcome.png)
     }
 
-    func handleAct(_ params: ComputerActParams) throws -> ComputerActResult {
+    func handleAct(_ params: ComputerActParams) throws -> (result: ComputerActResult, png: Data?) {
         let id = params.computer_session_id
-        return try queue.sync { [self] in
+        let actionResult = try queue.sync { [self] in
             guard let session = sessions[id] else {
                 throw ComputerEngineError(code: -32602, reason: .unknownSession, detail: "no such engine session")
             }
@@ -399,12 +413,12 @@ final class ComputerEngine {
                         aborted = true
                         continue
                     }
-                    Self.inject(action: action, at: global, injector: injector)
+                    let posted = Self.inject(action: action, at: global, injector: injector)
                     results.append(ComputerActionResultWire(
-                        index: index, kind: action.kindName, accepted: true,
+                        index: index, kind: action.kindName, accepted: posted > 0,
                         controller_epoch: Int64(session.model.controllerEpoch),
                         geometry_generation: Int64(session.model.geometryGeneration),
-                        events_posted: 1
+                        events_posted: posted
                     ))
                 } else if action.isKeyboardAction {
                     conditions.frontmostApp = ScopeProbe.frontmostApp()
@@ -421,8 +435,8 @@ final class ComputerEngine {
                         aborted = true
                         continue
                     }
-                    Self.inject(action: action, at: nil, injector: injector)
-                    results.append(ComputerActionResultWire(index: index, kind: action.kindName, accepted: true, events_posted: 1))
+                    let posted = Self.inject(action: action, at: nil, injector: injector)
+                    results.append(ComputerActionResultWire(index: index, kind: action.kindName, accepted: posted > 0, events_posted: posted))
                 } else {
                     // wait: no input, no scope needed.
                     if let rejection = ActionValidator.validateBatchPrerequisites(
@@ -444,6 +458,9 @@ final class ComputerEngine {
             noteTransition(.controllerChanged, environmentChanged: false)
             return ComputerActResult(results: results, frame: nil)
         }
+        guard params.observe_after == true else { return (actionResult, nil) }
+        let observed = try handleObserve(ComputerObserveParams(computer_session_id: id))
+        return (ComputerActResult(results: actionResult.results, frame: observed.result), observed.png)
     }
 
     func handleControl(_ params: ComputerControlParams) throws -> ComputerSessionStateResult {
@@ -682,84 +699,93 @@ final class ComputerEngine {
 
     /// Translates a validated action into injector calls. Runs inside the
     /// engine queue (the injector serializes on its own queue anyway).
-    private static func inject(action: EngineAction, at global: CGPoint?, injector: CGEventInjector) {
+    /// Returns the number of hardware events actually posted so results never
+    /// claim phantom input.
+    @discardableResult
+    private static func inject(action: EngineAction, at global: CGPoint?, injector: CGEventInjector) -> Int {
         switch action {
-        case .move(let x, let y):
-            _ = x; _ = y
-            if let global {
-                injector.postMouseEvent(type: .mouseMoved, button: .left, globalPoint: global)
-            }
-        case .click(let x, let y, let button):
-            _ = x; _ = y
-            if let global {
-                let cgButton = cgButton(of: button)
-                let down: CGEventType = cgButton == .right ? .rightMouseDown : (cgButton == .center ? .otherMouseDown : .leftMouseDown)
-                let up: CGEventType = cgButton == .right ? .rightMouseUp : (cgButton == .center ? .otherMouseUp : .leftMouseUp)
-                injector.postMouseEvent(type: down, button: cgButton, globalPoint: global)
+        case .move:
+            guard let global else { return 0 }
+            return injector.postMouseEvent(type: .mouseMoved, button: .left, globalPoint: global) ? 1 : 0
+        case .click(_, _, let button):
+            guard let global else { return 0 }
+            let (cgButton, down, up) = mouseEventTypes(for: cgButton(of: button))
+            var posted = 0
+            posted += injector.postMouseEvent(type: down, button: cgButton, globalPoint: global) ? 1 : 0
+            Thread.sleep(forTimeInterval: 0.02)
+            posted += injector.postMouseEvent(type: up, button: cgButton, globalPoint: global) ? 1 : 0
+            return posted
+        case .doubleClick(_, _, let button):
+            guard let global else { return 0 }
+            let (cgButton, down, up) = mouseEventTypes(for: cgButton(of: button))
+            var posted = 0
+            for clickState in 1...2 {
+                posted += injector.postMouseEvent(type: down, button: cgButton, globalPoint: global, clickCount: Int64(clickState)) ? 1 : 0
                 Thread.sleep(forTimeInterval: 0.02)
-                injector.postMouseEvent(type: up, button: cgButton, globalPoint: global)
+                posted += injector.postMouseEvent(type: up, button: cgButton, globalPoint: global, clickCount: Int64(clickState)) ? 1 : 0
+                Thread.sleep(forTimeInterval: 0.02)
             }
-        case .doubleClick(let x, let y, let button):
-            _ = x; _ = y
-            if let global {
-                let cgButton = cgButton(of: button)
-                for _ in 0..<2 {
-                    injector.postMouseEvent(type: .leftMouseDown, button: cgButton, globalPoint: global)
-                    Thread.sleep(forTimeInterval: 0.02)
-                    injector.postMouseEvent(type: .leftMouseUp, button: cgButton, globalPoint: global)
-                    Thread.sleep(forTimeInterval: 0.02)
-                }
-            }
+            return posted
         case .drag(let fromX, let fromY, let toX, let toY, let button):
-            guard let global else { return }
-            _ = fromX; _ = fromY; _ = toX; _ = toY
+            guard let global else { return 0 }
             let cgButton = cgButton(of: button)
-            let down: CGEventType = cgButton == .right ? .rightMouseDown : (cgButton == .center ? .otherMouseDown : .leftMouseDown)
+            let (_, down, up) = mouseEventTypes(for: cgButton)
             let drag: CGEventType = cgButton == .right ? .rightMouseDragged : (cgButton == .center ? .otherMouseDragged : .leftMouseDragged)
-            let up: CGEventType = cgButton == .right ? .rightMouseUp : (cgButton == .center ? .otherMouseUp : .leftMouseUp)
-            injector.postMouseEvent(type: down, button: cgButton, globalPoint: global)
+            let end = CGPoint(x: global.x + (toX - fromX), y: global.y + (toY - fromY))
+            var posted = 0
+            posted += injector.postMouseEvent(type: down, button: cgButton, globalPoint: global) ? 1 : 0
             Thread.sleep(forTimeInterval: 0.05)
-            injector.postMouseEvent(type: drag, button: cgButton, globalPoint: CGPoint(x: (global.x + (toX - fromX)), y: (global.y + (toY - fromY))))
+            posted += injector.postMouseEvent(type: drag, button: cgButton, globalPoint: end) ? 1 : 0
             Thread.sleep(forTimeInterval: 0.05)
-            injector.postMouseEvent(type: up, button: cgButton, globalPoint: CGPoint(x: (global.x + (toX - fromX)), y: (global.y + (toY - fromY))))
-        case .scroll(let x, let y, let deltaX, let deltaY):
-            _ = x; _ = y
-            injector.postMouseEvent(
+            posted += injector.postMouseEvent(type: up, button: cgButton, globalPoint: end) ? 1 : 0
+            return posted
+        case .scroll(_, _, let deltaX, let deltaY):
+            return injector.postMouseEvent(
                 type: .scrollWheel, button: .left,
                 globalPoint: ScreenGeometry.cursorGlobalPosition(),
                 scrollDelta: (Int32(deltaX), Int32(deltaY))
-            )
+            ) ? 1 : 0
         case .typeText(let text):
-            for scalar in text.unicodeScalars {
-                guard let keyCode = keyCodeForCharacter(scalar) else { continue }
-                let needsShift = Character(scalar).isUppercase || "!@#$%^&*()?+|{}:\"<>~".contains(Character(scalar))
-                injector.postKeyEvent(keyCode: keyCode, keyDown: true, flags: needsShift ? .maskShift : [])
-                injector.postKeyEvent(keyCode: keyCode, keyDown: false, flags: needsShift ? .maskShift : [])
-            }
+            return injector.postUnicodeText(text)
         case .keypress(let keys):
             var flags: CGEventFlags = []
-            var normalKeys: [String] = []
+            var modifierKeyCodes: [CGKeyCode] = []
+            var normalKeyCodes: [CGKeyCode] = []
             for name in keys {
                 guard let keyCode = CGEventInjector.keyCode(for: name) else { continue }
-                if CGEventInjector.isModifierKey(keyCode) {
-                    injector.postKeyEvent(keyCode: keyCode, keyDown: true, flags: [])
+                if CGEventInjector.isModifierKey(keyCode), let flag = CGEventInjector.modifierFlag(for: name) {
+                    flags.insert(flag)
+                    modifierKeyCodes.append(keyCode)
                 } else {
-                    normalKeys.append(name)
+                    normalKeyCodes.append(keyCode)
                 }
             }
-            for name in normalKeys {
-                guard let keyCode = CGEventInjector.keyCode(for: name) else { continue }
-                injector.postKeyEvent(keyCode: keyCode, keyDown: true, flags: flags)
-                injector.postKeyEvent(keyCode: keyCode, keyDown: false, flags: flags)
+            var posted = 0
+            for keyCode in modifierKeyCodes {
+                posted += injector.postKeyEvent(keyCode: keyCode, keyDown: true, flags: flags) ? 1 : 0
             }
-            for name in keys.reversed() {
-                guard let keyCode = CGEventInjector.keyCode(for: name), CGEventInjector.isModifierKey(keyCode) else { continue }
-                injector.postKeyEvent(keyCode: keyCode, keyDown: false, flags: [])
+            for keyCode in normalKeyCodes {
+                posted += injector.postKeyEvent(keyCode: keyCode, keyDown: true, flags: flags) ? 1 : 0
+                posted += injector.postKeyEvent(keyCode: keyCode, keyDown: false, flags: flags) ? 1 : 0
             }
-            _ = flags
+            for keyCode in modifierKeyCodes.reversed() {
+                posted += injector.postKeyEvent(keyCode: keyCode, keyDown: false, flags: []) ? 1 : 0
+            }
+            return posted
         case .wait:
-            break
+            return 0
         }
+    }
+
+    private static func mouseEventTypes(for cgButton: CGMouseButton) -> (CGMouseButton, CGEventType, CGEventType) {
+        let down: CGEventType
+        let up: CGEventType
+        switch cgButton {
+        case .right: down = .rightMouseDown; up = .rightMouseUp
+        case .center: down = .otherMouseDown; up = .otherMouseUp
+        default: down = .leftMouseDown; up = .leftMouseUp
+        }
+        return (cgButton, down, up)
     }
 
     private static func cgButton(of button: EngineMouseButton) -> CGMouseButton {
@@ -770,32 +796,6 @@ final class ComputerEngine {
         }
     }
 
-    private static func keyCodeForCharacter(_ scalar: Unicode.Scalar) -> CGKeyCode? {
-        let lowered = Character(scalar).lowercased().unicodeScalars.first ?? scalar
-        if lowered.value >= 0x61 && lowered.value <= 0x7A {
-            return CGKeyCode(lowered.value - 0x61)
-        }
-        if scalar.value >= 0x30 && scalar.value <= 0x39 {
-            return CGKeyCode(scalar.value - 0x30 + 29)
-        }
-        switch scalar {
-        case " ": return 49
-        case ".": return 47
-        case ",": return 43
-        case "-": return 27
-        case "/": return 44
-        case ";": return 41
-        case "'": return 39
-        case "[": return 33
-        case "]": return 30
-        case "\\": return 42
-        case "=": return 24
-        case "`": return 50
-        case "\n": return 36
-        case "\t": return 48
-        default: return nil
-        }
-    }
 }
 
 /// Bridge: SuspensionReason -> computer.state report reason.

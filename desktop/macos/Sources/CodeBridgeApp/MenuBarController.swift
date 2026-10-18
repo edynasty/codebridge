@@ -16,6 +16,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private weak var engine: ComputerEngine?
     private var runtimeInspector: RuntimeInspectorController?
     private var projectManager: ProjectManagementWindowController?
+    private var desktopAccess: DesktopAccessWindowController?
     private var completionMonitor: CompletionMonitor?
     private var completionInbox: CompletionInboxController?
     private var completionItem: NSMenuItem?
@@ -77,6 +78,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         self.engine = engine
     }
 
+    convenience init(mode: AppLaunchMode, engine: ComputerEngine) {
+        self.init(mode: mode)
+        self.engine = engine
+    }
+
     init(mode: AppLaunchMode) {
         self.mode = mode
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -97,24 +103,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         )
     }
 
-    @objc private func showEngineStatus() {
-        guard let engine else {
-            alert(title: L10n.text("computer.engine.missing.title", fallback: "Desktop control unavailable"), message: L10n.text("computer.engine.missing.detail", fallback: "This CodeBridge build has no desktop-control engine."))
-            return
-        }
-        let ids = engine.sessionIDs
-        guard !ids.isEmpty else {
-            alert(title: L10n.text("computer.sessions.empty.title", fallback: "No desktop sessions"), message: L10n.text("computer.sessions.empty.detail", fallback: "No desktop-control sessions are open."))
-            return
-        }
-        let lines = ids.compactMap { id -> String? in
-            guard let snapshot = engine.snapshot(for: id) else { return nil }
-            return "\(id): state=\(snapshot.state.rawValue) controller=\(snapshot.controller.rawValue) "
-                + "epoch=\(snapshot.controller_epoch) human_hold=\(snapshot.human_hold)"
-        }
-        alert(title: L10n.text("computer.sessions.title", fallback: "Desktop Sessions"), message: lines.joined(separator: "\n"))
-    }
 
+
+    @objc func showDesktopAccess() {
+        guard mode.hasComputerHost, let engine else { return }
+        if desktopAccess == nil { desktopAccess = DesktopAccessWindowController(engine: engine) }
+        desktopAccess?.present()
+    }
     /// Execution-model Client visibility (§5.8): pulls the daemon's read-only
     /// runtime.health — daemon health, what runs on which channel, desktop
     /// ownership, host reporting and the TCC guard. Observer only.
@@ -145,6 +140,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     func shutdown() {
         developmentAccessWindow?.close()
+        desktopAccess?.close()
         projectManager?.close()
         completionInbox?.close()
         runtimeInspector?.close()
@@ -174,6 +170,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         if mode.hasRuntimeViews {
             let projects = NSMenuItem(title: L10n.text("menu.projects", fallback: "My Projects…"), action: #selector(showProjectManager), keyEquivalent: "")
             projects.identifier = NSUserInterfaceItemIdentifier("projects.open"); projects.target = self; menu.addItem(projects)
+        }
+        if mode.hasComputerHost {
+            let desktop = NSMenuItem(title: L10n.text("menu.desktop_access", fallback: "Desktop Access…"), action: #selector(showDesktopAccess), keyEquivalent: "")
+            desktop.identifier = NSUserInterfaceItemIdentifier("desktopAccess.open"); desktop.target = self; menu.addItem(desktop)
         }
         let approvalsItem = NSMenuItem(title: L10n.text("menu.approvals.none", fallback: "No Pending Approvals"), action: nil, keyEquivalent: "")
         approvalsItem.identifier = NSUserInterfaceItemIdentifier("approval.menu")
@@ -208,8 +208,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             let credentialsItem = NSMenuItem(title: L10n.text("menu.credentials", fallback: "Credentials"), action: nil, keyEquivalent: "")
             let vaultMenu = NSMenu(title: credentialsItem.title); credentialsItem.submenu = vaultMenu; settingsMenu.addItem(credentialsItem)
             credentialsMenu = vaultMenu; rebuildCredentialsMenu()
-            let sessions = NSMenuItem(title: L10n.text("menu.computer_sessions", fallback: "Desktop Sessions…"), action: #selector(showEngineStatus), keyEquivalent: "")
-            sessions.target = self; settingsMenu.addItem(sessions)
             let emergency = NSMenuItem(title: L10n.text("menu.emergency_stop", fallback: "Stop Agent Control Immediately"), action: #selector(emergencyStop), keyEquivalent: "\u{1b}")
             emergency.keyEquivalentModifierMask = [.command, .shift]; emergency.target = self; settingsMenu.addItem(emergency)
         }

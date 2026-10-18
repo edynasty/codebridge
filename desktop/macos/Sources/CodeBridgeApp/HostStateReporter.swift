@@ -308,6 +308,9 @@ final class HostStateReporter {
     // MARK: - Engine request serving
 
     private func registerEngineHandlers(on session: HostIPCSession) {
+        session.serve(HostIPCComputerMethod.targets) { [engine] _ in
+            (try JSONValue.from(engine.handleTargets()), nil)
+        }
         session.serve(HostIPCComputerMethod.openSession) { [engine] params in
             guard let params else { throw ComputerEngineError.invalidParams("missing params") }
             let decoded = try JSONDecoder().decode(ComputerOpenSessionParams.self, from: try JSONEncoder().encode(params))
@@ -329,8 +332,12 @@ final class HostStateReporter {
         session.serve(HostIPCComputerMethod.act) { [engine] params in
             guard let params else { throw ComputerEngineError.invalidParams("missing params") }
             let decoded = try JSONDecoder().decode(ComputerActParams.self, from: try JSONEncoder().encode(params))
-            let result = try engine.handleAct(decoded)
-            return (try JSONValue.from(result), nil)
+            let outcome = try engine.handleAct(decoded)
+            if let frame = outcome.result.frame, let png = outcome.png {
+                let attachment = AttachmentMeta(attachmentID: frame.attachment_id ?? "att", mime: "image/png", bytes: png.count)
+                return (try JSONValue.from(outcome.result), (attachment, png))
+            }
+            return (try JSONValue.from(outcome.result), nil)
         }
         session.serve(HostIPCComputerMethod.control) { [engine] params in
             guard let params else { throw ComputerEngineError.invalidParams("missing params") }

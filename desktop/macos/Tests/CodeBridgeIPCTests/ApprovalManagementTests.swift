@@ -30,6 +30,12 @@ final class ApprovalManagementTests: XCTestCase {
         XCTAssertFalse(AppLaunchMode.approvalsOnly.hasRuntimeViews)
         XCTAssertFalse(AppLaunchMode.runtimeOnly.hasComputerHost)
         XCTAssertTrue(AppLaunchMode.runtimeOnly.hasRuntimeViews)
+        XCTAssertEqual(try AppLaunchMode.parse(["app", "--desktop-host"]), .desktopHost)
+        XCTAssertTrue(AppLaunchMode.desktopHost.hasComputerHost)
+        XCTAssertTrue(AppLaunchMode.desktopHost.hasRuntimeViews)
+        for flag in ["--runtime-only", "--approvals-only", "--runtime-command", "--phase0b-request-permission", "--unknown"] {
+            XCTAssertThrowsError(try AppLaunchMode.parse(["app", "--desktop-host", flag]))
+        }
     }
 
     func testRejectsIncompatibleAndMalformedStatus() throws {
