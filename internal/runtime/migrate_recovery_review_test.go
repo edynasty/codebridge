@@ -95,8 +95,8 @@ func TestMigrationBackupRefusesDanglingSymlink(t *testing.T) {
 	}
 }
 
-func TestMigrateV6VersionMatrixRollbackAndReopen(t *testing.T) {
-	for version := 1; version <= 5; version++ {
+func TestMigrateV7VersionMatrixRollbackAndReopen(t *testing.T) {
+	for version := 1; version <= 6; version++ {
 		t.Run(fmt.Sprintf("v%d", version), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "runtime.db")
 			db, err := sql.Open("sqlite", dsn(path))
@@ -133,10 +133,10 @@ func TestMigrateV6VersionMatrixRollbackAndReopen(t *testing.T) {
 			if err := db.Close(); err != nil {
 				t.Fatal(err)
 			}
-			failure := errors.New("interrupt after v6 DDL")
+			failure := errors.New("interrupt after v7 DDL")
 			migs := append([]migration(nil), migrations...)
 			migs[len(migs)-1].apply = func(tx *sql.Tx) error {
-				if err := schemaV6(tx); err != nil {
+				if err := schemaV7(tx); err != nil {
 					return err
 				}
 				return failure
@@ -147,8 +147,8 @@ func TestMigrateV6VersionMatrixRollbackAndReopen(t *testing.T) {
 			if got := rawCount(t, path, `SELECT MAX(version) FROM schema_version`); got != version {
 				t.Fatalf("partial upgrade ledger: got %d, want %d", got, version)
 			}
-			if got := rawCount(t, path, `SELECT COUNT(*) FROM pragma_table_info('runs') WHERE name='task'`); got != 0 {
-				t.Fatal("v6 DDL survived failed transaction")
+			if got := rawCount(t, path, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='native_file_grants'`); got != 0 {
+				t.Fatal("v7 DDL survived failed transaction")
 			}
 			store := openAt(t, path)
 			run, err := store.GetRun("run_old")
@@ -167,5 +167,54 @@ func TestMigrateV6VersionMatrixRollbackAndReopen(t *testing.T) {
 				t.Fatal("failed upgrade and successful retry must each preserve a backup; current reopen must not create one")
 			}
 		})
+	}
+}
+
+func TestV7MigrationPreservesV6RollbackSnapshot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "runtime.db")
+	db, err := sql.Open("sqlite", dsn(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`CREATE TABLE schema_version(version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, migration := range migrations[:6] {
+		if err := migration.apply(tx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(`INSERT INTO schema_version VALUES(?, 1)`, migration.version); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	backups := backupsOf(path)
+	if len(backups) != 1 {
+		t.Fatalf("v6 migration backups: %v", backups)
+	}
+	if got := rawCount(t, path, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='native_file_grants'`); got != 1 {
+		t.Fatal("v7 trust table missing after migration")
+	}
+	if got := rawCount(t, backups[0], `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='native_file_grants'`); got != 0 {
+		t.Fatal("v6 rollback snapshot contains v7 authority table")
+	}
+	if got := rawCount(t, backups[0], `SELECT MAX(version) FROM schema_version`); got != 6 {
+		t.Fatalf("rollback snapshot version: %d", got)
 	}
 }

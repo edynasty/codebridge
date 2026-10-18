@@ -8,6 +8,7 @@ import (
 
 	"github.com/edynasty/codebridge/internal/hostipc"
 	"github.com/edynasty/codebridge/internal/runtime"
+	"strings"
 )
 
 type projectRegisterInput struct {
@@ -64,7 +65,7 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 	if perr := hostipc.DecodeParams(params, &in); perr != nil {
 		return nil, perr
 	}
-	if in.Command == "model_policy_status" || in.Command == "run_cancel" || in.Command == "browser_delegate_revoke" || in.Command == "browser_grants_status" || in.Command == "browser_grant_revoke" {
+	if in.Command == "model_policy_status" || in.Command == "run_cancel" || in.Command == "browser_delegate_revoke" || in.Command == "browser_grants_status" || in.Command == "browser_grant_revoke" || strings.HasPrefix(in.Command, "native_files_trust_") {
 		if c.Peer().UID != uint32(os.Getuid()) || d.cfg.NativeFilesOnly {
 			return nil, hostipc.NewError(hostipc.CodeRoleForbidden, "delegate_operator_required", "delegation control requires the signed same-user operator of the unified daemon")
 		}
@@ -154,6 +155,26 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 			return nil, perr
 		}
 		out.Detail, err = d.approvals.revoke(args)
+	case "native_files_trust_status":
+		var args struct {
+			CallerClass CallerClass `json:"caller_class"`
+		}
+		if perr := decodeDelegateParams(in.Args, &args); perr != nil {
+			return nil, perr
+		}
+		out.Detail, err = d.nativeFileTrustStatus(args.CallerClass)
+	case "native_files_trust_grant":
+		var args nativeFileTrustGrantInput
+		if perr := decodeDelegateParams(in.Args, &args); perr != nil {
+			return nil, perr
+		}
+		out.Detail, err = d.createNativeFileTrust(args)
+	case "native_files_trust_revoke":
+		var args nativeFileTrustRevokeInput
+		if perr := decodeDelegateParams(in.Args, &args); perr != nil {
+			return nil, perr
+		}
+		out.Detail, err = d.revokeNativeFileTrust(args.GrantID)
 	case "ping":
 		out.Detail = map[string]string{"status": "ok"}
 	case "status":
@@ -210,6 +231,9 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 				return nil, hostipc.NewError(approvalErrorCode(aerr.category), aerr.reason, aerr.detail)
 			}
 			return nil, hostipc.NewError(hostipc.CodeInternal, "approval_management_failed", "the durable approval state could not be read or changed")
+		}
+		if strings.HasPrefix(in.Command, "native_files_trust_") {
+			return nil, nativeFileTrustHostError(err)
 		}
 		return nil, hostipc.NewError(hostipc.CodeInvalidParams, "runtime_command_refused", "the typed runtime command could not be applied")
 	}

@@ -45,7 +45,8 @@ type Daemon struct {
 	completionCancel context.CancelFunc
 	completionDone   chan struct{}
 
-	// nativeFiles is memory-only, denied at each daemon construction.
+	// nativeFiles evaluates durable owner grants on every operation. No grant
+	// is reconstructed from caller_class or cached across revocation.
 	nativeFiles    *nativeFileGate
 	filesControlLn *net.UnixListener
 
@@ -118,7 +119,8 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 		redactor:      newSecretRedactor(),
 	}
 	audit, _ := cfg.Store.(NativeFileAuditStore)
-	d.nativeFiles = newNativeFileGate(audit)
+	trust, _ := cfg.Store.(NativeFileTrustStore)
+	d.nativeFiles = newNativeFileGate(audit, trust)
 	d.redactor.register(token)
 	d.nativeFiles.redact = d.redactor.redact
 	if configurable, ok := cfg.Agents.(interface {

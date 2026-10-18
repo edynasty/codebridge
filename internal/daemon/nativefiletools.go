@@ -69,6 +69,30 @@ func nativeFileResult(out nativeFileOutput) *mcp.CallToolResult {
 	}
 	return &mcp.CallToolResult{IsError: out.Error != nil || err != nil, StructuredContent: json.RawMessage(data), Content: []mcp.Content{&mcp.TextContent{Text: string(data)}}}
 }
+func nativeFileGrantPermits(grant *NativeFileGrant, op, canonicalPath string) bool {
+	if grant == nil || !grant.RevokedAt.IsZero() {
+		return false
+	}
+	action := false
+	for _, allowed := range grant.Actions {
+		if allowed == op {
+			action = true
+			break
+		}
+	}
+	if !action {
+		return false
+	}
+	clean := filepath.Clean(canonicalPath)
+	for _, root := range grant.Roots {
+		root = filepath.Clean(root)
+		if root == string(filepath.Separator) || clean == root || strings.HasPrefix(clean, root+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
 func (d *Daemon) nativeFileCall(ctx context.Context, class CallerClass, op, path string, call func(*projectops.NativeFiles) (nativeFileOutput, error)) *mcp.CallToolResult {
 	g := d.nativeFiles
 	g.mu.Lock()
@@ -76,41 +100,59 @@ func (d *Daemon) nativeFileCall(ctx context.Context, class CallerClass, op, path
 	failure := func(category, reason string) *mcp.CallToolResult {
 		return nativeFileResult(nativeFileOutput{Error: &nativeFileError{category, reason}})
 	}
-	if err := g.record(ctx, op, "request", path, class, "", false); err != nil {
+	principalID, _, principalErr := d.nativeFilePrincipal(class)
+	if err := g.record(ctx, op, "request", path, class, principalID, "", "", false); err != nil {
 		return failure("unavailable", "audit_unavailable")
 	}
-	if g.closed || !nativeFileClass(class) || !g.grants[class] {
-		if err := g.record(ctx, op, "denied", path, class, "", false); err != nil {
+	if g.closed || !nativeFileClass(class) || principalErr != nil || g.trust == nil {
+		if err := g.record(ctx, op, "denied", path, class, principalID, "", "", false); err != nil {
 			return failure("unavailable", "audit_unavailable")
 		}
-		return failure("permission_denied", "native_files_grant_required")
+		return failure("permission_denied", "native_files_trusted_principal_required")
+	}
+	grant, err := g.trust.LiveNativeFileGrant(class, principalID)
+	if err != nil {
+		return failure("unavailable", "trust_store_unavailable")
+	}
+	grantID := ""
+	if grant != nil {
+		grantID = grant.ID
 	}
 	if !filepath.IsAbs(path) || len(path) > 4096 {
-		if err := g.record(ctx, op, "failed", path, class, "", false); err != nil {
+		if err := g.record(ctx, op, "failed", path, class, principalID, grantID, "", false); err != nil {
 			return failure("unavailable", "audit_unavailable")
 		}
 		return failure("invalid_input", "absolute_path_required")
 	}
-	out, err := call(projectops.NewNativeFiles())
-	digest := ""
-	committed := false
+	if grant == nil {
+		if err := g.record(ctx, op, "denied", path, class, principalID, "", "", false); err != nil {
+			return failure("unavailable", "audit_unavailable")
+		}
+		return failure("permission_denied", "native_files_grant_required")
+	}
+	if len(grant.Roots) == 0 || !nativeFileGrantPermits(grant, op, grant.Roots[0]) {
+		if err := g.record(ctx, op, "denied", path, class, principalID, grantID, "", false); err != nil {
+			return failure("unavailable", "audit_unavailable")
+		}
+		return failure("permission_denied", "native_files_scope_denied")
+	}
+	files := projectops.NewScopedNativeFiles(func(canonicalPath string) bool {
+		return nativeFileGrantPermits(grant, op, canonicalPath)
+	})
+	out, err := call(files)
+	digest, committed := "", false
 	if out.Mutation != nil {
-		digest = out.Mutation.Digest
-		committed = out.Mutation.Committed
+		digest, committed = out.Mutation.Digest, out.Mutation.Committed
 	}
 	if out.Read != nil {
 		digest = out.Read.Digest
 	}
 	phase := "completed"
 	if err != nil {
-		phase = "failed"
-		out.Error = nativeFileFailure(err)
+		phase, out.Error = "failed", nativeFileFailure(err)
 	}
-	if auditErr := g.record(context.WithoutCancel(ctx), op, phase, path, class, digest, committed); auditErr != nil {
-		// Reads never egress if their audit fails. A published mutation is retained
-		// explicitly so callers cannot mistake an audit failure for unchanged data.
-		out.Read = nil
-		out.List = nil
+	if auditErr := g.record(context.WithoutCancel(ctx), op, phase, path, class, principalID, grantID, digest, committed); auditErr != nil {
+		out.Read, out.List = nil, nil
 		out.Error = &nativeFileError{"unavailable", "audit_unavailable"}
 		if committed {
 			out.Error = &nativeFileError{"commit_uncertain", "file_committed_audit_failed"}
@@ -133,13 +175,13 @@ func (d *Daemon) nativeFileCall(ctx context.Context, class CallerClass, op, path
 	return nativeFileResult(out)
 }
 func (d *Daemon) registerNativeFileTools(s *mcp.Server, class CallerClass) {
-	if d.nativeFiles == nil || d.nativeFiles.audit == nil {
+	if d.nativeFiles == nil || d.nativeFiles.audit == nil || d.nativeFiles.trust == nil {
 		return
 	}
 	tool := func(name, description string, readOnly bool) *mcp.Tool {
 		return &mcp.Tool{Name: name, Description: description, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly, DestructiveHint: new(!readOnly), OpenWorldHint: new(true)}}
 	}
-	mcp.AddTool(s, tool("read", "Read an absolute native file path. Requires locally granted full filesystem authority for this caller class; no Project, Session, Run or workspace. Digest and offsets describe source bytes, even if known daemon secrets are redacted.", true), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeReadInput) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(s, tool("read", "Read an absolute native file path within durable owner-approved roots. Authority is bound to the authenticated ingress principal; digest and offsets describe source bytes even if known daemon secrets are redacted.", true), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeReadInput) (*mcp.CallToolResult, any, error) {
 		return d.nativeFileCall(ctx, class, "read", in.Path, func(files *projectops.NativeFiles) (nativeFileOutput, error) {
 			out, err := d.readNativeFile(ctx, files, in)
 			return nativeFileOutput{Read: &out}, err
@@ -157,7 +199,7 @@ func (d *Daemon) registerNativeFileTools(s *mcp.Server, class CallerClass) {
 			return nativeFileOutput{Mutation: &out}, err
 		}), nil, nil
 	})
-	mcp.AddTool(s, tool("list", "List an absolute native directory path with locally granted full filesystem authority; paginated, no Project, Session or Run required.", true), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeListInput) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(s, tool("list", "List an absolute native directory within durable owner-approved roots; paginated, no Project, Session or Run required.", true), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeListInput) (*mcp.CallToolResult, any, error) {
 		return d.nativeFileCall(ctx, class, "list", in.Path, func(files *projectops.NativeFiles) (nativeFileOutput, error) {
 			out, err := files.List(ctx, in.Path, in.Offset, in.Limit)
 			return nativeFileOutput{List: &out}, err

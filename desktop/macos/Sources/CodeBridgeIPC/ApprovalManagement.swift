@@ -167,8 +167,15 @@ public struct ManagedApprovalGrant: Codable, Equatable, Sendable {
     public var end_reason: String?
 
     public func canRevoke(at now: Date) -> Bool {
-        state == "live" && ["once", "session"].contains(scope) && !grant_id.isEmpty && !approval_id.isEmpty
-            && ApprovalDisplay.date(expires_at).map { now < $0 } == true
+        guard state == "live", !grant_id.isEmpty, !approval_id.isEmpty else { return false }
+        switch scope {
+        case "once", "session":
+            return ApprovalDisplay.date(expires_at).map { now < $0 } == true
+        case "project", "always":
+            return expires_at.isEmpty
+        default:
+            return false
+        }
     }
 
     public func context(now: Date) -> String {
@@ -178,9 +185,11 @@ public struct ManagedApprovalGrant: Codable, Equatable, Sendable {
          "Session: \(session_id)", "Verb: \(verb)", "Selector: \(selector)", "Scope: \(scope)",
          "Ended: \(ended_at ?? "—")", "End reason: \(end_reason ?? "—")"]
             .map(ApprovalDisplay.literal).joined(separator: "\n")
-            + "\nGrant admission deadline: " + (expires_at.isEmpty && state != "live"
-                ? "Not recorded (historical terminal grant; no authority remains)"
-                : ApprovalDisplay.deadline(expires_at, now: now))
+            + "\nGrant admission deadline: " + (expires_at.isEmpty && ["project", "always"].contains(scope)
+                ? "None (durable until exact revocation)"
+                : expires_at.isEmpty && state != "live"
+                    ? "Not recorded (historical terminal grant; no authority remains)"
+                    : ApprovalDisplay.deadline(expires_at, now: now))
             + "\nRevoking prevents future admissions under this exact grant. It cannot undo an already consumed Once admission or stop work that already started."
     }
 }
@@ -199,10 +208,13 @@ public struct ApprovalManagementStatus: Codable, Equatable, Sendable {
         }
         guard pending.allSatisfy({ ApprovalDisplay.date($0.expires_at) != nil }),
               grants.allSatisfy({ grant in
-                  ["once", "session"].contains(grant.scope)
-                      && ["live", "consumed", "revoked", "expired", "invalidated"].contains(grant.state)
+                  let knownScope = ["once", "session", "project", "always"].contains(grant.scope)
+                  let knownState = ["live", "consumed", "revoked", "expired", "invalidated"].contains(grant.state)
+                  let boundedDeadline = ["once", "session"].contains(grant.scope)
                       && (ApprovalDisplay.date(grant.expires_at) != nil
                           || (grant.state != "live" && grant.expires_at.isEmpty))
+                  let durableDeadline = ["project", "always"].contains(grant.scope) && grant.expires_at.isEmpty
+                  return knownScope && knownState && (boundedDeadline || durableDeadline)
               }) else {
             throw ApprovalManagementError.invalid("Malformed approval status/deadline; actions disabled")
         }

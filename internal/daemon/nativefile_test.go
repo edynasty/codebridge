@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -28,55 +30,165 @@ func (a *nativeAuditFixture) AuditNativeFile(_ context.Context, ev NativeFileAud
 	a.events = append(a.events, ev)
 	return nil
 }
-func nativeDaemonFixture() (*Daemon, *nativeAuditFixture) {
-	audit := &nativeAuditFixture{}
-	return &Daemon{started: time.Now(), nativeFiles: newNativeFileGate(audit), redactor: newSecretRedactor()}, audit
+
+type nativeTrustFixture struct {
+	mu     sync.Mutex
+	grant  *NativeFileGrant
+	nextID int
 }
-func nativeGrant(t *testing.T, d *Daemon, class CallerClass) {
-	t.Helper()
-	out := d.changeNativeFileAccess(context.Background(), NativeFileAccessRequest{Action: "grant", CallerClass: class, ConfirmFullAccess: true})
-	if out.Error != "" || !out.Status.Grants[class] {
-		t.Fatalf("grant: %+v", out)
+
+func (s *nativeTrustFixture) CreateNativeFileGrant(g NativeFileGrant) (NativeFileGrant, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.grant != nil && s.grant.RevokedAt.IsZero() {
+		return NativeFileGrant{}, errors.New("live")
 	}
+	s.nextID++
+	g.ID = "nfg_test"
+	g.CreatedAt = time.Now()
+	copy := g
+	s.grant = &copy
+	return copy, nil
 }
-func TestNativeFileClassesAndDeniedAudit(t *testing.T) {
-	d, audit := nativeDaemonFixture()
-	nativeGrant(t, d, CallerRemoteAI)
+func (s *nativeTrustFixture) LiveNativeFileGrant(class CallerClass, principal string) (*NativeFileGrant, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.grant == nil || !s.grant.RevokedAt.IsZero() || s.grant.CallerClass != class || s.grant.PrincipalID != principal {
+		return nil, nil
+	}
+	copy := *s.grant
+	return &copy, nil
+}
+func (s *nativeTrustFixture) ListNativeFileGrants() ([]NativeFileGrant, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.grant == nil {
+		return nil, nil
+	}
+	return []NativeFileGrant{*s.grant}, nil
+}
+func (s *nativeTrustFixture) RevokeNativeFileGrant(id, reason string) (NativeFileGrant, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.grant == nil || s.grant.ID != id {
+		return NativeFileGrant{}, errors.New("not found")
+	}
+	if s.grant.RevokedAt.IsZero() {
+		s.grant.RevokedAt, s.grant.RevokeReason = time.Now(), reason
+	}
+	return *s.grant, nil
+}
+
+func nativeDaemonFixture(root string) (*Daemon, *nativeAuditFixture, *nativeTrustFixture) {
+	audit, trust := &nativeAuditFixture{}, &nativeTrustFixture{}
+	d := &Daemon{started: time.Now(), cfg: Config{Tunnel: TunnelConfig{ControlPlaneTunnelID: "tunnel_owner"}}, nativeFiles: newNativeFileGate(audit, trust), redactor: newSecretRedactor()}
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		panic(err)
+	}
+	trust.grant = &NativeFileGrant{ID: "nfg_test", CallerClass: CallerRemoteAI, PrincipalID: "tunnel:tunnel_owner", Roots: []string{realRoot}, Actions: []string{"read", "list", "write", "edit"}, CreatedAt: time.Now()}
+	return d, audit, trust
+}
+
+func TestNativeFilePrincipalScopeAndDeniedAudit(t *testing.T) {
+	root := t.TempDir()
+	d, audit, _ := nativeDaemonFixture(root)
 	invoked := false
 	callback := func(*projectops.NativeFiles) (nativeFileOutput, error) {
 		invoked = true
 		return nativeFileOutput{}, nil
 	}
-	result := d.nativeFileCall(context.Background(), CallerLocalMCP, "read", "/tmp/example", callback)
-	if !result.IsError || invoked {
-		t.Fatal("remote grant authorized local caller")
+	if result := d.nativeFileCall(context.Background(), CallerLocalMCP, "read", filepath.Join(root, "a"), callback); !result.IsError || invoked {
+		t.Fatal("remote principal grant authorized local caller")
 	}
-	if audit.events[len(audit.events)-1].Phase != "denied" {
-		t.Fatal("denial not journaled")
+	outsideFile := filepath.Join(t.TempDir(), "outside")
+	if err := os.WriteFile(outsideFile, []byte("outside"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if out := d.changeNativeFileAccess(context.Background(), NativeFileAccessRequest{Action: "grant", CallerClass: CallerLocalMCP}); out.Error != "full_access_confirmation_required" {
-		t.Fatalf("confirmation: %+v", out)
+	result := d.nativeFileCall(context.Background(), CallerRemoteAI, "read", outsideFile, func(files *projectops.NativeFiles) (nativeFileOutput, error) {
+		out, err := files.Read(context.Background(), outsideFile, 0, 0)
+		return nativeFileOutput{Read: &out}, err
+	})
+	if !result.IsError {
+		t.Fatal("root scope escaped")
 	}
-	if out := d.changeNativeFileAccess(context.Background(), NativeFileAccessRequest{Action: "grant", CallerClass: "other", ConfirmFullAccess: true}); out.Error != "invalid_caller_class" {
-		t.Fatalf("class: %+v", out)
+	if audit.events[len(audit.events)-1].Phase != "failed" || audit.events[len(audit.events)-1].PrincipalID != "tunnel:tunnel_owner" {
+		t.Fatal("bound denial not audited")
 	}
-	d.nativeFileCall(context.Background(), CallerRemoteAI, "read", "/tmp/example", callback)
-	if !invoked {
-		t.Fatal("authorized caller denied")
-	}
-	fresh, _ := nativeDaemonFixture()
-	if fresh.nativeFiles.grants[CallerRemoteAI] {
-		t.Fatal("grant survived new daemon")
+	if out := d.changeNativeFileAccess(context.Background(), NativeFileAccessRequest{Action: "grant", CallerClass: CallerRemoteAI}); out.Error != "signed_owner_app_required" {
+		t.Fatalf("control socket granted: %+v", out)
 	}
 }
-func TestNativeFileRevocationWaitsAndLaterCallsDeny(t *testing.T) {
-	d, _ := nativeDaemonFixture()
-	nativeGrant(t, d, CallerRemoteAI)
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	done := make(chan struct{})
+
+func TestNativeFileGrantBindsTunnelActionAndResolvedPath(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	d, _, trust := nativeDaemonFixture(root)
+	outsideFile := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(outsideFile, []byte("outside-secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "escape.txt")
+	if err := os.Symlink(outsideFile, link); err != nil {
+		t.Fatal(err)
+	}
+	result := d.nativeFileCall(context.Background(), CallerRemoteAI, "read", link, func(files *projectops.NativeFiles) (nativeFileOutput, error) {
+		out, err := files.Read(context.Background(), link, 0, 0)
+		return nativeFileOutput{Read: &out}, err
+	})
+	if !result.IsError || strings.Contains(fmt.Sprint(result.Content), "outside-secret") {
+		t.Fatal("scoped grant followed symlink outside approved root")
+	}
+	trust.grant.Actions = []string{"read", "list"}
+	invoked := false
+	result = d.nativeFileCall(context.Background(), CallerRemoteAI, "write", filepath.Join(root, "new.txt"), func(*projectops.NativeFiles) (nativeFileOutput, error) {
+		invoked = true
+		return nativeFileOutput{}, nil
+	})
+	if !result.IsError || invoked {
+		t.Fatal("read-only grant admitted write")
+	}
+	d.cfg.Tunnel.ControlPlaneTunnelID = "different_tunnel"
+	result = d.nativeFileCall(context.Background(), CallerRemoteAI, "read", filepath.Join(root, "ordinary.txt"), func(*projectops.NativeFiles) (nativeFileOutput, error) {
+		invoked = true
+		return nativeFileOutput{}, nil
+	})
+	if !result.IsError {
+		t.Fatal("different authenticated tunnel inherited grant")
+	}
+}
+
+func TestNativeFileDurableGrantSurvivesRestartAndRevocationBlocks(t *testing.T) {
+	root := t.TempDir()
+	d, _, trust := nativeDaemonFixture(root)
+	fresh := &Daemon{started: time.Now(), cfg: d.cfg, nativeFiles: newNativeFileGate(d.nativeFiles.audit, trust), redactor: newSecretRedactor()}
+	invoked := false
+	path := filepath.Join(root, "example")
+	fresh.nativeFileCall(context.Background(), CallerRemoteAI, "write", path, func(*projectops.NativeFiles) (nativeFileOutput, error) {
+		invoked = true
+		return nativeFileOutput{}, nil
+	})
+	if !invoked {
+		t.Fatal("durable grant did not survive daemon reconstruction")
+	}
+	out := fresh.changeNativeFileAccess(context.Background(), NativeFileAccessRequest{Action: "revoke", GrantID: "nfg_test"})
+	if out.Error != "" || len(out.Status.Grants) != 1 || out.Status.Grants[0].RevokedAt.IsZero() {
+		t.Fatalf("revoke: %+v", out)
+	}
+	invoked = false
+	if result := fresh.nativeFileCall(context.Background(), CallerRemoteAI, "read", path, func(*projectops.NativeFiles) (nativeFileOutput, error) {
+		invoked = true
+		return nativeFileOutput{}, nil
+	}); !result.IsError || invoked {
+		t.Fatal("revoked grant admitted effect")
+	}
+}
+
+func TestNativeFileRevocationWaitsForInFlightEffect(t *testing.T) {
+	root := t.TempDir()
+	d, _, _ := nativeDaemonFixture(root)
+	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	go func() {
-		d.nativeFileCall(context.Background(), CallerRemoteAI, "write", "/tmp/example", func(*projectops.NativeFiles) (nativeFileOutput, error) {
+		d.nativeFileCall(context.Background(), CallerRemoteAI, "write", filepath.Join(root, "a"), func(*projectops.NativeFiles) (nativeFileOutput, error) {
 			close(entered)
 			<-release
 			return nativeFileOutput{}, nil
@@ -86,7 +198,7 @@ func TestNativeFileRevocationWaitsAndLaterCallsDeny(t *testing.T) {
 	<-entered
 	revoked := make(chan nativeFileAccessResponse)
 	go func() {
-		revoked <- d.changeNativeFileAccess(context.Background(), NativeFileAccessRequest{Action: "revoke", CallerClass: CallerRemoteAI})
+		revoked <- d.changeNativeFileAccess(context.Background(), NativeFileAccessRequest{Action: "revoke", GrantID: "nfg_test"})
 	}()
 	select {
 	case <-revoked:
@@ -95,27 +207,16 @@ func TestNativeFileRevocationWaitsAndLaterCallsDeny(t *testing.T) {
 	}
 	close(release)
 	<-done
-	if out := <-revoked; out.Error != "" || out.Status.Grants[CallerRemoteAI] {
+	if out := <-revoked; out.Error != "" {
 		t.Fatalf("revoke: %+v", out)
 	}
-	invoked := false
-	result := d.nativeFileCall(context.Background(), CallerRemoteAI, "read", "/tmp/example", func(*projectops.NativeFiles) (nativeFileOutput, error) {
-		invoked = true
-		return nativeFileOutput{}, nil
-	})
-	if invoked || !result.IsError {
-		t.Fatal("post-revoke effect")
-	}
-	d.stopNativeFileControl()
-	if out := d.changeNativeFileAccess(context.Background(), NativeFileAccessRequest{Action: "grant", CallerClass: CallerRemoteAI, ConfirmFullAccess: true}); out.Error != "daemon_closed" {
-		t.Fatalf("closed grant: %+v", out)
-	}
 }
+
 func TestNativeFileAuditFailureBeforeAndAfterCommit(t *testing.T) {
-	d, audit := nativeDaemonFixture()
-	nativeGrant(t, d, CallerRemoteAI)
+	root := t.TempDir()
+	d, audit, _ := nativeDaemonFixture(root)
 	audit.failPhase = "request"
-	path := filepath.Join(t.TempDir(), "file")
+	path := filepath.Join(root, "file")
 	callback := func(files *projectops.NativeFiles) (nativeFileOutput, error) {
 		out, err := files.Write(context.Background(), path, "text", "")
 		return nativeFileOutput{Mutation: &out}, err
@@ -129,26 +230,17 @@ func TestNativeFileAuditFailureBeforeAndAfterCommit(t *testing.T) {
 	audit.failPhase = "completed"
 	result := d.nativeFileCall(context.Background(), CallerRemoteAI, "write", path, callback)
 	var out nativeFileOutput
-	data, err := json.Marshal(result.StructuredContent)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = json.Unmarshal(data, &out); err != nil {
+	data, _ := json.Marshal(result.StructuredContent)
+	if err := json.Unmarshal(data, &out); err != nil {
 		t.Fatal(err)
 	}
 	if !result.IsError || out.Mutation == nil || !out.Mutation.Committed || out.Error == nil || out.Error.Reason != "file_committed_audit_failed" {
 		t.Fatalf("postcommit result: %+v", out)
 	}
-	if content, err := os.ReadFile(path); err != nil || string(content) != "text" {
-		t.Fatalf("commit: %q %v", content, err)
-	}
-	revoked := d.changeNativeFileAccess(context.Background(), NativeFileAccessRequest{Action: "revoke", CallerClass: CallerRemoteAI})
-	if revoked.Status.Grants[CallerRemoteAI] {
-		t.Fatal("audit failure retained revoked grant")
-	}
 }
+
 func TestNativeFileReadMasksSplitSecretAndKeepsSourcePagination(t *testing.T) {
-	d, _ := nativeDaemonFixture()
+	d, _, _ := nativeDaemonFixture(t.TempDir())
 	d.redactor.register("abcd-secret")
 	path := filepath.Join(t.TempDir(), "secret")
 	if err := os.WriteFile(path, []byte("prefix abcd-secret suffix"), 0o600); err != nil {

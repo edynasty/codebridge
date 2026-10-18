@@ -173,6 +173,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         completions.identifier = NSUserInterfaceItemIdentifier("completion.openInbox")
         menu.addItem(completions)
         completionItem = completions
+        let trust = NSMenuItem(title: "Native Files Trust…", action: #selector(manageNativeFilesTrust), keyEquivalent: "")
+        trust.identifier = NSUserInterfaceItemIdentifier("nativeFiles.trust")
+        menu.addItem(trust)
         if !self.mode.hasComputerHost {
             menu.addItem(withTitle: "Runtime: status (runs · channels · desktop)", action: #selector(showRuntimeStatus), keyEquivalent: "")
             let inspector = NSMenuItem(title: "Runtime: Run inspector", action: #selector(showRuntimeInspector), keyEquivalent: "")
@@ -676,6 +679,87 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         runAsync(title: "Host IPC handshake (role diagnostics)") {
             DaemonClient.handshake(role: HostIPCRole.diagnostics)
         }
+    }
+
+    @objc private func manageNativeFilesTrust() {
+        worker.async { [weak self] in
+            let result = Result { try NativeFileTrustClient().status() }
+            DispatchQueue.main.async { self?.presentNativeFilesTrust(result) }
+        }
+    }
+
+    private func presentNativeFilesTrust(_ result: Result<NativeFileTrustStatus, Error>) {
+        guard case .success(let status) = result else {
+            if case .failure(let error) = result {
+                alert(title: "Native Files Trust unavailable", message: String(describing: error))
+            }
+            return
+        }
+        if let live = status.grants.first(where: { $0.live && $0.caller_class == "remote_ai" && $0.principal_id == status.principal_id }) {
+            let scope = live.broad ? "ALL filesystem paths reachable by the daemon OS identity" : live.roots.joined(separator: "\n")
+            let panel = NSAlert(); panel.messageText = "Revoke Native Files trust?"
+            panel.informativeText = "Grant: \(live.grant_id)\nCreated: \(live.created_at)\nAuthenticated principal:\n\(live.principal_label)\n\nActions: \(live.actions.joined(separator: ", "))\nScope:\n\(scope)\n\nRevocation blocks future calls; it cannot undo completed writes. macOS privacy consent is separate."
+            panel.alertStyle = .warning; panel.addButton(withTitle: "Keep Trust"); panel.addButton(withTitle: "Revoke Trust")
+            if panel.runModal() == .alertSecondButtonReturn {
+                worker.async { [weak self] in
+                    let outcome = Result { try NativeFileTrustClient().revoke(grantID: live.grant_id) }
+                    DispatchQueue.main.async {
+                        switch outcome {
+                        case .success: self?.alert(title: "Native Files trust revoked", message: "Future calls by this principal are denied.")
+                        case .failure(let error): self?.alert(title: "Revocation failed", message: String(describing: error))
+                        }
+                    }
+                }
+            }
+            return
+        }
+        if !status.grants.isEmpty {
+            let history = NSAlert()
+            history.messageText = "Native Files trust history"
+            history.informativeText = nativeFileTrustHistory(status.grants)
+            history.addButton(withTitle: "Close")
+            history.addButton(withTitle: "Create New Trust…")
+            guard history.runModal() == .alertSecondButtonReturn else { return }
+        }
+        let chooser = NSOpenPanel(); chooser.title = "Choose folders CodeBridge may use"
+        chooser.prompt = "Review Trust"; chooser.canChooseDirectories = true; chooser.canChooseFiles = false
+        chooser.allowsMultipleSelection = true; chooser.canCreateDirectories = false
+        guard chooser.runModal() == .OK, !chooser.urls.isEmpty else { return }
+        let roots = chooser.urls.map(\.path)
+        let broad = roots.count == 1 && roots[0] == "/"
+        let scope = broad ? "EVERY path reachable by the daemon's macOS user, including sensitive files unless macOS blocks them" : roots.joined(separator: "\n")
+        let panel = NSAlert(); panel.messageText = broad ? "Trust authenticated AI across the reachable filesystem?" : "Trust authenticated AI for these folders?"
+        panel.informativeText = "Authenticated principal:\n\(status.principal_label ?? status.principal_id ?? "unconfigured")\n\nScope:\n\(scope)\n\nChoose read-only (read/list) or read-write (read/list/write/edit). This CodeBridge policy survives daemon restart and is visible/revocable here. It does not grant or bypass macOS Full Disk Access, Files & Folders, Screen Recording, Accessibility, or Input Monitoring."
+        panel.alertStyle = .warning
+        panel.addButton(withTitle: "Cancel")
+        panel.addButton(withTitle: "Trust Read Only Until Revoked")
+        panel.addButton(withTitle: broad ? "Trust Broad Read & Write Until Revoked" : "Trust Read & Write Until Revoked")
+        let choice = panel.runModal()
+        guard choice == .alertSecondButtonReturn || choice == .alertThirdButtonReturn else { return }
+        let actions = choice == .alertSecondButtonReturn ? ["read", "list"] : ["read", "list", "write", "edit"]
+        worker.async { [weak self] in
+            let outcome = Result { try NativeFileTrustClient().grant(roots: roots, actions: actions, confirmBroad: broad) }
+            DispatchQueue.main.async {
+                switch outcome {
+                case .success: self?.alert(title: "Native Files trust enabled", message: "The selected principal, actions, and paths remain approved until visible revocation.")
+                case .failure(let error): self?.alert(title: "Trust failed", message: String(describing: error))
+                }
+            }
+        }
+    }
+
+    func nativeFileTrustHistory(_ grants: [NativeFileTrustGrant]) -> String {
+        grants.prefix(8).map { grant in
+            let principal = String(grant.principal_label.prefix(160))
+            let roots = grant.broad
+                ? "ALL filesystem paths reachable by the daemon OS identity"
+                : grant.roots.prefix(3).map { String($0.prefix(240)) }.joined(separator: "\n")
+                    + (grant.roots.count > 3 ? "\n… \(grant.roots.count - 3) more roots" : "")
+            let state = grant.live
+                ? "LIVE"
+                : "REVOKED \(grant.revoked_at ?? "unknown time") — \(grant.revoke_reason ?? "reason unavailable")"
+            return "Grant: \(grant.grant_id)\nState: \(state)\nPrincipal: \(principal)\nActions: \(grant.actions.joined(separator: ", "))\nCreated: \(grant.created_at)\nScope:\n\(roots)"
+        }.joined(separator: "\n\n")
     }
 
 

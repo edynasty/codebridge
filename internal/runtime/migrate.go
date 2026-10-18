@@ -17,6 +17,7 @@ import (
 	storev4 "github.com/edynasty/codebridge/schema/store/v4"
 	storev5 "github.com/edynasty/codebridge/schema/store/v5"
 	storev6 "github.com/edynasty/codebridge/schema/store/v6"
+	storev7 "github.com/edynasty/codebridge/schema/store/v7"
 )
 
 // migration is one forward-only step. apply receives a transaction already
@@ -39,6 +40,7 @@ var migrations = []migration{
 	{version: 4, apply: schemaV4},
 	{version: 5, apply: schemaV5},
 	{version: 6, apply: schemaV6},
+	{version: 7, apply: schemaV7},
 }
 
 func schemaV1(tx *sql.Tx) error {
@@ -222,6 +224,13 @@ func schemaV5(tx *sql.Tx) error {
 // idempotency and local-only provider raw retention. Browser tables are untouched.
 func schemaV6(tx *sql.Tx) error {
 	_, err := tx.Exec(storev6.SQL())
+	return err
+}
+
+// schemaV7 adds durable Native Files trust grants. Existing transient grants
+// are deliberately not imported: only a signed owner action creates a row.
+func schemaV7(tx *sql.Tx) error {
+	_, err := tx.Exec(storev7.SQL())
 	return err
 }
 

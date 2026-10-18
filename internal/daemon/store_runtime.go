@@ -47,6 +47,44 @@ func (a *runtimeStoreAdapter) SchemaVersion() int { return runtime.SchemaVersion
 
 func (a *runtimeStoreAdapter) JournalHead() (int64, error) { return a.store.JournalHead() }
 
+func nativeFileGrantFromRuntime(g runtime.NativeFileGrant) NativeFileGrant {
+	return NativeFileGrant{ID: g.ID, CallerClass: CallerClass(g.CallerClass), PrincipalID: g.PrincipalID,
+		PrincipalLabel: g.PrincipalLabel, Roots: append([]string(nil), g.Roots...), Actions: append([]string(nil), g.Actions...),
+		Broad: g.Broad, CreatedAt: g.CreatedAt, RevokedAt: g.RevokedAt, RevokeReason: g.RevokeReason}
+}
+
+func (a *runtimeStoreAdapter) CreateNativeFileGrant(g NativeFileGrant) (NativeFileGrant, error) {
+	out, err := a.store.CreateNativeFileGrant(runtime.NativeFileGrant{CallerClass: runtime.CallerClass(g.CallerClass),
+		PrincipalID: g.PrincipalID, PrincipalLabel: g.PrincipalLabel, Roots: g.Roots, Actions: g.Actions})
+	return nativeFileGrantFromRuntime(out), err
+}
+
+func (a *runtimeStoreAdapter) LiveNativeFileGrant(class CallerClass, principalID string) (*NativeFileGrant, error) {
+	g, err := a.store.LiveNativeFileGrant(runtime.CallerClass(class), principalID)
+	if g == nil || err != nil {
+		return nil, err
+	}
+	out := nativeFileGrantFromRuntime(*g)
+	return &out, nil
+}
+
+func (a *runtimeStoreAdapter) ListNativeFileGrants() ([]NativeFileGrant, error) {
+	grants, err := a.store.ListNativeFileGrants()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]NativeFileGrant, 0, len(grants))
+	for _, g := range grants {
+		out = append(out, nativeFileGrantFromRuntime(g))
+	}
+	return out, nil
+}
+
+func (a *runtimeStoreAdapter) RevokeNativeFileGrant(id, reason string) (NativeFileGrant, error) {
+	g, err := a.store.RevokeNativeFileGrant(id, reason)
+	return nativeFileGrantFromRuntime(g), err
+}
+
 func (a *runtimeStoreAdapter) EventsAfter(pos int64, limit int) ([]JournalEvent, error) {
 	events, err := a.store.EventsAfter(pos, limit)
 	if err != nil {

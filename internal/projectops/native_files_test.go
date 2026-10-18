@@ -239,6 +239,35 @@ func TestNativeFilesFullAuthorityAndSymlinks(t *testing.T) {
 	}
 }
 
+func TestScopedNativeFilesRejectResolvedSymlinkEscape(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	outsideFile := filepath.Join(outside, "secret")
+	if err := os.WriteFile(outsideFile, []byte("outside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(outsideFile, link); err != nil {
+		t.Fatal(err)
+	}
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	permit := func(path string) bool {
+		return path == realRoot || strings.HasPrefix(path, realRoot+string(filepath.Separator))
+	}
+	s := NewScopedNativeFiles(permit)
+	if _, err := s.Read(context.Background(), link, 0, 0); !errors.Is(err, ErrPermission) {
+		t.Fatalf("scoped read escape: %v", err)
+	}
+	if _, err := s.List(context.Background(), filepath.Join(root, "..", filepath.Base(outside)), 0, 1); !errors.Is(err, ErrPermission) {
+		t.Fatalf("scoped list escape: %v", err)
+	}
+	if _, err := s.Write(context.Background(), filepath.Join(root, "created"), "ok", ""); err != nil {
+		t.Fatalf("scoped in-root create: %v", err)
+	}
+}
+
 func TestNativeFilesSpecialFilesAndPermissions(t *testing.T) {
 	s, name := nativeFixture(t, "readonly")
 	ctx := context.Background()

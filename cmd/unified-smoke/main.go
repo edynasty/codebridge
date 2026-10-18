@@ -172,9 +172,12 @@ func run(ctx context.Context, binary string, launchd, compare bool, r *report) (
 		"edit": {"path": fixture, "old_text": "alpha", "new_text": "beta", "expected_digest": strings.Repeat("0", 64)},
 		"list": {"path": p.root},
 	}
-	for _, session := range []*mcp.ClientSession{remote, local} {
+	for _, tc := range []struct {
+		session *mcp.ClientSession
+		reason  string
+	}{{remote, "native_files_trusted_principal_required"}, {local, "native_files_grant_required"}} {
 		for _, name := range []string{"read", "write", "edit", "list"} {
-			if err := refusal(ctx, session, name, requests[name], "native_files_grant_required"); err != nil {
+			if err := refusal(ctx, tc.session, name, requests[name], tc.reason); err != nil {
 				return err
 			}
 		}
@@ -183,61 +186,11 @@ func run(ctx context.Context, binary string, launchd, compare bool, r *report) (
 		return errors.New("denied write changed filesystem")
 	}
 	r.pass("native_files_default_denied_both_classes")
-	status, err := daemon.NativeFileAccess(ctx, p.control, daemon.NativeFileAccessRequest{Action: "grant", CallerClass: daemon.CallerRemoteAI, ConfirmFullAccess: true})
-	if err != nil || !status.Wired || !status.Grants[daemon.CallerRemoteAI] || status.Grants[daemon.CallerLocalMCP] {
-		return errors.New("isolated remote grant failed")
+	status, err := daemon.NativeFileAccess(ctx, p.control, daemon.NativeFileAccessRequest{Action: "grant", CallerClass: daemon.CallerRemoteAI})
+	if err == nil || !strings.Contains(err.Error(), "signed_owner_app_required") || !status.Wired || len(status.Grants) != 0 {
+		return errors.New("control socket unexpectedly granted Native Files trust")
 	}
-	r.pass("local_operator_remote_ai_grant")
-	out, err := tool(ctx, remote, "write", requests["write"])
-	if err != nil || !out.Mutation.Committed || out.Mutation.Digest == "" {
-		return errors.New("native write failed")
-	}
-	first := out.Mutation.Digest
-	out, err = tool(ctx, remote, "read", requests["read"])
-	if err != nil || out.Read.Content != "alpha\n" || out.Read.Digest != first {
-		return errors.New("native read oracle failed")
-	}
-	requests["edit"]["expected_digest"] = first
-	out, err = tool(ctx, remote, "edit", requests["edit"])
-	if err != nil || !out.Mutation.Committed || out.Mutation.PreviousDigest != first || out.Mutation.Digest == first {
-		return errors.New("native edit failed")
-	}
-	second := out.Mutation.Digest
-	out, err = tool(ctx, remote, "read", requests["read"])
-	if err != nil || out.Read.Content != "beta\n" || out.Read.Digest != second {
-		return errors.New("edited read oracle failed")
-	}
-	actual, err := os.ReadFile(fixture)
-	if err != nil || string(actual) != "beta\n" {
-		return errors.New("independent filesystem oracle failed")
-	}
-	if err := refusal(ctx, remote, "edit", requests["edit"], "file_changed_or_edit_not_unique"); err != nil {
-		return err
-	}
-	actual, err = os.ReadFile(fixture)
-	if err != nil || string(actual) != "beta\n" {
-		return errors.New("stale digest conflict changed filesystem")
-	}
-	out, err = tool(ctx, remote, "list", requests["list"])
-	if err != nil {
-		return err
-	}
-	found := false
-	for _, entry := range out.List.Entries {
-		if entry.Name == "oracle.txt" {
-			found = true
-		}
-	}
-	if !found {
-		return errors.New("native list oracle failed")
-	}
-	r.pass("native_write_read_edit_read_list_and_stale_digest_conflict")
-	for _, name := range []string{"read", "write", "edit", "list"} {
-		if err := refusal(ctx, local, name, requests[name], "native_files_grant_required"); err != nil {
-			return err
-		}
-	}
-	r.pass("local_class_remains_denied_after_remote_grant")
+	r.pass("native_files_control_socket_cannot_grant")
 	computerResult, err := remote.CallTool(ctx, &mcp.CallToolParams{Name: "computer_start", Arguments: map[string]any{"session_id": "ses_acceptance", "target_display_id": "main", "input": false, "idempotency_key": "offline-negative"}})
 	if err != nil {
 		return errors.New("computer negative transport failed")
@@ -260,23 +213,15 @@ func run(ctx context.Context, binary string, launchd, compare bool, r *report) (
 	if err := bridge(ctx, p, r); err != nil {
 		return err
 	}
-	_, err = daemon.NativeFileAccess(ctx, p.control, daemon.NativeFileAccessRequest{Action: "revoke", CallerClass: daemon.CallerRemoteAI})
-	if err != nil {
-		return errors.New("isolated revoke failed")
+	if _, err := daemon.NativeFileAccess(ctx, p.control, daemon.NativeFileAccessRequest{Action: "revoke", CallerClass: daemon.CallerRemoteAI}); err == nil || !strings.Contains(err.Error(), "grant_not_found") {
+		return errors.New("empty emergency revocation returned unexpected state")
 	}
-	if err := refusal(ctx, remote, "read", requests["read"], "native_files_grant_required"); err != nil {
-		return err
-	}
-	r.pass("remote_revoke_effective")
+	r.pass("native_files_empty_emergency_revoke_fails_closed")
 	if err := audit(ctx, p.db, r); err != nil {
 		return err
 	}
 	oldToken := p.token
-	// Leave a live in-memory grant immediately before stopping: restart must clear it.
-	_, err = daemon.NativeFileAccess(ctx, p.control, daemon.NativeFileAccessRequest{Action: "grant", CallerClass: daemon.CallerRemoteAI, ConfirmFullAccess: true})
-	if err != nil {
-		return errors.New("pre-restart grant failed")
-	}
+	// No trust is staged: restart must remain denied while rotating the bearer.
 	_ = remote.Close()
 	_ = local.Close()
 	if err := p.stop(); err != nil {
@@ -294,14 +239,14 @@ func run(ctx context.Context, binary string, launchd, compare bool, r *report) (
 		return errors.New("restarted MCP initialize failed")
 	}
 	defer restarted.Close()
-	if err := refusal(ctx, restarted, "read", requests["read"], "native_files_grant_required"); err != nil {
+	if err := refusal(ctx, restarted, "read", requests["read"], "native_files_trusted_principal_required"); err != nil {
 		return err
 	}
 	if stale, err := connect(ctx, p.socket, oldToken); err == nil {
 		_ = stale.Close()
 		return errors.New("old bearer accepted after restart")
 	}
-	r.pass("restart_clears_grant_rotates_bearer_and_rejects_old_bearer")
+	r.pass("restart_remains_denied_rotates_bearer_and_rejects_old_bearer")
 	_ = restarted.Close()
 	if err := p.stop(); err != nil {
 		return err
@@ -678,15 +623,18 @@ func audit(ctx context.Context, path string, r *report) error {
 	if rows.Err() != nil {
 		return errors.New("audit read failed")
 	}
-	for _, phase := range []string{"request", "denied", "completed", "failed"} {
+	for _, phase := range []string{"request", "denied"} {
 		if r.Audit["native_file."+phase] == 0 {
 			return fmt.Errorf("required audit phase absent: %s", phase)
 		}
 	}
-	for _, operation := range []string{"grant", "revoke", "read", "write", "edit", "list"} {
-		if r.Audit[operation+".completed"] == 0 {
-			return fmt.Errorf("required completed audit operation absent: %s", operation)
+	for _, operation := range []string{"read", "write", "edit", "list"} {
+		if r.Audit[operation+".request"] == 0 || r.Audit[operation+".denied"] == 0 {
+			return fmt.Errorf("required denied audit operation absent: %s", operation)
 		}
+	}
+	if r.Audit["grant.denied"] == 0 {
+		return errors.New("blocked control-socket grant audit absent")
 	}
 	r.pass("sqlite_read_only_system_native_file_audit_metadata")
 	return nil

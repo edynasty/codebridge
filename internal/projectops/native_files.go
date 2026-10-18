@@ -31,12 +31,27 @@ var (
 // external replacement between that check and rename cannot be excluded.
 type NativeFiles struct {
 	mu sync.Mutex
+	// authorize evaluates the canonical path after symlink resolution and before
+	// any bytes or directory entries are read or changed. Nil preserves the
+	// caller-authorized legacy constructor.
+	authorize func(string) bool
 	// Optional internal fault seams; nil uses real filesystem operations.
 	writeTemp func(*os.File, []byte) error
 	syncDir   func(*os.File) error
 }
 
 func NewNativeFiles() *NativeFiles { return &NativeFiles{} }
+
+// NewScopedNativeFiles enforces a canonical-path scope inside the filesystem
+// operation, after nativePath resolves symlinks. This prevents a lexically
+// in-scope symlink from escaping an owner-approved root.
+func NewScopedNativeFiles(authorize func(string) bool) *NativeFiles {
+	return &NativeFiles{authorize: authorize}
+}
+
+func (s *NativeFiles) authorized(real string) bool {
+	return s.authorize == nil || s.authorize(real)
+}
 
 type NativeMutation struct {
 	Path           string `json:"path"`
@@ -199,6 +214,9 @@ func (s *NativeFiles) ReadFiltered(ctx context.Context, name string, offset int6
 	if err != nil {
 		return ReadResult{}, err
 	}
+	if !s.authorized(real) {
+		return ReadResult{}, ErrPermission
+	}
 	dir, base, err := nativeParent(real)
 	if err != nil {
 		return ReadResult{}, err
@@ -279,6 +297,9 @@ func (s *NativeFiles) mutate(ctx context.Context, name, expected string, transfo
 			err = ErrConflict
 		}
 		return NativeMutation{}, err
+	}
+	if !s.authorized(real) {
+		return NativeMutation{}, ErrPermission
 	}
 	dir, base, err := nativeParent(real)
 	if err != nil {
@@ -432,6 +453,9 @@ func (s *NativeFiles) List(ctx context.Context, name string, offset, limit int) 
 	real, err := nativePath(name, false)
 	if err != nil {
 		return NativeList{}, err
+	}
+	if !s.authorized(real) {
+		return NativeList{}, ErrPermission
 	}
 	dir, err := nativeOpenDir(real)
 	if err != nil {

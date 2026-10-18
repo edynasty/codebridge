@@ -15,11 +15,36 @@ import (
 type NativeFileAuditStore interface {
 	AuditNativeFile(context.Context, NativeFileAudit) error
 }
+
+// NativeFileTrustStore persists owner-created grants and their revocation.
+// PrincipalID is derived from authenticated daemon configuration, never MCP input.
+type NativeFileTrustStore interface {
+	CreateNativeFileGrant(NativeFileGrant) (NativeFileGrant, error)
+	LiveNativeFileGrant(CallerClass, string) (*NativeFileGrant, error)
+	ListNativeFileGrants() ([]NativeFileGrant, error)
+	RevokeNativeFileGrant(string, string) (NativeFileGrant, error)
+}
+
+type NativeFileGrant struct {
+	ID             string      `json:"grant_id"`
+	CallerClass    CallerClass `json:"caller_class"`
+	PrincipalID    string      `json:"principal_id"`
+	PrincipalLabel string      `json:"principal_label"`
+	Roots          []string    `json:"roots"`
+	Actions        []string    `json:"actions"`
+	Broad          bool        `json:"broad"`
+	CreatedAt      time.Time   `json:"created_at"`
+	RevokedAt      time.Time   `json:"revoked_at,omitempty"`
+	RevokeReason   string      `json:"revoke_reason,omitempty"`
+}
+
 type NativeFileAudit struct {
 	Operation   string      `json:"operation"`
 	Phase       string      `json:"phase"`
 	Path        string      `json:"path,omitempty"`
 	CallerClass CallerClass `json:"caller_class,omitempty"`
+	PrincipalID string      `json:"principal_id,omitempty"`
+	GrantID     string      `json:"grant_id,omitempty"`
 	Generation  uint64      `json:"grant_generation"`
 	Digest      string      `json:"digest,omitempty"`
 	Committed   bool        `json:"committed"`
@@ -41,19 +66,21 @@ func (a *runtimeStoreAdapter) AuditNativeFile(ctx context.Context, ev NativeFile
 
 type nativeFileGate struct {
 	mu         sync.Mutex
-	grants     map[CallerClass]bool
 	generation uint64
 	closed     bool
 	audit      NativeFileAuditStore
+	trust      NativeFileTrustStore
 	redact     func(string) string
 }
 
-func newNativeFileGate(audit NativeFileAuditStore) *nativeFileGate {
-	return &nativeFileGate{grants: map[CallerClass]bool{CallerRemoteAI: false, CallerLocalMCP: false}, audit: audit}
+func newNativeFileGate(audit NativeFileAuditStore, trust NativeFileTrustStore) *nativeFileGate {
+	return &nativeFileGate{audit: audit, trust: trust}
 }
+
 func nativeFileClass(class CallerClass) bool {
 	return class == CallerRemoteAI || class == CallerLocalMCP
 }
+
 func boundNativeFilePath(path string) string {
 	if len(path) > 1024 {
 		path = path[:1024]
@@ -63,21 +90,20 @@ func boundNativeFilePath(path string) string {
 	}
 	return path
 }
-func (g *nativeFileGate) record(ctx context.Context, op, phase, path string, class CallerClass, digest string, committed bool) error {
+
+func (g *nativeFileGate) record(ctx context.Context, op, phase, path string, class CallerClass, principalID, grantID, digest string, committed bool) error {
 	if g.audit == nil {
 		return errors.New("native file audit unavailable")
 	}
 	if g.redact != nil {
 		path = g.redact(path)
 	}
-	return g.audit.AuditNativeFile(ctx, NativeFileAudit{Operation: op, Phase: phase, Path: boundNativeFilePath(path), CallerClass: class, Generation: g.generation, Digest: digest, Committed: committed})
+	return g.audit.AuditNativeFile(ctx, NativeFileAudit{Operation: op, Phase: phase, Path: boundNativeFilePath(path), CallerClass: class, PrincipalID: principalID, GrantID: grantID, Generation: g.generation, Digest: digest, Committed: committed})
 }
+
 func (g *nativeFileGate) close() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.closed = true
-	for class := range g.grants {
-		g.grants[class] = false
-	}
 	g.generation++
 }

@@ -134,4 +134,33 @@ final class ApprovalNativeMenuTests: XCTestCase {
         }
         XCTAssertEqual(controller.runApprovalConfirmation(panel, expiresAt: "2026-10-15T00:10:00Z", serverNow: { Date(timeIntervalSince1970: 1_792_022_400) }), .alertFirstButtonReturn)
     }
+    @MainActor
+    func testNativeFilesTrustIsVisibleOnlyWithRuntimeViews() throws {
+        _ = NSApplication.shared
+        let normal = MenuBarController(mode: .normal)
+        let runtime = MenuBarController(mode: .runtimeOnly)
+        let approvals = MenuBarController(mode: .approvalsOnly)
+        defer {
+            normal.shutdown()
+            runtime.shutdown()
+            approvals.shutdown()
+        }
+        let identifier = "nativeFiles.trust"
+        XCTAssertTrue(normal.statusItem.menu!.items.contains { $0.identifier?.rawValue == identifier })
+        XCTAssertTrue(runtime.statusItem.menu!.items.contains { $0.identifier?.rawValue == identifier })
+        XCTAssertFalse(approvals.statusItem.menu!.items.contains { $0.identifier?.rawValue == identifier })
+    }
+
+    @MainActor
+    func testNativeFilesTrustHistoryShowsExactRevocationAndScope() throws {
+        _ = NSApplication.shared
+        let controller = MenuBarController(mode: .runtimeOnly)
+        defer { controller.shutdown() }
+        let grant = try JSONDecoder().decode(NativeFileTrustGrant.self, from: Data(#"{"grant_id":"nfg_history","caller_class":"remote_ai","principal_id":"tunnel:owner","principal_label":"Authenticated CodeBridge tunnel owner","roots":["/Users/owner/Project"],"actions":["list","read"],"broad":false,"created_at":"2026-10-18T00:00:00Z","revoked_at":"2026-10-18T01:00:00Z","revoke_reason":"signed_owner_app"}"#.utf8))
+        let history = controller.nativeFileTrustHistory([grant])
+        for expected in ["nfg_history", "REVOKED 2026-10-18T01:00:00Z", "signed_owner_app", "Authenticated CodeBridge tunnel owner", "list, read", "/Users/owner/Project"] {
+            XCTAssertTrue(history.contains(expected), expected)
+        }
+    }
+
 }
