@@ -152,8 +152,9 @@ if [[ -n "${DAEMON_BINARY}" ]]; then
   chmod +x "${APP_BUNDLE}/Contents/Resources/DaemonPayload/codebridged"
   DAEMON_EMBEDDED="true"
 fi
-if [[ -d "${BIN_DIR}/CodeBridge_CodeBridgeApp.bundle" ]]; then
-  cp -R "${BIN_DIR}/CodeBridge_CodeBridgeApp.bundle" "${APP_BUNDLE}/Contents/Resources/"
+RESOURCE_BUNDLE="${BIN_DIR}/CodeBridgeMac_CodeBridgeApp.bundle"
+if [[ -d "${RESOURCE_BUNDLE}" ]]; then
+  cp -R "${RESOURCE_BUNDLE}" "${APP_BUNDLE}/Contents/Resources/"
 fi
 
 UNSIGNED_MARKER="false"
