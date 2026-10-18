@@ -11,18 +11,12 @@ public enum AppLaunchMode: Equatable, Sendable {
     public var hasRuntimeViews: Bool { self != .approvalsOnly }
     public var displayName: String {
         switch self {
-        case .normal: return "Normal host mode"
-        case .approvalsOnly: return "Approvals Only"
-        case .runtimeOnly: return "Runtime Only"
+        case .normal: return "Normal"
+        case .approvalsOnly: return "Approvals"
+        case .runtimeOnly: return "Background"
         }
     }
-    public var statusTitle: String {
-        switch self {
-        case .normal: return "CB"
-        case .approvalsOnly: return "CB Approvals Only"
-        case .runtimeOnly: return "CB Runtime Only"
-        }
-    }
+    public var statusTitle: String { "CB" }
 
     public static func parse(_ arguments: [String]) throws -> AppLaunchMode {
         let restrictedFlag: String

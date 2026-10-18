@@ -41,8 +41,8 @@ struct AuthorizedCompletionPresenter: CompletionPresenting {
         center.getNotificationSettings { settings in
             guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
             let content = UNMutableNotificationContent()
-            content.title = "CodeBridge Run finished"
-            content.body = "Open the CodeBridge completion inbox for status."
+			content.title = L10n.text("notification.completion.title", fallback: "Task finished")
+			content.body = L10n.text("notification.completion.body", fallback: "Open CodeBridge to view the result.")
             center.add(UNNotificationRequest(identifier: event.notification_id, content: content, trigger: nil)) { error in
                 if let error { failed("System banner submission failed: \(error.localizedDescription)") }
             }

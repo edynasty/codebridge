@@ -1,0 +1,5 @@
+"CFBundleDisplayName" = "CodeBridge";
+"CFBundleName" = "CodeBridge";
+"NSDesktopFolderUsageDescription" = "CodeBridge needs access to folders you choose for development tasks.";
+"NSDocumentsFolderUsageDescription" = "CodeBridge needs access to folders you choose for development tasks.";
+"NSDownloadsFolderUsageDescription" = "CodeBridge needs access to folders you choose for development tasks.";

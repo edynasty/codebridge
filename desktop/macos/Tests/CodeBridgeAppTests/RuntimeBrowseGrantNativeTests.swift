@@ -41,7 +41,7 @@ final class RuntimeBrowseGrantNativeTests: XCTestCase {
         XCTAssertEqual(calls.values, ["read", "read", "revoke:grant_exact"])
         XCTAssertTrue(controller.stale)
         XCTAssertFalse(controller.revokeButton.isEnabled)
-        XCTAssertTrue(controller.status.stringValue.contains("durably revoked"))
+        XCTAssertEqual(controller.outcome, .revoked)
     }
     @MainActor func testFreshFanoutExpansionNeverSubmitsAndUnknownCleanupNeverClaimsSuccess() async throws {
         _ = NSApplication.shared
@@ -52,12 +52,14 @@ final class RuntimeBrowseGrantNativeTests: XCTestCase {
         controller.present(); try await eventually { !controller.busy }
         controller.revokeButton.performClick(nil); try await eventually { !controller.busy }
         XCTAssertEqual(calls.values, ["read", "read"])
-        XCTAssertTrue(controller.status.stringValue.contains("UNKNOWN"))
+        XCTAssertEqual(controller.outcome, .failed)
+        XCTAssertTrue(controller.stale)
+        XCTAssertFalse(controller.revokeButton.isEnabled)
         let uncertain = RuntimeBrowseGrantsController(fetch: { _ in original }, revoke: { _ in try self.response(cleanup: false) }, confirm: { _ in true })
         defer { uncertain.close() }
         uncertain.present(); try await eventually { !uncertain.busy }
         uncertain.revokeButton.performClick(nil); try await eventually { !uncertain.busy }
-        XCTAssertTrue(uncertain.status.stringValue.contains("cleanup UNKNOWN"))
+        XCTAssertEqual(uncertain.outcome, .cleanupUnknown)
         XCTAssertFalse(uncertain.revokeButton.isEnabled)
     }
     @MainActor func testTruncatedFanoutDisablesControlAndUnsupportedInventoryIsNotEmptyReady() async throws {
@@ -67,9 +69,9 @@ final class RuntimeBrowseGrantNativeTests: XCTestCase {
         defer { controller.close() }
         controller.present(); try await eventually { !controller.busy }
         XCTAssertFalse(controller.revokeButton.isEnabled)
-        XCTAssertTrue(controller.status.stringValue.contains("1 unsupported"))
-        XCTAssertTrue(controller.status.stringValue.contains("STOP activation"))
-        XCTAssertTrue(controller.details.string.contains("TRUNCATED"))
+        XCTAssertEqual(controller.outcome, .loaded)
+        XCTAssertEqual(controller.page?.unsupported_count, 1)
+        XCTAssertTrue(controller.page?.grants.first?.affected_runs_truncated == true)
     }
     @MainActor func testDeclineAndDisconnectionNeverDispatchRetirement() async throws {
         _ = NSApplication.shared
@@ -84,7 +86,7 @@ final class RuntimeBrowseGrantNativeTests: XCTestCase {
         disconnected.present(); try await eventually { !disconnected.busy }
         XCTAssertTrue(disconnected.stale)
         XCTAssertFalse(disconnected.revokeButton.isEnabled)
-        XCTAssertTrue(disconnected.status.stringValue.contains("Unknown"))
+        XCTAssertEqual(disconnected.outcome, .unavailable)
     }
 }
 

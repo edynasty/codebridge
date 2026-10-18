@@ -97,7 +97,7 @@ final class ApprovalMonitorTests: XCTestCase {
         let dropped = expectation(description: "disconnect surfaced")
         var droppedFulfilled = false
         monitor.onChange = {
-            if !droppedFulfilled, monitor.stale, monitor.error?.contains("connection lost") == true {
+            if !droppedFulfilled, monitor.stale, monitor.error != nil {
                 droppedFulfilled = true
                 dropped.fulfill()
             }
@@ -107,9 +107,9 @@ final class ApprovalMonitorTests: XCTestCase {
         monitor.onChange = nil
 
         let denied = expectation(description: "notification denial described")
-        monitor.requestNotificationAuthorization { message in
-            XCTAssertTrue(message.contains("remain disabled"))
-            XCTAssertTrue(message.contains("menu bar"))
+        monitor.requestNotificationAuthorization { _ in
+            XCTAssertEqual(monitor.pendingCount, 0)
+            XCTAssertTrue(monitor.stale)
             denied.fulfill()
         }
         wait(for: [denied], timeout: 3)

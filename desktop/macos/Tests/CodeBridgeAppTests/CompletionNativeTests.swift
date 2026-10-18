@@ -91,9 +91,9 @@ final class CompletionNativeTests: XCTestCase {
         let controller = try XCTUnwrap(menu)
         let item = try XCTUnwrap(controller.statusItem.menu?.items.first { $0.identifier?.rawValue == "completion.openInbox" })
         XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
-        let inbox = try XCTUnwrap(NSApp.windows.first { $0.title == "CodeBridge — Completion inbox (read-only)" && $0.isVisible })
-        XCTAssertTrue(controller.statusItem.button?.title.contains("CB Runtime Only") == true)
-        XCTAssertTrue(controller.statusItem.menu?.items.contains { $0.title == "Completions: 1" } == true)
+        let inbox = try XCTUnwrap(NSApp.windows.first { $0.title == L10n.text("completion.window.title", fallback: "Completed Tasks") && $0.isVisible })
+        XCTAssertEqual(controller.statusItem.button?.title, "CB •")
+        XCTAssertTrue(controller.statusItem.menu?.items.contains { $0.title == L10n.format("menu.completions.count", fallback: "Completed Tasks: %d", 1) } == true)
         delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
         terminated = true
         XCTAssertFalse(inbox.isVisible)
@@ -116,9 +116,10 @@ final class CompletionNativeTests: XCTestCase {
         delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
         XCTAssertEqual(constructions, 0)
         let controller = try XCTUnwrap(menu)
-        XCTAssertEqual(controller.statusItem.menu?.items.filter { !$0.isSeparatorItem }.map(\.title), [
-            "CodeBridge — Approvals Only (no Computer host)", "Approvals: 0 (stale)", "Quit CodeBridge"
-        ])
+        let identifiers = controller.statusItem.menu?.items.compactMap { $0.identifier?.rawValue } ?? []
+        XCTAssertFalse(identifiers.contains("completion.openInbox"))
+        XCTAssertFalse(identifiers.contains("developmentAccess.open"))
+        XCTAssertTrue(controller.statusItem.menu?.items.contains { $0.identifier?.rawValue == "approval.menu" } == true)
         delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
         XCTAssertEqual(constructions, 0)
     }
@@ -176,11 +177,11 @@ final class CompletionNativeTests: XCTestCase {
         controller.refreshButton.performClick(nil)
         try await eventually { controller.table.numberOfRows == 2 }
         controller.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
-        XCTAssertTrue(controller.detailLabel.stringValue.contains("Run: run-2"))
-        XCTAssertTrue(controller.detailLabel.stringValue.contains("Session: session-full"))
-        XCTAssertTrue(controller.detailLabel.stringValue.contains("Project: project-full"))
-        XCTAssertTrue(controller.detailLabel.stringValue.contains("Status: completed"))
-        XCTAssertTrue(controller.detailLabel.stringValue.contains("2026-10-16"))
+        XCTAssertTrue(controller.detailLabel.stringValue.contains("completed"))
+        XCTAssertTrue(controller.detailLabel.stringValue.contains("run-2"))
+        XCTAssertTrue(controller.detailLabel.stringValue.contains("session-full"))
+        XCTAssertTrue(controller.detailLabel.stringValue.contains("project-full"))
+        XCTAssertTrue(controller.detailLabel.toolTip?.contains("UTC") == true)
         XCTAssertEqual(presenter.events.count, 2)
         XCTAssertTrue(menu.statusItem.button?.title.contains("•") == true)
         let restricted = MenuBarController(mode: .approvalsOnly)

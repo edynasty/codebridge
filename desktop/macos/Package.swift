@@ -16,6 +16,7 @@ import PackageDescription
 
 let package = Package(
     name: "CodeBridgeMac",
+    defaultLocalization: "en",
     platforms: [
         .macOS(.v13)
     ],
@@ -62,7 +63,8 @@ let package = Package(
         .executableTarget(
             name: "CodeBridgeApp",
             dependencies: ["CodeBridgeIPC", "CodeBridgeComputer", "CodeBridgeComputerSpike", "CodeBridgeNativeProbe"],
-            path: "Sources/CodeBridgeApp"
+            path: "Sources/CodeBridgeApp",
+            resources: [.process("Resources")]
         ),
         .testTarget(
             name: "CodeBridgeIPCTests",

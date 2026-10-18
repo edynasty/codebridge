@@ -43,8 +43,8 @@ final class RestrictedAppDelegate: NSObject, NSApplicationDelegate {
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         let alert = NSAlert()
-        alert.messageText = "CodeBridge is running in \(mode.displayName) mode"
-        alert.informativeText = "No Computer host is active in this process. Reopening does not change startup mode. Quit explicitly, then launch with --runtime-only, --approvals-only or no mode flag. No mode switch was performed."
+        alert.messageText = L10n.format("mode.restricted.title", fallback: "CodeBridge is running in %@ mode", mode.displayName)
+        alert.informativeText = L10n.text("mode.restricted.reopen", fallback: "Desktop control is not active in this process. Reopening does not change startup mode. Quit CodeBridge before choosing another mode.")
         alert.runModal()
         return false
     }

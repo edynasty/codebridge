@@ -56,14 +56,14 @@ final class ApprovalBrowseSessionTests: XCTestCase {
 		let controller = MenuBarController(mode: .runtimeOnly)
 		defer { controller.shutdown() }
 		let panel = controller.approvalConfirmation(try approval(), now: now)
-		XCTAssertEqual(panel.buttons.map(\.title), ["Cancel", "Allow Once", "Allow for Session", "Deny"])
+		XCTAssertEqual(panel.buttons.map(\.title), [L10n.text("approval.cancel", fallback: "Cancel"), L10n.text("approval.allow_once", fallback: "Allow Once"), L10n.text("approval.allow_session", fallback: "Allow for Session"), L10n.text("approval.deny", fallback: "Deny")])
 		XCTAssertTrue(panel.buttons[0].isEnabled)
 		XCTAssertEqual(panel.buttons[0].keyEquivalent, "\r")
 		XCTAssertTrue(panel.buttons.dropFirst().allSatisfy { $0.keyEquivalent.isEmpty && $0.isEnabled })
 		let unsupported = controller.approvalConfirmation(try approval(["verb": "secret.read", "allowed_scopes": ["once"]]), now: now)
-		XCTAssertEqual(unsupported.buttons.map(\.title), ["Cancel", "Allow Once", "Deny"])
+		XCTAssertEqual(unsupported.buttons.map(\.title), [L10n.text("approval.cancel", fallback: "Cancel"), L10n.text("approval.allow_once", fallback: "Allow Once"), L10n.text("approval.deny", fallback: "Deny")])
 		let expired = controller.approvalConfirmation(try approval(), now: now.addingTimeInterval(600))
-		XCTAssertEqual(expired.buttons.map(\.title), ["Cancel"])
+		XCTAssertEqual(expired.buttons.map(\.title), [L10n.text("approval.cancel", fallback: "Cancel")])
 	}
 
     @MainActor
@@ -73,7 +73,7 @@ final class ApprovalBrowseSessionTests: XCTestCase {
 		defer { controller.shutdown() }
 		let value = try approval(["allowed_scopes": ["once", "session", "always"]])
 		let panel = controller.approvalConfirmation(value, now: now)
-		XCTAssertEqual(panel.buttons.map(\.title), ["Cancel", "Allow Once", "Deny"])
+		XCTAssertEqual(panel.buttons.map(\.title), [L10n.text("approval.cancel", fallback: "Cancel"), L10n.text("approval.allow_once", fallback: "Allow Once"), L10n.text("approval.deny", fallback: "Deny")])
 		XCTAssertNil(controller.approvalDecision(value, response: .init(rawValue: 1003), now: now, currentPending: [value]))
 	}
 

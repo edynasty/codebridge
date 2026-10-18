@@ -4,6 +4,14 @@ import CodeBridgeIPC
 @testable import CodeBridgeApp
 
 final class ApprovalNativeMenuTests: XCTestCase {
+    private func item(_ identifier: String, in menu: NSMenu?) -> NSMenuItem? {
+        guard let menu else { return nil }
+        for item in menu.items {
+            if item.identifier?.rawValue == identifier { return item }
+            if let nested = self.item(identifier, in: item.submenu) { return nested }
+        }
+        return nil
+    }
     @MainActor
     func testRealMenuSeparatesLoadingFailureAndEmpty() throws {
         _ = NSApplication.shared
@@ -12,16 +20,17 @@ final class ApprovalNativeMenuTests: XCTestCase {
 		let menu = try XCTUnwrap(controller.statusItem.menu?.items.first(where: { $0.identifier?.rawValue == "approval.menu" })?.submenu)
         controller.approvalView.beginRefresh()
         controller.rebuildApprovalsMenu()
-        XCTAssertTrue(menu.items.contains(where: { $0.title.contains("Loading") }))
+        XCTAssertTrue(menu.items.contains(where: { $0.title == L10n.text("approval.loading", fallback: "Checking approvals…") }))
         controller.approvalView.receive(.failure(ApprovalManagementError.invalid("isolated daemon unavailable")))
         controller.rebuildApprovalsMenu()
-        XCTAssertTrue(menu.items.contains(where: { $0.title.contains("isolated daemon unavailable") }))
-        XCTAssertFalse(menu.items.contains(where: { $0.title.contains("No pending") }))
+        XCTAssertTrue(menu.items.contains(where: { $0.title == L10n.text("approval.error", fallback: "Approval status unavailable") }))
+        XCTAssertFalse(menu.items.contains(where: { $0.title.contains("isolated daemon unavailable") }))
         let status = try JSONDecoder().decode(ApprovalManagementStatus.self, from: Data(#"{"approval_api_version":1,"server_time":"2026-10-15T00:00:00Z","once_ttl_seconds":300,"pending":[],"grants":[]}"#.utf8))
         controller.approvalView.receive(.success(status))
         controller.rebuildApprovalsMenu()
-        XCTAssertTrue(menu.items.contains(where: { $0.title.contains("No pending") }))
-        XCTAssertFalse(menu.items.contains(where: { $0.title.contains("unavailable") }))
+        let item = try XCTUnwrap(controller.statusItem.menu?.items.first(where: { $0.identifier?.rawValue == "approval.menu" }))
+        XCTAssertEqual(item.title, L10n.text("menu.approvals.none", fallback: "No Pending Approvals"))
+        XCTAssertNil(item.submenu)
     }
 
     @MainActor
@@ -47,7 +56,7 @@ final class ApprovalNativeMenuTests: XCTestCase {
         defer { controller.shutdown() }
         let context = "Session: full-session-id\nSelector: " + String(repeating: "full-resource/", count: 300)
         let panel = controller.contextAlert(title: "Review approval", context: context, actions: ["Allow Once", "Deny"])
-        XCTAssertEqual(panel.buttons.map(\.title), ["Cancel", "Allow Once", "Deny"])
+        XCTAssertEqual(panel.buttons.map(\.title), [L10n.text("approval.cancel", fallback: "Cancel"), "Allow Once", "Deny"])
         XCTAssertEqual(panel.buttons[0].keyEquivalent, "\r")
         XCTAssertTrue(panel.buttons.dropFirst().allSatisfy { $0.keyEquivalent.isEmpty })
         let scroll = try XCTUnwrap(panel.accessoryView as? NSScrollView)
@@ -146,9 +155,9 @@ final class ApprovalNativeMenuTests: XCTestCase {
             approvals.shutdown()
         }
         let identifier = "nativeFiles.trust"
-        XCTAssertTrue(normal.statusItem.menu!.items.contains { $0.identifier?.rawValue == identifier })
-        XCTAssertTrue(runtime.statusItem.menu!.items.contains { $0.identifier?.rawValue == identifier })
-        XCTAssertFalse(approvals.statusItem.menu!.items.contains { $0.identifier?.rawValue == identifier })
+        XCTAssertNotNil(item(identifier, in: normal.statusItem.menu))
+        XCTAssertNotNil(item(identifier, in: runtime.statusItem.menu))
+        XCTAssertNil(item(identifier, in: approvals.statusItem.menu))
     }
 
     @MainActor
@@ -171,9 +180,9 @@ final class ApprovalNativeMenuTests: XCTestCase {
         let approvals = MenuBarController(mode: .approvalsOnly)
         defer { normal.shutdown(); runtime.shutdown(); approvals.shutdown() }
         let identifier = "nativeShell.trust"
-        XCTAssertTrue(normal.statusItem.menu!.items.contains { $0.identifier?.rawValue == identifier })
-        XCTAssertTrue(runtime.statusItem.menu!.items.contains { $0.identifier?.rawValue == identifier })
-        XCTAssertFalse(approvals.statusItem.menu!.items.contains { $0.identifier?.rawValue == identifier })
+        XCTAssertNotNil(item(identifier, in: normal.statusItem.menu))
+        XCTAssertNotNil(item(identifier, in: runtime.statusItem.menu))
+        XCTAssertNil(item(identifier, in: approvals.statusItem.menu))
     }
 
     @MainActor

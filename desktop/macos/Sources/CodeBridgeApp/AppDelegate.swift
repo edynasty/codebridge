@@ -109,8 +109,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         let alert = NSAlert()
-        alert.messageText = "CodeBridge is running in Normal host mode"
-        alert.informativeText = "Reopening does not change startup mode. To use Runtime Only or Approvals Only, explicitly quit this App, then launch it with --runtime-only or --approvals-only. No mode switch was performed."
+        alert.messageText = L10n.text("mode.normal.title", fallback: "CodeBridge is running in Normal host mode")
+        alert.informativeText = L10n.text("mode.normal.reopen", fallback: "Reopening does not change startup mode. Quit CodeBridge before choosing another mode.")
         alert.runModal()
         return false
     }

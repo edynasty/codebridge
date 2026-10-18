@@ -123,6 +123,21 @@ func (a *runtimeStoreAdapter) RevokeNativeShellGrant(id, reason string) (NativeS
 	return nativeShellGrantFromRuntime(g), err
 }
 
+func (a *runtimeStoreAdapter) ReplaceNativeDevelopmentGrants(files NativeFileGrant, shell NativeShellGrant) (NativeDevelopmentGrants, error) {
+	pair, err := a.store.ReplaceNativeDevelopmentGrants(
+		runtime.NativeFileGrant{CallerClass: runtime.CallerClass(files.CallerClass), PrincipalID: files.PrincipalID,
+			PrincipalLabel: files.PrincipalLabel, Roots: files.Roots, Actions: files.Actions},
+		runtime.NativeShellGrant{CallerClass: runtime.CallerClass(shell.CallerClass), PrincipalID: shell.PrincipalID,
+			PrincipalLabel: shell.PrincipalLabel},
+	)
+	return NativeDevelopmentGrants{Files: nativeFileGrantFromRuntime(pair.Files), Shell: nativeShellGrantFromRuntime(pair.Shell)}, err
+}
+
+func (a *runtimeStoreAdapter) RevokeNativeDevelopmentGrants(class CallerClass, principalID, reason string) (NativeDevelopmentGrants, error) {
+	pair, err := a.store.RevokeNativeDevelopmentGrants(runtime.CallerClass(class), principalID, reason)
+	return NativeDevelopmentGrants{Files: nativeFileGrantFromRuntime(pair.Files), Shell: nativeShellGrantFromRuntime(pair.Shell)}, err
+}
+
 func (a *runtimeStoreAdapter) EventsAfter(pos int64, limit int) ([]JournalEvent, error) {
 	events, err := a.store.EventsAfter(pos, limit)
 	if err != nil {

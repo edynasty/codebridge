@@ -56,7 +56,7 @@ protocol ApprovalNotificationPresenting: AnyObject {
 final class SystemApprovalNotificationPresenter: NSObject, ApprovalNotificationPresenting, UNUserNotificationCenterDelegate {
     private let center: UNUserNotificationCenter
     private var open: ((String) -> Void)?
-    private(set) var authorizationDescription = "Not checked"
+    private(set) var authorizationDescription = L10n.text("notifications.state.unchecked", fallback: "Not checked")
 
     init(center: UNUserNotificationCenter = .current()) {
         self.center = center
@@ -73,10 +73,10 @@ final class SystemApprovalNotificationPresenter: NSObject, ApprovalNotificationP
         center.getNotificationSettings { [weak self] settings in
             let text: String
             switch settings.authorizationStatus {
-            case .authorized, .provisional, .ephemeral: text = "Enabled"
-            case .denied: text = "Denied in System Settings"
-            case .notDetermined: text = "Not enabled"
-            @unknown default: text = "Unknown"
+            case .authorized, .provisional, .ephemeral: text = L10n.text("notifications.state.enabled", fallback: "Enabled")
+            case .denied: text = L10n.text("notifications.state.denied", fallback: "Denied in System Settings")
+            case .notDetermined: text = L10n.text("notifications.state.disabled", fallback: "Not enabled")
+            @unknown default: text = L10n.text("notifications.state.unknown", fallback: "Unknown")
             }
             DispatchQueue.main.async { self?.authorizationDescription = text }
         }
@@ -89,11 +89,11 @@ final class SystemApprovalNotificationPresenter: NSObject, ApprovalNotificationP
                 return
             }
             let content = UNMutableNotificationContent()
-            content.title = "CodeBridge approval ready"
-            content.body = "Open the signed CodeBridge app to review the pending request."
+			content.title = L10n.text("notification.approval.title", fallback: "Approval needed")
+			content.body = L10n.text("notification.approval.body", fallback: "Open CodeBridge to review the request.")
             content.userInfo = ["approval_id": approvalID]
             self?.center.add(UNNotificationRequest(identifier: "codebridge.approval.\(approvalID)", content: content, trigger: nil)) { error in
-                if let error { failed("Approval notification failed: \(error.localizedDescription)") }
+                if let error { failed(L10n.format("notifications.approval.failed", fallback: "Approval notification failed: %@", error.localizedDescription)) }
             }
         }
     }
@@ -124,10 +124,10 @@ final class SystemApprovalNotificationPresenter: NSObject, ApprovalNotificationP
 /// xctest runner): authoritative status reads and the menu counter keep
 /// working; only the banner is absent.
 final class UnavailableApprovalNotificationPresenter: ApprovalNotificationPresenting {
-    var authorizationDescription = "Unavailable"
+    var authorizationDescription = L10n.text("common.unavailable", fallback: "Unavailable")
     func activate(open: @escaping (String) -> Void) {}
     func submit(approvalID: String, failed: @escaping (String) -> Void) {
-        failed("Approval notifications are unavailable in this process.")
+        failed(L10n.text("notifications.unavailable", fallback: "Approval notifications are unavailable in this process."))
     }
     func requestAuthorization(completion: @escaping (Result<Bool, Error>) -> Void) {
         completion(.success(false))
@@ -196,9 +196,9 @@ final class ApprovalMonitor {
         presenter.requestAuthorization { result in
             DispatchQueue.main.async {
                 switch result {
-                case .success(true): completion("Approval notifications enabled.")
-                case .success(false): completion("Approval notifications remain disabled. Pending counts still update in the menu bar.")
-                case .failure(let error): completion("Approval notification request failed: \(error.localizedDescription). Pending counts still update in the menu bar.")
+                case .success(true): completion(L10n.text("notifications.enabled", fallback: "Approval notifications enabled."))
+                case .success(false): completion(L10n.text("notifications.disabled", fallback: "Approval notifications remain disabled. Pending counts still update in the menu bar."))
+                case .failure(let error): completion(L10n.format("notifications.request_failed", fallback: "Approval notification request failed: %@. Pending counts still update in the menu bar.", error.localizedDescription))
                 }
                 self.onChange?()
             }
@@ -220,7 +220,7 @@ final class ApprovalMonitor {
             DispatchQueue.main.async {
                 guard let self, self.running, self.generation == token else { return }
                 self.stale = true
-                self.error = "Approval connection lost; retrying"
+                self.error = L10n.text("approval.connection_lost", fallback: "Approval connection lost; retrying")
                 self.onChange?()
             }
         }

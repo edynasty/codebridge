@@ -208,13 +208,13 @@ final class RuntimeInspectorNativeTests: XCTestCase {
         XCTAssertTrue(controller.content(for: "Raw").contains("Retained sanitized provider metadata"))
         XCTAssertTrue(controller.content(for: "Raw").contains("message bodies/history are not retained here"))
         controller.tabs.selectTabViewItem(withIdentifier: "Raw")
-        XCTAssertEqual(controller.tabs.selectedTabViewItem?.label, "Raw")
+        XCTAssertEqual(controller.tabs.selectedTabViewItem?.identifier as? String, "Raw")
         controller.moreEventsButton.performClick(nil)
         try await eventually { controller.state.detail?.next_seq == 2 }
         XCTAssertEqual(controller.state.detail?.events.map(\.seq), [1, 2])
         XCTAssertFalse(controller.moreEventsButton.isEnabled)
         XCTAssertTrue(controller.content(for: "Raw").contains("Unavailable — record not retained"))
-        XCTAssertTrue(controller.detailStatus.stringValue.contains("End of this snapshot"))
+        XCTAssertEqual(controller.state.detail?.has_more, false)
         let activity = try XCTUnwrap(controller.tabTexts["Activity"])
         let range = (activity.string as NSString).range(of: "https://invalid.example/never-open")
         XCTAssertNotEqual(range.location, NSNotFound)
@@ -228,11 +228,11 @@ final class RuntimeInspectorNativeTests: XCTestCase {
                                                      fetchInspect: { _, _ in throw RuntimeReadError.failed("must not fetch") })
         defer { controller.close() }
         controller.refreshRuns()
-        XCTAssertTrue(controller.listStatus.stringValue.contains("Loading Runs"))
+        XCTAssertTrue(controller.state.listLoading)
         XCTAssertFalse(controller.refreshRunsButton.isEnabled)
         try await eventually { controller.state.listError != nil }
-        XCTAssertTrue(controller.listStatus.stringValue.contains("isolated disconnected"))
-        XCTAssertFalse(controller.listStatus.stringValue.contains("No Runs in this successful snapshot"))
+        XCTAssertTrue(controller.state.listStale)
+        XCTAssertTrue(controller.state.runs.isEmpty)
         XCTAssertTrue(controller.refreshRunsButton.isEnabled)
         XCTAssertFalse(controller.moreRunsButton.isEnabled)
     }
@@ -247,11 +247,11 @@ final class RuntimeInspectorNativeTests: XCTestCase {
         defer { normal.shutdown(); restricted.shutdown() }
         let normalMenu = try XCTUnwrap(normal.statusItem.menu)
         let restrictedMenu = try XCTUnwrap(restricted.statusItem.menu)
-        XCTAssertFalse(restrictedMenu.items.contains { $0.title.contains("inspector") })
-        XCTAssertTrue(normalMenu.items.contains { $0.title.hasPrefix("Approvals") })
-        XCTAssertTrue(restrictedMenu.items.contains { $0.title.hasPrefix("Approvals") && !$0.isHidden })
+        XCTAssertNil(restrictedMenu.items.first { $0.identifier?.rawValue == "runtime.openInspector" })
+        XCTAssertNotNil(normalMenu.items.first { $0.identifier?.rawValue == "approval.menu" })
+        XCTAssertNotNil(restrictedMenu.items.first { $0.identifier?.rawValue == "approval.menu" })
         let runtimeMenu = try XCTUnwrap(runtime.statusItem.menu)
-        XCTAssertTrue(runtime.statusItem.button?.title.contains("Runtime Only") == true)
+        XCTAssertEqual(runtime.statusItem.button?.title, "CB")
         for identifier in ["runtime.openInspector", "completion.openInbox"] {
             let item = try XCTUnwrap(runtimeMenu.items.first { $0.identifier?.rawValue == identifier })
             XCTAssertTrue(item.isEnabled)

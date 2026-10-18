@@ -30,23 +30,23 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
     private var renderedDetailRevision = -1
     private var browseGrantsController: RuntimeBrowseGrantsController?
     private let browseGrantsAvailable: Bool
-    let browseGrantsButton = NSButton(title: "Manage Browse Grants…", target: nil, action: nil)
+    let browseGrantsButton = NSButton(title: L10n.text("inspector.browse.manage", fallback: "Manage Browse Grants…"), target: nil, action: nil)
 
     let sessionField = NSTextField(string: "")
-    let filterButton = NSButton(title: "Apply session", target: nil, action: nil)
-    let refreshRunsButton = NSButton(title: "Refresh Runs", target: nil, action: nil)
-    let moreRunsButton = NSButton(title: "Load More Runs", target: nil, action: nil)
-    let refreshDetailButton = NSButton(title: "Refresh Selected Run", target: nil, action: nil)
-    let moreEventsButton = NSButton(title: "Load More Activity / Raw", target: nil, action: nil)
-    let refreshHistoryButton = NSButton(title: "Refresh Native History", target: nil, action: nil)
-    let moreHistoryButton = NSButton(title: "Load More Native History", target: nil, action: nil)
-    let modelPolicyButton = NSButton(title: "Refresh Model Policy", target: nil, action: nil)
-    let cancelButton = NSButton(title: "Cancel Delegated Run", target: nil, action: nil)
-    let revokeButton = NSButton(title: "Revoke Original Browse Grant…", target: nil, action: nil)
-    let controlStatus = NSTextField(wrappingLabelWithString: "Controls require a fresh known delegated scope. No automatic approvals.")
-    let historyStatus = NSTextField(wrappingLabelWithString: "Native history not loaded. Manual refresh only.")
-    let listStatus = NSTextField(wrappingLabelWithString: "Not connected — use Refresh Runs.")
-    let detailStatus = NSTextField(wrappingLabelWithString: "Select a Run.")
+    let filterButton = NSButton(title: L10n.text("inspector.session.apply", fallback: "Apply Session"), target: nil, action: nil)
+    let refreshRunsButton = NSButton(title: L10n.text("history.refresh", fallback: "Refresh Runs"), target: nil, action: nil)
+    let moreRunsButton = NSButton(title: L10n.text("inspector.runs.more", fallback: "Load More Runs"), target: nil, action: nil)
+    let refreshDetailButton = NSButton(title: L10n.text("inspector.run.refresh", fallback: "Refresh Selected Run"), target: nil, action: nil)
+    let moreEventsButton = NSButton(title: L10n.text("inspector.activity.more", fallback: "Load More Activity / Raw"), target: nil, action: nil)
+    let refreshHistoryButton = NSButton(title: L10n.text("inspector.native.refresh", fallback: "Refresh Native History"), target: nil, action: nil)
+    let moreHistoryButton = NSButton(title: L10n.text("inspector.native.more", fallback: "Load More Native History"), target: nil, action: nil)
+    let modelPolicyButton = NSButton(title: L10n.text("inspector.policy.refresh", fallback: "Refresh Model Policy"), target: nil, action: nil)
+    let cancelButton = NSButton(title: L10n.text("inspector.run.cancel", fallback: "Cancel Delegated Run"), target: nil, action: nil)
+    let revokeButton = NSButton(title: L10n.text("inspector.grant.revoke", fallback: "Revoke Original Browse Grant…"), target: nil, action: nil)
+    let controlStatus = NSTextField(wrappingLabelWithString: L10n.text("inspector.controls.default", fallback: "Controls require a fresh, known delegated scope. No automatic approvals."))
+    let historyStatus = NSTextField(wrappingLabelWithString: L10n.text("history.loading", fallback: "Loading runs…"))
+    let listStatus = NSTextField(wrappingLabelWithString: L10n.text("history.connection_error", fallback: "Run history is unavailable"))
+    let detailStatus = NSTextField(wrappingLabelWithString: L10n.text("history.select", fallback: "Select a run to view details."))
     let table = NSTableView()
     let tabs = NSTabView(frame: NSRect(x: 0, y: 0, width: 680, height: 500))
     private(set) var tabTexts: [String: NSTextView] = [:]
@@ -81,7 +81,7 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 740),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
-        window.title = "CodeBridge — Runtime Inspector"
+        window.title = L10n.text("history.window.title", fallback: "Run History")
         window.setAccessibilityIdentifier("runtime.window")
         window.minSize = NSSize(width: 900, height: 580)
         window.isReleasedWhenClosed = false
@@ -113,9 +113,9 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
             root.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14)
         ])
         let disclosure = NSTextField(wrappingLabelWithString:
-            "Persisted Runtime data; manual refresh only. Delegated Cancel/Revoke require explicit operator actions and live server revalidation. No execution, automatic approvals, file opening or links. Stored control/format characters are escaped.")
+            L10n.text("inspector.disclosure", fallback: "Persisted Runtime data with manual refresh. Cancel and revoke require explicit action and live server revalidation. Technical details are selectable and never executed."))
         root.addArrangedSubview(disclosure)
-        sessionField.placeholderString = "Optional exact Session ID (empty = all Runs)"
+        sessionField.placeholderString = L10n.text("inspector.session.placeholder", fallback: "Optional exact Session ID (empty = all runs)")
         sessionField.setAccessibilityIdentifier("runtime.sessionFilter")
         sessionField.target = self; sessionField.action = #selector(applySession)
         configure(filterButton, action: #selector(applySession), id: "runtime.applySession")
@@ -136,7 +136,7 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
         let listScroll = NSScrollView()
         listScroll.hasVerticalScroller = true; listScroll.hasHorizontalScroller = true
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("run"))
-        column.title = "Runs — newest first"; column.width = 320
+        column.title = L10n.text("inspector.runs.column", fallback: "Runs — newest first"); column.width = 320
         table.addTableColumn(column)
         table.headerView = nil; table.rowHeight = 68
         table.allowsMultipleSelection = false; table.allowsEmptySelection = true
@@ -170,7 +170,15 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
         historyStatus.setAccessibilityIdentifier("runtime.historyStatus")
         detailPane.addArrangedSubview(historyStatus)
         tabs.setAccessibilityIdentifier("runtime.tabs")
-        for title in ["Conversation", "Activity", "Artifacts", "Computer", "Raw", "Delegated Authority"] {
+        let tabTitles: [(String, String)] = [
+            ("Conversation", L10n.text("inspector.tab.conversation", fallback: "Conversation")),
+            ("Activity", L10n.text("inspector.tab.activity", fallback: "Activity")),
+            ("Artifacts", L10n.text("inspector.tab.artifacts", fallback: "Artifacts")),
+            ("Computer", L10n.text("inspector.tab.computer", fallback: "Computer")),
+            ("Raw", L10n.text("inspector.tab.raw", fallback: "Raw")),
+            ("Delegated Authority", L10n.text("inspector.tab.authority", fallback: "Delegated Authority")),
+        ]
+        for (identifier, label) in tabTitles {
             let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 680, height: 500))
             text.isEditable = false; text.isSelectable = true; text.isRichText = false
             text.importsGraphics = false
@@ -182,14 +190,14 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
             text.isVerticallyResizable = true; text.isHorizontallyResizable = false
             text.autoresizingMask = [.width]
             text.textContainer?.widthTracksTextView = true
-            text.setAccessibilityIdentifier("runtime.tab." + title.lowercased())
+            text.setAccessibilityIdentifier("runtime.tab." + identifier.lowercased())
             let scroll = NSScrollView()
             scroll.hasVerticalScroller = true
             scroll.documentView = text
-            let item = NSTabViewItem(identifier: title)
-            item.label = title; item.view = scroll
+            let item = NSTabViewItem(identifier: identifier)
+            item.label = label; item.view = scroll
             tabs.addTabViewItem(item)
-            tabTexts[title] = text
+            tabTexts[identifier] = text
         }
         detailPane.addArrangedSubview(tabs)
         split.addSubview(detailPane)
@@ -394,11 +402,11 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
 
     private func presentRevokeConfirmation(_ ticket: RuntimeDelegateControlTicket) -> Bool {
         let alert = NSAlert()
-        alert.messageText = "Revoke the original browse grant?"
-        alert.informativeText = "Review the complete original scope and affected delegated Runs. This is not only a cancellation of the selected task."
+        alert.messageText = L10n.text("inspector.grant.revoke.title", fallback: "Revoke the original browse grant?")
+        alert.informativeText = L10n.text("inspector.grant.revoke.detail", fallback: "Review the complete original scope and affected delegated runs. This is more than cancelling the selected task.")
         alert.alertStyle = .warning
-        alert.addButton(withTitle: "Keep Grant")
-        alert.addButton(withTitle: "Revoke Original Grant")
+        alert.addButton(withTitle: L10n.text("inspector.grant.keep", fallback: "Keep Grant"))
+        alert.addButton(withTitle: L10n.text("inspector.grant.revoke.action", fallback: "Revoke Original Grant"))
         let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 420))
         text.isEditable = false; text.isSelectable = true; text.isRichText = false
         text.isAutomaticLinkDetectionEnabled = false
@@ -448,34 +456,34 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
         cancelButton.isEnabled = state.controlTarget(.cancel) != nil
         revokeButton.isEnabled = state.controlTarget(.revoke) != nil
         controlStatus.stringValue = state.controlMessage.map(literal)
-            ?? "Only known, untruncated delegated scopes support controls. Cancel/Revoke reread the original Run; no automatic approval or retry."
+            ?? L10n.text("inspector.controls.default.long", fallback: "Only known, complete delegated scopes support controls. Cancel and revoke reread the original run; there is no automatic approval or retry.")
         historyStatus.stringValue = nativeHistoryStatus()
         var listLines: [String] = []
-        if state.listLoading { listLines.append("Loading Runs…") }
-        if let error = state.listError { listLines.append("Disconnected / unavailable / incompatible: " + literal(error)) }
-        if state.listStale { listLines.append("Stale / not yet loaded. Cached rows, if any, are not current.") }
-        if state.listRequiresRefresh { listLines.append("Replacement Refresh required before loading further pages.") }
+        if state.listLoading { listLines.append(L10n.text("inspector.runs.loading", fallback: "Loading runs…")) }
+        if let error = state.listError { listLines.append(L10n.format("inspector.unavailable.detail", fallback: "Unavailable: %@", literal(error))) }
+        if state.listStale { listLines.append(L10n.text("inspector.stale.list", fallback: "Out of date or not loaded. Cached rows are not current.")) }
+        if state.listRequiresRefresh { listLines.append(L10n.text("inspector.refresh_required", fallback: "Refresh is required before loading more.")) }
         if state.listLimitReached && state.nextCursor != nil {
-            listLines.append("Local display limit: 500 Runs / 2 MiB retained text. More rows are not shown; cursor remains at the last retained page. Refresh or filter by Session to restart.")
+            listLines.append(L10n.text("inspector.limit.runs", fallback: "Local display limit reached. Refresh or filter by Session to restart."))
         }
         if state.listLoaded {
-            listLines.append("\(state.runs.count) Runs loaded" + (state.nextCursor != nil ? " · More exists outside loaded rows." : " · End of list."))
-            if state.runs.isEmpty { listLines.append("No Runs in this successful snapshot.") }
+            listLines.append(L10n.format("inspector.runs.loaded", fallback: "%d runs loaded", state.runs.count) + (state.nextCursor != nil ? L10n.text("inspector.more.exists", fallback: " · More results exist.") : L10n.text("inspector.end", fallback: " · End of list.")))
+            if state.runs.isEmpty { listLines.append(L10n.text("history.empty", fallback: "No runs found")) }
         }
-        if let time = state.listServerTime { listLines.append("List server time: " + literal(time)) }
+        if let time = state.listServerTime { listLines.append(L10n.format("inspector.server_time", fallback: "Server time: %@", L10n.date(time))) }
         listStatus.stringValue = listLines.joined(separator: "\n")
         var detailLines: [String] = []
-        if state.selectedRunID == nil { detailLines.append("Select a Run to inspect persisted data.") }
-        if state.detailLoading { detailLines.append("Loading selected Run…") }
-        if let error = state.detailError { detailLines.append("Disconnected / unavailable / incompatible: " + literal(error)) }
-        if state.selectedRunID != nil && state.detailStale { detailLines.append("Stale / not yet loaded. Any displayed detail is the last successful snapshot.") }
-        if state.detailRequiresRefresh { detailLines.append("Replacement Refresh required before loading further pages.") }
+        if state.selectedRunID == nil { detailLines.append(L10n.text("history.select", fallback: "Select a run to view details.")) }
+        if state.detailLoading { detailLines.append(L10n.text("inspector.run.loading", fallback: "Loading selected run…")) }
+        if let error = state.detailError { detailLines.append(L10n.format("inspector.unavailable.detail", fallback: "Unavailable: %@", literal(error))) }
+        if state.selectedRunID != nil && state.detailStale { detailLines.append(L10n.text("inspector.stale.detail", fallback: "Details are out of date. Displayed data is the last successful snapshot.")) }
+        if state.detailRequiresRefresh { detailLines.append(L10n.text("inspector.refresh_required", fallback: "Refresh is required before loading more.")) }
         if state.detailLimitReached && state.detail?.has_more == true {
-            detailLines.append("Local display limit: 500 rows per collection / 2 MiB retained text. Additional rows are not shown; cursor remains at the last retained page. Refresh selected Run to restart.")
+            detailLines.append(L10n.text("inspector.limit.detail", fallback: "Local detail limit reached. Refresh the selected run to restart."))
         }
         if let page = state.detail {
-            detailLines.append("Run: \(literal(page.run.run_id)) · \(literal(page.run.status)) · Server time: \(literal(page.server_time))")
-            detailLines.append("\(page.events.count) events loaded through sequence \(page.next_seq)" + (page.has_more ? " · More Activity / Raw available." : " · End of this snapshot; Refresh for updates."))
+            detailLines.append(L10n.format("inspector.run.summary", fallback: "Run: %@ · %@ · Server time: %@", literal(page.run.run_id), literal(page.run.status), L10n.date(page.server_time)))
+            detailLines.append(L10n.format("inspector.events.loaded", fallback: "%d events loaded through sequence %d", page.events.count, page.next_seq) + (page.has_more ? L10n.text("inspector.activity.more_exists", fallback: " · More activity is available.") : L10n.text("inspector.snapshot.end", fallback: " · End of snapshot; refresh for updates.")))
         }
         detailStatus.stringValue = detailLines.joined(separator: "\n")
         if renderedDetailRevision != state.detailRevision || state.detail == nil {
@@ -488,7 +496,7 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
 
     func content(for tab: String) -> String {
         guard let page = state.detail else {
-            return state.detailLoading ? "Loading…" : "No successful detail loaded. Select a Run or Refresh; failures do not mean empty data."
+            return state.detailLoading ? L10n.text("common.loading", fallback: "Loading…") : L10n.text("inspector.detail.empty", fallback: "No details loaded. Select a run or refresh. A failed read does not mean the data is empty.")
         }
         let run = page.run
         switch tab {
@@ -615,6 +623,10 @@ final class RuntimeInspectorController: NSWindowController, NSTableViewDataSourc
     }
 }
 
+enum RuntimeBrowseOutcome: Equatable {
+    case notLoaded, loading, loaded, unavailable, revoked, cleanupUnknown, failed
+}
+
 /// Exact non-Once browse retirement is independent of Run selection and role
 /// enablement. A failed first admission must not require a fabricated Run pin.
 final class RuntimeBrowseGrantsController: NSWindowController {
@@ -629,12 +641,13 @@ final class RuntimeBrowseGrantsController: NSWindowController {
     private(set) var page: RuntimeBrowseGrantsPage?
     private(set) var busy = false
     private(set) var stale = true
+    private(set) var outcome: RuntimeBrowseOutcome = .notLoaded
     let selection = NSPopUpButton()
-    let refreshButton = NSButton(title: "Refresh Browse Grants", target: nil, action: nil)
-    let nextButton = NSButton(title: "Next Page", target: nil, action: nil)
-    let firstButton = NSButton(title: "First Page", target: nil, action: nil)
-    let revokeButton = NSButton(title: "Revoke Exact Browse Grant…", target: nil, action: nil)
-    let status = NSTextField(wrappingLabelWithString: "Not loaded. No permissions are granted here.")
+    let refreshButton = NSButton(title: L10n.text("browse.refresh", fallback: "Refresh Browse Grants"), target: nil, action: nil)
+    let nextButton = NSButton(title: L10n.text("browse.next", fallback: "Next Page"), target: nil, action: nil)
+    let firstButton = NSButton(title: L10n.text("browse.first", fallback: "First Page"), target: nil, action: nil)
+    let revokeButton = NSButton(title: L10n.text("browse.revoke", fallback: "Revoke Exact Browse Grant…"), target: nil, action: nil)
+    let status = NSTextField(wrappingLabelWithString: L10n.text("browse.not_loaded", fallback: "Not loaded. No permissions are granted here."))
     let details = NSTextView()
 
     init(fetch: Fetch? = nil, revoke: Revoke? = nil,
@@ -649,7 +662,7 @@ final class RuntimeBrowseGrantsController: NSWindowController {
         self.worker = worker
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 680),
             styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        window.title = "CodeBridge — Exact Browse Grants"
+        window.title = L10n.text("browse.window.title", fallback: "CodeBridge — Exact Browse Grants")
         window.isReleasedWhenClosed = false
         super.init(window: window)
         let root = NSStackView()
@@ -662,7 +675,7 @@ final class RuntimeBrowseGrantsController: NSWindowController {
                 root.topAnchor.constraint(equalTo: content.topAnchor, constant: 14),
                 root.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14)])
         }
-        let disclosure = NSTextField(wrappingLabelWithString: "Signed same-user operator management of exact non-Once browser.browse grants only. Includes closed/archived Sessions and expired/revoked grants. Not a general permission manager. Role may remain disabled. Manual refresh; bounded pages of at most 100 candidates.")
+        let disclosure = NSTextField(wrappingLabelWithString: L10n.text("browse.disclosure", fallback: "Manage exact long-lived browser grants. This does not grant new permission. Manual refresh; bounded pages."))
         root.addArrangedSubview(disclosure)
         let actions = NSStackView(views: [refreshButton, firstButton, nextButton, revokeButton])
         actions.spacing = 8
@@ -693,9 +706,9 @@ final class RuntimeBrowseGrantsController: NSWindowController {
     @objc func nextPage() { guard !busy, let page, page.has_more else { return }; cursor = page.next_after; refresh() }
     @objc func refresh() {
         guard !busy else { return }
-        busy = true; stale = true; generation += 1
+        busy = true; stale = true; outcome = .loading; generation += 1
         let ticket = generation, cursor = cursor, fetch = fetch
-        status.stringValue = "Loading; previous scope is not actionable."
+        status.stringValue = L10n.text("browse.loading", fallback: "Loading; previous scope is not actionable.")
         render()
         worker.async { [weak self] in
             let result = Result { let value = try fetch(cursor); try value.validate(after: cursor); return value }
@@ -704,15 +717,15 @@ final class RuntimeBrowseGrantsController: NSWindowController {
                 self.busy = false
                 switch result {
                 case .success(let value):
-                    self.page = value; self.stale = false
+                    self.page = value; self.stale = false; self.outcome = .loaded
                     self.selection.removeAllItems()
                     self.selection.addItems(withTitles: value.grants.map { ApprovalDisplay.literal($0.target.grant_id + " — " + $0.state + " / " + $0.session_status) })
-                    self.status.stringValue = "\(value.grants.count) exact grants; \(value.unsupported_count) unsupported browse authorities on this page. "
-                        + (value.unsupported_count > 0 ? "STOP activation: map unsupported authority to its own authorized retirement path. " : "")
-                        + (value.has_more ? "More candidates: Next Page. All pages must be reviewed." : "End of this paged snapshot; not a global readiness verdict.")
+                    self.status.stringValue = L10n.format("browse.loaded", fallback: "%d exact grants; %d unsupported authorities on this page.", value.grants.count, value.unsupported_count)
+                        + (value.unsupported_count > 0 ? " " + L10n.text("browse.unsupported", fallback: "Unsupported authority requires a separate authorized revocation path.") : "")
+                        + (value.has_more ? " " + L10n.text("browse.more", fallback: "More candidates are available on the next page.") : " " + L10n.text("browse.end", fallback: "End of this page snapshot."))
                 case .failure:
-                    self.page = nil; self.selection.removeAllItems()
-                    self.status.stringValue = "Unknown: signed status unavailable, refused or incompatible. No retirement confirmed."
+                    self.page = nil; self.outcome = .unavailable; self.selection.removeAllItems()
+                    self.status.stringValue = L10n.text("browse.unavailable", fallback: "Status unavailable or incompatible. No revocation was confirmed.")
                 }
                 self.render()
             }
@@ -728,22 +741,22 @@ final class RuntimeBrowseGrantsController: NSWindowController {
         nextButton.isEnabled = !busy && !stale && page?.has_more == true
         selection.isEnabled = !busy && !stale
         revokeButton.isEnabled = !busy && !stale && selectedGrant.map { !$0.affected_runs_truncated } == true
-        details.string = selectedGrant?.confirmation ?? "No exact authority selected. Legacy/unrelated grants are not managed by this surface."
+        details.string = selectedGrant?.confirmation ?? L10n.text("browse.selection.empty", fallback: "No exact authority selected. Legacy and unrelated grants are not managed here.")
     }
     @objc func retire() {
         guard !busy, !stale, let original = selectedGrant, !original.affected_runs_truncated else { return }
         let accepted: Bool
         if let confirm { accepted = confirm(original) }
         else {
-            let alert = NSAlert(); alert.messageText = "Permanently revoke this exact browse grant?"
+            let alert = NSAlert(); alert.messageText = L10n.text("browse.revoke.title", fallback: "Permanently revoke this exact browse grant?")
             alert.informativeText = original.confirmation
-            alert.addButton(withTitle: "Revoke Exact Grant"); alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: L10n.text("browse.revoke.action", fallback: "Revoke Exact Grant")); alert.addButton(withTitle: L10n.text("common.cancel", fallback: "Cancel"))
             accepted = alert.runModal() == .alertFirstButtonReturn
         }
         guard accepted else { return }
-        busy = true; stale = true; generation += 1
+        busy = true; stale = true; outcome = .loading; generation += 1
         let ticket = generation, cursor = cursor, fetch = fetch, revoke = revoke
-        status.stringValue = "Revalidating exact identity and complete impact; no new dispatch is authorized."
+        status.stringValue = L10n.text("browse.revalidating", fallback: "Revalidating exact identity and complete impact. No new dispatch is authorized.")
         render()
         worker.async { [weak self] in
             let result = Result {
@@ -761,10 +774,12 @@ final class RuntimeBrowseGrantsController: NSWindowController {
                 self.page = nil; self.selection.removeAllItems()
                 switch result {
                 case .success(let value):
-                    self.status.stringValue = value.cleanup_complete ? "Exact grant durably revoked; affected delegated Runs drained. Refresh for current state."
-                        : "Exact revoke recorded; cleanup UNKNOWN. Keep admission closed; refresh before any further action."
+                    self.outcome = value.cleanup_complete ? .revoked : .cleanupUnknown
+                    self.status.stringValue = value.cleanup_complete ? L10n.text("browse.revoke.success", fallback: "Exact grant revoked; affected delegated runs drained. Refresh for current state.")
+                        : L10n.text("browse.revoke.unknown_cleanup", fallback: "Revocation was recorded, but cleanup is unknown. Keep admission closed and refresh before another action.")
                 case .failure:
-                    self.status.stringValue = "Retirement UNKNOWN or stale/refused. No success assumed. Refresh and confirm scope again; never retry execution."
+                    self.outcome = .failed
+                    self.status.stringValue = L10n.text("browse.revoke.failed", fallback: "Revocation is unknown, stale, or refused. No success is assumed. Refresh and confirm again.")
                 }
                 self.render()
             }
