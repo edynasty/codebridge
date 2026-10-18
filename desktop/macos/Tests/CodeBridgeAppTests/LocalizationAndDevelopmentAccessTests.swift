@@ -12,6 +12,18 @@ final class LocalizationAndDevelopmentAccessTests: XCTestCase {
         XCTAssertEqual(L10n.text("notification.approval.title", fallback: "fallback", language: "zh-Hans"), "有审批需要处理")
     }
 
+    func testProductionLanguagePreferenceMatchesRegionSpecificSimplifiedChinese() {
+        XCTAssertEqual(
+            L10n.localizationIdentifier(preferredLanguages: ["zh-Hans-CN", "ko"], available: ["zh-Hans", "en"]),
+            "zh-Hans"
+        )
+        XCTAssertEqual(L10n.text("menu.access.partial", fallback: "fallback", language: "zh-Hans-CN"), "开发权限需要处理…")
+        XCTAssertEqual(
+            L10n.localizationIdentifier(preferredLanguages: ["en-US"], available: ["zh-Hans", "en"]),
+            "en"
+        )
+    }
+
     func testLocaleAwareDateHidesRawUTCFromPrimaryPresentation() {
         let raw = "2026-10-18T06:30:00Z"
         let english = L10n.date(raw, language: "en_US")

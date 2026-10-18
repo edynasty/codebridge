@@ -156,6 +156,14 @@ RESOURCE_BUNDLE="${BIN_DIR}/CodeBridgeMac_CodeBridgeApp.bundle"
 if [[ -d "${RESOURCE_BUNDLE}" ]]; then
   cp -R "${RESOURCE_BUNDLE}" "${APP_BUNDLE}/Contents/Resources/"
 fi
+for LOCALIZATION in en.lproj zh-Hans.lproj; do
+  LOCALIZATION_SOURCE="${RESOURCE_BUNDLE}/Contents/Resources/${LOCALIZATION}"
+  if [[ ! -d "${LOCALIZATION_SOURCE}" ]]; then
+    echo "error: missing packaged localization ${LOCALIZATION_SOURCE}" >&2
+    exit 2
+  fi
+  cp -R "${LOCALIZATION_SOURCE}" "${APP_BUNDLE}/Contents/Resources/"
+done
 
 UNSIGNED_MARKER="false"
 if [[ "${UNSIGNED_DEV}" -eq 1 ]]; then

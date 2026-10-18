@@ -10,7 +10,8 @@ enum L10n {
     static var languageOverride: String?
 
     static func text(_ key: String, fallback: String, language: String? = nil) -> String {
-        let bundle = localizedBundle(language: language ?? languageOverride)
+        let selected = language ?? languageOverride
+        let bundle = selected.map { localizedBundle(preferredLanguages: [$0]) } ?? productionBundle
         return NSLocalizedString(key, tableName: table, bundle: bundle, value: fallback, comment: "")
     }
 
@@ -45,9 +46,30 @@ enum L10n {
         language.map(Locale.init(identifier:)) ?? .autoupdatingCurrent
     }
 
-    private static func localizedBundle(language: String?) -> Bundle {
-        guard let language,
-              let path = Bundle.module.path(forResource: language, ofType: "lproj"),
+    private static let productionBundle = localizedBundle(preferredLanguages: Locale.preferredLanguages)
+
+    static func localizationIdentifier(preferredLanguages: [String], available: [String]) -> String? {
+        let indexed = Dictionary(uniqueKeysWithValues: available.map { ($0.lowercased(), $0) })
+        for preferred in preferredLanguages {
+            let normalized = preferred.replacingOccurrences(of: "_", with: "-")
+            let locale = Locale(identifier: normalized)
+            let language = locale.language.languageCode?.identifier
+            let script = locale.language.script?.identifier
+            let region = locale.region?.identifier.uppercased()
+            var candidates = [normalized]
+            if let language, let script { candidates.append("\(language)-\(script)") }
+            if language == "zh", script == nil, region == "CN" || region == "SG" { candidates.append("zh-Hans") }
+            if let language { candidates.append(language) }
+            for candidate in candidates {
+                if let match = indexed[candidate.lowercased()] { return match }
+            }
+        }
+        return nil
+    }
+
+    private static func localizedBundle(preferredLanguages: [String]) -> Bundle {
+        guard let identifier = localizationIdentifier(preferredLanguages: preferredLanguages, available: Bundle.module.localizations),
+              let path = Bundle.module.path(forResource: identifier, ofType: "lproj"),
               let bundle = Bundle(path: path) else { return .module }
         return bundle
     }
