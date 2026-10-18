@@ -176,6 +176,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let trust = NSMenuItem(title: "Native Files Trust…", action: #selector(manageNativeFilesTrust), keyEquivalent: "")
         trust.identifier = NSUserInterfaceItemIdentifier("nativeFiles.trust")
         menu.addItem(trust)
+        let shellTrust = NSMenuItem(title: "Native Bash Trust…", action: #selector(manageNativeShellTrust), keyEquivalent: "")
+        shellTrust.identifier = NSUserInterfaceItemIdentifier("nativeShell.trust")
+        menu.addItem(shellTrust)
         if !self.mode.hasComputerHost {
             menu.addItem(withTitle: "Runtime: status (runs · channels · desktop)", action: #selector(showRuntimeStatus), keyEquivalent: "")
             let inspector = NSMenuItem(title: "Runtime: Run inspector", action: #selector(showRuntimeInspector), keyEquivalent: "")
@@ -759,6 +762,74 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 ? "LIVE"
                 : "REVOKED \(grant.revoked_at ?? "unknown time") — \(grant.revoke_reason ?? "reason unavailable")"
             return "Grant: \(grant.grant_id)\nState: \(state)\nPrincipal: \(principal)\nActions: \(grant.actions.joined(separator: ", "))\nCreated: \(grant.created_at)\nScope:\n\(roots)"
+        }.joined(separator: "\n\n")
+    }
+
+    @objc private func manageNativeShellTrust() {
+        worker.async { [weak self] in
+            let result = Result { try NativeShellTrustClient().status() }
+            DispatchQueue.main.async { self?.presentNativeShellTrust(result) }
+        }
+    }
+
+    private func presentNativeShellTrust(_ result: Result<NativeShellTrustStatus, Error>) {
+        guard case .success(let status) = result else {
+            if case .failure(let error) = result {
+                alert(title: "Native Bash Trust unavailable", message: String(describing: error))
+            }
+            return
+        }
+        if let live = status.grants.first(where: { $0.live && $0.caller_class == "remote_ai" && $0.principal_id == status.principal_id }) {
+            let panel = NSAlert()
+            panel.messageText = "Revoke native Bash trust?"
+            panel.informativeText = "Grant: \(live.grant_id)\nCreated: \(live.created_at)\nAuthenticated principal:\n\(live.principal_label)\n\nScope: full command execution as your macOS user. cwd is only a starting directory, not a sandbox. Commands can read or change any data and use any network or process capability available to the daemon, subject to macOS TCC.\n\nRevocation cancels active commands and blocks future calls; it cannot undo completed effects."
+            panel.alertStyle = .critical
+            panel.addButton(withTitle: "Keep Trust")
+            panel.addButton(withTitle: "Revoke and Cancel Active Commands")
+            guard panel.runModal() == .alertSecondButtonReturn else { return }
+            worker.async { [weak self] in
+                let outcome = Result { try NativeShellTrustClient().revoke(grantID: live.grant_id) }
+                DispatchQueue.main.async {
+                    switch outcome {
+                    case .success: self?.alert(title: "Native Bash trust revoked", message: "Active commands were cancelled and future calls by this principal are denied.")
+                    case .failure(let error): self?.alert(title: "Revocation failed", message: String(describing: error))
+                    }
+                }
+            }
+            return
+        }
+        if !status.grants.isEmpty {
+            let history = NSAlert()
+            history.messageText = "Native Bash trust history"
+            history.informativeText = nativeShellTrustHistory(status.grants)
+            history.addButton(withTitle: "Close")
+            history.addButton(withTitle: "Create New Trust…")
+            guard history.runModal() == .alertSecondButtonReturn else { return }
+        }
+        let panel = NSAlert()
+        panel.messageText = "Allow authenticated AI to run native Bash commands?"
+        panel.informativeText = "Authenticated principal:\n\(status.principal_label ?? status.principal_id ?? "unconfigured")\n\nThis is broad command execution as your macOS user until visible revocation. cwd is NOT a security boundary. Commands may run Git, Maven, Node and build scripts; read or change files outside Native Files roots; access the network; and start child processes. CodeBridge cancels managed process groups on timeout, disconnect, shutdown, or revocation.\n\nThis does not grant or bypass Full Disk Access, Files & Folders, Screen Recording, Accessibility, Input Monitoring, or other macOS consent."
+        panel.alertStyle = .critical
+        panel.addButton(withTitle: "Cancel")
+        panel.addButton(withTitle: "Trust Full User Shell Until Revoked")
+        guard panel.runModal() == .alertSecondButtonReturn else { return }
+        worker.async { [weak self] in
+            let outcome = Result { try NativeShellTrustClient().grant(confirmFullUserShell: true) }
+            DispatchQueue.main.async {
+                switch outcome {
+                case .success: self?.alert(title: "Native Bash trust enabled", message: "The authenticated principal may now execute commands as your macOS user until visible revocation.")
+                case .failure(let error): self?.alert(title: "Trust failed", message: String(describing: error))
+                }
+            }
+        }
+    }
+
+    func nativeShellTrustHistory(_ grants: [NativeShellTrustGrant]) -> String {
+        grants.prefix(8).map { grant in
+            let state = grant.live
+                ? "LIVE"
+                : "REVOKED \(grant.revoked_at ?? "unknown time") — \(grant.revoke_reason ?? "reason unavailable")"
+            return "Grant: \(grant.grant_id)\nState: \(state)\nPrincipal: \(String(grant.principal_label.prefix(160)))\nCreated: \(grant.created_at)\nScope: full command execution as the daemon's macOS user (cwd is not a sandbox)"
         }.joined(separator: "\n\n")
     }
 

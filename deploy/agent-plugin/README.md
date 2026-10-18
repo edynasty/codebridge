@@ -1,8 +1,9 @@
-# CodeBridge V2 Plugin（候选 v2.0.0，未安装）
+# CodeBridge V2 Plugin（候选 v2.1.0，未安装）
 
-目标：一个本机主 Daemon、一个 MCP Tunnel、一个 ChatGPT 插件。包源已改为
-V2 工具语义；不再指示 V1 device/workspace、`bash`、`permission_grant` 或原生
-preview/checkpoint 流程。此目录变化不更新正在运行的插件、connector 或 Tunnel。
+目标：一个本机主 Daemon、一个 MCP Tunnel、一个 ChatGPT 插件。包源使用
+V2 原生 Pi 七工具（`read/write/edit/bash/grep/find/ls`）；不再指示 V1
+device/workspace、`permission_grant` 或原生 preview/checkpoint 流程。
+此目录变化不更新正在运行的插件、connector 或 Tunnel。
 旧 V1 生产需要保留其原已安装包；不要把本候选包安装到 V1 endpoint。
 
 ## ChatGPT Web 与 Codex 的不同发现链路
@@ -19,10 +20,12 @@ preview/checkpoint 流程。此目录变化不更新正在运行的插件、conn
 
 ## 工具与授权
 
-- Files Only 仅 `health/read/write/edit/list`；统一 `run` 入口在 durable store /
-  AgentRuntime wired 时还注册 Browser、Computer、Project、Agent 与 UI-only 工具。
-- Native Files 用绝对路径、源 digest、本机 caller-class full grant；没有 Project /
-  Session / Run 前提，也没有原生 preview、confirm、checkpoint、自动 rollback。
+- 统一 `run` 入口注册 Pi 七工具 `read/write/edit/bash/grep/find/ls`；Browser、
+  Computer、Project、Agent 与 UI-only 工具保持独立。
+- Native Files 使用绝对路径及 durable principal/path/action grant；写入在内部做
+  digest 冲突检测，没有 Project/Session/Run、preview、checkpoint 或自动 rollback。
+- Bash 使用独立的 full-user-shell durable grant；`cwd` 只是起始目录，不是沙箱，
+  Native Files 路径授权绝不隐含 Bash 权限。
 - Browser 使用自己的 profile/site/credential 与 parent Session 安全契约。
   Computer 需要签名 App、OS grants、Policy 与有效 lease/frame。Run 需要已有
   Project-bound Session 和 provider/autonomy Policy。权限互不继承。
@@ -53,19 +56,20 @@ go run ./tools/pluginpack \
 
 1. 候选 daemon 离线/隔离 `initialize` 和完整 `tools/list`，记录名称、input/output
    Schema、annotations、UI `_meta` 与 server version 的规范化 fingerprint。
-   四个文件工具的 Schema 必须与既有 Native Files 服务一致。
+   Pi 七工具 Schema 必须与本版本文档一致，不保留第八个 `list` 别名。
 2. 另行批准维护窗口后，保留现有 Native Files Tunnel identity/credentials，
    更新其本机服务目标。daemon 的 MCP registry 在启动时构建；替换磁盘 binary
    不刷新运行进程，修改插件 version 也不刷新平台缓存。
 3. 确認 Tunnel 的实际 MCP initialize/tools/list 和详细控制面健康，再使用平台
    提供的 app/connector 更新/刷新入口。若没有可用刷新入口，按现有注册配置
    重新连接；保留身份，避免重复创建及触发已报告的平台限流。
-4. 重新加载候选插件并开新对话；实际检查新增工具、字段和 UI-only 可见性，
-   调用 `health`、无敏感测试文件的 `read → edit → read`。授权须由用户在本机
-   重新作出；重启清空内存 grant，不能迁移 token 来保留权限。
-5. 若新 Schema 仍未发现、字段不匹配、UI-only 工具对模型可调用或授权越界，
-   不退役旧主服务；执行已批准的配置/binary/数据回滚。平台缓存需再刷新回
-   Files Only Schema，不能仅凭本机五工具判定远程恢复。
+4. 重新加载候选插件并开新对话；实际检查七工具和 UI-only 可见性，调用
+   `health`，再完成 `bash uname/pwd/git status` 与无敏感临时文件的
+   `write → read → edit → read → grep/find/ls → bash cat`。Files 与 Bash 授权
+   都须由用户在签名 App 中分别作出；授权持久化，不能迁移旧 token 冒充同意。
+5. 若新 Schema 仍未发现、字段不匹配、UI-only 工具对模型可调用、授权越界或
+   撤销/重启行为不符，不退役旧主服务；执行已批准的 App/binary/database 回滚。
+   平台缓存需再刷新回先前 Schema，不能仅凭本机工具列表判定远程恢复。
 
 详细维护窗口、签名/App 信任兼容与回滚见
 [`phase3-unified-daemon.md`](../../docs/v2/evidence/phase3-unified-daemon.md)。

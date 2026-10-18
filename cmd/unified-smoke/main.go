@@ -160,32 +160,45 @@ func run(ctx context.Context, binary string, launchd, compare bool, r *report) (
 		}
 	}
 	r.pass("approval_and_runtime_wait_app_only_discovery_metadata")
-	for _, name := range []string{"read", "write", "edit", "list", "health", "computer_start", "browser_start", "agent_start", "project_read"} {
+	for _, name := range []string{"read", "write", "edit", "bash", "grep", "find", "ls", "health", "computer_start", "browser_start", "agent_start", "project_read"} {
 		if !contains(r.Tools["full_remote_ai"], name) {
 			return fmt.Errorf("required tool absent: %s", name)
 		}
 	}
-	r.pass("tools_list_full")
+	if contains(r.Tools["full_remote_ai"], "list") {
+		return errors.New("legacy native file list alias exposed")
+	}
+	r.pass("tools_list_full_native_pi_seven")
 	fixture := filepath.Join(p.root, "oracle.txt")
 	requests := map[string]map[string]any{
-		"read": {"path": fixture}, "write": {"path": fixture, "content": "alpha\n"},
-		"edit": {"path": fixture, "old_text": "alpha", "new_text": "beta", "expected_digest": strings.Repeat("0", 64)},
-		"list": {"path": p.root},
+		"read":  {"path": fixture},
+		"write": {"path": fixture, "content": "alpha\n"},
+		"edit":  {"path": fixture, "edits": []map[string]string{{"oldText": "alpha", "newText": "beta"}}},
+		"bash":  {"command": "uname -s", "cwd": p.root},
+		"grep":  {"pattern": "alpha", "path": p.root},
+		"find":  {"pattern": "*.txt", "path": p.root},
+		"ls":    {"path": p.root},
 	}
 	for _, tc := range []struct {
 		session *mcp.ClientSession
 		reason  string
 	}{{remote, "native_files_trusted_principal_required"}, {local, "native_files_grant_required"}} {
-		for _, name := range []string{"read", "write", "edit", "list"} {
+		for _, name := range []string{"read", "write", "edit", "grep", "find", "ls"} {
 			if err := refusal(ctx, tc.session, name, requests[name], tc.reason); err != nil {
 				return err
 			}
 		}
 	}
+	if err := shellRefusal(ctx, remote, requests["bash"], "native_shell_trusted_principal_required"); err != nil {
+		return err
+	}
+	if err := shellRefusal(ctx, local, requests["bash"], "native_shell_grant_required"); err != nil {
+		return err
+	}
 	if _, err := os.Stat(fixture); !os.IsNotExist(err) {
 		return errors.New("denied write changed filesystem")
 	}
-	r.pass("native_files_default_denied_both_classes")
+	r.pass("native_pi_tools_default_denied_both_classes")
 	status, err := daemon.NativeFileAccess(ctx, p.control, daemon.NativeFileAccessRequest{Action: "grant", CallerClass: daemon.CallerRemoteAI})
 	if err == nil || !strings.Contains(err.Error(), "signed_owner_app_required") || !status.Wired || len(status.Grants) != 0 {
 		return errors.New("control socket unexpectedly granted Native Files trust")
@@ -274,10 +287,10 @@ func run(ctx context.Context, binary string, launchd, compare bool, r *report) (
 		if err := r.recordRegistry("files_only_remote_ai", fileSchemas); err != nil {
 			return err
 		}
-		if !reflect.DeepEqual(names, []string{"edit", "health", "list", "read", "write"}) {
+		if !reflect.DeepEqual(names, []string{"edit", "find", "grep", "health", "ls", "read", "write"}) {
 			return errors.New("files-only unexpected tool exposure")
 		}
-		for _, name := range []string{"read", "write", "edit", "list"} {
+		for _, name := range []string{"read", "write", "edit", "grep", "find", "ls"} {
 			if !reflect.DeepEqual(fullSchemas[name], fileSchemas[name]) {
 				return fmt.Errorf("native tool schema mismatch: %s", name)
 			}
@@ -446,6 +459,21 @@ func refusal(ctx context.Context, s *mcp.ClientSession, name string, args map[st
 	out, err := decode(result)
 	if err != nil || !result.IsError || out.Error == nil || !contains(reasons, out.Error.Reason) {
 		return fmt.Errorf("expected refusal missing: %s", name)
+	}
+	return nil
+}
+
+func shellRefusal(ctx context.Context, s *mcp.ClientSession, args map[string]any, reasons ...string) error {
+	result, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "bash", Arguments: args})
+	if err != nil {
+		return errors.New("bash refusal transport failed")
+	}
+	var out struct {
+		Error string `json:"error"`
+	}
+	raw, encodeErr := json.Marshal(result.StructuredContent)
+	if encodeErr != nil || json.Unmarshal(raw, &out) != nil || !result.IsError || !contains(reasons, out.Error) {
+		return errors.New("expected bash refusal missing")
 	}
 	return nil
 }
@@ -628,7 +656,7 @@ func audit(ctx context.Context, path string, r *report) error {
 			return fmt.Errorf("required audit phase absent: %s", phase)
 		}
 	}
-	for _, operation := range []string{"read", "write", "edit", "list"} {
+	for _, operation := range []string{"read", "write", "edit", "grep", "find", "ls"} {
 		if r.Audit[operation+".request"] == 0 || r.Audit[operation+".denied"] == 0 {
 			return fmt.Errorf("required denied audit operation absent: %s", operation)
 		}
@@ -636,7 +664,30 @@ func audit(ctx context.Context, path string, r *report) error {
 	if r.Audit["grant.denied"] == 0 {
 		return errors.New("blocked control-socket grant audit absent")
 	}
-	r.pass("sqlite_read_only_system_native_file_audit_metadata")
+	shellRows, err := db.QueryContext(ctx, "SELECT kind, source, payload FROM events WHERE stream = 'system' AND kind LIKE 'native_shell.%' ORDER BY pos")
+	if err != nil {
+		return errors.New("isolated native shell audit query failed")
+	}
+	defer shellRows.Close()
+	for shellRows.Next() {
+		var kind, source, payload string
+		if shellRows.Scan(&kind, &source, &payload) != nil {
+			return errors.New("native shell audit scan failed")
+		}
+		var ev daemon.NativeShellAudit
+		if json.Unmarshal([]byte(payload), &ev) != nil || source != "system" || ev.Operation != "bash" {
+			return errors.New("native shell audit event metadata invalid")
+		}
+		if ev.CallerClass != daemon.CallerRemoteAI && ev.CallerClass != daemon.CallerLocalMCP {
+			return errors.New("native shell audit caller class invalid")
+		}
+		r.Audit[kind]++
+		r.Audit[ev.Operation+"."+ev.Phase]++
+	}
+	if shellRows.Err() != nil || r.Audit["native_shell.request"] == 0 || r.Audit["native_shell.denied"] == 0 || r.Audit["bash.request"] == 0 || r.Audit["bash.denied"] == 0 {
+		return errors.New("required native shell denial audit absent")
+	}
+	r.pass("sqlite_read_only_system_native_file_and_shell_audit_metadata")
 	return nil
 }
 

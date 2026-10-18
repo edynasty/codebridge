@@ -6,22 +6,33 @@ description: Inspect the user's single-machine CodeBridge V2 daemon through disc
 # Operating CodeBridge V2
 
 Use only tools actually discovered on the connected daemon. Call `health` first;
-registration is not authorization or proof that a provider is ready. A Files Only
-connection exposes only `health/read/write/edit/list`; do not invent missing tools.
-There is no device selection, workspace discovery or arbitrary `bash` tool in V2.
+registration is not authorization or proof that a provider is ready. The native
+Pi-compatible set is `read`, `write`, `edit`, `bash`, `grep`, `find`, and `ls`.
+There is no device selection or workspace discovery.
 
 ## Native files
 
-- `list` takes an absolute native directory `path`, optional `offset/limit`.
-- `read` takes an absolute native file `path`, optional source-byte `offset/limit`.
-- File access requires the user's local full-access grant for this ingress caller
-  class. A remote model cannot grant, renew or revoke it; permission denial is not
-  an invitation to bypass through another capability.
-- This grant is not macOS Full Disk Access and does not authorize Browser,
-  Computer, Project tools or agent Runs. Sensitive files readable by the user's
-  OS identity may be reachable; never broaden the user's task to inspect secrets.
-- Native text files are bounded UTF-8, not binary files. Page offsets and digest
-  describe source bytes even when known daemon secrets are masked.
+- File tools take absolute native paths. `read` supports source-byte `offset/limit`.
+  `ls` takes an optional limit; `find` uses a glob; `grep` accepts regex/literal,
+  optional glob, case folding, context and limit.
+- `write {path,content}` creates or atomically replaces text. `edit` takes
+  `edits:[{oldText,newText}]`; every oldText must be unique and edits must not overlap.
+- File access requires the user's durable local principal/path/action grant. A
+  remote model cannot grant, renew or revoke it; permission denial is not an
+  invitation to bypass through another capability.
+- This grant is not macOS Full Disk Access and does not authorize Bash, Browser,
+  Computer, Project tools or agent Runs. Native text is bounded UTF-8, not binary.
+
+## Native Bash
+
+- `bash {command,cwd,timeout?}` executes on the real macOS host. `cwd` is an
+  absolute starting directory; timeout is seconds and is optional.
+- Bash has a separate durable owner grant for full command execution as the
+  daemon's macOS user. **cwd and Native Files roots are not a sandbox.** Commands
+  can reach every file, network and process capability available to that identity,
+  still subject to macOS TCC.
+- Cancellation, MCP disconnect, daemon shutdown, timeout and revocation terminate
+  the managed process group. Never use Bash to evade a denied file/domain grant.
 
 ## Managed Browser
 

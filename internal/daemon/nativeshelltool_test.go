@@ -1,0 +1,240 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func nativeShellStoreDaemon(t *testing.T, dbPath, root string) (*Daemon, Store) {
+	t.Helper()
+	store, err := OpenRuntimeStore(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := testDaemon(t, func(cfg *Config) {
+		cfg.Store = store
+		cfg.Secrets = newMemorySecretStore()
+		cfg.Tunnel.ControlPlaneTunnelID = "native-shell-owner"
+	})
+	if root != "" {
+		if _, err := d.createNativeFileTrust(nativeFileTrustGrantInput{CallerClass: CallerRemoteAI, Roots: []string{root}, Actions: []string{"read", "list", "write", "edit"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return d, store
+}
+
+func decodeNativeBashResult(t *testing.T, result any) nativeBashOutput {
+	t.Helper()
+	data, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out nativeBashOutput
+	if err := json.Unmarshal(data, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestNativeBashRealHostExecutionPersistenceAndRevocation(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "runtime.db")
+	root := t.TempDir()
+	d, store := nativeShellStoreDaemon(t, dbPath, root)
+	if _, err := d.createNativeShellTrust(nativeShellTrustGrantInput{CallerClass: CallerRemoteAI}); err == nil || err.Error() != "full_user_shell_confirmation_required" {
+		t.Fatalf("missing full-shell confirmation accepted: %v", err)
+	}
+	grant, err := d.createNativeShellTrust(nativeShellTrustGrantInput{CallerClass: CallerRemoteAI, ConfirmFull: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := d.callNativeBash(context.Background(), CallerRemoteAI, nativeBashInput{Command: "uname -s; pwd", Cwd: root, Timeout: 20})
+	out := decodeNativeBashResult(t, result.StructuredContent)
+	if result.IsError || out.ExitCode != 0 || !strings.Contains(out.Output, "Darwin") || !strings.Contains(out.Output, root) {
+		t.Fatalf("native host bash: %+v", out)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	d, store = nativeShellStoreDaemon(t, dbPath, "")
+	defer store.Close()
+	result = d.callNativeBash(context.Background(), CallerRemoteAI, nativeBashInput{Command: "printf persisted", Cwd: root, Timeout: 20})
+	out = decodeNativeBashResult(t, result.StructuredContent)
+	if result.IsError || out.Output != "persisted" {
+		t.Fatalf("restart grant: %+v", out)
+	}
+	if _, err := d.revokeNativeShellTrust(grant.ID); err != nil {
+		t.Fatal(err)
+	}
+	result = d.callNativeBash(context.Background(), CallerRemoteAI, nativeBashInput{Command: "printf forbidden", Cwd: root, Timeout: 20})
+	out = decodeNativeBashResult(t, result.StructuredContent)
+	if !result.IsError || out.Error != "native_shell_grant_required" || strings.Contains(out.Output, "forbidden") {
+		t.Fatalf("revoked command executed: %+v", out)
+	}
+}
+
+func TestNativeBashExitTimeoutCancellationAndProcessReaping(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "runtime.db")
+	d, store := nativeShellStoreDaemon(t, dbPath, "")
+	defer store.Close()
+	if _, err := d.createNativeShellTrust(nativeShellTrustGrantInput{CallerClass: CallerRemoteAI, ConfirmFull: true}); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	result := d.callNativeBash(context.Background(), CallerRemoteAI, nativeBashInput{Command: "printf out; printf err >&2; exit 7", Cwd: root, Timeout: 20})
+	out := decodeNativeBashResult(t, result.StructuredContent)
+	if !result.IsError || out.ExitCode != 7 || !strings.Contains(out.Output, "out") || !strings.Contains(out.Output, "err") || out.Error != "command_exited_nonzero" {
+		t.Fatalf("nonzero result: %+v", out)
+	}
+
+	pidFile := filepath.Join(root, "pids")
+	command := "echo $$ > " + shellQuote(pidFile) + "; sleep 30 & echo $! >> " + shellQuote(pidFile) + "; wait"
+	result = d.callNativeBash(context.Background(), CallerRemoteAI, nativeBashInput{Command: command, Cwd: root, Timeout: 2})
+	out = decodeNativeBashResult(t, result.StructuredContent)
+	if !result.IsError || !out.TimedOut || out.Error != "command_timed_out" {
+		t.Fatalf("timeout result: %+v", out)
+	}
+	data, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range strings.Fields(string(data)) {
+		pid, err := strconv.Atoi(field)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+			t.Fatalf("process %d survived timeout: %v", pid, err)
+		}
+	}
+}
+
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
+}
+
+func TestNativeBashRevocationCancelsInFlightBeforeAcknowledgement(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "runtime.db")
+	d, store := nativeShellStoreDaemon(t, dbPath, "")
+	defer store.Close()
+	grant, err := d.createNativeShellTrust(nativeShellTrustGrantInput{CallerClass: CallerRemoteAI, ConfirmFull: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	started := filepath.Join(root, "started")
+	resultCh := make(chan nativeBashOutput, 1)
+	go func() {
+		result := d.callNativeBash(context.Background(), CallerRemoteAI, nativeBashInput{Command: "touch " + shellQuote(started) + "; sleep 30", Cwd: root})
+		resultCh <- decodeNativeBashResult(t, result.StructuredContent)
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("command did not start")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if _, err := d.revokeNativeShellTrust(grant.ID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case out := <-resultCh:
+		if !out.Cancelled || out.Error != "command_cancelled" {
+			t.Fatalf("active command not cancelled: %+v", out)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("revocation returned before command was reaped")
+	}
+}
+
+func TestNativeBashAuditStoresDigestNotCommand(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "runtime.db")
+	d, store := nativeShellStoreDaemon(t, dbPath, "")
+	defer store.Close()
+	if _, err := d.createNativeShellTrust(nativeShellTrustGrantInput{CallerClass: CallerRemoteAI, ConfirmFull: true}); err != nil {
+		t.Fatal(err)
+	}
+	secretCommand := "printf command-must-not-enter-journal"
+	result := d.callNativeBash(context.Background(), CallerRemoteAI, nativeBashInput{Command: secretCommand, Cwd: t.TempDir(), Timeout: 20})
+	if result.IsError {
+		t.Fatalf("command failed: %+v", decodeNativeBashResult(t, result.StructuredContent))
+	}
+	events, err := store.EventsAfter(0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shellEvents int
+	for _, event := range events {
+		if strings.HasPrefix(event.Kind, "native_shell.") && !strings.Contains(event.Kind, ".grant.") {
+			shellEvents++
+			if strings.Contains(string(event.Payload), secretCommand) || !strings.Contains(string(event.Payload), nativeShellCommandDigest(secretCommand)) {
+				t.Fatalf("unsafe shell audit payload: %s", event.Payload)
+			}
+		}
+	}
+	if shellEvents != 2 {
+		t.Fatalf("shell events = %d, want request + completed", shellEvents)
+	}
+}
+
+func TestNativeBashDoesNotProbeCwdBeforeAuthority(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "runtime.db")
+	d, store := nativeShellStoreDaemon(t, dbPath, "")
+	defer store.Close()
+	missing := filepath.Join(t.TempDir(), "missing")
+	result := d.callNativeBash(context.Background(), CallerRemoteAI, nativeBashInput{Command: "pwd", Cwd: missing, Timeout: 5})
+	out := decodeNativeBashResult(t, result.StructuredContent)
+	if out.Error != "native_shell_grant_required" {
+		t.Fatalf("cwd state leaked before authority: %+v", out)
+	}
+	if _, err := d.createNativeShellTrust(nativeShellTrustGrantInput{CallerClass: CallerRemoteAI, ConfirmFull: true}); err != nil {
+		t.Fatal(err)
+	}
+	result = d.callNativeBash(context.Background(), CallerRemoteAI, nativeBashInput{Command: "pwd", Cwd: missing, Timeout: 5})
+	out = decodeNativeBashResult(t, result.StructuredContent)
+	if out.Error != "cwd_unavailable" {
+		t.Fatalf("authorized cwd validation: %+v", out)
+	}
+}
+
+func TestNativeBashKillsBackgroundDescendantsAfterShellExit(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "runtime.db")
+	d, store := nativeShellStoreDaemon(t, dbPath, "")
+	defer store.Close()
+	if _, err := d.createNativeShellTrust(nativeShellTrustGrantInput{CallerClass: CallerRemoteAI, ConfirmFull: true}); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	result := d.callNativeBash(context.Background(), CallerRemoteAI, nativeBashInput{Command: "sleep 30 </dev/null >/dev/null 2>&1 & echo $!", Cwd: root, Timeout: 10})
+	out := decodeNativeBashResult(t, result.StructuredContent)
+	if result.IsError || out.ExitCode != 0 {
+		t.Fatalf("background command: %+v", out)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(out.Output))
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("background descendant %d survived", pid)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

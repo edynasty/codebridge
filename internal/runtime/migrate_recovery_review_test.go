@@ -135,7 +135,7 @@ func TestMigrateV7VersionMatrixRollbackAndReopen(t *testing.T) {
 			}
 			failure := errors.New("interrupt after v7 DDL")
 			migs := append([]migration(nil), migrations...)
-			migs[len(migs)-1].apply = func(tx *sql.Tx) error {
+			migs[6].apply = func(tx *sql.Tx) error {
 				if err := schemaV7(tx); err != nil {
 					return err
 				}

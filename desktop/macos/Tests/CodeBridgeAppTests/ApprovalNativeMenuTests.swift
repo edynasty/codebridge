@@ -163,4 +163,29 @@ final class ApprovalNativeMenuTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testNativeShellTrustIsVisibleOnlyWithRuntimeViews() throws {
+        _ = NSApplication.shared
+        let normal = MenuBarController(mode: .normal)
+        let runtime = MenuBarController(mode: .runtimeOnly)
+        let approvals = MenuBarController(mode: .approvalsOnly)
+        defer { normal.shutdown(); runtime.shutdown(); approvals.shutdown() }
+        let identifier = "nativeShell.trust"
+        XCTAssertTrue(normal.statusItem.menu!.items.contains { $0.identifier?.rawValue == identifier })
+        XCTAssertTrue(runtime.statusItem.menu!.items.contains { $0.identifier?.rawValue == identifier })
+        XCTAssertFalse(approvals.statusItem.menu!.items.contains { $0.identifier?.rawValue == identifier })
+    }
+
+    @MainActor
+    func testNativeShellTrustHistoryShowsBroadScopeAndRevocation() throws {
+        _ = NSApplication.shared
+        let controller = MenuBarController(mode: .runtimeOnly)
+        defer { controller.shutdown() }
+        let grant = try JSONDecoder().decode(NativeShellTrustGrant.self, from: Data(#"{"grant_id":"nsg_history","caller_class":"remote_ai","principal_id":"tunnel:owner","principal_label":"Authenticated CodeBridge tunnel owner","scope":"macos_user_identity","created_at":"2026-10-19T00:00:00Z","revoked_at":"2026-10-19T01:00:00Z","revoke_reason":"signed_owner_app"}"#.utf8))
+        let history = controller.nativeShellTrustHistory([grant])
+        for expected in ["nsg_history", "REVOKED 2026-10-19T01:00:00Z", "signed_owner_app", "full command execution", "cwd is not a sandbox"] {
+            XCTAssertTrue(history.contains(expected), expected)
+        }
+    }
+
 }

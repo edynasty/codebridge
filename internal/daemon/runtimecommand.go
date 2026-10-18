@@ -175,6 +175,26 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 			return nil, perr
 		}
 		out.Detail, err = d.revokeNativeFileTrust(args.GrantID)
+	case "native_shell_trust_status":
+		var args struct {
+			CallerClass CallerClass `json:"caller_class"`
+		}
+		if perr := decodeDelegateParams(in.Args, &args); perr != nil {
+			return nil, perr
+		}
+		out.Detail, err = d.nativeShellTrustStatus(args.CallerClass)
+	case "native_shell_trust_grant":
+		var args nativeShellTrustGrantInput
+		if perr := decodeDelegateParams(in.Args, &args); perr != nil {
+			return nil, perr
+		}
+		out.Detail, err = d.createNativeShellTrust(args)
+	case "native_shell_trust_revoke":
+		var args nativeShellTrustRevokeInput
+		if perr := decodeDelegateParams(in.Args, &args); perr != nil {
+			return nil, perr
+		}
+		out.Detail, err = d.revokeNativeShellTrust(args.GrantID)
 	case "ping":
 		out.Detail = map[string]string{"status": "ok"}
 	case "status":
@@ -234,6 +254,9 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 		}
 		if strings.HasPrefix(in.Command, "native_files_trust_") {
 			return nil, nativeFileTrustHostError(err)
+		}
+		if strings.HasPrefix(in.Command, "native_shell_trust_") {
+			return nil, nativeShellTrustHostError(err)
 		}
 		return nil, hostipc.NewError(hostipc.CodeInvalidParams, "runtime_command_refused", "the typed runtime command could not be applied")
 	}

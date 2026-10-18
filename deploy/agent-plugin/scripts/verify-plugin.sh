@@ -100,9 +100,19 @@ else
   TOOLS=$(curl -sf --max-time 30 -X POST "$MCP_BASE/mcp" -H "Authorization: Bearer $AT" \
     -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
     -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}')
-  for want in list_devices list_workspaces list read write edit apply_patch rollback_patch bash permission_grant agents_list agent agent_start agent_status agent_result agent_cancel agent_runs; do
+  for want in list_devices list_workspaces read write edit bash grep find ls apply_patch rollback_patch permission_grant agents_list agent agent_start agent_status agent_result agent_cancel agent_runs; do
     echo "$TOOLS" | grep -q "\"$want\"" && ok "tool exposed: $want" || bad "tool missing: $want"
   done
+  python3 -c '
+import json,sys
+raw=sys.stdin.read().strip()
+if not raw.startswith("{"):
+    raw=next((line[5:].strip() for line in raw.splitlines() if line.startswith("data:")), "")
+payload=json.loads(raw)
+data=payload.get("result", payload)
+names={tool["name"] for tool in data.get("tools", [])}
+assert "list" not in names, "legacy native file list alias exposed"' <<<"$TOOLS" \
+    && ok "legacy native file list alias absent" || bad "legacy native file list alias exposed"
 fi
 
 echo

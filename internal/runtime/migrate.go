@@ -18,6 +18,7 @@ import (
 	storev5 "github.com/edynasty/codebridge/schema/store/v5"
 	storev6 "github.com/edynasty/codebridge/schema/store/v6"
 	storev7 "github.com/edynasty/codebridge/schema/store/v7"
+	storev8 "github.com/edynasty/codebridge/schema/store/v8"
 )
 
 // migration is one forward-only step. apply receives a transaction already
@@ -41,6 +42,7 @@ var migrations = []migration{
 	{version: 5, apply: schemaV5},
 	{version: 6, apply: schemaV6},
 	{version: 7, apply: schemaV7},
+	{version: 8, apply: schemaV8},
 }
 
 func schemaV1(tx *sql.Tx) error {
@@ -231,6 +233,13 @@ func schemaV6(tx *sql.Tx) error {
 // are deliberately not imported: only a signed owner action creates a row.
 func schemaV7(tx *sql.Tx) error {
 	_, err := tx.Exec(storev7.SQL())
+	return err
+}
+
+// schemaV8 adds durable native shell trust. No file grant is promoted: shell
+// authority always requires its own explicit signed-owner action.
+func schemaV8(tx *sql.Tx) error {
+	_, err := tx.Exec(storev8.SQL())
 	return err
 }
 

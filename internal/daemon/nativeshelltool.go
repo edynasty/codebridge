@@ -1,0 +1,317 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"math"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+	"unicode/utf8"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+const (
+	nativeShellMaxOutput  = 1 << 20
+	nativeShellMaxCommand = 1 << 20
+	nativeShellMaxTimeout = 24 * time.Hour
+)
+
+type nativeBashInput struct {
+	Command string  `json:"command"`
+	Cwd     string  `json:"cwd"`
+	Timeout float64 `json:"timeout,omitempty"`
+}
+
+type nativeBashOutput struct {
+	Output          string  `json:"output"`
+	Truncated       bool    `json:"truncated"`
+	ExitCode        int     `json:"exit_code"`
+	WallTimeSeconds float64 `json:"wall_time_seconds"`
+	TimedOut        bool    `json:"timed_out"`
+	Cancelled       bool    `json:"cancelled"`
+	Cwd             string  `json:"cwd,omitempty"`
+	Error           string  `json:"error,omitempty"`
+}
+
+type tailBuffer struct {
+	mu        sync.Mutex
+	data      []byte
+	truncated bool
+}
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := len(p)
+	if len(p) >= nativeShellMaxOutput {
+		b.data = append(b.data[:0], p[len(p)-nativeShellMaxOutput:]...)
+		b.truncated = true
+		return n, nil
+	}
+	if overflow := len(b.data) + len(p) - nativeShellMaxOutput; overflow > 0 {
+		copy(b.data, b.data[overflow:])
+		b.data = b.data[:len(b.data)-overflow]
+		b.truncated = true
+	}
+	b.data = append(b.data, p...)
+	return n, nil
+}
+
+func (b *tailBuffer) snapshot() (string, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	data := append([]byte(nil), b.data...)
+	for len(data) > 0 && !utf8.Valid(data) {
+		data = data[1:]
+	}
+	return strings.ToValidUTF8(string(data), "�"), b.truncated
+}
+
+func nativeBashResult(out nativeBashOutput) *mcp.CallToolResult {
+	data, err := json.Marshal(out)
+	if err != nil {
+		data = []byte(`{"output":"","truncated":false,"exit_code":-1,"wall_time_seconds":0,"timed_out":false,"cancelled":false,"error":"output_encoding_failed"}`)
+		out.Error = "output_encoding_failed"
+	}
+	return &mcp.CallToolResult{IsError: out.Error != "" || out.ExitCode != 0, StructuredContent: json.RawMessage(data), Content: []mcp.Content{&mcp.TextContent{Text: string(data)}}}
+}
+
+func nativeShellEnvironment(shell string) []string {
+	values := map[string]string{
+		"HOME": os.Getenv("HOME"), "USER": os.Getenv("USER"), "LOGNAME": os.Getenv("LOGNAME"),
+		"SHELL": shell, "PATH": "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+		"TERM": "dumb", "PAGER": "cat", "GIT_PAGER": "cat", "CI": "1",
+	}
+	for _, key := range []string{"TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"} {
+		if value := os.Getenv(key); value != "" {
+			values[key] = value
+		}
+	}
+	out := make([]string, 0, len(values))
+	for key, value := range values {
+		if value != "" {
+			out = append(out, key+"="+value)
+		}
+	}
+	return out
+}
+
+func nativeLoginShell() string {
+	shell := strings.TrimSpace(os.Getenv("SHELL"))
+	if !filepath.IsAbs(shell) {
+		shell = "/bin/zsh"
+	}
+	if info, err := os.Stat(shell); err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
+		return "/bin/zsh"
+	}
+	return shell
+}
+
+func nativeShellTimeout(seconds float64) (time.Duration, error) {
+	if seconds == 0 {
+		return 0, nil
+	}
+	if math.IsNaN(seconds) || math.IsInf(seconds, 0) || seconds <= 0 {
+		return 0, errors.New("timeout_must_be_positive_seconds")
+	}
+	d := time.Duration(seconds * float64(time.Second))
+	if d <= 0 || d > nativeShellMaxTimeout {
+		return 0, errors.New("timeout_exceeds_24_hours")
+	}
+	return d, nil
+}
+
+func canonicalShellCwd(cwd string) (string, error) {
+	if !filepath.IsAbs(cwd) || len(cwd) > 4096 || strings.ContainsRune(cwd, 0) {
+		return "", errors.New("absolute_cwd_required")
+	}
+	real, err := filepath.EvalSymlinks(filepath.Clean(cwd))
+	if err != nil {
+		return "", errors.New("cwd_unavailable")
+	}
+	info, err := os.Stat(real)
+	if err != nil || !info.IsDir() {
+		return "", errors.New("cwd_not_directory")
+	}
+	return real, nil
+}
+
+func terminateNativeProcessGroup(cmd *exec.Cmd, done <-chan error) error {
+	if cmd.Process == nil {
+		return <-done
+	}
+	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(750 * time.Millisecond):
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		return <-done
+	}
+}
+
+func cleanupNativeProcessGroup(group int) {
+	if group <= 0 || errors.Is(syscall.Kill(-group, 0), syscall.ESRCH) {
+		return
+	}
+	_ = syscall.Kill(-group, syscall.SIGTERM)
+	deadline := time.Now().Add(750 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if errors.Is(syscall.Kill(-group, 0), syscall.ESRCH) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	_ = syscall.Kill(-group, syscall.SIGKILL)
+}
+
+func runNativeBash(ctx context.Context, command, cwd string, timeout time.Duration) nativeBashOutput {
+	out := nativeBashOutput{ExitCode: -1, Cwd: cwd}
+	shell := nativeLoginShell()
+	cmd := exec.Command(shell, "-l")
+	cmd.Dir = cwd
+	cmd.Env = nativeShellEnvironment(shell)
+	cmd.Stdin = strings.NewReader(command + "\n")
+	capture := &tailBuffer{}
+	cmd.Stdout, cmd.Stderr = capture, capture
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.WaitDelay = 2 * time.Second
+	started := time.Now()
+	if err := cmd.Start(); err != nil {
+		out.Error = "shell_start_failed"
+		return out
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	var timer <-chan time.Time
+	var timeoutTimer *time.Timer
+	if timeout > 0 {
+		timeoutTimer = time.NewTimer(timeout)
+		timer = timeoutTimer.C
+		defer timeoutTimer.Stop()
+	}
+	var waitErr error
+	select {
+	case waitErr = <-done:
+	case <-ctx.Done():
+		out.Cancelled = true
+		out.Error = "command_cancelled"
+		waitErr = terminateNativeProcessGroup(cmd, done)
+	case <-timer:
+		out.TimedOut = true
+		out.Error = "command_timed_out"
+		waitErr = terminateNativeProcessGroup(cmd, done)
+	}
+	cleanupNativeProcessGroup(cmd.Process.Pid)
+	out.WallTimeSeconds = time.Since(started).Seconds()
+	out.Output, out.Truncated = capture.snapshot()
+	if cmd.ProcessState != nil {
+		out.ExitCode = cmd.ProcessState.ExitCode()
+		if out.ExitCode < 0 {
+			if status, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+				out.ExitCode = 128 + int(status.Signal())
+			}
+		}
+	}
+	if waitErr != nil && out.Error == "" {
+		var exitErr *exec.ExitError
+		if errors.As(waitErr, &exitErr) {
+			out.Error = "command_exited_nonzero"
+		} else {
+			out.Error = "shell_wait_failed"
+		}
+	}
+	return out
+}
+
+func (d *Daemon) beginNativeShellCall(ctx context.Context, class CallerClass, cwd, command string) (uint64, context.Context, *NativeShellGrant, string) {
+	g := d.nativeShell
+	principalID, _, principalErr := d.nativeFilePrincipal(class)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	ev := NativeShellAudit{Operation: "bash", Phase: "request", CallerClass: class, PrincipalID: principalID, Generation: g.generation, Cwd: cwd, CommandSHA256: nativeShellCommandDigest(command)}
+	if err := g.record(ctx, ev); err != nil {
+		return 0, nil, nil, "audit_unavailable"
+	}
+	deny := func(reason string) (uint64, context.Context, *NativeShellGrant, string) {
+		ev.Phase = "denied"
+		_ = g.record(context.WithoutCancel(ctx), ev)
+		return 0, nil, nil, reason
+	}
+	if g.closed || g.revoking || g.trust == nil || principalErr != nil || !nativeFileClass(class) {
+		return deny("native_shell_trusted_principal_required")
+	}
+	grant, err := g.trust.LiveNativeShellGrant(class, principalID)
+	if err != nil {
+		return 0, nil, nil, "trust_store_unavailable"
+	}
+	if grant == nil {
+		return deny("native_shell_grant_required")
+	}
+	g.next++
+	id := g.next
+	runCtx, cancel := context.WithCancel(ctx)
+	g.active[id] = cancel
+	return id, runCtx, grant, ""
+}
+
+func (d *Daemon) callNativeBash(ctx context.Context, class CallerClass, in nativeBashInput) *mcp.CallToolResult {
+	failure := func(reason string) *mcp.CallToolResult {
+		return nativeBashResult(nativeBashOutput{ExitCode: -1, Error: reason})
+	}
+	if len(in.Command) == 0 || len(in.Command) > nativeShellMaxCommand || strings.ContainsRune(in.Command, 0) {
+		return failure("invalid_command")
+	}
+	if !filepath.IsAbs(in.Cwd) || len(in.Cwd) > 4096 || strings.ContainsRune(in.Cwd, 0) {
+		return failure("absolute_cwd_required")
+	}
+	timeout, err := nativeShellTimeout(in.Timeout)
+	if err != nil {
+		return failure(err.Error())
+	}
+	id, runCtx, grant, reason := d.beginNativeShellCall(ctx, class, in.Cwd, in.Command)
+	if reason != "" {
+		return failure(reason)
+	}
+	defer d.nativeShell.finish(id)
+	cwd, err := canonicalShellCwd(in.Cwd)
+	if err != nil {
+		ev := NativeShellAudit{Operation: "bash", Phase: "failed", CallerClass: class, PrincipalID: grant.PrincipalID, GrantID: grant.ID,
+			Generation: d.nativeShell.generationValue(), Cwd: in.Cwd, CommandSHA256: nativeShellCommandDigest(in.Command), ExitCode: -1}
+		if auditErr := d.nativeShell.record(context.WithoutCancel(ctx), ev); auditErr != nil {
+			return failure("audit_unavailable")
+		}
+		return failure(err.Error())
+	}
+	out := runNativeBash(runCtx, in.Command, cwd, timeout)
+	if d.redactor != nil {
+		out.Output = d.redactor.redact(out.Output)
+	}
+	phase := "completed"
+	if out.Error != "" {
+		phase = "failed"
+	}
+	ev := NativeShellAudit{Operation: "bash", Phase: phase, CallerClass: class, PrincipalID: grant.PrincipalID, GrantID: grant.ID,
+		Generation: d.nativeShell.generationValue(), Cwd: cwd, CommandSHA256: nativeShellCommandDigest(in.Command), ExitCode: out.ExitCode, TimedOut: out.TimedOut, Cancelled: out.Cancelled}
+	if err := d.nativeShell.record(context.WithoutCancel(ctx), ev); err != nil {
+		out.Error = "execution_completed_audit_failed"
+	}
+	return nativeBashResult(out)
+}
+
+func (d *Daemon) registerNativeShellTool(s *mcp.Server, class CallerClass) {
+	if d.nativeShell == nil || d.nativeShell.audit == nil || d.nativeShell.trust == nil {
+		return
+	}
+	tool := &mcp.Tool{Name: "bash", Description: "Execute a non-interactive command on the real macOS host as the CodeBridge daemon user. cwd must be an absolute existing directory. Optional timeout is seconds; omitted means no tool deadline, while cancellation, MCP disconnect, daemon shutdown, and revocation terminate and reap the process group. This broad owner grant is not restricted by Native Files roots and does not bypass macOS TCC.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), OpenWorldHint: new(true)}}
+	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in nativeBashInput) (*mcp.CallToolResult, any, error) {
+		return d.callNativeBash(ctx, class, in), nil, nil
+	})
+}

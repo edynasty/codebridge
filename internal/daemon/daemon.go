@@ -49,6 +49,9 @@ type Daemon struct {
 	// is reconstructed from caller_class or cached across revocation.
 	nativeFiles    *nativeFileGate
 	filesControlLn *net.UnixListener
+	// nativeShell owns broad, separately consented host command execution.
+	// Native Files roots never imply shell authority.
+	nativeShell *nativeShellGate
 
 	// computerState owns the single computer.state reporting connection, the
 	// report ordering and the fault latch; its mutex spans the durable commit.
@@ -121,8 +124,12 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 	audit, _ := cfg.Store.(NativeFileAuditStore)
 	trust, _ := cfg.Store.(NativeFileTrustStore)
 	d.nativeFiles = newNativeFileGate(audit, trust)
+	shellAudit, _ := cfg.Store.(NativeShellAuditStore)
+	shellTrust, _ := cfg.Store.(NativeShellTrustStore)
+	d.nativeShell = newNativeShellGate(shellAudit, shellTrust)
 	d.redactor.register(token)
 	d.nativeFiles.redact = d.redactor.redact
+	d.nativeShell.redact = d.redactor.redact
 	if configurable, ok := cfg.Agents.(interface {
 		SetRedact(func(string) string) error
 	}); ok {
@@ -300,6 +307,9 @@ func (d *Daemon) shutdown(parent context.Context) {
 	d.stopOnce.Do(func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), d.cfg.ShutdownGrace)
 		defer cancel()
+		if d.nativeShell != nil {
+			d.nativeShell.stopActive(true)
+		}
 		d.stopNativeFileControl()
 		d.tunnel.Stop()
 		d.stopMCPIngress(ctx)

@@ -1,7 +1,7 @@
 {
   "name": "dev-6ab63d167fbc819180d2386919fa3370",
-  "version": "2.0.0",
-  "description": "Use one local CodeBridge V2 daemon for native text files, managed browser actions, permission-gated Computer operations and durable agent Runs.",
+  "version": "2.1.0",
+  "description": "Use one local CodeBridge V2 daemon for Pi-compatible native files and Bash, managed browser actions, permission-gated Computer operations and durable agent Runs.",
   "author": {
     "name": "edynasty"
   },
@@ -21,7 +21,7 @@
   "interface": {
     "displayName": "CodeBridge",
     "shortDescription": "Your local daemon, from ChatGPT",
-    "longDescription": "Native files use absolute paths, local full-access opt-in and digest-checked mutations. Managed browser, Computer and durable Project-bound agent Runs retain their own authorization gates. Discover the connected daemon's tools; registration does not imply permission or provider readiness.",
+    "longDescription": "Pi-compatible native read, write, edit, grep, find and ls use durable path-scoped owner trust. Bash uses separate full-user-shell trust: cwd is not a sandbox. Managed Browser, Computer and durable Project-bound Runs retain independent authorization.",
     "developerName": "edynasty",
     "category": "Productivity",
     "capabilities": [
@@ -34,7 +34,7 @@
     "termsOfServiceURL": "https://cb.edynasty.asia/.well-known/codebridge-legal.txt",
     "defaultPrompt": [
       "Check CodeBridge health and available tools",
-      "Read a native text file and propose a digest-checked edit",
+      "Use native Bash to run uname, pwd or git status after explicit owner trust",
       "Inspect an existing authorized agent Run"
     ],
     "brandColor": "#4d58c4",

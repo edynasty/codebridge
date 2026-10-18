@@ -85,6 +85,44 @@ func (a *runtimeStoreAdapter) RevokeNativeFileGrant(id, reason string) (NativeFi
 	return nativeFileGrantFromRuntime(g), err
 }
 
+func nativeShellGrantFromRuntime(g runtime.NativeShellGrant) NativeShellGrant {
+	return NativeShellGrant{ID: g.ID, CallerClass: CallerClass(g.CallerClass), PrincipalID: g.PrincipalID,
+		PrincipalLabel: g.PrincipalLabel, Scope: "macos_user_identity", CreatedAt: g.CreatedAt,
+		RevokedAt: g.RevokedAt, RevokeReason: g.RevokeReason}
+}
+
+func (a *runtimeStoreAdapter) CreateNativeShellGrant(g NativeShellGrant) (NativeShellGrant, error) {
+	out, err := a.store.CreateNativeShellGrant(runtime.NativeShellGrant{CallerClass: runtime.CallerClass(g.CallerClass),
+		PrincipalID: g.PrincipalID, PrincipalLabel: g.PrincipalLabel})
+	return nativeShellGrantFromRuntime(out), err
+}
+
+func (a *runtimeStoreAdapter) LiveNativeShellGrant(class CallerClass, principalID string) (*NativeShellGrant, error) {
+	g, err := a.store.LiveNativeShellGrant(runtime.CallerClass(class), principalID)
+	if g == nil || err != nil {
+		return nil, err
+	}
+	out := nativeShellGrantFromRuntime(*g)
+	return &out, nil
+}
+
+func (a *runtimeStoreAdapter) ListNativeShellGrants() ([]NativeShellGrant, error) {
+	grants, err := a.store.ListNativeShellGrants()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]NativeShellGrant, 0, len(grants))
+	for _, g := range grants {
+		out = append(out, nativeShellGrantFromRuntime(g))
+	}
+	return out, nil
+}
+
+func (a *runtimeStoreAdapter) RevokeNativeShellGrant(id, reason string) (NativeShellGrant, error) {
+	g, err := a.store.RevokeNativeShellGrant(id, reason)
+	return nativeShellGrantFromRuntime(g), err
+}
+
 func (a *runtimeStoreAdapter) EventsAfter(pos int64, limit int) ([]JournalEvent, error) {
 	events, err := a.store.EventsAfter(pos, limit)
 	if err != nil {

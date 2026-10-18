@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
-	"strings"
-
 	"github.com/edynasty/codebridge/internal/projectops"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
 )
 
 type nativeReadInput struct {
@@ -18,20 +18,34 @@ type nativeReadInput struct {
 	Limit  int    `json:"limit,omitempty"`
 }
 type nativeWriteInput struct {
-	Path           string `json:"path"`
-	Content        string `json:"content"`
-	ExpectedDigest string `json:"expected_digest,omitempty"`
+	Path    string `json:"path"`
+	Content string `json:"content"`
+}
+type nativeEditBlock struct {
+	OldText string `json:"oldText"`
+	NewText string `json:"newText"`
 }
 type nativeEditInput struct {
-	Path           string `json:"path"`
-	OldText        string `json:"old_text"`
-	NewText        string `json:"new_text"`
-	ExpectedDigest string `json:"expected_digest"`
+	Path  string            `json:"path"`
+	Edits []nativeEditBlock `json:"edits"`
 }
 type nativeListInput struct {
-	Path   string `json:"path"`
-	Offset int    `json:"offset,omitempty"`
-	Limit  int    `json:"limit,omitempty"`
+	Path  string `json:"path"`
+	Limit int    `json:"limit,omitempty"`
+}
+type nativeFindInput struct {
+	Pattern string `json:"pattern"`
+	Path    string `json:"path"`
+	Limit   int    `json:"limit,omitempty"`
+}
+type nativeGrepInput struct {
+	Pattern    string `json:"pattern"`
+	Path       string `json:"path"`
+	Glob       string `json:"glob,omitempty"`
+	IgnoreCase bool   `json:"ignoreCase,omitempty"`
+	Literal    bool   `json:"literal,omitempty"`
+	Context    int    `json:"context,omitempty"`
+	Limit      int    `json:"limit,omitempty"`
 }
 type nativeFileError struct {
 	Category string `json:"category"`
@@ -41,6 +55,8 @@ type nativeFileOutput struct {
 	Read     *projectops.ReadResult     `json:"read,omitempty"`
 	Mutation *projectops.NativeMutation `json:"mutation,omitempty"`
 	List     *projectops.NativeList     `json:"list,omitempty"`
+	Find     *projectops.NativeFind     `json:"find,omitempty"`
+	Grep     *projectops.NativeGrep     `json:"grep,omitempty"`
 	Error    *nativeFileError           `json:"error,omitempty"`
 }
 
@@ -94,6 +110,10 @@ func nativeFileGrantPermits(grant *NativeFileGrant, op, canonicalPath string) bo
 }
 
 func (d *Daemon) nativeFileCall(ctx context.Context, class CallerClass, op, path string, call func(*projectops.NativeFiles) (nativeFileOutput, error)) *mcp.CallToolResult {
+	return d.nativeFileCallAs(ctx, class, op, op, path, call)
+}
+
+func (d *Daemon) nativeFileCallAs(ctx context.Context, class CallerClass, operation, action, path string, call func(*projectops.NativeFiles) (nativeFileOutput, error)) *mcp.CallToolResult {
 	g := d.nativeFiles
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -101,11 +121,11 @@ func (d *Daemon) nativeFileCall(ctx context.Context, class CallerClass, op, path
 		return nativeFileResult(nativeFileOutput{Error: &nativeFileError{category, reason}})
 	}
 	principalID, _, principalErr := d.nativeFilePrincipal(class)
-	if err := g.record(ctx, op, "request", path, class, principalID, "", "", false); err != nil {
+	if err := g.record(ctx, operation, "request", path, class, principalID, "", "", false); err != nil {
 		return failure("unavailable", "audit_unavailable")
 	}
 	if g.closed || !nativeFileClass(class) || principalErr != nil || g.trust == nil {
-		if err := g.record(ctx, op, "denied", path, class, principalID, "", "", false); err != nil {
+		if err := g.record(ctx, operation, "denied", path, class, principalID, "", "", false); err != nil {
 			return failure("unavailable", "audit_unavailable")
 		}
 		return failure("permission_denied", "native_files_trusted_principal_required")
@@ -119,25 +139,25 @@ func (d *Daemon) nativeFileCall(ctx context.Context, class CallerClass, op, path
 		grantID = grant.ID
 	}
 	if !filepath.IsAbs(path) || len(path) > 4096 {
-		if err := g.record(ctx, op, "failed", path, class, principalID, grantID, "", false); err != nil {
+		if err := g.record(ctx, operation, "failed", path, class, principalID, grantID, "", false); err != nil {
 			return failure("unavailable", "audit_unavailable")
 		}
 		return failure("invalid_input", "absolute_path_required")
 	}
 	if grant == nil {
-		if err := g.record(ctx, op, "denied", path, class, principalID, "", "", false); err != nil {
+		if err := g.record(ctx, operation, "denied", path, class, principalID, "", "", false); err != nil {
 			return failure("unavailable", "audit_unavailable")
 		}
 		return failure("permission_denied", "native_files_grant_required")
 	}
-	if len(grant.Roots) == 0 || !nativeFileGrantPermits(grant, op, grant.Roots[0]) {
-		if err := g.record(ctx, op, "denied", path, class, principalID, grantID, "", false); err != nil {
+	if len(grant.Roots) == 0 || !nativeFileGrantPermits(grant, action, grant.Roots[0]) {
+		if err := g.record(ctx, operation, "denied", path, class, principalID, grantID, "", false); err != nil {
 			return failure("unavailable", "audit_unavailable")
 		}
 		return failure("permission_denied", "native_files_scope_denied")
 	}
 	files := projectops.NewScopedNativeFiles(func(canonicalPath string) bool {
-		return nativeFileGrantPermits(grant, op, canonicalPath)
+		return nativeFileGrantPermits(grant, action, canonicalPath)
 	})
 	out, err := call(files)
 	digest, committed := "", false
@@ -151,8 +171,8 @@ func (d *Daemon) nativeFileCall(ctx context.Context, class CallerClass, op, path
 	if err != nil {
 		phase, out.Error = "failed", nativeFileFailure(err)
 	}
-	if auditErr := g.record(context.WithoutCancel(ctx), op, phase, path, class, principalID, grantID, digest, committed); auditErr != nil {
-		out.Read, out.List = nil, nil
+	if auditErr := g.record(context.WithoutCancel(ctx), operation, phase, path, class, principalID, grantID, digest, committed); auditErr != nil {
+		out.Read, out.List, out.Find, out.Grep = nil, nil, nil, nil
 		out.Error = &nativeFileError{"unavailable", "audit_unavailable"}
 		if committed {
 			out.Error = &nativeFileError{"commit_uncertain", "file_committed_audit_failed"}
@@ -166,6 +186,25 @@ func (d *Daemon) nativeFileCall(ctx context.Context, class CallerClass, op, path
 			out.List.Path = d.redactor.redact(out.List.Path)
 			for i := range out.List.Entries {
 				out.List.Entries[i].Name = d.redactor.redact(out.List.Entries[i].Name)
+			}
+		}
+		if out.Find != nil {
+			out.Find.Path = d.redactor.redact(out.Find.Path)
+			for i := range out.Find.Entries {
+				out.Find.Entries[i] = d.redactor.redact(out.Find.Entries[i])
+			}
+		}
+		if out.Grep != nil {
+			out.Grep.Path = d.redactor.redact(out.Grep.Path)
+			for i := range out.Grep.Matches {
+				match := &out.Grep.Matches[i]
+				match.Path, match.Text = d.redactor.redact(match.Path), d.redactor.redact(match.Text)
+				for j := range match.Before {
+					match.Before[j] = d.redactor.redact(match.Before[j])
+				}
+				for j := range match.After {
+					match.After[j] = d.redactor.redact(match.After[j])
+				}
 			}
 		}
 		if out.Mutation != nil {
@@ -187,24 +226,129 @@ func (d *Daemon) registerNativeFileTools(s *mcp.Server, class CallerClass) {
 			return nativeFileOutput{Read: &out}, err
 		}), nil, nil
 	})
-	mcp.AddTool(s, tool("write", "Atomically write an absolute native file path with locally granted authority. Empty expected_digest creates only; replacing requires the current source digest.", false), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeWriteInput) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(s, tool("write", "Write text to an absolute native file path within durable owner-approved roots. Creates a file or atomically replaces its current contents; parent directories must already exist.", false), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeWriteInput) (*mcp.CallToolResult, any, error) {
 		return d.nativeFileCall(ctx, class, "write", in.Path, func(files *projectops.NativeFiles) (nativeFileOutput, error) {
-			out, err := files.Write(ctx, in.Path, in.Content, in.ExpectedDigest)
+			out, err := nativePiWrite(ctx, files, in.Path, in.Content)
 			return nativeFileOutput{Mutation: &out}, err
 		}), nil, nil
 	})
-	mcp.AddTool(s, tool("edit", "Atomically replace exactly one old_text occurrence in an absolute native file path. Requires locally granted authority and current expected_digest; empty new_text deletes the match.", false), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeEditInput) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(s, tool("edit", "Edit one absolute native text file using one or more exact, unique, non-overlapping replacements matched against the original content.", false), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeEditInput) (*mcp.CallToolResult, any, error) {
 		return d.nativeFileCall(ctx, class, "edit", in.Path, func(files *projectops.NativeFiles) (nativeFileOutput, error) {
-			out, err := files.Edit(ctx, in.Path, in.OldText, in.NewText, in.ExpectedDigest)
+			out, err := nativePiEdit(ctx, files, in)
 			return nativeFileOutput{Mutation: &out}, err
 		}), nil, nil
 	})
-	mcp.AddTool(s, tool("list", "List an absolute native directory within durable owner-approved roots; paginated, no Project, Session or Run required.", true), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeListInput) (*mcp.CallToolResult, any, error) {
-		return d.nativeFileCall(ctx, class, "list", in.Path, func(files *projectops.NativeFiles) (nativeFileOutput, error) {
-			out, err := files.List(ctx, in.Path, in.Offset, in.Limit)
+	mcp.AddTool(s, tool("ls", "List an absolute native directory within durable owner-approved roots. Entries are sorted and directories have a slash suffix.", true), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeListInput) (*mcp.CallToolResult, any, error) {
+		return d.nativeFileCallAs(ctx, class, "ls", "list", in.Path, func(files *projectops.NativeFiles) (nativeFileOutput, error) {
+			limit := in.Limit
+			if limit == 0 {
+				limit = 500
+			}
+			out, err := files.List(ctx, in.Path, 0, limit)
+			sort.Slice(out.Entries, func(i, j int) bool {
+				return strings.ToLower(out.Entries[i].Name) < strings.ToLower(out.Entries[j].Name)
+			})
+			for i := range out.Entries {
+				if out.Entries[i].Kind == "directory" {
+					out.Entries[i].Name += "/"
+				}
+			}
 			return nativeFileOutput{List: &out}, err
 		}), nil, nil
 	})
+	mcp.AddTool(s, tool("find", "Find files and directories under an absolute owner-approved root using a glob pattern. Directory symlinks are not followed; .git and node_modules are skipped.", true), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeFindInput) (*mcp.CallToolResult, any, error) {
+		return d.nativeFileCallAs(ctx, class, "find", "list", in.Path, func(files *projectops.NativeFiles) (nativeFileOutput, error) {
+			out, err := files.Find(ctx, in.Path, in.Pattern, in.Limit)
+			return nativeFileOutput{Find: &out}, err
+		}), nil, nil
+	})
+	mcp.AddTool(s, tool("grep", "Search UTF-8 text files under an absolute owner-approved root using a regex or literal pattern, optional glob, case folding, context, and match limit. Directory symlinks are not followed; .git and node_modules are skipped.", true), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeGrepInput) (*mcp.CallToolResult, any, error) {
+		return d.nativeFileCallAs(ctx, class, "grep", "read", in.Path, func(files *projectops.NativeFiles) (nativeFileOutput, error) {
+			out, err := files.Grep(ctx, in.Path, in.Pattern, in.Glob, in.IgnoreCase, in.Literal, in.Context, in.Limit)
+			return nativeFileOutput{Grep: &out}, err
+		}), nil, nil
+	})
+}
+
+func nativePiWrite(ctx context.Context, files *projectops.NativeFiles, path, content string) (projectops.NativeMutation, error) {
+	expected := ""
+	if current, err := files.Read(ctx, path, 0, 1); err == nil {
+		expected = current.Digest
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return projectops.NativeMutation{}, err
+	}
+	return files.Write(ctx, path, content, expected)
+}
+
+func nativePiReadAll(ctx context.Context, files *projectops.NativeFiles, path string) (string, string, error) {
+	var content strings.Builder
+	var digest string
+	var offset int64
+	for {
+		page, err := files.Read(ctx, path, offset, projectops.MaxReadBytes)
+		if err != nil {
+			return "", "", err
+		}
+		if digest != "" && digest != page.Digest {
+			return "", "", projectops.ErrConflict
+		}
+		digest = page.Digest
+		content.WriteString(page.Content)
+		if page.EOF {
+			return content.String(), digest, nil
+		}
+		offset = page.NextOffset
+	}
+}
+
+type nativeEditPosition struct {
+	start int
+	end   int
+	text  string
+}
+
+func nativePiEdit(ctx context.Context, files *projectops.NativeFiles, in nativeEditInput) (projectops.NativeMutation, error) {
+	if len(in.Edits) == 0 || len(in.Edits) > 100 {
+		return projectops.NativeMutation{}, projectops.ErrInvalidInput
+	}
+	content, digest, err := nativePiReadAll(ctx, files, in.Path)
+	if err != nil {
+		return projectops.NativeMutation{}, err
+	}
+	positions := make([]nativeEditPosition, 0, len(in.Edits))
+	for _, edit := range in.Edits {
+		if edit.OldText == "" || len(edit.OldText) > projectops.MaxFileBytes || len(edit.NewText) > projectops.MaxFileBytes {
+			return projectops.NativeMutation{}, projectops.ErrInvalidInput
+		}
+		start := strings.Index(content, edit.OldText)
+		if start < 0 || strings.Contains(content[start+1:], edit.OldText) {
+			return projectops.NativeMutation{}, projectops.ErrConflict
+		}
+		positions = append(positions, nativeEditPosition{start: start, end: start + len(edit.OldText), text: edit.NewText})
+	}
+	sort.Slice(positions, func(i, j int) bool { return positions[i].start < positions[j].start })
+	for i := 1; i < len(positions); i++ {
+		if positions[i].start < positions[i-1].end {
+			return projectops.NativeMutation{}, projectops.ErrConflict
+		}
+	}
+	finalSize := len(content)
+	for _, position := range positions {
+		finalSize += len(position.text) - (position.end - position.start)
+	}
+	if finalSize < 0 || finalSize > projectops.MaxFileBytes {
+		return projectops.NativeMutation{}, projectops.ErrInvalidInput
+	}
+	var result strings.Builder
+	result.Grow(finalSize)
+	cursor := 0
+	for _, position := range positions {
+		result.WriteString(content[cursor:position.start])
+		result.WriteString(position.text)
+		cursor = position.end
+	}
+	result.WriteString(content[cursor:])
+	return files.Write(ctx, in.Path, result.String(), digest)
 }
 
 // Mask intersecting secret spans using source-byte coordinates, including secrets
