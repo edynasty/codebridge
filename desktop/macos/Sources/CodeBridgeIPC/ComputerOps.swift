@@ -13,6 +13,110 @@ public enum HostIPCComputerMethod {
     public static let act = "computer.act"
     public static let control = "computer.control"
     public static let closeSession = "computer.close_session"
+    public static let previewStart = "computer.preview_start"
+    public static let previewFrame = "computer.preview_frame"
+    public static let previewEvent = "computer.preview_event"
+    public static let previewStop = "computer.preview_stop"
+}
+
+// MARK: - Phase 2 live preview wire types
+
+public struct ComputerPreviewStartParams: Codable, Equatable, Sendable {
+    public var computer_session_id: String
+    public var target_id: String
+    public var control: Bool
+    public init(computer_session_id: String, target_id: String, control: Bool) {
+        self.computer_session_id = computer_session_id
+        self.target_id = target_id
+        self.control = control
+    }
+}
+
+public struct ComputerPreviewStartResult: Codable, Equatable, Sendable {
+    public var computer_session_id: String
+    public var width: Int
+    public var height: Int
+    public var fps: Int
+    public var video_codec: String
+    public var control: Bool
+    public var display_id: String?
+    public init(computer_session_id: String, width: Int, height: Int, fps: Int, video_codec: String, control: Bool, display_id: String? = nil) {
+        self.computer_session_id = computer_session_id
+        self.width = width
+        self.height = height
+        self.fps = fps
+        self.video_codec = video_codec
+        self.control = control
+        self.display_id = display_id
+    }
+}
+
+public struct ComputerPreviewFrameParams: Codable, Equatable, Sendable {
+    public var computer_session_id: String
+    public var wait_ms: Int
+    public init(computer_session_id: String, wait_ms: Int = 0) {
+        self.computer_session_id = computer_session_id
+        self.wait_ms = wait_ms
+    }
+}
+
+public struct ComputerPreviewFrameResult: Codable, Equatable, Sendable {
+    public var computer_session_id: String
+    public var sample: Int64?
+    public var key_frame: Bool?
+    public var timestamp_us: Int64?
+    public var attachment_id: String?
+    public init(computer_session_id: String, sample: Int64? = nil, key_frame: Bool? = nil, timestamp_us: Int64? = nil, attachment_id: String? = nil) {
+        self.computer_session_id = computer_session_id
+        self.sample = sample
+        self.key_frame = key_frame
+        self.timestamp_us = timestamp_us
+        self.attachment_id = attachment_id
+    }
+}
+
+public struct ComputerPreviewEventParams: Codable, Sendable {
+    public var computer_session_id: String
+    public var op: String
+    public var action: ComputerActionWire?
+    public init(computer_session_id: String, op: String, action: ComputerActionWire? = nil) {
+        self.computer_session_id = computer_session_id
+        self.op = op
+        self.action = action
+    }
+}
+
+public struct ComputerPreviewEventResult: Codable, Equatable, Sendable {
+    public var computer_session_id: String
+    public var accepted: Bool
+    public var reason: String?
+    public var controller: String?
+    public var controller_channel: String?
+    public var controller_epoch: Int64?
+    public init(computer_session_id: String, accepted: Bool, reason: String? = nil, controller: String? = nil, controller_channel: String? = nil, controller_epoch: Int64? = nil) {
+        self.computer_session_id = computer_session_id
+        self.accepted = accepted
+        self.reason = reason
+        self.controller = controller
+        self.controller_channel = controller_channel
+        self.controller_epoch = controller_epoch
+    }
+}
+
+public struct ComputerPreviewStopParams: Codable, Equatable, Sendable {
+    public var computer_session_id: String
+    public init(computer_session_id: String) {
+        self.computer_session_id = computer_session_id
+    }
+}
+
+public struct ComputerPreviewStopResult: Codable, Equatable, Sendable {
+    public var computer_session_id: String
+    public var stopped: Bool
+    public init(computer_session_id: String, stopped: Bool) {
+        self.computer_session_id = computer_session_id
+        self.stopped = stopped
+    }
 }
 
 /// Capability name for the computer operation service.

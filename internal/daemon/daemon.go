@@ -55,7 +55,9 @@ type Daemon struct {
 	// nativeComputer is separate, principal-bound desktop delegation. It does
 	// not imply or request macOS TCC permission.
 	nativeComputer *nativeComputerGate
-
+	// previewBroker owns the Phase 2 WebRTC transport only; capture and the
+	// arbiter stay in the signed App.
+	preview *previewBroker
 	// computerState owns the single computer.state reporting connection, the
 	// report ordering and the fault latch; its mutex spans the durable commit.
 	computerState *computerStateGate
@@ -132,8 +134,7 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 	d.nativeShell = newNativeShellGate(shellAudit, shellTrust)
 	computerTrust, _ := cfg.Store.(NativeComputerTrustStore)
 	d.nativeComputer = &nativeComputerGate{trust: computerTrust}
-	d.redactor.register(token)
-	d.nativeFiles.redact = d.redactor.redact
+	d.preview = newPreviewBroker(d)
 	d.nativeShell.redact = d.redactor.redact
 	if configurable, ok := cfg.Agents.(interface {
 		SetRedact(func(string) string) error

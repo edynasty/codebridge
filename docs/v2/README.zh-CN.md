@@ -17,6 +17,7 @@ Computer Use 是最高功能优先级，并且它与 files、shell 和 agents �
 当前状态：
 
 - [M2 计算机使用候选版 — 2026-10-18](evidence/computer-use-m2-20261018.md) —— 持久、绑定主体的桌面授权（schema v10）对所有 computer 动词强制关门；中英双语桌面访问窗口；实机运行发现并修复抢占监听缺陷（专用运行循环线程）。真机受信门控的 观察→操作→再观察、物理接管抢占与授权撤销关门在 `ca5e1a7` PASS。尚未部署；生产仍是 `f5a618c`/schema 8，ChatGPT 原生验收需连接器已挂载的会话。
+- [M3 实时桌面候选版 — 2026-10-18](evidence/live-desktop-m3-20261018.md) —— Phase 2 实时预览：daemon 持有 WebRTC 传输（pion），App 持有 ScreenCaptureKit+VideoToolbox H.264 与 arbiter；UI-only MCP 信令（能力仅入 `_meta`）；中英双语实时桌面组件。真机隔离验收：独立对端收到 2.4 MB H.264 / 2132 个 RTP 采样，Pause/接管（controller=human remote）/恢复/停止 全链路 PASS。尚未部署；生产仍是 `f5a618c`/schema 8；真实 ChatGPT 组件宿主、浏览器解码、STUN/TURN 与桌面/移动端仍为外部门槛。
 - [M1 项目管理候选版 — 2026-10-18](evidence/project-management-m1-20261018.md) —— 已认证的项目发现/登记、调用方绑定的会话管理、schema v9 生命周期、精简 MCP 目录及中英双语原生 AppKit 管理界面；签名真机 IPC 与恢复式回滚在 `53c4e89` PASS。尚未部署；生产仍是 `f5a618c`/schema 8，ChatGPT 原生验收需连接器已挂载的会话。
 - [原生 Pi 七工具生产发布与统一授权 UX — 2026-10-18](evidence/phase3-native-pi-tools-20261018.md) —— 精确 `read/write/edit/bash/grep/find/ls`、schema v8、身份绑定的持久 Files/Shell 授权、原子“完整开发权限”授予/撤销、紧凑双语 App 界面，以及签名 Darwin MCP、重启和撤销验证均 PASS。精确生产源码 `f5a618c`；生产健康，`zh-Hans-CN` 自动中文选择和稳定态进度显示已验证，已有一对匹配的 Files+Shell 授权。最终 ChatGPT 原生验收需在挂载生产 MCP 的会话中刷新连接器。
 - [C-widget正式应用裁决与OpenAI支持工单 — 2026-10-16](evidence/phase3-C-widget-formal-app-20261016.md) —— 现有Native Files health可用，审批结果进入UI宿主尚未证明；本轮本机只读确认精确4f0a6c6/schema6、安全空闲、Files两类false。不新建Probe、生产请求、协议修改或候选；正式应用工单与有条件的单次真人Deny合同取代临时Probe计划。[历史入口调查](evidence/phase3-C-widget-tool-entry-verdict-20261016.md)保留，不作为新测试授权。

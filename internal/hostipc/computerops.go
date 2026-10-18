@@ -166,6 +166,72 @@ type ComputerCloseSessionParams struct {
 	ComputerSessionID string `json:"computer_session_id"`
 }
 
+// ComputerPreviewStartParams is the computer.preview_start request: begin
+// continuous authenticated capture + H.264 encoding for one ComputerSession.
+type ComputerPreviewStartParams struct {
+	ComputerSessionID string `json:"computer_session_id"`
+	TargetID          string `json:"target_id"`
+	Control           bool   `json:"control,omitempty"`
+}
+
+// ComputerPreviewStartResult reports the negotiated stream shape.
+type ComputerPreviewStartResult struct {
+	ComputerSessionID string  `json:"computer_session_id"`
+	Width             int     `json:"width"`
+	Height            int     `json:"height"`
+	FPS               int     `json:"fps"`
+	VideoCodec        string  `json:"video_codec"`
+	Control           bool    `json:"control"`
+	DisplayID         string  `json:"display_id,omitempty"`
+}
+
+// ComputerPreviewFrameParams long-polls the next encoded sample. WaitMS
+// bounds how long the App may hold the request open; 0 returns immediately.
+type ComputerPreviewFrameParams struct {
+	ComputerSessionID string `json:"computer_session_id"`
+	WaitMS            int    `json:"wait_ms,omitempty"`
+}
+
+// ComputerPreviewFrameResult describes one H.264 Annex-B sample; the payload
+// travels as the request response's binary attachment.
+type ComputerPreviewFrameResult struct {
+	ComputerSessionID string `json:"computer_session_id"`
+	Sample            int64  `json:"sample,omitempty"`
+	KeyFrame          bool   `json:"key_frame,omitempty"`
+	TimestampUS       int64  `json:"timestamp_us,omitempty"`
+	AttachmentID      string `json:"attachment_id,omitempty"`
+}
+
+// ComputerPreviewEventParams forwards one remote-human control decision or
+// input event from the preview data channel into the engine arbiter. Op is
+// pause | takeover | resume_agent | stop | link_lost | input.
+type ComputerPreviewEventParams struct {
+	ComputerSessionID string          `json:"computer_session_id"`
+	Op                string          `json:"op"`
+	Action            *ComputerAction `json:"action,omitempty"`
+}
+
+// ComputerPreviewEventResult reports the arbiter outcome for the event.
+type ComputerPreviewEventResult struct {
+	ComputerSessionID string `json:"computer_session_id"`
+	Accepted          bool   `json:"accepted"`
+	Reason            string `json:"reason,omitempty"`
+	Controller        string `json:"controller,omitempty"`
+	ControllerChannel string `json:"controller_channel,omitempty"`
+	ControllerEpoch   int64  `json:"controller_epoch,omitempty"`
+}
+
+// ComputerPreviewStopParams stops the capture/encode pipeline.
+type ComputerPreviewStopParams struct {
+	ComputerSessionID string `json:"computer_session_id"`
+}
+
+// ComputerPreviewStopResult reports the stopped stream.
+type ComputerPreviewStopResult struct {
+	ComputerSessionID string `json:"computer_session_id"`
+	Stopped           bool   `json:"stopped"`
+}
+
 // Computer operation error reasons carried in error.data.reason. These are
 // the stable strings the daemon maps onto MCP error categories.
 const (

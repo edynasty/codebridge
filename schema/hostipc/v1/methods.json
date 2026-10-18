@@ -309,6 +309,54 @@
       "note": "Phase 1 LOCAL engine: served by the App over the signature-verified app connection that owns computer.state reporting; requires the negotiated computer capability. The daemon issues it; a peer sending it to the daemon gets -32601."
     },
     {
+      "name": "computer.preview_start",
+      "direction": "daemon_to_app",
+      "roles": [
+        "app"
+      ],
+      "request": "computer.json#/$defs/previewStartParams",
+      "result": "computer.json#/$defs/previewStartResult",
+      "phase0": "unsupported",
+      "phase2": "implemented",
+      "note": "Phase 2 live preview: begin continuous capture + H264 encode for one ComputerSession. Served by the App over the signature-verified computer connection."
+    },
+    {
+      "name": "computer.preview_frame",
+      "direction": "daemon_to_app",
+      "roles": [
+        "app"
+      ],
+      "request": "computer.json#/$defs/previewFrameParams",
+      "result": "computer.json#/$defs/previewFrameResult",
+      "phase0": "unsupported",
+      "phase2": "implemented",
+      "note": "Long-poll the next encoded H.264 Annex-B sample; payload rides the response binary attachment."
+    },
+    {
+      "name": "computer.preview_event",
+      "direction": "daemon_to_app",
+      "roles": [
+        "app"
+      ],
+      "request": "computer.json#/$defs/previewEventParams",
+      "result": "computer.json#/$defs/previewEventResult",
+      "phase0": "unsupported",
+      "phase2": "implemented",
+      "note": "Remote-human control/input event from the preview data channel into the engine arbiter."
+    },
+    {
+      "name": "computer.preview_stop",
+      "direction": "daemon_to_app",
+      "roles": [
+        "app"
+      ],
+      "request": "computer.json#/$defs/previewStopParams",
+      "result": "computer.json#/$defs/previewStopResult",
+      "phase0": "unsupported",
+      "phase2": "implemented",
+      "note": "Stop the capture/encode pipeline for one ComputerSession."
+    },
+    {
       "name": "approval.present",
       "direction": "daemon_to_app",
       "roles": [

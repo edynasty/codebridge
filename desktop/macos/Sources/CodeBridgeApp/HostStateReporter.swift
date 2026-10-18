@@ -339,6 +339,39 @@ final class HostStateReporter {
             }
             return (try JSONValue.from(outcome.result), nil)
         }
+        session.serve(HostIPCComputerMethod.previewStart) { [engine] params in
+            guard let params else { throw ComputerEngineError.invalidParams("missing params") }
+            let decoded = try JSONDecoder().decode(ComputerPreviewStartParams.self, from: try JSONEncoder().encode(params))
+            let result = try engine.handlePreviewStart(decoded)
+            return (try JSONValue.from(result), nil)
+        }
+        session.serve(HostIPCComputerMethod.previewFrame) { [engine] params in
+            guard let params else { throw ComputerEngineError.invalidParams("missing params") }
+            let decoded = try JSONDecoder().decode(ComputerPreviewFrameParams.self, from: try JSONEncoder().encode(params))
+            let outcome = try engine.handlePreviewFrame(decoded)
+            let value = try JSONValue.from(outcome.result)
+            if let data = outcome.data {
+                let attachment = AttachmentMeta(
+                    attachmentID: outcome.result.attachment_id ?? "pvf",
+                    mime: "video/h264",
+                    bytes: data.count
+                )
+                return (value, (attachment, data))
+            }
+            return (value, nil)
+        }
+        session.serve(HostIPCComputerMethod.previewEvent) { [engine] params in
+            guard let params else { throw ComputerEngineError.invalidParams("missing params") }
+            let decoded = try JSONDecoder().decode(ComputerPreviewEventParams.self, from: try JSONEncoder().encode(params))
+            let result = try engine.handlePreviewEvent(decoded)
+            return (try JSONValue.from(result), nil)
+        }
+        session.serve(HostIPCComputerMethod.previewStop) { [engine] params in
+            guard let params else { throw ComputerEngineError.invalidParams("missing params") }
+            let decoded = try JSONDecoder().decode(ComputerPreviewStopParams.self, from: try JSONEncoder().encode(params))
+            let result = try engine.handlePreviewStop(decoded)
+            return (try JSONValue.from(result), nil)
+        }
         session.serve(HostIPCComputerMethod.control) { [engine] params in
             guard let params else { throw ComputerEngineError.invalidParams("missing params") }
             let decoded = try JSONDecoder().decode(ComputerControlParams.self, from: try JSONEncoder().encode(params))

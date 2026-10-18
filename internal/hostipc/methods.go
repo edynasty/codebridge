@@ -46,6 +46,10 @@ const (
 	MethodComputerAct          = "computer.act"
 	MethodComputerControl      = "computer.control"
 	MethodComputerCloseSession = "computer.close_session"
+	MethodComputerPreviewStart = "computer.preview_start"
+	MethodComputerPreviewFrame = "computer.preview_frame"
+	MethodComputerPreviewEvent = "computer.preview_event"
+	MethodComputerPreviewStop  = "computer.preview_stop"
 	MethodComputerState        = "computer.state"
 
 	MethodApprovalPresent  = "approval.present"
@@ -109,6 +113,10 @@ var methodTable = []MethodSpec{
 	{Name: MethodComputerAct, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodComputerControl, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodComputerCloseSession, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: true},
+	{Name: MethodComputerPreviewStart, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: true},
+	{Name: MethodComputerPreviewFrame, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: true},
+	{Name: MethodComputerPreviewEvent, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: true},
+	{Name: MethodComputerPreviewStop, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodApprovalPresent, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodApprovalCancel, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: true},
 

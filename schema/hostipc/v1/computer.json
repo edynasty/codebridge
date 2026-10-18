@@ -495,6 +495,190 @@
           "type": "string"
         }
       }
+    },
+    "previewStartParams": {
+      "type": "object",
+      "required": [
+        "computer_session_id",
+        "target_id"
+      ],
+      "properties": {
+        "computer_session_id": {
+          "type": "string"
+        },
+        "target_id": {
+          "type": "string"
+        },
+        "control": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "previewStartResult": {
+      "type": "object",
+      "required": [
+        "computer_session_id",
+        "width",
+        "height",
+        "fps",
+        "video_codec",
+        "control"
+      ],
+      "properties": {
+        "computer_session_id": {
+          "type": "string"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "fps": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        },
+        "video_codec": {
+          "type": "string",
+          "const": "H264"
+        },
+        "control": {
+          "type": "boolean"
+        },
+        "display_id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "previewFrameParams": {
+      "type": "object",
+      "required": [
+        "computer_session_id"
+      ],
+      "properties": {
+        "computer_session_id": {
+          "type": "string"
+        },
+        "wait_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        }
+      },
+      "additionalProperties": false
+    },
+    "previewFrameResult": {
+      "type": "object",
+      "required": [
+        "computer_session_id"
+      ],
+      "properties": {
+        "computer_session_id": {
+          "type": "string"
+        },
+        "sample": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "key_frame": {
+          "type": "boolean"
+        },
+        "timestamp_us": {
+          "type": "integer"
+        },
+        "attachment_id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "previewEventParams": {
+      "type": "object",
+      "required": [
+        "computer_session_id",
+        "op"
+      ],
+      "properties": {
+        "computer_session_id": {
+          "type": "string"
+        },
+        "op": {
+          "type": "string",
+          "enum": [
+            "pause",
+            "takeover",
+            "resume_agent",
+            "stop",
+            "link_lost",
+            "input"
+          ]
+        },
+        "action": {
+          "$ref": "#/$defs/action"
+        }
+      },
+      "additionalProperties": false
+    },
+    "previewEventResult": {
+      "type": "object",
+      "required": [
+        "computer_session_id",
+        "accepted"
+      ],
+      "properties": {
+        "computer_session_id": {
+          "type": "string"
+        },
+        "accepted": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "controller": {
+          "type": "string"
+        },
+        "controller_channel": {
+          "type": "string"
+        },
+        "controller_epoch": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    },
+    "previewStopParams": {
+      "type": "object",
+      "required": [
+        "computer_session_id"
+      ],
+      "properties": {
+        "computer_session_id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "previewStopResult": {
+      "type": "object",
+      "required": [
+        "computer_session_id",
+        "stopped"
+      ],
+      "properties": {
+        "computer_session_id": {
+          "type": "string"
+        },
+        "stopped": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

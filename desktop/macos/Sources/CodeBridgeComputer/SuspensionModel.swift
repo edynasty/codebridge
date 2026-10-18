@@ -34,6 +34,8 @@ public enum SuspensionReason: String, Codable, Equatable, Sendable {
     case emergencyStop
     case localInputPreemption
     case permissionRevoked
+    case remotePause
+    case remoteLinkLoss
     case unknown
 
     /// Human-originated transitions put the session on human hold (architecture §11.4).
@@ -338,5 +340,43 @@ public final class ComputerSuspensionModel {
     private func discardQueue() {
         discardedActionCount += queuedActions.count
         queuedActions.removeAll()
+    }
+}
+
+/// Remote human takeover (Phase 2 preview control): the controller becomes
+/// `human` (channel remote). The epoch advances so every agent frame and
+/// authorization is invalidated, queued actions are discarded, and the human
+/// hold is lifted because a human controller is present and may act (and may
+/// later resume the agent). Only the preview control path may set
+/// controller = human; the model path never does.
+extension ComputerSuspensionModel {
+    @discardableResult
+    public func takeoverByRemoteHuman() -> ControllerTransition {
+        let previous = controller
+        let invalidated = lastFrameID
+        let discarded = queuedActions.count
+        discardedActionCount += discarded
+        queuedActions.removeAll()
+        frames.removeAll()
+        lastFrameID = nil
+        controller = .human
+        controllerEpoch += 1
+        humanHold = false
+        if !isTerminal {
+            state = .active
+        }
+        let transition = ControllerTransition(
+            reason: .remotePause,
+            previousController: previous,
+            controller: controller,
+            controllerEpoch: controllerEpoch,
+            discardedActions: discarded,
+            geometryGeneration: geometryGeneration,
+            invalidatedFrameID: invalidated,
+            requiresHumanResume: humanHold,
+            state: state
+        )
+        transitions.append(transition)
+        return transition
     }
 }

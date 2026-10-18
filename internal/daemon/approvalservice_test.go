@@ -652,8 +652,12 @@ func TestApprovalWidgetDiscovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(listedResources.Resources) != 1 || listedResources.Resources[0].URI != approvalWidgetURI {
-		t.Fatal("discovery must advertise only the current canonical renderer")
+	uris := map[string]bool{}
+	for _, resource := range listedResources.Resources {
+		uris[resource.URI] = true
+	}
+	if !uris[approvalWidgetURI] || !uris[previewWidgetURI] || len(listedResources.Resources) != 2 {
+		t.Fatalf("discovery must advertise the approval renderer and the live-desktop preview resource, got %v", uris)
 	}
 	// A host may retain a released descriptor after the daemon is upgraded.
 	// Each exact old address must load the safety-fixed current renderer while

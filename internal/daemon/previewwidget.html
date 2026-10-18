@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CodeBridge Live Desktop</title>
+<style>
+  :root { color-scheme: light dark; font-family: -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif; }
+  body { margin: 0; padding: 10px; font-size: 13px; }
+  header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+  h1 { font-size: 14px; margin: 0; font-weight: 600; }
+  #meta { color: var(--secondary-label, #888); font-variant-numeric: tabular-nums; }
+  video { width: 100%; max-height: 55vh; background: #000; border-radius: 6px; display: block; }
+  #overlay { text-align: center; padding: 26px 8px; color: var(--secondary-label, #888); }
+  #state { margin: 6px 0; font-variant-numeric: tabular-nums; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  button { font: inherit; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--separator, #ccc); background: var(--background, #f5f5f5); color: var(--label, #111); }
+  button:disabled { opacity: 0.4; }
+  button.danger { border-color: #c0392b; color: #c0392b; }
+  #err { color: #c0392b; min-height: 16px; margin-top: 4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Live Desktop</h1>
+  <span id="meta"></span>
+</header>
+<video id="video" autoplay playsinline muted></video>
+<div id="overlay">…</div>
+<div id="state"></div>
+<div id="err"></div>
+<div class="row">
+  <button id="pause" disabled></button>
+  <button id="takeover" disabled></button>
+  <button id="resume" disabled></button>
+  <button id="stop" class="danger" disabled></button>
+</div>
+<script>
+(() => {
+  const zh = (navigator.language || 'en').toLowerCase().startsWith('zh');
+  const T = zh ? {
+    title: '实时桌面', connecting: '正在连接…', latency: '延迟', none: '无控制者',
+    agent: 'Agent 控制中', human: '你正在控制', viewonly: '仅观看',
+    pause: '暂停 Agent', takeover: '接管控制', resume: '恢复 Agent', stop: '停止',
+    waitMeta: '等待窗口元数据…', failed: '连接失败', frames: '帧',
+  } : {
+    title: 'Live Desktop', connecting: 'Connecting…', latency: 'latency', none: 'No controller',
+    agent: 'Agent has control', human: 'You have control', viewonly: 'View only',
+    pause: 'Pause agent', takeover: 'Take over', resume: 'Resume agent', stop: 'Stop',
+    waitMeta: 'waiting for widget metadata…', failed: 'connection failed', frames: 'frames',
+  };
+  document.getElementById('title').textContent = T.title;
+  const overlay = document.getElementById('overlay');
+  const stateEl = document.getElementById('state');
+  const errEl = document.getElementById('err');
+  const metaEl = document.getElementById('meta');
+  const video = document.getElementById('video');
+  for (const [id, label] of [['pause', T.pause], ['takeover', T.takeover], ['resume', T.resume], ['stop', T.stop]]) {
+    document.getElementById(id).textContent = label;
+  }
+  overlay.textContent = T.connecting;
+
+  // Window globals delivered by the host bridge for the preview_view result.
+  const envelope = window.openai && window.openai.toolResponseMetadata;
+  const meta = (envelope && (envelope.mcp_tool_result && envelope.mcp_tool_result._meta
+    || envelope.call_tool_result && envelope.call_tool_result._meta || envelope._meta)) || {};
+  const output = (window.openai && window.openai.toolOutput) || {};
+  const capability = meta.preview_capability || '';
+  const control = meta.preview_control === true;
+  const nonce = String(Date.now() + Math.random()).slice(0, 24);
+  let controller = '', controllerEpoch = 0;
+  let frames = 0, lastLatency = null;
+  let dc = null, pc = null;
+
+  function renderState() {
+    const ctrl = controller === 'human' ? T.human : controller === 'agent' ? T.agent : controller ? controller : T.none;
+    const stats = `${frames} ${T.frames}` + (lastLatency != null ? ` · ${Math.round(lastLatency * 1000)} ms ${T.latency}` : '');
+    stateEl.textContent = `${ctrl} · ${stats}`;
+  }
+
+  function setButtons() {
+    document.getElementById('pause').disabled = !dc || dc.readyState !== 'open' || controller !== 'agent';
+    document.getElementById('takeover').disabled = !control || !dc || dc.readyState !== 'open' || controller === 'human';
+    document.getElementById('resume').disabled = !control || !dc || dc.readyState !== 'open' || controller !== 'human';
+    document.getElementById('stop').disabled = !dc || dc.readyState !== 'open';
+  }
+
+  function failed(detail) {
+    overlay.textContent = T.failed;
+    errEl.textContent = detail || '';
+    for (const id of ['pause', 'takeover', 'resume', 'stop']) document.getElementById(id).disabled = true;
+  }
+
+  async function callTool(name, args) {
+    if (window.openai && typeof window.openai.callTool === 'function') {
+      return window.openai.callTool(name, args);
+    }
+    throw new Error('no host bridge');
+  }
+
+  async function connect() {
+    if (!capability) { failed(T.waitMeta); return; }
+    metaEl.textContent = `${meta.width || ''}×${meta.height || ''} ${meta.video_codec || ''}`;
+    pc = new RTCPeerConnection({ iceServers: (meta.ice_servers || []) });
+    pc.addTransceiver('video', { direction: 'recvonly' });
+    pc.ontrack = (event) => {
+      if (video.srcObject !== event.streams[0]) video.srcObject = event.streams[0];
+      overlay.style.display = 'none';
+    };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') failed(pc.connectionState);
+    };
+    dc = pc.createDataChannel('control');
+    dc.onopen = setButtons;
+    dc.onmessage = (event) => {
+      try {
+        const reply = JSON.parse(event.data);
+        if (typeof reply.accepted === 'boolean') {
+          controller = reply.controller || '';
+          controllerEpoch = reply.controller_epoch || 0;
+          if (!reply.accepted && reply.reason) errEl.textContent = reply.reason;
+          renderState(); setButtons();
+        }
+      } catch (_) { /* non-JSON replies are ignored */ }
+    };
+    // Input forwarding while the remote human holds control.
+    video.addEventListener('pointerdown', (event) => {
+      if (controller !== 'human' || !dc || dc.readyState !== 'open') return;
+      const rect = video.getBoundingClientRect();
+      const x = ((event.clientX - rect.left) / rect.width) * (meta.width || rect.width);
+      const y = ((event.clientY - rect.top) / rect.height) * (meta.height || rect.height);
+      dc.send(JSON.stringify({ op: 'input', action: { kind: 'move', x, y } }));
+    });
+    // Latency via getStats.
+    setInterval(async () => {
+      if (!pc) return;
+      const stats = await pc.getStats();
+      stats.forEach((s) => {
+        if (s.type === 'candidate-pair' && s.state === 'succeeded' && typeof s.currentRoundTripTime === 'number') {
+          lastLatency = s.currentRoundTripTime;
+        }
+        if (s.type === 'inbound-rtp' && s.kind === 'video' && typeof s.framesDecoded === 'number') {
+          frames = s.framesDecoded;
+        }
+      });
+      renderState();
+    }, 1000);
+
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    await new Promise((resolve) => {
+      if (pc.iceGatheringState === 'complete') resolve();
+      const check = () => { if (pc.iceGatheringState === 'complete') { pc.removeEventListener('icegatheringstatechange', check); resolve(); } };
+      pc.addEventListener('icegatheringstatechange', check);
+      setTimeout(resolve, 15000);
+    });
+    try {
+      await callTool('preview_signal', { capability, nonce, sdp: pc.localDescription.sdp });
+      // The answer is delivered only in the tool-result _meta, not content.
+      const fresh = (window.openai && window.openai.toolResponseMetadata) || {};
+      const freshMeta = (fresh.mcp_tool_result && fresh.mcp_tool_result._meta) || (fresh.call_tool_result && fresh.call_tool_result._meta) || fresh._meta || {};
+      if (!freshMeta.preview_answer) throw new Error('missing answer metadata');
+      await pc.setRemoteDescription({ type: 'answer', sdp: freshMeta.preview_answer });
+    } catch (e) {
+      failed(e && e.message);
+    }
+  }
+
+  function send(op) {
+    if (dc && dc.readyState === 'open') dc.send(JSON.stringify({ op }));
+  }
+  document.getElementById('pause').onclick = () => send('pause');
+  document.getElementById('takeover').onclick = () => send('takeover');
+  document.getElementById('resume').onclick = () => send('resume_agent');
+  document.getElementById('stop').onclick = () => send('stop');
+  renderState();
+  connect();
+})();
+</script>
+</body>
+</html>

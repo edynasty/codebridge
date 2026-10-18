@@ -42,8 +42,10 @@ func TestContinueTerminalDuringWaitFailsClosed(t *testing.T) {
 		reason string
 	}{
 		{
-			name:   "human_deny",
-			arrive: func(d *Daemon, _ Store, req ApprovalRequest) { _, _ = d.approvals.decideLocal(req.ApprovalID, "deny", scopeOnce) },
+			name: "human_deny",
+			arrive: func(d *Daemon, _ Store, req ApprovalRequest) {
+				_, _ = d.approvals.decideLocal(req.ApprovalID, "deny", scopeOnce)
+			},
 			reason: "approval_denied",
 		},
 		{

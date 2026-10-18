@@ -2,7 +2,9 @@ package daemon
 
 import (
 	"context"
+	_ "embed"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -162,6 +164,7 @@ func (d *Daemon) registerComputerTools(s *mcp.Server, class CallerClass) {
 	d.registerComputerAction(s, class)
 	d.registerComputerStatus(s, class)
 	d.registerComputerStop(s, class)
+	d.registerPreviewTools(s, class)
 }
 
 // toolErrorResult renders a broker refusal as a model-visible error result:
@@ -425,5 +428,114 @@ func (d *Daemon) registerComputerStop(s *mcp.Server, class CallerClass) {
 			FreshObservationRequired: true,
 		}
 		return nil, out, nil
+	})
+}
+
+// previewWidgetURI is the cache key for the live-desktop widget descriptor.
+const previewWidgetURI = "ui://codebridge/live-desktop-v1.html"
+
+//go:embed previewwidget.html
+var previewWidgetHTML string
+
+type previewViewInput struct {
+	ComputerSessionID string `json:"computer_session_id"`
+	Control           bool   `json:"control,omitempty"`
+}
+
+func (d *Daemon) registerPreviewTools(s *mcp.Server, class CallerClass) {
+	if computerBrokerStore(d.cfg.Store) == nil || d.preview == nil {
+		return
+	}
+	// Widget resource: CSP domains stay empty; the bridge is the only channel.
+	s.AddResource(&mcp.Resource{
+		URI:      previewWidgetURI,
+		Name:     "CodeBridge live desktop",
+		MIMEType: "text/html;profile=mcp-app",
+	}, func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+		return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{
+			URI:      previewWidgetURI,
+			MIMEType: "text/html;profile=mcp-app",
+			Text:     previewWidgetHTML,
+			Meta: mcp.Meta{"ui": map[string]any{
+				"csp":           map[string]any{"connectDomains": []string{}, "resourceDomains": []string{}},
+				"prefersBorder": true,
+			}},
+		}}}, nil
+	})
+	viewMeta := mcp.Meta{}
+	if class == CallerRemoteAI {
+		viewMeta = mcp.Meta{
+			"ui":                    map[string]any{"visibility": []string{"model", "app"}, "resourceUri": previewWidgetURI},
+			"openai/outputTemplate": previewWidgetURI,
+		}
+	}
+	mcp.AddTool(s, &mcp.Tool{
+		Name: "preview_view",
+		Description: "Open the live desktop preview widget for a ComputerSession: real-time H.264 video of the " +
+			"session display plus, with control, remote Pause / Take over / Resume agent / Stop. Requires the same durable " +
+			"desktop delegation as observe; the capability is delivered only in result _meta.",
+		Meta:        viewMeta,
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(false)},
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in previewViewInput) (*mcp.CallToolResult, previewBootstrapOutput, error) {
+		widgetID, _ := req.Params.GetMeta()["openai/widgetSessionId"].(string)
+		_ = widgetID
+		out, capability, err := d.preview.startPreview(ctx, class, strings.TrimSpace(in.ComputerSessionID), in.Control)
+		var cerr *computerError
+		if errors.As(err, &cerr) {
+			return toolErrorResult[previewBootstrapOutput](cerr)
+		}
+		if err != nil {
+			return toolErrorResult[previewBootstrapOutput](computerErr("unavailable", "preview_start_failed", err.Error()))
+		}
+		result := &mcp.CallToolResult{Meta: mcp.Meta{
+			"preview_capability": capability,
+			"preview_control":    in.Control,
+			"width":              out.Stream.Width,
+			"height":             out.Stream.Height,
+			"fps":                out.Stream.FPS,
+			"video_codec":        out.Stream.VideoCodec,
+			"ice_servers":        []map[string]any{},
+		}}
+		return result, out, nil
+	})
+	appOnly := mcp.Meta{
+		"ui":                      map[string]any{"visibility": []string{"app"}},
+		"openai/widgetAccessible": true,
+	}
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "preview_signal",
+		Description: "UI-only: exchange the widget WebRTC offer for the Mac answer (complete ICE in SDP). The answer returns only in result _meta.",
+		Meta:        appOnly,
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(false)},
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in previewSignalInput) (*mcp.CallToolResult, struct{}, error) {
+		widgetID, _ := req.Params.GetMeta()["openai/widgetSessionId"].(string)
+		answer, _, err := d.preview.signalPreview(ctx, in, widgetID)
+		if err != nil {
+			return nil, struct{}{}, fmt.Errorf("preview signal: %s", err.Error())
+		}
+		return &mcp.CallToolResult{Meta: mcp.Meta{"preview_answer": answer}}, struct{}{}, nil
+	})
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "preview_status",
+		Description: "UI-only: sanitized live preview state (connection, ICE, frames, fps). Never returns SDP, addresses or capability secrets.",
+		Meta:        appOnly,
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)},
+	}, func(_ context.Context, _ *mcp.CallToolRequest, in previewAuthInput) (*mcp.CallToolResult, previewStatusOutput, error) {
+		out, err := d.preview.status(in)
+		if err != nil {
+			return nil, previewStatusOutput{}, fmt.Errorf("preview status: %s", err.Error())
+		}
+		return nil, out, nil
+	})
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "preview_stop",
+		Description: "UI-only: close the live preview session and stop the Mac-side stream.",
+		Meta:        appOnly,
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), OpenWorldHint: new(false)},
+	}, func(_ context.Context, _ *mcp.CallToolRequest, in previewAuthInput) (*mcp.CallToolResult, previewStatusOutput, error) {
+		if _, err := d.preview.stop(in); err != nil {
+			return nil, previewStatusOutput{}, fmt.Errorf("preview stop: %s", err.Error())
+		}
+		return nil, previewStatusOutput{}, nil
 	})
 }

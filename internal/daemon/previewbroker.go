@@ -1,0 +1,567 @@
+package daemon
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/edynasty/codebridge/internal/hostipc"
+	"github.com/pion/webrtc/v4"
+	"github.com/pion/webrtc/v4/pkg/media"
+)
+
+// Live preview broker (architecture §12, roadmap Phase 2).
+//
+// The daemon owns the WebRTC TRANSPORT only (pion peer, signaling exchange
+// through UI-only MCP tools); the App owns capture, VideoToolbox encoding and
+// the arbiter. Encoded samples are pulled from the App through the existing
+// Host IPC request+attachment path; remote-human control and input events
+// arrive on the preview data channel and are forwarded into the App arbiter
+// as computer.preview_event. The daemon never captures pixels, never injects
+// input and never widens policy: preview admission requires a durable
+// ComputerSession plus the same native Computer trust as observe/input, and
+// the capability is delivered only in tool-result _meta.
+//
+// Invariants (roadmap exit):
+//   - human and agent never inject concurrently: remote input is admitted
+//     only while the arbiter holds controller = human(remote);
+//   - losing the remote link sets controller = none, never agent;
+//   - preview failure never changes ComputerSession model control.
+
+const previewCapabilityPrefix = "pv_"
+const previewCapabilityTTL = 10 * time.Minute
+const previewSessionTTL = 30 * time.Minute
+const previewMaxSessions = 4
+const previewSDPBound = 64 << 10
+const previewGatherTimeout = 15 * time.Second
+const previewFramePollMS = 200
+
+func rerrSafe(e *computerError) string {
+	if e == nil {
+		return ""
+	}
+	return e.Reason
+}
+
+type previewSession struct {
+	id         string // capability id
+	cmp        string
+	caller     CallerClass
+	control    bool
+	capHash    [32]byte
+	nonce      string
+	widgetID   string
+	expires    time.Time
+	used       bool
+	linked     bool
+	mu         sync.Mutex
+	pc         *webrtc.PeerConnection
+	track      *webrtc.TrackLocalStaticSample
+	channel    *webrtc.DataChannel
+	pumpCancel context.CancelFunc
+	frames     int64
+	bytes      int64
+	fps        float64
+	iceState   string
+	connState  string
+	stopped    bool
+}
+
+type previewBroker struct {
+	d        *Daemon
+	mu       sync.Mutex
+	sessions map[string]*previewSession
+}
+
+func newPreviewBroker(d *Daemon) *previewBroker {
+	return &previewBroker{d: d, sessions: map[string]*previewSession{}}
+}
+
+type previewBootstrapOutput struct {
+	ComputerSessionID string `json:"computer_session_id"`
+	View              bool   `json:"view"`
+	Control           bool   `json:"control"`
+	Stream            struct {
+		Width      int    `json:"width"`
+		Height     int    `json:"height"`
+		FPS        int    `json:"fps"`
+		VideoCodec string `json:"video_codec"`
+		DisplayID  string `json:"display_id,omitempty"`
+	} `json:"stream"`
+	ExpiresAt string `json:"expires_at"`
+}
+
+func previewError(category, reason, detail string) *computerError {
+	return computerErr(category, reason, detail)
+}
+
+// mintPreviewCapability hashes the raw secret; the raw value is returned to
+// the widget only through tool-result _meta and never stored.
+func mintPreviewCapability() (raw string, id string, hash [32]byte, err error) {
+	var buf [32]byte
+	if _, err = rand.Read(buf[:]); err != nil {
+		return "", "", hash, err
+	}
+	raw = hex.EncodeToString(buf[:])
+	id = previewCapabilityPrefix + hex.EncodeToString(buf[:8])
+	hash = sha256.Sum256([]byte(raw))
+	return raw, id, hash, nil
+}
+
+// startPreview is the preview_view entry: durable ownership + native trust +
+// engine preview_start, then a bounded capability minted into _meta.
+func (b *previewBroker) startPreview(ctx context.Context, class CallerClass, computerSessionID string, control bool) (previewBootstrapOutput, string, error) {
+	if strings.TrimSpace(computerSessionID) == "" {
+		return previewBootstrapOutput{}, "", previewError("invalid_state", "invalid_params", "computer_session_id is required")
+	}
+	record, cerr := b.d.statusComputer(class, computerSessionID)
+	if cerr != nil {
+		return previewBootstrapOutput{}, "", cerr
+	}
+	if record.State == "closed" || record.State == "failed" {
+		return previewBootstrapOutput{}, "", previewError("invalid_state", "session_terminal", "session is "+record.State)
+	}
+	display := strings.TrimPrefix(record.Target, "display:")
+	verb := verbComputerObserve
+	if control {
+		verb = verbComputerInput
+	}
+	_, release, authErr := b.d.computerAuthorization(class, record.SessionID, verb, display)
+	if authErr != nil {
+		return previewBootstrapOutput{}, "", authErr
+	}
+	defer release()
+	conn := b.d.engineConn()
+	if conn == nil {
+		return previewBootstrapOutput{}, "", previewError("unavailable", "engine_unavailable", "no engine connection")
+	}
+	if control && !record.CanInput {
+		return previewBootstrapOutput{}, "", previewError("permission_denied", "native_computer_scope_denied", "the computer session is observe-only")
+	}
+	var startResult hostipc.ComputerPreviewStartResult
+	if rerr := b.d.engineRequest(ctx, conn, hostipc.MethodComputerPreviewStart, hostipc.ComputerPreviewStartParams{
+		ComputerSessionID: computerSessionID,
+		TargetID:          display,
+		Control:           control,
+	}, &startResult); rerr != nil {
+		return previewBootstrapOutput{}, "", rerr
+	}
+	raw, id, hash, err := mintPreviewCapability()
+	if err != nil {
+		return previewBootstrapOutput{}, "", previewError("unavailable", "capability_mint_failed", err.Error())
+	}
+	session := &previewSession{
+		id: id, cmp: computerSessionID, caller: class, control: control,
+		capHash: hash, expires: time.Now().Add(previewCapabilityTTL),
+	}
+	b.mu.Lock()
+	if len(b.sessions) >= previewMaxSessions {
+		b.mu.Unlock()
+		return previewBootstrapOutput{}, "", previewError("invalid_state", "preview_capacity", "too many live preview sessions")
+	}
+	b.sessions[id] = session
+	b.mu.Unlock()
+	out := previewBootstrapOutput{
+		ComputerSessionID: computerSessionID,
+		View:              true,
+		Control:           control,
+		ExpiresAt:         session.expires.UTC().Format(time.RFC3339),
+	}
+	out.Stream.Width = startResult.Width
+	out.Stream.Height = startResult.Height
+	out.Stream.FPS = startResult.FPS
+	out.Stream.VideoCodec = startResult.VideoCodec
+	out.Stream.DisplayID = startResult.DisplayID
+	return out, raw, nil
+}
+
+type previewSignalInput struct {
+	Capability string `json:"capability"`
+	SDP        string `json:"sdp"`
+	Nonce      string `json:"nonce"`
+}
+
+func (b *previewBroker) authorize(raw string, nonce string, bind bool) (*previewSession, error) {
+	if raw == "" || len(raw) > 256 || nonce == "" || len(nonce) > 256 {
+		return nil, errors.New("preview_capability_invalid")
+	}
+	hash := sha256.Sum256([]byte(raw))
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var session *previewSession
+	for _, s := range b.sessions {
+		if s.capHash == hash {
+			session = s
+			break
+		}
+	}
+	if session == nil {
+		return nil, errors.New("preview_capability_invalid")
+	}
+	if time.Now().After(session.expires) {
+		delete(b.sessions, session.id)
+		return nil, errors.New("preview_capability_expired")
+	}
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	if bind && session.nonce == "" {
+		session.nonce = nonce
+	} else if session.nonce != "" && session.nonce != nonce {
+		return nil, errors.New("preview_nonce_mismatch")
+	}
+	if session.stopped {
+		return nil, errors.New("preview_session_closed")
+	}
+	return session, nil
+}
+
+// signalPreview is the preview_signal exchange: one offer, complete ICE, the
+// answer returns only in _meta.
+func (b *previewBroker) signalPreview(ctx context.Context, in previewSignalInput, widgetID string) (string, string, error) {
+	if len(in.SDP) == 0 || len(in.SDP) > previewSDPBound {
+		return "", "", previewError("invalid_state", "offer_bounds", "SDP length rejected")
+	}
+	session, err := b.authorize(in.Capability, in.Nonce, true)
+	if err != nil {
+		return "", "", previewError("permission_denied", err.Error(), "preview capability was refused")
+	}
+	session.mu.Lock()
+	if session.used {
+		session.mu.Unlock()
+		return "", "", previewError("invalid_state", "offer_replay", "one offer per capability")
+	}
+	session.used = true
+	session.widgetID = widgetID
+	session.mu.Unlock()
+
+	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		b.close(session.id, false)
+		return "", "", previewError("unavailable", "peer_init", "peer initialization failed")
+	}
+	videoTrack, err := webrtc.NewTrackLocalStaticSample(
+		webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264, ClockRate: 90000},
+		"video", "codebridge",
+	)
+	if err != nil {
+		_ = pc.Close()
+		b.close(session.id, false)
+		return "", "", previewError("unavailable", "track_init", "video track failed")
+	}
+	if _, rtpErr := pc.AddTrack(videoTrack); rtpErr != nil {
+		_ = pc.Close()
+		b.close(session.id, false)
+		return "", "", previewError("unavailable", "track_add", "video track add failed")
+	}
+	session.mu.Lock()
+	session.pc = pc
+	session.track = videoTrack
+	session.mu.Unlock()
+	// The WIDGET creates the "control" channel (it is the offerer); we
+	// receive it with OnDataChannel. Creating our own would negotiate a
+	// second stream whose messages nobody reads.
+	pc.OnDataChannel(func(channel *webrtc.DataChannel) {
+		if channel.Label() != "control" {
+			_ = channel.Close()
+			return
+		}
+		session.mu.Lock()
+		if session.channel == nil {
+			session.channel = channel
+		}
+		session.mu.Unlock()
+		b.routeControlChannel(session, channel)
+	})
+
+	pc.OnICEConnectionStateChange(func(state webrtc.ICEConnectionState) {
+		session.mu.Lock()
+		session.iceState = state.String()
+		session.mu.Unlock()
+	})
+	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
+		session.mu.Lock()
+		session.connState = state.String()
+		release := state == webrtc.PeerConnectionStateFailed || state == webrtc.PeerConnectionStateDisconnected || state == webrtc.PeerConnectionStateClosed
+		session.mu.Unlock()
+		if release {
+			b.linkLost(session)
+		}
+	})
+	if err = pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: in.SDP}); err != nil {
+		b.close(session.id, true)
+		return "", "", previewError("invalid_state", "offer_rejected", "the engine refused the offer")
+	}
+	answer, err := pc.CreateAnswer(nil)
+	if err != nil {
+		b.close(session.id, true)
+		return "", "", previewError("unavailable", "answer_failed", "answer creation failed")
+	}
+	gathered := webrtc.GatheringCompletePromise(pc)
+	if err = pc.SetLocalDescription(answer); err != nil {
+		b.close(session.id, true)
+		return "", "", previewError("unavailable", "local_description", "local description failed")
+	}
+	select {
+	case <-gathered:
+	case <-ctx.Done():
+		b.close(session.id, true)
+		return "", "", previewError("unavailable", "gather_timeout", "ICE gathering timed out")
+	case <-time.After(previewGatherTimeout):
+		b.close(session.id, true)
+		return "", "", previewError("unavailable", "gather_timeout", "ICE gathering timed out")
+	}
+	local := pc.LocalDescription()
+	if local == nil || len(local.SDP) > previewSDPBound {
+		b.close(session.id, true)
+		return "", "", previewError("unavailable", "answer_bounds", "answer rejected")
+	}
+	session.mu.Lock()
+	session.linked = true
+	session.mu.Unlock()
+	b.d.log.Info("preview signal accepted", "computer_session_id", session.cmp, "control", session.control)
+	b.startFramePump(session)
+	return local.SDP, session.id, nil
+}
+
+// routeControlChannel maps data-channel messages onto engine arbiter events
+// and returns the sanitized outcome to the widget.
+func (b *previewBroker) routeControlChannel(session *previewSession, channel *webrtc.DataChannel) {
+	channel.OnMessage(func(msg webrtc.DataChannelMessage) {
+		if !msg.IsString {
+			return
+		}
+		b.forwardControlEvent(session, string(msg.Data), channel)
+	})
+}
+
+type previewControlMessage struct {
+	Op     string                  `json:"op"`
+	Action *hostipc.ComputerAction `json:"action,omitempty"`
+}
+
+func (b *previewBroker) forwardControlEvent(session *previewSession, raw string, channel *webrtc.DataChannel) {
+	var in previewControlMessage
+	if err := json.Unmarshal([]byte(raw), &in); err != nil || in.Op == "" {
+		_ = channel.SendText(`{"accepted":false,"reason":"invalid_params"}`)
+		return
+	}
+	conn := b.d.engineConn()
+	if conn == nil {
+		_ = channel.SendText(`{"accepted":false,"reason":"engine_unavailable"}`)
+		return
+	}
+	switch in.Op {
+	case "pause", "takeover", "resume_agent", "stop", "input", "link_lost":
+	default:
+		_ = channel.SendText(`{"accepted":false,"reason":"invalid_params"}`)
+		return
+	}
+	if (in.Op == "takeover" || in.Op == "resume_agent" || in.Op == "input" || in.Op == "stop") && !session.control {
+		_ = channel.SendText(`{"accepted":false,"reason":"preview_view_only"}`)
+		return
+	}
+	if in.Op == "input" && in.Action != nil && !computerActionKindAllowed(in.Action.Kind) {
+		_ = channel.SendText(`{"accepted":false,"reason":"unsupported_action_kind"}`)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), computerRequestTimeout)
+	defer cancel()
+	var result hostipc.ComputerPreviewEventResult
+	if rerr := b.d.engineRequest(ctx, conn, hostipc.MethodComputerPreviewEvent, hostipc.ComputerPreviewEventParams{
+		ComputerSessionID: session.cmp,
+		Op:                in.Op,
+		Action:            in.Action,
+	}, &result); rerr != nil {
+		_ = channel.SendText(fmt.Sprintf(`{"accepted":false,"reason":%q}`, rerr.Reason))
+		return
+	}
+	payload := fmt.Sprintf(`{"accepted":%v,"reason":%q,"controller":%q,"controller_channel":%q,"controller_epoch":%d}`,
+		result.Accepted, result.Reason, result.Controller, result.ControllerChannel, result.ControllerEpoch)
+	_ = channel.SendText(payload)
+	if in.Op == "stop" {
+		b.close(session.id, true)
+	}
+}
+
+// startFramePump pulls encoded samples from the App and feeds the track.
+func (b *previewBroker) startFramePump(session *previewSession) {
+	ctx, cancel := context.WithCancel(context.Background())
+	session.mu.Lock()
+	session.pumpCancel = cancel
+	session.mu.Unlock()
+	go func() {
+		defer cancel()
+		started := time.Now()
+		var lastTimestamp int64
+		for {
+			if ctx.Err() != nil {
+				return
+			}
+			session.mu.Lock()
+			pc, track := session.pc, session.track
+			stopped := session.stopped
+			session.mu.Unlock()
+			if stopped || pc == nil || track == nil || pc.ConnectionState() == webrtc.PeerConnectionStateFailed {
+				return
+			}
+			conn := b.d.engineConn()
+			if conn == nil {
+				return
+			}
+			rctx, rcancel := context.WithTimeout(ctx, computerRequestTimeout)
+			var frame hostipc.ComputerPreviewFrameResult
+			rerr := b.d.engineRequest(rctx, conn, hostipc.MethodComputerPreviewFrame, hostipc.ComputerPreviewFrameParams{
+				ComputerSessionID: session.cmp,
+				WaitMS:            previewFramePollMS,
+			}, &frame)
+			rcancel()
+			if rerr != nil {
+				if ctx.Err() == nil && rctx.Err() == nil {
+					b.d.log.Warn("preview frame pump: engine request failed", "computer_session_id", session.cmp, "reason", rerr.Reason)
+					return
+				}
+				continue
+			}
+			if frame.AttachmentID == "" {
+				continue
+			}
+			attachment := conn.LatestAttachment()
+			if attachment == nil || attachment.ID != frame.AttachmentID {
+				continue
+			}
+			sample := attachment.Data
+			duration := 33 * time.Millisecond
+			if frame.TimestampUS > lastTimestamp {
+				if d := time.Microsecond * time.Duration(frame.TimestampUS-lastTimestamp); d > 0 && d <= time.Second {
+					duration = d
+				}
+			}
+			lastTimestamp = frame.TimestampUS
+			if err := track.WriteSample(media.Sample{Data: sample, Duration: duration}); err != nil {
+				b.d.log.Warn("preview frame pump: write sample failed", "computer_session_id", session.cmp, "error", err.Error())
+				return
+			}
+			session.mu.Lock()
+			session.frames++
+			session.bytes += int64(len(sample))
+			elapsed := time.Since(started).Seconds()
+			if elapsed > 0.5 {
+				session.fps = float64(session.frames) / elapsed
+			}
+			session.mu.Unlock()
+		}
+	}()
+}
+
+// linkLost notifies the engine (controller = none, never agent) and closes.
+func (b *previewBroker) linkLost(session *previewSession) {
+	session.mu.Lock()
+	if session.stopped {
+		session.mu.Unlock()
+		return
+	}
+	session.stopped = true
+	cancel := session.pumpCancel
+	session.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if conn := b.d.engineConn(); conn != nil {
+		ctx, cancelCtx := context.WithTimeout(context.Background(), computerRequestTimeout)
+		defer cancelCtx()
+		var result hostipc.ComputerPreviewEventResult
+		_ = b.d.engineRequest(ctx, conn, hostipc.MethodComputerPreviewEvent, hostipc.ComputerPreviewEventParams{
+			ComputerSessionID: session.cmp,
+			Op:                "link_lost",
+		}, &result)
+		_ = b.d.engineRequest(ctx, conn, hostipc.MethodComputerPreviewStop, hostipc.ComputerPreviewStopParams{
+			ComputerSessionID: session.cmp,
+		}, nil)
+	}
+	b.mu.Lock()
+	delete(b.sessions, session.id)
+	b.mu.Unlock()
+	if session.pc != nil {
+		_ = session.pc.Close()
+	}
+}
+
+// close tears the session down and stops the App-side stream.
+func (b *previewBroker) close(id string, notifyEngine bool) {
+	b.mu.Lock()
+	session, ok := b.sessions[id]
+	if ok {
+		delete(b.sessions, id)
+	}
+	b.mu.Unlock()
+	if !ok {
+		return
+	}
+	session.mu.Lock()
+	session.stopped = true
+	cancel := session.pumpCancel
+	pc := session.pc
+	session.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if pc != nil {
+		_ = pc.Close()
+	}
+	if notifyEngine {
+		if conn := b.d.engineConn(); conn != nil {
+			ctx, cancelCtx := context.WithTimeout(context.Background(), computerRequestTimeout)
+			defer cancelCtx()
+			_ = b.d.engineRequest(ctx, conn, hostipc.MethodComputerPreviewStop, hostipc.ComputerPreviewStopParams{
+				ComputerSessionID: session.cmp,
+			}, nil)
+		}
+	}
+}
+
+func (b *previewBroker) stop(in previewAuthInput) (string, error) {
+	session, err := b.authorize(in.Capability, in.Nonce, false)
+	if err != nil {
+		return "", err
+	}
+	b.close(session.id, true)
+	return session.cmp, nil
+}
+
+type previewAuthInput struct {
+	Capability string `json:"capability"`
+	Nonce      string `json:"nonce"`
+}
+
+type previewStatusOutput struct {
+	ComputerSessionID string  `json:"computer_session_id"`
+	Connection        string  `json:"connection,omitempty"`
+	ICE               string  `json:"ice,omitempty"`
+	FramesSent        int64   `json:"frames_sent"`
+	BytesSent         int64   `json:"bytes_sent"`
+	FPS               float64 `json:"fps"`
+}
+
+func (b *previewBroker) status(in previewAuthInput) (previewStatusOutput, error) {
+	session, err := b.authorize(in.Capability, in.Nonce, false)
+	if err != nil {
+		return previewStatusOutput{}, err
+	}
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	return previewStatusOutput{
+		ComputerSessionID: session.cmp,
+		Connection:        session.connState,
+		ICE:               session.iceState,
+		FramesSent:        session.frames,
+		BytesSent:         session.bytes,
+		FPS:               session.fps,
+	}, nil
+}

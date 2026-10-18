@@ -30,6 +30,8 @@ type engineApp struct {
 	frames   map[string]bool
 	refuse   map[string]string // method -> stable refusal reason
 	calls    atomic.Int64      // all daemon -> engine operations, including control
+
+	previewStarted map[string]bool // engine-side preview sessions (M3 tests)
 }
 
 // brokerStorePath seeds a durable store with the parent Session the broker

@@ -1,0 +1,215 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/edynasty/codebridge/internal/hostipc"
+)
+
+// Phase 2 live preview broker tests. A real Host IPC client serves the App's
+// preview methods the way the Swift engine does; the broker's trust gate,
+// capability binding and lifecycle are exercised over the live socket.
+
+// registerPreviewHandlers serves computer.preview_* on the engineApp client.
+func (a *engineApp) registerPreviewHandlers(t *testing.T, control *atomic.Bool) {
+	t.Helper()
+	if a.previewStarted == nil {
+		a.previewStarted = map[string]bool{}
+	}
+	a.client.Handle(hostipc.MethodComputerPreviewStart, func(ctx context.Context, params json.RawMessage) (any, *hostipc.Error) {
+		var p hostipc.ComputerPreviewStartParams
+		if err := hostipc.DecodeParams(params, &p); err != nil {
+			return nil, err
+		}
+		if _, ok := a.sessions[p.ComputerSessionID]; !ok {
+			return nil, hostipc.NewError(-32602, "unknown_session", "no such engine session")
+		}
+		if a.previewStarted[p.ComputerSessionID] {
+			return nil, hostipc.NewError(-32602, "invalid_params", "preview already started")
+		}
+		a.previewStarted[p.ComputerSessionID] = true
+		a.calls.Add(1)
+		return hostipc.ComputerPreviewStartResult{
+			ComputerSessionID: p.ComputerSessionID, Width: 1280, Height: 800, FPS: 12,
+			VideoCodec: "H264", Control: p.Control, DisplayID: "1",
+		}, nil
+	})
+	a.client.Handle(hostipc.MethodComputerPreviewEvent, func(ctx context.Context, params json.RawMessage) (any, *hostipc.Error) {
+		var p hostipc.ComputerPreviewEventParams
+		if err := hostipc.DecodeParams(params, &p); err != nil {
+			return nil, err
+		}
+		a.calls.Add(1)
+		switch p.Op {
+		case "takeover":
+			return hostipc.ComputerPreviewEventResult{ComputerSessionID: p.ComputerSessionID, Accepted: true, Controller: "human", ControllerChannel: "remote", ControllerEpoch: 2}, nil
+		case "pause":
+			return hostipc.ComputerPreviewEventResult{ComputerSessionID: p.ComputerSessionID, Accepted: true, Controller: "none", ControllerChannel: "", ControllerEpoch: 1}, nil
+		case "link_lost":
+			return hostipc.ComputerPreviewEventResult{ComputerSessionID: p.ComputerSessionID, Accepted: true, Controller: "none", ControllerEpoch: 3}, nil
+		default:
+			return hostipc.ComputerPreviewEventResult{ComputerSessionID: p.ComputerSessionID, Accepted: false, Reason: "not_active"}, nil
+		}
+	})
+	a.client.Handle(hostipc.MethodComputerPreviewStop, func(ctx context.Context, params json.RawMessage) (any, *hostipc.Error) {
+		a.calls.Add(1)
+		return hostipc.ComputerPreviewStopResult{ComputerSessionID: "any", Stopped: true}, nil
+	})
+	_ = control
+}
+
+func TestPreviewStartFailsClosedWithoutGrant(t *testing.T) {
+	store, err := OpenRuntimeStore(brokerStorePath(t, "ses_pv_gate"))
+	if err != nil {
+		t.Fatalf("OpenRuntimeStore: %v", err)
+	}
+	d := startDaemon(t, func(cfg *Config) { cfg.Store = store })
+	d.guardAllowForTests = true
+	app := newEngineApp(t, d)
+	app.registerPreviewHandlers(t, &atomic.Bool{})
+
+	if _, _, err := d.preview.startPreview(context.Background(), CallerLocalMCP, "cmp_none", false); err == nil || !strings.Contains(err.Error(), "session_not_owned") {
+		// No durable session: ownership refuses first.
+		t.Fatalf("unknown session must fail closed: %v", err)
+	}
+	// A computer session without a native grant cannot even start (policy
+	// gate), and preview must fail the same way on the same trust.
+	if _, cerr := d.startComputerSession(context.Background(), "local_mcp", "ses_pv_gate", "main", false, nil, "idem-pv-1"); cerr == nil || cerr.Category != "approval_required" {
+		t.Fatalf("start without grant must fail approval_required: %+v", cerr)
+	}
+	if _, gerr := d.createNativeComputerTrust(nativeComputerTrustGrantInput{
+		CallerClass: CallerLocalMCP, CanInput: false, Displays: []string{"main"},
+		ConfirmAccess: true,
+	}); gerr != nil {
+		t.Fatalf("grant: %v", gerr)
+	}
+	result, cerr := d.startComputerSession(context.Background(), "local_mcp", "ses_pv_gate", "main", false, nil, "idem-pv-1")
+	if cerr != nil {
+		t.Fatalf("start with observe-only grant: %v", cerr)
+	}
+	// Control preview over an observe-only grant must be scope-denied.
+	_, capability, err := d.preview.startPreview(context.Background(), CallerLocalMCP, result.ComputerSessionID, true)
+	if err == nil {
+		t.Fatalf("control preview over an observe-only grant must be refused, got capability %q", capability)
+	}
+	if !strings.Contains(err.Error(), "native_computer_scope_denied") {
+		t.Fatalf("unexpected refusal: %+v", err)
+	}
+	// Observe preview under the same grant starts and mints a capability.
+	out, capability, err := d.preview.startPreview(context.Background(), CallerLocalMCP, result.ComputerSessionID, false)
+	if err != nil {
+		t.Fatalf("observe preview: %v", err)
+	}
+	if capability == "" || out.Control {
+		t.Fatalf("bootstrap: %+v cap=%q", out, capability)
+	}
+}
+
+func TestPreviewCapabilityBindingAndLifecycle(t *testing.T) {
+	store, err := OpenRuntimeStore(brokerStorePath(t, "ses_pv_live"))
+	if err != nil {
+		t.Fatalf("OpenRuntimeStore: %v", err)
+	}
+	d := startDaemon(t, func(cfg *Config) { cfg.Store = store })
+	d.guardAllowForTests = true
+	app := newEngineApp(t, d)
+	app.registerPreviewHandlers(t, &atomic.Bool{})
+
+	if _, gerr := d.createNativeComputerTrust(nativeComputerTrustGrantInput{
+		CallerClass: CallerLocalMCP, CanInput: true, Displays: []string{"main"},
+		ConfirmAccess: true, ConfirmInput: true,
+	}); gerr != nil {
+		t.Fatalf("grant: %v", gerr)
+	}
+	if _, cerr := d.startComputerSession(context.Background(), "local_mcp", "ses_pv_live", "main", true, nil, "idem-pv-2"); cerr != nil {
+		t.Fatalf("start: %v", cerr)
+	}
+	result, cerr := d.startComputerSession(context.Background(), "local_mcp", "ses_pv_live", "main", true, nil, "idem-pv-2")
+	if cerr != nil {
+		t.Fatalf("start: %v", cerr)
+	}
+	cmp := result.ComputerSessionID
+
+	out, capability, err := d.preview.startPreview(context.Background(), CallerLocalMCP, cmp, true)
+	if err != nil {
+		t.Fatalf("startPreview: %v", err)
+	}
+	if capability == "" || out.Stream.VideoCodec != "H264" || !out.Control {
+		t.Fatalf("bootstrap: %+v cap=%q", out, capability)
+	}
+
+	// A second preview on the same session fails: one stream per session.
+	if _, _, err := d.preview.startPreview(context.Background(), CallerLocalMCP, cmp, true); err == nil {
+		t.Fatal("second preview_start on the same engine session must be refused by the engine")
+	}
+
+	// Wrong capability is refused.
+	if _, err := d.preview.authorize("not-the-capability", "nonce-a", true); err == nil {
+		t.Fatal("wrong capability must be refused")
+	}
+	// First use binds the nonce.
+	if _, err := d.preview.authorize(capability, "nonce-a", true); err != nil {
+		t.Fatalf("authorize: %v", err)
+	}
+	// A different nonce on the same capability is refused.
+	if _, err := d.preview.authorize(capability, "nonce-b", true); err == nil {
+		t.Fatal("nonce mismatch must be refused")
+	}
+
+	// stop closes the session; further authorization is refused.
+	if _, err := d.preview.stop(previewAuthInput{Capability: capability, Nonce: "nonce-a"}); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	if _, err := d.preview.authorize(capability, "nonce-a", true); err == nil {
+		t.Fatal("closed session must refuse authorization")
+	}
+}
+
+func TestPreviewExpirySweepsStaleSessions(t *testing.T) {
+	store, err := OpenRuntimeStore(brokerStorePath(t, "ses_pv_exp"))
+	if err != nil {
+		t.Fatalf("OpenRuntimeStore: %v", err)
+	}
+	d := startDaemon(t, func(cfg *Config) { cfg.Store = store })
+	d.guardAllowForTests = true
+	app := newEngineApp(t, d)
+	app.registerPreviewHandlers(t, &atomic.Bool{})
+
+	if _, gerr := d.createNativeComputerTrust(nativeComputerTrustGrantInput{
+		CallerClass: CallerLocalMCP, CanInput: true, Displays: []string{"main"},
+		ConfirmAccess: true, ConfirmInput: true,
+	}); gerr != nil {
+		t.Fatalf("grant: %v", gerr)
+	}
+	if _, cerr := d.startComputerSession(context.Background(), "local_mcp", "ses_pv_exp", "main", true, nil, "idem-pv-3"); cerr != nil {
+		t.Fatalf("start: %v", cerr)
+	}
+	result, cerr := d.startComputerSession(context.Background(), "local_mcp", "ses_pv_exp", "main", true, nil, "idem-pv-3")
+	if cerr != nil {
+		t.Fatalf("start: %v", cerr)
+	}
+	_, capability, err := d.preview.startPreview(context.Background(), CallerLocalMCP, result.ComputerSessionID, false)
+	if err != nil {
+		t.Fatalf("startPreview: %v", err)
+	}
+	// Force expiry; authorization must then fail and sweep the session.
+	d.preview.mu.Lock()
+	for _, s := range d.preview.sessions {
+		s.expires = time.Now().Add(-time.Minute)
+	}
+	d.preview.mu.Unlock()
+	if _, err := d.preview.authorize(capability, "n1", true); err == nil {
+		t.Fatal("expired capability must be refused")
+	}
+	d.preview.mu.Lock()
+	remaining := len(d.preview.sessions)
+	d.preview.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("expired session must be swept, %d remain", remaining)
+	}
+}

@@ -42,6 +42,8 @@ final class ComputerEngine {
         var canInput: Bool
         var appSelectors: [String]
         var leaseExpiresAt: Date
+        var preview: PreviewStreamer?
+        var previewControl = false
     }
 
     static let maxFrameAge: TimeInterval = 30
@@ -605,6 +607,7 @@ final class ComputerEngine {
             }
             session.model.close()
             injector.releaseHeldInput()
+            session.preview?.stop()
             sessions.removeValue(forKey: id)
             if !sessions.values.contains(where: { $0.canInput }) { stopMonitor() }
             noteTransition(.sessionClosed)
@@ -620,6 +623,254 @@ final class ComputerEngine {
         }
     }
 
+    // MARK: - Phase 2 live preview
+
+    /// computer.preview_start: begin continuous capture + H.264 encoding.
+    func handlePreviewStart(_ params: ComputerPreviewStartParams) throws -> ComputerPreviewStartResult {
+        try queue.sync { [self] in
+            guard sessions[params.computer_session_id] != nil else {
+                throw ComputerEngineError(code: -32602, reason: .unknownSession, detail: "no such engine session")
+            }
+            var session = sessions[params.computer_session_id]!
+            guard session.preview == nil else {
+                throw ComputerEngineError(code: -32602, reason: .invalidParams, detail: "preview already started")
+            }
+            let (display, _) = try ScreenCapture.resolveDisplay(targetID: params.target_id)
+            // Cap the encoded size at 1280 wide, preserving aspect ratio.
+            let logical = geometry.geometry(for: display.displayID)
+            let logicalWidth = logical?.logicalWidth ?? Double(display.width)
+            let logicalHeight = logical?.logicalHeight ?? Double(display.height)
+            let scale = min(1.0, 1280.0 / max(1.0, logicalWidth))
+            let width = max(2, Int((logicalWidth * scale) / 2) * 2)
+            let height = max(2, Int((logicalHeight * scale) / 2) * 2)
+            let shape = PreviewStreamer.StreamShape(width: width, height: height, fps: 12, displayID: String(display.displayID))
+            let streamer = PreviewStreamer(display: display, shape: shape)
+            guard streamer.start() else {
+                throw ComputerEngineError(code: -32603, reason: .permissionDenied, detail: "capture or encoder start failed")
+            }
+            session.preview = streamer
+            session.previewControl = params.control
+            sessions[params.computer_session_id] = session
+            noteTransition(.controllerChanged)
+            return ComputerPreviewStartResult(
+                computer_session_id: params.computer_session_id,
+                width: width, height: height, fps: shape.fps,
+                video_codec: "H264", control: params.control,
+                display_id: shape.displayID
+            )
+        }
+    }
+
+    /// computer.preview_frame: long-poll the next Annex-B sample.
+    func handlePreviewFrame(_ params: ComputerPreviewFrameParams) throws -> (result: ComputerPreviewFrameResult, data: Data?) {
+        guard let session = sessions[params.computer_session_id], let streamer = session.preview else {
+            throw ComputerEngineError(code: -32602, reason: .unknownSession, detail: "no preview stream for this session")
+        }
+        guard let sample = streamer.nextSample(waitMS: params.wait_ms) else {
+            return (ComputerPreviewFrameResult(computer_session_id: params.computer_session_id), nil)
+        }
+        return (
+            ComputerPreviewFrameResult(
+                computer_session_id: params.computer_session_id,
+                sample: sample.sequence,
+                key_frame: sample.keyFrame,
+                timestamp_us: sample.timestampUS,
+                attachment_id: "pvf_\(sample.sequence)"
+            ),
+            sample.data
+        )
+    }
+
+    /// computer.preview_event: remote-human control and input events.
+    func handlePreviewEvent(_ params: ComputerPreviewEventParams) throws -> ComputerPreviewEventResult {
+        try queue.sync { [self] in
+            let id = params.computer_session_id
+            guard var session = sessions[id] else {
+                throw ComputerEngineError(code: -32602, reason: .unknownSession, detail: "no such engine session")
+            }
+            guard session.previewControl else {
+                return ComputerPreviewEventResult(
+                    computer_session_id: id, accepted: false,
+                    reason: "preview_view_only",
+                    controller: session.model.controller.rawValue,
+                    controller_channel: "remote",
+                    controller_epoch: Int64(session.model.controllerEpoch)
+                )
+            }
+            switch params.op {
+            case "pause":
+                let transition = session.model.suspend(reason: .remotePause)
+                injector.releaseHeldInput()
+                noteTransition(transition.reason.reportReason)
+                return ComputerPreviewEventResult(
+                    computer_session_id: id, accepted: true,
+                    controller: session.model.controller.rawValue,
+                    controller_channel: "remote",
+                    controller_epoch: Int64(session.model.controllerEpoch)
+                )
+            case "takeover":
+                guard session.model.state == .active || session.model.state == .suspended else {
+                    return ComputerPreviewEventResult(computer_session_id: id, accepted: false, reason: "not_active",
+                        controller: session.model.controller.rawValue, controller_channel: "remote",
+                        controller_epoch: Int64(session.model.controllerEpoch))
+                }
+                let transition = session.model.takeoverByRemoteHuman()
+                injector.releaseHeldInput()
+                noteTransition(.controllerChanged)
+                return ComputerPreviewEventResult(
+                    computer_session_id: id, accepted: true,
+                    controller: session.model.controller.rawValue,
+                    controller_channel: "remote",
+                    controller_epoch: Int64(transition.controllerEpoch)
+                )
+            case "resume_agent":
+                // A remote control grant is a human actor (§11.4); the model
+                // path can never reach this. Resuming while the remote human
+                // actively holds control first suspends that control (fresh
+                // observation still applies) so the agent path re-acquires.
+                if session.model.state == .active {
+                    let transition = session.model.suspend(reason: .remotePause)
+                    injector.releaseHeldInput()
+                    noteTransition(transition.reason.reportReason)
+                }
+                let result = try resumeAfterFreshObservation(session: session)
+                noteTransition(.controllerChanged)
+                return ComputerPreviewEventResult(
+                    computer_session_id: id, accepted: true,
+                    controller: result.controller,
+                    controller_channel: "remote",
+                    controller_epoch: result.controller_epoch
+                )
+            case "stop":
+                let transition = session.model.suspend(reason: .emergencyStop)
+                injector.releaseHeldInput()
+                noteTransition(transition.reason.reportReason)
+                session.preview?.stop()
+                session.preview = nil
+                sessions[id] = session
+                return ComputerPreviewEventResult(
+                    computer_session_id: id, accepted: true,
+                    controller: session.model.controller.rawValue,
+                    controller_channel: "remote",
+                    controller_epoch: Int64(session.model.controllerEpoch)
+                )
+            case "link_lost":
+                // Losing the remote human link sets controller none; never
+                // agent. The agent stays suspended until a human resumes it.
+                if session.model.controller == .human {
+                    let transition = session.model.suspend(reason: .remoteLinkLoss)
+                    injector.releaseHeldInput()
+                    noteTransition(transition.reason.reportReason)
+                }
+                session.preview?.stop()
+                session.preview = nil
+                sessions[id] = session
+                return ComputerPreviewEventResult(
+                    computer_session_id: id, accepted: true,
+                    controller: session.model.controller.rawValue,
+                    controller_epoch: Int64(session.model.controllerEpoch)
+                )
+            case "input":
+                return try handleRemoteInput(session: session, actionWire: params.action)
+            default:
+                return ComputerPreviewEventResult(computer_session_id: id, accepted: false, reason: "invalid_params",
+                    controller: session.model.controller.rawValue, controller_channel: "remote",
+                    controller_epoch: Int64(session.model.controllerEpoch))
+            }
+        }
+    }
+
+    /// Remote human input: admitted only while controller = human(remote).
+    /// Every event is revalidated live exactly like the agent path.
+    private func handleRemoteInput(session: EngineSession, actionWire: ComputerActionWire?) throws -> ComputerPreviewEventResult {
+        let id = session.id
+        let refused = { (reason: String) in
+            ComputerPreviewEventResult(computer_session_id: id, accepted: false, reason: reason,
+                controller: session.model.controller.rawValue, controller_channel: "remote",
+                controller_epoch: Int64(session.model.controllerEpoch))
+        }
+        guard let actionWire, let action = Self.decode(actionWire) else {
+            return refused("invalid_params")
+        }
+        guard session.model.state == .active, session.model.controller == .human, !session.model.humanHold else {
+            return refused(session.model.controller == .human ? "human_hold" : "not_active")
+        }
+        guard environment == .available else { return refused("environment_unsafe") }
+        guard inputMonitorUsable, !IsSecureEventInputEnabled() else { return refused("input_unavailable") }
+        guard let displayGeometry = geometry.geometry(for: session.targetDisplayID) else {
+            return refused("display_unavailable")
+        }
+        // The preview stream defines the coordinate space the widget maps
+        // input through; validate against live geometry via a synthetic
+        // fresh frame built from the streamer's image space.
+        guard let streamer = session.preview else { return refused("preview_stopped") }
+        let frame = CitedFrame(
+            frameID: "remote-\(streamer.imageWidth)x\(streamer.imageHeight)",
+            arbiterInstance: arbiterInstance,
+            controllerEpoch: session.model.controllerEpoch,
+            geometryGeneration: session.model.geometryGeneration,
+            capturedAt: Date().timeIntervalSince1970,
+            imageWidth: Double(streamer.imageWidth),
+            imageHeight: Double(streamer.imageHeight),
+            displayLogicalWidth: displayGeometry.logicalWidth,
+            displayLogicalHeight: displayGeometry.logicalHeight,
+            displayOriginX: displayGeometry.originX,
+            displayOriginY: displayGeometry.originY
+        )
+        let now = Date().timeIntervalSince1970
+        var conditions = PreEventConditions(
+            arbiterInstance: arbiterInstance,
+            controllerEpoch: session.model.controllerEpoch,
+            geometryGeneration: session.model.geometryGeneration,
+            secureInputEnabled: IsSecureEventInputEnabled(),
+            inputAvailable: true,
+            environmentAvailable: true
+        )
+        if let rejection = ActionValidator.validateBatchPrerequisites(frame: frame, conditions: conditions, now: now, maxFrameAge: Self.maxFrameAge) {
+            return refused(rejection.reason.rawValue)
+        }
+        var global: CGPoint?
+        if action.isPointerAction {
+            let (point, rejection) = ActionValidator.validatePointerEvent(
+                action: action, frame: frame, conditions: conditions,
+                selectors: session.appSelectors,
+                appUnderPointerProvider: { ScopeProbe.appUnderPointer(globalPoint: $0) }
+            )
+            if let rejection {
+                return refused(rejection.reason.rawValue)
+            }
+            global = point
+        } else if action.isKeyboardAction {
+            conditions.frontmostApp = ScopeProbe.frontmostApp()
+            conditions.focusedApp = ScopeProbe.focusedApp()
+            if let rejection = ActionValidator.validateKeyboardEvent(conditions: conditions, selectors: session.appSelectors) {
+                return refused(rejection.reason.rawValue)
+            }
+        }
+        let posted = Self.inject(action: action, at: global, injector: injector)
+        return ComputerPreviewEventResult(
+            computer_session_id: id, accepted: posted > 0,
+            reason: posted > 0 ? nil : "input_unavailable",
+            controller: session.model.controller.rawValue,
+            controller_channel: "remote",
+            controller_epoch: Int64(session.model.controllerEpoch)
+        )
+    }
+
+    /// computer.preview_stop: stop the capture/encode pipeline.
+    func handlePreviewStop(_ params: ComputerPreviewStopParams) throws -> ComputerPreviewStopResult {
+        try queue.sync { [self] in
+            guard var session = sessions[params.computer_session_id] else {
+                throw ComputerEngineError(code: -32602, reason: .unknownSession, detail: "no such engine session")
+            }
+            session.preview?.stop()
+            session.preview = nil
+            sessions[params.computer_session_id] = session
+            noteTransition(.controllerChanged)
+            return ComputerPreviewStopResult(computer_session_id: params.computer_session_id, stopped: true)
+        }
+    }
+
     /// Drops every session on IPC loss (the reporting connection died):
     /// controller none, queued input discarded, held input released. A new
     /// connection restarts with a fresh arbiter instance.
@@ -627,6 +878,7 @@ final class ComputerEngine {
         queue.async { [self] in
             for session in sessions.values {
                 _ = session.model.suspend(reason: .ipcLoss)
+                session.preview?.stop()
             }
             sessions.removeAll()
             injector.releaseHeldInput()
@@ -811,6 +1063,8 @@ extension SuspensionReason {
         case .emergencyStop: return .emergencyStop
         case .localInputPreemption: return .localInputPreemption
         case .permissionRevoked: return .permissionChanged
+        case .remotePause: return .controllerChanged
+        case .remoteLinkLoss: return .controllerChanged
         case .unknown: return .unknown
         }
     }
