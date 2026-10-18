@@ -72,12 +72,14 @@ final class LocalizationAndDevelopmentAccessTests: XCTestCase {
 
         controller.present()
         try await eventually { controller.presentation.kind == .disabled }
+        XCTAssertFalse(controller.spinner.isDisplayedWhenStopped)
         XCTAssertFalse(controller.primary.isEnabled)
         XCTAssertEqual(controller.primary.title, L10n.text("access.enable", fallback: "Enable Full Development Access"))
         controller.acknowledgement.performClick(nil)
         XCTAssertTrue(controller.primary.isEnabled)
         controller.primary.performClick(nil)
         try await eventually { controller.presentation.kind == .enabled }
+        XCTAssertFalse(controller.spinner.isDisplayedWhenStopped)
         XCTAssertEqual(controller.primary.title, L10n.text("access.revoke", fallback: "Revoke Full Development Access"))
         XCTAssertEqual(calls.values, ["grant:true"])
         XCTAssertEqual(controller.current?.files?.principal_id, controller.current?.shell?.principal_id)

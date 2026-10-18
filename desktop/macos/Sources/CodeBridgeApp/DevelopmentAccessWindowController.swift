@@ -55,7 +55,7 @@ final class DevelopmentAccessWindowController: NSWindowController {
     private let refresh = NSButton(title: "", target: nil, action: nil)
     private let advanced = NSButton(title: "", target: nil, action: nil)
     private let details = NSButton(title: "", target: nil, action: nil)
-    private let spinner = NSProgressIndicator()
+    let spinner = NSProgressIndicator()
     private(set) var current: NativeDevelopmentAccessStatus?
     private(set) var presentation = DevelopmentAccessPresentation.make(status: nil, loading: true)
     private var rawDetails = ""
@@ -106,7 +106,7 @@ final class DevelopmentAccessWindowController: NSWindowController {
         acknowledgement.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
         acknowledgement.target = self; acknowledgement.action = #selector(ackChanged)
         root.addArrangedSubview(acknowledgement)
-        spinner.style = .spinning; spinner.controlSize = .small
+        spinner.style = .spinning; spinner.controlSize = .small; spinner.isDisplayedWhenStopped = false
         primary.target = self; primary.action = #selector(primaryAction); primary.keyEquivalent = "\r"; primary.setAccessibilityIdentifier("developmentAccess.primary")
         refresh.target = self; refresh.action = #selector(refreshAction); refresh.title = L10n.text("common.refresh", fallback: "Refresh")
         advanced.target = self; advanced.action = #selector(advancedAction); advanced.title = L10n.text("access.advanced", fallback: "Advanced Options…")
