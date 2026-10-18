@@ -1,6 +1,6 @@
 # Phase 3 Native Pi tools signed release candidate — 2026-10-18
 
-Status: **signed isolated candidate PASS; not deployed. Production remains `80f01e8124d88e7f9383d5a49c5bae00403c6fde` on schema 6 with no Native Files or Native Shell authority created by this work.**
+Status: **native Pi seven-tool core and unified bilingual authorization UX are deployed in production at `e4e1026998f682b23e50c84c7efe02509e7713b2`, schema 8. Signed isolated grant/restart/revoke PASS; production is healthy and currently has a pre-existing Shell-only grant, so the new unified status correctly reports `partial`. Real ChatGPT seven-tool acceptance still requires one human unified grant and connector refresh.**
 
 ## Product contract
 
@@ -39,7 +39,7 @@ Observed on the candidate source:
 - `go test ./...`: 22 packages passed, 16 packages had no tests.
 - `go vet ./...` and `go build ./...`: PASS.
 - `go test -race ./internal/runtime ./internal/projectops ./internal/daemon`: PASS; daemon package completed in 259.416 seconds.
-- `swift test --package-path desktop/macos`: PASS; CodeBridgeApp suite reported 57 tests with zero failures. Existing compiler warnings were unchanged and non-fatal.
+- `swift test --package-path desktop/macos`: PASS; CodeBridgeApp suite reported 62 tests with zero failures. Existing compiler warnings were unchanged and non-fatal.
 - plugin package verification: 14 local checks passed; live MCP was correctly skipped without production credentials.
 - real Unix MCP regression calls all seven tools, validates Darwin/pwd and the write-read-edit-read-search-Bash lifecycle, persists authority across daemon restart, then proves revoke denial.
 - timeout, request cancellation, revocation, daemon shutdown, background-descendant cleanup, output bounds, secret redaction, pre-authority cwd non-disclosure, audit and migration failure paths are covered by behavioral tests.
@@ -75,14 +75,68 @@ A disposable real-binary sequence used installed production daemon `80f01e8` and
 
 Rollback is therefore restore-based, not a down migration. The production maintenance window must remain quiescent until acceptance: returning to `80f01e8` requires stopping every v8 writer and restoring the verified pre-v8 consistent database, which intentionally discards v7/v8 grants and any post-snapshot journal. Binary-only rollback is not eligible because the old daemon supports schema 6, not schema 8.
 
-## Remaining release gates
+## Unified native authorization UX and production deployment
 
-No production file, launch job, credential, Tunnel identity or TCC setting was changed while producing this candidate. Remaining gates are deliberately separate:
+Commits `1948b7272756467a77dc1e72b5d3e0969d84ccd9` and `e4e1026998f682b23e50c84c7efe02509e7713b2` replace the ordinary two-step Files/Shell ceremony with one signed-owner **Full Development Access** decision:
 
-1. explicit authorization for a controlled production maintenance window and restore-based schema rollback contract;
-2. backup and exclusive-writer preflight, signed App/daemon/probe atomic replacement, schema 6→8 migration and health checks;
-3. one human Native Files grant for selected roots/actions and one separate Native Bash Trust grant for the real remote tunnel principal;
-4. connector/plugin refresh so ChatGPT discovers the new schemas;
-5. real ChatGPT calls for all seven tools, daemon restart persistence, then explicit revoke/denial verification.
+- one compact task-oriented menu shows connection, full-access state, pending approvals, completed tasks, Run history, and a Settings & Diagnostics submenu;
+- one native window explains Files, full-user Shell, duration, authenticated endpoint, macOS TCC boundaries and the non-sandbox Shell risk;
+- the primary action requires a risk acknowledgement and performs one app-only Host IPC command; advanced file-only, shell-only and folder-scoped controls remain under Advanced Permissions;
+- both grants are replaced or revoked in one SQLite transaction. An injected second-half insert failure leaves no partial new grant; a failed replacement preserves the original pair; revoke repairs pre-existing partial state;
+- grant and revoke serialize Native Files effects, close Shell admission, stop active Shell process groups and then advance both authorization generations;
+- English and Simplified Chinese resources cover the menu, unified window, approvals, notifications, Completion Inbox, Runtime Inspector, credentials, advanced permissions, errors, empty/stale states and locale-aware dates. Raw IDs and wire timestamps remain only in selectable diagnostic details;
+- zero pending approvals has no empty submenu. Loading, disconnected, stale, partial and failed states remain distinct and fail closed.
 
-Until those gates complete, source, signed isolated, production and real ChatGPT acceptance must not be conflated.
+The product binary includes a read-only native visual acceptance mode:
+
+```text
+CodeBridge --development-access-demo --demo-language en|zh-Hans --demo-state disabled|partial|enabled|error [--demo-screenshot <png-or-pdf>]
+```
+
+It constructs the real AppKit permission window from synthetic display-only state, never opens Host IPC and cannot grant or revoke authority. English, Simplified Chinese partial, and error-state windows were rendered from both the debug binary and the genuinely signed candidate. The signed candidate initially exposed a packaging defect because SwiftPM's resource bundle was absent; the build was corrected to seal `CodeBridgeMac_CodeBridgeApp.bundle`, rebuilt, and the signed binary then rendered both languages successfully.
+
+Final signed candidate:
+
+`desktop/macos/build/production-release-development-ux-e4e1026-20261018`
+
+| Artifact | SHA-256 |
+| --- | --- |
+| App executable | `56ce357e75bd0786fbc78c1aa510fac4089d0c591df6d1b16a5d2410a06877fd` |
+| Probe | `dd4fbc081e56bdbbe4a53d52fa552d460bdef0fcca456148fcd22a3a726abc37` |
+| Signed daemon payload | `9f1cece6413236876790b6d2b4433d961a5d804f3aa4f4904c195f669527e33e` |
+| Info.plist | `118f2220cac6ade0418b1a982a539a6507274017781f04457eb7bdbfe66778cd` |
+
+`CFBundleVersion` and `codebridged version` both equal the full `e4e1026…` commit. Apple Development Team `HXAV5ALQQG`, hardened runtime, secure timestamp and strict/deep signature verification passed.
+
+A disposable external copy of this exact signed daemon plus this exact signed App proved:
+
+1. initial unified status `disabled` for the bound test tunnel principal;
+2. one confirmed command created matching broad Files and full-user Shell grants at the same timestamp;
+3. real MCP `bash` returned `Darwin` and the exact repository `pwd`;
+4. daemon restart preserved the pair and Bash returned `restart-persisted`;
+5. one unified revoke returned `disabled`;
+6. subsequent Bash and read calls failed with `native_shell_grant_required` and `native_files_grant_required`;
+7. all private sockets, DB, token and binaries were removed.
+
+Production was then updated with the established quiescent, same-volume replacement flow. Runtime Only App exited, launchd daemon/tunnel stopped, the signed App/daemon/probe were replaced, the unchanged reviewed plist was bootstrapped, and Runtime Only App restarted. No installer, schema migration, credential, tunnel identity, Docker, macOS TCC or production grant mutation was performed. Recovery snapshot:
+
+`~/Library/Application Support/CodeBridge/recovery-development-ux-e4e1026-20261018T091840Z`
+
+Post-deployment observations:
+
+- daemon/tunnel/App PIDs `8312` / `8329` / `8349`; Tunnel `/readyz` returned `ready`;
+- runtime health version was exercised through the exact App/daemon pair: schema 8, remote true, zero active Runs, zero pending approvals, TCC guard safe with all three Computer preflights false;
+- database integrity `ok`, schema max 8, zero live Native Files grants and one live Shell grant;
+- unified status `partial`, accurately projecting that pre-existing Shell-only authority for the production tunnel principal; deployment neither widened nor revoked it;
+- deployed hashes exactly match the candidate; plist SHA remains `f7bcd9056cf94ecac9e5968b31722d05f81a62dbb717c3cd76115ec1e73d4068`;
+- installed signed App rendered English disabled and Simplified Chinese partial windows via the read-only native demo.
+
+## Remaining acceptance gates
+
+Engineering, signed-candidate and production deployment gates are complete. The remaining product acceptance is deliberately human/platform-bound:
+
+1. In the CodeBridge menu, open **Development Access Needs Attention… / 开发权限需要处理…**, acknowledge the Shell scope, and click **Enable Full Development Access / 开启完整开发权限** once. This atomically replaces the current Shell-only state with a matching Files+Shell pair for the authenticated production tunnel principal.
+2. Refresh the existing ChatGPT CodeBridge connector so the platform discovers the seven native Pi tool schemas.
+3. From ChatGPT, execute the required `uname -s`, repository `pwd`/`git status`, write/read/edit/read, grep/find/ls and Bash cross-check sequence. Then exercise daemon restart persistence and use the same native window to revoke; both Files and Bash must fail closed afterward.
+
+The current engineering session does not have the production CodeBridge MCP connector mounted, so it cannot truthfully substitute local ingress smoke for the final ChatGPT-origin call. No OMP session, V1 or Docker path is involved.
