@@ -45,6 +45,12 @@ type runtimeSetupStore interface {
 	RegisterRuntimeProject(context.Context, projectRegisterInput) (map[string]any, error)
 	OpenRuntimeSession(context.Context, sessionOpenInput) (map[string]any, error)
 	ImportRuntimeV1(context.Context, v1ImportInput, func(string) string) (map[string]any, error)
+	ListRuntimeProjects(bool) ([]projectOutput, error)
+	GetRuntimeProject(string) (projectOutput, error)
+	RenameRuntimeProject(context.Context, string, string) (projectOutput, error)
+	ArchiveRuntimeProject(context.Context, string) (projectOutput, error)
+	ListRuntimeSessions(string, bool) ([]projectSessionOutput, error)
+	ArchiveRuntimeSession(context.Context, string) (projectSessionOutput, error)
 }
 
 // runtime.command stays on the frozen app-only method: new typed commands
@@ -234,6 +240,36 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 			d.agentAdmission.Lock()
 			out.Detail, err = store.OpenRuntimeSession(ctx, args)
 			d.agentAdmission.Unlock()
+		}
+	case "project_list":
+		var args projectListInput
+		if err = json.Unmarshal(in.Args, &args); err == nil {
+			out.Detail, err = store.ListRuntimeProjects(args.IncludeArchived)
+		}
+	case "project_get":
+		var args projectGetInput
+		if err = json.Unmarshal(in.Args, &args); err == nil {
+			out.Detail, err = store.GetRuntimeProject(args.ProjectID)
+		}
+	case "project_update":
+		var args projectManageInput
+		if err = json.Unmarshal(in.Args, &args); err == nil {
+			out.Detail, err = store.RenameRuntimeProject(ctx, args.ProjectID, args.Name)
+		}
+	case "project_archive":
+		var args projectManageInput
+		if err = json.Unmarshal(in.Args, &args); err == nil {
+			out.Detail, err = store.ArchiveRuntimeProject(ctx, args.ProjectID)
+		}
+	case "session_list":
+		var args sessionListInput
+		if err = json.Unmarshal(in.Args, &args); err == nil {
+			out.Detail, err = store.ListRuntimeSessions(args.ProjectID, args.IncludeArchived)
+		}
+	case "session_archive":
+		var args sessionManageInput
+		if err = json.Unmarshal(in.Args, &args); err == nil {
+			out.Detail, err = store.ArchiveRuntimeSession(ctx, args.SessionID)
 		}
 	case "import_v1":
 		var args v1ImportInput

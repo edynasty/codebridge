@@ -604,7 +604,7 @@ func TestApprovalWidgetDiscovery(t *testing.T) {
 	defer cancel()
 	remote := connectTestMCP(t, ctx, d.Config().MCPSocket, d.Token())
 	local := connectTestMCP(t, ctx, d.Config().MCPSocket, "")
-	entries := []string{"browser_start", "browser_navigate", "computer_start", "agent_start", "agent_cancel", "project_read", "project_write", "apply_patch", "rollback_patch", "project_checkpoint"}
+	entries := []string{"browser_start", "browser_navigate", "computer_start", "agent_start", "agent_cancel"}
 	for _, client := range []*mcp.ClientSession{remote, local} {
 		listed, err := client.ListTools(ctx, nil)
 		if err != nil {
@@ -635,6 +635,16 @@ func TestApprovalWidgetDiscovery(t *testing.T) {
 				if !seen[name] {
 					t.Errorf("missing %s", name)
 				}
+			}
+		}
+		for _, name := range []string{"project_list", "project_get", "project_add", "session_list", "session_open"} {
+			if !seen[name] {
+				t.Errorf("missing compact project tool %s", name)
+			}
+		}
+		for _, name := range []string{"project_read", "project_write", "apply_patch", "rollback_patch", "project_checkpoint"} {
+			if seen[name] {
+				t.Errorf("redundant project IO tool still public: %s", name)
 			}
 		}
 	}

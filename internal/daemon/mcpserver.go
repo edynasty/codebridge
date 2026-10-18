@@ -124,7 +124,9 @@ func (d *Daemon) newMCPServer(class CallerClass, widgetSpike bool) *mcp.Server {
 	// registration discipline; gated per call by the browser policy gate.
 	d.registerBrowserTools(s, class)
 	d.registerAgentTools(s, class)
-	d.registerProjectTools(s, class)
+	d.registerProjectManagementTools(s, class)
+	// Project file/patch/checkpoint implementations remain available to
+	// internal Runtime code, but Pi's native file and Bash tools own public IO.
 	d.registerNativeFileTools(s, class)
 	d.registerNativeShellTool(s, class)
 	// UI-only approval tools (approval_decide, approvals_pending): remote_ai

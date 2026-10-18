@@ -34,7 +34,7 @@ func (a *runtimeStoreAdapter) RegisterRuntimeProject(ctx context.Context, in pro
 		}
 	}
 	now := time.Now().UTC()
-	project := runtime.Project{ID: in.ProjectID, Name: in.Name, SensitivePaths: in.SensitivePaths, CreatedAt: now, UpdatedAt: now}
+	project := runtime.Project{ID: in.ProjectID, Name: in.Name, Status: runtime.ProjectActive, SensitivePaths: in.SensitivePaths, CreatedAt: now, UpdatedAt: now}
 	for _, root := range in.Roots {
 		if !filepath.IsAbs(root.Path) {
 			return nil, errors.New("project roots must be absolute")
@@ -94,8 +94,12 @@ func (a *runtimeStoreAdapter) OpenRuntimeSession(ctx context.Context, in session
 	now := time.Now().UTC()
 	ses := runtime.Session{ID: in.SessionID, ProjectID: in.ProjectID, Title: in.Title, CallerClass: runtime.CallerClass(in.CallerClass), Status: runtime.SessionOpen, CreatedAt: now, UpdatedAt: now}
 	err := a.store.UpdateContext(ctx, func(tx *runtime.Tx) error {
-		if _, err := tx.GetProject(ses.ProjectID); err != nil {
+		project, err := tx.GetProject(ses.ProjectID)
+		if err != nil {
 			return err
+		}
+		if project.Status != runtime.ProjectActive {
+			return errors.New("project is archived")
 		}
 		existing, err := tx.GetSession(ses.ID)
 		if err == nil {
@@ -118,4 +122,51 @@ func (a *runtimeStoreAdapter) OpenRuntimeSession(ctx context.Context, in session
 func (a *runtimeStoreAdapter) ImportRuntimeV1(ctx context.Context, in v1ImportInput, redact func(string) string) (map[string]any, error) {
 	result, err := a.store.ImportV1(ctx, runtime.ImportV1Spec{Source: in.Source, Workspace: in.Workspace, ProjectID: in.ProjectID, CallerClass: runtime.CallerLocalUI, Redact: redact})
 	return map[string]any{"session_id": result.SessionID, "runs": result.Runs, "events": result.Events, "already_imported": result.AlreadyImported}, err
+}
+
+func (a *runtimeStoreAdapter) ListRuntimeProjects(includeArchived bool) ([]projectOutput, error) {
+	projects, err := a.store.ListProjects(includeArchived)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]projectOutput, 0, len(projects))
+	for _, project := range projects {
+		out = append(out, projectProjection(project))
+	}
+	return out, nil
+}
+
+func (a *runtimeStoreAdapter) GetRuntimeProject(id string) (projectOutput, error) {
+	project, err := a.store.GetProject(id)
+	if err != nil {
+		return projectOutput{}, err
+	}
+	return projectProjection(*project), nil
+}
+
+func (a *runtimeStoreAdapter) RenameRuntimeProject(ctx context.Context, id, name string) (projectOutput, error) {
+	project, err := a.store.RenameProject(ctx, id, name)
+	return projectProjection(project), err
+}
+
+func (a *runtimeStoreAdapter) ArchiveRuntimeProject(ctx context.Context, id string) (projectOutput, error) {
+	project, err := a.store.ArchiveProject(ctx, id)
+	return projectProjection(project), err
+}
+
+func (a *runtimeStoreAdapter) ListRuntimeSessions(projectID string, includeArchived bool) ([]projectSessionOutput, error) {
+	sessions, err := a.store.ListSessions(projectID, "", includeArchived)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]projectSessionOutput, 0, len(sessions))
+	for _, session := range sessions {
+		out = append(out, sessionProjection(session))
+	}
+	return out, nil
+}
+
+func (a *runtimeStoreAdapter) ArchiveRuntimeSession(ctx context.Context, id string) (projectSessionOutput, error) {
+	session, err := a.store.ArchiveSession(ctx, id, "")
+	return sessionProjection(session), err
 }

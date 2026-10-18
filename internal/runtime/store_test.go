@@ -215,6 +215,7 @@ func TestEntityRoundTrip(t *testing.T) {
 	project := Project{
 		ID:             "prj_rt",
 		Name:           "round trip",
+		Status:         ProjectActive,
 		Roots:          []ProjectRoot{{Path: "/tmp/a", Writable: true}, {Path: "/tmp/b"}},
 		SensitivePaths: []string{"**/.env", "**/id_rsa"},
 		CreatedAt:      testNow,

@@ -19,6 +19,9 @@ let arguments = CommandLine.arguments
 if DevelopmentAccessDemo.requested(arguments) {
     exit(DevelopmentAccessDemo.run(arguments: arguments))
 }
+if ProjectManagementDemo.requested(arguments) {
+    exit(ProjectManagementDemo.run(arguments: arguments))
+}
 let launchMode: AppLaunchMode
 do {
     launchMode = try AppLaunchMode.parse(arguments)

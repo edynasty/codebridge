@@ -32,6 +32,16 @@ const (
 	CallerAgentInternal CallerClass = "agent_internal"
 )
 
+// ProjectStatus is registration lifecycle, independent of files on disk.
+// Archived Projects remain durable for historical Sessions/Runs but cannot
+// authorize new work until explicitly restored by a future owner workflow.
+type ProjectStatus string
+
+const (
+	ProjectActive   ProjectStatus = "active"
+	ProjectArchived ProjectStatus = "archived"
+)
+
 // SessionStatus is a Session's lifecycle. A Session never completes; it groups
 // Runs and ComputerSessions and is the scope of `session` grants.
 type SessionStatus string
@@ -336,6 +346,7 @@ func StreamSession(id string) string { return streamSessionPrefix + id }
 type Project struct {
 	ID             string
 	Name           string
+	Status         ProjectStatus
 	Roots          []ProjectRoot
 	SensitivePaths []string
 	CreatedAt      time.Time

@@ -305,6 +305,12 @@ func (a *runtimeStoreAdapter) OwnedSession(id, callerClass string) error {
 	if ses == nil || ses.Status != runtime.SessionOpen || string(ses.CallerClass) != callerClass {
 		return runtime.ErrNotFound
 	}
+	if ses.ProjectID != "" {
+		project, err := a.store.GetProject(ses.ProjectID)
+		if err != nil || project.Status != runtime.ProjectActive {
+			return runtime.ErrNotFound
+		}
+	}
 	return nil
 }
 

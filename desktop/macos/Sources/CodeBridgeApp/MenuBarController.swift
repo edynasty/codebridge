@@ -15,6 +15,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let worker = DispatchQueue(label: "com.codebridge.app.worker", qos: .userInitiated)
     private weak var engine: ComputerEngine?
     private var runtimeInspector: RuntimeInspectorController?
+    private var projectManager: ProjectManagementWindowController?
     private var completionMonitor: CompletionMonitor?
     private var completionInbox: CompletionInboxController?
     private var completionItem: NSMenuItem?
@@ -129,6 +130,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         runtimeInspector?.present()
     }
 
+    @objc func showProjectManager() {
+        guard mode.hasRuntimeViews else { return }
+        if projectManager == nil { projectManager = ProjectManagementWindowController() }
+        projectManager?.present()
+    }
+
     private func alert(title: String, message: String) {
         let alert = NSAlert()
         alert.messageText = title
@@ -138,6 +145,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     func shutdown() {
         developmentAccessWindow?.close()
+        projectManager?.close()
         completionInbox?.close()
         runtimeInspector?.close()
         NSStatusBar.system.removeStatusItem(statusItem)
@@ -163,6 +171,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             menu.addItem(access); developmentAccessItem = access
         }
 
+        if mode.hasRuntimeViews {
+            let projects = NSMenuItem(title: L10n.text("menu.projects", fallback: "My Projects…"), action: #selector(showProjectManager), keyEquivalent: "")
+            projects.identifier = NSUserInterfaceItemIdentifier("projects.open"); projects.target = self; menu.addItem(projects)
+        }
         let approvalsItem = NSMenuItem(title: L10n.text("menu.approvals.none", fallback: "No Pending Approvals"), action: nil, keyEquivalent: "")
         approvalsItem.identifier = NSUserInterfaceItemIdentifier("approval.menu")
         let approvals = NSMenu(title: approvalsItem.title); approvalsItem.submenu = approvals; menu.addItem(approvalsItem)

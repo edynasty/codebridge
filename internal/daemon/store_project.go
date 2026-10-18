@@ -30,7 +30,7 @@ type ProjectToolStore interface {
 
 func (a *runtimeStoreAdapter) OpenProjectToolService(projectID, artifactDir string) (ProjectToolService, error) {
 	project, err := a.store.GetProject(projectID)
-	if err != nil || len(project.Roots) == 0 {
+	if err != nil || project.Status != runtime.ProjectActive || len(project.Roots) == 0 {
 		return nil, errors.New("permission_denied: project_unavailable")
 	}
 	return projectops.New(*project, project.Roots[0].Path, artifactDir, a.store)

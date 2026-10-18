@@ -95,7 +95,7 @@ func TestNativeShellGrantValidationAndAuditRollback(t *testing.T) {
 	}
 }
 
-func TestFreshV8AddsNoImplicitShellAuthority(t *testing.T) {
+func TestFreshStoreAddsNoImplicitShellAuthority(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "runtime.db")
 	s := openAt(t, path)
 	defer s.Close()
@@ -106,12 +106,12 @@ func TestFreshV8AddsNoImplicitShellAuthority(t *testing.T) {
 	if got := rawCount(t, path, `SELECT COUNT(*) FROM native_shell_grants`); got != 0 {
 		t.Fatalf("file authority promoted to shell: %d", got)
 	}
-	if version := rawCount(t, path, `SELECT MAX(version) FROM schema_version`); version != 8 {
+	if version := rawCount(t, path, `SELECT MAX(version) FROM schema_version`); version != SchemaVersion {
 		t.Fatalf("schema version: %d", version)
 	}
 }
 
-func TestV7ToV8MigrationBacksUpAndAddsNoAuthority(t *testing.T) {
+func TestV7ToCurrentMigrationBacksUpAndAddsNoAuthority(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "runtime.db")
 	db, err := sql.Open("sqlite", dsn(path))
 	if err != nil {
@@ -140,7 +140,7 @@ func TestV7ToV8MigrationBacksUpAndAddsNoAuthority(t *testing.T) {
 	}
 	s := openAt(t, path)
 	defer s.Close()
-	if version := rawCount(t, path, `SELECT MAX(version) FROM schema_version`); version != 8 {
+	if version := rawCount(t, path, `SELECT MAX(version) FROM schema_version`); version != SchemaVersion {
 		t.Fatalf("schema version: %d", version)
 	}
 	if count := rawCount(t, path, `SELECT COUNT(*) FROM native_shell_grants`); count != 0 {

@@ -48,7 +48,7 @@
       "type": "object",
       "required": ["command"],
       "properties": {
-        "command": { "type": "string", "enum": ["ping", "status", "project_register", "session_open", "import_v1", "approval_status", "approval_revoke", "runs_list", "run_inspect", "run_history", "completion_events", "model_policy_status", "run_cancel", "browser_delegate_revoke", "browser_grants_status", "browser_grant_revoke"] },
+        "command": { "type": "string", "enum": ["ping", "status", "project_register", "project_list", "project_get", "project_update", "project_archive", "session_open", "session_list", "session_archive", "import_v1", "approval_status", "approval_revoke", "runs_list", "run_inspect", "run_history", "completion_events", "model_policy_status", "run_cancel", "browser_delegate_revoke", "browser_grants_status", "browser_grant_revoke"] },
         "args": { "type": "object" }
       }
     },

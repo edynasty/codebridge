@@ -37,10 +37,16 @@ func putProject(q querier, p Project) error {
 	if err := checkID(p.ID, idProject); err != nil {
 		return err
 	}
-	if _, err := q.Exec(`INSERT INTO projects (id, name, created_at, updated_at)
-		VALUES (?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET name = excluded.name, updated_at = excluded.updated_at`,
-		p.ID, p.Name, ms(p.CreatedAt), ms(p.UpdatedAt)); err != nil {
+	if p.Status == "" {
+		p.Status = ProjectActive
+	}
+	if p.Status != ProjectActive && p.Status != ProjectArchived {
+		return fmt.Errorf("runtime: invalid project status %q", p.Status)
+	}
+	if _, err := q.Exec(`INSERT INTO projects (id, name, status, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET name = excluded.name, status = excluded.status, updated_at = excluded.updated_at`,
+		p.ID, p.Name, string(p.Status), ms(p.CreatedAt), ms(p.UpdatedAt)); err != nil {
 		return fmt.Errorf("runtime: put project: %w", err)
 	}
 	if _, err := q.Exec(`DELETE FROM project_roots WHERE project_id = ?`, p.ID); err != nil {
@@ -69,8 +75,8 @@ func getProject(q querier, id string) (*Project, error) {
 		p                    Project
 		createdAt, updatedAt int64
 	)
-	err := q.QueryRow(`SELECT id, name, created_at, updated_at FROM projects WHERE id = ?`, id).
-		Scan(&p.ID, &p.Name, &createdAt, &updatedAt)
+	err := q.QueryRow(`SELECT id, name, status, created_at, updated_at FROM projects WHERE id = ?`, id).
+		Scan(&p.ID, &p.Name, &p.Status, &createdAt, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: project %s", ErrNotFound, id)
 	}
