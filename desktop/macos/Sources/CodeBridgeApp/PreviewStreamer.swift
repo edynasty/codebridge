@@ -69,6 +69,7 @@ final class PreviewStreamer {
             return
         }
         streamer.handleEncoded(sampleBuffer)
+        streamer.reportOnce("encode-callback-first", "VideoToolbox H.264 produced the first encoded sample", level: .info)
     }
 
     /// Starts capture + encoding. Returns false when either subsystem cannot
@@ -216,11 +217,14 @@ final class PreviewStreamer {
         }
         frameSemaphore.signal()
     }
-    fileprivate func reportOnce(_ key: String, _ message: String) {
+    fileprivate func reportOnce(_ key: String, _ message: String, level: OSLogType = .error) {
         lock.lock()
         let inserted = reportedDiagnostics.insert(key).inserted
         lock.unlock()
-        if inserted {
+        guard inserted else { return }
+        if level == .info {
+            Self.diagnostics.info("\(message, privacy: .public)")
+        } else {
             Self.diagnostics.error("\(message, privacy: .public)")
         }
     }
@@ -295,6 +299,7 @@ private final class PreviewStreamOutput: NSObject, SCStreamOutput {
             streamer?.reportOnce("capture-timestamp", "ScreenCaptureKit delivered a frame with an invalid timestamp")
             return
         }
+        streamer?.reportOnce("capture-first", "ScreenCaptureKit delivered the first preview frame", level: .info)
         streamer?.encodeFrame(pixelBuffer, timestamp: timestamp)
     }
 }
