@@ -44,6 +44,7 @@ final class PreviewStreamer {
     private let lock = NSLock()
     private(set) var shape: StreamShape
     private var stopped = false
+    private var reportedDiagnostics: Set<String> = []
 
     /// Captured width/height in image space (the coordinate space the widget
     /// reports remote input in).
@@ -57,8 +58,16 @@ final class PreviewStreamer {
 
     /// The VideoToolbox C callback; carries the streamer via refcon.
     private let encodedCallback: VTCompressionOutputCallback = { refcon, _, status, _, sampleBuffer in
-        guard status == noErr, let refcon, let sampleBuffer else { return }
+        guard let refcon else { return }
         let streamer = Unmanaged<PreviewStreamer>.fromOpaque(refcon).takeUnretainedValue()
+        guard status == noErr else {
+            streamer.reportOnce("encode-callback-status", "VideoToolbox H.264 callback failed with status \(status)")
+            return
+        }
+        guard let sampleBuffer else {
+            streamer.reportOnce("encode-callback-sample", "VideoToolbox H.264 callback returned no sample")
+            return
+        }
         streamer.handleEncoded(sampleBuffer)
     }
 
@@ -168,7 +177,7 @@ final class PreviewStreamer {
         lastTimestamp = timestamp
         guard let compression else { return }
         let pts = CMTime(seconds: timestamp, preferredTimescale: 600)
-        _ = VTCompressionSessionEncodeFrame(
+        let status = VTCompressionSessionEncodeFrame(
             compression,
             imageBuffer: pixelBuffer,
             presentationTimeStamp: pts,
@@ -177,6 +186,9 @@ final class PreviewStreamer {
             sourceFrameRefcon: nil,
             infoFlagsOut: nil
         )
+        if status != noErr {
+            reportOnce("encode-submit-status", "VideoToolbox H.264 frame submission failed with status \(status)")
+        }
     }
 
     /// Encoded output staging (runs on the VideoToolbox callback thread).
@@ -203,6 +215,14 @@ final class PreviewStreamer {
             staged.removeFirst(staged.count - 30)
         }
         frameSemaphore.signal()
+    }
+    fileprivate func reportOnce(_ key: String, _ message: String) {
+        lock.lock()
+        let inserted = reportedDiagnostics.insert(key).inserted
+        lock.unlock()
+        if inserted {
+            Self.diagnostics.error("\(message, privacy: .public)")
+        }
     }
 
     private func isKeyframe(_ buffer: CMSampleBuffer) -> Bool {
@@ -266,9 +286,15 @@ private final class PreviewStreamOutput: NSObject, SCStreamOutput {
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen else { return }
-        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
+            streamer?.reportOnce("capture-pixel-buffer", "ScreenCaptureKit delivered a frame without a pixel buffer")
+            return
+        }
         let timestamp = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
-        guard timestamp > 0 else { return }
+        guard timestamp.isFinite, timestamp > 0 else {
+            streamer?.reportOnce("capture-timestamp", "ScreenCaptureKit delivered a frame with an invalid timestamp")
+            return
+        }
         streamer?.encodeFrame(pixelBuffer, timestamp: timestamp)
     }
 }
