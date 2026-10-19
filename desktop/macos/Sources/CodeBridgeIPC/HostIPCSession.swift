@@ -508,7 +508,7 @@ public final class HostIPCSession {
                 id: id, error: JSONRPCError(code: error.code, message: error.reason, data: data)
             ))
         } catch {
-            Self.diagnostics.error("\(method, privacy: .public) failed: \(error.localizedDescription, privacy: .private)")
+            Self.diagnostics.error("\(method, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
             FileHandle.standardError.write(Data("CodeBridge session: \(method) error \(error)\n".utf8))
             respond(JSONRPCResponse(
                 id: id,
