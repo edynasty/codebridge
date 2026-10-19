@@ -49,131 +49,181 @@
     pause: 'Pause agent', takeover: 'Take over', resume: 'Resume agent', stop: 'Stop',
     waitMeta: 'waiting for widget metadata…', failed: 'connection failed', frames: 'frames',
   };
-  document.getElementById('title').textContent = T.title;
-  const overlay = document.getElementById('overlay');
-  const stateEl = document.getElementById('state');
-  const errEl = document.getElementById('err');
-  const metaEl = document.getElementById('meta');
-  const video = document.getElementById('video');
-  for (const [id, label] of [['pause', T.pause], ['takeover', T.takeover], ['resume', T.resume], ['stop', T.stop]]) {
-    document.getElementById(id).textContent = label;
-  }
-  overlay.textContent = T.connecting;
+  const el = id => document.getElementById(id);
+  const metadata = value => value?.mcp_tool_result?._meta ?? value?.call_tool_result?._meta ?? value?._meta ?? value ?? {};
+  const toolResult = value => value?.mcp_tool_result ?? value?.call_tool_result ?? value;
+  el('title').textContent = T.title;
+  const overlay = el('overlay'), stateEl = el('state'), errEl = el('err'), metaEl = el('meta'), video = el('video');
+  video.tabIndex = 0;
+  for (const [id, label] of [['pause', T.pause], ['takeover', T.takeover], ['resume', T.resume], ['stop', T.stop]]) el(id).textContent = label;
+  overlay.textContent = T.waitMeta;
 
-  // Window globals delivered by the host bridge for the preview_view result.
-  const envelope = window.openai && window.openai.toolResponseMetadata;
-  const meta = (envelope && (envelope.mcp_tool_result && envelope.mcp_tool_result._meta
-    || envelope.call_tool_result && envelope.call_tool_result._meta || envelope._meta)) || {};
-  const output = (window.openai && window.openai.toolOutput) || {};
-  const capability = meta.preview_capability || '';
-  const control = meta.preview_control === true;
-  const nonce = String(Date.now() + Math.random()).slice(0, 24);
-  let controller = '', controllerEpoch = 0;
-  let frames = 0, lastLatency = null;
-  let dc = null, pc = null;
+  let capability = '', control = false, stream = {}, ice = { iceServers: [], iceTransportPolicy: 'all' };
+  let controller = '', controllerEpoch = 0, frames = 0, lastLatency = null;
+  let dc = null, pc = null, connecting = false, started = false, pointerStart = null, clickTimer = null, lastMove = 0;
+
+  function hydrate() {
+    const host = window.openai;
+    const meta = metadata(host?.toolResponseMetadata);
+    const output = host?.toolOutput ?? {};
+    capability = typeof meta.preview_capability === 'string' ? meta.preview_capability : '';
+    control = meta.preview_control === true;
+    stream = {
+      width: Number(meta.width || output.stream?.width || 0),
+      height: Number(meta.height || output.stream?.height || 0),
+      fps: Number(meta.fps || output.stream?.fps || 0),
+      codec: String(meta.video_codec || output.stream?.video_codec || ''),
+      display: String(output.stream?.display_id || ''),
+    };
+    controller = String(output.controller || controller || '');
+    controllerEpoch = Number(output.controller_epoch || controllerEpoch || 0);
+    if (meta.preview_ice && typeof meta.preview_ice === 'object') ice = meta.preview_ice;
+    metaEl.textContent = `${stream.width || ''}×${stream.height || ''} ${stream.codec}${stream.display ? ` · ${stream.display}` : ''}`;
+  }
 
   function renderState() {
-    const ctrl = controller === 'human' ? T.human : controller === 'agent' ? T.agent : controller ? controller : T.none;
+    const ctrl = !control ? T.viewonly : controller === 'human' ? T.human : controller === 'agent' ? T.agent : T.none;
     const stats = `${frames} ${T.frames}` + (lastLatency != null ? ` · ${Math.round(lastLatency * 1000)} ms ${T.latency}` : '');
     stateEl.textContent = `${ctrl} · ${stats}`;
   }
 
   function setButtons() {
-    document.getElementById('pause').disabled = !dc || dc.readyState !== 'open' || controller !== 'agent';
-    document.getElementById('takeover').disabled = !control || !dc || dc.readyState !== 'open' || controller === 'human';
-    document.getElementById('resume').disabled = !control || !dc || dc.readyState !== 'open' || controller !== 'human';
-    document.getElementById('stop').disabled = !dc || dc.readyState !== 'open';
+    const open = dc?.readyState === 'open';
+    el('pause').disabled = !open || controller !== 'agent';
+    el('takeover').disabled = !control || !open || controller === 'human';
+    el('resume').disabled = !control || !open || controller !== 'human';
+    el('stop').disabled = !open;
   }
 
   function failed(detail) {
+    overlay.style.display = '';
     overlay.textContent = T.failed;
     errEl.textContent = detail || '';
-    for (const id of ['pause', 'takeover', 'resume', 'stop']) document.getElementById(id).disabled = true;
+    for (const id of ['pause', 'takeover', 'resume', 'stop']) el(id).disabled = true;
   }
 
   async function callTool(name, args) {
-    if (window.openai && typeof window.openai.callTool === 'function') {
-      return window.openai.callTool(name, args);
-    }
-    throw new Error('no host bridge');
+    const host = window.openai;
+    if (!host || typeof host.callTool !== 'function') throw new Error('host_bridge_unavailable');
+    const result = toolResult(await host.callTool(name, args));
+    if (!result || result.isError === true) throw new Error(result?.structuredContent?.error?.reason || 'tool_refused');
+    return result;
+  }
+
+  function send(op, action) {
+    if (!dc || dc.readyState !== 'open') return false;
+    dc.send(JSON.stringify(action ? { op, action } : { op }));
+    return true;
+  }
+
+  function point(event) {
+    const rect = video.getBoundingClientRect();
+    return {
+      x: Math.max(0, Math.min(stream.width, ((event.clientX - rect.left) / rect.width) * stream.width)),
+      y: Math.max(0, Math.min(stream.height, ((event.clientY - rect.top) / rect.height) * stream.height)),
+    };
+  }
+
+  function mouseButton(button) { return button === 2 ? 'right' : button === 1 ? 'middle' : 'left'; }
+
+  function installInput() {
+    video.addEventListener('contextmenu', event => event.preventDefault());
+    video.addEventListener('pointerdown', event => {
+      if (controller !== 'human') return;
+      event.preventDefault(); video.focus(); video.setPointerCapture(event.pointerId);
+      pointerStart = { ...point(event), button: mouseButton(event.button), at: performance.now(), pointerId: event.pointerId };
+    });
+    video.addEventListener('pointermove', event => {
+      if (controller !== 'human' || pointerStart || performance.now() - lastMove < 50) return;
+      lastMove = performance.now(); send('input', { kind: 'move', ...point(event) });
+    });
+    video.addEventListener('pointerup', event => {
+      if (controller !== 'human' || !pointerStart) return;
+      event.preventDefault();
+      const end = point(event), start = pointerStart; pointerStart = null;
+      const moved = Math.hypot(end.x - start.x, end.y - start.y) > 4;
+      if (moved) { clearTimeout(clickTimer); clickTimer = null; send('input', { kind: 'drag', from_x: start.x, from_y: start.y, to_x: end.x, to_y: end.y, button: start.button }); return; }
+      if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; send('input', { kind: 'double_click', ...end, button: start.button }); return; }
+      clickTimer = setTimeout(() => { clickTimer = null; send('input', { kind: 'click', ...end, button: start.button }); }, 280);
+    });
+    video.addEventListener('wheel', event => {
+      if (controller !== 'human') return;
+      event.preventDefault(); send('input', { kind: 'scroll', ...point(event), dx: Math.round(event.deltaX), dy: Math.round(event.deltaY) });
+    }, { passive: false });
+    video.addEventListener('keydown', event => {
+      if (controller !== 'human' || event.isComposing) return;
+      event.preventDefault();
+      const modifiers = [];
+      if (event.metaKey) modifiers.push('command');
+      if (event.ctrlKey) modifiers.push('control');
+      if (event.altKey) modifiers.push('option');
+      if (event.shiftKey) modifiers.push('shift');
+      if (event.key.length === 1 && modifiers.length === 0) { send('input', { kind: 'type', text: event.key }); return; }
+      const special = { Enter: 'enter', Escape: 'escape', Tab: 'tab', Backspace: 'backspace', Delete: 'forwarddelete', ArrowLeft: 'leftarrow', ArrowRight: 'rightarrow', ArrowUp: 'uparrow', ArrowDown: 'downarrow', Home: 'home', End: 'end', PageUp: 'pageup', PageDown: 'pagedown', ' ': 'space' };
+      const key = special[event.key] || event.key.toLowerCase();
+      if (!['meta', 'control', 'alt', 'shift'].includes(key)) modifiers.push(key);
+      if (modifiers.length) send('input', { kind: 'keypress', keys: modifiers });
+    });
   }
 
   async function connect() {
-    if (!capability) { failed(T.waitMeta); return; }
-    metaEl.textContent = `${meta.width || ''}×${meta.height || ''} ${meta.video_codec || ''}`;
-    pc = new RTCPeerConnection({ iceServers: (meta.ice_servers || []) });
-    pc.addTransceiver('video', { direction: 'recvonly' });
-    pc.ontrack = (event) => {
-      if (video.srcObject !== event.streams[0]) video.srcObject = event.streams[0];
-      overlay.style.display = 'none';
-    };
-    pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') failed(pc.connectionState);
-    };
-    dc = pc.createDataChannel('control');
-    dc.onopen = setButtons;
-    dc.onmessage = (event) => {
-      try {
-        const reply = JSON.parse(event.data);
-        if (typeof reply.accepted === 'boolean') {
-          controller = reply.controller || '';
-          controllerEpoch = reply.controller_epoch || 0;
-          if (!reply.accepted && reply.reason) errEl.textContent = reply.reason;
-          renderState(); setButtons();
-        }
-      } catch (_) { /* non-JSON replies are ignored */ }
-    };
-    // Input forwarding while the remote human holds control.
-    video.addEventListener('pointerdown', (event) => {
-      if (controller !== 'human' || !dc || dc.readyState !== 'open') return;
-      const rect = video.getBoundingClientRect();
-      const x = ((event.clientX - rect.left) / rect.width) * (meta.width || rect.width);
-      const y = ((event.clientY - rect.top) / rect.height) * (meta.height || rect.height);
-      dc.send(JSON.stringify({ op: 'input', action: { kind: 'move', x, y } }));
-    });
-    // Latency via getStats.
-    setInterval(async () => {
-      if (!pc) return;
-      const stats = await pc.getStats();
-      stats.forEach((s) => {
-        if (s.type === 'candidate-pair' && s.state === 'succeeded' && typeof s.currentRoundTripTime === 'number') {
-          lastLatency = s.currentRoundTripTime;
-        }
-        if (s.type === 'inbound-rtp' && s.kind === 'video' && typeof s.framesDecoded === 'number') {
-          frames = s.framesDecoded;
-        }
-      });
-      renderState();
-    }, 1000);
-
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    await new Promise((resolve) => {
-      if (pc.iceGatheringState === 'complete') resolve();
-      const check = () => { if (pc.iceGatheringState === 'complete') { pc.removeEventListener('icegatheringstatechange', check); resolve(); } };
-      pc.addEventListener('icegatheringstatechange', check);
-      setTimeout(resolve, 15000);
-    });
+    if (connecting || started) return;
+    hydrate();
+    if (!capability || typeof window.openai?.callTool !== 'function') { overlay.textContent = T.waitMeta; return; }
+    connecting = true; overlay.textContent = T.connecting;
+    const nonce = crypto.randomUUID();
     try {
-      await callTool('preview_signal', { capability, nonce, sdp: pc.localDescription.sdp });
-      // The answer is delivered only in the tool-result _meta, not content.
-      const fresh = (window.openai && window.openai.toolResponseMetadata) || {};
-      const freshMeta = (fresh.mcp_tool_result && fresh.mcp_tool_result._meta) || (fresh.call_tool_result && fresh.call_tool_result._meta) || fresh._meta || {};
-      if (!freshMeta.preview_answer) throw new Error('missing answer metadata');
-      await pc.setRemoteDescription({ type: 'answer', sdp: freshMeta.preview_answer });
-    } catch (e) {
-      failed(e && e.message);
-    }
+      pc = new RTCPeerConnection(ice);
+      pc.addTransceiver('video', { direction: 'recvonly' });
+      pc.ontrack = event => { if (video.srcObject !== event.streams[0]) video.srcObject = event.streams[0]; overlay.style.display = 'none'; };
+      pc.onconnectionstatechange = () => { if (['failed', 'disconnected'].includes(pc.connectionState)) failed(pc.connectionState); };
+      dc = pc.createDataChannel('control');
+      dc.onopen = setButtons;
+      dc.onclose = setButtons;
+      dc.onmessage = event => {
+        try {
+          const reply = JSON.parse(event.data);
+          if (typeof reply.accepted !== 'boolean') return;
+          controller = reply.controller || controller || '';
+          controllerEpoch = Number(reply.controller_epoch || controllerEpoch || 0);
+          errEl.textContent = reply.accepted ? '' : (reply.reason || 'control_refused');
+          renderState(); setButtons();
+          if (reply.accepted && reply.controller === 'none' && !reply.reason && pc.connectionState === 'closed') failed('stopped');
+        } catch (_) { /* malformed peer data is ignored */ }
+      };
+      setInterval(async () => {
+        if (!pc || pc.connectionState === 'closed') return;
+        try {
+          const stats = await pc.getStats();
+          stats.forEach(row => {
+            if (row.type === 'candidate-pair' && row.state === 'succeeded' && typeof row.currentRoundTripTime === 'number') lastLatency = row.currentRoundTripTime;
+            if (row.type === 'inbound-rtp' && row.kind === 'video' && typeof row.framesDecoded === 'number') frames = row.framesDecoded;
+          });
+          renderState();
+        } catch (_) { /* closed peer */ }
+      }, 1000);
+      await pc.setLocalDescription(await pc.createOffer());
+      if (pc.iceGatheringState !== 'complete') await new Promise((resolve, reject) => {
+        const deadline = setTimeout(() => reject(new Error('ice_gather_timeout')), 15000);
+        const check = () => { if (pc.iceGatheringState === 'complete') { clearTimeout(deadline); pc.removeEventListener('icegatheringstatechange', check); resolve(); } };
+        pc.addEventListener('icegatheringstatechange', check);
+      });
+      const response = await callTool('preview_signal', { capability, nonce, sdp: pc.localDescription.sdp });
+      const answer = metadata(response).preview_answer;
+      if (typeof answer !== 'string' || !answer) throw new Error('missing_answer_metadata');
+      await pc.setRemoteDescription({ type: 'answer', sdp: answer });
+      started = true;
+    } catch (error) { pc?.close(); failed(error?.message); }
+    finally { connecting = false; setButtons(); }
   }
 
-  function send(op) {
-    if (dc && dc.readyState === 'open') dc.send(JSON.stringify({ op }));
-  }
-  document.getElementById('pause').onclick = () => send('pause');
-  document.getElementById('takeover').onclick = () => send('takeover');
-  document.getElementById('resume').onclick = () => send('resume_agent');
-  document.getElementById('stop').onclick = () => send('stop');
-  renderState();
+  el('pause').onclick = () => send('pause');
+  el('takeover').onclick = () => send('takeover');
+  el('resume').onclick = () => send('resume_agent');
+  el('stop').onclick = () => send('stop');
+  installInput(); renderState(); setButtons();
+  window.addEventListener('openai:set_globals', () => queueMicrotask(connect));
+  window.addEventListener('pagehide', () => { if (dc?.readyState === 'open') send('link_lost'); pc?.close(); });
   connect();
 })();
 </script>

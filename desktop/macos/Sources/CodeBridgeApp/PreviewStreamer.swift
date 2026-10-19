@@ -134,19 +134,28 @@ final class PreviewStreamer {
 
     func stop() {
         lock.lock()
+        if stopped { lock.unlock(); return }
         stopped = true
         lock.unlock()
         stream?.stopCapture { _ in }
-        if let compression { VTCompressionSessionInvalidate(compression) }
+        // Encode callbacks run on streamQueue. Serialize invalidation with that
+        // queue so a queued capture callback cannot use an invalidated session.
+        streamQueue.sync {
+            if let compression { VTCompressionSessionInvalidate(compression) }
+            compression = nil
+        }
         stream = nil
-        compression = nil
+        streamOutput = nil
         // Wake any pending long-poll so the daemon loop observes the stop.
         frameSemaphore.signal()
     }
 
     /// Encode one captured frame (runs on the capture queue).
     fileprivate func encodeFrame(_ pixelBuffer: CVPixelBuffer, timestamp: Double) {
-        guard timestamp > lastTimestamp else { return }
+        lock.lock()
+        let isStopped = stopped
+        lock.unlock()
+        guard !isStopped, timestamp > lastTimestamp else { return }
         lastTimestamp = timestamp
         guard let compression else { return }
         let pts = CMTime(seconds: timestamp, preferredTimescale: 600)

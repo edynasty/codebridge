@@ -62,6 +62,7 @@ type previewSession struct {
 	used       bool
 	linked     bool
 	mu         sync.Mutex
+	done       chan struct{}
 	pc         *webrtc.PeerConnection
 	track      *webrtc.TrackLocalStaticSample
 	channel    *webrtc.DataChannel
@@ -76,18 +77,22 @@ type previewSession struct {
 
 type previewBroker struct {
 	d        *Daemon
+	ice      previewICEConfig
 	mu       sync.Mutex
 	sessions map[string]*previewSession
 }
 
-func newPreviewBroker(d *Daemon) *previewBroker {
-	return &previewBroker{d: d, sessions: map[string]*previewSession{}}
+func newPreviewBroker(d *Daemon, ice previewICEConfig) *previewBroker {
+	return &previewBroker{d: d, ice: ice, sessions: map[string]*previewSession{}}
 }
 
 type previewBootstrapOutput struct {
 	ComputerSessionID string `json:"computer_session_id"`
 	View              bool   `json:"view"`
 	Control           bool   `json:"control"`
+	State             string `json:"state"`
+	Controller        string `json:"controller"`
+	ControllerEpoch   int64  `json:"controller_epoch"`
 	Stream            struct {
 		Width      int    `json:"width"`
 		Height     int    `json:"height"`
@@ -145,22 +150,17 @@ func (b *previewBroker) startPreview(ctx context.Context, class CallerClass, com
 	if control && !record.CanInput {
 		return previewBootstrapOutput{}, "", previewError("permission_denied", "native_computer_scope_denied", "the computer session is observe-only")
 	}
-	var startResult hostipc.ComputerPreviewStartResult
-	if rerr := b.d.engineRequest(ctx, conn, hostipc.MethodComputerPreviewStart, hostipc.ComputerPreviewStartParams{
-		ComputerSessionID: computerSessionID,
-		TargetID:          display,
-		Control:           control,
-	}, &startResult); rerr != nil {
-		return previewBootstrapOutput{}, "", rerr
-	}
 	raw, id, hash, err := mintPreviewCapability()
 	if err != nil {
 		return previewBootstrapOutput{}, "", previewError("unavailable", "capability_mint_failed", err.Error())
 	}
 	session := &previewSession{
 		id: id, cmp: computerSessionID, caller: class, control: control,
-		capHash: hash, expires: time.Now().Add(previewCapabilityTTL),
+		capHash: hash, expires: time.Now().Add(previewCapabilityTTL), done: make(chan struct{}),
 	}
+	// Reserve capacity before asking the App to start capture. Otherwise
+	// concurrent preview_view calls can all start encoders and only discover
+	// the capacity limit after the privileged resource already exists.
 	b.mu.Lock()
 	if len(b.sessions) >= previewMaxSessions {
 		b.mu.Unlock()
@@ -168,11 +168,29 @@ func (b *previewBroker) startPreview(ctx context.Context, class CallerClass, com
 	}
 	b.sessions[id] = session
 	b.mu.Unlock()
+
+	var startResult hostipc.ComputerPreviewStartResult
+	if rerr := b.d.engineRequest(ctx, conn, hostipc.MethodComputerPreviewStart, hostipc.ComputerPreviewStartParams{
+		ComputerSessionID: computerSessionID,
+		TargetID:          display,
+		Control:           control,
+	}, &startResult); rerr != nil {
+		// Transport-level failures are ambiguous: the App may have started
+		// capture before the response was lost, so send an idempotent stop.
+		// Explicit invalid/scope refusals prove no new stream was created and
+		// must not stop an already-running preview for the same ComputerSession.
+		b.close(session.id, rerr.Category == "unavailable")
+		return previewBootstrapOutput{}, "", rerr
+	}
+	go b.watchExpiry(session)
 	out := previewBootstrapOutput{
 		ComputerSessionID: computerSessionID,
 		View:              true,
 		Control:           control,
 		ExpiresAt:         session.expires.UTC().Format(time.RFC3339),
+		State:             record.State,
+		Controller:        record.ControllerKind,
+		ControllerEpoch:   record.ControllerEpoch,
 	}
 	out.Stream.Width = startResult.Width
 	out.Stream.Height = startResult.Height
@@ -180,6 +198,38 @@ func (b *previewBroker) startPreview(ctx context.Context, class CallerClass, com
 	out.Stream.VideoCodec = startResult.VideoCodec
 	out.Stream.DisplayID = startResult.DisplayID
 	return out, raw, nil
+}
+
+func (b *previewBroker) watchExpiry(session *previewSession) {
+	for {
+		session.mu.Lock()
+		if session.stopped {
+			session.mu.Unlock()
+			return
+		}
+		wait := time.Until(session.expires)
+		done := session.done
+		session.mu.Unlock()
+		if wait <= 0 {
+			b.close(session.id, true)
+			return
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-timer.C:
+			// The signaling path may have extended the deadline from the
+			// bootstrap capability TTL to the linked-session TTL.
+			continue
+		case <-done:
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			return
+		}
+	}
 }
 
 type previewSignalInput struct {
@@ -194,22 +244,23 @@ func (b *previewBroker) authorize(raw string, nonce string, bind bool) (*preview
 	}
 	hash := sha256.Sum256([]byte(raw))
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	var session *previewSession
-	for _, s := range b.sessions {
-		if s.capHash == hash {
-			session = s
+	for _, candidate := range b.sessions {
+		if candidate.capHash == hash {
+			session = candidate
 			break
 		}
 	}
+	b.mu.Unlock()
 	if session == nil {
 		return nil, errors.New("preview_capability_invalid")
 	}
+	session.mu.Lock()
 	if time.Now().After(session.expires) {
-		delete(b.sessions, session.id)
+		session.mu.Unlock()
+		b.close(session.id, true)
 		return nil, errors.New("preview_capability_expired")
 	}
-	session.mu.Lock()
 	defer session.mu.Unlock()
 	if bind && session.nonce == "" {
 		session.nonce = nonce
@@ -241,9 +292,9 @@ func (b *previewBroker) signalPreview(ctx context.Context, in previewSignalInput
 	session.widgetID = widgetID
 	session.mu.Unlock()
 
-	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	pc, err := webrtc.NewPeerConnection(b.ice.native())
 	if err != nil {
-		b.close(session.id, false)
+		b.close(session.id, true)
 		return "", "", previewError("unavailable", "peer_init", "peer initialization failed")
 	}
 	videoTrack, err := webrtc.NewTrackLocalStaticSample(
@@ -252,12 +303,12 @@ func (b *previewBroker) signalPreview(ctx context.Context, in previewSignalInput
 	)
 	if err != nil {
 		_ = pc.Close()
-		b.close(session.id, false)
+		b.close(session.id, true)
 		return "", "", previewError("unavailable", "track_init", "video track failed")
 	}
 	if _, rtpErr := pc.AddTrack(videoTrack); rtpErr != nil {
 		_ = pc.Close()
-		b.close(session.id, false)
+		b.close(session.id, true)
 		return "", "", previewError("unavailable", "track_add", "video track add failed")
 	}
 	session.mu.Lock()
@@ -323,7 +374,13 @@ func (b *previewBroker) signalPreview(ctx context.Context, in previewSignalInput
 		return "", "", previewError("unavailable", "answer_bounds", "answer rejected")
 	}
 	session.mu.Lock()
+	if session.stopped {
+		session.mu.Unlock()
+		b.close(session.id, true)
+		return "", "", previewError("unavailable", "preview_session_closed", "preview closed during signaling")
+	}
 	session.linked = true
+	session.expires = time.Now().Add(previewSessionTTL)
 	session.mu.Unlock()
 	b.d.log.Info("preview signal accepted", "computer_session_id", session.cmp, "control", session.control)
 	b.startFramePump(session)
@@ -468,6 +525,7 @@ func (b *previewBroker) linkLost(session *previewSession) {
 		return
 	}
 	session.stopped = true
+	close(session.done)
 	cancel := session.pumpCancel
 	session.mu.Unlock()
 	if cancel != nil {
@@ -505,7 +563,10 @@ func (b *previewBroker) close(id string, notifyEngine bool) {
 		return
 	}
 	session.mu.Lock()
-	session.stopped = true
+	if !session.stopped {
+		session.stopped = true
+		close(session.done)
+	}
 	cancel := session.pumpCancel
 	pc := session.pc
 	session.mu.Unlock()

@@ -57,8 +57,13 @@ func (a *engineApp) registerPreviewHandlers(t *testing.T, control *atomic.Bool) 
 		}
 	})
 	a.client.Handle(hostipc.MethodComputerPreviewStop, func(ctx context.Context, params json.RawMessage) (any, *hostipc.Error) {
+		var p hostipc.ComputerPreviewStopParams
+		if err := hostipc.DecodeParams(params, &p); err != nil {
+			return nil, err
+		}
+		a.previewStarted[p.ComputerSessionID] = false
 		a.calls.Add(1)
-		return hostipc.ComputerPreviewStopResult{ComputerSessionID: "any", Stopped: true}, nil
+		return hostipc.ComputerPreviewStopResult{ComputerSessionID: p.ComputerSessionID, Stopped: true}, nil
 	})
 	_ = control
 }
@@ -139,13 +144,18 @@ func TestPreviewCapabilityBindingAndLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("startPreview: %v", err)
 	}
-	if capability == "" || out.Stream.VideoCodec != "H264" || !out.Control {
+	if capability == "" || out.Stream.VideoCodec != "H264" || !out.Control || out.State == "" || out.ControllerEpoch != result.ControllerEpoch {
 		t.Fatalf("bootstrap: %+v cap=%q", out, capability)
 	}
 
-	// A second preview on the same session fails: one stream per session.
+	// A second preview on the same session fails without stopping the original
+	// stream: an explicit engine refusal is not a transport-ambiguous start.
+	callsBeforeDuplicate := app.calls.Load()
 	if _, _, err := d.preview.startPreview(context.Background(), CallerLocalMCP, cmp, true); err == nil {
 		t.Fatal("second preview_start on the same engine session must be refused by the engine")
+	}
+	if calls := app.calls.Load(); calls != callsBeforeDuplicate {
+		t.Fatalf("explicit duplicate refusal must not issue preview_stop: calls %d -> %d", callsBeforeDuplicate, calls)
 	}
 
 	// Wrong capability is refused.
@@ -197,10 +207,17 @@ func TestPreviewExpirySweepsStaleSessions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("startPreview: %v", err)
 	}
-	// Force expiry; authorization must then fail and sweep the session.
+	// Force expiry; authorization must then fail, sweep the broker entry and
+	// close the session's lifecycle signal. The broker attempts App cleanup
+	// whenever the engine connection is still current; connection loss itself
+	// independently releases App-owned capture.
+	var expiredSession *previewSession
 	d.preview.mu.Lock()
 	for _, s := range d.preview.sessions {
+		expiredSession = s
+		s.mu.Lock()
 		s.expires = time.Now().Add(-time.Minute)
+		s.mu.Unlock()
 	}
 	d.preview.mu.Unlock()
 	if _, err := d.preview.authorize(capability, "n1", true); err == nil {
@@ -211,5 +228,13 @@ func TestPreviewExpirySweepsStaleSessions(t *testing.T) {
 	d.preview.mu.Unlock()
 	if remaining != 0 {
 		t.Fatalf("expired session must be swept, %d remain", remaining)
+	}
+	if expiredSession == nil {
+		t.Fatal("expected a live preview session before expiry")
+	}
+	select {
+	case <-expiredSession.done:
+	default:
+		t.Fatal("expired session lifecycle was not closed")
 	}
 }

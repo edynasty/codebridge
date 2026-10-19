@@ -47,6 +47,7 @@ const (
 	EnvWidgetSpike                  = "CODEBRIDGE_WIDGET_SPIKE"
 	EnvPhase0Debug                  = "CODEBRIDGE_PHASE0_DEBUG"
 	EnvPhase0Probe                  = "CODEBRIDGE_PHASE0_PROBE"
+	EnvPreviewICEConfigFile         = "CODEBRIDGE_PREVIEW_ICE_CONFIG_FILE"
 	EnvPhase0Harness                = "CODEBRIDGE_PHASE0_HARNESS"
 	EnvBrowserPolicy                = "CODEBRIDGE_BROWSER_POLICY"
 	EnvBrowserBinary                = "CODEBRIDGE_BROWSER_BINARY"
@@ -89,6 +90,10 @@ type Config struct {
 
 	// WidgetSpike registers the opt-in Phase 0 widget/approval spike tools.
 	WidgetSpike bool
+	// PreviewICEConfigFile is an operator-owned 0600 JSON file containing
+	// WebRTC ICE servers/policy. Credentials are read into memory at startup
+	// and exposed only to the Widget through tool-result _meta.
+	PreviewICEConfigFile string
 	// ComputerPolicy is the Phase 1 local policy gate for computer verbs:
 	// "ask" (default, fails closed until the approval presenter exists) or
 	// "allow" (explicit local opt-in; the local E2E path).
@@ -302,6 +307,7 @@ func (c *Config) RegisterFlags(fs *flag.FlagSet) {
 	fs.StringVar(&c.RuntimeDB, "runtime-db", c.RuntimeDB, "durable runtime database path (default <data-dir>/runtime.db)")
 	fs.BoolVar(&c.NoStore, "no-store", c.NoStore, "do not open the runtime store")
 	fs.BoolVar(&c.WidgetSpike, "widget-spike", c.WidgetSpike, "register the opt-in Phase 0 widget/approval spike tools")
+	fs.StringVar(&c.PreviewICEConfigFile, "preview-ice-config-file", c.PreviewICEConfigFile, "absolute 0600 JSON file with private preview ICE servers/policy")
 	fs.BoolVar(&c.Phase0Debug, "phase0-debug", c.Phase0Debug, "enable fixed Phase 0 harness and native diagnostics")
 	fs.StringVar(&c.Phase0ProbePath, "phase0-probe", c.Phase0ProbePath, "absolute path to the standalone probe binary")
 	fs.StringVar(&c.Phase0HarnessPath, "phase0-harness", c.Phase0HarnessPath, "absolute path to a harness probe binary")
@@ -329,6 +335,7 @@ func (c *Config) ApplyEnv() {
 	setIf(&c.RuntimeDB, EnvRuntimeDB)
 	setIf(&c.Phase0ProbePath, EnvPhase0Probe)
 	setIf(&c.Phase0HarnessPath, EnvPhase0Harness)
+	setIf(&c.PreviewICEConfigFile, EnvPreviewICEConfigFile)
 	setIf((*string)(&c.BrowserPolicy), EnvBrowserPolicy)
 	setIf(&c.BrowserBinary, EnvBrowserBinary)
 	setIf(&c.BrowserTeamID, EnvBrowserTeamID)

@@ -663,8 +663,11 @@ final class ComputerEngine {
 
     /// computer.preview_frame: long-poll the next Annex-B sample.
     func handlePreviewFrame(_ params: ComputerPreviewFrameParams) throws -> (result: ComputerPreviewFrameResult, data: Data?) {
-        guard let session = sessions[params.computer_session_id], let streamer = session.preview else {
-            throw ComputerEngineError(code: -32602, reason: .unknownSession, detail: "no preview stream for this session")
+        let streamer: PreviewStreamer = try queue.sync { [self] in
+            guard let session = sessions[params.computer_session_id], let streamer = session.preview else {
+                throw ComputerEngineError(code: -32602, reason: .unknownSession, detail: "no preview stream for this session")
+            }
+            return streamer
         }
         guard let sample = streamer.nextSample(waitMS: params.wait_ms) else {
             return (ComputerPreviewFrameResult(computer_session_id: params.computer_session_id), nil)

@@ -112,6 +112,10 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 			return nil, errors.New("native files only requires durable audit and no agent/widget runtime")
 		}
 	}
+	previewICE, err := loadPreviewICEConfig(cfg.PreviewICEConfigFile)
+	if err != nil {
+		return nil, fmt.Errorf("daemon: preview ICE: %w", err)
+	}
 	token, err := newIngressToken()
 	if err != nil {
 		return nil, err
@@ -134,7 +138,7 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 	d.nativeShell = newNativeShellGate(shellAudit, shellTrust)
 	computerTrust, _ := cfg.Store.(NativeComputerTrustStore)
 	d.nativeComputer = &nativeComputerGate{trust: computerTrust}
-	d.preview = newPreviewBroker(d)
+	d.preview = newPreviewBroker(d, previewICE)
 	d.nativeShell.redact = d.redactor.redact
 	if configurable, ok := cfg.Agents.(interface {
 		SetRedact(func(string) string) error

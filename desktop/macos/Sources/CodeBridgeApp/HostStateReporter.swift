@@ -1,6 +1,7 @@
 import CodeBridgeIPC
 import Dispatch
 import Foundation
+import OSLog
 
 /// Production Computer state reporter + engine request server (Phase 1).
 ///
@@ -55,6 +56,7 @@ final class HostStateReporter {
     private let socketPath: String
     private let reconnectDelay: TimeInterval = 5
     private let engine: ComputerEngine
+    private let diagnostics = Logger(subsystem: "com.codebridge.app", category: "host-state")
 
     // Reporter-queue state.
     private var session: HostIPCSession?
@@ -162,7 +164,7 @@ final class HostStateReporter {
     }
 
     private func connectAndHandshake() -> HostIPCSession.Established? {
-        var configuration = HostIPCSession.Configuration(
+        let configuration = HostIPCSession.Configuration(
             socketPath: socketPath,
             role: HostIPCRole.app,
             capabilities: [HostIPCCapability.computerState, HostIPCCapabilityName.computer, HostIPCCapability.credentials]
@@ -407,6 +409,7 @@ final class HostStateReporter {
     private func log(_ message: String) {
         guard message != lastLoggedDetail else { return }
         lastLoggedDetail = message
+        diagnostics.notice("\(message, privacy: .public)")
         FileHandle.standardError.write(Data("CodeBridge host-state: \(message)\n".utf8))
     }
 }
