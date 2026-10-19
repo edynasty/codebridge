@@ -1,6 +1,6 @@
-# Integrated Release candidate — 2026-10-18
+# Integrated Release — 2026-10-18/19
 
-Status: **integrated verification PASS; strict signed candidate built at `2f01c0a`; NOT deployed — production replacement awaits explicit operator approval.** Production remains `f5a618c`, schema 8, Runtime Only, tunnel running, guard safe.
+Status: **DEPLOYED with operator approval. Integrated verification PASS at `2f01c0a`; controlled deployment executed 2026-10-19 with pre-deploy backup, automatic migration backup and verified rollback paths; production post-deploy health and end-to-end MCP acceptance PASS.** Deployed source: `2f01c0adc56f1a0d56f408483d072b141fcc7428` (local branch `phase-3-trust-delegation`, never pushed).
 
 ## Integrated verification (all from HEAD `2f01c0a`)
 
@@ -20,8 +20,28 @@ Status: **integrated verification PASS; strict signed candidate built at `2f01c0
 - App CDHash `9a60003bda68e2deb391bd0a6338408f00849f52ffec056c43bc2b7b1adaeb1b`; signed Daemon payload SHA-256 `d9addeb2dc56f842cc93e9f623310e622b3e1222690dba4427fd34789e2db00a`.
 - Deployment shape: same-identity signed payload through the existing `DaemonInstaller` path with quiescence, verified `VACUUM INTO` backup and post-install acceptance; the rollout plan and its gates are those of the prior production releases.
 
-## Deployment gate (requires explicit operator confirmation)
+## Deployment execution (2026-10-19, operator-approved)
 
-Replacing the production App/Daemon would: replace the running `codebridged` (LaunchAgent restart), migrate the live store schema 8 → 9 → 10 (with the automatic pre-migration backup as the rollback path), and refresh the App. No change to the Tunnel, accounts, credentials or TCC is required. Until approval, the candidate stays in `/tmp/cb-rel/rc/` and production is untouched.
+Pre-deploy state recorded: production daemon PID 25372 (`f5a618c`), schema 8, tunnel configured, guard safe, 6 open sessions, 0 runs, 0 pending approvals, 0 active computer/browser sessions (full quiescence); plist SHA-256 `f7bcd905…`, old daemon SHA-256 `c224ff8a…`.
 
-ChatGPT-origin acceptance of the new surfaces remains the same external gate as M1–M3: it requires a connector-mounted session after a separately approved deployment.
+1. Operator-side backup at `~/Library/Application Support/CodeBridge/backup-pre-deploy-20261019T082945/` (mode 0700): coherent `VACUUM INTO` store copy (SHA-256 `d193d194…`), exact plist, old `codebridged.f5a618c` binary and the old `CodeBridge.app.f5a618c` bundle.
+2. Production App quit; LaunchAgent `bootout` (daemon and its tunnel-client child stopped cleanly).
+3. `~/Library/Application Support/CodeBridge/bin/codebridged` replaced with the signed candidate payload (`com.codebridge.daemon`/`HXAV5ALQQG`); `/Applications/CodeBridge.app` replaced with the signed candidate bundle (strict/deep verified after copy).
+4. `plutil -lint` PASS; `launchctl bootstrap` succeeded; new daemon PID **75602**, tunnel-client child PID 75615.
+5. Store migrated **schema 8 → 10 automatically** on open: integrity `ok`, one automatic `runtime.db.backup-v8-20261019T003021Z` created in-place.
+6. Production App relaunched `--runtime-only` (PID 75900).
+
+### Post-deploy acceptance (observed)
+
+- `runtime-health`: schema **10**, store wired, sessions 6, runs 0, approvals 0, tunnel **running**, guard `safe=true`.
+- Bearer-authenticated remote_ai `tools/list` over the production ingress: **40 tools**, **Pi seven 7/7** (`read, write, edit, bash, grep, find, ls`), M1 project/session tools, computer tools, and the four new preview tools present.
+- End-to-end `tools/call` through the production ingress: `health` ok (caller_class remote_ai), `ping` ok, `project_list` returned the existing registered project (authority preserved).
+- Tunnel health socket: `live`.
+- Installed identity: daemon Go 1.26.9, VCS revision `2f01c0a…`, SHA-256 `d9addeb2dc56f842cc93e9f623310e622b3e1222690dba4427fd34789e2db00a`; App build number `2f01c0adc56f1a0d56f408483d072b141fcc7428`, CDHash `0f2c1adbdf0c4c02585f63b4b180e808041f990eb56d3ce2b2d0f3baa839fce8`.
+
+### Rollback paths (verified in rehearsal, available live)
+
+- Store: restore `runtime.db.backup-v8-20261019T003021Z` (or the operator `backup-pre-deploy-20261019T082945/runtime.db`) after stopping the daemon; the old `f5a618c` binary refuses schema 10 (exit 1) and reopens schema 8 (health 200 — rehearsed).
+- Binary/App: exact old copies are in the operator backup directory; plist was never modified (args unchanged, hash identical to pre-deploy).
+
+ChatGPT-origin acceptance of the new surfaces remains the same external gate as M1–M3: it requires a connector-mounted session (refresh the CodeBridge connection and start a new conversation after this deployment).
