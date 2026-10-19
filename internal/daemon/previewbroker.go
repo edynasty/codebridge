@@ -505,9 +505,10 @@ func (b *previewBroker) startFramePump(session *previewSession) {
 				ComputerSessionID: session.cmp,
 				WaitMS:            previewFramePollMS,
 			}, &frame)
+			requestDone := rctx.Err()
 			rcancel()
 			if rerr != nil {
-				if ctx.Err() == nil && rctx.Err() == nil {
+				if ctx.Err() == nil && requestDone == nil {
 					b.d.log.Warn("preview frame pump: engine request failed", "computer_session_id", session.cmp, "reason", rerr.Reason)
 					return
 				}

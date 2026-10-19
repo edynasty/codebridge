@@ -653,7 +653,6 @@ final class ComputerEngine {
             session.preview = streamer
             session.previewControl = params.control
             sessions[params.computer_session_id] = session
-            noteTransition(.controllerChanged)
             return ComputerPreviewStartResult(
                 computer_session_id: params.computer_session_id,
                 width: width, height: height, fps: shape.fps,
@@ -871,7 +870,6 @@ final class ComputerEngine {
             session.preview?.stop()
             session.preview = nil
             sessions[params.computer_session_id] = session
-            noteTransition(.controllerChanged)
             return ComputerPreviewStopResult(computer_session_id: params.computer_session_id, stopped: true)
         }
     }
