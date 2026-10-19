@@ -41,6 +41,7 @@ const previewSessionTTL = 30 * time.Minute
 const previewMaxSessions = 4
 const previewSDPBound = 64 << 10
 const previewGatherTimeout = 15 * time.Second
+const previewH264FMTP = "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d001f"
 const previewFramePollMS = 200
 
 func rerrSafe(e *computerError) string {
@@ -311,7 +312,10 @@ func (b *previewBroker) signalPreview(ctx context.Context, in previewSignalInput
 		return "", "", previewError("unavailable", "peer_init", "peer initialization failed")
 	}
 	videoTrack, err := webrtc.NewTrackLocalStaticSample(
-		webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264, ClockRate: 90000},
+		webrtc.RTPCodecCapability{
+			MimeType: webrtc.MimeTypeH264, ClockRate: 90000, SDPFmtpLine: previewH264FMTP,
+			RTCPFeedback: []webrtc.RTCPFeedback{{Type: "nack"}, {Type: "nack", Parameter: "pli"}, {Type: "ccm", Parameter: "fir"}},
+		},
 		"video", "codebridge",
 	)
 	if err != nil {
