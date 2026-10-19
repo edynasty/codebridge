@@ -56,6 +56,90 @@ func TestPrivateICEConfigAndRelayPolicy(t *testing.T) {
 	}
 }
 
+func TestPrivateICEConfigRejectsUnknownServerFields(t *testing.T) {
+	for _, content := range []string{
+		`{"iceServers":[{"urls":["stun:127.0.0.1:3478"],"unexpected":"synthetic-private-value"}]}`,
+		`{"iceServers":[{"urls":["stun:127.0.0.1:3478"],"Username":"synthetic-private-value"}]}`,
+		`{"iceServers":[{"urls":["turn:127.0.0.1:3478"],"username":"synthetic-user","credential":"synthetic-secret","credentialType":"password","credentialTypo":"synthetic-private-value"}],"iceTransportPolicy":"relay"}`,
+	} {
+		path := filepath.Join(t.TempDir(), "ice.json")
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal("synthetic configuration creation failed")
+		}
+		if _, err := loadICEConfig(path); err == nil {
+			t.Fatal("unknown ICE server field accepted")
+		} else if strings.Contains(err.Error(), "synthetic-") {
+			t.Fatal("configuration rejection exposed private values")
+		}
+	}
+}
+
+func TestPrivateICEConfigSizeLimit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ice.json")
+	content := `{"iceServers":[],"iceTransportPolicy":"all"}`
+	content += strings.Repeat(" ", maxICEConfigBytes-len(content))
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal("synthetic configuration creation failed")
+	}
+	if _, err := loadICEConfig(path); err != nil {
+		t.Fatal("configuration at size limit rejected")
+	}
+	if err := os.WriteFile(path, []byte(content+" "), 0600); err != nil {
+		t.Fatal("synthetic configuration growth failed")
+	}
+	if _, err := loadICEConfig(path); err == nil {
+		t.Fatal("oversized configuration accepted")
+	}
+}
+
+func TestPrivateICEConfigRejectsChangesAfterInspection(t *testing.T) {
+	for _, change := range []string{"replacement", "symlink", "permissions", "growth"} {
+		t.Run(change, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "ice.json")
+			content := []byte(`{"iceServers":[],"iceTransportPolicy":"all"}`)
+			if err := os.WriteFile(path, content, 0600); err != nil {
+				t.Fatal("synthetic configuration creation failed")
+			}
+			inspected, err := os.Lstat(path)
+			if err != nil {
+				t.Fatal("synthetic configuration inspection failed")
+			}
+			switch change {
+			case "replacement", "symlink":
+				replacement := filepath.Join(dir, "replacement.json")
+				if err := os.WriteFile(replacement, content, 0600); err != nil {
+					t.Fatal("synthetic replacement creation failed")
+				}
+				if change == "symlink" {
+					link := filepath.Join(dir, "replacement-link")
+					if err := os.Symlink(replacement, link); err != nil {
+						t.Fatal("synthetic symlink creation failed")
+					}
+					replacement = link
+				}
+				if err := os.Rename(replacement, path); err != nil {
+					t.Fatal("synthetic configuration replacement failed")
+				}
+			case "permissions":
+				if err := os.Chmod(path, 0644); err != nil {
+					t.Fatal("synthetic permission change failed")
+				}
+			case "growth":
+				content = append(content, []byte(strings.Repeat(" ", maxICEConfigBytes+1))...)
+				if err := os.WriteFile(path, content, 0600); err != nil {
+					t.Fatal("synthetic configuration growth failed")
+				}
+			}
+			// Split at the real Lstat/open boundary to reproduce the race without
+			// scheduler timing, hooks, or access to any non-test private file.
+			if _, err := readPrivateICEConfig(path, inspected); err == nil {
+				t.Fatal("configuration changed after inspection accepted")
+			}
+		})
+	}
+}
+
 func TestCandidateTypeSummaryExcludesAddresses(t *testing.T) {
 	// Host names, IPs and unknown extension fields must never become report keys/values.
 	summary := candidateTypes("a=candidate:1 1 udp 123 192.0.2.1 1234 typ host\r\na=candidate:2 1 udp 123 198.51.100.1 4567 typ srflx raddr 192.0.2.1 rport 1234\r\na=candidate:3 1 udp 123 203.0.113.1 4567 typ relay\r\na=candidate:4 1 udp 123 private.invalid 999 typ unknown\r\n")

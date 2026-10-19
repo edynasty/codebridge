@@ -1,0 +1,14 @@
+[Unit]
+Description=Bounded CodeBridge Phase 2 TURN test cleanup
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+ExecStart=/usr/bin/python3 /var/lib/codebridge-turn-rollback/turn_rollback.py --manifest /var/lib/codebridge-turn-rollback/manifest.json
+TimeoutStartSec=240
+TimeoutStopSec=5
+KillMode=control-group
+StandardOutput=null
+StandardError=journal

@@ -1,0 +1,6 @@
+# Runtime-only additive transaction against the inspected existing inet filter table.
+# Check with nft --check --file before applying, only after operator approval.
+add chain inet filter codebridge_turn
+add rule inet filter codebridge_turn tcp dport 3478 ct state new accept comment "codebridge-phase2-turn-listener"
+add rule inet filter codebridge_turn udp dport { 3478, 61000-61063 } accept comment "codebridge-phase2-turn-udp"
+add rule inet filter input iifname "eth0" ip daddr 45.202.240.63 jump codebridge_turn comment "codebridge-phase2-turn-entry"

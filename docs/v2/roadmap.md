@@ -215,6 +215,8 @@ Goal: the user watches from the ChatGPT widget and safely takes control.
 
 Prerequisite: the real supported-surface widget-media gate passes. If actual Widget WebRTC or tool-based signaling infeasibility is demonstrated, evaluate the frozen stateless rendezvous fallback before feature implementation (Architecture §12). Missing authenticated UI, credentials or unexecuted tests leave the gate BLOCKED; they do not justify the fallback. Current entry status: **BLOCKED** ([2026-10-11 investigation](evidence/phase0-webrtc.md#phase-2-entry-gate-investigation--2026-10-11)).
 
+**2026-10-12 security checkpoint:** isolated first-use Widget host fencing and strict private ICE-file validation defects are fixed with failing-before/passing-after repros, MCP negative/race checks and compiled Mac-process/Widget local smoke. This is not real cross-Widget acceptance. Complete effective host policies/Report-Only/violations, actual Widget STUN/separate-network, legitimate forced TURN and Desktop/Mobile remain BLOCKED/OPEN with [precise dependencies and operator prerequisites](evidence/phase2-network-host-security.md#principal-engineer-entry-review--2026-10-12). Prior temporary exposure is closed; new production/Tunnel changes require fresh explicit authorization. No feature/fallback implementation; Phase 1.6 remains FROZEN.
+
 - [ ] Preview capability in the computer engine (same capture pipeline).
 - [ ] View/control grants minted by the daemon, delivered in tool-result `_meta`, bound to the ComputerSession and widget instance.
 - [ ] UI-only signaling tools through the tunnel.

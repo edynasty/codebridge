@@ -206,6 +206,8 @@ Phase 1 退出评审：对照第一方 ChatGPT Computer Use 重新检查定位�
 
 前置条件：真实受支持 surface 的 widget-media gate 通过。仅当实际证明 Widget WebRTC 或 tool-based signaling 不可行时，才在功能实现前评估冻结的无状态 rendezvous fallback（Architecture §12）。缺少已登录 UI、凭证或未执行测试只使 gate BLOCKED，不构成 fallback 的依据。当前入口状态：**BLOCKED**（[2026-10-11 调查](evidence/phase0-webrtc.md#phase-2-entry-gate-investigation--2026-10-11)）。
 
+**2026-10-12 安全 checkpoint：** 隔离 harness 的首次使用 Widget host 绑定与严格私有 ICE 文件校验缺陷已修复，具备修复前失败/修复后通过的复现、MCP 负向/race 检查及编译后独立 Mac 进程/Widget 本地 smoke。这不是真实跨 Widget 验收。完整有效宿主策略/Report-Only/违规日志、真实 Widget STUN/跨网络、合法 forced TURN 与 Desktop/Mobile 仍为 BLOCKED/OPEN；见[精确依赖与 operator 前置条件](evidence/phase2-network-host-security.md#principal-engineer-entry-review--2026-10-12)。上一轮临时暴露已结束，任何新的生产/Tunnel 改动均须新的明确授权。未实现功能/fallback；Phase 1.6 维持 FROZEN。
+
 - [ ] computer engine 中的预览能力（复用同一套捕获流水线）。
 - [ ] 由 daemon 签发的查看/控制授权（grant），通过 tool-result `_meta` 下发，绑定到 ComputerSession 与 widget 实例。
 - [ ] 通过 tunnel 的 UI-only signaling 工具。
