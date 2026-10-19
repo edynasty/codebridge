@@ -647,7 +647,7 @@ final class ComputerEngine {
             let dimensions = PreviewStreamer.level31Shape(logicalWidth: logicalWidth, logicalHeight: logicalHeight)
             let width = dimensions.width
             let height = dimensions.height
-            let shape = PreviewStreamer.StreamShape(width: width, height: height, fps: 8, displayID: String(display.displayID))
+            let shape = PreviewStreamer.StreamShape(width: width, height: height, fps: 12, displayID: String(display.displayID))
             let streamer = PreviewStreamer(display: display, shape: shape)
             guard streamer.start() else {
                 throw ComputerEngineError(code: -32603, reason: .permissionDenied, detail: "capture or encoder start failed")
