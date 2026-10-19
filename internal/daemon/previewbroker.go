@@ -72,6 +72,11 @@ type previewSession struct {
 	frames     int64
 	bytes      int64
 	fps        float64
+	gatherMS   int64
+	candidates int64
+	relayICE   int64
+	udpICE     int64
+	tcpICE     int64
 	iceState   string
 	connState  string
 	stopped    bool
@@ -402,6 +407,13 @@ func (b *previewBroker) signalPreview(ctx context.Context, in previewSignalInput
 		"duration_ms", time.Since(gatherStarted).Milliseconds(),
 		"candidates", gatheredTotal.Load(), "relay_candidates", gatheredRelay.Load(),
 		"udp_candidates", gatheredUDP.Load(), "tcp_candidates", gatheredTCP.Load())
+	session.mu.Lock()
+	session.gatherMS = time.Since(gatherStarted).Milliseconds()
+	session.candidates = gatheredTotal.Load()
+	session.relayICE = gatheredRelay.Load()
+	session.udpICE = gatheredUDP.Load()
+	session.tcpICE = gatheredTCP.Load()
+	session.mu.Unlock()
 	local := pc.LocalDescription()
 	if local == nil || len(local.SDP) > previewSDPBound {
 		b.close(session.id, true)
@@ -642,6 +654,11 @@ type previewStatusOutput struct {
 	FramesSent        int64   `json:"frames_sent"`
 	BytesSent         int64   `json:"bytes_sent"`
 	FPS               float64 `json:"fps"`
+	GatherMS          int64   `json:"gather_ms"`
+	Candidates        int64   `json:"candidates"`
+	RelayCandidates   int64   `json:"relay_candidates"`
+	UDPCandidates     int64   `json:"udp_candidates"`
+	TCPCandidates     int64   `json:"tcp_candidates"`
 }
 
 func (b *previewBroker) status(in previewAuthInput) (previewStatusOutput, error) {
@@ -658,5 +675,10 @@ func (b *previewBroker) status(in previewAuthInput) (previewStatusOutput, error)
 		FramesSent:        session.frames,
 		BytesSent:         session.bytes,
 		FPS:               session.fps,
+		GatherMS:          session.gatherMS,
+		Candidates:        session.candidates,
+		RelayCandidates:   session.relayICE,
+		UDPCandidates:     session.udpICE,
+		TCPCandidates:     session.tcpICE,
 	}, nil
 }
