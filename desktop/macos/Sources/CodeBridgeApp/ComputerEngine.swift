@@ -154,10 +154,12 @@ final class ComputerEngine {
 
     private func preemptAll(reason: SuspensionReason) {
         queue.async { [self] in
-            guard !sessions.isEmpty else { return }
-            for session in sessions.values {
+            var changed = false
+            for session in sessions.values where session.model.requiresHumanPreemption {
                 _ = session.model.suspend(reason: reason)
+                changed = true
             }
+            guard changed else { return }
             injector.releaseHeldInput()
             noteTransition(reason.reportReason)
         }

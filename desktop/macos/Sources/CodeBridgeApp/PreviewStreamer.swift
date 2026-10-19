@@ -4,6 +4,7 @@ import CoreVideo
 import Foundation
 import ScreenCaptureKit
 import VideoToolbox
+import OSLog
 
 /// Phase 2 live preview pipeline: continuous ScreenCaptureKit capture of one
 /// display, encoded to H.264 by VideoToolbox, staged as Annex-B samples for
@@ -13,6 +14,7 @@ import VideoToolbox
 /// input, never persists frames and never talks to the network; the WebRTC
 /// transport lives in the daemon. Frames are memory-only.
 final class PreviewStreamer {
+    private static let diagnostics = Logger(subsystem: "com.codebridge.app", category: "preview")
     struct EncodedSample {
         let sequence: Int64
         let data: Data
@@ -76,6 +78,7 @@ final class PreviewStreamer {
         do {
             try stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: streamQueue)
         } catch {
+            Self.diagnostics.error("ScreenCaptureKit output registration failed: \(error.localizedDescription, privacy: .public)")
             return false
         }
         streamOutput = output
@@ -94,15 +97,19 @@ final class PreviewStreamer {
             compressionSessionOut: &session
         )
         guard status == noErr, let session else {
+            Self.diagnostics.error("VideoToolbox H.264 session creation failed with status \(status, privacy: .public)")
             return false
         }
-        VTSessionSetProperties(session, propertyDictionary: [
+        let propertiesStatus = VTSessionSetProperties(session, propertyDictionary: [
             kVTCompressionPropertyKey_RealTime: true,
             kVTCompressionPropertyKey_ProfileLevel: kVTProfileLevel_H264_Main_AutoLevel,
             kVTCompressionPropertyKey_AverageBitRate: 2_500_000,
             kVTCompressionPropertyKey_MaxKeyFrameInterval: 60,
             kVTCompressionPropertyKey_AllowFrameReordering: false,
         ] as CFDictionary)
+        if propertiesStatus != noErr {
+            Self.diagnostics.error("VideoToolbox H.264 properties failed with status \(propertiesStatus, privacy: .public)")
+        }
         compression = session
         var captureError: Error?
         let sem = DispatchSemaphore(value: 0)
@@ -111,12 +118,14 @@ final class PreviewStreamer {
             sem.signal()
         }
         sem.wait()
-        if captureError != nil {
+        if let captureError {
+            Self.diagnostics.error("ScreenCaptureKit start failed: \(captureError.localizedDescription, privacy: .public)")
             if let compression { VTCompressionSessionInvalidate(compression) }
             compression = nil
             return false
         }
         self.stream = stream
+        Self.diagnostics.info("preview capture started at \(self.shape.width, privacy: .public)x\(self.shape.height, privacy: .public)@\(self.shape.fps, privacy: .public)")
         return true
     }
 

@@ -376,6 +376,25 @@ final class SuspensionModelHardeningTests: XCTestCase {
         XCTAssertEqual(model.noteSystemReturn(), .requiresHumanResume)
     }
 
+    func testRepeatedLocalInputNeedsOnlyOnePreemptionTransition() {
+        let model = makeModel()
+        let t0: TimeInterval = 20_750
+        _ = model.activate(frame: frame(id: "f1", epoch: 0, geometry: 1, capturedAt: t0))
+        _ = model.acquireAgentControl(frameID: "f1", now: t0)
+        XCTAssertTrue(model.requiresHumanPreemption)
+
+        _ = model.suspend(reason: .localInputPreemption)
+        XCTAssertFalse(model.requiresHumanPreemption)
+
+        let fresh = frame(id: "f2", epoch: model.controllerEpoch, geometry: model.geometryGeneration, capturedAt: t0 + 1)
+        guard case .granted = model.resumeAfterFreshObservation(frame: fresh, humanActor: true, now: t0 + 1) else {
+            return XCTFail("human resume must leave the hold")
+        }
+        XCTAssertTrue(model.requiresHumanPreemption)
+        model.close()
+        XCTAssertFalse(model.requiresHumanPreemption)
+    }
+
     func testActivationDoesNotReopenATerminalSession() {
         let model = makeModel()
         let t0: TimeInterval = 21_000

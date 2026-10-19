@@ -151,6 +151,13 @@ public final class ComputerSuspensionModel {
     public private(set) var humanHold = false
     public private(set) var transitions: [ControllerTransition] = []
 
+    /// Whether a new local-human input event must change authority state.
+    /// Once already suspended on human hold, later mouse/key events are no-ops:
+    /// they must not churn epochs, state reports, journals, or database writes.
+    public var requiresHumanPreemption: Bool {
+        !isTerminal && (state != .suspended || controller != .none || !humanHold)
+    }
+
     private var frames: [String: FrameStamp] = [:]
 
     public init(arbiterInstance: String = UUID().uuidString, maxFrameAge: TimeInterval = 30) {

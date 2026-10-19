@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 /// Full-duplex Host IPC session over one connection.
 ///
@@ -29,6 +30,7 @@ import Foundation
 /// written in order under the write lock. If an engine handler must block for
 /// longer than the daemon's request timeout it returns an error instead.
 public final class HostIPCSession {
+    private static let diagnostics = Logger(subsystem: "com.codebridge.app", category: "host-ipc")
     /// One served daemon -> app method.
     public typealias RequestHandler = (_ params: JSONValue?) throws -> (result: JSONValue, attachment: (meta: AttachmentMeta, payload: Data)?)
 
@@ -478,6 +480,7 @@ public final class HostIPCSession {
                 let data = try JSONEncoder().encode(response)
                 try writeLocked(FrameCodec.encode(data, kind: .json))
             } catch {
+                Self.diagnostics.error("response write failed: \(error.localizedDescription, privacy: .private)")
                 FileHandle.standardError.write(Data("CodeBridge session: respond failed: \(error)\n".utf8))
             }
         }
@@ -495,6 +498,7 @@ public final class HostIPCSession {
                 try writeLocked(frame)
             }
         } catch let error as ComputerEngineError {
+            Self.diagnostics.error("\(method, privacy: .public) engine error \(error.reason, privacy: .public): \(error.detail, privacy: .public)")
             FileHandle.standardError.write(Data("CodeBridge session: \(method) engine error \(error.reason): \(error.detail)\n".utf8))
             let data = JSONValue.object([
                 "reason": JSONValue.string(error.reason),
@@ -504,6 +508,7 @@ public final class HostIPCSession {
                 id: id, error: JSONRPCError(code: error.code, message: error.reason, data: data)
             ))
         } catch {
+            Self.diagnostics.error("\(method, privacy: .public) failed: \(error.localizedDescription, privacy: .private)")
             FileHandle.standardError.write(Data("CodeBridge session: \(method) error \(error)\n".utf8))
             respond(JSONRPCResponse(
                 id: id,
