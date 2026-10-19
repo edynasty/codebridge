@@ -77,6 +77,29 @@ func TestProjectManagementMCPUsesNativeAuthorityAndCallerOwnership(t *testing.T)
 	if !localSessions.IsError {
 		t.Fatalf("local caller reused remote file authority: %s", nativeToolText(t, localSessions))
 	}
+	if _, err := d.createNativeFileTrust(nativeFileTrustGrantInput{CallerClass: CallerLocalMCP, Roots: []string{root}, Actions: []string{"read", "list", "write", "edit"}}); err != nil {
+		t.Fatal(err)
+	}
+	foreignArchive := callNativeTool(t, context.Background(), local, "session_archive", map[string]any{"session_id": session.SessionID})
+	if !foreignArchive.IsError || !strings.Contains(nativeToolText(t, foreignArchive), "project_or_session_not_found") {
+		t.Fatalf("foreign caller archived session: %s", nativeToolText(t, foreignArchive))
+	}
+	renamed := callNativeTool(t, context.Background(), remote, "project_rename", map[string]any{"project_id": project.ProjectID, "name": "Renamed Project"})
+	if renamed.IsError || decodeProjectManagement(t, renamed).Project.Name != "Renamed Project" {
+		t.Fatalf("project rename: %s", nativeToolText(t, renamed))
+	}
+	archivedSession := callNativeTool(t, context.Background(), remote, "session_archive", map[string]any{"session_id": session.SessionID})
+	if archivedSession.IsError || decodeProjectManagement(t, archivedSession).Session.Status != "archived" {
+		t.Fatalf("session archive: %s", nativeToolText(t, archivedSession))
+	}
+	removed := callNativeTool(t, context.Background(), remote, "project_remove", map[string]any{"project_id": project.ProjectID})
+	if removed.IsError || decodeProjectManagement(t, removed).Project.Status != "archived" {
+		t.Fatalf("project remove: %s", nativeToolText(t, removed))
+	}
+	archived := callNativeTool(t, context.Background(), remote, "project_list", map[string]any{"include_archived": true})
+	if archived.IsError || len(decodeProjectManagement(t, archived).Projects) != 1 || decodeProjectManagement(t, archived).Projects[0].Status != "archived" {
+		t.Fatalf("archived project list: %s", nativeToolText(t, archived))
+	}
 
 	_ = remote.Close()
 	_ = local.Close()
@@ -106,7 +129,7 @@ func TestProjectManagementToolCatalogHidesRedundantProjectIO(t *testing.T) {
 	go func() { done <- d.Run(ctx) }()
 	waitForPath(t, d.Config().MCPSocket)
 	names := listMCPTools(t, context.Background(), d.Config().MCPSocket, d.Token())
-	for _, name := range []string{"project_list", "project_get", "project_add", "session_list", "session_open", "read", "write", "edit", "bash", "grep", "find", "ls"} {
+	for _, name := range []string{"project_list", "project_get", "project_add", "project_rename", "project_remove", "session_list", "session_open", "session_archive", "read", "write", "edit", "bash", "grep", "find", "ls"} {
 		if !names[name] {
 			t.Errorf("missing %s", name)
 		}

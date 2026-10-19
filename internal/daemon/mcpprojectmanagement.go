@@ -226,6 +226,59 @@ func (d *Daemon) addManagedProject(ctx context.Context, class CallerClass, in pr
 	return out, err
 }
 
+func (d *Daemon) renameManagedProject(ctx context.Context, class CallerClass, in projectManageInput) (projectOutput, error) {
+	project, err := d.getManagedProject(class, in.ProjectID)
+	if err != nil {
+		return projectOutput{}, err
+	}
+	var out projectOutput
+	err = d.withProjectRegistryAuthority(class, projectRootsFromOutput(project), func(store *runtimeStoreAdapter) error {
+		out, err = store.RenameRuntimeProject(ctx, in.ProjectID, strings.TrimSpace(in.Name))
+		return err
+	})
+	return out, err
+}
+
+func (d *Daemon) removeManagedProject(ctx context.Context, class CallerClass, in projectManageInput) (projectOutput, error) {
+	project, err := d.getManagedProject(class, in.ProjectID)
+	if err != nil {
+		return projectOutput{}, err
+	}
+	var out projectOutput
+	err = d.withProjectRegistryAuthority(class, projectRootsFromOutput(project), func(store *runtimeStoreAdapter) error {
+		out, err = store.ArchiveRuntimeProject(ctx, in.ProjectID)
+		return err
+	})
+	return out, err
+}
+
+func projectRootsFromOutput(project projectOutput) []runtime.ProjectRoot {
+	roots := make([]runtime.ProjectRoot, 0, len(project.Roots))
+	for _, root := range project.Roots {
+		roots = append(roots, runtime.ProjectRoot{Path: root.Path, Writable: root.Writable})
+	}
+	return roots
+}
+
+func (d *Daemon) archiveManagedSession(ctx context.Context, class CallerClass, in sessionManageInput) (projectSessionOutput, error) {
+	store, err := d.projectRegistry()
+	if err != nil {
+		return projectSessionOutput{}, err
+	}
+	session, err := store.store.GetSession(in.SessionID)
+	if err != nil {
+		return projectSessionOutput{}, err
+	}
+	if session.CallerClass != runtime.CallerClass(class) {
+		return projectSessionOutput{}, runtime.ErrNotFound
+	}
+	if _, err = d.getManagedProject(class, session.ProjectID); err != nil {
+		return projectSessionOutput{}, err
+	}
+	archived, err := store.store.ArchiveSession(ctx, in.SessionID, runtime.CallerClass(class))
+	return sessionProjection(archived), err
+}
+
 func (d *Daemon) listManagedSessions(class CallerClass, in sessionListInput) ([]projectSessionOutput, error) {
 	store, err := d.projectRegistry()
 	if err != nil {
@@ -270,8 +323,8 @@ func (d *Daemon) openManagedSession(ctx context.Context, class CallerClass, in s
 }
 
 // registerProjectManagementTools is the compact public Project/Session surface.
-// Legacy Project file/patch tools remain implemented for internal compatibility
-// but are intentionally absent because Pi's native file and Bash tools own IO.
+// Project selection is explicit in each project_id/session_id rather than a
+// global mutable selection; agent_start continues an existing listed Session.
 func (d *Daemon) registerProjectManagementTools(server *mcp.Server, class CallerClass) {
 	if _, err := d.projectRegistry(); err != nil {
 		return
@@ -300,7 +353,23 @@ func (d *Daemon) registerProjectManagementTools(server *mcp.Server, class Caller
 		}
 		return nil, projectManagementOutput{Project: &project}, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "session_list", Description: "List this caller's Sessions, optionally within one Project. Other caller classes are never returned.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}}, func(_ context.Context, _ *mcp.CallToolRequest, in sessionListInput) (*mcp.CallToolResult, projectManagementOutput, error) {
+	mcp.AddTool(server, &mcp.Tool{Name: "project_rename", Description: "Rename a registered Project without changing its roots or authority.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(false)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in projectManageInput) (*mcp.CallToolResult, projectManagementOutput, error) {
+		project, err := d.renameManagedProject(ctx, class, in)
+		if err != nil {
+			category, reason := managementReason(err)
+			return projectManagementFailure(category, reason)
+		}
+		return nil, projectManagementOutput{Project: &project}, nil
+	})
+	mcp.AddTool(server, &mcp.Tool{Name: "project_remove", Description: "Remove an idle Project registration without deleting files. Child Sessions are archived; active work is refused.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), OpenWorldHint: new(false)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in projectManageInput) (*mcp.CallToolResult, projectManagementOutput, error) {
+		project, err := d.removeManagedProject(ctx, class, in)
+		if err != nil {
+			category, reason := managementReason(err)
+			return projectManagementFailure(category, reason)
+		}
+		return nil, projectManagementOutput{Project: &project}, nil
+	})
+	mcp.AddTool(server, &mcp.Tool{Name: "session_list", Description: "List this caller's Sessions, optionally within one Project. Select an open session_id and pass it to agent_start to continue work; other caller classes are never returned.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}}, func(_ context.Context, _ *mcp.CallToolRequest, in sessionListInput) (*mcp.CallToolResult, projectManagementOutput, error) {
 		sessions, err := d.listManagedSessions(class, in)
 		if err != nil {
 			category, reason := managementReason(err)
@@ -310,6 +379,14 @@ func (d *Daemon) registerProjectManagementTools(server *mcp.Server, class Caller
 	})
 	mcp.AddTool(server, &mcp.Tool{Name: "session_open", Description: "Create an owned durable Session bound to an active registered Project. This creates context only and grants no execution authority.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(false)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in sessionOpenManagementInput) (*mcp.CallToolResult, projectManagementOutput, error) {
 		session, err := d.openManagedSession(ctx, class, in)
+		if err != nil {
+			category, reason := managementReason(err)
+			return projectManagementFailure(category, reason)
+		}
+		return nil, projectManagementOutput{Session: &session}, nil
+	})
+	mcp.AddTool(server, &mcp.Tool{Name: "session_archive", Description: "Archive an idle owned Session without deleting its history. Active work and foreign ownership are refused.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), OpenWorldHint: new(false)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in sessionManageInput) (*mcp.CallToolResult, projectManagementOutput, error) {
+		session, err := d.archiveManagedSession(ctx, class, in)
 		if err != nil {
 			category, reason := managementReason(err)
 			return projectManagementFailure(category, reason)
