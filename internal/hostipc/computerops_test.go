@@ -125,6 +125,23 @@ func (s *computerOpsServer) awaitConn(t *testing.T) *Conn {
 	}
 }
 
+func TestPreviewStartEncodesViewOnlyControl(t *testing.T) {
+	wire, err := json.Marshal(ComputerPreviewStartParams{
+		ComputerSessionID: "cmp_view", TargetID: "1", Control: false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(wire, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	control, present := decoded["control"]
+	if !present || control != false {
+		t.Fatalf("view-only control field = %#v, present=%v", control, present)
+	}
+}
+
 func TestComputerOperationsRoundTrip(t *testing.T) {
 	s := startComputerOpsServer(t)
 	c, err := Dial(context.Background(), ClientOptions{

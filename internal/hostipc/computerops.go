@@ -171,7 +171,7 @@ type ComputerCloseSessionParams struct {
 type ComputerPreviewStartParams struct {
 	ComputerSessionID string `json:"computer_session_id"`
 	TargetID          string `json:"target_id"`
-	Control           bool   `json:"control,omitempty"`
+	Control           bool   `json:"control"`
 }
 
 // ComputerPreviewStartResult reports the negotiated stream shape.
