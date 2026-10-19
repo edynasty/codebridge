@@ -9,13 +9,27 @@
   body { margin: 0; padding: 10px; font-size: 13px; }
   header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 6px; }
   h1 { font-size: 14px; margin: 0; font-weight: 600; }
+  .top-actions { display: flex; align-items: center; gap: 8px; }
+  .top-actions button { padding: 5px 10px; min-height: 32px; white-space: nowrap; }
+  body[data-display-mode="fullscreen"] { padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); }
+  body[data-display-mode="fullscreen"] video { height: calc(100dvh - 144px); max-height: none; }
+  @media (max-width: 600px) {
+    body { padding: 6px; }
+    header { align-items: center; }
+    .top-actions { gap: 4px; }
+    .top-actions button { padding: 6px; }
+    #meta { font-size: 11px; }
+    video { max-height: 58dvh; }
+    .row button { flex: 1 1 auto; min-height: 42px; }
+  }
   #meta { color: var(--secondary-label, #888); font-variant-numeric: tabular-nums; }
   video { width: 100%; max-height: 55vh; aspect-ratio: var(--preview-ratio, 16 / 9); object-fit: contain; background: #000; border-radius: 6px; display: block; }
   #overlay { text-align: center; padding: 26px 8px; color: var(--secondary-label, #888); }
   #state { margin: 6px 0; font-variant-numeric: tabular-nums; }
   .row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
   button { font: inherit; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--separator, #ccc); background: var(--background, #f5f5f5); color: var(--label, #111); }
-  button:disabled { opacity: 0.4; }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  button:not(:disabled) { cursor: pointer; }
   button.danger { border-color: #c0392b; color: #c0392b; }
   #err { color: #c0392b; min-height: 16px; margin-top: 4px; }
 </style>
@@ -23,7 +37,7 @@
 <body>
 <header>
   <h1 id="title">Live Desktop</h1>
-  <span id="meta"></span>
+  <div class="top-actions"><span id="meta"></span><button id="fullscreen" type="button" aria-label="Fullscreen"></button></div>
 </header>
 <video id="video" autoplay playsinline muted></video>
 <div id="overlay">…</div>
@@ -42,12 +56,12 @@
     title: '实时桌面', connecting: '正在连接…', latency: '延迟', none: '无控制者',
     agent: 'Agent 控制中', human: '你正在控制', viewonly: '仅观看',
     pause: '暂停 Agent', takeover: '接管控制', resume: '恢复 Agent', stop: '停止',
-    waitMeta: '等待窗口元数据…', failed: '连接失败', frames: '帧',
+    waitMeta: '等待窗口元数据…', failed: '连接失败', frames: '帧', fullscreen: '全屏', exitFullscreen: '退出全屏', stopped: '投屏已关闭', stopFailed: '关闭失败',
   } : {
     title: 'Live Desktop', connecting: 'Connecting…', latency: 'latency', none: 'No controller',
     agent: 'Agent has control', human: 'You have control', viewonly: 'View only',
     pause: 'Pause agent', takeover: 'Take over', resume: 'Resume agent', stop: 'Stop',
-    waitMeta: 'waiting for widget metadata…', failed: 'connection failed', frames: 'frames',
+    waitMeta: 'waiting for widget metadata…', failed: 'connection failed', frames: 'frames', fullscreen: 'Fullscreen', exitFullscreen: 'Exit fullscreen', stopped: 'Preview closed', stopFailed: 'Close failed',
   };
   const el = id => document.getElementById(id);
   const metadata = value => value?.mcp_tool_result?._meta ?? value?.call_tool_result?._meta ?? value?._meta ?? value ?? {};
@@ -59,6 +73,7 @@
   overlay.textContent = T.waitMeta;
 
   let capability = '', control = false, stream = {}, ice = { iceServers: [], iceTransportPolicy: 'all' };
+  let nonce = '', stopping = false;
   let controller = '', controllerEpoch = 0, frames = 0, lastLatency = null;
   let dc = null, pc = null, connecting = false, started = false, pointerStart = null, clickTimer = null, lastMove = 0;
 
@@ -83,6 +98,31 @@
     renderState();
   }
 
+  function updateDisplayMode() {
+    const mode = window.openai?.displayMode || (document.fullscreenElement ? 'fullscreen' : 'inline');
+    document.body.dataset.displayMode = mode;
+    el('fullscreen').textContent = mode === 'fullscreen' ? T.exitFullscreen : T.fullscreen;
+    el('fullscreen').setAttribute('aria-label', el('fullscreen').textContent);
+  }
+
+  async function toggleFullscreen() {
+    try {
+      if (typeof window.openai?.requestDisplayMode === 'function') {
+        const mode = window.openai.displayMode === 'fullscreen' ? 'inline' : 'fullscreen';
+        await window.openai.requestDisplayMode({ mode });
+      } else if (document.fullscreenElement && document.exitFullscreen) {
+        await document.exitFullscreen();
+      } else if (video.requestFullscreen) {
+        await video.requestFullscreen();
+      } else {
+        throw new Error('fullscreen_unavailable');
+      }
+      updateDisplayMode();
+    } catch (error) {
+      errEl.textContent = error?.message || 'fullscreen_unavailable';
+    }
+  }
+
   function renderState() {
     const ctrl = !control ? T.viewonly : controller === 'human' ? T.human : controller === 'agent' ? T.agent : T.none;
     const stats = `${frames} ${T.frames}` + (lastLatency != null ? ` · ${Math.round(lastLatency * 1000)} ms ${T.latency}` : '');
@@ -91,17 +131,18 @@
 
   function setButtons() {
     const open = dc?.readyState === 'open';
-    el('pause').disabled = !open || controller !== 'agent';
+    el('pause').disabled = !control || !open || controller !== 'agent';
     el('takeover').disabled = !control || !open || controller === 'human';
     el('resume').disabled = !control || !open || controller !== 'human';
-    el('stop').disabled = !open;
+    el('stop').disabled = !capability || !nonce || stopping;
   }
 
   function failed(detail) {
     overlay.style.display = '';
     overlay.textContent = T.failed;
     errEl.textContent = detail || '';
-    for (const id of ['pause', 'takeover', 'resume', 'stop']) el(id).disabled = true;
+    if (/preview_nonce_mismatch|offer_replay/.test(String(detail))) nonce = '';
+    setButtons();
   }
 
   async function callTool(name, args) {
@@ -110,6 +151,26 @@
     const result = toolResult(await host.callTool(name, args));
     if (!result || result.isError === true) throw new Error(result?.structuredContent?.error?.reason || 'tool_refused');
     return result;
+  }
+
+  async function stopPreview() {
+    if (!capability || !nonce || stopping) return;
+    stopping = true;
+    setButtons();
+    try {
+      await callTool('preview_stop', { capability, nonce });
+      pc?.close();
+      capability = '';
+      nonce = '';
+      overlay.style.display = '';
+      overlay.textContent = T.stopped;
+      errEl.textContent = '';
+    } catch (error) {
+      errEl.textContent = T.stopFailed + ': ' + (error?.message || 'tool_refused');
+    } finally {
+      stopping = false;
+      setButtons();
+    }
   }
 
   function send(op, action) {
@@ -188,7 +249,7 @@
     hydrate();
     if (!capability || typeof window.openai?.callTool !== 'function') { overlay.textContent = T.waitMeta; return; }
     connecting = true; overlay.textContent = T.connecting;
-    const nonce = randomNonce();
+    nonce = randomNonce();
     try {
       pc = new RTCPeerConnection(ice);
       pc.addTransceiver('video', { direction: 'recvonly' });
@@ -237,9 +298,11 @@
   el('pause').onclick = () => send('pause');
   el('takeover').onclick = () => send('takeover');
   el('resume').onclick = () => send('resume_agent');
-  el('stop').onclick = () => send('stop');
-  installInput(); renderState(); setButtons();
-  window.addEventListener('openai:set_globals', () => queueMicrotask(connect));
+  el('stop').onclick = stopPreview;
+  el('fullscreen').onclick = toggleFullscreen;
+  document.addEventListener('fullscreenchange', updateDisplayMode);
+  installInput(); renderState(); setButtons(); updateDisplayMode();
+  window.addEventListener('openai:set_globals', () => { updateDisplayMode(); queueMicrotask(connect); });
   window.addEventListener('pagehide', () => { if (dc?.readyState === 'open') send('link_lost'); pc?.close(); });
   connect();
 })();

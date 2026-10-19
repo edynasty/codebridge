@@ -459,7 +459,10 @@ func (d *Daemon) registerPreviewTools(s *mcp.Server, class CallerClass) {
 			Meta: mcp.Meta{"ui": map[string]any{
 				"csp":           map[string]any{"connectDomains": []string{}, "resourceDomains": []string{}},
 				"prefersBorder": true,
-			}},
+			},
+				"openai/ui": map[string]any{"availableDisplayModes": []string{"inline", "fullscreen"}},
+				"openai/widgetDescription": "Live Mac desktop preview. Remote control requires separate authorization.",
+			},
 		}}}, nil
 	})
 	viewMeta := mcp.Meta{}
