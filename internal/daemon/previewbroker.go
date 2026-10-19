@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/edynasty/codebridge/internal/hostipc"
@@ -323,6 +324,25 @@ func (b *previewBroker) signalPreview(ctx context.Context, in previewSignalInput
 	session.pc = pc
 	session.track = videoTrack
 	session.mu.Unlock()
+	var gatheredTotal atomic.Int64
+	var gatheredRelay atomic.Int64
+	var gatheredUDP atomic.Int64
+	var gatheredTCP atomic.Int64
+	pc.OnICECandidate(func(candidate *webrtc.ICECandidate) {
+		if candidate == nil {
+			return
+		}
+		gatheredTotal.Add(1)
+		if candidate.Typ == webrtc.ICECandidateTypeRelay {
+			gatheredRelay.Add(1)
+		}
+		switch candidate.Protocol {
+		case webrtc.ICEProtocolUDP:
+			gatheredUDP.Add(1)
+		case webrtc.ICEProtocolTCP:
+			gatheredTCP.Add(1)
+		}
+	})
 	// The WIDGET creates the "control" channel (it is the offerer); we
 	// receive it with OnDataChannel. Creating our own would negotiate a
 	// second stream whose messages nobody reads.
@@ -362,6 +382,7 @@ func (b *previewBroker) signalPreview(ctx context.Context, in previewSignalInput
 		b.close(session.id, true)
 		return "", "", previewError("unavailable", "answer_failed", "answer creation failed")
 	}
+	gatherStarted := time.Now()
 	gathered := webrtc.GatheringCompletePromise(pc)
 	if err = pc.SetLocalDescription(answer); err != nil {
 		b.close(session.id, true)
@@ -376,6 +397,11 @@ func (b *previewBroker) signalPreview(ctx context.Context, in previewSignalInput
 		b.close(session.id, true)
 		return "", "", previewError("unavailable", "gather_timeout", "ICE gathering timed out")
 	}
+	b.d.log.Info("preview ICE gathering completed",
+		"computer_session_id", session.cmp,
+		"duration_ms", time.Since(gatherStarted).Milliseconds(),
+		"candidates", gatheredTotal.Load(), "relay_candidates", gatheredRelay.Load(),
+		"udp_candidates", gatheredUDP.Load(), "tcp_candidates", gatheredTCP.Load())
 	local := pc.LocalDescription()
 	if local == nil || len(local.SDP) > previewSDPBound {
 		b.close(session.id, true)
