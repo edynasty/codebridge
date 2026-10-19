@@ -143,12 +143,16 @@ final class PreviewStreamer {
     func nextSample(waitMS: Int) -> EncodedSample? {
         let timeout: DispatchTime = waitMS > 0 ? .now() + .milliseconds(min(waitMS, 1000)) : .now()
         if frameSemaphore.wait(timeout: timeout) == .timedOut {
+            reportOnce("sample-poll-timeout", "Preview consumer polled before an encoded sample was available", level: .info)
             return nil
         }
         lock.lock()
-        defer { lock.unlock() }
-        guard !staged.isEmpty else { return nil }
-        return staged.removeFirst()
+        let sample = staged.isEmpty ? nil : staged.removeFirst()
+        lock.unlock()
+        if sample != nil {
+            reportOnce("sample-consumed-first", "Preview consumer received the first encoded sample", level: .info)
+        }
+        return sample
     }
 
     func stop() {
