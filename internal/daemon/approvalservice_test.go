@@ -614,6 +614,11 @@ func TestApprovalWidgetDiscovery(t *testing.T) {
 		for _, tool := range listed.Tools {
 			seen[tool.Name] = true
 			ui, _ := tool.Meta["ui"].(map[string]any)
+			if client == remote && tool.Name == "preview_handoff" {
+				if string(mustJSON(t, ui["visibility"])) != "[\"app\"]" || tool.Meta["openai/widgetAccessible"] != true || ui["resourceUri"] != nil {
+					t.Errorf("preview_handoff must stay app-only and have no model renderer: %v", tool.Meta)
+				}
+			}
 			private := tool.Name == "approval_decide" || tool.Name == "approvals_pending"
 			entry := client == remote && slices.Contains(entries, tool.Name)
 			if entry {
@@ -631,7 +636,7 @@ func TestApprovalWidgetDiscovery(t *testing.T) {
 			}
 		}
 		if client == remote {
-			for _, name := range append(entries, "approval_decide", "approvals_pending") {
+			for _, name := range append(entries, "approval_decide", "approvals_pending", "preview_handoff") {
 				if !seen[name] {
 					t.Errorf("missing %s", name)
 				}
@@ -658,6 +663,13 @@ func TestApprovalWidgetDiscovery(t *testing.T) {
 	}
 	if !uris[approvalWidgetURI] || !uris[previewWidgetURI] || len(listedResources.Resources) != 2 {
 		t.Fatalf("discovery must advertise the approval renderer and the live-desktop preview resource, got %v", uris)
+	}
+	previewResource, err := remote.ReadResource(ctx, &mcp.ReadResourceParams{URI: previewWidgetURI})
+	if err != nil || len(previewResource.Contents) != 1 {
+		t.Fatalf("preview resource unavailable: %v", err)
+	}
+	if !strings.Contains(string(mustJSON(t, previewResource.Contents[0].Meta)), "\"availableDisplayModes\":[\"inline\",\"fullscreen\"]") {
+		t.Fatalf("preview renderer does not advertise inline and fullscreen modes")
 	}
 	// A host may retain a released descriptor after the daemon is upgraded.
 	// Each exact old address must load the safety-fixed current renderer while
