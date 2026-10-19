@@ -10,7 +10,7 @@
   header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 6px; }
   h1 { font-size: 14px; margin: 0; font-weight: 600; }
   #meta { color: var(--secondary-label, #888); font-variant-numeric: tabular-nums; }
-  video { width: 100%; max-height: 55vh; background: #000; border-radius: 6px; display: block; }
+  video { width: 100%; max-height: 55vh; aspect-ratio: var(--preview-ratio, 16 / 9); object-fit: contain; background: #000; border-radius: 6px; display: block; }
   #overlay { text-align: center; padding: 26px 8px; color: var(--secondary-label, #888); }
   #state { margin: 6px 0; font-variant-numeric: tabular-nums; }
   .row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
@@ -78,7 +78,9 @@
     controller = String(output.controller || controller || '');
     controllerEpoch = Number(output.controller_epoch || controllerEpoch || 0);
     if (meta.preview_ice && typeof meta.preview_ice === 'object') ice = meta.preview_ice;
+    if (stream.width > 0 && stream.height > 0) video.style.setProperty('--preview-ratio', `${stream.width} / ${stream.height}`);
     metaEl.textContent = `${stream.width || ''}×${stream.height || ''} ${stream.codec}${stream.display ? ` · ${stream.display}` : ''}`;
+    renderState();
   }
 
   function renderState() {
@@ -115,12 +117,27 @@
     dc.send(JSON.stringify(action ? { op, action } : { op }));
     return true;
   }
+  function randomNonce() {
+    if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+  }
+
 
   function point(event) {
     const rect = video.getBoundingClientRect();
+    const sourceWidth = video.videoWidth || stream.width || 1;
+    const sourceHeight = video.videoHeight || stream.height || 1;
+    const sourceRatio = sourceWidth / sourceHeight;
+    const boxRatio = rect.width / Math.max(rect.height, 1);
+    const renderedWidth = boxRatio > sourceRatio ? rect.height * sourceRatio : rect.width;
+    const renderedHeight = boxRatio > sourceRatio ? rect.height : rect.width / sourceRatio;
+    const offsetX = (rect.width - renderedWidth) / 2;
+    const offsetY = (rect.height - renderedHeight) / 2;
     return {
-      x: Math.max(0, Math.min(stream.width, ((event.clientX - rect.left) / rect.width) * stream.width)),
-      y: Math.max(0, Math.min(stream.height, ((event.clientY - rect.top) / rect.height) * stream.height)),
+      x: Math.max(0, Math.min(stream.width, ((event.clientX - rect.left - offsetX) / Math.max(renderedWidth, 1)) * stream.width)),
+      y: Math.max(0, Math.min(stream.height, ((event.clientY - rect.top - offsetY) / Math.max(renderedHeight, 1)) * stream.height)),
     };
   }
 
@@ -171,7 +188,7 @@
     hydrate();
     if (!capability || typeof window.openai?.callTool !== 'function') { overlay.textContent = T.waitMeta; return; }
     connecting = true; overlay.textContent = T.connecting;
-    const nonce = crypto.randomUUID();
+    const nonce = randomNonce();
     try {
       pc = new RTCPeerConnection(ice);
       pc.addTransceiver('video', { direction: 'recvonly' });

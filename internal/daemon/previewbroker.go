@@ -56,6 +56,7 @@ type previewSession struct {
 	caller     CallerClass
 	control    bool
 	capHash    [32]byte
+	ice        previewICEConfig
 	nonce      string
 	widgetID   string
 	expires    time.Time
@@ -101,6 +102,7 @@ type previewBootstrapOutput struct {
 		DisplayID  string `json:"display_id,omitempty"`
 	} `json:"stream"`
 	ExpiresAt string `json:"expires_at"`
+	ice       previewICEConfig
 }
 
 func previewError(category, reason, detail string) *computerError {
@@ -154,9 +156,14 @@ func (b *previewBroker) startPreview(ctx context.Context, class CallerClass, com
 	if err != nil {
 		return previewBootstrapOutput{}, "", previewError("unavailable", "capability_mint_failed", err.Error())
 	}
+	now := time.Now()
+	ice, err := b.ice.mint(now)
+	if err != nil {
+		return previewBootstrapOutput{}, "", previewError("unavailable", "ice_credential_mint_failed", "preview relay credential could not be minted")
+	}
 	session := &previewSession{
-		id: id, cmp: computerSessionID, caller: class, control: control,
-		capHash: hash, expires: time.Now().Add(previewCapabilityTTL), done: make(chan struct{}),
+		id: id, cmp: computerSessionID, caller: class, control: control, ice: ice,
+		capHash: hash, expires: now.Add(previewCapabilityTTL), done: make(chan struct{}),
 	}
 	// Reserve capacity before asking the App to start capture. Otherwise
 	// concurrent preview_view calls can all start encoders and only discover
@@ -191,6 +198,7 @@ func (b *previewBroker) startPreview(ctx context.Context, class CallerClass, com
 		State:             record.State,
 		Controller:        record.ControllerKind,
 		ControllerEpoch:   record.ControllerEpoch,
+		ice:               ice,
 	}
 	out.Stream.Width = startResult.Width
 	out.Stream.Height = startResult.Height
@@ -292,7 +300,7 @@ func (b *previewBroker) signalPreview(ctx context.Context, in previewSignalInput
 	session.widgetID = widgetID
 	session.mu.Unlock()
 
-	pc, err := webrtc.NewPeerConnection(b.ice.native())
+	pc, err := webrtc.NewPeerConnection(session.ice.native())
 	if err != nil {
 		b.close(session.id, true)
 		return "", "", previewError("unavailable", "peer_init", "peer initialization failed")

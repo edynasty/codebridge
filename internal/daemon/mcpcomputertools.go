@@ -494,7 +494,7 @@ func (d *Daemon) registerPreviewTools(s *mcp.Server, class CallerClass) {
 			"height":             out.Stream.Height,
 			"fps":                out.Stream.FPS,
 			"video_codec":        out.Stream.VideoCodec,
-			"preview_ice":        d.preview.ice.widget(),
+			"preview_ice":        out.ice.widget(),
 		}}
 		return result, out, nil
 	})

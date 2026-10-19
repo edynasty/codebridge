@@ -575,8 +575,9 @@ Minimal infrastructure — **no Manager**:
 
 - **Signaling:** UI-only MCP tools (`_meta.ui.visibility = ["app"]`) through the same tunnel; SDP with gathered candidates. No public signaling service by default.
 - **Grants:** the daemon mints short-lived view/control grants bound to one ComputerSession, delivered in tool-result `_meta` (widget only, hidden from the model), bound to the widget instance (`openai/widgetSessionId`) when available, revoked on stop.
-- **STUN:** public or configured.
-- **TURN:** the only required public component, for networks where direct ICE fails. A stateless relay; credentials are minted locally per viewer with time-limited HMAC (TURN REST style). It sees only DTLS-SRTP ciphertext.
+- **STUN:** optional operator configuration in an absolute private (`0600`) JSON file selected by `CODEBRIDGE_PREVIEW_ICE_CONFIG_FILE` or `-preview-ice-config-file`; startup fails closed on symlinks, unsafe modes, malformed URLs or unknown fields.
+- **TURN:** the only required public component when direct ICE fails. Prefer `turnRest`: CodeBridge keeps the long-lived coturn shared secret in the daemon-only config, mints a random per-viewer username with a 60–600 second expiry and HMAC-SHA1 credential, and puts only that ephemeral credential in `preview_view` result `_meta`. Static `iceServers` credentials remain supported for third-party providers that cannot use TURN REST. The model-visible output, logs and durable store receive neither form of credential. The relay sees only DTLS-SRTP ciphertext.
+- **Example private file:** `{"iceServers":[{"urls":["stun:stun.example.net:3478"]}],"turnRest":[{"urls":["turn:turn.example.net:3478?transport=udp","turn:turn.example.net:3478?transport=tcp"],"sharedSecret":"<coturn static-auth-secret>","ttlSeconds":300,"usernamePrefix":"codebridge"}],"iceTransportPolicy":"all"}`. `relay` forces TURN; `all` permits direct/STUN first and TURN fallback. Restrictive networks still need reachable TURN listener/relay ports; `turns:` may be configured where TLS relay is deployed.
 - **Fallback:** if widget WebRTC or tool-based signaling proves infeasible (Phase 0 spike), use a stateless rendezvous relay — a mailbox keyed by an unguessable grant id, with no accounts and no session state. It must not grow into a Manager.
 
 ## 13. Security model

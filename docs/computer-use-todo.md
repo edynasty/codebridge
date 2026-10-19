@@ -176,10 +176,10 @@ Rules:
 
 ### CU-013 — Add preview token/signaling model
 
-- [ ] Add short-lived session-scoped preview tokens.
-- [ ] Add signaling authorization bound to account/session/device.
-- [ ] Define ICE/STUN/TURN configuration without exposing device credentials.
-- [ ] Add expiry/revocation tests.
+- [x] Add short-lived session-scoped preview tokens.
+- [x] Add signaling authorization bound to caller/ComputerSession and widget nonce.
+- [x] Define private ICE/STUN/TURN configuration without exposing device or relay credentials to model-visible output.
+- [x] Add expiry/revocation tests.
 
 **Acceptance**
 
@@ -188,11 +188,11 @@ Rules:
 
 ### CU-014 — macOS WebRTC video publisher
 
-- [ ] Capture via the production macOS capture backend.
-- [ ] Publish an encoded video track.
-- [ ] Add adaptive resolution/FPS/bitrate controls.
-- [ ] Stop/reduce capture when there are no viewers.
-- [ ] Add metrics for direct vs TURN path and bitrate.
+- [x] Capture via the production macOS capture backend.
+- [x] Publish an encoded H.264 video track.
+- [ ] Add adaptive resolution/FPS/bitrate controls beyond the current bounded 1280-wide/12-fps/2.5-Mbps profile.
+- [x] Stop capture when the viewer stops, disconnects, expires or never completes signaling.
+- [ ] Add metrics for direct vs TURN path and bitrate; current status reports ICE/connection/frame/fps only.
 
 **Acceptance**
 
@@ -201,12 +201,12 @@ Rules:
 
 ### CU-015 — ChatGPT Computer Session widget
 
-- [ ] Add a plugin UI resource for the live computer session.
-- [ ] Render live preview, session state, device and controller.
-- [ ] Add Pause/Take over/Resume/Stop controls.
-- [ ] Add inline/fullscreen/PiP behavior where the host supports it.
-- [ ] Declare only the required network/CSP domains.
-- [ ] Handle preview unavailable without breaking model control.
+- [x] Add a plugin UI resource for the live computer session.
+- [x] Render live preview, session state, display and controller.
+- [x] Add Pause/Take over/Resume/Stop controls.
+- [ ] Add inline/fullscreen/PiP behavior where the host supports it; the current host-owned card is responsive inline.
+- [x] Declare only the required network/CSP domains (none; WebRTC and the host bridge do not use fetch origins).
+- [x] Handle preview unavailable without breaking model control.
 
 **Acceptance**
 
@@ -215,10 +215,10 @@ Rules:
 
 ### CU-016 — TURN fallback and deployment docs
 
-- [ ] Add optional TURN configuration.
-- [ ] Use ephemeral TURN credentials.
-- [ ] Document NAT/firewall requirements.
-- [ ] Add a diagnostic that reports direct/TURN/no-media path without logging media content.
+- [x] Add optional private STUN/static-TURN/TURN-REST configuration.
+- [x] Mint per-viewer TURN REST credentials with 60–600 second expiry.
+- [x] Document NAT/firewall configuration and credential boundaries.
+- [ ] Add a diagnostic that reports direct/TURN/no-media path without logging media content; sanitized status currently stops at ICE/connection/frame/fps.
 
 **Acceptance**
 

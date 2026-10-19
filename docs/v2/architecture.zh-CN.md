@@ -562,8 +562,9 @@ engine 是唯一能够观察真实宿主环境与权限状态的组件。它通�
 
 - **信令：** 经由同一个 tunnel 的仅 UI 可用的 MCP 工具（`_meta.ui.visibility = ["app"]`）；携带已收集候选的 SDP。默认没有公开的信令服务。
 - **授权（grant）：** daemon 签发绑定到某个 ComputerSession 的短时 view/control 授权，随 tool-result `_meta` 投递（仅 widget 可见，对模型隐藏）；在可用时绑定到 widget 实例（`openai/widgetSessionId`），停止时撤销。
-- **STUN：** 公开或自行配置。
-- **TURN：** 唯一必需的公开组件，用于直连 ICE 失败的网络。一个无状态中继；凭据在本地按查看者签发，使用有时限的 HMAC（TURN REST 风格）。它只能看到 DTLS-SRTP 密文。
+- **STUN：** 可选运维配置放在绝对路径的私密（`0600`）JSON 文件中，通过 `CODEBRIDGE_PREVIEW_ICE_CONFIG_FILE` 或 `-preview-ice-config-file` 选择；符号链接、不安全权限、错误 URL 或未知字段都会使 daemon 启动时 Fail Closed。
+- **TURN：** 直连 ICE 失败时唯一必需的公开组件。优先使用 `turnRest`：CodeBridge 只在 daemon 私密配置中保留 coturn 长期共享密钥，为每个 viewer 签发随机用户名、60–600 秒到期时间及 HMAC-SHA1 凭据，仅将短时凭据放入 `preview_view` 结果 `_meta`。不支持 TURN REST 的第三方服务仍可使用静态 `iceServers` 凭据。模型可见输出、日志和持久化 Store 均不接收上述凭据；中继只能看到 DTLS-SRTP 密文。
+- **私密文件示例：** `{"iceServers":[{"urls":["stun:stun.example.net:3478"]}],"turnRest":[{"urls":["turn:turn.example.net:3478?transport=udp","turn:turn.example.net:3478?transport=tcp"],"sharedSecret":"<coturn static-auth-secret>","ttlSeconds":300,"usernamePrefix":"codebridge"}],"iceTransportPolicy":"all"}`。`relay` 强制 TURN；`all` 先允许直连/STUN，再回退 TURN。受限网络仍需能访问 TURN 监听端口及 relay 端口；已部署 TLS relay 时可配置 `turns:`。
 - **回退方案：** 如果 widget WebRTC 或基于工具的信令被证明不可行（Phase 0 技术验证（spike）），就使用无状态的 rendezvous 中继 —— 一个以不可猜测的 grant id 为键的邮箱，没有账号，也没有 session 状态。它绝不能演变成一个 Manager。
 
 ## 13. 安全模型
