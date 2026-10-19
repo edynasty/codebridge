@@ -56,6 +56,21 @@ final class PreviewStreamer {
         self.shape = shape
     }
 
+    /// H.264 Main Level 3.1 permits at most 3,600 macroblocks per frame.
+    /// Keep the capture aspect ratio while ensuring the encoded SPS matches
+    /// the WebRTC profile-level-id advertised by the daemon.
+    static func level31Shape(logicalWidth: Double, logicalHeight: Double) -> (width: Int, height: Int) {
+        let sourceWidth = max(1.0, logicalWidth)
+        let sourceHeight = max(1.0, logicalHeight)
+        var width = max(2, Int((min(sourceWidth, 1280.0)) / 2) * 2)
+        var height = max(2, Int((sourceHeight * (Double(width) / sourceWidth)) / 2) * 2)
+        while ((width + 15) / 16) * ((height + 15) / 16) > 3_600, width > 2 {
+            width -= 2
+            height = max(2, Int((sourceHeight * (Double(width) / sourceWidth)) / 2) * 2)
+        }
+        return (width, height)
+    }
+
     /// The VideoToolbox C callback; carries the streamer via refcon.
     private let encodedCallback: VTCompressionOutputCallback = { refcon, _, status, _, sampleBuffer in
         guard let refcon else { return }
@@ -112,7 +127,7 @@ final class PreviewStreamer {
         }
         let propertiesStatus = VTSessionSetProperties(session, propertyDictionary: [
             kVTCompressionPropertyKey_RealTime: true,
-            kVTCompressionPropertyKey_ProfileLevel: kVTProfileLevel_H264_Main_AutoLevel,
+            kVTCompressionPropertyKey_ProfileLevel: kVTProfileLevel_H264_Main_3_1,
             kVTCompressionPropertyKey_AverageBitRate: 2_500_000,
             kVTCompressionPropertyKey_MaxKeyFrameInterval: 60,
             kVTCompressionPropertyKey_AllowFrameReordering: false,

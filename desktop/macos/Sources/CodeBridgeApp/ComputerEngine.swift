@@ -638,13 +638,15 @@ final class ComputerEngine {
                 throw ComputerEngineError(code: -32602, reason: .invalidParams, detail: "preview already started")
             }
             let (display, _) = try ScreenCapture.resolveDisplay(targetID: params.target_id)
-            // Cap the encoded size at 1280 wide, preserving aspect ratio.
+            // The daemon negotiates H.264 Main Level 3.1. Preserve aspect
+            // ratio while keeping the encoded frame within that level's
+            // 3,600-macroblock limit.
             let logical = geometry.geometry(for: display.displayID)
             let logicalWidth = logical?.logicalWidth ?? Double(display.width)
             let logicalHeight = logical?.logicalHeight ?? Double(display.height)
-            let scale = min(1.0, 1280.0 / max(1.0, logicalWidth))
-            let width = max(2, Int((logicalWidth * scale) / 2) * 2)
-            let height = max(2, Int((logicalHeight * scale) / 2) * 2)
+            let dimensions = PreviewStreamer.level31Shape(logicalWidth: logicalWidth, logicalHeight: logicalHeight)
+            let width = dimensions.width
+            let height = dimensions.height
             let shape = PreviewStreamer.StreamShape(width: width, height: height, fps: 12, displayID: String(display.displayID))
             let streamer = PreviewStreamer(display: display, shape: shape)
             guard streamer.start() else {
