@@ -148,7 +148,8 @@ final class TapMonitor {
         case .trustedSelfSynthetic:
             break
         case .preemptNonSelf(let reason):
-            onPreempt(reason)
+            let markerMatches = sourceUserData == markerProvider()
+            onPreempt("\(reason); event_type=\(type.rawValue); source_pid=\(sourceProcessID); marker_matches=\(markerMatches)")
         }
     }
 

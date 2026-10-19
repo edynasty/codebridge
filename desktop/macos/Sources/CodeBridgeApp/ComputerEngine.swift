@@ -4,6 +4,7 @@ import CodeBridgeComputer
 import CodeBridgeIPC
 import CoreGraphics
 import Foundation
+import OSLog
 import ScreenCaptureKit
 
 /// The production LOCAL Computer engine inside CodeBridge.app.
@@ -30,6 +31,7 @@ import ScreenCaptureKit
 /// Threading: the engine runs on one serial queue. Host IPC handlers are
 /// invoked on the session's reader dispatch; they hop onto the engine queue.
 final class ComputerEngine {
+    private static let diagnostics = Logger(subsystem: "com.codebridge.app", category: "computer-input")
     enum ControlActor {
         case agent
         case human
@@ -91,7 +93,8 @@ final class ComputerEngine {
             markerProvider: { [weak self] in
                 self?.injector.currentMarker ?? 0
             },
-            onPreempt: { [weak self] _ in
+            onPreempt: { [weak self] reason in
+                Self.diagnostics.warning("Computer control preempted by non-self input: \(reason, privacy: .public)")
                 self?.preemptAll(reason: .localInputPreemption)
             },
             onDisabled: { [weak self] in
