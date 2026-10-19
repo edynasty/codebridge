@@ -48,6 +48,7 @@
   <button id="takeover" disabled></button>
   <button id="resume" disabled></button>
   <button id="stop" class="danger" disabled></button>
+  <button id="handoff" type="button" hidden></button>
 </div>
 <script>
 (() => {
@@ -56,31 +57,32 @@
     title: '实时桌面', connecting: '正在连接…', latency: '延迟', none: '无控制者',
     agent: 'Agent 控制中', human: '你正在控制', viewonly: '仅观看',
     pause: '暂停 Agent', takeover: '接管控制', resume: '恢复 Agent', stop: '停止',
-    waitMeta: '等待窗口元数据…', failed: '连接失败', frames: '帧', fullscreen: '全屏', exitFullscreen: '退出全屏', stopped: '投屏已关闭', stopFailed: '关闭失败',
+    waitMeta: '等待窗口元数据…', failed: '连接失败', frames: '帧', fullscreen: '全屏', exitFullscreen: '退出全屏', stopped: '投屏已关闭', stopFailed: '关闭失败', handoff: '在此设备观看', handoffFailed: '切换失败',
   } : {
     title: 'Live Desktop', connecting: 'Connecting…', latency: 'latency', none: 'No controller',
     agent: 'Agent has control', human: 'You have control', viewonly: 'View only',
     pause: 'Pause agent', takeover: 'Take over', resume: 'Resume agent', stop: 'Stop',
-    waitMeta: 'waiting for widget metadata…', failed: 'connection failed', frames: 'frames', fullscreen: 'Fullscreen', exitFullscreen: 'Exit fullscreen', stopped: 'Preview closed', stopFailed: 'Close failed',
+    waitMeta: 'waiting for widget metadata…', failed: 'connection failed', frames: 'frames', fullscreen: 'Fullscreen', exitFullscreen: 'Exit fullscreen', stopped: 'Preview closed', stopFailed: 'Close failed', handoff: 'Watch on this device', handoffFailed: 'Transfer failed',
   };
   const el = id => document.getElementById(id);
   const metadata = value => value?.mcp_tool_result?._meta ?? value?.call_tool_result?._meta ?? value?._meta ?? value ?? {};
   const toolResult = value => value?.mcp_tool_result ?? value?.call_tool_result ?? value;
   el('title').textContent = T.title;
+  el('handoff').textContent = T.handoff;
   const overlay = el('overlay'), stateEl = el('state'), errEl = el('err'), metaEl = el('meta'), video = el('video');
   video.tabIndex = 0;
   for (const [id, label] of [['pause', T.pause], ['takeover', T.takeover], ['resume', T.resume], ['stop', T.stop]]) el(id).textContent = label;
   overlay.textContent = T.waitMeta;
 
   let capability = '', control = false, stream = {}, ice = { iceServers: [], iceTransportPolicy: 'all' };
-  let nonce = '', stopping = false;
+  let nonce = '', stopping = false, transferring = false, transferredResult = null;
   let controller = '', controllerEpoch = 0, frames = 0, lastLatency = null;
-  let dc = null, pc = null, connecting = false, started = false, pointerStart = null, clickTimer = null, lastMove = 0;
+  let dc = null, pc = null, connecting = false, started = false, pointerStart = null, clickTimer = null, lastMove = 0, statsTimer = null;
 
   function hydrate() {
     const host = window.openai;
-    const meta = metadata(host?.toolResponseMetadata);
-    const output = host?.toolOutput ?? {};
+    const meta = transferredResult ? metadata(transferredResult) : metadata(host?.toolResponseMetadata);
+    const output = transferredResult ? (toolResult(transferredResult)?.structuredContent ?? {}) : (host?.toolOutput ?? {});
     capability = typeof meta.preview_capability === 'string' ? meta.preview_capability : '';
     control = meta.preview_control === true;
     stream = {
@@ -141,7 +143,9 @@
     overlay.style.display = '';
     overlay.textContent = T.failed;
     errEl.textContent = detail || '';
-    if (/preview_nonce_mismatch|offer_replay/.test(String(detail))) nonce = '';
+    const occupied = /preview_nonce_mismatch|offer_replay/.test(String(detail));
+    el('handoff').hidden = !occupied || !capability || control;
+    if (occupied) nonce = '';
     setButtons();
   }
 
@@ -153,12 +157,39 @@
     return result;
   }
 
+  async function transferPreview() {
+    if (!capability || control || transferring) return;
+    transferring = true;
+    el('handoff').disabled = true;
+    try {
+      // The user explicitly moves this view-only stream. The server revokes
+      // the old capability and rechecks ComputerSession ownership and trust.
+      const response = await callTool('preview_handoff', { capability });
+      const meta = metadata(response), out = toolResult(response)?.structuredContent;
+      if (!meta.preview_capability || !out?.stream) throw new Error('preview_handoff_invalid_response');
+      transferredResult = { _meta: meta, structuredContent: out };
+      pc?.close();
+      clearInterval(statsTimer); statsTimer = null;
+      pc = null; dc = null;
+      started = false; connecting = false; nonce = '';
+      frames = 0; lastLatency = null; errEl.textContent = '';
+      el('handoff').hidden = true;
+      await connect();
+    } catch (error) {
+      errEl.textContent = T.handoffFailed + ': ' + (error?.message || 'tool_refused');
+    } finally {
+      transferring = false;
+      el('handoff').disabled = false;
+    }
+  }
+
   async function stopPreview() {
     if (!capability || !nonce || stopping) return;
     stopping = true;
     setButtons();
     try {
       await callTool('preview_stop', { capability, nonce });
+      clearInterval(statsTimer); statsTimer = null;
       pc?.close();
       capability = '';
       nonce = '';
@@ -249,6 +280,7 @@
     hydrate();
     if (!capability || typeof window.openai?.callTool !== 'function') { overlay.textContent = T.waitMeta; return; }
     connecting = true; overlay.textContent = T.connecting;
+    el('handoff').hidden = true;
     nonce = randomNonce();
     try {
       pc = new RTCPeerConnection(ice);
@@ -269,7 +301,8 @@
           if (reply.accepted && reply.controller === 'none' && !reply.reason && pc.connectionState === 'closed') failed('stopped');
         } catch (_) { /* malformed peer data is ignored */ }
       };
-      setInterval(async () => {
+      clearInterval(statsTimer);
+      statsTimer = setInterval(async () => {
         if (!pc || pc.connectionState === 'closed') return;
         try {
           const stats = await pc.getStats();
@@ -291,7 +324,7 @@
       if (typeof answer !== 'string' || !answer) throw new Error('missing_answer_metadata');
       await pc.setRemoteDescription({ type: 'answer', sdp: answer });
       started = true;
-    } catch (error) { pc?.close(); failed(error?.message); }
+    } catch (error) { pc?.close(); clearInterval(statsTimer); statsTimer = null; failed(error?.message); }
     finally { connecting = false; setButtons(); }
   }
 
@@ -299,11 +332,12 @@
   el('takeover').onclick = () => send('takeover');
   el('resume').onclick = () => send('resume_agent');
   el('stop').onclick = stopPreview;
+  el('handoff').onclick = transferPreview;
   el('fullscreen').onclick = toggleFullscreen;
   document.addEventListener('fullscreenchange', updateDisplayMode);
   installInput(); renderState(); setButtons(); updateDisplayMode();
   window.addEventListener('openai:set_globals', () => { updateDisplayMode(); queueMicrotask(connect); });
-  window.addEventListener('pagehide', () => { if (dc?.readyState === 'open') send('link_lost'); pc?.close(); });
+  window.addEventListener('pagehide', () => { clearInterval(statsTimer); if (dc?.readyState === 'open') send('link_lost'); pc?.close(); });
   connect();
 })();
 </script>

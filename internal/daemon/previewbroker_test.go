@@ -310,3 +310,55 @@ func TestPreviewExpirySweepsStaleSessions(t *testing.T) {
 		t.Fatal("expired session lifecycle was not closed")
 	}
 }
+
+// The previous widget capability is revoked when a different device explicitly
+// accepts a view-only handoff. New nonce binding still applies.
+func TestPreviewViewOnlyHandoffAndNonceProtection(t *testing.T) {
+	store, err := OpenRuntimeStore(brokerStorePath(t, "ses_pv_handoff"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := startDaemon(t, func(cfg *Config) { cfg.Store = store })
+	d.guardAllowForTests = true
+	app := newEngineApp(t, d)
+	app.registerPreviewHandlers(t, &atomic.Bool{})
+	if _, err := d.createNativeComputerTrust(nativeComputerTrustGrantInput{
+		CallerClass: CallerLocalMCP, CanInput: false, Displays: []string{"main"}, ConfirmAccess: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	session, cerr := d.startComputerSession(context.Background(), "local_mcp", "ses_pv_handoff", "main", false, nil, "pv-handoff-start")
+	if cerr != nil {
+		t.Fatal(cerr)
+	}
+	out, first, err := d.preview.startPreview(context.Background(), CallerLocalMCP, session.ComputerSessionID, false)
+	if err != nil || first == "" || out.Control {
+		t.Fatalf("first preview: out=%+v err=%v", out, err)
+	}
+	if _, _, err := d.preview.handoffPreview(context.Background(), CallerRemoteAI, first); err == nil || !strings.Contains(err.Error(), "preview_handoff_denied") {
+		t.Fatalf("foreign identity must not transfer: %v", err)
+	}
+	if !app.previewStarted[session.ComputerSessionID] {
+		t.Fatal("foreign caller modified original preview")
+	}
+	secondOut, second, err := d.preview.handoffPreview(context.Background(), CallerLocalMCP, first)
+	if err != nil || second == first || second == "" || secondOut.Control || !app.previewStarted[session.ComputerSessionID] {
+		t.Fatalf("handoff failed or widened authority: %+v err=%v", secondOut, err)
+	}
+	if _, _, err := d.preview.handoffPreview(context.Background(), CallerLocalMCP, first); err == nil {
+		t.Fatal("revoked first capability could transfer again")
+	}
+	if _, err := d.preview.authorize(second, "widget-mobile-a", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.preview.authorize(second, "widget-mobile-b", true); err == nil || !strings.Contains(err.Error(), "preview_nonce_mismatch") {
+		t.Fatalf("nonce replay was not refused: %v", err)
+	}
+	if _, err := d.preview.stop(previewAuthInput{Capability: second, Nonce: "widget-mobile-a"}); err != nil {
+		t.Fatalf("view-only preview should stop independently of data channel: %v", err)
+	}
+	record, cerr := d.statusComputer(CallerLocalMCP, session.ComputerSessionID)
+	if cerr != nil || record.State == "closed" {
+		t.Fatalf("closing a preview must not close ComputerSession: %+v err=%v", record, cerr)
+	}
+}

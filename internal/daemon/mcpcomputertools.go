@@ -437,6 +437,10 @@ const previewWidgetURI = "ui://codebridge/live-desktop-v1.html"
 //go:embed previewwidget.html
 var previewWidgetHTML string
 
+type previewHandoffInput struct {
+	Capability string `json:"capability"`
+}
+
 type previewViewInput struct {
 	ComputerSessionID string `json:"computer_session_id"`
 	Control           bool   `json:"control,omitempty"`
@@ -460,7 +464,7 @@ func (d *Daemon) registerPreviewTools(s *mcp.Server, class CallerClass) {
 				"csp":           map[string]any{"connectDomains": []string{}, "resourceDomains": []string{}},
 				"prefersBorder": true,
 			},
-				"openai/ui": map[string]any{"availableDisplayModes": []string{"inline", "fullscreen"}},
+				"openai/ui":                map[string]any{"availableDisplayModes": []string{"inline", "fullscreen"}},
 				"openai/widgetDescription": "Live Mac desktop preview. Remote control requires separate authorization.",
 			},
 		}}}, nil
@@ -505,6 +509,27 @@ func (d *Daemon) registerPreviewTools(s *mcp.Server, class CallerClass) {
 		"ui":                      map[string]any{"visibility": []string{"app"}},
 		"openai/widgetAccessible": true,
 	}
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "preview_handoff",
+		Description: "UI-only: explicitly transfer an existing view-only preview to this widget. Revokes the old peer, mints a new capability, and rechecks owner/delegation; never transfers input authority.",
+		Meta:        appOnly,
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(false)},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in previewHandoffInput) (*mcp.CallToolResult, previewBootstrapOutput, error) {
+		out, capability, err := d.preview.handoffPreview(ctx, class, in.Capability)
+		var cerr *computerError
+		if errors.As(err, &cerr) {
+			return toolErrorResult[previewBootstrapOutput](cerr)
+		}
+		if err != nil {
+			return toolErrorResult[previewBootstrapOutput](computerErr("unavailable", "preview_handoff_failed", err.Error()))
+		}
+		return &mcp.CallToolResult{Meta: mcp.Meta{
+			"preview_capability": capability, "preview_control": false,
+			"width": out.Stream.Width, "height": out.Stream.Height,
+			"fps": out.Stream.FPS, "video_codec": out.Stream.VideoCodec,
+			"preview_ice": out.ice.widget(),
+		}}, out, nil
+	})
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "preview_signal",
 		Description: "UI-only: exchange the widget WebRTC offer for the Mac answer (complete ICE in SDP). The answer returns only in result _meta.",

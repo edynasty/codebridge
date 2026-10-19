@@ -441,6 +441,44 @@ func (b *previewBroker) signalPreview(ctx context.Context, in previewSignalInput
 	return local.SDP, session.id, nil
 }
 
+// handoffPreview explicitly transfers an existing *view-only* preview to a
+// different widget instance. The old capability is revoked, its peer and
+// stream are stopped, and startPreview rechecks durable owner/delegation before
+// minting a fresh one. This is a handoff, never a nonce-check bypass or a
+// second simultaneous connection using the same bearer token.
+func (b *previewBroker) handoffPreview(ctx context.Context, class CallerClass, raw string) (previewBootstrapOutput, string, error) {
+	if raw == "" || len(raw) > 256 {
+		return previewBootstrapOutput{}, "", previewError("permission_denied", "preview_capability_invalid", "missing or invalid preview capability")
+	}
+	hash := sha256.Sum256([]byte(raw))
+	b.mu.Lock()
+	var session *previewSession
+	for _, candidate := range b.sessions {
+		if candidate.capHash == hash {
+			session = candidate
+			break
+		}
+	}
+	b.mu.Unlock()
+	if session == nil {
+		return previewBootstrapOutput{}, "", previewError("permission_denied", "preview_capability_invalid", "preview is unavailable or already transferred")
+	}
+	session.mu.Lock()
+	allowed := !session.stopped && time.Now().Before(session.expires) && session.caller == class
+	control := session.control
+	cmp := session.cmp
+	session.mu.Unlock()
+	if !allowed {
+		return previewBootstrapOutput{}, "", previewError("permission_denied", "preview_handoff_denied", "preview session is not available to this caller")
+	}
+	if control {
+		return previewBootstrapOutput{}, "", previewError("permission_denied", "preview_handoff_control_forbidden", "a control-enabled preview must be explicitly reauthorized")
+	}
+	// Closing a preview never closes the owning ComputerSession or grants input.
+	b.close(session.id, true)
+	return b.startPreview(ctx, class, cmp, false)
+}
+
 // routeControlChannel maps data-channel messages onto engine arbiter events
 // and returns the sanitized outcome to the widget.
 func (b *previewBroker) routeControlChannel(session *previewSession, channel *webrtc.DataChannel) {
