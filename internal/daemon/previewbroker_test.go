@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/edynasty/codebridge/internal/hostipc"
+	"github.com/pion/webrtc/v4"
 )
 
 func TestPreviewCandidateCounts(t *testing.T) {
@@ -20,6 +21,65 @@ func TestPreviewCandidateCounts(t *testing.T) {
 	total, relay, udp, tcp := previewCandidateCounts(sdp)
 	if total != 3 || relay != 2 || udp != 2 || tcp != 1 {
 		t.Fatalf("candidate counts = %d/%d/%d/%d", total, relay, udp, tcp)
+	}
+}
+
+func TestPreviewNegotiatesOnlyEncodedH264Profile(t *testing.T) {
+	offerMedia := &webrtc.MediaEngine{}
+	if err := offerMedia.RegisterCodec(webrtc.RTPCodecParameters{
+		RTPCodecCapability: webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeVP8, ClockRate: 90000},
+		PayloadType:        96,
+	}, webrtc.RTPCodecTypeVideo); err != nil {
+		t.Fatal(err)
+	}
+	if err := offerMedia.RegisterCodec(webrtc.RTPCodecParameters{
+		RTPCodecCapability: webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264, ClockRate: 90000, SDPFmtpLine: previewH264FMTP},
+		PayloadType:        117,
+	}, webrtc.RTPCodecTypeVideo); err != nil {
+		t.Fatal(err)
+	}
+	offerPC, err := webrtc.NewAPI(webrtc.WithMediaEngine(offerMedia)).NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer offerPC.Close()
+	if _, err = offerPC.AddTransceiverFromKind(webrtc.RTPCodecTypeVideo, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly}); err != nil {
+		t.Fatal(err)
+	}
+	offer, err := offerPC.CreateOffer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = offerPC.SetLocalDescription(offer); err != nil {
+		t.Fatal(err)
+	}
+
+	answerPC, err := newPreviewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer answerPC.Close()
+	track, err := webrtc.NewTrackLocalStaticSample(webrtc.RTPCodecCapability{
+		MimeType: webrtc.MimeTypeH264, ClockRate: 90000, SDPFmtpLine: previewH264FMTP,
+	}, "video", "codebridge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = answerPC.AddTrack(track); err != nil {
+		t.Fatal(err)
+	}
+	if err = answerPC.SetRemoteDescription(offer); err != nil {
+		t.Fatal(err)
+	}
+	answer, err := answerPC.CreateAnswer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(answer.SDP, "a=rtpmap:117 H264/90000") || !strings.Contains(answer.SDP, previewH264FMTP) {
+		t.Fatalf("answer did not negotiate the encoder profile: %s", answer.SDP)
+	}
+	if strings.Contains(answer.SDP, "VP8/90000") {
+		t.Fatalf("answer advertised an unsupported encoded payload: %s", answer.SDP)
 	}
 }
 

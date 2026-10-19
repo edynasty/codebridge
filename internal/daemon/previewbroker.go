@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/edynasty/codebridge/internal/hostipc"
+	"github.com/pion/interceptor"
 	"github.com/pion/webrtc/v4"
 	"github.com/pion/webrtc/v4/pkg/media"
 )
@@ -43,6 +44,25 @@ const previewSDPBound = 64 << 10
 const previewGatherTimeout = 15 * time.Second
 const previewH264FMTP = "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d001f"
 const previewFramePollMS = 200
+
+func newPreviewPeerConnection(configuration webrtc.Configuration) (*webrtc.PeerConnection, error) {
+	feedback := []webrtc.RTCPFeedback{{Type: "nack"}, {Type: "nack", Parameter: "pli"}, {Type: "ccm", Parameter: "fir"}}
+	mediaEngine := &webrtc.MediaEngine{}
+	if err := mediaEngine.RegisterCodec(webrtc.RTPCodecParameters{
+		RTPCodecCapability: webrtc.RTPCodecCapability{
+			MimeType: webrtc.MimeTypeH264, ClockRate: 90000, SDPFmtpLine: previewH264FMTP, RTCPFeedback: feedback,
+		},
+		PayloadType: 117,
+	}, webrtc.RTPCodecTypeVideo); err != nil {
+		return nil, err
+	}
+	registry := &interceptor.Registry{}
+	if err := webrtc.RegisterDefaultInterceptors(mediaEngine, registry); err != nil {
+		return nil, err
+	}
+	api := webrtc.NewAPI(webrtc.WithMediaEngine(mediaEngine), webrtc.WithInterceptorRegistry(registry))
+	return api.NewPeerConnection(configuration)
+}
 
 func rerrSafe(e *computerError) string {
 	if e == nil {
@@ -306,7 +326,7 @@ func (b *previewBroker) signalPreview(ctx context.Context, in previewSignalInput
 	session.widgetID = widgetID
 	session.mu.Unlock()
 
-	pc, err := webrtc.NewPeerConnection(session.ice.native())
+	pc, err := newPreviewPeerConnection(session.ice.native())
 	if err != nil {
 		b.close(session.id, true)
 		return "", "", previewError("unavailable", "peer_init", "peer initialization failed")
