@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/edynasty/codebridge/internal/hostipc"
@@ -329,25 +328,6 @@ func (b *previewBroker) signalPreview(ctx context.Context, in previewSignalInput
 	session.pc = pc
 	session.track = videoTrack
 	session.mu.Unlock()
-	var gatheredTotal atomic.Int64
-	var gatheredRelay atomic.Int64
-	var gatheredUDP atomic.Int64
-	var gatheredTCP atomic.Int64
-	pc.OnICECandidate(func(candidate *webrtc.ICECandidate) {
-		if candidate == nil {
-			return
-		}
-		gatheredTotal.Add(1)
-		if candidate.Typ == webrtc.ICECandidateTypeRelay {
-			gatheredRelay.Add(1)
-		}
-		switch candidate.Protocol {
-		case webrtc.ICEProtocolUDP:
-			gatheredUDP.Add(1)
-		case webrtc.ICEProtocolTCP:
-			gatheredTCP.Add(1)
-		}
-	})
 	// The WIDGET creates the "control" channel (it is the offerer); we
 	// receive it with OnDataChannel. Creating our own would negotiate a
 	// second stream whose messages nobody reads.
@@ -402,23 +382,24 @@ func (b *previewBroker) signalPreview(ctx context.Context, in previewSignalInput
 		b.close(session.id, true)
 		return "", "", previewError("unavailable", "gather_timeout", "ICE gathering timed out")
 	}
-	b.d.log.Info("preview ICE gathering completed",
-		"computer_session_id", session.cmp,
-		"duration_ms", time.Since(gatherStarted).Milliseconds(),
-		"candidates", gatheredTotal.Load(), "relay_candidates", gatheredRelay.Load(),
-		"udp_candidates", gatheredUDP.Load(), "tcp_candidates", gatheredTCP.Load())
-	session.mu.Lock()
-	session.gatherMS = time.Since(gatherStarted).Milliseconds()
-	session.candidates = gatheredTotal.Load()
-	session.relayICE = gatheredRelay.Load()
-	session.udpICE = gatheredUDP.Load()
-	session.tcpICE = gatheredTCP.Load()
-	session.mu.Unlock()
 	local := pc.LocalDescription()
 	if local == nil || len(local.SDP) > previewSDPBound {
 		b.close(session.id, true)
 		return "", "", previewError("unavailable", "answer_bounds", "answer rejected")
 	}
+	total, relay, udp, tcp := previewCandidateCounts(local.SDP)
+	gatherMS := time.Since(gatherStarted).Milliseconds()
+	b.d.log.Info("preview ICE gathering completed",
+		"computer_session_id", session.cmp, "duration_ms", gatherMS,
+		"candidates", total, "relay_candidates", relay,
+		"udp_candidates", udp, "tcp_candidates", tcp)
+	session.mu.Lock()
+	session.gatherMS = gatherMS
+	session.candidates = total
+	session.relayICE = relay
+	session.udpICE = udp
+	session.tcpICE = tcp
+	session.mu.Unlock()
 	session.mu.Lock()
 	if session.stopped {
 		session.mu.Unlock()
@@ -631,6 +612,33 @@ func (b *previewBroker) close(id string, notifyEngine bool) {
 			}, nil)
 		}
 	}
+}
+
+func previewCandidateCounts(sdp string) (total, relay, udp, tcp int64) {
+	for _, raw := range strings.Split(sdp, "\n") {
+		line := strings.TrimSpace(raw)
+		if !strings.HasPrefix(line, "a=candidate:") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 8 {
+			continue
+		}
+		total++
+		switch strings.ToLower(fields[2]) {
+		case "udp":
+			udp++
+		case "tcp":
+			tcp++
+		}
+		for i := 3; i+1 < len(fields); i++ {
+			if fields[i] == "typ" && fields[i+1] == "relay" {
+				relay++
+				break
+			}
+		}
+	}
+	return total, relay, udp, tcp
 }
 
 func (b *previewBroker) stop(in previewAuthInput) (string, error) {

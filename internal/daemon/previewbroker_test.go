@@ -11,6 +11,18 @@ import (
 	"github.com/edynasty/codebridge/internal/hostipc"
 )
 
+func TestPreviewCandidateCounts(t *testing.T) {
+	sdp := "v=0\r\n" +
+		"a=candidate:one 1 UDP 1 203.0.113.1 5000 typ relay raddr 0.0.0.0 rport 0\r\n" +
+		"a=candidate:two 1 TCP 1 203.0.113.1 5001 typ relay tcptype passive\r\n" +
+		"a=candidate:three 1 udp 1 192.0.2.1 5002 typ host\r\n" +
+		"a=candidate:malformed\r\n"
+	total, relay, udp, tcp := previewCandidateCounts(sdp)
+	if total != 3 || relay != 2 || udp != 2 || tcp != 1 {
+		t.Fatalf("candidate counts = %d/%d/%d/%d", total, relay, udp, tcp)
+	}
+}
+
 // Phase 2 live preview broker tests. A real Host IPC client serves the App's
 // preview methods the way the Swift engine does; the broker's trust gate,
 // capability binding and lifecycle are exercised over the live socket.
