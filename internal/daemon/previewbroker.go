@@ -376,8 +376,12 @@ func (b *previewBroker) signalPreview(ctx context.Context, in previewSignalInput
 	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 		session.mu.Lock()
 		session.connState = state.String()
+		start := state == webrtc.PeerConnectionStateConnected && session.pumpCancel == nil && !session.stopped
 		release := state == webrtc.PeerConnectionStateFailed || state == webrtc.PeerConnectionStateDisconnected || state == webrtc.PeerConnectionStateClosed
 		session.mu.Unlock()
+		if start {
+			b.startFramePump(session)
+		}
 		if release {
 			b.linkLost(session)
 		}
@@ -434,7 +438,6 @@ func (b *previewBroker) signalPreview(ctx context.Context, in previewSignalInput
 	session.expires = time.Now().Add(previewSessionTTL)
 	session.mu.Unlock()
 	b.d.log.Info("preview signal accepted", "computer_session_id", session.cmp, "control", session.control)
-	b.startFramePump(session)
 	return local.SDP, session.id, nil
 }
 
@@ -502,6 +505,11 @@ func (b *previewBroker) forwardControlEvent(session *previewSession, raw string,
 func (b *previewBroker) startFramePump(session *previewSession) {
 	ctx, cancel := context.WithCancel(context.Background())
 	session.mu.Lock()
+	if session.pumpCancel != nil || session.stopped {
+		session.mu.Unlock()
+		cancel()
+		return
+	}
 	session.pumpCancel = cancel
 	session.mu.Unlock()
 	go func() {

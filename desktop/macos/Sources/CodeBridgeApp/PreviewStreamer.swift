@@ -129,7 +129,7 @@ final class PreviewStreamer {
             kVTCompressionPropertyKey_RealTime: true,
             kVTCompressionPropertyKey_ProfileLevel: kVTProfileLevel_H264_Main_3_1,
             kVTCompressionPropertyKey_AverageBitRate: 2_500_000,
-            kVTCompressionPropertyKey_MaxKeyFrameInterval: 60,
+            kVTCompressionPropertyKey_MaxKeyFrameInterval: 24,
             kVTCompressionPropertyKey_AllowFrameReordering: false,
         ] as CFDictionary)
         if propertiesStatus != noErr {
@@ -249,8 +249,9 @@ final class PreviewStreamer {
     }
 
     private func isKeyframe(_ buffer: CMSampleBuffer) -> Bool {
-        let depends = CMGetAttachment(buffer, key: kCMSampleAttachmentKey_DependsOnOthers as CFString, attachmentModeOut: nil) as? Bool ?? true
-        return !depends
+        let attachments = CMSampleBufferGetSampleAttachmentsArray(buffer, createIfNecessary: false) as? [[CFString: Any]]
+        let notSync = attachments?.first?[kCMSampleAttachmentKey_NotSync] as? Bool ?? false
+        return !notSync
     }
 
     /// Converts one AVCC H.264 sample to Annex-B; SPS/PPS are prepended on
