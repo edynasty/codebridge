@@ -199,6 +199,13 @@ fi
 plutil -insert CodeBridgePhase0Debug -bool "$([[ "${EMBED_PHASE0_ENV}" -eq 1 ]] && echo true || echo false)" \
   "${APP_BUNDLE}/Contents/Info.plist"
 
+# Embed the operator-provided CodeBridge AppIcon in the signed macOS bundle.
+if [[ -f "${SCRIPT_DIR}/AppIcon.icns" ]]; then
+  cp "${SCRIPT_DIR}/AppIcon.icns" "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"
+  plutil -replace CFBundleIconFile -string "AppIcon" "${APP_BUNDLE}/Contents/Info.plist"
+  plutil -replace CFBundleIconName -string "AppIcon" "${APP_BUNDLE}/Contents/Info.plist"
+fi
+
 plutil -lint "${APP_BUNDLE}/Contents/Info.plist"
 
 SIGNING_MODE="unsigned-dev"
