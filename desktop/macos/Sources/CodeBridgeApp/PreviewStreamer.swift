@@ -128,7 +128,7 @@ final class PreviewStreamer {
         let propertiesStatus = VTSessionSetProperties(session, propertyDictionary: [
             kVTCompressionPropertyKey_RealTime: true,
             kVTCompressionPropertyKey_ProfileLevel: kVTProfileLevel_H264_Main_3_1,
-            kVTCompressionPropertyKey_AverageBitRate: 2_500_000,
+            kVTCompressionPropertyKey_AverageBitRate: 500_000,
             kVTCompressionPropertyKey_MaxKeyFrameInterval: 24,
             kVTCompressionPropertyKey_AllowFrameReordering: false,
         ] as CFDictionary)
