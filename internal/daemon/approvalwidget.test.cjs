@@ -6,7 +6,7 @@ const html=readFileSync(process.env.CODEBRIDGE_WIDGET_HTML||`${__dirname}/approv
 const script=html.match(/<script>([\s\S]*?)<\/script>/)[1];
 const approval=id=>({approval_id:id,token:'synthetic-secret-not-for-display',verb:'browser.browse',summary:'Test only',selector:'profile-test',session_id:'session-test',expires_at:'2030-01-01T00:00:00Z',allowed_scopes:['once','session']});
 function fixture(callTool,hostOverrides={}){
- const elements=Object.fromEntries(['controls','allow','deny','scope','request','result','followup'].map(id=>[id,{disabled:false,hidden:false,textContent:'',value:'once',options:[],replaceChildren(...nodes){this.options=nodes;if(nodes.length&&!nodes.some(n=>n.value===this.value))this.value=nodes[0].value;},appendChild(node){this.options.push(node);}}]));
+ const elements=Object.fromEntries(['activity','controls','allow','deny','scope','request','result','followup'].map(id=>[id,{disabled:false,hidden:false,textContent:'',value:'once',options:[],replaceChildren(...nodes){this.options=nodes;if(nodes.length&&!nodes.some(n=>n.value===this.value))this.value=nodes[0].value;},appendChild(node){this.options.push(node);}}]));
  const listeners={};let closes=0;
  const host={toolResponseMetadata:{'codebridge/approval':approval('A')},callTool,requestClose(){closes++;},...hostOverrides};
  const window={openai:host,addEventListener(name,fn){listeners[name]=fn;}};
@@ -65,9 +65,9 @@ test('missing hidden metadata or host capability fails closed',async()=>{
 });
 test('ordinary success closes at most once while ordinary refusal stays visible',()=>{
  const f=fixture(async()=>{});f.host.toolResponseMetadata={mcp_tool_result:{structuredContent:{ok:true}}};f.host.toolOutput={ok:true};f.update();f.update();
- assert.equal(f.closes(),1);assert.equal(f.elements.controls.hidden,true);assert.match(f.elements.request.textContent,/No approval is pending/);
+ assert.equal(f.closes(),1);assert.equal(f.elements.controls.hidden,true);assert.equal(f.elements.activity.hidden,true);assert.match(f.elements.request.textContent,/No approval is pending/);
  f.host.toolResponseMetadata={call_tool_result:{isError:true}};f.host.toolOutput={error:{category:'forbidden'}};f.update();
- assert.equal(f.closes(),1);assert.match(f.elements.request.textContent,/operation was refused/);
+ assert.equal(f.closes(),1);assert.equal(f.elements.activity.hidden,false);assert.match(f.elements.request.textContent,/operation was refused/);
 });
 test('metadata prefetch is not a completed operation and cannot close the widget',()=>{
  for(const metadata of [{},{_meta:{}},{status:'loading'}]){

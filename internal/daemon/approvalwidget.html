@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CodeBridge activity</title>
-<style>body{font:15px system-ui;margin:20px;color:#20252b;background:#f5f7fa}section{max-width:560px;padding:22px;background:white;border:1px solid #d6dce3;border-radius:12px}button,select{font:inherit;padding:8px;margin:6px 8px 6px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}button:disabled{opacity:.5}</style>
-<section><h1>CodeBridge activity</h1>
+<style>body{font:15px system-ui;margin:20px;color:#20252b;background:#f5f7fa}section[hidden]{display:none!important}body:has(#activity[hidden]){height:0;overflow:hidden;margin:0;padding:0;background:transparent}section{max-width:560px;padding:22px;background:white;border:1px solid #d6dce3;border-radius:12px}button,select{font:inherit;padding:8px;margin:6px 8px 6px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}button:disabled{opacity:.5}</style>
+<section id="activity" hidden><h1>CodeBridge activity</h1>
 <p id="request">Waiting for ChatGPT widget metadata. Approval is unavailable outside its host.</p>
 <div id="controls" hidden><label>Scope <select id="scope"><option value="once">Once</option><option value="session">Session</option></select></label>
 <div><button id="allow" disabled>Approve</button><button id="deny" disabled>Deny</button></div></div>
@@ -40,7 +40,13 @@ function render(){
  el('deny').disabled=!available||!!submitted;
  el('scope').disabled=!available||!hasScope||!!submitted;
  el('result').textContent=submitted??'';
- if(renderWatch(s))return;
+ const watching=renderWatch(s);
+ // The tool descriptor advertises this template statically, even for normal
+ // results. Render no approval card for an ordinary successful tool call.
+ const silent=s.settled&&!s.failed&&!available&&!watching;
+ el('activity').hidden=silent;
+ if(silent)try{s.host?.notifyIntrinsicHeight?.(1);}catch{}
+ if(watching)return;
  if(available){
   closeRequested=false;
   el('request').textContent=`${s.approval.verb}: ${s.approval.summary}; resource ${s.approval.selector}; session ${s.approval.session_id}; expires ${s.approval.expires_at}`;
