@@ -501,7 +501,7 @@ func (b *previewBroker) startFramePump(session *previewSession) {
 			}
 			rctx, rcancel := context.WithTimeout(ctx, computerRequestTimeout)
 			var frame hostipc.ComputerPreviewFrameResult
-			rerr := b.d.engineRequest(rctx, conn, hostipc.MethodComputerPreviewFrame, hostipc.ComputerPreviewFrameParams{
+			attachment, rerr := b.d.engineRequestWithAttachment(rctx, conn, hostipc.MethodComputerPreviewFrame, hostipc.ComputerPreviewFrameParams{
 				ComputerSessionID: session.cmp,
 				WaitMS:            previewFramePollMS,
 			}, &frame)
@@ -516,9 +516,9 @@ func (b *previewBroker) startFramePump(session *previewSession) {
 			if frame.AttachmentID == "" {
 				continue
 			}
-			attachment := conn.LatestAttachment()
 			if attachment == nil || attachment.ID != frame.AttachmentID {
-				continue
+				b.d.log.Warn("preview frame pump: attachment missing", "computer_session_id", session.cmp)
+				return
 			}
 			sample := attachment.Data
 			duration := 33 * time.Millisecond

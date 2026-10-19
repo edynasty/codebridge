@@ -336,10 +336,10 @@ func (d *Daemon) observeComputer(ctx context.Context, class CallerClass, compute
 		return hostipc.ComputerObserveResult{}, nil, computerErr("unavailable", "engine_unavailable", "no engine connection")
 	}
 	var result hostipc.ComputerObserveResult
-	if rerr := d.engineRequest(ctx, conn, hostipc.MethodComputerObserve, hostipc.ComputerObserveParams{ComputerSessionID: computerSessionID}, &result); rerr != nil {
+	image, rerr := d.engineRequestWithAttachment(ctx, conn, hostipc.MethodComputerObserve, hostipc.ComputerObserveParams{ComputerSessionID: computerSessionID}, &result)
+	if rerr != nil {
 		return hostipc.ComputerObserveResult{}, nil, rerr
 	}
-	image := conn.LatestAttachment()
 	var data []byte
 	if image != nil && image.ID == result.AttachmentID {
 		data = image.Data
@@ -416,7 +416,14 @@ func (d *Daemon) actComputer(ctx context.Context, class CallerClass, computerSes
 		Actions:           actions,
 		ObserveAfter:      observeAfter,
 	}
-	if rerr := d.engineRequest(ctx, conn, hostipc.MethodComputerAct, params, &result); rerr != nil {
+	var attachment *hostipc.Attachment
+	var rerr *computerError
+	if observeAfter {
+		attachment, rerr = d.engineRequestWithAttachment(ctx, conn, hostipc.MethodComputerAct, params, &result)
+	} else {
+		rerr = d.engineRequest(ctx, conn, hostipc.MethodComputerAct, params, &result)
+	}
+	if rerr != nil {
 		return hostipc.ComputerActResult{}, nil, rerr
 	}
 	accepted := 0
@@ -431,10 +438,8 @@ func (d *Daemon) actComputer(ctx context.Context, class CallerClass, computerSes
 	)
 	_ = store.RecordComputerSessionEvent(computerSessionID, "computer.action", payload)
 	var image []byte
-	if result.Frame != nil && result.Frame.AttachmentID != "" {
-		if a := conn.LatestAttachment(); a != nil && a.ID == result.Frame.AttachmentID {
-			image = a.Data
-		}
+	if result.Frame != nil && result.Frame.AttachmentID != "" && attachment != nil && attachment.ID == result.Frame.AttachmentID {
+		image = attachment.Data
 	}
 	return result, image, nil
 }
@@ -518,6 +523,20 @@ func (d *Daemon) engineRequest(ctx context.Context, conn *hostipc.Conn, method s
 	if rerr == nil {
 		return nil
 	}
+	return d.mapEngineRequestError(method, rerr)
+}
+
+func (d *Daemon) engineRequestWithAttachment(ctx context.Context, conn *hostipc.Conn, method string, params any, out any) (*hostipc.Attachment, *computerError) {
+	rctx, cancel := context.WithTimeout(ctx, computerRequestTimeout)
+	defer cancel()
+	attachment, rerr := conn.RequestWithAttachment(rctx, method, params, out)
+	if rerr == nil {
+		return attachment, nil
+	}
+	return nil, d.mapEngineRequestError(method, rerr)
+}
+
+func (d *Daemon) mapEngineRequestError(method string, rerr *hostipc.Error) *computerError {
 	d.log.Warn("computer engine request failed",
 		"method", method, "code", rerr.Code, "message", rerr.Message,
 		"reason", hostipc.ErrorReason(rerr))

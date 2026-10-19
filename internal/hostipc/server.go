@@ -478,23 +478,23 @@ type Conn struct {
 	nc   *net.UnixConn
 	cred PeerCred
 
-	mu                sync.Mutex
-	wmu               sync.Mutex
-	role              Role
-	negotiated        Protocol
-	capabilities      []Capability
-	helloSeen         bool
-	signatureVerified bool
-	closed            bool
-	done              chan struct{}
-	pendSeq           uint64
-	pending           map[string]chan *Message
+	mu                  sync.Mutex
+	wmu                 sync.Mutex
+	attachmentRequestMu sync.Mutex
+	role                Role
+	negotiated          Protocol
+	capabilities        []Capability
+	helloSeen           bool
+	signatureVerified   bool
+	closed              bool
+	done                chan struct{}
+	pendSeq             uint64
+	pending             map[string]chan *Message
 	// A response whose result references an attachment_id is HELD until the
 	// attachment frame that follows it on the wire is read: only then is the
-	// response delivered to its waiting caller. This removes the race where
-	// the caller consumed LatestAttachment before the read loop accepted the
-	// attachment frame (which the protocol then rejects as unsolicited and
-	// closes the connection).
+	// response delivered to its waiting caller. Attachment-bearing requests are
+	// serialized by RequestWithAttachment because this wire has one attachment
+	// slot and concurrent consumers must never steal each other's payload.
 	expectedAttachment string
 	heldResponse       *Message
 	heldCh             chan *Message
@@ -628,6 +628,19 @@ func (c *Conn) Request(ctx context.Context, method string, params any, out any) 
 	}
 }
 
+// RequestWithAttachment issues a request whose response may reference one
+// immediately-following binary attachment. Such requests are serialized per
+// connection so the single protocol attachment slot is consumed by the caller
+// whose response announced it.
+func (c *Conn) RequestWithAttachment(ctx context.Context, method string, params any, out any) (*Attachment, *Error) {
+	c.attachmentRequestMu.Lock()
+	defer c.attachmentRequestMu.Unlock()
+	if err := c.Request(ctx, method, params, out); err != nil {
+		return nil, err
+	}
+	return c.takeLatestAttachment(), nil
+}
+
 func (c *Conn) respond(id json.RawMessage, result any) error {
 	msg, err := NewResponse(id, result)
 	if err != nil {
@@ -739,10 +752,7 @@ func (c *Conn) acceptAttachment(metaPayload, data []byte) bool {
 	return false
 }
 
-// LatestAttachment returns and clears the last accepted attachment. It is
-// read by the goroutine whose reverse request produced the response that
-// referenced the attachment, after Request returns.
-func (c *Conn) LatestAttachment() *Attachment {
+func (c *Conn) takeLatestAttachment() *Attachment {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	a := c.attachment

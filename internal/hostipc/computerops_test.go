@@ -174,19 +174,12 @@ func TestComputerOperationsRoundTrip(t *testing.T) {
 
 	// observe with attachment
 	var frame ComputerObserveResult
-	if err := conn.Request(context.Background(), MethodComputerObserve, ComputerObserveParams{ComputerSessionID: "cmp_test1"}, &frame); err != nil {
-		t.Fatalf("observe: %v", err)
+	att, rerr := conn.RequestWithAttachment(context.Background(), MethodComputerObserve, ComputerObserveParams{ComputerSessionID: "cmp_test1"}, &frame)
+	if rerr != nil {
+		t.Fatalf("observe: %v", rerr)
 	}
 	if frame.FrameID != "frame-1" || frame.AttachmentID != "att-1" {
 		t.Fatalf("observe result: %+v", frame)
-	}
-	deadline := time.Now().Add(2 * time.Second)
-	var att *Attachment
-	for att == nil && time.Now().Before(deadline) {
-		att = conn.LatestAttachment()
-		if att == nil {
-			time.Sleep(5 * time.Millisecond)
-		}
 	}
 	if att == nil {
 		t.Fatal("attachment never arrived")
@@ -209,7 +202,7 @@ func TestComputerOperationsRoundTrip(t *testing.T) {
 
 	// control: model-path resume is refused with the stable human_hold reason
 	var ctrl ComputerSessionStateResult
-	rerr := conn.Request(context.Background(), MethodComputerControl, ComputerControlParams{
+	rerr = conn.Request(context.Background(), MethodComputerControl, ComputerControlParams{
 		ComputerSessionID: "cmp_test1", Op: "resume_agent", Actor: "agent",
 	}, &ctrl)
 	if rerr == nil {
