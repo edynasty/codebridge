@@ -22,12 +22,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var completionItem: NSMenuItem?
 	private var approvalMonitor: ApprovalMonitor?
 	private var approvalsItem: NSMenuItem?
-	private var developmentAccessWindow: DevelopmentAccessWindowController?
-	private var developmentAccessItem: NSMenuItem?
+	private var trustedExecutionWindow: TrustedExecutionWindowController?
+	private var trustedExecutionItem: NSMenuItem?
 	private var connectionItem: NSMenuItem?
-	private var developmentAccessStatus: NativeDevelopmentAccessStatus?
-	private var developmentAccessError: String?
-	private var developmentAccessLoading = false
+	private var trustedExecutionStatus: TrustedExecutionStatus?
+	private var trustedExecutionError: String?
+	private var trustedExecutionLoading = false
 
 	func attachApprovalMonitor(_ monitor: ApprovalMonitor) {
 		approvalMonitor = monitor
@@ -139,7 +139,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     func shutdown() {
-        developmentAccessWindow?.close()
+		trustedExecutionWindow?.close()
         desktopAccess?.close()
         projectManager?.close()
         completionInbox?.close()
@@ -151,7 +151,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         NSApp.setActivationPolicy(.accessory)
         refreshStatusItem()
         refreshApprovals()
-        refreshDevelopmentAccess()
+		refreshTrustedExecution()
     }
 
     // MARK: - Menu
@@ -162,9 +162,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         connection.identifier = NSUserInterfaceItemIdentifier("connection.status"); connection.isEnabled = false
         menu.addItem(connection); connectionItem = connection
         if mode.hasRuntimeViews {
-            let access = NSMenuItem(title: L10n.text("menu.access.disabled", fallback: "Enable Full Development Access…"), action: #selector(showDevelopmentAccess), keyEquivalent: "")
-            access.identifier = NSUserInterfaceItemIdentifier("developmentAccess.open"); access.target = self
-            menu.addItem(access); developmentAccessItem = access
+			let access = NSMenuItem(title: L10n.text("menu.trusted_execution", fallback: "Trusted Execution…"), action: #selector(showTrustedExecution), keyEquivalent: "")
+			access.identifier = NSUserInterfaceItemIdentifier("trustedExecution.open"); access.target = self
+			menu.addItem(access); trustedExecutionItem = access
         }
 
         if mode.hasRuntimeViews {
@@ -221,7 +221,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) {
         refreshStatusItem()
-        refreshDevelopmentAccess()
+		refreshTrustedExecution()
     }
 
     /// Called by AppKit right before the menu is displayed: pull the daemon's
@@ -231,75 +231,61 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         guard menu == statusItem.menu else { return }
         rebuildApprovalsMenu()
         refreshApprovals()
-        refreshDevelopmentAccess()
+		refreshTrustedExecution()
         if mode.hasComputerHost {
             rebuildCredentialsMenu()
             refreshCredentials()
         }
     }
 
-    @objc private func showDevelopmentAccess() {
-        guard mode.hasRuntimeViews else { return }
-        if developmentAccessWindow == nil {
-            let controller = DevelopmentAccessWindowController()
-            controller.onChange = { [weak self] status in
-                self?.developmentAccessStatus = status
-                self?.developmentAccessError = nil
-                self?.refreshDevelopmentAccessPresentation()
-            }
-            controller.onAdvanced = { [weak self] in self?.presentAdvancedPermissions() }
-            developmentAccessWindow = controller
-        }
-        developmentAccessWindow?.present()
-    }
+	@objc private func showTrustedExecution() {
+		guard mode.hasRuntimeViews else { return }
+		if trustedExecutionWindow == nil {
+			let controller = TrustedExecutionWindowController()
+			controller.onChange = { [weak self] status in
+				self?.trustedExecutionStatus = status
+				self?.trustedExecutionError = nil
+				self?.refreshTrustedExecutionPresentation()
+			}
+			trustedExecutionWindow = controller
+		}
+		trustedExecutionWindow?.present()
+	}
 
-    private func presentAdvancedPermissions() {
-        let panel = NSAlert()
-        panel.messageText = L10n.text("advanced.title", fallback: "Advanced Options")
-        panel.informativeText = L10n.text("access.boundary", fallback: "This does not provide root access or bypass macOS privacy controls.")
-        panel.addButton(withTitle: L10n.text("common.close", fallback: "Close"))
-        panel.addButton(withTitle: L10n.text("menu.files_permission", fallback: "Files Access…"))
-        panel.addButton(withTitle: L10n.text("menu.shell_permission", fallback: "Shell Access…"))
-        switch panel.runModal() {
-        case .alertSecondButtonReturn: manageNativeFilesTrust()
-        case .alertThirdButtonReturn: manageNativeShellTrust()
-        default: break
-        }
-    }
+	private func refreshTrustedExecution() {
+		guard mode.hasRuntimeViews, !trustedExecutionLoading else { return }
+		trustedExecutionLoading = true
+		refreshTrustedExecutionPresentation()
+		worker.async { [weak self] in
+			let result = Result { try TrustedExecutionClient().status() }
+			DispatchQueue.main.async {
+				guard let self else { return }
+				self.trustedExecutionLoading = false
+				switch result {
+				case .success(let status): self.trustedExecutionStatus = status; self.trustedExecutionError = nil
+				case .failure(let error): self.trustedExecutionError = String(describing: error)
+				}
+				self.refreshTrustedExecutionPresentation()
+			}
+		}
+	}
 
-    private func refreshDevelopmentAccess() {
-        guard mode.hasRuntimeViews, !developmentAccessLoading else { return }
-        developmentAccessLoading = true
-        refreshDevelopmentAccessPresentation()
-        worker.async { [weak self] in
-            let result = Result { try NativeDevelopmentAccessClient().status() }
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.developmentAccessLoading = false
-                switch result {
-                case .success(let status): self.developmentAccessStatus = status; self.developmentAccessError = nil
-                case .failure(let error): self.developmentAccessError = String(describing: error)
-                }
-                self.refreshDevelopmentAccessPresentation()
-            }
-        }
-    }
-
-    private func refreshDevelopmentAccessPresentation() {
-        if developmentAccessLoading && developmentAccessStatus == nil {
-            connectionItem?.title = L10n.text("menu.connection.connecting", fallback: "Connecting…")
-        } else if developmentAccessError != nil {
-            connectionItem?.title = L10n.text("menu.connection.disconnected", fallback: "Not connected")
-        } else {
-            connectionItem?.title = L10n.text("menu.connection.connected", fallback: "Connected")
-        }
-        switch developmentAccessStatus?.state {
-        case .enabled: developmentAccessItem?.title = L10n.text("menu.access.enabled", fallback: "Full Development Access: On")
-        case .partial: developmentAccessItem?.title = L10n.text("menu.access.partial", fallback: "Development Access Needs Attention…")
-        default: developmentAccessItem?.title = L10n.text("menu.access.disabled", fallback: "Enable Full Development Access…")
-        }
-        developmentAccessItem?.isEnabled = mode.hasRuntimeViews && !developmentAccessLoading
-    }
+	private func refreshTrustedExecutionPresentation() {
+		if trustedExecutionLoading && trustedExecutionStatus == nil {
+			connectionItem?.title = L10n.text("menu.connection.connecting", fallback: "Connecting…")
+		} else if trustedExecutionError != nil {
+			connectionItem?.title = L10n.text("menu.connection.disconnected", fallback: "Not connected")
+		} else {
+			connectionItem?.title = L10n.text("menu.connection.connected", fallback: "Connected")
+		}
+		switch trustedExecutionStatus?.policy?.mode {
+		case .trustedUnattended: trustedExecutionItem?.title = L10n.text("menu.trusted.on", fallback: "Trusted Execution: On")
+		case .restrictedUnattended: trustedExecutionItem?.title = L10n.text("menu.trusted.restricted", fallback: "Trusted Execution: Restricted")
+		case .interactive: trustedExecutionItem?.title = L10n.text("menu.trusted.interactive", fallback: "Trusted Execution: Interactive")
+		case nil: trustedExecutionItem?.title = L10n.text("menu.trusted_execution", fallback: "Trusted Execution…")
+		}
+		trustedExecutionItem?.isEnabled = mode.hasRuntimeViews && !trustedExecutionLoading
+	}
 
     /// Pull the authoritative approval status through the monitor when
     /// attached (10-second cadence plus notify.post wake); without a monitor
@@ -698,12 +684,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 		let hasCompletions = !(completionMonitor?.inbox?.events.isEmpty ?? true)
 		statusItem.button?.title = "CB" + (pending > 0 ? " \(pending)" : "") + (hasCompletions ? " •" : "")
 		let access: String
-		switch developmentAccessStatus?.state {
-		case .enabled: access = L10n.text("menu.access.enabled", fallback: "Full Development Access: On")
-		case .partial: access = L10n.text("menu.access.partial", fallback: "Development Access Needs Attention…")
-		default: access = L10n.text("menu.access.disabled", fallback: "Enable Full Development Access…")
+		switch trustedExecutionStatus?.policy?.mode {
+		case .trustedUnattended: access = L10n.text("menu.trusted.on", fallback: "Trusted Execution: On")
+		case .restrictedUnattended: access = L10n.text("menu.trusted.restricted", fallback: "Trusted Execution: Restricted")
+		case .interactive: access = L10n.text("menu.trusted.interactive", fallback: "Trusted Execution: Interactive")
+		case nil: access = L10n.text("menu.trusted.off", fallback: "Trusted Execution: Off")
 		}
-		let connection = developmentAccessError == nil ? L10n.text("menu.connection.connected", fallback: "Connected") : L10n.text("menu.connection.disconnected", fallback: "Not connected")
+		let connection = trustedExecutionError == nil ? L10n.text("menu.connection.connected", fallback: "Connected") : L10n.text("menu.connection.disconnected", fallback: "Not connected")
 		statusItem.button?.toolTip = "CodeBridge\n\(connection)\n\(access)"
 	}
 

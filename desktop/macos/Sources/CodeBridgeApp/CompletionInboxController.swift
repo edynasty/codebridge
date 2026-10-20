@@ -19,7 +19,7 @@ final class CompletionInboxController: NSWindowController, NSTableViewDataSource
         super.init(window: window)
         refreshButton.target = self; refreshButton.action = #selector(refresh)
         refreshButton.setAccessibilityIdentifier("completion.refresh")
-        for (id, title, width) in [("status", L10n.text("common.details", fallback: "Details"), 140.0), ("time", L10n.text("access.duration.title", fallback: "Duration"), 210.0), ("run", L10n.text("history.window.title", fallback: "Run History"), 390.0)] {
+        for (id, title, width) in [("status", L10n.text("common.details", fallback: "Details"), 140.0), ("time", L10n.text("common.duration", fallback: "Duration"), 210.0), ("run", L10n.text("history.window.title", fallback: "Run History"), 390.0)] {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
             column.title = title; column.width = width; table.addTableColumn(column)
         }

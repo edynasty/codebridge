@@ -16,9 +16,6 @@ import CodeBridgeIPC
 ///
 /// The raw probe JSON is written under `~/Library/Logs/CodeBridge/`.
 let arguments = CommandLine.arguments
-if DevelopmentAccessDemo.requested(arguments) {
-    exit(DevelopmentAccessDemo.run(arguments: arguments))
-}
 if ProjectManagementDemo.requested(arguments) {
     exit(ProjectManagementDemo.run(arguments: arguments))
 }

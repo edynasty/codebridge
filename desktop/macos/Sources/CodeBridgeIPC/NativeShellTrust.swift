@@ -6,6 +6,8 @@ public struct NativeShellTrustGrant: Codable, Equatable, Sendable {
     public var principal_id: String
     public var principal_label: String
     public var scope: String
+    public var roots: [String]?
+    public var allow_network: Bool?
     public var created_at: String
     public var revoked_at: String?
     public var revoke_reason: String?
@@ -14,9 +16,10 @@ public struct NativeShellTrustGrant: Codable, Equatable, Sendable {
     public var live: Bool { revoked_at == nil || revoked_at == Self.zeroTime }
 
     public func validate() throws {
+        let scopeValid = scope == "macos_user_identity" || (scope == "project" && !(roots ?? []).isEmpty)
         guard grant_id.hasPrefix("nsg_"), ["remote_ai", "local_mcp"].contains(caller_class),
-              !principal_id.isEmpty, principal_id.utf8.count <= 512,
-              scope == "macos_user_identity", ApprovalDisplay.date(created_at) != nil,
+              !principal_id.isEmpty, principal_id.utf8.count <= 512, scopeValid,
+              ApprovalDisplay.date(created_at) != nil,
               revoked_at.map({ $0 == Self.zeroTime || ApprovalDisplay.date($0) != nil }) ?? true else {
             throw ApprovalManagementError.invalid("Invalid native shell trust record")
         }
