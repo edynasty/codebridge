@@ -7,9 +7,10 @@ const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve
 const watch=(run='run_A')=>({run_id:run,session_id:'ses_A',project_id:'prj_A',token:'hidden-watch-secret',cursor:5,expires_in_seconds:3600});
 const envelope=(w,status='running')=>({mcp_tool_result:{_meta:{'codebridge/runtime_watch':w},structuredContent:{run:{run_id:w.run_id,session_id:w.session_id,project_id:w.project_id,status,terminal:status!=='running'}}}});
 function fixture(callTool,overrides={}){
- const elements=Object.fromEntries(['controls','allow','deny','scope','request','result','followup'].map(id=>[id,{disabled:false,hidden:false,textContent:'',value:'once'}]));
+ const ids=['activity','controls','allow','deny','scope','request','result','followup'];
+ const elements=Object.fromEntries(ids.map(id=>[id,{disabled:false,hidden:false,textContent:'',value:'once',options:[],replaceChildren(){this.options=[];},appendChild(option){this.options.push(option);}}]));
  const listeners={},timers=new Map();let next=0,now=0;const messages=[],states=[];
- const document={visibilityState:'visible',getElementById:id=>elements[id]};
+ const document={visibilityState:'visible',getElementById:id=>elements[id],createElement:()=>({value:'',textContent:''})};
  const host={toolResponseMetadata:envelope(watch()),callTool,sendFollowUpMessage:async m=>messages.push(m),setWidgetState:async s=>{states.push(s);host.widgetState=s;},...overrides};
  const window={openai:host,addEventListener:(n,f)=>listeners[n]=f};
  vm.runInNewContext(script,{window,document,Date:{now:()=>now},setTimeout:f=>{timers.set(++next,f);return next;},clearTimeout:id=>timers.delete(id)});
