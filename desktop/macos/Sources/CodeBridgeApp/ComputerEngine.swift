@@ -76,11 +76,12 @@ final class ComputerEngine {
     init(environmentProvider: @escaping () -> ComputerStateEnvironment) {
         self.environmentProvider = environmentProvider
         injector.setMarker(marker.value)
-        // Display reconfiguration invalidates every recorded frame: sessions
-        // are suspended (controller none) and the engines' per-event checks
-        // can never see a frame authored against the old topology.
+        // A real display callback has already advanced geometry. It only asks
+        // the engine to suspend sessions; routing it back through
+        // applyEnvironmentTransition would bump geometry again and recursively
+        // invoke this callback until the process exhausts its stack.
         geometry.setOnChange { [weak self] in
-            self?.applyEnvironmentTransition(.displayChange)
+            self?.suspendAll(reason: .displayChange)
         }
     }
 
@@ -183,7 +184,9 @@ final class ComputerEngine {
         switch reason {
         case .screenLock, .screenSaver, .sleep, .fastUserSwitch, .displayChange:
             suspendAll(reason: reason)
-            geometry.bump(reason: reason.rawValue)
+            // Environment observations invalidate old frames but must not
+            // masquerade as a second physical display-reconfiguration event.
+            geometry.bump(reason: reason.rawValue, notifyChange: false)
         default:
             break
         }

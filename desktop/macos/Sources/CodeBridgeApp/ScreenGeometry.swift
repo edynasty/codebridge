@@ -92,12 +92,13 @@ final class ScreenGeometry {
         return .zero
     }
 
-    /// Advances the geometry generation. Called on display reconfiguration
-    /// and on environment transitions that invalidate frames (sleep, lock).
-    func bump(reason: String = "") {
+    /// Advances the geometry generation. Physical display callbacks notify the
+    /// engine after advancing. Environment transitions already originate in
+    /// the engine, so they suppress that notification to avoid re-entry.
+    func bump(reason: String = "", notifyChange: Bool = true) {
         lock.lock()
         generation += 1
-        let handler = onChange
+        let handler = notifyChange ? onChange : nil
         lock.unlock()
         FileHandle.standardError.write(Data("CodeBridge engine: geometry generation advanced\(reason.isEmpty ? "" : " (\(reason))")\n".utf8))
         handler?()
