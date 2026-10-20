@@ -59,6 +59,7 @@ func runtimeFollowupFixture(t *testing.T, observeWait bool) (*runtime.Store, *ru
 		cfg.Agents = agents
 		cfg.Secrets = newMemorySecretStore()
 	})
+	d.guardAllowForTests = true
 	server := mcp.NewServer(&mcp.Implementation{Name: "runtime-followup-regression", Version: "test"}, nil)
 	d.registerAgentTools(server, CallerRemoteAI)
 	httpServer := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true}))

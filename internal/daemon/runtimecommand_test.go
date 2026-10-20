@@ -13,6 +13,7 @@ import (
 
 func TestRuntimeCommandRegistersContextWithoutGrantingAuthority(t *testing.T) {
 	d := credentialIPCTestDaemon(t, func(int) error { return nil })
+	d.cfg.Tunnel.ControlPlaneTunnelID = "runtime-command-owner"
 	app, ctx := credentialIPCTestDial(t, d, hostipc.RoleApp, hostipc.CapRuntime)
 	root := t.TempDir()
 	args, _ := json.Marshal(projectRegisterInput{ProjectID: "prj_command", Name: "user chosen", Roots: []projectRootInput{{Path: root, Writable: true}}, SensitivePaths: []string{"private/**"}})

@@ -125,6 +125,9 @@ func browserRecordOutputWithPages(r BrowserSessionRecord, open *browserSessionOp
 // gateOutcome carrying the required approval (the tool renders the
 // approval_required result with its token in _meta) without starting anything.
 func (d *Daemon) browserStartGate(sessionID, callerClass, profileID string, ephemeral bool) (gateOutcome, *browserError) {
+	if d.trustedBrowserAllows(sessionID, profileID, "", ephemeral) {
+		return gateOutcome{allow: true}, nil
+	}
 	if d.cfg.BrowserPolicy == BrowserPolicyAllow && ephemeral {
 		return gateOutcome{allow: true}, nil // dev wildcard, explicitly ephemeral profiles only
 	}
@@ -199,6 +202,10 @@ func (d *Daemon) browserMCPSessionOwned(ctx context.Context, class CallerClass, 
 		if lease != nil && sessionID == lease.run.SessionID && d.browserDelegateLive(lease) {
 			return nil
 		}
+	} else if nativeFileClass(class) {
+		if _, err := d.ownedPrincipalSession(class, sessionID, true); err == nil {
+			return nil
+		}
 	} else if err := browserBrokerStore(d.cfg.Store).OwnedSession(sessionID, string(class)); err == nil {
 		return nil
 	}
@@ -212,6 +219,8 @@ func (d *Daemon) registerBrowserStart(s *mcp.Server, class CallerClass) {
 		Description: "Start a managed headless background browser with its own dedicated profile " +
 			"(a trust domain separate from the user's daily browser; the user's sessions are never read, imported or attached). " +
 			"Pass profile_id to reuse a named durable identity or the ephemeral id from a previous approval; omit it to mint a fresh ephemeral profile. " +
+			"An active Trusted Unattended policy that lists this Project and site admits the start without a new local click; " +
+			"otherwise the call returns approval_required for the local human. " +
 			"Returns a browser_session_id for browser_navigate. Executes on the background channel: it never touches the visible desktop.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(true)},
 	}
@@ -223,11 +232,8 @@ func (d *Daemon) registerBrowserStart(s *mcp.Server, class CallerClass) {
 		if cerr := d.browserReady(); cerr != nil {
 			return toolErrorResult[browserSessionOutput](cerr)
 		}
-		// Resolve the parent Session before the gate: a durable approval
-		// references it, and a session record is working context, not a
-		// capability side effect. The later broker resolution is idempotent.
-		if err := browserBrokerStore(d.cfg.Store).ResolveSession(sessionID, string(class)); err != nil {
-			return toolErrorResult[browserSessionOutput](browserErr("invalid_state", "invalid_params", err.Error()))
+		if d.guardAllowForTests {
+			_ = browserBrokerStore(d.cfg.Store).ResolveSession(sessionID, string(class))
 		}
 		if cerr := d.browserMCPSessionOwned(ctx, class, sessionID); cerr != nil {
 			return toolErrorResult[browserSessionOutput](cerr)
@@ -453,7 +459,7 @@ func (d *Daemon) browserCredentialsForCaller(class CallerClass, sessionID string
 	if sessionID == "" {
 		return browserCredentialsOutput{}, browserErr("invalid_state", "invalid_params", "session_id is required")
 	}
-	if err := browserBrokerStore(d.cfg.Store).OwnedSession(sessionID, string(class)); err != nil {
+	if _, err := d.ownedPrincipalSession(class, sessionID, true); err != nil {
 		return browserCredentialsOutput{}, browserErr("permission_denied", "session_not_owned", "browser_credentials requires an existing session owned by this caller")
 	}
 	list, cerr := d.credentialList(true)

@@ -87,13 +87,13 @@ func (a *runtimeStoreAdapter) RevokeNativeFileGrant(id, reason string) (NativeFi
 
 func nativeShellGrantFromRuntime(g runtime.NativeShellGrant) NativeShellGrant {
 	return NativeShellGrant{ID: g.ID, CallerClass: CallerClass(g.CallerClass), PrincipalID: g.PrincipalID,
-		PrincipalLabel: g.PrincipalLabel, Scope: "macos_user_identity", CreatedAt: g.CreatedAt,
-		RevokedAt: g.RevokedAt, RevokeReason: g.RevokeReason}
+		PrincipalLabel: g.PrincipalLabel, Scope: g.Scope, Roots: append([]string(nil), g.Roots...), AllowNetwork: g.AllowNetwork,
+		CreatedAt: g.CreatedAt, RevokedAt: g.RevokedAt, RevokeReason: g.RevokeReason}
 }
 
 func (a *runtimeStoreAdapter) CreateNativeShellGrant(g NativeShellGrant) (NativeShellGrant, error) {
 	out, err := a.store.CreateNativeShellGrant(runtime.NativeShellGrant{CallerClass: runtime.CallerClass(g.CallerClass),
-		PrincipalID: g.PrincipalID, PrincipalLabel: g.PrincipalLabel})
+		PrincipalID: g.PrincipalID, PrincipalLabel: g.PrincipalLabel, Scope: g.Scope, Roots: g.Roots, AllowNetwork: g.AllowNetwork})
 	return nativeShellGrantFromRuntime(out), err
 }
 
@@ -165,21 +165,6 @@ func (a *runtimeStoreAdapter) RevokeNativeComputerGrant(id, reason string) (Nati
 
 func (a *runtimeStoreAdapter) ActiveComputerSessionIDs(class CallerClass) ([]string, error) {
 	return a.store.ActiveComputerSessionIDs(runtime.CallerClass(class))
-}
-
-func (a *runtimeStoreAdapter) ReplaceNativeDevelopmentGrants(files NativeFileGrant, shell NativeShellGrant) (NativeDevelopmentGrants, error) {
-	pair, err := a.store.ReplaceNativeDevelopmentGrants(
-		runtime.NativeFileGrant{CallerClass: runtime.CallerClass(files.CallerClass), PrincipalID: files.PrincipalID,
-			PrincipalLabel: files.PrincipalLabel, Roots: files.Roots, Actions: files.Actions},
-		runtime.NativeShellGrant{CallerClass: runtime.CallerClass(shell.CallerClass), PrincipalID: shell.PrincipalID,
-			PrincipalLabel: shell.PrincipalLabel},
-	)
-	return NativeDevelopmentGrants{Files: nativeFileGrantFromRuntime(pair.Files), Shell: nativeShellGrantFromRuntime(pair.Shell)}, err
-}
-
-func (a *runtimeStoreAdapter) RevokeNativeDevelopmentGrants(class CallerClass, principalID, reason string) (NativeDevelopmentGrants, error) {
-	pair, err := a.store.RevokeNativeDevelopmentGrants(runtime.CallerClass(class), principalID, reason)
-	return NativeDevelopmentGrants{Files: nativeFileGrantFromRuntime(pair.Files), Shell: nativeShellGrantFromRuntime(pair.Shell)}, err
 }
 
 func (a *runtimeStoreAdapter) EventsAfter(pos int64, limit int) ([]JournalEvent, error) {
@@ -334,6 +319,16 @@ func toJournalEvents(events []runtime.Event) []JournalEvent {
 func (a *runtimeStoreAdapter) ResolveSession(id, callerClass string) error {
 	_, err := a.store.ResolveSession(id, callerClass)
 	return err
+}
+
+// RuntimeSession and RuntimeProject expose durable ownership records to daemon
+// authorization code without requiring the concrete SQLite adapter type.
+func (a *runtimeStoreAdapter) RuntimeSession(id string) (*runtime.Session, error) {
+	return a.store.GetSession(id)
+}
+
+func (a *runtimeStoreAdapter) RuntimeProject(id string) (*runtime.Project, error) {
+	return a.store.GetProject(id)
 }
 
 // OwnedSession looks up an existing open Session owned by callerClass and

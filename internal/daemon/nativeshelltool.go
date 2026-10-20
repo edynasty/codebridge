@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -83,13 +85,14 @@ func nativeBashResult(out nativeBashOutput) *mcp.CallToolResult {
 	return &mcp.CallToolResult{IsError: out.Error != "" || out.ExitCode != 0, StructuredContent: json.RawMessage(data), Content: []mcp.Content{&mcp.TextContent{Text: string(data)}}}
 }
 
-func nativeShellEnvironment(shell string) []string {
+func nativeShellEnvironment(shell, home, temp string) []string {
 	values := map[string]string{
-		"HOME": os.Getenv("HOME"), "USER": os.Getenv("USER"), "LOGNAME": os.Getenv("LOGNAME"),
+		"HOME": home, "USER": os.Getenv("USER"), "LOGNAME": os.Getenv("LOGNAME"),
 		"SHELL": shell, "PATH": "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
-		"TERM": "dumb", "PAGER": "cat", "GIT_PAGER": "cat", "CI": "1",
+		"TERM": "dumb", "PAGER": "cat", "GIT_PAGER": "cat", "CI": "1", "TMPDIR": temp,
+		"XDG_CONFIG_HOME": filepath.Join(home, ".config"), "XDG_CACHE_HOME": filepath.Join(home, ".cache"),
 	}
-	for _, key := range []string{"TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"} {
+	for _, key := range []string{"LANG", "LC_ALL", "LC_CTYPE"} {
 		if value := os.Getenv(key); value != "" {
 			values[key] = value
 		}
@@ -172,12 +175,69 @@ func cleanupNativeProcessGroup(group int) {
 	_ = syscall.Kill(-group, syscall.SIGKILL)
 }
 
-func runNativeBash(ctx context.Context, command, cwd string, timeout time.Duration) nativeBashOutput {
+func nativeShellPathAllowed(path string, roots []string) bool {
+	path = filepath.Clean(path)
+	for _, root := range roots {
+		root = filepath.Clean(root)
+		if path == root || strings.HasPrefix(path, root+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+func nativeShellSandboxProfile(roots []string, scratch string, allowNetwork bool) string {
+	var profile strings.Builder
+	profile.WriteString("(version 1)\n(deny default)\n")
+	profile.WriteString("(allow process*)\n")
+	profile.WriteString("(allow sysctl-read)\n")
+	profile.WriteString("(allow mach-lookup (global-name \"com.apple.cfprefsd.agent\") (global-name \"com.apple.system.logger\"))\n")
+	profile.WriteString("(allow file-read-metadata)\n")
+	profile.WriteString("(allow file-read* (literal \"/\"))\n")
+	for _, path := range []string{"/System", "/usr", "/bin", "/sbin", "/Library/Developer", "/opt/homebrew", "/usr/local", "/private/etc", "/private/var/db/timezone", "/dev/null", "/dev/urandom"} {
+		profile.WriteString(fmt.Sprintf("(allow file-read* (subpath %s))\n", strconv.Quote(path)))
+	}
+	for _, root := range append(append([]string(nil), roots...), scratch) {
+		quoted := strconv.Quote(root)
+		profile.WriteString(fmt.Sprintf("(allow file-read* file-write* (subpath %s))\n", quoted))
+	}
+	if allowNetwork {
+		profile.WriteString("(allow network*)\n")
+	}
+	return profile.String()
+}
+
+func runNativeBash(ctx context.Context, command, cwd string, timeout time.Duration, grant *NativeShellGrant) nativeBashOutput {
 	out := nativeBashOutput{ExitCode: -1, Cwd: cwd}
 	shell := nativeLoginShell()
-	cmd := exec.Command(shell, "-l")
+	home, temp := os.Getenv("HOME"), os.Getenv("TMPDIR")
+	var cmd *exec.Cmd
+	if grant != nil && grant.Scope == "project" {
+		if !nativeShellPathAllowed(cwd, grant.Roots) {
+			out.Error = "native_shell_scope_denied"
+			return out
+		}
+		scratch, err := os.MkdirTemp("", "codebridge-shell-")
+		if err != nil {
+			out.Error = "sandbox_setup_failed"
+			return out
+		}
+		defer os.RemoveAll(scratch)
+		home, temp = filepath.Join(scratch, "home"), filepath.Join(scratch, "tmp")
+		if os.MkdirAll(home, 0o700) != nil || os.MkdirAll(temp, 0o700) != nil {
+			out.Error = "sandbox_setup_failed"
+			return out
+		}
+		// A fixed non-interactive bash avoids user startup files and zsh's
+		// sysctl-write requirement while preserving the bash tool contract.
+		shell = "/bin/bash"
+		profile := nativeShellSandboxProfile(grant.Roots, scratch, grant.AllowNetwork)
+		cmd = exec.Command("/usr/bin/sandbox-exec", "-p", profile, shell, "--noprofile", "--norc")
+	} else {
+		cmd = exec.Command(shell, "-l")
+	}
 	cmd.Dir = cwd
-	cmd.Env = nativeShellEnvironment(shell)
+	cmd.Env = nativeShellEnvironment(shell, home, temp)
 	cmd.Stdin = strings.NewReader(command + "\n")
 	capture := &tailBuffer{}
 	cmd.Stdout, cmd.Stderr = capture, capture
@@ -290,7 +350,7 @@ func (d *Daemon) callNativeBash(ctx context.Context, class CallerClass, in nativ
 		}
 		return failure(err.Error())
 	}
-	out := runNativeBash(runCtx, in.Command, cwd, timeout)
+	out := runNativeBash(runCtx, in.Command, cwd, timeout, grant)
 	if d.redactor != nil {
 		out.Output = d.redactor.redact(out.Output)
 	}
@@ -310,7 +370,7 @@ func (d *Daemon) registerNativeShellTool(s *mcp.Server, class CallerClass) {
 	if d.nativeShell == nil || d.nativeShell.audit == nil || d.nativeShell.trust == nil {
 		return
 	}
-	tool := &mcp.Tool{Name: "bash", Description: "Execute a non-interactive command on the real macOS host as the CodeBridge daemon user. cwd must be an absolute existing directory. Optional timeout is seconds; omitted means no tool deadline, while cancellation, MCP disconnect, daemon shutdown, and revocation terminate and reap the process group. This broad owner grant is not restricted by Native Files roots and does not bypass macOS TCC.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), OpenWorldHint: new(true)}}
+	tool := &mcp.Tool{Name: "bash", Description: "Execute a non-interactive command on the real macOS host. A legacy full-user grant retains its explicit broad scope. Trusted unattended grants run under a macOS sandbox limited to configured Project roots, an isolated HOME/TMP, and an explicit network bit. cwd must be an absolute existing directory. Cancellation, timeout, disconnect, shutdown, and revocation terminate the process group. macOS TCC is never bypassed.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), OpenWorldHint: new(true)}}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in nativeBashInput) (*mcp.CallToolResult, any, error) {
 		return d.callNativeBash(ctx, class, in), nil, nil
 	})

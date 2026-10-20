@@ -81,7 +81,7 @@ func (a *runtimeStoreAdapter) OpenRuntimeSession(ctx context.Context, in session
 	default:
 		return nil, errors.New("invalid Session caller class")
 	}
-	if len(in.Title) > 128 || strings.TrimSpace(in.ProjectID) == "" {
+	if strings.TrimSpace(in.PrincipalID) == "" || len(in.PrincipalID) > 512 || len(in.Title) > 128 || strings.TrimSpace(in.ProjectID) == "" {
 		return nil, errors.New("invalid Session configuration")
 	}
 	if in.SessionID == "" {
@@ -92,7 +92,7 @@ func (a *runtimeStoreAdapter) OpenRuntimeSession(ctx context.Context, in session
 		}
 	}
 	now := time.Now().UTC()
-	ses := runtime.Session{ID: in.SessionID, ProjectID: in.ProjectID, Title: in.Title, CallerClass: runtime.CallerClass(in.CallerClass), Status: runtime.SessionOpen, CreatedAt: now, UpdatedAt: now}
+	ses := runtime.Session{ID: in.SessionID, ProjectID: in.ProjectID, Title: in.Title, CallerClass: runtime.CallerClass(in.CallerClass), PrincipalID: in.PrincipalID, Status: runtime.SessionOpen, CreatedAt: now, UpdatedAt: now}
 	err := a.store.UpdateContext(ctx, func(tx *runtime.Tx) error {
 		project, err := tx.GetProject(ses.ProjectID)
 		if err != nil {
@@ -103,7 +103,7 @@ func (a *runtimeStoreAdapter) OpenRuntimeSession(ctx context.Context, in session
 		}
 		existing, err := tx.GetSession(ses.ID)
 		if err == nil {
-			if existing.ProjectID == ses.ProjectID && existing.CallerClass == ses.CallerClass && existing.Title == ses.Title && existing.Status == runtime.SessionOpen {
+			if existing.ProjectID == ses.ProjectID && existing.CallerClass == ses.CallerClass && existing.PrincipalID == ses.PrincipalID && existing.Title == ses.Title && existing.Status == runtime.SessionOpen {
 				return nil
 			}
 			return errors.New("existing Session ownership cannot be changed")

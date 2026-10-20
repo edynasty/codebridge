@@ -264,6 +264,7 @@ func (d *Daemon) registerComputerStart(s *mcp.Server, class CallerClass) {
 		Name: "computer_start",
 		Description: "Open a ComputerSession on the real display through the signed CodeBridge.app. " +
 			"Persistent desktop delegation is bound to the authenticated caller; macOS privacy permissions remain independent. " +
+			"An active Trusted Unattended policy that allows observation or input still requires a live Native Computer grant. " +
 			"The session starts with controller none and requires a fresh observation before input.",
 		Meta:        d.approvalEntryMeta(class),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), OpenWorldHint: new(false)},
@@ -282,14 +283,8 @@ func (d *Daemon) registerComputerStart(s *mcp.Server, class CallerClass) {
 		if cerr := d.computerPreflight(); cerr != nil {
 			return toolErrorResult[computerSessionOutput](cerr)
 		}
-		// Resolve the parent Session before the gate: a durable approval
-		// references it, and a session record is working context, not a
-		// capability side effect. The later broker resolution is idempotent.
-		if err := computerBrokerStore(d.cfg.Store).ResolveSession(sessionID, string(class)); err != nil {
-			return toolErrorResult[computerSessionOutput](computerErr("invalid_state", "invalid_params", err.Error()))
-		}
-		if err := computerBrokerStore(d.cfg.Store).OwnedSession(sessionID, string(class)); err != nil {
-			return toolErrorResult[computerSessionOutput](computerErr("permission_denied", "session_not_owned", "computer_start requires an open parent session owned by this caller"))
+		if _, err := d.ownedPrincipalSession(class, sessionID, true); err != nil {
+			return toolErrorResult[computerSessionOutput](computerErr("permission_denied", "session_not_owned", "computer_start requires an open parent session owned by this principal"))
 		}
 		// A matching persistent desktop grant makes normal use automatic. If no
 		// durable grant exists, retain the decision-then-continue approval path.
@@ -297,7 +292,12 @@ func (d *Daemon) registerComputerStart(s *mcp.Server, class CallerClass) {
 		if in.Input {
 			authorityVerb = verbComputerInput
 		}
-		needsApproval := d.cfg.ComputerPolicy != ComputerPolicyAllow && !d.nativeComputerGrantAvailable(class, authorityVerb, display)
+		configured, trusted := d.trustedComputerAllows(class, sessionID, authorityVerb)
+		nativeAvailable := d.nativeComputerGrantAvailable(class, authorityVerb, display)
+		needsApproval := d.cfg.ComputerPolicy != ComputerPolicyAllow && !nativeAvailable
+		if configured {
+			needsApproval = !trusted || !nativeAvailable
+		}
 		gate := d.approvalGate(needsApproval, authorityVerb, "", sessionID, string(class), "open a ComputerSession on the real display")
 		if gate.err != nil {
 			return toolErrorResult[computerSessionOutput](gate.err)

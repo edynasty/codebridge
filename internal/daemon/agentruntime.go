@@ -124,7 +124,11 @@ func (d *Daemon) ownedAgentSession(class CallerClass, sessionID, projectID strin
 	if s == nil {
 		return errors.New("unavailable: agent_store_unwired")
 	}
-	if err := s.OwnedSession(sessionID, string(class)); err != nil {
+	if nativeFileClass(class) {
+		if _, err := d.ownedPrincipalSession(class, sessionID, true); err != nil {
+			return errors.New("permission_denied: session_not_owned")
+		}
+	} else if err := s.OwnedSession(sessionID, string(class)); err != nil {
 		return errors.New("permission_denied: session_not_owned")
 	}
 	bound, err := s.SessionProject(sessionID)
@@ -221,6 +225,13 @@ func (d *Daemon) authorizeAgentMode(class CallerClass, spec AgentStartSpec, verb
 	if effect == "allow" {
 		return nil, nil
 	}
+	trusted, trustedErr := d.trustedAgentAllows(class, spec, verb)
+	if trustedErr != nil {
+		return nil, errors.New("unavailable: trusted_execution_store_failed")
+	}
+	if trusted {
+		return nil, nil
+	}
 	allowed, err := s.ConsumeAgentGrant(verb, selector, spec.SessionID, spec.ProjectID, runID)
 	if err != nil {
 		return nil, errors.New("unavailable: policy_store_failed")
@@ -234,7 +245,15 @@ func (d *Daemon) authorizeAgentMode(class CallerClass, spec AgentStartSpec, verb
 	if d.approvals == nil {
 		return nil, errors.New("unavailable: approval_store_unwired")
 	}
-	req, err := d.approvals.requestApproval(spec.SessionID, string(class), verb, selector, fmt.Sprintf("%s %s on Project %s with %s autonomy", verb, spec.Provider, spec.ProjectID, spec.Autonomy))
+	principalID := ""
+	if nativeFileClass(class) {
+		if registry, registryErr := d.projectRegistry(); registryErr == nil {
+			if session, sessionErr := registry.store.GetSession(spec.SessionID); sessionErr == nil {
+				principalID = session.PrincipalID
+			}
+		}
+	}
+	req, err := d.approvals.requestApprovalBound(spec.SessionID, string(class), principalID, verb, selector, fmt.Sprintf("%s %s on Project %s with %s autonomy", verb, spec.Provider, spec.ProjectID, spec.Autonomy))
 	if err != nil {
 		return nil, err
 	}

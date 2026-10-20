@@ -26,6 +26,7 @@ type sessionOpenInput struct {
 	ProjectID   string `json:"project_id"`
 	Title       string `json:"title,omitempty"`
 	CallerClass string `json:"caller_class"`
+	PrincipalID string `json:"-"`
 }
 type v1ImportInput struct {
 	Source    string `json:"source"`
@@ -71,7 +72,7 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 	if perr := hostipc.DecodeParams(params, &in); perr != nil {
 		return nil, perr
 	}
-	if in.Command == "model_policy_status" || in.Command == "run_cancel" || in.Command == "browser_delegate_revoke" || in.Command == "browser_grants_status" || in.Command == "browser_grant_revoke" || strings.HasPrefix(in.Command, "native_files_trust_") || strings.HasPrefix(in.Command, "native_shell_trust_") || strings.HasPrefix(in.Command, "native_computer_trust_") || strings.HasPrefix(in.Command, "native_development_access_") {
+	if in.Command == "model_policy_status" || in.Command == "run_cancel" || in.Command == "browser_delegate_revoke" || in.Command == "browser_grants_status" || in.Command == "browser_grant_revoke" || strings.HasPrefix(in.Command, "trusted_execution_") || strings.HasPrefix(in.Command, "native_files_trust_") || strings.HasPrefix(in.Command, "native_shell_trust_") || strings.HasPrefix(in.Command, "native_computer_trust_") {
 		if c.Peer().UID != uint32(os.Getuid()) || d.cfg.NativeFilesOnly {
 			return nil, hostipc.NewError(hostipc.CodeRoleForbidden, "delegate_operator_required", "delegation control requires the signed same-user operator of the unified daemon")
 		}
@@ -223,28 +224,28 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 			return nil, perr
 		}
 		out.Detail, err = d.revokeNativeComputerTrust(ctx, args.GrantID)
-	case "native_development_access_status":
+	case "trusted_execution_status":
 		var args struct {
 			CallerClass CallerClass `json:"caller_class"`
 		}
 		if perr := decodeDelegateParams(in.Args, &args); perr != nil {
 			return nil, perr
 		}
-		out.Detail, err = d.nativeDevelopmentAccessStatus(args.CallerClass)
-	case "native_development_access_grant":
-		var args nativeDevelopmentAccessInput
+		out.Detail, err = d.trustedExecutionStatusFor(args.CallerClass)
+	case "trusted_execution_apply":
+		var args trustedExecutionApplyInput
 		if perr := decodeDelegateParams(in.Args, &args); perr != nil {
 			return nil, perr
 		}
-		out.Detail, err = d.grantNativeDevelopmentAccess(args)
-	case "native_development_access_revoke":
+		out.Detail, err = d.applyTrustedExecution(args)
+	case "trusted_execution_revoke":
 		var args struct {
 			CallerClass CallerClass `json:"caller_class"`
 		}
 		if perr := decodeDelegateParams(in.Args, &args); perr != nil {
 			return nil, perr
 		}
-		out.Detail, err = d.revokeNativeDevelopmentAccess(args.CallerClass)
+		out.Detail, err = d.revokeTrustedExecution(ctx, args.CallerClass)
 	case "ping":
 		out.Detail = map[string]string{"status": "ok"}
 	case "status":
@@ -259,9 +260,12 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 	case "session_open":
 		var args sessionOpenInput
 		if err = json.Unmarshal(in.Args, &args); err == nil {
-			d.agentAdmission.Lock()
-			out.Detail, err = store.OpenRuntimeSession(ctx, args)
-			d.agentAdmission.Unlock()
+			args.PrincipalID, _, err = d.sessionPrincipal(CallerClass(args.CallerClass))
+			if err == nil {
+				d.agentAdmission.Lock()
+				out.Detail, err = store.OpenRuntimeSession(ctx, args)
+				d.agentAdmission.Unlock()
+			}
 		}
 	case "project_list":
 		var args projectListInput
@@ -341,8 +345,8 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 		if strings.HasPrefix(in.Command, "native_computer_trust_") {
 			return nil, nativeComputerTrustHostError(err)
 		}
-		if strings.HasPrefix(in.Command, "native_development_access_") {
-			return nil, nativeDevelopmentAccessHostError(err)
+		if strings.HasPrefix(in.Command, "trusted_execution_") {
+			return nil, trustedExecutionHostError(err)
 		}
 		return nil, hostipc.NewError(hostipc.CodeInvalidParams, "runtime_command_refused", "the typed runtime command could not be applied")
 	}

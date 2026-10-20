@@ -184,7 +184,8 @@ func (d *Daemon) registerApprovalTools(s *mcp.Server) {
 		Meta:        callbackMeta(),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(false)},
 	}, func(_ context.Context, _ *mcp.CallToolRequest, in approvalDecideInput) (*mcp.CallToolResult, approvalDecideOutput, error) {
-		rec, err := d.approvals.decideRemote(in.ApprovalID, in.Token, in.Decision, in.Scope)
+		principalID, _, _ := d.nativeFilePrincipal(CallerRemoteAI)
+		rec, err := d.approvals.decideRemote(in.ApprovalID, in.Token, in.Decision, in.Scope, principalID)
 		if err != nil {
 			return nil, approvalDecideOutput{}, err
 		}

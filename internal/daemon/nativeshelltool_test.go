@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -11,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/edynasty/codebridge/internal/runtime"
 )
 
 func nativeShellStoreDaemon(t *testing.T, dbPath, root string) (*Daemon, Store) {
@@ -236,5 +240,74 @@ func TestNativeBashKillsBackgroundDescendantsAfterShellExit(t *testing.T) {
 			t.Fatalf("background descendant %d survived", pid)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestNativeBashProjectSandboxBlocksOutsideFilesNetworkAndSymlinkCwd(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "runtime.db")
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, store := nativeShellStoreDaemon(t, dbPath, "")
+	defer store.Close()
+	adapter := store.(*runtimeStoreAdapter)
+	policy := runtime.TrustedExecutionPolicy{
+		CallerClass: runtime.CallerRemoteAI, PrincipalID: "tunnel:native-shell-owner", PrincipalLabel: "Native shell owner",
+		Mode: runtime.ExecutionModeTrustedUnattended, ProjectIDs: []string{"prj_shell"}, FileAccess: "workspace_write",
+		ShellEnabled: true, AgentAutonomy: "read-only", AgentMaxTimeoutSeconds: 60, AgentMaxConcurrent: 1,
+	}
+	files := runtime.NativeFileGrant{
+		CallerClass: policy.CallerClass, PrincipalID: policy.PrincipalID, PrincipalLabel: policy.PrincipalLabel,
+		Roots: []string{root}, Actions: []string{"read", "list", "write", "edit"},
+	}
+	shell := runtime.NativeShellGrant{
+		CallerClass: policy.CallerClass, PrincipalID: policy.PrincipalID, PrincipalLabel: policy.PrincipalLabel,
+		Scope: "project", Roots: []string{root},
+	}
+	if _, err := adapter.store.ReplaceTrustedExecutionAuthority(policy, &files, &shell); err != nil {
+		t.Fatal(err)
+	}
+
+	inside := filepath.Join(root, "inside.txt")
+	result := d.callNativeBash(context.Background(), CallerRemoteAI, nativeBashInput{Command: "printf bounded > " + shellQuote(inside) + "; cat " + shellQuote(inside), Cwd: root, Timeout: 20})
+	out := decodeNativeBashResult(t, result.StructuredContent)
+	if result.IsError || out.ExitCode != 0 || strings.TrimSpace(out.Output) != "bounded" {
+		t.Fatalf("project command failed: %+v", out)
+	}
+
+	outsideDir := t.TempDir()
+	outside := filepath.Join(outsideDir, "secret.txt")
+	if err := os.WriteFile(outside, []byte("must-not-escape"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result = d.callNativeBash(context.Background(), CallerRemoteAI, nativeBashInput{Command: "cat " + shellQuote(outside), Cwd: root, Timeout: 20})
+	out = decodeNativeBashResult(t, result.StructuredContent)
+	if !result.IsError || strings.Contains(out.Output, "must-not-escape") {
+		t.Fatalf("sandbox disclosed outside file: %+v", out)
+	}
+
+	link := filepath.Join(root, "outside-link")
+	if err := os.Symlink(outsideDir, link); err != nil {
+		t.Fatal(err)
+	}
+	result = d.callNativeBash(context.Background(), CallerRemoteAI, nativeBashInput{Command: "pwd", Cwd: link, Timeout: 20})
+	out = decodeNativeBashResult(t, result.StructuredContent)
+	if !result.IsError || out.Error != "native_shell_scope_denied" {
+		t.Fatalf("symlink cwd escaped project scope: %+v", out)
+	}
+
+	hit := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hit <- struct{}{} }))
+	defer server.Close()
+	result = d.callNativeBash(context.Background(), CallerRemoteAI, nativeBashInput{Command: "/usr/bin/curl --max-time 2 " + shellQuote(server.URL), Cwd: root, Timeout: 10})
+	out = decodeNativeBashResult(t, result.StructuredContent)
+	if !result.IsError {
+		t.Fatalf("network-disabled sandbox allowed request: %+v", out)
+	}
+	select {
+	case <-hit:
+		t.Fatal("network-disabled sandbox reached listener")
+	default:
 	}
 }

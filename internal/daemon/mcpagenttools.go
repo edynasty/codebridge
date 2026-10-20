@@ -72,7 +72,12 @@ func (d *Daemon) agentRead(class CallerClass, id string) (AgentRunRecord, error)
 	if err != nil {
 		return AgentRunRecord{}, errors.New("permission_denied: run_not_owned")
 	}
-	if err = d.ownedAgentSession(class, run.SessionID, run.ProjectID); err != nil {
+	if nativeFileClass(class) {
+		session, ownershipErr := d.ownedPrincipalSession(class, run.SessionID, false)
+		if ownershipErr != nil || session.ProjectID != run.ProjectID {
+			return AgentRunRecord{}, errors.New("permission_denied: run_not_owned")
+		}
+	} else if err = d.ownedAgentSession(class, run.SessionID, run.ProjectID); err != nil {
 		return AgentRunRecord{}, err
 	}
 	return run, nil
@@ -102,7 +107,7 @@ func (d *Daemon) registerAgentTools(s *mcp.Server, class CallerClass) {
 	if d.cfg.Agents == nil || d.agentPolicyStore() == nil {
 		return
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "agent_start", Meta: d.approvalEntryMeta(class), Description: "Start durable agent work on a registered Project and owned Session. Requires exact provider/autonomy Policy approval. A continuation creates a NEW Run on the prior ProviderSession. Request disconnects do not cancel work.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, OpenWorldHint: new(true)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in AgentStartSpec) (*mcp.CallToolResult, agentOutput, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "agent_start", Meta: d.approvalEntryMeta(class), Description: "Start durable agent work on a registered Project and owned Session. Requires exact provider/autonomy Policy approval, or an active Trusted Unattended policy whose Project, provider, model, autonomy, timeout and concurrency ceilings admit the request. A continuation creates a NEW Run on the prior ProviderSession. Request disconnects do not cancel work.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, OpenWorldHint: new(true)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in AgentStartSpec) (*mcp.CallToolResult, agentOutput, error) {
 		admit := func(requestMissing bool) (*AgentRunRecord, *ApprovalRequest, error) {
 			if err := d.prepareAgentStart(class, &in); err != nil {
 				return nil, nil, err

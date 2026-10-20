@@ -229,6 +229,36 @@ func TestApprovalExpiredTokenRejected(t *testing.T) {
 	}
 }
 
+// TestApprovalTokenIsBoundToAuthenticatedPrincipal verifies a token minted for
+// one authenticated remote principal cannot be decided by another, and that a
+// mismatched attempt consumes the token so it can never be replayed.
+func TestApprovalTokenIsBoundToAuthenticatedPrincipal(t *testing.T) {
+	d, store := approvalTestDaemon(t, BrowserPolicyAsk)
+	seedApprovalSession(t, store, "ses_principal", string(CallerRemoteAI))
+
+	req, err := d.approvals.requestApprovalBound("ses_principal", string(CallerRemoteAI), "tunnel:owner-a", verbBrowserBrowse, "", "start")
+	if err != nil {
+		t.Fatalf("requestApprovalBound: %v", err)
+	}
+	if _, err := d.approvals.decideRemote(req.ApprovalID, req.Token, "allow", "once", "tunnel:owner-b"); approvalErrReason(err) != "approval_principal_mismatch" {
+		t.Fatalf("cross-principal decision err = %v, want approval_principal_mismatch", err)
+	}
+	if rec, gerr := approvalStore(store).GetApproval(req.ApprovalID); gerr != nil || rec.Status != approvalPending {
+		t.Fatalf("cross-principal attempt decided the approval: %q (%v)", rec.Status, gerr)
+	}
+	if _, err := d.approvals.decideRemote(req.ApprovalID, req.Token, "allow", "once", "tunnel:owner-a"); approvalErrReason(err) != "approval_token_invalid" {
+		t.Fatalf("consumed token replayed after mismatch: %v", err)
+	}
+
+	fresh, err := d.approvals.requestApprovalBound("ses_principal", string(CallerRemoteAI), "tunnel:owner-a", verbBrowserBrowse, "", "start")
+	if err != nil {
+		t.Fatalf("second requestApprovalBound: %v", err)
+	}
+	if _, err := d.approvals.decideRemote(fresh.ApprovalID, fresh.Token, "allow", "once", "tunnel:owner-a"); err != nil {
+		t.Fatalf("matching principal decision: %v", err)
+	}
+}
+
 // TestApprovalWrongSessionRejected verifies the grant is bound to the session it
 // was approved for and never covers another session.
 func TestApprovalWrongSessionRejected(t *testing.T) {

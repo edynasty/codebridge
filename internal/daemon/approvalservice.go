@@ -104,9 +104,10 @@ type ApprovalSummary struct {
 // tokenEntry binds a token hash to the approval it was minted for, in memory
 // only.
 type tokenEntry struct {
-	approvalID string
-	sessionID  string
-	expiresAt  time.Time
+	approvalID  string
+	sessionID   string
+	principalID string
+	expiresAt   time.Time
 }
 
 // approvalError is a stable, machine-readable refusal from the approval
@@ -231,10 +232,15 @@ func boundApprovalText(s string, max int) string {
 // Remote requests retain one result-bound token per request: replacing a token
 // behind an already-mounted Widget would make a legitimate human decision fail.
 func (a *approvalService) requestApproval(sessionID, callerClass, verb, selector, summary string) (ApprovalRequest, error) {
+	return a.requestApprovalBound(sessionID, callerClass, "", verb, selector, summary)
+}
+
+func (a *approvalService) requestApprovalBound(sessionID, callerClass, principalID, verb, selector, summary string) (ApprovalRequest, error) {
 	if a.store == nil {
 		return ApprovalRequest{}, approvalErr("unavailable", "approval_store_unwired", "the durable runtime store is not wired")
 	}
 	sessionID = strings.TrimSpace(sessionID)
+	principalID = strings.TrimSpace(principalID)
 	if sessionID == "" {
 		return ApprovalRequest{}, approvalErr("invalid_state", "invalid_params", "session_id is required to request an approval")
 	}
@@ -242,7 +248,7 @@ func (a *approvalService) requestApproval(sessionID, callerClass, verb, selector
 		return ApprovalRequest{}, approvalErr("invalid_state", "invalid_params", "verb is required to request an approval")
 	}
 	a.mu.Lock()
-	req, rec, err := a.requestApprovalLocked(sessionID, callerClass, verb, selector, summary)
+	req, rec, err := a.requestApprovalLocked(sessionID, callerClass, principalID, verb, selector, summary)
 	a.mu.Unlock()
 	if err != nil {
 		return ApprovalRequest{}, err
@@ -253,7 +259,7 @@ func (a *approvalService) requestApproval(sessionID, callerClass, verb, selector
 	return req, nil
 }
 
-func (a *approvalService) requestApprovalLocked(sessionID, callerClass, verb, selector, summary string) (ApprovalRequest, ApprovalRecord, error) {
+func (a *approvalService) requestApprovalLocked(sessionID, callerClass, principalID, verb, selector, summary string) (ApprovalRequest, ApprovalRecord, error) {
 	now := a.now()
 	a.sweepLocked(now)
 	pending, err := a.store.ListPendingApprovals()
@@ -278,7 +284,7 @@ func (a *approvalService) requestApprovalLocked(sessionID, callerClass, verb, se
 					}
 				}
 				expires := existing.RequestedAt.Add(approvalTTL)
-				a.tokens[sha256.Sum256([]byte(token))] = tokenEntry{approvalID: existing.ID, sessionID: sessionID, expiresAt: expires}
+				a.tokens[sha256.Sum256([]byte(token))] = tokenEntry{approvalID: existing.ID, sessionID: sessionID, principalID: principalID, expiresAt: expires}
 				return ApprovalRequest{ApprovalID: existing.ID, Token: token, ExpiresAt: expires, Verb: existing.Verb, Selector: existing.Selector, SessionID: sessionID, Summary: existing.Reason, AllowedScopes: approvalAllowedScopes(existing, channelRemoteHuman)}, existing, nil
 			}
 		}
@@ -310,15 +316,15 @@ func (a *approvalService) requestApprovalLocked(sessionID, callerClass, verb, se
 		return ApprovalRequest{}, ApprovalRecord{}, approvalErr("unavailable", "approval_store_failed", err.Error())
 	}
 	expires := now.Add(approvalTTL)
-	a.tokens[sha256.Sum256([]byte(token))] = tokenEntry{approvalID: id, sessionID: sessionID, expiresAt: expires}
+	a.tokens[sha256.Sum256([]byte(token))] = tokenEntry{approvalID: id, sessionID: sessionID, principalID: principalID, expiresAt: expires}
 	return ApprovalRequest{ApprovalID: id, Token: token, ExpiresAt: expires, Verb: verb, Selector: selector, SessionID: sessionID, Summary: summary, AllowedScopes: approvalAllowedScopes(decorated, channelRemoteHuman)}, decorated, nil
 }
 
 // decideRemote records a decision that arrived through the remote human channel
 // (the UI-only approval_decide MCP tool). The token is required and is consumed
 // on any attempt.
-func (a *approvalService) decideRemote(approvalID, token, decision, scope string) (ApprovalRecord, error) {
-	return a.decide(approvalID, token, decision, scope, channelRemoteHuman, true)
+func (a *approvalService) decideRemote(approvalID, token, decision, scope string, principalID ...string) (ApprovalRecord, error) {
+	return a.decide(approvalID, token, decision, scope, channelRemoteHuman, true, principalID...)
 }
 
 // decideLocal records a decision that arrived through the local UI (the Host
@@ -329,9 +335,9 @@ func (a *approvalService) decideLocal(approvalID, decision, scope string) (Appro
 	return a.decide(approvalID, "", decision, scope, channelLocalUI, false)
 }
 
-func (a *approvalService) decide(approvalID, token, decision, scope, channel string, requireToken bool) (ApprovalRecord, error) {
+func (a *approvalService) decide(approvalID, token, decision, scope, channel string, requireToken bool, principalID ...string) (ApprovalRecord, error) {
 	a.mu.Lock()
-	rec, granted, err := a.decideLocked(approvalID, token, decision, scope, channel, requireToken)
+	rec, granted, err := a.decideLocked(approvalID, token, decision, scope, channel, requireToken, principalID...)
 	a.mu.Unlock()
 	if err == nil && a.notify != nil {
 		a.notify(rec, granted)
@@ -339,7 +345,7 @@ func (a *approvalService) decide(approvalID, token, decision, scope, channel str
 	return rec, err
 }
 
-func (a *approvalService) decideLocked(approvalID, token, decision, scope, channel string, requireToken bool) (ApprovalRecord, string, error) {
+func (a *approvalService) decideLocked(approvalID, token, decision, scope, channel string, requireToken bool, principalID ...string) (ApprovalRecord, string, error) {
 	if a.store == nil {
 		return ApprovalRecord{}, "", approvalErr("unavailable", "approval_store_unwired", "the durable runtime store is not wired")
 	}
@@ -360,6 +366,13 @@ func (a *approvalService) decideLocked(approvalID, token, decision, scope, chann
 			return ApprovalRecord{}, "", approvalErr("permission_denied", "approval_token_invalid", "the approval token does not match the approval id")
 		}
 		entry = found
+		currentPrincipal := ""
+		if len(principalID) > 0 {
+			currentPrincipal = strings.TrimSpace(principalID[0])
+		}
+		if found.principalID != "" && subtle.ConstantTimeCompare([]byte(found.principalID), []byte(currentPrincipal)) != 1 {
+			return ApprovalRecord{}, "", approvalErr("permission_denied", "approval_principal_mismatch", "the approval token belongs to a different authenticated principal")
+		}
 	} else {
 		// The local decision path has no token; invalidate any outstanding one
 		// so a remote decision can never follow a local one.
@@ -787,7 +800,15 @@ func (d *Daemon) approvalGate(policyAsk bool, verb, selector, sessionID, callerC
 	if d.approvals.grantAvailable(verb, selector, sessionID) {
 		return gateOutcome{allow: true}
 	}
-	req, err := d.approvals.requestApproval(sessionID, callerClass, verb, selector, summary)
+	principalID := ""
+	if nativeFileClass(CallerClass(callerClass)) {
+		if registry, registryErr := d.projectRegistry(); registryErr == nil {
+			if session, sessionErr := registry.store.GetSession(sessionID); sessionErr == nil {
+				principalID = session.PrincipalID
+			}
+		}
+	}
+	req, err := d.approvals.requestApprovalBound(sessionID, callerClass, principalID, verb, selector, summary)
 	if err != nil {
 		var aerr *approvalError
 		if errors.As(err, &aerr) {

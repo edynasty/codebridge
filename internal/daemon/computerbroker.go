@@ -246,6 +246,9 @@ func (d *Daemon) startComputerSession(
 	if err := d.computerStoreReady(); err != nil {
 		return hostipc.ComputerSessionStateResult{}, err
 	}
+	if cerr := d.computerEngineReady(); cerr != nil {
+		return hostipc.ComputerSessionStateResult{}, cerr
+	}
 	store := computerBrokerStore(d.cfg.Store)
 
 	// Policy ceiling for caller classes: remote_ai through the tunnel is the
@@ -257,11 +260,8 @@ func (d *Daemon) startComputerSession(
 	}
 
 	lease := hostipc.ComputerLease{Holder: "caller:" + callerClass, ExpiresAt: time.Now().Add(computerLeaseDuration).UTC().Format(time.RFC3339Nano)}
-	if err := store.ResolveSession(sessionID, callerClass); err != nil {
-		return hostipc.ComputerSessionStateResult{}, computerErr("unavailable", "store_failure", err.Error())
-	}
-	if err := store.OwnedSession(sessionID, callerClass); err != nil {
-		return hostipc.ComputerSessionStateResult{}, computerErr("permission_denied", "session_not_owned", "computer_start requires an open parent session owned by this caller")
+	if _, err := d.ownedPrincipalSession(CallerClass(callerClass), sessionID, true); err != nil {
+		return hostipc.ComputerSessionStateResult{}, computerErr("permission_denied", "session_not_owned", "computer_start requires an open parent session owned by this principal")
 	}
 	authorityVerb := verbComputerObserve
 	if input {
@@ -478,6 +478,9 @@ func (d *Daemon) statusComputer(class CallerClass, computerSessionID string) (Co
 	record, err := store.OwnedComputerSession(computerSessionID, string(class))
 	if err != nil {
 		return ComputerSessionRecord{}, computerErr("permission_denied", "session_not_owned", "computer operation requires a session owned by this caller")
+	}
+	if _, err := d.ownedPrincipalSession(class, record.SessionID, false); err != nil {
+		return ComputerSessionRecord{}, computerErr("permission_denied", "session_not_owned", "computer operation requires a session owned by this principal")
 	}
 	return record, nil
 }

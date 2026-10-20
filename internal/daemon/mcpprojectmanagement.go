@@ -269,7 +269,8 @@ func (d *Daemon) archiveManagedSession(ctx context.Context, class CallerClass, i
 	if err != nil {
 		return projectSessionOutput{}, err
 	}
-	if session.CallerClass != runtime.CallerClass(class) {
+	principalID, _, principalErr := d.nativeFilePrincipal(class)
+	if principalErr != nil || session.CallerClass != runtime.CallerClass(class) || session.PrincipalID == "" || session.PrincipalID != principalID {
 		return projectSessionOutput{}, runtime.ErrNotFound
 	}
 	if _, err = d.getManagedProject(class, session.ProjectID); err != nil {
@@ -295,9 +296,15 @@ func (d *Daemon) listManagedSessions(class CallerClass, in sessionListInput) ([]
 	if err != nil {
 		return nil, err
 	}
+	principalID, _, err := d.nativeFilePrincipal(class)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]projectSessionOutput, 0, len(sessions))
 	for _, session := range sessions {
-		out = append(out, sessionProjection(session))
+		if session.PrincipalID == principalID {
+			out = append(out, sessionProjection(session))
+		}
 	}
 	return out, nil
 }
@@ -310,7 +317,11 @@ func (d *Daemon) openManagedSession(ctx context.Context, class CallerClass, in s
 	if err != nil {
 		return projectSessionOutput{}, err
 	}
-	result, err := store.OpenRuntimeSession(ctx, sessionOpenInput{ProjectID: in.ProjectID, Title: in.Title, CallerClass: string(class)})
+	principalID, _, err := d.nativeFilePrincipal(class)
+	if err != nil {
+		return projectSessionOutput{}, err
+	}
+	result, err := store.OpenRuntimeSession(ctx, sessionOpenInput{ProjectID: in.ProjectID, Title: in.Title, CallerClass: string(class), PrincipalID: principalID})
 	if err != nil {
 		return projectSessionOutput{}, err
 	}

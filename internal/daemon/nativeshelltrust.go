@@ -33,6 +33,8 @@ type NativeShellGrant struct {
 	PrincipalID    string      `json:"principal_id"`
 	PrincipalLabel string      `json:"principal_label"`
 	Scope          string      `json:"scope"`
+	Roots          []string    `json:"roots,omitempty"`
+	AllowNetwork   bool        `json:"allow_network"`
 	CreatedAt      time.Time   `json:"created_at"`
 	RevokedAt      time.Time   `json:"revoked_at,omitempty"`
 	RevokeReason   string      `json:"revoke_reason,omitempty"`
@@ -194,7 +196,7 @@ func (d *Daemon) createNativeShellTrust(in nativeShellTrustGrantInput) (NativeSh
 	} else if existing != nil {
 		return NativeShellGrant{}, errors.New("native_shell_live_grant_exists")
 	}
-	grant, err := d.nativeShell.trust.CreateNativeShellGrant(NativeShellGrant{CallerClass: in.CallerClass, PrincipalID: principalID, PrincipalLabel: label, Scope: "macos_user_identity"})
+	grant, err := d.nativeShell.trust.CreateNativeShellGrant(NativeShellGrant{CallerClass: in.CallerClass, PrincipalID: principalID, PrincipalLabel: label, Scope: "macos_user_identity", AllowNetwork: true})
 	if err == nil {
 		d.nativeShell.generation++
 	}

@@ -208,6 +208,9 @@ func (d *Daemon) admitBrowserGrant(sessionID, profileID, site string, ephemeral 
 			return browserGrantAdmission{granted: true}
 		}
 	}
+	if d.trustedBrowserAllows(sessionID, profileID, site, ephemeral) {
+		return browserGrantAdmission{granted: true}
+	}
 	// No live grant. The explicit local dev wildcard covers only an
 	// explicitly ephemeral profile (design §11: no `-browser-policy allow`
 	// bypass for named profiles).
