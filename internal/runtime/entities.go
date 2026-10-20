@@ -366,6 +366,7 @@ type Session struct {
 	ProjectID            string
 	Title                string
 	CallerClass          CallerClass
+	PrincipalID          string
 	ExternalConversation string
 	Status               SessionStatus
 	CreatedAt            time.Time

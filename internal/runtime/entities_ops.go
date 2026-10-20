@@ -130,16 +130,17 @@ func putSession(q querier, s Session) error {
 		return err
 	}
 	result, err := q.Exec(`INSERT INTO sessions
-		(id, project_id, title, caller_class, external_conversation, status, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		(id, project_id, title, caller_class, principal_id, external_conversation, status, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			project_id = excluded.project_id,
 			title = excluded.title,
 			external_conversation = excluded.external_conversation,
 			status = excluded.status,
 			updated_at = excluded.updated_at
-		WHERE sessions.caller_class = excluded.caller_class`,
-		s.ID, nullText(s.ProjectID), s.Title, string(s.CallerClass), s.ExternalConversation,
+		WHERE sessions.caller_class = excluded.caller_class
+		  AND sessions.principal_id = excluded.principal_id`,
+		s.ID, nullText(s.ProjectID), s.Title, string(s.CallerClass), s.PrincipalID, s.ExternalConversation,
 		string(s.Status), ms(s.CreatedAt), ms(s.UpdatedAt))
 	if err != nil {
 		return fmt.Errorf("runtime: put session: %w", err)
@@ -147,7 +148,7 @@ func putSession(q querier, s Session) error {
 	if n, err := result.RowsAffected(); err != nil {
 		return fmt.Errorf("runtime: put session: %w", err)
 	} else if n == 0 {
-		return fmt.Errorf("runtime: session caller class is immutable: %s", s.ID)
+		return fmt.Errorf("runtime: session caller class and principal are immutable: %s", s.ID)
 	}
 	return nil
 }
@@ -158,7 +159,7 @@ func scanSession(row rowScanner) (*Session, error) {
 		projectID            sql.NullString
 		createdAt, updatedAt int64
 	)
-	if err := row.Scan(&s.ID, &projectID, &s.Title, &s.CallerClass, &s.ExternalConversation,
+	if err := row.Scan(&s.ID, &projectID, &s.Title, &s.CallerClass, &s.PrincipalID, &s.ExternalConversation,
 		&s.Status, &createdAt, &updatedAt); err != nil {
 		return nil, err
 	}
@@ -168,7 +169,7 @@ func scanSession(row rowScanner) (*Session, error) {
 }
 
 func getSession(q querier, id string) (*Session, error) {
-	session, err := scanSession(q.QueryRow(`SELECT id, project_id, title, caller_class,
+	session, err := scanSession(q.QueryRow(`SELECT id, project_id, title, caller_class, principal_id,
 		external_conversation, status, created_at, updated_at FROM sessions WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: session %s", ErrNotFound, id)

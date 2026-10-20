@@ -7,19 +7,23 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
 
-// NativeShellGrant is explicit owner-created authority to execute arbitrary
-// non-interactive shell commands as the daemon's macOS user. It is deliberately
-// not path-scoped: shell programs can traverse beyond cwd and inherit every OS
-// permission held by that user/process.
+// NativeShellGrant is explicit owner-created shell authority. Legacy
+// macos_user_identity scope is intentionally broad. Project scope is executed
+// inside the daemon's macOS sandbox and is limited to canonical Roots.
 type NativeShellGrant struct {
 	ID             string
 	CallerClass    CallerClass
 	PrincipalID    string
 	PrincipalLabel string
+	Scope          string
+	Roots          []string
+	AllowNetwork   bool
 	CreatedAt      time.Time
 	RevokedAt      time.Time
 	RevokeReason   string
@@ -42,6 +46,32 @@ func validateNativeShellGrant(g NativeShellGrant) (NativeShellGrant, error) {
 	if g.PrincipalID == "" || len(g.PrincipalID) > 512 || len(g.PrincipalLabel) > 512 {
 		return NativeShellGrant{}, errors.New("runtime: invalid native shell grant bounds")
 	}
+	if g.Scope == "" {
+		g.Scope = "macos_user_identity"
+	}
+	switch g.Scope {
+	case "macos_user_identity":
+		g.Roots, g.AllowNetwork = nil, true
+	case "project":
+		if len(g.Roots) == 0 || len(g.Roots) > 64 {
+			return NativeShellGrant{}, errors.New("runtime: project shell roots required")
+		}
+		seen := map[string]bool{}
+		roots := make([]string, 0, len(g.Roots))
+		for _, root := range g.Roots {
+			if !filepath.IsAbs(root) || len(root) > 4096 || filepath.Clean(root) != root {
+				return NativeShellGrant{}, errors.New("runtime: invalid project shell root")
+			}
+			if !seen[root] {
+				seen[root] = true
+				roots = append(roots, root)
+			}
+		}
+		sort.Strings(roots)
+		g.Roots = roots
+	default:
+		return NativeShellGrant{}, errors.New("runtime: invalid native shell scope")
+	}
 	return g, nil
 }
 
@@ -57,26 +87,31 @@ func (s *Store) CreateNativeShellGrant(g NativeShellGrant) (NativeShellGrant, er
 		return NativeShellGrant{}, err
 	}
 	g.CreatedAt = s.now().UTC()
+	roots, _ := json.Marshal(g.Roots)
 	err = s.Update(func(tx *Tx) error {
 		if _, err := tx.tx.Exec(`INSERT INTO native_shell_grants
-			(id,caller_class,principal_id,principal_label,created_ms) VALUES(?,?,?,?,?)`,
-			g.ID, g.CallerClass, g.PrincipalID, g.PrincipalLabel, ms(g.CreatedAt)); err != nil {
+			(id,caller_class,principal_id,principal_label,scope,roots_json,allow_network,created_ms) VALUES(?,?,?,?,?,?,?,?)`,
+			g.ID, g.CallerClass, g.PrincipalID, g.PrincipalLabel, g.Scope, string(roots), g.AllowNetwork, ms(g.CreatedAt)); err != nil {
 			return fmt.Errorf("runtime: create native shell grant: %w", err)
 		}
-		payload, _ := json.Marshal(map[string]any{"grant_id": g.ID, "caller_class": g.CallerClass, "principal_id": g.PrincipalID, "scope": "macos_user_identity"})
+		payload, _ := json.Marshal(map[string]any{"grant_id": g.ID, "caller_class": g.CallerClass, "principal_id": g.PrincipalID, "scope": g.Scope, "roots": g.Roots, "allow_network": g.AllowNetwork})
 		_, err := tx.AppendEvent(Event{Stream: StreamSystem, Source: SourceSystem, Kind: "native_shell.grant.created", At: g.CreatedAt, Payload: string(payload)})
 		return err
 	})
 	return g, err
 }
 
-const nativeShellGrantColumns = `id,caller_class,principal_id,principal_label,created_ms,revoked_ms,revoke_reason`
+const nativeShellGrantColumns = `id,caller_class,principal_id,principal_label,scope,roots_json,allow_network,created_ms,revoked_ms,revoke_reason`
 
 func scanNativeShellGrant(row rowScanner) (NativeShellGrant, error) {
 	var g NativeShellGrant
+	var rootsJSON string
 	var createdMS, revokedMS int64
-	if err := row.Scan(&g.ID, &g.CallerClass, &g.PrincipalID, &g.PrincipalLabel, &createdMS, &revokedMS, &g.RevokeReason); err != nil {
+	if err := row.Scan(&g.ID, &g.CallerClass, &g.PrincipalID, &g.PrincipalLabel, &g.Scope, &rootsJSON, &g.AllowNetwork, &createdMS, &revokedMS, &g.RevokeReason); err != nil {
 		return NativeShellGrant{}, err
+	}
+	if err := json.Unmarshal([]byte(rootsJSON), &g.Roots); err != nil {
+		return NativeShellGrant{}, errors.New("runtime: corrupt native shell grant")
 	}
 	g.CreatedAt, g.RevokedAt = timeFromMS(createdMS), timeFromMS(revokedMS)
 	return g, nil

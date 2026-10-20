@@ -46,7 +46,7 @@ func (s *Store) ListProjects(includeArchived bool) ([]Project, error) {
 
 // ListSessions returns only Sessions owned by callerClass when it is nonempty.
 func (s *Store) ListSessions(projectID string, callerClass CallerClass, includeArchived bool) ([]Session, error) {
-	query := `SELECT id, project_id, title, caller_class, external_conversation, status, created_at, updated_at FROM sessions WHERE 1=1`
+	query := `SELECT id, project_id, title, caller_class, principal_id, external_conversation, status, created_at, updated_at FROM sessions WHERE 1=1`
 	var args []any
 	if projectID != "" {
 		if err := checkID(projectID, idProject); err != nil {

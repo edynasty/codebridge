@@ -48,7 +48,7 @@
       "type": "object",
       "required": ["command"],
       "properties": {
-        "command": { "type": "string", "enum": ["ping", "status", "project_register", "project_list", "project_get", "project_update", "project_archive", "session_open", "session_list", "session_archive", "import_v1", "approval_status", "approval_revoke", "runs_list", "run_inspect", "run_history", "completion_events", "model_policy_status", "run_cancel", "browser_delegate_revoke", "browser_grants_status", "browser_grant_revoke", "native_files_trust_status", "native_files_trust_grant", "native_files_trust_revoke", "native_shell_trust_status", "native_shell_trust_grant", "native_shell_trust_revoke", "native_computer_trust_status", "native_computer_trust_grant", "native_computer_trust_revoke", "native_development_access_status", "native_development_access_grant", "native_development_access_revoke"] },
+        "command": { "type": "string", "enum": ["ping", "status", "project_register", "project_list", "project_get", "project_update", "project_archive", "session_open", "session_list", "session_archive", "import_v1", "approval_status", "approval_revoke", "runs_list", "run_inspect", "run_history", "completion_events", "model_policy_status", "run_cancel", "browser_delegate_revoke", "browser_grants_status", "browser_grant_revoke", "native_files_trust_status", "native_files_trust_grant", "native_files_trust_revoke", "native_shell_trust_status", "native_shell_trust_grant", "native_shell_trust_revoke", "native_computer_trust_status", "native_computer_trust_grant", "native_computer_trust_revoke", "trusted_execution_status", "trusted_execution_apply", "trusted_execution_revoke"] },
         "args": { "type": "object" }
       }
     },

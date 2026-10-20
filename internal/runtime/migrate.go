@@ -13,6 +13,7 @@ import (
 
 	storev1 "github.com/edynasty/codebridge/schema/store/v1"
 	storev10 "github.com/edynasty/codebridge/schema/store/v10"
+	storev11 "github.com/edynasty/codebridge/schema/store/v11"
 	storev2 "github.com/edynasty/codebridge/schema/store/v2"
 	storev3 "github.com/edynasty/codebridge/schema/store/v3"
 	storev4 "github.com/edynasty/codebridge/schema/store/v4"
@@ -47,6 +48,7 @@ var migrations = []migration{
 	{version: 8, apply: schemaV8},
 	{version: 9, apply: schemaV9},
 	{version: 10, apply: schemaV10},
+	{version: 11, apply: schemaV11},
 }
 
 func schemaV1(tx *sql.Tx) error {
@@ -201,6 +203,14 @@ func schemaV4(tx *sql.Tx) error {
 		}
 	}
 	return nil
+}
+
+// schemaV11 adds principal-bound Sessions, the product-level unattended
+// policy, and project-scoped shell grant metadata. Existing owner grants keep
+// their explicit full-user scope; no authority is created by migration.
+func schemaV11(tx *sql.Tx) error {
+	_, err := tx.Exec(storev11.SQL)
+	return err
 }
 
 // schemaV5 adds the Phase 1.6 credential vault metadata on top of v4
