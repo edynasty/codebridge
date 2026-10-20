@@ -39,6 +39,9 @@ A compensating edit is another atomic mutation, not automatic rollback.
   user's explicit intent and a suitable independent backup.
 - The full-access grant is not a filesystem sandbox or per-conversation grant.
   Scope edits to the request and preserve unrelated existing changes.
+- A Trusted Unattended policy instead grants exact Project roots with
+  `read/list` or `write/edit`. A path outside those roots is denied even when a
+  broader legacy grant exists; do not treat one Project's roots as another's.
 
 ## Separate Project operations
 

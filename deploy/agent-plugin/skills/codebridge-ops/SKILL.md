@@ -27,12 +27,34 @@ There is no device selection or workspace discovery.
 
 - `bash {command,cwd,timeout?}` executes on the real macOS host. `cwd` is an
   absolute starting directory; timeout is seconds and is optional.
-- Bash has a separate durable owner grant for full command execution as the
-  daemon's macOS user. **cwd and Native Files roots are not a sandbox.** Commands
-  can reach every file, network and process capability available to that identity,
-  still subject to macOS TCC.
+- Authority is either a project-scoped grant created by a Trusted Unattended
+  policy or a legacy explicit full-user grant. A project-scoped grant runs under
+  a macOS sandbox: readable system paths, read/write only inside the configured
+  Project roots plus an isolated HOME/TMP, no network unless the policy enables
+  it. `cwd` must resolve inside those roots; symlink escapes are refused.
+- A legacy full-user grant has no sandbox. **cwd and Native Files roots are not a
+  sandbox there.** Never describe a project-scoped command as host-wide.
 - Cancellation, MCP disconnect, daemon shutdown, timeout and revocation terminate
   the managed process group. Never use Bash to evade a denied file/domain grant.
+
+## Trusted Unattended execution
+
+The signed owner App may pre-authorize one principal with an explicit policy:
+mode (`interactive`, `trusted_unattended`, `restricted_unattended`), exact
+Project IDs, file access, Shell/network, Agent provider/model/autonomy/timeout/
+concurrency ceilings, Browser sites and named profiles, and Computer observation
+or input. When a request fits that policy, the corresponding tool runs without a
+new local click. This is not a blanket allow:
+
+- Explicit deny Policy rules win; a denial is final for that request.
+- A request outside the Project list, site list, model list, autonomy, timeout or
+  concurrency ceiling returns `permission_denied` or `approval_required`; do not
+  retry with widened parameters.
+- `secret.read`, credential use, Native Computer grants, macOS TCC and human
+  takeover remain independently gated.
+- The owner can revoke the whole policy or an individual grant at any time; a
+  revoked or expired policy behaves like Interactive. Never claim authority
+  survived revocation or a daemon restart without a fresh status check.
 
 ## Managed Browser
 

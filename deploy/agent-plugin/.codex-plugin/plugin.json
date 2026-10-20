@@ -1,6 +1,6 @@
 {
   "name": "dev-6ab63d167fbc819180d2386919fa3370",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Use one local CodeBridge V2 daemon for Pi-compatible native files and Bash, managed browser actions, permission-gated Computer operations and durable agent Runs.",
   "author": {
     "name": "edynasty"
@@ -21,7 +21,7 @@
   "interface": {
     "displayName": "CodeBridge",
     "shortDescription": "Your local daemon, from ChatGPT",
-    "longDescription": "Pi-compatible native read, write, edit, grep, find and ls use durable path-scoped owner trust. Bash uses separate full-user-shell trust: cwd is not a sandbox. Managed Browser, Computer and durable Project-bound Runs retain independent authorization.",
+    "longDescription": "Pi-compatible native read, write, edit, grep, find and ls use durable path-scoped owner trust. A Trusted Unattended policy can pre-authorize exact Projects, build/test Shell inside a project sandbox, Agent ceilings, Browser sites and Computer observation so a new Session starts without a local click; explicit deny, credentials, macOS TCC and emergency revoke stay independent.",
     "developerName": "edynasty",
     "category": "Productivity",
     "capabilities": [

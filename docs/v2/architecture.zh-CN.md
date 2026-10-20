@@ -590,7 +590,21 @@ Permission = **verb + resource selector**。
 
 **权限衰减（attenuation）：** 有效权限 = 本地 policy ∩ 调用方类别上限 ∩ 父 Run 的授权（grant）。远程调用方不能放宽本地权限；子 Run 不能超过其父级。
 
-### 13.3 Harness 自主性
+### 13.3 可信无人值守执行
+
+**产品模式。** 一个签名所有者决定为某个已认证主体（`tunnel:<id>` 或本地 MCP 主体）选择 `interactive`、`trusted_unattended` 或 `restricted_unattended`。`interactive` 是现有行为：任何未被显式 Policy 允许的能力都需要人工决定。`trusted_unattended` 预授权一个确切、有界的上限。`restricted_unattended` 是同样的预授权，但禁止写入、Shell、写自主性和 Computer 输入。
+
+**策略是上限，不是绕过。** 策略记录：确切的 Project ID、文件访问（`none`、`read_only`、`workspace_write`）、Shell 与 Shell 网络位、Agent 的 provider/model/autonomy/超时/并发、Browser 临时标志、确切规范化站点与命名配置文件 ID，以及 Computer 观察/输入。每个请求都会重新评估：显式 `deny` Policy 规则优先；超出上限的 Project、站点、模型、自主性、超时或并发仍需要人工决定；`secret.read`、凭据使用、原生 Computer 授权、macOS TCC、人工接管和紧急停止保持独立。不存在通配 Project、站点或模型。
+
+**执行复用现有授权。** `trusted_unattended` 不新增并行的权限系统。它在同一个 SQLite 事务中写入策略行，以及确切的 Native Files 授权（Project roots、`read/list` 或 `write/edit`）和有界 Native Shell 授权（相同 roots、`scope=project`、可选网络）。Session 所有权在创建时绑定到已认证主体；项目注册、列表和归档都按该主体过滤。替换操作在同一事务中撤销旧授权并递增 Shell generation，因此新权限被确认前，正在运行的命令已经停止。
+
+**Shell 隔离。** 项目范围的 Shell 授权在 `sandbox-exec` 下运行固定的非交互 `/bin/bash`：可读系统与工具链路径，只可读写 Project roots 加隔离的 HOME/TMP，除非策略允许否则无网络。`cwd` 必须解析到 roots 内；符号链接逃逸会被拒绝。历史显式全用户授权保留其已记录的宽泛范围，且策略永远不会创建它。
+
+**Browser、Agent 与 Computer。** Browser 准入在创建审批前，按父 Session 的 Project 与规范化站点/配置文件查询策略；命名配置文件必须已持久且就绪。Agent 准入按 Project、provider、模型、自主性、超时和低于并发上限的活跃运行数查询；`agent.cancel` 不重复检查模型或超时。Computer 准入仍要求存活的 Native Computer 授权覆盖观察/输入位；策略只减少一次点击，绝不替代系统或 App 前置条件。
+
+**生命周期。** 策略与授权持久化在 SQLite（schema 11），守护进程重启后仍然有效，因此可信 Project 中的新 Session 无需本地点击即可开始工作。过期在每次读取时检查；撤销是原子的、会取消活动的 Shell 进程组、使由此派生的 Browser/Computer 权限失效，并且幂等。远程审批 token 绑定到请求它的已认证主体，一次性、受 TTL 限制，跨主体尝试会消耗该 token 而不会做出决定。
+
+### 13.4 Harness 自主性
 
 V1 的 harness 带着各自的自动审批标志运行，因此 `agent.start` 实际已经授权了 harness 的完全自主。V2 把这一点显式化：provider 声明 autonomy mode（例如只读、workspace-write、full host），Policy 按 autonomy 上限授予 `agent.start`。把 harness 原生的审批请求路由进 Policy 是后续的 provider 能力。
 

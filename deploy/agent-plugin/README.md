@@ -24,8 +24,14 @@ device/workspace、`permission_grant` 或原生 preview/checkpoint 流程。
   Computer、Project、Agent 与 UI-only 工具保持独立。
 - Native Files 使用绝对路径及 durable principal/path/action grant；写入在内部做
   digest 冲突检测，没有 Project/Session/Run、preview、checkpoint 或自动 rollback。
-- Bash 使用独立的 full-user-shell durable grant；`cwd` 只是起始目录，不是沙箱，
+- Bash 使用独立的 durable grant。可信无人值守策略创建的是 project-scoped grant：
+  在 `sandbox-exec` 下只读写 Project roots 与隔离 HOME/TMP，网络默认关闭；
+  历史显式 full-user grant 仍保留其宽泛范围，`cwd` 在其中不是沙箱。
   Native Files 路径授权绝不隐含 Bash 权限。
+- 签名 App 的「可信执行」可为某个已认证主体预授权确切 Project、文件访问、
+  构建/测试 Shell、Agent provider/model/autonomy/超时/并发、Browser 站点与命名
+  配置文件、Computer 观察/输入。命中策略时无需本地点击；显式 deny、凭据、
+  原生 Computer 授权、macOS TCC、人工接管与紧急撤销仍然独立。
 - Browser 使用自己的 profile/site/credential 与 parent Session 安全契约。
   Computer 需要签名 App、OS grants、Policy 与有效 lease/frame。Run 需要已有
   Project-bound Session 和 provider/autonomy Policy。权限互不继承。

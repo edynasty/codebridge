@@ -45,6 +45,7 @@ Current state:
 Design:
 
 - [Architecture](architecture.md) — boundaries, process topology, domain model, Computer safety model, security, decision register.
+- [Trusted unattended execution](trusted-execution.md) — product modes, policy ceilings, project Shell sandbox, operations, revocation and rollback. **Implemented on `feat/trusted-unattended-20261020`; not deployed.**
 - [Provider Contracts](provider-contracts.md) — frozen, internal and deferred contracts; Host IPC.
 - [Roadmap](roadmap.md) — Phase 0 spikes, Phase 1 local/remote gates, Computer-first phases.
 - [Migration](migration.md) — V1 code disposition, CodexBridge reuse procedure, data migration.

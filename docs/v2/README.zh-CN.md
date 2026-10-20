@@ -42,6 +42,7 @@ Computer Use 是最高功能优先级，并且它与 files、shell 和 agents �
 设计：
 
 - [总体架构](architecture.zh-CN.md) —— 边界、进程拓扑、领域模型、Computer 安全模型、安全、决策登记。
+- [可信无人值守执行](trusted-execution.zh-CN.md) —— 产品模式、策略上限、项目 Shell 沙箱、运维、撤销与回滚。**已在 `feat/trusted-unattended-20261020` 实现；尚未部署。**
 - [Provider 接口](provider-contracts.zh-CN.md) —— 冻结（Frozen）、内部与延后（Deferred）的接口；Host IPC。
 - [开发路线](roadmap.zh-CN.md) —— Phase 0 技术验证（spike）、Phase 1 本地/远程 gate、Computer-first 的各阶段。
 - [迁移方案](migration.zh-CN.md) —— V1 代码处置、CodexBridge 复用流程、数据迁移。
