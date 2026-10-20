@@ -65,6 +65,13 @@ id = "generic-api-key"
   paths = ['''^internal/daemon/(?:mcpbrowsertools\.go|browserslice3_test\.go)$''']
   regexes = ['''^auth_required: observe/act/navigate $''']
 
+
+  [[rules.allowlists]]
+  description = "Exact synthetic TURN REST test fixtures, never deployed credentials"
+  condition = "AND"
+  regexTarget = "secret"
+  paths = ['''^internal/daemon/previewice_test\.go$''']
+  regexes = ['''^(?:0123456789abcdef|0123456789abcdef0123456789abcdef)$''']
 [[rules]]
 id = "curl-auth-header"
 
