@@ -20,7 +20,7 @@ import ScreenCaptureKit
 ///  * one engine session per computer_session_id, each backed by a
 ///    ComputerSuspensionModel (the promoted Phase 0 primitive);
 ///  * the engine-wide arbiter identity (`arbiterInstance`) is fresh per
-///    engine lifetime and never reused;
+///    authenticated reporting connection and never reused;
 ///  * every local transition (controller change, preemption, suspension,
 ///    geometry change, permission change) advances the affected session's
 ///    epoch and triggers a state report;
@@ -55,14 +55,10 @@ final class ComputerEngine {
     let injector = CGEventInjector()
     private var tapMonitor: TapMonitor?
     private var marker = SelfInputMarker()
+    /// Recency of non-self input (hardware, Parsec/VNC, other-process synthetic). Owned by `queue`.
+    private var inputGate = LocalInputQuietGate()
 
-    /// Reports pending for the HostStateReporter (transitions the daemon has
-    /// not been told about yet).
-    private(set) var lastTransitionReason: ComputerStateReason = .reset
-
-    /// (reporter, reason) pairs the reporter drains on its serial queue.
-    private var pendingReports: [(reason: ComputerStateReason, environmentChanged: Bool)] = []
-    private var reportListener: (() -> Void)?
+    private var reportListener: ((ComputerStateReason) -> Void)?
     private var environmentProvider: () -> ComputerStateEnvironment
 
     /// Engine state.
@@ -120,20 +116,18 @@ final class ComputerEngine {
 
     // MARK: - State reporting bridge
 
-    func setReportListener(_ listener: (() -> Void)?) {
+    func setReportListener(_ listener: ((ComputerStateReason) -> Void)?) {
         queue.async { [self] in
             reportListener = listener
-            if listener != nil, !pendingReports.isEmpty {
-                listener?()
-            }
         }
     }
 
-    private func noteTransition(_ reason: ComputerStateReason, environmentChanged: Bool = false) {
-        pendingReports.append((reason, environmentChanged))
-        let listener = reportListener
-        // Listener runs on its own queue (the reporter); it drains snapshots.
-        listener?()
+    private func noteTransition(_ reason: ComputerStateReason) {
+        reportListener?(reason)
+    }
+
+    func reportingArbiterInstance() -> String {
+        queue.sync { arbiterInstance }
     }
 
     /// Complete session snapshots for a computer.state report.
@@ -148,7 +142,8 @@ final class ComputerEngine {
                         controller: ComputerStateController(rawValue: session.model.controller.rawValue) ?? .none,
                         controllerEpoch: session.model.controllerEpoch,
                         geometryGeneration: session.model.geometryGeneration,
-                        humanHold: session.model.humanHold
+                        humanHold: session.model.humanHold,
+                        suspensionReason: session.model.suspensionReason?.rawValue
                     )
                 }
         }
@@ -158,8 +153,14 @@ final class ComputerEngine {
 
     private func preemptAll(reason: SuspensionReason) {
         queue.async { [self] in
+            // Record the input first: the quiet window gates every later acquire/resume,
+            // including for sessions that held no controller when this event arrived.
+            inputGate.noteNonSelfInput(at: Date().timeIntervalSince1970)
             var changed = false
-            for session in sessions.values where session.model.requiresHumanPreemption {
+            // Only a session that actually holds a controller is preempted. A session with
+            // controller == none has no authority to lose; suspending it would put a human hold
+            // on a session before the agent ever acquired control.
+            for session in sessions.values where session.model.isPreemptableByLocalInput {
                 _ = session.model.suspend(reason: reason)
                 changed = true
             }
@@ -264,17 +265,20 @@ final class ComputerEngine {
 
     struct ObserveOutcome {
         let result: ComputerObserveResult
-        let png: Data
+        let image: Data
     }
 
-    func handleObserve(_ params: ComputerObserveParams) throws -> (result: ComputerObserveResult, png: Data) {
+    func handleObserve(_ params: ComputerObserveParams) throws -> (result: ComputerObserveResult, image: Data) {
         let id = params.computer_session_id
         let work = { [self] () throws -> ObserveOutcome in
             guard let session = sessions[id] else {
                 throw ComputerEngineError(code: -32602, reason: .unknownSession, detail: "no such engine session")
             }
-            guard session.model.state == .active || session.model.state == .starting else {
+            guard session.model.state == .active || session.model.state == .starting || session.model.state == .suspended else {
                 throw ComputerEngineError(code: -32603, reason: .notActive, detail: "session is \(session.model.state.rawValue)")
+            }
+            guard environment.permitsObservation else {
+                throw ComputerEngineError(code: -32603, reason: .notActive, detail: "environment \(environment.rawValue) does not expose desktop pixels")
             }
             guard let displayGeometry = geometry.geometry(for: session.targetDisplayID) else {
                 throw ComputerEngineError(code: -32603, reason: .displayUnavailable, detail: "target display unavailable")
@@ -289,6 +293,10 @@ final class ComputerEngine {
             } catch {
                 throw ComputerEngineError(code: -32603, reason: .engineUnavailable, detail: "\(error)")
             }
+            guard environment.permitsObservation else {
+                throw ComputerEngineError(code: -32603, reason: .notActive, detail: "desktop became unavailable during capture")
+            }
+            session.model.prepareObservation()
             // Stamp the frame against the CURRENT generation and epoch.
             let frameID = "frm_" + UUID().uuidString
             let stamp = FrameStamp(
@@ -296,15 +304,48 @@ final class ComputerEngine {
                 arbiterInstance: arbiterInstance,
                 controllerEpoch: session.model.controllerEpoch,
                 geometryGeneration: session.model.geometryGeneration,
-                capturedAt: Date().timeIntervalSince1970
+                capturedAt: Date().timeIntervalSince1970,
+                imageWidth: Double(captured.width),
+                imageHeight: Double(captured.height)
             )
-            // Observing activates the session (starting -> active): an
-            // observation transition, never an authority reset (SuspensionModel
-            // activate). Without it, acquireAgentControl is refused not_active.
-            _ = session.model.activate(frame: stamp)
-            // The engine keeps image-space geometry of the frame: SCK captures
-            // the full display, so image space == display logical space when
-            // scale is applied; the validator maps per event.
+            // A fresh, status-validated frame activates a new session and may
+            // recover a non-human suspension (display off/on, reconnect). A
+            // human hold remains suspended: observing never grants control.
+            let priorState = session.model.state
+            switch priorState {
+            case .starting, .active:
+                guard session.model.activate(frame: stamp) == .valid else {
+                    throw ComputerEngineError(code: -32603, reason: .staleFrame, detail: "captured frame could not activate the session")
+                }
+            case .suspended where session.model.isLocalInputPreemptionHold
+                && inputGate.isQuiet(now: stamp.capturedAt) && environment.permitsInputControl:
+                // Non-self input is evidence, not a standing policy. The stream has been quiet for
+                // the whole window and this capture is the fresh observation, so the local-input
+                // hold is released. Emergency stop, remote pause and link loss never take this path.
+                guard case .granted = session.model.resumeAfterQuietLocalInput(frame: stamp, now: stamp.capturedAt) else {
+                    throw ComputerEngineError(code: -32603, reason: .staleFrame, detail: "fresh capture could not release the local-input hold")
+                }
+            case .suspended where session.model.humanHold:
+                guard session.model.recordFrame(stamp) == .valid else {
+                    throw ComputerEngineError(code: -32603, reason: .staleFrame, detail: "captured frame could not be recorded while human control is paused")
+                }
+            case .suspended:
+                guard case .granted = session.model.resumeAfterFreshObservation(
+                    frame: stamp,
+                    humanActor: false,
+                    now: stamp.capturedAt
+                ) else {
+                    throw ComputerEngineError(code: -32603, reason: .staleFrame, detail: "fresh capture could not resume observation")
+                }
+            case .closed, .failed:
+                throw ComputerEngineError(code: -32603, reason: .sessionTerminal, detail: "session is \(priorState.rawValue)")
+            }
+            if priorState != session.model.state {
+                noteTransition(.controllerChanged)
+            }
+            // Keep the exact model-facing image dimensions in the frame stamp;
+            // actions cite this frame and map its (possibly downscaled) image
+            // coordinates back to the current display's logical coordinates.
             let cursor = ScreenGeometry.cursorGlobalPosition()
             let result = ComputerObserveResult(
                 frame_id: frameID,
@@ -312,7 +353,7 @@ final class ComputerEngine {
                 controller_epoch: Int64(session.model.controllerEpoch),
                 arbiter_instance: arbiterInstance,
                 attachment_id: "att_" + frameID,
-                image: ComputerImageWire(mime: "image/png", width: captured.width, height: captured.height, bytes: captured.pngData.count),
+                image: ComputerImageWire(mime: captured.mimeType, width: captured.width, height: captured.height, bytes: captured.data.count),
                 cursors: [ComputerCursorWire(kind: "system", x: cursor.x, y: cursor.y)],
                 display_id: String(session.targetDisplayID),
                 logical_width: displayGeometry.logicalWidth,
@@ -323,16 +364,16 @@ final class ComputerEngine {
                 captured_at: ISO8601DateFormatter().string(from: Date()),
                 excluded_windows: ["CodeBridge"]
             )
-            return ObserveOutcome(result: result, png: captured.pngData)
+            return ObserveOutcome(result: result, image: captured.data)
         }
         let outcome = try queue.sync(execute: work)
-        return (result: outcome.result, png: outcome.png)
+        return (result: outcome.result, image: outcome.image)
     }
 
     func handleAct(_ params: ComputerActParams) throws -> (result: ComputerActResult, png: Data?) {
         let id = params.computer_session_id
         let actionResult = try queue.sync { [self] in
-            guard let session = sessions[id] else {
+            guard var session = sessions[id] else {
                 throw ComputerEngineError(code: -32602, reason: .unknownSession, detail: "no such engine session")
             }
             guard session.model.state != .closed, session.model.state != .failed else {
@@ -350,12 +391,13 @@ final class ComputerEngine {
             guard session.canInput else {
                 throw ComputerEngineError(code: -32603, reason: .permissionDenied, detail: "session holds no computer.input grant")
             }
-            guard Date() < session.leaseExpiresAt else {
-                _ = session.model.suspend(reason: .unknown)
-                injector.releaseHeldInput()
-                noteTransition(.controllerChanged)
-                throw ComputerEngineError(code: -32603, reason: .notActive, detail: "lease expired")
+            // A current, reauthorized owner may renew the bounded lease without
+            // creating a new Session or requesting another local approval.
+            guard session.model.validate(frameID: params.frame_id, now: Date().timeIntervalSince1970) == .valid else {
+                throw ComputerEngineError(code: -32603, reason: .staleFrame, detail: "a fresh observation is required")
             }
+            session.leaseExpiresAt = Date().addingTimeInterval(60)
+            sessions[id] = session
             guard let frame = citedFrame(params.frame_id, session: session) else {
                 throw ComputerEngineError(code: -32602, reason: .staleFrame, detail: "unknown frame")
             }
@@ -465,12 +507,12 @@ final class ComputerEngine {
             if aborted {
                 injector.releaseHeldInput()
             }
-            noteTransition(.controllerChanged, environmentChanged: false)
+            noteTransition(.controllerChanged)
             return ComputerActResult(results: results, frame: nil)
         }
         guard params.observe_after == true else { return (actionResult, nil) }
         let observed = try handleObserve(ComputerObserveParams(computer_session_id: id))
-        return (ComputerActResult(results: actionResult.results, frame: observed.result), observed.png)
+        return (ComputerActResult(results: actionResult.results, frame: observed.result), observed.image)
     }
 
     func handleControl(_ params: ComputerControlParams) throws -> ComputerSessionStateResult {
@@ -486,15 +528,34 @@ final class ComputerEngine {
                 guard inputMonitorUsable else {
                     throw ComputerEngineError(code: -32603, reason: .inputUnavailable, detail: "input monitor not running")
                 }
+                // Non-self input is a time-bounded fact, not a sticky veto: acquisition is refused
+                // only while such input is actually arriving. A *session* that is still held by an
+                // old preemption does not poison other sessions (its hold is released by a quiet,
+                // fresh observation of that session, see handleObserve).
+                let acquireNow = Date().timeIntervalSince1970
+                guard inputGate.isQuiet(now: acquireNow) else {
+                    throw ComputerEngineError(code: -32603, reason: .humanHold, detail: "local input is active (quiet window \(inputGate.quietWindow)s not elapsed)")
+                }
+                // A remote human controller is never displaced by the model path.
+                guard !sessions.values.contains(where: { $0.id != id && $0.model.controller == .human }) else {
+                    throw ComputerEngineError(code: -32603, reason: .notActive, detail: "a human controller owns input on another session")
+                }
                 guard let frameID = params.frame_id, let frame = citedFrame(frameID, session: session) else {
                     throw ComputerEngineError(code: -32602, reason: .staleFrame, detail: "acquire requires a fresh cited frame")
                 }
                 let outcome = session.model.acquireAgentControl(
                     frameID: frame.frameID,
-                    now: Date().timeIntervalSince1970
+                    now: acquireNow
                 )
                 switch outcome {
                 case .granted(let epoch):
+                    // Input is single-owner. An earlier agent session that was never stopped must
+                    // not block this one; it loses the controller (epoch advances, frames
+                    // invalidated) only once this session has actually been granted control.
+                    for other in sessions.values where other.id != id && other.model.controller == .agent {
+                        _ = other.model.suspend(reason: .remotePause)
+                        injector.releaseHeldInput()
+                    }
                     noteTransition(.controllerChanged)
                     return ComputerSessionStateResult(
                         computer_session_id: id,
@@ -505,10 +566,25 @@ final class ComputerEngine {
                         geometry_generation: Int64(session.model.geometryGeneration),
                         human_hold: session.model.humanHold
                     )
+                case .rejected("controller_held") where session.model.controller == .agent
+                    && session.model.validate(frameID: frame.frameID, now: acquireNow) == .valid:
+                    // Idempotent: this session already owns input and the cited frame is valid for
+                    // its current epoch. Re-granting would only invalidate the holder's frames.
+                    return ComputerSessionStateResult(
+                        computer_session_id: id,
+                        state: session.model.state.rawValue,
+                        controller: session.model.controller.rawValue,
+                        controller_epoch: Int64(session.model.controllerEpoch),
+                        arbiter_instance: arbiterInstance,
+                        geometry_generation: Int64(session.model.geometryGeneration),
+                        human_hold: session.model.humanHold
+                    )
                 case .rejected(let reason):
+                    // Preserve the true rejection: collapsing every refusal into not_active hid the
+                    // real cause (stale frame, epoch change, hold) behind a misleading state error.
                     throw ComputerEngineError(
                         code: -32603,
-                        reason: reason == "human_hold" ? .humanHold : .notActive,
+                        reason: Self.refusal(forModelRejection: reason),
                         detail: reason
                     )
                 }
@@ -565,6 +641,9 @@ final class ComputerEngine {
     }
 
     private func resumeAfterFreshObservation(session: EngineSession) throws -> ComputerSessionStateResult {
+        guard environment.permitsInputControl else {
+            throw ComputerEngineError(code: -32603, reason: .notActive, detail: "an unlocked on-console desktop is required to resume input")
+        }
         // A fresh observation is required: capture one frame now.
         let (display, _) = try ScreenCapture.resolveDisplay(targetID: String(session.targetDisplayID))
         let captured: ScreenCapture.CapturedFrame
@@ -573,14 +652,18 @@ final class ComputerEngine {
         } catch {
             throw ComputerEngineError(code: -32603, reason: .permissionDenied, detail: "capture for resume failed: \(error)")
         }
+        guard environment.permitsInputControl else {
+            throw ComputerEngineError(code: -32603, reason: .notActive, detail: "desktop became unavailable during resume")
+        }
         let stamp = FrameStamp(
             frameID: "frm_" + UUID().uuidString,
             arbiterInstance: arbiterInstance,
             controllerEpoch: session.model.controllerEpoch,
             geometryGeneration: session.model.geometryGeneration,
-            capturedAt: Date().timeIntervalSince1970
+            capturedAt: Date().timeIntervalSince1970,
+            imageWidth: Double(captured.width),
+            imageHeight: Double(captured.height)
         )
-        _ = captured
         let outcome = session.model.resumeAfterFreshObservation(
             frame: stamp,
             humanActor: true,
@@ -643,6 +726,9 @@ final class ComputerEngine {
             guard session.preview == nil else {
                 throw ComputerEngineError(code: -32602, reason: .invalidParams, detail: "preview already started")
             }
+            guard environment.permitsObservation else {
+                throw ComputerEngineError(code: -32603, reason: .notActive, detail: "environment \(environment.rawValue) does not expose desktop pixels")
+            }
             let (display, _) = try ScreenCapture.resolveDisplay(targetID: params.target_id)
             // The daemon negotiates H.264 Main Level 3.1. Preserve aspect
             // ratio while keeping the encoded frame within that level's
@@ -679,15 +765,23 @@ final class ComputerEngine {
             return streamer
         }
         guard let sample = streamer.nextSample(waitMS: params.wait_ms) else {
-            return (ComputerPreviewFrameResult(computer_session_id: params.computer_session_id), nil)
+            let health = streamer.captureHealth()
+            return (ComputerPreviewFrameResult(
+                computer_session_id: params.computer_session_id,
+                capture_state: health.state.rawValue,
+                last_complete_age_ms: health.lastCompleteAgeMS
+            ), nil)
         }
+        let health = streamer.captureHealth()
         return (
             ComputerPreviewFrameResult(
                 computer_session_id: params.computer_session_id,
                 sample: sample.sequence,
                 key_frame: sample.keyFrame,
                 timestamp_us: sample.timestampUS,
-                attachment_id: "pvf_\(sample.sequence)"
+                attachment_id: "pvf_\(sample.sequence)",
+                capture_state: health.state.rawValue,
+                last_complete_age_ms: health.lastCompleteAgeMS
             ),
             sample.data
         )
@@ -721,10 +815,23 @@ final class ComputerEngine {
                     controller_epoch: Int64(session.model.controllerEpoch)
                 )
             case "takeover":
-                guard session.model.state == .active || session.model.state == .suspended else {
+                guard session.model.permitsRemoteResume, environment.permitsInputControl else {
                     return ComputerPreviewEventResult(computer_session_id: id, accepted: false, reason: "not_active",
                         controller: session.model.controller.rawValue, controller_channel: "remote",
                         controller_epoch: Int64(session.model.controllerEpoch))
+                }
+                guard session.preview?.hasFreshCompleteFrame(maxAge: Self.maxFrameAge) == true else {
+                    return ComputerPreviewEventResult(computer_session_id: id, accepted: false, reason: "stale_frame",
+                        controller: session.model.controller.rawValue, controller_channel: "remote",
+                        controller_epoch: Int64(session.model.controllerEpoch))
+                }
+                guard !sessions.values.contains(where: { !$0.model.permitsRemoteResume }) else {
+                    return ComputerPreviewEventResult(computer_session_id: id, accepted: false, reason: "local_human_resume_required",
+                        controller: session.model.controller.rawValue, controller_channel: "remote",
+                        controller_epoch: Int64(session.model.controllerEpoch))
+                }
+                for other in sessions.values where other.id != id && other.model.controller != .none {
+                    _ = other.model.suspend(reason: .remotePause)
                 }
                 let transition = session.model.takeoverByRemoteHuman()
                 injector.releaseHeldInput()
@@ -736,6 +843,11 @@ final class ComputerEngine {
                     controller_epoch: Int64(transition.controllerEpoch)
                 )
             case "resume_agent":
+                guard session.model.permitsRemoteResume else {
+                    return ComputerPreviewEventResult(computer_session_id: id, accepted: false, reason: "local_human_resume_required",
+                        controller: session.model.controller.rawValue, controller_channel: "remote",
+                        controller_epoch: Int64(session.model.controllerEpoch))
+                }
                 // A remote control grant is a human actor (§11.4); the model
                 // path can never reach this. Resuming while the remote human
                 // actively holds control first suspends that control (fresh
@@ -816,6 +928,7 @@ final class ComputerEngine {
         // input through; validate against live geometry via a synthetic
         // fresh frame built from the streamer's image space.
         guard let streamer = session.preview else { return refused("preview_stopped") }
+        guard session.canInput, streamer.hasFreshCompleteFrame(maxAge: Self.maxFrameAge) else { return refused("stale_frame") }
         let frame = CitedFrame(
             frameID: "remote-\(streamer.imageWidth)x\(streamer.imageHeight)",
             arbiterInstance: arbiterInstance,
@@ -894,6 +1007,7 @@ final class ComputerEngine {
             sessions.removeAll()
             injector.releaseHeldInput()
             stopMonitor()
+            arbiterInstance = UUID().uuidString
         }
     }
 
@@ -907,19 +1021,24 @@ final class ComputerEngine {
     private func citedFrame(_ frameID: String, session: EngineSession) -> CitedFrame? {
         guard let stamp = session.model.recordedStamp(frameID: frameID) else { return nil }
         guard let displayGeometry = geometry.geometry(for: session.targetDisplayID) else { return nil }
-        return CitedFrame(
-            frameID: stamp.frameID,
-            arbiterInstance: stamp.arbiterInstance,
-            controllerEpoch: stamp.controllerEpoch,
-            geometryGeneration: stamp.geometryGeneration,
-            capturedAt: stamp.capturedAt,
-            imageWidth: Double(displayGeometry.logicalWidth),
-            imageHeight: Double(displayGeometry.logicalHeight),
+        return stamp.citedFrame(
             displayLogicalWidth: displayGeometry.logicalWidth,
             displayLogicalHeight: displayGeometry.logicalHeight,
             displayOriginX: displayGeometry.originX,
             displayOriginY: displayGeometry.originY
         )
+    }
+
+    /// Maps a model-level rejection string onto the wire refusal without losing its meaning.
+    static func refusal(forModelRejection reason: String) -> ComputerRefusal {
+        switch reason {
+        case "human_hold": return .humanHold
+        case "stale_frame", "invalid_frame": return .staleFrame
+        case "frame_expired": return .frameExpired
+        case "controller_changed", "controller_held": return .controllerChanged
+        case "geometry_changed": return .geometryChanged
+        default: return .notActive
+        }
     }
 
     private static func decode(_ wire: ComputerActionWire) -> EngineAction? {

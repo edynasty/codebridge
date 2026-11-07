@@ -25,6 +25,28 @@ final class SuspensionModelTests: XCTestCase {
         )
     }
 
+    func testObservationActivationAndResumeAdvanceEpochWithoutGrantingInput() {
+        let model = makeModel()
+        let old = frame(id: "before", epoch: 0, geometry: 1, capturedAt: 100)
+        XCTAssertEqual(model.recordFrame(old), .valid)
+        model.prepareObservation()
+        let first = frame(id: "first", epoch: model.controllerEpoch, geometry: 1, capturedAt: 101)
+        XCTAssertEqual(model.activate(frame: first), .valid)
+        XCTAssertNotEqual(model.validate(frameID: "before", now: 101), .valid)
+        XCTAssertEqual(model.state, .active)
+        XCTAssertEqual(model.controller, .none)
+        _ = model.suspend(reason: .sleep)
+        let pausedEpoch = model.controllerEpoch
+        let resumed = frame(id: "resumed", epoch: pausedEpoch, geometry: model.geometryGeneration, capturedAt: 102)
+        guard case .granted = model.resumeAfterFreshObservation(frame: resumed, humanActor: false, now: 102) else {
+            return XCTFail("fresh observation must resume a system suspension")
+        }
+        XCTAssertGreaterThan(model.controllerEpoch, pausedEpoch)
+        XCTAssertEqual(model.validate(frameID: "resumed", now: 102), .valid)
+        XCTAssertEqual(model.controller, .none)
+        XCTAssertNotEqual(model.validate(frameID: "first", now: 102), .valid)
+    }
+
     func testQueuedInputIsDiscardedOnSuspensionAndCannotReplay() {
         let model = makeModel()
         let t0: TimeInterval = 1_000
@@ -157,15 +179,22 @@ final class SuspensionModelTests: XCTestCase {
         XCTAssertTrue(model.drainForExecution(frameID: "f2", now: t0 + 31).isEmpty)
     }
 
-    func testAcquisitionBumpsTheEpochSoTheAcquisitionFrameCannotBeReused() {
+    func testAcquisitionBumpsTheEpochButKeepsTheAcquisitionFrameUsable() {
         let model = makeModel()
         let t0: TimeInterval = 6_500
         _ = model.activate(frame: frame(id: "f1", epoch: 0, geometry: 1, capturedAt: t0))
+        // A frame observed earlier in the same epoch, never cited for the acquisition.
+        XCTAssertEqual(model.recordFrame(frame(id: "other", epoch: 0, geometry: 1, capturedAt: t0)), .valid)
         XCTAssertEqual(model.acquireAgentControl(frameID: "f1", now: t0), .granted(epoch: 1))
+        // The cited frame was validated for this acquisition: the first batch can use it.
         XCTAssertEqual(
             model.enqueue(QueuedInputAction(actionID: "a1", frameID: "f1", kind: "click"), now: t0),
-            .rejectedFrameInvalid(.staleController)
+            .queued
         )
+        // Every other frame is invalidated by the controller change.
+        XCTAssertEqual(model.validate(frameID: "other", now: t0), .unknownFrame)
+        // Its age still bounds it.
+        XCTAssertNotEqual(model.validate(frameID: "f1", now: t0 + 31), .valid)
     }
 
     func testEnqueueIsRefusedWithoutAgentControl() {
@@ -189,6 +218,41 @@ final class SuspensionModelTests: XCTestCase {
         _ = model.activate(frame: frame(id: "f1", epoch: 0, geometry: 1, capturedAt: t0))
         let foreign = frame(id: "f2", epoch: 0, geometry: 1, capturedAt: t0, arbiter: "other-arbiter")
         XCTAssertEqual(model.recordFrame(foreign), .arbiterRestarted)
+    }
+
+    func testRemotePauseAndDisconnectRecoverButLocalHoldDoesNot() {
+        for reason in [SuspensionReason.remotePause, .remoteLinkLoss, .localInputPreemption, .emergencyStop] {
+            let model = makeModel()
+            _ = model.activate(frame: frame(id: "first", epoch: 0, geometry: 1, capturedAt: 100))
+            _ = model.suspend(reason: reason)
+            XCTAssertTrue(model.humanHold)
+            XCTAssertEqual(model.suspensionReason, reason)
+            let localOnly = reason == .localInputPreemption || reason == .emergencyStop
+            XCTAssertEqual(model.permitsRemoteResume, !localOnly)
+            let before = model.controllerEpoch
+            _ = model.takeoverByRemoteHuman()
+            XCTAssertEqual(model.controller, localOnly ? .none : .human)
+            XCTAssertEqual(model.state, localOnly ? .suspended : .active)
+            XCTAssertEqual(model.humanHold, localOnly)
+            XCTAssertEqual(model.controllerEpoch, localOnly ? before : before + 1)
+        }
+    }
+
+    func testRemotePauseCannotErasePhysicalTakeoverAndTerminalCannotBeTakenOver() {
+        let model = makeModel()
+        _ = model.suspend(reason: .remotePause)
+        XCTAssertTrue(model.requiresHumanPreemption)
+        _ = model.suspend(reason: .localInputPreemption)
+        _ = model.suspend(reason: .remoteLinkLoss)
+        XCTAssertEqual(model.suspensionReason, .localInputPreemption)
+        XCTAssertFalse(model.permitsRemoteResume)
+        XCTAssertFalse(model.requiresHumanPreemption)
+        model.close()
+        let epoch = model.controllerEpoch
+        _ = model.takeoverByRemoteHuman()
+        XCTAssertEqual(model.state, .closed)
+        XCTAssertEqual(model.controller, .none)
+        XCTAssertEqual(model.controllerEpoch, epoch)
     }
 }
 
@@ -393,6 +457,68 @@ final class SuspensionModelHardeningTests: XCTestCase {
         XCTAssertTrue(model.requiresHumanPreemption)
         model.close()
         XCTAssertFalse(model.requiresHumanPreemption)
+    }
+
+    func testLocalInputOnlyPreemptsASessionThatHoldsAController() {
+        let model = makeModel()
+        let t0: TimeInterval = 21_500
+        XCTAssertEqual(model.activate(frame: frame(id: "f1", epoch: 0, geometry: 1, capturedAt: t0)), .valid)
+        XCTAssertEqual(model.controller, .none)
+        XCTAssertFalse(model.isPreemptableByLocalInput, "an active session holding no controller has nothing to lose")
+
+        XCTAssertEqual(model.acquireAgentControl(frameID: "f1", now: t0), .granted(epoch: 1))
+        XCTAssertTrue(model.isPreemptableByLocalInput)
+
+        _ = model.suspend(reason: .localInputPreemption)
+        XCTAssertFalse(model.isPreemptableByLocalInput)
+    }
+
+    func testQuietLocalInputReleasesOnlyALocalInputHold() {
+        let t0: TimeInterval = 22_000
+        func suspendedModel(_ reason: SuspensionReason) -> ComputerSuspensionModel {
+            let model = makeModel()
+            _ = model.activate(frame: frame(id: "f1", epoch: 0, geometry: 1, capturedAt: t0))
+            _ = model.acquireAgentControl(frameID: "f1", now: t0)
+            _ = model.suspend(reason: reason)
+            return model
+        }
+
+        let preempted = suspendedModel(.localInputPreemption)
+        XCTAssertTrue(preempted.isLocalInputPreemptionHold)
+        let fresh = frame(id: "f2", epoch: preempted.controllerEpoch, geometry: preempted.geometryGeneration, capturedAt: t0 + 5)
+        guard case .granted(let epoch) = preempted.resumeAfterQuietLocalInput(frame: fresh, now: t0 + 5) else {
+            return XCTFail("quiet input plus a fresh observation must release a local-input hold")
+        }
+        XCTAssertEqual(preempted.state, .active)
+        XCTAssertFalse(preempted.humanHold)
+        XCTAssertEqual(preempted.controller, .none, "release never grants control implicitly")
+        XCTAssertEqual(preempted.validate(frameID: "f2", now: t0 + 5), .valid)
+        XCTAssertEqual(epoch, preempted.controllerEpoch)
+        XCTAssertEqual(preempted.acquireAgentControl(frameID: "f2", now: t0 + 5), .granted(epoch: epoch + 1))
+
+        for reason in [SuspensionReason.emergencyStop, .remotePause, .remoteLinkLoss] {
+            let held = suspendedModel(reason)
+            XCTAssertFalse(held.isLocalInputPreemptionHold, "\(reason) must not be releasable by quiet input")
+            let f = frame(id: "g", epoch: held.controllerEpoch, geometry: held.geometryGeneration, capturedAt: t0 + 5)
+            guard case .rejected = held.resumeAfterQuietLocalInput(frame: f, now: t0 + 5) else {
+                return XCTFail("\(reason) hold was released through the quiet-input path")
+            }
+            XCTAssertEqual(held.state, .suspended)
+            XCTAssertTrue(held.humanHold)
+        }
+    }
+
+    func testQuietGateTreatsRecentNonSelfInputAsActiveUntilTheWindowElapses() {
+        var gate = LocalInputQuietGate(quietWindow: 2)
+        XCTAssertTrue(gate.isQuiet(now: 100), "no input ever seen is quiet")
+        gate.noteNonSelfInput(at: 100)
+        XCTAssertFalse(gate.isQuiet(now: 100))
+        XCTAssertFalse(gate.isQuiet(now: 101.9))
+        XCTAssertTrue(gate.isQuiet(now: 102))
+        gate.noteNonSelfInput(at: 150)
+        gate.noteNonSelfInput(at: 120) // out-of-order delivery must not shorten the window
+        XCTAssertFalse(gate.isQuiet(now: 151))
+        XCTAssertTrue(gate.isQuiet(now: 152))
     }
 
     func testActivationDoesNotReopenATerminalSession() {

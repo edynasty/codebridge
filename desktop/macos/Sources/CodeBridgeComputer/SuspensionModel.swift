@@ -55,19 +55,25 @@ public struct FrameStamp: Equatable, Sendable {
     public var controllerEpoch: Int
     public var geometryGeneration: Int
     public var capturedAt: TimeInterval
+    public var imageWidth: Double
+    public var imageHeight: Double
 
     public init(
         frameID: String,
         arbiterInstance: String,
         controllerEpoch: Int,
         geometryGeneration: Int,
-        capturedAt: TimeInterval
+        capturedAt: TimeInterval,
+        imageWidth: Double = 0,
+        imageHeight: Double = 0
     ) {
         self.frameID = frameID
         self.arbiterInstance = arbiterInstance
         self.controllerEpoch = controllerEpoch
         self.geometryGeneration = geometryGeneration
         self.capturedAt = capturedAt
+        self.imageWidth = imageWidth
+        self.imageHeight = imageHeight
     }
 }
 
@@ -149,13 +155,32 @@ public final class ComputerSuspensionModel {
     public private(set) var queuedActions: [QueuedInputAction] = []
     public private(set) var discardedActionCount: Int = 0
     public private(set) var humanHold = false
+    public private(set) var suspensionReason: SuspensionReason?
+
+    /// Physical takeover and emergency stop can only be released on the Mac.
+    /// Remote pause/link loss require an explicit authenticated Widget action.
+    public var permitsRemoteResume: Bool {
+        !isTerminal && suspensionReason != .localInputPreemption && suspensionReason != .emergencyStop
+    }
     public private(set) var transitions: [ControllerTransition] = []
 
     /// Whether a new local-human input event must change authority state.
     /// Once already suspended on human hold, later mouse/key events are no-ops:
     /// they must not churn epochs, state reports, journals, or database writes.
     public var requiresHumanPreemption: Bool {
-        !isTerminal && (state != .suspended || controller != .none || !humanHold)
+        !isTerminal && (state != .suspended || controller != .none || ![.localInputPreemption, .emergencyStop].contains(suspensionReason))
+    }
+
+    /// A suspended session whose only reason is non-self input (not emergency stop).
+    public var isLocalInputPreemptionHold: Bool {
+        state == .suspended && suspensionReason == .localInputPreemption
+    }
+
+    /// Local input can only preempt authority that is actually held. A session that holds no
+    /// controller (`controller == none`) has nothing to take away; suspending it merely poisons
+    /// the session before the agent ever acquires control.
+    public var isPreemptableByLocalInput: Bool {
+        controller != .none && requiresHumanPreemption
     }
 
     private var frames: [String: FrameStamp] = [:]
@@ -173,6 +198,11 @@ public final class ComputerSuspensionModel {
         frames[stamp.frameID] = stamp
         lastFrameID = stamp.frameID
         return validate(frameID: stamp.frameID, now: stamp.capturedAt)
+    }
+
+    /// Reserve the activation epoch before stamping a production capture.
+    public func prepareObservation() {
+        if state == .starting { controllerEpoch += 1 }
     }
 
     /// Returns the recorded stamp for a frame id, without validation. The
@@ -228,6 +258,19 @@ public final class ComputerSuspensionModel {
         }
         controllerEpoch += 1
         controller = .agent
+        // The epoch advance exists to invalidate every *other* frame (previous holders, stale
+        // plans). The frame the caller just cited was validated fresh for this very acquisition,
+        // so it is re-stamped to the new epoch; otherwise the first batch after acquisition would
+        // always be refused as stale_frame and the controller could never be used in one step.
+        if let cited = frames[frameID] {
+            frames.removeAll()
+            lastFrameID = nil
+            _ = recordFrame(FrameStamp(
+                frameID: cited.frameID, arbiterInstance: arbiterInstance,
+                controllerEpoch: controllerEpoch, geometryGeneration: geometryGeneration,
+                capturedAt: cited.capturedAt, imageWidth: cited.imageWidth, imageHeight: cited.imageHeight
+            ))
+        }
         return .granted(epoch: controllerEpoch)
     }
 
@@ -268,7 +311,10 @@ public final class ComputerSuspensionModel {
         controller = .none
         controllerEpoch += 1
         geometryGeneration += 1
-        if reason.isHumanOriginated || previous == .human {
+        if suspensionReason != .emergencyStop && (suspensionReason != .localInputPreemption || reason == .emergencyStop) {
+            suspensionReason = reason
+        }
+        if reason.isHumanOriginated || reason == .remotePause || reason == .remoteLinkLoss || previous == .human {
             humanHold = true
         }
         if !isTerminal {
@@ -318,11 +364,29 @@ public final class ComputerSuspensionModel {
         guard validation == .valid else {
             return .rejected(reason: validation.rejectionReason ?? "invalid_frame")
         }
+        controllerEpoch += 1
+        frames.removeAll()
+        lastFrameID = nil
+        _ = recordFrame(FrameStamp(frameID: frame.frameID, arbiterInstance: arbiterInstance,
+            controllerEpoch: controllerEpoch, geometryGeneration: geometryGeneration,
+            capturedAt: frame.capturedAt, imageWidth: frame.imageWidth, imageHeight: frame.imageHeight))
         state = .active
         if humanActor {
             humanHold = false
+            suspensionReason = nil
         }
         return .granted(epoch: controllerEpoch)
+    }
+
+    /// Release of a *local-input* hold only. Physical/other-process input is evidence, not a
+    /// standing policy: once the caller has proved the input stream is quiet and supplies a fresh
+    /// observation, the session may leave `localInputPreemption`. Emergency stop, remote pause and
+    /// link loss are never released through this path.
+    public func resumeAfterQuietLocalInput(frame: FrameStamp, now: TimeInterval) -> ControlRequestOutcome {
+        guard isLocalInputPreemptionHold else {
+            return .rejected(reason: humanHold ? "human_hold" : "not_suspended")
+        }
+        return resumeAfterFreshObservation(frame: frame, humanActor: true, now: now)
     }
 
     /// Terminal close. All authority is invalidated: controller `none`, the epoch advances so every
@@ -360,6 +424,12 @@ extension ComputerSuspensionModel {
     @discardableResult
     public func takeoverByRemoteHuman() -> ControllerTransition {
         let previous = controller
+        guard permitsRemoteResume else {
+            return ControllerTransition(reason: suspensionReason ?? .unknown, previousController: controller,
+                controller: controller, controllerEpoch: controllerEpoch, discardedActions: 0,
+                geometryGeneration: geometryGeneration, invalidatedFrameID: nil,
+                requiresHumanResume: humanHold, state: state)
+        }
         let invalidated = lastFrameID
         let discarded = queuedActions.count
         discardedActionCount += discarded
@@ -369,6 +439,7 @@ extension ComputerSuspensionModel {
         controller = .human
         controllerEpoch += 1
         humanHold = false
+        suspensionReason = nil
         if !isTerminal {
             state = .active
         }

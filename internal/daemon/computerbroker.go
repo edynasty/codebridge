@@ -15,12 +15,12 @@ import (
 // Computer broker: the daemon-side Phase 1 LOCAL engine coordinator.
 //
 // Authority split (architecture §5.7, §11): the broker owns domain identity
-// (cmp_ ids), durable ComputerSession records, the policy gate and the
-// journal. The App's arbiter owns volatile control; the broker reconciles it
-// exclusively through the acknowledged computer.state path. The broker never
-// validates pointers, focus or protected surfaces: it forwards daemon -> app
-// operation requests over the single live signature-verified app connection
-// and maps the App's stable refusals onto MCP error categories.
+// (cmp_ ids), durable ComputerSession records, persistent Desktop Access
+// enforcement and the journal. The App's arbiter owns volatile control; the
+// broker reconciles it exclusively through the acknowledged computer.state path.
+// The broker never validates pointers, focus or protected surfaces: it forwards
+// daemon -> app operation requests over the single live signature-verified app
+// connection and maps the App's stable refusals onto MCP error categories.
 //
 // Exposure discipline: the MCP tools are registered only when the broker is
 // complete (durable store + engine connection policy + signed app). Verb
@@ -30,21 +30,16 @@ import (
 // computerRequestTimeout bounds one daemon -> app operation request.
 const computerRequestTimeout = 20 * time.Second
 
+// computerStateAckTimeout bounds observation-to-durable-state reconciliation.
+const computerStateAckTimeout = 5 * time.Second
+
 // computerLeaseDuration bounds an agent input lease; observe-only sessions
 // get no lease.
 const computerLeaseDuration = 60 * time.Second
 
-// ComputerPolicy is the configured policy gate for computer verbs.
-type ComputerPolicy string
-
 const (
-	// ComputerPolicyAsk is the default: the policy engine is not wired yet,
-	// so computer operations fail closed with approval_required.
-	ComputerPolicyAsk ComputerPolicy = "ask"
-	// ComputerPolicyAllow is the explicit local opt-in (flag -computer-policy
-	// allow): the durable boundary (peer-verified App + session + lease +
-	// per-event App validation) replaces the not-yet-built approval presenter.
-	ComputerPolicyAllow ComputerPolicy = "allow"
+	computerMaxImageDimension = 2_048
+	computerMaxImageBytes     = 4 << 20
 )
 
 // computerError is the broker's stable failure for MCP tool surfaces.
@@ -110,10 +105,11 @@ func (d *Daemon) engineConn() *hostipc.Conn {
 // Computer operations, whatever the configuration says.
 //
 // computerAuthorization admits one bounded App operation. Persistent native
-// Computer trust is evaluated against the authenticated principal on every
-// call and held through the operation so revocation cannot race admission.
-// The legacy approval/explicit-local-policy path remains a fallback.
-func (d *Daemon) computerAuthorization(class CallerClass, parentSessionID, verb, display string) (*NativeComputerGrant, func(), *computerError) {
+// Computer trust is the sole CodeBridge authorization for desktop access. It
+// is evaluated against the authenticated principal on every call and held
+// through the operation so revocation cannot race admission. Temporary MCP
+// approvals and Trusted Execution policy never grant desktop access.
+func (d *Daemon) computerAuthorization(class CallerClass, verb, display string) (*NativeComputerGrant, func(), *computerError) {
 	if cerr := d.computerGuard(); cerr != nil {
 		return nil, func() {}, cerr
 	}
@@ -123,9 +119,6 @@ func (d *Daemon) computerAuthorization(class CallerClass, parentSessionID, verb,
 	if cerr := d.computerEngineReady(); cerr != nil {
 		return nil, func() {}, cerr
 	}
-	if d.cfg.ComputerPolicy == ComputerPolicyAllow {
-		return nil, func() {}, nil
-	}
 	grant, release, grantErr := d.lockNativeComputerGrant(class, verb, display)
 	if grantErr == nil {
 		return grant, release, nil
@@ -134,33 +127,20 @@ func (d *Daemon) computerAuthorization(class CallerClass, parentSessionID, verb,
 		return nil, func() {}, computerErr("permission_denied", "native_computer_scope_denied",
 			"the requested display or input operation exceeds the durable desktop grant")
 	}
-	if d.approvals != nil && d.approvals.consumeGrant(verb, "", parentSessionID) {
-		return nil, func() {}, nil
-	}
-	return nil, func() {}, computerErr("approval_required", "native_computer_grant_required",
-		"desktop access requires one explicit, principal-bound grant in CodeBridge.app; macOS privacy permissions remain separate")
+	return nil, func() {}, computerErr("permission_denied", "desktop_access_not_granted",
+		"desktop access is off for this authenticated endpoint; enable it once in CodeBridge.app Desktop Access")
 }
 
 // computerReady is retained for readiness tests and diagnostics. Real broker
 // operations use computerAuthorization and hold its release through Host IPC.
-func (d *Daemon) computerReady(parentSessionID, verb string) *computerError {
-	_, release, cerr := d.computerAuthorization(CallerLocalMCP, parentSessionID, verb, "")
+func (d *Daemon) computerReady(_ string, verb string) *computerError {
+	_, release, cerr := d.computerAuthorization(CallerLocalMCP, verb, "")
 	release()
 	return cerr
 }
 
-func (d *Daemon) nativeComputerGrantAvailable(class CallerClass, verb, display string) bool {
-	_, release, err := d.lockNativeComputerGrant(class, verb, display)
-	if err != nil {
-		return false
-	}
-	release()
-	return true
-}
-
-// computerPreflight is the policy-independent readiness of the Computer broker.
-// The MCP handler calls it before creating an approval, so an unavailable
-// engine is refused instead of producing a pending approval that cannot run.
+// computerPreflight checks policy-independent readiness before any durable
+// Desktop Access lookup or ComputerSession creation.
 func (d *Daemon) computerPreflight() *computerError {
 	if cerr := d.computerGuard(); cerr != nil {
 		return cerr
@@ -206,12 +186,6 @@ func newComputerSessionID() string {
 }
 
 func effectiveComputerSelectors(requested []string, grant *NativeComputerGrant) ([]string, error) {
-	if grant == nil {
-		if len(requested) == 0 {
-			return []string{"*"}, nil
-		}
-		return append([]string(nil), requested...), nil
-	}
 	if len(requested) == 0 {
 		return append([]string(nil), grant.AppSelectors...), nil
 	}
@@ -223,11 +197,11 @@ func effectiveComputerSelectors(requested []string, grant *NativeComputerGrant) 
 	return append([]string(nil), requested...), nil
 }
 
-// startComputerSession is computer_start: policy gate -> durable creation ->
-// computer.open_session (engine session, controller none) -> optional agent
-// acquisition. The App reports the resulting volatile state through
-// computer.state; the broker returns the engine's authoritative session
-// snapshot from the operation result itself.
+// startComputerSession is computer_start: durable desktop authorization ->
+// durable creation -> computer.open_session (engine session, controller none)
+// -> optional agent acquisition. The App reports the resulting volatile state
+// through computer.state; the broker returns the engine's authoritative
+// session snapshot from the operation result itself.
 func (d *Daemon) startComputerSession(
 	ctx context.Context,
 	callerClass string,
@@ -259,7 +233,6 @@ func (d *Daemon) startComputerSession(
 		verbs = append(verbs, "computer.input")
 	}
 
-	lease := hostipc.ComputerLease{Holder: "caller:" + callerClass, ExpiresAt: time.Now().Add(computerLeaseDuration).UTC().Format(time.RFC3339Nano)}
 	if _, err := d.ownedPrincipalSession(CallerClass(callerClass), sessionID, true); err != nil {
 		return hostipc.ComputerSessionStateResult{}, computerErr("permission_denied", "session_not_owned", "computer_start requires an open parent session owned by this principal")
 	}
@@ -267,7 +240,7 @@ func (d *Daemon) startComputerSession(
 	if input {
 		authorityVerb = verbComputerInput
 	}
-	grant, release, cerr := d.computerAuthorization(CallerClass(callerClass), sessionID, authorityVerb, targetDisplayID)
+	grant, release, cerr := d.computerAuthorization(CallerClass(callerClass), authorityVerb, targetDisplayID)
 	if cerr != nil {
 		return hostipc.ComputerSessionStateResult{}, cerr
 	}
@@ -276,10 +249,22 @@ func (d *Daemon) startComputerSession(
 	if scopeErr != nil {
 		return hostipc.ComputerSessionStateResult{}, computerErr("permission_denied", "native_computer_scope_denied", scopeErr.Error())
 	}
+
+	var lease *hostipc.ComputerLease
 	spec := ComputerSessionSpec{
-		ID: newComputerSessionID(), SessionID: sessionID, Target: "display:" + targetDisplayID,
-		CanObserve: true, CanInput: input, GrantedVerbs: verbs, AppSelectors: effectiveSelectors,
-		LeaseHolder: lease.Holder, LeaseExpires: time.Now().Add(computerLeaseDuration),
+		ID:           newComputerSessionID(),
+		SessionID:    sessionID,
+		Target:       "display:" + targetDisplayID,
+		CanObserve:   true,
+		CanInput:     input,
+		GrantedVerbs: verbs,
+		AppSelectors: effectiveSelectors,
+	}
+	if input {
+		expires := time.Now().Add(computerLeaseDuration)
+		lease = &hostipc.ComputerLease{Holder: "caller:" + callerClass, ExpiresAt: expires.UTC().Format(time.RFC3339Nano)}
+		spec.LeaseHolder = lease.Holder
+		spec.LeaseExpires = expires
 	}
 	created, err := store.CreateComputerSession(spec)
 	if err != nil {
@@ -288,6 +273,7 @@ func (d *Daemon) startComputerSession(
 
 	conn := d.engineConn()
 	if conn == nil {
+		_, _ = store.CloseComputerSession(created.ID)
 		return hostipc.ComputerSessionStateResult{}, computerErr("unavailable", "engine_unavailable", "the engine connection disappeared")
 	}
 	params := hostipc.ComputerOpenSessionParams{
@@ -298,17 +284,79 @@ func (d *Daemon) startComputerSession(
 			Verbs:        verbs,
 			AppSelectors: effectiveSelectors,
 		},
-		Lease: &lease,
+		Lease: lease,
 	}
 	var result hostipc.ComputerSessionStateResult
 	if rerr := d.engineRequest(ctx, conn, hostipc.MethodComputerOpenSession, params, &result); rerr != nil {
-		// The engine refused: the durable session must not linger as
-		// "starting" forever; close it conservatively (journal-only, the
-		// App never saw it).
+		// Cancellation can race a successfully handled open. Close through the
+		// same engine queue before terminating the durable record so the App
+		// cannot retain an orphan session.
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = d.engineRequest(cleanupCtx, conn, hostipc.MethodComputerCloseSession, hostipc.ComputerCloseSessionParams{ComputerSessionID: created.ID}, nil)
+		cancel()
 		_, _ = store.CloseComputerSession(created.ID)
 		return hostipc.ComputerSessionStateResult{}, rerr
 	}
 	return result, nil
+}
+
+// waitForObservedSessionState fences every image against its reporting connection
+// and exact authority stamp, including observations that started active.
+func (d *Daemon) waitForObservedSessionState(ctx context.Context, class CallerClass, id string, prior ComputerSessionRecord, frame hostipc.ComputerObserveResult, conn *hostipc.Conn) *computerError {
+	timer := time.NewTimer(computerStateAckTimeout)
+	defer timer.Stop()
+	for {
+		// Subscribe before reading the store. If a commit lands after this point,
+		// changed closes; if it landed earlier, the authoritative read sees it.
+		d.computerState.mu.Lock()
+		changed := d.computerState.changeChannelLocked()
+		live := !d.computerState.faulted && !d.computerState.stopping && d.computerState.peer == (connPeer{c: conn})
+		record, cerr := d.statusComputer(class, id)
+		d.computerState.mu.Unlock()
+		if ctx.Err() != nil {
+			return computerErr("unavailable", "state_sync_cancelled", "observation state acknowledgement was cancelled")
+		}
+		select {
+		case <-conn.Done():
+			live = false
+		default:
+		}
+		if !live {
+			return computerErr("unavailable", "state_sync_lost", "the capture reporting connection was lost")
+		}
+		if cerr != nil {
+			return cerr
+		}
+		if record.ControllerEpoch > frame.ControllerEpoch || record.GeometryGeneration > frame.GeometryGeneration ||
+			(record.ArbiterInstance != "" && record.ArbiterInstance != frame.ArbiterInstance) {
+			return computerErr("unavailable", "state_sync_lost", "capture authority or display geometry changed")
+		}
+		matched := record.ControllerEpoch == frame.ControllerEpoch && record.GeometryGeneration == frame.GeometryGeneration && record.ArbiterInstance == frame.ArbiterInstance
+		switch record.State {
+		case "active":
+			if matched {
+				return nil
+			}
+		case "closed", "failed":
+			return computerErr("invalid_state", "session_terminal", "session became "+record.State+" before observation state was acknowledged")
+		case "suspended":
+			if matched && prior.State == "suspended" && prior.HumanHold && record.HumanHold {
+				return nil // Read-only observation never clears an existing hold.
+			}
+			// A suspended record older than the frame (epoch behind) is a report that has not
+			// landed yet, e.g. the engine just released a local-input hold on this observation.
+			if record.HumanHold && record.ControllerEpoch >= frame.ControllerEpoch {
+				return computerErr("unavailable", "state_sync_lost", "ComputerSession was suspended before observation state was acknowledged")
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return computerErr("unavailable", "state_sync_cancelled", "observation state acknowledgement was cancelled")
+		case <-timer.C:
+			return computerErr("unavailable", "state_sync_timeout", "fresh frame captured but active ComputerSession state was not acknowledged")
+		case <-changed:
+		}
+	}
 }
 
 // observeComputer is computer_observe: engine frame + image attachment.
@@ -326,7 +374,7 @@ func (d *Daemon) observeComputer(ctx context.Context, class CallerClass, compute
 		return hostipc.ComputerObserveResult{}, nil, computerErr("invalid_state", "session_terminal", "session is "+record.State)
 	}
 	display := strings.TrimPrefix(record.Target, "display:")
-	_, release, authErr := d.computerAuthorization(class, record.SessionID, verbComputerObserve, display)
+	_, release, authErr := d.computerAuthorization(class, verbComputerObserve, display)
 	if authErr != nil {
 		return hostipc.ComputerObserveResult{}, nil, authErr
 	}
@@ -340,11 +388,28 @@ func (d *Daemon) observeComputer(ctx context.Context, class CallerClass, compute
 	if rerr != nil {
 		return hostipc.ComputerObserveResult{}, nil, rerr
 	}
-	var data []byte
-	if image != nil && image.ID == result.AttachmentID {
-		data = image.Data
-	} else if result.AttachmentID != "" {
+	if result.Image == nil || result.AttachmentID == "" {
+		return hostipc.ComputerObserveResult{}, nil, computerErr("unavailable", "attachment_missing", "the observation did not declare an image attachment")
+	}
+	if image == nil || image.ID != result.AttachmentID {
 		return hostipc.ComputerObserveResult{}, nil, computerErr("unavailable", "attachment_missing", "the frame image attachment did not arrive")
+	}
+	if image.MIMEType != result.Image.MIME {
+		return hostipc.ComputerObserveResult{}, nil, computerErr("unavailable", "invalid_image", "the frame image MIME type does not match its attachment")
+	}
+	data := image.Data
+	if result.Image.MIME != "image/png" && result.Image.MIME != "image/jpeg" {
+		return hostipc.ComputerObserveResult{}, nil, computerErr("unavailable", "invalid_image", "the frame image MIME type is not supported")
+	}
+	if result.Image.Width <= 0 || result.Image.Height <= 0 ||
+		result.Image.Width > computerMaxImageDimension || result.Image.Height > computerMaxImageDimension {
+		return hostipc.ComputerObserveResult{}, nil, computerErr("unavailable", "invalid_image", "the frame image dimensions exceed the model-facing bound")
+	}
+	if len(data) == 0 || len(data) > computerMaxImageBytes || result.Image.Bytes != len(data) {
+		return hostipc.ComputerObserveResult{}, nil, computerErr("unavailable", "invalid_image", "the frame image byte count is invalid")
+	}
+	if syncErr := d.waitForObservedSessionState(ctx, class, computerSessionID, record, result, conn); syncErr != nil {
+		return hostipc.ComputerObserveResult{}, nil, syncErr
 	}
 	payload := fmt.Sprintf(
 		`{"frame_id":%q,"geometry_generation":%d,"controller_epoch":%d,"display_id":%q,"width":%d,"height":%d,"bytes":%d}`,
@@ -376,7 +441,7 @@ func (d *Daemon) actComputer(ctx context.Context, class CallerClass, computerSes
 		return hostipc.ComputerActResult{}, nil, computerErr("invalid_state", "session_terminal", "session is "+record.State)
 	}
 	display := strings.TrimPrefix(record.Target, "display:")
-	_, release, authErr := d.computerAuthorization(class, record.SessionID, verbComputerInput, display)
+	_, release, authErr := d.computerAuthorization(class, verbComputerInput, display)
 	if authErr != nil {
 		return hostipc.ComputerActResult{}, nil, authErr
 	}
@@ -393,17 +458,18 @@ func (d *Daemon) actComputer(ctx context.Context, class CallerClass, computerSes
 			break
 		}
 	}
+	var acquiredState *hostipc.ComputerSessionStateResult
 	if requiresInput && record.CanInput && record.ControllerKind != "agent" {
-		if _, aerr := d.acquireAgentControl(ctx, computerSessionID, frameID); aerr != nil {
-			// The durable projection lags the engine by one report: the
-			// engine may already hold agent control from a previous act in
-			// this window. "Already held" (controller_held/not_active) is
-			// therefore not fatal here — the act request itself revalidates
-			// the controller and the cited frame inside the engine.
-			if aerr.Category != "invalid_state" && aerr.Reason != "not_active" {
-				return hostipc.ComputerActResult{}, nil, aerr
-			}
+		// The engine's acquire_agent is idempotent for a session that already owns
+		// input with a valid cited frame, so a lagging durable projection needs no
+		// special case. Every other refusal (human_hold, stale_frame, controller
+		// changes, ...) is the real reason the batch cannot run and is returned as
+		// is; swallowing it only surfaced a misleading "not_active" from the act.
+		acquired, aerr := d.acquireAgentControl(ctx, computerSessionID, frameID)
+		if aerr != nil {
+			return hostipc.ComputerActResult{}, nil, aerr
 		}
+		acquiredState = &acquired
 	}
 	conn := d.engineConn()
 	if conn == nil {
@@ -437,11 +503,42 @@ func (d *Daemon) actComputer(ctx context.Context, class CallerClass, computerSes
 		frameID, len(result.Results), accepted, firstRefusal(result.Results),
 	)
 	_ = store.RecordComputerSessionEvent(computerSessionID, "computer.action", payload)
+	if acquiredState != nil {
+		d.awaitControllerProjection(ctx, class, computerSessionID, *acquiredState)
+	}
 	var image []byte
 	if result.Frame != nil && result.Frame.AttachmentID != "" && attachment != nil && attachment.ID == result.Frame.AttachmentID {
 		image = attachment.Data
 	}
 	return result, image, nil
+}
+
+// awaitControllerProjection bounds the lag between the engine's controller grant
+// and the durable projection that computer_status serves. It is best effort: the
+// engine already enforced the grant, so a timeout only means a status read taken
+// in the same instant may still show the previous controller. Without the wait a
+// caller that acts and immediately reads status saw `controller: none` for an
+// agent that was already driving the desktop.
+func (d *Daemon) awaitControllerProjection(ctx context.Context, class CallerClass, id string, granted hostipc.ComputerSessionStateResult) {
+	timer := time.NewTimer(computerStateAckTimeout)
+	defer timer.Stop()
+	for {
+		d.computerState.mu.Lock()
+		changed := d.computerState.changeChannelLocked()
+		record, cerr := d.statusComputer(class, id)
+		d.computerState.mu.Unlock()
+		if cerr != nil || record.ControllerEpoch > granted.ControllerEpoch ||
+			(record.ControllerEpoch == granted.ControllerEpoch && record.ControllerKind == granted.Controller) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			return
+		case <-changed:
+		}
+	}
 }
 
 // stopComputer is computer_stop: engine close (held-input release) then

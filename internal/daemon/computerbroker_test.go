@@ -13,6 +13,7 @@ import (
 
 	"github.com/edynasty/codebridge/internal/hostipc"
 	"github.com/edynasty/codebridge/internal/runtime"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // Phase 1 LOCAL Computer broker integration tests. A real Host IPC client
@@ -25,13 +26,20 @@ import (
 // negotiates computer_state + computer, registers engine handlers, and sends
 // the reset report that binds the reporting connection.
 type engineApp struct {
-	client   *hostipc.Client
-	sessions map[string]hostipc.ComputerSessionStateResult
-	frames   map[string]bool
-	refuse   map[string]string // method -> stable refusal reason
-	calls    atomic.Int64      // all daemon -> engine operations, including control
-
-	previewStarted map[string]bool // engine-side preview sessions (M3 tests)
+	client                 *hostipc.Client
+	sessions               map[string]hostipc.ComputerSessionStateResult
+	frames                 map[string]bool
+	refuse                 map[string]string // method -> stable refusal reason
+	calls                  atomic.Int64      // all daemon -> engine operations, including control
+	previewStarted         map[string]bool   // engine-side preview sessions (M3 tests)
+	image                  []byte
+	imageMIME              string
+	imageWidth             int
+	imageHeight            int
+	observeCount           int
+	stateSequence          atomic.Int64
+	reportObservation      bool
+	disconnectAfterObserve bool
 }
 
 // brokerStorePath seeds a durable store with the parent Session the broker
@@ -59,6 +67,18 @@ func brokerStorePath(t *testing.T, sessionID string) string {
 	return path
 }
 
+func grantComputerAccess(t *testing.T, d *Daemon, class CallerClass, input bool) NativeComputerGrant {
+	t.Helper()
+	grant, err := d.createNativeComputerTrust(nativeComputerTrustGrantInput{
+		CallerClass: class, CanInput: input, Displays: []string{"*"}, AppSelectors: []string{"*"},
+		ConfirmAccess: true, ConfirmInput: input,
+	})
+	if err != nil {
+		t.Fatalf("grant Computer access for %s: %v", class, err)
+	}
+	return grant
+}
+
 func newEngineApp(t *testing.T, d *Daemon) *engineApp {
 	t.Helper()
 	d.verifyAppPeerForTests = func(pid int) error { return nil }
@@ -78,11 +98,18 @@ func newEngineApp(t *testing.T, d *Daemon) *engineApp {
 	}
 	t.Cleanup(func() { _ = client.Close() })
 	app := &engineApp{
-		client:   client,
-		sessions: map[string]hostipc.ComputerSessionStateResult{},
-		frames:   map[string]bool{},
-		refuse:   map[string]string{},
+		client:         client,
+		sessions:       map[string]hostipc.ComputerSessionStateResult{},
+		frames:         map[string]bool{},
+		refuse:         map[string]string{},
+		previewStarted: map[string]bool{},
+		image:          []byte("FAKEFRAMEBYTES"),
+		imageMIME:      "image/png",
+		imageWidth:     4,
+		imageHeight:    4,
 	}
+	app.reportObservation = true
+	app.stateSequence.Store(1)
 	app.registerHandlers(t)
 	app.sendReset(t)
 	return app
@@ -114,14 +141,14 @@ func (a *engineApp) registerHandlers(t *testing.T) {
 		if reason, ok := a.refuse["observe"]; ok {
 			return nil, hostipc.NewError(-32603, reason, "refused by test")
 		}
-		image := []byte("FAKEFRAMEBYTES")
+		a.observeCount++
 		result := hostipc.ComputerObserveResult{
-			FrameID:            fmt.Sprintf("frame-%s", p.ComputerSessionID),
+			FrameID:            fmt.Sprintf("frame-%s-%d", p.ComputerSessionID, a.observeCount),
 			GeometryGeneration: 1,
 			ControllerEpoch:    0,
-			ArbiterInstance:    "test-arbiter",
+			ArbiterInstance:    "11111111-2222-3333-4444-555555555555",
 			AttachmentID:       "att-1",
-			Image:              &hostipc.ComputerImage{MIME: "image/png", Width: 4, Height: 4, Bytes: len(image)},
+			Image:              &hostipc.ComputerImage{MIME: a.imageMIME, Width: a.imageWidth, Height: a.imageHeight, Bytes: len(a.image)},
 			Cursors:            []hostipc.ComputerCursor{{Kind: "system", X: 100, Y: 100}},
 			DisplayID:          "main",
 			LogicalWidth:       4,
@@ -130,11 +157,44 @@ func (a *engineApp) registerHandlers(t *testing.T) {
 			CapturedAt:         time.Now().UTC().Format(time.RFC3339Nano),
 		}
 		a.frames[result.FrameID] = true
-		a.client.SendAfterResponse(func() error {
-			return a.client.SendAttachment(hostipc.AttachmentMeta{
-				AttachmentID: "att-1", MIME: "image/png", Bytes: len(image),
-			}, image)
-		})
+		a.sessions[p.ComputerSessionID] = hostipc.ComputerSessionStateResult{
+			ComputerSessionID: p.ComputerSessionID, State: "active", Controller: "none",
+			ControllerEpoch: 0, ArbiterInstance: result.ArbiterInstance, GeometryGeneration: 1,
+		}
+		if a.reportObservation || a.disconnectAfterObserve {
+			sequence := a.stateSequence.Add(1)
+			a.client.SendAfterResponse(func() error {
+				if err := a.client.SendAttachment(hostipc.AttachmentMeta{
+					AttachmentID: "att-1", MIME: a.imageMIME, Bytes: len(a.image),
+				}, a.image); err != nil {
+					return err
+				}
+				if a.disconnectAfterObserve {
+					return a.client.Close()
+				}
+				var out map[string]any
+				if err := a.client.Call(context.Background(), hostipc.MethodComputerState, map[string]any{
+					"arbiter_instance": "11111111-2222-3333-4444-555555555555",
+					"sequence":         sequence, "reason": "controller_changed", "environment": "available",
+					"permissions": map[string]string{
+						"screen_recording": "granted", "accessibility": "granted", "input_monitoring": "granted",
+					},
+					"sessions": []any{map[string]any{
+						"computer_session_id": p.ComputerSessionID, "state": "active", "controller": "none",
+						"controller_epoch": 0, "geometry_generation": 1, "human_hold": false,
+					}},
+				}, &out); err != nil {
+					return err
+				}
+				return nil
+			})
+		} else {
+			a.client.SendAfterResponse(func() error {
+				return a.client.SendAttachment(hostipc.AttachmentMeta{
+					AttachmentID: "att-1", MIME: a.imageMIME, Bytes: len(a.image),
+				}, a.image)
+			})
+		}
 		return result, nil
 	})
 	a.client.Handle(hostipc.MethodComputerAct, func(ctx context.Context, params json.RawMessage) (any, *hostipc.Error) {
@@ -166,6 +226,9 @@ func (a *engineApp) registerHandlers(t *testing.T) {
 		}
 		if p.Op == "resume_agent" && p.Actor != "human" {
 			return nil, hostipc.NewError(-32602, hostipc.ComputerReasonHumanHold, "resume_agent requires a human actor")
+		}
+		if reason, ok := a.refuse["control"]; ok {
+			return nil, hostipc.NewError(-32603, reason, "refused by test")
 		}
 		result := hostipc.ComputerSessionStateResult{
 			ComputerSessionID: p.ComputerSessionID,
@@ -213,10 +276,7 @@ func TestComputerBrokerLocalE2EFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenRuntimeStore: %v", err)
 	}
-	d := startDaemon(t, func(cfg *Config) {
-		cfg.Store = store
-		cfg.ComputerPolicy = ComputerPolicyAllow
-	})
+	d := startDaemon(t, func(cfg *Config) { cfg.Store = store })
 	// The test process runs in a TCC-inheriting developer-shell context (the
 	// recorded limitation); the guard seam exists exactly for this.
 	d.guardAllowForTests = true
@@ -228,6 +288,7 @@ func TestComputerBrokerLocalE2EFlow(t *testing.T) {
 	}
 
 	app := newEngineApp(t, d)
+	grantComputerAccess(t, d, CallerLocalMCP, true)
 
 	if cerr := d.computerReady("ses_e2e", verbComputerObserve); cerr != nil {
 		t.Fatalf("not ready after engine connect: %+v", cerr)
@@ -305,21 +366,304 @@ func TestComputerBrokerLocalE2EFlow(t *testing.T) {
 	}
 }
 
-func TestComputerBrokerPolicyGateFailsClosed(t *testing.T) {
+// A refused controller acquisition must surface its real reason. It used to be
+// swallowed, the engine act then failed with a misleading not_active, and the
+// caller could not tell a local-input hold from a lifecycle error.
+func TestComputerActSurfacesControllerAcquisitionRefusal(t *testing.T) {
+	store, err := OpenRuntimeStore(brokerStorePath(t, "ses_acquire"))
+	if err != nil {
+		t.Fatalf("OpenRuntimeStore: %v", err)
+	}
+	d := startDaemon(t, func(cfg *Config) { cfg.Store = store })
+	d.guardAllowForTests = true
+	app := newEngineApp(t, d)
+	grantComputerAccess(t, d, CallerLocalMCP, true)
+
+	started, cerr := d.startComputerSession(context.Background(), "local_mcp", "ses_acquire", "main", true, nil, "idem-acquire")
+	if cerr != nil {
+		t.Fatalf("start: %+v", cerr)
+	}
+	frame, _, cerr := d.observeComputer(context.Background(), CallerLocalMCP, started.ComputerSessionID)
+	if cerr != nil {
+		t.Fatalf("observe: %+v", cerr)
+	}
+	click := []hostipc.ComputerAction{{Kind: "move", X: new(10.0), Y: new(10.0)}}
+
+	for _, reason := range []string{hostipc.ComputerReasonHumanHold, hostipc.ComputerReasonStaleFrame, hostipc.ComputerReasonControllerChanged} {
+		app.refuse["control"] = reason
+		callsBefore := app.calls.Load()
+		_, _, cerr = d.actComputer(context.Background(), CallerLocalMCP, started.ComputerSessionID, frame.FrameID, click, false)
+		if cerr == nil || cerr.Reason != reason {
+			t.Fatalf("acquire refusal %q must be returned unchanged, got %+v", reason, cerr)
+		}
+		if got := app.calls.Load() - callsBefore; got != 1 {
+			t.Fatalf("a refused acquisition must not reach the engine act; extra engine calls = %d", got-1)
+		}
+	}
+	delete(app.refuse, "control")
+	if _, _, cerr = d.actComputer(context.Background(), CallerLocalMCP, started.ComputerSessionID, frame.FrameID, click, false); cerr != nil {
+		t.Fatalf("act after the hold cleared: %+v", cerr)
+	}
+}
+
+func TestComputerObserveMCPReturnsModelVisibleImageContent(t *testing.T) {
+	store, err := OpenRuntimeStore(brokerStorePath(t, "ses_image"))
+	if err != nil {
+		t.Fatalf("OpenRuntimeStore: %v", err)
+	}
+	d := startDaemon(t, func(cfg *Config) { cfg.Store = store })
+	d.guardAllowForTests = true
+	newEngineApp(t, d)
+	grantComputerAccess(t, d, CallerLocalMCP, false)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	client := connectTestMCP(t, ctx, d.Config().MCPSocket, "")
+	listed, err := client.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("tools/list: %v", err)
+	}
+	for _, tool := range listed.Tools {
+		if (tool.Name == "computer_observe" || tool.Name == "computer_action") && tool.OutputSchema != nil {
+			t.Fatalf("multimodal tool %s advertised structured output schema: %#v", tool.Name, tool.OutputSchema)
+		}
+	}
+	invalid, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "computer_observe", Arguments: map[string]any{}})
+	if err != nil || !invalid.IsError {
+		t.Fatalf("multimodal typed input validation missing: %v %+v", err, invalid)
+	}
+	started, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "computer_start", Arguments: map[string]any{
+		"session_id": "ses_image", "target_display_id": "main", "input": false, "idempotency_key": "idem-image",
+	}})
+	if err != nil || started.IsError {
+		t.Fatalf("computer_start: %v %+v", err, started)
+	}
+	var session computerSessionOutput
+	if raw, marshalErr := json.Marshal(started.StructuredContent); marshalErr != nil {
+		t.Fatal(marshalErr)
+	} else if unmarshalErr := json.Unmarshal(raw, &session); unmarshalErr != nil {
+		t.Fatal(unmarshalErr)
+	}
+
+	observed, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "computer_observe", Arguments: map[string]any{
+		"computer_session_id": session.ComputerSessionID,
+	}})
+	if err != nil || observed.IsError {
+		t.Fatalf("computer_observe: %v %+v", err, observed)
+	}
+	if observed.StructuredContent != nil {
+		t.Fatalf("structured content = %#v, want nil so it cannot hide image content", observed.StructuredContent)
+	}
+	if len(observed.Content) != 2 {
+		t.Fatalf("content items = %d, want metadata text plus image", len(observed.Content))
+	}
+	metadata, ok := observed.Content[0].(*mcp.TextContent)
+	if !ok {
+		t.Fatalf("metadata content type = %T, want *mcp.TextContent", observed.Content[0])
+	}
+	image, ok := observed.Content[1].(*mcp.ImageContent)
+	if !ok {
+		t.Fatalf("image content type = %T, want *mcp.ImageContent", observed.Content[1])
+	}
+	if image.MIMEType != "image/png" || string(image.Data) != "FAKEFRAMEBYTES" {
+		t.Fatalf("image = mime %q data %q, want raw image bytes", image.MIMEType, image.Data)
+	}
+	var first computerObserveOutput
+	if err := json.Unmarshal([]byte(metadata.Text), &first); err != nil {
+		t.Fatalf("decode metadata text: %v", err)
+	}
+	secondResult, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "computer_observe", Arguments: map[string]any{
+		"computer_session_id": session.ComputerSessionID,
+	}})
+	if err != nil || secondResult.IsError {
+		t.Fatalf("second computer_observe: %v %+v", err, secondResult)
+	}
+	if secondResult.StructuredContent != nil || len(secondResult.Content) != 2 {
+		t.Fatalf("second content = structured %#v, items %d", secondResult.StructuredContent, len(secondResult.Content))
+	}
+	secondMetadata, ok := secondResult.Content[0].(*mcp.TextContent)
+	if !ok {
+		t.Fatalf("second metadata content type = %T, want *mcp.TextContent", secondResult.Content[0])
+	}
+	var second computerObserveOutput
+	if err := json.Unmarshal([]byte(secondMetadata.Text), &second); err != nil {
+		t.Fatalf("decode second metadata text: %v", err)
+	}
+	if first.Frame == nil || second.Frame == nil || first.Frame.FrameID == second.Frame.FrameID {
+		t.Fatalf("continuous observations reused frame identity: first=%+v second=%+v", first.Frame, second.Frame)
+	}
+	status, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "computer_status", Arguments: map[string]any{
+		"computer_session_id": session.ComputerSessionID,
+	}})
+	if err != nil || status.IsError {
+		t.Fatalf("computer_status after observe: %v %+v", err, status)
+	}
+	var active computerStatusOutput
+	if raw, marshalErr := json.Marshal(status.StructuredContent); marshalErr != nil {
+		t.Fatal(marshalErr)
+	} else if unmarshalErr := json.Unmarshal(raw, &active); unmarshalErr != nil {
+		t.Fatal(unmarshalErr)
+	}
+	if active.State != "active" {
+		t.Fatalf("successful observation returned before active state ACK: %+v", active)
+	}
+
+	stopped, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "computer_stop", Arguments: map[string]any{
+		"computer_session_id": session.ComputerSessionID, "idempotency_key": "idem-image-stop",
+	}})
+	if err != nil || stopped.IsError {
+		t.Fatalf("computer_stop: %v %+v", err, stopped)
+	}
+}
+
+func TestComputerObserveRejectsImageOutsideBounds(t *testing.T) {
+	store, err := OpenRuntimeStore(brokerStorePath(t, "ses_image_bounds"))
+	if err != nil {
+		t.Fatalf("OpenRuntimeStore: %v", err)
+	}
+	d := startDaemon(t, func(cfg *Config) { cfg.Store = store })
+	d.guardAllowForTests = true
+	app := newEngineApp(t, d)
+	grantComputerAccess(t, d, CallerLocalMCP, false)
+	app.imageWidth = computerMaxImageDimension + 1
+
+	started, cerr := d.startComputerSession(context.Background(), "local_mcp", "ses_image_bounds", "main", false, nil, "idem-image-bounds")
+	if cerr != nil {
+		t.Fatalf("computer start: %+v", cerr)
+	}
+	if _, _, cerr = d.observeComputer(context.Background(), CallerLocalMCP, started.ComputerSessionID); cerr == nil || cerr.Reason != "invalid_image" {
+		t.Fatalf("oversized image accepted: %+v", cerr)
+	}
+	if _, cerr = d.stopComputer(context.Background(), CallerLocalMCP, started.ComputerSessionID); cerr != nil {
+		t.Fatalf("computer stop: %+v", cerr)
+	}
+}
+
+func TestComputerObserveStateSyncCancellationAndDisconnect(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		disconnect bool
+		wantReason string
+	}{
+		{name: "cancelled", wantReason: "state_sync_cancelled"},
+		{name: "engine_disconnect", disconnect: true, wantReason: "state_sync_lost"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parent := "ses_sync_" + tc.name
+			store, err := OpenRuntimeStore(brokerStorePath(t, parent))
+			if err != nil {
+				t.Fatalf("OpenRuntimeStore: %v", err)
+			}
+			d := startDaemon(t, func(cfg *Config) { cfg.Store = store })
+			d.guardAllowForTests = true
+			app := newEngineApp(t, d)
+			app.reportObservation = false
+			app.disconnectAfterObserve = tc.disconnect
+			grantComputerAccess(t, d, CallerLocalMCP, false)
+			started, cerr := d.startComputerSession(context.Background(), "local_mcp", parent, "main", false, nil, "idem-sync-"+tc.name)
+			if cerr != nil {
+				t.Fatalf("computer start: %+v", cerr)
+			}
+			wait := 150 * time.Millisecond
+			if tc.disconnect {
+				wait = 5 * time.Second
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), wait)
+			defer cancel()
+			if _, image, cerr := d.observeComputer(ctx, CallerLocalMCP, started.ComputerSessionID); cerr == nil || cerr.Reason != tc.wantReason || image != nil {
+				t.Fatalf("observe state synchronization = image %d error %+v, want %s", len(image), cerr, tc.wantReason)
+			}
+		})
+	}
+}
+
+func TestObservedActiveFrameRejectsChangedAuthority(t *testing.T) {
+	for _, change := range []string{"suspended", "closed", "epoch", "geometry", "disconnect", "unchanged", "existing_hold"} {
+		t.Run(change, func(t *testing.T) {
+			store, err := OpenRuntimeStore(brokerStorePath(t, "ses_fence"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := startDaemon(t, func(cfg *Config) { cfg.Store = store })
+			d.guardAllowForTests = true
+			app := newEngineApp(t, d)
+			grantComputerAccess(t, d, CallerLocalMCP, false)
+			started, cerr := d.startComputerSession(context.Background(), "local_mcp", "ses_fence", "main", false, nil, "idem-fence")
+			if cerr != nil {
+				t.Fatal(cerr)
+			}
+			frame, _, cerr := d.observeComputer(context.Background(), CallerLocalMCP, started.ComputerSessionID)
+			if cerr != nil {
+				t.Fatal(cerr)
+			}
+			prior, cerr := d.statusComputer(CallerLocalMCP, started.ComputerSessionID)
+			if cerr != nil {
+				t.Fatal(cerr)
+			}
+			conn := d.engineConn()
+			if change == "disconnect" {
+				_ = app.client.Close()
+				select {
+				case <-conn.Done():
+				case <-time.After(time.Second):
+					t.Fatal("connection did not close")
+				}
+			} else if change != "unchanged" {
+				err := store.(*runtimeStoreAdapter).store.Update(func(tx *runtime.Tx) error {
+					current, err := tx.GetComputerSession(prior.ID)
+					if err != nil {
+						return err
+					}
+					switch change {
+					case "suspended":
+						current.State = runtime.ComputerSuspended
+						current.HumanHold = true
+					case "existing_hold":
+						current.State = runtime.ComputerSuspended
+						current.HumanHold = true
+						prior.State = "suspended"
+						prior.HumanHold = true
+					case "closed":
+						current.State = runtime.ComputerClosed
+					case "epoch":
+						current.ControllerEpoch++
+					case "geometry":
+						current.GeometryGeneration++
+					}
+					return tx.PutComputerSession(*current)
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			cerr = d.waitForObservedSessionState(ctx, CallerLocalMCP, prior.ID, prior, frame, conn)
+			if change == "unchanged" || change == "existing_hold" {
+				if cerr != nil {
+					t.Fatalf("valid fresh frame refused: %+v", cerr)
+				}
+			} else if cerr == nil {
+				t.Fatal("image admitted after capture authority changed")
+			}
+		})
+	}
+}
+
+func TestComputerBrokerRequiresDurableDesktopAccessWithoutCreatingApproval(t *testing.T) {
 	store, err := OpenRuntimeStore(brokerStorePath(t, "ses_gate"))
 	if err != nil {
 		t.Fatalf("OpenRuntimeStore: %v", err)
 	}
-	d := startDaemon(t, func(cfg *Config) {
-		cfg.Store = store
-		// ComputerPolicy stays at the default: ask. The engine may or may
-		// not be connected; the policy gate must refuse first either way.
-	})
+	d := startDaemon(t, func(cfg *Config) { cfg.Store = store })
 	d.guardAllowForTests = true
-	newEngineApp(t, d) // engine connected; the policy gate must still refuse
+	newEngineApp(t, d)
 	_, cerr := d.startComputerSession(context.Background(), "local_mcp", "ses_gate", "main", true, nil, "idem-2")
-	if cerr == nil || cerr.Category != "approval_required" {
-		t.Fatalf("default policy must fail closed: %+v", cerr)
+	if cerr == nil || cerr.Category != "permission_denied" || cerr.Reason != "desktop_access_not_granted" {
+		t.Fatalf("missing Desktop Access must fail closed without approval: %+v", cerr)
+	}
+	if pending := d.PendingApprovals(); pending != 0 {
+		t.Fatalf("Computer access created %d transient approvals", pending)
 	}
 }
 
@@ -328,10 +672,7 @@ func TestComputerBrokerNoEngineFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenRuntimeStore: %v", err)
 	}
-	d := startDaemon(t, func(cfg *Config) {
-		cfg.Store = store
-		cfg.ComputerPolicy = ComputerPolicyAllow
-	})
+	d := startDaemon(t, func(cfg *Config) { cfg.Store = store })
 	// The test process runs in a TCC-inheriting developer-shell context (the
 	// recorded limitation); the guard seam exists exactly for this.
 	d.guardAllowForTests = true
@@ -339,6 +680,11 @@ func TestComputerBrokerNoEngineFailsClosed(t *testing.T) {
 	_, cerr := d.startComputerSession(context.Background(), "local_mcp", "ses_noe", "main", true, nil, "idem-3")
 	if cerr == nil || cerr.Category != "unavailable" || cerr.Reason != "engine_unavailable" {
 		t.Fatalf("no-engine must fail closed: %+v", cerr)
+	}
+	if sessions, err := computerBrokerStore(d.Config().Store).ListNonTerminalComputerSessions(); err != nil {
+		t.Fatal(err)
+	} else if len(sessions) != 0 {
+		t.Fatalf("failed start left nonterminal sessions: %+v", sessions)
 	}
 }
 
@@ -418,6 +764,67 @@ func TestNativeComputerTrustScopeDenialIsNotApprovalRequired(t *testing.T) {
 	}
 	if result.State != "starting" {
 		t.Fatalf("unexpected state: %+v", result)
+	}
+}
+
+func TestDesktopAccessPersistsAcrossRemoteSessionsUntilRevoked(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "runtime.db")
+	seed, err := runtime.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := seed.Update(func(tx *runtime.Tx) error {
+		for _, id := range []string{"ses_remote_one", "ses_remote_two"} {
+			if err := tx.PutSession(runtime.Session{
+				ID: id, CallerClass: runtime.CallerRemoteAI, PrincipalID: "tunnel:desktop-owner",
+				Status: runtime.SessionOpen, CreatedAt: now, UpdatedAt: now,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := seed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenRuntimeStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := startDaemon(t, func(cfg *Config) {
+		cfg.Store = store
+		cfg.Tunnel.ControlPlaneTunnelID = "desktop-owner"
+	})
+	d.guardAllowForTests = true
+	newEngineApp(t, d)
+	grant := grantComputerAccess(t, d, CallerRemoteAI, true)
+
+	first, cerr := d.startComputerSession(context.Background(), string(CallerRemoteAI), "ses_remote_one", "main", true, nil, "remote-one")
+	if cerr != nil {
+		t.Fatalf("first remote Session needed another decision: %+v", cerr)
+	}
+	second, cerr := d.startComputerSession(context.Background(), string(CallerRemoteAI), "ses_remote_two", "main", true, nil, "remote-two")
+	if cerr != nil {
+		t.Fatalf("second remote Session did not reuse Desktop Access: %+v", cerr)
+	}
+	if d.PendingApprovals() != 0 {
+		t.Fatalf("persistent Desktop Access created transient approvals: %d", d.PendingApprovals())
+	}
+
+	if _, err := d.revokeNativeComputerTrust(context.Background(), grant.ID); err != nil {
+		t.Fatalf("revoke Desktop Access: %v", err)
+	}
+	for _, id := range []string{first.ComputerSessionID, second.ComputerSessionID} {
+		record, cerr := d.statusComputer(CallerRemoteAI, id)
+		if cerr != nil || record.State != "closed" {
+			t.Fatalf("revocation did not close %s: %+v, %+v", id, record, cerr)
+		}
+	}
+	if _, cerr := d.startComputerSession(context.Background(), string(CallerRemoteAI), "ses_remote_one", "main", true, nil, "remote-after-revoke"); cerr == nil || cerr.Reason != "desktop_access_not_granted" {
+		t.Fatalf("revoked Desktop Access still admitted Computer: %+v", cerr)
 	}
 }
 

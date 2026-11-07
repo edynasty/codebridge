@@ -103,3 +103,26 @@ public enum InputAvailabilityPolicy {
         }
     }
 }
+
+/// Tracks when the last non-self input event arrived so the engine can tell "a human is using the
+/// input devices right now" from "a stale event once happened". Hardware, Parsec/VNC and other
+/// synthetic sources all arrive here as non-self input.
+public struct LocalInputQuietGate: Equatable, Sendable {
+    public let quietWindow: TimeInterval
+    public private(set) var lastNonSelfInputAt: TimeInterval?
+
+    public init(quietWindow: TimeInterval = 2.0) {
+        self.quietWindow = quietWindow
+    }
+
+    public mutating func noteNonSelfInput(at time: TimeInterval) {
+        if let last = lastNonSelfInputAt, last > time { return }
+        lastNonSelfInputAt = time
+    }
+
+    /// True when no non-self input was seen within `quietWindow` before `now`.
+    public func isQuiet(now: TimeInterval) -> Bool {
+        guard let last = lastNonSelfInputAt else { return true }
+        return now - last >= quietWindow
+    }
+}
