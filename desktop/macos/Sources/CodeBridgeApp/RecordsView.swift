@@ -5,199 +5,400 @@ struct RecordsRootView: View {
     @ObservedObject var viewModel: RecordsViewModel
 
     var body: some View {
-        VStack(spacing: 0) {
-            headerBar
-            Divider()
-            if viewModel.activeTab == .toolCalls {
-                ToolCallsTabView(viewModel: viewModel)
-            } else {
-                HistoricalRunsTabView(viewModel: viewModel)
+        HSplitView {
+            RecordsSidebarView(viewModel: viewModel)
+                .frame(minWidth: 224, idealWidth: 256, maxWidth: 320)
+
+            Group {
+                switch viewModel.sidebarSelection {
+                case .allCalls, .session:
+                    AgentTranscriptPane(viewModel: viewModel)
+                case .run:
+                    HistoricalRunTranscriptPane(viewModel: viewModel)
+                }
             }
+            .frame(minWidth: 640, maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Color(nsColor: .windowBackgroundColor))
-        .onChange(of: viewModel.activeTab) { newTab in
-            if newTab == .toolCalls {
-                if viewModel.calls.isEmpty && !viewModel.callsLoading {
-                    viewModel.refreshToolCalls(preserveSelection: true)
-                }
-            } else {
-                if viewModel.runs.isEmpty && !viewModel.runsLoading {
-                    viewModel.refreshRuns(preserveSelection: true)
-                }
-            }
-        }
-    }
-
-    private var headerBar: some View {
-        HStack(spacing: 14) {
-            HStack(spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    Color(red: 0.30, green: 0.35, blue: 0.80),
-                                    Color(red: 0.44, green: 0.32, blue: 0.85)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(width: 30, height: 30)
-                    Image(systemName: "waveform.path.ecg")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(.white)
-                }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(L10n.text("records.window.title", fallback: "CodeBridge Records"))
-                        .font(.system(size: 14, weight: .semibold))
-                    Text(L10n.text("records.window.subtitle", fallback: "LLM tool calls & persisted runtime audit"))
-                        .font(.system(size: 11))
-                        .foregroundColor(.secondary)
-                }
-            }
-
-            Spacer(minLength: 16)
-
-            Picker("", selection: $viewModel.activeTab) {
-                Label(
-                    L10n.text("records.tab.tool_calls", fallback: "LLM Tool Calls"),
-                    systemImage: "sparkles.rectangle.stack"
-                )
-                .tag(RecordsTab.toolCalls)
-
-                Label(
-                    L10n.text("records.tab.runs", fallback: "Agent Runs"),
-                    systemImage: "clock.arrow.circlepath"
-                )
-                .tag(RecordsTab.runs)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(maxWidth: 320)
-
-            Spacer(minLength: 16)
-
-            HStack(spacing: 8) {
-                Toggle(isOn: Binding(
-                    get: { viewModel.autoRefreshEnabled },
-                    set: { viewModel.setAutoRefresh($0) }
-                )) {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(viewModel.autoRefreshEnabled ? Color.green : Color.secondary.opacity(0.4))
-                            .frame(width: 7, height: 7)
-                        Text(L10n.text("records.auto_refresh", fallback: "Live"))
-                            .font(.system(size: 12, weight: .medium))
-                    }
-                }
-                .toggleStyle(.button)
-                .controlSize(.regular)
-
-                Button {
-                    viewModel.refreshActiveTab()
-                } label: {
-                    HStack(spacing: 5) {
-                        if (viewModel.activeTab == .toolCalls && viewModel.callsLoading)
-                            || (viewModel.activeTab == .runs && viewModel.runsLoading) {
-                            ProgressView()
-                                .controlSize(.small)
-                                .scaleEffect(0.75)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 12, weight: .medium))
-                        }
-                        Text(L10n.text("common.refresh", fallback: "Refresh"))
-                            .font(.system(size: 12, weight: .medium))
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(Color(red: 0.30, green: 0.35, blue: 0.80))
-                .keyboardShortcut("r", modifiers: .command)
-            }
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
     }
 }
 
-// MARK: - LLM Tool Calls Tab
+// MARK: - Left Sidebar (Sessions & Historical Runs)
 
-private struct ToolCallsTabView: View {
+private struct RecordsSidebarView: View {
     @ObservedObject var viewModel: RecordsViewModel
 
     var body: some View {
         VStack(spacing: 0) {
-            kpiStrip
-            filterBar
+            sidebarHeader
             Divider()
-            HSplitView {
-                callsListColumn
-                    .frame(minWidth: 340, idealWidth: 400, maxWidth: 520)
-                callDetailColumn
-                    .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    sessionsSection
+                    historicalRunsSection
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 12)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Divider()
+            sidebarFooter
+        }
+        .background(Color(nsColor: .underPageBackgroundColor).opacity(0.6))
+    }
+
+    private var sidebarHeader: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "text.alignleft")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(.primary)
+            Text(L10n.text("records.sidebar.title", fallback: "Session Logs"))
+                .font(.system(size: 13, weight: .semibold))
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            Toggle(isOn: Binding(
+                get: { viewModel.autoRefreshEnabled },
+                set: { viewModel.setAutoRefresh($0) }
+            )) {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(viewModel.autoRefreshEnabled ? Color(red: 0.16, green: 0.72, blue: 0.44) : Color.secondary.opacity(0.4))
+                        .frame(width: 6, height: 6)
+                    Text(L10n.text("records.auto_refresh", fallback: "Live"))
+                        .font(.system(size: 11, weight: .medium))
+                }
+            }
+            .toggleStyle(.button)
+            .controlSize(.small)
+
+            Button {
+                viewModel.refreshActiveTab()
+            } label: {
+                if viewModel.callsLoading || viewModel.runsLoading {
+                    ProgressView()
+                        .controlSize(.small)
+                        .scaleEffect(0.7)
+                        .frame(width: 14, height: 14)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+            }
+            .buttonStyle(.borderless)
+            .help(L10n.text("common.refresh", fallback: "Refresh"))
+            .keyboardShortcut("r", modifiers: .command)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 11)
+    }
+
+    private var sessionsSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(L10n.text("records.sidebar.sessions", fallback: "Agent Sessions"))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundColor(.secondary)
+                Spacer()
+                if viewModel.stats.total_count > 0 {
+                    Text("\(viewModel.stats.total_count)")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(.secondary)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 2)
+
+            // All Activity combined stream
+            sidebarRow(
+                selected: viewModel.sidebarSelection == .allCalls,
+                action: { viewModel.selectSidebar(.allCalls) }
+            ) {
+                HStack(spacing: 8) {
+                    Image(systemName: "waveform.path")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(viewModel.sidebarSelection == .allCalls ? .accentColor : .secondary)
+                        .frame(width: 16)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(L10n.text("records.sidebar.all_timeline", fallback: "All Activity"))
+                                .font(.system(size: 12, weight: viewModel.sidebarSelection == .allCalls ? .semibold : .medium))
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            if (viewModel.stats.error_count + viewModel.stats.denied_count) > 0 {
+                                Circle()
+                                    .fill(RecordsViewModel.statusColor("error"))
+                                    .frame(width: 6, height: 6)
+                            }
+                            Text("\(viewModel.calls.count)")
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundColor(.secondary)
+                        }
+                        if let synced = viewModel.callsServerTime {
+                            Text(RecordsViewModel.shortTime(synced))
+                                .font(.system(size: 10))
+                                .foregroundColor(.secondary)
+                                .monospacedDigit()
+                        }
+                    }
+                }
+            }
+
+            ForEach(viewModel.sessions) { session in
+                let isSelected = viewModel.sidebarSelection == .session(session.id)
+                sidebarRow(
+                    selected: isSelected,
+                    action: { viewModel.selectSidebar(.session(session.id)) }
+                ) {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: session.callerClass == "remote_ai" ? "bubble.left.and.text.bubble.right" : "terminal")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(isSelected ? .accentColor : .secondary)
+                            .frame(width: 16)
+                            .padding(.top, 2)
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 5) {
+                                Text(session.title)
+                                    .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                                    .foregroundColor(.primary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                if session.errorCount > 0 {
+                                    Text("\(session.errorCount)")
+                                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                        .foregroundColor(RecordsViewModel.statusColor("error"))
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(Capsule().fill(RecordsViewModel.statusColor("error").opacity(0.14)))
+                                }
+                            }
+
+                            HStack(spacing: 5) {
+                                Text(RecordsViewModel.shortTimeRange(start: session.startedAt, end: session.endedAt))
+                                    .monospacedDigit()
+                                Text("·")
+                                Text(L10n.format("records.steps_count", fallback: "%d steps", session.calls.count))
+                                Spacer(minLength: 2)
+                                Text(RecordsViewModel.formatDuration(session.totalDurationMS))
+                                    .font(.system(size: 10, design: .monospaced))
+                            }
+                            .font(.system(size: 10))
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                        }
+                    }
+                }
+            }
         }
     }
 
-    private var kpiStrip: some View {
-        let stats = viewModel.stats
-        let issues = stats.error_count + stats.denied_count + stats.approval_count
-        let successPct: String = stats.total_count > 0
-            ? String(format: "%.0f%%", (Double(stats.ok_count) / Double(stats.total_count)) * 100.0)
-            : "—"
+    private var historicalRunsSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(L10n.text("records.tab.runs", fallback: "Agent Runs"))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundColor(.secondary)
+                Spacer()
+                Button {
+                    viewModel.refreshRuns(preserveSelection: true)
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(L10n.text("common.refresh", fallback: "Refresh"))
+            }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 2)
 
-        return HStack(spacing: 12) {
-            MetricCard(
-                title: L10n.text("records.kpi.total", fallback: "Total Calls"),
-                value: "\(stats.total_count)",
-                subtitle: L10n.format("records.kpi.distinct_tools", fallback: "%d tools", stats.distinct_tools.count),
-                symbol: "bolt.horizontal.fill",
-                accent: Color(red: 0.30, green: 0.35, blue: 0.80)
-            )
-            MetricCard(
-                title: L10n.text("records.kpi.success", fallback: "Success"),
-                value: "\(stats.ok_count)",
-                subtitle: successPct,
-                symbol: "checkmark.seal.fill",
-                accent: Color(red: 0.12, green: 0.68, blue: 0.38)
-            )
-            MetricCard(
-                title: L10n.text("records.kpi.issues", fallback: "Errors / Blocked"),
-                value: "\(issues)",
-                subtitle: L10n.format(
-                    "records.kpi.issues_breakdown",
-                    fallback: "%d err · %d denied · %d wait",
-                    stats.error_count, stats.denied_count, stats.approval_count
-                ),
-                symbol: "exclamationmark.triangle.fill",
-                accent: issues > 0 ? Color(red: 0.88, green: 0.36, blue: 0.16) : .secondary
-            )
-            MetricCard(
-                title: L10n.text("records.kpi.latency", fallback: "Avg Latency"),
-                value: RecordsViewModel.formatDuration(stats.avg_duration_ms),
-                subtitle: viewModel.callsServerTime.map { L10n.date($0) }
-                    ?? L10n.text("records.kpi.waiting", fallback: "Not synced"),
-                symbol: "gauge.medium",
-                accent: Color(red: 0.14, green: 0.52, blue: 0.88)
-            )
+            if viewModel.runs.isEmpty {
+                Text(L10n.text("history.empty", fallback: "No runs found"))
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary.opacity(0.8))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+            } else {
+                ForEach(viewModel.runs, id: \.run_id) { run in
+                    let isSelected = viewModel.sidebarSelection == .run(run.run_id)
+                    sidebarRow(
+                        selected: isSelected,
+                        action: { viewModel.selectSidebar(.run(run.run_id)) }
+                    ) {
+                        HStack(alignment: .top, spacing: 8) {
+                            Circle()
+                                .fill(RecordsViewModel.statusColor(run.status))
+                                .frame(width: 7, height: 7)
+                                .padding(.top, 4)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(run.model.isEmpty ? (run.provider.isEmpty ? run.run_id : run.provider) : "\(run.provider) · \(run.model)")
+                                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                                    .lineLimit(1)
+                                Text(L10n.date(run.created_at))
+                                    .font(.system(size: 10))
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                    }
+                }
+                if viewModel.runsHasMore {
+                    Button(L10n.text("inspector.runs.more", fallback: "Load More Runs")) {
+                        viewModel.loadMoreRuns()
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 11))
+                    .foregroundColor(.accentColor)
+                    .padding(.horizontal, 8)
+                    .padding(.top, 2)
+                }
+            }
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 12)
-        .padding(.bottom, 8)
     }
 
-    private var filterBar: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 10) {
+    private var sidebarFooter: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Button {
+                viewModel.openBrowseGrantsHandler?()
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "globe")
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
+                        .frame(width: 14)
+                    Text(L10n.text("inspector.browse.manage", fallback: "Manage Browse Grants…"))
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.secondary)
+                    Spacer()
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                viewModel.openClassicInspectorHandler?()
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
+                        .frame(width: 14)
+                    Text(L10n.text("records.runs.classic_controls", fallback: "Advanced Controls…"))
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.secondary)
+                    Spacer()
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
+    }
+
+    private func sidebarRow<Content: View>(
+        selected: Bool,
+        action: @escaping () -> Void,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        Button(action: action) {
+            content()
+                .padding(.horizontal, 8)
+                .padding(.vertical, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(selected ? Color.accentColor.opacity(0.14) : Color.clear)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Main Agent Session Transcript Pane
+
+private struct AgentTranscriptPane: View {
+    @ObservedObject var viewModel: RecordsViewModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            transcriptTopBar
+            Divider()
+            transcriptStream
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private var transcriptTopBar: some View {
+        let activeCalls = viewModel.visibleTranscriptCalls
+        let okCount = activeCalls.filter { $0.status == "ok" }.count
+        let issueCount = activeCalls.count - okCount
+        let avgMS = activeCalls.isEmpty ? 0 : activeCalls.reduce(0) { $0 + $1.duration_ms } / activeCalls.count
+        let headerTitle = viewModel.activeSession?.title
+            ?? L10n.text("records.sidebar.all_timeline", fallback: "All Activity")
+
+        return VStack(spacing: 8) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        Text(headerTitle)
+                            .font(.system(size: 14, weight: .semibold))
+                            .lineLimit(1)
+                        if let client = viewModel.activeSession?.clientName, !client.isEmpty {
+                            Text(client)
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundColor(.secondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                        .fill(Color.secondary.opacity(0.12))
+                                )
+                        }
+                    }
+
+                    // Quiet single-line telemetry summary (replaces 4 dashboard KPI cards)
+                    HStack(spacing: 6) {
+                        Text(L10n.format("records.steps_count", fallback: "%d steps", activeCalls.count))
+                            .monospacedDigit()
+                        Text("·")
+                        Text(L10n.format("records.summary.ok", fallback: "%d ok", okCount))
+                            .foregroundColor(RecordsViewModel.statusColor("ok"))
+                            .monospacedDigit()
+                        if issueCount > 0 {
+                            Text("·")
+                            Text(L10n.format("records.summary.issues", fallback: "%d issues", issueCount))
+                                .foregroundColor(RecordsViewModel.statusColor("error"))
+                                .monospacedDigit()
+                        }
+                        if !activeCalls.isEmpty {
+                            Text("·")
+                            Text(L10n.format("records.summary.avg", fallback: "avg %@", RecordsViewModel.formatDuration(avgMS)))
+                                .monospacedDigit()
+                        }
+                    }
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+                }
+
+                Spacer(minLength: 10)
+
+                // Compact search field
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
                         .foregroundColor(.secondary)
-                        .font(.system(size: 12))
+                        .font(.system(size: 11))
                     TextField(
-                        L10n.text("records.search.placeholder", fallback: "Search tool, path, command, args, or error…"),
+                        L10n.text("records.search.compact", fallback: "Filter log…"),
                         text: $viewModel.searchQuery
                     )
                     .textFieldStyle(.plain)
@@ -212,158 +413,224 @@ private struct ToolCallsTabView: View {
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundColor(.secondary)
-                                .font(.system(size: 12))
+                                .font(.system(size: 11))
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .frame(width: 210)
                 .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .fill(Color(nsColor: .textBackgroundColor))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .stroke(Color(nsColor: .separatorColor), lineWidth: 1)
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .stroke(Color(nsColor: .separatorColor).opacity(0.8), lineWidth: 0.8)
                         )
                 )
 
-                Picker(
-                    L10n.text("records.filter.tool", fallback: "Tool"),
-                    selection: $viewModel.selectedToolFilter
-                ) {
-                    Text(L10n.text("records.filter.all_tools", fallback: "All Tools")).tag("")
-                    ForEach(viewModel.stats.distinct_tools, id: \.self) { name in
-                        Text(name).tag(name)
+                // Status & Tool compact filter menu
+                Menu {
+                    Menu(L10n.text("records.filter.status", fallback: "Status")) {
+                        filterMenuItem(L10n.text("records.filter.all", fallback: "All"), active: viewModel.selectedStatusFilter.isEmpty) {
+                            viewModel.selectedStatusFilter = ""
+                            viewModel.refreshToolCalls(preserveSelection: false)
+                        }
+                        filterMenuItem(L10n.text("records.status.ok", fallback: "Success"), active: viewModel.selectedStatusFilter == "ok") {
+                            viewModel.selectedStatusFilter = "ok"
+                            viewModel.refreshToolCalls(preserveSelection: false)
+                        }
+                        filterMenuItem(L10n.text("records.status.error", fallback: "Error"), active: viewModel.selectedStatusFilter == "error") {
+                            viewModel.selectedStatusFilter = "error"
+                            viewModel.refreshToolCalls(preserveSelection: false)
+                        }
+                        filterMenuItem(L10n.text("records.status.denied", fallback: "Denied"), active: viewModel.selectedStatusFilter == "denied") {
+                            viewModel.selectedStatusFilter = "denied"
+                            viewModel.refreshToolCalls(preserveSelection: false)
+                        }
+                        filterMenuItem(L10n.text("records.status.approval", fallback: "Approval"), active: viewModel.selectedStatusFilter == "approval_required") {
+                            viewModel.selectedStatusFilter = "approval_required"
+                            viewModel.refreshToolCalls(preserveSelection: false)
+                        }
                     }
-                }
-                .labelsHidden()
-                .frame(width: 150)
-                .onChange(of: viewModel.selectedToolFilter) { _ in
-                    viewModel.refreshToolCalls(preserveSelection: false)
-                }
 
-                Picker(
-                    L10n.text("records.filter.caller", fallback: "Caller"),
-                    selection: $viewModel.selectedCallerFilter
-                ) {
-                    Text(L10n.text("records.filter.all_callers", fallback: "All Callers")).tag("")
-                    Text(L10n.text("records.caller.remote", fallback: "ChatGPT / Remote")).tag("remote_ai")
-                    Text(L10n.text("records.caller.local", fallback: "Local MCP")).tag("local_mcp")
-                }
-                .labelsHidden()
-                .frame(width: 145)
-                .onChange(of: viewModel.selectedCallerFilter) { _ in
-                    viewModel.refreshToolCalls(preserveSelection: false)
-                }
+                    if !viewModel.stats.distinct_tools.isEmpty {
+                        Menu(L10n.text("records.filter.tool", fallback: "Tool")) {
+                            filterMenuItem(L10n.text("records.filter.all_tools", fallback: "All Tools"), active: viewModel.selectedToolFilter.isEmpty) {
+                                viewModel.selectedToolFilter = ""
+                                viewModel.refreshToolCalls(preserveSelection: false)
+                            }
+                            ForEach(viewModel.stats.distinct_tools, id: \.self) { tool in
+                                filterMenuItem(tool, active: viewModel.selectedToolFilter == tool) {
+                                    viewModel.selectedToolFilter = tool
+                                    viewModel.refreshToolCalls(preserveSelection: false)
+                                }
+                            }
+                        }
+                    }
 
-                if viewModel.hasActiveCallFilters {
+                    Menu(L10n.text("records.filter.caller", fallback: "Caller")) {
+                        filterMenuItem(L10n.text("records.filter.all_callers", fallback: "All Callers"), active: viewModel.selectedCallerFilter.isEmpty) {
+                            viewModel.selectedCallerFilter = ""
+                            viewModel.refreshToolCalls(preserveSelection: false)
+                        }
+                        filterMenuItem(L10n.text("records.caller.remote", fallback: "ChatGPT / Remote"), active: viewModel.selectedCallerFilter == "remote_ai") {
+                            viewModel.selectedCallerFilter = "remote_ai"
+                            viewModel.refreshToolCalls(preserveSelection: false)
+                        }
+                        filterMenuItem(L10n.text("records.caller.local", fallback: "Local MCP"), active: viewModel.selectedCallerFilter == "local_mcp") {
+                            viewModel.selectedCallerFilter = "local_mcp"
+                            viewModel.refreshToolCalls(preserveSelection: false)
+                        }
+                    }
+
+                    if viewModel.hasActiveCallFilters {
+                        Divider()
+                        Button(L10n.text("records.filter.reset", fallback: "Reset")) {
+                            viewModel.resetCallFilters()
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: viewModel.hasActiveCallFilters ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                            .font(.system(size: 12))
+                        Text(L10n.text("records.filter.button", fallback: "Filter"))
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .foregroundColor(viewModel.hasActiveCallFilters ? .accentColor : .primary)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+
+                // Chronological order toggle
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        viewModel.chronologicalOrder.toggle()
+                    }
+                } label: {
+                    Image(systemName: viewModel.chronologicalOrder ? "arrow.down.to.line" : "arrow.up.to.line")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .help(
+                    viewModel.chronologicalOrder
+                        ? L10n.text("records.order.asc", fallback: "Chronological (oldest first)")
+                        : L10n.text("records.order.desc", fallback: "Newest first")
+                )
+
+                // Expand / Collapse all toggle
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        if viewModel.expandedCallIDs.isEmpty {
+                            viewModel.expandAllVisible()
+                        } else {
+                            viewModel.collapseAll()
+                        }
+                    }
+                } label: {
+                    Image(systemName: viewModel.expandedCallIDs.isEmpty ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .help(
+                    viewModel.expandedCallIDs.isEmpty
+                        ? L10n.text("records.expand_all", fallback: "Expand all steps")
+                        : L10n.text("records.collapse_all", fallback: "Collapse all steps")
+                )
+            }
+
+            // Active filter tags strip (only shown when a filter is active)
+            if viewModel.hasActiveCallFilters {
+                HStack(spacing: 6) {
+                    if !viewModel.selectedStatusFilter.isEmpty {
+                        activeFilterBadge(RecordsViewModel.statusLabel(viewModel.selectedStatusFilter)) {
+                            viewModel.selectedStatusFilter = ""
+                            viewModel.refreshToolCalls(preserveSelection: false)
+                        }
+                    }
+                    if !viewModel.selectedToolFilter.isEmpty {
+                        activeFilterBadge(viewModel.selectedToolFilter) {
+                            viewModel.selectedToolFilter = ""
+                            viewModel.refreshToolCalls(preserveSelection: false)
+                        }
+                    }
+                    if !viewModel.selectedCallerFilter.isEmpty {
+                        activeFilterBadge(RecordsViewModel.callerLabel(viewModel.selectedCallerFilter)) {
+                            viewModel.selectedCallerFilter = ""
+                            viewModel.refreshToolCalls(preserveSelection: false)
+                        }
+                    }
+                    Spacer()
                     Button(L10n.text("records.filter.reset", fallback: "Reset")) {
                         viewModel.resetCallFilters()
                     }
-                    .controlSize(.small)
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11))
+                    .foregroundColor(.accentColor)
                 }
             }
-
-            HStack(spacing: 6) {
-                statusFilterChip(
-                    label: L10n.text("records.filter.all", fallback: "All"),
-                    count: viewModel.stats.total_count,
-                    value: "",
-                    color: Color(red: 0.30, green: 0.35, blue: 0.80)
-                )
-                statusFilterChip(
-                    label: L10n.text("records.status.ok", fallback: "Success"),
-                    count: viewModel.stats.ok_count,
-                    value: "ok",
-                    color: RecordsViewModel.statusColor("ok")
-                )
-                statusFilterChip(
-                    label: L10n.text("records.status.error", fallback: "Error"),
-                    count: viewModel.stats.error_count,
-                    value: "error",
-                    color: RecordsViewModel.statusColor("error")
-                )
-                statusFilterChip(
-                    label: L10n.text("records.status.denied", fallback: "Denied"),
-                    count: viewModel.stats.denied_count,
-                    value: "denied",
-                    color: RecordsViewModel.statusColor("denied")
-                )
-                statusFilterChip(
-                    label: L10n.text("records.status.approval", fallback: "Approval"),
-                    count: viewModel.stats.approval_count,
-                    value: "approval_required",
-                    color: RecordsViewModel.statusColor("approval_required")
-                )
-                Spacer()
-                Text(L10n.format("records.showing_count", fallback: "Showing %d", viewModel.calls.count))
-                    .font(.system(size: 11))
-                    .foregroundColor(.secondary)
-                    .monospacedDigit()
-            }
         }
-        .padding(.horizontal, 18)
-        .padding(.bottom, 10)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.45))
     }
 
-    private func statusFilterChip(label: String, count: Int, value: String, color: Color) -> some View {
-        let active = viewModel.selectedStatusFilter == value
-        return Button {
-            viewModel.selectedStatusFilter = value
-            viewModel.refreshToolCalls(preserveSelection: false)
-        } label: {
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(active ? Color.white : color)
-                    .frame(width: 6, height: 6)
-                Text(label)
-                    .font(.system(size: 11, weight: active ? .semibold : .medium))
-                Text("\(count)")
-                    .font(.system(size: 10, weight: .semibold))
-                    .monospacedDigit()
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1)
-                    .background(
-                        Capsule()
-                            .fill(active ? Color.white.opacity(0.22) : Color.secondary.opacity(0.14))
-                    )
+    private func filterMenuItem(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            if active {
+                Label(title, systemImage: "checkmark")
+            } else {
+                Text(title)
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .foregroundColor(active ? .white : .primary)
-            .background(
-                Capsule()
-                    .fill(active ? color : Color(nsColor: .controlBackgroundColor))
-                    .overlay(
-                        Capsule()
-                            .stroke(active ? color : Color(nsColor: .separatorColor), lineWidth: 1)
-                    )
-            )
         }
-        .buttonStyle(.plain)
     }
 
-    private var callsListColumn: some View {
-        VStack(spacing: 0) {
+    private func activeFilterBadge(_ label: String, onRemove: @escaping () -> Void) -> some View {
+        HStack(spacing: 4) {
+            Text(label)
+                .font(.system(size: 10.5, weight: .medium))
+            Button(action: onRemove) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8.5, weight: .bold))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2.5)
+        .background(
+            Capsule()
+                .fill(Color.accentColor.opacity(0.14))
+        )
+        .foregroundColor(.accentColor)
+    }
+
+    private var transcriptStream: some View {
+        let turns = viewModel.visibleTurns
+        return Group {
             if let error = viewModel.callsError {
-                inlineErrorBanner(error)
-                    .padding(12)
-            }
-
-            if viewModel.calls.isEmpty && !viewModel.callsLoading {
+                VStack {
+                    inlineErrorBanner(error)
+                        .frame(maxWidth: 720)
+                        .padding(24)
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if turns.isEmpty && !viewModel.callsLoading {
                 VStack(spacing: 10) {
                     Spacer()
-                    Image(systemName: viewModel.hasActiveCallFilters ? "line.3.horizontal.decrease.circle" : "tray")
-                        .font(.system(size: 32, weight: .light))
-                        .foregroundColor(.secondary.opacity(0.7))
+                    Image(systemName: viewModel.hasActiveCallFilters ? "line.3.horizontal.decrease.circle" : "text.bubble")
+                        .font(.system(size: 30, weight: .light))
+                        .foregroundColor(.secondary.opacity(0.65))
                     Text(
                         viewModel.hasActiveCallFilters
                             ? L10n.text("records.empty.filtered", fallback: "No tool calls match the current filters")
                             : L10n.text("records.empty.calls", fallback: "No LLM tool calls recorded yet")
                     )
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(.primary.opacity(0.8))
                     if viewModel.hasActiveCallFilters {
                         Button(L10n.text("records.filter.reset", fallback: "Reset Filters")) {
                             viewModel.resetCallFilters()
@@ -371,79 +638,789 @@ private struct ToolCallsTabView: View {
                         .controlSize(.small)
                     } else {
                         Text(L10n.text("records.empty.calls.hint", fallback: "MCP tool calls from ChatGPT or local clients will appear here with parameters, output, and latency."))
-                            .font(.system(size: 11))
-                            .foregroundColor(.secondary.opacity(0.85))
+                            .font(.system(size: 11.5))
+                            .foregroundColor(.secondary)
                             .multilineTextAlignment(.center)
-                            .frame(maxWidth: 260)
+                            .frame(maxWidth: 340)
                     }
                     Spacer()
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 8) {
-                        ForEach(viewModel.calls) { item in
-                            ToolCallRowCard(
-                                item: item,
-                                isSelected: viewModel.selectedCallID == item.call_id
-                            )
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                viewModel.selectToolCall(item.call_id)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 22) {
+                            if viewModel.callsHasMore && viewModel.chronologicalOrder {
+                                loadOlderButton
                             }
-                        }
 
-                        if viewModel.callsHasMore {
-                            Button {
-                                viewModel.loadMoreToolCalls()
-                            } label: {
-                                HStack(spacing: 6) {
-                                    if viewModel.callsLoading {
-                                        ProgressView().controlSize(.small)
-                                    }
-                                    Text(L10n.text("records.load_more", fallback: "Load More"))
-                                        .font(.system(size: 12, weight: .medium))
-                                }
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 6)
+                            ForEach(turns) { turn in
+                                AgentTurnSection(turn: turn, viewModel: viewModel)
                             }
-                            .buttonStyle(.bordered)
-                            .disabled(viewModel.callsLoading)
-                            .padding(.top, 4)
+
+                            if viewModel.callsHasMore && !viewModel.chronologicalOrder {
+                                loadOlderButton
+                            }
+
+                            Color.clear
+                                .frame(height: 1)
+                                .id("transcript-bottom")
+                        }
+                        .frame(maxWidth: 920, alignment: .leading)
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 18)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                    }
+                    .onChange(of: viewModel.calls.first?.call_id) { _ in
+                        if viewModel.autoRefreshEnabled && viewModel.chronologicalOrder {
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                proxy.scrollTo("transcript-bottom", anchor: .bottom)
+                            }
                         }
                     }
-                    .padding(12)
                 }
             }
         }
-        .background(Color(nsColor: .underPageBackgroundColor).opacity(0.45))
     }
 
-    private var callDetailColumn: some View {
+    private var loadOlderButton: some View {
+        HStack {
+            Spacer()
+            Button {
+                viewModel.loadMoreToolCalls()
+            } label: {
+                HStack(spacing: 6) {
+                    if viewModel.callsLoading {
+                        ProgressView().controlSize(.small)
+                    }
+                    Text(L10n.text("records.load_more_history", fallback: "Load Earlier Activity"))
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(viewModel.callsLoading)
+            Spacer()
+        }
+    }
+}
+
+// MARK: - Agent Turn Section & Inline Tool Step Rows
+
+private struct AgentTurnSection: View {
+    let turn: AgentTurnGroup
+    @ObservedObject var viewModel: RecordsViewModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Turn author & timestamp header (like an Assistant message header)
+            HStack(spacing: 8) {
+                ZStack {
+                    Circle()
+                        .fill(Color.accentColor.opacity(0.14))
+                        .frame(width: 22, height: 22)
+                    Image(systemName: turn.callerClass == "remote_ai" ? "sparkles" : "terminal")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundColor(.accentColor)
+                }
+
+                Text(RecordsViewModel.callerLabel(turn.callerClass))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(.primary)
+
+                if let client = turn.clientName, !client.isEmpty {
+                    Text(client)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundColor(.secondary)
+                }
+
+                if let ws = turn.workspace, !ws.isEmpty, viewModel.activeSession == nil {
+                    Text(ws)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundColor(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(Color.secondary.opacity(0.10))
+                        )
+                }
+
+                Spacer(minLength: 8)
+
+                HStack(spacing: 6) {
+                    Text(L10n.format("records.steps_count", fallback: "%d steps", turn.calls.count))
+                    Text("·")
+                    Text(RecordsViewModel.formatDuration(turn.totalDurationMS))
+                        .font(.system(size: 10.5, design: .monospaced))
+                    Text("·")
+                    Text(L10n.date(turn.startedAt))
+                }
+                .font(.system(size: 10.5))
+                .foregroundColor(.secondary)
+                .monospacedDigit()
+            }
+            .padding(.bottom, 10)
+
+            // Vertical timeline steps connected by a hairline rail
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(turn.calls.enumerated()), id: \.element.call_id) { idx, item in
+                    AgentToolStepRow(
+                        item: item,
+                        isLastInTurn: idx == turn.calls.count - 1,
+                        isExpanded: viewModel.expandedCallIDs.contains(item.call_id),
+                        detail: viewModel.detailsByID[item.call_id],
+                        isLoadingDetail: viewModel.loadingDetailIDs.contains(item.call_id),
+                        detailError: viewModel.detailErrorsByID[item.call_id],
+                        onToggle: {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                viewModel.toggleCallExpanded(item.call_id)
+                            }
+                        },
+                        onRetryDetail: {
+                            viewModel.ensureDetailLoaded(item.call_id, force: true)
+                        }
+                    )
+                }
+            }
+            .padding(.leading, 10)
+        }
+    }
+}
+
+private struct AgentToolStepRow: View {
+    let item: RuntimeToolCallSummary
+    let isLastInTurn: Bool
+    let isExpanded: Bool
+    let detail: RuntimeToolCallDetail?
+    let isLoadingDetail: Bool
+    let detailError: String?
+    let onToggle: () -> Void
+    let onRetryDetail: () -> Void
+
+    @State private var isHovering = false
+    @State private var showArgsJSON = false
+    @State private var wrapLines = true
+    @State private var copiedKind: String?
+
+    var body: some View {
+        let statusColor = RecordsViewModel.statusColor(item.status)
+        let verb = ToolCategory.actionVerb(for: item.tool_name)
+        let targetText = displayTarget(for: item)
+
+        HStack(alignment: .top, spacing: 10) {
+            // Timeline node & rail
+            VStack(spacing: 0) {
+                statusGlyph(status: item.status, color: statusColor)
+                    .frame(width: 16, height: 16)
+                    .padding(.top, 7)
+
+                if !isLastInTurn || isExpanded {
+                    Rectangle()
+                        .fill(Color(nsColor: .separatorColor).opacity(0.45))
+                        .frame(width: 1)
+                        .frame(maxHeight: .infinity)
+                        .padding(.top, 2)
+                }
+            }
+            .frame(width: 16)
+
+            // Step row + optional expanded inline transcript drawer
+            VStack(alignment: .leading, spacing: 6) {
+                Button(action: onToggle) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 7) {
+                            Text(verb)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundColor(item.status == "ok" ? .primary : statusColor)
+                                .fixedSize()
+
+                            if !targetText.isEmpty {
+                                Text(targetText)
+                                    .font(.system(size: 12, design: item.tool_name == "bash" ? .monospaced : .default))
+                                    .foregroundColor(.primary.opacity(0.84))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+
+                            Spacer(minLength: 8)
+
+                            Text(item.tool_name)
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundColor(.secondary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                        .fill(Color.secondary.opacity(0.10))
+                                )
+
+                            Text(RecordsViewModel.formatDuration(item.duration_ms))
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundColor(RecordsViewModel.latencyColor(item.duration_ms))
+                                .monospacedDigit()
+                                .frame(minWidth: 42, alignment: .trailing)
+
+                            Text(RecordsViewModel.shortTime(item.at))
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundColor(.secondary.opacity(0.75))
+                                .monospacedDigit()
+
+                            Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundColor(.secondary.opacity(0.7))
+                                .frame(width: 11)
+                        }
+
+                        // Inline error preview even when collapsed so failures stand out immediately
+                        if !isExpanded && item.status != "ok", let preview = item.result_preview, !preview.isEmpty {
+                            Text(preview)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundColor(statusColor.opacity(0.92))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(
+                                isExpanded
+                                    ? Color(nsColor: .controlBackgroundColor).opacity(0.75)
+                                    : (isHovering ? Color(nsColor: .controlBackgroundColor).opacity(0.55) : Color.clear)
+                            )
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hovering in
+                    isHovering = hovering
+                }
+
+                if isExpanded {
+                    expandedDrawer
+                        .padding(.leading, 4)
+                        .padding(.bottom, 10)
+                        .transition(.opacity)
+                }
+            }
+            .padding(.bottom, isExpanded ? 4 : 3)
+        }
+    }
+
+    @ViewBuilder
+    private func statusGlyph(status: String, color: Color) -> some View {
+        switch status {
+        case "ok", "completed":
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 12))
+                .foregroundColor(color.opacity(0.85))
+        case "error", "failed":
+            Image(systemName: "xmark.circle.fill")
+                .font(.system(size: 12))
+                .foregroundColor(color)
+        case "denied", "cancelled":
+            Image(systemName: "slash.circle.fill")
+                .font(.system(size: 12))
+                .foregroundColor(color)
+        case "approval_required":
+            Image(systemName: "exclamationmark.circle.fill")
+                .font(.system(size: 12))
+                .foregroundColor(color)
+        default:
+            Circle()
+                .fill(color)
+                .frame(width: 7, height: 7)
+        }
+    }
+
+    private func displayTarget(for item: RuntimeToolCallSummary) -> String {
+        if let target = item.target_summary, !target.isEmpty {
+            return target
+        }
+        if let preview = item.args_preview, !preview.isEmpty, preview != "{}" {
+            return preview
+        }
+        return ""
+    }
+
+    @ViewBuilder
+    private var expandedDrawer: some View {
+        if isLoadingDetail && detail == nil {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(L10n.text("common.loading", fallback: "Loading…"))
+                    .font(.system(size: 11.5))
+                    .foregroundColor(.secondary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(drawerSurface)
+        } else if let err = detailError, detail == nil {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundColor(.red)
+                    .font(.system(size: 12))
+                Text(err)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(.primary)
+                Spacer()
+                Button(L10n.text("common.refresh", fallback: "Retry"), action: onRetryDetail)
+                    .controlSize(.mini)
+            }
+            .padding(10)
+            .background(drawerSurface)
+        } else if let detail {
+            let cmdInfo = RecordsViewModel.extractPrimaryCommand(from: detail.args_json)
+            let hasOutput = !detail.result_summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let showingArgs = showArgsJSON || !hasOutput
+
+            VStack(alignment: .leading, spacing: 0) {
+                // Terminal command header when applicable
+                if let command = cmdInfo.command, !command.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(alignment: .top, spacing: 6) {
+                            Text("$")
+                                .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                                .foregroundColor(.secondary)
+                            Text(command)
+                                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                                .foregroundColor(.primary)
+                                .textSelection(.enabled)
+                        }
+                        if let cwd = cmdInfo.cwd, !cwd.isEmpty {
+                            Text(cwd)
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundColor(.secondary.opacity(0.8))
+                                .padding(.leading, 14)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(nsColor: .controlBackgroundColor).opacity(0.6))
+
+                    Divider()
+                }
+
+                // Inline error callout for non-OK calls
+                if detail.status != "ok", let errMsg = detail.error_message, !errMsg.isEmpty {
+                    let sColor = RecordsViewModel.statusColor(detail.status)
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "exclamationmark.octagon.fill")
+                            .font(.system(size: 12))
+                            .foregroundColor(sColor)
+                            .padding(.top, 1)
+                        VStack(alignment: .leading, spacing: 2) {
+                            if let cat = detail.error_category, !cat.isEmpty {
+                                Text(cat)
+                                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                    .foregroundColor(sColor)
+                            }
+                            Text(errMsg)
+                                .font(.system(size: 11.5))
+                                .foregroundColor(.primary)
+                                .textSelection(.enabled)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(sColor.opacity(0.08))
+
+                    Divider()
+                }
+
+                // Slim control strip inside drawer: Output vs Args JSON + Wrap + Copy
+                HStack(spacing: 8) {
+                    if hasOutput {
+                        drawerTabButton(
+                            title: L10n.text("records.drawer.output", fallback: "Output"),
+                            badge: detail.result_truncated ? L10n.text("records.truncated_badge", fallback: "Truncated") : nil,
+                            active: !showingArgs
+                        ) {
+                            showArgsJSON = false
+                        }
+                    }
+
+                    drawerTabButton(
+                        title: L10n.text("records.drawer.input", fallback: "Arguments"),
+                        badge: detail.args_truncated ? L10n.text("records.truncated_badge", fallback: "Truncated") : nil,
+                        active: showingArgs
+                    ) {
+                        showArgsJSON = true
+                    }
+
+                    Spacer()
+
+                    let activePayload = showingArgs
+                        ? (detail.args_json.isEmpty ? "{}" : detail.args_json)
+                        : detail.result_summary
+
+                    Text("\(activePayload.utf8.count) B")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(.secondary)
+
+                    Button {
+                        wrapLines.toggle()
+                    } label: {
+                        Image(systemName: wrapLines ? "text.alignleft" : "arrow.left.and.right.text.vertical")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .help(L10n.text("records.toggle_wrap", fallback: "Toggle line wrap"))
+
+                    Button {
+                        RecordsViewModel.copyToPasteboard(activePayload)
+                        copiedKind = "active"
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { copiedKind = nil }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: copiedKind == "active" ? "checkmark" : "doc.on.doc")
+                                .font(.system(size: 10))
+                            Text(
+                                copiedKind == "active"
+                                    ? L10n.text("records.copied", fallback: "Copied")
+                                    : L10n.text("records.copy", fallback: "Copy")
+                            )
+                            .font(.system(size: 10.5, weight: .medium))
+                        }
+                        .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Color(nsColor: .controlBackgroundColor).opacity(0.35))
+
+                Divider()
+
+                // Code / Diff / JSON content block
+                let contentText = showingArgs
+                    ? (detail.args_json.isEmpty ? "{}" : detail.args_json)
+                    : detail.result_summary
+
+                TranscriptCodeBlock(
+                    text: contentText,
+                    wrapLines: wrapLines,
+                    highlightDiffAndStatus: !showingArgs
+                )
+
+                Divider()
+
+                // Quiet single-line metadata footer
+                HStack(spacing: 8) {
+                    Text(detail.call_id)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(.secondary)
+                        .textSelection(.enabled)
+                    Text("·")
+                        .foregroundColor(.secondary.opacity(0.6))
+                    Text(L10n.date(detail.at))
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondary)
+                    if let client = detail.client_name, !client.isEmpty {
+                        Text("·")
+                            .foregroundColor(.secondary.opacity(0.6))
+                        Text(client)
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    Button {
+                        let full = """
+                        Tool: \(detail.tool_name)
+                        Call ID: \(detail.call_id)
+                        Status: \(detail.status) (\(RecordsViewModel.formatDuration(detail.duration_ms)))
+                        Time: \(detail.at)
+                        Caller: \(detail.caller_class) \(detail.client_name ?? "")
+
+                        --- Arguments ---
+                        \(detail.args_json)
+
+                        --- Output ---
+                        \(detail.result_summary)
+                        """
+                        RecordsViewModel.copyToPasteboard(full)
+                        copiedKind = "full"
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { copiedKind = nil }
+                    } label: {
+                        Text(
+                            copiedKind == "full"
+                                ? L10n.text("records.copied", fallback: "Copied")
+                                : L10n.text("records.copy_all", fallback: "Copy Record")
+                        )
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(Color(nsColor: .controlBackgroundColor).opacity(0.25))
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(drawerSurface)
+        }
+    }
+
+    private func drawerTabButton(title: String, badge: String?, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Text(title)
+                    .font(.system(size: 11, weight: active ? .semibold : .regular))
+                    .foregroundColor(active ? .primary : .secondary)
+                if let badge {
+                    Text(badge)
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundColor(.orange)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(active ? Color.secondary.opacity(0.16) : Color.clear)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var drawerSurface: some View {
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(Color(nsColor: .textBackgroundColor))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.8)
+            )
+    }
+}
+
+// MARK: - Syntax-Tinted Transcript Output Block
+
+private struct TranscriptCodeBlock: View {
+    let text: String
+    let wrapLines: Bool
+    let highlightDiffAndStatus: Bool
+
+    var body: some View {
+        let lines = text.components(separatedBy: "\n")
+        // Use fast single-Text path for very long outputs (>250 lines) to stay smooth.
+        let useLineTint = highlightDiffAndStatus && lines.count <= 250 && hasHighlightableLines(lines)
+
         Group {
-            if viewModel.callDetailLoading && viewModel.selectedCallDetail == nil {
-                VStack(spacing: 10) {
+            if useLineTint {
+                ScrollView(wrapLines ? .vertical : [.vertical, .horizontal], showsIndicators: true) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                            tintedLineView(line)
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: wrapLines ? .infinity : nil, alignment: .leading)
+                }
+                .frame(maxHeight: 380)
+            } else if wrapLines {
+                ScrollView(.vertical, showsIndicators: true) {
+                    Text(text)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundColor(.primary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                        .padding(10)
+                }
+                .frame(maxHeight: 380)
+            } else {
+                ScrollView([.vertical, .horizontal], showsIndicators: true) {
+                    Text(text)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundColor(.primary)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .textSelection(.enabled)
+                        .padding(10)
+                }
+                .frame(maxHeight: 380)
+            }
+        }
+    }
+
+    private func hasHighlightableLines(_ lines: [String]) -> Bool {
+        for line in lines {
+            if line.hasPrefix("+") || line.hasPrefix("-") || line.hasPrefix("@@") || line.hasPrefix("## ")
+                || line.hasPrefix("[PASS]") || line.hasPrefix("[FAIL") || line.hasPrefix("ERROR:") {
+                return true
+            }
+        }
+        return false
+    }
+
+    @ViewBuilder
+    private func tintedLineView(_ line: String) -> some View {
+        let (fg, bg, weight) = lineStyle(line)
+        Text(line.isEmpty ? " " : line)
+            .font(.system(size: 11.5, weight: weight, design: .monospaced))
+            .foregroundColor(fg)
+            .frame(maxWidth: wrapLines ? .infinity : nil, alignment: .leading)
+            .fixedSize(horizontal: !wrapLines, vertical: false)
+            .padding(.horizontal, bg == .clear ? 0 : 4)
+            .background(bg)
+            .textSelection(.enabled)
+    }
+
+    private func lineStyle(_ line: String) -> (Color, Color, Font.Weight) {
+        if line.hasPrefix("[PASS]") {
+            return (Color(red: 0.16, green: 0.72, blue: 0.44), Color(red: 0.16, green: 0.72, blue: 0.44).opacity(0.08), .medium)
+        }
+        if line.hasPrefix("[FAIL") || line.hasPrefix("[TIMEOUT]") || line.hasPrefix("ERROR:") {
+            return (Color(red: 0.90, green: 0.30, blue: 0.28), Color(red: 0.90, green: 0.30, blue: 0.28).opacity(0.10), .medium)
+        }
+        if line.hasPrefix("@@") {
+            return (Color.accentColor, Color.accentColor.opacity(0.07), .medium)
+        }
+        if line.hasPrefix("## ") {
+            return (.primary, Color.clear, .semibold)
+        }
+        if line.hasPrefix("+") && !line.hasPrefix("+++") {
+            return (Color(red: 0.16, green: 0.72, blue: 0.44), Color(red: 0.16, green: 0.72, blue: 0.44).opacity(0.09), .regular)
+        }
+        if line.hasPrefix("-") && !line.hasPrefix("---") {
+            return (Color(red: 0.90, green: 0.30, blue: 0.28), Color(red: 0.90, green: 0.30, blue: 0.28).opacity(0.09), .regular)
+        }
+        return (.primary, .clear, .regular)
+    }
+}
+
+// MARK: - Historical Agent Run Transcript View
+
+private struct HistoricalRunTranscriptPane: View {
+    @ObservedObject var viewModel: RecordsViewModel
+    @State private var showEvents = false
+    @State private var showArtifacts = false
+
+    var body: some View {
+        Group {
+            if viewModel.runDetailLoading && viewModel.selectedRunDetail == nil {
+                VStack(spacing: 8) {
                     ProgressView()
                     Text(L10n.text("common.loading", fallback: "Loading…"))
                         .font(.system(size: 12))
                         .foregroundColor(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let error = viewModel.callDetailError {
-                VStack(spacing: 10) {
-                    inlineErrorBanner(error)
-                        .frame(maxWidth: 460)
+            } else if let error = viewModel.runDetailError {
+                inlineErrorBanner(error)
+                    .frame(maxWidth: 680)
+                    .padding(24)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            } else if let page = viewModel.selectedRunDetail {
+                VStack(spacing: 0) {
+                    // Slim run header
+                    HStack(spacing: 10) {
+                        Circle()
+                            .fill(RecordsViewModel.statusColor(page.run.status))
+                            .frame(width: 8, height: 8)
+                        Text(page.run.model.isEmpty ? page.run.provider : "\(page.run.provider) · \(page.run.model)")
+                            .font(.system(size: 13.5, weight: .semibold))
+                        Text(RecordsViewModel.statusLabel(page.run.status))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(RecordsViewModel.statusColor(page.run.status))
+                        Spacer()
+                        Text("\(page.run.run_id) · \(L10n.date(page.run.created_at))")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundColor(.secondary)
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 12)
+                    .background(Color(nsColor: .controlBackgroundColor).opacity(0.45))
+
+                    Divider()
+
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 18) {
+                            // User Request block
+                            transcriptMessageBlock(
+                                roleIcon: "person.fill",
+                                roleTitle: L10n.text("records.runs.task", fallback: "Request / Task"),
+                                accent: .secondary,
+                                content: (page.run.task?.isEmpty == false) ? page.run.task! : "—"
+                            )
+
+                            // Assistant Final Output block
+                            transcriptMessageBlock(
+                                roleIcon: "sparkles",
+                                roleTitle: L10n.text("records.runs.output", fallback: "Final Output"),
+                                accent: .accentColor,
+                                content: (page.run.output?.isEmpty == false) ? page.run.output! : L10n.text("records.empty.output", fallback: "(empty output)")
+                            )
+
+                            // Collapsible Events log
+                            DisclosureGroup(
+                                isExpanded: $showEvents,
+                                content: {
+                                    let eventsText = page.events.isEmpty
+                                        ? L10n.text("records.runs.no_events", fallback: "No events recorded.")
+                                        : page.events.map { "#\($0.seq) [\($0.kind)] \(L10n.date($0.at))\n\($0.payload)" }.joined(separator: "\n\n")
+                                    TranscriptCodeBlock(text: eventsText, wrapLines: true, highlightDiffAndStatus: false)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .fill(Color(nsColor: .textBackgroundColor))
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                        .stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 0.8)
+                                                )
+                                        )
+                                        .padding(.top, 6)
+                                },
+                                label: {
+                                    Text(L10n.format("records.runs.events_tab", fallback: "Events (%d)", page.events.count))
+                                        .font(.system(size: 12, weight: .semibold))
+                                }
+                            )
+
+                            // Collapsible Artifacts log
+                            DisclosureGroup(
+                                isExpanded: $showArtifacts,
+                                content: {
+                                    let artifactsText = page.artifacts.isEmpty
+                                        ? L10n.text("records.runs.no_artifacts", fallback: "No artifacts recorded.")
+                                        : page.artifacts.map { "\($0.artifact_id) · \($0.kind) · \($0.size_bytes) B · \($0.digest)" }.joined(separator: "\n")
+                                    TranscriptCodeBlock(text: artifactsText, wrapLines: true, highlightDiffAndStatus: false)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .fill(Color(nsColor: .textBackgroundColor))
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                        .stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 0.8)
+                                                )
+                                        )
+                                        .padding(.top, 6)
+                                },
+                                label: {
+                                    Text(L10n.format("records.runs.artifacts_tab", fallback: "Artifacts (%d)", page.artifacts.count))
+                                        .font(.system(size: 12, weight: .semibold))
+                                }
+                            )
+                        }
+                        .frame(maxWidth: 920, alignment: .leading)
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 18)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                    }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let detail = viewModel.selectedCallDetail {
-                ToolCallDetailPane(detail: detail)
             } else {
-                VStack(spacing: 10) {
-                    Image(systemName: "doc.text.magnifyingglass")
-                        .font(.system(size: 34, weight: .light))
+                VStack(spacing: 8) {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.system(size: 28, weight: .light))
                         .foregroundColor(.secondary.opacity(0.65))
-                    Text(L10n.text("records.select.call", fallback: "Select a tool call to inspect parameters and output"))
-                        .font(.system(size: 13))
+                    Text(L10n.text("history.select", fallback: "Select a run to view details."))
+                        .font(.system(size: 12.5))
                         .foregroundColor(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -451,759 +1428,37 @@ private struct ToolCallsTabView: View {
         }
         .background(Color(nsColor: .windowBackgroundColor))
     }
-}
 
-private struct ToolCallRowCard: View {
-    let item: RuntimeToolCallSummary
-    let isSelected: Bool
-
-    var body: some View {
-        let cat = ToolCategory.classify(item.tool_name)
-        let statusColor = RecordsViewModel.statusColor(item.status)
-
-        HStack(spacing: 0) {
-            RoundedRectangle(cornerRadius: 2)
-                .fill(isSelected ? cat.tintColor : Color.clear)
-                .frame(width: 3)
-                .padding(.vertical, 6)
-
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 7) {
-                    Image(systemName: cat.symbolName)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(cat.tintColor)
+    private func transcriptMessageBlock(roleIcon: String, roleTitle: String, accent: Color, content: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                ZStack {
+                    Circle()
+                        .fill(accent.opacity(0.14))
                         .frame(width: 22, height: 22)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(cat.tintColor.opacity(0.14))
-                        )
-
-                    Text(item.tool_name)
-                        .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                        .foregroundColor(.primary)
-                        .lineLimit(1)
-
-                    Spacer(minLength: 4)
-
-                    StatusPill(
-                        label: RecordsViewModel.statusLabel(item.status),
-                        color: statusColor
-                    )
+                    Image(systemName: roleIcon)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundColor(accent)
                 }
-
-                if let target = item.target_summary, !target.isEmpty {
-                    Text(target)
-                        .font(.system(size: 11.5))
-                        .foregroundColor(.primary.opacity(0.86))
-                        .lineLimit(2)
-                } else if let preview = item.args_preview, !preview.isEmpty, preview != "{}" {
-                    Text(preview)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                }
-
-                HStack(spacing: 6) {
-                    Text(RecordsViewModel.callerLabel(item.caller_class))
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundColor(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.secondary.opacity(0.11)))
-
-                    if let client = item.client_name, !client.isEmpty {
-                        Text(client)
-                            .font(.system(size: 10))
-                            .foregroundColor(.secondary)
-                            .lineLimit(1)
-                    }
-
-                    Spacer(minLength: 4)
-
-                    Text(L10n.date(item.at))
-                        .font(.system(size: 10))
-                        .foregroundColor(.secondary)
-                        .monospacedDigit()
-
-                    Text(RecordsViewModel.formatDuration(item.duration_ms))
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .foregroundColor(RecordsViewModel.latencyColor(item.duration_ms))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(
-                            Capsule()
-                                .fill(RecordsViewModel.latencyColor(item.duration_ms).opacity(0.12))
-                        )
-                }
+                Text(roleTitle)
+                    .font(.system(size: 12.5, weight: .semibold))
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 9)
-        }
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isSelected ? cat.tintColor.opacity(0.10) : Color(nsColor: .controlBackgroundColor))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(
-                            isSelected ? cat.tintColor.opacity(0.55) : Color(nsColor: .separatorColor).opacity(0.6),
-                            lineWidth: isSelected ? 1.2 : 0.8
-                        )
-                )
-        )
-    }
-}
 
-private struct ToolCallDetailPane: View {
-    let detail: RuntimeToolCallDetail
-    @State private var copiedFull = false
-
-    var body: some View {
-        let cat = ToolCategory.classify(detail.tool_name)
-        let statusColor = RecordsViewModel.statusColor(detail.status)
-
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                // Header card
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(alignment: .center, spacing: 12) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(cat.tintColor.opacity(0.15))
-                                .frame(width: 40, height: 40)
-                            Image(systemName: cat.symbolName)
-                                .font(.system(size: 18, weight: .semibold))
-                                .foregroundColor(cat.tintColor)
-                        }
-
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 8) {
-                                Text(detail.tool_name)
-                                    .font(.system(size: 16, weight: .bold, design: .monospaced))
-                                    .textSelection(.enabled)
-                                StatusPill(
-                                    label: RecordsViewModel.statusLabel(detail.status),
-                                    color: statusColor
-                                )
-                                Text(cat.localizedLabel)
-                                    .font(.system(size: 10.5, weight: .medium))
-                                    .foregroundColor(cat.tintColor)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .background(Capsule().fill(cat.tintColor.opacity(0.12)))
-                            }
-                            if let target = detail.target_summary, !target.isEmpty {
-                                Text(target)
-                                    .font(.system(size: 12))
-                                    .foregroundColor(.secondary)
-                                    .textSelection(.enabled)
-                            }
-                        }
-
-                        Spacer()
-
-                        Button {
-                            let summary = """
-                            Tool: \(detail.tool_name)
-                            Call ID: \(detail.call_id)
-                            Status: \(detail.status) (\(RecordsViewModel.formatDuration(detail.duration_ms)))
-                            Time: \(detail.at)
-                            Caller: \(detail.caller_class) \(detail.client_name ?? "")
-
-                            --- Arguments ---
-                            \(detail.args_json)
-
-                            --- Result ---
-                            \(detail.result_summary)
-                            """
-                            RecordsViewModel.copyToPasteboard(summary)
-                            copiedFull = true
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copiedFull = false }
-                        } label: {
-                            Label(
-                                copiedFull
-                                    ? L10n.text("records.copied", fallback: "Copied")
-                                    : L10n.text("records.copy_all", fallback: "Copy Record"),
-                                systemImage: copiedFull ? "checkmark" : "doc.on.doc"
-                            )
-                            .font(.system(size: 11.5, weight: .medium))
-                        }
-                        .controlSize(.small)
-                    }
-
-                    Divider()
-
-                    LazyVGrid(
-                        columns: [
-                            GridItem(.flexible(), alignment: .leading),
-                            GridItem(.flexible(), alignment: .leading),
-                            GridItem(.flexible(), alignment: .leading)
-                        ],
-                        spacing: 10
-                    ) {
-                        MetadataField(
-                            label: L10n.text("records.meta.call_id", fallback: "Call ID"),
-                            value: detail.call_id,
-                            monospaced: true
-                        )
-                        MetadataField(
-                            label: L10n.text("records.meta.time", fallback: "Timestamp"),
-                            value: L10n.date(detail.at)
-                        )
-                        MetadataField(
-                            label: L10n.text("records.meta.latency", fallback: "Latency"),
-                            value: RecordsViewModel.formatDuration(detail.duration_ms),
-                            monospaced: true
-                        )
-                        MetadataField(
-                            label: L10n.text("records.meta.caller", fallback: "Caller"),
-                            value: RecordsViewModel.callerLabel(detail.caller_class)
-                        )
-                        MetadataField(
-                            label: L10n.text("records.meta.client", fallback: "Client"),
-                            value: (detail.client_name?.isEmpty == false) ? detail.client_name! : "—"
-                        )
-                        MetadataField(
-                            label: L10n.text("records.meta.error_category", fallback: "Category"),
-                            value: (detail.error_category?.isEmpty == false) ? detail.error_category! : "—",
-                            monospaced: true
-                        )
-                    }
-                }
-                .padding(16)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color(nsColor: .controlBackgroundColor))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .stroke(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 1)
-                        )
-                )
-
-                // Error callout if applicable
-                if detail.status != "ok", let errMsg = detail.error_message, !errMsg.isEmpty {
-                    HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: "exclamationmark.octagon.fill")
-                            .foregroundColor(statusColor)
-                            .font(.system(size: 15))
-                            .padding(.top, 1)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(detail.error_category?.isEmpty == false ? detail.error_category! : RecordsViewModel.statusLabel(detail.status))
-                                .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                                .foregroundColor(statusColor)
-                            Text(errMsg)
-                                .font(.system(size: 12))
-                                .foregroundColor(.primary)
-                                .textSelection(.enabled)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(12)
-                    .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(statusColor.opacity(0.10))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .stroke(statusColor.opacity(0.35), lineWidth: 1)
-                            )
-                    )
-                }
-
-                CodeSectionCard(
-                    title: L10n.text("records.section.args", fallback: "Request Arguments (JSON)"),
-                    symbol: "arrow.up.circle",
-                    content: detail.args_json.isEmpty ? "{}" : detail.args_json,
-                    truncated: detail.args_truncated,
-                    accent: Color(red: 0.25, green: 0.45, blue: 0.88)
-                )
-
-                CodeSectionCard(
-                    title: L10n.text("records.section.result", fallback: "Tool Result / Output"),
-                    symbol: "arrow.down.circle",
-                    content: detail.result_summary.isEmpty
-                        ? L10n.text("records.empty.output", fallback: "(empty output)")
-                        : detail.result_summary,
-                    truncated: detail.result_truncated,
-                    accent: Color(red: 0.12, green: 0.62, blue: 0.45)
-                )
-            }
-            .padding(16)
-        }
-    }
-}
-
-// MARK: - Historical Runs Tab
-
-private struct HistoricalRunsTabView: View {
-    @ObservedObject var viewModel: RecordsViewModel
-    @State private var runSubTab: Int = 0
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                HStack(spacing: 6) {
-                    Image(systemName: "line.3.horizontal.decrease")
-                        .foregroundColor(.secondary)
-                        .font(.system(size: 12))
-                    TextField(
-                        L10n.text("inspector.session.placeholder", fallback: "Optional exact Session ID (empty = all runs)"),
-                        text: $viewModel.runSessionFilter
-                    )
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12))
-                    .onSubmit {
-                        viewModel.refreshRuns(preserveSelection: false)
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+            Text(content)
+                .font(.system(size: 12.5))
+                .foregroundColor(.primary)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
                 .background(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(Color(nsColor: .textBackgroundColor))
                         .overlay(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .stroke(Color(nsColor: .separatorColor), lineWidth: 1)
+                                .stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 0.8)
                         )
                 )
-                .frame(maxWidth: 340)
-
-                Button(L10n.text("inspector.session.apply", fallback: "Apply Session")) {
-                    viewModel.refreshRuns(preserveSelection: false)
-                }
-                .controlSize(.regular)
-
-                Spacer()
-
-                Button {
-                    viewModel.openBrowseGrantsHandler?()
-                } label: {
-                    Label(
-                        L10n.text("inspector.browse.manage", fallback: "Manage Browse Grants…"),
-                        systemImage: "globe.badge.chevron.backward"
-                    )
-                }
-                .controlSize(.regular)
-
-                Button {
-                    viewModel.openClassicInspectorHandler?()
-                } label: {
-                    Label(
-                        L10n.text("records.runs.classic_controls", fallback: "Advanced Controls…"),
-                        systemImage: "slider.horizontal.3"
-                    )
-                }
-                .controlSize(.regular)
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 10)
-
-            Divider()
-
-            HSplitView {
-                runsListColumn
-                    .frame(minWidth: 320, idealWidth: 380, maxWidth: 480)
-                runDetailColumn
-                    .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-    }
-
-    private var runsListColumn: some View {
-        VStack(spacing: 0) {
-            if let error = viewModel.runsError {
-                inlineErrorBanner(error).padding(12)
-            }
-            if viewModel.runs.isEmpty && !viewModel.runsLoading {
-                VStack(spacing: 10) {
-                    Spacer()
-                    Image(systemName: "clock.arrow.circlepath")
-                        .font(.system(size: 32, weight: .light))
-                        .foregroundColor(.secondary.opacity(0.7))
-                    Text(L10n.text("history.empty", fallback: "No runs found"))
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(.secondary)
-                    Spacer()
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 8) {
-                        ForEach(viewModel.runs, id: \.run_id) { run in
-                            let selected = viewModel.selectedRunID == run.run_id
-                            let statusColor = RecordsViewModel.statusColor(run.status)
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    Text(run.provider.isEmpty ? "agent" : run.provider)
-                                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                        .foregroundColor(Color(red: 0.30, green: 0.35, blue: 0.80))
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Capsule().fill(Color(red: 0.30, green: 0.35, blue: 0.80).opacity(0.12)))
-                                    if !run.model.isEmpty {
-                                        Text(run.model)
-                                            .font(.system(size: 11.5, weight: .medium))
-                                            .lineLimit(1)
-                                    }
-                                    Spacer()
-                                    StatusPill(label: RecordsViewModel.statusLabel(run.status), color: statusColor)
-                                }
-                                Text(run.run_id)
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundColor(.secondary)
-                                    .lineLimit(1)
-                                HStack {
-                                    Text(run.session_id)
-                                        .font(.system(size: 10, design: .monospaced))
-                                        .foregroundColor(.secondary.opacity(0.85))
-                                        .lineLimit(1)
-                                    Spacer()
-                                    Text(L10n.date(run.created_at))
-                                        .font(.system(size: 10))
-                                        .foregroundColor(.secondary)
-                                        .monospacedDigit()
-                                }
-                            }
-                            .padding(11)
-                            .background(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(selected ? Color.accentColor.opacity(0.11) : Color(nsColor: .controlBackgroundColor))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .stroke(selected ? Color.accentColor.opacity(0.6) : Color(nsColor: .separatorColor).opacity(0.6), lineWidth: selected ? 1.2 : 0.8)
-                                    )
-                            )
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                viewModel.selectRun(run.run_id)
-                            }
-                        }
-
-                        if viewModel.runsHasMore {
-                            Button(L10n.text("inspector.runs.more", fallback: "Load More Runs")) {
-                                viewModel.loadMoreRuns()
-                            }
-                            .buttonStyle(.bordered)
-                            .disabled(viewModel.runsLoading)
-                        }
-                    }
-                    .padding(12)
-                }
-            }
-        }
-        .background(Color(nsColor: .underPageBackgroundColor).opacity(0.45))
-    }
-
-    private var runDetailColumn: some View {
-        Group {
-            if viewModel.runDetailLoading && viewModel.selectedRunDetail == nil {
-                ProgressView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let error = viewModel.runDetailError {
-                inlineErrorBanner(error).padding(20)
-            } else if let page = viewModel.selectedRunDetail {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack {
-                                Text(page.run.run_id)
-                                    .font(.system(size: 15, weight: .bold, design: .monospaced))
-                                    .textSelection(.enabled)
-                                StatusPill(
-                                    label: RecordsViewModel.statusLabel(page.run.status),
-                                    color: RecordsViewModel.statusColor(page.run.status)
-                                )
-                                Spacer()
-                            }
-                            LazyVGrid(
-                                columns: [
-                                    GridItem(.flexible(), alignment: .leading),
-                                    GridItem(.flexible(), alignment: .leading),
-                                    GridItem(.flexible(), alignment: .leading)
-                                ],
-                                spacing: 10
-                            ) {
-                                MetadataField(label: "Provider", value: page.run.provider)
-                                MetadataField(label: "Model", value: page.run.model)
-                                MetadataField(label: "Autonomy", value: page.run.autonomy)
-                                MetadataField(label: "Session", value: page.run.session_id, monospaced: true)
-                                MetadataField(label: "Project", value: page.run.project_id, monospaced: true)
-                                MetadataField(label: "Created", value: L10n.date(page.run.created_at))
-                            }
-                        }
-                        .padding(16)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(Color(nsColor: .controlBackgroundColor))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .stroke(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 1)
-                                )
-                        )
-
-                        Picker("", selection: $runSubTab) {
-                            Text(L10n.text("inspector.tab.conversation", fallback: "Summary")).tag(0)
-                            Text(L10n.format("records.runs.events_tab", fallback: "Events (%d)", page.events.count)).tag(1)
-                            Text(L10n.format("records.runs.artifacts_tab", fallback: "Artifacts (%d)", page.artifacts.count)).tag(2)
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(maxWidth: 420)
-
-                        if runSubTab == 0 {
-                            CodeSectionCard(
-                                title: L10n.text("records.runs.task", fallback: "Request / Task"),
-                                symbol: "text.bubble",
-                                content: page.run.task ?? "",
-                                truncated: page.run.task_truncated == true,
-                                accent: Color(red: 0.25, green: 0.45, blue: 0.88)
-                            )
-                            CodeSectionCard(
-                                title: L10n.text("records.runs.output", fallback: "Final Output"),
-                                symbol: "doc.plaintext",
-                                content: (page.run.output?.isEmpty == false) ? page.run.output! : "(no output persisted)",
-                                truncated: page.run.output_truncated == true,
-                                accent: Color(red: 0.12, green: 0.62, blue: 0.45)
-                            )
-                        } else if runSubTab == 1 {
-                            let eventsText = page.events.isEmpty
-                                ? L10n.text("records.runs.no_events", fallback: "No events recorded.")
-                                : page.events.map { "#\($0.seq) [\($0.kind)] \(L10n.date($0.at))\n\($0.payload)" }.joined(separator: "\n\n")
-                            CodeSectionCard(
-                                title: L10n.text("inspector.tab.activity", fallback: "Activity"),
-                                symbol: "list.bullet.rectangle",
-                                content: eventsText,
-                                truncated: page.has_more,
-                                accent: Color(red: 0.56, green: 0.34, blue: 0.88)
-                            )
-                        } else {
-                            let artifactsText = page.artifacts.isEmpty
-                                ? L10n.text("records.runs.no_artifacts", fallback: "No artifacts recorded.")
-                                : page.artifacts.map { "\($0.artifact_id) · \($0.kind) · \($0.size_bytes) B · \($0.digest)" }.joined(separator: "\n")
-                            CodeSectionCard(
-                                title: L10n.text("inspector.tab.artifacts", fallback: "Artifacts"),
-                                symbol: "shippingbox",
-                                content: artifactsText,
-                                truncated: page.artifacts_truncated,
-                                accent: Color(red: 0.85, green: 0.48, blue: 0.12)
-                            )
-                        }
-                    }
-                    .padding(16)
-                }
-            } else {
-                VStack(spacing: 10) {
-                    Image(systemName: "clock.arrow.circlepath")
-                        .font(.system(size: 34, weight: .light))
-                        .foregroundColor(.secondary.opacity(0.65))
-                    Text(L10n.text("history.select", fallback: "Select a run to view details."))
-                        .font(.system(size: 13))
-                        .foregroundColor(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-    }
-}
-
-// MARK: - Shared Polished UI Components
-
-private struct MetricCard: View {
-    let title: String
-    let value: String
-    let subtitle: String
-    let symbol: String
-    let accent: Color
-
-    var body: some View {
-        HStack(spacing: 11) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(accent.opacity(0.13))
-                    .frame(width: 34, height: 34)
-                Image(systemName: symbol)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(accent)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-                Text(value)
-                    .font(.system(size: 17, weight: .bold))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                Text(subtitle)
-                    .font(.system(size: 10))
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity)
-        .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(Color(nsColor: .controlBackgroundColor))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 0.8)
-                )
-        )
-    }
-}
-
-private struct StatusPill: View {
-    let label: String
-    let color: Color
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Circle()
-                .fill(color)
-                .frame(width: 6, height: 6)
-            Text(label)
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundColor(color)
-        }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 2.5)
-        .background(
-            Capsule()
-                .fill(color.opacity(0.13))
-        )
-    }
-}
-
-private struct MetadataField: View {
-    let label: String
-    let value: String
-    var monospaced: Bool = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundColor(.secondary)
-            Text(value.isEmpty ? "—" : value)
-                .font(monospaced ? .system(size: 11.5, design: .monospaced) : .system(size: 11.5))
-                .foregroundColor(.primary)
-                .lineLimit(1)
-                .textSelection(.enabled)
-        }
-    }
-}
-
-private struct CodeSectionCard: View {
-    let title: String
-    let symbol: String
-    let content: String
-    let truncated: Bool
-    let accent: Color
-
-    @State private var expanded: Bool = true
-    @State private var wrapLines: Bool = true
-    @State private var copied: Bool = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.15)) {
-                        expanded.toggle()
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundColor(.secondary)
-                            .frame(width: 12)
-                        Image(systemName: symbol)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(accent)
-                        Text(title)
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundColor(.primary)
-                    }
-                }
-                .buttonStyle(.plain)
-
-                if truncated {
-                    Text(L10n.text("records.truncated_badge", fallback: "Truncated"))
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundColor(.orange)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.orange.opacity(0.15)))
-                }
-
-                Spacer()
-
-                Text("\(content.utf8.count) B")
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundColor(.secondary)
-
-                Button {
-                    wrapLines.toggle()
-                } label: {
-                    Image(systemName: wrapLines ? "text.alignleft" : "arrow.left.and.right.text.vertical")
-                        .font(.system(size: 11))
-                        .foregroundColor(.secondary)
-                }
-                .buttonStyle(.borderless)
-                .help(L10n.text("records.toggle_wrap", fallback: "Toggle line wrap"))
-
-                Button {
-                    RecordsViewModel.copyToPasteboard(content)
-                    copied = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 10.5))
-                        Text(copied ? L10n.text("records.copied", fallback: "Copied") : L10n.text("records.copy", fallback: "Copy"))
-                            .font(.system(size: 11, weight: .medium))
-                    }
-                }
-                .controlSize(.mini)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-
-            if expanded {
-                Divider()
-                Group {
-                    if wrapLines {
-                        Text(content)
-                            .font(.system(size: 11.5, design: .monospaced))
-                            .foregroundColor(.primary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .textSelection(.enabled)
-                            .padding(12)
-                    } else {
-                        ScrollView(.horizontal, showsIndicators: true) {
-                            Text(content)
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundColor(.primary)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .textSelection(.enabled)
-                                .padding(12)
-                        }
-                    }
-                }
-                .background(Color(nsColor: .textBackgroundColor))
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color(nsColor: .controlBackgroundColor))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 1)
-                )
-        )
     }
 }
 
@@ -1221,10 +1476,10 @@ private func inlineErrorBanner(_ message: String) -> some View {
     .padding(10)
     .background(
         RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .fill(Color.red.opacity(0.09))
+            .fill(Color.red.opacity(0.08))
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(Color.red.opacity(0.3), lineWidth: 1)
+                    .stroke(Color.red.opacity(0.28), lineWidth: 0.8)
             )
     )
 }

@@ -11,6 +11,37 @@ enum RecordsTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum RecordsSidebarSelection: Hashable {
+    case allCalls
+    case session(String)
+    case run(String)
+}
+
+struct AgentSessionGroup: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let workspace: String?
+    let callerClass: String
+    let clientName: String?
+    let startedAt: String
+    let endedAt: String
+    let calls: [RuntimeToolCallSummary] // chronological oldest -> newest
+    let errorCount: Int
+    let totalDurationMS: Int
+}
+
+struct AgentTurnGroup: Identifiable, Equatable {
+    let id: String
+    let startedAt: String
+    let endedAt: String
+    let callerClass: String
+    let clientName: String?
+    let workspace: String?
+    let calls: [RuntimeToolCallSummary]
+    let totalDurationMS: Int
+    let errorCount: Int
+}
+
 enum ToolCategory: String, Sendable {
     case read
     case search
@@ -47,28 +78,28 @@ enum ToolCategory: String, Sendable {
 
     var symbolName: String {
         switch self {
-        case .read: return "doc.text.magnifyingglass"
+        case .read: return "doc.text"
         case .search: return "magnifyingglass"
-        case .edit: return "pencil.and.outline"
+        case .edit: return "pencil"
         case .shell: return "terminal"
         case .browser: return "globe"
         case .desktop: return "display"
         case .project: return "folder"
         case .agent: return "cpu"
-        case .system: return "bolt.horizontal.circle"
+        case .system: return "bolt.horizontal"
         }
     }
 
     var tintColor: Color {
         switch self {
-        case .read: return Color(red: 0.16, green: 0.49, blue: 0.92)
-        case .search: return Color(red: 0.06, green: 0.62, blue: 0.58)
-        case .edit: return Color(red: 0.56, green: 0.34, blue: 0.88)
-        case .shell: return Color(red: 0.89, green: 0.45, blue: 0.12)
-        case .browser: return Color(red: 0.31, green: 0.36, blue: 0.84)
-        case .desktop: return Color(red: 0.84, green: 0.25, blue: 0.53)
-        case .project: return Color(red: 0.22, green: 0.58, blue: 0.42)
-        case .agent: return Color(red: 0.72, green: 0.42, blue: 0.15)
+        case .read: return Color(red: 0.24, green: 0.56, blue: 0.94)
+        case .search: return Color(red: 0.14, green: 0.68, blue: 0.64)
+        case .edit: return Color(red: 0.62, green: 0.42, blue: 0.92)
+        case .shell: return Color(red: 0.91, green: 0.52, blue: 0.20)
+        case .browser: return Color(red: 0.38, green: 0.44, blue: 0.88)
+        case .desktop: return Color(red: 0.86, green: 0.34, blue: 0.58)
+        case .project: return Color(red: 0.26, green: 0.64, blue: 0.46)
+        case .agent: return Color(red: 0.78, green: 0.48, blue: 0.20)
         case .system: return Color.secondary
         }
     }
@@ -86,6 +117,33 @@ enum ToolCategory: String, Sendable {
         case .system: return L10n.text("records.cat.system", fallback: "System")
         }
     }
+
+    static func actionVerb(for toolName: String) -> String {
+        switch toolName {
+        case "read":
+            return L10n.text("records.verb.read", fallback: "Read")
+        case "read_batch":
+            return L10n.text("records.verb.read_batch", fallback: "Read batch")
+        case "quick_outline":
+            return L10n.text("records.verb.quick_outline", fallback: "Outlined")
+        case "ls":
+            return L10n.text("records.verb.ls", fallback: "Listed")
+        case "find", "grep", "batch_search":
+            return L10n.text("records.verb.search", fallback: "Searched")
+        case "edit", "apply_edits":
+            return L10n.text("records.verb.edit", fallback: "Edited")
+        case "write":
+            return L10n.text("records.verb.write", fallback: "Wrote")
+        case "bash":
+            return L10n.text("records.verb.bash", fallback: "Ran command")
+        case "run_checks":
+            return L10n.text("records.verb.run_checks", fallback: "Ran checks")
+        case "health", "ping":
+            return L10n.text("records.verb.health", fallback: "Checked host")
+        default:
+            return classify(toolName).localizedLabel
+        }
+    }
 }
 
 final class RecordsViewModel: ObservableObject {
@@ -95,6 +153,8 @@ final class RecordsViewModel: ObservableObject {
     typealias FetchRunInspect = (_ runID: String, _ afterSeq: Int) throws -> RuntimeInspectPage
 
     @Published var activeTab: RecordsTab = .toolCalls
+    @Published var sidebarSelection: RecordsSidebarSelection = .allCalls
+    @Published var chronologicalOrder: Bool = true
 
     // MARK: - Tool Calls State
     @Published var searchQuery: String = ""
@@ -104,6 +164,7 @@ final class RecordsViewModel: ObservableObject {
     @Published var autoRefreshEnabled: Bool = false
 
     @Published private(set) var calls: [RuntimeToolCallSummary] = []
+    @Published private(set) var sessions: [AgentSessionGroup] = []
     @Published private(set) var stats = RuntimeToolCallStats()
     @Published private(set) var callsLoading = false
     @Published private(set) var callsError: String?
@@ -111,6 +172,13 @@ final class RecordsViewModel: ObservableObject {
     @Published private(set) var callsHasMore = false
     @Published private(set) var callsNextCursor: Int = 0
 
+    // Inline multi-expand + cached detail map for Agent Transcript mode
+    @Published var expandedCallIDs: Set<String> = []
+    @Published private(set) var detailsByID: [String: RuntimeToolCallDetail] = [:]
+    @Published private(set) var loadingDetailIDs: Set<String> = []
+    @Published private(set) var detailErrorsByID: [String: String] = [:]
+
+    // Retained compatibility properties
     @Published var selectedCallID: String?
     @Published private(set) var selectedCallDetail: RuntimeToolCallDetail?
     @Published private(set) var callDetailLoading = false
@@ -153,7 +221,7 @@ final class RecordsViewModel: ObservableObject {
         worker: DispatchQueue = DispatchQueue(label: "com.codebridge.records.ui", qos: .userInitiated, attributes: .concurrent)
     ) {
         self.fetchToolCalls = fetchToolCalls ?? { filter, beforeID in
-            try RuntimeReadClient().toolCalls(filter: filter, beforeID: beforeID, limit: 60)
+            try RuntimeReadClient().toolCalls(filter: filter, beforeID: beforeID, limit: 100)
         }
         self.fetchToolCallDetail = fetchToolCallDetail ?? { callID in
             try RuntimeReadClient().toolCallDetail(callID: callID)
@@ -188,12 +256,47 @@ final class RecordsViewModel: ObservableObject {
         )
     }
 
+    var activeSession: AgentSessionGroup? {
+        guard case .session(let sid) = sidebarSelection else { return nil }
+        return sessions.first(where: { $0.id == sid })
+    }
+
+    /// Calls visible in the active transcript pane (either all loaded calls or the selected session).
+    var visibleTranscriptCalls: [RuntimeToolCallSummary] {
+        let base: [RuntimeToolCallSummary]
+        if let session = activeSession {
+            base = session.calls
+        } else {
+            base = calls.sorted { lhs, rhs in
+                if lhs.id != rhs.id { return lhs.id < rhs.id }
+                return lhs.at < rhs.at
+            }
+        }
+        return chronologicalOrder ? base : Array(base.reversed())
+    }
+
+    /// Turn-grouped stream for the active transcript pane.
+    var visibleTurns: [AgentTurnGroup] {
+        Self.groupIntoTurns(visibleTranscriptCalls, chronological: chronologicalOrder)
+    }
+
+    func selectSidebar(_ selection: RecordsSidebarSelection) {
+        sidebarSelection = selection
+        switch selection {
+        case .allCalls, .session:
+            activeTab = .toolCalls
+        case .run(let runID):
+            activeTab = .runs
+            selectRun(runID)
+        }
+    }
+
     func setAutoRefresh(_ enabled: Bool) {
         autoRefreshEnabled = enabled
         autoRefreshTimer?.invalidate()
         autoRefreshTimer = nil
         guard enabled else { return }
-        autoRefreshTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
+        autoRefreshTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { [weak self] _ in
             guard let self else { return }
             if self.activeTab == .toolCalls {
                 self.refreshToolCalls(preserveSelection: true)
@@ -218,9 +321,10 @@ final class RecordsViewModel: ObservableObject {
     }
 
     func refreshActiveTab() {
-        if activeTab == .toolCalls {
-            refreshToolCalls(preserveSelection: true)
-        } else {
+        refreshToolCalls(preserveSelection: true)
+        if runs.isEmpty && !runsLoading {
+            refreshRuns(preserveSelection: true)
+        } else if activeTab == .runs {
             refreshRuns(preserveSelection: true)
         }
     }
@@ -232,6 +336,74 @@ final class RecordsViewModel: ObservableObject {
     func loadMoreToolCalls() {
         guard callsHasMore, callsNextCursor > 0, !callsLoading else { return }
         loadToolCalls(append: true, preserveSelection: true)
+    }
+
+    func toggleCallExpanded(_ callID: String) {
+        if expandedCallIDs.contains(callID) {
+            expandedCallIDs.remove(callID)
+        } else {
+            expandedCallIDs.insert(callID)
+            selectedCallID = callID
+            ensureDetailLoaded(callID)
+        }
+    }
+
+    func ensureDetailLoaded(_ callID: String, force: Bool = false) {
+        guard !callID.isEmpty else { return }
+        if !force, let cached = detailsByID[callID] {
+            if selectedCallID == callID {
+                selectedCallDetail = cached
+                callDetailError = nil
+                callDetailLoading = false
+            }
+            return
+        }
+        if loadingDetailIDs.contains(callID) { return }
+        loadingDetailIDs.insert(callID)
+        detailErrorsByID[callID] = nil
+        if selectedCallID == callID {
+            callDetailLoading = true
+            callDetailError = nil
+        }
+
+        let reader = fetchToolCallDetail
+        worker.async { [weak self] in
+            let result = Result { try reader(callID) }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.loadingDetailIDs.remove(callID)
+                switch result {
+                case .success(let response):
+                    self.detailsByID[callID] = response.call
+                    self.detailErrorsByID[callID] = nil
+                    if self.selectedCallID == callID {
+                        self.selectedCallDetail = response.call
+                        self.callDetailError = nil
+                        self.callDetailLoading = false
+                    }
+                case .failure(let error):
+                    let message = String(describing: error)
+                    self.detailErrorsByID[callID] = message
+                    if self.selectedCallID == callID {
+                        self.selectedCallDetail = nil
+                        self.callDetailError = message
+                        self.callDetailLoading = false
+                    }
+                }
+            }
+        }
+    }
+
+    func expandAllVisible() {
+        let targets = Array(visibleTranscriptCalls.prefix(25))
+        for item in targets {
+            expandedCallIDs.insert(item.call_id)
+            ensureDetailLoaded(item.call_id)
+        }
+    }
+
+    func collapseAll() {
+        expandedCallIDs.removeAll()
     }
 
     private func loadToolCalls(append: Bool, preserveSelection: Bool) {
@@ -264,6 +436,15 @@ final class RecordsViewModel: ObservableObject {
                     } else {
                         self.calls = page.calls
                     }
+                    self.sessions = Self.groupIntoSessions(self.calls)
+
+                    // If currently selected session disappeared after filtering, return to allCalls.
+                    if case .session(let sid) = self.sidebarSelection,
+                       !self.sessions.contains(where: { $0.id == sid }) {
+                        self.sidebarSelection = .allCalls
+                    }
+
+                    // Keep single-selection compatibility and auto-expand the first error or latest step on fresh load.
                     if let current = self.selectedCallID,
                        preserveSelection,
                        self.calls.contains(where: { $0.call_id == current }) {
@@ -290,23 +471,37 @@ final class RecordsViewModel: ObservableObject {
             callDetailLoading = false
             return
         }
+        if let cached = detailsByID[callID] {
+            selectedCallDetail = cached
+            callDetailLoading = false
+            return
+        }
         let generation = UUID()
         callDetailGeneration = generation
         callDetailLoading = true
+        loadingDetailIDs.insert(callID)
         let reader = fetchToolCallDetail
 
         worker.async { [weak self] in
             let result = Result { try reader(callID) }
             DispatchQueue.main.async {
-                guard let self, self.callDetailGeneration == generation, self.selectedCallID == callID else { return }
+                guard let self else { return }
+                self.loadingDetailIDs.remove(callID)
+                if case .success(let response) = result {
+                    self.detailsByID[callID] = response.call
+                    self.detailErrorsByID[callID] = nil
+                }
+                guard self.callDetailGeneration == generation, self.selectedCallID == callID else { return }
                 self.callDetailLoading = false
                 switch result {
                 case .success(let response):
                     self.selectedCallDetail = response.call
                     self.callDetailError = nil
                 case .failure(let error):
+                    let message = String(describing: error)
+                    self.detailErrorsByID[callID] = message
                     self.selectedCallDetail = nil
-                    self.callDetailError = String(describing: error)
+                    self.callDetailError = message
                 }
             }
         }
@@ -401,6 +596,256 @@ final class RecordsViewModel: ObservableObject {
         }
     }
 
+    // MARK: - Session & Turn Grouping
+
+    static func groupIntoSessions(_ calls: [RuntimeToolCallSummary], sessionGapSeconds: TimeInterval = 600) -> [AgentSessionGroup] {
+        guard !calls.isEmpty else { return [] }
+        let ordered = calls.sorted { lhs, rhs in
+            if lhs.id != rhs.id { return lhs.id < rhs.id }
+            return lhs.at < rhs.at
+        }
+
+        var buckets: [[RuntimeToolCallSummary]] = []
+        var current: [RuntimeToolCallSummary] = []
+        var currentDate: Date?
+        var currentWorkspace: String?
+
+        for call in ordered {
+            let callDate = ApprovalDisplay.date(call.at)
+            let callWorkspace = inferWorkspaceName(from: call)
+            var startNew = false
+            if let last = current.last {
+                if last.caller_class != call.caller_class {
+                    startNew = true
+                } else if let prevDate = currentDate, let nowDate = callDate {
+                    let gap = nowDate.timeIntervalSince(prevDate)
+                    if gap > sessionGapSeconds {
+                        startNew = true
+                    } else if gap > 120,
+                              let prevWS = currentWorkspace,
+                              let nextWS = callWorkspace,
+                              prevWS != nextWS {
+                        startNew = true
+                    }
+                }
+            }
+            if startNew && !current.isEmpty {
+                buckets.append(current)
+                current = []
+                currentWorkspace = nil
+            }
+            current.append(call)
+            currentDate = callDate ?? currentDate
+            if let ws = callWorkspace {
+                currentWorkspace = ws
+            }
+        }
+        if !current.isEmpty {
+            buckets.append(current)
+        }
+
+        // Convert to groups, newest session first for sidebar display.
+        return buckets.reversed().compactMap { groupCalls in
+            guard let first = groupCalls.first, let last = groupCalls.last else { return nil }
+            let ws = mostFrequentWorkspace(in: groupCalls)
+            let client = groupCalls.compactMap(\.client_name).first(where: { !$0.isEmpty })
+            let errors = groupCalls.filter { $0.status != "ok" }.count
+            let totalMS = groupCalls.reduce(0) { $0 + $1.duration_ms }
+            let title: String
+            if let ws, !ws.isEmpty {
+                title = ws
+            } else if let client, !client.isEmpty {
+                title = client
+            } else {
+                title = callerLabel(first.caller_class)
+            }
+            return AgentSessionGroup(
+                id: "sess-\(first.id)-\(first.call_id)",
+                title: title,
+                workspace: ws,
+                callerClass: first.caller_class,
+                clientName: client,
+                startedAt: first.at,
+                endedAt: last.at,
+                calls: groupCalls,
+                errorCount: errors,
+                totalDurationMS: totalMS
+            )
+        }
+    }
+
+    static func groupIntoTurns(
+        _ calls: [RuntimeToolCallSummary],
+        chronological: Bool,
+        turnGapSeconds: TimeInterval = 45
+    ) -> [AgentTurnGroup] {
+        guard !calls.isEmpty else { return [] }
+        let asc = calls.sorted { lhs, rhs in
+            if lhs.id != rhs.id { return lhs.id < rhs.id }
+            return lhs.at < rhs.at
+        }
+
+        var buckets: [[RuntimeToolCallSummary]] = []
+        var current: [RuntimeToolCallSummary] = []
+        var lastDate: Date?
+
+        for call in asc {
+            let date = ApprovalDisplay.date(call.at)
+            var startNew = false
+            if let prev = current.last {
+                if prev.caller_class != call.caller_class {
+                    startNew = true
+                } else if let prevDate = lastDate, let curDate = date, curDate.timeIntervalSince(prevDate) > turnGapSeconds {
+                    startNew = true
+                }
+            }
+            if startNew && !current.isEmpty {
+                buckets.append(current)
+                current = []
+            }
+            current.append(call)
+            lastDate = date ?? lastDate
+        }
+        if !current.isEmpty {
+            buckets.append(current)
+        }
+
+        let orderedBuckets = chronological ? buckets : Array(buckets.reversed())
+        return orderedBuckets.compactMap { bucket in
+            guard let first = bucket.first, let last = bucket.last else { return nil }
+            let orderedCalls = chronological ? bucket : Array(bucket.reversed())
+            return AgentTurnGroup(
+                id: "turn-\(first.id)-\(last.id)",
+                startedAt: first.at,
+                endedAt: last.at,
+                callerClass: first.caller_class,
+                clientName: bucket.compactMap(\.client_name).first(where: { !$0.isEmpty }),
+                workspace: mostFrequentWorkspace(in: bucket),
+                calls: orderedCalls,
+                totalDurationMS: bucket.reduce(0) { $0 + $1.duration_ms },
+                errorCount: bucket.filter { $0.status != "ok" }.count
+            )
+        }
+    }
+
+    static func inferWorkspaceName(from call: RuntimeToolCallSummary) -> String? {
+        if let args = call.args_preview, let ws = extractProjectFolder(from: args) {
+            return ws
+        }
+        if let target = call.target_summary, let ws = extractProjectFolder(from: target) {
+            return ws
+        }
+        return nil
+    }
+
+    private static func mostFrequentWorkspace(in calls: [RuntimeToolCallSummary]) -> String? {
+        var counts: [String: Int] = [:]
+        for c in calls {
+            if let ws = inferWorkspaceName(from: c) {
+                counts[ws, default: 0] += 1
+            }
+        }
+        return counts.max(by: { $0.value < $1.value })?.key
+    }
+
+    /// Extracts a clean repository/workspace name from an absolute path like
+    /// `/Users/alice/IdeaProjects/me/LumenCortex/LumenCortex-Core/go.mod`.
+    static func extractProjectFolder(from text: String) -> String? {
+        guard let slashRange = text.range(of: "/Users/") ?? text.range(of: "/Volumes/") ?? text.range(of: "/workspace/") else {
+            return nil
+        }
+        let tail = text[slashRange.lowerBound...]
+        var pathChars: [Character] = []
+        for ch in tail {
+            if ch == "\"" || ch == "'" || ch == "\n" || ch == "\r" || ch == "," || ch == "}" || ch == "]" || ch == " " {
+                break
+            }
+            pathChars.append(ch)
+        }
+        let rawPath = String(pathChars)
+        let comps = rawPath.split(separator: "/").map(String.init)
+        guard comps.count >= 3 else { return nil }
+
+        // Prefer directory immediately after common workspace roots (IdeaProjects/me, Projects, repos, src, code).
+        let containerNames: Set<String> = ["IdeaProjects", "Projects", "projects", "repos", "Repositories", "Developer", "workspace", "code", "Code", "work", "src"]
+        for i in 0..<(comps.count - 1) {
+            if containerNames.contains(comps[i]) {
+                // Skip single-owner namespace like `me` or `github` if followed by a deeper project dir.
+                var candidateIdx = i + 1
+                if candidateIdx + 1 < comps.count,
+                   ["me", "work", "personal", "org", "github"].contains(comps[candidateIdx].lowercased()) {
+                    candidateIdx += 1
+                }
+                // If there is a monorepo parent + subrepo (e.g. LumenCortex/LumenCortex-Core/go.mod),
+                // prefer the last non-file directory component up to 2 levels deep.
+                if candidateIdx + 1 < comps.count {
+                    let nextComp = comps[candidateIdx + 1]
+                    if !nextComp.contains(".") && !["cmd", "internal", "pkg", "src", "app", "lib", "test", "tests", "docs", "desktop", "deploy", "schema", "tools", "runtime"].contains(nextComp.lowercased()) {
+                        return nextComp
+                    }
+                }
+                let candidate = comps[candidateIdx]
+                if !candidate.contains(".") {
+                    return candidate
+                }
+            }
+        }
+        // Fallback: last directory segment (skip filename with extension).
+        if let last = comps.last, last.contains("."), comps.count >= 2 {
+            return comps[comps.count - 2]
+        }
+        return comps.last
+    }
+
+    static func extractPrimaryCommand(from argsJSON: String) -> (command: String?, cwd: String?) {
+        guard let data = argsJSON.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return (nil, nil)
+        }
+        let cwd = (obj["cwd"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let cmd = (obj["command"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !cmd.isEmpty {
+            return (cmd, cwd)
+        }
+        if let cmds = obj["commands"] as? [[String: Any]], !cmds.isEmpty {
+            let joined = cmds.compactMap { entry -> String? in
+                let name = (entry["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let cmd = (entry["command"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let name, !name.isEmpty, let cmd, !cmd.isEmpty {
+                    return "[\(name)] \(cmd)"
+                }
+                return cmd ?? name
+            }.joined(separator: "\n")
+            if !joined.isEmpty { return (joined, cwd) }
+        }
+        if let verify = (obj["verify"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !verify.isEmpty {
+            return ("verify: \(verify)", cwd)
+        }
+        return (nil, cwd)
+    }
+
+    // MARK: - Formatting Helpers
+
+    static func shortTime(_ raw: String) -> String {
+        guard let date = ApprovalDisplay.date(raw) else { return "" }
+        let f = DateFormatter()
+        f.timeZone = .autoupdatingCurrent
+        f.dateFormat = "HH:mm:ss"
+        return f.string(from: date)
+    }
+
+    static func shortTimeRange(start: String, end: String) -> String {
+        guard let d1 = ApprovalDisplay.date(start) else { return L10n.date(start) }
+        let hm = DateFormatter()
+        hm.timeZone = .autoupdatingCurrent
+        hm.dateFormat = "HH:mm"
+        let s1 = hm.string(from: d1)
+        if let d2 = ApprovalDisplay.date(end) {
+            let s2 = hm.string(from: d2)
+            if s1 != s2 { return "\(s1) – \(s2)" }
+        }
+        return s1
+    }
+
     static func statusLabel(_ status: String) -> String {
         switch status {
         case "ok", "completed":
@@ -421,15 +866,15 @@ final class RecordsViewModel: ObservableObject {
     static func statusColor(_ status: String) -> Color {
         switch status {
         case "ok", "completed":
-            return Color(red: 0.12, green: 0.68, blue: 0.38)
+            return Color(red: 0.16, green: 0.72, blue: 0.44)
         case "error", "failed":
-            return Color(red: 0.88, green: 0.25, blue: 0.24)
+            return Color(red: 0.90, green: 0.30, blue: 0.28)
         case "denied", "cancelled":
-            return Color(red: 0.87, green: 0.48, blue: 0.10)
+            return Color(red: 0.90, green: 0.54, blue: 0.14)
         case "approval_required":
-            return Color(red: 0.78, green: 0.56, blue: 0.08)
+            return Color(red: 0.84, green: 0.62, blue: 0.14)
         case "running", "queued":
-            return Color(red: 0.16, green: 0.49, blue: 0.92)
+            return Color(red: 0.24, green: 0.56, blue: 0.94)
         default:
             return .secondary
         }
@@ -447,9 +892,9 @@ final class RecordsViewModel: ObservableObject {
     }
 
     static func latencyColor(_ ms: Int) -> Color {
-        if ms < 250 { return Color(red: 0.12, green: 0.65, blue: 0.36) }
-        if ms < 2000 { return Color(red: 0.85, green: 0.52, blue: 0.10) }
-        return Color(red: 0.88, green: 0.25, blue: 0.24)
+        if ms < 250 { return Color.secondary }
+        if ms < 2000 { return Color(red: 0.88, green: 0.56, blue: 0.14) }
+        return Color(red: 0.90, green: 0.30, blue: 0.28)
     }
 
     static func formatDuration(_ ms: Int) -> String {

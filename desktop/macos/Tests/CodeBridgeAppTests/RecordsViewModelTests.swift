@@ -228,6 +228,155 @@ final class RecordsViewModelTests: XCTestCase {
         XCTAssertNotNil(controller.window?.contentViewController)
         XCTAssertEqual(L10n.text("records.tab.tool_calls", fallback: "", language: "en"), "LLM Tool Calls")
         XCTAssertEqual(L10n.text("records.tab.tool_calls", fallback: "", language: "zh-Hans"), "LLM 调用明细")
+        XCTAssertEqual(L10n.text("records.sidebar.sessions", fallback: "", language: "en"), "Agent Sessions")
+        XCTAssertEqual(L10n.text("records.sidebar.sessions", fallback: "", language: "zh-Hans"), "Agent 会话")
+        XCTAssertEqual(L10n.text("records.verb.run_checks", fallback: "", language: "zh-Hans"), "运行检查")
         XCTAssertEqual(L10n.text("menu.history", fallback: "", language: "zh-Hans"), "运行记录与调用明细…")
+    }
+
+    func testSessionAndTurnGroupingAndWorkspaceInference() {
+        let c1 = RuntimeToolCallSummary(
+            id: 1,
+            call_id: "c1",
+            at: "2026-12-09T12:00:00Z",
+            caller_class: "remote_ai",
+            client_name: "openai-mcp 1.0.0",
+            tool_name: "read_batch",
+            target_summary: "2 files: go.mod, runtime/approvals.go",
+            status: "ok",
+            error_category: nil,
+            duration_ms: 5,
+            args_preview: "{\"cwd\":\"/Users/alice/IdeaProjects/me/LumenCortex/LumenCortex-Core\"}",
+            result_preview: "ok"
+        )
+        let c2 = RuntimeToolCallSummary(
+            id: 2,
+            call_id: "c2",
+            at: "2026-12-09T12:00:15Z",
+            caller_class: "remote_ai",
+            client_name: "openai-mcp 1.0.0",
+            tool_name: "run_checks",
+            target_summary: "2 checks",
+            status: "error",
+            error_category: "exec_error",
+            duration_ms: 410,
+            args_preview: "{\"cwd\":\"/Users/alice/IdeaProjects/me/LumenCortex/LumenCortex-Core\"}",
+            result_preview: "[FAIL] go test"
+        )
+        let c3 = RuntimeToolCallSummary(
+            id: 3,
+            call_id: "c3",
+            at: "2026-12-09T12:02:00Z",
+            caller_class: "remote_ai",
+            client_name: "openai-mcp 1.0.0",
+            tool_name: "apply_edits",
+            target_summary: "1 files: go.mod",
+            status: "ok",
+            error_category: nil,
+            duration_ms: 12,
+            args_preview: "{\"cwd\":\"/Users/alice/IdeaProjects/me/LumenCortex/LumenCortex-Core\"}",
+            result_preview: "applied"
+        )
+        // New session (>10 min gap) on another repo
+        let c4 = RuntimeToolCallSummary(
+            id: 4,
+            call_id: "c4",
+            at: "2026-12-09T12:25:00Z",
+            caller_class: "remote_ai",
+            client_name: "openai-mcp 1.0.0",
+            tool_name: "read",
+            target_summary: "/Users/alice/IdeaProjects/me/codebridge/README.md",
+            status: "ok",
+            error_category: nil,
+            duration_ms: 3,
+            args_preview: "{\"path\":\"/Users/alice/IdeaProjects/me/codebridge/README.md\"}",
+            result_preview: "# CodeBridge"
+        )
+
+        let sessions = RecordsViewModel.groupIntoSessions([c4, c3, c2, c1])
+        XCTAssertEqual(sessions.count, 2)
+        // Newest session first in sidebar
+        XCTAssertEqual(sessions[0].title, "codebridge")
+        XCTAssertEqual(sessions[0].calls.map(\.call_id), ["c4"])
+        XCTAssertEqual(sessions[1].title, "LumenCortex-Core")
+        XCTAssertEqual(sessions[1].calls.map(\.call_id), ["c1", "c2", "c3"])
+        XCTAssertEqual(sessions[1].errorCount, 1)
+        XCTAssertEqual(sessions[1].totalDurationMS, 427)
+
+        // Turn grouping inside LumenCortex-Core session: c1+c2 within 15s -> Turn 1; c3 after 105s -> Turn 2
+        let turnsAsc = RecordsViewModel.groupIntoTurns(sessions[1].calls, chronological: true)
+        XCTAssertEqual(turnsAsc.count, 2)
+        XCTAssertEqual(turnsAsc[0].calls.map(\.call_id), ["c1", "c2"])
+        XCTAssertEqual(turnsAsc[1].calls.map(\.call_id), ["c3"])
+
+        let turnsDesc = RecordsViewModel.groupIntoTurns(sessions[1].calls, chronological: false)
+        XCTAssertEqual(turnsDesc.count, 2)
+        XCTAssertEqual(turnsDesc[0].calls.map(\.call_id), ["c3"])
+        XCTAssertEqual(turnsDesc[1].calls.map(\.call_id), ["c2", "c1"])
+    }
+
+    func testToggleCallExpandedLoadsAndCachesDetail() {
+        let first = Self.makeSummary(id: 1, callID: "call-1", toolName: "bash")
+        let second = Self.makeSummary(id: 2, callID: "call-2", toolName: "read_batch")
+        var fetchedIDs: [String] = []
+        let secondLoaded = expectation(description: "call-2 detail loaded")
+
+        let vm = RecordsViewModel(
+            fetchToolCalls: { _, _ in
+                RuntimeToolCallsPage(
+                    server_time: "2026-12-09T12:00:05Z",
+                    calls: [second, first],
+                    stats: RuntimeToolCallStats(total_count: 2, ok_count: 2),
+                    has_more: false,
+                    next_cursor: 0
+                )
+            },
+            fetchToolCallDetail: { callID in
+                fetchedIDs.append(callID)
+                if callID == "call-1" {
+                    secondLoaded.fulfill()
+                }
+                return RuntimeToolCallDetailResponse(
+                    server_time: "2026-12-09T12:00:05Z",
+                    call: Self.makeDetail(from: callID == "call-1" ? first : second)
+                )
+            },
+            worker: DispatchQueue(label: "test.records.vm.expand")
+        )
+
+        vm.toggleCallExpanded("call-1")
+        wait(for: [secondLoaded], timeout: 2.0)
+
+        let drain = expectation(description: "main queue updated")
+        DispatchQueue.main.async { drain.fulfill() }
+        wait(for: [drain], timeout: 2.0)
+
+        XCTAssertTrue(vm.expandedCallIDs.contains("call-1"))
+        XCTAssertEqual(vm.detailsByID["call-1"]?.call_id, "call-1")
+
+        // Collapse and re-expand should reuse cached detail without another IPC call
+        vm.toggleCallExpanded("call-1")
+        XCTAssertFalse(vm.expandedCallIDs.contains("call-1"))
+        vm.toggleCallExpanded("call-1")
+        XCTAssertTrue(vm.expandedCallIDs.contains("call-1"))
+        XCTAssertEqual(fetchedIDs, ["call-1"])
+    }
+
+    func testExtractPrimaryCommandHandlesBashRunChecksAndVerify() {
+        let bash = RecordsViewModel.extractPrimaryCommand(from: #"{"command":"go test ./...","cwd":"/tmp/repo"}"#)
+        XCTAssertEqual(bash.command, "go test ./...")
+        XCTAssertEqual(bash.cwd, "/tmp/repo")
+
+        let checks = RecordsViewModel.extractPrimaryCommand(
+            from: #"{"cwd":"/tmp/repo","commands":[{"name":"unit","command":"go test ./..."},{"name":"vet","command":"go vet ./..."}]}"#
+        )
+        XCTAssertEqual(checks.command, "[unit] go test ./...\n[vet] go vet ./...")
+        XCTAssertEqual(checks.cwd, "/tmp/repo")
+
+        let edits = RecordsViewModel.extractPrimaryCommand(
+            from: #"{"cwd":"/tmp/repo","verify":"swift test"}"#
+        )
+        XCTAssertEqual(edits.command, "verify: swift test")
+        XCTAssertEqual(edits.cwd, "/tmp/repo")
     }
 }
