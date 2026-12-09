@@ -18,3 +18,6 @@ deploy/client-state/
 /client
 bin/client
 /manager
+
+# local verification screenshots and benchmark scratch data
+bench/

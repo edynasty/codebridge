@@ -1,96 +1,103 @@
-# 可信无人值守执行
+# Shell 访问与能力授权
 
-状态：**已在分支 `feat/trusted-unattended-20261020` 实现；尚未部署。**
-真实远程端到端（ChatGPT 宿主、真实 Tunnel）仍为 OPEN，是发布门槛，而不是本分支已证明的结论。
+状态：App **`shell-access-20261025-632435e`** 已于 2026-10-25 原位更新；后端仍为
+**`unattended-20261025-632435e` / Schema 11**。CodeBridge.app 不再提供 **可信执行…**
+窗口：Shell、Files、桌面、Agent 与 Browser 各自由独立入口授权。本次 App-only 更新
+没有改变 schema，也没有改变 daemon 的授权路径。
 
-## 1. 产品模式
+## 1. App 入口
 
-在 CodeBridge.app 的 **可信执行…** 窗口中，签名所有者为一个已认证主体
-（远程端点为 `tunnel:<id>`，或本地 MCP 主体）选择一种模式：
+| 需求 | 签名 App 中的入口 | 效果 |
+| --- | --- | --- |
+| 原生 `bash` | 主菜单 → **Shell 权限…（Shell Access…）** | 为已认证主体建立一条授权，以 daemon 的 macOS 用户身份广泛执行，直到撤销 |
+| Native Files | 设置与诊断 → **高级权限设置 → 文件权限…** | 确切 roots 与动作，直到撤销 |
+| 桌面观察/控制 | 主菜单 → **桌面访问…** | 一条持久、绑定主体的 Computer 授权，直到撤销 |
+| Agent 与 Browser | 审批提示及其自身授权 | 按请求或持久决定，范围各自独立 |
 
-| 模式 | 文件 | Shell | Agent | Browser | Computer |
-| --- | --- | --- | --- | --- | --- |
-| `interactive` | 仅 Policy/审批 | 仅 Policy/审批 | 仅 Policy/审批 | 仅 Policy/审批 | 原生 Computer 授权 + 审批 |
-| `trusted_unattended` | 确切 Project roots，`read/list` 或 `write/edit` | 项目沙箱，含网络位 | provider/model/autonomy/超时/并发上限 | 确切站点 + 命名配置文件 | 观察/输入位 |
-| `restricted_unattended` | `none` 或 `read_only` | 关闭 | `read-only` | 确切站点 + 命名配置文件 | 仅观察 |
+没有可信执行窗口，也没有策略编辑器。也不需要它们：Shell 授权不会扩大
+Files、Agent、Browser 或桌面访问；反过来，这些授权也都不隐含 Shell。
 
-策略是**上限**，不是绕过。显式 `deny` Policy 规则优先；超出上限的请求仍需要人工决定。
-`secret.read`、凭据使用、原生 Computer 授权、macOS TCC、人工接管和紧急停止永远不会被隐含。
-
-## 2. 数据与事务
-
-Schema 11 新增：
-
-- `sessions.principal_id` — Session 所有权在创建时绑定。
-- `native_shell_grants.scope`、`roots_json`、`allow_network` — `project` 授权携带确切 roots；
-  历史行默认 `macos_user_identity`。
-- `trusted_execution_policies` — 每个 `(caller_class, principal_id)` 一条活动行，
-  唯一部分索引、revision、过期与撤销字段。
-
-`ReplaceTrustedExecutionAuthority` 在同一个 SQLite 事务中写入策略、Native Files 授权和
-Native Shell 授权，并在同一事务中撤销旧授权。`RevokeTrustedExecutionAuthority` 原子且幂等。
-
-## 3. 执行点
-
-| 请求 | 检查 |
-| --- | --- |
-| Native Files | 活动授权的 roots/actions；应用策略时规范化项目根 |
-| `bash` | 项目授权 → `sandbox-exec` 下运行 `/bin/bash --noprofile --norc`；cwd 必须解析到 roots 内；拒绝符号链接逃逸 |
-| `agent_start` | 策略的 Project/provider/model/autonomy/超时 + 活跃运行数低于并发上限 |
-| `agent_cancel` | 策略的 Project/provider；不重复检查模型/超时 |
-| `browser_start` / `browser_act` | 策略的 Project + 规范化站点；命名配置文件必须持久且就绪 |
-| `computer_start` | 策略观察/输入位**且**存活的 Native Computer 授权 |
-| 远程审批 | token 绑定已认证主体、一次性、TTL；跨主体尝试会消耗 token |
-
-Shell 沙箱：可读系统与工具链路径（`/System`、`/usr`、`/bin`、`/sbin`、
-`/Library/Developer`、`/opt/homebrew`、`/usr/local`、`/private/etc`、时区），
-只可读写 Project roots 与隔离 HOME/TMP，只有策略启用时才有网络。沙箱配置不替代也不授予 macOS TCC。
-
-## 4. 运维
+## 2. Shell Access
 
 ### 启用
 
-1. 注册 Project，并确认根目录可写（Projects 窗口）。
-2. 打开 **可信执行…**，选择模式与确切 Project。
-3. 选择文件访问、Shell 与网络、Agent provider/model/autonomy 与并发、
-   Browser 站点（规范化 `https://host:port`）、命名配置文件、Computer 观察/输入，以及可选过期时间。
-4. 保存。窗口显示模式、revision 和主体。
+1. 打开 CodeBridge 菜单栏项。
+2. 选择 **Shell 权限…**。
+3. 确认 **允许完整用户 Shell**。
 
-Computer 首次配置仍需要单独的桌面访问窗口和 macOS 屏幕录制/辅助功能/输入监控授权。
+授权绑定到已认证端点（远程端点为 `tunnel:<id>`，或本地 MCP 主体），跨 Session
+和 daemon 重启保持有效，直到撤销。每个主体同时只有一条活动 Shell 授权。
+
+范围是刻意宽泛的：命令以 daemon 的 macOS 用户身份非交互执行。`cwd` 只是起始目录，
+不是沙箱；命令可以使用网络、修改文件并启动子进程。该授权不授予也不绕过 macOS
+隐私权限（TCC）。
+
+没有活动授权时，`bash` 返回 `native_shell_grant_required`。该拒绝是终局：重试、
+更换 `cwd` 或再次请求都不会产生权限。只有所有者可以在本机改变它。
 
 ### 验证
 
-- 状态：`runtime.command trusted_execution_status`（仅签名 App）。
-- Journal：`trusted_execution.policy.updated`、`trusted_execution.policy.revoked`、
-  `native_file.grant.*`、`native_shell.grant.*`。
-- Shell 冒烟：`bash {"command":"pwd; git status","cwd":"<project root>"}`。
-  roots 之外的命令返回 `native_shell_scope_denied`；`shell_network` 关闭时网络调用失败。
+- 在预期项目内用绝对 `cwd` 调用 `bash`，例如 `pwd; git status`。
+- Journal：`native_shell.grant.created`、`native_shell.grant.revoked`，以及 `bash` 的
+  request/denied/completed 审计（只记录命令摘要，不记录命令正文）。
+- 状态：`runtime.command native_shell_trust_status`（仅签名 App）。
 
 ### 撤销
 
-- **紧急撤销**停止活动的项目 Shell 进程组、撤销策略及其 Files/Shell 授权，
-  并撤销该模式使用的 Computer 信任。
-- 单项撤销仍在各自窗口提供：Files、Shell、桌面访问、审批授权。
-- 过期在每次读取时检查；过期策略等同于交互模式。
+再次选择 **Shell Access…**，然后选择 **Revoke and Stop Active Commands**：停止活动的
+受管进程组、阻止后续调用并记录撤销。已完成的效果不会回滚。
+**Stop Agent Control Immediately**（⌘⇧Esc）只停止 Computer 输入，不撤销 Shell 访问。
 
-### 重启与回滚
+## 3. Agent、Browser 与桌面
 
-- 策略与授权持久化；守护进程重启后保留，新 Session 继承同一上限。
-- schema 11 之前创建的 Session 没有主体，因此没有可信权限。请在项目中打开新 Session；
-  所有权在创建时绑定，之后不可更改。
-- 回滚：降级前先在 App 中撤销。旧二进制无法读取 schema 11；恢复 store 备份或前向修复。
-  迁移是单向的。
+- **Agent。** `agent_start` 需要审批决定，或一条已存在且命中确切 Project、provider、
+  model、autonomy、超时与并发的策略。Shell、Files 或桌面授权都不能授权 Run。
+  `agent_cancel` 只需要 Run 所有权，在策略被拒绝或撤销后仍可使用。
+- **Browser。** `browser_start`/`browser_act` 使用自身的按请求审批与命名配置文件就绪
+  状态。Shell 授权或桌面访问授权都不能替代 Browser 权限。
+- **桌面。** `computer_start` 需要独立的持久 Desktop Access 授权，绑定已认证端点并在
+  ComputerSession 之间复用直到撤销。Computer 从不使用逐操作审批。macOS 屏幕录制、
+  辅助功能与输入监控仍是独立前置条件。
+- Browser、Agent 及其他受保护能力的审批提示仅限 UI；任何模型可见工具都不能授予或
+  放宽它们。
 
-## 5. MCP 表面
+## 4. Schema 11 兼容性
 
-没有新增模型可见工具。现有描述说明：命中可信无人值守策略时，`agent_start`、
-`browser_start`、`computer_start` 无需新的本地点击；`bash` 在项目沙箱中运行。
-UI-only 工具（`approval_decide`、`approvals_pending`、`events_wait`）仍只对 App 可见。
+移除配置窗口没有移除后端：
+
+- `trusted_execution_policies`、`native_shell_grants.scope/roots_json/allow_network`
+  与 `sessions.principal_id` 仍属于 schema 11。既有策略行仍在每次请求时读取并执行，
+  包括过期检查。
+- 没有任何 App 入口会新建策略。因此既有 `trusted_unattended` 与
+  `restricted_unattended` 策略继续按原配置生效，直到过期或被撤销。
+- 已存在的项目范围 Shell 授权保留其 `sandbox-exec` 行为（Project roots、隔离
+  HOME/TMP、策略网络位）。从 **Shell Access…** 新建的授权是 §2 所述的全用户范围；
+  App 不再创建项目范围授权。
+- `runtime.command trusted_execution_status` 与 `trusted_execution_revoke` 仍对签名 App
+  和运维工具可用，用于状态与撤销；它们不再通过窗口暴露。`trusted_execution_apply`
+  仍保留路由以兼容，但没有 App 入口，因此指引不得让用户去配置策略。
+- 模型可见的工具描述仍可能提到 Trusted Unattended 策略，因为 daemon 仍会执行它。
+  这属于兼容性，不是“去打开某个窗口”的指令。
+- 回滚不变：schema 11 只能前向。降级前撤销活动授权；旧二进制无法读取 schema 11，
+  需恢复 store 备份或前向修复。
+
+## 5. 重启、电源与回滚
+
+- 授权与策略持久化；daemon 重启后保留，新 Session 继承同一权限。
+- 有界“远程可用性”电源窗口原先只能从已移除的可信执行窗口配置。已启用的窗口保存在
+  App 偏好中，启动时按记录的过期时间重新核对；当前 App 不能延长或重新启用它。
+  退出 App 会立即释放其电源断言。过期后确认 `pmset -g assertions` 中没有
+  `CodeBridge unattended availability`。
+- 回滚：先在各自窗口撤销 Shell、Files 与桌面授权，再降级。迁移是单向的。
 
 ## 6. 限制
 
-- 项目沙箱约束 `bash` 的文件与网络；不约束以自身 OS 权限运行的 Agent provider。
-- 历史 full-user Shell 授权保留其宽泛范围，策略不会创建它；它仍是独立的显式所有者决定。
+- 全用户 Shell 授权不是沙箱。除受管进程组生命周期（超时、断连、关闭、撤销）外，
+  它不施加额外限制。
+- 已存在的项目范围 Shell 授权约束 `bash` 的文件与网络；不约束以自身 OS 权限运行的
+  Agent provider。
 - Browser 命名配置文件就绪、provider 可执行文件、模型和 macOS TCC 是独立前置条件；
-  策略不能替代它们。
+  任何授权都不能替代它们。
 - 真实 ChatGPT/Tunnel 验收、宿主 Widget 渲染和远程人工决定不由本地测试证明。
+- 任何授权都不会创建锁屏后的图形会话；该能力需要单独批准并配置 Apple 认证的
+  Screen Sharing / Remote Management。详见 [无人值守远程桌面](unattended-remote-desktop.md)。

@@ -31,10 +31,13 @@ type trustedExecutionApplyInput struct {
 	BrowserEphemeral       bool        `json:"browser_ephemeral"`
 	BrowserSites           []string    `json:"browser_sites"`
 	BrowserProfileIDs      []string    `json:"browser_profile_ids"`
-	ComputerObserve        bool        `json:"computer_observe"`
-	ComputerInput          bool        `json:"computer_input"`
-	ExpiresAt              time.Time   `json:"expires_at,omitempty"`
-	Confirm                bool        `json:"confirm_trusted_execution"`
+	// LegacyComputer* are accepted only for rolling compatibility with the
+	// previous App. They are intentionally ignored: Desktop Access is the sole
+	// Computer authority and the persisted policy bits remain false.
+	LegacyComputerObserve bool      `json:"computer_observe"`
+	LegacyComputerInput   bool      `json:"computer_input"`
+	ExpiresAt             time.Time `json:"expires_at,omitempty"`
+	Confirm               bool      `json:"confirm_trusted_execution"`
 }
 
 type trustedExecutionStatus struct {
@@ -188,15 +191,6 @@ func (d *Daemon) applyTrustedExecution(in trustedExecutionApplyInput) (trustedEx
 			}
 		}
 	}
-	if in.ComputerObserve {
-		if d.nativeComputer == nil || d.nativeComputer.trust == nil {
-			return trustedExecutionStatus{}, errors.New("native_computer_trust_unwired")
-		}
-		grant, err := d.nativeComputer.trust.LiveNativeComputerGrant(in.CallerClass, principalID)
-		if err != nil || grant == nil || !grant.CanObserve || in.ComputerInput && !grant.CanInput {
-			return trustedExecutionStatus{}, errors.New("native_computer_grant_required")
-		}
-	}
 	policy := runtime.TrustedExecutionPolicy{
 		CallerClass: runtime.CallerClass(in.CallerClass), PrincipalID: principalID, PrincipalLabel: label,
 		Mode: runtime.ExecutionMode(in.Mode), ProjectIDs: append([]string(nil), in.ProjectIDs...), FileAccess: in.FileAccess,
@@ -204,7 +198,7 @@ func (d *Daemon) applyTrustedExecution(in trustedExecutionApplyInput) (trustedEx
 		AgentEnabled: in.AgentEnabled, AgentProviders: append([]string(nil), in.AgentProviders...), AgentModels: append([]string(nil), in.AgentModels...),
 		AgentAutonomy: in.AgentAutonomy, AgentMaxTimeoutSeconds: in.AgentMaxTimeoutSeconds, AgentMaxConcurrent: in.AgentMaxConcurrent,
 		BrowserEnabled: in.BrowserEnabled, BrowserEphemeral: in.BrowserEphemeral, BrowserSites: append([]string(nil), in.BrowserSites...), BrowserProfileIDs: append([]string(nil), in.BrowserProfileIDs...),
-		ComputerObserve: in.ComputerObserve, ComputerInput: in.ComputerInput, ExpiresAt: in.ExpiresAt,
+		ExpiresAt: in.ExpiresAt,
 	}
 	var fileGrant *runtime.NativeFileGrant
 	var shellGrant *runtime.NativeShellGrant
@@ -260,9 +254,49 @@ func (d *Daemon) revokeTrustedExecution(ctx context.Context, class CallerClass) 
 	if err != nil {
 		return trustedExecutionStatus{}, err
 	}
+	// Revocation stops already-admitted work as well as future admission. Match
+	// the authenticated principal, never just the caller class or project.
+	runs, err := store.ActiveRuns()
+	if err != nil {
+		return trustedExecutionStatus{}, err
+	}
+	for _, run := range runs {
+		session, getErr := store.GetSession(run.SessionID)
+		if getErr != nil {
+			return trustedExecutionStatus{}, getErr
+		}
+		if session.CallerClass == runtime.CallerClass(class) && session.PrincipalID == principalID && d.cfg.Agents != nil {
+			if err := d.cfg.Agents.Cancel(run.ID); err != nil {
+				return trustedExecutionStatus{}, err
+			}
+		}
+	}
+	if broker := browserBrokerStore(d.cfg.Store); broker != nil {
+		browsers, err := broker.ListBrowserSessions(true)
+		if err != nil {
+			return trustedExecutionStatus{}, err
+		}
+		for _, browser := range browsers {
+			session, err := store.GetSession(browser.SessionID)
+			if err != nil {
+				return trustedExecutionStatus{}, err
+			}
+			if session.CallerClass == runtime.CallerClass(class) && session.PrincipalID == principalID {
+				if _, cerr := d.stopBrowser(ctx, browser.ID, browser.SessionID); cerr != nil {
+					return trustedExecutionStatus{}, cerr
+				}
+			}
+		}
+	}
 	if d.nativeComputer != nil && d.nativeComputer.trust != nil {
-		if grant, _ := d.nativeComputer.trust.LiveNativeComputerGrant(class, principalID); grant != nil {
-			_, _ = d.revokeNativeComputerTrust(ctx, grant.ID)
+		grant, err := d.nativeComputer.trust.LiveNativeComputerGrant(class, principalID)
+		if err != nil {
+			return trustedExecutionStatus{}, err
+		}
+		if grant != nil {
+			if _, err := d.revokeNativeComputerTrust(ctx, grant.ID); err != nil {
+				return trustedExecutionStatus{}, err
+			}
 		}
 	}
 	return trustedExecutionStatus{State: "disabled", PrincipalID: principalID, PrincipalLabel: label}, nil
@@ -333,22 +367,6 @@ func (d *Daemon) trustedBrowserAllows(sessionID, profileID, site string, ephemer
 		return false
 	}
 	return site == "" || containsString(policy.BrowserSites, site)
-}
-
-func (d *Daemon) trustedComputerAllows(class CallerClass, sessionID, verb string) (configured, allowed bool) {
-	policy, err := d.trustedExecutionPolicy(class)
-	if err != nil || policy == nil {
-		return false, false
-	}
-	configured = true
-	session, err := d.ownedPrincipalSession(class, sessionID, true)
-	if err != nil || policy.Mode == runtime.ExecutionModeInteractive || !containsString(policy.ProjectIDs, session.ProjectID) || !policy.ComputerObserve {
-		return configured, false
-	}
-	if verb == verbComputerInput && !policy.ComputerInput {
-		return configured, false
-	}
-	return configured, true
 }
 
 func trustedExecutionHostError(err error) *hostipc.Error {

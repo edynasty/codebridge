@@ -183,11 +183,16 @@ func buildFiles(opts options) (map[string][]byte, error) {
 	}
 
 	if appID != "" {
-		b, err := marshalJSON(map[string]any{
-			"apps": map[string]any{
-				pluginName: map[string]any{"id": appID},
-			},
-		})
+		doc, err := readManifest(dir, ".app.json")
+		if err != nil {
+			return nil, err
+		}
+		binding, err := nestedObject(doc, "apps", pluginName)
+		if err != nil {
+			return nil, err
+		}
+		binding["id"] = appID
+		b, err := marshalJSON(doc)
 		if err != nil {
 			return nil, fmt.Errorf("marshal .app.json: %w", err)
 		}

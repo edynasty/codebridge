@@ -57,12 +57,12 @@
     title: '实时桌面', connecting: '正在连接…', latency: '延迟', none: '无控制者',
     agent: 'Agent 控制中', human: '你正在控制', viewonly: '仅观看',
     pause: '暂停 Agent', takeover: '接管控制', resume: '恢复 Agent', stop: '停止',
-    waitMeta: '等待窗口元数据…', failed: '连接失败', frames: '帧', fullscreen: '全屏', exitFullscreen: '退出全屏', stopped: '投屏已关闭', stopFailed: '关闭失败', handoff: '在此设备观看', handoffFailed: '切换失败',
+    waitMeta: '等待窗口元数据…', failed: '连接失败', frames: '帧', capture: '采集', fullscreen: '全屏', exitFullscreen: '退出全屏', stopped: '投屏已关闭', stopFailed: '关闭失败', handoff: '在此设备观看', handoffFailed: '切换失败',
   } : {
     title: 'Live Desktop', connecting: 'Connecting…', latency: 'latency', none: 'No controller',
     agent: 'Agent has control', human: 'You have control', viewonly: 'View only',
     pause: 'Pause agent', takeover: 'Take over', resume: 'Resume agent', stop: 'Stop',
-    waitMeta: 'waiting for widget metadata…', failed: 'connection failed', frames: 'frames', fullscreen: 'Fullscreen', exitFullscreen: 'Exit fullscreen', stopped: 'Preview closed', stopFailed: 'Close failed', handoff: 'Watch on this device', handoffFailed: 'Transfer failed',
+    waitMeta: 'waiting for widget metadata…', failed: 'connection failed', frames: 'frames', capture: 'capture', fullscreen: 'Fullscreen', exitFullscreen: 'Exit fullscreen', stopped: 'Preview closed', stopFailed: 'Close failed', handoff: 'Watch on this device', handoffFailed: 'Transfer failed',
   };
   const el = id => document.getElementById(id);
   const metadata = value => value?.mcp_tool_result?._meta ?? value?.call_tool_result?._meta ?? value?._meta ?? value ?? {};
@@ -76,7 +76,7 @@
 
   let capability = '', control = false, stream = {}, ice = { iceServers: [], iceTransportPolicy: 'all' };
   let nonce = '', stopping = false, transferring = false, transferredResult = null;
-  let controller = '', controllerEpoch = 0, frames = 0, lastLatency = null;
+  let controller = '', controllerEpoch = 0, frames = 0, lastLatency = null, captureState = '';
   let dc = null, pc = null, connecting = false, started = false, pointerStart = null, clickTimer = null, lastMove = 0, statsTimer = null;
 
   function hydrate() {
@@ -128,7 +128,8 @@
   function renderState() {
     const ctrl = !control ? T.viewonly : controller === 'human' ? T.human : controller === 'agent' ? T.agent : T.none;
     const stats = `${frames} ${T.frames}` + (lastLatency != null ? ` · ${Math.round(lastLatency * 1000)} ms ${T.latency}` : '');
-    stateEl.textContent = `${ctrl} · ${stats}`;
+    const capture = captureState ? ` · ${T.capture}: ${captureState}` : '';
+    stateEl.textContent = `${ctrl} · ${stats}${capture}`;
   }
 
   function setButtons() {
@@ -310,6 +311,15 @@
             if (row.type === 'candidate-pair' && row.state === 'succeeded' && typeof row.currentRoundTripTime === 'number') lastLatency = row.currentRoundTripTime;
             if (row.type === 'inbound-rtp' && row.kind === 'video' && typeof row.framesDecoded === 'number') frames = row.framesDecoded;
           });
+          const statusResponse = await callTool('preview_status', { capability, nonce });
+          const status = toolResult(statusResponse)?.structuredContent ?? toolResult(statusResponse) ?? {};
+          captureState = String(status.capture_state || '');
+          if (['blank', 'suspended', 'stopped', 'no_frames', 'invalid'].includes(captureState)) {
+            overlay.style.display = '';
+            overlay.textContent = `${T.capture}: ${captureState}`;
+          } else if (video.srcObject) {
+            overlay.style.display = 'none';
+          }
           renderState();
         } catch (_) { /* closed peer */ }
       }, 1000);

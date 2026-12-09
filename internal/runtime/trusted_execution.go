@@ -295,3 +295,13 @@ func (s *Store) ActiveAgentRunCount(class CallerClass, principalID string) (int,
 	}
 	return count, nil
 }
+
+// Derived grants share their policy replacement timestamp. Independently
+// granted legacy authority has no such policy and keeps its original lifetime.
+func (s *Store) trustedGrantExpired(class CallerClass, principalID string, createdAt time.Time) (bool, error) {
+	var expired bool
+	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM trusted_execution_policies
+		WHERE caller_class=? AND principal_id=? AND revoked_ms=0 AND updated_ms=?
+		AND expires_ms>0 AND expires_ms<=?)`, class, principalID, ms(createdAt), ms(s.now().UTC())).Scan(&expired)
+	return expired, err
+}

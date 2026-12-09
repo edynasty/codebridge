@@ -634,7 +634,7 @@ func TestApprovalWidgetDiscovery(t *testing.T) {
 	defer cancel()
 	remote := connectTestMCP(t, ctx, d.Config().MCPSocket, d.Token())
 	local := connectTestMCP(t, ctx, d.Config().MCPSocket, "")
-	entries := []string{"browser_start", "browser_navigate", "computer_start", "agent_start", "agent_cancel"}
+	entries := []string{"browser_start", "browser_navigate", "agent_start"}
 	for _, client := range []*mcp.ClientSession{remote, local} {
 		listed, err := client.ListTools(ctx, nil)
 		if err != nil {
@@ -949,34 +949,26 @@ func TestProbeMCPPassesArgsAndReturnsMeta(t *testing.T) {
 	}
 }
 
-// TestApprovalComputerGateRequiresApproval verifies the computer ask path fails
-// closed with approval_required until a grant exists.
-func TestApprovalComputerGateRequiresApproval(t *testing.T) {
+// A temporary approval grant must never become desktop authority. Computer is
+// authorized only by the signed owner's persistent Desktop Access grant.
+func TestApprovalGrantCannotAuthorizeComputer(t *testing.T) {
 	store, err := OpenRuntimeStore(brokerStorePath(t, "ses_cgate"))
 	if err != nil {
 		t.Fatalf("OpenRuntimeStore: %v", err)
 	}
-	d := startDaemon(t, func(cfg *Config) {
-		cfg.Store = store
-		// ComputerPolicy stays at the default: ask.
-	})
+	d := startDaemon(t, func(cfg *Config) { cfg.Store = store })
 	d.guardAllowForTests = true
 	newEngineApp(t, d)
 
-	gate := d.approvalGate(true, verbComputerObserve, "", "ses_cgate", string(CallerLocalMCP), "open a ComputerSession")
+	gate := d.approvalGate(true, verbComputerObserve, "", "ses_cgate", string(CallerLocalMCP), "legacy Computer approval")
 	if gate.err != nil || gate.required == nil {
-		t.Fatalf("computer gate = %+v, want an approval request", gate)
+		t.Fatalf("legacy approval fixture = %+v, want an approval request", gate)
 	}
-	if _, cerr := d.startComputerSession(context.Background(), string(CallerLocalMCP), "ses_cgate", "main", false, nil, "idem-approval"); cerr == nil || cerr.Category != "approval_required" {
-		t.Fatalf("start without a grant = %+v, want approval_required", cerr)
-	}
-
-	// A local allow on the parent session authorizes the start.
 	if _, err := d.approvals.decideLocal(gate.required.ApprovalID, "allow", "session"); err != nil {
 		t.Fatalf("decideLocal: %v", err)
 	}
-	if _, cerr := d.startComputerSession(context.Background(), string(CallerLocalMCP), "ses_cgate", "main", false, nil, "idem-approved"); cerr != nil {
-		t.Fatalf("start after local allow: %+v", cerr)
+	if _, cerr := d.startComputerSession(context.Background(), string(CallerLocalMCP), "ses_cgate", "main", false, nil, "idem-approved"); cerr == nil || cerr.Category != "permission_denied" || cerr.Reason != "desktop_access_not_granted" {
+		t.Fatalf("temporary approval authorized Computer: %+v", cerr)
 	}
 }
 

@@ -113,6 +113,33 @@ public struct CitedFrame: Equatable, Sendable {
     }
 }
 
+public extension FrameStamp {
+    /// Binds the exact model-facing image dimensions recorded for this frame
+    /// to the display geometry used for input validation.
+    func citedFrame(
+        displayLogicalWidth: Double,
+        displayLogicalHeight: Double,
+        displayOriginX: Double,
+        displayOriginY: Double
+    ) -> CitedFrame? {
+        guard imageWidth > 0, imageHeight > 0,
+              displayLogicalWidth > 0, displayLogicalHeight > 0 else { return nil }
+        return CitedFrame(
+            frameID: frameID,
+            arbiterInstance: arbiterInstance,
+            controllerEpoch: controllerEpoch,
+            geometryGeneration: geometryGeneration,
+            capturedAt: capturedAt,
+            imageWidth: imageWidth,
+            imageHeight: imageHeight,
+            displayLogicalWidth: displayLogicalWidth,
+            displayLogicalHeight: displayLogicalHeight,
+            displayOriginX: displayOriginX,
+            displayOriginY: displayOriginY
+        )
+    }
+}
+
 /// One normalized engine action (image-space coordinates).
 public enum EngineAction: Equatable, Sendable {
     case move(x: Double, y: Double)

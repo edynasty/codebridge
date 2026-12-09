@@ -20,4 +20,28 @@ final class PreviewStreamerTests: XCTestCase {
         XCTAssertEqual(small.width, 800)
         XCTAssertEqual(small.height, 600)
     }
+
+    func testCaptureHealthDistinguishesStartupNoFramesAndBlank() {
+        let now = Date()
+        XCTAssertEqual(PreviewStreamer.effectiveCaptureState(
+            startedAt: now.addingTimeInterval(-1), lastCallbackAt: nil,
+            reportedState: .starting, stopped: false, now: now
+        ), .starting)
+        XCTAssertEqual(PreviewStreamer.effectiveCaptureState(
+            startedAt: now.addingTimeInterval(-4), lastCallbackAt: nil,
+            reportedState: .starting, stopped: false, now: now
+        ), .noFrames)
+        XCTAssertEqual(PreviewStreamer.effectiveCaptureState(
+            startedAt: now.addingTimeInterval(-10), lastCallbackAt: now,
+            reportedState: .blank, stopped: false, now: now
+        ), .blank)
+        XCTAssertEqual(PreviewStreamer.effectiveCaptureState(
+            startedAt: now.addingTimeInterval(-10), lastCallbackAt: now.addingTimeInterval(-4),
+            reportedState: .idle, stopped: false, now: now
+        ), .noFrames)
+        XCTAssertEqual(PreviewStreamer.effectiveCaptureState(
+            startedAt: now, lastCallbackAt: now,
+            reportedState: .available, stopped: true, now: now
+        ), .stopped)
+    }
 }

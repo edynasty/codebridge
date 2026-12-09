@@ -3,7 +3,7 @@ package daemon
 import (
 	"context"
 	_ "embed"
-	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -137,6 +137,8 @@ type computerStatusOutput struct {
 	Controller               computerControllerOutput `json:"controller"`
 	FreshObservationRequired bool                     `json:"fresh_observation_required"`
 	HumanHold                bool                     `json:"human_hold,omitempty"`
+	SuspensionReason         string                   `json:"suspension_reason,omitempty"`
+	Recovery                 string                   `json:"recovery,omitempty"`
 	Error                    *computerErrorOutput     `json:"error,omitempty"`
 }
 
@@ -180,6 +182,29 @@ func toolErrorResult[Out any](err *computerError) (*mcp.CallToolResult, Out, err
 		Content: []mcp.Content{&mcp.TextContent{Text: msg}},
 		IsError: true,
 	}, zero, fmt.Errorf("computer %s: %s", err.Category, err.Reason)
+}
+
+// addMultimodalTool uses the SDK's typed input path with Out=any. That keeps
+// schema validation while intentionally omitting outputSchema and
+// StructuredContent: metadata and image must remain sibling content blocks.
+// OpenAI model adapters otherwise prefer StructuredContent and hide the image.
+func addMultimodalTool[In, Out any](s *mcp.Server, tool *mcp.Tool, handler mcp.ToolHandlerFor[In, Out]) {
+	mcp.AddTool(s, tool, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
+		result, out, err := handler(ctx, req, in)
+		if err != nil {
+			return result, nil, err
+		}
+		if result == nil {
+			result = &mcp.CallToolResult{}
+		}
+		metadata, err := json.Marshal(out)
+		if err != nil {
+			return nil, nil, fmt.Errorf("marshaling multimodal tool output: %w", err)
+		}
+		result.StructuredContent = nil
+		result.Content = append([]mcp.Content{&mcp.TextContent{Text: string(metadata)}}, result.Content...)
+		return result, nil, nil
+	})
 }
 
 func sessionOutput(r hostipc.ComputerSessionStateResult, freshRequired bool) computerSessionOutput {
@@ -263,10 +288,9 @@ func (d *Daemon) registerComputerStart(s *mcp.Server, class CallerClass) {
 	tool := &mcp.Tool{
 		Name: "computer_start",
 		Description: "Open a ComputerSession on the real display through the signed CodeBridge.app. " +
-			"Persistent desktop delegation is bound to the authenticated caller; macOS privacy permissions remain independent. " +
-			"An active Trusted Unattended policy that allows observation or input still requires a live Native Computer grant. " +
+			"One persistent Desktop Access grant is bound to the authenticated endpoint and reused until revoked; " +
+			"macOS privacy permissions, display and app scope, human takeover, and per-event safety checks remain independent. " +
 			"The session starts with controller none and requires a fresh observation before input.",
-		Meta:        d.approvalEntryMeta(class),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), OpenWorldHint: new(false)},
 	}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in computerStartInput) (*mcp.CallToolResult, computerSessionOutput, error) {
@@ -278,33 +302,13 @@ func (d *Daemon) registerComputerStart(s *mcp.Server, class CallerClass) {
 		if sessionID == "" {
 			return toolErrorResult[computerSessionOutput](computerErr("invalid_state", "invalid_params", "session_id is required"))
 		}
-		// Preflight before the gate so an unavailable store or engine refuses
-		// instead of producing a pending approval that could never run.
+		// Readiness and parent ownership are checked before the durable desktop
+		// grant so an unavailable host and a foreign Session retain precise errors.
 		if cerr := d.computerPreflight(); cerr != nil {
 			return toolErrorResult[computerSessionOutput](cerr)
 		}
 		if _, err := d.ownedPrincipalSession(class, sessionID, true); err != nil {
 			return toolErrorResult[computerSessionOutput](computerErr("permission_denied", "session_not_owned", "computer_start requires an open parent session owned by this principal"))
-		}
-		// A matching persistent desktop grant makes normal use automatic. If no
-		// durable grant exists, retain the decision-then-continue approval path.
-		authorityVerb := verbComputerObserve
-		if in.Input {
-			authorityVerb = verbComputerInput
-		}
-		configured, trusted := d.trustedComputerAllows(class, sessionID, authorityVerb)
-		nativeAvailable := d.nativeComputerGrantAvailable(class, authorityVerb, display)
-		needsApproval := d.cfg.ComputerPolicy != ComputerPolicyAllow && !nativeAvailable
-		if configured {
-			needsApproval = !trusted || !nativeAvailable
-		}
-		gate := d.approvalGate(needsApproval, authorityVerb, "", sessionID, string(class), "open a ComputerSession on the real display")
-		if gate.err != nil {
-			return toolErrorResult[computerSessionOutput](gate.err)
-		}
-		if gate.required != nil {
-			out := computerSessionOutput{Error: approvalRequiredErrorOutput(), Approval: approvalHint(*gate.required)}
-			return approvalRequiredResult(out, *gate.required)
 		}
 		result, cerr := d.startComputerSession(ctx, string(class), sessionID, display, in.Input, in.AppSelectors, strings.TrimSpace(in.IdempotencyKey))
 		if cerr != nil {
@@ -321,7 +325,7 @@ func (d *Daemon) registerComputerObserve(s *mcp.Server, class CallerClass) {
 			"Returns the image plus frame metadata (frame_id, geometry, epoch) that computer_action must cite.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)},
 	}
-	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in computerObserveInput) (*mcp.CallToolResult, computerObserveOutput, error) {
+	addMultimodalTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in computerObserveInput) (*mcp.CallToolResult, computerObserveOutput, error) {
 		frame, image, cerr := d.observeComputer(ctx, class, strings.TrimSpace(in.ComputerSessionID))
 		if cerr != nil {
 			return toolErrorResult[computerObserveOutput](cerr)
@@ -336,7 +340,7 @@ func (d *Daemon) registerComputerObserve(s *mcp.Server, class CallerClass) {
 		var result *mcp.CallToolResult
 		if len(image) > 0 && frame.Image != nil {
 			result = &mcp.CallToolResult{Content: []mcp.Content{
-				&mcp.ImageContent{Data: []byte(base64.StdEncoding.EncodeToString(image)), MIMEType: frame.Image.MIME},
+				&mcp.ImageContent{Data: image, MIMEType: frame.Image.MIME},
 			}}
 		}
 		return result, out, nil
@@ -350,7 +354,7 @@ func (d *Daemon) registerComputerAction(s *mcp.Server, class CallerClass) {
 			"Every event is revalidated for frame age, controller epoch, geometry, focus, app scope, protected surfaces, TCC and human takeover before injection.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), OpenWorldHint: new(false)},
 	}
-	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in computerActionInput) (*mcp.CallToolResult, computerActionOutput, error) {
+	addMultimodalTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in computerActionInput) (*mcp.CallToolResult, computerActionOutput, error) {
 		if len(in.Actions) == 0 {
 			return toolErrorResult[computerActionOutput](computerErr("invalid_state", "invalid_params", "at least one action is required"))
 		}
@@ -382,7 +386,7 @@ func (d *Daemon) registerComputerAction(s *mcp.Server, class CallerClass) {
 		var res *mcp.CallToolResult
 		if len(image) > 0 && result.Frame != nil && result.Frame.Image != nil {
 			res = &mcp.CallToolResult{Content: []mcp.Content{
-				&mcp.ImageContent{Data: []byte(base64.StdEncoding.EncodeToString(image)), MIMEType: result.Frame.Image.MIME},
+				&mcp.ImageContent{Data: image, MIMEType: result.Frame.Image.MIME},
 			}}
 		}
 		return res, out, nil
@@ -400,12 +404,29 @@ func (d *Daemon) registerComputerStatus(s *mcp.Server, class CallerClass) {
 		if cerr != nil {
 			return toolErrorResult[computerStatusOutput](cerr)
 		}
+		d.computerState.mu.Lock()
+		reason := d.computerState.suspensions[record.ID]
+		d.computerState.mu.Unlock()
+		recovery := "observe_fresh_frame"
+		if record.State == "closed" || record.State == "failed" {
+			recovery = "open_new_session"
+		} else if record.HumanHold {
+			recovery = "remote_widget_takeover_or_resume"
+			if reason == "localInputPreemption" || reason == "emergencyStop" {
+				recovery = "local_human_resume_required"
+			}
+			if reason == "" {
+				recovery = "open_new_session_after_app_reconnect"
+			}
+		}
 		return nil, computerStatusOutput{
 			ComputerSessionID:        record.ID,
 			State:                    record.State,
 			Controller:               computerControllerOutput{Kind: record.ControllerKind, Holder: record.ControllerHolder, Channel: record.ControllerChannel, Epoch: record.ControllerEpoch},
 			FreshObservationRequired: record.State != "active" || record.ControllerKind != "agent",
 			HumanHold:                record.HumanHold,
+			SuspensionReason:         reason,
+			Recovery:                 recovery,
 		}, nil
 	})
 }

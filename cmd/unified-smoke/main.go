@@ -26,6 +26,7 @@ import (
 
 	"github.com/edynasty/codebridge/internal/daemon"
 	"github.com/edynasty/codebridge/internal/hostipc"
+	"github.com/edynasty/codebridge/internal/runtime"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	_ "modernc.org/sqlite"
 )
@@ -160,7 +161,7 @@ func run(ctx context.Context, binary string, launchd, compare bool, r *report) (
 		}
 	}
 	r.pass("approval_and_runtime_wait_app_only_discovery_metadata")
-	for _, name := range []string{"read", "write", "edit", "bash", "grep", "find", "ls", "health", "computer_start", "browser_start", "agent_start", "project_read"} {
+	for _, name := range []string{"read", "write", "edit", "bash", "grep", "find", "ls", "health", "computer_start", "browser_start", "agent_start", "project_list"} {
 		if !contains(r.Tools["full_remote_ai"], name) {
 			return fmt.Errorf("required tool absent: %s", name)
 		}
@@ -557,11 +558,26 @@ func computerOwnership(ctx context.Context, p *process, remote, local *mcp.Clien
 		err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM events WHERE kind LIKE 'computer.%'").Scan(&count)
 		return count, err
 	}
+	runtimeStore, err := runtime.Open(p.db)
+	if err != nil {
+		return errors.New("isolated Computer parent store unavailable")
+	}
+	defer runtimeStore.Close()
 	clients := []*mcp.ClientSession{remote, local}
 	for i, class := range []daemon.CallerClass{daemon.CallerRemoteAI, daemon.CallerLocalMCP} {
 		parent := fmt.Sprintf("ses_computer_smoke_%d", i)
 		id := fmt.Sprintf("cmp_computer_smoke_%d", i)
-		if broker.ResolveSession(parent, string(class)) != nil {
+		principalID := ""
+		if class == daemon.CallerLocalMCP {
+			principalID = fmt.Sprintf("uid:%d:local_mcp", os.Getuid())
+		}
+		now := time.Now().UTC()
+		if err := runtimeStore.Update(func(tx *runtime.Tx) error {
+			return tx.PutSession(runtime.Session{
+				ID: parent, CallerClass: runtime.CallerClass(class), PrincipalID: principalID,
+				Status: runtime.SessionOpen, CreatedAt: now, UpdatedAt: now,
+			})
+		}); err != nil {
 			return errors.New("isolated Computer parent creation failed")
 		}
 		_, err := broker.CreateComputerSession(daemon.ComputerSessionSpec{
@@ -602,22 +618,26 @@ func computerOwnership(ctx context.Context, p *process, remote, local *mcp.Clien
 				return errors.New("computer foreign operation changed SQLite state or journal")
 			}
 		}
-		for _, name := range []string{"computer_status", "computer_stop", "computer_status"} {
-			args := map[string]any{"computer_session_id": id}
-			if name == "computer_stop" {
-				args["idempotency_key"] = "owner-stop"
+		if class == daemon.CallerLocalMCP {
+			for _, name := range []string{"computer_status", "computer_stop", "computer_status"} {
+				args := map[string]any{"computer_session_id": id}
+				if name == "computer_stop" {
+					args["idempotency_key"] = "owner-stop"
+				}
+				if _, err := tool(ctx, clients[i], name, args); err != nil {
+					return err
+				}
 			}
-			if _, err := tool(ctx, clients[i], name, args); err != nil {
-				return err
-			}
+		} else if _, err := broker.CloseComputerSession(id); err != nil {
+			return errors.New("isolated remote Computer fixture cleanup failed")
 		}
 		closed, err := broker.GetComputerSession(id)
 		if err != nil || closed.State != "closed" || closed.ControllerKind != "none" {
 			return errors.New("computer owner stop did not persist terminal state")
 		}
 	}
-	r.pass("computer_foreign_both_classes_four_operations_denied_sqlite_unchanged")
-	r.pass("computer_owner_both_classes_status_stop_terminal_status_without_app_or_grants")
+	r.pass("computer_foreign_and_unconfigured_principals_four_operations_denied_sqlite_unchanged")
+	r.pass("computer_local_owner_status_stop_terminal_status_without_app_or_grants")
 	return nil
 }
 
@@ -717,7 +737,7 @@ func start(ctx context.Context, binary, root, mode string, launchd bool) (*proce
 	args := []string{mode, "-data-dir", root, "-run-dir", run, "-runtime-db", p.db, "-mcp-socket", p.socket}
 	tokenFile := filepath.Join(run, "tunnel-token")
 	if mode == "run" {
-		args = append(args, "-host-socket", p.host, "-log", filepath.Join(root, "daemon.log"), "-tunnel=false", "-tunnel-token-file", tokenFile, "-tunnel-health-socket", filepath.Join(run, "tunnel.sock"), "-app-team-id=", "-app-bundle-id=", "-phase0-debug=false", "-widget-spike=false", "-computer-policy=ask", "-browser-policy=ask")
+		args = append(args, "-host-socket", p.host, "-log", filepath.Join(root, "daemon.log"), "-tunnel=false", "-tunnel-token-file", tokenFile, "-tunnel-health-socket", filepath.Join(run, "tunnel.sock"), "-app-team-id=", "-app-bundle-id=", "-phase0-debug=false", "-widget-spike=false", "-browser-policy=ask")
 	} else {
 		args = append(args, "-log-file", filepath.Join(root, "daemon.log"), "-enable-tunnel=false")
 	}

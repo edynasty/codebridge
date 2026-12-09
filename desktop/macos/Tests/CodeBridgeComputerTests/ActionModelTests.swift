@@ -66,6 +66,29 @@ final class ActionModelTests: XCTestCase {
         XCTAssertEqual(point.y, 400, accuracy: 0.001)
     }
 
+    func testFrameStampBindsDownscaledImageCoordinatesToDisplay() {
+        let stamp = FrameStamp(
+            frameID: "f-downscaled",
+            arbiterInstance: "arb-1",
+            controllerEpoch: 1,
+            geometryGeneration: 1,
+            capturedAt: now,
+            imageWidth: 1_600,
+            imageHeight: 900
+        )
+        let cited = stamp.citedFrame(
+            displayLogicalWidth: 3_200,
+            displayLogicalHeight: 1_800,
+            displayOriginX: 100,
+            displayOriginY: 50
+        )
+        guard let point = cited?.globalPoint(imageX: 800, imageY: 450, live: conditions()) else {
+            return XCTFail("frame dimensions did not produce a cited coordinate space")
+        }
+        XCTAssertEqual(point.x, 1_700, accuracy: 0.001)
+        XCTAssertEqual(point.y, 950, accuracy: 0.001)
+    }
+
     func testStaleEpochRefused() {
         let rejection = ActionValidator.validateBatchPrerequisites(
             frame: frame(epoch: 1), conditions: conditions(epoch: 2), now: now, maxFrameAge: 30

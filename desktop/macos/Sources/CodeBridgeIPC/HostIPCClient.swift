@@ -19,6 +19,12 @@ public enum HostIPCMethod {
     public static let credentialUpdate = "credential.update"
     public static let credentialDelete = "credential.delete"
     public static let credentialList = "credential.list"
+    /// App→daemon operator tunnel target (schema/hostipc/v1/tunnel.json): app role only,
+    /// signature re-verified by the daemon. `status` is the read model; `configure` switches the
+    /// control-plane tunnel and restarts only the tunnel-client child. Neither carries a secret:
+    /// only the non-secret tunnel id and the path of the 0600 key file.
+    public static let tunnelStatus = "tunnel.status"
+    public static let tunnelConfigure = "tunnel.configure"
 }
 
 /// Capability names advertised in `host.hello` (frozen with `codebridged`).
@@ -485,6 +491,21 @@ public final class HostIPCClient {
     public func credentialDelete(_ params: CredentialDeleteParams) throws -> CredentialMetadataResult {
         let value = try call(method: HostIPCMethod.credentialDelete, params: try JSONValue.from(params), timeout: configuration.timeout)
         return try value.decoded(as: CredentialMetadataResult.self)
+    }
+
+    /// Operator tunnel read model. App role only; the daemon re-verifies this process's live
+    /// signature and answers `role_forbidden` / `unauthorized_peer` otherwise.
+    public func tunnelStatus() throws -> TunnelStatusResult {
+        let value = try call(method: HostIPCMethod.tunnelStatus, params: nil, timeout: configuration.timeout)
+        return try value.decoded(as: TunnelStatusResult.self)
+    }
+
+    /// Switches the control-plane tunnel. Only the tunnel-client child is replaced: the daemon,
+    /// the running Runs and this connection stay up. The key value is never sent — the app writes
+    /// it to a 0600 file and passes the path.
+    public func tunnelConfigure(_ params: TunnelConfigureParams) throws -> TunnelStatusResult {
+        let value = try call(method: HostIPCMethod.tunnelConfigure, params: try JSONValue.from(params), timeout: configuration.timeout)
+        return try value.decoded(as: TunnelStatusResult.self)
     }
 
     public func credentialList(_ params: CredentialListParams = CredentialListParams()) throws -> CredentialListResult {

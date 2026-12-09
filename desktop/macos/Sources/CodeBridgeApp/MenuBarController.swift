@@ -17,17 +17,16 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var runtimeInspector: RuntimeInspectorController?
     private var projectManager: ProjectManagementWindowController?
     private var desktopAccess: DesktopAccessWindowController?
+    private var tunnelWindow: TunnelWindowController?
     private var completionMonitor: CompletionMonitor?
     private var completionInbox: CompletionInboxController?
     private var completionItem: NSMenuItem?
 	private var approvalMonitor: ApprovalMonitor?
 	private var approvalsItem: NSMenuItem?
-	private var trustedExecutionWindow: TrustedExecutionWindowController?
-	private var trustedExecutionItem: NSMenuItem?
 	private var connectionItem: NSMenuItem?
-	private var trustedExecutionStatus: TrustedExecutionStatus?
-	private var trustedExecutionError: String?
-	private var trustedExecutionLoading = false
+	private var connected: Bool?
+    private let checkConnection: () throws -> Void
+	private var connectionLoading = false
 
 	func attachApprovalMonitor(_ monitor: ApprovalMonitor) {
 		approvalMonitor = monitor
@@ -83,8 +82,14 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         self.engine = engine
     }
 
-    init(mode: AppLaunchMode) {
+    init(mode: AppLaunchMode, checkConnection: @escaping () throws -> Void = {
+        let client = HostIPCClient(configuration: .init(role: HostIPCRole.app, capabilities: ["host"]))
+        defer { client.close() }
+        _ = try client.connect()
+        _ = try client.health()
+    }) {
         self.mode = mode
+        self.checkConnection = checkConnection
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
         statusItem.button?.title = mode.statusTitle
@@ -104,6 +109,19 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
 
+
+    /// 隧道更换界面：读取 daemon 的实时监管状态，并通过 tunnel.configure 切换控制面隧道。
+    /// 只有 tunnel-client 子进程被替换，daemon 与运行中的任务不受影响。
+    /// `--snapshot-tunnel-window` 的界面验收入口：渲染窗口视图树。
+    @discardableResult
+    func renderTunnelSnapshot(to path: String) -> Bool {
+        tunnelWindow?.renderSnapshot(to: path) ?? false
+    }
+
+    @objc func showTunnelSettings() {
+        if tunnelWindow == nil { tunnelWindow = TunnelWindowController() }
+        tunnelWindow?.present()
+    }
 
     @objc func showDesktopAccess() {
         guard mode.hasComputerHost, let engine else { return }
@@ -139,7 +157,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     func shutdown() {
-		trustedExecutionWindow?.close()
         desktopAccess?.close()
         projectManager?.close()
         completionInbox?.close()
@@ -151,7 +168,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         NSApp.setActivationPolicy(.accessory)
         refreshStatusItem()
         refreshApprovals()
-		refreshTrustedExecution()
+		refreshConnection()
     }
 
     // MARK: - Menu
@@ -161,10 +178,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let connection = NSMenuItem(title: L10n.text("menu.connection.connecting", fallback: "Connecting…"), action: nil, keyEquivalent: "")
         connection.identifier = NSUserInterfaceItemIdentifier("connection.status"); connection.isEnabled = false
         menu.addItem(connection); connectionItem = connection
+        // Native Shell grants already provide durable, principal-bound
+        // permission for remote Bash. Expose that directly in the main menu.
         if mode.hasRuntimeViews {
-			let access = NSMenuItem(title: L10n.text("menu.trusted_execution", fallback: "Trusted Execution…"), action: #selector(showTrustedExecution), keyEquivalent: "")
-			access.identifier = NSUserInterfaceItemIdentifier("trustedExecution.open"); access.target = self
-			menu.addItem(access); trustedExecutionItem = access
+            let shell = NSMenuItem(title: L10n.text("menu.shell_permission", fallback: "Shell Access…"), action: #selector(manageNativeShellTrust), keyEquivalent: "")
+            shell.identifier = NSUserInterfaceItemIdentifier("nativeShell.trust")
+            shell.target = self
+            menu.addItem(shell)
         }
 
         if mode.hasRuntimeViews {
@@ -197,12 +217,19 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             let advancedMenu = NSMenu(title: advanced.title); advanced.submenu = advancedMenu
             let files = NSMenuItem(title: L10n.text("menu.files_permission", fallback: "Files Access…"), action: #selector(manageNativeFilesTrust), keyEquivalent: "")
             files.identifier = NSUserInterfaceItemIdentifier("nativeFiles.trust")
-            let shell = NSMenuItem(title: L10n.text("menu.shell_permission", fallback: "Shell Access…"), action: #selector(manageNativeShellTrust), keyEquivalent: "")
-            shell.identifier = NSUserInterfaceItemIdentifier("nativeShell.trust")
-            for item in [files, shell] { item.target = self; advancedMenu.addItem(item) }
+            files.target = self
+            advancedMenu.addItem(files)
             settingsMenu.addItem(advanced)
             let status = NSMenuItem(title: L10n.text("menu.runtime_status", fallback: "Connection Details…"), action: #selector(showRuntimeStatus), keyEquivalent: "")
             status.target = self; settingsMenu.addItem(status)
+            let tunnel = NSMenuItem(title: L10n.text("menu.tunnel", fallback: "Tunnel / Connection Target…"), action: #selector(showTunnelSettings), keyEquivalent: "")
+            tunnel.identifier = NSUserInterfaceItemIdentifier("tunnel.open"); tunnel.target = self
+            settingsMenu.addItem(tunnel)
+            // The daemon update path had no surface at all; installing an app
+            // build could not update the LaunchAgent-managed service.
+            let daemonUpdate = NSMenuItem(title: L10n.text("menu.daemon_update", fallback: "Background Service: Install / Update…"), action: #selector(installExternalDaemon), keyEquivalent: "")
+            daemonUpdate.identifier = NSUserInterfaceItemIdentifier("daemon.install"); daemonUpdate.target = self
+            settingsMenu.addItem(daemonUpdate)
         }
         if mode.hasComputerHost {
             let credentialsItem = NSMenuItem(title: L10n.text("menu.credentials", fallback: "Credentials"), action: nil, keyEquivalent: "")
@@ -211,8 +238,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             let emergency = NSMenuItem(title: L10n.text("menu.emergency_stop", fallback: "Stop Agent Control Immediately"), action: #selector(emergencyStop), keyEquivalent: "\u{1b}")
             emergency.keyEquivalentModifierMask = [.command, .shift]; emergency.target = self; settingsMenu.addItem(emergency)
         }
-        let modeDescription = NSMenuItem(title: mode.hasComputerHost ? L10n.text("menu.connection.connected", fallback: "Connected") : (mode.hasRuntimeViews ? L10n.text("menu.mode.runtime_only", fallback: "Background tools are available. Desktop control is off in this mode.") : L10n.text("menu.mode.approvals_only", fallback: "Only approval review is available in this mode.")), action: nil, keyEquivalent: "")
-        modeDescription.isEnabled = false; settingsMenu.addItem(NSMenuItem.separator()); settingsMenu.addItem(modeDescription)
+        if !mode.hasComputerHost {
+            let modeDescription = NSMenuItem(title: mode.hasRuntimeViews ? L10n.text("menu.mode.runtime_only", fallback: "Background tools are available. Desktop control is off in this mode.") : L10n.text("menu.mode.approvals_only", fallback: "Only approval review is available in this mode."), action: nil, keyEquivalent: "")
+            modeDescription.isEnabled = false; settingsMenu.addItem(NSMenuItem.separator()); settingsMenu.addItem(modeDescription)
+        }
         menu.addItem(NSMenuItem.separator())
         let quit = NSMenuItem(title: L10n.text("menu.quit", fallback: "Quit CodeBridge"), action: #selector(quit), keyEquivalent: "q")
         quit.target = self; menu.addItem(quit)
@@ -221,7 +250,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) {
         refreshStatusItem()
-		refreshTrustedExecution()
+		refreshConnection()
     }
 
     /// Called by AppKit right before the menu is displayed: pull the daemon's
@@ -231,61 +260,30 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         guard menu == statusItem.menu else { return }
         rebuildApprovalsMenu()
         refreshApprovals()
-		refreshTrustedExecution()
+		refreshConnection()
         if mode.hasComputerHost {
             rebuildCredentialsMenu()
             refreshCredentials()
         }
     }
 
-	@objc private func showTrustedExecution() {
-		guard mode.hasRuntimeViews else { return }
-		if trustedExecutionWindow == nil {
-			let controller = TrustedExecutionWindowController()
-			controller.onChange = { [weak self] status in
-				self?.trustedExecutionStatus = status
-				self?.trustedExecutionError = nil
-				self?.refreshTrustedExecutionPresentation()
-			}
-			trustedExecutionWindow = controller
-		}
-		trustedExecutionWindow?.present()
-	}
-
-	private func refreshTrustedExecution() {
-		guard mode.hasRuntimeViews, !trustedExecutionLoading else { return }
-		trustedExecutionLoading = true
-		refreshTrustedExecutionPresentation()
-		worker.async { [weak self] in
-			let result = Result { try TrustedExecutionClient().status() }
-			DispatchQueue.main.async {
-				guard let self else { return }
-				self.trustedExecutionLoading = false
-				switch result {
-				case .success(let status): self.trustedExecutionStatus = status; self.trustedExecutionError = nil
-				case .failure(let error): self.trustedExecutionError = String(describing: error)
-				}
-				self.refreshTrustedExecutionPresentation()
-			}
-		}
-	}
-
-	private func refreshTrustedExecutionPresentation() {
-		if trustedExecutionLoading && trustedExecutionStatus == nil {
-			connectionItem?.title = L10n.text("menu.connection.connecting", fallback: "Connecting…")
-		} else if trustedExecutionError != nil {
-			connectionItem?.title = L10n.text("menu.connection.disconnected", fallback: "Not connected")
-		} else {
-			connectionItem?.title = L10n.text("menu.connection.connected", fallback: "Connected")
-		}
-		switch trustedExecutionStatus?.policy?.mode {
-		case .trustedUnattended: trustedExecutionItem?.title = L10n.text("menu.trusted.on", fallback: "Trusted Execution: On")
-		case .restrictedUnattended: trustedExecutionItem?.title = L10n.text("menu.trusted.restricted", fallback: "Trusted Execution: Restricted")
-		case .interactive: trustedExecutionItem?.title = L10n.text("menu.trusted.interactive", fallback: "Trusted Execution: Interactive")
-		case nil: trustedExecutionItem?.title = L10n.text("menu.trusted_execution", fallback: "Trusted Execution…")
-		}
-		trustedExecutionItem?.isEnabled = mode.hasRuntimeViews && !trustedExecutionLoading
-	}
+    func refreshConnection() {
+        guard !connectionLoading else { return }
+        connectionLoading = true
+        worker.async { [weak self] in
+            guard let self else { return }
+            let result = Result { try self.checkConnection() }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.connectionLoading = false
+                switch result {
+                case .success: self.connected = true
+                case .failure: self.connected = false
+                }
+                self.refreshStatusItem()
+            }
+        }
+    }
 
     /// Pull the authoritative approval status through the monitor when
     /// attached (10-second cadence plus notify.post wake); without a monitor
@@ -683,15 +681,16 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 		let pending = approvalView.status?.pending.count ?? approvalMonitor?.pendingCount ?? 0
 		let hasCompletions = !(completionMonitor?.inbox?.events.isEmpty ?? true)
 		statusItem.button?.title = "CB" + (pending > 0 ? " \(pending)" : "") + (hasCompletions ? " •" : "")
-		let access: String
-		switch trustedExecutionStatus?.policy?.mode {
-		case .trustedUnattended: access = L10n.text("menu.trusted.on", fallback: "Trusted Execution: On")
-		case .restrictedUnattended: access = L10n.text("menu.trusted.restricted", fallback: "Trusted Execution: Restricted")
-		case .interactive: access = L10n.text("menu.trusted.interactive", fallback: "Trusted Execution: Interactive")
-		case nil: access = L10n.text("menu.trusted.off", fallback: "Trusted Execution: Off")
-		}
-		let connection = trustedExecutionError == nil ? L10n.text("menu.connection.connected", fallback: "Connected") : L10n.text("menu.connection.disconnected", fallback: "Not connected")
-		statusItem.button?.toolTip = "CodeBridge\n\(connection)\n\(access)"
+        let key: String
+        let fallback: String
+        switch connected {
+        case true?: key = "menu.connection.connected"; fallback = "Connected"
+        case false?: key = "menu.connection.disconnected"; fallback = "Not connected"
+        case nil: key = "menu.connection.connecting"; fallback = "Connecting…"
+        }
+        let title = L10n.text(key, fallback: fallback)
+        connectionItem?.title = title
+        statusItem.button?.toolTip = "CodeBridge\n\(title)"
 	}
 
     // MARK: - Actions

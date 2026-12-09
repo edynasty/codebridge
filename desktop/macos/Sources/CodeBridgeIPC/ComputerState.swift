@@ -42,8 +42,13 @@ public enum ComputerStateEnvironment: String, Codable, Equatable, Sendable {
     case systemSleep = "system_sleep"
     case offConsole = "off_console"
 
-    /// Only `available` may carry a session that is `active`/`agent`.
-    public var permitsActiveControl: Bool { self == .available }
+    /// A physically sleeping display may still be observable when ScreenCaptureKit proves a
+    /// fresh non-blank frame. Lock, saver, sleep and off-console states remain fail-closed.
+    public var permitsObservation: Bool { self == .available || self == .displayOffAwake }
+
+    /// Synthetic input remains restricted to an unlocked, on-console desktop. In particular,
+    /// input is never used to wake a physically sleeping display.
+    public var permitsInputControl: Bool { self == .available }
 }
 
 public enum ComputerPermissionStatus: String, Codable, Equatable, Sendable {
@@ -109,6 +114,7 @@ public struct ComputerStateSessionSnapshot: Codable, Equatable, Sendable {
     public var controller_epoch: Int
     public var geometry_generation: Int
     public var human_hold: Bool
+    public var suspension_reason: String?
 
     public init(
         computerSessionID: String,
@@ -116,7 +122,8 @@ public struct ComputerStateSessionSnapshot: Codable, Equatable, Sendable {
         controller: ComputerStateController,
         controllerEpoch: Int,
         geometryGeneration: Int,
-        humanHold: Bool
+        humanHold: Bool,
+        suspensionReason: String? = nil
     ) {
         self.computer_session_id = computerSessionID
         self.state = state
@@ -124,6 +131,7 @@ public struct ComputerStateSessionSnapshot: Codable, Equatable, Sendable {
         self.controller_epoch = controllerEpoch
         self.geometry_generation = geometryGeneration
         self.human_hold = humanHold
+        self.suspension_reason = suspensionReason
     }
 }
 
@@ -196,11 +204,11 @@ public struct ComputerStateParams: Codable, Equatable, Sendable {
             }
             let observing = session.state == .active
             let controlling = session.controller != .none
-            if observing && (!environment.permitsActiveControl || !permissions.permitsObservation) {
-                return .invalid("active observation requires environment available and Screen Recording granted")
+            if observing && (!environment.permitsObservation || !permissions.permitsObservation) {
+                return .invalid("active observation requires a capturable environment and Screen Recording granted")
             }
-            if controlling && !permissions.permitsInput {
-                return .invalid("input control requires Screen Recording, Accessibility and Input Monitoring granted")
+            if controlling && (!environment.permitsInputControl || !permissions.permitsInput) {
+                return .invalid("input control requires an available environment and all input permissions granted")
             }
         }
         return .valid

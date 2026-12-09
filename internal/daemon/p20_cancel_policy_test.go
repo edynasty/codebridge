@@ -11,7 +11,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func TestP20MCPCancelPreservesRolePolicy(t *testing.T) {
+func TestP20MCPOwnerCanCancelAfterPolicyDenial(t *testing.T) {
 	for _, deny := range []bool{true, false} {
 		name := "role_allow"
 		if deny {
@@ -50,14 +50,8 @@ func TestP20MCPCancelPreservesRolePolicy(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if deny {
-				if !result.IsError || after.Terminal || !after.CancelRequestedAt.IsZero() {
-					t.Fatal("role deny bypassed", result, after)
-				}
-			} else {
-				if result.IsError || after.Status != "cancelled" || !after.Terminal {
-					t.Fatal("explicit role cancellation did not terminate", result, after)
-				}
+			if result.IsError || after.Status != "cancelled" || !after.Terminal {
+				t.Fatal("owned cancellation did not terminate", result, after)
 			}
 		})
 	}

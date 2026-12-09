@@ -230,6 +230,29 @@
       "note": "Metadata only: id/label/origin/revision/lifecycle. Never secret material."
     },
     {
+      "name": "tunnel.status",
+      "direction": "app_to_daemon",
+      "roles": [
+        "app"
+      ],
+      "result": "tunnel.json#/$defs/statusResult",
+      "phase0": "unsupported",
+      "phase1": "implemented",
+      "note": "Operator read model for the Secure MCP Tunnel supervision: state, child pid, restarts, last error, and the non-secret effective target (tunnel id, key-file path, source). App-only, live signature re-verified in the handler. Never carries the key value."
+    },
+    {
+      "name": "tunnel.configure",
+      "direction": "app_to_daemon",
+      "roles": [
+        "app"
+      ],
+      "request": "tunnel.json#/$defs/configureParams",
+      "result": "tunnel.json#/$defs/statusResult",
+      "phase0": "unsupported",
+      "phase1": "implemented",
+      "note": "Switches the control-plane tunnel: persists the target (tunnel.json, 0600, wins over the launchd environment across daemon restarts) and replaces only the tunnel-client child. The daemon, Runs and the app connection stay up. Carries non-secret references only."
+    },
+    {
       "name": "computer.describe",
       "direction": "daemon_to_app",
       "roles": [

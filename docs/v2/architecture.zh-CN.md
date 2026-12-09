@@ -263,9 +263,9 @@ CodeBridge.app 只保存 UI 偏好设置。
 决策来源：[2026-10-04 执行模型评审](reviews/2026-10-04-execution-model-review.zh-CN.md)；本节陈述规则。
 
 - **两个执行通道，是 capability 的属性而不是模式。** `interactive` 是经 Computer engine 的 `computer.*` capability 族；**其余全部是 `background`** —— 在 daemon 自身进程域内执行、不持有 Computer TCC 权限、不经 arbiter、不占用可见桌面的 capability（host shell、受管后台浏览器、agent harness）。capability 的 channel 是声明式且全覆盖的；不存在按应用的路由。
-- **没有 AUTO mode，也没有 router。** 所谓“自动升级”就是 agent 自己的工具选择，在 Journal 中可见并受 Policy 约束：获取桌面就是 `computer_start`，在默认 `ask` gate 下 fail closed 为 `approval_required`。background-first 是工具面的默认形态，而不是运行时状态。
+- **没有 AUTO mode，也没有 router。** 所谓“自动升级”就是 agent 自己选择工具，并记录在 Journal 中。`computer_start` 由签名所有者 App 创建的一次持久、绑定主体的桌面访问授权准入；它绝不创建或消费逐操作审批。background-first 是工具面的默认形态，而不是运行时状态。
 - **没有 per-Run channel 状态。** 一个 Run 可以同时使用两个 channel（例如一个 browser session 与一个 ComputerSession）。channel **按 Journal event** 记录（schema v3）；Run、Session、Policy、Journal、artifact 与 recovery 都与 channel 无关。只有一套 runtime —— 没有 `BackgroundAgentRuntime`。
-- **转换。** background → interactive 是 `computer_start`（受 Policy 约束、可见、可被抢占 —— 绝不静默）。interactive → background 是 `computer_stop` 或任何既有的自动挂起（锁屏、睡眠、显示变化、IPC 断开、人类抢占）；降级总是自动发生，从不需要审批。
+- **转换。** background → interactive 是 `computer_start`（已持久委派、可见、可被抢占）。interactive → background 是 `computer_stop` 或任何既有的自动挂起（锁屏、睡眠、显示变化、IPC 断开、人类抢占）；降级总是自动发生，从不需要审批。
 - **HUMAN_HOLD 的作用域。** human hold 作用于 ComputerSession（桌面 lease），绝不作用于 Run：桌面控制被 hold 时，同一 Run 中的 background 工作继续。桌面所有权仍是持久 ComputerSession 投影 + App arbiter，经 `computer.state` 对账 —— `controller = agent` 的活动 ComputerSession **就是**桌面 lease；不存在单独的 lease 概念。
 - **后台浏览器（daemon 内部 engine）。** daemon 启动 qualified headless Chromium，独立受管 profile，经 CDP pipe 驱动，绝不导入/attach 日常浏览器。冻结的 §5.9 契约以 profile/BrowserSite Policy 与独立 output gate 取代早期四工具/flag 检查点。仅人工显式 local Open Login 可让受管浏览器 headed；它不是 ComputerSession，也不是静默升级 interactive。daemon 死亡关闭 pipe 并退出浏览器子进程。
 - **Client 可见性。** App 拉取只读的 `host.health` / `runtime.health`（按 channel 区分的摘要：带 controller/hold 的非终态 ComputerSession、browser session、guard 状态、host 上报）；它绝不成为第二个权威。
@@ -519,8 +519,8 @@ macOS 仍可能在最后一次 OS 查询与 CGEvent 真正投递之间改变焦�
 - Phase 1 把 session 绑定到单个 display；落在它之外的输入会被拒绝。
 - Display 重新配置会递增 `geometry_generation`；如果目标 display 消失，session 会被挂起。
 - 在应用作用域内允许切换应用或窗口；会落到作用域之外的输入会被拒绝。
-- 屏幕锁定或系统睡眠会挂起 session。
-- **`DISPLAY_OFF_AWAKE` 是独立状态，不是系统睡眠。** 机器保持唤醒时关闭显示器不会停止 Run 或 daemon（Phase 0 实测：AC 供电下合盖后 daemon 与 Run 均继续）。Computer 控制仍然 Fail Closed：在显示器关闭与锁定耦合的机器上走锁定路径，否则走 arbiter 的 display/geometry 检查。它绝不能被上报或记为 `system_sleep`，也绝不能成为让 agent 租约继续存活的原因。
+- 锁屏、屏保、非 console 会话或系统睡眠会挂起本地桌面 session。锁屏后的图形访问必须使用经过显式配置与认证的 macOS Screen Sharing / Remote Management 会话；CodeBridge 绝不注入锁屏密码或绕过本地会话保护。
+- **`DISPLAY_OFF_AWAKE` 与系统睡眠不同。** 物理显示器关闭不会停止 Run 或 daemon，但状态转换会使旧 frame、controller 与排队动作全部失效。只有 ScreenCaptureKit 返回带像素的新 `.complete` / `.started` 帧时，观察才可恢复；blank、suspended、stopped、状态缺失及超时全部失败。该环境下输入仍关闭，避免观察路径点亮物理显示器。详见 [无人值守远程桌面 ADR](unattended-remote-desktop.md)。
 
 ### 11.10 动作模型
 
@@ -590,19 +590,19 @@ Permission = **verb + resource selector**。
 
 **权限衰减（attenuation）：** 有效权限 = 本地 policy ∩ 调用方类别上限 ∩ 父 Run 的授权（grant）。远程调用方不能放宽本地权限；子 Run 不能超过其父级。
 
-### 13.3 可信无人值守执行
+### 13.3 Shell 访问与能力授权
 
-**产品模式。** 一个签名所有者决定为某个已认证主体（`tunnel:<id>` 或本地 MCP 主体）选择 `interactive`、`trusted_unattended` 或 `restricted_unattended`。`interactive` 是现有行为：任何未被显式 Policy 允许的能力都需要人工决定。`trusted_unattended` 预授权一个确切、有界的上限。`restricted_unattended` 是同样的预授权，但禁止写入、Shell、写自主性和 Computer 输入。
+**独立的所有者入口。** 签名 App 为每种能力分别授权；没有策略编辑器，也没有可信执行窗口。主菜单 **Shell Access…** 为已认证主体创建一条 Native Shell 授权，以 daemon 的 macOS 用户身份非交互执行，跨 Session 和 daemon 重启保留，并在同一菜单项撤销（撤销会停止活动的受管进程组）。**Files Access…**（设置与诊断 → 高级权限）与 **Desktop Access…** 是各自独立的持久授权。Agent 与 Browser 使用自己的审批与授权。任何入口都不隐含另一个。
 
-**策略是上限，不是绕过。** 策略记录：确切的 Project ID、文件访问（`none`、`read_only`、`workspace_write`）、Shell 与 Shell 网络位、Agent 的 provider/model/autonomy/超时/并发、Browser 临时标志、确切规范化站点与命名配置文件 ID，以及 Computer 观察/输入。每个请求都会重新评估：显式 `deny` Policy 规则优先；超出上限的 Project、站点、模型、自主性、超时或并发仍需要人工决定；`secret.read`、凭据使用、原生 Computer 授权、macOS TCC、人工接管和紧急停止保持独立。不存在通配 Project、站点或模型。
+**不会自动扩大范围。** Shell 授权绝不授权 Files、Agent、Browser 或 Computer；Files 或桌面授权也绝不授权 `bash`。没有活动授权时，`bash` 以 `native_shell_grant_required` 关门拒绝；在所有者于本机改变之前，该拒绝是终局。`secret.read`、凭据使用、macOS TCC、人工接管与 Computer 紧急停止保持独立。**Stop Agent Control Immediately** 是输入停止，不是授权撤销。
 
-**执行复用现有授权。** `trusted_unattended` 不新增并行的权限系统。它在同一个 SQLite 事务中写入策略行，以及确切的 Native Files 授权（Project roots、`read/list` 或 `write/edit`）和有界 Native Shell 授权（相同 roots、`scope=project`、可选网络）。Session 所有权在创建时绑定到已认证主体；项目注册、列表和归档都按该主体过滤。替换操作在同一事务中撤销旧授权并递增 Shell generation，因此新权限被确认前，正在运行的命令已经停止。
+**Schema 11 兼容性。** daemon 保留可信无人值守的执行路径。`trusted_execution_policies` 行、绑定主体的 Session 所有权，以及项目范围的 Native Shell 授权（`scope=project`、确切 roots、可选网络位、`sandbox-exec` 加隔离 HOME/TMP）仍在每次请求时评估，包括过期检查。移除 App 窗口没有新增迁移，也没有删除数据：既有策略继续按配置的上限生效，直到过期或撤销；普通 UI 不再创建新的策略行。`runtime.command trusted_execution_status` 与 `trusted_execution_revoke` 仍对签名 App 和运维工具可用；`trusted_execution_apply` 保留路由以兼容，但没有 App 入口。新授权只来自上述 Shell、Files 与桌面入口。
 
-**Shell 隔离。** 项目范围的 Shell 授权在 `sandbox-exec` 下运行固定的非交互 `/bin/bash`：可读系统与工具链路径，只可读写 Project roots 加隔离的 HOME/TMP，除非策略允许否则无网络。`cwd` 必须解析到 roots 内；符号链接逃逸会被拒绝。历史显式全用户授权保留其已记录的宽泛范围，且策略永远不会创建它。
+**Shell 隔离。** 历史或已存在的项目范围 Shell 授权在 `sandbox-exec` 下运行固定的非交互 `/bin/bash`：可读系统与工具链路径，只可读写 Project roots 加隔离的 HOME/TMP，除非策略允许否则无网络。`cwd` 必须解析到 roots 内；符号链接逃逸会被拒绝。由 **Shell Access…** 创建的授权明确是全用户范围：`cwd` 不是沙箱，网络可达，子进程继承 daemon 的权限。它不授予也不绕过 TCC。
 
-**Browser、Agent 与 Computer。** Browser 准入在创建审批前，按父 Session 的 Project 与规范化站点/配置文件查询策略；命名配置文件必须已持久且就绪。Agent 准入按 Project、provider、模型、自主性、超时和低于并发上限的活跃运行数查询；`agent.cancel` 不重复检查模型或超时。Computer 准入仍要求存活的 Native Computer 授权覆盖观察/输入位；策略只减少一次点击，绝不替代系统或 App 前置条件。
+**Browser、Agent 与 Computer。** Browser 准入在创建审批前，按父 Session 的 Project 与规范化站点/配置文件查询；命名配置文件必须已持久且就绪。Agent 准入按 Project、provider、模型、自主性、超时和低于并发上限的活跃运行数查询；`agent_cancel` 不重复检查模型或超时。Computer 独立准入：存活且绑定主体的桌面访问授权必须覆盖观察/输入、显示器与 app 范围。它跨 Session、跨操作复用直到撤销；任何临时审批或其他授权都不能替代它。
 
-**生命周期。** 策略与授权持久化在 SQLite（schema 11），守护进程重启后仍然有效，因此可信 Project 中的新 Session 无需本地点击即可开始工作。过期在每次读取时检查；撤销是原子的、会取消活动的 Shell 进程组、使由此派生的 Browser/Computer 权限失效，并且幂等。远程审批 token 绑定到请求它的已认证主体，一次性、受 TTL 限制，跨主体尝试会消耗该 token 而不会做出决定。
+**生命周期。** 授权与策略持久化在 SQLite（schema 11）并跨 daemon 重启保留。桌面访问有自己的持久生命周期与显式撤销入口。策略过期在每次读取时检查；远程审批 token 绑定到请求它的已认证主体，一次性、受 TTL 限制，跨主体尝试会消耗该 token 而不会做出决定。Schema 11 只能前向：降级前撤销活动授权，并恢复 store 备份或前向修复。
 
 ### 13.4 Harness 自主性
 
@@ -696,7 +696,7 @@ CodexBridge 是实现来源，而不是拥有者。Phase 0 已固定 `7844bb608a
 | F14 | 外部 daemon 生产拓扑：App 只携带 `Contents/Resources/DaemonPayload/` 下的已签名安装载荷，`DaemonInstaller` 校验并原子安装，外部 launchd LaunchAgent 拥有执行权；不再有 bundle 内 daemon 可执行文件，也没有 daemon `SMAppService` 生命周期 |
 | F15 | `computer.state`：狭窄、经能力协商、带确认的 App→daemon 上报，只报告已观察到的 host/session 状态；绝不命令输入、绝不授予、绝不构成授权；按 `arbiter_instance` 有序，且只有一个上报连接 |
 | F16 | `TWO_CLASS_INPUT_TRUST_MODEL`：只有 selfSynthetic（engine PID + per-session 标记）受信任；其余输入一律抢占并 Fail Closed，并明确记录“标记非密码学保护”的限制 |
-| F17 | Phase 1 有两个 gate：`PHASE_1_LOCAL_E2E`（本地 MCP/UI，走同一套 Policy 与 Computer 语义）与强制性的最终 `PHASE_1_REMOTE_E2E`（真实 ChatGPT → Tunnel → daemon → App → 操作 → 真实远程人工审批）；本 checkpoint 不声称达成其中任何一个 |
+| F17 | Phase 1 有两个 gate：`PHASE_1_LOCAL_E2E`（本地 MCP/UI，走同一套 Computer 安全语义）与强制性的 `PHASE_1_REMOTE_E2E`（真实 ChatGPT → Tunnel → daemon → App → 在持久桌面访问授权下执行）；本 checkpoint 不声称达成其中任何一个 |
 | F18 | 执行模型：两个 channel（`background`、`interactive`）是 capability 的属性并按 Journal event 记录；没有 AUTO mode、router 或 per-Run channel state；HUMAN_HOLD 只作用于 ComputerSession，不作用于 Run |
 | F19 | 后台浏览器：daemon 内部 CDP-pipe engine + 专用 managed profile；profile 是独立 trust domain，绝不读取/导入/attach 用户日常浏览器；拒绝 `file:`；Policy 默认 ask |
 

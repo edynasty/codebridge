@@ -1,0 +1,3 @@
+interface:
+  display_name: "Run Coding Agents"
+  short_description: "Start, continue, and inspect coding runs on the connected CodeBridge host."

@@ -66,12 +66,24 @@ public struct ComputerPreviewFrameResult: Codable, Equatable, Sendable {
     public var key_frame: Bool?
     public var timestamp_us: Int64?
     public var attachment_id: String?
-    public init(computer_session_id: String, sample: Int64? = nil, key_frame: Bool? = nil, timestamp_us: Int64? = nil, attachment_id: String? = nil) {
+    public var capture_state: String?
+    public var last_complete_age_ms: Int?
+    public init(
+        computer_session_id: String,
+        sample: Int64? = nil,
+        key_frame: Bool? = nil,
+        timestamp_us: Int64? = nil,
+        attachment_id: String? = nil,
+        capture_state: String? = nil,
+        last_complete_age_ms: Int? = nil
+    ) {
         self.computer_session_id = computer_session_id
         self.sample = sample
         self.key_frame = key_frame
         self.timestamp_us = timestamp_us
         self.attachment_id = attachment_id
+        self.capture_state = capture_state
+        self.last_complete_age_ms = last_complete_age_ms
     }
 }
 

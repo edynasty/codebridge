@@ -19,7 +19,7 @@
       "interface": {
         "displayName": "CodeBridge",
         "shortDescription": "Your local daemon, from ChatGPT",
-        "longDescription": "Pi-compatible native read, write, edit, grep, find and ls use durable path-scoped owner trust. A Trusted Unattended policy can pre-authorize exact Projects, build/test Shell inside a project sandbox, Agent ceilings, Browser sites and Computer observation so a new Session starts without a local click; explicit deny, credentials, macOS TCC and emergency revoke stay independent.",
+        "longDescription": "Pi-compatible native read, write, edit, grep, find and ls use durable path-scoped owner trust. Trusted Unattended can pre-authorize exact Projects, project-sandboxed build/test Shell, Agent ceilings and Browser sites. Computer uses separate persistent endpoint-bound Desktop Access so remote observation and control do not require per-operation approval; macOS TCC, scope, takeover and emergency revoke remain independent.",
         "developerName": "edynasty",
         "category": "Productivity",
         "capabilities": [

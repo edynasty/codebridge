@@ -71,6 +71,13 @@ const (
 	MethodCredentialDelete = "credential.delete"
 	MethodCredentialList   = "credential.list"
 	MethodBrowserOpenLogin = "browser.open_login"
+
+	// Operator tunnel target (Phase 1): app-only. tunnel.status is the
+	// read model for the app's tunnel section; tunnel.configure switches the
+	// control-plane tunnel by restarting only the tunnel-client child. Both
+	// carry non-secret references only (tunnel id, key-file path).
+	MethodTunnelStatus    = "tunnel.status"
+	MethodTunnelConfigure = "tunnel.configure"
 )
 
 // methodTable is the single source of truth for method existence, direction and
@@ -105,6 +112,11 @@ var methodTable = []MethodSpec{
 	{Name: MethodCredentialDelete, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodCredentialList, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodBrowserOpenLogin, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
+
+	// Tunnel target switching is a remote-authentication-boundary decision:
+	// app-only, signature re-verified in the handler, never model-reachable.
+	{Name: MethodTunnelStatus, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
+	{Name: MethodTunnelConfigure, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 
 	{Name: MethodComputerDescribe, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: false},
 	{Name: MethodComputerTargets, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: true},

@@ -1,114 +1,126 @@
-# Trusted unattended execution
+# Shell Access and capability authorization
 
-Status: **implemented on branch `feat/trusted-unattended-20261020`; not deployed.**
-Real remote end-to-end (ChatGPT host, real Tunnel) remains OPEN and is a release
-gate, not a claim of this branch.
+Status: App **`shell-access-20261025-632435e`** is deployed on 2026-10-25; the backend
+remains **`unattended-20261025-632435e`**, schema **11**. CodeBridge.app no longer
+exposes a **Trusted Execution…** window: Shell, Files, Desktop, Agent and Browser
+are each authorized by their own surface. The App-only update changed no schema
+and no daemon authorization path.
 
-## 1. Product modes
+## 1. App surfaces
 
-One signed-owner decision in CodeBridge.app's **Trusted Execution…** window
-selects one mode for one authenticated principal (`tunnel:<id>` for the remote
-endpoint, or the local MCP principal):
+| Need | Surface in the signed App | Effect |
+| --- | --- | --- |
+| Native `bash` | Main menu → **Shell Access…** | One principal-bound grant for broad commands as the daemon's macOS user, until revoked |
+| Native Files | Settings & Diagnostics → **Advanced Permissions → Files Access…** | Exact roots and actions, until revoked |
+| Desktop observation/control | Main menu → **Desktop Access…** | One persistent principal-bound Computer authorization, until revoked |
+| Agent and Browser | Approval prompts and their own grants | Per-request or durable decisions in their own scope |
 
-| Mode | Files | Shell | Agent | Browser | Computer |
-| --- | --- | --- | --- | --- | --- |
-| `interactive` | Policy/approval only | Policy/approval only | Policy/approval only | Policy/approval only | Native Computer grant + approval |
-| `trusted_unattended` | exact Project roots, `read/list` or `write/edit` | project sandbox, network bit | provider/model/autonomy/timeout/concurrency ceiling | exact sites + named profiles | observe/input bits |
-| `restricted_unattended` | `none` or `read_only` | off | `read-only` | exact sites + named profiles | observe only |
+There is no Trusted Execution window and no policy editor. Nothing requires one:
+a Shell grant does not widen Files, Agent, Browser or Desktop Access, and none of
+those imply Shell.
 
-A policy is a **ceiling**, not a bypass. Explicit `deny` Policy rules win.
-Requests outside the ceiling still require a human decision. `secret.read`,
-credential use, Native Computer grants, macOS TCC, human takeover and the
-emergency stop are never implied.
-
-## 2. Data and transactions
-
-Schema 11 adds:
-
-- `sessions.principal_id` — Session ownership is bound at creation.
-- `native_shell_grants.scope`, `roots_json`, `allow_network` — `project` grants
-  carry the exact roots; legacy rows default to `macos_user_identity`.
-- `trusted_execution_policies` — one live row per `(caller_class, principal_id)`,
-  with a unique partial index, revision, expiry and revoke fields.
-
-`ReplaceTrustedExecutionAuthority` writes the policy, the Native Files grant and
-the Native Shell grant in one SQLite transaction, revoking the previous grants in
-the same transaction. `RevokeTrustedExecutionAuthority` is atomic and idempotent.
-
-## 3. Enforcement points
-
-| Request | Check |
-| --- | --- |
-| Native Files | Live grant roots/actions; project root canonicalization at policy apply |
-| `bash` | Project grant → `/bin/bash --noprofile --norc` under `sandbox-exec`; cwd must resolve inside roots; symlink escape refused |
-| `agent_start` | Policy Project/provider/model/autonomy/timeout + live run count below concurrency |
-| `agent_cancel` | Policy Project/provider; model/timeout not re-checked |
-| `browser_start` / `browser_act` | Policy Project + canonical site; named profile must be durable and ready |
-| `computer_start` | Policy observe/input **and** live Native Computer grant |
-| Remote approval | Token bound to the authenticated principal, single use, TTL, cross-principal attempt consumes it |
-
-Shell sandbox: read access to system and toolchain paths (`/System`, `/usr`,
-`/bin`, `/sbin`, `/Library/Developer`, `/opt/homebrew`, `/usr/local`,
-`/private/etc`, timezone), read/write only inside Project roots plus an isolated
-HOME/TMP, network only when the policy enables it. The sandbox profile is not a
-replacement for macOS TCC and does not grant it.
-
-## 4. Operations
+## 2. Shell Access
 
 ### Enable
 
-1. Register the Project and confirm its root is writable (Projects window).
-2. Open **Trusted Execution…**, select mode and exact Projects.
-3. Choose file access, Shell and network, Agent provider/model/autonomy and
-   concurrency, Browser sites (canonical `https://host:port`), named profiles,
-   Computer observe/input, and an optional expiry.
-4. Save. The window shows mode, revision and principal.
+1. Open the CodeBridge menu bar item.
+2. Choose **Shell Access…**.
+3. Confirm **Allow Full User Shell**.
 
-First configuration of Computer still needs the separate Desktop Access window
-and macOS Screen Recording / Accessibility / Input Monitoring grants.
+The grant binds to the authenticated endpoint (`tunnel:<id>` for the remote
+endpoint, or the local MCP principal) and stays live across Sessions and daemon
+restarts until it is revoked. Only one live Shell grant exists per principal.
+
+Scope is deliberate and broad: non-interactive commands run as the daemon's macOS
+user. `cwd` is a starting directory, not a sandbox; commands may use the network,
+change files and start child processes. The grant never grants or bypasses macOS
+privacy permissions (TCC).
+
+`bash` without a live grant fails with `native_shell_grant_required`. That refusal
+is final: retrying, changing `cwd`, or asking again does not create authority. Only
+the owner can change it locally.
 
 ### Verify
 
-- Status: `runtime.command trusted_execution_status` (signed App only).
-- Journal: `trusted_execution.policy.updated`, `trusted_execution.policy.revoked`,
-  `native_file.grant.*`, `native_shell.grant.*`.
-- Shell smoke: `bash {"command":"pwd; git status","cwd":"<project root>"}`.
-  A command outside the roots returns `native_shell_scope_denied`; a network
-  call fails while `shell_network` is off.
+- Call `bash` with an absolute `cwd` inside the intended project, for example
+  `pwd; git status`.
+- Journal: `native_shell.grant.created`, `native_shell.grant.revoked`, plus the
+  `bash` request/denied/completed audit entries with command digests, never command
+  text.
+- Status: `runtime.command native_shell_trust_status` (signed App only).
 
 ### Revoke
 
-- **Emergency Revoke** stops active project Shell process groups, revokes the
-  policy and its Files/Shell grants, and revokes Computer trust used by the mode.
-- Individual revoke remains available for Files, Shell, Desktop Access and
-  approval grants in their own windows.
-- Expiry is checked on every read; an expired policy behaves like Interactive.
+Choose **Shell Access…** again and select **Revoke and Stop Active Commands**. This
+stops active managed process groups, blocks future calls and records the revocation.
+Completed effects are not undone. **Stop Agent Control Immediately** (⌘⇧Esc) is a
+Computer input stop and does not revoke Shell access.
 
-### Restart and rollback
+## 3. Agent, Browser and Desktop
 
-- Policy and grants are durable; a daemon restart preserves them and a new
-  Session inherits the same ceiling.
-- Sessions created before schema 11 carry no principal and therefore no trusted
-  authority. Open a new Session in the Project; ownership is bound at creation
-  and is immutable afterwards.
-- Rollback: revoke in the App before downgrading. A downgraded binary cannot read
-  schema 11; restore a store backup or forward-fix. Migration is forward-only.
+- **Agent.** `agent_start` requires an approval decision or an existing policy that
+  admits the exact Project, provider, model, autonomy, timeout and concurrency.
+  A Shell, Files or Desktop grant never authorizes a Run. `agent_cancel` requires
+  only Run ownership and remains usable after a policy is revoked or denied.
+- **Browser.** `browser_start`/`browser_act` use their own per-request approvals and
+  named-profile readiness. Neither a Shell grant nor a Desktop Access grant
+  substitutes for browser authority.
+- **Desktop.** `computer_start` requires the separate persistent Desktop Access
+  grant, bound to the authenticated endpoint and reused across ComputerSessions
+  until revoked. Computer never uses per-operation approval. macOS Screen
+  Recording, Accessibility and Input Monitoring remain separate prerequisites.
+- Approval prompts for Browser, Agent and other protected capabilities remain
+  UI-only; no model-visible tool can grant or widen them.
 
-## 5. MCP surface
+## 4. Compatibility with schema 11
 
-No new model-visible tools. The existing descriptors document that a matching
-Trusted Unattended policy admits `agent_start`, `browser_start` and
-`computer_start` without a new local click, and that `bash` runs project-scoped
-under a sandbox. UI-only tools (`approval_decide`, `approvals_pending`,
-`events_wait`) remain app-visible only.
+Removing the configuration window did not remove the backend:
+
+- `trusted_execution_policies`, `native_shell_grants.scope/roots_json/allow_network`
+  and `sessions.principal_id` remain part of schema 11. Existing policy rows are
+  still read and enforced on every request, including expiry checks.
+- No App surface creates a new policy. Existing `trusted_unattended` and
+  `restricted_unattended` policies therefore keep applying exactly as configured
+  until they expire or are revoked.
+- A pre-existing project-scoped Shell grant keeps its sandboxed
+  `sandbox-exec` behavior (Project roots, isolated HOME/TMP, policy network bit).
+  A new grant created from **Shell Access…** is the full-user scope described in
+  §2; the App does not create project-scoped grants.
+- `runtime.command trusted_execution_status` and `trusted_execution_revoke` remain
+  available to the signed App and operator tooling for status and revocation;
+  they are no longer exposed by a window. `trusted_execution_apply` remains routed
+  for compatibility but has no App entry point, so guidance must not send a user to
+  configure a policy.
+- Model-visible tool descriptors still mention a Trusted Unattended policy because
+  the daemon still honors one. Treat that as compatibility, not as an instruction
+  to open a window.
+- Rollback is unchanged: schema 11 is forward-only. Revoke live grants before
+  downgrading; a downgraded binary cannot read schema 11, so restore a store backup
+  or forward-fix.
+
+## 5. Restart, power and rollback
+
+- Grants and policies are durable; a daemon restart preserves them and a new
+  Session inherits the same authority.
+- The bounded Remote availability power window was configured only from the removed
+  Trusted Execution window. A previously armed window is stored in the App's
+  preferences and is reconciled at launch until its recorded expiry; it cannot be
+  extended or re-armed from the current App. Quitting the App releases its power
+  assertion immediately. After expiry, verify `pmset -g assertions` contains no
+  `CodeBridge unattended availability` entry.
+- Rollback: revoke Shell, Files and Desktop grants in their own windows, then
+  downgrade. Migration is forward-only.
 
 ## 6. Limits
 
-- The project sandbox constrains files and network for `bash`; it does not
-  constrain an Agent provider that runs with its own OS authority.
-- Legacy full-user Shell grants keep their broad scope and are not created by a
-  policy. They remain a separate, explicit owner decision.
-- Browser named-profile readiness, provider executables, models and macOS TCC
-  are independent prerequisites; a policy never substitutes for them.
-- Real ChatGPT/Tunnel acceptance, host widget rendering and remote human
-  decisions are not proven by local tests.
+- The full-user Shell grant is not sandboxed. It constrains nothing except the
+  managed process group lifecycle (timeout, disconnect, shutdown, revocation).
+- A pre-existing project-scoped Shell grant constrains `bash` files and network; it
+  does not constrain an Agent provider that runs with its own OS authority.
+- Browser named-profile readiness, provider executables, models and macOS TCC are
+  independent prerequisites; no grant substitutes for them.
+- Real ChatGPT/Tunnel acceptance, host widget rendering and remote human decisions
+  are not proven by local tests.
+- Locked-host graphical access is not created by any grant. It requires a separately
+  approved, Apple-authenticated Screen Sharing/Remote Management session; see
+  [Unattended remote desktop](unattended-remote-desktop.md).

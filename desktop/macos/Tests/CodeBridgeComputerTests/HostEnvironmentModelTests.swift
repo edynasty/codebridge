@@ -70,10 +70,14 @@ final class HostEnvironmentModelTests: XCTestCase {
         XCTAssertEqual(conditions.environment, .systemSleep)
     }
 
-    func testOnlyAvailablePermitsActiveControl() {
-        XCTAssertTrue(HostEnvironmentConditions().environment.permitsActiveControl)
-        for environment: ComputerStateEnvironment in [.unknown, .screenLocked, .screenSaver, .offConsole, .displayOffAwake, .systemSleep] {
-            XCTAssertFalse(environment.permitsActiveControl, "\(environment) must not permit active control")
+    func testDisplayOffAllowsObservationButOnlyAvailableAllowsInput() {
+        XCTAssertTrue(ComputerStateEnvironment.available.permitsObservation)
+        XCTAssertTrue(ComputerStateEnvironment.displayOffAwake.permitsObservation)
+        XCTAssertTrue(ComputerStateEnvironment.available.permitsInputControl)
+        XCTAssertFalse(ComputerStateEnvironment.displayOffAwake.permitsInputControl)
+        for environment: ComputerStateEnvironment in [.unknown, .screenLocked, .screenSaver, .offConsole, .systemSleep] {
+            XCTAssertFalse(environment.permitsObservation, "\(environment) must not expose desktop pixels")
+            XCTAssertFalse(environment.permitsInputControl, "\(environment) must not permit input")
         }
     }
 

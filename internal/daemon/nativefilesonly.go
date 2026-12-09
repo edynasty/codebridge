@@ -27,7 +27,11 @@ func (d *Daemon) runNativeFiles(ctx context.Context) error {
 	if err := d.startNativeFileControl(); err != nil {
 		return err
 	}
-	d.tunnel.Start(ctx)
+	d.tunnelMu.Lock()
+	d.runCtx = ctx
+	current := d.tunnel
+	d.tunnelMu.Unlock()
+	current.Start(ctx)
 	d.log.Info("native files ready", "pid", os.Getpid(), "mcp_socket", d.cfg.MCPSocket, "runtime_db", d.cfg.RuntimeDB)
 	select {
 	case <-ctx.Done():

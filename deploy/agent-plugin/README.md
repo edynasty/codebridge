@@ -29,11 +29,12 @@ device/workspace、`permission_grant` 或原生 preview/checkpoint 流程。
   历史显式 full-user grant 仍保留其宽泛范围，`cwd` 在其中不是沙箱。
   Native Files 路径授权绝不隐含 Bash 权限。
 - 签名 App 的「可信执行」可为某个已认证主体预授权确切 Project、文件访问、
-  构建/测试 Shell、Agent provider/model/autonomy/超时/并发、Browser 站点与命名
-  配置文件、Computer 观察/输入。命中策略时无需本地点击；显式 deny、凭据、
-  原生 Computer 授权、macOS TCC、人工接管与紧急撤销仍然独立。
-- Browser 使用自己的 profile/site/credential 与 parent Session 安全契约。
-  Computer 需要签名 App、OS grants、Policy 与有效 lease/frame。Run 需要已有
+  构建/测试 Shell、Agent provider/model/autonomy/超时/并发及 Browser 站点与命名
+  配置文件。显式 deny、凭据与紧急撤销仍然独立。
+- Computer 使用单独的持久「桌面访问」授权：绑定已认证端点，跨 Session 和操作复用
+  直到撤销，不走逐操作审批或 Trusted Execution 开关。签名 App、macOS TCC、显示器/app
+  范围、有效 lease/frame、人工接管与紧急停止仍逐次校验。
+- Browser 使用自己的 profile/site/credential 与 parent Session 安全契约。Run 需要已有
   Project-bound Session 和 provider/autonomy Policy。权限互不继承。
 - `approval_decide/approvals_pending/events_wait` 为 UI-only；不应向模型提供可调用权限。
   工具注册不意味着可执行；P20/WebRTC 尚未满足的发布门槛不由统一入口补齐。

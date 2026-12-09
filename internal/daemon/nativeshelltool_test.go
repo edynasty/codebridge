@@ -311,3 +311,66 @@ func TestNativeBashProjectSandboxBlocksOutsideFilesNetworkAndSymlinkCwd(t *testi
 	default:
 	}
 }
+
+// TestNativeShellLegacyGrantIsIndependentOfTrustedExecutionPolicy proves the
+// independent native Shell path: a legacy full-user grant created without any
+// Trusted Execution policy admits exactly its own caller class and
+// authenticated principal, and revocation closes admission on its own.
+func TestNativeShellLegacyGrantIsIndependentOfTrustedExecutionPolicy(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "runtime.db")
+	d, store := nativeShellStoreDaemon(t, dbPath, "")
+	defer store.Close()
+	if policy, err := d.trustedExecutionPolicy(CallerRemoteAI); err != nil || policy != nil {
+		t.Fatalf("fixture trusted execution policy = %+v, %v", policy, err)
+	}
+	grant, err := d.createNativeShellTrust(nativeShellTrustGrantInput{CallerClass: CallerRemoteAI, ConfirmFull: true})
+	if err != nil || grant.Scope != "macos_user_identity" {
+		t.Fatalf("legacy shell grant = %+v, %v", grant, err)
+	}
+	root := t.TempDir()
+	result := d.callNativeBash(context.Background(), CallerRemoteAI, nativeBashInput{Command: "printf legacy-grant", Cwd: root, Timeout: 20})
+	out := decodeNativeBashResult(t, result.StructuredContent)
+	if result.IsError || out.ExitCode != 0 || out.Output != "legacy-grant" {
+		t.Fatalf("legacy grant without policy did not admit its principal: %+v", out)
+	}
+
+	// A same-user local MCP caller is a different authenticated principal.
+	result = d.callNativeBash(context.Background(), CallerLocalMCP, nativeBashInput{Command: "printf cross-class", Cwd: root, Timeout: 20})
+	out = decodeNativeBashResult(t, result.StructuredContent)
+	if !result.IsError || out.Error != "native_shell_grant_required" || strings.Contains(out.Output, "cross-class") {
+		t.Fatalf("legacy grant crossed the caller-class boundary: %+v", out)
+	}
+	// A different tunnel principal of the same class is equally refused.
+	d.cfg.Tunnel.ControlPlaneTunnelID = "another-shell-owner"
+	result = d.callNativeBash(context.Background(), CallerRemoteAI, nativeBashInput{Command: "printf cross-principal", Cwd: root, Timeout: 20})
+	out = decodeNativeBashResult(t, result.StructuredContent)
+	if !result.IsError || out.Error != "native_shell_grant_required" || strings.Contains(out.Output, "cross-principal") {
+		t.Fatalf("legacy grant crossed the principal boundary: %+v", out)
+	}
+	d.cfg.Tunnel.ControlPlaneTunnelID = "native-shell-owner"
+
+	if _, err := d.revokeNativeShellTrust(grant.ID); err != nil {
+		t.Fatal(err)
+	}
+	result = d.callNativeBash(context.Background(), CallerRemoteAI, nativeBashInput{Command: "printf after-revoke", Cwd: root, Timeout: 20})
+	out = decodeNativeBashResult(t, result.StructuredContent)
+	if !result.IsError || out.Error != "native_shell_grant_required" || strings.Contains(out.Output, "after-revoke") {
+		t.Fatalf("revocation did not close admission: %+v", out)
+	}
+	if policy, err := d.trustedExecutionPolicy(CallerRemoteAI); err != nil || policy != nil {
+		t.Fatalf("revocation depended on policy state: %+v, %v", policy, err)
+	}
+	events, err := store.EventsAfter(0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	denied := 0
+	for _, event := range events {
+		if event.Kind == "native_shell.denied" {
+			denied++
+		}
+	}
+	if denied != 3 {
+		t.Fatalf("denied admissions recorded = %d, want 3", denied)
+	}
+}

@@ -154,10 +154,10 @@ func TestPreviewStartFailsClosedWithoutGrant(t *testing.T) {
 		// No durable session: ownership refuses first.
 		t.Fatalf("unknown session must fail closed: %v", err)
 	}
-	// A computer session without a native grant cannot even start (policy
-	// gate), and preview must fail the same way on the same trust.
-	if _, cerr := d.startComputerSession(context.Background(), "local_mcp", "ses_pv_gate", "main", false, nil, "idem-pv-1"); cerr == nil || cerr.Category != "approval_required" {
-		t.Fatalf("start without grant must fail approval_required: %+v", cerr)
+	// A computer session without persistent Desktop Access cannot start, and
+	// no temporary approval is created as a fallback.
+	if _, cerr := d.startComputerSession(context.Background(), "local_mcp", "ses_pv_gate", "main", false, nil, "idem-pv-1"); cerr == nil || cerr.Category != "permission_denied" || cerr.Reason != "desktop_access_not_granted" {
+		t.Fatalf("start without Desktop Access must fail closed: %+v", cerr)
 	}
 	if _, gerr := d.createNativeComputerTrust(nativeComputerTrustGrantInput{
 		CallerClass: CallerLocalMCP, CanInput: false, Displays: []string{"main"},

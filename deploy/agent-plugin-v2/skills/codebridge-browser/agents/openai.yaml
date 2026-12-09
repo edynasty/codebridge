@@ -1,0 +1,3 @@
+interface:
+  display_name: "Automate Browser"
+  short_description: "Navigate and interact with sites in a managed CodeBridge browser session."

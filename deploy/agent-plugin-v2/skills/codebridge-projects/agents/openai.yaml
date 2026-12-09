@@ -1,0 +1,3 @@
+interface:
+  display_name: "Manage Projects"
+  short_description: "Manage CodeBridge projects and project-bound sessions."

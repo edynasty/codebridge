@@ -69,14 +69,15 @@ final class HostStateReporter {
 
     private let lock = NSLock()
     private var stopRequested = false
-    // Engine transitions that still need a report.
-    private var engineDirty = false
+    // Latest engine transition still needing a report. Transitions arriving
+    // during an in-flight report set this again and are sent on the next loop.
+    private var pendingEngineReason: ComputerStateReason?
 
     init(socketPath: String = HostIPCPaths.socketPath, engine: ComputerEngine) {
         self.socketPath = socketPath
         self.engine = engine
-        engine.setReportListener { [weak self] in
-            self?.markEngineDirty()
+        engine.setReportListener { [weak self] reason in
+            self?.markEngineDirty(reason: reason)
         }
     }
 
@@ -149,8 +150,8 @@ final class HostStateReporter {
                     disconnect(detail: "peer closed the connection")
                     break idle
                 }
-                if isEngineDirty {
-                    if !sendEngineSnapshot(reason: .controllerChanged) {
+                if let reason = takeEngineReason() {
+                    if !sendEngineSnapshot(reason: reason) {
                         disconnect(detail: "engine state report failed: \(detail)")
                         break idle
                     }
@@ -173,7 +174,7 @@ final class HostStateReporter {
         // signed-App connection; the Computer reporting session has no
         // notification consumer.
         let session = HostIPCSession(configuration: configuration)
-        arbiterInstance = UUID().uuidString
+        arbiterInstance = engine.reportingArbiterInstance()
         sequence = 0
         lastSent = nil
         do {
@@ -222,26 +223,21 @@ final class HostStateReporter {
         }
     }
 
-    private func markEngineDirty() {
+    private func markEngineDirty(reason: ComputerStateReason) {
         lock.lock()
-        engineDirty = true
+        pendingEngineReason = reason
         lock.unlock()
     }
 
-    private var isEngineDirty: Bool {
+    private func takeEngineReason() -> ComputerStateReason? {
         lock.lock()
         defer { lock.unlock() }
-        return engineDirty
-    }
-
-    private func clearEngineDirty() {
-        lock.lock()
-        engineDirty = false
-        lock.unlock()
+        let reason = pendingEngineReason
+        pendingEngineReason = nil
+        return reason
     }
 
     private func sendEngineSnapshot(reason: ComputerStateReason) -> Bool {
-        clearEngineDirty()
         let observation = HostEnvironmentObserver.shared.currentObservation()
         return send(reason: reason, environment: observation.environment, permissions: observation.permissions)
     }
@@ -326,10 +322,10 @@ final class HostStateReporter {
             let value = try JSONValue.from(outcome.result)
             let attachment = AttachmentMeta(
                 attachmentID: outcome.result.attachment_id ?? "att",
-                mime: "image/png",
-                bytes: outcome.png.count
+                mime: outcome.result.image?.mime ?? "application/octet-stream",
+                bytes: outcome.image.count
             )
-            return (value, (attachment, outcome.png))
+            return (value, (attachment, outcome.image))
         }
         session.serve(HostIPCComputerMethod.act) { [engine] params in
             guard let params else { throw ComputerEngineError.invalidParams("missing params") }

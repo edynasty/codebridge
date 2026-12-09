@@ -29,8 +29,8 @@ import (
 // reads, imports or attaches the user's daily-browser state; the URL scheme
 // allowlist is http/https/about/data and file: is refused.
 
-// BrowserPolicy is the background browser gate, following the ComputerPolicy
-// pattern until the Policy v2 engine exists.
+// BrowserPolicy controls the independent managed-background-browser approval
+// gate. Desktop access uses durable Native Computer trust instead.
 type BrowserPolicy string
 
 const (

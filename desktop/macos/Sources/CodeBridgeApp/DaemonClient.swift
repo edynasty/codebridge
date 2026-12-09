@@ -184,6 +184,54 @@ enum DaemonClient {
         ))
     }
 
+    // MARK: - Tunnel target
+
+    /// Result of a tunnel call: the daemon's status/refusal plus a human-readable failure reason.
+    struct TunnelOutcome {
+        var status: TunnelStatusResult?
+        var error: String?
+        var ok: Bool { error == nil }
+    }
+
+    static func tunnelStatus() -> TunnelOutcome {
+        let client = tunnelClient()
+        defer { client.close() }
+        do {
+            _ = try client.connect()
+            return TunnelOutcome(status: try client.tunnelStatus(), error: nil)
+        } catch {
+            return TunnelOutcome(status: nil, error: describe(error))
+        }
+    }
+
+    static func tunnelConfigure(tunnelID: String, apiKeyFile: String) -> TunnelOutcome {
+        let client = tunnelClient()
+        defer { client.close() }
+        do {
+            _ = try client.connect()
+            let params = TunnelConfigureParams(tunnelID: tunnelID, apiKeyFile: apiKeyFile)
+            return TunnelOutcome(status: try client.tunnelConfigure(params), error: nil)
+        } catch {
+            return TunnelOutcome(status: nil, error: describe(error))
+        }
+    }
+
+    private static func tunnelClient() -> HostIPCClient {
+        HostIPCClient(configuration: HostIPCClient.Configuration(
+            role: HostIPCRole.app,
+            capabilities: ["host"]
+        ))
+    }
+
+    private static func describe(_ error: Error) -> String {
+        guard let ipcError = error as? HostIPCError else { return String(describing: error) }
+        var text = String(describing: ipcError)
+        if let code = ipcError.rpcCode {
+            text += " (\(code) \(HostIPCErrorCode.name(for: code)))"
+        }
+        return text
+    }
+
     static func handshake(role: String, socketPath: String = HostIPCPaths.socketPath) -> Outcome {
         var configuration = HostIPCClient.Configuration(
             socketPath: socketPath,

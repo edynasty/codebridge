@@ -16,6 +16,7 @@ Computer Use is the highest interactive feature priority, and it ships through t
 
 Current state:
 
+- [ChatGPT vision screenshot repair — 2026-10-25](evidence/chatgpt-vision-repair-20261025.md) — fixes the MCP adapter dropping model-visible pixels when structured output and `ImageContent` coexisted, and makes observation wait for acknowledged `active` state. Go/Swift/race/unified-smoke verification PASS; not deployed. Real ChatGPT two-frame recognition remains pending a separately approved temporary candidate route.
 - [M2 Computer Use candidate — 2026-10-18](evidence/computer-use-m2-20261018.md) — durable principal-bound desktop grants (schema v10) gate every computer verb fail-closed, bilingual Desktop Access window, and the live-run-found preemption-tap fix (dedicated run-loop thread). Real-Mac trust-gated Observe→Action→Observe with physical-takeover preemption and grant-revocation fail-closed PASS at `ca5e1a7`. Not deployed; production remains `f5a618c`/schema 8, and ChatGPT-origin acceptance requires a connector-mounted session.
 - [M3 Live Desktop candidate — 2026-10-18](evidence/live-desktop-m3-20261018.md) — Phase 2 live preview: daemon-owned WebRTC transport (pion) with App-owned ScreenCaptureKit+VideoToolbox H.264 and arbiter, UI-only MCP signaling with capability in `_meta`, bilingual live-desktop widget. Real-Mac isolated acceptance: 2.4 MB H.264 / 2132 RTP samples to a separate peer and full Pause/Takeover(controller=human remote)/Resume/Stop arbitration PASS. Not deployed; production remains `f5a618c`/schema 8; real ChatGPT widget host, browser decode, STUN/TURN and Desktop/Mobile remain external gates.
 - [Integrated Release candidate — 2026-10-18](evidence/integrated-release-rc-20261018.md) — full Go/Swift/race/vet/build verification, 37-tool MCP discovery with the Pi seven unchanged, and the v8→v10 migration + restore rollback rehearsal all PASS at `2f01c0a`. Strict signed candidate built (Team `HXAV5ALQQG`, strict/deep verified). **Deployed 2026-10-19 with operator approval**: schema 8→10 migration with verified backups, tunnel running, guard safe, Pi seven 7/7 and all 40 tools live, end-to-end MCP health/ping/project_list PASS. Real ChatGPT connector refresh into a new session remains the final external gate.
@@ -45,7 +46,8 @@ Current state:
 Design:
 
 - [Architecture](architecture.md) — boundaries, process topology, domain model, Computer safety model, security, decision register.
-- [Trusted unattended execution](trusted-execution.md) — product modes, policy ceilings, project Shell sandbox, operations, revocation and rollback. **Implemented on `feat/trusted-unattended-20261020`; not deployed.**
+- [Shell Access and capability authorization](trusted-execution.md) — principal-bound Shell grant, independent Files/Desktop surfaces, Agent/Browser approvals, schema-11 compatibility and rollback. **Backend deployed as `unattended-20261025-632435e` (schema 11); the App no longer has a Trusted Execution configuration window.**
+- [Unattended remote desktop](unattended-remote-desktop.md) — display-off capture health, lock-screen security boundary, Apple-authenticated remote graphical sessions, bounded power assertions, diagnostics, rollback, and blocked real-device gates. **Implementation candidate; not deployed.**
 - [Provider Contracts](provider-contracts.md) — frozen, internal and deferred contracts; Host IPC.
 - [Roadmap](roadmap.md) — Phase 0 spikes, Phase 1 local/remote gates, Computer-first phases.
 - [Migration](migration.md) — V1 code disposition, CodexBridge reuse procedure, data migration.
@@ -73,12 +75,13 @@ Chinese versions:
 - **CodeBridge.app (Swift) is the native host adapter**: computer engine and InputArbiter, approval UI, notifications, preview media, updater. Only this app holds Computer-related macOS TCC grants; the external-daemon topology and the passive daemon guard enforce that daemon/harness processes are not attributed them.
 - **`computer.state` is a narrow acknowledged App→daemon report**: observed host/session state only, capability-negotiated, ordered per `arbiter_instance`, single reporting connection, suspend-on-loss. It never commands input and never authorizes.
 - **`TWO_CLASS_INPUT_TRUST_MODEL`**: only selfSynthetic (engine PID + per-session marker) is trusted; all other input preempts and fails closed. The marker is anti-confusion, not cryptographic protection against same-user impersonation.
-- **`DISPLAY_OFF_AWAKE` is a distinct state**, not system sleep: runs and the daemon continue, Computer still fails closed.
+- **`DISPLAY_OFF_AWAKE` is distinct from system sleep**: runs and the daemon continue; old frames/control fail closed, while observation may recover only from a fresh status-validated non-blank ScreenCaptureKit frame. Input remains disabled until the environment is `available`.
 - **Secure MCP Tunnel is [OI]'s `tunnel-client`**, supervised by the daemon; no Manager, no public MCP ingress.
 - **Domain model**: Project, Session, Run, ProviderSession, ComputerSession, Event, Artifact. Turn is a correlation field, not an entity.
 - **Computer input safety**: every action cites the frame it was planned from; the arbiter validates and injects in one process; physical user input preempts the agent; only a human can resume the agent.
+- **Desktop Access is one persistent owner decision, not a per-operation approval**: it is bound to the authenticated endpoint, reused across ComputerSessions until revoked, and independently constrained by macOS TCC, display/app scope, fresh frames, host state, human takeover and emergency stop.
 - **No model-visible path can grant permissions.**
-- **Phase 1 has two gates**: `PHASE_1_LOCAL_E2E` (local MCP/UI, same Policy and Computer semantics) and the mandatory final `PHASE_1_REMOTE_E2E` (real ChatGPT → Tunnel → daemon → App → operation → real remote human approval). Neither is claimed by this checkpoint.
+- **Phase 1 has two gates**: `PHASE_1_LOCAL_E2E` (local MCP/UI, same Computer safety semantics) and the mandatory final `PHASE_1_REMOTE_E2E` (real ChatGPT → Tunnel → daemon → App → operation under persistent Desktop Access). Neither is claimed by this checkpoint.
 - **CodexBridge is an implementation source behind adapters**; audited at `win` / `v1.3.4`, commit `7844bb608a9a4e96ed09c084589b7825db77aa3e` ([upstream evidence](evidence/phase0-upstream.md)). No upstream types or source were imported into CodeBridge's domain, Host IPC or store.
 
 ## Architectural rule

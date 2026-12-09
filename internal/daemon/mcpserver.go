@@ -202,7 +202,7 @@ func (d *Daemon) registerHealth(s *mcp.Server, class CallerClass) {
 			CallerClass:   string(class),
 			Store:         healthStore{Wired: d.cfg.Store != nil},
 			Computer:      computerHealth{},
-			Tunnel:        d.tunnel.Health(),
+			Tunnel:        d.tunnelHealth(),
 			Listeners: healthListeners{
 				MCPSocket:    d.cfg.MCPSocket,
 				HostSocket:   d.cfg.HostSocket,
@@ -231,7 +231,7 @@ func (d *Daemon) registerHealth(s *mcp.Server, class CallerClass) {
 				out.Status = "degraded"
 			}
 		}
-		if d.tunnel.Health().Configured && d.tunnel.Health().State == TunnelFailed {
+		if d.tunnelHealth().Configured && d.tunnelHealth().State == TunnelFailed {
 			out.Status = "degraded"
 		}
 		if out.Computer.Error != "" {

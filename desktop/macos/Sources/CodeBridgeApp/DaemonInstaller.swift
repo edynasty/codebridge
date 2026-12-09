@@ -307,6 +307,13 @@ final class DaemonInstaller {
             environment = [:]
         }
 #endif
+        // Preserve operator configuration the installer does not own: an update
+        // must not drop hand-added tunnel settings, proxy arguments or provider
+        // binaries (see LaunchAgentMerge).
+        let existing = readExistingLaunchAgent()
+        programArguments = LaunchAgentMerge.arguments(generated: programArguments, existing: existing.arguments)
+        environment = LaunchAgentMerge.environment(generated: environment, existing: existing.environment)
+
         let plist: [String: Any] = [
             "Label": label,
             "ProgramArguments": programArguments,
@@ -328,6 +335,19 @@ final class DaemonInstaller {
             at: supportDirectory.appendingPathComponent("logs", isDirectory: true),
             withIntermediateDirectories: true
         )
+    }
+
+    /// Reads the installed LaunchAgent, if any. A missing or unreadable plist
+    /// yields empty merge inputs, so a first install writes the generated values.
+    private func readExistingLaunchAgent() -> (arguments: [String], environment: [String: String]) {
+        guard let data = try? Data(contentsOf: plistURL),
+              let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
+              let dictionary = plist as? [String: Any] else {
+            return ([], [:])
+        }
+        let arguments = dictionary["ProgramArguments"] as? [String] ?? []
+        let environment = dictionary["EnvironmentVariables"] as? [String: String] ?? [:]
+        return (arguments, environment)
     }
 
     private func stagedPlistIsValid(_ url: URL) throws -> Bool {
@@ -466,5 +486,63 @@ enum DaemonLaunchctl {
         let after = try parseList(metadata("/bin/launchctl", ["list"]), label: label)
         guard after.pid == pid else { throw refused() }
         return JobSnapshot(pid: pid, state: after.state, program: process.program, parentPID: process.parentPID)
+    }
+}
+
+/// LaunchAgent merge policy.
+///
+/// The installer owns a fixed set of launch flags and environment keys. Anything
+/// else in the existing plist is operator configuration the installer must not
+/// silently drop on an update: hand-added tunnel settings
+/// (`CODEBRIDGE_TUNNEL_*`), proxy arguments (`-tunnel-extra-arg=…`), provider
+/// binaries (`-agent-codex-binary …`) and similar.
+///
+/// Generated values always win for the flags/keys the installer owns, so a stale
+/// socket path or runtime database from an older layout is replaced rather than
+/// duplicated.
+enum LaunchAgentMerge {
+    static let ownedArgumentFlags: Set<String> = [
+        "-data-dir", "-run-dir", "-log", "-runtime-db",
+        "-mcp-socket", "-host-socket", "-tunnel-health-socket", "-tunnel-token-file", "-tunnel",
+    ]
+    static let ownedEnvironmentKeys: Set<String> = [
+        "CODEBRIDGE_APP_TEAM_ID", "CODEBRIDGE_APP_BUNDLE_ID",
+        "CODEBRIDGE_PHASE0_DEBUG", "CODEBRIDGE_PHASE0_PROBE",
+    ]
+
+    /// Returns the generated arguments followed by every existing argument the
+    /// installer does not own, in their original order.
+    static func arguments(generated: [String], existing: [String]) -> [String] {
+        guard let runIndex = existing.firstIndex(of: "run") else { return generated }
+        var kept: [String] = []
+        var index = runIndex + 1
+        while index < existing.count {
+            let token = existing[index]
+            if token.hasPrefix("-") {
+                if !token.contains("="), index + 1 < existing.count, !existing[index + 1].hasPrefix("-") {
+                    if !ownedArgumentFlags.contains(token) {
+                        kept.append(token)
+                        kept.append(existing[index + 1])
+                    }
+                    index += 2
+                    continue
+                }
+                let name = String(token.split(separator: "=", maxSplits: 1).first ?? "")
+                if !ownedArgumentFlags.contains(name) { kept.append(token) }
+                index += 1
+                continue
+            }
+            kept.append(token)
+            index += 1
+        }
+        return generated + kept
+    }
+
+    static func environment(generated: [String: String], existing: [String: String]) -> [String: String] {
+        var merged = generated
+        for (key, value) in existing where !ownedEnvironmentKeys.contains(key) {
+            merged[key] = value
+        }
+        return merged
     }
 }

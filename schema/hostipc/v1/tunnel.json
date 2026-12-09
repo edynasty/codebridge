@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://codebridge.local/schema/hostipc/v1/tunnel.json",
+  "title": "Host IPC v1 operator tunnel target",
+  "description": "Wire shapes for tunnel.status / tunnel.configure. App→daemon only, on a signature-verified local_ui connection with an explicit human gesture; the handler re-checks the live peer signature because the tunnel is the remote authentication boundary. Neither shape carries a secret: the control-plane tunnel identifier is non-secret, and the API key is exchanged as a 0600 file path only (the daemon renders --control-plane.api-key file:<path>).",
+  "$defs": {
+    "configureParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tunnel_id", "api_key_file"],
+      "properties": {
+        "tunnel_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Non-secret control-plane tunnel identifier. Passed to tunnel-client as its own --control-plane.tunnel-id argument: no whitespace, no control characters, no leading '-'."
+        },
+        "api_key_file": {
+          "type": "string",
+          "description": "Absolute path of the 0600 file holding the control-plane API key. The value is never read by the daemon; only this path is rendered into tunnel-client's argv."
+        }
+      }
+    },
+    "statusResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["configured", "supervised", "state", "restarts", "source"],
+      "properties": {
+        "configured": { "type": "boolean", "description": "A tunnel binary is configured and supervision is enabled." },
+        "supervised": { "type": "boolean", "description": "The supervision loop is running." },
+        "state": {
+          "type": "string",
+          "enum": ["disabled", "not_configured", "restarting", "running", "failed", "stopped"]
+        },
+        "pid": { "type": "integer", "description": "Current tunnel-client child pid; absent while not running." },
+        "restarts": { "type": "integer", "description": "Consecutive restarts inside the stable-run window." },
+        "last_error": { "type": "string" },
+        "tunnel_id": { "type": "string", "description": "Non-secret control-plane tunnel identifier in effect." },
+        "api_key_file": { "type": "string", "description": "Path reference only. Never the key value." },
+        "binary": { "type": "string", "description": "Configured tunnel-client executable path." },
+        "source": {
+          "type": "string",
+          "enum": ["override", "launchd", "none"],
+          "description": "override: the durable tunnel.json target is in effect (survives daemon restarts and app updates). launchd: the LaunchAgent environment. none: no tunnel identifier configured."
+        }
+      }
+    }
+  }
+}

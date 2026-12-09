@@ -103,6 +103,13 @@ func TestTrustedExecutionPolicyExpiryAndRestrictedCeiling(t *testing.T) {
 	if got, _ := s.TrustedExecutionPolicy(CallerRemoteAI, policy.PrincipalID, created.Policy.ExpiresAt); got != nil {
 		t.Fatalf("expired policy remained effective: %+v", got)
 	}
+	s.now = func() time.Time { return created.Policy.ExpiresAt }
+	if got, err := s.LiveNativeFileGrant(policy.CallerClass, policy.PrincipalID); err != nil || got != nil {
+		t.Fatalf("expired policy retained file authority: %+v %v", got, err)
+	}
+	if got, err := s.LiveNativeShellGrant(policy.CallerClass, policy.PrincipalID); err != nil || got != nil {
+		t.Fatalf("expired policy retained shell authority: %+v %v", got, err)
+	}
 
 	policy.Mode = ExecutionModeRestrictedUnattended
 	policy.FileAccess = "read_only"

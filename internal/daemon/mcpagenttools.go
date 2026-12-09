@@ -181,20 +181,12 @@ func (d *Daemon) registerAgentTools(s *mcp.Server, class CallerClass) {
 		output := boundApprovalText(d.redactor.redact(run.Output), 256*1024)
 		return nil, agentOutput{Run: &run, Output: output}, nil
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "agent_cancel", Meta: d.approvalEntryMeta(class), Description: "Cancel an owned Run under agent.cancel Policy. Idempotent; returns only after the process is stopped and terminal state is durable.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, IdempotentHint: true}}, func(_ context.Context, _ *mcp.CallToolRequest, in agentIDInput) (*mcp.CallToolResult, agentOutput, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "agent_cancel", Description: "Cancel an owned Run without a new approval, including after trust revocation. Idempotent; returns only after the process is stopped and terminal state is durable.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, IdempotentHint: true}}, func(_ context.Context, _ *mcp.CallToolRequest, in agentIDInput) (*mcp.CallToolResult, agentOutput, error) {
 		run, err := d.agentRead(class, in.RunID)
 		if err != nil {
 			return agentRefusal(err)
 		}
 		if !run.Terminal {
-			spec := AgentStartSpec{SessionID: run.SessionID, ProjectID: run.ProjectID, Provider: run.Provider, Autonomy: run.Autonomy, Role: run.Role}
-			approval, err := d.authorizeAgent(class, spec, "agent.cancel", run.ID)
-			if err != nil {
-				return agentRefusal(err)
-			}
-			if approval != nil {
-				return approvalRequiredResult(agentOutput{Error: approvalRequiredErrorOutput(), Approval: approvalHint(*approval)}, *approval)
-			}
 			if err := d.cfg.Agents.Cancel(run.ID); err != nil {
 				return agentRefusal(err)
 			}

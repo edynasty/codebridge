@@ -176,13 +176,13 @@ type ComputerPreviewStartParams struct {
 
 // ComputerPreviewStartResult reports the negotiated stream shape.
 type ComputerPreviewStartResult struct {
-	ComputerSessionID string  `json:"computer_session_id"`
-	Width             int     `json:"width"`
-	Height            int     `json:"height"`
-	FPS               int     `json:"fps"`
-	VideoCodec        string  `json:"video_codec"`
-	Control           bool    `json:"control"`
-	DisplayID         string  `json:"display_id,omitempty"`
+	ComputerSessionID string `json:"computer_session_id"`
+	Width             int    `json:"width"`
+	Height            int    `json:"height"`
+	FPS               int    `json:"fps"`
+	VideoCodec        string `json:"video_codec"`
+	Control           bool   `json:"control"`
+	DisplayID         string `json:"display_id,omitempty"`
 }
 
 // ComputerPreviewFrameParams long-polls the next encoded sample. WaitMS
@@ -200,6 +200,8 @@ type ComputerPreviewFrameResult struct {
 	KeyFrame          bool   `json:"key_frame,omitempty"`
 	TimestampUS       int64  `json:"timestamp_us,omitempty"`
 	AttachmentID      string `json:"attachment_id,omitempty"`
+	CaptureState      string `json:"capture_state,omitempty"`
+	LastCompleteAgeMS int64  `json:"last_complete_age_ms,omitempty"`
 }
 
 // ComputerPreviewEventParams forwards one remote-human control decision or

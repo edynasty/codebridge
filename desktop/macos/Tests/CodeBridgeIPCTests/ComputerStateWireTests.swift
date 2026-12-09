@@ -161,6 +161,21 @@ final class ComputerStateWireTests: XCTestCase {
             XCTFail("agent control without input-only permissions must be refused")
         }
         XCTAssertEqual(params(sequence: 2, reason: .controllerChanged, sessions: [active]).validation(), .valid)
+        XCTAssertEqual(params(
+            sequence: 2,
+            reason: .displayOffAwake,
+            environment: .displayOffAwake,
+            permissions: observeOnlyPermissions,
+            sessions: [observeOnly]
+        ).validation(), .valid, "display-off observation is valid only with no controller")
+        if case .invalid = params(
+            sequence: 2,
+            reason: .displayOffAwake,
+            environment: .displayOffAwake,
+            sessions: [active]
+        ).validation() {} else {
+            XCTFail("display-off input control must remain refused")
+        }
 
         let overflow = ComputerStateSessionSnapshot(
             computerSessionID: "cmp_2", state: .suspended, controller: .none,

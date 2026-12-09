@@ -1,0 +1,3 @@
+interface:
+  display_name: "Work on Project Code"
+  short_description: "Inspect, edit, build, and test code in registered CodeBridge projects."

@@ -125,6 +125,9 @@ func (s *Store) LiveNativeShellGrant(class CallerClass, principalID string) (*Na
 	if err != nil {
 		return nil, fmt.Errorf("runtime: read native shell grant: %w", err)
 	}
+	if expired, err := s.trustedGrantExpired(class, principalID, g.CreatedAt); err != nil || expired {
+		return nil, err
+	}
 	return &g, nil
 }
 

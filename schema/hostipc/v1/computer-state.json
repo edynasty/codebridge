@@ -24,7 +24,8 @@
         "controller": { "type": "string", "enum": ["none", "agent", "human"] },
         "controller_epoch": { "$ref": "#/$defs/counter" },
         "geometry_generation": { "$ref": "#/$defs/counter" },
-        "human_hold": { "type": "boolean" }
+        "human_hold": { "type": "boolean" },
+        "suspension_reason": { "type": "string", "maxLength": 64 }
       }
     },
     "stateParams": {

@@ -20,12 +20,14 @@ tools. Tool availability does not prove a provider executable or model is ready.
 - Select the provider/model only from verified local configuration and the
   user's intent; there is no profile-list discovery tool. Report missing setup
   instead of inventing a provider binding.
-- Exact provider/autonomy Policy approval is separate from Native Files and
-  Browser/Computer authority. Models cannot invoke UI-only approval decisions.
-  On `approval_required`, let the local/host UI resolve it, then retry the same
-  request only after actual approval.
-- An active Trusted Unattended policy admits a request without a new local click
-  only when its Project, provider, model, autonomy, timeout and concurrency
+- Exact provider/autonomy Policy approval is separate from Native Files, Browser
+  and Desktop Access. Models cannot invoke UI-only approval decisions. For this
+  Agent capability, on `approval_required`, let the local/host UI resolve it,
+  then retry the same request only after actual approval. This rule does not
+  apply to `computer_*`: Computer uses persistent Desktop Access and never a
+  temporary approval.
+- An active Trusted Unattended policy admits an Agent request without a new local
+  click only when its Project, provider, model, autonomy, timeout and concurrency
   ceilings all match. Anything outside that ceiling still needs a human decision;
   never widen autonomy, timeout or model to fit the policy.
 - An existing idempotency key identifies the same request. Do not launch a

@@ -1,7 +1,7 @@
 # Trusted unattended execution — local verification evidence (2026-10-20)
 
-Status: **local automated verification PASS; real remote end-to-end OPEN; not deployed.**
-Branch `feat/trusted-unattended-20261020` on top of `d410624`.
+Status: **deployed as `unattended-20261025-632435e` on 2026-10-25**, based on
+branch `feat/trusted-unattended-20261020`, HEAD `632435e` plus uncommitted integration changes.
 
 ## Commits
 
@@ -68,4 +68,118 @@ Branch `feat/trusted-unattended-20261020` on top of `d410624`.
   scope; pre-existing Sessions have no principal and no trusted authority.
 - Rollback requires revoking in the App first, then restoring a store backup or
   forward-fixing; a downgraded binary cannot read schema 11.
-- No deployment was performed. Release remains a separate approval.
+- Superseded by the controlled release below; the earlier checks remain historical evidence.
+
+## Controlled integrated release — 2026-10-25
+
+The user's final unattended-operation request explicitly authorized one production upgrade
+after automated checks and removed manual ChatGPT/two-Mac acceptance as a release gate.
+
+- Production App and daemon: `unattended-20261025-632435e`; schema **11**;
+  observed daemon PID **95233**, healthy Computer reporting, no fault latch.
+- Existing `com.codebridge.app` / `com.codebridge.daemon`, Team `HXAV5ALQQG`,
+  and Apple Development signing identity retained. All three App Computer TCC
+  permissions stayed granted; the daemon's Computer TCC guard stayed safe.
+- Original LaunchAgent and Tunnel/ICE/API configuration bytes unchanged.
+  Tunnel health returned `live=true, ready=true`; zero supervisor restarts.
+- Original Files, Shell and Desktop grants preserved by exact comparison of
+  every pre-migration column. Historical Sessions retained their empty principal;
+  new Sessions bind the authenticated principal. No authority was created.
+- Native production MCP smoke: ping, health, display enumeration, Files read,
+  Shell `printf`, two read-only ScreenCaptureKit observations, immediate durable
+  active status, unique frame IDs, one bounded ImageContent and no structured
+  shadow. Smoke ComputerSessions were closed and parent Sessions archived.
+  No pixels were saved and no mouse/keyboard events were posted.
+- Real ChatGPT model recognition, live WebRTC control and physical-display-off
+  acceptance were not performed; they remain user acceptance, not inferred passes.
+
+Verification: `go test ./...` passed (22 packages with tests), vet/build passed;
+Swift IPC 102 + Computer 71 + App 79 = **252 tests, zero failures** using an
+isolated scratch directory. Native state executable smoke passed. Final daemon
+race rerun passed in 330.023 s; runtime/hostipc race passed in 196.201/1.590 s.
+One earlier combined race run failed credential IPC startup with an unavailable
+completion baseline. Thirty diagnostic credential runs and the full daemon race
+rerun passed; its cause remains unconfirmed. Temporary diagnostics were removed.
+An earlier concurrent Swift build/test collision was resolved by isolated output.
+
+V2 plugin **1.0.13** ZIP passed all 20 offline manifest/Skill checks. Packaging now
+preserves the optional App binding. Existing plugin/App IDs, endpoint, six Skills,
+and the current-chat explicit OMP invocation rule remain. No remote marketplace
+publication or ChatGPT connector refresh is claimed.
+
+Recovery directory:
+`~/Library/Application Support/CodeBridge/backups/unattended-20261025/`.
+Contains original signed App/daemon, writer-free v10 snapshot, LaunchAgent,
+private configurations, checksums, health snapshots and executable `rollback.py`.
+`rollback.py --verify` passed; the restore function was exercised against isolated
+candidate paths and restored the v10 database/original signed binaries. Service
+commands were isolated in that rehearsal. Actual production rollback was not needed.
+Run `rollback.py --restore` locally only when a rollback is intended: it stops the
+new runtime and restores the matching v10 snapshot before starting the old daemon.
+Post-upgrade writes would be lost. Never open schema 11 using the old binary.
+
+Root fixes: policy-matching Agent/Browser admission no longer asks for a new
+approval; Desktop Access is independent of Trusted Execution; own Run cancellation
+survives policy denial/revocation; emergency revocation drains principal-owned work.
+Derived Files/Shell authority expires with its policy. Suspension provenance
+distinguishes remote pause/link loss from physical input/Emergency Stop; authenticated
+Widget Take over/Resume agent can recover the former. Epoch advances on initial
+observation activation and resume, and active-session observation rechecks the final
+durable state/connection before returning an image. Existing multimodal bounds remain.
+
+Operational state: Trusted Execution Policy is currently **disabled**; existing
+independent grants still work. Configure project/provider/model/autonomy/site/profile
+ceilings once in the signed App to enable policy-based Agent/Browser admission.
+No OMP run was started. Following App/daemon restart, open a new owned Session.
+Local physical takeover and Emergency Stop still require local release.
+Display-off observation is conditional on fresh valid SCK frames; display-off
+input remains disabled. Locked-console operation and independently authenticated
+virtual desktop sessions are not implemented by this release.
+
+## Shell Access App-only release — 2026-10-25
+
+Installed App version **`shell-access-20261025-632435e`**. Daemon remains
+`unattended-20261025-632435e`, PID **95233**; Tunnel remains PID **95257**,
+same instance and zero restarts. Schema remains **11**. This supersedes the
+earlier instruction to configure Trusted Execution in the signed App.
+
+- Reused the existing uncommitted main-menu Shell Access change. Removed the
+  unused TrustedExecutionWindowController, its exclusive tests and all 48
+  Trusted Execution localization keys per language. No policy form remains.
+- Menu and tooltip connection state now query authenticated Host IPC health,
+  independently of Shell grants and policies; initial state is Connecting,
+  failed query is Not connected, and recovery is Connected. Removed the
+  settings submenu's unconditional Connected label.
+- NativeShellTrustClient, principal-bound grants/revocation, native Bash,
+  process cleanup, Computer input safety and explicit-chat OMP rule retained.
+  Schema-11 policy DTOs/Host IPC/backend remain for existing stored data and
+  protocol compatibility. Agent/Browser retain independent approval/grant
+  admission without any configured Trusted Execution policy.
+- Release source reconstructed from the previous deployed HEAD/index snapshot
+  plus saved integration patch, overlaying only this menu/resource/test change.
+  Unrelated staged/unstaged capture/input changes were not included in release.
+  App replaced in place with the same Bundle ID, Team, designated requirement
+  and entitlements. Probe and embedded daemon payload bytes unchanged.
+- Swift release build and full tests passed: IPC 102 + Computer 71 + App 79 =
+  **252 tests, zero failures**. Includes main-menu placement/uniqueness, restricted
+  modes, preserved Files/Desktop entries and health disconnect/reconnect.
+- Targeted daemon tests passed (11.240 s): native Bash execution/restart,
+  no-policy grant reuse, revocation/in-flight cleanup, principal isolation,
+  real Unix MCP registration/lifecycle and Agent/Browser independent approvals.
+  Runtime grant/policy tests passed (0.505 s). Localization plutil and both
+  staged/unstaged `git diff --check` passed.
+- Actual installed menu via Accessibility before: Connected, Trusted Execution,
+  Projects, Desktop Access. After: Connected, Shell Access, Projects, Desktop
+  Access. Opened Shell Access and observed Keep Access / Revoke and Stop Active
+  Commands; chose **Keep Access**, without changing authority.
+- Production Bash returned `shell-access-before` and `shell-access-after` with
+  exit 0 using the original grant. Files/Shell/Desktop grants and policy rows
+  compared exactly before/after; all three Computer TCC grants remained granted.
+  App reporting healthy, daemon hash/LaunchAgent unchanged, Tunnel live/ready.
+  No ChatGPT human acceptance, new OMP session or remote plugin publication.
+
+Recovery: `~/Library/Application Support/CodeBridge/backups/shell-ui-20261025/`
+contains the previous signed App, checksum manifest and `rollback.py`.
+`rollback.py --verify` passed. `--restore` restores only that App; daemon,
+Tunnel and database remain untouched. Temporary build trees/candidate copies
+were removed after verification. Source workspace changes remain uncommitted.

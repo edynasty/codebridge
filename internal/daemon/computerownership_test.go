@@ -21,9 +21,7 @@ func computerOwnershipFixture(t *testing.T, engine bool) (*Daemon, *runtimeStore
 	}
 	d := startDaemon(t, func(cfg *Config) {
 		cfg.Store = store
-		if engine {
-			cfg.ComputerPolicy = ComputerPolicyAllow
-		}
+		cfg.Tunnel.ControlPlaneTunnelID = "ownership"
 	})
 	d.guardAllowForTests = true
 	adapter := store.(*runtimeStoreAdapter)
@@ -33,6 +31,8 @@ func computerOwnershipFixture(t *testing.T, engine bool) (*Daemon, *runtimeStore
 	var app *engineApp
 	if engine {
 		app = newEngineApp(t, d)
+		grantComputerAccess(t, d, CallerLocalMCP, true)
+		grantComputerAccess(t, d, CallerRemoteAI, true)
 	}
 	return d, adapter, app
 }
@@ -204,8 +204,8 @@ func TestComputerOwnershipUnixIngressBeforeEngine(t *testing.T) {
 				t.Fatalf("owner observe: %+v", out)
 			}
 			var observation computerObserveOutput
-			if err := json.Unmarshal(out.Structured, &observation); err != nil || observation.Frame == nil {
-				t.Fatalf("owner frame: %s (%v)", out.Structured, err)
+			if err := json.Unmarshal([]byte(out.Text), &observation); err != nil || observation.Frame == nil {
+				t.Fatalf("owner frame metadata: %s (%v)", out.Text, err)
 			}
 			out = ownershipProbe(t, d, tc.owner, "computer_action", id, map[string]any{
 				"frame_id": observation.Frame.FrameID, "actions": []map[string]any{{"kind": "move", "x": 1, "y": 1}},
@@ -302,58 +302,50 @@ func TestComputerOwnershipInFlightParentLifecycle(t *testing.T) {
 	}
 }
 
-func TestComputerStartForeignParentBeforeApprovalAndEngine(t *testing.T) {
-	for _, policy := range []ComputerPolicy{ComputerPolicyAsk, ComputerPolicyAllow} {
-		t.Run(string(policy), func(t *testing.T) {
-			d, store, app := computerOwnershipFixture(t, policy == ComputerPolicyAllow)
-			if app == nil {
-				app = newEngineApp(t, d)
-			}
-			for _, tc := range []struct {
-				foreign CallerClass
-				parent  string
-			}{
-				{CallerRemoteAI, "ses_local"},
-				{CallerLocalMCP, "ses_remote"},
-			} {
-				before, err := store.store.EventsAfter(0, 1000)
-				if err != nil {
-					t.Fatal(err)
-				}
-				token := ""
-				if tc.foreign == CallerRemoteAI {
-					token = d.token
-				}
-				out, err := ProbeMCP(context.Background(), d.cfg.MCPSocket, token, "computer_start", map[string]any{
-					"session_id": tc.parent, "target_display_id": "main", "input": true, "idempotency_key": "foreign-start",
-				})
-				if err != nil {
-					t.Fatal(err)
-				}
-				requireComputerForeign(t, out)
-				// The broker entry point also refuses before consuming any grant.
-				_, cerr := d.startComputerSession(context.Background(), string(tc.foreign), tc.parent, "main", true, nil, "foreign-broker-start")
-				if cerr == nil || cerr.Category != "permission_denied" || cerr.Reason != "session_not_owned" {
-					t.Fatalf("foreign broker start: %+v", cerr)
-				}
-				after, err := store.store.EventsAfter(0, 1000)
-				if err != nil {
-					t.Fatal(err)
-				}
-				children, err := store.ListNonTerminalComputerSessions()
-				if err != nil {
-					t.Fatal(err)
-				}
-				var metadata map[string]json.RawMessage
-				if len(out.Meta) != 0 {
-					if err := json.Unmarshal(out.Meta, &metadata); err != nil {
-						t.Fatal(err)
-					}
-				}
-				if app.calls.Load() != 0 || len(children) != 0 || !reflect.DeepEqual(before, after) || metadata["codebridge/approval"] != nil {
-					t.Fatalf("foreign start side effects: engine=%d children=%d journal_equal=%t approval_metadata=%t", app.calls.Load(), len(children), reflect.DeepEqual(before, after), metadata["codebridge/approval"] != nil)
-				}
-			}
+func TestComputerStartForeignParentBeforeDesktopAuthorizationAndEngine(t *testing.T) {
+	d, store, app := computerOwnershipFixture(t, true)
+	for _, tc := range []struct {
+		foreign CallerClass
+		parent  string
+	}{
+		{CallerRemoteAI, "ses_local"},
+		{CallerLocalMCP, "ses_remote"},
+	} {
+		before, err := store.store.EventsAfter(0, 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		token := ""
+		if tc.foreign == CallerRemoteAI {
+			token = d.token
+		}
+		out, err := ProbeMCP(context.Background(), d.cfg.MCPSocket, token, "computer_start", map[string]any{
+			"session_id": tc.parent, "target_display_id": "main", "input": true, "idempotency_key": "foreign-start",
 		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireComputerForeign(t, out)
+		_, cerr := d.startComputerSession(context.Background(), string(tc.foreign), tc.parent, "main", true, nil, "foreign-broker-start")
+		if cerr == nil || cerr.Category != "permission_denied" || cerr.Reason != "session_not_owned" {
+			t.Fatalf("foreign broker start: %+v", cerr)
+		}
+		after, err := store.store.EventsAfter(0, 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		children, err := store.ListNonTerminalComputerSessions()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var metadata map[string]json.RawMessage
+		if len(out.Meta) != 0 {
+			if err := json.Unmarshal(out.Meta, &metadata); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if app.calls.Load() != 0 || len(children) != 0 || !reflect.DeepEqual(before, after) || metadata["codebridge/approval"] != nil {
+			t.Fatalf("foreign start side effects: engine=%d children=%d journal_equal=%t approval_metadata=%t", app.calls.Load(), len(children), reflect.DeepEqual(before, after), metadata["codebridge/approval"] != nil)
+		}
 	}
 }

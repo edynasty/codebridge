@@ -58,8 +58,18 @@ public struct TrustedExecutionStatus: Codable, Equatable, Sendable {
               policy.mode.rawValue == state, !policy.policy_id.isEmpty else {
             throw ApprovalManagementError.invalid("Trusted execution policy identity mismatch")
         }
-        try files?.validate()
-        try shell?.validate()
+        if let files {
+            try files.validate()
+            guard files.principal_id == principalID, files.caller_class == policy.caller_class else {
+                throw ApprovalManagementError.invalid("Trusted execution Files grant identity mismatch")
+            }
+        }
+        if let shell {
+            try shell.validate()
+            guard shell.principal_id == principalID, shell.caller_class == policy.caller_class else {
+                throw ApprovalManagementError.invalid("Trusted execution Shell grant identity mismatch")
+            }
+        }
         if let computer {
             guard computer.grant_id.hasPrefix("ncg_"), computer.principal_id == principalID, computer.can_observe,
                   !computer.displays.isEmpty, !computer.app_selectors.isEmpty else {
@@ -85,8 +95,6 @@ public struct TrustedExecutionConfiguration: Equatable, Sendable {
     public var browserEphemeral: Bool
     public var browserSites: [String]
     public var browserProfileIDs: [String]
-    public var computerObserve: Bool
-    public var computerInput: Bool
     public var expiresAt: Date?
 
     public init(mode: TrustedExecutionMode, projectIDs: [String], fileAccess: String,
@@ -94,13 +102,13 @@ public struct TrustedExecutionConfiguration: Equatable, Sendable {
                 agentEnabled: Bool = true, agentProviders: [String] = ["codex"], agentModels: [String] = [],
                 agentAutonomy: String = "workspace-write", agentMaxTimeoutSeconds: Int = 3600, agentMaxConcurrent: Int = 1,
                 browserEnabled: Bool = false, browserEphemeral: Bool = false, browserSites: [String] = [], browserProfileIDs: [String] = [],
-                computerObserve: Bool = false, computerInput: Bool = false, expiresAt: Date? = nil) {
+                expiresAt: Date? = nil) {
         self.mode = mode; self.projectIDs = projectIDs; self.fileAccess = fileAccess
         self.shellEnabled = shellEnabled; self.shellNetwork = shellNetwork
         self.agentEnabled = agentEnabled; self.agentProviders = agentProviders; self.agentModels = agentModels
         self.agentAutonomy = agentAutonomy; self.agentMaxTimeoutSeconds = agentMaxTimeoutSeconds; self.agentMaxConcurrent = agentMaxConcurrent
         self.browserEnabled = browserEnabled; self.browserEphemeral = browserEphemeral; self.browserSites = browserSites; self.browserProfileIDs = browserProfileIDs
-        self.computerObserve = computerObserve; self.computerInput = computerInput; self.expiresAt = expiresAt
+        self.expiresAt = expiresAt
     }
 }
 
@@ -122,7 +130,6 @@ public struct TrustedExecutionClient {
             "agent_max_timeout_seconds": .int(config.agentMaxTimeoutSeconds), "agent_max_concurrent": .int(config.agentMaxConcurrent),
             "browser_enabled": .bool(config.browserEnabled), "browser_ephemeral": .bool(config.browserEphemeral),
             "browser_sites": .array(config.browserSites.map(JSONValue.string)), "browser_profile_ids": .array(config.browserProfileIDs.map(JSONValue.string)),
-            "computer_observe": .bool(config.computerObserve), "computer_input": .bool(config.computerInput),
             "confirm_trusted_execution": .bool(true),
         ]
         if let expiry = config.expiresAt { args["expires_at"] = .string(ISO8601DateFormatter().string(from: expiry)) }

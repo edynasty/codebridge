@@ -130,6 +130,9 @@ func (s *Store) LiveNativeFileGrant(class CallerClass, principalID string) (*Nat
 	if err != nil {
 		return nil, fmt.Errorf("runtime: read native file grant: %w", err)
 	}
+	if expired, err := s.trustedGrantExpired(class, principalID, g.CreatedAt); err != nil || expired {
+		return nil, err
+	}
 	return &g, nil
 }
 

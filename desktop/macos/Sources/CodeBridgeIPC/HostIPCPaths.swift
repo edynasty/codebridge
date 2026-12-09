@@ -54,6 +54,18 @@ public enum HostIPCPaths {
         homeDirectory + "/Library/Logs/CodeBridge"
     }
 
+    /// 0700 directory for app-written private files (preview ICE config, tunnel API key).
+    public static var privateDirectory: String {
+        applicationSupportDirectory + "/private"
+    }
+
+    /// The canonical control-plane API key file the app writes and hands to the daemon by path.
+    /// The key value never crosses Host IPC: `tunnel.configure` carries this path only, and the
+    /// daemon passes `--control-plane.api-key file:<path>` to tunnel-client unchanged.
+    public static var tunnelAPIKeyPath: String {
+        privateDirectory + "/tunnel-api-key"
+    }
+
     /// Explicit local opt-in that lets this client continue when it cannot verify the daemon's
     /// signature. It only affects the client's own pre-check; it cannot produce an app session on a
     /// daemon that rejects unverified peers.

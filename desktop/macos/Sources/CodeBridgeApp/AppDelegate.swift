@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        UnattendedPowerManager.shared.start()
         let controller = MenuBarController(mode: mode, engine: engine)
 		controller.attachApprovalMonitor(approvalMonitor)
         controller.install()
@@ -41,6 +42,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // No permission is requested automatically and absent grants fail closed.
         hostStateReporter.start()
 
+        // 界面验收：打开隧道窗口，渲染成 PNG 后退出（不需要屏幕录制权限）。
+        if let index = CommandLine.arguments.firstIndex(of: "--snapshot-tunnel-window"),
+           index + 1 < CommandLine.arguments.count {
+            let path = CommandLine.arguments[index + 1]
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                controller.showTunnelSettings()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                    let ok = controller.renderTunnelSnapshot(to: path)
+                    FileHandle.standardError.write(Data("tunnel window snapshot: \(ok ? "written" : "failed") \(path)\n".utf8))
+                    NSApplication.shared.terminate(nil)
+                }
+            }
+        }
         if CommandLine.arguments.contains("--phase0b-self-synthetic") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                 Self.runSelfSyntheticInjection()
@@ -59,6 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        UnattendedPowerManager.shared.stop()
 		approvalMonitor.stop()
         completionMonitor.stop()
         // Close reporting first; EOF suspends the daemon's durable projection.

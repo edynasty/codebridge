@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -33,7 +34,14 @@ type Daemon struct {
 	// framework requirement check.
 	verifyAppPeerForTests func(pid int) error
 	token                 string
-	tunnel                *TunnelSupervisor
+	// tunnel is the live supervisor. It is replaced by an operator switch
+	// (tunnel.configure) while the daemon keeps running, so every read goes
+	// through tunnelMu and the accessors below.
+	tunnel         *TunnelSupervisor
+	tunnelMu       sync.RWMutex
+	tunnelSource   string
+	tunnelSwitchMu sync.Mutex
+	runCtx         context.Context
 
 	servers map[CallerClass]*mcp.Server
 	hostSrv *hostipc.Server
@@ -156,7 +164,30 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 	} else if cfg.ModelPolicy.BrowserExecutor.Enabled {
 		return nil, errors.New("daemon: browser executor runtime preparation is unwired")
 	}
+	// A durable operator override (written by tunnel.configure) wins over the
+	// LaunchAgent environment, so a tunnel switch survives every daemon
+	// restart. A malformed override never blocks startup: it is reported and
+	// the launchd default stays in effect.
+	tunnelSource := tunnelSourceNone
+	if ov, present, err := loadTunnelOverride(cfg.DataDir); err != nil {
+		log.Warn("tunnel override ignored",
+			"path", tunnelOverridePath(cfg.DataDir), "error", err.Error(),
+			"effect", "launchd environment stays in effect")
+	} else if present {
+		cfg.Tunnel.ControlPlaneTunnelID = ov.TunnelID
+		cfg.Tunnel.ControlPlaneAPIKeyFile = ov.APIKeyFile
+		tunnelSource = tunnelSourceOverride
+		if _, statErr := os.Stat(ov.APIKeyFile); statErr != nil {
+			log.Warn("tunnel override key file unavailable",
+				"path", ov.APIKeyFile, "error", statErr.Error())
+		}
+		log.Info("tunnel override applied", "tunnel_id", ov.TunnelID, "api_key_file", ov.APIKeyFile)
+	}
+	if tunnelSource != tunnelSourceOverride && strings.TrimSpace(cfg.Tunnel.ControlPlaneTunnelID) != "" {
+		tunnelSource = tunnelSourceLaunchd
+	}
 	d.tunnel = NewTunnelSupervisor(cfg, token, log)
+	d.tunnelSource = tunnelSource
 	d.approvals = newApprovalService(approvalStore(cfg.Store), log)
 	d.approvals.notify = d.broadcastApprovalNotify
 	// DAEMON_COMPUTER_TCC_MUST_BE_NONE: passive startup check. If the daemon
@@ -181,8 +212,25 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 // Config returns the effective configuration.
 func (d *Daemon) Config() Config { return d.cfg }
 
-// Tunnel exposes the supervisor for the CLI doctor and health surfaces.
-func (d *Daemon) Tunnel() *TunnelSupervisor { return d.tunnel }
+// Tunnel exposes the live supervisor for the CLI doctor and health surfaces.
+// A tunnel.configure switch replaces it, so the pointer is read under the lock.
+func (d *Daemon) Tunnel() *TunnelSupervisor {
+	d.tunnelMu.RLock()
+	defer d.tunnelMu.RUnlock()
+	return d.tunnel
+}
+
+// tunnelHealth reports the current supervisor's health without holding the
+// pointer across the call.
+func (d *Daemon) tunnelHealth() TunnelHealth {
+	d.tunnelMu.RLock()
+	sup := d.tunnel
+	d.tunnelMu.RUnlock()
+	if sup == nil {
+		return TunnelHealth{State: TunnelDisabled}
+	}
+	return sup.Health()
+}
 
 // Token returns the per-launch bearer secret. Callers must never log it.
 func (d *Daemon) Token() string { return d.token }
@@ -282,7 +330,14 @@ func (d *Daemon) Run(ctx context.Context) error {
 		return err
 	}
 
-	d.tunnel.Start(ctx)
+	// The Run context is also what a replacement supervisor starts with; it is
+	// stored under the tunnel lock because tunnel.configure can arrive at any
+	// time after the Host IPC listener is serving.
+	d.tunnelMu.Lock()
+	d.runCtx = ctx
+	current := d.tunnel
+	d.tunnelMu.Unlock()
+	current.Start(ctx)
 	d.log.Info("codebridged ready",
 		"version", d.cfg.Version,
 		"pid", os.Getpid(),
@@ -321,7 +376,9 @@ func (d *Daemon) shutdown(parent context.Context) {
 			d.nativeShell.stopActive(true)
 		}
 		d.stopNativeFileControl()
-		d.tunnel.Stop()
+		if sup := d.Tunnel(); sup != nil {
+			sup.Stop()
+		}
 		d.stopMCPIngress(ctx)
 		if d.cfg.Agents != nil {
 			if err := d.cfg.Agents.Close(); err != nil {

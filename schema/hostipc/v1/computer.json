@@ -593,6 +593,14 @@
         },
         "attachment_id": {
           "type": "string"
+        },
+        "capture_state": {
+          "type": "string",
+          "enum": ["starting", "available", "idle", "blank", "suspended", "stopped", "no_frames", "invalid"]
+        },
+        "last_complete_age_ms": {
+          "type": "integer",
+          "minimum": 0
         }
       },
       "additionalProperties": false

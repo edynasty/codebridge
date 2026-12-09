@@ -42,16 +42,15 @@ There is no device selection or workspace discovery.
 The signed owner App may pre-authorize one principal with an explicit policy:
 mode (`interactive`, `trusted_unattended`, `restricted_unattended`), exact
 Project IDs, file access, Shell/network, Agent provider/model/autonomy/timeout/
-concurrency ceilings, Browser sites and named profiles, and Computer observation
-or input. When a request fits that policy, the corresponding tool runs without a
-new local click. This is not a blanket allow:
+concurrency ceilings, Browser sites and named profiles. When a request fits that
+policy, the corresponding background tool runs without a new local click. This
+is not a blanket allow:
 
 - Explicit deny Policy rules win; a denial is final for that request.
 - A request outside the Project list, site list, model list, autonomy, timeout or
   concurrency ceiling returns `permission_denied` or `approval_required`; do not
   retry with widened parameters.
-- `secret.read`, credential use, Native Computer grants, macOS TCC and human
-  takeover remain independently gated.
+- `secret.read`, credential use and macOS TCC remain independently gated.
 - The owner can revoke the whole policy or an individual grant at any time; a
   revoked or expired policy behaves like Interactive. Never claim authority
   survived revocation or a daemon restart without a fresh status check.
@@ -71,14 +70,19 @@ control or retry a stale action against a rematched target.
 
 ## Computer and approvals
 
-Use only discovered `computer_*` schemas. A live signed App, its OS grants,
-Policy and current observation/lease must all admit an action. Missing App,
-human hold, stale frame or unsafe daemon TCC means unavailable/refused, not a
-fallback to Browser or shell. Do not request OS permissions on behalf of the user.
+Use only discovered `computer_*` schemas. Computer uses one persistent Desktop
+Access grant created in the signed owner App and bound to the authenticated
+endpoint. It is reused across Sessions and operations until revoked; Computer
+never returns `approval_required`, and a temporary approval cannot authorize it.
+Missing Desktop Access is a final `desktop_access_not_granted` refusal until the
+owner changes it locally. A live signed App, macOS permissions, display/app scope,
+fresh frame, current lease, host state and takeover rules are still checked on
+every operation. Do not request OS permissions on behalf of the user.
 
-Approval decisions are UI-only. The model must not invoke `approval_decide`,
-`approvals_pending` or use tokens from hidden `_meta`. Do not claim an approval
-or action succeeded unless its returned result proves it.
+Approval decisions for Browser, Agent and other protected capabilities are
+UI-only. The model must not invoke `approval_decide`, `approvals_pending` or use
+tokens from hidden `_meta`. Do not claim an approval or action succeeded unless
+its returned result proves it.
 
 ## Scope
 

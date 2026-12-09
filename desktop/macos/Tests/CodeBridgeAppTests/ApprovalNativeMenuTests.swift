@@ -12,6 +12,10 @@ final class ApprovalNativeMenuTests: XCTestCase {
         }
         return nil
     }
+    private func allItems(in menu: NSMenu) -> [NSMenuItem] {
+        menu.items.flatMap { [$0] + ($0.submenu.map { allItems(in: $0) } ?? []) }
+    }
+
     @MainActor
     func testRealMenuSeparatesLoadingFailureAndEmpty() throws {
         _ = NSApplication.shared
@@ -158,6 +162,56 @@ final class ApprovalNativeMenuTests: XCTestCase {
         XCTAssertNotNil(item(identifier, in: normal.statusItem.menu))
         XCTAssertNotNil(item(identifier, in: runtime.statusItem.menu))
         XCTAssertNil(item(identifier, in: approvals.statusItem.menu))
+    }
+
+    @MainActor
+    func testRemoteBashUsesStandaloneShellAccessWithoutTrustedExecutionMenu() throws {
+        _ = NSApplication.shared
+        let normal = MenuBarController(mode: .normal)
+        let runtime = MenuBarController(mode: .runtimeOnly)
+        let approvals = MenuBarController(mode: .approvalsOnly)
+        defer {
+            normal.shutdown()
+            runtime.shutdown()
+            approvals.shutdown()
+        }
+        for controller in [normal, runtime] {
+            let menu = try XCTUnwrap(controller.statusItem.menu)
+            let shell = try XCTUnwrap(item("nativeShell.trust", in: menu))
+            XCTAssertTrue(menu.items.contains(shell))
+            XCTAssertEqual(allItems(in: menu).filter { $0.identifier?.rawValue == "nativeShell.trust" }.count, 1)
+            XCTAssertNotNil(shell.action)
+            XCTAssertTrue(shell.target === controller)
+            XCTAssertNil(item("trustedExecution.open", in: menu))
+            XCTAssertNotNil(item("nativeFiles.trust", in: menu))
+        }
+        XCTAssertNil(item("nativeShell.trust", in: approvals.statusItem.menu))
+        XCTAssertNil(item("trustedExecution.open", in: approvals.statusItem.menu))
+        XCTAssertNotNil(item("desktopAccess.open", in: normal.statusItem.menu))
+        XCTAssertNil(item("desktopAccess.open", in: runtime.statusItem.menu))
+        XCTAssertNil(item("desktopAccess.open", in: approvals.statusItem.menu))
+        XCTAssertNil(item("nativeFiles.trust", in: approvals.statusItem.menu))
+    }
+
+    @MainActor
+    func testConnectionTracksHostHealthWithoutShellOrPolicyConfiguration() throws {
+        _ = NSApplication.shared
+        var attempts = 0
+        let controller = MenuBarController(mode: .approvalsOnly, checkConnection: {
+            attempts += 1
+            if attempts == 2 { throw CocoaError(.fileReadUnknown) }
+        })
+        defer { controller.shutdown() }
+        let connection = try XCTUnwrap(item("connection.status", in: controller.statusItem.menu))
+        XCTAssertEqual(connection.title, L10n.text("menu.connection.connecting", fallback: "Connecting…"))
+        for expected in ["menu.connection.connected", "menu.connection.disconnected", "menu.connection.connected"] {
+            controller.refreshConnection()
+            let updated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                connection.title == L10n.text(expected, fallback: "unavailable")
+            }, object: nil)
+            wait(for: [updated], timeout: 3)
+            XCTAssertTrue(controller.statusItem.button?.toolTip?.contains(connection.title) == true)
+        }
     }
 
     @MainActor

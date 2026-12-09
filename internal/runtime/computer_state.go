@@ -402,11 +402,12 @@ func (s *Store) ApplyComputerState(u ComputerStateUpdate) (ComputerStateReceipt,
 				}
 			}
 		}
-		// An active controller-none session is observation only: it needs Screen
-		// Recording but not input-only Accessibility/Input Monitoring. Any input
-		// controller continues to require the complete posture.
-		observationUnsafe := u.Environment != ComputerEnvAvailable || !u.Permissions.PermitsObservation()
-		inputUnsafe := !u.Permissions.PermitsInput()
+		// Active observation may continue while only the physical display is
+		// asleep, but only after the App has produced a fresh status-validated
+		// frame. Input remains restricted to an unlocked available desktop.
+		observationEnvironmentSafe := u.Environment == ComputerEnvAvailable || u.Environment == ComputerEnvDisplayOffAwake
+		observationUnsafe := !observationEnvironmentSafe || !u.Permissions.PermitsObservation()
+		inputUnsafe := u.Environment != ComputerEnvAvailable || !u.Permissions.PermitsInput()
 		for _, snap := range u.Sessions {
 			if snap.State == ComputerActive && observationUnsafe {
 				return rejectState(RejectHostUnsafe,

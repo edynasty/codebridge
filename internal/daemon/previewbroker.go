@@ -72,34 +72,37 @@ func rerrSafe(e *computerError) string {
 }
 
 type previewSession struct {
-	id         string // capability id
-	cmp        string
-	caller     CallerClass
-	control    bool
-	capHash    [32]byte
-	ice        previewICEConfig
-	nonce      string
-	widgetID   string
-	expires    time.Time
-	used       bool
-	linked     bool
-	mu         sync.Mutex
-	done       chan struct{}
-	pc         *webrtc.PeerConnection
-	track      *webrtc.TrackLocalStaticSample
-	channel    *webrtc.DataChannel
-	pumpCancel context.CancelFunc
-	frames     int64
-	bytes      int64
-	fps        float64
-	gatherMS   int64
-	candidates int64
-	relayICE   int64
-	udpICE     int64
-	tcpICE     int64
-	iceState   string
-	connState  string
-	stopped    bool
+	id                string // capability id
+	cmp               string
+	caller            CallerClass
+	control           bool
+	capHash           [32]byte
+	ice               previewICEConfig
+	nonce             string
+	widgetID          string
+	expires           time.Time
+	used              bool
+	linked            bool
+	mu                sync.Mutex
+	done              chan struct{}
+	pc                *webrtc.PeerConnection
+	track             *webrtc.TrackLocalStaticSample
+	channel           *webrtc.DataChannel
+	pumpCancel        context.CancelFunc
+	frames            int64
+	bytes             int64
+	fps               float64
+	captureState      string
+	lastCompleteAgeMS int64
+	captureUpdatedAt  time.Time
+	gatherMS          int64
+	candidates        int64
+	relayICE          int64
+	udpICE            int64
+	tcpICE            int64
+	iceState          string
+	connState         string
+	stopped           bool
 }
 
 type previewBroker struct {
@@ -166,7 +169,7 @@ func (b *previewBroker) startPreview(ctx context.Context, class CallerClass, com
 	if control {
 		verb = verbComputerInput
 	}
-	_, release, authErr := b.d.computerAuthorization(class, record.SessionID, verb, display)
+	_, release, authErr := b.d.computerAuthorization(class, verb, display)
 	if authErr != nil {
 		return previewBootstrapOutput{}, "", authErr
 	}
@@ -520,6 +523,21 @@ func (b *previewBroker) forwardControlEvent(session *previewSession, raw string,
 		_ = channel.SendText(`{"accepted":false,"reason":"unsupported_action_kind"}`)
 		return
 	}
+	record, ownershipErr := b.d.statusComputer(session.caller, session.cmp)
+	if ownershipErr != nil || record.State == "closed" || record.State == "failed" {
+		_ = channel.SendText(`{"accepted":false,"reason":"session_not_owned_or_terminal"}`)
+		return
+	}
+	verb := verbComputerObserve
+	if session.control {
+		verb = verbComputerInput
+	}
+	_, release, authErr := b.d.computerAuthorization(session.caller, verb, strings.TrimPrefix(record.Target, "display:"))
+	if authErr != nil {
+		_ = channel.SendText(fmt.Sprintf(`{"accepted":false,"reason":%q}`, authErr.Reason))
+		return
+	}
+	defer release()
 	ctx, cancel := context.WithTimeout(context.Background(), computerRequestTimeout)
 	defer cancel()
 	var result hostipc.ComputerPreviewEventResult
@@ -584,6 +602,11 @@ func (b *previewBroker) startFramePump(session *previewSession) {
 				}
 				continue
 			}
+			session.mu.Lock()
+			session.captureState = frame.CaptureState
+			session.lastCompleteAgeMS = frame.LastCompleteAgeMS
+			session.captureUpdatedAt = time.Now()
+			session.mu.Unlock()
 			if frame.AttachmentID == "" {
 				continue
 			}
@@ -733,6 +756,9 @@ type previewStatusOutput struct {
 	FramesSent        int64   `json:"frames_sent"`
 	BytesSent         int64   `json:"bytes_sent"`
 	FPS               float64 `json:"fps"`
+	CaptureState      string  `json:"capture_state,omitempty"`
+	LastCompleteAgeMS int64   `json:"last_complete_age_ms,omitempty"`
+	CaptureUpdatedAt  string  `json:"capture_updated_at,omitempty"`
 	GatherMS          int64   `json:"gather_ms"`
 	Candidates        int64   `json:"candidates"`
 	RelayCandidates   int64   `json:"relay_candidates"`
@@ -747,6 +773,10 @@ func (b *previewBroker) status(in previewAuthInput) (previewStatusOutput, error)
 	}
 	session.mu.Lock()
 	defer session.mu.Unlock()
+	updatedAt := ""
+	if !session.captureUpdatedAt.IsZero() {
+		updatedAt = session.captureUpdatedAt.UTC().Format(time.RFC3339Nano)
+	}
 	return previewStatusOutput{
 		ComputerSessionID: session.cmp,
 		Connection:        session.connState,
@@ -754,6 +784,9 @@ func (b *previewBroker) status(in previewAuthInput) (previewStatusOutput, error)
 		FramesSent:        session.frames,
 		BytesSent:         session.bytes,
 		FPS:               session.fps,
+		CaptureState:      session.captureState,
+		LastCompleteAgeMS: session.lastCompleteAgeMS,
+		CaptureUpdatedAt:  updatedAt,
 		GatherMS:          session.gatherMS,
 		Candidates:        session.candidates,
 		RelayCandidates:   session.relayICE,

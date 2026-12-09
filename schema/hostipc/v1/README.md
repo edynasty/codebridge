@@ -148,6 +148,8 @@ Machine-readable table: `methods.json`. Directions:
 | `runtime.command` | app → daemon | app | typed setup/import, read-only Run inspector/completion replay and approval management; runtime capability + live signature recheck |
 | `approval.decision` | app → daemon | app | durable decision; runtime capability + live signature recheck |
 | `computer.state` | app → daemon | app | added in 1.1; store + capability gated (§10) |
+| `tunnel.status` | app → daemon | app | implemented (Phase 1); non-secret read model of the supervision state and the effective target |
+| `tunnel.configure` | app → daemon | app | implemented (Phase 1); switches the control-plane tunnel and restarts only the tunnel-client child (§6.1) |
 | `computer.describe` | **daemon → app** | app | `-32601 unsupported` (Phase 1 does not issue it) |
 | `computer.targets` | **daemon → app** | app | `-32601 unsupported` (Phase 1 does not issue it) |
 | `computer.open_session` | **daemon → app** | app | **implemented (Phase 1 LOCAL)** |
@@ -167,7 +169,30 @@ A `diagnostics` or `harness` connection never receives `local_ui` or Computer po
 `host.hello`, `host.health` and `host.native_host_smoke` only, and gets `-32601` for every method the
 daemon issues to the app.
 
-### 6.1 Computer operations (Phase 1 LOCAL)
+### 6.1 Tunnel target (Phase 1)
+
+`tunnel.status` and `tunnel.configure` are app-only: the tunnel is the remote authentication
+boundary, so the handler repeats the hello-time signature check against the live peer process, and a
+`diagnostics`/`harness` peer is refused by the method table before the handler runs. MCP exposes no
+tunnel configuration tool — no model-visible path can redirect the tunnel.
+
+Neither method carries a secret. `tunnel.configure` takes the non-secret control-plane tunnel
+identifier and the **path** of a 0600 key file (`api_key_file`); the app writes the key itself and
+the daemon only renders `--control-plane.api-key file:<path>`. The daemon never reads, logs or
+returns the key value, and `tunnel.status` reports the path, never the content.
+
+The switch replaces only the tunnel-client child: in-flight transport requests fail and the caller
+retries. The daemon process, its MCP ingress socket, the runtime store, running Runs and the app's
+own Host IPC connection are untouched — so a switch is not a daemon restart and never interrupts a
+Run.
+
+The target is persisted in `tunnel.json` (0600) inside the daemon data directory, which survives
+daemon restarts and app updates; the `CODEBRIDGE_TUNNEL_CONTROL_PLANE_TUNNEL_ID` /
+`CODEBRIDGE_TUNNEL_CONTROL_PLANE_API_KEY_FILE` LaunchAgent environment is the bootstrap default
+(`source: "launchd"`). A malformed or unusable override is reported and ignored — startup falls back
+to the environment instead of failing.
+
+### 6.1.1 Computer operations (Phase 1 LOCAL)
 
 The daemon issues `computer.*` operation requests only on the single signature-verified app
 connection that owns `computer.state` reporting AND negotiated the `computer` capability

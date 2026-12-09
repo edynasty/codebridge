@@ -512,8 +512,24 @@ func TestComputerStateRejectsUnsafeHostPosture(t *testing.T) {
 	observeOnly.Permissions.InputMonitoring = ComputerPermissionDenied
 	mustApply(t, s, observeOnly)
 
-	revoked := report(arbiterA, 3, ComputerReasonPermissionChanged,
-		snap("cmp_a", ComputerActive, ControllerAgent, 2, 0, false))
+	displayOffObserve := report(arbiterA, 3, ComputerReasonDisplayOffAwake,
+		snap("cmp_a", ComputerActive, ControllerNone, 2, 0, false))
+	displayOffObserve.Environment = ComputerEnvDisplayOffAwake
+	displayOffObserve.Permissions.Accessibility = ComputerPermissionDenied
+	displayOffObserve.Permissions.InputMonitoring = ComputerPermissionDenied
+	mustApply(t, s, displayOffObserve)
+
+	displayOffInput := report(arbiterA, 4, ComputerReasonDisplayOffAwake,
+		snap("cmp_a", ComputerActive, ControllerAgent, 3, 0, false))
+	displayOffInput.Environment = ComputerEnvDisplayOffAwake
+	if _, err := s.ApplyComputerState(displayOffInput); err == nil {
+		t.Fatal("display-off input control was accepted")
+	} else if reason := rejectionReason(t, err); reason != RejectHostUnsafe {
+		t.Fatalf("reason = %q, want %q", reason, RejectHostUnsafe)
+	}
+
+	revoked := report(arbiterA, 4, ComputerReasonPermissionChanged,
+		snap("cmp_a", ComputerActive, ControllerAgent, 3, 0, false))
 	revoked.Permissions.InputMonitoring = ComputerPermissionDenied
 	if _, err := s.ApplyComputerState(revoked); err == nil {
 		t.Fatal("agent control without every input permission granted was accepted")
@@ -521,15 +537,15 @@ func TestComputerStateRejectsUnsafeHostPosture(t *testing.T) {
 		t.Fatalf("reason = %q, want %q", reason, RejectHostUnsafe)
 	}
 	// Unknown input permission postures fail closed for control too.
-	unknown := report(arbiterA, 3, ComputerReasonPermissionChanged,
-		snap("cmp_a", ComputerActive, ControllerAgent, 2, 0, false))
+	unknown := report(arbiterA, 4, ComputerReasonPermissionChanged,
+		snap("cmp_a", ComputerActive, ControllerAgent, 3, 0, false))
 	unknown.Permissions.Accessibility = ComputerPermissionUnknown
 	if _, err := s.ApplyComputerState(unknown); err == nil {
 		t.Fatal("an unknown input permission posture was treated as granted")
 	}
 	// The host is safe again once the posture is available and granted.
-	mustApply(t, s, report(arbiterA, 3, ComputerReasonPermissionChanged,
-		snap("cmp_a", ComputerActive, ControllerAgent, 2, 0, false)))
+	mustApply(t, s, report(arbiterA, 4, ComputerReasonPermissionChanged,
+		snap("cmp_a", ComputerActive, ControllerAgent, 3, 0, false)))
 }
 
 func TestComputerStateResetSnapshotMustBeIdle(t *testing.T) {

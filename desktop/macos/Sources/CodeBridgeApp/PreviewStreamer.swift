@@ -29,6 +29,22 @@ final class PreviewStreamer {
         let displayID: String
     }
 
+    enum CaptureState: String, Equatable {
+        case starting
+        case available
+        case idle
+        case blank
+        case suspended
+        case stopped
+        case noFrames = "no_frames"
+        case invalid
+    }
+
+    struct CaptureHealth: Equatable {
+        let state: CaptureState
+        let lastCompleteAgeMS: Int?
+    }
+
     private let display: SCDisplay
     private let streamQueue = DispatchQueue(label: "com.codebridge.app.preview-capture")
     // ScreenCaptureKit does not retain the output object; without a strong
@@ -44,6 +60,10 @@ final class PreviewStreamer {
     private let lock = NSLock()
     private(set) var shape: StreamShape
     private var stopped = false
+    private let startedAt = Date()
+    private var lastCaptureCallbackAt: Date?
+    private var lastCompleteFrameAt: Date?
+    private var reportedCaptureState: CaptureState = .starting
     private var reportedDiagnostics: Set<String> = []
 
     /// Captured width/height in image space (the coordinate space the widget
@@ -54,6 +74,67 @@ final class PreviewStreamer {
     init(display: SCDisplay, shape: StreamShape) {
         self.display = display
         self.shape = shape
+    }
+
+    static func effectiveCaptureState(
+        startedAt: Date,
+        lastCallbackAt: Date?,
+        reportedState: CaptureState,
+        stopped: Bool,
+        now: Date = Date()
+    ) -> CaptureState {
+        if stopped { return .stopped }
+        guard let lastCallbackAt else {
+            return now.timeIntervalSince(startedAt) > 3 ? .noFrames : .starting
+        }
+        return now.timeIntervalSince(lastCallbackAt) > 3 ? .noFrames : reportedState
+    }
+
+    func captureHealth(now: Date = Date()) -> CaptureHealth {
+        lock.lock()
+        defer { lock.unlock() }
+        let state = Self.effectiveCaptureState(
+            startedAt: startedAt,
+            lastCallbackAt: lastCaptureCallbackAt,
+            reportedState: reportedCaptureState,
+            stopped: stopped,
+            now: now
+        )
+        let age = lastCompleteFrameAt.map { max(0, Int(now.timeIntervalSince($0) * 1_000)) }
+        return CaptureHealth(state: state, lastCompleteAgeMS: age)
+    }
+
+    func hasFreshCompleteFrame(maxAge: TimeInterval, now: Date = Date()) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !stopped,
+              reportedCaptureState != .blank,
+              reportedCaptureState != .suspended,
+              let complete = lastCompleteFrameAt else { return false }
+        return now.timeIntervalSince(complete) >= 0 && now.timeIntervalSince(complete) <= maxAge
+    }
+
+    fileprivate func recordCapture(status: SCFrameStatus?, at date: Date = Date()) {
+        lock.lock()
+        defer { lock.unlock() }
+        lastCaptureCallbackAt = date
+        switch status {
+        case .complete, .started:
+            reportedCaptureState = .available
+            lastCompleteFrameAt = date
+        case .idle:
+            reportedCaptureState = .idle
+        case .blank:
+            reportedCaptureState = .blank
+        case .suspended:
+            reportedCaptureState = .suspended
+        case .stopped:
+            reportedCaptureState = .stopped
+        case nil:
+            reportedCaptureState = .invalid
+        @unknown default:
+            reportedCaptureState = .invalid
+        }
     }
 
     /// H.264 Main Level 3.1 permits at most 3,600 macroblocks per frame.
@@ -310,8 +391,24 @@ private final class PreviewStreamOutput: NSObject, SCStreamOutput {
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen else { return }
+        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+              let rawStatus = attachments.first?[.status] as? Int,
+              let status = SCFrameStatus(rawValue: rawStatus) else {
+            streamer?.recordCapture(status: nil)
+            streamer?.reportOnce("capture-status", "ScreenCaptureKit delivered a preview callback without frame status")
+            return
+        }
+        streamer?.recordCapture(status: status)
+        guard status == .complete || status == .started else {
+            if status == .blank {
+                streamer?.reportOnce("capture-blank", "ScreenCaptureKit reported a blank preview frame")
+            } else if status == .suspended || status == .stopped {
+                streamer?.reportOnce("capture-unavailable", "ScreenCaptureKit preview became \(status == .suspended ? "suspended" : "stopped")")
+            }
+            return
+        }
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
-            streamer?.reportOnce("capture-pixel-buffer", "ScreenCaptureKit delivered a frame without a pixel buffer")
+            streamer?.reportOnce("capture-pixel-buffer", "ScreenCaptureKit delivered a complete frame without a pixel buffer")
             return
         }
         let timestamp = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
@@ -319,7 +416,7 @@ private final class PreviewStreamOutput: NSObject, SCStreamOutput {
             streamer?.reportOnce("capture-timestamp", "ScreenCaptureKit delivered a frame with an invalid timestamp")
             return
         }
-        streamer?.reportOnce("capture-first", "ScreenCaptureKit delivered the first preview frame", level: .info)
+        streamer?.reportOnce("capture-first", "ScreenCaptureKit delivered the first complete preview frame", level: .info)
         streamer?.encodeFrame(pixelBuffer, timestamp: timestamp)
     }
 }

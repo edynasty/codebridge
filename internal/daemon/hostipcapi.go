@@ -155,6 +155,11 @@ func (d *Daemon) registerHostServices(s *hostipc.Server) {
 	registerP27Qualification(d, s)
 	s.Handle(hostipc.MethodHealth, d.handleHostHealth)
 	s.Handle(hostipc.MethodNativeHostSmoke, d.handleNativeHostSmoke)
+	// Operator tunnel target: app-only in the frozen table; every handler
+	// re-verifies the live peer signature (the tunnel is the remote
+	// authentication boundary).
+	s.Handle(hostipc.MethodTunnelStatus, d.handleTunnelStatus)
+	s.Handle(hostipc.MethodTunnelConfigure, d.handleTunnelConfigure)
 	if d.ProbeEnabled() {
 		s.Handle(hostipc.MethodPhase0Probe, d.handlePhase0Probe)
 	}
@@ -207,7 +212,7 @@ func (d *Daemon) handleHostHealth(_ context.Context, c *hostipc.Conn, _ json.Raw
 	if guard := d.ComputerTCCBoundaryCheck(); guard != nil && !guard.Safe {
 		status = "degraded"
 	}
-	if th := d.tunnel.Health(); th.Configured && th.State == TunnelFailed {
+	if th := d.tunnelHealth(); th.Configured && th.State == TunnelFailed {
 		status = "degraded"
 	}
 	store := storeHealth(d.cfg.Store)
@@ -227,7 +232,7 @@ func (d *Daemon) handleHostHealth(_ context.Context, c *hostipc.Conn, _ json.Raw
 		Caller:        d.callerOf(c),
 		Store:         store,
 		Computer:      computer,
-		Tunnel:        d.tunnel.Health(),
+		Tunnel:        d.tunnelHealth(),
 		Listeners: hostListeners{
 			MCPSocket:     d.cfg.MCPSocket,
 			MCPSocketMode: mode,
@@ -334,7 +339,7 @@ func (d *Daemon) handleRuntimeHealth(_ context.Context, _ *hostipc.Conn, _ json.
 	out.Guard = d.ComputerTCCBoundaryCheck()
 	// Tunnel supervision and remote/approval visibility (read-only, presence
 	// only — never a secret value).
-	out.Tunnel = d.tunnel.Health()
+	out.Tunnel = d.tunnelHealth()
 	out.ApprovalsPending = d.PendingApprovals()
 	out.Approvals = d.ApprovalSummaries()
 	if rs := remoteSessionStore(d.cfg.Store); rs != nil {

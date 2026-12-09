@@ -124,7 +124,8 @@ final class HostEnvironmentObserver {
         }
         observe(NSWorkspace.screensDidWakeNotification) {
             $0.displayOffAwake = false
-            return .unknown
+            // Waking invalidates every frame captured while the physical display was off.
+            return .displayOffAwake
         }
         // Public session resignation does not distinguish lock from user switch; the resolver keeps
         // the conservative off-console verdict and reports the lock latch when it is set.
@@ -222,7 +223,7 @@ final class HostEnvironmentObserver {
         case .screenSaver: return .screenSaver
         case .displayOffAwake: return .displayChange
         case .available, .unknown:
-            return requested == .geometryChanged ? .displayChange : nil
+            return requested == .geometryChanged || requested == .displayOffAwake ? .displayChange : nil
         }
     }
 

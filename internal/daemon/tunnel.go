@@ -321,6 +321,23 @@ func (t *TunnelSupervisor) Health() TunnelHealth {
 // Token returns the per-launch bearer secret. Callers must never log it.
 func (t *TunnelSupervisor) Token() string { return t.token }
 
+// ControlPlaneTunnelID returns the non-secret control-plane tunnel identifier
+// this supervisor was built with. It is safe to display; the API key is not
+// reachable through this type at all (only the file reference is).
+func (t *TunnelSupervisor) ControlPlaneTunnelID() string {
+	return strings.TrimSpace(t.cfg.Tunnel.ControlPlaneTunnelID)
+}
+
+// APIKeyFilePath returns the path reference passed to tunnel-client as
+// --control-plane.api-key file:<path>. Never the key value.
+func (t *TunnelSupervisor) APIKeyFilePath() string {
+	return strings.TrimSpace(t.cfg.Tunnel.ControlPlaneAPIKeyFile)
+}
+
+// Binary reports the configured tunnel-client executable (empty when the
+// prerequisite is absent).
+func (t *TunnelSupervisor) Binary() string { return t.cfg.Tunnel.Binary }
+
 func sleepCtx(ctx context.Context, d time.Duration) bool {
 	timer := time.NewTimer(d)
 	defer timer.Stop()

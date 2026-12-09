@@ -94,10 +94,6 @@ type Config struct {
 	// WebRTC ICE servers/policy. Credentials are read into memory at startup
 	// and exposed only to the Widget through tool-result _meta.
 	PreviewICEConfigFile string
-	// ComputerPolicy is the Phase 1 local policy gate for computer verbs:
-	// "ask" (default, fails closed until the approval presenter exists) or
-	// "allow" (explicit local opt-in; the local E2E path).
-	ComputerPolicy ComputerPolicy
 	// BrowserPolicy is the background browser gate (F19). Under "ask" (the
 	// default) every operation needs a live Policy v2 grant (profile +
 	// BrowserSite selector); "allow" is the explicit local development
@@ -212,10 +208,9 @@ func DefaultConfig() Config {
 		// Minor 1 is the Host IPC version that defines the acknowledged
 		// computer.state reporting path; the daemon must negotiate it for the
 		// App to be able to report.
-		ProtocolMinor:  hostipc.DefaultProtocolMinor,
-		ComputerPolicy: ComputerPolicyAsk,
-		BrowserPolicy:  BrowserPolicyAsk,
-		BrowserBinary:  "",
+		ProtocolMinor: hostipc.DefaultProtocolMinor,
+		BrowserPolicy: BrowserPolicyAsk,
+		BrowserBinary: "",
 		// Qualified dedicated-browser identity defaults: the production-
 		// signed Chromium bundle contract resolved by the 2026-10-06 spike
 		// (commit 81623a9): Team HXAV5ALQQG, identifier com.codebridge.chromium,
@@ -260,7 +255,6 @@ func (c *Config) RegisterFlags(fs *flag.FlagSet) {
 	fs.StringVar(&c.HostSocket, "host-socket", c.HostSocket, "Host IPC Unix socket for CodeBridge.app")
 	fs.StringVar(&c.LogFile, "log", c.LogFile, "log file path (empty logs to stderr only)")
 	fs.IntVar(&c.ProtocolMinor, "protocol-minor", c.ProtocolMinor, "Host IPC protocol minor version")
-	fs.StringVar((*string)(&c.ComputerPolicy), "computer-policy", string(c.ComputerPolicy), "Computer verb policy gate: ask (default, fail closed) or allow (explicit local opt-in)")
 	fs.StringVar((*string)(&c.BrowserPolicy), "browser-policy", string(c.BrowserPolicy), "Background browser policy gate: ask (default, fail closed) or allow (explicit local opt-in)")
 	fs.StringVar(&c.AgentAutonomyCeiling, "agent-autonomy-ceiling", c.AgentAutonomyCeiling, "maximum harness autonomy: read-only, workspace-write (default), or host-full (explicit operator opt-in)")
 	fs.StringVar(&c.AgentOMPBinary, "agent-omp-binary", c.AgentOMPBinary, "operator-selected OMP executable (empty uses PATH)")
@@ -415,9 +409,6 @@ func (c *Config) Validate() error {
 	}
 	if len(c.PingCommand) == 0 {
 		return errors.New("daemon: ping command must not be empty")
-	}
-	if c.ComputerPolicy != ComputerPolicyAsk && c.ComputerPolicy != ComputerPolicyAllow {
-		return fmt.Errorf("daemon: computer policy must be ask or allow, got %q", c.ComputerPolicy)
 	}
 	if c.BrowserPolicy != BrowserPolicyAsk && c.BrowserPolicy != BrowserPolicyAllow {
 		return fmt.Errorf("daemon: browser policy must be ask or allow, got %q", c.BrowserPolicy)

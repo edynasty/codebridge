@@ -42,7 +42,8 @@ Computer Use 是最高功能优先级，并且它与 files、shell 和 agents �
 设计：
 
 - [总体架构](architecture.zh-CN.md) —— 边界、进程拓扑、领域模型、Computer 安全模型、安全、决策登记。
-- [可信无人值守执行](trusted-execution.zh-CN.md) —— 产品模式、策略上限、项目 Shell 沙箱、运维、撤销与回滚。**已在 `feat/trusted-unattended-20261020` 实现；尚未部署。**
+- [Shell 访问与能力授权](trusted-execution.zh-CN.md) —— 绑定主体的 Shell 授权、独立的 Files/桌面入口、Agent/Browser 审批、schema 11 兼容与回滚。**后端已按 `unattended-20261025-632435e`（schema 11）部署；App 已不再提供可信执行配置窗口。**
+- [无人值守远程桌面](unattended-remote-desktop.md) —— 息屏采集健康、锁屏安全边界、Apple 认证远程图形会话、有界电源断言、诊断、回滚及真实设备阻塞 gate。**实现候选，尚未部署。**
 - [Provider 接口](provider-contracts.zh-CN.md) —— 冻结（Frozen）、内部与延后（Deferred）的接口；Host IPC。
 - [开发路线](roadmap.zh-CN.md) —— Phase 0 技术验证（spike）、Phase 1 本地/远程 gate、Computer-first 的各阶段。
 - [迁移方案](migration.zh-CN.md) —— V1 代码处置、CodexBridge 复用流程、数据迁移。
@@ -70,12 +71,13 @@ Computer Use 是最高功能优先级，并且它与 files、shell 和 agents �
 - **CodeBridge.app（Swift）是原生宿主适配层**：computer engine 与 InputArbiter、审批 UI、通知、preview 媒体、updater。只有该 App 持有 Computer 相关 macOS TCC 授权；外部 daemon 拓扑与被动 daemon 守卫确保 daemon / harness 进程不会被归属到这些授权。
 - **`computer.state` 是狭窄的、带确认的 App→daemon 上报**：只报告已观察到的 host/session 状态，经能力协商、按 `arbiter_instance` 有序、单一上报连接、丢失即挂起。它绝不命令输入，也绝不构成授权。
 - **`TWO_CLASS_INPUT_TRUST_MODEL`**：只有 selfSynthetic（engine PID + per-session 标记）受信任；其余输入一律抢占并 Fail Closed。该标记只是防混淆，不是对同用户伪装提供密码学保护。
-- **`DISPLAY_OFF_AWAKE` 是独立状态**，不是系统睡眠：Run 与 daemon 继续，Computer 仍然 Fail Closed。
+- **`DISPLAY_OFF_AWAKE` 与系统睡眠不同**：Run 与 daemon 继续；旧 frame 与控制权 Fail Closed，只有 ScreenCaptureKit 返回带状态验证的新非空白帧时观察才可恢复。环境回到 `available` 前输入保持关闭。
 - **Secure MCP Tunnel 是 [OI] 的 `tunnel-client`**，由 daemon 托管；没有 Manager，也没有公网 MCP 入口（ingress）。
 - **领域模型**：Project、Session、Run、ProviderSession、ComputerSession、Event、Artifact。Turn 是一个关联字段，而不是实体。
 - **Computer 输入安全**：每个 action 都引用它规划时所用的帧（frame）；arbiter 在同一进程内完成校验与注入；用户的物理输入会抢占 agent；只有人才能恢复 agent。
+- **桌面访问是一次持久的所有者决定，不是逐操作审批**：它绑定已认证端点，跨 ComputerSession 复用直到撤销，并继续独立受 macOS TCC、显示器/app 范围、新鲜帧、宿主状态、人工接管与紧急停止约束。
 - **任何模型可见的路径都不能授予权限。**
-- **Phase 1 有两个 gate**：`PHASE_1_LOCAL_E2E`（本地 MCP/UI，走同一套 Policy 与 Computer 语义）与强制性的最终 `PHASE_1_REMOTE_E2E`（真实 ChatGPT → Tunnel → daemon → App → 操作 → 真实远程人工审批）。本 checkpoint 不声称达成其中任何一个。
+- **Phase 1 有两个 gate**：`PHASE_1_LOCAL_E2E`（本地 MCP/UI，走同一套 Computer 安全语义）与强制性的最终 `PHASE_1_REMOTE_E2E`（真实 ChatGPT → Tunnel → daemon → App → 在持久桌面访问授权下执行操作）。本 checkpoint 不声称达成其中任何一个。
 - **CodexBridge 是位于 adapter 之后的实现来源**；已审计 `win` / `v1.3.4`，commit `7844bb608a9a4e96ed09c084589b7825db77aa3e`（[上游证据](evidence/phase0-upstream.md)）。未将上游类型或源码引入 CodeBridge domain、Host IPC 或 store。
 
 ## 架构规则

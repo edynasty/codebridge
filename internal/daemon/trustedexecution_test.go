@@ -178,27 +178,22 @@ func TestTrustedExecutionBrowserAdmitsOnlyListedEphemeralSiteWithoutApproval(t *
 	}
 }
 
-func TestTrustedExecutionComputerNeedsBothPolicyAndNativeGrant(t *testing.T) {
-	d, _, projectID, sessionID := trustedExecutionDaemonFixture(t)
-	input := trustedExecutionInput(projectID)
-	input.ComputerObserve = true
-	if _, err := d.applyTrustedExecution(input); err == nil || err.Error() != "native_computer_grant_required" {
-		t.Fatalf("policy granted Computer observation without a Native Computer grant: %v", err)
-	}
-	if configured, allowed := d.trustedComputerAllows(CallerRemoteAI, sessionID, verbComputerObserve); configured || allowed {
-		t.Fatalf("absent policy reported Computer authority: %t/%t", configured, allowed)
-	}
-
-	input.ComputerObserve = false
-	input.ComputerInput = false
-	if _, err := d.applyTrustedExecution(input); err != nil {
+func TestTrustedExecutionDoesNotGateDesktopAccess(t *testing.T) {
+	d, _, projectID, _ := trustedExecutionDaemonFixture(t)
+	status, err := d.applyTrustedExecution(trustedExecutionInput(projectID))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if configured, allowed := d.trustedComputerAllows(CallerRemoteAI, sessionID, verbComputerObserve); !configured || allowed {
-		t.Fatalf("policy without Computer bits: configured=%t allowed=%t", configured, allowed)
+	if status.Policy == nil || status.Policy.ComputerObserve || status.Policy.ComputerInput {
+		t.Fatalf("Trusted Execution unexpectedly carries desktop authority: %+v", status.Policy)
 	}
-	if configured, allowed := d.trustedComputerAllows(CallerRemoteAI, sessionID, verbComputerInput); !configured || allowed {
-		t.Fatalf("policy without Computer input admitted input: %t/%t", configured, allowed)
+	grant := grantComputerAccess(t, d, CallerRemoteAI, true)
+	status, err = d.trustedExecutionStatusFor(CallerRemoteAI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Computer == nil || status.Computer.ID != grant.ID || !status.Computer.CanInput {
+		t.Fatalf("independent Desktop Access not reported: %+v", status.Computer)
 	}
 }
 

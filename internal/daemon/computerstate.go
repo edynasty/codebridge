@@ -85,6 +85,7 @@ type computerStateSessionParams struct {
 	ControllerEpoch    *int64  `json:"controller_epoch"`
 	GeometryGeneration *int64  `json:"geometry_generation"`
 	HumanHold          *bool   `json:"human_hold"`
+	SuspensionReason   string  `json:"suspension_reason,omitempty"`
 }
 
 // computerStateParams is the computer.state request params.
@@ -313,11 +314,15 @@ func (p connPeer) conn() *hostipc.Conn { return p.c }
 // instance id, and a competing connection is refused until the owner's release
 // (which runs the durable suspension) has completed.
 type computerStateGate struct {
-	mu       sync.Mutex
-	peer     computerStatePeer
-	instance string
-	sequence int64
-	stopping bool
+	mu          sync.Mutex
+	peer        computerStatePeer
+	instance    string
+	sequence    int64
+	stopping    bool
+	suspensions map[string]string
+	// changed is closed and replaced after every durable state transition. It
+	// carries no state or pixels; waiters always re-read the authoritative store.
+	changed chan struct{}
 	// faulted latches a failed durable suspension. The projection may then still
 	// claim live authority, so no report is accepted until a recovery commits.
 	faulted bool
@@ -363,6 +368,7 @@ func (g *computerStateGate) commitLocked(peer computerStatePeer, u ComputerState
 	g.peer = peer
 	g.instance = u.ArbiterInstance
 	g.sequence = u.Sequence
+	g.suspensions = make(map[string]string, len(u.Sessions))
 }
 
 // releaseLocked drops peer's ownership, returning the released instance when
@@ -374,6 +380,7 @@ func (g *computerStateGate) releaseLocked(peer computerStatePeer) (string, bool)
 	instance := g.instance
 	g.peer = nil
 	g.instance = ""
+	g.suspensions = nil
 	g.sequence = 0
 	return instance, true
 }
@@ -402,6 +409,22 @@ func (g *computerStateGate) latchFaultLocked(err error) {
 func (g *computerStateGate) clearFaultLocked() {
 	g.faulted = false
 	g.fault = ""
+}
+
+func (g *computerStateGate) notifyLocked() {
+	if g.changed == nil {
+		g.changed = make(chan struct{})
+		return
+	}
+	close(g.changed)
+	g.changed = make(chan struct{})
+}
+
+func (g *computerStateGate) changeChannelLocked() <-chan struct{} {
+	if g.changed == nil {
+		g.changed = make(chan struct{})
+	}
+	return g.changed
 }
 
 // isUUID reports whether s is a canonical 8-4-4-4-12 hex UUID. The wire
@@ -491,6 +514,12 @@ func (d *Daemon) computerStateReport(peer computerStatePeer, params json.RawMess
 		return nil, hostipc.NewError(hostipc.CodeInternal, "internal", err.Error())
 	}
 	d.computerState.commitLocked(peer, update)
+	for _, session := range *in.Sessions {
+		if len(session.SuspensionReason) <= 64 {
+			d.computerState.suspensions[*session.ComputerSessionID] = session.SuspensionReason
+		}
+	}
+	d.computerState.notifyLocked()
 	return computerStateResult{
 		ArbiterInstance: receipt.ArbiterInstance,
 		Sequence:        receipt.Sequence,
@@ -550,6 +579,7 @@ func (d *Daemon) computerStateLost(peer computerStatePeer) {
 		return
 	}
 	if store == nil {
+		d.computerState.notifyLocked()
 		return
 	}
 	if _, err := store.SuspendComputerStateOnLoss(ComputerSuspendOnDisconnect, time.Now()); err != nil {
@@ -558,6 +588,7 @@ func (d *Daemon) computerStateLost(peer computerStatePeer) {
 			"error", err.Error(), "arbiter_instance", instance,
 			"action", "Computer state is fault-latched; reports are refused until a suspension commits")
 	}
+	d.computerState.notifyLocked()
 }
 
 // suspendComputerStateOnShutdown suspends durable Computer authority when the
@@ -569,15 +600,16 @@ func (d *Daemon) suspendComputerStateOnShutdown() {
 	defer d.computerState.mu.Unlock()
 	d.computerState.stopping = true
 	if _, owned := d.computerState.releaseCurrentLocked(); !owned {
+		d.computerState.notifyLocked()
 		return
 	}
-	if store == nil {
-		return
+	if store != nil {
+		if _, err := store.SuspendComputerStateOnLoss(ComputerSuspendOnDisconnect, time.Now()); err != nil {
+			d.computerState.latchFaultLocked(err)
+			d.log.Error("computer state shutdown suspension failed", "error", err.Error())
+		}
 	}
-	if _, err := store.SuspendComputerStateOnLoss(ComputerSuspendOnDisconnect, time.Now()); err != nil {
-		d.computerState.latchFaultLocked(err)
-		d.log.Error("computer state shutdown suspension failed", "error", err.Error())
-	}
+	d.computerState.notifyLocked()
 }
 
 // recoverComputerStateOnStartup runs the fail-closed startup recovery: a daemon
