@@ -240,6 +240,32 @@ func (d *Daemon) readFullNativeFileMasked(ctx context.Context, files *projectops
 	}
 }
 
+const (
+	toolDescReadBatch = `Preferred for reading multiple files or exact line ranges.
+
+Read up to 40 native file slices with line numbers and a shared byte budget (default 32 KB, max 64 KB). Supports absolute paths or paths relative to an absolute cwd. Enforces owner-approved native file read grants and secret redaction per file. Use read for one small known file.`
+
+	toolDescQuickOutline = `Inspect the structure of large or unfamiliar files when an outline reduces full-file reads.
+
+Extract symbol outlines or body-stripped signatures (mode='skeleton') across up to 40 supported files (Go, Swift, TS/JS, Python, Rust, Java/Kotlin, C/C++, Markdown, JSON/YAML/TOML, SQL) using absolute paths or paths relative to an absolute cwd. Follow with targeted read_batch slices when needed. Enforces native file read grants and secret redaction.`
+
+	toolDescBatchSearch = `Preferred for repository discovery, multiple independent text, regex, glob, fuzzy searches, and supported read-only Git inspection (status, diff, log, show, branch, rev-parse, ls-files, blame, grep).
+
+Run up to 20 queries in one call within approved roots with a shared byte budget (default 32 KB, max 64 KB). Returns bounded results skipping .git, node_modules, lockfiles, minified assets, and sourcemaps. Enforces native file grants and secret redaction. Use instead of equivalent shell-based search or read-only Git commands.`
+
+	toolDescApplyEdits = `Preferred for multiple file edits, exact hunks, file creations, or bounded inline verification.
+
+Supports up to 30 files (absolute paths or paths relative to an absolute cwd). Validates all requested edits before writing by default, and supports dry_run, diff, best_effort, and inline verify. Requires native edit/write grants and separate Shell Access for inline verification.
+
+Prevalidation does not imply transactional rollback, and inline verification remains subject to the tunnel deadline.`
+
+	toolDescRunChecks = `Preferred for independent or noisy build, lint, and test commands.
+
+Run up to 12 non-interactive shell commands concurrently (default concurrency 4, max 8, CI=1) with compact pass summaries and head+tail folded failure logs (output_mode 'compact' or 'full'). Supports fail_fast and reuses native shell sandbox, process-group cleanup, cancellation, and secret redaction.
+
+Requires live Shell Access and an absolute existing cwd. The entire call remains subject to the tunnel deadline.`
+)
+
 func (d *Daemon) registerFastTools(s *mcp.Server, class CallerClass) {
 	makeTool := func(name, description string, readOnly bool) *mcp.Tool {
 		return &mcp.Tool{
@@ -256,7 +282,7 @@ func (d *Daemon) registerFastTools(s *mcp.Server, class CallerClass) {
 	if d.nativeFiles != nil && d.nativeFiles.audit != nil && d.nativeFiles.trust != nil {
 		mcp.AddTool(s, makeTool(
 			"read_batch",
-			"Batch-read up to 40 native file slices in one call with line numbers and a shared byte budget (default 32 KB, max 64 KB). Supports absolute paths or paths relative to an absolute cwd. Enforces owner-approved native file read grants and secret redaction per file.",
+			toolDescReadBatch,
 			true,
 		), func(ctx context.Context, _ *mcp.CallToolRequest, in readBatchInput) (*mcp.CallToolResult, any, error) {
 			return d.callReadBatch(ctx, class, in), nil, nil
@@ -264,7 +290,7 @@ func (d *Daemon) registerFastTools(s *mcp.Server, class CallerClass) {
 
 		mcp.AddTool(s, makeTool(
 			"quick_outline",
-			"Extract compact symbol outlines or body-stripped signatures (mode='skeleton') across up to 40 files in one call (Go, Swift, TS/JS, Python, Rust, Java/Kotlin, C/C++, Markdown, JSON/YAML/TOML, CSS/HTML/SQL). Use before slicing large or multiple unknown files to save tokens and round trips. Enforces native file read grants and redaction.",
+			toolDescQuickOutline,
 			true,
 		), func(ctx context.Context, _ *mcp.CallToolRequest, in quickOutlineInput) (*mcp.CallToolResult, any, error) {
 			return d.callQuickOutline(ctx, class, in), nil, nil
@@ -272,7 +298,7 @@ func (d *Daemon) registerFastTools(s *mcp.Server, class CallerClass) {
 
 		mcp.AddTool(s, makeTool(
 			"batch_search",
-			"Run up to 20 parallel queries in one call: text, regex, glob, fuzzy file matching, or strictly read-only git (status, diff, log, show, branch, rev-parse, ls-files, blame, grep). Skips .git, node_modules, lockfiles, minified assets, and sourcemaps. Enforces native file grants and redaction.",
+			toolDescBatchSearch,
 			true,
 		), func(ctx context.Context, _ *mcp.CallToolRequest, in batchSearchInput) (*mcp.CallToolResult, any, error) {
 			return d.callBatchSearch(ctx, class, in), nil, nil
@@ -280,7 +306,7 @@ func (d *Daemon) registerFastTools(s *mcp.Server, class CallerClass) {
 
 		mcp.AddTool(s, makeTool(
 			"apply_edits",
-			"Apply multi-file exact hunk edits or file creations in one call, with optional dry_run, best_effort, unified diff output, and inline verify shell command. Default mode validates all files atomically before writing any file. Enforces native file edit/write grants (and native shell grant when verify is set).",
+			toolDescApplyEdits,
 			false,
 		), func(ctx context.Context, _ *mcp.CallToolRequest, in applyEditsInput) (*mcp.CallToolResult, any, error) {
 			return d.callApplyEdits(ctx, class, in), nil, nil
@@ -290,7 +316,7 @@ func (d *Daemon) registerFastTools(s *mcp.Server, class CallerClass) {
 	if d.nativeShell != nil && d.nativeShell.audit != nil && d.nativeShell.trust != nil {
 		mcp.AddTool(s, makeTool(
 			"run_checks",
-			"Run up to 12 independent non-interactive shell commands concurrently (default concurrency 4, CI=1) with compact pass summaries and head+tail folded failure logs. Supports fail_fast and output_mode ('compact' or 'full'). Reuses CodeBridge's native shell grant, sandbox, process-group cleanup, and secret redaction.",
+			toolDescRunChecks,
 			false,
 		), func(ctx context.Context, _ *mcp.CallToolRequest, in runChecksInput) (*mcp.CallToolResult, any, error) {
 			return d.callRunChecks(ctx, class, in), nil, nil

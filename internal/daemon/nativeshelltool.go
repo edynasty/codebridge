@@ -438,11 +438,17 @@ func (d *Daemon) callNativeBash(ctx context.Context, class CallerClass, in nativ
 	return nativeBashResult(d.executeNativeBash(ctx, class, in))
 }
 
+const toolDescBash = `Fallback for necessary non-interactive macOS host commands not covered by native tools.
+
+Do not use for supported file inspection, search, read-only Git, or edits. Prefer run_checks for independent build/test batches.
+
+Requires live Shell Access and an absolute existing cwd. Legacy full-user grants retain their explicit broad scope; trusted unattended grants run under a macOS sandbox limited to configured Project roots, isolated HOME/TMP, and an explicit network bit. Cancellation, timeout, disconnect, shutdown, and revocation terminate the process group; macOS TCC is never bypassed and output is secret-redacted.`
+
 func (d *Daemon) registerNativeShellTool(s *mcp.Server, class CallerClass) {
 	if d.nativeShell == nil || d.nativeShell.audit == nil || d.nativeShell.trust == nil {
 		return
 	}
-	tool := &mcp.Tool{Name: "bash", Description: "Execute a non-interactive command on the real macOS host. A legacy full-user grant retains its explicit broad scope. Trusted unattended grants run under a macOS sandbox limited to configured Project roots, an isolated HOME/TMP, and an explicit network bit. cwd must be an absolute existing directory. Cancellation, timeout, disconnect, shutdown, and revocation terminate the process group. macOS TCC is never bypassed.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), OpenWorldHint: new(true)}}
+	tool := &mcp.Tool{Name: "bash", Description: toolDescBash, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), OpenWorldHint: new(true)}}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in nativeBashInput) (*mcp.CallToolResult, any, error) {
 		return d.callNativeBash(ctx, class, in), nil, nil
 	})

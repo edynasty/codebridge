@@ -102,8 +102,66 @@ func (d *Daemon) buildMCPServers() {
 	}
 }
 
+const mcpServerInstructions = `CodeBridge operates on the connected real macOS host.
+Prefer the narrowest native tool that satisfies the task.
+Batch independent operations to reduce tunnel round trips.
+
+Tool routing:
+
+- Discovery and supported read-only Git:
+  Prefer batch_search for repository discovery,
+  multiple searches, or Git inspection.
+  Use ls, find, or grep for one simple operation.
+
+- Inspection:
+  Use quick_outline when file structure helps,
+  then read_batch for targeted slices.
+  Use read for one small known file.
+
+- Changes:
+  Prefer apply_edits for multiple files, hunks,
+  creations, or bounded inline verification.
+  Use edit for one small exact change.
+  Use write for whole-file creation or replacement.
+
+- Verification:
+  Prefer run_checks for independent or noisy build,
+  lint, and test commands.
+  Reserve bash for necessary short commands
+  not covered by native tools.
+
+Do not use shell commands or scripts to duplicate
+supported native reads, searches, read-only Git,
+or edits.
+
+The observed tunnel response limit is about 60 seconds.
+Aim for total call time below 45 seconds,
+including all command waves.
+run_checks and inline verification do not bypass
+this deadline.
+
+Never skip, weaken, or falsely pass required
+validation gates.
+
+Native file grants and Shell Access are separate.
+Respect authorization denials and scope boundaries.
+Never bypass a denial using another tool.
+
+Inspect actual state before retrying an operation
+with an uncertain outcome.
+
+Local coding-agent delegation is disabled.
+Do not invoke agent tools or launch local coding
+agents through another capability.`
+
 func (d *Daemon) newMCPServer(class CallerClass, widgetSpike bool) *mcp.Server {
-	s := mcp.NewServer(&mcp.Implementation{Name: "CodeBridge", Version: d.cfg.Version}, nil)
+	var opts *mcp.ServerOptions
+	if !d.cfg.NativeFilesOnly {
+		opts = &mcp.ServerOptions{
+			Instructions: mcpServerInstructions,
+		}
+	}
+	s := mcp.NewServer(&mcp.Implementation{Name: "CodeBridge", Version: d.cfg.Version}, opts)
 	s.AddReceivingMiddleware(d.mcpToolAuditMiddleware(class))
 	if d.cfg.NativeFilesOnly {
 		d.registerHealth(s, class)

@@ -218,6 +218,32 @@ func (d *Daemon) nativeFileCallAs(ctx context.Context, class CallerClass, operat
 	}
 	return nativeFileResult(out)
 }
+const (
+	toolDescRead = `Read one known absolute native file within durable owner-approved roots, returning digest, size, and continuation offset.
+
+Prefer read_batch for multiple files or exact line ranges. Authority is bound to the authenticated ingress principal; digest and offsets describe source bytes even if known daemon secrets are redacted.`
+
+	toolDescWrite = `Create or atomically replace one entire native text file within durable owner-approved roots. Parent directories must exist.
+
+Prefer apply_edits for multi-file changes and edit for targeted replacements. Requires native write authority bound to the authenticated ingress principal.`
+
+	toolDescEdit = `Apply exact, unique, non-overlapping replacements to one absolute native text file within durable owner-approved roots, matched against its original content.
+
+Prefer apply_edits for multiple files or complex hunks. Requires native edit authority bound to the authenticated ingress principal.`
+
+	toolDescList = `List one durable owner-approved absolute native directory (sorted entries, directories suffixed with '/'). Use for a simple directory listing.
+
+Prefer batch_search for repository-wide discovery or multiple searches. Requires native list authority.`
+
+	toolDescFind = `Perform one simple glob search for files and directories under an absolute owner-approved native root. Directory symlinks are not followed; .git and node_modules are skipped.
+
+Prefer batch_search for multiple discovery queries. Requires native list authority.`
+
+	toolDescGrep = `Perform one UTF-8 text search (regex or literal) under an absolute owner-approved native root, with optional glob, case folding, context, and match limit. Directory symlinks are not followed; .git and node_modules are skipped.
+
+Prefer batch_search for multiple searches. Requires native read authority and applies secret redaction.`
+)
+
 func (d *Daemon) registerNativeFileTools(s *mcp.Server, class CallerClass) {
 	if d.nativeFiles == nil || d.nativeFiles.audit == nil || d.nativeFiles.trust == nil {
 		return
@@ -225,25 +251,25 @@ func (d *Daemon) registerNativeFileTools(s *mcp.Server, class CallerClass) {
 	tool := func(name, description string, readOnly bool) *mcp.Tool {
 		return &mcp.Tool{Name: name, Description: description, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly, DestructiveHint: new(!readOnly), OpenWorldHint: new(true)}}
 	}
-	mcp.AddTool(s, tool("read", "Read an absolute native file path within durable owner-approved roots. Authority is bound to the authenticated ingress principal; digest and offsets describe source bytes even if known daemon secrets are redacted.", true), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeReadInput) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(s, tool("read", toolDescRead, true), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeReadInput) (*mcp.CallToolResult, any, error) {
 		return d.nativeFileCall(ctx, class, "read", in.Path, func(files *projectops.NativeFiles) (nativeFileOutput, error) {
 			out, err := d.readNativeFile(ctx, files, in)
 			return nativeFileOutput{Read: &out}, err
 		}), nil, nil
 	})
-	mcp.AddTool(s, tool("write", "Write text to an absolute native file path within durable owner-approved roots. Creates a file or atomically replaces its current contents; parent directories must already exist.", false), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeWriteInput) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(s, tool("write", toolDescWrite, false), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeWriteInput) (*mcp.CallToolResult, any, error) {
 		return d.nativeFileCall(ctx, class, "write", in.Path, func(files *projectops.NativeFiles) (nativeFileOutput, error) {
 			out, err := nativePiWrite(ctx, files, in.Path, in.Content)
 			return nativeFileOutput{Mutation: &out}, err
 		}), nil, nil
 	})
-	mcp.AddTool(s, tool("edit", "Edit one absolute native text file using one or more exact, unique, non-overlapping replacements matched against the original content.", false), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeEditInput) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(s, tool("edit", toolDescEdit, false), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeEditInput) (*mcp.CallToolResult, any, error) {
 		return d.nativeFileCall(ctx, class, "edit", in.Path, func(files *projectops.NativeFiles) (nativeFileOutput, error) {
 			out, err := nativePiEdit(ctx, files, in)
 			return nativeFileOutput{Mutation: &out}, err
 		}), nil, nil
 	})
-	mcp.AddTool(s, tool("ls", "List an absolute native directory within durable owner-approved roots. Entries are sorted and directories have a slash suffix.", true), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeListInput) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(s, tool("ls", toolDescList, true), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeListInput) (*mcp.CallToolResult, any, error) {
 		return d.nativeFileCallAs(ctx, class, "ls", "list", in.Path, func(files *projectops.NativeFiles) (nativeFileOutput, error) {
 			limit := in.Limit
 			if limit == 0 {
@@ -261,13 +287,13 @@ func (d *Daemon) registerNativeFileTools(s *mcp.Server, class CallerClass) {
 			return nativeFileOutput{List: &out}, err
 		}), nil, nil
 	})
-	mcp.AddTool(s, tool("find", "Find files and directories under an absolute owner-approved root using a glob pattern. Directory symlinks are not followed; .git and node_modules are skipped.", true), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeFindInput) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(s, tool("find", toolDescFind, true), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeFindInput) (*mcp.CallToolResult, any, error) {
 		return d.nativeFileCallAs(ctx, class, "find", "list", in.Path, func(files *projectops.NativeFiles) (nativeFileOutput, error) {
 			out, err := files.Find(ctx, in.Path, in.Pattern, in.Limit)
 			return nativeFileOutput{Find: &out}, err
 		}), nil, nil
 	})
-	mcp.AddTool(s, tool("grep", "Search UTF-8 text files under an absolute owner-approved root using a regex or literal pattern, optional glob, case folding, context, and match limit. Directory symlinks are not followed; .git and node_modules are skipped.", true), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeGrepInput) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(s, tool("grep", toolDescGrep, true), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeGrepInput) (*mcp.CallToolResult, any, error) {
 		return d.nativeFileCallAs(ctx, class, "grep", "read", in.Path, func(files *projectops.NativeFiles) (nativeFileOutput, error) {
 			out, err := files.Grep(ctx, in.Path, in.Pattern, in.Glob, in.IgnoreCase, in.Literal, in.Context, in.Limit)
 			return nativeFileOutput{Grep: &out}, err
