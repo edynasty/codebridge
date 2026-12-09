@@ -293,3 +293,45 @@ func TestRunMCPStdioEndToEndAndStdoutPurity(t *testing.T) {
 		}
 	}
 }
+
+func TestRotatingLogWriterRotatesAndPreservesPermissions(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "daemon.log")
+
+	rw, err := newRotatingLogWriter(logPath, 64)
+	if err != nil {
+		t.Fatalf("newRotatingLogWriter: %v", err)
+	}
+	defer rw.Close()
+
+	chunk1 := strings.Repeat("a", 40) + "\n"
+	chunk2 := strings.Repeat("b", 40) + "\n"
+	if _, err := rw.Write([]byte(chunk1)); err != nil {
+		t.Fatalf("write chunk1: %v", err)
+	}
+	if _, err := rw.Write([]byte(chunk2)); err != nil {
+		t.Fatalf("write chunk2: %v", err)
+	}
+
+	backupData, err := os.ReadFile(logPath + ".1")
+	if err != nil {
+		t.Fatalf("expected rotated backup .1 file: %v", err)
+	}
+	if string(backupData) != chunk1 {
+		t.Fatalf("backup content = %q, want %q", string(backupData), chunk1)
+	}
+	activeData, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read active log: %v", err)
+	}
+	if string(activeData) != chunk2 {
+		t.Fatalf("active content = %q, want %q", string(activeData), chunk2)
+	}
+	info, err := os.Stat(logPath)
+	if err != nil {
+		t.Fatalf("stat active log: %v", err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("log permissions = %o, want 0600", info.Mode().Perm())
+	}
+}

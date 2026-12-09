@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/edynasty/codebridge/internal/hostipc"
@@ -71,7 +72,23 @@ type completionNotifyParams struct {
 	Urgency        string    `json:"urgency"`
 }
 
-const completionPollInterval = 250 * time.Millisecond
+const (
+	completionPollInterval       = 500 * time.Millisecond
+	completionMaxTransientErrors = 5
+)
+
+func isTransientCompletionError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "database is locked") ||
+		strings.Contains(msg, "sqlite_busy") ||
+		strings.Contains(msg, "database table is locked")
+}
 
 // startCompletionTail captures a baseline before the IPC listener accepts peers.
 // Hints are best effort; each App owns durable replay via completion_events.
@@ -95,6 +112,7 @@ func (d *Daemon) startCompletionTail(parent context.Context) error {
 		ticker := time.NewTicker(completionPollInterval)
 		defer ticker.Stop()
 		pos := baseline.NextPos
+		consecutiveTransient := 0
 		for {
 			select {
 			case <-ctx.Done():
@@ -108,11 +126,26 @@ func (d *Daemon) startCompletionTail(parent context.Context) error {
 				return
 			}
 			if err != nil {
+				if isTransientCompletionError(err) && consecutiveTransient < completionMaxTransientErrors {
+					consecutiveTransient++
+					if d.log != nil {
+						d.log.Warn("completion journal tail transient error; retrying", "attempt", consecutiveTransient)
+					}
+					backoff := time.NewTimer(time.Duration(consecutiveTransient) * 500 * time.Millisecond)
+					select {
+					case <-ctx.Done():
+						backoff.Stop()
+						return
+					case <-backoff.C:
+					}
+					continue
+				}
 				// Do not silently advance, rebaseline, or keep serving a stale
 				// tail. Run observes this safe fatal error and shuts down.
 				d.reportErr(errors.New("daemon: completion journal tail unavailable"))
 				return
 			}
+			consecutiveTransient = 0
 			for _, ev := range page.Events {
 				if ctx.Err() != nil {
 					return

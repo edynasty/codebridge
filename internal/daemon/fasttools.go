@@ -143,7 +143,7 @@ func foldCompactOutput(s string, maxBytes int) (string, bool) {
 
 func isFastNoiseDir(name string) bool {
 	switch name {
-	case ".git", "node_modules", ".next", ".nuxt", ".svelte-kit", ".turbo", ".cache", ".venv", "venv", "__pycache__", "dist", "build", "target", ".build", ".swiftpm", "DerivedData":
+	case ".git", "node_modules", ".next", ".nuxt", ".svelte-kit", ".turbo", ".cache", ".venv", "venv", "__pycache__", "dist", "build", "target", ".build", ".swiftpm", "DerivedData", "vendor", ".gradle", ".idea":
 		return true
 	default:
 		return false
@@ -173,8 +173,13 @@ func (d *Daemon) withNativeFileBatchGate(
 	fn func(grant *NativeFileGrant) (res *mcp.CallToolResult, digest string, committed bool, failed bool),
 ) *mcp.CallToolResult {
 	g := d.nativeFiles
-	g.mu.Lock()
-	defer g.mu.Unlock()
+	if operation == "read_batch" || operation == "quick_outline" || operation == "batch_search" {
+		g.mu.RLock()
+		defer g.mu.RUnlock()
+	} else {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+	}
 
 	principalID, _, principalErr := d.nativeFilePrincipal(class)
 	if err := g.record(ctx, operation, "request", targetLabel, class, principalID, "", "", false); err != nil {
@@ -186,7 +191,7 @@ func (d *Daemon) withNativeFileBatchGate(
 		}
 		return fastErrorResult("permission_denied", "native_files_trusted_principal_required")
 	}
-	grant, err := g.trust.LiveNativeFileGrant(class, principalID)
+	grant, err := g.liveGrant(class, principalID)
 	if err != nil {
 		return fastErrorResult("unavailable", "trust_store_unavailable")
 	}

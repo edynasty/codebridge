@@ -65,7 +65,8 @@ func (a *runtimeStoreAdapter) AuditNativeFile(ctx context.Context, ev NativeFile
 }
 
 type nativeFileGate struct {
-	mu         sync.Mutex
+	mu         sync.RWMutex
+	auditMu    sync.Mutex
 	generation uint64
 	closed     bool
 	audit      NativeFileAuditStore
@@ -91,6 +92,12 @@ func boundNativeFilePath(path string) string {
 	return path
 }
 
+func (g *nativeFileGate) liveGrant(class CallerClass, principalID string) (*NativeFileGrant, error) {
+	g.auditMu.Lock()
+	defer g.auditMu.Unlock()
+	return g.trust.LiveNativeFileGrant(class, principalID)
+}
+
 func (g *nativeFileGate) record(ctx context.Context, op, phase, path string, class CallerClass, principalID, grantID, digest string, committed bool) error {
 	if g.audit == nil {
 		return errors.New("native file audit unavailable")
@@ -98,7 +105,10 @@ func (g *nativeFileGate) record(ctx context.Context, op, phase, path string, cla
 	if g.redact != nil {
 		path = g.redact(path)
 	}
-	return g.audit.AuditNativeFile(ctx, NativeFileAudit{Operation: op, Phase: phase, Path: boundNativeFilePath(path), CallerClass: class, PrincipalID: principalID, GrantID: grantID, Generation: g.generation, Digest: digest, Committed: committed})
+	ev := NativeFileAudit{Operation: op, Phase: phase, Path: boundNativeFilePath(path), CallerClass: class, PrincipalID: principalID, GrantID: grantID, Generation: g.generation, Digest: digest, Committed: committed}
+	g.auditMu.Lock()
+	defer g.auditMu.Unlock()
+	return g.audit.AuditNativeFile(ctx, ev)
 }
 
 func (g *nativeFileGate) close() {

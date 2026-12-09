@@ -92,7 +92,7 @@ func (d *Daemon) trustedExecutionStatusFor(class CallerClass) (trustedExecutionS
 	if err != nil {
 		return trustedExecutionStatus{}, err
 	}
-	files, err := d.nativeFiles.trust.LiveNativeFileGrant(class, principalID)
+	files, err := d.nativeFiles.liveGrant(class, principalID)
 	if err != nil {
 		return trustedExecutionStatus{}, err
 	}

@@ -115,8 +115,13 @@ func (d *Daemon) nativeFileCall(ctx context.Context, class CallerClass, op, path
 
 func (d *Daemon) nativeFileCallAs(ctx context.Context, class CallerClass, operation, action, path string, call func(*projectops.NativeFiles) (nativeFileOutput, error)) *mcp.CallToolResult {
 	g := d.nativeFiles
-	g.mu.Lock()
-	defer g.mu.Unlock()
+	if action == "read" || action == "list" {
+		g.mu.RLock()
+		defer g.mu.RUnlock()
+	} else {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+	}
 	failure := func(category, reason string) *mcp.CallToolResult {
 		return nativeFileResult(nativeFileOutput{Error: &nativeFileError{category, reason}})
 	}
@@ -130,7 +135,7 @@ func (d *Daemon) nativeFileCallAs(ctx context.Context, class CallerClass, operat
 		}
 		return failure("permission_denied", "native_files_trusted_principal_required")
 	}
-	grant, err := g.trust.LiveNativeFileGrant(class, principalID)
+	grant, err := g.liveGrant(class, principalID)
 	if err != nil {
 		return failure("unavailable", "trust_store_unavailable")
 	}

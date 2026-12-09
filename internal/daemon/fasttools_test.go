@@ -3,10 +3,12 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -571,5 +573,133 @@ func TestApplyEditsBestEffortAndReadOnlyGrantDenied(t *testing.T) {
 	roOut := decodeStructured[applyEditsOutput](t, roRes)
 	if roOut.Applied != 0 || roOut.Failed != 1 || !strings.Contains(roOut.Files[0].Error, "permission_denied") {
 		t.Fatalf("expected permission_denied on read-only grant, got %+v", roOut)
+	}
+}
+
+func TestNativeFileReadToolsRunConcurrentlyUnderRace(t *testing.T) {
+	_, _, session, root := setupFastToolsTestEnv(t, true, false)
+	for i := 0; i < 6; i++ {
+		name := filepath.Join(root, fmt.Sprintf("f%d.txt", i))
+		if err := os.WriteFile(name, []byte(fmt.Sprintf("content-%d\n", i)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for i := 0; i < 8; i++ {
+		i := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var res *mcp.CallToolResult
+			var err error
+			switch i % 3 {
+			case 0:
+				res, err = session.CallTool(ctx, &mcp.CallToolParams{
+					Name: "read_batch",
+					Arguments: map[string]any{
+						"cwd":   root,
+						"items": []map[string]any{{"path": fmt.Sprintf("f%d.txt", i%6)}},
+					},
+				})
+			case 1:
+				res, err = session.CallTool(ctx, &mcp.CallToolParams{
+					Name: "batch_search",
+					Arguments: map[string]any{
+						"cwd": root,
+						"queries": []map[string]any{
+							{"type": "text", "pattern": "content-"},
+							{"type": "glob", "pattern": "*.txt"},
+						},
+					},
+				})
+			default:
+				res, err = session.CallTool(ctx, &mcp.CallToolParams{
+					Name:      "ls",
+					Arguments: map[string]any{"path": root},
+				})
+			}
+			if err != nil {
+				errs <- err
+				return
+			}
+			if res.IsError {
+				errs <- fmt.Errorf("tool returned error: %+v", res.Content)
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent read tool failed: %v", err)
+	}
+}
+
+func TestBatchSearchGlobAndFuzzyGitignoreFallbackAndCap(t *testing.T) {
+	_, _, session, root := setupFastToolsTestEnv(t, true, false)
+	runGit := func(args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+
+	if err := os.MkdirAll(filepath.Join(root, "bench", "evidence"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "src", "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("bench/evidence/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		if err := os.WriteFile(filepath.Join(root, "src", "sub", fmt.Sprintf("item_%d.go", i)), []byte("package sub\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "bench", "evidence", "LOCKING_REVIEW.md"), []byte("# Review\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit("init")
+	runGit("add", ".gitignore", "src")
+	runGit("commit", "-m", "seed")
+
+	ctx := context.Background()
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "batch_search",
+		Arguments: map[string]any{
+			"cwd": root,
+			"queries": []map[string]any{
+				{"type": "glob", "pattern": "**/*.go", "max_results": 2},
+				{"type": "glob", "pattern": "**/LOCKING_REVIEW.md"},
+				{"type": "fuzzy", "pattern": "lockingreview"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("batch_search: %v", err)
+	}
+	out := decodeStructured[batchSearchOutput](t, res)
+	if len(out.Sections) != 3 {
+		t.Fatalf("expected 3 sections, got %d", len(out.Sections))
+	}
+	if !out.Sections[0].Truncated || out.Sections[0].MatchCount != 2 {
+		t.Fatalf("expected glob capped at 2 matches, got %+v", out.Sections[0])
+	}
+	if !strings.Contains(out.Sections[1].Output, "bench/evidence/LOCKING_REVIEW.md") {
+		t.Fatalf("expected gitignored glob fallback match, got %+v", out.Sections[1])
+	}
+	if !strings.Contains(out.Sections[2].Output, "bench/evidence/LOCKING_REVIEW.md") {
+		t.Fatalf("expected gitignored fuzzy fallback match, got %+v", out.Sections[2])
 	}
 }

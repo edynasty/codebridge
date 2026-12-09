@@ -266,14 +266,14 @@ func (s *Server) serveConn(nc *net.UnixConn) {
 	if s.opt.OnConnAccepted != nil {
 		s.opt.OnConnAccepted(c)
 	}
-	s.log.Info("hostipc connection accepted", "peer_uid", cred.UID, "peer_pid", cred.PID)
+	s.log.Debug("hostipc connection accepted", "peer_uid", cred.UID, "peer_pid", cred.PID)
 	defer func() {
 		c.Close()
 		if s.opt.OnDisconnect != nil {
 			s.opt.OnDisconnect(c)
 		}
 		s.removeConn(c)
-		s.log.Info("hostipc connection closed", "peer_uid", cred.UID, "peer_pid", cred.PID, "role", string(c.role))
+		s.log.Debug("hostipc connection closed", "peer_uid", cred.UID, "peer_pid", cred.PID, "role", string(c.role))
 	}()
 
 	if s.opt.HelloTimeout > 0 {
@@ -458,7 +458,7 @@ func (s *Server) handleHello(c *Conn, msg *Message) (closeAfter bool) {
 		SignatureVerified: verified,
 		PeerUID:           c.cred.UID,
 	}
-	s.log.Info("hostipc handshake accepted", "role", string(params.Role), "peer_pid", c.cred.PID,
+	s.log.Debug("hostipc handshake accepted", "role", string(params.Role), "peer_pid", c.cred.PID,
 		"class", params.Role.CallerClass(), "protocol", neg.String(), "signature_verified", verified,
 		"client_version", params.AppVersion)
 	if err := c.respond(msg.ID, result); err != nil {

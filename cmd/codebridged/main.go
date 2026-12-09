@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -94,20 +95,88 @@ Run "codebridged <command> -h" for the flags of each command.
 `)
 }
 
+const defaultDaemonLogMaxBytes int64 = 10 * 1024 * 1024 // 10 MiB
+
+type rotatingLogWriter struct {
+	mu       sync.Mutex
+	path     string
+	maxBytes int64
+	size     int64
+	file     *os.File
+}
+
+func newRotatingLogWriter(path string, maxBytes int64) (*rotatingLogWriter, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, fmt.Errorf("create log dir: %w", err)
+	}
+	if maxBytes <= 0 {
+		maxBytes = defaultDaemonLogMaxBytes
+	}
+	if info, err := os.Stat(path); err == nil && info.Size() >= maxBytes {
+		_ = os.Rename(path, path+".1")
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open log file: %w", err)
+	}
+	_ = os.Chmod(path, 0o600)
+	var curSize int64
+	if info, err := f.Stat(); err == nil {
+		curSize = info.Size()
+	}
+	return &rotatingLogWriter{
+		path:     path,
+		maxBytes: maxBytes,
+		size:     curSize,
+		file:     f,
+	}, nil
+}
+
+func (w *rotatingLogWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.file == nil {
+		return 0, os.ErrClosed
+	}
+	if w.size > 0 && w.size+int64(len(p)) > w.maxBytes {
+		_ = w.file.Close()
+		_ = os.Rename(w.path, w.path+".1")
+		f, err := os.OpenFile(w.path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+		if err != nil {
+			w.file = nil
+			return 0, err
+		}
+		_ = os.Chmod(w.path, 0o600)
+		w.file = f
+		w.size = 0
+	}
+	n, err := w.file.Write(p)
+	w.size += int64(n)
+	return n, err
+}
+
+func (w *rotatingLogWriter) Close() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.file == nil {
+		return nil
+	}
+	err := w.file.Close()
+	w.file = nil
+	return err
+}
+
 // newLogger builds the daemon logger. Lines are stable key=value text.
 func newLogger(logFile string) (*slog.Logger, func(), error) {
-	w := os.Stderr
+	var w io.Writer = os.Stderr
 	cleanup := func() {}
 	if strings.TrimSpace(logFile) != "" {
-		if err := os.MkdirAll(filepath.Dir(logFile), 0o755); err != nil {
-			return nil, cleanup, fmt.Errorf("create log dir: %w", err)
-		}
-		f, err := os.OpenFile(logFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		rw, err := newRotatingLogWriter(logFile, defaultDaemonLogMaxBytes)
 		if err != nil {
-			return nil, cleanup, fmt.Errorf("open log file: %w", err)
+			return nil, cleanup, err
 		}
-		w = f
-		cleanup = func() { _ = f.Close() }
+		w = rw
+		cleanup = func() { _ = rw.Close() }
 	}
 	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelInfo})), cleanup, nil
 }
@@ -503,18 +572,15 @@ type nopWriteCloser struct {
 func (nopWriteCloser) Close() error { return nil }
 
 func newStdioLogger(logFile string) (*slog.Logger, func(), error) {
-	w := os.Stderr
+	var w io.Writer = os.Stderr
 	cleanup := func() {}
 	if strings.TrimSpace(logFile) != "" {
-		if err := os.MkdirAll(filepath.Dir(logFile), 0o755); err != nil {
-			return nil, cleanup, fmt.Errorf("create log dir: %w", err)
-		}
-		f, err := os.OpenFile(logFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		rw, err := newRotatingLogWriter(logFile, defaultDaemonLogMaxBytes)
 		if err != nil {
-			return nil, cleanup, fmt.Errorf("open log file: %w", err)
+			return nil, cleanup, err
 		}
-		w = f
-		cleanup = func() { _ = f.Close() }
+		w = rw
+		cleanup = func() { _ = rw.Close() }
 	}
 	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelWarn})), cleanup, nil
 }

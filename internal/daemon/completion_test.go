@@ -330,3 +330,58 @@ func TestCompletionAfterRealArtifactCreationKeepsCanonicalTerminal(t *testing.T)
 		t.Fatalf("artifact or duplicate became another completion: %+v %v", tail, err)
 	}
 }
+
+type completionTransientStore struct {
+	*runtimeStoreAdapter
+	calls     atomic.Int32
+	failUntil int32
+	recovered chan struct{}
+	once      atomic.Bool
+}
+
+func (s *completionTransientStore) RuntimeCompletions(ctx context.Context, in runtime.CompletionEventsArgs, redact func(string) string) (runtime.CompletionEventsDetail, error) {
+	if in.AfterPos == nil {
+		return s.runtimeStoreAdapter.RuntimeCompletions(ctx, in, redact)
+	}
+	n := s.calls.Add(1)
+	if n <= s.failUntil {
+		return runtime.CompletionEventsDetail{}, context.DeadlineExceeded
+	}
+	res, err := s.runtimeStoreAdapter.RuntimeCompletions(ctx, in, redact)
+	if err == nil && s.once.CompareAndSwap(false, true) {
+		close(s.recovered)
+	}
+	return res, err
+}
+
+func TestCompletionTailRetriesTransientErrorsAndRecovers(t *testing.T) {
+	port, err := OpenRuntimeStore(filepath.Join(t.TempDir(), "runtime.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &completionTransientStore{
+		runtimeStoreAdapter: port.(*runtimeStoreAdapter),
+		failUntil:           2,
+		recovered:           make(chan struct{}),
+	}
+	d := testDaemon(t, func(cfg *Config) { cfg.Store = store; cfg.Secrets = newMemorySecretStore() })
+	d.hostSrv = hostipc.NewServer(hostipc.ServerOptions{})
+	if err := d.startCompletionTail(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.shutdown(context.Background()) })
+
+	select {
+	case <-store.recovered:
+	case err := <-d.errCh:
+		t.Fatalf("unexpected fatal error during transient completion contention: %v", err)
+	case <-time.After(6 * time.Second):
+		t.Fatal("completion tail did not recover after transient errors")
+	}
+
+	select {
+	case err := <-d.errCh:
+		t.Fatalf("unexpected delayed fatal error after recovery: %v", err)
+	default:
+	}
+}

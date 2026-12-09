@@ -374,3 +374,31 @@ func TestNativeShellLegacyGrantIsIndependentOfTrustedExecutionPolicy(t *testing.
 		t.Fatalf("denied admissions recorded = %d, want 3", denied)
 	}
 }
+
+func TestNativeBashUsesNonLoginBashAndResolvesDevTools(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "runtime.db")
+	root := t.TempDir()
+	d, store := nativeShellStoreDaemon(t, dbPath, root)
+	defer store.Close()
+	if _, err := d.createNativeShellTrust(nativeShellTrustGrantInput{CallerClass: CallerRemoteAI, ConfirmFull: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Previously failed under zsh with `zsh: === not found` and `zsh: no matches found`.
+	result := d.callNativeBash(context.Background(), CallerRemoteAI, nativeBashInput{
+		Command: "echo ====; printf '%s' \"$BASH_VERSION\"; command -v shasum >/dev/null && command -v git >/dev/null && command -v python3 >/dev/null && echo tools-ok",
+		Cwd:     root,
+		Timeout: 10,
+	})
+	out := decodeNativeBashResult(t, result.StructuredContent)
+	if result.IsError || out.ExitCode != 0 {
+		t.Fatalf("non-login bash failed: %+v", out)
+	}
+	if !strings.Contains(out.Output, "====") || !strings.Contains(out.Output, "tools-ok") {
+		t.Fatalf("unexpected output: %q", out.Output)
+	}
+	lines := strings.Split(strings.TrimSpace(out.Output), "\n")
+	if len(lines) < 2 || strings.TrimSpace(strings.TrimSuffix(lines[1], "tools-ok")) == "" {
+		t.Fatalf("expected non-empty BASH_VERSION, got %q", out.Output)
+	}
+}

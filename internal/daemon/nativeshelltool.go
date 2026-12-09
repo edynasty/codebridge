@@ -85,10 +85,14 @@ func nativeBashResult(out nativeBashOutput) *mcp.CallToolResult {
 	return &mcp.CallToolResult{IsError: out.Error != "" || out.ExitCode != 0, StructuredContent: json.RawMessage(data), Content: []mcp.Content{&mcp.TextContent{Text: string(data)}}}
 }
 
-func nativeShellEnvironment(shell, home, temp string) []string {
+func nativeShellEnvironment(shell, home, temp string, sandboxed bool) []string {
+	pathEnv := "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+	if !sandboxed {
+		pathEnv = buildLegacyNativeShellPATH(home)
+	}
 	values := map[string]string{
 		"HOME": home, "USER": os.Getenv("USER"), "LOGNAME": os.Getenv("LOGNAME"),
-		"SHELL": shell, "PATH": "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+		"SHELL": shell, "PATH": pathEnv,
 		"TERM": "dumb", "PAGER": "cat", "GIT_PAGER": "cat", "CI": "1", "TMPDIR": temp,
 		"XDG_CONFIG_HOME": filepath.Join(home, ".config"), "XDG_CACHE_HOME": filepath.Join(home, ".cache"),
 	}
@@ -106,15 +110,74 @@ func nativeShellEnvironment(shell, home, temp string) []string {
 	return out
 }
 
-func nativeLoginShell() string {
-	shell := strings.TrimSpace(os.Getenv("SHELL"))
-	if !filepath.IsAbs(shell) {
-		shell = "/bin/zsh"
+func buildLegacyNativeShellPATH(home string) string {
+	var entries []string
+	seen := make(map[string]bool)
+	add := func(dir string) {
+		dir = strings.TrimSpace(dir)
+		if dir == "" || seen[dir] {
+			return
+		}
+		seen[dir] = true
+		entries = append(entries, dir)
 	}
-	if info, err := os.Stat(shell); err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
-		return "/bin/zsh"
+	addIfDir := func(dir string) {
+		dir = strings.TrimSpace(dir)
+		if dir == "" || seen[dir] {
+			return
+		}
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			seen[dir] = true
+			entries = append(entries, dir)
+		}
 	}
-	return shell
+
+	// Core Homebrew & system directories first for predictable lookup latency.
+	for _, dir := range []string{
+		"/opt/homebrew/bin",
+		"/opt/homebrew/sbin",
+		"/usr/local/bin",
+		"/usr/local/go/bin",
+		"/usr/bin",
+		"/bin",
+		"/usr/sbin",
+		"/sbin",
+	} {
+		add(dir)
+	}
+
+	// Common user & language toolchain directories (without paying login shell startup).
+	if strings.TrimSpace(home) != "" {
+		for _, dir := range []string{
+			filepath.Join(home, "go", "bin"),
+			filepath.Join(home, ".local", "bin"),
+			filepath.Join(home, ".cargo", "bin"),
+			filepath.Join(home, ".bun", "bin"),
+			filepath.Join(home, "Library", "pnpm"),
+		} {
+			addIfDir(dir)
+		}
+	}
+	for _, dir := range []string{
+		"/opt/miniconda3/bin",
+		"/Library/Frameworks/Python.framework/Versions/Current/bin",
+		"/Library/Frameworks/Python.framework/Versions/3.13/bin",
+		"/Library/Frameworks/Python.framework/Versions/3.12/bin",
+		"/Library/Frameworks/Python.framework/Versions/3.11/bin",
+	} {
+		addIfDir(dir)
+	}
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		add(dir)
+	}
+	return strings.Join(entries, string(os.PathListSeparator))
+}
+
+func nativeBashExecutable() string {
+	if info, err := os.Stat("/bin/bash"); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+		return "/bin/bash"
+	}
+	return "/bin/sh"
 }
 
 func nativeShellTimeout(seconds float64) (time.Duration, error) {
@@ -209,10 +272,11 @@ func nativeShellSandboxProfile(roots []string, scratch string, allowNetwork bool
 
 func runNativeBash(ctx context.Context, command, cwd string, timeout time.Duration, grant *NativeShellGrant) nativeBashOutput {
 	out := nativeBashOutput{ExitCode: -1, Cwd: cwd}
-	shell := nativeLoginShell()
+	shell := nativeBashExecutable()
 	home, temp := os.Getenv("HOME"), os.Getenv("TMPDIR")
+	sandboxed := grant != nil && grant.Scope == "project"
 	var cmd *exec.Cmd
-	if grant != nil && grant.Scope == "project" {
+	if sandboxed {
 		if !nativeShellPathAllowed(cwd, grant.Roots) {
 			out.Error = "native_shell_scope_denied"
 			return out
@@ -233,11 +297,15 @@ func runNativeBash(ctx context.Context, command, cwd string, timeout time.Durati
 		shell = "/bin/bash"
 		profile := nativeShellSandboxProfile(grant.Roots, scratch, grant.AllowNetwork)
 		cmd = exec.Command("/usr/bin/sandbox-exec", "-p", profile, shell, "--noprofile", "--norc")
+	} else if filepath.Base(shell) == "bash" {
+		// Non-interactive, non-login bash avoids login rc/compinit startup cost
+		// (~340ms+ under zsh -l) and POSIX/bash syntax surprises under zsh.
+		cmd = exec.Command(shell, "--noprofile", "--norc")
 	} else {
-		cmd = exec.Command(shell, "-l")
+		cmd = exec.Command(shell)
 	}
 	cmd.Dir = cwd
-	cmd.Env = nativeShellEnvironment(shell, home, temp)
+	cmd.Env = nativeShellEnvironment(shell, home, temp, sandboxed)
 	cmd.Stdin = strings.NewReader(command + "\n")
 	capture := &tailBuffer{}
 	cmd.Stdout, cmd.Stderr = capture, capture

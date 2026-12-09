@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -417,14 +418,163 @@ func runRipgrepSearch(
 	return text, len(cleaned), truncated || byteTrunc, nil
 }
 
+func runRipgrepFileList(
+	ctx context.Context,
+	rgBin string,
+	root string,
+	extraGlobs []string,
+	noIgnore bool,
+	maxItems int,
+	accept func(relSlash string) bool,
+) (bool, error) {
+	subCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	args := []string{
+		"--files",
+		"--color=never",
+		"--no-follow",
+		"--hidden",
+	}
+	if noIgnore {
+		args = append(args, "--no-ignore")
+	}
+	noiseGlobs := []struct {
+		dir  string
+		glob string
+	}{
+		{".git", "--glob=!.git/**"},
+		{"node_modules", "--glob=!node_modules/**"},
+		{".next", "--glob=!.next/**"},
+		{"dist", "--glob=!dist/**"},
+		{"build", "--glob=!build/**"},
+		{"target", "--glob=!target/**"},
+		{".build", "--glob=!.build/**"},
+		{"DerivedData", "--glob=!DerivedData/**"},
+		{"vendor", "--glob=!vendor/**"},
+		{".venv", "--glob=!.venv/**"},
+		{"venv", "--glob=!venv/**"},
+		{"__pycache__", "--glob=!__pycache__/**"},
+		{".gradle", "--glob=!.gradle/**"},
+		{".idea", "--glob=!.idea/**"},
+	}
+	joinedExtra := strings.Join(extraGlobs, " ")
+	for _, ng := range noiseGlobs {
+		if !strings.Contains(joinedExtra, ng.dir) {
+			args = append(args, ng.glob)
+		}
+	}
+	for _, g := range extraGlobs {
+		g = strings.TrimSpace(g)
+		if g != "" {
+			args = append(args, "--glob", g)
+		}
+	}
+	args = append(args, ".")
+
+	cmd := exec.CommandContext(subCtx, rgBin, args...)
+	cmd.Dir = root
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return false, err
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		return false, err
+	}
+
+	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(make([]byte, 0, 64*1024), 512*1024)
+	accepted := 0
+	capped := false
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		relSlash := filepath.ToSlash(strings.TrimPrefix(line, "./"))
+		if relSlash == "" || relSlash == "." {
+			continue
+		}
+		if accept != nil && !accept(relSlash) {
+			continue
+		}
+		accepted++
+		if maxItems > 0 && accepted >= maxItems {
+			capped = true
+			cancel()
+			_ = stdout.Close()
+			break
+		}
+	}
+	scanErr := scanner.Err()
+	waitErr := cmd.Wait()
+	if capped {
+		return true, nil
+	}
+	if ctx.Err() != nil {
+		return false, fmt.Errorf("timeout: search timed out")
+	}
+	if scanErr != nil {
+		return false, fmt.Errorf("search_failed: %v", scanErr)
+	}
+	if waitErr != nil {
+		var exitErr *exec.ExitError
+		if errors.As(waitErr, &exitErr) && exitErr.ExitCode() == 1 {
+			// rg exit code 1 means zero matching files (not an error).
+			return false, nil
+		}
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = waitErr.Error()
+		}
+		return false, fmt.Errorf("search_failed: %s", compactOneLine(msg, 200))
+	}
+	return false, nil
+}
+
 func runFastGlobSearch(ctx context.Context, root, pattern string, maxResults int) (string, int, bool, error) {
 	info, err := os.Stat(root)
 	if err != nil || !info.IsDir() {
 		return "", 0, false, errors.New("invalid_input: glob path must be an existing directory")
 	}
 	pat := filepath.ToSlash(strings.TrimSpace(pattern))
+	patLower := strings.ToLower(pat)
 	var matches []string
 	truncated := false
+
+	if rg := findRipgrepBinary(); rg != "" && pat != "" && !strings.HasPrefix(pat, "!") {
+		collect := func(noIgnore bool) (bool, error) {
+			matches = matches[:0]
+			return runRipgrepFileList(ctx, rg, root, []string{pat}, noIgnore, maxResults, func(relSlash string) bool {
+				base := filepath.Base(relSlash)
+				if isFastNoiseFile(base) && !strings.Contains(patLower, strings.ToLower(base)) {
+					return false
+				}
+				matches = append(matches, relSlash)
+				return true
+			})
+		}
+		var rgErr error
+		truncated, rgErr = collect(false)
+		if rgErr != nil {
+			return "", 0, false, rgErr
+		}
+		if len(matches) == 0 && !truncated && ctx.Err() == nil {
+			truncated, rgErr = collect(true)
+			if rgErr != nil {
+				return "", 0, false, rgErr
+			}
+		}
+		sort.Strings(matches)
+		out := strings.Join(matches, "\n")
+		if truncated {
+			out += fmt.Sprintf("\n... [capped at %d matches]", maxResults)
+		}
+		return out, len(matches), truncated, nil
+	}
+
 	walkErr := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -538,43 +688,68 @@ func runFastFuzzySearch(ctx context.Context, root, query string, maxResults int)
 	}
 	qLower := strings.ToLower(strings.TrimSpace(query))
 	var hits []fuzzyCandidate
-	scanned := 0
 	const maxScanFiles = 30000
 
-	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		if ctx.Err() != nil || scanned >= maxScanFiles {
-			return fs.SkipAll
+	if rg := findRipgrepBinary(); rg != "" {
+		scan := func(noIgnore bool) error {
+			hits = hits[:0]
+			_, rgErr := runRipgrepFileList(ctx, rg, root, nil, noIgnore, maxScanFiles, func(relSlash string) bool {
+				base := filepath.Base(relSlash)
+				if isFastNoiseFile(base) {
+					return false
+				}
+				if score := fuzzyPathScore(qLower, relSlash, base); score > 0 {
+					hits = append(hits, fuzzyCandidate{path: relSlash, score: score})
+				}
+				return true
+			})
+			return rgErr
 		}
-		if err != nil || path == root {
-			return nil
+		if err := scan(false); err != nil {
+			return "", 0, false, err
 		}
-		if entry.Type()&os.ModeSymlink != 0 {
+		if len(hits) == 0 && ctx.Err() == nil {
+			if err := scan(true); err != nil {
+				return "", 0, false, err
+			}
+		}
+	} else {
+		scanned := 0
+		_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+			if ctx.Err() != nil || scanned >= maxScanFiles {
+				return fs.SkipAll
+			}
+			if err != nil || path == root {
+				return nil
+			}
+			if entry.Type()&os.ModeSymlink != 0 {
+				if entry.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			name := entry.Name()
 			if entry.IsDir() {
-				return filepath.SkipDir
+				if isFastNoiseDir(name) {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if isFastNoiseFile(name) {
+				return nil
+			}
+			scanned++
+			rel, err := filepath.Rel(root, path)
+			if err != nil {
+				return nil
+			}
+			relSlash := filepath.ToSlash(rel)
+			if score := fuzzyPathScore(qLower, relSlash, name); score > 0 {
+				hits = append(hits, fuzzyCandidate{path: relSlash, score: score})
 			}
 			return nil
-		}
-		name := entry.Name()
-		if entry.IsDir() {
-			if isFastNoiseDir(name) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if isFastNoiseFile(name) {
-			return nil
-		}
-		scanned++
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return nil
-		}
-		relSlash := filepath.ToSlash(rel)
-		if score := fuzzyPathScore(qLower, relSlash, name); score > 0 {
-			hits = append(hits, fuzzyCandidate{path: relSlash, score: score})
-		}
-		return nil
-	})
+		})
+	}
 
 	sort.Slice(hits, func(i, j int) bool {
 		if hits[i].score != hits[j].score {
