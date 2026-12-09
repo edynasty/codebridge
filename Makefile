@@ -2,7 +2,7 @@ VERSION ?= dev
 LDFLAGS := -s -w -X main.version=$(VERSION)
 PLUGIN_OUT ?= dist/codebridge-plugin.zip
 PLUGIN_V1_OUT ?= dist/codebridge-plugin-v1-1.0.5.zip
-PLUGIN_V2_OUT ?= dist/codebridge-plugin-v2-1.0.15.zip
+PLUGIN_V2_OUT ?= dist/codebridge-plugin-v2-1.0.16.zip
 GITLEAKS ?= gitleaks
 
 .PHONY: fmt fmt-check test test-race ci vulncheck staticcheck secrets build build-daemon run-manager run-client run-doctor run-codebridged plugin plugin-web plugin-v1 plugin-v2 verify-plugin-v1 verify-plugin-v2 apps-status apps-cleanup

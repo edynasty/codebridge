@@ -71,6 +71,7 @@ func TestRuntimeMCPAuthorityAndUIReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.Store = &runtimeStoreAdapter{store: raw}
+	cfg.EnableAgentTools = true
 	cfg.Agents, err = NewAgentRuntime(cfg.Store, map[string]agentport.Provider{"fixture": runtimeFixtureProvider{}}, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -207,5 +208,56 @@ func TestRuntimeMCPAuthorityAndUIReplay(t *testing.T) {
 	b, _ = json.Marshal(conflict.StructuredContent)
 	if !conflict.IsError || !strings.Contains(string(b), "idempotency_key_reused") {
 		t.Fatalf("changed idempotency scope not rejected: %s", b)
+	}
+}
+
+func TestAgentToolsDisabledByDefault(t *testing.T) {
+	raw, err := runtime.Open(filepath.Join(t.TempDir(), "runtime.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = raw.Close() })
+	store := &runtimeStoreAdapter{store: raw}
+	agents, err := NewAgentRuntime(store, map[string]agentport.Provider{"fixture": runtimeFixtureProvider{}}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = agents.Close() })
+
+	d := startDaemon(t, func(cfg *Config) {
+		cfg.Store = store
+		cfg.Agents = agents
+		// EnableAgentTools intentionally left at default (false).
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	disabled := map[string]bool{
+		"agent_start":  true,
+		"agent_status": true,
+		"agent_result": true,
+		"agent_cancel": true,
+		"runs_list":    true,
+		"events_wait":  true,
+	}
+	for _, tc := range []struct {
+		name  string
+		token string
+	}{
+		{name: "remote_ai", token: d.Token()},
+		{name: "local_mcp", token: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := connectTestMCP(t, ctx, d.Config().MCPSocket, tc.token)
+			listed, err := client.ListTools(ctx, nil)
+			if err != nil {
+				t.Fatalf("ListTools: %v", err)
+			}
+			for _, tool := range listed.Tools {
+				if disabled[tool.Name] {
+					t.Fatalf("agent tool %q was exposed by default on %s", tool.Name, tc.name)
+				}
+			}
+		})
 	}
 }

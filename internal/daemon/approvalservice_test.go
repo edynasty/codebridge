@@ -629,7 +629,7 @@ func TestApprovalWidgetDiscovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := startDaemon(t, func(cfg *Config) { cfg.Store = store; cfg.Agents = agents })
+	d := startDaemon(t, func(cfg *Config) { cfg.Store = store; cfg.Agents = agents; cfg.EnableAgentTools = true })
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	remote := connectTestMCP(t, ctx, d.Config().MCPSocket, d.Token())

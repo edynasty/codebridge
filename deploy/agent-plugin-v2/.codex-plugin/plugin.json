@@ -1,7 +1,7 @@
 {
   "name": "dev-6acecc3b5d488191912cbdf8414eacf2",
-  "version": "1.0.15",
-  "description": "Use CodeBridge from ChatGPT web, desktop, or mobile to manage your connected Mac, work with registered projects, run authorized local tools, and delegate coding agents. Live preview and Computer UI support may vary by client.",
+  "version": "1.0.16",
+  "description": "Use CodeBridge from ChatGPT web, desktop, or mobile to manage your connected Mac, inspect and edit registered projects with fast batch tools, and run authorized local commands. Live preview and Computer UI support may vary by client.",
   "author": {
     "name": "edynasty"
   },
@@ -21,7 +21,7 @@
   "interface": {
     "displayName": "CodeBridge",
     "shortDescription": "Access your connected Mac from ChatGPT",
-    "longDescription": "Use CodeBridge from ChatGPT on the web, desktop, or mobile to manage registered projects on your connected Mac, browse and edit files, run permission-gated shell commands, and delegate local coding agents. The MCP service is remote; the Mac is the execution host. Live desktop preview and Computer interactions depend on the current client's UI support and macOS privacy permissions. This plugin does not require a local executor.",
+    "longDescription": "Use CodeBridge from ChatGPT on the web, desktop, or mobile to manage registered projects on your connected Mac, explore and edit code efficiently with batched file/search/outline/check tools, and run permission-gated shell commands. The MCP service is remote; the Mac is the execution host. Live desktop preview and Computer interactions depend on the current client's UI support and macOS privacy permissions. This plugin does not require a local executor.",
     "developerName": "edynasty",
     "category": "Productivity",
     "capabilities": [

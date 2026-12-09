@@ -322,9 +322,9 @@ func (d *Daemon) beginNativeShellCall(ctx context.Context, class CallerClass, cw
 	return id, runCtx, grant, ""
 }
 
-func (d *Daemon) callNativeBash(ctx context.Context, class CallerClass, in nativeBashInput) *mcp.CallToolResult {
-	failure := func(reason string) *mcp.CallToolResult {
-		return nativeBashResult(nativeBashOutput{ExitCode: -1, Error: reason})
+func (d *Daemon) executeNativeBash(ctx context.Context, class CallerClass, in nativeBashInput) nativeBashOutput {
+	failure := func(reason string) nativeBashOutput {
+		return nativeBashOutput{ExitCode: -1, Error: reason}
 	}
 	if len(in.Command) == 0 || len(in.Command) > nativeShellMaxCommand || strings.ContainsRune(in.Command, 0) {
 		return failure("invalid_command")
@@ -363,7 +363,11 @@ func (d *Daemon) callNativeBash(ctx context.Context, class CallerClass, in nativ
 	if err := d.nativeShell.record(context.WithoutCancel(ctx), ev); err != nil {
 		out.Error = "execution_completed_audit_failed"
 	}
-	return nativeBashResult(out)
+	return out
+}
+
+func (d *Daemon) callNativeBash(ctx context.Context, class CallerClass, in nativeBashInput) *mcp.CallToolResult {
+	return nativeBashResult(d.executeNativeBash(ctx, class, in))
 }
 
 func (d *Daemon) registerNativeShellTool(s *mcp.Server, class CallerClass) {

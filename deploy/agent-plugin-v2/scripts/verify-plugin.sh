@@ -140,9 +140,6 @@ required = {
     "project_get": ["project_id"], "project_add": ["root"],
     "project_rename": ["project_id"], "project_remove": ["project_id"],
     "session_open": ["project_id"], "session_list": [], "session_archive": ["session_id"],
-    "runs_list": ["session_id", "project_id"],
-    "agent_start": ["session_id", "project_id", "provider", "task", "autonomy", "timeout_seconds", "idempotency_key"],
-    "agent_status": ["run_id"], "agent_result": ["run_id"], "agent_cancel": ["run_id"],
     "browser_start": ["session_id"],
     "browser_navigate": ["browser_session_id", "session_id", "url"],
     "browser_observe": ["browser_session_id", "session_id", "page_id"],
@@ -159,12 +156,16 @@ required = {
     "ls": ["path"], "find": ["pattern", "path"], "grep": ["pattern", "path"],
     "read": ["path"], "write": ["path", "content"], "edit": ["path", "edits"],
     "bash": ["command", "cwd"],
+    "read_batch": ["items"], "quick_outline": ["paths"], "batch_search": ["queries"],
+    "apply_edits": ["edits"], "run_checks": ["commands"],
 }
 for name, want in required.items():
     assert name in tools, f"missing tool {name}"
     got = tools[name].get("inputSchema", {}).get("required", [])
     assert got == want, f"{name} required={got}, want {want}"
-for name in ("approval_decide", "approvals_pending", "events_wait", "preview_handoff", "preview_signal", "preview_status", "preview_stop"):
+for disabled in ("agent_start", "agent_status", "agent_result", "agent_cancel", "runs_list", "events_wait"):
+    assert disabled not in tools, f"local agent tool {disabled} should be disabled by default"
+for name in ("approval_decide", "approvals_pending", "preview_handoff", "preview_signal", "preview_status", "preview_stop"):
     assert tools[name].get("_meta", {}).get("ui", {}).get("visibility") == ["app"], f"{name} must remain app-only"
 assert tools["preview_view"].get("_meta", {}).get("ui", {}).get("visibility") == ["model", "app"]
 PY

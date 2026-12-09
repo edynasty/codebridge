@@ -14,6 +14,7 @@ import (
 	storev1 "github.com/edynasty/codebridge/schema/store/v1"
 	storev10 "github.com/edynasty/codebridge/schema/store/v10"
 	storev11 "github.com/edynasty/codebridge/schema/store/v11"
+	storev12 "github.com/edynasty/codebridge/schema/store/v12"
 	storev2 "github.com/edynasty/codebridge/schema/store/v2"
 	storev3 "github.com/edynasty/codebridge/schema/store/v3"
 	storev4 "github.com/edynasty/codebridge/schema/store/v4"
@@ -49,6 +50,7 @@ var migrations = []migration{
 	{version: 9, apply: schemaV9},
 	{version: 10, apply: schemaV10},
 	{version: 11, apply: schemaV11},
+	{version: 12, apply: schemaV12},
 }
 
 func schemaV1(tx *sql.Tx) error {
@@ -210,6 +212,13 @@ func schemaV4(tx *sql.Tx) error {
 // their explicit full-user scope; no authority is created by migration.
 func schemaV11(tx *sql.Tx) error {
 	_, err := tx.Exec(storev11.SQL)
+	return err
+}
+
+// schemaV12 adds the bounded MCP LLM tool-call audit ledger for local operator
+// inspection. Existing runtime tables are untouched.
+func schemaV12(tx *sql.Tx) error {
+	_, err := tx.Exec(storev12.SQL)
 	return err
 }
 

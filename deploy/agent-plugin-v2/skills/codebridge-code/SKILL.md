@@ -1,13 +1,27 @@
 ---
 name: codebridge-code
-description: Inspect, edit, build, and test code in a registered CodeBridge project on the connected Mac. Use when the user asks for repository work.
+description: Inspect, edit, build, and test code in a registered CodeBridge project on the connected Mac using fast batched file, search, outline, edit, and verification tools.
 ---
 
 # Code changes on the Mac
 
+## Fast batch tool routing (minimize round trips)
+
+Every remote MCP tool call crosses the tunnel. Pack independent operations into one batched call whenever possible:
+
+| Task | Preferred Tool |
+| :--- | :--- |
+| Explore repo: 2+ text/regex/glob/fuzzy searches, or read-only git (`status`, `diff`, `log`, `branch`, `show`) | **`batch_search`** (`queries: [...]`, up to 20 parallel queries; skips `.git`, `node_modules`, lockfiles, `*.min.*`, `*.map`) |
+| Inspect large (>400-line) or 3+ unknown files before reading bodies | **`quick_outline`** (`paths: [...]`, `mode: "outline"` for line map or `"skeleton"` for signatures without bodies, up to 40 files) |
+| Read 2+ files or specific line slices | **`read_batch`** (`cwd`, `items: [{path, start_line?, end_line?}]`, up to 40 slices in one call; use `read` only for 1 tiny file) |
+| Edit 2+ files, apply multiple hunks, or edit + immediately verify | **`apply_edits`** (`cwd`, `edits: [{path, hunks|create}]`, atomic by default; supports `dry_run`, `diff`, `best_effort`, and inline `verify`) |
+| Run 2+ independent build/lint/test commands (or noisy checks) | **`run_checks`** (`cwd`, `commands: [{name?, command}]`, concurrent with `CI=1` and compact pass folding; use `bash` for 1 short command) |
+
+## Workflow & safety rules
+
 1. Resolve the intended project and approved root using `project_list` / `project_get` or an exact user-provided path. Confirm the actual working tree before edits.
-2. Prefer `ls` (`path`), `find` (`pattern`, `path`), `grep` (`pattern`, `path`), and `read` (`path`) for targeted inspection. Use `bash` with an exact `command` and `cwd` for Git, builds, tests, or non-trivial shell operations. Limit search and output to relevant scope. Remote `bash` needs a live Shell Access grant that only the owner can create in the signed Mac App's main menu; without it the call returns `native_shell_grant_required`. Report that as a local owner decision and never retry or request broader access. That grant runs as the daemon's macOS user with no sandbox, so keep commands scoped and never print secrets.
-3. Inspect Git status, branch, and locally modified files before changes. Protect existing uncommitted changes, generated files, and other agents' worktrees.
-4. Use `edit` with `path` plus exact `oldText`/`newText` edits for narrow replacements; use `write` with complete `path` and `content` only when a full intended file is required. Re-read changed behavior and verify tests after edits.
-5. Run the smallest relevant tests, then expand validation as needed. A command exit alone is not user-facing proof: exercise the changed path. Report paths changed, checks performed, commits (if any), and remaining blockers.
-6. Require explicit authorization before destructive cleanup, deployment, credential changes, publishing, or pushing. Never print secrets or expose tokens. Respect CodeBridge native approvals and their exact scope.
+2. Start exploration with a single `batch_search` call combining `git` (`status --short`, `branch --show-current`) with your initial `text`/`regex`/`glob`/`fuzzy` queries, then `quick_outline` and `read_batch` to read exact line ranges.
+3. Prefer `apply_edits` with exact, unique `target`/`replacement` hunks (pass `start_line`/`end_line` only when disambiguating duplicate lines) and inline `verify` when Shell Access is granted. Use `write` only when replacing an entire single file.
+4. Remote `bash`, `run_checks`, and `apply_edits.verify` require a live Shell Access grant created by the owner in the signed Mac App's main menu; without it the call returns `native_shell_grant_required`. Report that as a local owner decision and never retry or request broader access.
+5. **Do NOT launch local coding agents (`omp`, `opencode`, `codex`) or call `agent_*` tools** — local agent delegation is temporarily disabled to keep long-lived ChatGPT connections stable. Perform code inspection, edits, and verification directly with the fast batch tools above.
+6. Run the smallest relevant tests first, then expand validation via `run_checks`. Report changed paths, checks executed, commits (if any), and remaining blockers. Require explicit user authorization before destructive cleanup, deployment, credential changes, publishing, or pushing. Never print secrets or expose tokens.

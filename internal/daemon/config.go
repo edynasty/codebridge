@@ -44,6 +44,7 @@ const (
 	EnvDisableTunnel                = "CODEBRIDGE_DISABLE_TUNNEL"
 	EnvRuntimeDB                    = "CODEBRIDGE_RUNTIME_DB"
 	EnvNoStore                      = "CODEBRIDGE_NO_STORE"
+	EnvEnableAgentTools             = "CODEBRIDGE_ENABLE_AGENT_TOOLS"
 	EnvWidgetSpike                  = "CODEBRIDGE_WIDGET_SPIKE"
 	EnvPhase0Debug                  = "CODEBRIDGE_PHASE0_DEBUG"
 	EnvPhase0Probe                  = "CODEBRIDGE_PHASE0_PROBE"
@@ -143,6 +144,12 @@ type Config struct {
 
 	// Agents is the injected Run domain port; the composition root owns provider selection.
 	Agents AgentRuntime
+	// EnableAgentTools gates MCP exposure of local coding-agent tools
+	// (agent_start, agent_status, agent_result, agent_cancel, runs_list,
+	// events_wait). Defaults to false so remote LLM clients cannot proactively
+	// spawn local agents (omp/opencode/codex) over unstable long connections.
+	// Historical Run inspection over Host IPC remains available.
+	EnableAgentTools bool
 	// AgentAutonomyCeiling bounds every MCP start independently of Policy grants.
 	AgentAutonomyCeiling string
 	AgentOMPBinary       string
@@ -300,6 +307,7 @@ func (c *Config) RegisterFlags(fs *flag.FlagSet) {
 	fs.Var(&stringList{&c.PingCommand}, "ping-command", "fixed command the ping tool runs (space separated, no shell)")
 	fs.StringVar(&c.RuntimeDB, "runtime-db", c.RuntimeDB, "durable runtime database path (default <data-dir>/runtime.db)")
 	fs.BoolVar(&c.NoStore, "no-store", c.NoStore, "do not open the runtime store")
+	fs.BoolVar(&c.EnableAgentTools, "enable-agent-tools", c.EnableAgentTools, "expose local coding-agent MCP tools (agent_start/status/result/cancel, runs_list, events_wait); disabled by default")
 	fs.BoolVar(&c.WidgetSpike, "widget-spike", c.WidgetSpike, "register the opt-in Phase 0 widget/approval spike tools")
 	fs.StringVar(&c.PreviewICEConfigFile, "preview-ice-config-file", c.PreviewICEConfigFile, "absolute 0600 JSON file with private preview ICE servers/policy")
 	fs.BoolVar(&c.Phase0Debug, "phase0-debug", c.Phase0Debug, "enable fixed Phase 0 harness and native diagnostics")
@@ -350,6 +358,9 @@ func (c *Config) ApplyEnv() {
 	}
 	if v := os.Getenv(EnvNoStore); v == "1" || strings.EqualFold(v, "true") {
 		c.NoStore = true
+	}
+	if v := os.Getenv(EnvEnableAgentTools); v == "1" || strings.EqualFold(v, "true") {
+		c.EnableAgentTools = true
 	}
 	if c.NoStore {
 		c.Store = nil

@@ -150,6 +150,26 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 			return nil, hostipc.NewError(hostipc.CodeUnsupported, "runtime_inspector_unwired", "the durable runtime inspector is not wired")
 		}
 		out.Detail, err = reader.RuntimeInspect(ctx, args, d.redactor.redact)
+	case "tool_calls_list":
+		var args runtime.ToolCallsListArgs
+		if perr := hostipc.DecodeParams(in.Args, &args); perr != nil {
+			return nil, perr
+		}
+		reader, wired := d.cfg.Store.(runtimeInspectorStore)
+		if !wired {
+			return nil, hostipc.NewError(hostipc.CodeUnsupported, "runtime_inspector_unwired", "the durable runtime inspector is not wired")
+		}
+		out.Detail, err = reader.RuntimeToolCalls(ctx, args, d.redactor.redact)
+	case "tool_call_detail":
+		var args runtime.ToolCallDetailArgs
+		if perr := hostipc.DecodeParams(in.Args, &args); perr != nil {
+			return nil, perr
+		}
+		reader, wired := d.cfg.Store.(runtimeInspectorStore)
+		if !wired {
+			return nil, hostipc.NewError(hostipc.CodeUnsupported, "runtime_inspector_unwired", "the durable runtime inspector is not wired")
+		}
+		out.Detail, err = reader.RuntimeToolCallDetail(ctx, args, d.redactor.redact)
 	case "approval_status":
 		var args struct{}
 		if perr := hostipc.DecodeParams(in.Args, &args); perr != nil {
@@ -323,9 +343,9 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 			}
 			return nil, hostipc.NewError(hostipc.CodeInternal, "runtime_completion_failed", "the durable completion journal could not be read")
 		}
-		if in.Command == "runs_list" || in.Command == "run_inspect" {
+		if in.Command == "runs_list" || in.Command == "run_inspect" || in.Command == "tool_calls_list" || in.Command == "tool_call_detail" {
 			if errors.Is(err, runtime.ErrInspectorCursor) || errors.Is(err, runtime.ErrNotFound) {
-				return nil, hostipc.NewError(hostipc.CodeInvalidParams, "runtime_inspector_refused", "the Run or pagination cursor is invalid")
+				return nil, hostipc.NewError(hostipc.CodeInvalidParams, "runtime_inspector_refused", "the Run, tool call, or pagination cursor is invalid")
 			}
 			return nil, hostipc.NewError(hostipc.CodeInternal, "runtime_inspector_failed", "the durable runtime view could not be read")
 		}

@@ -14,7 +14,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let mode: AppLaunchMode
     private let worker = DispatchQueue(label: "com.codebridge.app.worker", qos: .userInitiated)
     private weak var engine: ComputerEngine?
-    private var runtimeInspector: RuntimeInspectorController?
+    private var recordsWindow: RecordsWindowController?
     private var projectManager: ProjectManagementWindowController?
     private var desktopAccess: DesktopAccessWindowController?
     private var tunnelWindow: TunnelWindowController?
@@ -139,8 +139,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc func showRuntimeInspector() {
         guard mode.hasRuntimeViews else { return }
-        if runtimeInspector == nil { runtimeInspector = RuntimeInspectorController() }
-        runtimeInspector?.present()
+        if recordsWindow == nil { recordsWindow = RecordsWindowController() }
+        recordsWindow?.present()
     }
 
     @objc func showProjectManager() {
@@ -160,7 +160,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         desktopAccess?.close()
         projectManager?.close()
         completionInbox?.close()
-        runtimeInspector?.close()
+        recordsWindow?.close()
         NSStatusBar.system.removeStatusItem(statusItem)
     }
 

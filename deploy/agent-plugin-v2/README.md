@@ -1,4 +1,4 @@
-# CodeBridge V2 Plugin（v1.0.15）
+# CodeBridge V2 Plugin（v1.0.16）
 
 ChatGPT 插件与 Codex 兼容包，共用同一组 V2 Skills；V2 MCP 连接绑定到现有 `asdk_app_6acecc3b5d488191912cbdf8414eacf2`。
 
@@ -21,8 +21,8 @@ The V2 ChatGPT integration uses its existing App binding and secure outbound MCP
 
 - `codebridge-setup` — connection health, registered project discovery, and setup.
 - `codebridge-projects` — project registration and project-bound sessions.
-- `codebridge-code` — file inspection, edits, builds, and tests in registered projects.
-- `codebridge-agent` — start, continue, inspect, and cancel local agent runs.
+- `codebridge-code` — fast batched file inspection (`batch_search`, `quick_outline`, `read_batch`), multi-file edits (`apply_edits`), and concurrent builds/tests (`run_checks`).
+- `codebridge-agent` — policy notice: local coding-agent delegation (`omp`, `opencode`, `codex`, `agent_*`) is temporarily disabled by default (`-enable-agent-tools` / `CODEBRIDGE_ENABLE_AGENT_TOOLS=1` opt-in).
 - `codebridge-browser` — managed browser sessions and authorized navigation/actions.
 - `codebridge-desktop` — display discovery, Computer sessions, and live preview with explicit authority checks.
 
@@ -40,7 +40,7 @@ From the CodeBridge repository root (the `MCP_URL` below is a **legacy/portable 
 make plugin-v2 \
   MCP_URL=https://cb.edynasty.asia/mcp \
   APP_ID=asdk_app_6acecc3b5d488191912cbdf8414eacf2 \
-  PLUGIN_V2_OUT=dist/codebridge-plugin-v2-1.0.15.zip
+  PLUGIN_V2_OUT=dist/codebridge-plugin-v2-1.0.16.zip
 ```
 
 The app binding is optional (`required: false`) so Skills can still be available when the connector is not connected; MCP-backed actions still require a working connection and its authorization.
@@ -60,21 +60,15 @@ A previously deployed schema-11 policy is still enforced by the daemon until it 
 
 ```bash
 make verify-plugin-v2 \
-  PLUGIN_V2_OUT=dist/codebridge-plugin-v2-1.0.15.zip
+  PLUGIN_V2_OUT=dist/codebridge-plugin-v2-1.0.16.zip
 ```
 
 Live MCP verification is optional and runs only when `CODEBRIDGE_AS_ADMIN_PASSWORD` is supplied. Never put credentials in the package or documentation.
 
-## 复用 OMP 会话
+## 本地 Coding Agent 禁用说明（v1.0.16）
 
-优先使用 CodeBridge `session_list` / `runs_list` 查找已授权 Run，并通过 `agent_start(continues_run_id=...)` 延续 ProviderSession。直接运行 OMP CLI 时，使用原生会话 UUID 及 `omp --resume <UUID> -p "增量任务"`；不要把 CodeBridge 的 `run_...` 当成 OMP UUID。单次后台任务必须设置 `launchd KeepAlive=false`、唯一运行标识和可核查的终态，禁止重复创建会话或重启已结束的发布任务。详见 `skills/codebridge-agent/SKILL.md`。
+为避免长连接不稳定时由 ChatGPT 主动拉起本地长耗时 Agent，daemon 默认禁用 `agent_start` / `agent_status` / `agent_result` / `agent_cancel` / `runs_list` / `events_wait`（可通过 `-enable-agent-tools` 或 `CODEBRIDGE_ENABLE_AGENT_TOOLS=1` 显式重新开启）。代码任务统一使用高效率批处理工具 `batch_search`、`quick_outline`、`read_batch`、`apply_edits`、`run_checks` 直接完成。详见 `skills/codebridge-code/SKILL.md` 与 `skills/codebridge-agent/SKILL.md`。
 
-当前目标发布版本为 1.0.15。线上版本与发布编号以 Plugin Creator 回读为准；本地全量 ZIP 与线上增量 overlay 的历史 presentation / app binding 不完全相同，二者不可盲目互相覆盖。
+当前目标发布版本为 1.0.16。线上版本与发布编号以 Plugin Creator 回读为准；本地全量 ZIP 与线上增量 overlay 的历史 presentation / app binding 不完全相同，二者不可盲目互相覆盖。
 
 ChatGPT 插件的“管理”按钮由 ChatGPT 客户端、账户权限和插件安装/所有权界面决定；`plugin.json` 不提供可强制显示的通用管理按钮开关。插件设置/连接位于 ChatGPT 设置 → Plugins（部分界面为 Apps）；个人创建的插件也可从插件目录的 Personal / Created by me 入口访问。网页版与移动端显示可能不同。
-
-## 原生 OMP 会话续接实操
-
-**方式 A：CodeBridge 已管理的 Run**：查询 `project_list`、`session_list`、`runs_list`，用 `agent_start` 携带现有 `continues_run_id` 新建续接 Run。
-
-**方式 B：直接复用 OMP CLI 历史会话**：在选定工作树中，只读核实 `~/.omp/agent/sessions/` 记录的 `cwd`、完整 OMP UUID 与任务历史，再运行 `omp --resume <UUID> --model <model> --thinking <level> -p "下一步具体任务"`。勿误用 CodeBridge 的 `ses_...` / `run_...` 或不带 `--resume` 的 `omp -p`。后台需独立一次性 `launchd` (`KeepAlive=false`)，按项目+OMP 会话做单任务互斥，留状态文件，发现已有执行就检查而非再启动。详细门禁见 `skills/codebridge-agent/SKILL.md`。

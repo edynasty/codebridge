@@ -1,0 +1,456 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/edynasty/codebridge/internal/projectops"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+const (
+	fastDefaultReadMaxBytes    = 32 * 1024
+	fastDefaultOutlineMaxBytes = 24 * 1024
+	fastDefaultSearchMaxBytes  = 32 * 1024
+	fastDefaultChecksMaxBytes  = 24 * 1024
+	fastHardMaxBytes           = 64 * 1024
+	fastMaxReadItems           = 40
+	fastMaxOutlinePaths        = 40
+	fastMaxSearchQueries       = 20
+	fastMaxEditFiles           = 30
+	fastMaxCheckCommands       = 12
+	fastDefaultSliceLines      = 200
+)
+
+type fastToolError struct {
+	Category string `json:"category"`
+	Reason   string `json:"reason"`
+}
+
+type fastToolErrorEnvelope struct {
+	Error *fastToolError `json:"error"`
+}
+
+func fastErrorResult(category, reason string) *mcp.CallToolResult {
+	env := fastToolErrorEnvelope{Error: &fastToolError{Category: category, Reason: reason}}
+	data, _ := json.Marshal(env)
+	return &mcp.CallToolResult{
+		IsError:           true,
+		StructuredContent: json.RawMessage(data),
+		Content:           []mcp.Content{&mcp.TextContent{Text: string(data)}},
+	}
+}
+
+func fastToolResult(text string, structured any, isError bool) *mcp.CallToolResult {
+	var raw json.RawMessage
+	if structured != nil {
+		if b, err := json.Marshal(structured); err == nil {
+			raw = json.RawMessage(b)
+		}
+	}
+	if strings.TrimSpace(text) == "" && len(raw) > 0 {
+		text = string(raw)
+	}
+	return &mcp.CallToolResult{
+		IsError:           isError,
+		StructuredContent: raw,
+		Content:           []mcp.Content{&mcp.TextContent{Text: text}},
+	}
+}
+
+func clampFastBudget(requested, fallback int) int {
+	if requested <= 0 {
+		return fallback
+	}
+	if requested < 1024 {
+		return 1024
+	}
+	if requested > fastHardMaxBytes {
+		return fastHardMaxBytes
+	}
+	return requested
+}
+
+func resolveFastPath(cwd, raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || len(raw) > 4096 || strings.ContainsRune(raw, 0) || !utf8.ValidString(raw) {
+		return "", errors.New("invalid_path")
+	}
+	if filepath.IsAbs(raw) {
+		return filepath.Clean(raw), nil
+	}
+	cwd = strings.TrimSpace(cwd)
+	if cwd == "" || !filepath.IsAbs(cwd) || len(cwd) > 4096 || strings.ContainsRune(cwd, 0) {
+		return "", errors.New("absolute_path_or_cwd_required")
+	}
+	joined := filepath.Clean(filepath.Join(cwd, raw))
+	if len(joined) > 4096 {
+		return "", errors.New("path_too_long")
+	}
+	return joined, nil
+}
+
+func (d *Daemon) redactFast(s string) string {
+	if d.redactor == nil || s == "" {
+		return s
+	}
+	return d.redactor.redact(s)
+}
+
+func truncateFastUTF8(s string, maxBytes int) (string, bool) {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s, false
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut], true
+}
+
+func foldCompactOutput(s string, maxBytes int) (string, bool) {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s, false
+	}
+	if maxBytes < 256 {
+		out, _ := truncateFastUTF8(s, maxBytes)
+		return out, true
+	}
+	headBudget := (maxBytes * 2) / 5
+	tailBudget := maxBytes - headBudget - 64
+	if tailBudget < 64 {
+		tailBudget = 64
+	}
+	head, _ := truncateFastUTF8(s, headBudget)
+	tailStart := len(s) - tailBudget
+	if tailStart < len(head) {
+		tailStart = len(head)
+	}
+	for tailStart < len(s) && !utf8.RuneStart(s[tailStart]) {
+		tailStart++
+	}
+	tail := s[tailStart:]
+	omittedBytes := len(s) - len(head) - len(tail)
+	omittedLines := strings.Count(s[len(head):tailStart], "\n")
+	marker := fmt.Sprintf("\n... [truncated %d lines / %d bytes] ...\n", omittedLines, omittedBytes)
+	return head + marker + tail, true
+}
+
+func isFastNoiseDir(name string) bool {
+	switch name {
+	case ".git", "node_modules", ".next", ".nuxt", ".svelte-kit", ".turbo", ".cache", ".venv", "venv", "__pycache__", "dist", "build", "target", ".build", ".swiftpm", "DerivedData":
+		return true
+	default:
+		return false
+	}
+}
+
+func isFastNoiseFile(name string) bool {
+	lower := strings.ToLower(name)
+	switch lower {
+	case "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb",
+		"cargo.lock", "go.sum", "poetry.lock", "composer.lock", "gemfile.lock", "package.resolved":
+		return true
+	}
+	return strings.HasSuffix(lower, ".min.js") ||
+		strings.HasSuffix(lower, ".min.css") ||
+		strings.HasSuffix(lower, ".map")
+}
+
+// withNativeFileBatchGate enforces the same principal, durable grant, and
+// fail-closed audit lifecycle as single-file nativeFileCallAs, allowing a
+// batched file tool to authorize each canonical target against the live grant.
+func (d *Daemon) withNativeFileBatchGate(
+	ctx context.Context,
+	class CallerClass,
+	operation string,
+	targetLabel string,
+	fn func(grant *NativeFileGrant) (res *mcp.CallToolResult, digest string, committed bool, failed bool),
+) *mcp.CallToolResult {
+	g := d.nativeFiles
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	principalID, _, principalErr := d.nativeFilePrincipal(class)
+	if err := g.record(ctx, operation, "request", targetLabel, class, principalID, "", "", false); err != nil {
+		return fastErrorResult("unavailable", "audit_unavailable")
+	}
+	if g.closed || !nativeFileClass(class) || principalErr != nil || g.trust == nil {
+		if err := g.record(ctx, operation, "denied", targetLabel, class, principalID, "", "", false); err != nil {
+			return fastErrorResult("unavailable", "audit_unavailable")
+		}
+		return fastErrorResult("permission_denied", "native_files_trusted_principal_required")
+	}
+	grant, err := g.trust.LiveNativeFileGrant(class, principalID)
+	if err != nil {
+		return fastErrorResult("unavailable", "trust_store_unavailable")
+	}
+	if grant == nil {
+		if err := g.record(ctx, operation, "denied", targetLabel, class, principalID, "", "", false); err != nil {
+			return fastErrorResult("unavailable", "audit_unavailable")
+		}
+		return fastErrorResult("permission_denied", "native_files_grant_required")
+	}
+	res, digest, committed, failed := fn(grant)
+	phase := "completed"
+	if failed {
+		phase = "failed"
+	}
+	if auditErr := g.record(context.WithoutCancel(ctx), operation, phase, targetLabel, class, principalID, grant.ID, digest, committed); auditErr != nil {
+		if committed {
+			return fastErrorResult("commit_uncertain", "file_committed_audit_failed")
+		}
+		return fastErrorResult("unavailable", "audit_unavailable")
+	}
+	return res
+}
+
+func (d *Daemon) readFullNativeFileMasked(ctx context.Context, files *projectops.NativeFiles, path string) (string, string, error) {
+	var content strings.Builder
+	var digest string
+	var offset int64
+	for {
+		page, err := d.readNativeFile(ctx, files, nativeReadInput{
+			Path:   path,
+			Offset: offset,
+			Limit:  projectops.MaxReadBytes,
+		})
+		if err != nil {
+			return "", "", err
+		}
+		if digest != "" && digest != page.Digest {
+			return "", "", projectops.ErrConflict
+		}
+		digest = page.Digest
+		content.WriteString(page.Content)
+		if page.EOF {
+			return content.String(), digest, nil
+		}
+		offset = page.NextOffset
+	}
+}
+
+func (d *Daemon) registerFastTools(s *mcp.Server, class CallerClass) {
+	makeTool := func(name, description string, readOnly bool) *mcp.Tool {
+		return &mcp.Tool{
+			Name:        name,
+			Description: description,
+			Annotations: &mcp.ToolAnnotations{
+				ReadOnlyHint:    readOnly,
+				DestructiveHint: new(!readOnly),
+				OpenWorldHint:   new(true),
+			},
+		}
+	}
+
+	if d.nativeFiles != nil && d.nativeFiles.audit != nil && d.nativeFiles.trust != nil {
+		mcp.AddTool(s, makeTool(
+			"read_batch",
+			"Batch-read up to 40 native file slices in one call with line numbers and a shared byte budget (default 32 KB, max 64 KB). Supports absolute paths or paths relative to an absolute cwd. Enforces owner-approved native file read grants and secret redaction per file.",
+			true,
+		), func(ctx context.Context, _ *mcp.CallToolRequest, in readBatchInput) (*mcp.CallToolResult, any, error) {
+			return d.callReadBatch(ctx, class, in), nil, nil
+		})
+
+		mcp.AddTool(s, makeTool(
+			"quick_outline",
+			"Extract compact symbol outlines or body-stripped signatures (mode='skeleton') across up to 40 files in one call (Go, Swift, TS/JS, Python, Rust, Java/Kotlin, C/C++, Markdown, JSON/YAML/TOML, CSS/HTML/SQL). Use before slicing large or multiple unknown files to save tokens and round trips. Enforces native file read grants and redaction.",
+			true,
+		), func(ctx context.Context, _ *mcp.CallToolRequest, in quickOutlineInput) (*mcp.CallToolResult, any, error) {
+			return d.callQuickOutline(ctx, class, in), nil, nil
+		})
+
+		mcp.AddTool(s, makeTool(
+			"batch_search",
+			"Run up to 20 parallel queries in one call: text, regex, glob, fuzzy file matching, or strictly read-only git (status, diff, log, show, branch, rev-parse, ls-files, blame, grep). Skips .git, node_modules, lockfiles, minified assets, and sourcemaps. Enforces native file grants and redaction.",
+			true,
+		), func(ctx context.Context, _ *mcp.CallToolRequest, in batchSearchInput) (*mcp.CallToolResult, any, error) {
+			return d.callBatchSearch(ctx, class, in), nil, nil
+		})
+
+		mcp.AddTool(s, makeTool(
+			"apply_edits",
+			"Apply multi-file exact hunk edits or file creations in one call, with optional dry_run, best_effort, unified diff output, and inline verify shell command. Default mode validates all files atomically before writing any file. Enforces native file edit/write grants (and native shell grant when verify is set).",
+			false,
+		), func(ctx context.Context, _ *mcp.CallToolRequest, in applyEditsInput) (*mcp.CallToolResult, any, error) {
+			return d.callApplyEdits(ctx, class, in), nil, nil
+		})
+	}
+
+	if d.nativeShell != nil && d.nativeShell.audit != nil && d.nativeShell.trust != nil {
+		mcp.AddTool(s, makeTool(
+			"run_checks",
+			"Run up to 12 independent non-interactive shell commands concurrently (default concurrency 4, CI=1) with compact pass summaries and head+tail folded failure logs. Supports fail_fast and output_mode ('compact' or 'full'). Reuses CodeBridge's native shell grant, sandbox, process-group cleanup, and secret redaction.",
+			false,
+		), func(ctx context.Context, _ *mcp.CallToolRequest, in runChecksInput) (*mcp.CallToolResult, any, error) {
+			return d.callRunChecks(ctx, class, in), nil, nil
+		})
+	}
+}
+
+// MARK: - read_batch
+
+type readBatchItem struct {
+	Path      string `json:"path"`
+	StartLine int    `json:"start_line,omitempty"`
+	EndLine   int    `json:"end_line,omitempty"`
+}
+
+type readBatchInput struct {
+	Cwd      string          `json:"cwd,omitempty"`
+	Items    []readBatchItem `json:"items"`
+	MaxBytes int             `json:"max_bytes,omitempty"`
+}
+
+type readBatchResultItem struct {
+	Path       string `json:"path"`
+	StartLine  int    `json:"start_line,omitempty"`
+	EndLine    int    `json:"end_line,omitempty"`
+	TotalLines int    `json:"total_lines,omitempty"`
+	Truncated  bool   `json:"truncated,omitempty"`
+	Content    string `json:"content,omitempty"`
+	Error      string `json:"error,omitempty"`
+}
+
+type readBatchOutput struct {
+	Items     []readBatchResultItem `json:"items"`
+	Truncated bool                  `json:"truncated"`
+}
+
+func (d *Daemon) callReadBatch(ctx context.Context, class CallerClass, in readBatchInput) *mcp.CallToolResult {
+	if len(in.Items) == 0 || len(in.Items) > fastMaxReadItems {
+		return fastErrorResult("invalid_input", fmt.Sprintf("items must contain 1..%d entries", fastMaxReadItems))
+	}
+	budget := clampFastBudget(in.MaxBytes, fastDefaultReadMaxBytes)
+	targetLabel := fmt.Sprintf("read_batch(%d items)", len(in.Items))
+	if in.Cwd != "" {
+		targetLabel = in.Cwd
+	}
+
+	return d.withNativeFileBatchGate(ctx, class, "read_batch", targetLabel, func(grant *NativeFileGrant) (*mcp.CallToolResult, string, bool, bool) {
+		files := projectops.NewScopedNativeFiles(func(canonicalPath string) bool {
+			return nativeFileGrantPermits(grant, "read", canonicalPath)
+		})
+
+		results := make([]readBatchResultItem, 0, len(in.Items))
+		var textOut strings.Builder
+		remaining := budget
+		anyTruncated := false
+		okCount := 0
+
+		for idx, item := range in.Items {
+			resolved, err := resolveFastPath(in.Cwd, item.Path)
+			displayPath := d.redactFast(item.Path)
+			if err != nil {
+				results = append(results, readBatchResultItem{Path: displayPath, Error: err.Error()})
+				fmt.Fprintf(&textOut, "## %s\nERROR: %s\n\n", displayPath, err.Error())
+				continue
+			}
+			if remaining <= 128 {
+				anyTruncated = true
+				results = append(results, readBatchResultItem{Path: d.redactFast(resolved), Truncated: true, Error: "budget_exhausted"})
+				fmt.Fprintf(&textOut, "## %s\n[omitted: max_bytes budget reached; remaining %d items]\n\n", d.redactFast(resolved), len(in.Items)-idx)
+				break
+			}
+
+			rawContent, _, err := d.readFullNativeFileMasked(ctx, files, resolved)
+			if err != nil {
+				fe := nativeFileFailure(err)
+				errStr := fe.Category + ": " + fe.Reason
+				results = append(results, readBatchResultItem{Path: d.redactFast(resolved), Error: errStr})
+				fmt.Fprintf(&textOut, "## %s\nERROR: %s\n\n", d.redactFast(resolved), errStr)
+				continue
+			}
+
+			lines := splitLinesPreserveEmpty(rawContent)
+			totalLines := len(lines)
+			start := item.StartLine
+			if start <= 0 {
+				start = 1
+			}
+			end := item.EndLine
+			if end <= 0 {
+				if item.StartLine <= 0 && totalLines <= fastDefaultSliceLines {
+					end = totalLines
+				} else {
+					end = start + fastDefaultSliceLines - 1
+				}
+			}
+			if end < start {
+				end = start
+			}
+			if start > totalLines {
+				start = totalLines
+			}
+			if end > totalLines {
+				end = totalLines
+			}
+
+			var sliceBuf strings.Builder
+			itemTrunc := end < totalLines
+			actualEnd := start - 1
+			if totalLines > 0 && start <= end {
+				for lineNo := start; lineNo <= end; lineNo++ {
+					lineText := d.redactFast(lines[lineNo-1])
+					formatted := fmt.Sprintf("%4d: %s\n", lineNo, lineText)
+					if sliceBuf.Len()+len(formatted) > remaining-64 {
+						itemTrunc = true
+						anyTruncated = true
+						break
+					}
+					sliceBuf.WriteString(formatted)
+					actualEnd = lineNo
+				}
+			}
+			if actualEnd < start && totalLines > 0 {
+				actualEnd = start
+			}
+
+			body := strings.TrimRight(sliceBuf.String(), "\n")
+			remaining -= len(body) + 64
+			if remaining < 0 {
+				remaining = 0
+			}
+			redactedPath := d.redactFast(resolved)
+			results = append(results, readBatchResultItem{
+				Path:       redactedPath,
+				StartLine:  start,
+				EndLine:    actualEnd,
+				TotalLines: totalLines,
+				Truncated:  itemTrunc,
+				Content:    body,
+			})
+			okCount++
+			fmt.Fprintf(&textOut, "## %s (L%d-L%d of %d)\n", redactedPath, start, actualEnd, totalLines)
+			if body != "" {
+				textOut.WriteString(body)
+				textOut.WriteString("\n")
+			}
+			if itemTrunc {
+				fmt.Fprintf(&textOut, "... [more lines available; pass start_line=%d]\n", actualEnd+1)
+			}
+			textOut.WriteString("\n")
+		}
+
+		out := readBatchOutput{Items: results, Truncated: anyTruncated}
+		allFailed := okCount == 0 && len(results) > 0
+		return fastToolResult(strings.TrimSpace(textOut.String()), out, allFailed), "", false, allFailed
+	})
+}
+
+func splitLinesPreserveEmpty(s string) []string {
+	if s == "" {
+		return nil
+	}
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	lines := strings.Split(s, "\n")
+	if len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
+}

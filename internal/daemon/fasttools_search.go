@@ -1,0 +1,846 @@
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/edynasty/codebridge/internal/projectops"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+type batchSearchQuery struct {
+	Type          string `json:"type"`                     // text | regex | glob | fuzzy | git
+	Pattern       string `json:"pattern"`                  // search pattern, glob, fuzzy term, or read-only git args
+	Path          string `json:"path,omitempty"`           // absolute or relative to cwd
+	Glob          string `json:"glob,omitempty"`           // file glob filter for text/regex
+	CaseSensitive *bool  `json:"case_sensitive,omitempty"` // default false
+	ContextLines  int    `json:"context_lines,omitempty"`  // 0..5
+	OutputMode    string `json:"output_mode,omitempty"`    // content | files_with_matches | count
+	MaxResults    int    `json:"max_results,omitempty"`    // default 40, cap 200
+}
+
+type batchSearchInput struct {
+	Cwd      string             `json:"cwd,omitempty"`
+	Queries  []batchSearchQuery `json:"queries"`
+	MaxBytes int                `json:"max_bytes,omitempty"`
+}
+
+type batchSearchSection struct {
+	Index      int    `json:"index"`
+	Type       string `json:"type"`
+	Pattern    string `json:"pattern"`
+	Path       string `json:"path,omitempty"`
+	MatchCount int    `json:"match_count,omitempty"`
+	Output     string `json:"output,omitempty"`
+	Truncated  bool   `json:"truncated,omitempty"`
+	Error      string `json:"error,omitempty"`
+}
+
+type batchSearchOutput struct {
+	Sections  []batchSearchSection `json:"sections"`
+	Truncated bool                 `json:"truncated"`
+}
+
+func (d *Daemon) callBatchSearch(ctx context.Context, class CallerClass, in batchSearchInput) *mcp.CallToolResult {
+	if len(in.Queries) == 0 || len(in.Queries) > fastMaxSearchQueries {
+		return fastErrorResult("invalid_input", fmt.Sprintf("queries must contain 1..%d entries", fastMaxSearchQueries))
+	}
+	budget := clampFastBudget(in.MaxBytes, fastDefaultSearchMaxBytes)
+	targetLabel := fmt.Sprintf("batch_search(%d queries)", len(in.Queries))
+	if in.Cwd != "" {
+		targetLabel = in.Cwd
+	}
+
+	return d.withNativeFileBatchGate(ctx, class, "batch_search", targetLabel, func(grant *NativeFileGrant) (*mcp.CallToolResult, string, bool, bool) {
+		searchCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+
+		n := len(in.Queries)
+		perQueryBudget := budget / n
+		if perQueryBudget < 1024 {
+			perQueryBudget = 1024
+		}
+		if perQueryBudget > 16384 {
+			perQueryBudget = 16384
+		}
+
+		sections := make([]batchSearchSection, n)
+		sem := make(chan struct{}, 6)
+		var wg sync.WaitGroup
+		for i, q := range in.Queries {
+			wg.Add(1)
+			go func(idx int, query batchSearchQuery) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				sections[idx] = d.executeSingleSearchQuery(searchCtx, grant, in.Cwd, idx, query, perQueryBudget)
+			}(i, q)
+		}
+		wg.Wait()
+
+		var textOut strings.Builder
+		remaining := budget
+		anyTrunc := false
+		okCount := 0
+
+		for i := range sections {
+			sec := &sections[i]
+			sec.Pattern = d.redactFast(sec.Pattern)
+			sec.Path = d.redactFast(sec.Path)
+			sec.Output = d.redactFast(sec.Output)
+			sec.Error = d.redactFast(sec.Error)
+			if sec.Error == "" {
+				okCount++
+			}
+
+			header := fmt.Sprintf("## Query %d [%s] %s", i+1, sec.Type, sec.Pattern)
+			if sec.Path != "" {
+				header += fmt.Sprintf(" (in %s)", sec.Path)
+			}
+			if sec.Error != "" {
+				fmt.Fprintf(&textOut, "%s\nERROR: %s\n\n", header, sec.Error)
+				continue
+			}
+
+			if remaining <= 128 {
+				sec.Truncated = true
+				anyTrunc = true
+				sec.Output = ""
+				fmt.Fprintf(&textOut, "%s\n[omitted: max_bytes budget reached]\n\n", header)
+				continue
+			}
+			body := sec.Output
+			if len(body) > remaining-len(header)-64 {
+				cutBudget := remaining - len(header) - 64
+				if cutBudget < 64 {
+					cutBudget = 64
+				}
+				body, _ = truncateFastUTF8(body, cutBudget)
+				body += "\n... [truncated]"
+				sec.Output = body
+				sec.Truncated = true
+				anyTrunc = true
+			}
+			if sec.Truncated {
+				anyTrunc = true
+			}
+			remaining -= len(header) + len(body) + 16
+			if remaining < 0 {
+				remaining = 0
+			}
+			if strings.TrimSpace(body) == "" {
+				fmt.Fprintf(&textOut, "%s\n(no matches)\n\n", header)
+			} else {
+				fmt.Fprintf(&textOut, "%s\n%s\n\n", header, body)
+			}
+		}
+
+		allFailed := okCount == 0 && len(sections) > 0
+		out := batchSearchOutput{Sections: sections, Truncated: anyTrunc}
+		return fastToolResult(strings.TrimSpace(textOut.String()), out, allFailed), "", false, allFailed
+	})
+}
+
+func (d *Daemon) executeSingleSearchQuery(ctx context.Context, grant *NativeFileGrant, cwd string, idx int, q batchSearchQuery, maxBytes int) batchSearchSection {
+	qType := strings.ToLower(strings.TrimSpace(q.Type))
+	sec := batchSearchSection{Index: idx + 1, Type: qType, Pattern: q.Pattern}
+	if strings.TrimSpace(q.Pattern) == "" {
+		sec.Error = "invalid_input: pattern is required"
+		return sec
+	}
+
+	targetRaw := strings.TrimSpace(q.Path)
+	if targetRaw == "" {
+		targetRaw = strings.TrimSpace(cwd)
+	}
+	resolved, err := resolveFastPath(cwd, targetRaw)
+	if err != nil {
+		sec.Error = "invalid_input: " + err.Error()
+		return sec
+	}
+	canonical, err := filepath.EvalSymlinks(resolved)
+	if err != nil {
+		sec.Error = "not_found: target path does not exist"
+		return sec
+	}
+	sec.Path = canonical
+
+	neededAction := "read"
+	if qType == "glob" || qType == "fuzzy" {
+		neededAction = "list"
+	}
+	if !nativeFileGrantPermits(grant, neededAction, canonical) {
+		sec.Error = "permission_denied: native_files_scope_denied"
+		return sec
+	}
+
+	maxResults := q.MaxResults
+	if maxResults <= 0 {
+		maxResults = 40
+	}
+	if maxResults > 200 {
+		maxResults = 200
+	}
+	ctxLines := q.ContextLines
+	if ctxLines < 0 {
+		ctxLines = 0
+	}
+	if ctxLines > 5 {
+		ctxLines = 5
+	}
+	caseSensitive := false
+	if q.CaseSensitive != nil {
+		caseSensitive = *q.CaseSensitive
+	}
+	outMode := strings.ToLower(strings.TrimSpace(q.OutputMode))
+	if outMode == "" {
+		outMode = "content"
+	}
+	if outMode != "content" && outMode != "files_with_matches" && outMode != "count" {
+		sec.Error = "invalid_input: output_mode must be content, files_with_matches, or count"
+		return sec
+	}
+
+	switch qType {
+	case "text", "regex":
+		text, count, trunc, err := runFastTextOrRegexSearch(ctx, grant, canonical, qType == "text", q.Pattern, q.Glob, caseSensitive, ctxLines, outMode, maxResults, maxBytes)
+		if err != nil {
+			sec.Error = err.Error()
+			return sec
+		}
+		sec.Output = text
+		sec.MatchCount = count
+		sec.Truncated = trunc
+	case "glob":
+		text, count, trunc, err := runFastGlobSearch(ctx, canonical, q.Pattern, maxResults)
+		if err != nil {
+			sec.Error = err.Error()
+			return sec
+		}
+		sec.Output = text
+		sec.MatchCount = count
+		sec.Truncated = trunc
+	case "fuzzy":
+		text, count, trunc, err := runFastFuzzySearch(ctx, canonical, q.Pattern, maxResults)
+		if err != nil {
+			sec.Error = err.Error()
+			return sec
+		}
+		sec.Output = text
+		sec.MatchCount = count
+		sec.Truncated = trunc
+	case "git":
+		text, trunc, err := runFastReadOnlyGit(ctx, canonical, q.Pattern, maxBytes)
+		if err != nil {
+			sec.Error = err.Error()
+			return sec
+		}
+		sec.Output = text
+		sec.Truncated = trunc
+	default:
+		sec.Error = "invalid_input: type must be text, regex, glob, fuzzy, or git"
+	}
+	return sec
+}
+
+func findRipgrepBinary() string {
+	for _, candidate := range []string{"/opt/homebrew/bin/rg", "/usr/local/bin/rg"} {
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+			return candidate
+		}
+	}
+	if p, err := exec.LookPath("rg"); err == nil {
+		return p
+	}
+	return ""
+}
+
+func runFastTextOrRegexSearch(
+	ctx context.Context,
+	grant *NativeFileGrant,
+	root string,
+	literal bool,
+	pattern string,
+	globFilter string,
+	caseSensitive bool,
+	contextLines int,
+	outputMode string,
+	maxResults int,
+	maxBytes int,
+) (string, int, bool, error) {
+	if rg := findRipgrepBinary(); rg != "" {
+		return runRipgrepSearch(ctx, rg, root, literal, pattern, globFilter, caseSensitive, contextLines, outputMode, maxResults, maxBytes)
+	}
+	// Pure-Go fallback via CodeBridge's scoped NativeFiles.Grep.
+	files := projectops.NewScopedNativeFiles(func(canonicalPath string) bool {
+		return nativeFileGrantPermits(grant, "read", canonicalPath)
+	})
+	res, err := files.Grep(ctx, root, pattern, globFilter, !caseSensitive, literal, contextLines, maxResults)
+	if err != nil {
+		fe := nativeFileFailure(err)
+		return "", 0, false, fmt.Errorf("%s: %s", fe.Category, fe.Reason)
+	}
+	var b strings.Builder
+	seenFiles := map[string]int{}
+	for _, m := range res.Matches {
+		rel := m.Path
+		if r, e := filepath.Rel(root, m.Path); e == nil && !strings.HasPrefix(r, "..") {
+			rel = r
+		}
+		seenFiles[rel]++
+		if outputMode == "content" {
+			fmt.Fprintf(&b, "%s:%d: %s\n", rel, m.Line, m.Text)
+		}
+	}
+	if outputMode == "files_with_matches" {
+		names := make([]string, 0, len(seenFiles))
+		for f := range seenFiles {
+			names = append(names, f)
+		}
+		sort.Strings(names)
+		for _, f := range names {
+			b.WriteString(f + "\n")
+		}
+	} else if outputMode == "count" {
+		names := make([]string, 0, len(seenFiles))
+		for f := range seenFiles {
+			names = append(names, f)
+		}
+		sort.Strings(names)
+		for _, f := range names {
+			fmt.Fprintf(&b, "%s:%d\n", f, seenFiles[f])
+		}
+	}
+	out, trunc := truncateFastUTF8(strings.TrimSpace(b.String()), maxBytes)
+	return out, len(res.Matches), trunc || res.LimitReached, nil
+}
+
+func runRipgrepSearch(
+	ctx context.Context,
+	rgBin string,
+	root string,
+	literal bool,
+	pattern string,
+	globFilter string,
+	caseSensitive bool,
+	contextLines int,
+	outputMode string,
+	maxResults int,
+	maxBytes int,
+) (string, int, bool, error) {
+	args := []string{
+		"--no-heading",
+		"--color=never",
+		"--no-follow",
+		"--max-filesize=2M",
+		"--glob=!.git/**",
+		"--glob=!node_modules/**",
+		"--glob=!*.min.js",
+		"--glob=!*.min.css",
+		"--glob=!*.map",
+		"--glob=!package-lock.json",
+		"--glob=!pnpm-lock.yaml",
+		"--glob=!yarn.lock",
+		"--glob=!Cargo.lock",
+		"--glob=!go.sum",
+	}
+	if literal {
+		args = append(args, "--fixed-strings")
+	}
+	if !caseSensitive {
+		args = append(args, "--ignore-case")
+	}
+	if strings.TrimSpace(globFilter) != "" {
+		args = append(args, "--glob", strings.TrimSpace(globFilter))
+	}
+	switch outputMode {
+	case "files_with_matches":
+		args = append(args, "--files-with-matches")
+	case "count":
+		args = append(args, "--count")
+	default:
+		args = append(args, "--line-number")
+		if contextLines > 0 {
+			args = append(args, fmt.Sprintf("-C%d", contextLines))
+		}
+		args = append(args, fmt.Sprintf("--max-count=%d", maxResults))
+	}
+	args = append(args, "--", pattern, ".")
+
+	cmd := exec.CommandContext(ctx, rgBin, args...)
+	cmd.Dir = root
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+			// rg exit code 1 means zero matches (not an error).
+			return "", 0, false, nil
+		}
+		if ctx.Err() != nil {
+			return "", 0, false, fmt.Errorf("timeout: search timed out")
+		}
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return "", 0, false, fmt.Errorf("search_failed: %s", compactOneLine(msg, 200))
+	}
+
+	rawLines := splitLinesPreserveEmpty(stdout.String())
+	truncated := false
+	if len(rawLines) > maxResults {
+		rawLines = rawLines[:maxResults]
+		truncated = true
+	}
+	cleaned := make([]string, 0, len(rawLines))
+	for _, line := range rawLines {
+		cleaned = append(cleaned, strings.TrimPrefix(line, "./"))
+	}
+	joined := strings.Join(cleaned, "\n")
+	if truncated {
+		joined += fmt.Sprintf("\n... [capped at %d results]", maxResults)
+	}
+	text, byteTrunc := truncateFastUTF8(joined, maxBytes)
+	return text, len(cleaned), truncated || byteTrunc, nil
+}
+
+func runFastGlobSearch(ctx context.Context, root, pattern string, maxResults int) (string, int, bool, error) {
+	info, err := os.Stat(root)
+	if err != nil || !info.IsDir() {
+		return "", 0, false, errors.New("invalid_input: glob path must be an existing directory")
+	}
+	pat := filepath.ToSlash(strings.TrimSpace(pattern))
+	var matches []string
+	truncated := false
+	walkErr := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			return nil
+		}
+		if path == root {
+			return nil
+		}
+		name := entry.Name()
+		if entry.Type()&os.ModeSymlink != 0 {
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if entry.IsDir() {
+			if isFastNoiseDir(name) && !strings.Contains(pat, name) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if isFastNoiseFile(name) && !strings.Contains(strings.ToLower(pat), strings.ToLower(name)) {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return nil
+		}
+		relSlash := filepath.ToSlash(rel)
+		if matchGlobStar(pat, relSlash) || (!strings.Contains(pat, "/") && matchGlobStar(pat, name)) {
+			matches = append(matches, relSlash)
+			if len(matches) >= maxResults {
+				truncated = true
+				return fs.SkipAll
+			}
+		}
+		return nil
+	})
+	if walkErr != nil && !errors.Is(walkErr, fs.SkipAll) {
+		return "", 0, false, fmt.Errorf("walk_failed: %v", walkErr)
+	}
+	sort.Strings(matches)
+	out := strings.Join(matches, "\n")
+	if truncated {
+		out += fmt.Sprintf("\n... [capped at %d matches]", maxResults)
+	}
+	return out, len(matches), truncated, nil
+}
+
+func matchGlobStar(pattern, target string) bool {
+	if !strings.Contains(pattern, "**") {
+		ok, _ := filepath.Match(pattern, target)
+		return ok
+	}
+	parts := strings.Split(pattern, "**")
+	return matchGlobParts(parts, target)
+}
+
+func matchGlobParts(parts []string, target string) bool {
+	if len(parts) == 1 {
+		ok, _ := filepath.Match(parts[0], target)
+		return ok
+	}
+	prefix := strings.TrimSuffix(parts[0], "/")
+	rest := parts[1:]
+	if prefix != "" {
+		if !strings.HasPrefix(target, prefix) {
+			return false
+		}
+		target = strings.TrimPrefix(target[len(prefix):], "/")
+	}
+	suffix := strings.TrimPrefix(rest[0], "/")
+	if len(rest) == 1 {
+		if suffix == "" {
+			return true
+		}
+		// Match suffix against every path tail segment boundary.
+		if ok, _ := filepath.Match(suffix, target); ok {
+			return true
+		}
+		for i := 0; i < len(target); i++ {
+			if target[i] == '/' {
+				if ok, _ := filepath.Match(suffix, target[i+1:]); ok {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for i := 0; i <= len(target); i++ {
+		if i == 0 || target[i-1] == '/' {
+			if matchGlobParts(rest, target[i:]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+type fuzzyCandidate struct {
+	path  string
+	score int
+}
+
+func runFastFuzzySearch(ctx context.Context, root, query string, maxResults int) (string, int, bool, error) {
+	info, err := os.Stat(root)
+	if err != nil || !info.IsDir() {
+		return "", 0, false, errors.New("invalid_input: fuzzy path must be an existing directory")
+	}
+	qLower := strings.ToLower(strings.TrimSpace(query))
+	var hits []fuzzyCandidate
+	scanned := 0
+	const maxScanFiles = 30000
+
+	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if ctx.Err() != nil || scanned >= maxScanFiles {
+			return fs.SkipAll
+		}
+		if err != nil || path == root {
+			return nil
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		name := entry.Name()
+		if entry.IsDir() {
+			if isFastNoiseDir(name) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if isFastNoiseFile(name) {
+			return nil
+		}
+		scanned++
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return nil
+		}
+		relSlash := filepath.ToSlash(rel)
+		if score := fuzzyPathScore(qLower, relSlash, name); score > 0 {
+			hits = append(hits, fuzzyCandidate{path: relSlash, score: score})
+		}
+		return nil
+	})
+
+	sort.Slice(hits, func(i, j int) bool {
+		if hits[i].score != hits[j].score {
+			return hits[i].score > hits[j].score
+		}
+		if len(hits[i].path) != len(hits[j].path) {
+			return len(hits[i].path) < len(hits[j].path)
+		}
+		return hits[i].path < hits[j].path
+	})
+
+	truncated := false
+	if len(hits) > maxResults {
+		hits = hits[:maxResults]
+		truncated = true
+	}
+	lines := make([]string, 0, len(hits))
+	for _, h := range hits {
+		lines = append(lines, h.path)
+	}
+	out := strings.Join(lines, "\n")
+	if truncated {
+		out += fmt.Sprintf("\n... [top %d fuzzy matches]", maxResults)
+	}
+	return out, len(lines), truncated, nil
+}
+
+func fuzzyPathScore(qLower, relSlash, baseName string) int {
+	baseLower := strings.ToLower(baseName)
+	pathLower := strings.ToLower(relSlash)
+	if baseLower == qLower {
+		return 1000
+	}
+	if strings.Contains(baseLower, qLower) {
+		return 700 - len(baseLower)
+	}
+	if strings.Contains(pathLower, qLower) {
+		return 500 - len(pathLower)
+	}
+	// Subsequence match on path.
+	qi := 0
+	consecutive := 0
+	bonus := 0
+	for pi := 0; pi < len(pathLower) && qi < len(qLower); pi++ {
+		if pathLower[pi] == qLower[qi] {
+			qi++
+			consecutive++
+			bonus += consecutive * 3
+			if pi == 0 || pathLower[pi-1] == '/' || pathLower[pi-1] == '_' || pathLower[pi-1] == '-' || pathLower[pi-1] == '.' {
+				bonus += 10
+			}
+		} else {
+			consecutive = 0
+		}
+	}
+	if qi != len(qLower) {
+		return 0
+	}
+	score := 100 + bonus - len(pathLower)/2
+	if score < 1 {
+		score = 1
+	}
+	return score
+}
+
+// MARK: - Strictly Read-Only Git Queries
+
+var allowedReadOnlyGitSubcommands = map[string]bool{
+	"status":    true,
+	"diff":      true,
+	"log":       true,
+	"show":      true,
+	"branch":    true,
+	"rev-parse": true,
+	"ls-files":  true,
+	"blame":     true,
+	"grep":      true,
+	"tag":       true,
+	"stash":     true,
+	"shortlog":  true,
+	"describe":  true,
+}
+
+func tokenizeGitArgs(raw string) ([]string, error) {
+	var args []string
+	var cur strings.Builder
+	inSingle := false
+	inDouble := false
+	escaped := false
+	hasToken := false
+
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if escaped {
+			cur.WriteByte(ch)
+			escaped = false
+			hasToken = true
+			continue
+		}
+		if inSingle {
+			if ch == '\'' {
+				inSingle = false
+			} else {
+				cur.WriteByte(ch)
+			}
+			hasToken = true
+			continue
+		}
+		if inDouble {
+			if ch == '"' {
+				inDouble = false
+			} else if ch == '\\' {
+				escaped = true
+			} else {
+				cur.WriteByte(ch)
+			}
+			hasToken = true
+			continue
+		}
+		switch ch {
+		case ' ', '\t', '\n', '\r':
+			if hasToken {
+				args = append(args, cur.String())
+				cur.Reset()
+				hasToken = false
+			}
+		case '\'':
+			inSingle = true
+			hasToken = true
+		case '"':
+			inDouble = true
+			hasToken = true
+		case '\\':
+			escaped = true
+			hasToken = true
+		case ';', '|', '&', '`', '$', '(', ')', '<', '>':
+			return nil, errors.New("shell metacharacters are not allowed in git query")
+		default:
+			cur.WriteByte(ch)
+			hasToken = true
+		}
+	}
+	if inSingle || inDouble || escaped {
+		return nil, errors.New("unterminated quote or escape in git query")
+	}
+	if hasToken {
+		args = append(args, cur.String())
+	}
+	return args, nil
+}
+
+func validateReadOnlyGitArgs(raw string) ([]string, error) {
+	tokens, err := tokenizeGitArgs(strings.TrimSpace(raw))
+	if err != nil {
+		return nil, err
+	}
+	if len(tokens) > 0 && tokens[0] == "git" {
+		tokens = tokens[1:]
+	}
+	if len(tokens) == 0 {
+		return nil, errors.New("empty git query")
+	}
+	sub := tokens[0]
+	if strings.HasPrefix(sub, "-") {
+		return nil, errors.New("top-level git flags are not allowed; start with a read-only subcommand (e.g. status, diff, log)")
+	}
+	if !allowedReadOnlyGitSubcommands[sub] {
+		return nil, fmt.Errorf("git subcommand %q is not allowed in read-only batch_search", sub)
+	}
+
+	rest := tokens[1:]
+	for _, arg := range rest {
+		lower := strings.ToLower(arg)
+		// Block flags that can invoke external binaries, alter git config, escape cwd, or write files.
+		for _, forbiddenPrefix := range []string{
+			"--exec-path", "--git-dir", "--work-tree", "--namespace", "--super-prefix",
+			"--config-env", "--upload-pack", "--ext-diff", "--textconv", "--output=",
+			"--delete", "--force", "--move", "--copy", "--set-upstream", "--unset-upstream",
+			"--edit-description", "--create-reflog", "--sign", "--annotate",
+		} {
+			if lower == forbiddenPrefix || strings.HasPrefix(lower, forbiddenPrefix+"=") || strings.HasPrefix(lower, forbiddenPrefix) && strings.HasSuffix(forbiddenPrefix, "=") {
+				return nil, fmt.Errorf("git flag %q is forbidden in read-only mode", arg)
+			}
+		}
+		if arg == "-c" || arg == "-C" || arg == "-o" || arg == "--output" {
+			return nil, fmt.Errorf("git flag %q is forbidden in read-only mode", arg)
+		}
+	}
+
+	// Extra guardrails for dual-mode subcommands (branch, tag, stash).
+	switch sub {
+	case "branch":
+		for _, arg := range rest {
+			if arg == "-d" || arg == "-D" || arg == "-m" || arg == "-M" || arg == "-c" || arg == "-C" || arg == "-f" || arg == "-u" {
+				return nil, fmt.Errorf("mutating git branch flag %q is forbidden", arg)
+			}
+			if !strings.HasPrefix(arg, "-") {
+				return nil, errors.New("git branch in batch_search only supports read-only listing flags (e.g. --show-current, -a, -v, --list)")
+			}
+		}
+	case "tag":
+		for _, arg := range rest {
+			if arg == "-a" || arg == "-s" || arg == "-d" || arg == "-f" || arg == "-m" || arg == "-u" {
+				return nil, fmt.Errorf("mutating git tag flag %q is forbidden", arg)
+			}
+		}
+		if len(rest) == 0 {
+			rest = []string{"--list"}
+		} else if !strings.HasPrefix(rest[0], "-") {
+			return nil, errors.New("git tag in batch_search requires --list / -l")
+		}
+	case "stash":
+		if len(rest) == 0 || (rest[0] != "list" && rest[0] != "show") {
+			return nil, errors.New("git stash in batch_search only allows 'stash list' or 'stash show'")
+		}
+	}
+
+	return append([]string{sub}, rest...), nil
+}
+
+func runFastReadOnlyGit(ctx context.Context, root, pattern string, maxBytes int) (string, bool, error) {
+	info, err := os.Stat(root)
+	if err != nil || !info.IsDir() {
+		return "", false, errors.New("invalid_input: git query path must be an existing directory")
+	}
+	validated, err := validateReadOnlyGitArgs(pattern)
+	if err != nil {
+		return "", false, fmt.Errorf("permission_denied: %s", err.Error())
+	}
+	gitBin, err := exec.LookPath("git")
+	if err != nil {
+		return "", false, errors.New("unavailable: git binary not found")
+	}
+
+	hardened := []string{
+		"-c", "core.fsmonitor=false",
+		"-c", "core.pager=cat",
+		"-c", "diff.external=",
+		"-c", "core.hooksPath=/dev/null",
+		"--no-pager",
+	}
+	hardened = append(hardened, validated...)
+
+	cmd := exec.CommandContext(ctx, gitBin, hardened...)
+	cmd.Dir = root
+	cmd.Env = []string{
+		"PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+		"HOME=" + os.Getenv("HOME"),
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_PAGER=cat",
+		"GIT_TERMINAL_PROMPT=0",
+		"LC_ALL=C",
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return "", false, errors.New("timeout: git query timed out")
+		}
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return "", false, fmt.Errorf("git_failed: %s", compactOneLine(msg, 200))
+	}
+	out, trunc := truncateFastUTF8(strings.TrimRight(stdout.String(), "\n"), maxBytes)
+	return out, trunc, nil
+}

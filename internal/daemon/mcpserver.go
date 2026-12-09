@@ -104,6 +104,7 @@ func (d *Daemon) buildMCPServers() {
 
 func (d *Daemon) newMCPServer(class CallerClass, widgetSpike bool) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "CodeBridge", Version: d.cfg.Version}, nil)
+	s.AddReceivingMiddleware(d.mcpToolAuditMiddleware(class))
 	if d.cfg.NativeFilesOnly {
 		d.registerHealth(s, class)
 		d.registerNativeFileTools(s, class)
@@ -123,12 +124,15 @@ func (d *Daemon) newMCPServer(class CallerClass, widgetSpike bool) *mcp.Server {
 	// Background browser tools (Phase 1.5 execution-model foundation): same
 	// registration discipline; gated per call by the browser policy gate.
 	d.registerBrowserTools(s, class)
-	d.registerAgentTools(s, class)
+	if d.cfg.EnableAgentTools {
+		d.registerAgentTools(s, class)
+	}
 	d.registerProjectManagementTools(s, class)
 	// Project file/patch/checkpoint implementations remain available to
 	// internal Runtime code, but Pi's native file and Bash tools own public IO.
 	d.registerNativeFileTools(s, class)
 	d.registerNativeShellTool(s, class)
+	d.registerFastTools(s, class)
 	// UI-only approval tools (approval_decide, approvals_pending): remote_ai
 	// only, because they are driven by the approval widget on the remote path.
 	// A local_mcp connection never sees or drives the approval surface.
