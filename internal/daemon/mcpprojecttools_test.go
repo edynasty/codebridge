@@ -26,6 +26,8 @@ func (a *projectTestAgents) Get(id string) (AgentRunRecord, error) {
 	return run, nil
 }
 
+func (a *projectTestAgents) Close() error { return nil }
+
 func projectDaemonFixture(t *testing.T) (*Daemon, *runtimeStoreAdapter, string, projectToolInput) {
 	t.Helper()
 	cfg := testConfig(t)

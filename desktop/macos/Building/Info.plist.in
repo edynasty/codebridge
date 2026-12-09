@@ -35,6 +35,8 @@
 	<string>CodeBridge needs access to folders you register as projects.</string>
 	<key>NSDownloadsFolderUsageDescription</key>
 	<string>CodeBridge needs access to folders you register as projects.</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>CodeBridge streams the Mac display only while you run an authorized live desktop session.</string>
 	<key>CodeBridgeBuildKind</key>
 	<string>__BUILD_KIND__</string>
 	<key>CodeBridgeUnsignedDevBuild</key>

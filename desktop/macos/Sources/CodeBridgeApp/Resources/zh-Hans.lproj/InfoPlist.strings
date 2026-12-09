@@ -3,3 +3,4 @@
 "NSDesktopFolderUsageDescription" = "CodeBridge 需要访问你为开发任务选择的文件夹。";
 "NSDocumentsFolderUsageDescription" = "CodeBridge 需要访问你为开发任务选择的文件夹。";
 "NSDownloadsFolderUsageDescription" = "CodeBridge 需要访问你为开发任务选择的文件夹。";
+"NSScreenCaptureUsageDescription" = "仅当你运行已授权的实时桌面会话时，CodeBridge 才会投送 Mac 屏幕。";

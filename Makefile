@@ -1,9 +1,11 @@
 VERSION ?= dev
 LDFLAGS := -s -w -X main.version=$(VERSION)
 PLUGIN_OUT ?= dist/codebridge-plugin.zip
+PLUGIN_V1_OUT ?= dist/codebridge-plugin-v1-1.0.5.zip
+PLUGIN_V2_OUT ?= dist/codebridge-plugin-v2-1.0.15.zip
 GITLEAKS ?= gitleaks
 
-.PHONY: fmt fmt-check test test-race ci vulncheck staticcheck secrets build build-daemon run-manager run-client run-doctor run-codebridged plugin plugin-web
+.PHONY: fmt fmt-check test test-race ci vulncheck staticcheck secrets build build-daemon run-manager run-client run-doctor run-codebridged plugin plugin-web plugin-v1 plugin-v2 verify-plugin-v1 verify-plugin-v2 apps-status apps-cleanup
 
 fmt:
 	gofmt -w ./cmd ./internal
@@ -85,3 +87,32 @@ plugin-web:
 	@if [ -z "$(MCP_URL)" ]; then echo "MCP_URL is required, e.g. https://codebridge.example.com/mcp"; exit 2; fi
 	@if [ -z "$(APP_ID)" ]; then echo "APP_ID is required; copy the plugin_asdk_app... technical ID from ChatGPT developer mode"; exit 2; fi
 	go run ./tools/pluginpack --mcp-url "$(MCP_URL)" --app-id "$(APP_ID)" --out "$(PLUGIN_OUT)"
+
+plugin-v1:
+	@if [ "$(APP_ID)" != "asdk_app_6ab63d167fbc819180d2386919fa3370" ] && [ "$(APP_ID)" != "plugin_asdk_app_6ab63d167fbc819180d2386919fa3370" ]; then echo "APP_ID must be the registered V1 app ID"; exit 2; fi
+	@if [ -z "$(MCP_URL)" ]; then echo "MCP_URL is required, e.g. https://cb.edynasty.asia/mcp"; exit 2; fi
+	go run ./tools/pluginpack --package-dir deploy/agent-plugin --mcp-url "$(MCP_URL)" --app-id "$(APP_ID)" --out "$(PLUGIN_V1_OUT)"
+
+plugin-v2:
+	@if [ "$(APP_ID)" != "asdk_app_6acecc3b5d488191912cbdf8414eacf2" ] && [ "$(APP_ID)" != "plugin_asdk_app_6acecc3b5d488191912cbdf8414eacf2" ]; then echo "APP_ID must be the registered V2 app ID"; exit 2; fi
+	@if [ -z "$(MCP_URL)" ]; then echo "MCP_URL is required, e.g. https://cb.edynasty.asia/mcp"; exit 2; fi
+	go run ./tools/pluginpack --package-dir deploy/agent-plugin-v2 --mcp-url "$(MCP_URL)" --app-id "$(APP_ID)" --out "$(PLUGIN_V2_OUT)"
+
+verify-plugin-v1:
+	go test ./tools/pluginpack
+	bash deploy/agent-plugin/scripts/verify-plugin.sh
+
+verify-plugin-v2:
+	go test ./tools/pluginpack
+	bash deploy/agent-plugin-v2/scripts/verify-plugin.sh "$(PLUGIN_V2_OUT)"
+
+# Read-only: lists explicit stale bundles, their signatures/versions, running
+# state and operational references. Never moves files.
+apps-status:
+	bash desktop/macos/Building/cleanup-stale-apps.sh
+
+# Quarantines only the reviewed explicit list, re-verifies the formal app and
+# daemon, then purges that batch. Requires APPLY=1.
+apps-cleanup:
+	@if [ "$(APPLY)" != "1" ]; then echo "set APPLY=1 to quarantine and purge the reviewed stale bundles"; exit 2; fi
+	bash desktop/macos/Building/cleanup-stale-apps.sh --apply

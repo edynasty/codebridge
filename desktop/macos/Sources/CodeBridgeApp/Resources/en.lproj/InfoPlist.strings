@@ -3,3 +3,4 @@
 "NSDesktopFolderUsageDescription" = "CodeBridge needs access to folders you choose for development tasks.";
 "NSDocumentsFolderUsageDescription" = "CodeBridge needs access to folders you choose for development tasks.";
 "NSDownloadsFolderUsageDescription" = "CodeBridge needs access to folders you choose for development tasks.";
+"NSScreenCaptureUsageDescription" = "CodeBridge streams the Mac display only while you run an authorized live desktop session.";

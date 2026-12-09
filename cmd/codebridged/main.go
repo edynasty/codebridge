@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -49,6 +50,8 @@ func main() {
 		os.Exit(runCtl(args))
 	case "tunnel":
 		os.Exit(runTunnel(args))
+	case "mcp-stdio":
+		os.Exit(runMCPStdio(args))
 	case "files":
 		os.Exit(runFileAccess(args))
 	case "agent-mcp-shim":
@@ -74,6 +77,7 @@ func usage() {
 
 Usage:
   codebridged run [flags]                 run the daemon in the foreground (launchd authority)
+  codebridged mcp-stdio [flags]           bridge MCP stdio to the running daemon's Unix socket (local_mcp)
   codebridged files-only [flags]          isolated native files + health; no Host IPC, agents or browser
   codebridged smoke native-host [flags]   run the daemon's fixed harmless host checks, print the JSON report
   codebridged probe ingress [flags]       call any MCP tool on the ingress over its Unix socket (-tool/-args, bearer auth)
@@ -490,6 +494,106 @@ func runTunnel(args []string) int {
 		report.ExecStderr = stderr.String()
 	}
 	return printJSON(report)
+}
+
+type nopWriteCloser struct {
+	io.Writer
+}
+
+func (nopWriteCloser) Close() error { return nil }
+
+func newStdioLogger(logFile string) (*slog.Logger, func(), error) {
+	w := os.Stderr
+	cleanup := func() {}
+	if strings.TrimSpace(logFile) != "" {
+		if err := os.MkdirAll(filepath.Dir(logFile), 0o755); err != nil {
+			return nil, cleanup, fmt.Errorf("create log dir: %w", err)
+		}
+		f, err := os.OpenFile(logFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			return nil, cleanup, fmt.Errorf("open log file: %w", err)
+		}
+		w = f
+		cleanup = func() { _ = f.Close() }
+	}
+	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelWarn})), cleanup, nil
+}
+
+func parseMCPStdioArgs(args []string) (daemon.MCPStdioOptions, string, error) {
+	cfg := daemon.DefaultConfig()
+	cfg.ApplyEnv()
+	explicit := map[string]bool{}
+	for key, envName := range daemon.DerivedFlagEnv() {
+		if envName != "" && strings.TrimSpace(os.Getenv(envName)) != "" {
+			explicit[key] = true
+		}
+	}
+	cfg.DerivePaths(explicit)
+
+	fs := flag.NewFlagSet("mcp-stdio", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	socket := fs.String("socket", cfg.MCPSocket, "running daemon's MCP ingress Unix socket")
+	allowComputer := fs.Bool("allow-computer", false, "expose computer_* tools to this local stdio client (default false; local_ui approval still applies)")
+	connectTimeout := fs.Duration("connect-timeout", daemon.DefaultMCPStdioConnectTimeout, "timeout for connecting to the daemon MCP socket")
+	callTimeout := fs.Duration("call-timeout", daemon.DefaultMCPStdioCallTimeout, "per-tool-call timeout")
+	maxFrameBytes := fs.Int("max-frame-bytes", daemon.DefaultMCPStdioMaxFrameBytes, "maximum inbound JSON-RPC frame size in bytes")
+	logFile := fs.String("log", "", "optional log file path (empty logs warnings/errors to stderr only; never stdout)")
+	if err := fs.Parse(args); err != nil {
+		return daemon.MCPStdioOptions{}, "", err
+	}
+	if fs.NArg() > 0 {
+		return daemon.MCPStdioOptions{}, "", fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
+	}
+	sock := strings.TrimSpace(*socket)
+	if sock == "" || !filepath.IsAbs(sock) {
+		return daemon.MCPStdioOptions{}, "", errors.New("-socket must be a non-empty absolute path")
+	}
+	if *connectTimeout <= 0 {
+		return daemon.MCPStdioOptions{}, "", errors.New("-connect-timeout must be positive")
+	}
+	if *callTimeout <= 0 {
+		return daemon.MCPStdioOptions{}, "", errors.New("-call-timeout must be positive")
+	}
+	if *maxFrameBytes <= 0 || *maxFrameBytes > 16<<20 {
+		return daemon.MCPStdioOptions{}, "", fmt.Errorf("-max-frame-bytes must be between 1 and %d", 16<<20)
+	}
+	return daemon.MCPStdioOptions{
+		SocketPath:     sock,
+		AllowComputer:  *allowComputer,
+		MaxFrameBytes:  *maxFrameBytes,
+		ConnectTimeout: *connectTimeout,
+		CallTimeout:    *callTimeout,
+		Version:        version,
+	}, strings.TrimSpace(*logFile), nil
+}
+
+func runMCPStdio(args []string) int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return runMCPStdioWithIO(ctx, args, os.Stdin, nopWriteCloser{os.Stdout})
+}
+
+func runMCPStdioWithIO(ctx context.Context, args []string, in io.ReadCloser, out io.WriteCloser) int {
+	opts, logFile, err := parseMCPStdioArgs(args)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "codebridged mcp-stdio: %v\n", err)
+		return 2
+	}
+	logger, cleanup, err := newStdioLogger(logFile)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "codebridged mcp-stdio: %v\n", err)
+		return 2
+	}
+	defer cleanup()
+	opts.Logger = logger
+	if err := daemon.ServeMCPStdio(ctx, in, out, opts); err != nil {
+		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+			return 0
+		}
+		fmt.Fprintf(os.Stderr, "codebridged mcp-stdio: %v\n", err)
+		return 1
+	}
+	return 0
 }
 
 func splitList(value string) []string {
