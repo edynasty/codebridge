@@ -156,9 +156,15 @@ Never bypass a denial using another tool.
 Inspect actual state before retrying an operation
 with an uncertain outcome.
 
-Local coding-agent delegation is disabled.
-Do not invoke agent tools or launch local coding
-agents through another capability.`
+Local coding-agent delegation is disabled:
+do not invoke agent_* tools or autonomously delegate
+your own coding work to local coding agents via bash.
+Exception: when the user explicitly requests building,
+testing, qualifying, or running an agent/runtime binary,
+launcher, or container (such as omp/opencode/codex in
+Docker or a test harness) as the subject under test,
+executing that user-requested command via bash/shell_wait
+is allowed.`
 
 func (d *Daemon) newMCPServer(class CallerClass, widgetSpike bool) *mcp.Server {
 	var opts *mcp.ServerOptions
