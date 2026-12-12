@@ -193,3 +193,48 @@ func TestTunnelTightCrashLoopGoesFailed(t *testing.T) {
 	}
 	t.Fatalf("tight crash loop never reached failed: %+v", sup.Health())
 }
+
+func TestTunnelSupervisorWritesAndRotatesTunnelLog(t *testing.T) {
+	script := writeFakeTunnel(t, "for i in 1 2 3 4 5 6; do echo \"tunnel-line-$i-0123456789abcdef0123456789abcdef\" >&2; done\nexit 1\n")
+	logDir := t.TempDir()
+	cfg := testConfig(t)
+	cfg.LogFile = filepath.Join(logDir, "daemon.log")
+	cfg.ShutdownGrace = 2 * time.Second
+	cfg.Tunnel = TunnelConfig{
+		Enabled:           true,
+		Binary:            script,
+		RestartBackoff:    5 * time.Millisecond,
+		RestartBackoffMax: 5 * time.Millisecond,
+		MaxRestarts:       1,
+	}
+	sup := NewTunnelSupervisor(cfg, "", testLogger())
+	sup.logMaxBytes = 120
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(func() { cancel(); sup.Stop() })
+	sup.Start(ctx)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if sup.Health().State == TunnelFailed {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	sup.Stop()
+
+	activePath := filepath.Join(logDir, "tunnel.log")
+	rotatedPath := activePath + ".1"
+	activeData, err := os.ReadFile(activePath)
+	if err != nil {
+		t.Fatalf("read tunnel.log: %v", err)
+	}
+	rotatedData, err := os.ReadFile(rotatedPath)
+	if err != nil {
+		t.Fatalf("read tunnel.log.1: %v", err)
+	}
+	combined := string(rotatedData) + string(activeData)
+	if !strings.Contains(combined, "tunnel-line-6") {
+		t.Fatalf("expected child stderr lines in rotated tunnel.log, got %q", combined)
+	}
+}

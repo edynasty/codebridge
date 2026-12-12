@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -43,7 +44,28 @@ var (
 	ErrCompletionCursor = errors.New("runtime: invalid completion cursor")
 	ErrCompletionStore  = errors.New("runtime: completion store identity mismatch")
 	ErrCompletionRead   = errors.New("runtime: completion snapshot unavailable")
+	ErrCompletionBusy   = errors.New("runtime: completion snapshot busy")
 )
+
+func isTransientCompletionSQLiteErr(ctx context.Context, err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) || (ctx != nil && errors.Is(ctx.Err(), context.DeadlineExceeded)) {
+		return true
+	}
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "database is locked") ||
+		strings.Contains(msg, "sqlite_busy") ||
+		strings.Contains(msg, "database table is locked")
+}
+
+func completionReadErr(ctx context.Context, err error) error {
+	if isTransientCompletionSQLiteErr(ctx, err) {
+		return fmt.Errorf("%w: %w", ErrCompletionRead, ErrCompletionBusy)
+	}
+	return ErrCompletionRead
+}
 
 const (
 	CompletionMaxEvents = 200
@@ -81,12 +103,12 @@ func (s *Store) CompletionEvents(ctx context.Context, in CompletionEventsArgs, r
 	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return fail(ErrCompletionRead)
+		return fail(completionReadErr(ctx, err))
 	}
 	defer tx.Rollback()
 	out := CompletionEventsDetail{RuntimeViewVersion: 1, ServerTime: time.Now().UTC(), Events: []CompletionEvent{}}
 	if err := tx.QueryRowContext(ctx, `SELECT substr(value,1,257), (SELECT COALESCE(MAX(pos),0) FROM events) FROM store_meta WHERE key='install_id'`).Scan(&out.StoreID, &out.HeadPos); err != nil {
-		return fail(ErrCompletionRead)
+		return fail(completionReadErr(ctx, err))
 	}
 	decoded, err := hex.DecodeString(out.StoreID)
 	if err != nil || len(decoded) != 16 || len(out.StoreID) != 32 || out.HeadPos < 0 || (redact != nil && redact(out.StoreID) != out.StoreID) {
@@ -123,7 +145,7 @@ func (s *Store) CompletionEvents(ctx context.Context, in CompletionEventsArgs, r
 				ORDER BY terminal.seq LIMIT 1),0) ELSE 0 END,COALESCE(r.finished_at,0)
 			FROM page e LEFT JOIN runs r ON r.id=substr(e.stream,5) ORDER BY e.pos`, *in.AfterPos, out.HeadPos, completionScanRows)
 		if err != nil {
-			return fail(ErrCompletionRead)
+			return fail(completionReadErr(ctx, err))
 		}
 		for rows.Next() {
 			var ev CompletionEvent
@@ -132,7 +154,7 @@ func (s *Store) CompletionEvents(ctx context.Context, in CompletionEventsArgs, r
 			if err := rows.Scan(&ev.Pos, &stream, &seq, &atMS, &eventSession, &eventProject, &source, &kind,
 				&ev.RunID, &ev.SessionID, &ev.ProjectID, &ev.Status, &terminalSeq, &finishedMS); err != nil {
 				_ = rows.Close()
-				return fail(ErrCompletionRead)
+				return fail(completionReadErr(ctx, err))
 			}
 			out.NextPos = ev.Pos
 			if source != string(SourceRuntime) || !RunStatus(ev.Status).Terminal() || kind != "run."+ev.Status ||
@@ -151,13 +173,16 @@ func (s *Store) CompletionEvents(ctx context.Context, in CompletionEventsArgs, r
 		}
 		readErr := rows.Err()
 		closeErr := rows.Close()
-		if readErr != nil || closeErr != nil {
-			return fail(ErrCompletionRead)
+		if readErr != nil {
+			return fail(completionReadErr(ctx, readErr))
+		}
+		if closeErr != nil {
+			return fail(completionReadErr(ctx, closeErr))
 		}
 		out.HasMore = out.NextPos < out.HeadPos
 	}
 	if err := tx.Commit(); err != nil {
-		return fail(ErrCompletionRead)
+		return fail(completionReadErr(ctx, err))
 	}
 	return out, nil
 }

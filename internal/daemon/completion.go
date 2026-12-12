@@ -73,15 +73,18 @@ type completionNotifyParams struct {
 }
 
 const (
-	completionPollInterval       = 500 * time.Millisecond
-	completionMaxTransientErrors = 5
+	completionPollInterval        = 500 * time.Millisecond
+	completionMaxTransientErrors  = 10
+	completionMaxTransientBackoff = 2 * time.Second
 )
+
+var completionTransientBackoffStep = 500 * time.Millisecond
 
 func isTransientCompletionError(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, runtime.ErrCompletionBusy) {
 		return true
 	}
 	msg := strings.ToLower(err.Error())
@@ -131,7 +134,8 @@ func (d *Daemon) startCompletionTail(parent context.Context) error {
 					if d.log != nil {
 						d.log.Warn("completion journal tail transient error; retrying", "attempt", consecutiveTransient)
 					}
-					backoff := time.NewTimer(time.Duration(consecutiveTransient) * 500 * time.Millisecond)
+					backoffDur := min(time.Duration(consecutiveTransient)*completionTransientBackoffStep, completionMaxTransientBackoff)
+					backoff := time.NewTimer(backoffDur)
 					select {
 					case <-ctx.Done():
 						backoff.Stop()

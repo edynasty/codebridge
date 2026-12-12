@@ -25,6 +25,12 @@ const (
 	nativeShellMaxTimeout = 24 * time.Hour
 )
 
+// remoteShellMaxWallClock bounds remote MCP shell calls (bash, run_checks, and
+// apply_edits inline verify) so child process groups are terminated cleanly and
+// structured output returns before the observed 120s tunnel response deadline.
+// Package-level var so unit tests can exercise it with a short duration.
+var remoteShellMaxWallClock = 105 * time.Second
+
 type nativeBashInput struct {
 	Command string  `json:"command"`
 	Cwd     string  `json:"cwd"`
@@ -404,6 +410,12 @@ func (d *Daemon) executeNativeBash(ctx context.Context, class CallerClass, in na
 	if err != nil {
 		return failure(err.Error())
 	}
+	remoteCapApplied := false
+	remoteCap := remoteShellMaxWallClock
+	if class == CallerRemoteAI && remoteCap > 0 && (timeout == 0 || timeout > remoteCap) {
+		timeout = remoteCap
+		remoteCapApplied = true
+	}
 	id, runCtx, grant, reason := d.beginNativeShellCall(ctx, class, in.Cwd, in.Command)
 	if reason != "" {
 		return failure(reason)
@@ -419,6 +431,14 @@ func (d *Daemon) executeNativeBash(ctx context.Context, class CallerClass, in na
 		return failure(err.Error())
 	}
 	out := runNativeBash(runCtx, in.Command, cwd, timeout, grant)
+	if remoteCapApplied && out.TimedOut {
+		note := fmt.Sprintf("[codebridge: terminated at remote wall-clock limit (%s) to stay within tunnel deadline; split long commands into narrower steps]", remoteCap.Round(time.Millisecond))
+		if strings.TrimSpace(out.Output) != "" {
+			out.Output = strings.TrimRight(out.Output, "\n") + "\n" + note
+		} else {
+			out.Output = note
+		}
+	}
 	if d.redactor != nil {
 		out.Output = d.redactor.redact(out.Output)
 	}

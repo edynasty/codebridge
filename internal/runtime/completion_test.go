@@ -256,3 +256,30 @@ func TestCompletionEventsDefaultLimitDoesNotLoseBurstTail(t *testing.T) {
 		t.Fatalf("burst tail lost or duplicated: %+v", second)
 	}
 }
+
+func TestCompletionEventsPropagatesTransientBusyWithoutLeakingDetails(t *testing.T) {
+	s := openTemp(t)
+	expiredCtx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+
+	out, err := s.CompletionEvents(expiredCtx, CompletionEventsArgs{}, nil)
+	if !errors.Is(err, ErrCompletionRead) || !errors.Is(err, ErrCompletionBusy) || out.StoreID != "" {
+		t.Fatalf("deadline read must wrap ErrCompletionRead + ErrCompletionBusy: out=%+v err=%v", out, err)
+	}
+
+	busyErr := completionReadErr(context.Background(), errors.New("SQLITE_BUSY: database is locked (/private/secret/runtime.db)"))
+	if !errors.Is(busyErr, ErrCompletionRead) || !errors.Is(busyErr, ErrCompletionBusy) {
+		t.Fatalf("SQLITE_BUSY must wrap ErrCompletionRead + ErrCompletionBusy: %v", busyErr)
+	}
+	if strings.Contains(busyErr.Error(), "private") || strings.Contains(busyErr.Error(), "runtime.db") {
+		t.Fatalf("busy error leaked private path: %v", busyErr)
+	}
+
+	other := openTemp(t)
+	if err := other.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.CompletionEvents(context.Background(), CompletionEventsArgs{}, nil); !errors.Is(err, ErrCompletionRead) || errors.Is(err, ErrCompletionBusy) {
+		t.Fatalf("closed store must fail with non-busy ErrCompletionRead: %v", err)
+	}
+}

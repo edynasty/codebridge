@@ -112,6 +112,11 @@ func (s *NativeFiles) Find(ctx context.Context, name, pattern string, limit int)
 		return NativeFind{}, err
 	}
 	out := NativeFind{Path: root}
+	matchByName := !strings.Contains(pattern, "/")
+	rootPrefix := root
+	if !strings.HasSuffix(rootPrefix, string(filepath.Separator)) {
+		rootPrefix += string(filepath.Separator)
+	}
 	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
@@ -125,16 +130,21 @@ func (s *NativeFiles) Find(ctx context.Context, name, pattern string, limit int)
 		if entry.IsDir() && skipNativeSearchDir(entry.Name()) {
 			return filepath.SkipDir
 		}
-		rel, relErr := filepath.Rel(root, path)
-		if relErr != nil {
+		if matchByName && !matcher.MatchString(entry.Name()) {
 			return nil
 		}
-		rel = filepath.ToSlash(rel)
-		candidate := rel
-		if !strings.Contains(pattern, "/") {
-			candidate = entry.Name()
+		var rel string
+		if strings.HasPrefix(path, rootPrefix) {
+			rel = path[len(rootPrefix):]
+		} else {
+			var relErr error
+			rel, relErr = filepath.Rel(root, path)
+			if relErr != nil {
+				return nil
+			}
 		}
-		if !matcher.MatchString(candidate) {
+		rel = filepath.ToSlash(rel)
+		if !matchByName && !matcher.MatchString(rel) {
 			return nil
 		}
 		if entry.Type()&os.ModeSymlink != 0 {

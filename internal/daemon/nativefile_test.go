@@ -212,6 +212,87 @@ func TestNativeFileRevocationWaitsForInFlightEffect(t *testing.T) {
 	}
 }
 
+func TestNativeFileSlowReadDoesNotBlockWriteOrConcurrentReaders(t *testing.T) {
+	root := t.TempDir()
+	d, _, _ := nativeDaemonFixture(root)
+
+	findEntered, releaseFind, findDone := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		d.nativeFileCallAs(context.Background(), CallerRemoteAI, "find", "list", root, func(*projectops.NativeFiles) (nativeFileOutput, error) {
+			close(findEntered)
+			<-releaseFind
+			return nativeFileOutput{}, nil
+		})
+		close(findDone)
+	}()
+	<-findEntered
+
+	// While find holds RLock, a write must NOT wait for find to finish.
+	writeDone := make(chan struct{})
+	go func() {
+		d.nativeFileCall(context.Background(), CallerRemoteAI, "write", filepath.Join(root, "w.txt"), func(*projectops.NativeFiles) (nativeFileOutput, error) {
+			return nativeFileOutput{}, nil
+		})
+		close(writeDone)
+	}()
+	select {
+	case <-writeDone:
+	case <-time.After(500 * time.Millisecond):
+		close(releaseFind)
+		t.Fatal("slow find blocked concurrent write")
+	}
+
+	// While a write holds writeMu, a concurrent read must NOT wait, while a second
+	// write must stay serialized behind the first write.
+	w1Entered, releaseW1, w1Done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		d.nativeFileCall(context.Background(), CallerRemoteAI, "write", filepath.Join(root, "w1.txt"), func(*projectops.NativeFiles) (nativeFileOutput, error) {
+			close(w1Entered)
+			<-releaseW1
+			return nativeFileOutput{}, nil
+		})
+		close(w1Done)
+	}()
+	<-w1Entered
+
+	readDone := make(chan struct{})
+	go func() {
+		d.nativeFileCall(context.Background(), CallerRemoteAI, "read", filepath.Join(root, "r.txt"), func(*projectops.NativeFiles) (nativeFileOutput, error) {
+			return nativeFileOutput{}, nil
+		})
+		close(readDone)
+	}()
+	select {
+	case <-readDone:
+	case <-time.After(500 * time.Millisecond):
+		close(releaseW1)
+		close(releaseFind)
+		t.Fatal("in-flight write blocked concurrent read")
+	}
+
+	w2Entered, w2Done := make(chan struct{}), make(chan struct{})
+	go func() {
+		d.nativeFileCall(context.Background(), CallerRemoteAI, "write", filepath.Join(root, "w2.txt"), func(*projectops.NativeFiles) (nativeFileOutput, error) {
+			close(w2Entered)
+			return nativeFileOutput{}, nil
+		})
+		close(w2Done)
+	}()
+	select {
+	case <-w2Entered:
+		close(releaseW1)
+		close(releaseFind)
+		t.Fatal("second write overlapped first write")
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	close(releaseW1)
+	<-w1Done
+	<-w2Done
+	close(releaseFind)
+	<-findDone
+}
+
 func TestNativeFileAuditFailureBeforeAndAfterCommit(t *testing.T) {
 	root := t.TempDir()
 	d, audit, _ := nativeDaemonFixture(root)

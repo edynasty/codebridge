@@ -385,3 +385,61 @@ func TestCompletionTailRetriesTransientErrorsAndRecovers(t *testing.T) {
 	default:
 	}
 }
+
+type completionRealDeadlineStore struct {
+	*runtimeStoreAdapter
+	calls     atomic.Int32
+	failUntil int32
+	recovered chan struct{}
+	once      atomic.Bool
+}
+
+func (s *completionRealDeadlineStore) RuntimeCompletions(ctx context.Context, in runtime.CompletionEventsArgs, redact func(string) string) (runtime.CompletionEventsDetail, error) {
+	if in.AfterPos == nil {
+		return s.runtimeStoreAdapter.RuntimeCompletions(ctx, in, redact)
+	}
+	if s.calls.Add(1) <= s.failUntil {
+		expired, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+		defer cancel()
+		return s.runtimeStoreAdapter.RuntimeCompletions(expired, in, redact)
+	}
+	res, err := s.runtimeStoreAdapter.RuntimeCompletions(ctx, in, redact)
+	if err == nil && s.once.CompareAndSwap(false, true) {
+		close(s.recovered)
+	}
+	return res, err
+}
+
+func TestCompletionTailRetriesRealStoreDeadlineAndRecovers(t *testing.T) {
+	prevStep := completionTransientBackoffStep
+	completionTransientBackoffStep = 20 * time.Millisecond
+	t.Cleanup(func() { completionTransientBackoffStep = prevStep })
+
+	port, err := OpenRuntimeStore(filepath.Join(t.TempDir(), "runtime.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &completionRealDeadlineStore{
+		runtimeStoreAdapter: port.(*runtimeStoreAdapter),
+		failUntil:           2,
+		recovered:           make(chan struct{}),
+	}
+	d := testDaemon(t, func(cfg *Config) { cfg.Store = store; cfg.Secrets = newMemorySecretStore() })
+	d.hostSrv = hostipc.NewServer(hostipc.ServerOptions{})
+	if err := d.startCompletionTail(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.shutdown(context.Background()) })
+
+	select {
+	case <-store.recovered:
+	case err := <-d.errCh:
+		t.Fatalf("real store transient deadline must be retried, not fatal: %v", err)
+	case <-time.After(6 * time.Second):
+		t.Fatal("completion tail did not recover after real store deadline errors")
+	}
+
+	if got := store.calls.Load(); got < 3 {
+		t.Fatalf("expected at least 3 tail attempts (2 transient + 1 recovered), got %d", got)
+	}
+}

@@ -2,9 +2,11 @@ package daemon
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -66,6 +68,8 @@ type TunnelSupervisor struct {
 	stopOnce sync.Once
 	// stableRunWindow overrides tunnelStableRunWindow; tests set it small.
 	stableRunWindow time.Duration
+	// logMaxBytes overrides DefaultRotatingLogMaxBytes for tunnel.log; tests set it small.
+	logMaxBytes int64
 }
 
 // NewTunnelSupervisor builds a supervisor for cfg.
@@ -147,8 +151,25 @@ func (t *TunnelSupervisor) Start(ctx context.Context) {
 	go t.loop(runCtx)
 }
 
+func (t *TunnelSupervisor) tunnelLogPath() string {
+	if logFile := strings.TrimSpace(t.cfg.LogFile); logFile != "" {
+		return filepath.Join(filepath.Dir(logFile), "tunnel.log")
+	}
+	return ""
+}
+
 func (t *TunnelSupervisor) loop(ctx context.Context) {
 	defer close(t.stopped)
+	var childOutput io.Writer = os.Stderr
+	if logPath := t.tunnelLogPath(); logPath != "" {
+		rw, err := NewRotatingLogWriter(logPath, t.logMaxBytes)
+		if err != nil {
+			t.log.Warn("tunnel log file unavailable; falling back to stderr", "path", logPath, "error", err.Error())
+		} else {
+			childOutput = rw
+			defer func() { _ = rw.Close() }()
+		}
+	}
 	backoff := t.cfg.Tunnel.RestartBackoff
 	if backoff <= 0 {
 		backoff = 2 * time.Second
@@ -165,8 +186,8 @@ func (t *TunnelSupervisor) loop(ctx context.Context) {
 		args := t.BuildArgs()
 		cmd := exec.CommandContext(ctx, t.cfg.Tunnel.Binary, args...)
 		cmd.Env = t.BuildEnv()
-		cmd.Stdout = os.Stderr
-		cmd.Stderr = os.Stderr
+		cmd.Stdout = childOutput
+		cmd.Stderr = childOutput
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		// The bearer secret is passed through the environment; arguments and
 		// log lines never contain it.

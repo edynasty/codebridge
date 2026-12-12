@@ -173,12 +173,11 @@ func (d *Daemon) withNativeFileBatchGate(
 	fn func(grant *NativeFileGrant) (res *mcp.CallToolResult, digest string, committed bool, failed bool),
 ) *mcp.CallToolResult {
 	g := d.nativeFiles
-	if operation == "read_batch" || operation == "quick_outline" || operation == "batch_search" {
-		g.mu.RLock()
-		defer g.mu.RUnlock()
-	} else {
-		g.mu.Lock()
-		defer g.mu.Unlock()
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	if operation != "read_batch" && operation != "quick_outline" && operation != "batch_search" {
+		g.writeMu.Lock()
+		defer g.writeMu.Unlock()
 	}
 
 	principalID, _, principalErr := d.nativeFilePrincipal(class)

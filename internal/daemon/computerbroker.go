@@ -60,6 +60,8 @@ func computerErr(category, reason, detail string) *computerError {
 	return &computerError{Category: category, Reason: reason, Detail: detail}
 }
 
+const supportedComputerActionKinds = "move, click, double_click, drag, scroll, type, keypress, wait"
+
 // computerActionKindAllowed reports the complete engine action surface. Every
 // event still requires a cited fresh frame, live scope/focus, controller epoch,
 // environment, TCC and protected-surface validation inside CodeBridge.app.
@@ -429,7 +431,7 @@ func (d *Daemon) actComputer(ctx context.Context, class CallerClass, computerSes
 	for i, a := range actions {
 		if !computerActionKindAllowed(a.Kind) {
 			return hostipc.ComputerActResult{}, nil, computerErr("unsupported", "unsupported_action_kind",
-				fmt.Sprintf("action %d kind %q is not supported", i, a.Kind))
+				fmt.Sprintf("action %d kind %q is not supported (supported kinds: %s)", i, a.Kind, supportedComputerActionKinds))
 		}
 	}
 	store := computerBrokerStore(d.cfg.Store)

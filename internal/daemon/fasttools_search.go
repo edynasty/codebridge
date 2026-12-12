@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -282,10 +283,13 @@ func runFastTextOrRegexSearch(
 	if rg := findRipgrepBinary(); rg != "" {
 		return runRipgrepSearch(ctx, rg, root, literal, pattern, globFilter, caseSensitive, contextLines, outputMode, maxResults, maxBytes)
 	}
-	// Pure-Go fallback via CodeBridge's scoped NativeFiles.Grep.
+	// Pure-Go fallback via CodeBridge's scoped NativeFiles.
 	files := projectops.NewScopedNativeFiles(func(canonicalPath string) bool {
 		return nativeFileGrantPermits(grant, "read", canonicalPath)
 	})
+	if info, statErr := os.Stat(root); statErr == nil && !info.IsDir() {
+		return runPureGoSingleFileSearch(ctx, files, root, literal, pattern, caseSensitive, contextLines, outputMode, maxResults, maxBytes)
+	}
 	res, err := files.Grep(ctx, root, pattern, globFilter, !caseSensitive, literal, contextLines, maxResults)
 	if err != nil {
 		fe := nativeFileFailure(err)
@@ -326,6 +330,97 @@ func runFastTextOrRegexSearch(
 	return out, len(res.Matches), trunc || res.LimitReached, nil
 }
 
+func runPureGoSingleFileSearch(
+	ctx context.Context,
+	files *projectops.NativeFiles,
+	filePath string,
+	literal bool,
+	pattern string,
+	caseSensitive bool,
+	contextLines int,
+	outputMode string,
+	maxResults int,
+	maxBytes int,
+) (string, int, bool, error) {
+	expr := pattern
+	if literal {
+		expr = regexp.QuoteMeta(expr)
+	}
+	if !caseSensitive {
+		expr = "(?i)" + expr
+	}
+	matcher, err := regexp.Compile(expr)
+	if err != nil {
+		return "", 0, false, fmt.Errorf("invalid_input: %s", compactOneLine(err.Error(), 160))
+	}
+	var content strings.Builder
+	var offset int64
+	for {
+		page, err := files.Read(ctx, filePath, offset, projectops.MaxReadBytes)
+		if err != nil {
+			fe := nativeFileFailure(err)
+			return "", 0, false, fmt.Errorf("%s: %s", fe.Category, fe.Reason)
+		}
+		content.WriteString(page.Content)
+		if page.EOF {
+			break
+		}
+		offset = page.NextOffset
+	}
+	base := filepath.Base(filePath)
+	lines := strings.Split(strings.TrimSuffix(content.String(), "\n"), "\n")
+	if content.Len() == 0 {
+		lines = nil
+	}
+	matchIndices := make([]int, 0)
+	limitReached := false
+	for i, line := range lines {
+		if ctx.Err() != nil {
+			return "", 0, false, errors.New("timeout: search timed out")
+		}
+		if matcher.MatchString(line) {
+			if len(matchIndices) >= maxResults {
+				limitReached = true
+				break
+			}
+			matchIndices = append(matchIndices, i)
+		}
+	}
+	if len(matchIndices) == 0 {
+		return "", 0, false, nil
+	}
+	var b strings.Builder
+	switch outputMode {
+	case "files_with_matches":
+		b.WriteString(base)
+	case "count":
+		fmt.Fprintf(&b, "%s:%d", base, len(matchIndices))
+	default:
+		emitted := map[int]bool{}
+		for _, idx := range matchIndices {
+			start := max(0, idx-contextLines)
+			end := min(len(lines)-1, idx+contextLines)
+			for j := start; j <= end; j++ {
+				if emitted[j] {
+					continue
+				}
+				emitted[j] = true
+				sep := "-"
+				if j == idx {
+					sep = ":"
+				}
+				fmt.Fprintf(&b, "%s:%d%s%s\n", base, j+1, sep, lines[j])
+			}
+		}
+	}
+	joined := strings.TrimSpace(b.String())
+	if limitReached && outputMode == "content" {
+		joined += fmt.Sprintf("\n... [capped at %d results]", maxResults)
+	}
+	out, trunc := truncateFastUTF8(joined, maxBytes)
+	return out, len(matchIndices), trunc || limitReached, nil
+}
+
 func runRipgrepSearch(
 	ctx context.Context,
 	rgBin string,
@@ -339,21 +434,32 @@ func runRipgrepSearch(
 	maxResults int,
 	maxBytes int,
 ) (string, int, bool, error) {
+	info, statErr := os.Stat(root)
+	if statErr != nil {
+		return "", 0, false, errors.New("not_found: target path does not exist")
+	}
+	isDir := info.IsDir()
 	args := []string{
 		"--no-heading",
 		"--color=never",
 		"--no-follow",
 		"--max-filesize=2M",
-		"--glob=!.git/**",
-		"--glob=!node_modules/**",
-		"--glob=!*.min.js",
-		"--glob=!*.min.css",
-		"--glob=!*.map",
-		"--glob=!package-lock.json",
-		"--glob=!pnpm-lock.yaml",
-		"--glob=!yarn.lock",
-		"--glob=!Cargo.lock",
-		"--glob=!go.sum",
+	}
+	if isDir {
+		args = append(args,
+			"--glob=!.git/**",
+			"--glob=!node_modules/**",
+			"--glob=!*.min.js",
+			"--glob=!*.min.css",
+			"--glob=!*.map",
+			"--glob=!package-lock.json",
+			"--glob=!pnpm-lock.yaml",
+			"--glob=!yarn.lock",
+			"--glob=!Cargo.lock",
+			"--glob=!go.sum",
+		)
+	} else {
+		args = append(args, "--with-filename")
 	}
 	if literal {
 		args = append(args, "--fixed-strings")
@@ -361,7 +467,7 @@ func runRipgrepSearch(
 	if !caseSensitive {
 		args = append(args, "--ignore-case")
 	}
-	if strings.TrimSpace(globFilter) != "" {
+	if isDir && strings.TrimSpace(globFilter) != "" {
 		args = append(args, "--glob", strings.TrimSpace(globFilter))
 	}
 	switch outputMode {
@@ -376,10 +482,16 @@ func runRipgrepSearch(
 		}
 		args = append(args, fmt.Sprintf("--max-count=%d", maxResults))
 	}
-	args = append(args, "--", pattern, ".")
+	cmdDir := root
+	targetArg := "."
+	if !isDir {
+		cmdDir = filepath.Dir(root)
+		targetArg = filepath.Base(root)
+	}
+	args = append(args, "--", pattern, targetArg)
 
 	cmd := exec.CommandContext(ctx, rgBin, args...)
-	cmd.Dir = root
+	cmd.Dir = cmdDir
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -885,7 +997,14 @@ func tokenizeGitArgs(raw string) ([]string, error) {
 		case '\\':
 			escaped = true
 			hasToken = true
-		case ';', '|', '&', '`', '$', '(', ')', '<', '>':
+		case '|', '(', ')':
+			if isGitRegexOrFormatValueToken(args, cur.String(), hasToken, ch) {
+				cur.WriteByte(ch)
+				hasToken = true
+			} else {
+				return nil, errors.New("shell metacharacters are not allowed in git query")
+			}
+		case ';', '&', '`', '$', '<', '>':
 			return nil, errors.New("shell metacharacters are not allowed in git query")
 		default:
 			cur.WriteByte(ch)
@@ -899,6 +1018,27 @@ func tokenizeGitArgs(raw string) ([]string, error) {
 		args = append(args, cur.String())
 	}
 	return args, nil
+}
+
+// isGitRegexOrFormatValueToken allows unquoted regex/format alternation and
+// grouping characters ('|', '(', ')') strictly inside regex/format option
+// values (e.g. --grep=foo|bar, --format=%h(%an)), never as standalone pipes or
+// shell operators. Git is executed directly without a shell.
+func isGitRegexOrFormatValueToken(prevArgs []string, cur string, hasToken bool, ch byte) bool {
+	for _, prefix := range []string{"--grep=", "--author=", "--committer=", "--format=", "--pretty=", "-G", "-S"} {
+		if strings.HasPrefix(cur, prefix) {
+			return true
+		}
+	}
+	if len(prevArgs) > 0 {
+		switch prevArgs[len(prevArgs)-1] {
+		case "--grep", "--author", "--committer", "--format", "--pretty", "-G", "-S":
+			// Reject standalone '|' right after a flag (e.g. "log --grep | cat"),
+			// while allowing regex patterns like "log --grep foo|bar" or "(foo|bar)".
+			return hasToken || ch == '('
+		}
+	}
+	return false
 }
 
 func validateReadOnlyGitArgs(raw string) ([]string, error) {
@@ -987,11 +1127,23 @@ func runFastReadOnlyGit(ctx context.Context, root, pattern string, maxBytes int)
 	hardened := []string{
 		"-c", "core.fsmonitor=false",
 		"-c", "core.pager=cat",
-		"-c", "diff.external=",
 		"-c", "core.hooksPath=/dev/null",
 		"--no-pager",
 	}
-	hardened = append(hardened, validated...)
+	switch validated[0] {
+	case "diff", "show", "log":
+		hardened = append(hardened, validated[0], "--no-ext-diff", "--no-textconv")
+		hardened = append(hardened, validated[1:]...)
+	case "stash":
+		if len(validated) >= 2 && validated[1] == "show" {
+			hardened = append(hardened, validated[0], validated[1], "--no-ext-diff", "--no-textconv")
+			hardened = append(hardened, validated[2:]...)
+		} else {
+			hardened = append(hardened, validated...)
+		}
+	default:
+		hardened = append(hardened, validated...)
+	}
 
 	cmd := exec.CommandContext(ctx, gitBin, hardened...)
 	cmd.Dir = root

@@ -298,9 +298,9 @@ func TestRotatingLogWriterRotatesAndPreservesPermissions(t *testing.T) {
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "daemon.log")
 
-	rw, err := newRotatingLogWriter(logPath, 64)
+	rw, err := daemon.NewRotatingLogWriter(logPath, 64)
 	if err != nil {
-		t.Fatalf("newRotatingLogWriter: %v", err)
+		t.Fatalf("NewRotatingLogWriter: %v", err)
 	}
 	defer rw.Close()
 

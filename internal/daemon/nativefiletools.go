@@ -115,12 +115,15 @@ func (d *Daemon) nativeFileCall(ctx context.Context, class CallerClass, op, path
 
 func (d *Daemon) nativeFileCallAs(ctx context.Context, class CallerClass, operation, action, path string, call func(*projectops.NativeFiles) (nativeFileOutput, error)) *mcp.CallToolResult {
 	g := d.nativeFiles
-	if action == "read" || action == "list" {
-		g.mu.RLock()
-		defer g.mu.RUnlock()
-	} else {
-		g.mu.Lock()
-		defer g.mu.Unlock()
+	// Hold RLock for all file operations so revocation/close (which takes Lock)
+	// still drains in-flight reads and writes, while writeMu serializes mutating
+	// calls without letting long-running find/read calls convoy-block writes or
+	// letting writes starve concurrent readers.
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	if action != "read" && action != "list" {
+		g.writeMu.Lock()
+		defer g.writeMu.Unlock()
 	}
 	failure := func(category, reason string) *mcp.CallToolResult {
 		return nativeFileResult(nativeFileOutput{Error: &nativeFileError{category, reason}})
@@ -253,6 +256,9 @@ func (d *Daemon) registerNativeFileTools(s *mcp.Server, class CallerClass) {
 	}
 	mcp.AddTool(s, tool("read", toolDescRead, true), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeReadInput) (*mcp.CallToolResult, any, error) {
 		return d.nativeFileCall(ctx, class, "read", in.Path, func(files *projectops.NativeFiles) (nativeFileOutput, error) {
+			if in.Limit > projectops.MaxReadBytes {
+				in.Limit = projectops.MaxReadBytes
+			}
 			out, err := d.readNativeFile(ctx, files, in)
 			return nativeFileOutput{Read: &out}, err
 		}), nil, nil
@@ -274,6 +280,8 @@ func (d *Daemon) registerNativeFileTools(s *mcp.Server, class CallerClass) {
 			limit := in.Limit
 			if limit == 0 {
 				limit = 500
+			} else if limit > 1000 {
+				limit = 1000
 			}
 			out, err := files.List(ctx, in.Path, 0, limit)
 			sort.Slice(out.Entries, func(i, j int) bool {
@@ -289,13 +297,21 @@ func (d *Daemon) registerNativeFileTools(s *mcp.Server, class CallerClass) {
 	})
 	mcp.AddTool(s, tool("find", toolDescFind, true), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeFindInput) (*mcp.CallToolResult, any, error) {
 		return d.nativeFileCallAs(ctx, class, "find", "list", in.Path, func(files *projectops.NativeFiles) (nativeFileOutput, error) {
-			out, err := files.Find(ctx, in.Path, in.Pattern, in.Limit)
+			limit := in.Limit
+			if limit > 10000 {
+				limit = 10000
+			}
+			out, err := files.Find(ctx, in.Path, in.Pattern, limit)
 			return nativeFileOutput{Find: &out}, err
 		}), nil, nil
 	})
 	mcp.AddTool(s, tool("grep", toolDescGrep, true), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeGrepInput) (*mcp.CallToolResult, any, error) {
 		return d.nativeFileCallAs(ctx, class, "grep", "read", in.Path, func(files *projectops.NativeFiles) (nativeFileOutput, error) {
-			out, err := files.Grep(ctx, in.Path, in.Pattern, in.Glob, in.IgnoreCase, in.Literal, in.Context, in.Limit)
+			limit := in.Limit
+			if limit > 10000 {
+				limit = 10000
+			}
+			out, err := files.Grep(ctx, in.Path, in.Pattern, in.Glob, in.IgnoreCase, in.Literal, in.Context, limit)
 			return nativeFileOutput{Grep: &out}, err
 		}), nil, nil
 	})

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/edynasty/codebridge/internal/projectops"
 	"github.com/edynasty/codebridge/internal/runtime"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -701,5 +702,210 @@ func TestBatchSearchGlobAndFuzzyGitignoreFallbackAndCap(t *testing.T) {
 	}
 	if !strings.Contains(out.Sections[2].Output, "bench/evidence/LOCKING_REVIEW.md") {
 		t.Fatalf("expected gitignored fuzzy fallback match, got %+v", out.Sections[2])
+	}
+}
+
+func TestBatchSearchSingleFileAndGitDiffAndGrepAlternation(t *testing.T) {
+	_, _, session, root := setupFastToolsTestEnv(t, true, false)
+	runGit := func(args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+
+	targetDir := filepath.Join(root, "pkg", "auth")
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	targetFile := filepath.Join(targetDir, "token_checker.go")
+	if err := os.WriteFile(targetFile, []byte("package auth\nfunc CheckToken() bool { return true }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit("init")
+	runGit("add", "pkg/auth/token_checker.go")
+	runGit("commit", "-m", "initial auth commit")
+
+	// Modify committed file so git diff produces non-empty output (regression test
+	// for broken `-c diff.external=` causing external diff failure).
+	if err := os.WriteFile(targetFile, []byte("package auth\nfunc CheckToken() bool { return false }\n// needleMarker\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "batch_search",
+		Arguments: map[string]any{
+			"cwd": root,
+			"queries": []map[string]any{
+				{"type": "text", "path": "pkg/auth/token_checker.go", "pattern": "needleMarker"},
+				{"type": "regex", "path": targetFile, "pattern": `return\s+false`},
+				{"type": "text", "path": "pkg/auth/token_checker.go", "pattern": "return", "output_mode": "count"},
+				{"type": "git", "pattern": "diff"},
+				{"type": "git", "pattern": "log -E --oneline --grep=initial|other"},
+				{"type": "git", "pattern": "log -E --oneline --grep=(initial|other)"},
+				{"type": "git", "pattern": "status | cat"},
+				{"type": "git", "pattern": "log --grep | cat"},
+				{"type": "git", "pattern": "log --grep=$(id)"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("batch_search: %v", err)
+	}
+	out := decodeStructured[batchSearchOutput](t, res)
+	if len(out.Sections) != 9 {
+		t.Fatalf("expected 9 sections, got %d", len(out.Sections))
+	}
+	if out.Sections[0].Error != "" || !strings.Contains(out.Sections[0].Output, "needleMarker") {
+		t.Fatalf("single-file relative text search failed: %+v", out.Sections[0])
+	}
+	if out.Sections[1].Error != "" || !strings.Contains(out.Sections[1].Output, "return false") {
+		t.Fatalf("single-file absolute regex search failed: %+v", out.Sections[1])
+	}
+	if out.Sections[2].Error != "" || !strings.Contains(out.Sections[2].Output, "token_checker.go:1") {
+		t.Fatalf("single-file count search failed: %+v", out.Sections[2])
+	}
+	if out.Sections[3].Error != "" || !strings.Contains(out.Sections[3].Output, "+// needleMarker") {
+		t.Fatalf("git diff failed on modified file: %+v", out.Sections[3])
+	}
+	if out.Sections[4].Error != "" || !strings.Contains(out.Sections[4].Output, "initial auth commit") {
+		t.Fatalf("git log --grep=A|B failed: %+v", out.Sections[4])
+	}
+	if out.Sections[5].Error != "" || !strings.Contains(out.Sections[5].Output, "initial auth commit") {
+		t.Fatalf("git log -E --grep=(A|B) failed: %+v", out.Sections[5])
+	}
+	for _, idx := range []int{6, 7, 8} {
+		if !strings.Contains(out.Sections[idx].Error, "permission_denied") {
+			t.Fatalf("expected unsafe git query %d (%q) to be rejected, got %+v", idx, out.Sections[idx].Pattern, out.Sections[idx])
+		}
+	}
+
+	// Also exercise the pure-Go single-file fallback directly.
+	files := projectops.NewNativeFiles()
+	pureOut, count, _, err := runPureGoSingleFileSearch(ctx, files, targetFile, true, "needleMarker", true, 0, "content", 10, 4096)
+	if err != nil || count != 1 || !strings.Contains(pureOut, "token_checker.go:3:// needleMarker") {
+		t.Fatalf("pure-Go single-file content fallback failed: out=%q count=%d err=%v", pureOut, count, err)
+	}
+	pureCount, count2, _, err := runPureGoSingleFileSearch(ctx, files, targetFile, false, `return\s+false`, false, 0, "count", 10, 4096)
+	if err != nil || count2 != 1 || pureCount != "token_checker.go:1" {
+		t.Fatalf("pure-Go single-file count fallback failed: out=%q count=%d err=%v", pureCount, count2, err)
+	}
+}
+
+func TestRemoteShellWallClockCapKillsRunChecksAndBash(t *testing.T) {
+	prevCap := remoteShellMaxWallClock
+	remoteShellMaxWallClock = 450 * time.Millisecond
+	t.Cleanup(func() { remoteShellMaxWallClock = prevCap })
+
+	d, _, session, root := setupFastToolsTestEnv(t, true, true)
+	ctx := context.Background()
+
+	// 1. Remote run_checks with a long timeout_sec must stop at remoteShellMaxWallClock,
+	// preserving completed check output and marking timed-out checks explicitly.
+	start := time.Now()
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "run_checks",
+		Arguments: map[string]any{
+			"cwd":         root,
+			"concurrency": 2,
+			"commands": []map[string]any{
+				{"name": "quick-pass", "command": "echo fast_ok", "timeout_sec": 30},
+				{"name": "too-slow", "command": "sleep 30", "timeout_sec": 400},
+			},
+		},
+	})
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("run_checks transport error: %v", err)
+	}
+	if elapsed > 4*time.Second {
+		t.Fatalf("remote run_checks ignored wall-clock cap; elapsed=%v", elapsed)
+	}
+	checksOut := decodeStructured[runChecksOutput](t, res)
+	if !res.IsError || checksOut.Passed != 1 || checksOut.Failed != 1 || len(checksOut.Results) != 2 {
+		t.Fatalf("unexpected run_checks outcome: isErr=%v out=%+v", res.IsError, checksOut)
+	}
+	if !checksOut.Results[0].Passed || !strings.Contains(checksOut.Results[0].Output, "fast_ok") {
+		t.Fatalf("expected quick-pass to succeed: %+v", checksOut.Results[0])
+	}
+	if !checksOut.Results[1].TimedOut || checksOut.Results[1].Error != "remote_deadline_exceeded" {
+		t.Fatalf("expected too-slow to hit remote_deadline_exceeded: %+v", checksOut.Results[1])
+	}
+
+	// 2. Remote bash with a long timeout must also be capped at remoteShellMaxWallClock.
+	startBash := time.Now()
+	bashRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "bash",
+		Arguments: map[string]any{
+			"cwd":     root,
+			"command": "sleep 30",
+			"timeout": 400,
+		},
+	})
+	elapsedBash := time.Since(startBash)
+	if err != nil {
+		t.Fatalf("bash transport error: %v", err)
+	}
+	if elapsedBash > 4*time.Second {
+		t.Fatalf("remote bash ignored wall-clock cap; elapsed=%v", elapsedBash)
+	}
+	bashOut := decodeStructured[nativeBashOutput](t, bashRes)
+	if !bashRes.IsError || !bashOut.TimedOut || bashOut.Error != "command_timed_out" || !strings.Contains(bashOut.Output, "remote wall-clock limit") {
+		t.Fatalf("unexpected remote bash cap result: %+v", bashOut)
+	}
+
+	// 3. Local MCP callers are NOT restricted by remoteShellMaxWallClock.
+	if _, err := d.createNativeShellTrust(nativeShellTrustGrantInput{
+		CallerClass: CallerLocalMCP,
+		ConfirmFull: true,
+	}); err != nil {
+		t.Fatalf("grant local shell: %v", err)
+	}
+	localOut := d.executeNativeBash(ctx, CallerLocalMCP, nativeBashInput{
+		Command: "sleep 0.65 && echo local_ok",
+		Cwd:     root,
+		Timeout: 5,
+	})
+	if localOut.Error != "" || localOut.TimedOut || !strings.Contains(localOut.Output, "local_ok") {
+		t.Fatalf("local shell must not be cut off by remoteShellMaxWallClock: %+v", localOut)
+	}
+}
+
+func TestNativeMCPToolsClampExcessLimits(t *testing.T) {
+	_, _, session, root := setupFastToolsTestEnv(t, true, false)
+	sample := filepath.Join(root, "sample.txt")
+	if err := os.WriteFile(sample, []byte("hello clamp world\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	lsRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "ls",
+		Arguments: map[string]any{"path": root, "limit": 5000},
+	})
+	if err != nil || lsRes.IsError {
+		t.Fatalf("ls with limit > 1000 should clamp and succeed: err=%v res=%+v", err, lsRes)
+	}
+	readRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "read",
+		Arguments: map[string]any{"path": sample, "limit": projectops.MaxReadBytes * 4},
+	})
+	if err != nil || readRes.IsError {
+		t.Fatalf("read with limit > MaxReadBytes should clamp and succeed: err=%v res=%+v", err, readRes)
+	}
+	badLS, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "ls",
+		Arguments: map[string]any{"path": root, "limit": -1},
+	})
+	if err != nil || !badLS.IsError {
+		t.Fatalf("ls with negative limit must still fail: err=%v res=%+v", err, badLS)
 	}
 }

@@ -346,8 +346,8 @@ func TestComputerBrokerLocalE2EFlow(t *testing.T) {
 		t.Fatalf("type must be exposed: %+v", cerr)
 	}
 	_, _, cerr = d.actComputer(context.Background(), CallerLocalMCP, cmpID, frame.FrameID, []hostipc.ComputerAction{{Kind: "teleport"}}, false)
-	if cerr == nil || cerr.Category != "unsupported" || cerr.Reason != "unsupported_action_kind" {
-		t.Fatalf("unknown kind must be refused: %+v", cerr)
+	if cerr == nil || cerr.Category != "unsupported" || cerr.Reason != "unsupported_action_kind" || !strings.Contains(cerr.Detail, "supported kinds:") || !strings.Contains(cerr.Detail, "keypress") {
+		t.Fatalf("unknown kind must be refused with supported kinds hint: %+v", cerr)
 	}
 
 	// stop: durable terminal

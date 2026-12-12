@@ -2,9 +2,11 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -88,7 +90,16 @@ func (d *Daemon) callRunChecks(ctx context.Context, class CallerClass, in runChe
 		resolvedCwds[i] = cwd
 	}
 
-	batchCtx, cancelBatch := context.WithCancel(ctx)
+	var batchCtx context.Context
+	var cancelBatch context.CancelFunc
+	var remoteDeadline time.Time
+	remoteBudget := remoteShellMaxWallClock
+	if class == CallerRemoteAI && remoteBudget > 0 {
+		remoteDeadline = time.Now().Add(remoteBudget)
+		batchCtx, cancelBatch = context.WithDeadline(ctx, remoteDeadline)
+	} else {
+		batchCtx, cancelBatch = context.WithCancel(ctx)
+	}
 	defer cancelBatch()
 
 	results := make([]runCheckResult, len(in.Commands))
@@ -103,6 +114,11 @@ func (d *Daemon) callRunChecks(ctx context.Context, class CallerClass, in runChe
 			case sem <- struct{}{}:
 				defer func() { <-sem }()
 			case <-batchCtx.Done():
+				isRemoteDeadline := !remoteDeadline.IsZero() && errors.Is(batchCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
+				errCode := "command_cancelled"
+				if isRemoteDeadline {
+					errCode = "remote_deadline_exceeded"
+				}
 				results[idx] = runCheckResult{
 					Index:     idx + 1,
 					Name:      checkDisplayName(sp, idx),
@@ -110,8 +126,9 @@ func (d *Daemon) callRunChecks(ctx context.Context, class CallerClass, in runChe
 					Cwd:       d.redactFast(cwd),
 					Passed:    false,
 					ExitCode:  -1,
-					Cancelled: true,
-					Error:     "command_cancelled",
+					TimedOut:  isRemoteDeadline,
+					Cancelled: !isRemoteDeadline,
+					Error:     errCode,
 				}
 				return
 			}
@@ -120,11 +137,37 @@ func (d *Daemon) callRunChecks(ctx context.Context, class CallerClass, in runChe
 			if timeout <= 0 {
 				timeout = 120
 			}
+			clampedByRemoteDeadline := false
+			if !remoteDeadline.IsZero() {
+				rem := time.Until(remoteDeadline)
+				if rem < time.Millisecond {
+					results[idx] = runCheckResult{
+						Index:    idx + 1,
+						Name:     checkDisplayName(sp, idx),
+						Command:  d.redactFast(sp.Command),
+						Cwd:      d.redactFast(cwd),
+						Passed:   false,
+						ExitCode: -1,
+						TimedOut: true,
+						Error:    "remote_deadline_exceeded",
+					}
+					return
+				}
+				if timeout > rem.Seconds() {
+					timeout = rem.Seconds()
+					clampedByRemoteDeadline = true
+				}
+			}
 			bashOut := d.executeNativeBash(batchCtx, class, nativeBashInput{
 				Command: sp.Command,
 				Cwd:     cwd,
 				Timeout: timeout,
 			})
+			if !remoteDeadline.IsZero() && ctx.Err() == nil && ((errors.Is(batchCtx.Err(), context.DeadlineExceeded) && (bashOut.Cancelled || bashOut.TimedOut)) || (clampedByRemoteDeadline && bashOut.TimedOut)) {
+				bashOut.TimedOut = true
+				bashOut.Cancelled = false
+				bashOut.Error = "remote_deadline_exceeded"
+			}
 			passed := bashOut.Error == "" && bashOut.ExitCode == 0
 			if !passed && in.FailFast {
 				cancelBatch()

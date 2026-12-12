@@ -65,7 +65,8 @@ func (a *runtimeStoreAdapter) AuditNativeFile(ctx context.Context, ev NativeFile
 }
 
 type nativeFileGate struct {
-	mu         sync.RWMutex
+	mu         sync.RWMutex // RLock for all in-flight file ops; Lock only for grant mutation, revocation, and close.
+	writeMu    sync.Mutex   // Serializes mutating file ops (write/edit/apply_edits) without blocking concurrent readers.
 	auditMu    sync.Mutex
 	generation uint64
 	closed     bool
