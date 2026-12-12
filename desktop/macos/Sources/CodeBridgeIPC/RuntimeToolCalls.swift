@@ -380,6 +380,8 @@ public struct RuntimeToolCallsPage: Codable, Equatable, Sendable {
     public var stats: RuntimeToolCallStats
     public var has_more: Bool
     public var next_cursor: Int
+    public var latest_id: Int
+    public var unchanged: Bool
 
     public init(
         runtime_view_version: Int = 1,
@@ -387,7 +389,9 @@ public struct RuntimeToolCallsPage: Codable, Equatable, Sendable {
         calls: [RuntimeToolCallSummary],
         stats: RuntimeToolCallStats = RuntimeToolCallStats(),
         has_more: Bool = false,
-        next_cursor: Int = 0
+        next_cursor: Int = 0,
+        latest_id: Int? = nil,
+        unchanged: Bool = false
     ) {
         self.runtime_view_version = runtime_view_version
         self.server_time = server_time
@@ -395,6 +399,24 @@ public struct RuntimeToolCallsPage: Codable, Equatable, Sendable {
         self.stats = stats
         self.has_more = has_more
         self.next_cursor = next_cursor
+        self.latest_id = latest_id ?? calls.first?.id ?? 0
+        self.unchanged = unchanged
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case runtime_view_version, server_time, calls, stats, has_more, next_cursor, latest_id, unchanged
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        runtime_view_version = try c.decode(Int.self, forKey: .runtime_view_version)
+        server_time = try c.decode(String.self, forKey: .server_time)
+        calls = try c.decodeIfPresent([RuntimeToolCallSummary].self, forKey: .calls) ?? []
+        stats = try c.decodeIfPresent(RuntimeToolCallStats.self, forKey: .stats) ?? RuntimeToolCallStats()
+        has_more = try c.decodeIfPresent(Bool.self, forKey: .has_more) ?? false
+        next_cursor = try c.decodeIfPresent(Int.self, forKey: .next_cursor) ?? 0
+        latest_id = try c.decodeIfPresent(Int.self, forKey: .latest_id) ?? calls.first?.id ?? 0
+        unchanged = try c.decodeIfPresent(Bool.self, forKey: .unchanged) ?? false
     }
 
     public func validate() throws {
@@ -441,24 +463,54 @@ public struct RuntimeToolCallsFilter: Equatable, Sendable {
     public var status: String?
     public var callerClass: String?
     public var query: String?
+    public var skipStats: Bool
+    public var ifChangedAfterID: Int?
 
-    public init(toolName: String? = nil, status: String? = nil, callerClass: String? = nil, query: String? = nil) {
+    public init(
+        toolName: String? = nil,
+        status: String? = nil,
+        callerClass: String? = nil,
+        query: String? = nil,
+        skipStats: Bool = false,
+        ifChangedAfterID: Int? = nil
+    ) {
         self.toolName = toolName
         self.status = status
         self.callerClass = callerClass
         self.query = query
+        self.skipStats = skipStats
+        self.ifChangedAfterID = ifChangedAfterID
     }
 }
 
 public extension RuntimeReadClient {
     func toolCalls(filter: RuntimeToolCallsFilter = RuntimeToolCallsFilter(), beforeID: Int? = nil, limit: Int = 50) throws -> RuntimeToolCallsPage {
-        var args: [String: JSONValue] = ["limit": .int(limit)]
-        if let toolName = filter.toolName, !toolName.isEmpty { args["tool_name"] = .string(toolName) }
-        if let status = filter.status, !status.isEmpty { args["status"] = .string(status) }
-        if let caller = filter.callerClass, !caller.isEmpty { args["caller_class"] = .string(caller) }
-        if let query = filter.query, !query.isEmpty { args["query"] = .string(query) }
-        if let beforeID, beforeID > 0 { args["before_id"] = .int(beforeID) }
-        let page: RuntimeToolCallsPage = try readToolCommand("tool_calls_list", args: args)
+        var baseArgs: [String: JSONValue] = ["limit": .int(limit)]
+        if let toolName = filter.toolName, !toolName.isEmpty { baseArgs["tool_name"] = .string(toolName) }
+        if let status = filter.status, !status.isEmpty { baseArgs["status"] = .string(status) }
+        if let caller = filter.callerClass, !caller.isEmpty { baseArgs["caller_class"] = .string(caller) }
+        if let query = filter.query, !query.isEmpty { baseArgs["query"] = .string(query) }
+        if let beforeID, beforeID > 0 { baseArgs["before_id"] = .int(beforeID) }
+
+        var args = baseArgs
+        var hasOptionalHints = false
+        if filter.skipStats {
+            args["skip_stats"] = .bool(true)
+            hasOptionalHints = true
+        }
+        if let afterID = filter.ifChangedAfterID, afterID > 0 {
+            args["if_changed_after_id"] = .int(afterID)
+            hasOptionalHints = true
+        }
+
+        let page: RuntimeToolCallsPage
+        do {
+            page = try readToolCommand("tool_calls_list", args: args)
+        } catch {
+            // Backward compatibility: older codebridged daemons reject unknown fields.
+            guard hasOptionalHints else { throw error }
+            page = try readToolCommand("tool_calls_list", args: baseArgs)
+        }
         try page.validate()
         return page
     }

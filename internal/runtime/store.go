@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -51,6 +52,7 @@ type Store struct {
 
 	lifecycleMu         sync.RWMutex
 	sessionCloseHandler func([]string) error
+	toolCallInserts     atomic.Int64
 }
 
 // Open opens, creating or migrating as needed, the runtime store at path. An
@@ -91,11 +93,12 @@ func openStore(path string, migs []migration) (*Store, error) {
 	return store, nil
 }
 
-// Close releases the database handle.
+// Close checkpoints WAL best-effort and releases the database handle.
 func (s *Store) Close() error {
 	if s == nil || s.db == nil {
 		return nil
 	}
+	_, _ = s.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
 	return s.db.Close()
 }
 
@@ -216,6 +219,7 @@ func dsn(path string) string {
 		"busy_timeout(5000)",
 		"foreign_keys(1)",
 		"journal_mode(WAL)",
+		"journal_size_limit(8388608)",
 		"synchronous(FULL)",
 	} {
 		q.Add("_pragma", pragma)

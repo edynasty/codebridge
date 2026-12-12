@@ -25,6 +25,14 @@ func (a *runtimeStoreAdapter) RuntimeToolCalls(ctx context.Context, in runtime.T
 func (a *runtimeStoreAdapter) RuntimeToolCallDetail(ctx context.Context, in runtime.ToolCallDetailArgs, redact func(string) string) (runtime.ToolCallDetailView, error) {
 	return a.store.GetToolCall(ctx, in.CallID, redact)
 }
+type runtimeMaintenanceStore interface {
+	MaintainRuntimeStore(context.Context) (runtime.MaintenanceReport, error)
+}
+
 func (a *runtimeStoreAdapter) RecordMCPToolCall(ctx context.Context, rec runtime.ToolCallRecord) (string, error) {
 	return a.store.RecordToolCall(ctx, rec)
+}
+
+func (a *runtimeStoreAdapter) MaintainRuntimeStore(ctx context.Context) (runtime.MaintenanceReport, error) {
+	return a.store.Maintain(ctx)
 }

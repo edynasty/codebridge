@@ -50,8 +50,10 @@ type Daemon struct {
 	mcpLn   net.Listener
 	// completion tailing owns no replay cursor for consumers. Cancellation and
 	// joining precede Store.Close; closing Host IPC unblocks outbound hints.
-	completionCancel context.CancelFunc
-	completionDone   chan struct{}
+	completionCancel  context.CancelFunc
+	completionDone    chan struct{}
+	maintenanceCancel context.CancelFunc
+	maintenanceDone   chan struct{}
 
 	// nativeFiles evaluates durable owner grants on every operation. No grant
 	// is reconstructed from caller_class or cached across revocation.
@@ -314,6 +316,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.shutdown(context.Background())
 		return err
 	}
+	d.startStoreMaintenance(ctx)
 	go func() {
 		if err := hostSrv.Serve(hostLn); err != nil {
 			d.reportErr(fmt.Errorf("host ipc: %w", err))
@@ -397,6 +400,9 @@ func (d *Daemon) shutdown(parent context.Context) {
 		if d.completionCancel != nil {
 			d.completionCancel()
 		}
+		if d.maintenanceCancel != nil {
+			d.maintenanceCancel()
+		}
 		if d.hostSrv != nil {
 			_ = d.hostSrv.Close()
 		}
@@ -405,6 +411,9 @@ func (d *Daemon) shutdown(parent context.Context) {
 		}
 		if d.completionDone != nil {
 			<-d.completionDone
+		}
+		if d.maintenanceDone != nil {
+			<-d.maintenanceDone
 		}
 		if d.cfg.Store != nil {
 			if err := d.cfg.Store.Close(); err != nil {

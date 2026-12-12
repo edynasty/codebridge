@@ -20,9 +20,10 @@ import (
 )
 
 const (
-	nativeShellMaxOutput  = 1 << 20
-	nativeShellMaxCommand = 1 << 20
-	nativeShellMaxTimeout = 24 * time.Hour
+	nativeShellMaxOutput      = 1 << 20
+	nativeShellMinOutputBytes = 1024
+	nativeShellMaxCommand     = 1 << 20
+	nativeShellMaxTimeout     = 24 * time.Hour
 )
 
 // remoteShellMaxWallClock bounds remote MCP shell calls (bash, run_checks, and
@@ -31,10 +32,16 @@ const (
 // Package-level var so unit tests can exercise it with a short duration.
 var remoteShellMaxWallClock = 105 * time.Second
 
+// remoteShellDefaultOutputBytes softly folds oversized remote MCP bash outputs
+// (head+tail) unless the caller explicitly requests a larger max_output_bytes.
+// Package-level var so unit tests can exercise it without huge fixtures.
+var remoteShellDefaultOutputBytes = 32 * 1024
+
 type nativeBashInput struct {
-	Command string  `json:"command"`
-	Cwd     string  `json:"cwd"`
-	Timeout float64 `json:"timeout,omitempty"`
+	Command        string  `json:"command"`
+	Cwd            string  `json:"cwd"`
+	Timeout        float64 `json:"timeout,omitempty"`
+	MaxOutputBytes int     `json:"max_output_bytes,omitempty"`
 }
 
 type nativeBashOutput struct {
@@ -455,7 +462,29 @@ func (d *Daemon) executeNativeBash(ctx context.Context, class CallerClass, in na
 }
 
 func (d *Daemon) callNativeBash(ctx context.Context, class CallerClass, in nativeBashInput) *mcp.CallToolResult {
-	return nativeBashResult(d.executeNativeBash(ctx, class, in))
+	if in.MaxOutputBytes < 0 {
+		return nativeBashResult(nativeBashOutput{ExitCode: -1, Error: "invalid_max_output_bytes"})
+	}
+	out := d.executeNativeBash(ctx, class, in)
+	budget := 0
+	if in.MaxOutputBytes > 0 {
+		budget = in.MaxOutputBytes
+		if budget < nativeShellMinOutputBytes {
+			budget = nativeShellMinOutputBytes
+		}
+		if budget > nativeShellMaxOutput {
+			budget = nativeShellMaxOutput
+		}
+	} else if class == CallerRemoteAI && remoteShellDefaultOutputBytes > 0 {
+		budget = remoteShellDefaultOutputBytes
+	}
+	if budget > 0 && len(out.Output) > budget {
+		if folded, wasFolded := foldCompactOutput(out.Output, budget); wasFolded {
+			out.Output = folded
+			out.Truncated = true
+		}
+	}
+	return nativeBashResult(out)
 }
 
 const toolDescBash = `Fallback for necessary non-interactive macOS host commands not covered by native tools.

@@ -91,12 +91,14 @@ type ToolCallRecord struct {
 
 // ToolCallsListArgs filters and paginates persisted MCP tool-call records.
 type ToolCallsListArgs struct {
-	ToolName    string `json:"tool_name,omitempty"`
-	Status      string `json:"status,omitempty"`
-	CallerClass string `json:"caller_class,omitempty"`
-	Query       string `json:"query,omitempty"`
-	BeforeID    int64  `json:"before_id,omitempty"`
-	Limit       int    `json:"limit,omitempty"`
+	ToolName         string `json:"tool_name,omitempty"`
+	Status           string `json:"status,omitempty"`
+	CallerClass      string `json:"caller_class,omitempty"`
+	Query            string `json:"query,omitempty"`
+	BeforeID         int64  `json:"before_id,omitempty"`
+	Limit            int    `json:"limit,omitempty"`
+	SkipStats        bool   `json:"skip_stats,omitempty"`
+	IfChangedAfterID int64  `json:"if_changed_after_id,omitempty"`
 }
 
 // ToolCallDetailArgs requests one persisted MCP tool call by call_id.
@@ -187,6 +189,8 @@ type ToolCallsListDetail struct {
 	Stats              ToolCallStats     `json:"stats"`
 	HasMore            bool              `json:"has_more"`
 	NextCursor         int64             `json:"next_cursor"`
+	LatestID           int64             `json:"latest_id,omitempty"`
+	Unchanged          bool              `json:"unchanged,omitempty"`
 }
 
 // ToolCallDetailView is the Host IPC payload for tool_call_detail.
@@ -316,7 +320,7 @@ func (s *Store) RecordToolCall(ctx context.Context, rec ToolCallRecord) (string,
 	}
 
 	err := s.UpdateContext(ctx, func(tx *Tx) error {
-		_, err := tx.tx.ExecContext(ctx, `
+		res, err := tx.tx.ExecContext(ctx, `
 			INSERT INTO mcp_tool_calls (
 				call_id, at_ms, caller_class, client_name, tool_name, target_summary,
 				args_json, args_truncated, result_summary, result_truncated,
@@ -331,15 +335,18 @@ func (s *Store) RecordToolCall(ctx context.Context, rec ToolCallRecord) (string,
 		if err != nil {
 			return fmt.Errorf("runtime: insert mcp_tool_call: %w", err)
 		}
-		_, err = tx.tx.ExecContext(ctx, `
-			DELETE FROM mcp_tool_calls
-			WHERE id <= (
-				SELECT id FROM mcp_tool_calls
-				ORDER BY id DESC
-				LIMIT 1 OFFSET ?
-			)`, MaxRetainedToolCalls)
-		if err != nil {
-			return fmt.Errorf("runtime: prune mcp_tool_calls: %w", err)
+		lastID, _ := res.LastInsertId()
+		if lastID > MaxRetainedToolCalls && s.toolCallInserts.Add(1)%50 == 1 {
+			_, err = tx.tx.ExecContext(ctx, `
+				DELETE FROM mcp_tool_calls
+				WHERE id <= (
+					SELECT id FROM mcp_tool_calls
+					ORDER BY id DESC
+					LIMIT 1 OFFSET ?
+				)`, MaxRetainedToolCalls)
+			if err != nil {
+				return fmt.Errorf("runtime: prune mcp_tool_calls: %w", err)
+			}
 		}
 		return nil
 	})
@@ -362,7 +369,7 @@ func (s *Store) ListToolCalls(ctx context.Context, in ToolCallsListArgs, redact 
 	if err != nil {
 		return out, err
 	}
-	if in.BeforeID < 0 || len(in.ToolName) > maxToolCallNameBytes || len(in.Query) > 512 {
+	if in.BeforeID < 0 || in.IfChangedAfterID < 0 || len(in.ToolName) > maxToolCallNameBytes || len(in.Query) > 512 {
 		return out, ErrInspectorCursor
 	}
 	if in.Status != "" && !validToolCallStatus(ToolCallStatus(in.Status)) {
@@ -378,136 +385,149 @@ func (s *Store) ListToolCalls(ctx context.Context, in ToolCallsListArgs, redact 
 	}
 	defer tx.Rollback()
 
-	// Aggregate stats across the ledger (for header KPI cards, telemetry chart & tool filter picker).
-	var avgFloat sql.NullFloat64
-	if err := tx.QueryRowContext(ctx, `
-		SELECT
-			COUNT(*),
-			COALESCE(SUM(CASE WHEN status = 'ok' THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN status = 'approval_required' THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN status = 'denied' THEN 1 ELSE 0 END), 0),
-			AVG(duration_ms),
-			COALESCE(SUM(args_bytes), 0),
-			COALESCE(SUM(result_bytes), 0),
-			COALESCE(SUM(est_args_tokens), 0),
-			COALESCE(SUM(est_result_tokens), 0),
-			COALESCE(MAX(est_args_tokens + est_result_tokens), 0),
-			COALESCE(SUM(CASE WHEN result_truncated = 1 THEN 1 ELSE 0 END), 0)
-		FROM mcp_tool_calls`,
-	).Scan(
-		&out.Stats.TotalCount,
-		&out.Stats.OKCount,
-		&out.Stats.ErrorCount,
-		&out.Stats.ApprovalCount,
-		&out.Stats.DeniedCount,
-		&avgFloat,
-		&out.Stats.TotalArgsBytes,
-		&out.Stats.TotalResultBytes,
-		&out.Stats.TotalArgsTokens,
-		&out.Stats.TotalResultTokens,
-		&out.Stats.PeakCallTokens,
-		&out.Stats.TruncatedResultCount,
-	); err != nil {
-		return out, fmt.Errorf("runtime: tool_calls stats: %w", err)
+	// Fast primary-key head check so live polling skips all aggregates and row scans when idle.
+	var latestID int64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) FROM mcp_tool_calls`).Scan(&latestID); err != nil {
+		return out, fmt.Errorf("runtime: tool_calls latest id: %w", err)
 	}
-	if avgFloat.Valid {
-		out.Stats.AvgDurationMS = int64(avgFloat.Float64 + 0.5)
-	}
-	out.Stats.TotalTokens = out.Stats.TotalArgsTokens + out.Stats.TotalResultTokens
-	if out.Stats.TotalCount > 0 {
-		out.Stats.AvgTokensPerCall = (out.Stats.TotalTokens + out.Stats.TotalCount/2) / out.Stats.TotalCount
+	out.LatestID = latestID
+	if in.IfChangedAfterID > 0 && latestID == in.IfChangedAfterID {
+		out.Unchanged = true
+		return out, nil
 	}
 
-	breakdownRows, err := tx.QueryContext(ctx, `
-		SELECT
-			tool_name,
-			COUNT(*),
-			COALESCE(SUM(est_args_tokens), 0),
-			COALESCE(SUM(est_result_tokens), 0),
-			COALESCE(AVG(duration_ms), 0),
-			COALESCE(SUM(CASE WHEN status != 'ok' THEN 1 ELSE 0 END), 0)
-		FROM mcp_tool_calls
-		GROUP BY tool_name
-		ORDER BY (COALESCE(SUM(est_args_tokens), 0) + COALESCE(SUM(est_result_tokens), 0)) DESC, COUNT(*) DESC
-		LIMIT 10`)
-	if err != nil {
-		return out, fmt.Errorf("runtime: tool_calls breakdown: %w", err)
-	}
-	for breakdownRows.Next() {
-		var item ToolTokenBreakdown
-		var avgDur float64
-		if err := breakdownRows.Scan(
-			&item.ToolName, &item.CallCount, &item.ArgsTokens, &item.ResultTokens, &avgDur, &item.ErrorCount,
+	if !in.SkipStats {
+		// Aggregate stats across the ledger (for header KPI cards, telemetry chart & tool filter picker).
+		var avgFloat sql.NullFloat64
+		if err := tx.QueryRowContext(ctx, `
+			SELECT
+				COUNT(*),
+				COALESCE(SUM(CASE WHEN status = 'ok' THEN 1 ELSE 0 END), 0),
+				COALESCE(SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END), 0),
+				COALESCE(SUM(CASE WHEN status = 'approval_required' THEN 1 ELSE 0 END), 0),
+				COALESCE(SUM(CASE WHEN status = 'denied' THEN 1 ELSE 0 END), 0),
+				AVG(duration_ms),
+				COALESCE(SUM(args_bytes), 0),
+				COALESCE(SUM(result_bytes), 0),
+				COALESCE(SUM(est_args_tokens), 0),
+				COALESCE(SUM(est_result_tokens), 0),
+				COALESCE(MAX(est_args_tokens + est_result_tokens), 0),
+				COALESCE(SUM(CASE WHEN result_truncated = 1 THEN 1 ELSE 0 END), 0)
+			FROM mcp_tool_calls`,
+		).Scan(
+			&out.Stats.TotalCount,
+			&out.Stats.OKCount,
+			&out.Stats.ErrorCount,
+			&out.Stats.ApprovalCount,
+			&out.Stats.DeniedCount,
+			&avgFloat,
+			&out.Stats.TotalArgsBytes,
+			&out.Stats.TotalResultBytes,
+			&out.Stats.TotalArgsTokens,
+			&out.Stats.TotalResultTokens,
+			&out.Stats.PeakCallTokens,
+			&out.Stats.TruncatedResultCount,
 		); err != nil {
+			return out, fmt.Errorf("runtime: tool_calls stats: %w", err)
+		}
+		if avgFloat.Valid {
+			out.Stats.AvgDurationMS = int64(avgFloat.Float64 + 0.5)
+		}
+		out.Stats.TotalTokens = out.Stats.TotalArgsTokens + out.Stats.TotalResultTokens
+		if out.Stats.TotalCount > 0 {
+			out.Stats.AvgTokensPerCall = (out.Stats.TotalTokens + out.Stats.TotalCount/2) / out.Stats.TotalCount
+		}
+
+		breakdownRows, err := tx.QueryContext(ctx, `
+			SELECT
+				tool_name,
+				COUNT(*),
+				COALESCE(SUM(est_args_tokens), 0),
+				COALESCE(SUM(est_result_tokens), 0),
+				COALESCE(AVG(duration_ms), 0),
+				COALESCE(SUM(CASE WHEN status != 'ok' THEN 1 ELSE 0 END), 0)
+			FROM mcp_tool_calls
+			GROUP BY tool_name
+			ORDER BY (COALESCE(SUM(est_args_tokens), 0) + COALESCE(SUM(est_result_tokens), 0)) DESC, COUNT(*) DESC
+			LIMIT 10`)
+		if err != nil {
+			return out, fmt.Errorf("runtime: tool_calls breakdown: %w", err)
+		}
+		for breakdownRows.Next() {
+			var item ToolTokenBreakdown
+			var avgDur float64
+			if err := breakdownRows.Scan(
+				&item.ToolName, &item.CallCount, &item.ArgsTokens, &item.ResultTokens, &avgDur, &item.ErrorCount,
+			); err != nil {
+				breakdownRows.Close()
+				return out, err
+			}
+			item.ToolName = inspectorText(item.ToolName, maxToolCallNameBytes, redact)
+			item.TotalTokens = item.ArgsTokens + item.ResultTokens
+			item.AvgDurationMS = int64(avgDur + 0.5)
+			out.Stats.ToolBreakdown = append(out.Stats.ToolBreakdown, item)
+		}
+		if err := breakdownRows.Err(); err != nil {
 			breakdownRows.Close()
 			return out, err
 		}
-		item.ToolName = inspectorText(item.ToolName, maxToolCallNameBytes, redact)
-		item.TotalTokens = item.ArgsTokens + item.ResultTokens
-		item.AvgDurationMS = int64(avgDur + 0.5)
-		out.Stats.ToolBreakdown = append(out.Stats.ToolBreakdown, item)
-	}
-	if err := breakdownRows.Err(); err != nil {
 		breakdownRows.Close()
-		return out, err
-	}
-	breakdownRows.Close()
 
-	recentRows, err := tx.QueryContext(ctx, `
-		SELECT call_id, tool_name, at_ms, est_args_tokens, est_result_tokens, duration_ms, status
-		FROM mcp_tool_calls
-		ORDER BY id DESC
-		LIMIT 20`)
-	if err != nil {
-		return out, fmt.Errorf("runtime: tool_calls recent series: %w", err)
-	}
-	var recentRev []ToolCallTrendPoint
-	for recentRows.Next() {
-		var pt ToolCallTrendPoint
-		var atMS int64
-		if err := recentRows.Scan(
-			&pt.CallID, &pt.ToolName, &atMS, &pt.ArgsTokens, &pt.ResultTokens, &pt.DurationMS, &pt.Status,
-		); err != nil {
+		recentRows, err := tx.QueryContext(ctx, `
+			SELECT call_id, tool_name, at_ms, est_args_tokens, est_result_tokens, duration_ms, status
+			FROM mcp_tool_calls
+			ORDER BY id DESC
+			LIMIT 20`)
+		if err != nil {
+			return out, fmt.Errorf("runtime: tool_calls recent series: %w", err)
+		}
+		var recentRev []ToolCallTrendPoint
+		for recentRows.Next() {
+			var pt ToolCallTrendPoint
+			var atMS int64
+			if err := recentRows.Scan(
+				&pt.CallID, &pt.ToolName, &atMS, &pt.ArgsTokens, &pt.ResultTokens, &pt.DurationMS, &pt.Status,
+			); err != nil {
+				recentRows.Close()
+				return out, err
+			}
+			pt.ToolName = inspectorText(pt.ToolName, maxToolCallNameBytes, redact)
+			pt.At = timeFromMS(atMS).UTC()
+			pt.TotalTokens = pt.ArgsTokens + pt.ResultTokens
+			recentRev = append(recentRev, pt)
+		}
+		if err := recentRows.Err(); err != nil {
 			recentRows.Close()
 			return out, err
 		}
-		pt.ToolName = inspectorText(pt.ToolName, maxToolCallNameBytes, redact)
-		pt.At = timeFromMS(atMS).UTC()
-		pt.TotalTokens = pt.ArgsTokens + pt.ResultTokens
-		recentRev = append(recentRev, pt)
-	}
-	if err := recentRows.Err(); err != nil {
 		recentRows.Close()
-		return out, err
-	}
-	recentRows.Close()
-	if len(recentRev) > 0 {
-		out.Stats.LastCallTokens = recentRev[0].TotalTokens
-		series := make([]ToolCallTrendPoint, len(recentRev))
-		for i := range recentRev {
-			series[i] = recentRev[len(recentRev)-1-i]
+		if len(recentRev) > 0 {
+			out.Stats.LastCallTokens = recentRev[0].TotalTokens
+			series := make([]ToolCallTrendPoint, len(recentRev))
+			for i := range recentRev {
+				series[i] = recentRev[len(recentRev)-1-i]
+			}
+			out.Stats.RecentSeries = series
 		}
-		out.Stats.RecentSeries = series
-	}
 
-	toolRows, err := tx.QueryContext(ctx, `SELECT DISTINCT tool_name FROM mcp_tool_calls ORDER BY tool_name ASC LIMIT 200`)
-	if err != nil {
-		return out, fmt.Errorf("runtime: distinct tools: %w", err)
-	}
-	for toolRows.Next() {
-		var name string
-		if err := toolRows.Scan(&name); err != nil {
+		toolRows, err := tx.QueryContext(ctx, `SELECT DISTINCT tool_name FROM mcp_tool_calls ORDER BY tool_name ASC LIMIT 200`)
+		if err != nil {
+			return out, fmt.Errorf("runtime: distinct tools: %w", err)
+		}
+		for toolRows.Next() {
+			var name string
+			if err := toolRows.Scan(&name); err != nil {
+				toolRows.Close()
+				return out, err
+			}
+			out.Stats.DistinctTools = append(out.Stats.DistinctTools, inspectorText(name, maxToolCallNameBytes, redact))
+		}
+		if err := toolRows.Err(); err != nil {
 			toolRows.Close()
 			return out, err
 		}
-		out.Stats.DistinctTools = append(out.Stats.DistinctTools, inspectorText(name, maxToolCallNameBytes, redact))
-	}
-	if err := toolRows.Err(); err != nil {
 		toolRows.Close()
-		return out, err
 	}
-	toolRows.Close()
 
 	// Build filtered list query with keyset pagination on id DESC.
 	var clauses []string

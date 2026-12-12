@@ -943,6 +943,8 @@ var allowedReadOnlyGitSubcommands = map[string]bool{
 	"stash":     true,
 	"shortlog":  true,
 	"describe":  true,
+	"config":    true,
+	"remote":    true,
 }
 
 func tokenizeGitArgs(raw string) ([]string, error) {
@@ -1032,7 +1034,7 @@ func isGitRegexOrFormatValueToken(prevArgs []string, cur string, hasToken bool, 
 	}
 	if len(prevArgs) > 0 {
 		switch prevArgs[len(prevArgs)-1] {
-		case "--grep", "--author", "--committer", "--format", "--pretty", "-G", "-S":
+		case "--grep", "--author", "--committer", "--format", "--pretty", "-G", "-S", "--get-regexp":
 			// Reject standalone '|' right after a flag (e.g. "log --grep | cat"),
 			// while allowing regex patterns like "log --grep foo|bar" or "(foo|bar)".
 			return hasToken || ch == '('
@@ -1105,9 +1107,92 @@ func validateReadOnlyGitArgs(raw string) ([]string, error) {
 		if len(rest) == 0 || (rest[0] != "list" && rest[0] != "show") {
 			return nil, errors.New("git stash in batch_search only allows 'stash list' or 'stash show'")
 		}
+	case "config":
+		if err := validateReadOnlyGitConfig(rest); err != nil {
+			return nil, err
+		}
+	case "remote":
+		if err := validateReadOnlyGitRemote(rest); err != nil {
+			return nil, err
+		}
 	}
 
 	return append([]string{sub}, rest...), nil
+}
+
+func validateReadOnlyGitConfig(rest []string) error {
+	if len(rest) == 0 {
+		return errors.New("git config in batch_search requires a read-only flag (--get, --get-all, --get-regexp, or --list)")
+	}
+	queryMode := ""
+	positional := 0
+	for i := 0; i < len(rest); i++ {
+		arg := rest[i]
+		switch arg {
+		case "--get", "--get-all", "--get-regexp", "--list", "-l":
+			if queryMode != "" {
+				return errors.New("git config in batch_search accepts only one read-only query flag")
+			}
+			queryMode = arg
+		case "--local", "--show-origin", "--show-scope", "--name-only", "--null", "-z",
+			"--bool", "--int", "--bool-or-int", "--path", "--fixed-value", "--includes", "--no-includes":
+			// Safe read-only modifiers scoped to the repository.
+		case "--default":
+			if i+1 >= len(rest) {
+				return errors.New("git config --default requires a value")
+			}
+			i++
+		default:
+			if strings.HasPrefix(arg, "--default=") {
+				continue
+			}
+			if strings.HasPrefix(arg, "-") {
+				return fmt.Errorf("git config flag %q is not allowed in read-only repo-scoped batch_search", arg)
+			}
+			positional++
+		}
+	}
+	if queryMode == "" {
+		return errors.New("git config in batch_search requires a read-only flag (--get, --get-all, --get-regexp, or --list)")
+	}
+	switch queryMode {
+	case "--list", "-l":
+		if positional != 0 {
+			return errors.New("git config --list does not accept positional arguments")
+		}
+	case "--get", "--get-all", "--get-regexp":
+		if positional < 1 || positional > 2 {
+			return fmt.Errorf("git config %s requires 1 or 2 query arguments", queryMode)
+		}
+	}
+	return nil
+}
+
+func validateReadOnlyGitRemote(rest []string) error {
+	if len(rest) == 0 {
+		return nil
+	}
+	if len(rest) == 1 && (rest[0] == "-v" || rest[0] == "--verbose") {
+		return nil
+	}
+	if rest[0] == "get-url" {
+		names := 0
+		for _, arg := range rest[1:] {
+			switch arg {
+			case "--push", "--all":
+			default:
+				if strings.HasPrefix(arg, "-") {
+					return fmt.Errorf("git remote get-url flag %q is not allowed", arg)
+				}
+				names++
+			}
+		}
+		if names != 1 {
+			return errors.New("git remote get-url requires exactly one remote name")
+		}
+		return nil
+	}
+	return errors.New("git remote in batch_search only allows 'remote', 'remote -v', or 'remote get-url <name>'")
 }
 
 func runFastReadOnlyGit(ctx context.Context, root, pattern string, maxBytes int) (string, bool, error) {
@@ -1141,6 +1226,21 @@ func runFastReadOnlyGit(ctx context.Context, root, pattern string, maxBytes int)
 		} else {
 			hardened = append(hardened, validated...)
 		}
+	case "config":
+		// Enforce --local so repo-scoped git config never reads outside granted roots.
+		hasLocal := false
+		for _, arg := range validated[1:] {
+			if arg == "--local" {
+				hasLocal = true
+				break
+			}
+		}
+		if hasLocal {
+			hardened = append(hardened, validated...)
+		} else {
+			hardened = append(hardened, "config", "--local")
+			hardened = append(hardened, validated[1:]...)
+		}
 	default:
 		hardened = append(hardened, validated...)
 	}
@@ -1161,6 +1261,11 @@ func runFastReadOnlyGit(ctx context.Context, root, pattern string, maxBytes int)
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return "", false, errors.New("timeout: git query timed out")
+		}
+		// git config --get/--get-regexp exits 1 with empty stderr when no key matches.
+		var exitErr *exec.ExitError
+		if validated[0] == "config" && errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && strings.TrimSpace(stderr.String()) == "" {
+			return "", false, nil
 		}
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" {

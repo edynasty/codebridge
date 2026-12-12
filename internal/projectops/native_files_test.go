@@ -401,3 +401,72 @@ func TestNativeFilesFinalSymlinkReplacementNeverFollowed(t *testing.T) {
 	}
 	nativeAssertNoTemps(t, filepath.Dir(name))
 }
+
+func TestScopedNativeFilesEnsureParentDirSafety(t *testing.T) {
+	base := t.TempDir()
+	allowed := filepath.Join(base, "allowed")
+	outside := filepath.Join(base, "outside")
+	if err := os.MkdirAll(allowed, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	realAllowed, err := filepath.EvalSymlinks(allowed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewScopedNativeFiles(func(canonical string) bool {
+		return canonical == realAllowed || strings.HasPrefix(canonical, realAllowed+string(filepath.Separator))
+	})
+
+	// 1. Creates nested missing directories inside approved root.
+	nested := filepath.Join(allowed, "docs", "reviews", "2026", "audit.json")
+	if err := s.ValidateCreateTarget(nested); err != nil {
+		t.Fatalf("ValidateCreateTarget nested: %v", err)
+	}
+	created, err := s.EnsureParentDir(context.Background(), nested)
+	if err != nil {
+		t.Fatalf("EnsureParentDir nested: %v", err)
+	}
+	if len(created) != 3 {
+		t.Fatalf("expected 3 created dirs, got %v", created)
+	}
+	if _, err := s.Write(context.Background(), nested, `{"ok":true}`, ""); err != nil {
+		t.Fatalf("Write after EnsureParentDir: %v", err)
+	}
+
+	// 2. Rejects symlink pointing outside approved root.
+	escapeLink := filepath.Join(allowed, "escape")
+	if err := os.Symlink(outside, escapeLink); err != nil {
+		t.Fatal(err)
+	}
+	escapeTarget := filepath.Join(escapeLink, "sub", "evil.txt")
+	if err := s.ValidateCreateTarget(escapeTarget); !errors.Is(err, ErrPermission) {
+		t.Fatalf("expected ErrPermission on symlink escape, got %v", err)
+	}
+	if _, err := s.EnsureParentDir(context.Background(), escapeTarget); !errors.Is(err, ErrPermission) {
+		t.Fatalf("EnsureParentDir symlink escape = %v, want ErrPermission", err)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "sub")); !os.IsNotExist(err) {
+		t.Fatalf("directory created outside root via symlink: %v", err)
+	}
+
+	// 3. Rejects dangling symlink ancestor.
+	dangling := filepath.Join(allowed, "dangling")
+	if err := os.Symlink(filepath.Join(outside, "missing"), dangling); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ValidateCreateTarget(filepath.Join(dangling, "sub", "x.txt")); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("expected ErrUnavailable on dangling ancestor, got %v", err)
+	}
+
+	// 4. Rejects regular file used as parent directory.
+	regFile := filepath.Join(allowed, "plain.txt")
+	if err := os.WriteFile(regFile, []byte("hi"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ValidateCreateTarget(filepath.Join(regFile, "child", "x.txt")); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput when ancestor is regular file, got %v", err)
+	}
+}

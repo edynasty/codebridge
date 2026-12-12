@@ -148,7 +148,16 @@ func (d *Daemon) callApplyEdits(ctx context.Context, class CallerClass, in apply
 						continue
 					}
 					orig, digest, existed = existing, dgst, true
-				} else if !errors.Is(err, os.ErrNotExist) {
+				} else if errors.Is(err, os.ErrNotExist) {
+					// Validate authorization and ancestor path integrity during preflight
+					// (missing parent dirs inside approved roots will be created on commit).
+					if verr := writeFiles.ValidateCreateTarget(resolved); verr != nil {
+						nfe := nativeFileFailure(verr)
+						outcomes[i] = applyFileEditOutcome{Path: d.redactFast(resolved), Action: "failed", Error: nfe.Category + ": " + nfe.Reason}
+						failedCount++
+						continue
+					}
+				} else {
 					nfe := nativeFileFailure(err)
 					outcomes[i] = applyFileEditOutcome{Path: d.redactFast(resolved), Action: "failed", Error: nfe.Category + ": " + nfe.Reason}
 					failedCount++
@@ -234,19 +243,31 @@ func (d *Daemon) callApplyEdits(ctx context.Context, class CallerClass, in apply
 
 		// Commit phase.
 		type committedRecord struct {
-			plan   plannedFileWrite
-			digest string
+			plan        plannedFileWrite
+			digest      string
+			createdDirs []string
 		}
 		committed := make([]committedRecord, 0, len(planned))
 		lastDigest := ""
 
-		for _, p := range planned {
+		for idx, p := range planned {
 			scoped := editFiles
 			if p.action == "write" {
 				scoped = writeFiles
 			}
-			mut, err := scoped.Write(ctx, p.resolvedPath, p.updated, p.origDigest)
+			var createdDirs []string
+			var err error
+			if p.action == "write" && !p.existed {
+				createdDirs, err = writeFiles.EnsureParentDir(ctx, p.resolvedPath)
+			}
+			var mut projectops.NativeMutation
+			if err == nil {
+				mut, err = scoped.Write(ctx, p.resolvedPath, p.updated, p.origDigest)
+			}
 			if err != nil {
+				for k := len(createdDirs) - 1; k >= 0; k-- {
+					_ = os.Remove(createdDirs[k])
+				}
 				nfe := nativeFileFailure(err)
 				outcomes[p.index] = applyFileEditOutcome{
 					Path:   d.redactFast(p.resolvedPath),
@@ -266,11 +287,21 @@ func (d *Daemon) callApplyEdits(ctx context.Context, class CallerClass, in apply
 							_, _ = rb.Write(ctx, prev.plan.resolvedPath, prev.plan.original, prev.digest)
 						} else {
 							_ = os.Remove(prev.plan.resolvedPath)
+							for k := len(prev.createdDirs) - 1; k >= 0; k-- {
+								_ = os.Remove(prev.createdDirs[k])
+							}
 						}
 						outcomes[prev.plan.index] = applyFileEditOutcome{
 							Path:   d.redactFast(prev.plan.resolvedPath),
 							Action: "skipped",
 							Error:  "rolled_back_due_to_atomic_failure",
+						}
+					}
+					for _, rem := range planned[idx+1:] {
+						outcomes[rem.index] = applyFileEditOutcome{
+							Path:   d.redactFast(rem.resolvedPath),
+							Action: "skipped",
+							Error:  "skipped_due_to_prior_commit_failure",
 						}
 					}
 					appliedCount = 0
@@ -279,7 +310,7 @@ func (d *Daemon) callApplyEdits(ctx context.Context, class CallerClass, in apply
 				}
 				continue
 			}
-			committed = append(committed, committedRecord{plan: p, digest: mut.Digest})
+			committed = append(committed, committedRecord{plan: p, digest: mut.Digest, createdDirs: createdDirs})
 			lastDigest = mut.Digest
 			if verifyCwd == "" {
 				verifyCwd = filepath.Dir(p.resolvedPath)

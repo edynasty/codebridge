@@ -322,3 +322,73 @@ func TestMigrateV12ToV13BackfillsToolCallTokens(t *testing.T) {
 		t.Fatalf("migrated stats mismatch: %+v (want %d)", page.Stats, wantTotal)
 	}
 }
+
+func TestListToolCallsUnchangedAndSkipStats(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "runtime.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer store.Close()
+
+	ctx := context.Background()
+	base := time.Date(2026, 12, 12, 14, 0, 0, 0, time.UTC)
+	for i := 0; i < 3; i++ {
+		if _, err := store.RecordToolCall(ctx, ToolCallRecord{
+			At:            base.Add(time.Duration(i) * time.Second),
+			CallerClass:   string(CallerRemoteAI),
+			ToolName:      "read_batch",
+			ArgsJSON:      `{"items":[{"path":"a.go"}]}`,
+			ResultSummary: "1: package a",
+			Status:        ToolCallOK,
+			DurationMS:    10,
+		}); err != nil {
+			t.Fatalf("RecordToolCall %d: %v", i, err)
+		}
+	}
+
+	first, err := store.ListToolCalls(ctx, ToolCallsListArgs{Limit: 2}, nil)
+	if err != nil {
+		t.Fatalf("first ListToolCalls: %v", err)
+	}
+	if first.LatestID != 3 || first.Unchanged || first.Stats.TotalCount != 3 || len(first.Calls) != 2 {
+		t.Fatalf("unexpected first page: %+v", first)
+	}
+
+	// Polling with matching IfChangedAfterID returns unchanged without rows or stats.
+	idle, err := store.ListToolCalls(ctx, ToolCallsListArgs{Limit: 2, IfChangedAfterID: first.LatestID}, nil)
+	if err != nil {
+		t.Fatalf("idle ListToolCalls: %v", err)
+	}
+	if !idle.Unchanged || idle.LatestID != 3 || len(idle.Calls) != 0 || idle.Stats.TotalCount != 0 {
+		t.Fatalf("expected unchanged empty response, got %+v", idle)
+	}
+
+	// Pagination with SkipStats skips aggregate queries while returning the next slice.
+	page2, err := store.ListToolCalls(ctx, ToolCallsListArgs{Limit: 2, BeforeID: first.NextCursor, SkipStats: true}, nil)
+	if err != nil {
+		t.Fatalf("page2 SkipStats: %v", err)
+	}
+	if page2.Unchanged || len(page2.Calls) != 1 || page2.Stats.TotalCount != 0 || len(page2.Stats.ToolBreakdown) != 0 {
+		t.Fatalf("unexpected SkipStats page2: %+v", page2)
+	}
+
+	// New call advances LatestID so polling with stale IfChangedAfterID returns full fresh page.
+	if _, err := store.RecordToolCall(ctx, ToolCallRecord{
+		At:            base.Add(10 * time.Second),
+		CallerClass:   string(CallerRemoteAI),
+		ToolName:      "bash",
+		ArgsJSON:      `{"command":"echo ok"}`,
+		ResultSummary: "ok",
+		Status:        ToolCallOK,
+		DurationMS:    5,
+	}); err != nil {
+		t.Fatalf("RecordToolCall 4: %v", err)
+	}
+	fresh, err := store.ListToolCalls(ctx, ToolCallsListArgs{Limit: 2, IfChangedAfterID: first.LatestID}, nil)
+	if err != nil {
+		t.Fatalf("fresh ListToolCalls: %v", err)
+	}
+	if fresh.Unchanged || fresh.LatestID != 4 || fresh.Stats.TotalCount != 4 || len(fresh.Calls) != 2 || fresh.Calls[0].ToolName != "bash" {
+		t.Fatalf("expected fresh page after new call, got %+v", fresh)
+	}
+}

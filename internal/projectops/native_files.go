@@ -79,11 +79,150 @@ func nativeError(err error) error {
 		return nil
 	case errors.Is(err, fs.ErrNotExist):
 		return fs.ErrNotExist
+	case errors.Is(err, unix.ENOTDIR):
+		return ErrInvalidInput
 	case errors.Is(err, fs.ErrPermission), errors.Is(err, unix.EROFS):
 		return ErrPermission
 	default:
 		return ErrUnavailable
 	}
+}
+
+func (s *NativeFiles) resolveCreateTarget(name string) (string, []string, string, error) {
+	if !filepath.IsAbs(name) || strings.ContainsRune(name, 0) || !utf8.ValidString(name) {
+		return "", nil, "", ErrInvalidInput
+	}
+	clean := filepath.Clean(name)
+	if clean == string(filepath.Separator) {
+		return "", nil, "", ErrInvalidInput
+	}
+	if info, lerr := os.Lstat(clean); lerr == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			if _, serr := filepath.EvalSymlinks(clean); serr != nil {
+				return "", nil, "", ErrUnavailable
+			}
+		}
+	} else if !errors.Is(lerr, fs.ErrNotExist) {
+		return "", nil, "", nativeError(lerr)
+	}
+
+	parentDir := filepath.Dir(clean)
+	var reversed []string
+	cur := parentDir
+	for {
+		_, lerr := os.Lstat(cur)
+		if lerr == nil {
+			break
+		}
+		if !errors.Is(lerr, fs.ErrNotExist) {
+			return "", nil, "", nativeError(lerr)
+		}
+		next := filepath.Dir(cur)
+		if next == cur {
+			return "", nil, "", ErrUnavailable
+		}
+		seg := filepath.Base(cur)
+		if seg == "" || seg == "." || seg == ".." {
+			return "", nil, "", ErrInvalidInput
+		}
+		reversed = append(reversed, seg)
+		cur = next
+	}
+
+	realAncestor, err := filepath.EvalSymlinks(cur)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", nil, "", ErrUnavailable
+		}
+		return "", nil, "", nativeError(err)
+	}
+	st, err := os.Stat(realAncestor)
+	if err != nil {
+		return "", nil, "", nativeError(err)
+	}
+	if !st.IsDir() {
+		return "", nil, "", ErrInvalidInput
+	}
+
+	missing := make([]string, len(reversed))
+	for i := range reversed {
+		missing[i] = reversed[len(reversed)-1-i]
+	}
+
+	walk := realAncestor
+	for _, seg := range missing {
+		walk = filepath.Join(walk, seg)
+		if !s.authorized(walk) {
+			return "", nil, "", ErrPermission
+		}
+	}
+	canonicalTarget := filepath.Join(walk, filepath.Base(clean))
+	if !s.authorized(canonicalTarget) {
+		return "", nil, "", ErrPermission
+	}
+	return realAncestor, missing, canonicalTarget, nil
+}
+
+// ValidateCreateTarget checks that creating a new file at name (including any
+// missing ancestor directories) stays strictly inside the authorized canonical
+// roots without traversing dangling symlinks or non-directory ancestors.
+func (s *NativeFiles) ValidateCreateTarget(name string) error {
+	_, _, _, err := s.resolveCreateTarget(name)
+	return err
+}
+
+// EnsureParentDir safely creates missing parent directories for name inside
+// authorized roots using O_NOFOLLOW directory descriptors and unix.Mkdirat.
+// It returns the canonical paths of directories actually created (top-down).
+func (s *NativeFiles) EnsureParentDir(ctx context.Context, name string) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	realAncestor, missing, _, err := s.resolveCreateTarget(name)
+	if err != nil || len(missing) == 0 {
+		return nil, err
+	}
+	current, err := nativeOpenDir(realAncestor)
+	if err != nil {
+		return nil, err
+	}
+	var created []string
+	walk := realAncestor
+	cleanupCreated := func() {
+		for i := len(created) - 1; i >= 0; i-- {
+			_ = os.Remove(created[i])
+		}
+	}
+	for _, part := range missing {
+		if err := ctx.Err(); err != nil {
+			current.Close()
+			cleanupCreated()
+			return nil, err
+		}
+		walk = filepath.Join(walk, part)
+		next, openErr := unix.Openat(int(current.Fd()), part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if errors.Is(openErr, unix.ENOENT) {
+			mkErr := unix.Mkdirat(int(current.Fd()), part, 0o755)
+			if mkErr == nil {
+				created = append(created, walk)
+				next, openErr = unix.Openat(int(current.Fd()), part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+			} else if errors.Is(mkErr, unix.EEXIST) {
+				next, openErr = unix.Openat(int(current.Fd()), part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+			} else {
+				openErr = mkErr
+			}
+		}
+		current.Close()
+		if openErr != nil {
+			cleanupCreated()
+			return nil, nativeError(openErr)
+		}
+		current = os.NewFile(uintptr(next), "native directory")
+	}
+	current.Close()
+	return created, nil
 }
 
 func nativePath(name string, allowMissing bool) (string, error) {

@@ -216,12 +216,16 @@ final class RecordsViewModel: ObservableObject {
     private let fetchRuns: FetchRuns
     private let fetchRunInspect: FetchRunInspect
     private let worker: DispatchQueue
+    private let maxCachedDetails: Int
 
     private var callsGeneration = UUID()
     private var callDetailGeneration = UUID()
     private var runsGeneration = UUID()
     private var runDetailGeneration = UUID()
     private var autoRefreshTimer: Timer?
+    private var lastObservedLatestID: Int = 0
+    private var lastLoadedFilter: RuntimeToolCallsFilter?
+    private var detailCacheOrder: [String] = []
 
     var openBrowseGrantsHandler: (() -> Void)?
     var openClassicInspectorHandler: (() -> Void)?
@@ -231,7 +235,8 @@ final class RecordsViewModel: ObservableObject {
         fetchToolCallDetail: FetchToolCallDetail? = nil,
         fetchRuns: FetchRuns? = nil,
         fetchRunInspect: FetchRunInspect? = nil,
-        worker: DispatchQueue = DispatchQueue(label: "com.codebridge.records.ui", qos: .userInitiated, attributes: .concurrent)
+        worker: DispatchQueue = DispatchQueue(label: "com.codebridge.records.ui", qos: .userInitiated, attributes: .concurrent),
+        maxCachedDetails: Int = 100
     ) {
         self.fetchToolCalls = fetchToolCalls ?? { filter, beforeID in
             try RuntimeReadClient().toolCalls(filter: filter, beforeID: beforeID, limit: 100)
@@ -246,6 +251,7 @@ final class RecordsViewModel: ObservableObject {
             try RuntimeReadClient().inspect(runID: runID, after: afterSeq, limit: 50)
         }
         self.worker = worker
+        self.maxCachedDetails = max(1, maxCachedDetails)
     }
 
     deinit {
@@ -312,9 +318,13 @@ final class RecordsViewModel: ObservableObject {
         autoRefreshTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { [weak self] _ in
             guard let self else { return }
             if self.activeTab == .toolCalls {
-                self.refreshToolCalls(preserveSelection: true)
+                if !self.callsLoading {
+                    self.refreshToolCalls(preserveSelection: true, onlyIfChanged: true)
+                }
             } else {
-                self.refreshRuns(preserveSelection: true)
+                if !self.runsLoading {
+                    self.refreshRuns(preserveSelection: true)
+                }
             }
         }
     }
@@ -342,13 +352,49 @@ final class RecordsViewModel: ObservableObject {
         }
     }
 
-    func refreshToolCalls(preserveSelection: Bool = true) {
-        loadToolCalls(append: false, preserveSelection: preserveSelection)
+    func refreshToolCalls(preserveSelection: Bool = true, onlyIfChanged: Bool = false) {
+        loadToolCalls(append: false, preserveSelection: preserveSelection, onlyIfChanged: onlyIfChanged)
     }
 
     func loadMoreToolCalls() {
         guard callsHasMore, callsNextCursor > 0, !callsLoading else { return }
-        loadToolCalls(append: true, preserveSelection: true)
+        loadToolCalls(append: true, preserveSelection: true, onlyIfChanged: false)
+    }
+
+    private func touchDetailCache(_ callID: String) {
+        if let idx = detailCacheOrder.firstIndex(of: callID) {
+            detailCacheOrder.remove(at: idx)
+        }
+        detailCacheOrder.append(callID)
+    }
+
+    private func storeDetailInCache(_ detail: RuntimeToolCallDetail) {
+        let id = detail.call_id
+        detailsByID[id] = detail
+        detailErrorsByID[id] = nil
+        touchDetailCache(id)
+        guard detailsByID.count > maxCachedDetails else { return }
+        var idx = 0
+        while detailsByID.count > maxCachedDetails && idx < detailCacheOrder.count {
+            let candidate = detailCacheOrder[idx]
+            if candidate == selectedCallID || expandedCallIDs.contains(candidate) {
+                idx += 1
+                continue
+            }
+            detailCacheOrder.remove(at: idx)
+            detailsByID.removeValue(forKey: candidate)
+        }
+    }
+
+    private func storeDetailError(_ callID: String, message: String) {
+        detailErrorsByID[callID] = message
+        if detailErrorsByID.count > maxCachedDetails {
+            let active = Set(calls.map(\.call_id))
+            for key in Array(detailErrorsByID.keys) where key != callID && !active.contains(key) {
+                detailErrorsByID.removeValue(forKey: key)
+                if detailErrorsByID.count <= maxCachedDetails { break }
+            }
+        }
     }
 
     func toggleCallExpanded(_ callID: String) {
@@ -364,6 +410,7 @@ final class RecordsViewModel: ObservableObject {
     func ensureDetailLoaded(_ callID: String, force: Bool = false) {
         guard !callID.isEmpty else { return }
         if !force, let cached = detailsByID[callID] {
+            touchDetailCache(callID)
             if selectedCallID == callID {
                 selectedCallDetail = cached
                 callDetailError = nil
@@ -387,8 +434,7 @@ final class RecordsViewModel: ObservableObject {
                 self.loadingDetailIDs.remove(callID)
                 switch result {
                 case .success(let response):
-                    self.detailsByID[callID] = response.call
-                    self.detailErrorsByID[callID] = nil
+                    self.storeDetailInCache(response.call)
                     if self.selectedCallID == callID {
                         self.selectedCallDetail = response.call
                         self.callDetailError = nil
@@ -396,7 +442,7 @@ final class RecordsViewModel: ObservableObject {
                     }
                 case .failure(let error):
                     let message = String(describing: error)
-                    self.detailErrorsByID[callID] = message
+                    self.storeDetailError(callID, message: message)
                     if self.selectedCallID == callID {
                         self.selectedCallDetail = nil
                         self.callDetailError = message
@@ -419,25 +465,53 @@ final class RecordsViewModel: ObservableObject {
         expandedCallIDs.removeAll()
     }
 
-    private func loadToolCalls(append: Bool, preserveSelection: Bool) {
+    private func loadToolCalls(append: Bool, preserveSelection: Bool, onlyIfChanged: Bool = false) {
         let generation = UUID()
         callsGeneration = generation
         callsLoading = true
         if !append {
             callsError = nil
         }
-        let filter = currentFilter
+        let baseFilter = currentFilter
+        var requestFilter = baseFilter
+        if append {
+            requestFilter.skipStats = true
+        } else if onlyIfChanged,
+                  lastObservedLatestID > 0,
+                  lastLoadedFilter == baseFilter,
+                  !calls.isEmpty {
+            requestFilter.ifChangedAfterID = lastObservedLatestID
+        }
         let cursor: Int? = append ? callsNextCursor : nil
         let reader = fetchToolCalls
 
         worker.async { [weak self] in
-            let result = Result { try reader(filter, cursor) }
+            let result = Result { try reader(requestFilter, cursor) }
             DispatchQueue.main.async {
                 guard let self, self.callsGeneration == generation else { return }
                 self.callsLoading = false
                 switch result {
                 case .success(let page):
-                    self.stats = page.stats
+                    if page.unchanged {
+                        self.callsServerTime = page.server_time
+                        self.callsError = nil
+                        if page.latest_id > 0 {
+                            self.lastObservedLatestID = page.latest_id
+                        }
+                        return
+                    }
+                    if !append {
+                        self.stats = page.stats
+                        self.lastLoadedFilter = baseFilter
+                        self.lastObservedLatestID = max(page.latest_id, page.calls.first?.id ?? 0)
+                    } else {
+                        if page.stats.total_count > 0 {
+                            self.stats = page.stats
+                        }
+                        if page.latest_id > self.lastObservedLatestID {
+                            self.lastObservedLatestID = page.latest_id
+                        }
+                    }
                     self.callsServerTime = page.server_time
                     self.callsHasMore = page.has_more
                     self.callsNextCursor = page.next_cursor
@@ -485,6 +559,7 @@ final class RecordsViewModel: ObservableObject {
             return
         }
         if let cached = detailsByID[callID] {
+            touchDetailCache(callID)
             selectedCallDetail = cached
             callDetailLoading = false
             return
@@ -501,8 +576,7 @@ final class RecordsViewModel: ObservableObject {
                 guard let self else { return }
                 self.loadingDetailIDs.remove(callID)
                 if case .success(let response) = result {
-                    self.detailsByID[callID] = response.call
-                    self.detailErrorsByID[callID] = nil
+                    self.storeDetailInCache(response.call)
                 }
                 guard self.callDetailGeneration == generation, self.selectedCallID == callID else { return }
                 self.callDetailLoading = false
@@ -512,7 +586,7 @@ final class RecordsViewModel: ObservableObject {
                     self.callDetailError = nil
                 case .failure(let error):
                     let message = String(describing: error)
-                    self.detailErrorsByID[callID] = message
+                    self.storeDetailError(callID, message: message)
                     self.selectedCallDetail = nil
                     self.callDetailError = message
                 }

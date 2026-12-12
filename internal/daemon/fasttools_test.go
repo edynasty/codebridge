@@ -909,3 +909,252 @@ func TestNativeMCPToolsClampExcessLimits(t *testing.T) {
 		t.Fatalf("ls with negative limit must still fail: err=%v res=%+v", err, badLS)
 	}
 }
+
+func TestApplyEditsCreatesMissingParentsAndReportsSkippedCommitFailures(t *testing.T) {
+	_, _, session, root := setupFastToolsTestEnv(t, true, false)
+	ctx := context.Background()
+
+	// 1. Creating multiple files under nested missing parent dirs succeeds in one call.
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "apply_edits",
+		Arguments: map[string]any{
+			"cwd": root,
+			"edits": []map[string]any{
+				{"path": "docs/reviews/2026/audit.json", "create": `{"status":"ok"}`},
+				{"path": "docs/reviews/2026/README.md", "create": "# Audit\n"},
+			},
+		},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("apply_edits nested create failed: err=%v res=%+v", err, res)
+	}
+	out := decodeStructured[applyEditsOutput](t, res)
+	if out.Applied != 2 || out.Failed != 0 {
+		t.Fatalf("unexpected nested create output: %+v", out)
+	}
+	if raw, err := os.ReadFile(filepath.Join(root, "docs", "reviews", "2026", "audit.json")); err != nil || string(raw) != `{"status":"ok"}` {
+		t.Fatalf("created nested file mismatch: err=%v content=%q", err, string(raw))
+	}
+
+	// 2. Dry-run preflight rejects out-of-root create paths before commit.
+	outside := filepath.Join(t.TempDir(), "nested", "blocked.txt")
+	deniedRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "apply_edits",
+		Arguments: map[string]any{
+			"cwd":     root,
+			"dry_run": true,
+			"edits": []map[string]any{
+				{"path": outside, "create": "nope"},
+			},
+		},
+	})
+	if err != nil || !deniedRes.IsError {
+		t.Fatalf("expected dry_run out-of-root create to fail, err=%v res=%+v", err, deniedRes)
+	}
+	deniedOut := decodeStructured[applyEditsOutput](t, deniedRes)
+	if len(deniedOut.Files) != 1 || !strings.Contains(deniedOut.Files[0].Error, "permission_denied") {
+		t.Fatalf("expected permission_denied in preflight, got %+v", deniedOut)
+	}
+
+	// 3. Commit-phase failure populates remaining planned items cleanly (no empty path/action).
+	roDir := filepath.Join(root, "readonly-dir")
+	if err := os.MkdirAll(roDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Make directory read-only so preflight ValidateCreateTarget passes, then commit Mkdirat/Write fails.
+	if err := os.Chmod(roDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(roDir, 0o700) })
+
+	abortRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "apply_edits",
+		Arguments: map[string]any{
+			"cwd": root,
+			"edits": []map[string]any{
+				{"path": "newsub/first.txt", "create": "first"},
+				{"path": "readonly-dir/sub/second.txt", "create": "second"},
+				{"path": "newsub/third.txt", "create": "third"},
+			},
+		},
+	})
+	if err != nil || !abortRes.IsError {
+		t.Fatalf("expected commit failure on read-only dir: err=%v res=%+v", err, abortRes)
+	}
+	abortOut := decodeStructured[applyEditsOutput](t, abortRes)
+	if abortOut.Applied != 0 || abortOut.Failed != 1 || len(abortOut.Files) != 3 {
+		t.Fatalf("unexpected commit abort output: %+v", abortOut)
+	}
+	for i, f := range abortOut.Files {
+		if f.Path == "" || f.Action == "" {
+			t.Fatalf("file[%d] has blank path or action after commit abort: %+v", i, f)
+		}
+	}
+	if abortOut.Files[0].Action != "skipped" || abortOut.Files[1].Action != "failed" || abortOut.Files[2].Action != "skipped" {
+		t.Fatalf("unexpected commit abort actions: %+v", abortOut.Files)
+	}
+	if strings.Contains(contentText(abortRes.Content), "- : FAILED") {
+		t.Fatalf("blank failure line still present in summary: %s", contentText(abortRes.Content))
+	}
+	// First file and its newly created parent dir should be rolled back.
+	if _, err := os.Stat(filepath.Join(root, "newsub", "first.txt")); !os.IsNotExist(err) {
+		t.Fatalf("first file was not rolled back: %v", err)
+	}
+}
+
+func TestReadBatchTailLinesAndNegativeStartLine(t *testing.T) {
+	_, _, session, root := setupFastToolsTestEnv(t, true, false)
+	var b strings.Builder
+	for i := 1; i <= 20; i++ {
+		fmt.Fprintf(&b, "row-%02d\n", i)
+	}
+	if err := os.WriteFile(filepath.Join(root, "log.txt"), []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "read_batch",
+		Arguments: map[string]any{
+			"cwd": root,
+			"items": []map[string]any{
+				{"path": "log.txt", "tail_lines": 3},
+				{"path": "log.txt", "start_line": -2},
+				{"path": "log.txt", "tail_lines": 3, "start_line": 1},
+			},
+		},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("read_batch tail_lines: err=%v res=%+v", err, res)
+	}
+	out := decodeStructured[readBatchOutput](t, res)
+	if len(out.Items) != 3 {
+		t.Fatalf("expected 3 items, got %d", len(out.Items))
+	}
+	if out.Items[0].Error != "" || out.Items[0].StartLine != 18 || out.Items[0].EndLine != 20 || !strings.Contains(out.Items[0].Content, "18: row-18") || !strings.Contains(out.Items[0].Content, "20: row-20") {
+		t.Fatalf("unexpected tail_lines item: %+v", out.Items[0])
+	}
+	if out.Items[1].Error != "" || out.Items[1].StartLine != 19 || out.Items[1].EndLine != 20 || !strings.Contains(out.Items[1].Content, "19: row-19") {
+		t.Fatalf("unexpected negative start_line item: %+v", out.Items[1])
+	}
+	if !strings.Contains(out.Items[2].Error, "invalid_input") {
+		t.Fatalf("expected conflicting tail_lines+start_line to fail with invalid_input, got %+v", out.Items[2])
+	}
+}
+
+func TestBatchSearchReadOnlyGitConfigAndRemote(t *testing.T) {
+	_, _, session, root := setupFastToolsTestEnv(t, true, false)
+	runGit := func(args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+	runGit("init")
+	runGit("config", "--local", "user.name", "LocalTester")
+	runGit("remote", "add", "origin", "https://example.com/repo.git")
+
+	ctx := context.Background()
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "batch_search",
+		Arguments: map[string]any{
+			"cwd": root,
+			"queries": []map[string]any{
+				{"type": "git", "pattern": "config --get user.name"},
+				{"type": "git", "pattern": `config --get-regexp '^remote\.'`},
+				{"type": "git", "pattern": "config --get nonexistent.key"},
+				{"type": "git", "pattern": "remote -v"},
+				{"type": "git", "pattern": "remote get-url origin"},
+				// Unsafe / mutating / out-of-repo queries must be rejected:
+				{"type": "git", "pattern": "config --global --list"},
+				{"type": "git", "pattern": "config -f /etc/hosts --list"},
+				{"type": "git", "pattern": "config user.name Hacker"},
+				{"type": "git", "pattern": "remote add evil https://evil.example/x.git"},
+				{"type": "git", "pattern": "remote show origin"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("batch_search git config/remote: %v", err)
+	}
+	out := decodeStructured[batchSearchOutput](t, res)
+	if len(out.Sections) != 10 {
+		t.Fatalf("expected 10 sections, got %d", len(out.Sections))
+	}
+	if out.Sections[0].Error != "" || strings.TrimSpace(out.Sections[0].Output) != "LocalTester" {
+		t.Fatalf("config --get user.name: %+v", out.Sections[0])
+	}
+	if out.Sections[1].Error != "" || !strings.Contains(out.Sections[1].Output, "remote.origin.url") {
+		t.Fatalf("config --get-regexp: %+v", out.Sections[1])
+	}
+	if out.Sections[2].Error != "" || out.Sections[2].Output != "" {
+		t.Fatalf("missing git config key should return empty output without error: %+v", out.Sections[2])
+	}
+	if out.Sections[3].Error != "" || !strings.Contains(out.Sections[3].Output, "https://example.com/repo.git") {
+		t.Fatalf("remote -v: %+v", out.Sections[3])
+	}
+	if out.Sections[4].Error != "" || strings.TrimSpace(out.Sections[4].Output) != "https://example.com/repo.git" {
+		t.Fatalf("remote get-url origin: %+v", out.Sections[4])
+	}
+	for _, idx := range []int{5, 6, 7, 8, 9} {
+		if !strings.Contains(out.Sections[idx].Error, "permission_denied") {
+			t.Fatalf("expected unsafe git query %d (%q) to fail with permission_denied, got %+v", idx, out.Sections[idx].Pattern, out.Sections[idx])
+		}
+	}
+}
+
+func TestNativeBashRemoteOutputFoldingAndMaxOutputBytes(t *testing.T) {
+	prev := remoteShellDefaultOutputBytes
+	remoteShellDefaultOutputBytes = 2048
+	t.Cleanup(func() { remoteShellDefaultOutputBytes = prev })
+
+	_, _, session, root := setupFastToolsTestEnv(t, false, true)
+	ctx := context.Background()
+
+	// 1. Default remote soft cap folds > 2048B output with head+tail marker.
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "bash",
+		Arguments: map[string]any{
+			"cwd":     root,
+			"command": `python3 -c 'for i in range(200): print(f"line-{i:03d}-" + "x"*30)'`,
+		},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("bash folded output: err=%v res=%+v", err, res)
+	}
+	out := decodeStructured[nativeBashOutput](t, res)
+	if !out.Truncated || !strings.Contains(out.Output, "... [truncated") || !strings.Contains(out.Output, "line-000-") || !strings.Contains(out.Output, "line-199-") {
+		t.Fatalf("expected head+tail folded output, got truncated=%v len=%d output=%q", out.Truncated, len(out.Output), out.Output)
+	}
+
+	// 2. Explicit max_output_bytes expands above default soft cap.
+	fullRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "bash",
+		Arguments: map[string]any{
+			"cwd":              root,
+			"command":          `python3 -c 'for i in range(200): print(f"line-{i:03d}-" + "x"*30)'`,
+			"max_output_bytes": 16384,
+		},
+	})
+	if err != nil || fullRes.IsError {
+		t.Fatalf("bash expanded max_output_bytes: err=%v res=%+v", err, fullRes)
+	}
+	fullOut := decodeStructured[nativeBashOutput](t, fullRes)
+	if fullOut.Truncated || strings.Contains(fullOut.Output, "... [truncated") || !strings.Contains(fullOut.Output, "line-100-") {
+		t.Fatalf("expected unfolded output with max_output_bytes=16384, got truncated=%v len=%d", fullOut.Truncated, len(fullOut.Output))
+	}
+
+	// 3. Negative max_output_bytes is rejected.
+	negRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "bash",
+		Arguments: map[string]any{
+			"cwd":              root,
+			"command":          "echo hi",
+			"max_output_bytes": -10,
+		},
+	})
+	if err != nil || !negRes.IsError {
+		t.Fatalf("expected negative max_output_bytes error: err=%v res=%+v", err, negRes)
+	}
+}

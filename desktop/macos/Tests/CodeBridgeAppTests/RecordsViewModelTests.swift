@@ -527,4 +527,139 @@ final class RecordsViewModelTests: XCTestCase {
         XCTAssertEqual(L10n.text("telemetry.menu.header", fallback: "", language: "en"), "MCP Payload")
         XCTAssertEqual(L10n.text("records.telemetry.button", fallback: "", language: "zh-Hans"), "Token 统计")
     }
+
+    func testLivePollingSendsIfChangedAfterIDAndSkipsUnchangedRebuild() {
+        let c1 = Self.makeSummary(id: 50, callID: "call-50", toolName: "read_batch", status: "ok", durationMS: 12)
+        let c2 = Self.makeSummary(id: 49, callID: "call-49", toolName: "apply_edits", status: "ok", durationMS: 18)
+        let stats = RuntimeToolCallStats(total_count: 2, ok_count: 2, distinct_tools: ["apply_edits", "read_batch"])
+
+        var seenFilters: [RuntimeToolCallsFilter] = []
+        let firstExp = expectation(description: "initial load")
+        let idleExp = expectation(description: "idle poll")
+        let moreExp = expectation(description: "load more")
+
+        let vm = RecordsViewModel(
+            fetchToolCalls: { filter, beforeID in
+                seenFilters.append(filter)
+                if beforeID != nil {
+                    defer { moreExp.fulfill() }
+                    return RuntimeToolCallsPage(
+                        server_time: "2026-12-12T08:00:10Z",
+                        calls: [Self.makeSummary(id: 48, callID: "call-48", toolName: "grep")],
+                        stats: RuntimeToolCallStats(),
+                        has_more: false,
+                        next_cursor: 0,
+                        latest_id: 50
+                    )
+                }
+                if filter.ifChangedAfterID == 50 {
+                    defer { idleExp.fulfill() }
+                    return RuntimeToolCallsPage(
+                        server_time: "2026-12-12T08:00:05Z",
+                        calls: [],
+                        stats: RuntimeToolCallStats(),
+                        has_more: false,
+                        next_cursor: 0,
+                        latest_id: 50,
+                        unchanged: true
+                    )
+                }
+                defer { firstExp.fulfill() }
+                return RuntimeToolCallsPage(
+                    server_time: "2026-12-12T08:00:00Z",
+                    calls: [c1, c2],
+                    stats: stats,
+                    has_more: true,
+                    next_cursor: 49,
+                    latest_id: 50
+                )
+            },
+            fetchToolCallDetail: { callID in
+                RuntimeToolCallDetailResponse(
+                    server_time: "2026-12-12T08:00:00Z",
+                    call: Self.makeDetail(from: c1)
+                )
+            },
+            worker: DispatchQueue(label: "test.records.vm.poll")
+        )
+
+        vm.refreshToolCalls(preserveSelection: false)
+        wait(for: [firstExp], timeout: 3.0)
+        let drain1 = expectation(description: "drain1")
+        DispatchQueue.main.async { drain1.fulfill() }
+        wait(for: [drain1], timeout: 2.0)
+
+        vm.refreshToolCalls(preserveSelection: true, onlyIfChanged: true)
+        wait(for: [idleExp], timeout: 3.0)
+        let drain2 = expectation(description: "drain2")
+        DispatchQueue.main.async { drain2.fulfill() }
+        wait(for: [drain2], timeout: 2.0)
+
+        XCTAssertEqual(seenFilters.count, 2)
+        XCTAssertNil(seenFilters[0].ifChangedAfterID)
+        XCTAssertEqual(seenFilters[1].ifChangedAfterID, 50)
+        XCTAssertEqual(vm.calls.map(\.call_id), ["call-50", "call-49"])
+        XCTAssertEqual(vm.stats.total_count, 2)
+        XCTAssertEqual(vm.callsServerTime, "2026-12-12T08:00:05Z")
+
+        vm.loadMoreToolCalls()
+        wait(for: [moreExp], timeout: 3.0)
+        let drain3 = expectation(description: "drain3")
+        DispatchQueue.main.async { drain3.fulfill() }
+        wait(for: [drain3], timeout: 2.0)
+
+        XCTAssertEqual(seenFilters.count, 3)
+        XCTAssertTrue(seenFilters[2].skipStats)
+        XCTAssertEqual(vm.calls.map(\.call_id), ["call-50", "call-49", "call-48"])
+        // Existing stats must be preserved when pagination skips stats.
+        XCTAssertEqual(vm.stats.total_count, 2)
+    }
+
+    func testDetailCacheEvictsOldestEntriesByLRU() {
+        let items = (1...5).map { i in
+            Self.makeSummary(id: i, callID: "call-\(i)", toolName: "read")
+        }
+        var currentExp: XCTestExpectation?
+        let vm = RecordsViewModel(
+            fetchToolCalls: { _, _ in
+                RuntimeToolCallsPage(server_time: "2026-12-12T08:00:00Z", calls: items)
+            },
+            fetchToolCallDetail: { callID in
+                let match = items.first(where: { $0.call_id == callID })!
+                defer { currentExp?.fulfill() }
+                return RuntimeToolCallDetailResponse(
+                    server_time: "2026-12-12T08:00:00Z",
+                    call: Self.makeDetail(from: match)
+                )
+            },
+            worker: DispatchQueue(label: "test.records.vm.lru"),
+            maxCachedDetails: 3
+        )
+
+        func loadAndDrain(_ id: String) {
+            let fetched = expectation(description: "fetch \(id)")
+            currentExp = fetched
+            vm.selectToolCall(id)
+            wait(for: [fetched], timeout: 3.0)
+            currentExp = nil
+            let drain = expectation(description: "drain \(id)")
+            DispatchQueue.main.async { drain.fulfill() }
+            wait(for: [drain], timeout: 2.0)
+        }
+
+        loadAndDrain("call-1")
+        loadAndDrain("call-2")
+        loadAndDrain("call-3")
+        // Touch call-1 from cache so call-2 becomes LRU.
+        vm.selectToolCall("call-1")
+        loadAndDrain("call-4")
+        loadAndDrain("call-5")
+
+        XCTAssertEqual(vm.detailsByID.count, 3)
+        XCTAssertNil(vm.detailsByID["call-2"])
+        XCTAssertNil(vm.detailsByID["call-3"])
+        XCTAssertNotNil(vm.detailsByID["call-1"])
+        XCTAssertNotNil(vm.detailsByID["call-4"])
+        XCTAssertNotNil(vm.detailsByID["call-5"])
+    }
 }

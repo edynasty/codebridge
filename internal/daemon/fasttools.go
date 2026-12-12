@@ -329,6 +329,7 @@ type readBatchItem struct {
 	Path      string `json:"path"`
 	StartLine int    `json:"start_line,omitempty"`
 	EndLine   int    `json:"end_line,omitempty"`
+	TailLines int    `json:"tail_lines,omitempty"`
 }
 
 type readBatchInput struct {
@@ -388,6 +389,19 @@ func (d *Daemon) callReadBatch(ctx context.Context, class CallerClass, in readBa
 				break
 			}
 
+			if item.TailLines < 0 {
+				errStr := "invalid_input: tail_lines must be positive"
+				results = append(results, readBatchResultItem{Path: d.redactFast(resolved), Error: errStr})
+				fmt.Fprintf(&textOut, "## %s\nERROR: %s\n\n", d.redactFast(resolved), errStr)
+				continue
+			}
+			if item.TailLines > 0 && (item.StartLine != 0 || item.EndLine != 0) {
+				errStr := "invalid_input: specify either tail_lines or start_line/end_line"
+				results = append(results, readBatchResultItem{Path: d.redactFast(resolved), Error: errStr})
+				fmt.Fprintf(&textOut, "## %s\nERROR: %s\n\n", d.redactFast(resolved), errStr)
+				continue
+			}
+
 			rawContent, _, err := d.readFullNativeFileMasked(ctx, files, resolved)
 			if err != nil {
 				fe := nativeFileFailure(err)
@@ -399,16 +413,32 @@ func (d *Daemon) callReadBatch(ctx context.Context, class CallerClass, in readBa
 
 			lines := splitLinesPreserveEmpty(rawContent)
 			totalLines := len(lines)
-			start := item.StartLine
-			if start <= 0 {
-				start = 1
+			var start, end int
+			tailCount := item.TailLines
+			if tailCount == 0 && item.StartLine < 0 && item.EndLine == 0 {
+				tailCount = -item.StartLine
 			}
-			end := item.EndLine
-			if end <= 0 {
-				if item.StartLine <= 0 && totalLines <= fastDefaultSliceLines {
-					end = totalLines
-				} else {
-					end = start + fastDefaultSliceLines - 1
+			if tailCount > 0 {
+				if tailCount > totalLines {
+					tailCount = totalLines
+				}
+				start = totalLines - tailCount + 1
+				if start < 1 {
+					start = 1
+				}
+				end = totalLines
+			} else {
+				start = item.StartLine
+				if start <= 0 {
+					start = 1
+				}
+				end = item.EndLine
+				if end <= 0 {
+					if item.StartLine <= 0 && totalLines <= fastDefaultSliceLines {
+						end = totalLines
+					} else {
+						end = start + fastDefaultSliceLines - 1
+					}
 				}
 			}
 			if end < start {
