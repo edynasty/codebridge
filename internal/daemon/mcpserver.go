@@ -127,8 +127,12 @@ Tool routing:
 - Verification:
   Prefer run_checks for independent or noisy build,
   lint, and test commands.
-  Reserve bash for necessary short commands
-  not covered by native tools.
+  Reserve bash for necessary commands not covered
+  by native tools.
+  Long-running bash commands auto-background after 30s
+  (or immediately with async=true) as bg_N; use
+  shell_wait to await completion, inspect progress,
+  or cancel.
 
 Do not use shell commands or scripts to duplicate
 supported native reads, searches, read-only Git,
@@ -138,7 +142,9 @@ The observed tunnel response limit is about 60 seconds.
 Aim for total call time below 45 seconds,
 including all command waves.
 run_checks and inline verification do not bypass
-this deadline.
+this deadline; for single slow commands, let bash
+auto-background (or pass async=true) and collect
+results with shell_wait (bounded to <=25s per wait).
 
 Never skip, weaken, or falsely pass required
 validation gates.

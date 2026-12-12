@@ -422,6 +422,7 @@
 "records.verb.write" = "Wrote";
 "records.verb.bash" = "Ran command";
 "records.verb.run_checks" = "Ran checks";
+"records.verb.shell_wait" = "Awaited shell job";
 "records.verb.health" = "Checked host";
 "records.telemetry.button" = "Stats";
 "records.telemetry.toggle_help" = "Toggle MCP token & latency telemetry";

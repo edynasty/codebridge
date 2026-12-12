@@ -73,7 +73,7 @@ enum ToolCategory: String, Sendable {
             return .search
         case "write", "edit", "apply_edits":
             return .edit
-        case "bash", "run_checks":
+        case "bash", "run_checks", "shell_wait":
             return .shell
         case _ where toolName.hasPrefix("browser_"):
             return .browser
@@ -150,6 +150,8 @@ enum ToolCategory: String, Sendable {
             return L10n.text("records.verb.bash", fallback: "Ran command")
         case "run_checks":
             return L10n.text("records.verb.run_checks", fallback: "Ran checks")
+        case "shell_wait":
+            return L10n.text("records.verb.shell_wait", fallback: "Awaited shell job")
         case "health", "ping":
             return L10n.text("records.verb.health", fallback: "Checked host")
         default:

@@ -403,6 +403,9 @@ func extractStructuredError(structured any) (category, reason string) {
 
 func summarizeToolTarget(toolName string, args map[string]any) string {
 	if len(args) == 0 {
+		if toolName == "shell_wait" {
+			return "wait (any)"
+		}
 		return ""
 	}
 	str := func(k string) string {
@@ -434,6 +437,22 @@ func summarizeToolTarget(toolName string, args map[string]any) string {
 			return fmt.Sprintf("%s  @ %s", compactOneLine(cmd, 140), cwd)
 		}
 		return compactOneLine(cmd, 180)
+	case "shell_wait":
+		act := str("action")
+		if act == "" {
+			act = "wait"
+		}
+		jid := str("job_id")
+		if jid != "" {
+			return fmt.Sprintf("%s %s", act, jid)
+		}
+		if act == "wait" {
+			if all, ok := args["wait_all"].(bool); ok && all {
+				return "wait (all)"
+			}
+			return "wait (any)"
+		}
+		return act
 	case "read_batch":
 		if items, ok := args["items"].([]any); ok {
 			var paths []string

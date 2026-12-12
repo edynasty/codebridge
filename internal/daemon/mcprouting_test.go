@@ -162,6 +162,7 @@ func TestMCPInitializeAndToolsListRoutingContract(t *testing.T) {
 		"find":          {desc: toolDescFind, required: []string{"pattern", "path"}, readOnly: true, destructive: false, openWorld: true},
 		"grep":          {desc: toolDescGrep, required: []string{"pattern", "path"}, readOnly: true, destructive: false, openWorld: true},
 		"bash":          {desc: toolDescBash, required: []string{"command", "cwd"}, readOnly: false, destructive: true, openWorld: true},
+		"shell_wait":    {desc: toolDescShellWait, required: []string{}, readOnly: false, destructive: false, openWorld: true},
 	}
 
 	for name, want := range wantTools {
@@ -257,6 +258,14 @@ func TestMCPRoutingAuthorizationBoundariesNoCrossCapabilityFallback(t *testing.T
 		})
 		if err != nil || !bashRes.IsError || !strings.Contains(contentText(bashRes.Content), "native_shell_grant_required") {
 			t.Fatalf("bash should fail closed with native_shell_grant_required: err=%v res=%+v", err, bashRes)
+		}
+
+		waitRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+			Name:      "shell_wait",
+			Arguments: map[string]any{},
+		})
+		if err != nil || !waitRes.IsError || !strings.Contains(contentText(waitRes.Content), "native_shell_grant_required") {
+			t.Fatalf("shell_wait should fail closed with native_shell_grant_required: err=%v res=%+v", err, waitRes)
 		}
 
 		checksRes, err := session.CallTool(ctx, &mcp.CallToolParams{

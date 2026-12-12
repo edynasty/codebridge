@@ -422,6 +422,7 @@
 "records.verb.write" = "写入文件";
 "records.verb.bash" = "执行命令";
 "records.verb.run_checks" = "运行检查";
+"records.verb.shell_wait" = "等待后台命令";
 "records.verb.health" = "系统检查";
 "records.telemetry.button" = "Token 统计";
 "records.telemetry.toggle_help" = "展开或收起 MCP Token 负载与耗时统计面板";

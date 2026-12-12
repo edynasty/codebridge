@@ -62,6 +62,11 @@ type Daemon struct {
 	// nativeShell owns broad, separately consented host command execution.
 	// Native Files roots never imply shell authority.
 	nativeShell *nativeShellGate
+	// shellJobs manages backgrounded bash jobs (explicit async=true or
+	// auto-backgrounded past the remote foreground threshold). Every running job
+	// registers its cancel func in nativeShell.active so revocation and daemon
+	// shutdown reap all background process groups before returning.
+	shellJobs *shellJobManager
 	// nativeComputer is separate, principal-bound desktop delegation. It does
 	// not imply or request macOS TCC permission.
 	nativeComputer *nativeComputerGate
@@ -146,6 +151,7 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 	shellAudit, _ := cfg.Store.(NativeShellAuditStore)
 	shellTrust, _ := cfg.Store.(NativeShellTrustStore)
 	d.nativeShell = newNativeShellGate(shellAudit, shellTrust)
+	d.shellJobs = newShellJobManager()
 	computerTrust, _ := cfg.Store.(NativeComputerTrustStore)
 	d.nativeComputer = &nativeComputerGate{trust: computerTrust}
 	d.preview = newPreviewBroker(d, previewICE)

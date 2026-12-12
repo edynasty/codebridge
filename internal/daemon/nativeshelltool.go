@@ -42,6 +42,7 @@ type nativeBashInput struct {
 	Cwd            string  `json:"cwd"`
 	Timeout        float64 `json:"timeout,omitempty"`
 	MaxOutputBytes int     `json:"max_output_bytes,omitempty"`
+	Async          bool    `json:"async,omitempty"`
 }
 
 type nativeBashOutput struct {
@@ -53,6 +54,9 @@ type nativeBashOutput struct {
 	Cancelled       bool    `json:"cancelled"`
 	Cwd             string  `json:"cwd,omitempty"`
 	Error           string  `json:"error,omitempty"`
+	Status          string  `json:"status,omitempty"`
+	JobID           string  `json:"job_id,omitempty"`
+	Backgrounded    bool    `json:"backgrounded,omitempty"`
 }
 
 type tailBuffer struct {
@@ -95,7 +99,8 @@ func nativeBashResult(out nativeBashOutput) *mcp.CallToolResult {
 		data = []byte(`{"output":"","truncated":false,"exit_code":-1,"wall_time_seconds":0,"timed_out":false,"cancelled":false,"error":"output_encoding_failed"}`)
 		out.Error = "output_encoding_failed"
 	}
-	return &mcp.CallToolResult{IsError: out.Error != "" || out.ExitCode != 0, StructuredContent: json.RawMessage(data), Content: []mcp.Content{&mcp.TextContent{Text: string(data)}}}
+	isErr := out.Error != "" || (!out.Backgrounded && out.ExitCode != 0)
+	return &mcp.CallToolResult{IsError: isErr, StructuredContent: json.RawMessage(data), Content: []mcp.Content{&mcp.TextContent{Text: string(data)}}}
 }
 
 func nativeShellEnvironment(shell, home, temp string, sandboxed bool) []string {
@@ -283,27 +288,39 @@ func nativeShellSandboxProfile(roots []string, scratch string, allowNetwork bool
 	return profile.String()
 }
 
-func runNativeBash(ctx context.Context, command, cwd string, timeout time.Duration, grant *NativeShellGrant) nativeBashOutput {
-	out := nativeBashOutput{ExitCode: -1, Cwd: cwd}
+type runningNativeBash struct {
+	cmd     *exec.Cmd
+	capture *tailBuffer
+	cwd     string
+	scratch string
+	started time.Time
+	timeout time.Duration
+	done    chan error
+}
+
+func startNativeBash(command, cwd string, timeout time.Duration, grant *NativeShellGrant) (*runningNativeBash, *nativeBashOutput) {
+	fail := func(reason string) (*runningNativeBash, *nativeBashOutput) {
+		out := nativeBashOutput{ExitCode: -1, Cwd: cwd, Error: reason}
+		return nil, &out
+	}
 	shell := nativeBashExecutable()
 	home, temp := os.Getenv("HOME"), os.Getenv("TMPDIR")
 	sandboxed := grant != nil && grant.Scope == "project"
+	var scratch string
 	var cmd *exec.Cmd
 	if sandboxed {
 		if !nativeShellPathAllowed(cwd, grant.Roots) {
-			out.Error = "native_shell_scope_denied"
-			return out
+			return fail("native_shell_scope_denied")
 		}
-		scratch, err := os.MkdirTemp("", "codebridge-shell-")
+		var err error
+		scratch, err = os.MkdirTemp("", "codebridge-shell-")
 		if err != nil {
-			out.Error = "sandbox_setup_failed"
-			return out
+			return fail("sandbox_setup_failed")
 		}
-		defer os.RemoveAll(scratch)
 		home, temp = filepath.Join(scratch, "home"), filepath.Join(scratch, "tmp")
 		if os.MkdirAll(home, 0o700) != nil || os.MkdirAll(temp, 0o700) != nil {
-			out.Error = "sandbox_setup_failed"
-			return out
+			_ = os.RemoveAll(scratch)
+			return fail("sandbox_setup_failed")
 		}
 		// A fixed non-interactive bash avoids user startup files and zsh's
 		// sysctl-write requirement while preserving the bash tool contract.
@@ -326,37 +343,62 @@ func runNativeBash(ctx context.Context, command, cwd string, timeout time.Durati
 	cmd.WaitDelay = 2 * time.Second
 	started := time.Now()
 	if err := cmd.Start(); err != nil {
-		out.Error = "shell_start_failed"
-		return out
+		if scratch != "" {
+			_ = os.RemoveAll(scratch)
+		}
+		return fail("shell_start_failed")
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
+	return &runningNativeBash{
+		cmd:     cmd,
+		capture: capture,
+		cwd:     cwd,
+		scratch: scratch,
+		started: started,
+		timeout: timeout,
+		done:    done,
+	}, nil
+}
+
+func (h *runningNativeBash) previewSnapshot() (string, bool) {
+	if h == nil || h.capture == nil {
+		return "", false
+	}
+	return h.capture.snapshot()
+}
+
+func (h *runningNativeBash) wait(ctx context.Context) nativeBashOutput {
+	if h.scratch != "" {
+		defer os.RemoveAll(h.scratch)
+	}
+	out := nativeBashOutput{ExitCode: -1, Cwd: h.cwd}
 	var timer <-chan time.Time
 	var timeoutTimer *time.Timer
-	if timeout > 0 {
-		timeoutTimer = time.NewTimer(timeout)
+	if h.timeout > 0 {
+		timeoutTimer = time.NewTimer(h.timeout)
 		timer = timeoutTimer.C
 		defer timeoutTimer.Stop()
 	}
 	var waitErr error
 	select {
-	case waitErr = <-done:
+	case waitErr = <-h.done:
 	case <-ctx.Done():
 		out.Cancelled = true
 		out.Error = "command_cancelled"
-		waitErr = terminateNativeProcessGroup(cmd, done)
+		waitErr = terminateNativeProcessGroup(h.cmd, h.done)
 	case <-timer:
 		out.TimedOut = true
 		out.Error = "command_timed_out"
-		waitErr = terminateNativeProcessGroup(cmd, done)
+		waitErr = terminateNativeProcessGroup(h.cmd, h.done)
 	}
-	cleanupNativeProcessGroup(cmd.Process.Pid)
-	out.WallTimeSeconds = time.Since(started).Seconds()
-	out.Output, out.Truncated = capture.snapshot()
-	if cmd.ProcessState != nil {
-		out.ExitCode = cmd.ProcessState.ExitCode()
+	cleanupNativeProcessGroup(h.cmd.Process.Pid)
+	out.WallTimeSeconds = time.Since(h.started).Seconds()
+	out.Output, out.Truncated = h.capture.snapshot()
+	if h.cmd.ProcessState != nil {
+		out.ExitCode = h.cmd.ProcessState.ExitCode()
 		if out.ExitCode < 0 {
-			if status, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+			if status, ok := h.cmd.ProcessState.Sys().(syscall.WaitStatus); ok && status.Signaled() {
 				out.ExitCode = 128 + int(status.Signal())
 			}
 		}
@@ -372,35 +414,48 @@ func runNativeBash(ctx context.Context, command, cwd string, timeout time.Durati
 	return out
 }
 
+func runNativeBash(ctx context.Context, command, cwd string, timeout time.Duration, grant *NativeShellGrant) nativeBashOutput {
+	h, failOut := startNativeBash(command, cwd, timeout, grant)
+	if failOut != nil {
+		return *failOut
+	}
+	return h.wait(ctx)
+}
+
 func (d *Daemon) beginNativeShellCall(ctx context.Context, class CallerClass, cwd, command string) (uint64, context.Context, *NativeShellGrant, string) {
+	id, runCtx, _, grant, _, reason := d.beginNativeShellCallWithParent(ctx, ctx, class, cwd, command)
+	return id, runCtx, grant, reason
+}
+
+func (d *Daemon) beginNativeShellCallWithParent(auditCtx, runParentCtx context.Context, class CallerClass, cwd, command string) (uint64, context.Context, context.CancelFunc, *NativeShellGrant, uint64, string) {
 	g := d.nativeShell
 	principalID, _, principalErr := d.nativeFilePrincipal(class)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	ev := NativeShellAudit{Operation: "bash", Phase: "request", CallerClass: class, PrincipalID: principalID, Generation: g.generation, Cwd: cwd, CommandSHA256: nativeShellCommandDigest(command)}
-	if err := g.record(ctx, ev); err != nil {
-		return 0, nil, nil, "audit_unavailable"
+	if err := g.record(auditCtx, ev); err != nil {
+		return 0, nil, nil, nil, 0, "audit_unavailable"
 	}
-	deny := func(reason string) (uint64, context.Context, *NativeShellGrant, string) {
+	deny := func(reason string) (uint64, context.Context, context.CancelFunc, *NativeShellGrant, uint64, string) {
 		ev.Phase = "denied"
-		_ = g.record(context.WithoutCancel(ctx), ev)
-		return 0, nil, nil, reason
+		_ = g.record(context.WithoutCancel(auditCtx), ev)
+		return 0, nil, nil, nil, 0, reason
 	}
 	if g.closed || g.revoking || g.trust == nil || principalErr != nil || !nativeFileClass(class) {
 		return deny("native_shell_trusted_principal_required")
 	}
 	grant, err := g.trust.LiveNativeShellGrant(class, principalID)
 	if err != nil {
-		return 0, nil, nil, "trust_store_unavailable"
+		return 0, nil, nil, nil, 0, "trust_store_unavailable"
 	}
 	if grant == nil {
 		return deny("native_shell_grant_required")
 	}
 	g.next++
 	id := g.next
-	runCtx, cancel := context.WithCancel(ctx)
+	runCtx, cancel := context.WithCancel(runParentCtx)
 	g.active[id] = cancel
-	return id, runCtx, grant, ""
+	return id, runCtx, cancel, grant, g.generation, ""
 }
 
 func (d *Daemon) executeNativeBash(ctx context.Context, class CallerClass, in nativeBashInput) nativeBashOutput {
@@ -465,33 +520,42 @@ func (d *Daemon) callNativeBash(ctx context.Context, class CallerClass, in nativ
 	if in.MaxOutputBytes < 0 {
 		return nativeBashResult(nativeBashOutput{ExitCode: -1, Error: "invalid_max_output_bytes"})
 	}
-	out := d.executeNativeBash(ctx, class, in)
-	budget := 0
-	if in.MaxOutputBytes > 0 {
-		budget = in.MaxOutputBytes
-		if budget < nativeShellMinOutputBytes {
-			budget = nativeShellMinOutputBytes
-		}
-		if budget > nativeShellMaxOutput {
-			budget = nativeShellMaxOutput
-		}
-	} else if class == CallerRemoteAI && remoteShellDefaultOutputBytes > 0 {
-		budget = remoteShellDefaultOutputBytes
-	}
-	if budget > 0 && len(out.Output) > budget {
-		if folded, wasFolded := foldCompactOutput(out.Output, budget); wasFolded {
-			out.Output = folded
-			out.Truncated = true
+	out := d.executeNativeBashMaybeAsync(ctx, class, in)
+	if !out.Backgrounded {
+		budget := d.resolveNativeShellOutputBudget(class, in.MaxOutputBytes)
+		if budget > 0 && len(out.Output) > budget {
+			if folded, wasFolded := foldCompactOutput(out.Output, budget); wasFolded {
+				out.Output = folded
+				out.Truncated = true
+			}
 		}
 	}
 	return nativeBashResult(out)
+}
+
+func (d *Daemon) resolveNativeShellOutputBudget(class CallerClass, requested int) int {
+	if requested > 0 {
+		if requested < nativeShellMinOutputBytes {
+			return nativeShellMinOutputBytes
+		}
+		if requested > nativeShellMaxOutput {
+			return nativeShellMaxOutput
+		}
+		return requested
+	}
+	if class == CallerRemoteAI && remoteShellDefaultOutputBytes > 0 {
+		return remoteShellDefaultOutputBytes
+	}
+	return 0
 }
 
 const toolDescBash = `Fallback for necessary non-interactive macOS host commands not covered by native tools.
 
 Do not use for supported file inspection, search, read-only Git, or edits. Prefer run_checks for independent build/test batches.
 
-Requires live Shell Access and an absolute existing cwd. Legacy full-user grants retain their explicit broad scope; trusted unattended grants run under a macOS sandbox limited to configured Project roots, isolated HOME/TMP, and an explicit network bit. Cancellation, timeout, disconnect, shutdown, and revocation terminate the process group; macOS TCC is never bypassed and output is secret-redacted.`
+On remote MCP calls, commands that run past 30s automatically promote to a managed background job (bg_N) before the ~60s tunnel deadline so long builds or tests can finish safely; pass async=true to start in the background immediately. Use shell_wait to await completion, inspect live output, or cancel background jobs.
+
+Requires live Shell Access and an absolute existing cwd. Legacy full-user grants retain their explicit broad scope; trusted unattended grants run under a macOS sandbox limited to configured Project roots, isolated HOME/TMP, and an explicit network bit. Cancellation, timeout, disconnect (before backgrounding), shutdown, and revocation terminate the process group; macOS TCC is never bypassed and output is secret-redacted.`
 
 func (d *Daemon) registerNativeShellTool(s *mcp.Server, class CallerClass) {
 	if d.nativeShell == nil || d.nativeShell.audit == nil || d.nativeShell.trust == nil {
@@ -501,4 +565,5 @@ func (d *Daemon) registerNativeShellTool(s *mcp.Server, class CallerClass) {
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in nativeBashInput) (*mcp.CallToolResult, any, error) {
 		return d.callNativeBash(ctx, class, in), nil, nil
 	})
+	d.registerNativeShellWaitTool(s, class)
 }
