@@ -41,7 +41,12 @@ final class RecordsWindowController: NSWindowController, NSWindowDelegate {
         fatalError("RecordsWindowController requires programmatic initialization")
     }
 
-    func present() {
+    func present(expandTelemetry: Bool = false) {
+        if expandTelemetry {
+            viewModel.showTelemetryPanel = true
+            viewModel.sidebarSelection = .allCalls
+            viewModel.activeTab = .toolCalls
+        }
         showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)

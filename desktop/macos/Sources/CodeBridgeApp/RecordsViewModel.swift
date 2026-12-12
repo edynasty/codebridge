@@ -28,6 +28,12 @@ struct AgentSessionGroup: Identifiable, Equatable {
     let calls: [RuntimeToolCallSummary] // chronological oldest -> newest
     let errorCount: Int
     let totalDurationMS: Int
+    let totalArgsTokens: Int
+    let totalResultTokens: Int
+
+    var totalTokens: Int {
+        totalArgsTokens + totalResultTokens
+    }
 }
 
 struct AgentTurnGroup: Identifiable, Equatable {
@@ -40,6 +46,12 @@ struct AgentTurnGroup: Identifiable, Equatable {
     let calls: [RuntimeToolCallSummary]
     let totalDurationMS: Int
     let errorCount: Int
+    let totalArgsTokens: Int
+    let totalResultTokens: Int
+
+    var totalTokens: Int {
+        totalArgsTokens + totalResultTokens
+    }
 }
 
 enum ToolCategory: String, Sendable {
@@ -155,6 +167,7 @@ final class RecordsViewModel: ObservableObject {
     @Published var activeTab: RecordsTab = .toolCalls
     @Published var sidebarSelection: RecordsSidebarSelection = .allCalls
     @Published var chronologicalOrder: Bool = true
+    @Published var showTelemetryPanel: Bool = false
 
     // MARK: - Tool Calls State
     @Published var searchQuery: String = ""
@@ -651,6 +664,8 @@ final class RecordsViewModel: ObservableObject {
             let client = groupCalls.compactMap(\.client_name).first(where: { !$0.isEmpty })
             let errors = groupCalls.filter { $0.status != "ok" }.count
             let totalMS = groupCalls.reduce(0) { $0 + $1.duration_ms }
+            let argsTok = groupCalls.reduce(0) { $0 + $1.est_args_tokens }
+            let resultTok = groupCalls.reduce(0) { $0 + $1.est_result_tokens }
             let title: String
             if let ws, !ws.isEmpty {
                 title = ws
@@ -669,7 +684,9 @@ final class RecordsViewModel: ObservableObject {
                 endedAt: last.at,
                 calls: groupCalls,
                 errorCount: errors,
-                totalDurationMS: totalMS
+                totalDurationMS: totalMS,
+                totalArgsTokens: argsTok,
+                totalResultTokens: resultTok
             )
         }
     }
@@ -723,7 +740,9 @@ final class RecordsViewModel: ObservableObject {
                 workspace: mostFrequentWorkspace(in: bucket),
                 calls: orderedCalls,
                 totalDurationMS: bucket.reduce(0) { $0 + $1.duration_ms },
-                errorCount: bucket.filter { $0.status != "ok" }.count
+                errorCount: bucket.filter { $0.status != "ok" }.count,
+                totalArgsTokens: bucket.reduce(0) { $0 + $1.est_args_tokens },
+                totalResultTokens: bucket.reduce(0) { $0 + $1.est_result_tokens }
             )
         }
     }

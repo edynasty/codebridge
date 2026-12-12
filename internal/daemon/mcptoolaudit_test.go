@@ -73,6 +73,9 @@ func TestMCPToolAuditRecordsCallsRedactsSecretsAndServesSignedIPC(t *testing.T) 
 	if listed.Detail.Stats.TotalCount != 2 || listed.Detail.Stats.OKCount != 1 || listed.Detail.Stats.DeniedCount != 1 {
 		t.Fatalf("stats mismatch: %+v", listed.Detail.Stats)
 	}
+	if listed.Detail.Stats.TotalTokens <= 0 || len(listed.Detail.Stats.RecentSeries) != 2 || len(listed.Detail.Stats.ToolBreakdown) != 2 {
+		t.Fatalf("expected non-empty token telemetry stats: %+v", listed.Detail.Stats)
+	}
 
 	// Newest first: bash then health.
 	bashRow := listed.Detail.Calls[0]
@@ -108,6 +111,9 @@ func TestMCPToolAuditRecordsCallsRedactsSecretsAndServesSignedIPC(t *testing.T) 
 	if !strings.Contains(strings.ToLower(detail.Detail.Call.ArgsJSON), "redacted") {
 		t.Fatalf("expected redacted placeholder in args_json: %s", detail.Detail.Call.ArgsJSON)
 	}
+	if detail.Detail.Call.ArgsBytes == 0 || detail.Detail.Call.EstArgsTokens == 0 || detail.Detail.Call.ResultBytes == 0 || detail.Detail.Call.EstResultTokens == 0 {
+		t.Fatalf("expected payload byte/token telemetry on detail: %+v", detail.Detail.Call)
+	}
 
 	// Verify signed app boundary on tool_calls_list / tool_call_detail.
 	rejected.Store(true)
@@ -131,5 +137,48 @@ func TestSanitizeJSONForAuditScrubsSensitiveKeys(t *testing.T) {
 	}
 	if !strings.Contains(out, `"path": "a.go"`) || !strings.Contains(out, `[REDACTED]`) {
 		t.Fatalf("unexpected sanitized JSON: %s", out)
+	}
+}
+
+func TestBuildToolCallAuditRecordMeasuresUntruncatedTextAndImages(t *testing.T) {
+	d := &Daemon{redactor: &secretRedactor{}}
+	hugeText := strings.Repeat("func example() { return 42 }\n", 1200) // ~34.8 KB > 16 KB audit cap
+	req := &mcp.CallToolRequest{
+		Params: &mcp.CallToolParamsRaw{
+			Name:      "read_batch",
+			Arguments: json.RawMessage(`{"items":[{"path":"a.go"}]}`),
+		},
+	}
+	res := &mcp.CallToolResult{
+		Content: []mcp.Content{
+			&mcp.TextContent{Text: hugeText},
+			&mcp.ImageContent{MIMEType: "image/png", Data: make([]byte, 2048)},
+		},
+		StructuredContent: map[string]any{"ignored_when_content_present": strings.Repeat("z", 5000)},
+	}
+
+	rec := d.buildToolCallAuditRecord(CallerRemoteAI, time.Now(), 42, req, res, nil)
+	if !rec.ResultTruncated {
+		t.Fatal("expected audit ResultSummary to be truncated for >16KB text")
+	}
+	wantBytes := int64(len(hugeText) + 2048)
+	wantTokens := runtime.EstimateTextTokens(hugeText) + runtime.EstimateImagePayloadTokens
+	if rec.ResultBytes != wantBytes {
+		t.Fatalf("ResultBytes = %d, want %d (untruncated text + image bytes)", rec.ResultBytes, wantBytes)
+	}
+	if rec.EstResultTokens != wantTokens {
+		t.Fatalf("EstResultTokens = %d, want %d", rec.EstResultTokens, wantTokens)
+	}
+	if rec.ArgsBytes != int64(len(req.Params.Arguments)) || rec.EstArgsTokens != runtime.EstimateTextTokens(string(req.Params.Arguments)) {
+		t.Fatalf("args measurement mismatch: bytes=%d tok=%d", rec.ArgsBytes, rec.EstArgsTokens)
+	}
+
+	// StructuredContent fallback when Content is empty.
+	structuredOnly := &mcp.CallToolResult{
+		StructuredContent: map[string]any{"ok": true, "count": 3},
+	}
+	sBytes, sTok := measureCallToolResultPayload(structuredOnly)
+	if sBytes == 0 || sTok == 0 {
+		t.Fatalf("expected non-zero structured fallback telemetry, got bytes=%d tok=%d", sBytes, sTok)
 	}
 }

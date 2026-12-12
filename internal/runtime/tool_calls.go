@@ -24,7 +24,38 @@ const (
 	maxToolCallErrCatBytes = 128
 	maxToolCallErrMsgBytes = 2048
 	maxToolCallPreviewLen  = 240
+
+	// EstimateImagePayloadTokens approximates medium-resolution vision tile cost
+	// when an MCP tool returns an ImageContent screenshot.
+	EstimateImagePayloadTokens int64 = 1100
 )
+
+// EstimateTextTokens estimates modern BPE (o200k_base-like) token count for
+// UTF-8 code, JSON, prose, and CJK text without external dependencies:
+//   - ASCII letters/digits/whitespace: ~0.25 tok/char (~4 chars/tok)
+//   - ASCII punctuation/symbols/newlines: ~0.45 tok/char (JSON/code syntax)
+//   - Non-ASCII / CJK runes: ~1.00 tok/rune
+func EstimateTextTokens(s string) int64 {
+	if len(s) == 0 {
+		return 0
+	}
+	var units int64
+	for _, r := range s {
+		if r < 0x80 {
+			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == ' ' {
+				units += 25
+			} else {
+				units += 45
+			}
+		} else {
+			units += 100
+		}
+	}
+	if units == 0 {
+		return 0
+	}
+	return (units + 99) / 100
+}
 
 // ToolCallStatus classifies the outcome of one MCP tool invocation.
 type ToolCallStatus string
@@ -52,6 +83,10 @@ type ToolCallRecord struct {
 	ErrorCategory   string
 	ErrorMessage    string
 	DurationMS      int64
+	ArgsBytes       int64
+	ResultBytes     int64
+	EstArgsTokens   int64
+	EstResultTokens int64
 }
 
 // ToolCallsListArgs filters and paginates persisted MCP tool-call records.
@@ -71,18 +106,22 @@ type ToolCallDetailArgs struct {
 
 // ToolCallSummary is one compact row returned in the list view.
 type ToolCallSummary struct {
-	ID            int64     `json:"id"`
-	CallID        string    `json:"call_id"`
-	At            time.Time `json:"at"`
-	CallerClass   string    `json:"caller_class"`
-	ClientName    string    `json:"client_name,omitempty"`
-	ToolName      string    `json:"tool_name"`
-	TargetSummary string    `json:"target_summary,omitempty"`
-	Status        string    `json:"status"`
-	ErrorCategory string    `json:"error_category,omitempty"`
-	DurationMS    int64     `json:"duration_ms"`
-	ArgsPreview   string    `json:"args_preview,omitempty"`
-	ResultPreview string    `json:"result_preview,omitempty"`
+	ID              int64     `json:"id"`
+	CallID          string    `json:"call_id"`
+	At              time.Time `json:"at"`
+	CallerClass     string    `json:"caller_class"`
+	ClientName      string    `json:"client_name,omitempty"`
+	ToolName        string    `json:"tool_name"`
+	TargetSummary   string    `json:"target_summary,omitempty"`
+	Status          string    `json:"status"`
+	ErrorCategory   string    `json:"error_category,omitempty"`
+	DurationMS      int64     `json:"duration_ms"`
+	ArgsPreview     string    `json:"args_preview,omitempty"`
+	ResultPreview   string    `json:"result_preview,omitempty"`
+	ArgsBytes       int64     `json:"args_bytes,omitempty"`
+	ResultBytes     int64     `json:"result_bytes,omitempty"`
+	EstArgsTokens   int64     `json:"est_args_tokens,omitempty"`
+	EstResultTokens int64     `json:"est_result_tokens,omitempty"`
 }
 
 // ToolCallDetail is the full bounded record for one MCP tool call.
@@ -95,15 +134,49 @@ type ToolCallDetail struct {
 	ErrorMessage    string `json:"error_message,omitempty"`
 }
 
+// ToolTokenBreakdown summarizes estimated MCP token volume per tool.
+type ToolTokenBreakdown struct {
+	ToolName      string `json:"tool_name"`
+	CallCount     int64  `json:"call_count"`
+	ArgsTokens    int64  `json:"args_tokens"`
+	ResultTokens  int64  `json:"result_tokens"`
+	TotalTokens   int64  `json:"total_tokens"`
+	AvgDurationMS int64  `json:"avg_duration_ms"`
+	ErrorCount    int64  `json:"error_count"`
+}
+
+// ToolCallTrendPoint is one chronological telemetry sample for trend charts.
+type ToolCallTrendPoint struct {
+	CallID       string    `json:"call_id"`
+	ToolName     string    `json:"tool_name"`
+	At           time.Time `json:"at"`
+	ArgsTokens   int64     `json:"args_tokens"`
+	ResultTokens int64     `json:"result_tokens"`
+	TotalTokens  int64     `json:"total_tokens"`
+	DurationMS   int64     `json:"duration_ms"`
+	Status       string    `json:"status"`
+}
+
 // ToolCallStats aggregates KPIs across the currently stored tool-call ledger.
 type ToolCallStats struct {
-	TotalCount    int64    `json:"total_count"`
-	OKCount       int64    `json:"ok_count"`
-	ErrorCount    int64    `json:"error_count"`
-	ApprovalCount int64    `json:"approval_count"`
-	DeniedCount   int64    `json:"denied_count"`
-	AvgDurationMS int64    `json:"avg_duration_ms"`
-	DistinctTools []string `json:"distinct_tools"`
+	TotalCount           int64                `json:"total_count"`
+	OKCount              int64                `json:"ok_count"`
+	ErrorCount           int64                `json:"error_count"`
+	ApprovalCount        int64                `json:"approval_count"`
+	DeniedCount          int64                `json:"denied_count"`
+	AvgDurationMS        int64                `json:"avg_duration_ms"`
+	DistinctTools        []string             `json:"distinct_tools"`
+	TotalArgsBytes       int64                `json:"total_args_bytes,omitempty"`
+	TotalResultBytes     int64                `json:"total_result_bytes,omitempty"`
+	TotalArgsTokens      int64                `json:"total_args_tokens,omitempty"`
+	TotalResultTokens    int64                `json:"total_result_tokens,omitempty"`
+	TotalTokens          int64                `json:"total_tokens,omitempty"`
+	AvgTokensPerCall     int64                `json:"avg_tokens_per_call,omitempty"`
+	PeakCallTokens       int64                `json:"peak_call_tokens,omitempty"`
+	LastCallTokens       int64                `json:"last_call_tokens,omitempty"`
+	TruncatedResultCount int64                `json:"truncated_result_count,omitempty"`
+	ToolBreakdown        []ToolTokenBreakdown `json:"tool_breakdown,omitempty"`
+	RecentSeries         []ToolCallTrendPoint `json:"recent_series,omitempty"`
 }
 
 // ToolCallsListDetail is the Host IPC payload for tool_calls_list.
@@ -213,16 +286,47 @@ func (s *Store) RecordToolCall(ctx context.Context, rec ToolCallRecord) (string,
 	errorCategory, _ := boundUTF8Bytes(strings.TrimSpace(rec.ErrorCategory), maxToolCallErrCatBytes)
 	errorMessage, _ := boundUTF8Bytes(strings.TrimSpace(rec.ErrorMessage), maxToolCallErrMsgBytes)
 
+	argsBytes := rec.ArgsBytes
+	if argsBytes < 0 {
+		argsBytes = 0
+	}
+	if argsBytes == 0 && len(rec.ArgsJSON) > 0 {
+		argsBytes = int64(len(rec.ArgsJSON))
+	}
+	resultBytes := rec.ResultBytes
+	if resultBytes < 0 {
+		resultBytes = 0
+	}
+	if resultBytes == 0 && len(rec.ResultSummary) > 0 {
+		resultBytes = int64(len(rec.ResultSummary))
+	}
+	estArgsTokens := rec.EstArgsTokens
+	if estArgsTokens < 0 {
+		estArgsTokens = 0
+	}
+	if estArgsTokens == 0 && len(rec.ArgsJSON) > 0 {
+		estArgsTokens = EstimateTextTokens(rec.ArgsJSON)
+	}
+	estResultTokens := rec.EstResultTokens
+	if estResultTokens < 0 {
+		estResultTokens = 0
+	}
+	if estResultTokens == 0 && len(rec.ResultSummary) > 0 {
+		estResultTokens = EstimateTextTokens(rec.ResultSummary)
+	}
+
 	err := s.UpdateContext(ctx, func(tx *Tx) error {
 		_, err := tx.tx.ExecContext(ctx, `
 			INSERT INTO mcp_tool_calls (
 				call_id, at_ms, caller_class, client_name, tool_name, target_summary,
 				args_json, args_truncated, result_summary, result_truncated,
-				status, error_category, error_message, duration_ms
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				status, error_category, error_message, duration_ms,
+				args_bytes, result_bytes, est_args_tokens, est_result_tokens
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			callID, ms(at), caller, clientName, toolName, targetSummary,
 			argsJSON, boolInt(argsTruncated), resultSummary, boolInt(resultTruncated),
 			string(status), errorCategory, errorMessage, durationMS,
+			argsBytes, resultBytes, estArgsTokens, estResultTokens,
 		)
 		if err != nil {
 			return fmt.Errorf("runtime: insert mcp_tool_call: %w", err)
@@ -274,7 +378,7 @@ func (s *Store) ListToolCalls(ctx context.Context, in ToolCallsListArgs, redact 
 	}
 	defer tx.Rollback()
 
-	// Aggregate stats across the ledger (for header KPI cards & tool filter picker).
+	// Aggregate stats across the ledger (for header KPI cards, telemetry chart & tool filter picker).
 	var avgFloat sql.NullFloat64
 	if err := tx.QueryRowContext(ctx, `
 		SELECT
@@ -283,7 +387,13 @@ func (s *Store) ListToolCalls(ctx context.Context, in ToolCallsListArgs, redact 
 			COALESCE(SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN status = 'approval_required' THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN status = 'denied' THEN 1 ELSE 0 END), 0),
-			AVG(duration_ms)
+			AVG(duration_ms),
+			COALESCE(SUM(args_bytes), 0),
+			COALESCE(SUM(result_bytes), 0),
+			COALESCE(SUM(est_args_tokens), 0),
+			COALESCE(SUM(est_result_tokens), 0),
+			COALESCE(MAX(est_args_tokens + est_result_tokens), 0),
+			COALESCE(SUM(CASE WHEN result_truncated = 1 THEN 1 ELSE 0 END), 0)
 		FROM mcp_tool_calls`,
 	).Scan(
 		&out.Stats.TotalCount,
@@ -292,11 +402,93 @@ func (s *Store) ListToolCalls(ctx context.Context, in ToolCallsListArgs, redact 
 		&out.Stats.ApprovalCount,
 		&out.Stats.DeniedCount,
 		&avgFloat,
+		&out.Stats.TotalArgsBytes,
+		&out.Stats.TotalResultBytes,
+		&out.Stats.TotalArgsTokens,
+		&out.Stats.TotalResultTokens,
+		&out.Stats.PeakCallTokens,
+		&out.Stats.TruncatedResultCount,
 	); err != nil {
 		return out, fmt.Errorf("runtime: tool_calls stats: %w", err)
 	}
 	if avgFloat.Valid {
 		out.Stats.AvgDurationMS = int64(avgFloat.Float64 + 0.5)
+	}
+	out.Stats.TotalTokens = out.Stats.TotalArgsTokens + out.Stats.TotalResultTokens
+	if out.Stats.TotalCount > 0 {
+		out.Stats.AvgTokensPerCall = (out.Stats.TotalTokens + out.Stats.TotalCount/2) / out.Stats.TotalCount
+	}
+
+	breakdownRows, err := tx.QueryContext(ctx, `
+		SELECT
+			tool_name,
+			COUNT(*),
+			COALESCE(SUM(est_args_tokens), 0),
+			COALESCE(SUM(est_result_tokens), 0),
+			COALESCE(AVG(duration_ms), 0),
+			COALESCE(SUM(CASE WHEN status != 'ok' THEN 1 ELSE 0 END), 0)
+		FROM mcp_tool_calls
+		GROUP BY tool_name
+		ORDER BY (COALESCE(SUM(est_args_tokens), 0) + COALESCE(SUM(est_result_tokens), 0)) DESC, COUNT(*) DESC
+		LIMIT 10`)
+	if err != nil {
+		return out, fmt.Errorf("runtime: tool_calls breakdown: %w", err)
+	}
+	for breakdownRows.Next() {
+		var item ToolTokenBreakdown
+		var avgDur float64
+		if err := breakdownRows.Scan(
+			&item.ToolName, &item.CallCount, &item.ArgsTokens, &item.ResultTokens, &avgDur, &item.ErrorCount,
+		); err != nil {
+			breakdownRows.Close()
+			return out, err
+		}
+		item.ToolName = inspectorText(item.ToolName, maxToolCallNameBytes, redact)
+		item.TotalTokens = item.ArgsTokens + item.ResultTokens
+		item.AvgDurationMS = int64(avgDur + 0.5)
+		out.Stats.ToolBreakdown = append(out.Stats.ToolBreakdown, item)
+	}
+	if err := breakdownRows.Err(); err != nil {
+		breakdownRows.Close()
+		return out, err
+	}
+	breakdownRows.Close()
+
+	recentRows, err := tx.QueryContext(ctx, `
+		SELECT call_id, tool_name, at_ms, est_args_tokens, est_result_tokens, duration_ms, status
+		FROM mcp_tool_calls
+		ORDER BY id DESC
+		LIMIT 20`)
+	if err != nil {
+		return out, fmt.Errorf("runtime: tool_calls recent series: %w", err)
+	}
+	var recentRev []ToolCallTrendPoint
+	for recentRows.Next() {
+		var pt ToolCallTrendPoint
+		var atMS int64
+		if err := recentRows.Scan(
+			&pt.CallID, &pt.ToolName, &atMS, &pt.ArgsTokens, &pt.ResultTokens, &pt.DurationMS, &pt.Status,
+		); err != nil {
+			recentRows.Close()
+			return out, err
+		}
+		pt.ToolName = inspectorText(pt.ToolName, maxToolCallNameBytes, redact)
+		pt.At = timeFromMS(atMS).UTC()
+		pt.TotalTokens = pt.ArgsTokens + pt.ResultTokens
+		recentRev = append(recentRev, pt)
+	}
+	if err := recentRows.Err(); err != nil {
+		recentRows.Close()
+		return out, err
+	}
+	recentRows.Close()
+	if len(recentRev) > 0 {
+		out.Stats.LastCallTokens = recentRev[0].TotalTokens
+		series := make([]ToolCallTrendPoint, len(recentRev))
+		for i := range recentRev {
+			series[i] = recentRev[len(recentRev)-1-i]
+		}
+		out.Stats.RecentSeries = series
 	}
 
 	toolRows, err := tx.QueryContext(ctx, `SELECT DISTINCT tool_name FROM mcp_tool_calls ORDER BY tool_name ASC LIMIT 200`)
@@ -349,7 +541,8 @@ func (s *Store) ListToolCalls(ctx context.Context, in ToolCallsListArgs, redact 
 	}
 
 	query := `SELECT id, call_id, at_ms, caller_class, client_name, tool_name, target_summary,
-		status, error_category, duration_ms, args_json, result_summary
+		status, error_category, duration_ms, args_json, result_summary,
+		args_bytes, result_bytes, est_args_tokens, est_result_tokens
 		FROM mcp_tool_calls`
 	if len(clauses) > 0 {
 		query += " WHERE " + strings.Join(clauses, " AND ")
@@ -371,6 +564,7 @@ func (s *Store) ListToolCalls(ctx context.Context, in ToolCallsListArgs, redact 
 			&row.ID, &row.CallID, &atMS, &row.CallerClass, &row.ClientName,
 			&row.ToolName, &row.TargetSummary, &row.Status, &row.ErrorCategory,
 			&row.DurationMS, &argsJSON, &resultSummary,
+			&row.ArgsBytes, &row.ResultBytes, &row.EstArgsTokens, &row.EstResultTokens,
 		); err != nil {
 			return out, err
 		}
@@ -418,13 +612,15 @@ func (s *Store) GetToolCall(ctx context.Context, callID string, redact func(stri
 	err = tx.QueryRowContext(ctx, `
 		SELECT id, call_id, at_ms, caller_class, client_name, tool_name, target_summary,
 			status, error_category, duration_ms,
-			args_json, args_truncated, result_summary, result_truncated, error_message
+			args_json, args_truncated, result_summary, result_truncated, error_message,
+			args_bytes, result_bytes, est_args_tokens, est_result_tokens
 		FROM mcp_tool_calls
 		WHERE call_id = ?`, callID,
 	).Scan(
 		&d.ID, &d.CallID, &atMS, &d.CallerClass, &d.ClientName,
 		&d.ToolName, &d.TargetSummary, &d.Status, &d.ErrorCategory, &d.DurationMS,
 		&d.ArgsJSON, &argsTrunc, &d.ResultSummary, &resultTrunc, &d.ErrorMessage,
+		&d.ArgsBytes, &d.ResultBytes, &d.EstArgsTokens, &d.EstResultTokens,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

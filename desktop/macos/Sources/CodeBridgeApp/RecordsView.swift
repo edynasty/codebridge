@@ -176,14 +176,19 @@ private struct RecordsSidebarView: View {
                                 }
                             }
 
-                            HStack(spacing: 5) {
+                            HStack(spacing: 4) {
                                 Text(RecordsViewModel.shortTimeRange(start: session.startedAt, end: session.endedAt))
                                     .monospacedDigit()
                                 Text("·")
                                 Text(L10n.format("records.steps_count", fallback: "%d steps", session.calls.count))
                                 Spacer(minLength: 2)
+                                if session.totalTokens > 0 {
+                                    Text("~\(TokenFormat.tokens(session.totalTokens))")
+                                        .font(.system(size: 9.5, design: .monospaced))
+                                        .foregroundColor(Color(red: 0.32, green: 0.60, blue: 0.96))
+                                }
                                 Text(RecordsViewModel.formatDuration(session.totalDurationMS))
-                                    .font(.system(size: 10, design: .monospaced))
+                                    .font(.system(size: 9.5, design: .monospaced))
                             }
                             .font(.system(size: 10))
                             .foregroundColor(.secondary)
@@ -333,6 +338,17 @@ private struct AgentTranscriptPane: View {
         VStack(spacing: 0) {
             transcriptTopBar
             Divider()
+            if viewModel.showTelemetryPanel {
+                RecordsTelemetryDrawerView(
+                    stats: viewModel.stats,
+                    selectedToolFilter: viewModel.selectedToolFilter,
+                    onSelectTool: { tool in
+                        viewModel.selectedToolFilter = tool
+                        viewModel.refreshToolCalls(preserveSelection: false)
+                    }
+                )
+                Divider()
+            }
             transcriptStream
         }
         .background(Color(nsColor: .windowBackgroundColor))
@@ -343,6 +359,10 @@ private struct AgentTranscriptPane: View {
         let okCount = activeCalls.filter { $0.status == "ok" }.count
         let issueCount = activeCalls.count - okCount
         let avgMS = activeCalls.isEmpty ? 0 : activeCalls.reduce(0) { $0 + $1.duration_ms } / activeCalls.count
+        let visibleTokens = activeCalls.reduce(0) { $0 + $1.est_total_tokens }
+        let summaryTokens = (viewModel.activeSession == nil && !viewModel.hasActiveCallFilters && viewModel.stats.total_tokens > 0)
+            ? viewModel.stats.total_tokens
+            : visibleTokens
         let headerTitle = viewModel.activeSession?.title
             ?? L10n.text("records.sidebar.all_timeline", fallback: "All Activity")
 
@@ -383,6 +403,12 @@ private struct AgentTranscriptPane: View {
                         if !activeCalls.isEmpty {
                             Text("·")
                             Text(L10n.format("records.summary.avg", fallback: "avg %@", RecordsViewModel.formatDuration(avgMS)))
+                                .monospacedDigit()
+                        }
+                        if summaryTokens > 0 {
+                            Text("·")
+                            Text(TokenFormat.compactTokens(summaryTokens))
+                                .foregroundColor(Color(red: 0.30, green: 0.58, blue: 0.96))
                                 .monospacedDigit()
                         }
                     }
@@ -502,6 +528,29 @@ private struct AgentTranscriptPane: View {
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
+
+                // Telemetry panel toggle button
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        viewModel.showTelemetryPanel.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: viewModel.showTelemetryPanel ? "chart.xyaxis.line" : "chart.line.uptrend.xyaxis")
+                            .font(.system(size: 11.5, weight: .medium))
+                        Text(L10n.text("records.telemetry.button", fallback: "Stats"))
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .foregroundColor(viewModel.showTelemetryPanel ? .accentColor : .primary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(viewModel.showTelemetryPanel ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.09))
+                    )
+                }
+                .buttonStyle(.plain)
+                .help(L10n.text("records.telemetry.toggle_help", fallback: "Toggle MCP token & latency telemetry"))
 
                 // Chronological order toggle
                 Button {
@@ -752,6 +801,12 @@ private struct AgentTurnSection: View {
 
                 HStack(spacing: 6) {
                     Text(L10n.format("records.steps_count", fallback: "%d steps", turn.calls.count))
+                    if turn.totalTokens > 0 {
+                        Text("·")
+                        Text(TokenFormat.compactTokens(turn.totalTokens))
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundColor(Color(red: 0.30, green: 0.58, blue: 0.96))
+                    }
                     Text("·")
                     Text(RecordsViewModel.formatDuration(turn.totalDurationMS))
                         .font(.system(size: 10.5, design: .monospaced))
@@ -856,6 +911,13 @@ private struct AgentToolStepRow: View {
                                     RoundedRectangle(cornerRadius: 4, style: .continuous)
                                         .fill(Color.secondary.opacity(0.10))
                                 )
+
+                            if item.est_total_tokens > 0 {
+                                Text(TokenFormat.compactTokens(item.est_total_tokens))
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundColor(Color(red: 0.30, green: 0.58, blue: 0.96).opacity(0.9))
+                                    .monospacedDigit()
+                            }
 
                             Text(RecordsViewModel.formatDuration(item.duration_ms))
                                 .font(.system(size: 10.5, design: .monospaced))
@@ -1062,10 +1124,19 @@ private struct AgentToolStepRow: View {
                     let activePayload = showingArgs
                         ? (detail.args_json.isEmpty ? "{}" : detail.args_json)
                         : detail.result_summary
+                    let activeBytes = showingArgs
+                        ? (detail.args_bytes > 0 ? detail.args_bytes : activePayload.utf8.count)
+                        : (detail.result_bytes > 0 ? detail.result_bytes : activePayload.utf8.count)
+                    let activeTokens = showingArgs ? detail.est_args_tokens : detail.est_result_tokens
 
-                    Text("\(activePayload.utf8.count) B")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundColor(.secondary)
+                    Text(
+                        activeTokens > 0
+                            ? "\(TokenFormat.bytes(activeBytes)) · \(TokenFormat.compactTokens(activeTokens))"
+                            : TokenFormat.bytes(activeBytes)
+                    )
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundColor(.secondary)
+                    .monospacedDigit()
 
                     Button {
                         wrapLines.toggle()
@@ -1133,6 +1204,22 @@ private struct AgentToolStepRow: View {
                             .font(.system(size: 10, design: .monospaced))
                             .foregroundColor(.secondary)
                     }
+                    if detail.est_total_tokens > 0 {
+                        Text("·")
+                            .foregroundColor(.secondary.opacity(0.6))
+                        Text(
+                            L10n.format(
+                                "records.drawer.payload_breakdown",
+                                fallback: "In %@ (~%@) · Out %@ (~%@)",
+                                TokenFormat.bytes(detail.args_bytes),
+                                TokenFormat.tokens(detail.est_args_tokens),
+                                TokenFormat.bytes(detail.result_bytes),
+                                TokenFormat.tokens(detail.est_result_tokens)
+                            )
+                        )
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(.secondary)
+                    }
                     Spacer()
                     Button {
                         let full = """
@@ -1141,6 +1228,7 @@ private struct AgentToolStepRow: View {
                         Status: \(detail.status) (\(RecordsViewModel.formatDuration(detail.duration_ms)))
                         Time: \(detail.at)
                         Caller: \(detail.caller_class) \(detail.client_name ?? "")
+                        MCP Payload (est.): args \(TokenFormat.bytes(detail.args_bytes)) (~\(detail.est_args_tokens) tok), result \(TokenFormat.bytes(detail.result_bytes)) (~\(detail.est_result_tokens) tok)
 
                         --- Arguments ---
                         \(detail.args_json)

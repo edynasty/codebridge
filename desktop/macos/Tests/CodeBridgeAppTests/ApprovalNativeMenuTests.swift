@@ -251,4 +251,43 @@ final class ApprovalNativeMenuTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testTokenStatsMenuCardIsVisibleOnlyWithRuntimeViewsAndRefreshes() throws {
+        _ = NSApplication.shared
+        let fetched = expectation(description: "tool stats fetched")
+        let sampleStats = RuntimeToolCallStats(
+            total_count: 12,
+            ok_count: 11,
+            error_count: 1,
+            avg_duration_ms: 95,
+            distinct_tools: ["read_batch", "bash"],
+            total_args_tokens: 400,
+            total_result_tokens: 9600,
+            total_tokens: 10000,
+            avg_tokens_per_call: 833,
+            peak_call_tokens: 3200,
+            last_call_tokens: 640
+        )
+        let normal = MenuBarController(mode: .normal, fetchToolStats: {
+            fetched.fulfill()
+            return sampleStats
+        })
+        let runtime = MenuBarController(mode: .runtimeOnly, fetchToolStats: { sampleStats })
+        let approvals = MenuBarController(mode: .approvalsOnly, fetchToolStats: {
+            XCTFail("approvalsOnly mode must never fetch runtime token stats")
+            return sampleStats
+        })
+        defer { normal.shutdown(); runtime.shutdown(); approvals.shutdown() }
+
+        let normalCard = try XCTUnwrap(item("runtime.tokenStats", in: normal.statusItem.menu))
+        XCTAssertNotNil(normalCard.view)
+        let runtimeCard = try XCTUnwrap(item("runtime.tokenStats", in: runtime.statusItem.menu))
+        XCTAssertNotNil(runtimeCard.view)
+        XCTAssertNil(item("runtime.tokenStats", in: approvals.statusItem.menu))
+
+        approvals.refreshTokenStats(force: true)
+        normal.refreshTokenStats(force: true)
+        wait(for: [fetched], timeout: 3)
+    }
+
 }

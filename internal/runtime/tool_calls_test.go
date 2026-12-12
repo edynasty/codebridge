@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -118,5 +119,206 @@ func TestToolCallsRecordListFilterAndDetail(t *testing.T) {
 	}
 	if detail.Call.CallID != ids[0] || !strings.Contains(detail.Call.ResultSummary, "[REDACTED]") || strings.Contains(detail.Call.ResultSummary, "secret-value") {
 		t.Fatalf("detail redaction/payload mismatch: %+v", detail.Call)
+	}
+	if detail.Call.ArgsBytes == 0 || detail.Call.EstArgsTokens == 0 || detail.Call.ResultBytes == 0 || detail.Call.EstResultTokens == 0 {
+		t.Fatalf("expected auto-populated payload telemetry on detail: %+v", detail.Call)
+	}
+}
+
+func TestEstimateTextTokens(t *testing.T) {
+	if got := EstimateTextTokens(""); got != 0 {
+		t.Fatalf("empty string = %d, want 0", got)
+	}
+	ascii := EstimateTextTokens("hello world 1234") // 16 ASCII alnum/space -> 400/100 = 4
+	if ascii != 4 {
+		t.Fatalf("ascii tokens = %d, want 4", ascii)
+	}
+	cjk := EstimateTextTokens("代码统计测试") // 6 CJK runes -> 6 tokens
+	if cjk != 6 {
+		t.Fatalf("cjk tokens = %d, want 6", cjk)
+	}
+	jsonTok := EstimateTextTokens(`{"k":"v"}`)
+	if jsonTok <= EstimateTextTokens("abcdefghi") {
+		t.Fatalf("expected JSON punctuation (%d) to estimate higher than plain ASCII (%d)", jsonTok, EstimateTextTokens("abcdefghi"))
+	}
+}
+
+func TestToolCallsTokenTelemetryAndAggregates(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "runtime.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer store.Close()
+
+	base := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	// Record 22 calls so RecentSeries (max 20) and ToolBreakdown are exercised.
+	for i := 0; i < 20; i++ {
+		_, err := store.RecordToolCall(context.Background(), ToolCallRecord{
+			At:              base.Add(time.Duration(i) * time.Second),
+			CallerClass:     string(CallerRemoteAI),
+			ToolName:        "read",
+			ArgsJSON:        `{"path":"a.go"}`,
+			ResultSummary:   "package a",
+			Status:          ToolCallOK,
+			DurationMS:      10 + int64(i),
+			ArgsBytes:       20,
+			ResultBytes:     100,
+			EstArgsTokens:   6,
+			EstResultTokens: 24,
+		})
+		if err != nil {
+			t.Fatalf("RecordToolCall read #%d: %v", i, err)
+		}
+	}
+	// One huge truncated call whose untruncated telemetry must be preserved.
+	hugeID, err := store.RecordToolCall(context.Background(), ToolCallRecord{
+		At:              base.Add(30 * time.Second),
+		CallerClass:     string(CallerRemoteAI),
+		ToolName:        "read_batch",
+		ArgsJSON:        `{"items":[{"path":"big.go"}]}`,
+		ResultSummary:   strings.Repeat("x", 20000),
+		ResultTruncated: true,
+		Status:          ToolCallOK,
+		DurationMS:      80,
+		ArgsBytes:       40,
+		ResultBytes:     40000,
+		EstArgsTokens:   15,
+		EstResultTokens: 10000,
+	})
+	if err != nil {
+		t.Fatalf("RecordToolCall huge: %v", err)
+	}
+	lastID, err := store.RecordToolCall(context.Background(), ToolCallRecord{
+		At:              base.Add(40 * time.Second),
+		CallerClass:     string(CallerRemoteAI),
+		ToolName:        "bash",
+		ArgsJSON:        `{"command":"go test"}`,
+		ResultSummary:   "FAIL",
+		Status:          ToolCallError,
+		DurationMS:      200,
+		ArgsBytes:       25,
+		ResultBytes:     4,
+		EstArgsTokens:   8,
+		EstResultTokens: 2,
+	})
+	if err != nil {
+		t.Fatalf("RecordToolCall last: %v", err)
+	}
+
+	page, err := store.ListToolCalls(context.Background(), ToolCallsListArgs{Limit: 5}, nil)
+	if err != nil {
+		t.Fatalf("ListToolCalls: %v", err)
+	}
+	st := page.Stats
+	wantArgsTokens := int64(20*6 + 15 + 8)
+	wantResultTokens := int64(20*24 + 10000 + 2)
+	wantTotalTokens := wantArgsTokens + wantResultTokens
+	if st.TotalArgsTokens != wantArgsTokens || st.TotalResultTokens != wantResultTokens || st.TotalTokens != wantTotalTokens {
+		t.Fatalf("token totals mismatch: got args=%d res=%d total=%d; want %d/%d/%d",
+			st.TotalArgsTokens, st.TotalResultTokens, st.TotalTokens, wantArgsTokens, wantResultTokens, wantTotalTokens)
+	}
+	if st.PeakCallTokens != 10015 {
+		t.Fatalf("PeakCallTokens = %d, want 10015", st.PeakCallTokens)
+	}
+	if st.LastCallTokens != 10 {
+		t.Fatalf("LastCallTokens = %d, want 10", st.LastCallTokens)
+	}
+	if st.TruncatedResultCount != 1 {
+		t.Fatalf("TruncatedResultCount = %d, want 1", st.TruncatedResultCount)
+	}
+	if len(st.RecentSeries) != 20 {
+		t.Fatalf("RecentSeries len = %d, want 20", len(st.RecentSeries))
+	}
+	// Chronological oldest -> newest: last point must be lastID, second-to-last must be hugeID.
+	if st.RecentSeries[19].CallID != lastID || st.RecentSeries[18].CallID != hugeID {
+		t.Fatalf("RecentSeries ordering mismatch: tail=%+v", st.RecentSeries[18:])
+	}
+	if len(st.ToolBreakdown) != 3 || st.ToolBreakdown[0].ToolName != "read_batch" || st.ToolBreakdown[0].TotalTokens != 10015 {
+		t.Fatalf("ToolBreakdown unexpected: %+v", st.ToolBreakdown)
+	}
+
+	// Verify untruncated byte count survives GetToolCall even though ResultSummary was bounded to 16KB.
+	detail, err := store.GetToolCall(context.Background(), hugeID, nil)
+	if err != nil {
+		t.Fatalf("GetToolCall huge: %v", err)
+	}
+	if !detail.Call.ResultTruncated || len(detail.Call.ResultSummary) > maxToolCallResultBytes {
+		t.Fatalf("expected truncated summary <= %d, got len=%d truncated=%v", maxToolCallResultBytes, len(detail.Call.ResultSummary), detail.Call.ResultTruncated)
+	}
+	if detail.Call.ResultBytes != 40000 || detail.Call.EstResultTokens != 10000 {
+		t.Fatalf("untruncated telemetry lost: bytes=%d tok=%d", detail.Call.ResultBytes, detail.Call.EstResultTokens)
+	}
+}
+
+func TestMigrateV12ToV13BackfillsToolCallTokens(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "runtime.db")
+
+	// Build a v12 database by running migrations 1..12 directly.
+	db, err := sql.Open("sqlite", dsn(path))
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatalf("Begin: %v", err)
+	}
+	if _, err := tx.Exec(`CREATE TABLE ` + ledgerTable + ` (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)`); err != nil {
+		t.Fatalf("create ledger: %v", err)
+	}
+	for _, m := range migrations[:12] {
+		if err := m.apply(tx); err != nil {
+			t.Fatalf("apply v%d: %v", m.version, err)
+		}
+		if _, err := tx.Exec(`INSERT INTO `+ledgerTable+` (version, applied_at) VALUES (?, 1)`, m.version); err != nil {
+			t.Fatalf("ledger v%d: %v", m.version, err)
+		}
+	}
+	args1 := `{"path":"README.md"}`
+	res1 := "你好世界 hello world"
+	if _, err := tx.Exec(`
+		INSERT INTO mcp_tool_calls (
+			call_id, at_ms, caller_class, client_name, tool_name, target_summary,
+			args_json, args_truncated, result_summary, result_truncated,
+			status, error_category, error_message, duration_ms
+		) VALUES ('call_legacy01', 1765281600000, 'remote_ai', 'ChatGPT', 'read', 'README.md', ?, 0, ?, 0, 'ok', '', '', 15)`,
+		args1, res1,
+	); err != nil {
+		t.Fatalf("insert legacy row: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("Commit v12: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("Close v12: %v", err)
+	}
+
+	// Open with current binary -> must migrate v12 -> v13 and backfill legacy row.
+	store, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open (v12->v13): %v", err)
+	}
+	defer store.Close()
+
+	ver, err := store.readVersion()
+	if err != nil || ver != SchemaVersion {
+		t.Fatalf("schema version = %d (err=%v), want %d", ver, err, SchemaVersion)
+	}
+	detail, err := store.GetToolCall(context.Background(), "call_legacy01", nil)
+	if err != nil {
+		t.Fatalf("GetToolCall legacy: %v", err)
+	}
+	if detail.Call.ArgsBytes != int64(len(args1)) || detail.Call.EstArgsTokens != EstimateTextTokens(args1) {
+		t.Fatalf("backfilled args mismatch: bytes=%d tok=%d", detail.Call.ArgsBytes, detail.Call.EstArgsTokens)
+	}
+	if detail.Call.ResultBytes != int64(len(res1)) || detail.Call.EstResultTokens != EstimateTextTokens(res1) {
+		t.Fatalf("backfilled result mismatch: bytes=%d tok=%d", detail.Call.ResultBytes, detail.Call.EstResultTokens)
+	}
+	page, err := store.ListToolCalls(context.Background(), ToolCallsListArgs{Limit: 10}, nil)
+	if err != nil {
+		t.Fatalf("ListToolCalls: %v", err)
+	}
+	wantTotal := EstimateTextTokens(args1) + EstimateTextTokens(res1)
+	if page.Stats.TotalTokens != wantTotal || page.Stats.LastCallTokens != wantTotal {
+		t.Fatalf("migrated stats mismatch: %+v (want %d)", page.Stats, wantTotal)
 	}
 }

@@ -1,5 +1,6 @@
 import AppKit
 import CodeBridgeIPC
+import SwiftUI
 
 struct ApprovalActionChoice {
 	let title: String
@@ -26,7 +27,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 	private var connectionItem: NSMenuItem?
 	private var connected: Bool?
     private let checkConnection: () throws -> Void
+    private let fetchToolStats: () throws -> RuntimeToolCallStats
 	private var connectionLoading = false
+    private let tokenStatsModel = MenuBarTokenStatsModel()
+    private var tokenStatsHostingView: NSHostingView<MenuBarTokenStatsView>?
+    private var tokenStatsItem: NSMenuItem?
+    private var tokenStatsRefreshInFlight = false
+    private var lastTokenStatsRefreshAt: Date?
 
 	func attachApprovalMonitor(_ monitor: ApprovalMonitor) {
 		approvalMonitor = monitor
@@ -87,9 +94,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         defer { client.close() }
         _ = try client.connect()
         _ = try client.health()
+    }, fetchToolStats: @escaping () throws -> RuntimeToolCallStats = {
+        try RuntimeReadClient(socketPath: HostIPCPaths.socketPath).toolCalls(limit: 1).stats
     }) {
         self.mode = mode
         self.checkConnection = checkConnection
+        self.fetchToolStats = fetchToolStats
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
         statusItem.button?.title = mode.statusTitle
@@ -138,9 +148,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     @objc func showRuntimeInspector() {
+        openRuntimeInspector(expandTelemetry: false)
+    }
+
+    func openRuntimeInspector(expandTelemetry: Bool) {
         guard mode.hasRuntimeViews else { return }
         if recordsWindow == nil { recordsWindow = RecordsWindowController() }
-        recordsWindow?.present()
+        recordsWindow?.present(expandTelemetry: expandTelemetry)
     }
 
     @objc func showProjectManager() {
@@ -169,6 +183,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         refreshStatusItem()
         refreshApprovals()
 		refreshConnection()
+        refreshTokenStats()
     }
 
     // MARK: - Menu
@@ -178,6 +193,25 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let connection = NSMenuItem(title: L10n.text("menu.connection.connecting", fallback: "Connecting…"), action: nil, keyEquivalent: "")
         connection.identifier = NSUserInterfaceItemIdentifier("connection.status"); connection.isEnabled = false
         menu.addItem(connection); connectionItem = connection
+        if mode.hasRuntimeViews {
+            let statsItem = NSMenuItem()
+            statsItem.identifier = NSUserInterfaceItemIdentifier("runtime.tokenStats")
+            let card = MenuBarTokenStatsView(model: tokenStatsModel) { [weak self] in
+                guard let self else { return }
+                self.statusItem.menu?.cancelTracking()
+                DispatchQueue.main.async { [weak self] in
+                    self?.openRuntimeInspector(expandTelemetry: true)
+                }
+            }
+            let hosting = NSHostingView(rootView: card)
+            let fit = hosting.fittingSize
+            hosting.frame = NSRect(x: 0, y: 0, width: 296, height: max(fit.height, 260))
+            statsItem.view = hosting
+            menu.addItem(statsItem)
+            menu.addItem(NSMenuItem.separator())
+            tokenStatsHostingView = hosting
+            tokenStatsItem = statsItem
+        }
         // Native Shell grants already provide durable, principal-bound
         // permission for remote Bash. Expose that directly in the main menu.
         if mode.hasRuntimeViews {
@@ -251,6 +285,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     func menuWillOpen(_ menu: NSMenu) {
         refreshStatusItem()
 		refreshConnection()
+        refreshTokenStats()
     }
 
     /// Called by AppKit right before the menu is displayed: pull the daemon's
@@ -261,9 +296,49 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         rebuildApprovalsMenu()
         refreshApprovals()
 		refreshConnection()
+        refreshTokenStats()
         if mode.hasComputerHost {
             rebuildCredentialsMenu()
             refreshCredentials()
+        }
+    }
+
+    func refreshTokenStats(force: Bool = false) {
+        guard mode.hasRuntimeViews else { return }
+        guard !tokenStatsRefreshInFlight else { return }
+        if !force, let last = lastTokenStatsRefreshAt,
+           Date().timeIntervalSince(last) < 2.0,
+           tokenStatsModel.stats != nil {
+            return
+        }
+        tokenStatsRefreshInFlight = true
+        tokenStatsModel.loading = true
+        let reader = fetchToolStats
+        worker.async { [weak self] in
+            let result = Result { try reader() }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.tokenStatsRefreshInFlight = false
+                self.tokenStatsModel.loading = false
+                self.lastTokenStatsRefreshAt = Date()
+                switch result {
+                case .success(let stats):
+                    self.tokenStatsModel.stats = stats
+                    self.tokenStatsModel.unavailable = false
+                case .failure:
+                    self.tokenStatsModel.unavailable = true
+                }
+                self.resizeTokenStatsMenuItem()
+            }
+        }
+    }
+
+    private func resizeTokenStatsMenuItem() {
+        guard let hosting = tokenStatsHostingView else { return }
+        hosting.layoutSubtreeIfNeeded()
+        let fit = hosting.fittingSize
+        if fit.height > 40 {
+            hosting.setFrameSize(NSSize(width: 296, height: fit.height))
         }
     }
 

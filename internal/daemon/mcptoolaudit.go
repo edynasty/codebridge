@@ -81,8 +81,11 @@ func (d *Daemon) buildToolCallAuditRecord(
 	targetSummary := summarizeToolTarget(toolName, argsObj)
 
 	argsJSON, argsTruncated := sanitizeJSONForAudit(req.Params.Arguments, d.redactor.redact, 16384)
+	argsBytes, estArgsTokens := measureArgsPayload(req.Params.Arguments, argsJSON)
 	resultSummary := ""
 	resultTruncated := false
+	var resultBytes int64
+	var estResultTokens int64
 	status := runtime.ToolCallOK
 	errorCategory := ""
 	errorMessage := ""
@@ -92,7 +95,10 @@ func (d *Daemon) buildToolCallAuditRecord(
 		errorCategory = "transport_error"
 		errorMessage = d.redactor.redact(callErr.Error())
 		resultSummary = errorMessage
+		resultBytes = int64(len(errorMessage))
+		estResultTokens = runtime.EstimateTextTokens(errorMessage)
 	} else if toolRes, ok := res.(*mcp.CallToolResult); ok && toolRes != nil {
+		resultBytes, estResultTokens = measureCallToolResultPayload(toolRes)
 		resultSummary, resultTruncated = summarizeCallToolResult(toolRes, d.redactor.redact, 16384)
 		status, errorCategory, errorMessage = classifyCallToolOutcome(toolRes, resultSummary, d.redactor.redact)
 	}
@@ -111,6 +117,10 @@ func (d *Daemon) buildToolCallAuditRecord(
 		ErrorCategory:   errorCategory,
 		ErrorMessage:    errorMessage,
 		DurationMS:      durationMS,
+		ArgsBytes:       argsBytes,
+		ResultBytes:     resultBytes,
+		EstArgsTokens:   estArgsTokens,
+		EstResultTokens: estResultTokens,
 	}
 }
 
@@ -210,6 +220,68 @@ func sanitizeJSONForAudit(raw json.RawMessage, redact func(string) string, maxBy
 		text = redact(text)
 	}
 	return truncateAuditUTF8(text, maxBytes)
+}
+
+func measureArgsPayload(raw json.RawMessage, fallbackJSON string) (int64, int64) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) > 0 {
+		return int64(len(trimmed)), runtime.EstimateTextTokens(string(trimmed))
+	}
+	if len(fallbackJSON) > 0 {
+		return int64(len(fallbackJSON)), runtime.EstimateTextTokens(fallbackJSON)
+	}
+	return 0, 0
+}
+
+func measureCallToolResultPayload(res *mcp.CallToolResult) (int64, int64) {
+	if res == nil {
+		return 0, 0
+	}
+	var totalBytes int64
+	var totalTokens int64
+	hasContent := false
+	for _, item := range res.Content {
+		switch c := item.(type) {
+		case *mcp.TextContent:
+			if c != nil && len(c.Text) > 0 {
+				totalBytes += int64(len(c.Text))
+				totalTokens += runtime.EstimateTextTokens(c.Text)
+				hasContent = true
+			}
+		case *mcp.ImageContent:
+			if c != nil {
+				totalBytes += int64(len(c.Data))
+				totalTokens += runtime.EstimateImagePayloadTokens
+				hasContent = true
+			}
+		case *mcp.AudioContent:
+			if c != nil {
+				totalBytes += int64(len(c.Data))
+				if len(c.Data) > 0 {
+					totalTokens += runtime.EstimateImagePayloadTokens
+				}
+				hasContent = true
+			}
+		case *mcp.EmbeddedResource:
+			if c != nil && c.Resource != nil {
+				if len(c.Resource.Text) > 0 {
+					totalBytes += int64(len(c.Resource.Text))
+					totalTokens += runtime.EstimateTextTokens(c.Resource.Text)
+					hasContent = true
+				} else if len(c.Resource.Blob) > 0 {
+					totalBytes += int64(len(c.Resource.Blob))
+					hasContent = true
+				}
+			}
+		}
+	}
+	if !hasContent && res.StructuredContent != nil {
+		if raw, err := json.Marshal(res.StructuredContent); err == nil && len(raw) > 0 {
+			totalBytes += int64(len(raw))
+			totalTokens += runtime.EstimateTextTokens(string(raw))
+		}
+	}
+	return totalBytes, totalTokens
 }
 
 func summarizeCallToolResult(res *mcp.CallToolResult, redact func(string) string, maxBytes int) (string, bool) {

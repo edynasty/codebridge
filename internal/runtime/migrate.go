@@ -15,6 +15,7 @@ import (
 	storev10 "github.com/edynasty/codebridge/schema/store/v10"
 	storev11 "github.com/edynasty/codebridge/schema/store/v11"
 	storev12 "github.com/edynasty/codebridge/schema/store/v12"
+	storev13 "github.com/edynasty/codebridge/schema/store/v13"
 	storev2 "github.com/edynasty/codebridge/schema/store/v2"
 	storev3 "github.com/edynasty/codebridge/schema/store/v3"
 	storev4 "github.com/edynasty/codebridge/schema/store/v4"
@@ -51,6 +52,7 @@ var migrations = []migration{
 	{version: 10, apply: schemaV10},
 	{version: 11, apply: schemaV11},
 	{version: 12, apply: schemaV12},
+	{version: 13, apply: schemaV13},
 }
 
 func schemaV1(tx *sql.Tx) error {
@@ -220,6 +222,59 @@ func schemaV11(tx *sql.Tx) error {
 func schemaV12(tx *sql.Tx) error {
 	_, err := tx.Exec(storev12.SQL)
 	return err
+}
+
+// schemaV13 adds untruncated payload byte counts and estimated MCP token counts
+// to mcp_tool_calls, backfilling existing rows from their persisted summaries.
+func schemaV13(tx *sql.Tx) error {
+	if _, err := tx.Exec(storev13.SQL); err != nil {
+		return err
+	}
+	type rowData struct {
+		id            int64
+		argsJSON      string
+		resultSummary string
+	}
+	rows, err := tx.Query(`SELECT id, args_json, result_summary FROM mcp_tool_calls`)
+	if err != nil {
+		return err
+	}
+	var pending []rowData
+	for rows.Next() {
+		var r rowData
+		if err := rows.Scan(&r.id, &r.argsJSON, &r.resultSummary); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		pending = append(pending, r)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	stmt, err := tx.Prepare(`UPDATE mcp_tool_calls
+		SET args_bytes = ?, result_bytes = ?, est_args_tokens = ?, est_result_tokens = ?
+		WHERE id = ?`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, r := range pending {
+		argsBytes := int64(len(r.argsJSON))
+		resBytes := int64(len(r.resultSummary))
+		estArgs := EstimateTextTokens(r.argsJSON)
+		estRes := EstimateTextTokens(r.resultSummary)
+		if _, err := stmt.Exec(argsBytes, resBytes, estArgs, estRes, r.id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // schemaV5 adds the Phase 1.6 credential vault metadata on top of v4

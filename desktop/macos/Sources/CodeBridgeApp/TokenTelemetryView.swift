@@ -1,0 +1,718 @@
+import CodeBridgeIPC
+import Foundation
+import SwiftUI
+
+enum TokenFormat {
+    static func tokens(_ count: Int) -> String {
+        let value = max(0, count)
+        if value >= 1_000_000 {
+            return String(format: "%.2fM", Double(value) / 1_000_000.0)
+        }
+        if value >= 10_000 {
+            return String(format: "%.1fK", Double(value) / 1_000.0)
+        }
+        if value >= 1_000 {
+            return String(format: "%.2fK", Double(value) / 1_000.0)
+        }
+        return "\(value)"
+    }
+
+    static func compactTokens(_ count: Int) -> String {
+        "~\(tokens(count)) tok"
+    }
+
+    static func bytes(_ count: Int) -> String {
+        let value = max(0, count)
+        if value >= 1_048_576 {
+            return String(format: "%.2f MB", Double(value) / 1_048_576.0)
+        }
+        if value >= 1_024 {
+            return String(format: "%.1f KB", Double(value) / 1_024.0)
+        }
+        return "\(value) B"
+    }
+
+    static func successRate(_ stats: RuntimeToolCallStats) -> String {
+        guard stats.total_count > 0 else { return "—" }
+        let pct = Double(stats.ok_count) * 100.0 / Double(stats.total_count)
+        return String(format: "%.1f%%", pct)
+    }
+
+    static func sharePercent(_ part: Int, of total: Int) -> String {
+        guard total > 0, part >= 0 else { return "0%" }
+        let pct = Double(part) * 100.0 / Double(total)
+        if pct >= 10 {
+            return String(format: "%.0f%%", pct)
+        }
+        return String(format: "%.1f%%", pct)
+    }
+}
+
+final class MenuBarTokenStatsModel: ObservableObject {
+    @Published var stats: RuntimeToolCallStats?
+    @Published var loading: Bool = false
+    @Published var unavailable: Bool = false
+}
+
+// MARK: - Shared Dual-Curve Smooth Trend Chart
+
+struct TelemetryTrendChartView: View {
+    let series: [RuntimeToolCallTrendPoint]
+    let chartHeight: CGFloat
+    let showHeader: Bool
+    let showLatestFooter: Bool
+
+    init(
+        series: [RuntimeToolCallTrendPoint],
+        chartHeight: CGFloat = 72,
+        showHeader: Bool = true,
+        showLatestFooter: Bool = true
+    ) {
+        self.series = series
+        self.chartHeight = chartHeight
+        self.showHeader = showHeader
+        self.showLatestFooter = showLatestFooter
+    }
+
+    private static let tokenColor = Color(red: 0.25, green: 0.56, blue: 0.99)
+    private static let latencyColor = Color(red: 0.45, green: 0.80, blue: 0.24)
+    private static let pillTint = Color(red: 0.45, green: 0.34, blue: 0.88)
+
+    private var recentAverageTokens: Int {
+        guard !series.isEmpty else { return 0 }
+        let sum = series.reduce(0) { $0 + $1.total_tokens }
+        return (sum + series.count / 2) / series.count
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if showHeader {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(L10n.text("telemetry.chart.title", fallback: "Recent MCP Load"))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(.secondary)
+                    Spacer(minLength: 4)
+                    if !series.isEmpty {
+                        Text(
+                            L10n.format(
+                                "telemetry.chart.avg_recent",
+                                fallback: "Last %d avg %@ tok",
+                                series.count,
+                                TokenFormat.tokens(recentAverageTokens)
+                            )
+                        )
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundColor(.secondary)
+                        .monospacedDigit()
+                    }
+                }
+            }
+
+            if series.isEmpty {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.primary.opacity(0.03))
+                    .frame(height: chartHeight)
+                    .overlay(
+                        Text(L10n.text("telemetry.chart.empty", fallback: "No recent MCP calls"))
+                            .font(.system(size: 10.5))
+                            .foregroundColor(.secondary.opacity(0.8))
+                    )
+            } else {
+                Canvas { context, size in
+                    drawChart(in: &context, size: size)
+                }
+                .frame(height: chartHeight)
+            }
+
+            // Legend row
+            HStack(spacing: 12) {
+                HStack(spacing: 5) {
+                    Capsule()
+                        .fill(Self.tokenColor)
+                        .frame(width: 10, height: 2.5)
+                    Text(L10n.text("telemetry.legend.tokens", fallback: "Tokens (est.)"))
+                        .font(.system(size: 10.5))
+                        .foregroundColor(.secondary)
+                }
+                Spacer(minLength: 8)
+                HStack(spacing: 5) {
+                    Capsule()
+                        .fill(Self.latencyColor)
+                        .frame(width: 10, height: 2.5)
+                    Text(L10n.text("telemetry.legend.latency", fallback: "Latency (ms)"))
+                        .font(.system(size: 10.5))
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            if showLatestFooter, let latest = series.last {
+                HStack(spacing: 6) {
+                    Text(
+                        L10n.format(
+                            "telemetry.latest.summary",
+                            fallback: "Out %@ · %@",
+                            TokenFormat.tokens(latest.result_tokens),
+                            RecordsViewModel.formatDuration(latest.duration_ms)
+                        )
+                    )
+                    .font(.system(size: 10.5))
+                    .foregroundColor(.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+
+                    Spacer(minLength: 4)
+
+                    Text(latest.tool_name)
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .foregroundColor(Color(red: 0.76, green: 0.68, blue: 1.0))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(Self.pillTint.opacity(0.28))
+                        )
+                        .lineLimit(1)
+
+                    Text(RecordsViewModel.statusLabel(latest.status))
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundColor(latest.status == "ok" ? .secondary : RecordsViewModel.statusColor(latest.status))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(Color.primary.opacity(0.08))
+                        )
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.primary.opacity(0.035))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(Color.primary.opacity(0.14), lineWidth: 0.8)
+                )
+        )
+    }
+
+    private func drawChart(in context: inout GraphicsContext, size: CGSize) {
+        guard size.width > 12, size.height > 12, !series.isEmpty else { return }
+
+        let insetX: CGFloat = 5
+        let topPad: CGFloat = 7
+        let bottomPad: CGFloat = 7
+        let plotW = size.width - insetX * 2
+        let plotH = size.height - topPad - bottomPad
+
+        let maxTok = max(1.0, Double(series.map(\.total_tokens).max() ?? 1))
+        let maxLogDur = max(1.0, series.map { log1p(Double(max(0, $0.duration_ms))) }.max() ?? 1.0)
+        let avgTok = Double(series.reduce(0) { $0 + $1.total_tokens }) / Double(series.count)
+
+        func xPos(index: Int) -> CGFloat {
+            if series.count == 1 { return insetX + plotW }
+            return insetX + plotW * CGFloat(index) / CGFloat(series.count - 1)
+        }
+
+        func yForNormalized(_ norm: Double) -> CGFloat {
+            let clamped = min(1.0, max(0.0, norm))
+            return topPad + plotH * CGFloat(1.0 - clamped)
+        }
+
+        let tokenPoints: [CGPoint]
+        let latencyPoints: [CGPoint]
+        if series.count == 1 {
+            let ty = yForNormalized(Double(series[0].total_tokens) / maxTok)
+            let ly = yForNormalized(0.15 + 0.80 * (log1p(Double(max(0, series[0].duration_ms))) / maxLogDur))
+            tokenPoints = [CGPoint(x: insetX, y: ty), CGPoint(x: insetX + plotW, y: ty)]
+            latencyPoints = [CGPoint(x: insetX, y: ly), CGPoint(x: insetX + plotW, y: ly)]
+        } else {
+            tokenPoints = series.enumerated().map { idx, pt in
+                CGPoint(x: xPos(index: idx), y: yForNormalized(Double(pt.total_tokens) / maxTok))
+            }
+            latencyPoints = series.enumerated().map { idx, pt in
+                let durNorm = log1p(Double(max(0, pt.duration_ms))) / maxLogDur
+                return CGPoint(x: xPos(index: idx), y: yForNormalized(0.12 + 0.84 * durNorm))
+            }
+        }
+
+        // Dashed horizontal average reference line for token load
+        let avgY = yForNormalized(avgTok / maxTok)
+        var avgPath = Path()
+        avgPath.move(to: CGPoint(x: insetX, y: avgY))
+        avgPath.addLine(to: CGPoint(x: insetX + plotW, y: avgY))
+        context.stroke(
+            avgPath,
+            with: .color(Color.primary.opacity(0.22)),
+            style: StrokeStyle(lineWidth: 0.9, dash: [3.5, 3.5])
+        )
+
+        // Blue token curve + area gradient
+        let tokenLine = Self.smoothPath(through: tokenPoints, minY: topPad, maxY: topPad + plotH)
+        var fillPath = tokenLine
+        if let first = tokenPoints.first, let last = tokenPoints.last {
+            fillPath.addLine(to: CGPoint(x: last.x, y: topPad + plotH))
+            fillPath.addLine(to: CGPoint(x: first.x, y: topPad + plotH))
+            fillPath.closeSubpath()
+        }
+        context.fill(
+            fillPath,
+            with: .linearGradient(
+                Gradient(colors: [
+                    Self.tokenColor.opacity(0.30),
+                    Self.tokenColor.opacity(0.02),
+                ]),
+                startPoint: CGPoint(x: 0, y: topPad),
+                endPoint: CGPoint(x: 0, y: topPad + plotH)
+            )
+        )
+        context.stroke(
+            tokenLine,
+            with: .color(Self.tokenColor),
+            style: StrokeStyle(lineWidth: 1.9, lineCap: .round, lineJoin: .round)
+        )
+
+        // Green latency curve
+        let latencyLine = Self.smoothPath(through: latencyPoints, minY: topPad, maxY: topPad + plotH)
+        context.stroke(
+            latencyLine,
+            with: .color(Self.latencyColor),
+            style: StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round)
+        )
+
+        // End dots with soft halo
+        if let lastTok = tokenPoints.last {
+            drawEndDot(in: &context, at: lastTok, color: Self.tokenColor)
+        }
+        if let lastLat = latencyPoints.last {
+            drawEndDot(in: &context, at: lastLat, color: Self.latencyColor)
+        }
+    }
+
+    private func drawEndDot(in context: inout GraphicsContext, at pt: CGPoint, color: Color) {
+        let halo = CGRect(x: pt.x - 5.5, y: pt.y - 5.5, width: 11, height: 11)
+        context.fill(Path(ellipseIn: halo), with: .color(color.opacity(0.28)))
+        let dot = CGRect(x: pt.x - 2.8, y: pt.y - 2.8, width: 5.6, height: 5.6)
+        context.fill(Path(ellipseIn: dot), with: .color(color))
+    }
+
+    /// Monotone-clamped Catmull-Rom cubic spline so curves stay smooth without
+    /// overshooting outside the plot bounds.
+    private static func smoothPath(through points: [CGPoint], minY: CGFloat, maxY: CGFloat) -> Path {
+        var path = Path()
+        guard let first = points.first else { return path }
+        path.move(to: first)
+        guard points.count > 1 else { return path }
+        if points.count == 2 {
+            path.addLine(to: points[1])
+            return path
+        }
+        for i in 0..<(points.count - 1) {
+            let p0 = points[max(0, i - 1)]
+            let p1 = points[i]
+            let p2 = points[i + 1]
+            let p3 = points[min(points.count - 1, i + 2)]
+
+            let cp1x = p1.x + (p2.x - p0.x) / 6.0
+            let cp1y = min(maxY, max(minY, p1.y + (p2.y - p0.y) / 6.0))
+            let cp2x = p2.x - (p3.x - p1.x) / 6.0
+            let cp2y = min(maxY, max(minY, p2.y - (p3.y - p1.y) / 6.0))
+            path.addCurve(
+                to: p2,
+                control1: CGPoint(x: cp1x, y: cp1y),
+                control2: CGPoint(x: cp2x, y: cp2y)
+            )
+        }
+        return path
+    }
+}
+
+// MARK: - Compact MenuBar Telemetry Card
+
+struct MenuBarTokenStatsView: View {
+    @ObservedObject var model: MenuBarTokenStatsModel
+    let onOpenMoreStats: () -> Void
+
+    private static let badgeTint = Color(red: 0.45, green: 0.34, blue: 0.88)
+
+    var body: some View {
+        let stats = model.stats
+        let issueCount = (stats?.error_count ?? 0) + (stats?.denied_count ?? 0)
+
+        VStack(alignment: .leading, spacing: 7) {
+            // Header: MCP Payload Estimate badge + call count
+            HStack(spacing: 6) {
+                Text(L10n.text("telemetry.menu.header", fallback: "MCP Payload"))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(.secondary)
+                Spacer(minLength: 4)
+                Text(L10n.text("telemetry.badge.estimated", fallback: "Est."))
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(Color(red: 0.76, green: 0.68, blue: 1.0))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(Self.badgeTint.opacity(0.28))
+                    )
+                if let stats {
+                    Text(L10n.format("telemetry.menu.calls_count", fallback: "%d calls", stats.total_count))
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
+                        .monospacedDigit()
+                }
+            }
+
+            if model.unavailable && stats == nil {
+                Text(L10n.text("telemetry.menu.unavailable", fallback: "Daemon offline — stats unavailable"))
+                    .font(.system(size: 11.5))
+                    .foregroundColor(.secondary)
+                    .padding(.vertical, 10)
+            } else {
+                metricRow(
+                    label: L10n.text("telemetry.metric.total_tokens", fallback: "Cumulative Token"),
+                    value: stats.map { TokenFormat.tokens($0.total_tokens) } ?? "—"
+                )
+                metricRow(
+                    label: L10n.text("telemetry.metric.split", fallback: "Result / Args"),
+                    value: stats.map {
+                        "\(TokenFormat.tokens($0.total_result_tokens)) / \(TokenFormat.tokens($0.total_args_tokens))"
+                    } ?? "—",
+                    prominent: false
+                )
+                metricRow(
+                    label: L10n.text("telemetry.metric.avg_call", fallback: "Avg per Call"),
+                    value: stats.map { "\(TokenFormat.tokens($0.avg_tokens_per_call)) tok" } ?? "—"
+                )
+                metricRow(
+                    label: L10n.text("telemetry.metric.peak_call", fallback: "Peak Call"),
+                    value: stats.map { "\(TokenFormat.tokens($0.peak_call_tokens)) tok" } ?? "—"
+                )
+                metricRow(
+                    label: L10n.text("telemetry.metric.last_call", fallback: "Latest Call"),
+                    value: stats.map { "\(TokenFormat.tokens($0.last_call_tokens)) tok" } ?? "—"
+                )
+
+                TelemetryTrendChartView(
+                    series: stats?.recent_series ?? [],
+                    chartHeight: 68,
+                    showHeader: true,
+                    showLatestFooter: true
+                )
+                .padding(.top, 2)
+
+                metricRow(
+                    label: L10n.text("telemetry.metric.success_rate", fallback: "Success Rate"),
+                    value: stats.map { TokenFormat.successRate($0) } ?? "—"
+                )
+                .padding(.top, 1)
+            }
+
+            // Footer: More Stats ›  +  Errors N
+            HStack(spacing: 8) {
+                Button(action: onOpenMoreStats) {
+                    HStack(spacing: 4) {
+                        Text(L10n.text("telemetry.menu.more", fallback: "More Stats"))
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(.primary)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(.secondary)
+                    }
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                if let stats {
+                    if issueCount > 0 {
+                        Text(L10n.format("telemetry.menu.errors", fallback: "Errors %d", issueCount))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundColor(Color(red: 0.90, green: 0.44, blue: 0.40))
+                            .monospacedDigit()
+                    } else if stats.total_count > 0 {
+                        Text(L10n.text("telemetry.menu.healthy", fallback: "All OK"))
+                            .font(.system(size: 11))
+                            .foregroundColor(Color(red: 0.24, green: 0.72, blue: 0.46))
+                    }
+                }
+            }
+            .padding(.top, 1)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(width: 296)
+    }
+
+    private func metricRow(label: String, value: String, prominent: Bool = true) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(label)
+                .font(.system(size: 12))
+                .foregroundColor(.secondary)
+            Spacer(minLength: 6)
+            Text(value)
+                .font(.system(size: prominent ? 13 : 11.5, weight: prominent ? .semibold : .medium, design: .rounded))
+                .foregroundColor(prominent ? .primary : .primary.opacity(0.86))
+                .monospacedDigit()
+                .lineLimit(1)
+        }
+    }
+}
+
+// MARK: - Records Window Collapsible Telemetry Panel
+
+struct RecordsTelemetryDrawerView: View {
+    let stats: RuntimeToolCallStats
+    let selectedToolFilter: String
+    let onSelectTool: (String) -> Void
+
+    private static let resultBarColor = Color(red: 0.25, green: 0.56, blue: 0.99)
+    private static let argsBarColor = Color(red: 0.54, green: 0.42, blue: 0.94)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // Header disclaimer line
+            HStack(spacing: 8) {
+                HStack(spacing: 5) {
+                    Image(systemName: "chart.xyaxis.line")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(.accentColor)
+                    Text(L10n.text("telemetry.panel.title", fallback: "MCP Payload Token Telemetry"))
+                        .font(.system(size: 12, weight: .semibold))
+                }
+
+                Text(L10n.text("telemetry.panel.disclaimer", fallback: "Estimated from untruncated MCP payloads (not OpenAI cloud billing)"))
+                    .font(.system(size: 10.5))
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 6)
+
+                if stats.truncated_result_count > 0 {
+                    Text(
+                        L10n.format(
+                            "telemetry.panel.truncated_note",
+                            fallback: "%d large outputs measured before audit truncation",
+                            stats.truncated_result_count
+                        )
+                    )
+                    .font(.system(size: 10))
+                    .foregroundColor(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(Color.secondary.opacity(0.10))
+                    )
+                }
+            }
+
+            HStack(alignment: .top, spacing: 14) {
+                // Left: 4 summary metrics + dual-curve chart
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        compactKPI(
+                            title: L10n.text("telemetry.metric.total_tokens", fallback: "Cumulative Token"),
+                            value: TokenFormat.tokens(stats.total_tokens),
+                            sub: L10n.format(
+                                "telemetry.kpi.args_result_sub",
+                                fallback: "In %@ · Out %@",
+                                TokenFormat.tokens(stats.total_args_tokens),
+                                TokenFormat.tokens(stats.total_result_tokens)
+                            )
+                        )
+                        compactKPI(
+                            title: L10n.text("telemetry.kpi.avg_peak", fallback: "Avg / Peak"),
+                            value: TokenFormat.tokens(stats.avg_tokens_per_call),
+                            sub: L10n.format(
+                                "telemetry.kpi.peak_sub",
+                                fallback: "Peak %@",
+                                TokenFormat.tokens(stats.peak_call_tokens)
+                            )
+                        )
+                        compactKPI(
+                            title: L10n.text("telemetry.kpi.payload_bytes", fallback: "Payload Volume"),
+                            value: TokenFormat.bytes(stats.total_args_bytes + stats.total_result_bytes),
+                            sub: L10n.format(
+                                "telemetry.kpi.result_share",
+                                fallback: "Out %@",
+                                TokenFormat.sharePercent(stats.total_result_bytes, of: stats.total_args_bytes + stats.total_result_bytes)
+                            )
+                        )
+                        compactKPI(
+                            title: L10n.text("telemetry.kpi.health", fallback: "Latency / OK"),
+                            value: RecordsViewModel.formatDuration(stats.avg_duration_ms),
+                            sub: TokenFormat.successRate(stats)
+                        )
+                    }
+
+                    TelemetryTrendChartView(
+                        series: stats.recent_series,
+                        chartHeight: 82,
+                        showHeader: true,
+                        showLatestFooter: true
+                    )
+                }
+                .frame(maxWidth: .infinity)
+
+                // Right: Top Tools Token Breakdown
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(L10n.text("telemetry.breakdown.title", fallback: "Top Tools by Est. Tokens"))
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        HStack(spacing: 8) {
+                            legendDot(color: Self.argsBarColor, label: L10n.text("telemetry.legend.args", fallback: "Args"))
+                            legendDot(color: Self.resultBarColor, label: L10n.text("telemetry.legend.result", fallback: "Result"))
+                        }
+                    }
+
+                    if stats.tool_breakdown.isEmpty {
+                        Text(L10n.text("telemetry.breakdown.empty", fallback: "No tool data yet"))
+                            .font(.system(size: 11))
+                            .foregroundColor(.secondary)
+                            .padding(.vertical, 12)
+                    } else {
+                        let topItems = Array(stats.tool_breakdown.prefix(8))
+                        let maxToolTokens = max(1, topItems.map(\.total_tokens).max() ?? 1)
+                        VStack(spacing: 5) {
+                            ForEach(topItems) { item in
+                                toolBreakdownRow(
+                                    item: item,
+                                    maxToolTokens: maxToolTokens,
+                                    grandTotal: max(1, stats.total_tokens),
+                                    isActive: selectedToolFilter == item.tool_name
+                                )
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 9)
+                .frame(width: 310, alignment: .topLeading)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.primary.opacity(0.03))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(Color.primary.opacity(0.10), lineWidth: 0.8)
+                        )
+                )
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.32))
+    }
+
+    private func compactKPI(title: String, value: String, sub: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundColor(.secondary)
+                .lineLimit(1)
+            Text(value)
+                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                .foregroundColor(.primary)
+                .monospacedDigit()
+                .lineLimit(1)
+            Text(sub)
+                .font(.system(size: 9.5))
+                .foregroundColor(.secondary)
+                .monospacedDigit()
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.primary.opacity(0.035))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(Color.primary.opacity(0.08), lineWidth: 0.7)
+                )
+        )
+    }
+
+    private func legendDot(color: Color, label: String) -> some View {
+        HStack(spacing: 3) {
+            Circle().fill(color).frame(width: 5.5, height: 5.5)
+            Text(label)
+                .font(.system(size: 9.5))
+                .foregroundColor(.secondary)
+        }
+    }
+
+    private func toolBreakdownRow(
+        item: RuntimeToolTokenBreakdown,
+        maxToolTokens: Int,
+        grandTotal: Int,
+        isActive: Bool
+    ) -> some View {
+        let totalFrac = min(1.0, max(0.02, Double(item.total_tokens) / Double(maxToolTokens)))
+        let argsRatio = item.total_tokens > 0 ? Double(item.args_tokens) / Double(item.total_tokens) : 0.0
+
+        return Button {
+            onSelectTool(isActive ? "" : item.tool_name)
+        } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(item.tool_name)
+                        .font(.system(size: 10.5, weight: isActive ? .semibold : .medium, design: .monospaced))
+                        .foregroundColor(isActive ? .accentColor : .primary)
+                        .lineLimit(1)
+                    Text("\(item.call_count)×")
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundColor(.secondary)
+                    Spacer(minLength: 4)
+                    Text(TokenFormat.tokens(item.total_tokens))
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .foregroundColor(.primary)
+                        .monospacedDigit()
+                    Text(TokenFormat.sharePercent(item.total_tokens, of: grandTotal))
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundColor(.secondary)
+                        .frame(width: 30, alignment: .trailing)
+                }
+
+                GeometryReader { geo in
+                    let fullW = geo.size.width * CGFloat(totalFrac)
+                    let argsW = fullW * CGFloat(argsRatio)
+                    let resW = max(0, fullW - argsW)
+
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.primary.opacity(0.07))
+                        HStack(spacing: 0) {
+                            if argsW > 0.5 {
+                                Rectangle()
+                                    .fill(Self.argsBarColor.opacity(0.85))
+                                    .frame(width: argsW)
+                            }
+                            if resW > 0.5 {
+                                Rectangle()
+                                    .fill(Self.resultBarColor.opacity(0.88))
+                                    .frame(width: resW)
+                            }
+                        }
+                        .clipShape(Capsule())
+                    }
+                }
+                .frame(height: 5)
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3.5)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(isActive ? Color.accentColor.opacity(0.12) : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}

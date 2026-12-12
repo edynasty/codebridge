@@ -379,4 +379,152 @@ final class RecordsViewModelTests: XCTestCase {
         XCTAssertEqual(edits.command, "verify: swift test")
         XCTAssertEqual(edits.cwd, "/tmp/repo")
     }
+
+    func testTokenTelemetryWireBackwardCompatibilityAndFormatting() throws {
+        // Legacy v12 payload omitting all new token telemetry fields must decode cleanly.
+        let legacyJSON = #"""
+        {
+          "runtime_view_version": 1,
+          "server_time": "2026-12-12T08:00:00Z",
+          "calls": [
+            {
+              "id": 1,
+              "call_id": "call_legacy",
+              "at": "2026-12-12T07:59:00Z",
+              "caller_class": "remote_ai",
+              "tool_name": "read",
+              "status": "ok",
+              "duration_ms": 12
+            }
+          ],
+          "stats": {
+            "total_count": 1,
+            "ok_count": 1,
+            "error_count": 0,
+            "approval_count": 0,
+            "denied_count": 0,
+            "avg_duration_ms": 12,
+            "distinct_tools": ["read"]
+          },
+          "has_more": false,
+          "next_cursor": 0
+        }
+        """#
+        let legacy = try JSONDecoder().decode(RuntimeToolCallsPage.self, from: Data(legacyJSON.utf8))
+        try legacy.validate()
+        XCTAssertEqual(legacy.calls[0].est_total_tokens, 0)
+        XCTAssertEqual(legacy.stats.total_tokens, 0)
+        XCTAssertTrue(legacy.stats.tool_breakdown.isEmpty)
+        XCTAssertTrue(legacy.stats.recent_series.isEmpty)
+
+        // Full v13 payload with token breakdown and recent trend series.
+        let v13JSON = #"""
+        {
+          "runtime_view_version": 1,
+          "server_time": "2026-12-12T08:00:00Z",
+          "calls": [
+            {
+              "id": 2,
+              "call_id": "call_v13",
+              "at": "2026-12-12T07:59:30Z",
+              "caller_class": "remote_ai",
+              "tool_name": "read_batch",
+              "status": "ok",
+              "duration_ms": 48,
+              "args_bytes": 120,
+              "result_bytes": 12000,
+              "est_args_tokens": 36,
+              "est_result_tokens": 3100
+            }
+          ],
+          "stats": {
+            "total_count": 10,
+            "ok_count": 9,
+            "error_count": 1,
+            "approval_count": 0,
+            "denied_count": 0,
+            "avg_duration_ms": 150,
+            "distinct_tools": ["read_batch", "bash"],
+            "total_args_bytes": 2048,
+            "total_result_bytes": 262144,
+            "total_args_tokens": 600,
+            "total_result_tokens": 64400,
+            "total_tokens": 65000,
+            "avg_tokens_per_call": 6500,
+            "peak_call_tokens": 18200,
+            "last_call_tokens": 3136,
+            "truncated_result_count": 2,
+            "tool_breakdown": [
+              {
+                "tool_name": "read_batch",
+                "call_count": 6,
+                "args_tokens": 400,
+                "result_tokens": 50000,
+                "total_tokens": 50400,
+                "avg_duration_ms": 60,
+                "error_count": 0
+              }
+            ],
+            "recent_series": [
+              {
+                "call_id": "call_v13",
+                "tool_name": "read_batch",
+                "at": "2026-12-12T07:59:30Z",
+                "args_tokens": 36,
+                "result_tokens": 3100,
+                "total_tokens": 3136,
+                "duration_ms": 48,
+                "status": "ok"
+              }
+            ]
+          },
+          "has_more": false,
+          "next_cursor": 0
+        }
+        """#
+        let page = try JSONDecoder().decode(RuntimeToolCallsPage.self, from: Data(v13JSON.utf8))
+        try page.validate()
+        XCTAssertEqual(page.calls[0].est_total_tokens, 3136)
+        XCTAssertEqual(page.stats.total_tokens, 65000)
+        XCTAssertEqual(page.stats.peak_call_tokens, 18200)
+        XCTAssertEqual(page.stats.truncated_result_count, 2)
+        XCTAssertEqual(page.stats.tool_breakdown.first?.tool_name, "read_batch")
+        XCTAssertEqual(page.stats.recent_series.first?.total_tokens, 3136)
+
+        XCTAssertEqual(TokenFormat.tokens(850), "850")
+        XCTAssertEqual(TokenFormat.tokens(1_250), "1.25K")
+        XCTAssertEqual(TokenFormat.tokens(65_000), "65.0K")
+        XCTAssertEqual(TokenFormat.tokens(4_620_000), "4.62M")
+        XCTAssertEqual(TokenFormat.bytes(512), "512 B")
+        XCTAssertEqual(TokenFormat.bytes(2_048), "2.0 KB")
+        XCTAssertEqual(TokenFormat.successRate(page.stats), "90.0%")
+    }
+
+    func testSessionAndTurnTokenAggregationAndTelemetryLocalizations() {
+        let c1 = RuntimeToolCallSummary(
+            id: 1, call_id: "c1", at: "2026-12-12T08:00:00Z",
+            caller_class: "remote_ai", tool_name: "read_batch", status: "ok", duration_ms: 20,
+            args_preview: "{\"cwd\":\"/Users/alice/IdeaProjects/me/codebridge\"}",
+            args_bytes: 100, result_bytes: 4000, est_args_tokens: 30, est_result_tokens: 1000
+        )
+        let c2 = RuntimeToolCallSummary(
+            id: 2, call_id: "c2", at: "2026-12-12T08:00:10Z",
+            caller_class: "remote_ai", tool_name: "apply_edits", status: "ok", duration_ms: 15,
+            args_preview: "{\"cwd\":\"/Users/alice/IdeaProjects/me/codebridge\"}",
+            args_bytes: 200, result_bytes: 800, est_args_tokens: 70, est_result_tokens: 200
+        )
+        let sessions = RecordsViewModel.groupIntoSessions([c1, c2])
+        XCTAssertEqual(sessions.count, 1)
+        XCTAssertEqual(sessions[0].totalArgsTokens, 100)
+        XCTAssertEqual(sessions[0].totalResultTokens, 1200)
+        XCTAssertEqual(sessions[0].totalTokens, 1300)
+
+        let turns = RecordsViewModel.groupIntoTurns([c1, c2], chronological: true)
+        XCTAssertEqual(turns.count, 1)
+        XCTAssertEqual(turns[0].totalTokens, 1300)
+
+        XCTAssertEqual(L10n.text("telemetry.menu.header", fallback: "", language: "zh-Hans"), "MCP 负载估算")
+        XCTAssertEqual(L10n.text("telemetry.menu.header", fallback: "", language: "en"), "MCP Payload")
+        XCTAssertEqual(L10n.text("records.telemetry.button", fallback: "", language: "zh-Hans"), "Token 统计")
+    }
 }

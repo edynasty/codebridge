@@ -13,6 +13,14 @@ public struct RuntimeToolCallSummary: Codable, Equatable, Identifiable, Sendable
     public var duration_ms: Int
     public var args_preview: String?
     public var result_preview: String?
+    public var args_bytes: Int
+    public var result_bytes: Int
+    public var est_args_tokens: Int
+    public var est_result_tokens: Int
+
+    public var est_total_tokens: Int {
+        est_args_tokens + est_result_tokens
+    }
 
     public init(
         id: Int,
@@ -26,7 +34,11 @@ public struct RuntimeToolCallSummary: Codable, Equatable, Identifiable, Sendable
         error_category: String? = nil,
         duration_ms: Int,
         args_preview: String? = nil,
-        result_preview: String? = nil
+        result_preview: String? = nil,
+        args_bytes: Int = 0,
+        result_bytes: Int = 0,
+        est_args_tokens: Int = 0,
+        est_result_tokens: Int = 0
     ) {
         self.id = id
         self.call_id = call_id
@@ -40,6 +52,36 @@ public struct RuntimeToolCallSummary: Codable, Equatable, Identifiable, Sendable
         self.duration_ms = duration_ms
         self.args_preview = args_preview
         self.result_preview = result_preview
+        self.args_bytes = args_bytes
+        self.result_bytes = result_bytes
+        self.est_args_tokens = est_args_tokens
+        self.est_result_tokens = est_result_tokens
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, call_id, at, caller_class, client_name, tool_name, target_summary
+        case status, error_category, duration_ms, args_preview, result_preview
+        case args_bytes, result_bytes, est_args_tokens, est_result_tokens
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        call_id = try c.decode(String.self, forKey: .call_id)
+        at = try c.decode(String.self, forKey: .at)
+        caller_class = try c.decode(String.self, forKey: .caller_class)
+        client_name = try c.decodeIfPresent(String.self, forKey: .client_name)
+        tool_name = try c.decode(String.self, forKey: .tool_name)
+        target_summary = try c.decodeIfPresent(String.self, forKey: .target_summary)
+        status = try c.decode(String.self, forKey: .status)
+        error_category = try c.decodeIfPresent(String.self, forKey: .error_category)
+        duration_ms = try c.decode(Int.self, forKey: .duration_ms)
+        args_preview = try c.decodeIfPresent(String.self, forKey: .args_preview)
+        result_preview = try c.decodeIfPresent(String.self, forKey: .result_preview)
+        args_bytes = try c.decodeIfPresent(Int.self, forKey: .args_bytes) ?? 0
+        result_bytes = try c.decodeIfPresent(Int.self, forKey: .result_bytes) ?? 0
+        est_args_tokens = try c.decodeIfPresent(Int.self, forKey: .est_args_tokens) ?? 0
+        est_result_tokens = try c.decodeIfPresent(Int.self, forKey: .est_result_tokens) ?? 0
     }
 }
 
@@ -61,6 +103,14 @@ public struct RuntimeToolCallDetail: Codable, Equatable, Identifiable, Sendable 
     public var result_summary: String
     public var result_truncated: Bool
     public var error_message: String?
+    public var args_bytes: Int
+    public var result_bytes: Int
+    public var est_args_tokens: Int
+    public var est_result_tokens: Int
+
+    public var est_total_tokens: Int {
+        est_args_tokens + est_result_tokens
+    }
 
     public init(
         id: Int,
@@ -79,7 +129,11 @@ public struct RuntimeToolCallDetail: Codable, Equatable, Identifiable, Sendable 
         args_truncated: Bool = false,
         result_summary: String,
         result_truncated: Bool = false,
-        error_message: String? = nil
+        error_message: String? = nil,
+        args_bytes: Int = 0,
+        result_bytes: Int = 0,
+        est_args_tokens: Int = 0,
+        est_result_tokens: Int = 0
     ) {
         self.id = id
         self.call_id = call_id
@@ -98,6 +152,134 @@ public struct RuntimeToolCallDetail: Codable, Equatable, Identifiable, Sendable 
         self.result_summary = result_summary
         self.result_truncated = result_truncated
         self.error_message = error_message
+        self.args_bytes = args_bytes
+        self.result_bytes = result_bytes
+        self.est_args_tokens = est_args_tokens
+        self.est_result_tokens = est_result_tokens
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, call_id, at, caller_class, client_name, tool_name, target_summary
+        case status, error_category, duration_ms, args_preview, result_preview
+        case args_json, args_truncated, result_summary, result_truncated, error_message
+        case args_bytes, result_bytes, est_args_tokens, est_result_tokens
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        call_id = try c.decode(String.self, forKey: .call_id)
+        at = try c.decode(String.self, forKey: .at)
+        caller_class = try c.decode(String.self, forKey: .caller_class)
+        client_name = try c.decodeIfPresent(String.self, forKey: .client_name)
+        tool_name = try c.decode(String.self, forKey: .tool_name)
+        target_summary = try c.decodeIfPresent(String.self, forKey: .target_summary)
+        status = try c.decode(String.self, forKey: .status)
+        error_category = try c.decodeIfPresent(String.self, forKey: .error_category)
+        duration_ms = try c.decode(Int.self, forKey: .duration_ms)
+        args_preview = try c.decodeIfPresent(String.self, forKey: .args_preview)
+        result_preview = try c.decodeIfPresent(String.self, forKey: .result_preview)
+        args_json = try c.decode(String.self, forKey: .args_json)
+        args_truncated = try c.decodeIfPresent(Bool.self, forKey: .args_truncated) ?? false
+        result_summary = try c.decode(String.self, forKey: .result_summary)
+        result_truncated = try c.decodeIfPresent(Bool.self, forKey: .result_truncated) ?? false
+        error_message = try c.decodeIfPresent(String.self, forKey: .error_message)
+        args_bytes = try c.decodeIfPresent(Int.self, forKey: .args_bytes) ?? 0
+        result_bytes = try c.decodeIfPresent(Int.self, forKey: .result_bytes) ?? 0
+        est_args_tokens = try c.decodeIfPresent(Int.self, forKey: .est_args_tokens) ?? 0
+        est_result_tokens = try c.decodeIfPresent(Int.self, forKey: .est_result_tokens) ?? 0
+    }
+}
+
+public struct RuntimeToolTokenBreakdown: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { tool_name }
+    public var tool_name: String
+    public var call_count: Int
+    public var args_tokens: Int
+    public var result_tokens: Int
+    public var total_tokens: Int
+    public var avg_duration_ms: Int
+    public var error_count: Int
+
+    public init(
+        tool_name: String,
+        call_count: Int = 0,
+        args_tokens: Int = 0,
+        result_tokens: Int = 0,
+        total_tokens: Int = 0,
+        avg_duration_ms: Int = 0,
+        error_count: Int = 0
+    ) {
+        self.tool_name = tool_name
+        self.call_count = call_count
+        self.args_tokens = args_tokens
+        self.result_tokens = result_tokens
+        self.total_tokens = total_tokens
+        self.avg_duration_ms = avg_duration_ms
+        self.error_count = error_count
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case tool_name, call_count, args_tokens, result_tokens, total_tokens, avg_duration_ms, error_count
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        tool_name = try c.decode(String.self, forKey: .tool_name)
+        call_count = try c.decodeIfPresent(Int.self, forKey: .call_count) ?? 0
+        args_tokens = try c.decodeIfPresent(Int.self, forKey: .args_tokens) ?? 0
+        result_tokens = try c.decodeIfPresent(Int.self, forKey: .result_tokens) ?? 0
+        total_tokens = try c.decodeIfPresent(Int.self, forKey: .total_tokens) ?? (args_tokens + result_tokens)
+        avg_duration_ms = try c.decodeIfPresent(Int.self, forKey: .avg_duration_ms) ?? 0
+        error_count = try c.decodeIfPresent(Int.self, forKey: .error_count) ?? 0
+    }
+}
+
+public struct RuntimeToolCallTrendPoint: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { call_id }
+    public var call_id: String
+    public var tool_name: String
+    public var at: String
+    public var args_tokens: Int
+    public var result_tokens: Int
+    public var total_tokens: Int
+    public var duration_ms: Int
+    public var status: String
+
+    public init(
+        call_id: String,
+        tool_name: String,
+        at: String,
+        args_tokens: Int = 0,
+        result_tokens: Int = 0,
+        total_tokens: Int = 0,
+        duration_ms: Int = 0,
+        status: String = "ok"
+    ) {
+        self.call_id = call_id
+        self.tool_name = tool_name
+        self.at = at
+        self.args_tokens = args_tokens
+        self.result_tokens = result_tokens
+        self.total_tokens = total_tokens
+        self.duration_ms = duration_ms
+        self.status = status
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case call_id, tool_name, at, args_tokens, result_tokens, total_tokens, duration_ms, status
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        call_id = try c.decode(String.self, forKey: .call_id)
+        tool_name = try c.decode(String.self, forKey: .tool_name)
+        at = try c.decode(String.self, forKey: .at)
+        args_tokens = try c.decodeIfPresent(Int.self, forKey: .args_tokens) ?? 0
+        result_tokens = try c.decodeIfPresent(Int.self, forKey: .result_tokens) ?? 0
+        total_tokens = try c.decodeIfPresent(Int.self, forKey: .total_tokens) ?? (args_tokens + result_tokens)
+        duration_ms = try c.decodeIfPresent(Int.self, forKey: .duration_ms) ?? 0
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? "ok"
     }
 }
 
@@ -109,6 +291,17 @@ public struct RuntimeToolCallStats: Codable, Equatable, Sendable {
     public var denied_count: Int
     public var avg_duration_ms: Int
     public var distinct_tools: [String]
+    public var total_args_bytes: Int
+    public var total_result_bytes: Int
+    public var total_args_tokens: Int
+    public var total_result_tokens: Int
+    public var total_tokens: Int
+    public var avg_tokens_per_call: Int
+    public var peak_call_tokens: Int
+    public var last_call_tokens: Int
+    public var truncated_result_count: Int
+    public var tool_breakdown: [RuntimeToolTokenBreakdown]
+    public var recent_series: [RuntimeToolCallTrendPoint]
 
     public init(
         total_count: Int = 0,
@@ -117,7 +310,18 @@ public struct RuntimeToolCallStats: Codable, Equatable, Sendable {
         approval_count: Int = 0,
         denied_count: Int = 0,
         avg_duration_ms: Int = 0,
-        distinct_tools: [String] = []
+        distinct_tools: [String] = [],
+        total_args_bytes: Int = 0,
+        total_result_bytes: Int = 0,
+        total_args_tokens: Int = 0,
+        total_result_tokens: Int = 0,
+        total_tokens: Int = 0,
+        avg_tokens_per_call: Int = 0,
+        peak_call_tokens: Int = 0,
+        last_call_tokens: Int = 0,
+        truncated_result_count: Int = 0,
+        tool_breakdown: [RuntimeToolTokenBreakdown] = [],
+        recent_series: [RuntimeToolCallTrendPoint] = []
     ) {
         self.total_count = total_count
         self.ok_count = ok_count
@@ -126,6 +330,46 @@ public struct RuntimeToolCallStats: Codable, Equatable, Sendable {
         self.denied_count = denied_count
         self.avg_duration_ms = avg_duration_ms
         self.distinct_tools = distinct_tools
+        self.total_args_bytes = total_args_bytes
+        self.total_result_bytes = total_result_bytes
+        self.total_args_tokens = total_args_tokens
+        self.total_result_tokens = total_result_tokens
+        self.total_tokens = total_tokens
+        self.avg_tokens_per_call = avg_tokens_per_call
+        self.peak_call_tokens = peak_call_tokens
+        self.last_call_tokens = last_call_tokens
+        self.truncated_result_count = truncated_result_count
+        self.tool_breakdown = tool_breakdown
+        self.recent_series = recent_series
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case total_count, ok_count, error_count, approval_count, denied_count, avg_duration_ms, distinct_tools
+        case total_args_bytes, total_result_bytes, total_args_tokens, total_result_tokens, total_tokens
+        case avg_tokens_per_call, peak_call_tokens, last_call_tokens, truncated_result_count
+        case tool_breakdown, recent_series
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        total_count = try c.decodeIfPresent(Int.self, forKey: .total_count) ?? 0
+        ok_count = try c.decodeIfPresent(Int.self, forKey: .ok_count) ?? 0
+        error_count = try c.decodeIfPresent(Int.self, forKey: .error_count) ?? 0
+        approval_count = try c.decodeIfPresent(Int.self, forKey: .approval_count) ?? 0
+        denied_count = try c.decodeIfPresent(Int.self, forKey: .denied_count) ?? 0
+        avg_duration_ms = try c.decodeIfPresent(Int.self, forKey: .avg_duration_ms) ?? 0
+        distinct_tools = try c.decodeIfPresent([String].self, forKey: .distinct_tools) ?? []
+        total_args_bytes = try c.decodeIfPresent(Int.self, forKey: .total_args_bytes) ?? 0
+        total_result_bytes = try c.decodeIfPresent(Int.self, forKey: .total_result_bytes) ?? 0
+        total_args_tokens = try c.decodeIfPresent(Int.self, forKey: .total_args_tokens) ?? 0
+        total_result_tokens = try c.decodeIfPresent(Int.self, forKey: .total_result_tokens) ?? 0
+        total_tokens = try c.decodeIfPresent(Int.self, forKey: .total_tokens) ?? (total_args_tokens + total_result_tokens)
+        avg_tokens_per_call = try c.decodeIfPresent(Int.self, forKey: .avg_tokens_per_call) ?? 0
+        peak_call_tokens = try c.decodeIfPresent(Int.self, forKey: .peak_call_tokens) ?? 0
+        last_call_tokens = try c.decodeIfPresent(Int.self, forKey: .last_call_tokens) ?? 0
+        truncated_result_count = try c.decodeIfPresent(Int.self, forKey: .truncated_result_count) ?? 0
+        tool_breakdown = try c.decodeIfPresent([RuntimeToolTokenBreakdown].self, forKey: .tool_breakdown) ?? []
+        recent_series = try c.decodeIfPresent([RuntimeToolCallTrendPoint].self, forKey: .recent_series) ?? []
     }
 }
 
