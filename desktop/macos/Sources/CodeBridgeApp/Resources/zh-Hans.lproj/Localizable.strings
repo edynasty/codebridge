@@ -402,6 +402,7 @@
 "records.summary.ok" = "%d 成功";
 "records.summary.issues" = "%d 异常";
 "records.summary.avg" = "均耗 %@";
+"records.summary.ledger_total" = "累计 %@（%d 次）";
 "records.search.compact" = "筛选日志…";
 "records.filter.status" = "状态";
 "records.filter.button" = "筛选";

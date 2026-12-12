@@ -452,12 +452,15 @@ struct MenuBarTokenStatsView: View {
             Text(label)
                 .font(.system(size: 12))
                 .foregroundColor(.secondary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
             Spacer(minLength: 6)
             Text(value)
                 .font(.system(size: prominent ? 13 : 11.5, weight: prominent ? .semibold : .medium, design: .rounded))
                 .foregroundColor(prominent ? .primary : .primary.opacity(0.86))
                 .monospacedDigit()
                 .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
         }
     }
 }
@@ -482,12 +485,15 @@ struct RecordsTelemetryDrawerView: View {
                         .foregroundColor(.accentColor)
                     Text(L10n.text("telemetry.panel.title", fallback: "MCP Payload Token Telemetry"))
                         .font(.system(size: 12, weight: .semibold))
+                        .lineLimit(1)
                 }
+                .fixedSize(horizontal: true, vertical: false)
 
                 Text(L10n.text("telemetry.panel.disclaimer", fallback: "Estimated from untruncated MCP payloads (not OpenAI cloud billing)"))
                     .font(.system(size: 10.5))
                     .foregroundColor(.secondary)
                     .lineLimit(1)
+                    .truncationMode(.tail)
 
                 Spacer(minLength: 6)
 
@@ -501,61 +507,62 @@ struct RecordsTelemetryDrawerView: View {
                     )
                     .font(.system(size: 10))
                     .foregroundColor(.secondary)
+                    .lineLimit(1)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(
                         RoundedRectangle(cornerRadius: 4, style: .continuous)
                             .fill(Color.secondary.opacity(0.10))
                     )
+                    .fixedSize(horizontal: true, vertical: false)
                 }
             }
 
-            HStack(alignment: .top, spacing: 14) {
-                // Left: 4 summary metrics + dual-curve chart
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 8) {
-                        compactKPI(
-                            title: L10n.text("telemetry.metric.total_tokens", fallback: "Cumulative Token"),
-                            value: TokenFormat.tokens(stats.total_tokens),
-                            sub: L10n.format(
-                                "telemetry.kpi.args_result_sub",
-                                fallback: "In %@ · Out %@",
-                                TokenFormat.tokens(stats.total_args_tokens),
-                                TokenFormat.tokens(stats.total_result_tokens)
-                            )
-                        )
-                        compactKPI(
-                            title: L10n.text("telemetry.kpi.avg_peak", fallback: "Avg / Peak"),
-                            value: TokenFormat.tokens(stats.avg_tokens_per_call),
-                            sub: L10n.format(
-                                "telemetry.kpi.peak_sub",
-                                fallback: "Peak %@",
-                                TokenFormat.tokens(stats.peak_call_tokens)
-                            )
-                        )
-                        compactKPI(
-                            title: L10n.text("telemetry.kpi.payload_bytes", fallback: "Payload Volume"),
-                            value: TokenFormat.bytes(stats.total_args_bytes + stats.total_result_bytes),
-                            sub: L10n.format(
-                                "telemetry.kpi.result_share",
-                                fallback: "Out %@",
-                                TokenFormat.sharePercent(stats.total_result_bytes, of: stats.total_args_bytes + stats.total_result_bytes)
-                            )
-                        )
-                        compactKPI(
-                            title: L10n.text("telemetry.kpi.health", fallback: "Latency / OK"),
-                            value: RecordsViewModel.formatDuration(stats.avg_duration_ms),
-                            sub: TokenFormat.successRate(stats)
-                        )
-                    }
-
-                    TelemetryTrendChartView(
-                        series: stats.recent_series,
-                        chartHeight: 82,
-                        showHeader: true,
-                        showLatestFooter: true
+            // Full-width 4-column KPI strip so every card stays wide and legible
+            HStack(spacing: 8) {
+                compactKPI(
+                    title: L10n.text("telemetry.metric.total_tokens", fallback: "Cumulative Token"),
+                    value: TokenFormat.tokens(stats.total_tokens),
+                    sub: L10n.format(
+                        "telemetry.kpi.args_result_sub",
+                        fallback: "In %@ · Out %@",
+                        TokenFormat.tokens(stats.total_args_tokens),
+                        TokenFormat.tokens(stats.total_result_tokens)
                     )
-                }
+                )
+                compactKPI(
+                    title: L10n.text("telemetry.kpi.avg_peak", fallback: "Avg / Peak"),
+                    value: TokenFormat.tokens(stats.avg_tokens_per_call),
+                    sub: L10n.format(
+                        "telemetry.kpi.peak_sub",
+                        fallback: "Peak %@",
+                        TokenFormat.tokens(stats.peak_call_tokens)
+                    )
+                )
+                compactKPI(
+                    title: L10n.text("telemetry.kpi.payload_bytes", fallback: "Payload Volume"),
+                    value: TokenFormat.bytes(stats.total_args_bytes + stats.total_result_bytes),
+                    sub: L10n.format(
+                        "telemetry.kpi.result_share",
+                        fallback: "Out %@",
+                        TokenFormat.sharePercent(stats.total_result_bytes, of: stats.total_args_bytes + stats.total_result_bytes)
+                    )
+                )
+                compactKPI(
+                    title: L10n.text("telemetry.kpi.health", fallback: "Latency / OK"),
+                    value: RecordsViewModel.formatDuration(stats.avg_duration_ms),
+                    sub: TokenFormat.successRate(stats)
+                )
+            }
+
+            HStack(alignment: .top, spacing: 14) {
+                // Left: Dual-curve trend chart
+                TelemetryTrendChartView(
+                    series: stats.recent_series,
+                    chartHeight: 98,
+                    showHeader: true,
+                    showLatestFooter: true
+                )
                 .frame(maxWidth: .infinity)
 
                 // Right: Top Tools Token Breakdown
@@ -564,11 +571,13 @@ struct RecordsTelemetryDrawerView: View {
                         Text(L10n.text("telemetry.breakdown.title", fallback: "Top Tools by Est. Tokens"))
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundColor(.secondary)
+                            .lineLimit(1)
                         Spacer()
                         HStack(spacing: 8) {
                             legendDot(color: Self.argsBarColor, label: L10n.text("telemetry.legend.args", fallback: "Args"))
                             legendDot(color: Self.resultBarColor, label: L10n.text("telemetry.legend.result", fallback: "Result"))
                         }
+                        .fixedSize(horizontal: true, vertical: false)
                     }
 
                     if stats.tool_breakdown.isEmpty {
@@ -577,7 +586,7 @@ struct RecordsTelemetryDrawerView: View {
                             .foregroundColor(.secondary)
                             .padding(.vertical, 12)
                     } else {
-                        let topItems = Array(stats.tool_breakdown.prefix(8))
+                        let topItems = Array(stats.tool_breakdown.prefix(6))
                         let maxToolTokens = max(1, topItems.map(\.total_tokens).max() ?? 1)
                         VStack(spacing: 5) {
                             ForEach(topItems) { item in
@@ -593,7 +602,7 @@ struct RecordsTelemetryDrawerView: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 9)
-                .frame(width: 310, alignment: .topLeading)
+                .frame(width: 288, alignment: .topLeading)
                 .background(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(Color.primary.opacity(0.03))

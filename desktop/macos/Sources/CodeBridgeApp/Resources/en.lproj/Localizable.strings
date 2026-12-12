@@ -402,6 +402,7 @@
 "records.summary.ok" = "%d ok";
 "records.summary.issues" = "%d issues";
 "records.summary.avg" = "avg %@";
+"records.summary.ledger_total" = "Total %@ (%d calls)";
 "records.search.compact" = "Filter log…";
 "records.filter.status" = "Status";
 "records.filter.button" = "Filter";

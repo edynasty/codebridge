@@ -852,6 +852,14 @@ final class RecordsViewModel: ObservableObject {
         return f.string(from: date)
     }
 
+    static func compactDateTime(_ raw: String) -> String {
+        guard let date = ApprovalDisplay.date(raw) else { return L10n.date(raw) }
+        let f = DateFormatter()
+        f.timeZone = .autoupdatingCurrent
+        f.dateFormat = "MM-dd HH:mm"
+        return f.string(from: date)
+    }
+
     static func shortTimeRange(start: String, end: String) -> String {
         guard let d1 = ApprovalDisplay.date(start) else { return L10n.date(start) }
         let hm = DateFormatter()

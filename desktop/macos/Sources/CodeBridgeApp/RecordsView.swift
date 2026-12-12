@@ -181,14 +181,18 @@ private struct RecordsSidebarView: View {
                                     .monospacedDigit()
                                 Text("·")
                                 Text(L10n.format("records.steps_count", fallback: "%d steps", session.calls.count))
-                                Spacer(minLength: 2)
-                                if session.totalTokens > 0 {
-                                    Text("~\(TokenFormat.tokens(session.totalTokens))")
-                                        .font(.system(size: 9.5, design: .monospaced))
-                                        .foregroundColor(Color(red: 0.32, green: 0.60, blue: 0.96))
+                                Spacer(minLength: 4)
+                                HStack(spacing: 3) {
+                                    if session.totalTokens > 0 {
+                                        Text("~\(TokenFormat.tokens(session.totalTokens))")
+                                            .foregroundColor(Color(red: 0.32, green: 0.60, blue: 0.96))
+                                        Text("·")
+                                            .foregroundColor(.secondary.opacity(0.6))
+                                    }
+                                    Text(RecordsViewModel.formatDuration(session.totalDurationMS))
                                 }
-                                Text(RecordsViewModel.formatDuration(session.totalDurationMS))
-                                    .font(.system(size: 9.5, design: .monospaced))
+                                .font(.system(size: 9.5, design: .monospaced))
+                                .fixedSize(horizontal: true, vertical: false)
                             }
                             .font(.system(size: 10))
                             .foregroundColor(.secondary)
@@ -360,65 +364,40 @@ private struct AgentTranscriptPane: View {
         let issueCount = activeCalls.count - okCount
         let avgMS = activeCalls.isEmpty ? 0 : activeCalls.reduce(0) { $0 + $1.duration_ms } / activeCalls.count
         let visibleTokens = activeCalls.reduce(0) { $0 + $1.est_total_tokens }
-        let summaryTokens = (viewModel.activeSession == nil && !viewModel.hasActiveCallFilters && viewModel.stats.total_tokens > 0)
-            ? viewModel.stats.total_tokens
-            : visibleTokens
+        let showingGrandTotal = viewModel.activeSession == nil
+            && !viewModel.hasActiveCallFilters
+            && viewModel.stats.total_tokens > 0
+            && viewModel.stats.total_count > activeCalls.count
         let headerTitle = viewModel.activeSession?.title
             ?? L10n.text("records.sidebar.all_timeline", fallback: "All Activity")
 
-        return VStack(spacing: 8) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 8) {
-                        Text(headerTitle)
-                            .font(.system(size: 14, weight: .semibold))
+        return VStack(alignment: .leading, spacing: 7) {
+            // Row 1: Title + search & action controls (never squeezes summary metrics)
+            HStack(spacing: 10) {
+                HStack(spacing: 7) {
+                    Text(headerTitle)
+                        .font(.system(size: 14, weight: .semibold))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if let client = viewModel.activeSession?.clientName, !client.isEmpty {
+                        Text(client)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundColor(.secondary)
                             .lineLimit(1)
-                        if let client = viewModel.activeSession?.clientName, !client.isEmpty {
-                            Text(client)
-                                .font(.system(size: 10.5, design: .monospaced))
-                                .foregroundColor(.secondary)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1.5)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                        .fill(Color.secondary.opacity(0.12))
-                                )
-                        }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .fill(Color.secondary.opacity(0.12))
+                            )
+                            .fixedSize(horizontal: true, vertical: false)
                     }
-
-                    // Quiet single-line telemetry summary (replaces 4 dashboard KPI cards)
-                    HStack(spacing: 6) {
-                        Text(L10n.format("records.steps_count", fallback: "%d steps", activeCalls.count))
-                            .monospacedDigit()
-                        Text("·")
-                        Text(L10n.format("records.summary.ok", fallback: "%d ok", okCount))
-                            .foregroundColor(RecordsViewModel.statusColor("ok"))
-                            .monospacedDigit()
-                        if issueCount > 0 {
-                            Text("·")
-                            Text(L10n.format("records.summary.issues", fallback: "%d issues", issueCount))
-                                .foregroundColor(RecordsViewModel.statusColor("error"))
-                                .monospacedDigit()
-                        }
-                        if !activeCalls.isEmpty {
-                            Text("·")
-                            Text(L10n.format("records.summary.avg", fallback: "avg %@", RecordsViewModel.formatDuration(avgMS)))
-                                .monospacedDigit()
-                        }
-                        if summaryTokens > 0 {
-                            Text("·")
-                            Text(TokenFormat.compactTokens(summaryTokens))
-                                .foregroundColor(Color(red: 0.30, green: 0.58, blue: 0.96))
-                                .monospacedDigit()
-                        }
-                    }
-                    .font(.system(size: 11))
-                    .foregroundColor(.secondary)
                 }
+                .layoutPriority(1)
 
-                Spacer(minLength: 10)
+                Spacer(minLength: 8)
 
-                // Compact search field
+                // Compact flexible search field
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
                         .foregroundColor(.secondary)
@@ -446,7 +425,7 @@ private struct AgentTranscriptPane: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
-                .frame(width: 210)
+                .frame(minWidth: 136, idealWidth: 176, maxWidth: 210)
                 .background(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .fill(Color(nsColor: .textBackgroundColor))
@@ -540,6 +519,7 @@ private struct AgentTranscriptPane: View {
                             .font(.system(size: 11.5, weight: .medium))
                         Text(L10n.text("records.telemetry.button", fallback: "Stats"))
                             .font(.system(size: 11.5, weight: .medium))
+                            .lineLimit(1)
                     }
                     .foregroundColor(viewModel.showTelemetryPanel ? .accentColor : .primary)
                     .padding(.horizontal, 8)
@@ -550,6 +530,7 @@ private struct AgentTranscriptPane: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .fixedSize()
                 .help(L10n.text("records.telemetry.toggle_help", fallback: "Toggle MCP token & latency telemetry"))
 
                 // Chronological order toggle
@@ -563,6 +544,7 @@ private struct AgentTranscriptPane: View {
                         .foregroundColor(.secondary)
                 }
                 .buttonStyle(.borderless)
+                .fixedSize()
                 .help(
                     viewModel.chronologicalOrder
                         ? L10n.text("records.order.asc", fallback: "Chronological (oldest first)")
@@ -584,12 +566,58 @@ private struct AgentTranscriptPane: View {
                         .foregroundColor(.secondary)
                 }
                 .buttonStyle(.borderless)
+                .fixedSize()
                 .help(
                     viewModel.expandedCallIDs.isEmpty
                         ? L10n.text("records.expand_all", fallback: "Expand all steps")
                         : L10n.text("records.collapse_all", fallback: "Collapse all steps")
                 )
             }
+
+            // Row 2: Full-width quiet single-line telemetry summary (never wraps vertically)
+            HStack(spacing: 6) {
+                Text(L10n.format("records.steps_count", fallback: "%d steps", activeCalls.count))
+                    .monospacedDigit()
+                Text("·")
+                Text(L10n.format("records.summary.ok", fallback: "%d ok", okCount))
+                    .foregroundColor(RecordsViewModel.statusColor("ok"))
+                    .monospacedDigit()
+                if issueCount > 0 {
+                    Text("·")
+                    Text(L10n.format("records.summary.issues", fallback: "%d issues", issueCount))
+                        .foregroundColor(RecordsViewModel.statusColor("error"))
+                        .monospacedDigit()
+                }
+                if !activeCalls.isEmpty {
+                    Text("·")
+                    Text(L10n.format("records.summary.avg", fallback: "avg %@", RecordsViewModel.formatDuration(avgMS)))
+                        .monospacedDigit()
+                }
+                if visibleTokens > 0 {
+                    Text("·")
+                    Text(TokenFormat.compactTokens(visibleTokens))
+                        .foregroundColor(Color(red: 0.30, green: 0.58, blue: 0.96))
+                        .monospacedDigit()
+                }
+                if showingGrandTotal {
+                    Text("·")
+                    Text(
+                        L10n.format(
+                            "records.summary.ledger_total",
+                            fallback: "Total %@ (%d calls)",
+                            TokenFormat.compactTokens(viewModel.stats.total_tokens),
+                            viewModel.stats.total_count
+                        )
+                    )
+                    .foregroundColor(.secondary.opacity(0.9))
+                    .monospacedDigit()
+                }
+                Spacer(minLength: 0)
+            }
+            .font(.system(size: 11))
+            .foregroundColor(.secondary)
+            .lineLimit(1)
+            .fixedSize(horizontal: false, vertical: true)
 
             // Active filter tags strip (only shown when a filter is active)
             if viewModel.hasActiveCallFilters {
@@ -778,23 +806,29 @@ private struct AgentTurnSection: View {
                 Text(RecordsViewModel.callerLabel(turn.callerClass))
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundColor(.primary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
 
                 if let client = turn.clientName, !client.isEmpty {
                     Text(client)
                         .font(.system(size: 10.5, design: .monospaced))
                         .foregroundColor(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
 
                 if let ws = turn.workspace, !ws.isEmpty, viewModel.activeSession == nil {
                     Text(ws)
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundColor(.secondary)
+                        .lineLimit(1)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1.5)
                         .background(
                             RoundedRectangle(cornerRadius: 4, style: .continuous)
                                 .fill(Color.secondary.opacity(0.10))
                         )
+                        .fixedSize(horizontal: true, vertical: false)
                 }
 
                 Spacer(minLength: 8)
@@ -811,11 +845,14 @@ private struct AgentTurnSection: View {
                     Text(RecordsViewModel.formatDuration(turn.totalDurationMS))
                         .font(.system(size: 10.5, design: .monospaced))
                     Text("·")
-                    Text(L10n.date(turn.startedAt))
+                    Text(RecordsViewModel.compactDateTime(turn.startedAt))
+                        .font(.system(size: 10.5, design: .monospaced))
                 }
                 .font(.system(size: 10.5))
                 .foregroundColor(.secondary)
                 .monospacedDigit()
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
             }
             .padding(.bottom, 10)
 
@@ -905,30 +942,40 @@ private struct AgentToolStepRow: View {
                             Text(item.tool_name)
                                 .font(.system(size: 10, design: .monospaced))
                                 .foregroundColor(.secondary)
+                                .lineLimit(1)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1.5)
                                 .background(
                                     RoundedRectangle(cornerRadius: 4, style: .continuous)
                                         .fill(Color.secondary.opacity(0.10))
                                 )
+                                .fixedSize(horizontal: true, vertical: false)
 
                             if item.est_total_tokens > 0 {
                                 Text(TokenFormat.compactTokens(item.est_total_tokens))
                                     .font(.system(size: 10, design: .monospaced))
                                     .foregroundColor(Color(red: 0.30, green: 0.58, blue: 0.96).opacity(0.9))
                                     .monospacedDigit()
+                                    .lineLimit(1)
+                                    .frame(minWidth: 68, alignment: .trailing)
+                                    .fixedSize(horizontal: true, vertical: false)
                             }
 
                             Text(RecordsViewModel.formatDuration(item.duration_ms))
                                 .font(.system(size: 10.5, design: .monospaced))
                                 .foregroundColor(RecordsViewModel.latencyColor(item.duration_ms))
                                 .monospacedDigit()
-                                .frame(minWidth: 42, alignment: .trailing)
+                                .lineLimit(1)
+                                .frame(minWidth: 48, alignment: .trailing)
+                                .fixedSize(horizontal: true, vertical: false)
 
                             Text(RecordsViewModel.shortTime(item.at))
                                 .font(.system(size: 10, design: .monospaced))
                                 .foregroundColor(.secondary.opacity(0.75))
                                 .monospacedDigit()
+                                .lineLimit(1)
+                                .frame(minWidth: 54, alignment: .trailing)
+                                .fixedSize(horizontal: true, vertical: false)
 
                             Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                                 .font(.system(size: 9.5, weight: .semibold))
