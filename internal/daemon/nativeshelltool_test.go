@@ -402,3 +402,64 @@ func TestNativeBashUsesNonLoginBashAndResolvesDevTools(t *testing.T) {
 		t.Fatalf("expected non-empty BASH_VERSION, got %q", out.Output)
 	}
 }
+
+func TestNativeShellEnvironmentForwardsProxyWhenNetworkAllowed(t *testing.T) {
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:7897")
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:7897")
+	t.Setenv("ALL_PROXY", "socks5://127.0.0.1:7897")
+	t.Setenv("NO_PROXY", "localhost,127.0.0.1")
+	t.Setenv("http_proxy", "http://127.0.0.1:7897")
+	t.Setenv("https_proxy", "http://127.0.0.1:7897")
+	t.Setenv("all_proxy", "socks5://127.0.0.1:7897")
+	t.Setenv("no_proxy", "localhost,127.0.0.1")
+
+	toMap := func(env []string) map[string]string {
+		m := make(map[string]string, len(env))
+		for _, kv := range env {
+			if k, v, ok := strings.Cut(kv, "="); ok {
+				m[k] = v
+			}
+		}
+		return m
+	}
+
+	// 1. Full-user shell forwards all proxy vars.
+	fullEnv := toMap(nativeShellEnvironment("/bin/bash", "/tmp", "/tmp", false, true))
+	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"} {
+		if fullEnv[k] == "" {
+			t.Fatalf("full-user shell missing proxy env %s", k)
+		}
+	}
+
+	// 2. Network-enabled sandbox forwards proxy vars.
+	netSandboxEnv := toMap(nativeShellEnvironment("/bin/bash", "/tmp", "/tmp", true, true))
+	if netSandboxEnv["https_proxy"] != "http://127.0.0.1:7897" || netSandboxEnv["NO_PROXY"] != "localhost,127.0.0.1" {
+		t.Fatalf("network sandbox missing proxy env: %+v", netSandboxEnv)
+	}
+
+	// 3. Offline sandbox excludes all proxy vars.
+	offlineEnv := toMap(nativeShellEnvironment("/bin/bash", "/tmp", "/tmp", true, false))
+	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"} {
+		if v, exists := offlineEnv[k]; exists {
+			t.Fatalf("offline sandbox unexpectedly inherited %s=%q", k, v)
+		}
+	}
+
+	// 4. End-to-end bash call sees forwarded proxy variables.
+	dbPath := filepath.Join(t.TempDir(), "runtime.db")
+	root := t.TempDir()
+	d, store := nativeShellStoreDaemon(t, dbPath, root)
+	defer store.Close()
+	if _, err := d.createNativeShellTrust(nativeShellTrustGrantInput{CallerClass: CallerRemoteAI, ConfirmFull: true}); err != nil {
+		t.Fatal(err)
+	}
+	res := d.callNativeBash(context.Background(), CallerRemoteAI, nativeBashInput{
+		Command: "printf '%s|%s' \"$https_proxy\" \"$NO_PROXY\"",
+		Cwd:     root,
+		Timeout: 10,
+	})
+	out := decodeNativeBashResult(t, res.StructuredContent)
+	if res.IsError || out.Output != "http://127.0.0.1:7897|localhost,127.0.0.1" {
+		t.Fatalf("bash did not inherit proxy env: isErr=%v out=%+v", res.IsError, out)
+	}
+}

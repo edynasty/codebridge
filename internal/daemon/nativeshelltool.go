@@ -103,7 +103,7 @@ func nativeBashResult(out nativeBashOutput) *mcp.CallToolResult {
 	return &mcp.CallToolResult{IsError: isErr, StructuredContent: json.RawMessage(data), Content: []mcp.Content{&mcp.TextContent{Text: string(data)}}}
 }
 
-func nativeShellEnvironment(shell, home, temp string, sandboxed bool) []string {
+func nativeShellEnvironment(shell, home, temp string, sandboxed, allowNetwork bool) []string {
 	pathEnv := "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 	if !sandboxed {
 		pathEnv = buildLegacyNativeShellPATH(home)
@@ -117,6 +117,16 @@ func nativeShellEnvironment(shell, home, temp string, sandboxed bool) []string {
 	for _, key := range []string{"LANG", "LC_ALL", "LC_CTYPE"} {
 		if value := os.Getenv(key); value != "" {
 			values[key] = value
+		}
+	}
+	if !sandboxed || allowNetwork {
+		for _, key := range []string{
+			"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+			"http_proxy", "https_proxy", "all_proxy", "no_proxy",
+		} {
+			if value := os.Getenv(key); value != "" {
+				values[key] = value
+			}
 		}
 	}
 	out := make([]string, 0, len(values))
@@ -335,7 +345,8 @@ func startNativeBash(command, cwd string, timeout time.Duration, grant *NativeSh
 		cmd = exec.Command(shell)
 	}
 	cmd.Dir = cwd
-	cmd.Env = nativeShellEnvironment(shell, home, temp, sandboxed)
+	allowNetwork := !sandboxed || (grant != nil && grant.AllowNetwork)
+	cmd.Env = nativeShellEnvironment(shell, home, temp, sandboxed, allowNetwork)
 	cmd.Stdin = strings.NewReader(command + "\n")
 	capture := &tailBuffer{}
 	cmd.Stdout, cmd.Stderr = capture, capture
