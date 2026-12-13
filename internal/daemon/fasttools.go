@@ -248,9 +248,9 @@ Read up to 40 native file slices with line numbers and a shared byte budget (def
 
 Extract symbol outlines or body-stripped signatures (mode='skeleton') across up to 40 supported files (Go, Swift, TS/JS, Python, Rust, Java/Kotlin, C/C++, Markdown, JSON/YAML/TOML, SQL) using absolute paths or paths relative to an absolute cwd. Follow with targeted read_batch slices when needed. Enforces native file read grants and secret redaction.`
 
-	toolDescBatchSearch = `Preferred for repository discovery, multiple independent text, regex, glob, fuzzy searches, and supported read-only Git inspection (status, diff, log, show, branch, rev-parse, ls-files, blame, grep).
+	toolDescBatchSearch = `Preferred for repository discovery, multiple directory listings (type='ls'), multiple independent text, regex, glob, fuzzy searches, and supported read-only Git inspection (status, diff, log, show, branch, rev-parse, ls-files, blame, grep).
 
-Run up to 20 queries in one call within approved roots with a shared byte budget (default 32 KB, max 64 KB). Returns bounded results skipping .git, node_modules, lockfiles, minified assets, and sourcemaps. Enforces native file grants and secret redaction. Use instead of equivalent shell-based search or read-only Git commands.`
+Run up to 20 queries in one call within approved roots with a shared byte budget (default 32 KB, max 64 KB). Returns bounded results skipping .git, node_modules, lockfiles, minified assets, and sourcemaps. Enforces native file grants and secret redaction. Use instead of equivalent shell-based search, multiple ls calls, or read-only Git commands.`
 
 	toolDescApplyEdits = `Preferred for multiple file edits, exact hunks, file creations, or bounded inline verification.
 

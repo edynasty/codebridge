@@ -1158,3 +1158,195 @@ func TestNativeBashRemoteOutputFoldingAndMaxOutputBytes(t *testing.T) {
 		t.Fatalf("expected negative max_output_bytes error: err=%v res=%+v", err, negRes)
 	}
 }
+
+func TestBatchSearchGlobPrefixPruningAliasesAndDirList(t *testing.T) {
+	_, _, session, root := setupFastToolsTestEnv(t, true, false)
+	outside := t.TempDir()
+	outside, _ = filepath.EvalSymlinks(outside)
+
+	for _, rel := range []string{
+		"docs/reviews/run1/report.md",
+		"docs/reviews/run1/notes.txt",
+		"docs/reviews/run1/deep/nested.md",
+		"bench/evidence/run1/summary.json",
+	} {
+		full := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("needle_alpha "+rel+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(outside, "secret.md"), []byte("outside secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "escape")); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "batch_search",
+		Arguments: map[string]any{
+			"cwd": root,
+			"queries": []map[string]any{
+				// 0: static prefix + depth-1 glob must not return deep/nested.md
+				{"type": "glob", "pattern": "docs/reviews/run1/*"},
+				// 1: static prefix + recursive glob
+				{"type": "glob", "pattern": "docs/reviews/run1/**/*.md"},
+				// 2: missing static prefix fast-path returns empty without error
+				{"type": "glob", "pattern": "wt/missing-worktree/*"},
+				// 3: symlinked prefix directory must not escape root
+				{"type": "glob", "pattern": "escape/*"},
+				// 4: grep alias -> regex
+				{"type": "grep", "pattern": "needle_alpha.*report"},
+				// 5: find alias -> glob
+				{"type": "find", "pattern": "bench/evidence/run1/*.json"},
+				// 6: ls with path only (pattern omitted)
+				{"type": "ls", "path": "docs/reviews/run1"},
+				// 7: ls with pattern as relative directory path
+				{"type": "ls", "pattern": "bench/evidence/run1"},
+				// 8: list alias with entry glob filter
+				{"type": "list", "path": "docs/reviews/run1", "pattern": "*.md"},
+				// 9: ls outside approved root must be denied
+				{"type": "ls", "path": outside},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("batch_search: %v", err)
+	}
+	out := decodeStructured[batchSearchOutput](t, res)
+	if len(out.Sections) != 10 {
+		t.Fatalf("expected 10 sections, got %d", len(out.Sections))
+	}
+
+	// 0: depth-1 glob under docs/reviews/run1/*
+	if out.Sections[0].Error != "" || !strings.Contains(out.Sections[0].Output, "docs/reviews/run1/report.md") || strings.Contains(out.Sections[0].Output, "deep/nested.md") {
+		t.Fatalf("section 0 depth-1 glob unexpected: %+v", out.Sections[0])
+	}
+	// 1: recursive glob
+	if out.Sections[1].Error != "" || !strings.Contains(out.Sections[1].Output, "docs/reviews/run1/deep/nested.md") || !strings.Contains(out.Sections[1].Output, "docs/reviews/run1/report.md") {
+		t.Fatalf("section 1 recursive glob unexpected: %+v", out.Sections[1])
+	}
+	// 2 & 3: missing prefix and symlinked prefix both empty without error
+	if out.Sections[2].Error != "" || out.Sections[2].MatchCount != 0 {
+		t.Fatalf("section 2 missing prefix unexpected: %+v", out.Sections[2])
+	}
+	if out.Sections[3].Error != "" || out.Sections[3].MatchCount != 0 || strings.Contains(out.Sections[3].Output, "secret.md") {
+		t.Fatalf("section 3 symlink escape unexpected: %+v", out.Sections[3])
+	}
+	// 4: grep alias normalized to regex
+	if out.Sections[4].Error != "" || out.Sections[4].Type != "regex" || !strings.Contains(out.Sections[4].Output, "report.md") {
+		t.Fatalf("section 4 grep alias unexpected: %+v", out.Sections[4])
+	}
+	// 5: find alias normalized to glob
+	if out.Sections[5].Error != "" || out.Sections[5].Type != "glob" || !strings.Contains(out.Sections[5].Output, "summary.json") {
+		t.Fatalf("section 5 find alias unexpected: %+v", out.Sections[5])
+	}
+	// 6: ls with path only (directories suffixed with '/')
+	if out.Sections[6].Error != "" || out.Sections[6].Type != "ls" || out.Sections[6].Output != "deep/\nnotes.txt\nreport.md" {
+		t.Fatalf("section 6 ls unexpected: %+v", out.Sections[6])
+	}
+	// 7: ls with relative dir in pattern
+	if out.Sections[7].Error != "" || out.Sections[7].Output != "summary.json" {
+		t.Fatalf("section 7 ls by pattern unexpected: %+v", out.Sections[7])
+	}
+	// 8: list alias filtered by *.md
+	if out.Sections[8].Error != "" || out.Sections[8].Type != "ls" || out.Sections[8].Output != "report.md" {
+		t.Fatalf("section 8 filtered ls unexpected: %+v", out.Sections[8])
+	}
+	// 9: ls outside root denied
+	if !strings.Contains(out.Sections[9].Error, "permission_denied") {
+		t.Fatalf("section 9 outside ls must be denied, got %+v", out.Sections[9])
+	}
+
+	// Verify audit target summary handles ls queries without pattern.
+	if got := summarizeToolTarget("batch_search", map[string]any{
+		"cwd": root,
+		"queries": []any{
+			map[string]any{"type": "ls", "path": "docs/reviews/run1"},
+			map[string]any{"type": "ls", "path": "bench/evidence/run1"},
+		},
+	}); !strings.Contains(got, "docs/reviews/run1") || !strings.Contains(got, "bench/evidence/run1") {
+		t.Fatalf("summarizeToolTarget(batch_search ls) = %q", got)
+	}
+}
+
+func TestBatchSearchReadOnlyGitBranchListPatternsAndGuardrails(t *testing.T) {
+	_, _, session, root := setupFastToolsTestEnv(t, true, false)
+	runGit := func(args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+
+	if err := os.WriteFile(filepath.Join(root, "seed.txt"), []byte("seed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit("init", "-b", "main")
+	runGit("add", "seed.txt")
+	runGit("commit", "-m", "initial")
+	runGit("branch", "feat-v9-routing")
+	runGit("branch", "release-unified-final")
+
+	ctx := context.Background()
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "batch_search",
+		Arguments: map[string]any{
+			"cwd": root,
+			"queries": []map[string]any{
+				// Allowed read-only branch listing queries:
+				{"type": "git", "pattern": "branch --list *v9* *unified-final*"},
+				{"type": "git", "pattern": "branch -a --list '*v9*'"},
+				{"type": "git", "pattern": "branch -al '*unified*'"},
+				{"type": "git", "pattern": "branch --format=%(refname:short) --list 'feat*'"},
+				{"type": "git", "pattern": "branch --merged main"},
+				// Forbidden / mutating branch queries:
+				{"type": "git", "pattern": "branch should-not-create"},
+				{"type": "git", "pattern": "branch -d feat-v9-routing"},
+				{"type": "git", "pattern": "branch -alD feat-v9-routing"},
+				{"type": "git", "pattern": "branch -m feat-v9-routing renamed"},
+				{"type": "git", "pattern": "branch --list --track new-branch"},
+				{"type": "git", "pattern": "branch -- --list"},
+				{"type": "git", "pattern": "branch -"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("batch_search git branch: %v", err)
+	}
+	out := decodeStructured[batchSearchOutput](t, res)
+	if len(out.Sections) != 12 {
+		t.Fatalf("expected 12 sections, got %d", len(out.Sections))
+	}
+	if out.Sections[0].Error != "" || !strings.Contains(out.Sections[0].Output, "feat-v9-routing") || !strings.Contains(out.Sections[0].Output, "release-unified-final") {
+		t.Fatalf("branch --list multi-pattern failed: %+v", out.Sections[0])
+	}
+	if out.Sections[1].Error != "" || !strings.Contains(out.Sections[1].Output, "feat-v9-routing") {
+		t.Fatalf("branch -a --list failed: %+v", out.Sections[1])
+	}
+	if out.Sections[2].Error != "" || !strings.Contains(out.Sections[2].Output, "release-unified-final") {
+		t.Fatalf("branch -al failed: %+v", out.Sections[2])
+	}
+	if out.Sections[3].Error != "" || strings.TrimSpace(out.Sections[3].Output) != "feat-v9-routing" {
+		t.Fatalf("branch --format --list failed: %+v", out.Sections[3])
+	}
+	if out.Sections[4].Error != "" || !strings.Contains(out.Sections[4].Output, "main") {
+		t.Fatalf("branch --merged main failed: %+v", out.Sections[4])
+	}
+	for idx := 5; idx < 12; idx++ {
+		if !strings.Contains(out.Sections[idx].Error, "permission_denied") {
+			t.Fatalf("expected mutating git branch query %d (%q) to fail with permission_denied, got %+v", idx, out.Sections[idx].Pattern, out.Sections[idx])
+		}
+	}
+}

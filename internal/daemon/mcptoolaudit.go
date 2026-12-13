@@ -482,6 +482,8 @@ func summarizeToolTarget(toolName string, args map[string]any) string {
 				if m, ok := it.(map[string]any); ok {
 					if p, ok := m["pattern"].(string); ok && strings.TrimSpace(p) != "" {
 						pats = append(pats, strings.TrimSpace(p))
+					} else if p, ok := m["path"].(string); ok && strings.TrimSpace(p) != "" {
+						pats = append(pats, strings.TrimSpace(p))
 					}
 				}
 			}

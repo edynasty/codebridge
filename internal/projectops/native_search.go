@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 	"unicode/utf8"
 )
 
@@ -94,6 +95,91 @@ func skipNativeSearchDir(name string) bool {
 	return name == ".git" || name == "node_modules"
 }
 
+func hasNativeGlobMeta(s string) bool {
+	return strings.ContainsAny(s, "*?[]")
+}
+
+// resolveNativeFindScope narrows the WalkDir starting directory and depth for
+// slash-containing patterns that start with static literal directory segments.
+// It returns possible=false when the static prefix cannot exist inside root
+// (missing, non-directory parent, symlinked directory, or skipped directory).
+func resolveNativeFindScope(root, pattern string) (walkRoot string, maxDepth int, possible bool) {
+	if !strings.Contains(pattern, "/") {
+		return root, 0, true
+	}
+	if strings.HasPrefix(pattern, "/") {
+		return "", 0, false
+	}
+	trailingSlash := strings.HasSuffix(pattern, "/")
+	trimmed := strings.TrimSuffix(pattern, "/")
+	parts := strings.Split(trimmed, "/")
+
+	prefixParts := make([]string, 0, len(parts))
+	for _, seg := range parts {
+		if seg == ".." {
+			return "", 0, false
+		}
+		if seg == "" || seg == "." || hasNativeGlobMeta(seg) {
+			break
+		}
+		prefixParts = append(prefixParts, seg)
+	}
+
+	if len(prefixParts) == 0 {
+		if !trailingSlash && !strings.Contains(trimmed, "**") {
+			return root, len(parts), true
+		}
+		return root, 0, true
+	}
+
+	isDirPrefix := len(prefixParts) < len(parts) || trailingSlash
+	cur := root
+	var lastInfo os.FileInfo
+	for i, seg := range prefixParts {
+		if skipNativeSearchDir(seg) {
+			return "", 0, false
+		}
+		cur = filepath.Join(cur, seg)
+		fi, err := os.Lstat(cur)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+				return "", 0, false
+			}
+			return root, 0, true
+		}
+		mustBeDir := i < len(prefixParts)-1 || isDirPrefix
+		if fi.Mode()&os.ModeSymlink != 0 {
+			if mustBeDir {
+				return "", 0, false
+			}
+			// Final literal segment is a symlink itself; walk from its parent or let WalkDir inspect it.
+			return root, 0, true
+		}
+		if mustBeDir && !fi.IsDir() {
+			return "", 0, false
+		}
+		lastInfo = fi
+	}
+
+	if len(prefixParts) == len(parts) {
+		if !trailingSlash && lastInfo != nil {
+			if lastInfo.IsDir() {
+				// Exact directory pattern: visit walkRoot itself, skip all children.
+				return cur, -1, true
+			}
+			return cur, 1, true
+		}
+		return cur, 0, true
+	}
+
+	remParts := parts[len(prefixParts):]
+	rem := strings.Join(remParts, "/")
+	if !trailingSlash && !strings.Contains(rem, "**") {
+		return cur, len(remParts), true
+	}
+	return cur, 0, true
+}
+
 // Find walks an authorized canonical root without following directory symlinks.
 // It intentionally shares NativeFiles authorization instead of invoking a shell.
 func (s *NativeFiles) Find(ctx context.Context, name, pattern string, limit int) (NativeFind, error) {
@@ -112,12 +198,20 @@ func (s *NativeFiles) Find(ctx context.Context, name, pattern string, limit int)
 		return NativeFind{}, err
 	}
 	out := NativeFind{Path: root}
+	walkRoot, maxDepth, possible := resolveNativeFindScope(root, pattern)
+	if !possible {
+		return out, nil
+	}
 	matchByName := !strings.Contains(pattern, "/")
 	rootPrefix := root
 	if !strings.HasSuffix(rootPrefix, string(filepath.Separator)) {
 		rootPrefix += string(filepath.Separator)
 	}
-	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+	walkPrefix := walkRoot
+	if !strings.HasSuffix(walkPrefix, string(filepath.Separator)) {
+		walkPrefix += string(filepath.Separator)
+	}
+	err = filepath.WalkDir(walkRoot, func(path string, entry fs.DirEntry, walkErr error) error {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
@@ -130,7 +224,25 @@ func (s *NativeFiles) Find(ctx context.Context, name, pattern string, limit int)
 		if entry.IsDir() && skipNativeSearchDir(entry.Name()) {
 			return filepath.SkipDir
 		}
+		depth := 0
+		if maxDepth > 0 && path != walkRoot {
+			if strings.HasPrefix(path, walkPrefix) {
+				depth = strings.Count(filepath.ToSlash(path[len(walkPrefix):]), "/") + 1
+			} else if subRel, relErr := filepath.Rel(walkRoot, path); relErr == nil {
+				depth = strings.Count(filepath.ToSlash(subRel), "/") + 1
+			}
+			if depth > maxDepth {
+				if entry.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+		}
+		skipAfterMatch := entry.IsDir() && ((maxDepth < 0 && path == walkRoot) || (maxDepth > 0 && depth >= maxDepth))
 		if matchByName && !matcher.MatchString(entry.Name()) {
+			if skipAfterMatch {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		var rel string
@@ -140,16 +252,25 @@ func (s *NativeFiles) Find(ctx context.Context, name, pattern string, limit int)
 			var relErr error
 			rel, relErr = filepath.Rel(root, path)
 			if relErr != nil {
+				if skipAfterMatch {
+					return filepath.SkipDir
+				}
 				return nil
 			}
 		}
 		rel = filepath.ToSlash(rel)
 		if !matchByName && !matcher.MatchString(rel) {
+			if skipAfterMatch {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if entry.Type()&os.ModeSymlink != 0 {
 			real, resolveErr := nativePath(path, false)
 			if resolveErr != nil || !s.authorized(real) {
+				if skipAfterMatch {
+					return filepath.SkipDir
+				}
 				return nil
 			}
 		}
@@ -161,6 +282,9 @@ func (s *NativeFiles) Find(ctx context.Context, name, pattern string, limit int)
 			rel += "/"
 		}
 		out.Entries = append(out.Entries, rel)
+		if skipAfterMatch {
+			return filepath.SkipDir
+		}
 		return nil
 	})
 	if err != nil {

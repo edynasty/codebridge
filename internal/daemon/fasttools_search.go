@@ -12,8 +12,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/edynasty/codebridge/internal/projectops"
@@ -21,14 +23,14 @@ import (
 )
 
 type batchSearchQuery struct {
-	Type          string `json:"type"`                     // text | regex | glob | fuzzy | git
-	Pattern       string `json:"pattern"`                  // search pattern, glob, fuzzy term, or read-only git args
+	Type          string `json:"type"`                     // text | regex | glob | fuzzy | ls | git (aliases: grep->regex, find->glob, list/dir->ls)
+	Pattern       string `json:"pattern,omitempty"`        // search pattern, glob, fuzzy term, read-only git args, or optional dir/filter for ls
 	Path          string `json:"path,omitempty"`           // absolute or relative to cwd
-	Glob          string `json:"glob,omitempty"`           // file glob filter for text/regex
+	Glob          string `json:"glob,omitempty"`           // file glob filter for text/regex (or entry glob filter for ls)
 	CaseSensitive *bool  `json:"case_sensitive,omitempty"` // default false
 	ContextLines  int    `json:"context_lines,omitempty"`  // 0..5
 	OutputMode    string `json:"output_mode,omitempty"`    // content | files_with_matches | count
-	MaxResults    int    `json:"max_results,omitempty"`    // default 40, cap 200
+	MaxResults    int    `json:"max_results,omitempty"`    // default 40 (200 for ls), cap 200 (500 for ls)
 }
 
 type batchSearchInput struct {
@@ -153,16 +155,47 @@ func (d *Daemon) callBatchSearch(ctx context.Context, class CallerClass, in batc
 	})
 }
 
+func normalizeBatchSearchType(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "grep":
+		return "regex"
+	case "find":
+		return "glob"
+	case "list", "dir":
+		return "ls"
+	default:
+		return strings.ToLower(strings.TrimSpace(raw))
+	}
+}
+
 func (d *Daemon) executeSingleSearchQuery(ctx context.Context, grant *NativeFileGrant, cwd string, idx int, q batchSearchQuery, maxBytes int) batchSearchSection {
-	qType := strings.ToLower(strings.TrimSpace(q.Type))
+	qType := normalizeBatchSearchType(q.Type)
 	sec := batchSearchSection{Index: idx + 1, Type: qType, Pattern: q.Pattern}
-	if strings.TrimSpace(q.Pattern) == "" {
+	if qType != "ls" && strings.TrimSpace(q.Pattern) == "" {
 		sec.Error = "invalid_input: pattern is required"
 		return sec
 	}
 
 	targetRaw := strings.TrimSpace(q.Path)
-	if targetRaw == "" {
+	lsFilter := strings.TrimSpace(q.Glob)
+	if qType == "ls" {
+		patTrim := strings.TrimSpace(q.Pattern)
+		if targetRaw == "" {
+			if patTrim != "" && !hasFastGlobMeta(patTrim) {
+				targetRaw = patTrim
+			} else {
+				targetRaw = strings.TrimSpace(cwd)
+				if lsFilter == "" && patTrim != "" {
+					lsFilter = patTrim
+				}
+			}
+		} else if lsFilter == "" && patTrim != "" && patTrim != "." && patTrim != "*" {
+			lsFilter = patTrim
+		}
+		if sec.Pattern == "" {
+			sec.Pattern = targetRaw
+		}
+	} else if targetRaw == "" {
 		targetRaw = strings.TrimSpace(cwd)
 	}
 	resolved, err := resolveFastPath(cwd, targetRaw)
@@ -178,7 +211,7 @@ func (d *Daemon) executeSingleSearchQuery(ctx context.Context, grant *NativeFile
 	sec.Path = canonical
 
 	neededAction := "read"
-	if qType == "glob" || qType == "fuzzy" {
+	if qType == "glob" || qType == "fuzzy" || qType == "ls" {
 		neededAction = "list"
 	}
 	if !nativeFileGrantPermits(grant, neededAction, canonical) {
@@ -187,11 +220,20 @@ func (d *Daemon) executeSingleSearchQuery(ctx context.Context, grant *NativeFile
 	}
 
 	maxResults := q.MaxResults
-	if maxResults <= 0 {
-		maxResults = 40
-	}
-	if maxResults > 200 {
-		maxResults = 200
+	if qType == "ls" {
+		if maxResults <= 0 {
+			maxResults = 200
+		}
+		if maxResults > 500 {
+			maxResults = 500
+		}
+	} else {
+		if maxResults <= 0 {
+			maxResults = 40
+		}
+		if maxResults > 200 {
+			maxResults = 200
+		}
 	}
 	ctxLines := q.ContextLines
 	if ctxLines < 0 {
@@ -241,6 +283,15 @@ func (d *Daemon) executeSingleSearchQuery(ctx context.Context, grant *NativeFile
 		sec.Output = text
 		sec.MatchCount = count
 		sec.Truncated = trunc
+	case "ls":
+		text, count, trunc, err := runFastDirList(ctx, canonical, lsFilter, maxResults)
+		if err != nil {
+			sec.Error = err.Error()
+			return sec
+		}
+		sec.Output = text
+		sec.MatchCount = count
+		sec.Truncated = trunc
 	case "git":
 		text, trunc, err := runFastReadOnlyGit(ctx, canonical, q.Pattern, maxBytes)
 		if err != nil {
@@ -250,7 +301,7 @@ func (d *Daemon) executeSingleSearchQuery(ctx context.Context, grant *NativeFile
 		sec.Output = text
 		sec.Truncated = trunc
 	default:
-		sec.Error = "invalid_input: type must be text, regex, glob, fuzzy, or git"
+		sec.Error = "invalid_input: type must be text, regex, glob, fuzzy, ls, or git"
 	}
 	return sec
 }
@@ -539,6 +590,20 @@ func runRipgrepFileList(
 	maxItems int,
 	accept func(relSlash string) bool,
 ) (bool, error) {
+	return runRipgrepFileListScoped(ctx, rgBin, root, ".", 0, extraGlobs, noIgnore, maxItems, accept)
+}
+
+func runRipgrepFileListScoped(
+	ctx context.Context,
+	rgBin string,
+	root string,
+	searchTarget string,
+	maxDepth int,
+	extraGlobs []string,
+	noIgnore bool,
+	maxItems int,
+	accept func(relSlash string) bool,
+) (bool, error) {
 	subCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -550,6 +615,9 @@ func runRipgrepFileList(
 	}
 	if noIgnore {
 		args = append(args, "--no-ignore")
+	}
+	if maxDepth > 0 {
+		args = append(args, "--max-depth", strconv.Itoa(maxDepth))
 	}
 	noiseGlobs := []struct {
 		dir  string
@@ -582,7 +650,10 @@ func runRipgrepFileList(
 			args = append(args, "--glob", g)
 		}
 	}
-	args = append(args, ".")
+	if searchTarget == "" {
+		searchTarget = "."
+	}
+	args = append(args, "--", searchTarget)
 
 	cmd := exec.CommandContext(subCtx, rgBin, args...)
 	cmd.Dir = root
@@ -646,20 +717,155 @@ func runRipgrepFileList(
 	return false, nil
 }
 
+func hasFastGlobMeta(s string) bool {
+	return strings.ContainsAny(s, "*?[]{}")
+}
+
+// resolveFastGlobScope narrows glob scans to the longest existing literal
+// directory prefix inside root and bounds traversal depth when the remainder
+// contains no "**" or brace expansion. When a literal prefix does not exist
+// (or traverses a symlinked directory), possible is false so callers can return
+// zero matches immediately without scanning the full repository.
+func resolveFastGlobScope(root, pat string) (searchTarget string, maxDepth int, possible bool) {
+	cleanPat := filepath.ToSlash(strings.TrimSpace(pat))
+	for strings.HasPrefix(cleanPat, "./") {
+		cleanPat = strings.TrimPrefix(cleanPat, "./")
+	}
+	if cleanPat == "" || strings.HasPrefix(cleanPat, "!") || strings.HasPrefix(cleanPat, "/") || !strings.Contains(cleanPat, "/") {
+		return ".", 0, true
+	}
+
+	trailingSlash := strings.HasSuffix(cleanPat, "/")
+	trimmed := strings.TrimSuffix(cleanPat, "/")
+	parts := strings.Split(trimmed, "/")
+
+	prefixParts := make([]string, 0, len(parts))
+	for _, seg := range parts {
+		if seg == ".." {
+			return ".", 0, true
+		}
+		if seg == "" || seg == "." || hasFastGlobMeta(seg) {
+			break
+		}
+		prefixParts = append(prefixParts, seg)
+	}
+
+	if len(prefixParts) == 0 {
+		if !trailingSlash && !strings.Contains(trimmed, "**") && !strings.ContainsAny(trimmed, "{}") {
+			return ".", len(parts), true
+		}
+		return ".", 0, true
+	}
+
+	isDirPrefix := len(prefixParts) < len(parts) || trailingSlash
+	cur := root
+	var lastInfo os.FileInfo
+	for i, seg := range prefixParts {
+		cur = filepath.Join(cur, seg)
+		fi, err := os.Lstat(cur)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+				return "", 0, false
+			}
+			return ".", 0, true
+		}
+		mustBeDir := i < len(prefixParts)-1 || isDirPrefix
+		if fi.Mode()&os.ModeSymlink != 0 {
+			if mustBeDir {
+				return "", 0, false
+			}
+			return ".", 0, true
+		}
+		if mustBeDir && !fi.IsDir() {
+			return "", 0, false
+		}
+		lastInfo = fi
+	}
+
+	prefixRel := strings.Join(prefixParts, "/")
+	if len(prefixParts) == len(parts) {
+		if !trailingSlash && lastInfo != nil {
+			if lastInfo.IsDir() {
+				// runFastGlobSearch returns files only; a literal directory pattern
+				// without wildcards or a trailing slash cannot match any file.
+				return "", 0, false
+			}
+			return prefixRel, 1, true
+		}
+		return prefixRel, 0, true
+	}
+
+	remParts := parts[len(prefixParts):]
+	rem := strings.Join(remParts, "/")
+	if !trailingSlash && !strings.Contains(rem, "**") && !strings.ContainsAny(rem, "{}") {
+		return prefixRel, len(remParts), true
+	}
+	return prefixRel, 0, true
+}
+
+func runFastDirList(ctx context.Context, dirPath, filter string, maxResults int) (string, int, bool, error) {
+	info, err := os.Stat(dirPath)
+	if err != nil || !info.IsDir() {
+		return "", 0, false, errors.New("invalid_input: ls path must be an existing directory")
+	}
+	entries, err := os.ReadDir(dirPath)
+	if err != nil {
+		return "", 0, false, fmt.Errorf("list_failed: %v", err)
+	}
+	filter = strings.TrimSpace(filter)
+	if filter == "." || filter == "*" {
+		filter = ""
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return "", 0, false, fmt.Errorf("timeout: list timed out")
+		}
+		name := entry.Name()
+		if filter != "" && !matchGlobStar(filter, name) {
+			continue
+		}
+		if entry.Type()&os.ModeSymlink == 0 && entry.IsDir() {
+			name += "/"
+		}
+		names = append(names, name)
+	}
+	sort.Slice(names, func(i, j int) bool {
+		return strings.ToLower(names[i]) < strings.ToLower(names[j])
+	})
+	truncated := false
+	if maxResults > 0 && len(names) > maxResults {
+		names = names[:maxResults]
+		truncated = true
+	}
+	out := strings.Join(names, "\n")
+	if truncated {
+		out += fmt.Sprintf("\n... [capped at %d entries]", maxResults)
+	}
+	return out, len(names), truncated, nil
+}
+
 func runFastGlobSearch(ctx context.Context, root, pattern string, maxResults int) (string, int, bool, error) {
 	info, err := os.Stat(root)
 	if err != nil || !info.IsDir() {
 		return "", 0, false, errors.New("invalid_input: glob path must be an existing directory")
 	}
 	pat := filepath.ToSlash(strings.TrimSpace(pattern))
+	for strings.HasPrefix(pat, "./") {
+		pat = strings.TrimPrefix(pat, "./")
+	}
 	patLower := strings.ToLower(pat)
+	searchTarget, maxDepth, possible := resolveFastGlobScope(root, pat)
+	if !possible {
+		return "", 0, false, nil
+	}
 	var matches []string
 	truncated := false
 
 	if rg := findRipgrepBinary(); rg != "" && pat != "" && !strings.HasPrefix(pat, "!") {
 		collect := func(noIgnore bool) (bool, error) {
 			matches = matches[:0]
-			return runRipgrepFileList(ctx, rg, root, []string{pat}, noIgnore, maxResults, func(relSlash string) bool {
+			return runRipgrepFileListScoped(ctx, rg, root, searchTarget, maxDepth, []string{pat}, noIgnore, maxResults, func(relSlash string) bool {
 				base := filepath.Base(relSlash)
 				if isFastNoiseFile(base) && !strings.Contains(patLower, strings.ToLower(base)) {
 					return false
@@ -687,7 +893,11 @@ func runFastGlobSearch(ctx context.Context, root, pattern string, maxResults int
 		return out, len(matches), truncated, nil
 	}
 
-	walkErr := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+	walkRoot := root
+	if searchTarget != "" && searchTarget != "." {
+		walkRoot = filepath.Join(root, filepath.FromSlash(searchTarget))
+	}
+	walkErr := filepath.WalkDir(walkRoot, func(path string, entry fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -703,6 +913,17 @@ func runFastGlobSearch(ctx context.Context, root, pattern string, maxResults int
 				return filepath.SkipDir
 			}
 			return nil
+		}
+		if maxDepth > 0 && path != walkRoot {
+			if subRel, relErr := filepath.Rel(walkRoot, path); relErr == nil {
+				depth := strings.Count(filepath.ToSlash(subRel), "/") + 1
+				if entry.IsDir() && depth >= maxDepth {
+					return filepath.SkipDir
+				}
+				if depth > maxDepth {
+					return nil
+				}
+			}
 		}
 		if entry.IsDir() {
 			if isFastNoiseDir(name) && !strings.Contains(pat, name) {
@@ -1084,13 +1305,8 @@ func validateReadOnlyGitArgs(raw string) ([]string, error) {
 	// Extra guardrails for dual-mode subcommands (branch, tag, stash).
 	switch sub {
 	case "branch":
-		for _, arg := range rest {
-			if arg == "-d" || arg == "-D" || arg == "-m" || arg == "-M" || arg == "-c" || arg == "-C" || arg == "-f" || arg == "-u" {
-				return nil, fmt.Errorf("mutating git branch flag %q is forbidden", arg)
-			}
-			if !strings.HasPrefix(arg, "-") {
-				return nil, errors.New("git branch in batch_search only supports read-only listing flags (e.g. --show-current, -a, -v, --list)")
-			}
+		if err := validateReadOnlyGitBranch(rest); err != nil {
+			return nil, err
 		}
 	case "tag":
 		for _, arg := range rest {
@@ -1118,6 +1334,123 @@ func validateReadOnlyGitArgs(raw string) ([]string, error) {
 	}
 
 	return append([]string{sub}, rest...), nil
+}
+
+func validateReadOnlyGitBranch(rest []string) error {
+	valueRequiredFlags := map[string]bool{
+		"--format": true,
+		"--sort":   true,
+	}
+	optionalValueFlags := map[string]bool{
+		"--contains":    true,
+		"--no-contains": true,
+		"--merged":      true,
+		"--no-merged":   true,
+		"--points-at":   true,
+		"--abbrev":      true,
+		"--color":       true,
+		"--column":      true,
+	}
+	boolFlags := map[string]bool{
+		"--list":         true,
+		"--all":          true,
+		"--remotes":      true,
+		"--verbose":      true,
+		"--quiet":        true,
+		"--show-current": true,
+		"--ignore-case":  true,
+		"--no-color":     true,
+		"--no-column":    true,
+		"--no-abbrev":    true,
+		"--omit-empty":   true,
+	}
+
+	hasListMode := false
+	afterDoubleDash := false
+	// First pass: validate every flag and detect explicit --list / -l mode.
+	for i := 0; i < len(rest); i++ {
+		arg := rest[i]
+		if afterDoubleDash {
+			continue
+		}
+		if arg == "--" {
+			afterDoubleDash = true
+			continue
+		}
+		if strings.HasPrefix(arg, "--") {
+			name, _, hasEq := strings.Cut(arg, "=")
+			lowerName := strings.ToLower(name)
+			if lowerName == "--list" && !hasEq {
+				hasListMode = true
+				continue
+			}
+			if hasEq {
+				if !valueRequiredFlags[lowerName] && !optionalValueFlags[lowerName] {
+					return fmt.Errorf("git branch flag %q is forbidden in read-only mode", arg)
+				}
+				continue
+			}
+			if valueRequiredFlags[lowerName] {
+				if i+1 >= len(rest) {
+					return fmt.Errorf("git branch flag %q requires a value", arg)
+				}
+				i++
+				continue
+			}
+			if optionalValueFlags[lowerName] || boolFlags[lowerName] {
+				continue
+			}
+			return fmt.Errorf("git branch flag %q is forbidden in read-only mode", arg)
+		}
+		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
+			for _, ch := range arg[1:] {
+				switch ch {
+				case 'a', 'r', 'v', 'q', 'i':
+				case 'l':
+					hasListMode = true
+				default:
+					return fmt.Errorf("mutating git branch flag %q is forbidden", arg)
+				}
+			}
+		}
+	}
+
+	// Second pass: ensure positional tokens only appear as flag values or --list filter patterns.
+	afterDoubleDash = false
+	for i := 0; i < len(rest); i++ {
+		arg := rest[i]
+		if afterDoubleDash {
+			if !hasListMode {
+				return errors.New("git branch in batch_search only supports read-only listing flags (e.g. --show-current, -a, -v, --list <pattern>)")
+			}
+			continue
+		}
+		if arg == "--" {
+			afterDoubleDash = true
+			continue
+		}
+		if strings.HasPrefix(arg, "--") {
+			name, _, hasEq := strings.Cut(arg, "=")
+			lowerName := strings.ToLower(name)
+			if !hasEq && valueRequiredFlags[lowerName] {
+				i++
+				continue
+			}
+			if !hasEq && (lowerName == "--contains" || lowerName == "--no-contains" || lowerName == "--merged" || lowerName == "--no-merged" || lowerName == "--points-at") {
+				if i+1 < len(rest) && !strings.HasPrefix(rest[i+1], "-") {
+					i++
+				}
+			}
+			continue
+		}
+		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
+			continue
+		}
+		if !hasListMode {
+			return errors.New("git branch in batch_search only supports read-only listing flags (e.g. --show-current, -a, -v, --list <pattern>)")
+		}
+	}
+	return nil
 }
 
 func validateReadOnlyGitConfig(rest []string) error {

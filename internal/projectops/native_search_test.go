@@ -70,3 +70,71 @@ func TestNativeSearchRejectsScopeEscapeAndSkipsSymlinks(t *testing.T) {
 		t.Fatalf("grep followed directory symlink: %+v %v", matches, err)
 	}
 }
+
+func TestNativeFindStaticPrefixPruningAndDepthBounds(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	root, _ = filepath.EvalSymlinks(root)
+	outside, _ = filepath.EvalSymlinks(outside)
+
+	for _, rel := range []string{
+		"docs/reviews/run1/top.md",
+		"docs/reviews/run1/deep/nested.md",
+		"docs/other.md",
+		".git/config",
+	} {
+		full := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("ok\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(outside, "leak.md"), []byte("secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "escape")); err != nil {
+		t.Fatal(err)
+	}
+
+	scoped := NewScopedNativeFiles(func(path string) bool {
+		return path == root || len(path) > len(root) && path[:len(root)+1] == root+string(filepath.Separator)
+	})
+	ctx := context.Background()
+
+	// Depth-1 glob under static prefix must return direct children (file + subdir) only.
+	shallow, err := scoped.Find(ctx, root, "docs/reviews/run1/*", 100)
+	if err != nil {
+		t.Fatalf("shallow find: %v", err)
+	}
+	if len(shallow.Entries) != 2 || shallow.Entries[0] != "docs/reviews/run1/deep/" || shallow.Entries[1] != "docs/reviews/run1/top.md" {
+		t.Fatalf("shallow find entries = %v", shallow.Entries)
+	}
+
+	// Recursive glob under static prefix includes nested files.
+	recursive, err := scoped.Find(ctx, root, "docs/reviews/run1/**/*.md", 100)
+	if err != nil {
+		t.Fatalf("recursive find: %v", err)
+	}
+	if len(recursive.Entries) != 2 || recursive.Entries[0] != "docs/reviews/run1/deep/nested.md" || recursive.Entries[1] != "docs/reviews/run1/top.md" {
+		t.Fatalf("recursive find entries = %v", recursive.Entries)
+	}
+
+	// Literal file and literal directory both match cleanly.
+	exactFile, err := scoped.Find(ctx, root, "docs/reviews/run1/top.md", 100)
+	if err != nil || len(exactFile.Entries) != 1 || exactFile.Entries[0] != "docs/reviews/run1/top.md" {
+		t.Fatalf("exact file find: %+v %v", exactFile, err)
+	}
+	exactDir, err := scoped.Find(ctx, root, "docs/reviews/run1", 100)
+	if err != nil || len(exactDir.Entries) != 1 || exactDir.Entries[0] != "docs/reviews/run1/" {
+		t.Fatalf("exact dir find: %+v %v", exactDir, err)
+	}
+
+	// Non-existent prefix, symlinked prefix, and .git prefix all return empty safely.
+	for _, pat := range []string{"wt/nonexistent/*", "escape/*", ".git/*"} {
+		res, err := scoped.Find(ctx, root, pat, 100)
+		if err != nil || len(res.Entries) != 0 {
+			t.Fatalf("find(%q) = %+v %v, want empty", pat, res, err)
+		}
+	}
+}

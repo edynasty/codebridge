@@ -494,3 +494,83 @@ func TestAsyncShellJobWaitAllCapacityAndCancelAll(t *testing.T) {
 		t.Fatalf("cancel all unexpected output: %+v", cancelAllOut)
 	}
 }
+
+func TestAsyncShellJobTimeoutCapAndFinishedRetentionBound(t *testing.T) {
+	if remoteShellAsyncDefaultTimeout != 300*time.Second {
+		t.Fatalf("remoteShellAsyncDefaultTimeout = %v, want 300s", remoteShellAsyncDefaultTimeout)
+	}
+	if remoteShellAsyncMaxTimeout != 1800*time.Second {
+		t.Fatalf("remoteShellAsyncMaxTimeout = %v, want 1800s", remoteShellAsyncMaxTimeout)
+	}
+	if shellJobConsumedRetention != 5*time.Minute {
+		t.Fatalf("shellJobConsumedRetention = %v, want 5m", shellJobConsumedRetention)
+	}
+
+	dbPath := filepath.Join(t.TempDir(), "runtime.db")
+	d, store := nativeShellStoreDaemon(t, dbPath, "")
+	defer store.Close()
+
+	if _, err := d.createNativeShellTrust(nativeShellTrustGrantInput{CallerClass: CallerRemoteAI, ConfirmFull: true}); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+
+	// 1. Explicit timeout of 1200s (20m) is honored without capping.
+	res1200 := d.callNativeBash(context.Background(), CallerRemoteAI, nativeBashInput{
+		Command: "sleep 30",
+		Cwd:     root,
+		Timeout: 1200,
+		Async:   true,
+	})
+	out1200 := decodeNativeBashResult(t, res1200.StructuredContent)
+	if res1200.IsError || !out1200.Backgrounded || strings.Contains(out1200.Output, "timeout capped") || !strings.Contains(out1200.Output, "timeout 20m0s") {
+		t.Fatalf("1200s async start unexpected: isErr=%v out=%+v", res1200.IsError, out1200)
+	}
+
+	// 2. Explicit timeout above 1800s is capped at 1800s (30m).
+	res3600 := d.callNativeBash(context.Background(), CallerRemoteAI, nativeBashInput{
+		Command: "sleep 30",
+		Cwd:     root,
+		Timeout: 3600,
+		Async:   true,
+	})
+	out3600 := decodeNativeBashResult(t, res3600.StructuredContent)
+	if res3600.IsError || !out3600.Backgrounded || !strings.Contains(out3600.Output, "timeout capped at 30m0s") {
+		t.Fatalf("3600s async start unexpected: isErr=%v out=%+v", res3600.IsError, out3600)
+	}
+
+	// Clean up both running jobs.
+	_ = d.callNativeShellWait(context.Background(), CallerRemoteAI, shellWaitInput{Action: "cancel", JobID: "all"})
+
+	// 3. evictExpiredLocked bounds finished jobs to shellJobMaxRetainedFinished,
+	// dropping oldest delivered jobs before undelivered ones.
+	mgr := newShellJobManager()
+	now := time.Now()
+	for i := 1; i <= shellJobMaxRetainedFinished+5; i++ {
+		id := "bg_" + strconv.Itoa(i)
+		delivered := i <= 10
+		mgr.jobs[id] = &managedShellJob{
+			id:          id,
+			seq:         uint64(i),
+			settled:     true,
+			finishedAt:  now.Add(-time.Duration(100-i) * time.Second),
+			delivered:   delivered,
+			deliveredAt: now.Add(-time.Duration(100-i) * time.Second),
+		}
+	}
+	mgr.evictExpiredLocked(now)
+	if len(mgr.jobs) != shellJobMaxRetainedFinished {
+		t.Fatalf("retained finished jobs = %d, want %d", len(mgr.jobs), shellJobMaxRetainedFinished)
+	}
+	// The 5 oldest delivered jobs (bg_1..bg_5) should be evicted; undelivered jobs stay intact.
+	for i := 1; i <= 5; i++ {
+		if _, ok := mgr.jobs["bg_"+strconv.Itoa(i)]; ok {
+			t.Fatalf("expected oldest delivered job bg_%d to be evicted", i)
+		}
+	}
+	for i := 11; i <= shellJobMaxRetainedFinished+5; i++ {
+		if _, ok := mgr.jobs["bg_"+strconv.Itoa(i)]; !ok {
+			t.Fatalf("expected undelivered job bg_%d to be retained", i)
+		}
+	}
+}

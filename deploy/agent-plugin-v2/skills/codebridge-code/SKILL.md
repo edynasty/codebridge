@@ -11,7 +11,7 @@ Every remote MCP tool call crosses the tunnel. Pack independent operations into 
 
 | Task | Preferred Tool |
 | :--- | :--- |
-| Explore repo: 2+ text/regex/glob/fuzzy searches, or read-only git (`status`, `diff`, `log`, `branch`, `show`) | **`batch_search`** (`queries: [...]`, up to 20 parallel queries; skips `.git`, `node_modules`, lockfiles, `*.min.*`, `*.map`) |
+| Explore repo: 2+ directory listings (`ls`), text/regex/glob/fuzzy searches, or read-only git (`status`, `diff`, `log`, `branch`, `show`) | **`batch_search`** (`queries: [...]`, up to 20 parallel queries; skips `.git`, `node_modules`, lockfiles, `*.min.*`, `*.map`) |
 | Inspect large (>400-line) or 3+ unknown files before reading bodies | **`quick_outline`** (`paths: [...]`, `mode: "outline"` for line map or `"skeleton"` for signatures without bodies, up to 40 files) |
 | Read 2+ files or specific line slices | **`read_batch`** (`cwd`, `items: [{path, start_line?, end_line?}]`, up to 40 slices in one call; use `read` only for 1 tiny file) |
 | Edit 2+ files, apply multiple hunks, or edit + immediately verify | **`apply_edits`** (`cwd`, `edits: [{path, hunks|create}]`, atomic by default; supports `dry_run`, `diff`, `best_effort`, and inline `verify`) |

@@ -110,6 +110,7 @@ Tool routing:
 
 - Discovery and supported read-only Git:
   Prefer batch_search for repository discovery,
+  multiple directory listings (type='ls'),
   multiple searches, or Git inspection.
   Use ls, find, or grep for one simple operation.
 

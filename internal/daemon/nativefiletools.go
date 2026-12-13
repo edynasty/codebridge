@@ -221,6 +221,7 @@ func (d *Daemon) nativeFileCallAs(ctx context.Context, class CallerClass, operat
 	}
 	return nativeFileResult(out)
 }
+
 const (
 	toolDescRead = `Read one known absolute native file within durable owner-approved roots, returning digest, size, and continuation offset.
 
@@ -234,9 +235,9 @@ Prefer apply_edits for multi-file changes and edit for targeted replacements. Re
 
 Prefer apply_edits for multiple files or complex hunks. Requires native edit authority bound to the authenticated ingress principal.`
 
-	toolDescList = `List one durable owner-approved absolute native directory (sorted entries, directories suffixed with '/'). Use for a simple directory listing.
+	toolDescList = `List one durable owner-approved absolute native directory (sorted entries, directories suffixed with '/'). Use for a simple single-directory listing.
 
-Prefer batch_search for repository-wide discovery or multiple searches. Requires native list authority.`
+Prefer batch_search (type='ls') when listing multiple directories, or for repository-wide discovery and searches. Requires native list authority.`
 
 	toolDescFind = `Perform one simple glob search for files and directories under an absolute owner-approved native root. Directory symlinks are not followed; .git and node_modules are skipped.
 

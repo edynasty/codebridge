@@ -15,8 +15,9 @@ import (
 )
 
 const (
-	shellJobMaxRunning      = 8
-	shellJobPreviewMaxBytes = 4096
+	shellJobMaxRunning          = 8
+	shellJobMaxRetainedFinished = 32
+	shellJobPreviewMaxBytes     = 4096
 )
 
 var (
@@ -28,8 +29,9 @@ var (
 	// remoteShellAsyncDefaultTimeout bounds background bash jobs when timeout is omitted.
 	remoteShellAsyncDefaultTimeout = 300 * time.Second
 
-	// remoteShellAsyncMaxTimeout caps total wall-clock duration for remote async bash jobs.
-	remoteShellAsyncMaxTimeout = 600 * time.Second
+	// remoteShellAsyncMaxTimeout caps total wall-clock duration for remote async bash jobs
+	// when the caller explicitly passes a longer timeout.
+	remoteShellAsyncMaxTimeout = 1800 * time.Second
 
 	// shellJobDefaultWait and shellJobMaxWait bound a single shell_wait call so it
 	// stays safely inside the observed ~60s tunnel response deadline.
@@ -38,7 +40,7 @@ var (
 
 	// shellJobConsumedRetention retains delivered finished jobs briefly for
 	// follow-up inspection before evicting them from memory.
-	shellJobConsumedRetention = 60 * time.Second
+	shellJobConsumedRetention = 5 * time.Minute
 
 	// shellJobUnconsumedRetention evicts uncollected finished jobs after a bounded window.
 	shellJobUnconsumedRetention = 5 * time.Minute
@@ -90,6 +92,7 @@ func (m *shellJobManager) signalLocked() {
 }
 
 func (m *shellJobManager) evictExpiredLocked(now time.Time) {
+	var retained []*managedShellJob
 	for id, j := range m.jobs {
 		if j.foreground || !j.settled {
 			continue
@@ -100,7 +103,34 @@ func (m *shellJobManager) evictExpiredLocked(now time.Time) {
 		}
 		if !j.delivered && !j.finishedAt.IsZero() && now.Sub(j.finishedAt) >= shellJobUnconsumedRetention {
 			delete(m.jobs, id)
+			continue
 		}
+		retained = append(retained, j)
+	}
+	if len(retained) <= shellJobMaxRetainedFinished {
+		return
+	}
+	// Evict oldest delivered finished jobs first, then oldest undelivered finished jobs.
+	sort.Slice(retained, func(i, j int) bool {
+		if retained[i].delivered != retained[j].delivered {
+			return retained[i].delivered
+		}
+		ti := retained[i].finishedAt
+		if retained[i].delivered && !retained[i].deliveredAt.IsZero() {
+			ti = retained[i].deliveredAt
+		}
+		tj := retained[j].finishedAt
+		if retained[j].delivered && !retained[j].deliveredAt.IsZero() {
+			tj = retained[j].deliveredAt
+		}
+		if !ti.Equal(tj) {
+			return ti.Before(tj)
+		}
+		return retained[i].seq < retained[j].seq
+	})
+	excess := len(retained) - shellJobMaxRetainedFinished
+	for i := 0; i < excess; i++ {
+		delete(m.jobs, retained[i].id)
 	}
 }
 
