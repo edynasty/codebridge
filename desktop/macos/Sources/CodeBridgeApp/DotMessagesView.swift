@@ -359,8 +359,12 @@ struct DotMessagesPane: View {
                         Image(systemName: "chevron.down")
                             .font(.system(size: 8.5, weight: .semibold))
                             .foregroundColor(.secondary)
+                            .frame(width: 14, height: 14)
+                            .contentShape(Rectangle())
                     }
-                    .menuStyle(.borderlessButton)
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
                     .fixedSize()
                 }
                 .padding(.horizontal, 8)
@@ -396,8 +400,12 @@ struct DotMessagesPane: View {
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 8.5, weight: .semibold))
                                 .foregroundColor(.secondary)
+                                .frame(width: 14, height: 14)
+                                .contentShape(Rectangle())
                         }
-                        .menuStyle(.borderlessButton)
+                        .menuStyle(.button)
+                        .buttonStyle(.plain)
+                        .menuIndicator(.hidden)
                         .fixedSize()
                     } else if !viewModel.draftSubagent.isEmpty {
                         Button {
