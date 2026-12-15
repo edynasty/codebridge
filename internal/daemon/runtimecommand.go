@@ -72,7 +72,7 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 	if perr := hostipc.DecodeParams(params, &in); perr != nil {
 		return nil, perr
 	}
-	if in.Command == "model_policy_status" || in.Command == "run_cancel" || in.Command == "browser_delegate_revoke" || in.Command == "browser_grants_status" || in.Command == "browser_grant_revoke" || strings.HasPrefix(in.Command, "trusted_execution_") || strings.HasPrefix(in.Command, "native_files_trust_") || strings.HasPrefix(in.Command, "native_shell_trust_") || strings.HasPrefix(in.Command, "native_computer_trust_") || strings.HasPrefix(in.Command, "dot_") {
+	if in.Command == "model_policy_status" || in.Command == "run_cancel" || in.Command == "browser_delegate_revoke" || in.Command == "browser_grants_status" || in.Command == "browser_grant_revoke" || strings.HasPrefix(in.Command, "trusted_execution_") || strings.HasPrefix(in.Command, "native_files_trust_") || strings.HasPrefix(in.Command, "native_shell_trust_") || strings.HasPrefix(in.Command, "native_computer_trust_") || strings.HasPrefix(in.Command, "dot_") || strings.HasPrefix(in.Command, "message_") {
 		if c.Peer().UID != uint32(os.Getuid()) || d.cfg.NativeFilesOnly {
 			return nil, hostipc.NewError(hostipc.CodeRoleForbidden, "delegate_operator_required", "delegation control requires the signed same-user operator of the unified daemon")
 		}
@@ -379,6 +379,25 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 		deleted, err = d.mcpEvents.store.DeleteMCPEventSubscription(ctx, "", subID)
 		if err == nil {
 			out.Detail = map[string]any{"subscription_id": subID, "deleted": deleted}
+		}
+	case "message_channel_clear":
+		if d.mcpEvents == nil {
+			return nil, hostipc.NewError(hostipc.CodeUnsupported, "host_messages_unwired", "MCP Events / host messaging is not wired")
+		}
+		var args struct {
+			Channel string `json:"channel"`
+		}
+		if perr := hostipc.DecodeParams(in.Args, &args); perr != nil {
+			return nil, perr
+		}
+		ch := strings.TrimSpace(args.Channel)
+		if ch == "" {
+			return nil, hostipc.NewError(hostipc.CodeInvalidParams, "message_channel_required", "channel is required")
+		}
+		var deletedCount int64
+		deletedCount, err = d.mcpEvents.store.ClearDotMessagesByChannel(ctx, ch)
+		if err == nil {
+			out.Detail = map[string]any{"channel": ch, "deleted_count": deletedCount}
 		}
 	case "import_v1":
 		var args v1ImportInput

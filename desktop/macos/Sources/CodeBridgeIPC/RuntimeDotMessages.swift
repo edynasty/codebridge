@@ -364,6 +364,26 @@ public struct DotSubscriptionDeleteResult: Codable, Equatable, Sendable {
     }
 }
 
+public struct DotChannelClearResult: Codable, Equatable, Sendable {
+    public var channel: String
+    public var deleted_count: Int
+
+    public init(channel: String, deleted_count: Int = 0) {
+        self.channel = channel
+        self.deleted_count = deleted_count
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case channel, deleted_count
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        channel = try c.decodeIfPresent(String.self, forKey: .channel) ?? ""
+        deleted_count = try c.decodeIfPresent(Int.self, forKey: .deleted_count) ?? 0
+    }
+}
+
 public struct DotMessageNotifyPayload: Codable, Equatable, Sendable {
     public var kind: String
     public var title: String
@@ -455,6 +475,14 @@ public extension RuntimeReadClient {
             throw RuntimeReadError.failed("subscription_id is required")
         }
         return try runDotCommand("message_subscription_delete", args: ["subscription_id": .string(trimmed)], timeout: 10)
+    }
+
+    func dotClearChannel(channel: String) throws -> DotChannelClearResult {
+        let trimmed = channel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw RuntimeReadError.failed("channel is required")
+        }
+        return try runDotCommand("message_channel_clear", args: ["channel": .string(trimmed)], timeout: 10)
     }
 
     private func runDotCommand<T: Decodable>(

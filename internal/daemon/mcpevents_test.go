@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/edynasty/codebridge/internal/hostipc"
+	"github.com/edynasty/codebridge/internal/runtime"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -761,6 +762,45 @@ func TestMCPEventsCapabilitiesDiscoveryAndEndToEndDotFlow(t *testing.T) {
 		Arguments: map[string]any{"task_id": "task_e2e_1"},
 	}); err != nil {
 		t.Fatalf("MCP SDK ClientSession CallTool failed: %v", err)
+	}
+
+	// 9. Signed App clears one channel via runtime.command message_channel_clear without touching other channels.
+	if _, err := d.mcpEvents.dispatchDotMessage(ctx, dotSendInput{
+		Text:    "keep default channel message",
+		Channel: "default",
+	}, "codebridge_app"); err != nil {
+		t.Fatalf("dispatch default message: %v", err)
+	}
+	if err := appClient.Call(ctx, hostipc.MethodRuntimeCommand, runtimeCommandInput{
+		Command: "message_channel_clear",
+		Args:    json.RawMessage(`{"channel":"code"}`),
+	}, &cmdOut); err != nil || !cmdOut.OK {
+		t.Fatalf("runtime.command message_channel_clear: err=%v out=%+v", err, cmdOut)
+	}
+	clearDetailJSON, _ := json.Marshal(cmdOut.Detail)
+	var clearDetail struct {
+		Channel      string `json:"channel"`
+		DeletedCount int    `json:"deleted_count"`
+	}
+	if err := json.Unmarshal(clearDetailJSON, &clearDetail); err != nil {
+		t.Fatalf("unmarshal clear detail: %v", err)
+	}
+	if clearDetail.Channel != "code" || clearDetail.DeletedCount < 2 {
+		t.Fatalf("unexpected clear detail: %+v", clearDetail)
+	}
+	codeAfterClear, err := d.mcpEvents.store.ListDotMessages(ctx, runtime.DotMessageListArgs{Channel: "code", Limit: 20})
+	if err != nil {
+		t.Fatalf("list code after clear: %v", err)
+	}
+	if len(codeAfterClear) != 0 {
+		t.Fatalf("expected 0 messages in #code after clear, got %d", len(codeAfterClear))
+	}
+	defaultAfterClear, err := d.mcpEvents.store.ListDotMessages(ctx, runtime.DotMessageListArgs{Channel: "default", Limit: 20})
+	if err != nil {
+		t.Fatalf("list default after clear: %v", err)
+	}
+	if len(defaultAfterClear) == 0 {
+		t.Fatalf("expected #default messages to remain intact after clearing #code")
 	}
 
 	// Verify NativeFilesOnly daemon does NOT advertise capabilities.events.

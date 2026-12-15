@@ -338,11 +338,31 @@ private struct RecordsSidebarView: View {
 
 // MARK: - Left Sidebar Messaging & Channels
 
+private enum PendingChannelAction: Equatable {
+    case delete(channel: String, messageCount: Int)
+    case clear(channel: String, messageCount: Int)
+
+    var channel: String {
+        switch self {
+        case .delete(let ch, _), .clear(let ch, _):
+            return ch
+        }
+    }
+
+    var messageCount: Int {
+        switch self {
+        case .delete(_, let count), .clear(_, let count):
+            return count
+        }
+    }
+}
+
 private struct MessagingSidebarSection: View {
     @ObservedObject var viewModel: RecordsViewModel
     @State private var showingNewChannelInput = false
     @State private var newChannelDraft = ""
     @State private var newChannelError: String?
+    @State private var pendingAction: PendingChannelAction?
     @FocusState private var newChannelFieldFocused: Bool
 
     private var dotViewModel: DotMessagesViewModel {
@@ -447,12 +467,15 @@ private struct MessagingSidebarSection: View {
             // Individual channel list
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(dotViewModel.availableChannels, id: \.self) { channel in
+                    let msgCount = dotViewModel.messageCount(for: channel)
                     MessagingChannelSidebarRow(
                         channel: channel,
                         isSelected: viewModel.sidebarSelection == .dotMessages && dotViewModel.selectedChannelFilter == channel,
-                        messageCount: dotViewModel.messageCount(for: channel),
+                        messageCount: msgCount,
                         unreadCount: dotViewModel.unreadCount(for: channel),
                         hasDedicatedSubscription: dotViewModel.hasDedicatedSubscription(for: channel),
+                        isClearing: dotViewModel.clearingChannels.contains(channel),
+                        canClear: dotViewModel.canClearChannel(channel),
                         canDelete: dotViewModel.canDeleteChannel(channel),
                         onSelect: {
                             viewModel.selectMessageChannel(channel)
@@ -460,13 +483,73 @@ private struct MessagingSidebarSection: View {
                         onCreateNew: {
                             openNewChannelInput()
                         },
+                        onClearMessages: {
+                            if msgCount > 0 {
+                                pendingAction = .clear(channel: channel, messageCount: msgCount)
+                            }
+                        },
                         onDelete: {
-                            dotViewModel.deleteChannel(channel)
+                            if msgCount > 0 {
+                                pendingAction = .delete(channel: channel, messageCount: msgCount)
+                            } else {
+                                dotViewModel.deleteChannel(channel)
+                            }
                         }
                     )
                 }
             }
             .padding(.top, 2)
+        }
+        .alert(
+            pendingActionTitle,
+            isPresented: Binding(
+                get: { pendingAction != nil },
+                set: { if !$0 { pendingAction = nil } }
+            ),
+            presenting: pendingAction
+        ) { action in
+            switch action {
+            case .delete(let ch, _):
+                Button(L10n.text("dot.channel.delete_confirm_button", fallback: "Delete Channel & Messages"), role: .destructive) {
+                    dotViewModel.deleteChannel(ch)
+                }
+            case .clear(let ch, _):
+                Button(L10n.text("dot.channel.clear_confirm_button", fallback: "Clear Messages"), role: .destructive) {
+                    dotViewModel.clearChannelMessages(ch)
+                }
+            }
+            Button(L10n.text("common.cancel", fallback: "Cancel"), role: .cancel) {}
+        } message: { action in
+            switch action {
+            case .delete(let ch, let count):
+                Text(
+                    L10n.format(
+                        "dot.channel.delete_confirm_message",
+                        fallback: "This permanently deletes %d message(s) in #%@ from local storage and cannot be undone.",
+                        count,
+                        ch
+                    )
+                )
+            case .clear(let ch, let count):
+                Text(
+                    L10n.format(
+                        "dot.channel.clear_confirm_message",
+                        fallback: "This permanently deletes %d message(s) in #%@ from local storage. The channel itself will remain.",
+                        count,
+                        ch
+                    )
+                )
+            }
+        }
+    }
+
+    private var pendingActionTitle: String {
+        guard let action = pendingAction else { return "" }
+        switch action {
+        case .delete(let ch, _):
+            return L10n.format("dot.channel.delete_confirm_title", fallback: "Delete #%@?", ch)
+        case .clear(let ch, _):
+            return L10n.format("dot.channel.clear_confirm_title", fallback: "Clear messages in #%@?", ch)
         }
     }
 
@@ -576,9 +659,12 @@ private struct MessagingChannelSidebarRow: View {
     let messageCount: Int
     let unreadCount: Int
     let hasDedicatedSubscription: Bool
+    let isClearing: Bool
+    let canClear: Bool
     let canDelete: Bool
     let onSelect: () -> Void
     let onCreateNew: () -> Void
+    let onClearMessages: () -> Void
     let onDelete: () -> Void
 
     @State private var isHovered = false
@@ -610,7 +696,12 @@ private struct MessagingChannelSidebarRow: View {
             }
             .buttonStyle(.plain)
 
-            if isHovered && canDelete {
+            if isClearing {
+                ProgressView()
+                    .controlSize(.small)
+                    .scaleEffect(0.62)
+                    .frame(width: 16, height: 16)
+            } else if isHovered && canDelete {
                 Button(action: onDelete) {
                     Image(systemName: "xmark")
                         .font(.system(size: 8.5, weight: .semibold))
@@ -623,7 +714,7 @@ private struct MessagingChannelSidebarRow: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(L10n.text("dot.channel.remove", fallback: "Remove Channel"))
+                .help(L10n.text("dot.channel.remove", fallback: "Delete Channel"))
             } else if unreadCount > 0 {
                 Text("\(unreadCount)")
                     .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
@@ -660,12 +751,21 @@ private struct MessagingChannelSidebarRow: View {
             Button(L10n.text("dot.channel.new_menu", fallback: "New Channel…")) {
                 onCreateNew()
             }
-            if canDelete {
+            if canClear || canDelete {
                 Divider()
+            }
+            if canClear {
+                Button(role: .destructive) {
+                    onClearMessages()
+                } label: {
+                    Text(L10n.text("dot.channel.clear_menu", fallback: "Clear Messages…"))
+                }
+            }
+            if canDelete {
                 Button(role: .destructive) {
                     onDelete()
                 } label: {
-                    Text(L10n.text("dot.channel.remove", fallback: "Remove Channel"))
+                    Text(L10n.text("dot.channel.remove", fallback: "Delete Channel"))
                 }
             }
         }

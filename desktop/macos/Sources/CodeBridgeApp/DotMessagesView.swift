@@ -4,6 +4,7 @@ import SwiftUI
 struct DotMessagesPane: View {
     @ObservedObject var viewModel: DotMessagesViewModel
     @FocusState private var composerFocused: Bool
+    @State private var confirmClearChannel: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -39,6 +40,28 @@ struct DotMessagesPane: View {
         }
         .onDisappear {
             viewModel.setPaneVisible(false)
+        }
+        .alert(
+            L10n.format("dot.channel.clear_confirm_title", fallback: "Clear messages in #%@?", confirmClearChannel ?? ""),
+            isPresented: Binding(
+                get: { confirmClearChannel != nil },
+                set: { if !$0 { confirmClearChannel = nil } }
+            ),
+            presenting: confirmClearChannel
+        ) { ch in
+            Button(L10n.text("dot.channel.clear_confirm_button", fallback: "Clear Messages"), role: .destructive) {
+                viewModel.clearChannelMessages(ch)
+            }
+            Button(L10n.text("common.cancel", fallback: "Cancel"), role: .cancel) {}
+        } message: { ch in
+            Text(
+                L10n.format(
+                    "dot.channel.clear_confirm_message",
+                    fallback: "This permanently deletes %d message(s) in #%@ from local storage. The channel itself will remain.",
+                    viewModel.messageCount(for: ch),
+                    ch
+                )
+            )
         }
     }
 
@@ -143,6 +166,18 @@ struct DotMessagesPane: View {
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
+
+                if !selectedChannel.isEmpty && viewModel.canClearChannel(selectedChannel) {
+                    Button {
+                        confirmClearChannel = selectedChannel
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .help(L10n.format("dot.channel.clear_help", fallback: "Clear messages in #%@", selectedChannel))
+                }
 
                 Button {
                     viewModel.refresh()

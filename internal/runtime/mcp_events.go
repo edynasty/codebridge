@@ -560,3 +560,36 @@ func (s *Store) ListDotMessages(ctx context.Context, in DotMessageListArgs) ([]D
 	}
 	return out, nil
 }
+
+// ClearDotMessagesByChannel permanently deletes persisted dot_messages belonging
+// to the given channel (matching empty channel rows when clearing "default").
+func (s *Store) ClearDotMessagesByChannel(ctx context.Context, channel string) (int64, error) {
+	if s == nil {
+		return 0, errors.New("runtime: store is nil")
+	}
+	ch := strings.TrimSpace(channel)
+	if ch == "" {
+		return 0, errors.New("runtime: channel is required")
+	}
+	var deleted int64
+	err := s.UpdateContext(ctx, func(t *Tx) error {
+		tx := t.tx
+		var res sql.Result
+		var execErr error
+		if ch == "default" {
+			res, execErr = tx.ExecContext(ctx, `DELETE FROM dot_messages WHERE channel = ? OR channel = ''`, ch)
+		} else {
+			res, execErr = tx.ExecContext(ctx, `DELETE FROM dot_messages WHERE channel = ?`, ch)
+		}
+		if execErr != nil {
+			return fmt.Errorf("runtime: clear dot_messages for channel %q: %w", ch, execErr)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("runtime: clear dot_messages rows affected: %w", err)
+		}
+		deleted = n
+		return nil
+	})
+	return deleted, err
+}

@@ -236,59 +236,103 @@ final class DotMessagesViewModelTests: XCTestCase {
         XCTAssertEqual(vm.draftChannel, "default")
     }
 
-    func testPerChannelUnreadAndHiddenChannelReappearanceOnInbound() throws {
-        let suiteName = "test.codebridge.unread.\(UUID().uuidString)"
+    func testDeleteChannelPurgesMessagesAndRecreateStartsClean() throws {
+        let suiteName = "test.codebridge.purge.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
-        let m1 = DotMessageRecord(
-            seq: 1, message_id: "m1", direction: "inbound", channel: "ops",
-            task_id: "t1", sender: "remote", status: "completed", summary: "Alert"
-        )
-        let exp = expectation(description: "loaded")
-        var didFulfillInitialLoad = false
+        let lock = NSLock()
+        var storedMessages: [DotMessageRecord] = [
+            DotMessageRecord(
+                seq: 1, message_id: "m1", direction: "inbound", channel: "ops",
+                task_id: "t1", sender: "remote", status: "completed", summary: "Old alert"
+            ),
+            DotMessageRecord(
+                seq: 2, message_id: "m2", direction: "outbound", channel: "default",
+                task_id: "t2", sender: "codebridge_app", status: "dispatched", summary: "Keep default"
+            ),
+        ]
+        var clearedChannels: [String] = []
+        let loadExp = expectation(description: "initial load")
+        let deleteExp = expectation(description: "channel purged")
+        let clearDefaultExp = expectation(description: "default cleared")
+        var didLoad = false
+
         let vm = DotMessagesViewModel(
-            fetchMessages: { _, _, _, _, _ in DotMessagesResponse(messages: [m1], latest_seq: 1) },
+            fetchMessages: { _, _, _, _, _ in
+                lock.lock()
+                let snapshot = storedMessages
+                lock.unlock()
+                return DotMessagesResponse(messages: snapshot, latest_seq: snapshot.last?.seq ?? 0)
+            },
             fetchSubscriptions: { _ in
-                if !didFulfillInitialLoad {
-                    didFulfillInitialLoad = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { exp.fulfill() }
+                if !didLoad {
+                    didLoad = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { loadExp.fulfill() }
                 }
                 return DotSubscriptionsResponse()
             },
             sendMessage: { _ in DotSendResult(message_id: "unused") },
             deleteSubscription: { id in DotSubscriptionDeleteResult(subscription_id: id, deleted: true) },
-            worker: DispatchQueue(label: "test.dot.vm.unread"),
+            clearChannel: { ch in
+                lock.lock()
+                clearedChannels.append(ch)
+                let before = storedMessages.count
+                storedMessages.removeAll { ($0.channel.isEmpty ? "default" : $0.channel) == ch }
+                let removed = before - storedMessages.count
+                lock.unlock()
+                if ch == "ops" {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { deleteExp.fulfill() }
+                } else if ch == "default" {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { clearDefaultExp.fulfill() }
+                }
+                return DotChannelClearResult(channel: ch, deleted_count: removed)
+            },
+            worker: DispatchQueue(label: "test.dot.vm.purge"),
             userDefaults: defaults
         )
-        vm.refresh()
-        wait(for: [exp], timeout: 3.0)
 
+        vm.refresh()
+        wait(for: [loadExp], timeout: 3.0)
         XCTAssertEqual(vm.availableChannels, ["default", "ops"])
         XCTAssertEqual(vm.messageCount(for: "ops"), 1)
+        XCTAssertEqual(vm.messageCount(for: "default"), 1)
 
-        // Removing a historical channel hides it from the sidebar list while preserving messages
+        // Delete #ops -> purges backend messages and removes channel
+        vm.selectChannel("ops")
         vm.deleteChannel("ops")
-        XCTAssertEqual(vm.availableChannels, ["default"])
-        XCTAssertEqual(vm.messages.count, 1)
+        wait(for: [deleteExp], timeout: 3.0)
 
-        // Viewing #default while an inbound notification arrives on #ops unhides #ops and tracks per-channel unread
+        XCTAssertEqual(clearedChannels, ["ops"])
+        XCTAssertEqual(vm.availableChannels, ["default"])
+        XCTAssertEqual(vm.messageCount(for: "ops"), 0)
+        XCTAssertEqual(vm.messageCount(for: "default"), 1)
+        XCTAssertEqual(vm.selectedChannelFilter, "")
+
+        // Recreating #ops starts completely clean with 0 historical messages
+        XCTAssertEqual(vm.createChannel("ops"), "ops")
+        XCTAssertEqual(vm.filteredMessages.count, 0)
+
+        // Per-channel unread tracks inbound message on another channel
         vm.setPaneVisible(true)
         vm.selectChannel("default")
-        let payloadData = Data(#"{"seq":2,"message_id":"m2","channel":"ops","task_id":"t2"}"#.utf8)
+        let payloadData = Data(#"{"seq":3,"message_id":"m3","channel":"ops","task_id":"t3"}"#.utf8)
         let payload = try JSONDecoder().decode(DotMessageNotifyPayload.self, from: payloadData)
         vm.handleIncomingNotification(payload)
-
-        XCTAssertEqual(vm.availableChannels, ["default", "ops"])
         XCTAssertEqual(vm.unreadCount(for: "ops"), 1)
         XCTAssertEqual(vm.unreadCount(for: "default"), 0)
         XCTAssertEqual(vm.unreadInboundCount, 1)
 
-        // Selecting #ops clears its unread badge and syncs draftChannel
         vm.selectChannel("ops")
         XCTAssertEqual(vm.unreadCount(for: "ops"), 0)
-        XCTAssertEqual(vm.unreadInboundCount, 0)
         XCTAssertEqual(vm.draftChannel, "ops")
+
+        // Clearing #default empties messages while keeping #default present
+        XCTAssertTrue(vm.canClearChannel("default"))
+        vm.clearChannelMessages("default")
+        wait(for: [clearDefaultExp], timeout: 3.0)
+        XCTAssertEqual(vm.messageCount(for: "default"), 0)
+        XCTAssertTrue(vm.availableChannels.contains("default"))
     }
 
     func testRecordsViewModelCreateAndSelectMessageChannel() throws {

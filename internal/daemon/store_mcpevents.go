@@ -16,6 +16,7 @@ type mcpEventsStore interface {
 	UpdateDotMessageDelivery(context.Context, string, int, int, string) error
 	GetDotMessage(context.Context, string) (runtime.DotMessage, error)
 	ListDotMessages(context.Context, runtime.DotMessageListArgs) ([]runtime.DotMessage, error)
+	ClearDotMessagesByChannel(context.Context, string) (int64, error)
 }
 
 func (a *runtimeStoreAdapter) UpsertMCPEventSubscription(ctx context.Context, sub runtime.MCPEventSubscription, rotationWindow time.Duration) (runtime.MCPEventSubscription, error) {
@@ -48,4 +49,8 @@ func (a *runtimeStoreAdapter) GetDotMessage(ctx context.Context, messageID strin
 
 func (a *runtimeStoreAdapter) ListDotMessages(ctx context.Context, in runtime.DotMessageListArgs) ([]runtime.DotMessage, error) {
 	return a.store.ListDotMessages(ctx, in)
+}
+
+func (a *runtimeStoreAdapter) ClearDotMessagesByChannel(ctx context.Context, channel string) (int64, error) {
+	return a.store.ClearDotMessagesByChannel(ctx, channel)
 }

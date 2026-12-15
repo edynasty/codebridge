@@ -21,6 +21,7 @@ final class DotMessagesViewModel: ObservableObject {
     typealias FetchSubscriptions = (_ includeExpired: Bool) throws -> DotSubscriptionsResponse
     typealias SendMessage = (_ request: DotSendRequest) throws -> DotSendResult
     typealias DeleteSubscription = (_ id: String) throws -> DotSubscriptionDeleteResult
+    typealias ClearChannel = (_ channel: String) throws -> DotChannelClearResult
 
     // MARK: - Data State
     @Published private(set) var messages: [DotMessageRecord] = [] // chronological oldest -> newest
@@ -29,11 +30,11 @@ final class DotMessagesViewModel: ObservableObject {
     @Published private(set) var loading: Bool = false
     @Published private(set) var sending: Bool = false
     @Published private(set) var deletingSubscriptionIDs: Set<String> = []
+    @Published private(set) var clearingChannels: Set<String> = []
     @Published private(set) var loadError: String?
     @Published var sendNotice: DotSendNotice?
     @Published private(set) var unreadByChannel: [String: Int] = [:]
     @Published private(set) var customChannels: [String] = []
-    @Published private(set) var hiddenChannels: Set<String> = []
 
     // MARK: - Filters & UI State
     @Published var selectedDirectionFilter: String = "" // "", "outbound", "inbound"
@@ -53,10 +54,10 @@ final class DotMessagesViewModel: ObservableObject {
     private let fetchSubscriptions: FetchSubscriptions
     private let sendMessage: SendMessage
     private let deleteSubscription: DeleteSubscription
+    private let clearChannel: ClearChannel
     private let worker: DispatchQueue
     private let userDefaults: UserDefaults
     private let customChannelsKey: String
-    private let hiddenChannelsKey: String
 
     private var refreshGeneration = UUID()
     private var isPaneVisible = false
@@ -66,10 +67,10 @@ final class DotMessagesViewModel: ObservableObject {
         fetchSubscriptions: FetchSubscriptions? = nil,
         sendMessage: SendMessage? = nil,
         deleteSubscription: DeleteSubscription? = nil,
+        clearChannel: ClearChannel? = nil,
         worker: DispatchQueue = DispatchQueue(label: "com.codebridge.dot.ui", qos: .userInitiated),
         userDefaults: UserDefaults = .standard,
-        customChannelsKey: String = "codebridge.messaging.custom_channels.v1",
-        hiddenChannelsKey: String = "codebridge.messaging.hidden_channels.v1"
+        customChannelsKey: String = "codebridge.messaging.custom_channels.v1"
     ) {
         self.fetchMessages = fetchMessages ?? { direction, channel, taskID, afterSeq, limit in
             try RuntimeReadClient().dotMessages(
@@ -89,12 +90,13 @@ final class DotMessagesViewModel: ObservableObject {
         self.deleteSubscription = deleteSubscription ?? { id in
             try RuntimeReadClient().dotDeleteSubscription(id: id)
         }
+        self.clearChannel = clearChannel ?? { channel in
+            try RuntimeReadClient().dotClearChannel(channel: channel)
+        }
         self.worker = worker
         self.userDefaults = userDefaults
         self.customChannelsKey = customChannelsKey
-        self.hiddenChannelsKey = hiddenChannelsKey
         self.customChannels = Self.loadPersistedChannels(from: userDefaults, key: customChannelsKey)
-        self.hiddenChannels = Set(Self.loadPersistedChannels(from: userDefaults, key: hiddenChannelsKey))
     }
 
     // MARK: - Derived Properties
@@ -129,7 +131,6 @@ final class DotMessagesViewModel: ObservableObject {
         for msg in messages {
             let raw = msg.channel.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let ch = Self.normalizeChannelName(raw) else { continue }
-            if hiddenChannels.contains(ch) { continue }
             if seen.insert(ch).inserted {
                 ordered.append(ch)
             }
@@ -215,21 +216,13 @@ final class DotMessagesViewModel: ObservableObject {
 
     private func persistChannels() {
         userDefaults.set(customChannels, forKey: customChannelsKey)
-        userDefaults.set(Array(hiddenChannels).sorted(), forKey: hiddenChannelsKey)
     }
 
     @discardableResult
     func createChannel(_ raw: String) -> String? {
         guard let name = Self.normalizeChannelName(raw) else { return nil }
-        var changed = false
-        if hiddenChannels.remove(name) != nil {
-            changed = true
-        }
         if name != "default" && !customChannels.contains(name) {
             customChannels.append(name)
-            changed = true
-        }
-        if changed {
             persistChannels()
         }
         selectChannel(name)
@@ -241,14 +234,67 @@ final class DotMessagesViewModel: ObservableObject {
         return !hasDedicatedSubscription(for: name)
     }
 
+    func canClearChannel(_ channel: String) -> Bool {
+        guard let name = Self.normalizeChannelName(channel) else { return false }
+        return messageCount(for: name) > 0 && !clearingChannels.contains(name)
+    }
+
     func deleteChannel(_ channel: String) {
         guard let name = Self.normalizeChannelName(channel), canDeleteChannel(name) else { return }
-        customChannels.removeAll { $0 == name }
-        if messageCount(for: name) > 0 {
-            hiddenChannels.insert(name)
-        } else {
-            hiddenChannels.remove(name)
+        guard !clearingChannels.contains(name) else { return }
+
+        if messageCount(for: name) == 0 {
+            finalizeChannelRemoval(name)
+            return
         }
+
+        clearingChannels.insert(name)
+        let clearer = clearChannel
+        worker.async { [weak self] in
+            let result = Result { try clearer(name) }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.clearingChannels.remove(name)
+                switch result {
+                case .success:
+                    self.messages.removeAll { Self.resolvedChannel($0.channel) == name }
+                    self.finalizeChannelRemoval(name)
+                    self.loadError = nil
+                    self.refresh(silent: true)
+                case .failure(let error):
+                    self.loadError = String(describing: error)
+                }
+            }
+        }
+    }
+
+    func clearChannelMessages(_ channel: String) {
+        guard let name = Self.normalizeChannelName(channel), !clearingChannels.contains(name) else { return }
+        clearingChannels.insert(name)
+        let clearer = clearChannel
+        worker.async { [weak self] in
+            let result = Result { try clearer(name) }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.clearingChannels.remove(name)
+                switch result {
+                case .success:
+                    self.messages.removeAll { Self.resolvedChannel($0.channel) == name }
+                    self.unreadByChannel[name] = nil
+                    if self.selectedChannelFilter == name {
+                        self.selectedTaskFilter = ""
+                    }
+                    self.loadError = nil
+                    self.refresh(silent: true)
+                case .failure(let error):
+                    self.loadError = String(describing: error)
+                }
+            }
+        }
+    }
+
+    private func finalizeChannelRemoval(_ name: String) {
+        customChannels.removeAll { $0 == name }
         persistChannels()
         unreadByChannel[name] = nil
 
@@ -259,6 +305,11 @@ final class DotMessagesViewModel: ObservableObject {
         } else if draftChannel == name {
             draftChannel = selectedChannelFilter.isEmpty ? "default" : selectedChannelFilter
         }
+    }
+
+    private static func resolvedChannel(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "default" : trimmed
     }
 
     func selectChannel(_ channel: String) {
@@ -330,9 +381,6 @@ final class DotMessagesViewModel: ObservableObject {
 
     func handleIncomingNotification(_ payload: DotMessageNotifyPayload) {
         let resolved = Self.normalizeChannelName(payload.channel) ?? "default"
-        if hiddenChannels.remove(resolved) != nil {
-            persistChannels()
-        }
         if !isPaneVisible || (!selectedChannelFilter.isEmpty && selectedChannelFilter != resolved) {
             unreadByChannel[resolved, default: 0] += 1
         }
@@ -421,9 +469,6 @@ final class DotMessagesViewModel: ObservableObject {
                     self.draftText = ""
                     self.sendNotice = Self.notice(for: out)
                     // If user was filtering by a different direction/channel, ensure the sent message can be seen cleanly.
-                    if let sentChannel = Self.normalizeChannelName(out.channel), self.hiddenChannels.remove(sentChannel) != nil {
-                        self.persistChannels()
-                    }
                     if self.selectedDirectionFilter == "inbound" {
                         self.selectedDirectionFilter = ""
                     }
