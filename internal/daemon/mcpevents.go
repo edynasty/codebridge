@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	dotMessageEventName = "dot.message"
+	hostMessageEventName = "host.message"
 
 	defaultMCPEventSubscriptionTTL = 24 * time.Hour
 	minMCPEventSubscriptionTTL     = 5 * time.Minute
@@ -227,15 +227,15 @@ type mcpEventUnsubscribeParams struct {
 	Delivery  mcpEventDeliveryParam `json:"delivery"`
 }
 
-type dotMessageFilter struct {
-	Channel        string `json:"channel,omitempty"`
-	TargetSubagent string `json:"target_subagent,omitempty"`
+type hostMessageFilter struct {
+	Channel string `json:"channel,omitempty"`
+	Target  string `json:"target,omitempty"`
 }
 
-func dotMessageEventDefinition() mcpEventDefinition {
+func hostMessageEventDefinition() mcpEventDefinition {
 	return mcpEventDefinition{
-		Name:        dotMessageEventName,
-		Description: "A new message or task payload dispatched from the connected macOS host (CodeBridge or a local agent) to ChatGPT Dot / subagents.",
+		Name:        hostMessageEventName,
+		Description: "A new message or task payload dispatched from the connected macOS host (CodeBridge or a local agent) to ChatGPT, Dot, or a subagent.",
 		Delivery:    []string{"webhook"},
 		InputSchema: map[string]any{
 			"type": "object",
@@ -244,9 +244,9 @@ func dotMessageEventDefinition() mcpEventDefinition {
 					"type":        "string",
 					"description": "Optional logical channel filter (for example 'default', 'code', or a repository name). Omit to receive messages from all channels.",
 				},
-				"target_subagent": map[string]any{
+				"target": map[string]any{
 					"type":        "string",
-					"description": "Optional target subagent filter label. Omit to receive messages addressed to any subagent.",
+					"description": "Optional routing target label (for example a subagent name, workflow, or role). Omit to receive messages for any target.",
 				},
 			},
 			"additionalProperties": false,
@@ -254,14 +254,14 @@ func dotMessageEventDefinition() mcpEventDefinition {
 		PayloadSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"message_id":      map[string]any{"type": "string"},
-				"channel":         map[string]any{"type": "string"},
-				"task_id":         map[string]any{"type": "string"},
-				"target_subagent": map[string]any{"type": "string"},
-				"sender":          map[string]any{"type": "string"},
-				"text":            map[string]any{"type": "string"},
-				"truncated":       map[string]any{"type": "boolean"},
-				"metadata":        map[string]any{"type": "object"},
+				"message_id": map[string]any{"type": "string"},
+				"channel":    map[string]any{"type": "string"},
+				"task_id":    map[string]any{"type": "string"},
+				"target":     map[string]any{"type": "string"},
+				"sender":     map[string]any{"type": "string"},
+				"text":       map[string]any{"type": "string"},
+				"truncated":  map[string]any{"type": "boolean"},
+				"metadata":   map[string]any{"type": "object"},
 			},
 			"required":             []string{"message_id", "channel", "task_id", "sender", "text", "truncated"},
 			"additionalProperties": false,
@@ -269,44 +269,44 @@ func dotMessageEventDefinition() mcpEventDefinition {
 	}
 }
 
-func parseAndCanonicalizeDotFilter(raw json.RawMessage) (dotMessageFilter, string, error) {
+func parseAndCanonicalizeMessageFilter(raw json.RawMessage) (hostMessageFilter, string, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return dotMessageFilter{}, "{}", nil
+		return hostMessageFilter{}, "{}", nil
 	}
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(trimmed, &obj); err != nil {
-		return dotMessageFilter{}, "", errors.New("arguments must be a JSON object")
+		return hostMessageFilter{}, "", errors.New("arguments must be a JSON object")
 	}
-	var filter dotMessageFilter
+	var filter hostMessageFilter
 	canonical := make(map[string]string, 2)
 	for k, v := range obj {
 		switch k {
-		case "channel", "target_subagent":
+		case "channel", "target":
 			var s string
 			if err := json.Unmarshal(v, &s); err != nil {
-				return dotMessageFilter{}, "", fmt.Errorf("argument %q must be a string", k)
+				return hostMessageFilter{}, "", fmt.Errorf("argument %q must be a string", k)
 			}
 			s = strings.TrimSpace(s)
 			if len(s) > 128 || strings.ContainsAny(s, "\x00\r\n") {
-				return dotMessageFilter{}, "", fmt.Errorf("argument %q contains invalid characters or exceeds length limit", k)
+				return hostMessageFilter{}, "", fmt.Errorf("argument %q contains invalid characters or exceeds length limit", k)
 			}
 			if s != "" {
 				canonical[k] = s
 				if k == "channel" {
 					filter.Channel = s
 				} else {
-					filter.TargetSubagent = s
+					filter.Target = s
 				}
 			}
 		default:
-			return dotMessageFilter{}, "", fmt.Errorf("unknown argument %q", k)
+			return hostMessageFilter{}, "", fmt.Errorf("unknown argument %q", k)
 		}
 	}
 	// Go's encoding/json sorts map keys lexicographically, guaranteeing canonical JSON.
 	canonBytes, err := json.Marshal(canonical)
 	if err != nil {
-		return dotMessageFilter{}, "", err
+		return hostMessageFilter{}, "", err
 	}
 	return filter, string(canonBytes), nil
 }
@@ -388,7 +388,7 @@ func (m *mcpEventsManager) handleEventsList(_ context.Context, class CallerClass
 		return nil, &jsonRPCErrorObj{Code: jsonRPCInvalidParams, Message: "caller principal is not configured"}
 	}
 	return &mcpEventsListResult{
-		Events: []mcpEventDefinition{dotMessageEventDefinition()},
+		Events: []mcpEventDefinition{hostMessageEventDefinition()},
 	}, nil
 }
 
@@ -401,10 +401,10 @@ func (m *mcpEventsManager) handleEventsSubscribe(ctx context.Context, class Call
 	if err := json.Unmarshal(rawParams, &params); err != nil {
 		return nil, &jsonRPCErrorObj{Code: jsonRPCInvalidParams, Message: "invalid events/subscribe params"}
 	}
-	if strings.TrimSpace(params.Name) != dotMessageEventName {
+	if strings.TrimSpace(params.Name) != hostMessageEventName {
 		return nil, &jsonRPCErrorObj{Code: jsonRPCInvalidParams, Message: fmt.Sprintf("unknown event %q", params.Name)}
 	}
-	_, canonicalArgs, err := parseAndCanonicalizeDotFilter(params.Arguments)
+	_, canonicalArgs, err := parseAndCanonicalizeMessageFilter(params.Arguments)
 	if err != nil {
 		return nil, &jsonRPCErrorObj{Code: jsonRPCInvalidParams, Message: err.Error()}
 	}
@@ -429,7 +429,7 @@ func (m *mcpEventsManager) handleEventsSubscribe(ctx context.Context, class Call
 	}
 
 	callbackURL := parsedURL.String()
-	subID := deterministicSubscriptionID(principalID, callbackURL, dotMessageEventName, canonicalArgs)
+	subID := deterministicSubscriptionID(principalID, callbackURL, hostMessageEventName, canonicalArgs)
 	cacheKey := callbackVerificationCacheKey(principalID, callbackURL, params.Delivery.Secret)
 
 	if !m.isCallbackVerified(cacheKey, now) {
@@ -454,7 +454,7 @@ func (m *mcpEventsManager) handleEventsSubscribe(ctx context.Context, class Call
 		ID:            subID,
 		CallerClass:   string(class),
 		PrincipalID:   principalID,
-		EventName:     dotMessageEventName,
+		EventName:     hostMessageEventName,
 		ArgsJSON:      canonicalArgs,
 		CallbackURL:   callbackURL,
 		SigningSecret: params.Delivery.Secret,
@@ -489,10 +489,10 @@ func (m *mcpEventsManager) handleEventsUnsubscribe(ctx context.Context, class Ca
 	if err := json.Unmarshal(rawParams, &params); err != nil {
 		return nil, &jsonRPCErrorObj{Code: jsonRPCInvalidParams, Message: "invalid events/unsubscribe params"}
 	}
-	if strings.TrimSpace(params.Name) != dotMessageEventName {
+	if strings.TrimSpace(params.Name) != hostMessageEventName {
 		return nil, &jsonRPCErrorObj{Code: jsonRPCInvalidParams, Message: fmt.Sprintf("unknown event %q", params.Name)}
 	}
-	_, canonicalArgs, err := parseAndCanonicalizeDotFilter(params.Arguments)
+	_, canonicalArgs, err := parseAndCanonicalizeMessageFilter(params.Arguments)
 	if err != nil {
 		return nil, &jsonRPCErrorObj{Code: jsonRPCInvalidParams, Message: err.Error()}
 	}
@@ -503,7 +503,7 @@ func (m *mcpEventsManager) handleEventsUnsubscribe(ctx context.Context, class Ca
 	if err != nil {
 		return nil, &jsonRPCErrorObj{Code: jsonRPCInvalidParams, Message: err.Error()}
 	}
-	subID := deterministicSubscriptionID(principalID, parsedURL.String(), dotMessageEventName, canonicalArgs)
+	subID := deterministicSubscriptionID(principalID, parsedURL.String(), hostMessageEventName, canonicalArgs)
 	deleted, err := m.store.DeleteMCPEventSubscription(ctx, principalID, subID)
 	if err != nil {
 		m.log.Error("mcp events unsubscribe failed", "sub_id", subID, "error", err.Error())
@@ -513,13 +513,13 @@ func (m *mcpEventsManager) handleEventsUnsubscribe(ctx context.Context, class Ca
 	return map[string]any{}, nil
 }
 
-// --- Outbound / Inbound Dot Messaging ---
+// --- Outbound / Inbound Host Messaging ---
 
 type dotSendInput struct {
 	Text           string         `json:"text"`
 	Channel        string         `json:"channel,omitempty"`
 	TaskID         string         `json:"task_id,omitempty"`
-	TargetSubagent string         `json:"target_subagent,omitempty"`
+	Target         string         `json:"target,omitempty"`
 	Sender         string         `json:"sender,omitempty"`
 	Metadata       map[string]any `json:"metadata,omitempty"`
 	IdempotencyKey string         `json:"idempotency_key,omitempty"`
@@ -539,7 +539,7 @@ type dotSendOutput struct {
 	Seq                  int64                `json:"seq"`
 	TaskID               string               `json:"task_id"`
 	Channel              string               `json:"channel"`
-	TargetSubagent       string               `json:"target_subagent,omitempty"`
+	Target               string               `json:"target,omitempty"`
 	EventID              string               `json:"event_id"`
 	Duplicate            bool                 `json:"duplicate,omitempty"`
 	MatchedSubscriptions int                  `json:"matched_subscriptions"`
@@ -613,17 +613,17 @@ func redactMap(in map[string]any, redact func(string) string) map[string]any {
 }
 
 func subscriptionMatchesMessage(sub runtime.MCPEventSubscription, msg runtime.DotMessage) bool {
-	if sub.EventName != dotMessageEventName {
+	if sub.EventName != hostMessageEventName {
 		return false
 	}
-	filter, _, err := parseAndCanonicalizeDotFilter(json.RawMessage(sub.ArgsJSON))
+	filter, _, err := parseAndCanonicalizeMessageFilter(json.RawMessage(sub.ArgsJSON))
 	if err != nil {
 		return false
 	}
 	if filter.Channel != "" && filter.Channel != msg.Channel {
 		return false
 	}
-	if filter.TargetSubagent != "" && filter.TargetSubagent != msg.TargetSubagent {
+	if filter.Target != "" && filter.Target != msg.TargetSubagent {
 		return false
 	}
 	return true
@@ -631,14 +631,14 @@ func subscriptionMatchesMessage(sub runtime.MCPEventSubscription, msg runtime.Do
 
 func buildDotMessageEventBody(eventID string, now time.Time, msg runtime.DotMessage) ([]byte, error) {
 	type eventData struct {
-		MessageID      string         `json:"message_id"`
-		Channel        string         `json:"channel"`
-		TaskID         string         `json:"task_id"`
-		TargetSubagent string         `json:"target_subagent,omitempty"`
-		Sender         string         `json:"sender"`
-		Text           string         `json:"text"`
-		Truncated      bool           `json:"truncated"`
-		Metadata       map[string]any `json:"metadata,omitempty"`
+		MessageID string         `json:"message_id"`
+		Channel   string         `json:"channel"`
+		TaskID    string         `json:"task_id"`
+		Target    string         `json:"target,omitempty"`
+		Sender    string         `json:"sender"`
+		Text      string         `json:"text"`
+		Truncated bool           `json:"truncated"`
+		Metadata  map[string]any `json:"metadata,omitempty"`
 	}
 	type eventEnvelope struct {
 		EventID   string    `json:"eventId"`
@@ -650,17 +650,17 @@ func buildDotMessageEventBody(eventID string, now time.Time, msg runtime.DotMess
 
 	env := eventEnvelope{
 		EventID:   eventID,
-		Name:      dotMessageEventName,
+		Name:      hostMessageEventName,
 		Timestamp: now.UTC().Format(time.RFC3339),
 		Data: eventData{
-			MessageID:      msg.MessageID,
-			Channel:        msg.Channel,
-			TaskID:         msg.TaskID,
-			TargetSubagent: msg.TargetSubagent,
-			Sender:         msg.Sender,
-			Text:           msg.Summary,
-			Truncated:      false,
-			Metadata:       msg.Payload,
+			MessageID: msg.MessageID,
+			Channel:   msg.Channel,
+			TaskID:    msg.TaskID,
+			Target:    msg.TargetSubagent,
+			Sender:    msg.Sender,
+			Text:      msg.Summary,
+			Truncated: false,
+			Metadata:  msg.Payload,
 		},
 		Cursor: nil,
 	}
@@ -673,7 +673,7 @@ func buildDotMessageEventBody(eventID string, now time.Time, msg runtime.DotMess
 	}
 
 	// Keep well below 256 KiB by trimming text (and metadata if still huge).
-	// ChatGPT can call dot_message_get(message_id) to inspect the stored record.
+	// ChatGPT can call message_get(message_id) to inspect the stored record.
 	env.Data.Truncated = true
 	excess := len(raw) - maxDotEventJSONTargetBytes + 1024
 	if excess < len(env.Data.Text) {
@@ -747,7 +747,7 @@ func (m *mcpEventsManager) dispatchDotMessage(ctx context.Context, in dotSendInp
 		Direction:      "outbound",
 		Channel:        channel,
 		TaskID:         taskID,
-		TargetSubagent: strings.TrimSpace(in.TargetSubagent),
+		TargetSubagent: strings.TrimSpace(in.Target),
 		Sender:         m.redact(sender),
 		Status:         "dispatched",
 		Summary:        text,
@@ -761,20 +761,20 @@ func (m *mcpEventsManager) dispatchDotMessage(ctx context.Context, in dotSendInp
 	}
 	if duplicate {
 		return dotSendOutput{
-			MessageID:      saved.MessageID,
-			Seq:            saved.Seq,
-			TaskID:         saved.TaskID,
-			Channel:        saved.Channel,
-			TargetSubagent: saved.TargetSubagent,
-			EventID:        saved.EventID,
-			Duplicate:      true,
-			Delivered:      saved.DeliveredCount,
-			Failed:         saved.FailedCount,
-			Note:           "idempotent duplicate; existing message returned without re-dispatching webhooks",
+			MessageID: saved.MessageID,
+			Seq:       saved.Seq,
+			TaskID:    saved.TaskID,
+			Channel:   saved.Channel,
+			Target:    saved.TargetSubagent,
+			EventID:   saved.EventID,
+			Duplicate: true,
+			Delivered: saved.DeliveredCount,
+			Failed:    saved.FailedCount,
+			Note:      "idempotent duplicate; existing message returned without re-dispatching webhooks",
 		}, nil
 	}
 
-	subs, err := m.store.ListMCPEventSubscriptions(ctx, dotMessageEventName, true, now)
+	subs, err := m.store.ListMCPEventSubscriptions(ctx, hostMessageEventName, true, now)
 	if err != nil {
 		return dotSendOutput{}, err
 	}
@@ -789,12 +789,12 @@ func (m *mcpEventsManager) dispatchDotMessage(ctx context.Context, in dotSendInp
 		Seq:                  saved.Seq,
 		TaskID:               saved.TaskID,
 		Channel:              saved.Channel,
-		TargetSubagent:       saved.TargetSubagent,
+		Target:               saved.TargetSubagent,
 		EventID:              saved.EventID,
 		MatchedSubscriptions: len(matched),
 	}
 	if len(matched) == 0 {
-		out.Note = "message recorded locally, but no active dot.message webhook subscriptions matched; ask ChatGPT Dot to subscribe to CodeBridge dot.message events first"
+		out.Note = "message recorded locally, but no active host.message webhook subscriptions matched; ask ChatGPT or Dot to subscribe to CodeBridge host.message events first"
 		return out, nil
 	}
 
@@ -875,7 +875,7 @@ func (m *mcpEventsManager) receiveDotReply(ctx context.Context, in dotReplyInput
 	}
 	sender := strings.TrimSpace(in.Sender)
 	if sender == "" {
-		sender = "dot"
+		sender = "remote"
 	}
 	status := strings.TrimSpace(in.Status)
 	if status == "" {
@@ -883,7 +883,7 @@ func (m *mcpEventsManager) receiveDotReply(ctx context.Context, in dotReplyInput
 	}
 	now := m.now()
 
-	// Inbound replies NEVER trigger outbound dot.message events (prevents feedback loops).
+	// Inbound messages NEVER trigger outbound host.message events (prevents feedback loops).
 	saved, duplicate, err := m.store.RecordDotMessage(ctx, runtime.DotMessage{
 		Direction:      "inbound",
 		Channel:        channel,
@@ -1160,16 +1160,16 @@ func (d *Daemon) broadcastDotMessageNotify(msg runtime.DotMessage) {
 	if d.hostSrv == nil {
 		return
 	}
-	title := "Dot message"
-	if msg.Sender != "" {
-		title = "Dot (" + msg.Sender + ")"
+	title := "CodeBridge Message"
+	if msg.Sender != "" && msg.Sender != "remote" {
+		title = "Message (" + msg.Sender + ")"
 	}
 	if msg.Status != "" {
 		title += " · " + msg.Status
 	}
 	body := compactOneLine(msg.Summary, 220)
 	if err := d.hostSrv.Broadcast(hostipc.MethodNotifyPost, dotMessageNotifyParams{
-		Kind:      "dot.message.received",
+		Kind:      "host.message.received",
 		Title:     title,
 		Body:      body,
 		MessageID: msg.MessageID,
@@ -1180,6 +1180,6 @@ func (d *Daemon) broadcastDotMessageNotify(msg runtime.DotMessage) {
 		Status:    msg.Status,
 		At:        msg.CreatedAt,
 	}); err != nil && d.log != nil {
-		d.log.Warn("dot message notification broadcast failed", "message_id", msg.MessageID, "error", err.Error())
+		d.log.Warn("host message notification broadcast failed", "message_id", msg.MessageID, "error", err.Error())
 	}
 }

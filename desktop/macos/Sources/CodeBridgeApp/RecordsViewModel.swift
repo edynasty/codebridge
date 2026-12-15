@@ -82,7 +82,7 @@ enum ToolCategory: String, Sendable {
             return .desktop
         case _ where toolName.hasPrefix("project_") || toolName.hasPrefix("session_"):
             return .project
-        case _ where toolName.hasPrefix("agent_") || toolName.hasPrefix("dot_") || toolName == "runs_list" || toolName == "events_wait":
+        case _ where toolName.hasPrefix("agent_") || toolName.hasPrefix("message_") || toolName.hasPrefix("dot_") || toolName == "runs_list" || toolName == "events_wait":
             return .agent
         default:
             return .system
@@ -155,16 +155,16 @@ enum ToolCategory: String, Sendable {
             return L10n.text("records.verb.shell_wait", fallback: "Awaited shell job")
         case "health", "ping":
             return L10n.text("records.verb.health", fallback: "Checked host")
-        case "dot_send":
-            return L10n.text("records.verb.dot_send", fallback: "Sent Dot message")
-        case "dot_reply":
-            return L10n.text("records.verb.dot_reply", fallback: "Received Dot reply")
-        case "dot_inbox", "dot_message_get":
-            return L10n.text("records.verb.dot_inbox", fallback: "Read Dot messages")
-        case "dot_wait":
-            return L10n.text("records.verb.dot_wait", fallback: "Awaited Dot reply")
-        case "dot_subscriptions":
-            return L10n.text("records.verb.dot_subscriptions", fallback: "Listed Dot subscriptions")
+        case "message_dispatch", "dot_send":
+            return L10n.text("records.verb.message_dispatch", fallback: "Dispatched message")
+        case "message_post", "dot_reply":
+            return L10n.text("records.verb.message_post", fallback: "Posted message")
+        case "message_list", "message_get", "dot_inbox", "dot_message_get":
+            return L10n.text("records.verb.message_list", fallback: "Read messages")
+        case "message_wait", "dot_wait":
+            return L10n.text("records.verb.message_wait", fallback: "Awaited message")
+        case "message_subscriptions", "dot_subscriptions":
+            return L10n.text("records.verb.message_subscriptions", fallback: "Listed subscriptions")
         default:
             return classify(toolName).localizedLabel
         }

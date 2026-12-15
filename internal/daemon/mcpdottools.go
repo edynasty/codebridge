@@ -11,21 +11,21 @@ import (
 )
 
 const (
-	toolDescDotReply = `Report a completion update, result, or message from ChatGPT Dot or a Dot subagent back to CodeBridge on the connected Mac.
+	toolDescMessagePost = `Post a message, status update, or task completion result from ChatGPT, Dot, or a subagent to CodeBridge on the connected Mac.
 
-Persists the inbound message, notifies CodeBridge.app, and wakes any local dot_wait callers. Never triggers outbound dot.message webhook events (no feedback loop). Supply a stable idempotency_key so retried or out-of-order deliveries do not duplicate records.`
+Persists the inbound message, notifies CodeBridge.app, and wakes any local message_wait callers. Never triggers outbound host.message webhook events (no feedback loop). Supply a stable idempotency_key so retried or out-of-order deliveries do not duplicate records.`
 
-	toolDescDotMessageGet = `Fetch one persisted Dot message by message_id (for example when an event payload was truncated) or list recent messages filtered by task_id, channel, or direction.`
+	toolDescMessageGet = `Fetch one persisted host message by message_id (for example when a host.message event payload was truncated) or list recent messages filtered by task_id, channel, or direction.`
 
-	toolDescDotSend = `Send a message or task payload from the connected Mac (CodeBridge or a local agent) to ChatGPT Dot / subagents via active MCP Events dot.message webhook subscriptions.
+	toolDescMessageDispatch = `Dispatch a message or task payload from the connected Mac (CodeBridge or a local agent) to subscribed ChatGPT chats, Dot, or subagents via active MCP Events host.message webhook subscriptions.
 
 Returns the persisted message_id, task_id, event_id, and per-subscription delivery status. Available to local_mcp callers only.`
 
-	toolDescDotInbox = `List persisted Dot messages (outbound dispatches and inbound replies from ChatGPT Dot / subagents), filtered by direction, channel, task_id, or after_seq. Available to local_mcp callers only.`
+	toolDescMessageList = `List persisted host messages (outbound dispatches and inbound messages from ChatGPT, Dot, or subagents), filtered by direction, channel, task_id, or after_seq. Available to local_mcp callers only.`
 
-	toolDescDotWait = `Wait up to timeout_sec (default 25, max 60) for an inbound dot_reply message from ChatGPT Dot / subagents matching optional task_id, channel, and after_seq. Event-driven with zero polling. Available to local_mcp callers only.`
+	toolDescMessageWait = `Wait up to timeout_sec (default 25, max 60) for an inbound message_post from ChatGPT, Dot, or a subagent matching optional task_id, channel, and after_seq. Event-driven with zero polling. Available to local_mcp callers only.`
 
-	toolDescDotSubscriptions = `List active (or all) MCP Events webhook subscriptions registered with CodeBridge. Signing secrets are never exposed. Available to local_mcp callers only.`
+	toolDescMessageSubscriptions = `List active (or all) MCP Events webhook subscriptions registered with CodeBridge. Signing secrets are never exposed. Available to local_mcp callers only.`
 )
 
 type dotMessageGetInput struct {
@@ -67,11 +67,11 @@ func (d *Daemon) registerDotTools(s *mcp.Server, class CallerClass) {
 		return
 	}
 
-	// Exposed to both remote_ai (ChatGPT Dot / subagents) and local_mcp:
-	// inbound callback and message fetch.
+	// Exposed to both remote_ai (ChatGPT chats, Dot, subagents) and local_mcp:
+	// inbound host message post and persisted message fetch.
 	mcp.AddTool(s, &mcp.Tool{
-		Name:        "dot_reply",
-		Description: toolDescDotReply,
+		Name:        "message_post",
+		Description: toolDescMessagePost,
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    false,
 			DestructiveHint: new(false),
@@ -83,14 +83,14 @@ func (d *Daemon) registerDotTools(s *mcp.Server, class CallerClass) {
 		if err != nil {
 			return fastErrorResult("invalid_input", err.Error()), nil, nil
 		}
-		summary := fmt.Sprintf("Recorded inbound Dot reply %s (seq=%d, channel=%s, status=%s, duplicate=%v)",
+		summary := fmt.Sprintf("Recorded inbound message %s (seq=%d, channel=%s, status=%s, duplicate=%v)",
 			out.MessageID, out.Seq, out.Channel, out.Status, out.Duplicate)
 		return fastToolResult(summary, out, false), nil, nil
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
-		Name:        "dot_message_get",
-		Description: toolDescDotMessageGet,
+		Name:        "message_get",
+		Description: toolDescMessageGet,
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    true,
 			DestructiveHint: new(false),
@@ -101,7 +101,7 @@ func (d *Daemon) registerDotTools(s *mcp.Server, class CallerClass) {
 			msg, err := d.mcpEvents.store.GetDotMessage(ctx, id)
 			if err != nil {
 				if errors.Is(err, runtime.ErrNotFound) {
-					return fastErrorResult("not_found", "dot message not found: "+id), nil, nil
+					return fastErrorResult("not_found", "message not found: "+id), nil, nil
 				}
 				return fastErrorResult("internal_error", err.Error()), nil, nil
 			}
@@ -122,7 +122,7 @@ func (d *Daemon) registerDotTools(s *mcp.Server, class CallerClass) {
 		return fastToolResult("", dotMessageGetOutput{Messages: msgs}, false), nil, nil
 	})
 
-	// Local-only dispatch, inbox, waiter, and subscription inspection tools.
+	// Local-only dispatch, listing, waiter, and subscription inspection tools.
 	// Never exposed to CallerRemoteAI so remote models cannot self-trigger
 	// outbound webhook events or enumerate callback URLs.
 	if class != CallerLocalMCP {
@@ -130,8 +130,8 @@ func (d *Daemon) registerDotTools(s *mcp.Server, class CallerClass) {
 	}
 
 	mcp.AddTool(s, &mcp.Tool{
-		Name:        "dot_send",
-		Description: toolDescDotSend,
+		Name:        "message_dispatch",
+		Description: toolDescMessageDispatch,
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    false,
 			DestructiveHint: new(false),
@@ -151,8 +151,8 @@ func (d *Daemon) registerDotTools(s *mcp.Server, class CallerClass) {
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
-		Name:        "dot_inbox",
-		Description: toolDescDotInbox,
+		Name:        "message_list",
+		Description: toolDescMessageList,
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    true,
 			DestructiveHint: new(false),
@@ -182,8 +182,8 @@ func (d *Daemon) registerDotTools(s *mcp.Server, class CallerClass) {
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
-		Name:        "dot_wait",
-		Description: toolDescDotWait,
+		Name:        "message_wait",
+		Description: toolDescMessageWait,
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    true,
 			DestructiveHint: new(false),
@@ -198,8 +198,8 @@ func (d *Daemon) registerDotTools(s *mcp.Server, class CallerClass) {
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
-		Name:        "dot_subscriptions",
-		Description: toolDescDotSubscriptions,
+		Name:        "message_subscriptions",
+		Description: toolDescMessageSubscriptions,
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    true,
 			DestructiveHint: new(false),

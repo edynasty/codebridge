@@ -13,54 +13,54 @@ import (
 	"github.com/edynasty/codebridge/internal/daemon"
 )
 
-func runDot(args []string) int {
+func runMessage(args []string) int {
 	if len(args) == 0 {
-		dotUsage()
+		messageUsage()
 		return 2
 	}
 	sub := args[0]
 	rest := args[1:]
 	switch sub {
-	case "send":
-		return runDotSend(rest)
-	case "inbox":
-		return runDotInbox(rest)
+	case "send", "dispatch":
+		return runMessageSend(rest)
+	case "list", "inbox":
+		return runMessageList(rest)
 	case "wait":
-		return runDotWait(rest)
+		return runMessageWait(rest)
 	case "subs", "subscriptions":
-		return runDotSubs(rest)
+		return runMessageSubs(rest)
 	case "-h", "--help", "help":
-		dotUsage()
+		messageUsage()
 		return 0
 	default:
-		fmt.Fprintf(os.Stderr, "codebridged dot: unknown subcommand %q\n\n", sub)
-		dotUsage()
+		fmt.Fprintf(os.Stderr, "codebridged msg: unknown subcommand %q\n\n", sub)
+		messageUsage()
 		return 2
 	}
 }
 
-func dotUsage() {
-	fmt.Fprint(os.Stderr, `codebridged dot — send messages to ChatGPT Dot / subagents and receive callbacks
+func messageUsage() {
+	fmt.Fprint(os.Stderr, `codebridged msg — send and receive bidirectional messages with ChatGPT, Dot, or subagents
 
 Usage:
-  codebridged dot send [flags] [text...]  send a message via MCP Events (dot.message)
-  codebridged dot inbox [flags]           list persisted Dot messages (default: inbound)
-  codebridged dot wait [flags]            wait for an inbound dot_reply from Dot / subagents
-  codebridged dot subs [flags]            list active MCP Events webhook subscriptions (redacted)
+  codebridged msg send [flags] [text...]  dispatch a message via MCP Events (host.message)
+  codebridged msg list [flags]            list persisted host messages (default: inbound; alias: inbox)
+  codebridged msg wait [flags]            wait for an inbound message_post from ChatGPT, Dot, or subagents
+  codebridged msg subs [flags]            list active MCP Events webhook subscriptions (redacted)
 
-Run "codebridged dot <subcommand> -h" for flags.
+Run "codebridged msg <subcommand> -h" for flags.
 `)
 }
 
-func runDotSend(args []string) int {
+func runMessageSend(args []string) int {
 	cfg := daemon.DefaultConfig()
 	cfg.ApplyEnv()
-	fs := flag.NewFlagSet("dot send", flag.ContinueOnError)
+	fs := flag.NewFlagSet("msg send", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	socket := fs.String("socket", cfg.MCPSocket, "MCP ingress Unix socket")
 	channel := fs.String("channel", "default", "logical channel name")
 	taskID := fs.String("task", "", "optional task_id (auto-generated if omitted)")
-	subagent := fs.String("subagent", "", "optional target_subagent label")
+	target := fs.String("target", "", "optional routing target label (e.g. subagent, workflow, or role)")
 	sender := fs.String("sender", "cli", "sender label")
 	textFlag := fs.String("text", "", "message text (pass '-' to read from stdin; or provide positional args)")
 	metaRaw := fs.String("meta", "", "optional JSON object of metadata")
@@ -73,7 +73,7 @@ func runDotSend(args []string) int {
 	if text == "-" {
 		raw, err := io.ReadAll(io.LimitReader(os.Stdin, 256*1024))
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "codebridged dot send: read stdin: %v\n", err)
+			fmt.Fprintf(os.Stderr, "codebridged msg send: read stdin: %v\n", err)
 			return 1
 		}
 		text = string(raw)
@@ -81,7 +81,7 @@ func runDotSend(args []string) int {
 		text = strings.Join(fs.Args(), " ")
 	}
 	if strings.TrimSpace(text) == "" {
-		fmt.Fprintln(os.Stderr, "codebridged dot send: message text is required (use -text or positional args)")
+		fmt.Fprintln(os.Stderr, "codebridged msg send: message text is required (use -text or positional args)")
 		return 2
 	}
 
@@ -93,8 +93,8 @@ func runDotSend(args []string) int {
 	if strings.TrimSpace(*taskID) != "" {
 		toolArgs["task_id"] = strings.TrimSpace(*taskID)
 	}
-	if strings.TrimSpace(*subagent) != "" {
-		toolArgs["target_subagent"] = strings.TrimSpace(*subagent)
+	if strings.TrimSpace(*target) != "" {
+		toolArgs["target"] = strings.TrimSpace(*target)
 	}
 	if strings.TrimSpace(*idemKey) != "" {
 		toolArgs["idempotency_key"] = strings.TrimSpace(*idemKey)
@@ -102,7 +102,7 @@ func runDotSend(args []string) int {
 	if strings.TrimSpace(*metaRaw) != "" {
 		meta, err := parseProbeArgs(*metaRaw)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "codebridged dot send: invalid -meta: %v\n", err)
+			fmt.Fprintf(os.Stderr, "codebridged msg send: invalid -meta: %v\n", err)
 			return 2
 		}
 		toolArgs["metadata"] = meta
@@ -110,13 +110,13 @@ func runDotSend(args []string) int {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	return callLocalDotTool(ctx, *socket, "dot_send", toolArgs)
+	return callLocalMessageTool(ctx, *socket, "message_dispatch", toolArgs)
 }
 
-func runDotInbox(args []string) int {
+func runMessageList(args []string) int {
 	cfg := daemon.DefaultConfig()
 	cfg.ApplyEnv()
-	fs := flag.NewFlagSet("dot inbox", flag.ContinueOnError)
+	fs := flag.NewFlagSet("msg list", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	socket := fs.String("socket", cfg.MCPSocket, "MCP ingress Unix socket")
 	direction := fs.String("direction", "inbound", "message direction: inbound|outbound|all")
@@ -144,13 +144,13 @@ func runDotInbox(args []string) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	return callLocalDotTool(ctx, *socket, "dot_inbox", toolArgs)
+	return callLocalMessageTool(ctx, *socket, "message_list", toolArgs)
 }
 
-func runDotWait(args []string) int {
+func runMessageWait(args []string) int {
 	cfg := daemon.DefaultConfig()
 	cfg.ApplyEnv()
-	fs := flag.NewFlagSet("dot wait", flag.ContinueOnError)
+	fs := flag.NewFlagSet("msg wait", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	socket := fs.String("socket", cfg.MCPSocket, "MCP ingress Unix socket")
 	channel := fs.String("channel", "", "filter by channel")
@@ -178,13 +178,13 @@ func runDotWait(args []string) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), waitDur)
 	defer cancel()
-	return callLocalDotTool(ctx, *socket, "dot_wait", toolArgs)
+	return callLocalMessageTool(ctx, *socket, "message_wait", toolArgs)
 }
 
-func runDotSubs(args []string) int {
+func runMessageSubs(args []string) int {
 	cfg := daemon.DefaultConfig()
 	cfg.ApplyEnv()
-	fs := flag.NewFlagSet("dot subs", flag.ContinueOnError)
+	fs := flag.NewFlagSet("msg subs", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	socket := fs.String("socket", cfg.MCPSocket, "MCP ingress Unix socket")
 	includeExpired := fs.Bool("all", false, "include expired subscriptions")
@@ -196,13 +196,13 @@ func runDotSubs(args []string) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	return callLocalDotTool(ctx, *socket, "dot_subscriptions", toolArgs)
+	return callLocalMessageTool(ctx, *socket, "message_subscriptions", toolArgs)
 }
 
-func callLocalDotTool(ctx context.Context, socket, tool string, args map[string]any) int {
+func callLocalMessageTool(ctx context.Context, socket, tool string, args map[string]any) int {
 	res, err := daemon.ProbeMCP(ctx, socket, "", tool, args)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "codebridged dot: %v\n", err)
+		fmt.Fprintf(os.Stderr, "codebridged msg: %v\n", err)
 		return 1
 	}
 	if len(res.Structured) > 0 {

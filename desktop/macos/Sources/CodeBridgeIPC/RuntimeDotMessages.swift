@@ -7,7 +7,7 @@ public struct DotMessageRecord: Codable, Equatable, Identifiable, Sendable {
     public var direction: String
     public var channel: String
     public var task_id: String
-    public var target_subagent: String
+    public var target: String
     public var sender: String
     public var status: String
     public var summary: String
@@ -37,7 +37,7 @@ public struct DotMessageRecord: Codable, Equatable, Identifiable, Sendable {
         direction: String,
         channel: String = "default",
         task_id: String = "",
-        target_subagent: String = "",
+        target: String = "",
         sender: String = "",
         status: String = "",
         summary: String,
@@ -55,7 +55,7 @@ public struct DotMessageRecord: Codable, Equatable, Identifiable, Sendable {
         self.direction = direction
         self.channel = channel
         self.task_id = task_id
-        self.target_subagent = target_subagent
+        self.target = target
         self.sender = sender
         self.status = status
         self.summary = summary
@@ -70,7 +70,7 @@ public struct DotMessageRecord: Codable, Equatable, Identifiable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case seq, message_id, direction, channel, task_id, target_subagent
+        case seq, message_id, direction, channel, task_id, target
         case sender, status, summary, payload, idempotency_key, event_id
         case delivered_count, failed_count, delivery_error, created_ms, created_at
     }
@@ -82,7 +82,7 @@ public struct DotMessageRecord: Codable, Equatable, Identifiable, Sendable {
         direction = try c.decodeIfPresent(String.self, forKey: .direction) ?? "outbound"
         channel = try c.decodeIfPresent(String.self, forKey: .channel) ?? "default"
         task_id = try c.decodeIfPresent(String.self, forKey: .task_id) ?? ""
-        target_subagent = try c.decodeIfPresent(String.self, forKey: .target_subagent) ?? ""
+        target = try c.decodeIfPresent(String.self, forKey: .target) ?? ""
         sender = try c.decodeIfPresent(String.self, forKey: .sender) ?? ""
         status = try c.decodeIfPresent(String.self, forKey: .status) ?? ""
         summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
@@ -118,8 +118,9 @@ public struct DotSubscriptionRecord: Codable, Equatable, Identifiable, Sendable 
         return value.isEmpty ? nil : value
     }
 
-    public var targetSubagentFilter: String? {
-        let value = arguments["target_subagent"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    public var targetFilter: String? {
+        let value = (arguments["target"]?.stringValue ?? arguments["target_subagent"]?.stringValue)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return value.isEmpty ? nil : value
     }
 
@@ -131,7 +132,7 @@ public struct DotSubscriptionRecord: Codable, Equatable, Identifiable, Sendable 
         id: String,
         caller_class: String = "remote_ai",
         principal_id: String = "",
-        event_name: String = "dot.message",
+        event_name: String = "host.message",
         arguments: [String: JSONValue] = [:],
         callback_url: String = "",
         expires_at: String = "",
@@ -170,7 +171,7 @@ public struct DotSubscriptionRecord: Codable, Equatable, Identifiable, Sendable 
         id = try c.decode(String.self, forKey: .id)
         caller_class = try c.decodeIfPresent(String.self, forKey: .caller_class) ?? ""
         principal_id = try c.decodeIfPresent(String.self, forKey: .principal_id) ?? ""
-        event_name = try c.decodeIfPresent(String.self, forKey: .event_name) ?? "dot.message"
+        event_name = try c.decodeIfPresent(String.self, forKey: .event_name) ?? "host.message"
         arguments = try c.decodeIfPresent([String: JSONValue].self, forKey: .arguments) ?? [:]
         callback_url = try c.decodeIfPresent(String.self, forKey: .callback_url) ?? ""
         expires_at = try c.decodeIfPresent(String.self, forKey: .expires_at) ?? ""
@@ -228,7 +229,7 @@ public struct DotSendRequest: Equatable, Sendable {
     public var text: String
     public var channel: String
     public var taskID: String
-    public var targetSubagent: String
+    public var target: String
     public var sender: String
     public var metadata: [String: JSONValue]?
     public var idempotencyKey: String
@@ -237,7 +238,7 @@ public struct DotSendRequest: Equatable, Sendable {
         text: String,
         channel: String = "default",
         taskID: String = "",
-        targetSubagent: String = "",
+        target: String = "",
         sender: String = "codebridge_app",
         metadata: [String: JSONValue]? = nil,
         idempotencyKey: String = ""
@@ -245,7 +246,7 @@ public struct DotSendRequest: Equatable, Sendable {
         self.text = text
         self.channel = channel
         self.taskID = taskID
-        self.targetSubagent = targetSubagent
+        self.target = target
         self.sender = sender
         self.metadata = metadata
         self.idempotencyKey = idempotencyKey
@@ -257,7 +258,7 @@ public struct DotSendResult: Codable, Equatable, Sendable {
     public var seq: Int
     public var task_id: String
     public var channel: String
-    public var target_subagent: String
+    public var target: String
     public var event_id: String
     public var duplicate: Bool
     public var matched_subscriptions: Int
@@ -271,7 +272,7 @@ public struct DotSendResult: Codable, Equatable, Sendable {
         seq: Int = 0,
         task_id: String = "",
         channel: String = "default",
-        target_subagent: String = "",
+        target: String = "",
         event_id: String = "",
         duplicate: Bool = false,
         matched_subscriptions: Int = 0,
@@ -284,7 +285,7 @@ public struct DotSendResult: Codable, Equatable, Sendable {
         self.seq = seq
         self.task_id = task_id
         self.channel = channel
-        self.target_subagent = target_subagent
+        self.target = target
         self.event_id = event_id
         self.duplicate = duplicate
         self.matched_subscriptions = matched_subscriptions
@@ -295,7 +296,7 @@ public struct DotSendResult: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case message_id, seq, task_id, channel, target_subagent, event_id
+        case message_id, seq, task_id, channel, target, event_id
         case duplicate, matched_subscriptions, delivered, failed, deliveries, note
     }
 
@@ -305,7 +306,7 @@ public struct DotSendResult: Codable, Equatable, Sendable {
         seq = try c.decodeIfPresent(Int.self, forKey: .seq) ?? 0
         task_id = try c.decodeIfPresent(String.self, forKey: .task_id) ?? ""
         channel = try c.decodeIfPresent(String.self, forKey: .channel) ?? "default"
-        target_subagent = try c.decodeIfPresent(String.self, forKey: .target_subagent) ?? ""
+        target = try c.decodeIfPresent(String.self, forKey: .target) ?? ""
         event_id = try c.decodeIfPresent(String.self, forKey: .event_id) ?? ""
         duplicate = try c.decodeIfPresent(Bool.self, forKey: .duplicate) ?? false
         matched_subscriptions = try c.decodeIfPresent(Int.self, forKey: .matched_subscriptions) ?? 0
@@ -396,7 +397,7 @@ public struct DotMessageNotifyPayload: Codable, Equatable, Sendable {
     public static func decode(_ notification: JSONRPCNotification) -> DotMessageNotifyPayload? {
         guard notification.method == HostIPCNotificationMethod.notifyPost,
               let params = notification.params,
-              params["kind"]?.stringValue == HostIPCNotificationKind.dotMessageReceived
+              params["kind"]?.stringValue == HostIPCNotificationKind.hostMessageReceived
         else { return nil }
         return try? params.decoded(as: DotMessageNotifyPayload.self)
     }
@@ -415,7 +416,7 @@ public extension RuntimeReadClient {
         if let channel, !channel.isEmpty { args["channel"] = .string(channel) }
         if let taskID, !taskID.isEmpty { args["task_id"] = .string(taskID) }
         if let afterSeq, afterSeq > 0 { args["after_seq"] = .int(afterSeq) }
-        return try runDotCommand("dot_messages", args: args, timeout: 5)
+        return try runDotCommand("message_list", args: args, timeout: 5)
     }
 
     func dotSubscriptions(includeExpired: Bool = false) throws -> DotSubscriptionsResponse {
@@ -423,7 +424,7 @@ public extension RuntimeReadClient {
         if includeExpired {
             args["include_expired"] = .bool(true)
         }
-        return try runDotCommand("dot_subscriptions", args: args, timeout: 5)
+        return try runDotCommand("message_subscriptions", args: args, timeout: 5)
     }
 
     func dotSend(_ request: DotSendRequest) throws -> DotSendResult {
@@ -436,8 +437,8 @@ public extension RuntimeReadClient {
         if !channel.isEmpty { args["channel"] = .string(channel) }
         let taskID = request.taskID.trimmingCharacters(in: .whitespacesAndNewlines)
         if !taskID.isEmpty { args["task_id"] = .string(taskID) }
-        let target = request.targetSubagent.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !target.isEmpty { args["target_subagent"] = .string(target) }
+        let target = request.target.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !target.isEmpty { args["target"] = .string(target) }
         let sender = request.sender.trimmingCharacters(in: .whitespacesAndNewlines)
         if !sender.isEmpty { args["sender"] = .string(sender) }
         if let metadata = request.metadata, !metadata.isEmpty {
@@ -445,7 +446,7 @@ public extension RuntimeReadClient {
         }
         let idem = request.idempotencyKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if !idem.isEmpty { args["idempotency_key"] = .string(idem) }
-        return try runDotCommand("dot_send", args: args, timeout: 30)
+        return try runDotCommand("message_dispatch", args: args, timeout: 30)
     }
 
     func dotDeleteSubscription(id: String) throws -> DotSubscriptionDeleteResult {
@@ -453,7 +454,7 @@ public extension RuntimeReadClient {
         guard !trimmed.isEmpty else {
             throw RuntimeReadError.failed("subscription_id is required")
         }
-        return try runDotCommand("dot_subscription_delete", args: ["subscription_id": .string(trimmed)], timeout: 10)
+        return try runDotCommand("message_subscription_delete", args: ["subscription_id": .string(trimmed)], timeout: 10)
     }
 
     private func runDotCommand<T: Decodable>(
@@ -471,12 +472,12 @@ public extension RuntimeReadClient {
         _ = try client.connect()
         let result = try client.runtimeCommand(command, args: .object(args))
         guard result["ok"]?.boolValue == true, let detail = result["detail"] else {
-            throw RuntimeReadError.failed("Dot command '\(command)' refused or unsupported: \(result)")
+            throw RuntimeReadError.failed("Message command '\(command)' refused or unsupported: \(result)")
         }
         do {
             return try detail.decoded(as: T.self)
         } catch {
-            throw RuntimeReadError.incompatible("Invalid Dot response for '\(command)': \(error)")
+            throw RuntimeReadError.incompatible("Invalid message response for '\(command)': \(error)")
         }
     }
 }

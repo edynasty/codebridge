@@ -49,7 +49,7 @@ struct DotMessagesPane: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 HStack(spacing: 8) {
-                    Text(L10n.text("dot.title", fallback: "Dot Messages"))
+                    Text(L10n.text("dot.title", fallback: "Messages"))
                         .font(.system(size: 14, weight: .semibold))
                         .lineLimit(1)
 
@@ -66,7 +66,7 @@ struct DotMessagesPane: View {
                             Text(
                                 activeCount > 0
                                     ? L10n.format("dot.subs.active_count", fallback: "%d active subscription(s)", activeCount)
-                                    : L10n.text("dot.subs.none_pill", fallback: "Waiting for Dot subscription")
+                                    : L10n.text("dot.subs.none_pill", fallback: "Waiting for subscription")
                             )
                             .font(.system(size: 11, weight: .medium))
                             .monospacedDigit()
@@ -95,7 +95,7 @@ struct DotMessagesPane: View {
                         )
                     }
                     .buttonStyle(.plain)
-                    .help(L10n.text("dot.subs.toggle_help", fallback: "Inspect or manage active dot.message webhook subscriptions"))
+                    .help(L10n.text("dot.subs.toggle_help", fallback: "Inspect or manage active host.message webhook subscriptions"))
                 }
 
                 Spacer(minLength: 8)
@@ -154,11 +154,11 @@ struct DotMessagesPane: View {
                     value: ""
                 )
                 directionPill(
-                    title: L10n.text("dot.filter.outbound", fallback: "Sent to Dot"),
+                    title: L10n.text("dot.filter.outbound", fallback: "Sent"),
                     value: "outbound"
                 )
                 directionPill(
-                    title: L10n.text("dot.filter.inbound", fallback: "Dot Replies"),
+                    title: L10n.text("dot.filter.inbound", fallback: "Received"),
                     value: "inbound"
                 )
 
@@ -284,8 +284,8 @@ struct DotMessagesPane: View {
 
             Text(
                 viewModel.hasActiveFilters
-                    ? L10n.text("dot.empty.filtered", fallback: "No Dot messages match the current filters")
-                    : L10n.text("dot.empty.title", fallback: "Send a message to ChatGPT Dot or a subagent")
+                    ? L10n.text("dot.empty.filtered", fallback: "No messages match the current filters")
+                    : L10n.text("dot.empty.title", fallback: "Bidirectional Host Messages")
             )
             .font(.system(size: 13.5, weight: .semibold))
             .foregroundColor(.primary.opacity(0.88))
@@ -301,11 +301,11 @@ struct DotMessagesPane: View {
                         viewModel.activeSubscriptionCount > 0
                             ? L10n.text(
                                 "dot.empty.ready_hint",
-                                fallback: "Dot is subscribed and ready. Type a task below — replies from dot_reply will appear here automatically."
+                                fallback: "Webhook subscription is active. Send a message below — inbound updates from message_post (ChatGPT, Dot, or subagents) will appear here in real time."
                             )
                             : L10n.text(
                                 "dot.empty.setup_hint",
-                                fallback: "1. In ChatGPT Plugin settings, click Rescan so dot.message events and dot_reply are discovered.\n2. Ask Dot to subscribe to CodeBridge dot.message events.\n3. Send a message below; when a subagent finishes, its dot_reply appears here in real time."
+                                fallback: "1. In ChatGPT Plugin settings, click Rescan so host.message events and message_post are discovered.\n2. Ask ChatGPT or Dot to subscribe to CodeBridge host.message events.\n3. Send messages below, or let any ChatGPT chat / Dot subagent post updates back via message_post."
                             )
                     )
                     .font(.system(size: 11.5))
@@ -370,30 +370,30 @@ struct DotMessagesPane: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(composerFieldBackground)
-                .help(L10n.text("dot.composer.channel_help", fallback: "Channel name (matches Dot subscription channel filter)"))
+                .help(L10n.text("dot.composer.channel_help", fallback: "Channel name (matches host.message subscription channel filter)"))
 
-                // Target subagent input + quick menu
+                // Target input + quick menu
                 HStack(spacing: 4) {
                     Text("@")
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
                         .foregroundColor(.secondary)
                     TextField(
-                        L10n.text("dot.composer.subagent_placeholder", fallback: "subagent (optional)"),
-                        text: $viewModel.draftSubagent
+                        L10n.text("dot.composer.subagent_placeholder", fallback: "target (optional)"),
+                        text: $viewModel.draftTarget
                     )
                     .textFieldStyle(.plain)
                     .font(.system(size: 11.5, design: .monospaced))
                     .frame(width: 132)
 
-                    if !viewModel.availableSubagents.isEmpty {
+                    if !viewModel.availableTargets.isEmpty {
                         Menu {
-                            Button(L10n.text("dot.composer.any_subagent", fallback: "Any subagent")) {
-                                viewModel.draftSubagent = ""
+                            Button(L10n.text("dot.composer.any_subagent", fallback: "Any target")) {
+                                viewModel.draftTarget = ""
                             }
                             Divider()
-                            ForEach(viewModel.availableSubagents, id: \.self) { target in
+                            ForEach(viewModel.availableTargets, id: \.self) { target in
                                 Button("@\(target)") {
-                                    viewModel.draftSubagent = target
+                                    viewModel.draftTarget = target
                                 }
                             }
                         } label: {
@@ -407,9 +407,9 @@ struct DotMessagesPane: View {
                         .buttonStyle(.plain)
                         .menuIndicator(.hidden)
                         .fixedSize()
-                    } else if !viewModel.draftSubagent.isEmpty {
+                    } else if !viewModel.draftTarget.isEmpty {
                         Button {
-                            viewModel.draftSubagent = ""
+                            viewModel.draftTarget = ""
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.system(size: 10))
@@ -421,7 +421,7 @@ struct DotMessagesPane: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(composerFieldBackground)
-                .help(L10n.text("dot.composer.subagent_help", fallback: "Optional target subagent label (for example reviewer, coder)"))
+                .help(L10n.text("dot.composer.subagent_help", fallback: "Optional routing target label (for example subagent, workflow, or role)"))
 
                 // Task ID input
                 HStack(spacing: 4) {
@@ -459,7 +459,7 @@ struct DotMessagesPane: View {
             HStack(alignment: .bottom, spacing: 10) {
                 ZStack(alignment: .topLeading) {
                     if viewModel.draftText.isEmpty {
-                        Text(L10n.text("dot.composer.placeholder", fallback: "Write a message or task for Dot / subagent… (⌘↩ to send)"))
+                        Text(L10n.text("dot.composer.placeholder", fallback: "Write a message or task for ChatGPT, Dot, or a subagent… (⌘↩ to send)"))
                             .font(.system(size: 12.5))
                             .foregroundColor(.secondary.opacity(0.72))
                             .padding(.horizontal, 9)
@@ -510,7 +510,7 @@ struct DotMessagesPane: View {
                 .buttonStyle(.borderedProminent)
                 .disabled(!viewModel.canSend)
                 .keyboardShortcut(.return, modifiers: .command)
-                .help(L10n.text("dot.composer.send_help", fallback: "Send message to Dot (⌘↩)"))
+                .help(L10n.text("dot.composer.send_help", fallback: "Dispatch message via host.message (⌘↩)"))
             }
         }
         .frame(maxWidth: 920)
@@ -627,7 +627,7 @@ private struct DotSubscriptionsDrawer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Text(L10n.text("dot.subs.drawer_title", fallback: "Webhook Subscriptions (dot.message)"))
+                Text(L10n.text("dot.subs.drawer_title", fallback: "Webhook Subscriptions (host.message)"))
                     .font(.system(size: 12, weight: .semibold))
                 Spacer()
                 Toggle(isOn: Binding(
@@ -649,7 +649,7 @@ private struct DotSubscriptionsDrawer: View {
                 Text(
                     L10n.text(
                         "dot.subs.drawer_empty",
-                        fallback: "No dot.message webhook subscriptions registered yet. Ask ChatGPT Dot to subscribe to CodeBridge dot.message events; signing secrets are never displayed."
+                        fallback: "No host.message webhook subscriptions registered yet. Ask ChatGPT or Dot to subscribe to CodeBridge host.message events; signing secrets are never displayed."
                     )
                 )
                 .font(.system(size: 11.5))
@@ -685,7 +685,7 @@ private struct DotSubscriptionsDrawer: View {
                     } else {
                         metadataChip(L10n.text("dot.subs.all_channels", fallback: "all channels"), tint: .secondary)
                     }
-                    if let target = sub.targetSubagentFilter {
+                    if let target = sub.targetFilter {
                         metadataChip("@\(target)", tint: Color(red: 0.62, green: 0.42, blue: 0.92))
                     }
                     if sub.expired {
@@ -861,8 +861,8 @@ private struct DotMessageRow: View {
                     .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.secondary.opacity(0.11)))
             }
 
-            if !message.target_subagent.isEmpty {
-                Text("@\(message.target_subagent)")
+            if !message.target.isEmpty {
+                Text("@\(message.target)")
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
                     .foregroundColor(Color(red: 0.62, green: 0.42, blue: 0.92))
                     .padding(.horizontal, 5)

@@ -79,8 +79,8 @@ assert d['apps'] == './.app.json'
 assert d['skills'] == './skills/'
 assert d['mcpServers'] == './.mcp.json'" && ok ".codex-plugin bindings (apps/skills/mcpServers)" || bad ".codex-plugin bindings incomplete"
 
-# Exactly the six V2 Skills must exist and carry matching interface metadata.
-EXPECTED_SKILLS="codebridge-agent codebridge-browser codebridge-code codebridge-desktop codebridge-projects codebridge-setup"
+# Exactly the seven V2 Skills must exist and carry matching interface metadata.
+EXPECTED_SKILLS="codebridge-agent codebridge-browser codebridge-code codebridge-desktop codebridge-messaging codebridge-projects codebridge-setup"
 ACTUAL_SKILLS="$(find skills -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort | tr '\n' ' ' | sed 's/ $//')"
 [ "$ACTUAL_SKILLS" = "$EXPECTED_SKILLS" ] && ok "exact V2 Skill set" || bad "V2 Skill set mismatch: $ACTUAL_SKILLS"
 for required in $EXPECTED_SKILLS; do
@@ -158,6 +158,7 @@ required = {
     "bash": ["command", "cwd"],
     "read_batch": ["items"], "quick_outline": ["paths"], "batch_search": ["queries"],
     "apply_edits": ["edits"], "run_checks": ["commands"],
+    "message_post": ["summary"], "message_get": [],
 }
 for name, want in required.items():
     assert name in tools, f"missing tool {name}"
@@ -165,6 +166,8 @@ for name, want in required.items():
     assert got == want, f"{name} required={got}, want {want}"
 for disabled in ("agent_start", "agent_status", "agent_result", "agent_cancel", "runs_list", "events_wait"):
     assert disabled not in tools, f"local agent tool {disabled} should be disabled by default"
+for local_only in ("message_dispatch", "message_list", "message_wait", "message_subscriptions"):
+    assert local_only not in tools, f"local-only messaging tool {local_only} must not be exposed remotely"
 for name in ("approval_decide", "approvals_pending", "preview_handoff", "preview_signal", "preview_status", "preview_stop"):
     assert tools[name].get("_meta", {}).get("ui", {}).get("visibility") == ["app"], f"{name} must remain app-only"
 assert tools["preview_view"].get("_meta", {}).get("ui", {}).get("visibility") == ["model", "app"]

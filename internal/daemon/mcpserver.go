@@ -167,13 +167,13 @@ Docker or a test harness) as the subject under test,
 executing that user-requested command via bash/shell_wait
 is allowed.
 
-Dot messaging and MCP Events:
-- When a Dot or subagent finishes a task or needs to report
-  status back to CodeBridge on the Mac, call dot_reply with
-  task_id, channel, status, summary, optional payload, and
-  a stable idempotency_key.
-- When a delivered dot.message event has truncated=true,
-  call dot_message_get(message_id) to read the full record.`
+Host messaging and MCP Events:
+- To send a notification, progress update, or task completion
+  result from ChatGPT, Dot, or a subagent back to CodeBridge on
+  the Mac, call message_post with summary, optional task_id,
+  channel, sender, status, payload, and a stable idempotency_key.
+- When a delivered host.message event has truncated=true (or to
+  inspect recent host messages), call message_get(message_id).`
 
 func (d *Daemon) newMCPServer(class CallerClass, widgetSpike bool) *mcp.Server {
 	var opts *mcp.ServerOptions

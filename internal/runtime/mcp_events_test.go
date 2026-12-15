@@ -32,7 +32,7 @@ func TestMCPEventSubscriptionsLifecycleAndRedaction(t *testing.T) {
 		ID:            "sub_0123456789abcdef01234567",
 		CallerClass:   "remote_ai",
 		PrincipalID:   "tunnel:t1",
-		EventName:     "dot.message",
+		EventName:     "host.message",
 		ArgsJSON:      `{"channel":"code"}`,
 		CallbackURL:   "https://receiver.example.com/cb",
 		SigningSecret: secret1,
@@ -55,7 +55,7 @@ func TestMCPEventSubscriptionsLifecycleAndRedaction(t *testing.T) {
 		ID:            saved.ID,
 		CallerClass:   "remote_ai",
 		PrincipalID:   "tunnel:t1",
-		EventName:     "dot.message",
+		EventName:     "host.message",
 		ArgsJSON:      `{"channel":"code"}`,
 		CallbackURL:   "https://receiver.example.com/cb",
 		SigningSecret: secret2,
@@ -80,7 +80,7 @@ func TestMCPEventSubscriptionsLifecycleAndRedaction(t *testing.T) {
 		ID:            "sub_expired00000000000000000",
 		CallerClass:   "remote_ai",
 		PrincipalID:   "tunnel:t1",
-		EventName:     "dot.message",
+		EventName:     "host.message",
 		ArgsJSON:      `{}`,
 		CallbackURL:   "https://receiver.example.com/old",
 		SigningSecret: secret1,
@@ -90,7 +90,7 @@ func TestMCPEventSubscriptionsLifecycleAndRedaction(t *testing.T) {
 		t.Fatalf("insert expired sub: %v", err)
 	}
 
-	active, err := store.ListMCPEventSubscriptions(ctx, "dot.message", true, now)
+	active, err := store.ListMCPEventSubscriptions(ctx, "host.message", true, now)
 	if err != nil {
 		t.Fatalf("ListMCPEventSubscriptions active: %v", err)
 	}
@@ -98,7 +98,7 @@ func TestMCPEventSubscriptionsLifecycleAndRedaction(t *testing.T) {
 		t.Fatalf("expected 1 active subscription (%s), got %d", saved.ID, len(active))
 	}
 
-	all, err := store.ListMCPEventSubscriptions(ctx, "dot.message", false, now)
+	all, err := store.ListMCPEventSubscriptions(ctx, "host.message", false, now)
 	if err != nil {
 		t.Fatalf("ListMCPEventSubscriptions all: %v", err)
 	}

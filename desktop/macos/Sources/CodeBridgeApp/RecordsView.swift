@@ -106,7 +106,7 @@ private struct RecordsSidebarView: View {
 
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(L10n.text("records.sidebar.dot", fallback: "Dot Messaging"))
+                Text(L10n.text("records.sidebar.dot", fallback: "Messaging"))
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundColor(.secondary)
                 Spacer()
@@ -128,7 +128,7 @@ private struct RecordsSidebarView: View {
                         .frame(width: 16)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
-                            Text(L10n.text("dot.title", fallback: "Dot Messages"))
+                            Text(L10n.text("dot.title", fallback: "Messages"))
                                 .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
                                 .lineLimit(1)
                             Spacer(minLength: 4)
@@ -148,7 +148,7 @@ private struct RecordsSidebarView: View {
                         Text(
                             activeSubs > 0
                                 ? L10n.format("dot.subs.active_short", fallback: "%d active subscription(s)", activeSubs)
-                                : L10n.text("dot.sidebar.subtitle", fallback: "Send & receive with Dot")
+                                : L10n.text("dot.sidebar.subtitle", fallback: "Send & receive with ChatGPT / Dot")
                         )
                         .font(.system(size: 10))
                         .foregroundColor(.secondary)

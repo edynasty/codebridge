@@ -86,11 +86,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         if unreadDotMessages > 0 {
             dotMessagesItem?.title = L10n.format(
                 "menu.dot_messages.unread",
-                fallback: "Dot Messages (%d new)…",
+                fallback: "Messages (%d new)…",
                 unreadDotMessages
             )
         } else {
-            dotMessagesItem?.title = L10n.text("menu.dot_messages", fallback: "Dot Messages…")
+            dotMessagesItem?.title = L10n.text("menu.dot_messages", fallback: "Messages…")
         }
     }
 
@@ -274,7 +274,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let approvals = NSMenu(title: approvalsItem.title); approvalsItem.submenu = approvals; menu.addItem(approvalsItem)
         self.approvalsItem = approvalsItem; approvalsMenu = approvals; rebuildApprovalsMenu()
         if mode.hasRuntimeViews {
-            let dotMessages = NSMenuItem(title: L10n.text("menu.dot_messages", fallback: "Dot Messages…"), action: #selector(showDotMessages), keyEquivalent: "")
+            let dotMessages = NSMenuItem(title: L10n.text("menu.dot_messages", fallback: "Messages…"), action: #selector(showDotMessages), keyEquivalent: "")
             dotMessages.identifier = NSUserInterfaceItemIdentifier("dotMessages.open"); dotMessages.target = self
             menu.addItem(dotMessages); dotMessagesItem = dotMessages
             let completions = NSMenuItem(title: L10n.format("menu.completions.count", fallback: "Completed Tasks: %d", 0), action: #selector(showCompletionInbox), keyEquivalent: "")

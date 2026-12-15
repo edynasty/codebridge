@@ -23,7 +23,7 @@ final class DotMessagesViewModelTests: XCTestCase {
             direction: "outbound",
             channel: "code",
             task_id: "task_1",
-            target_subagent: "reviewer",
+            target: "reviewer",
             sender: "codebridge_app",
             status: "dispatched",
             summary: "Please inspect",
@@ -33,7 +33,7 @@ final class DotMessagesViewModelTests: XCTestCase {
         )
         let sub = DotSubscriptionRecord(
             id: "sub_1",
-            arguments: ["channel": .string("ops"), "target_subagent": .string("planner")],
+            arguments: ["channel": .string("ops"), "target": .string("planner")],
             callback_url: "https://chatgpt.com/hook",
             expired: false
         )
@@ -59,7 +59,7 @@ final class DotMessagesViewModelTests: XCTestCase {
         XCTAssertEqual(vm.latestSeq, 2)
         XCTAssertEqual(vm.activeSubscriptionCount, 1)
         XCTAssertEqual(vm.availableChannels, ["default", "ops", "code"])
-        XCTAssertEqual(vm.availableSubagents, ["planner", "reviewer"])
+        XCTAssertEqual(vm.availableTargets, ["planner", "reviewer"])
         XCTAssertNil(vm.loadError)
     }
 
@@ -84,7 +84,7 @@ final class DotMessagesViewModelTests: XCTestCase {
                     seq: 1,
                     task_id: "task_gen_1",
                     channel: req.channel,
-                    target_subagent: req.targetSubagent,
+                    target: req.target,
                     event_id: "evt_1",
                     matched_subscriptions: 1,
                     delivered: 1,
@@ -96,7 +96,7 @@ final class DotMessagesViewModelTests: XCTestCase {
         )
 
         vm.draftChannel = "code"
-        vm.draftSubagent = "reviewer"
+        vm.draftTarget = "reviewer"
         vm.draftText = "Run quick review"
         XCTAssertTrue(vm.canSend)
         vm.send()
@@ -105,7 +105,7 @@ final class DotMessagesViewModelTests: XCTestCase {
         XCTAssertEqual(sentRequests.count, 1)
         XCTAssertEqual(sentRequests[0].text, "Run quick review")
         XCTAssertEqual(sentRequests[0].channel, "code")
-        XCTAssertEqual(sentRequests[0].targetSubagent, "reviewer")
+        XCTAssertEqual(sentRequests[0].target, "reviewer")
         XCTAssertFalse(sentRequests[0].idempotencyKey.isEmpty)
         XCTAssertEqual(vm.draftText, "")
         XCTAssertEqual(vm.sendNotice?.kind, .delivered)
@@ -123,7 +123,7 @@ final class DotMessagesViewModelTests: XCTestCase {
     func testReplyToMessagePopulatesComposerAndTaskFilterIsolatesThread() {
         let m1 = DotMessageRecord(
             seq: 1, message_id: "m1", direction: "outbound", channel: "code",
-            task_id: "task_alpha", target_subagent: "coder", summary: "A"
+            task_id: "task_alpha", target: "coder", summary: "A"
         )
         let m2 = DotMessageRecord(
             seq: 2, message_id: "m2", direction: "inbound", channel: "code",
@@ -146,7 +146,7 @@ final class DotMessagesViewModelTests: XCTestCase {
         vm.replyToMessage(m1)
         XCTAssertEqual(vm.draftChannel, "code")
         XCTAssertEqual(vm.draftTaskID, "task_alpha")
-        XCTAssertEqual(vm.draftSubagent, "coder")
+        XCTAssertEqual(vm.draftTarget, "coder")
 
         vm.toggleTaskFilter("task_alpha")
         XCTAssertEqual(vm.filteredMessages.map(\.message_id), ["m1"])
@@ -166,10 +166,11 @@ final class DotMessagesViewModelTests: XCTestCase {
         XCTAssertNotNil(runtime.statusItem.menu?.items.first(where: { $0.identifier?.rawValue == "dotMessages.open" }))
         XCTAssertNil(approvals.statusItem.menu?.items.first(where: { $0.identifier?.rawValue == "dotMessages.open" }))
 
-        XCTAssertEqual(L10n.text("dot.title", fallback: "", language: "zh-Hans"), "Dot 消息")
-        XCTAssertEqual(L10n.text("dot.title", fallback: "", language: "en"), "Dot Messages")
-        XCTAssertEqual(L10n.text("menu.dot_messages", fallback: "", language: "zh-Hans"), "Dot 消息 / 发送给 Dot…")
-        XCTAssertEqual(ToolCategory.classify("dot_send"), .agent)
-        XCTAssertEqual(ToolCategory.classify("dot_reply"), .agent)
+        XCTAssertEqual(L10n.text("dot.title", fallback: "", language: "zh-Hans"), "消息通道")
+        XCTAssertEqual(L10n.text("dot.title", fallback: "", language: "en"), "Messages")
+        XCTAssertEqual(L10n.text("menu.dot_messages", fallback: "", language: "zh-Hans"), "消息通道…")
+        XCTAssertEqual(ToolCategory.classify("message_dispatch"), .agent)
+        XCTAssertEqual(ToolCategory.classify("message_post"), .agent)
+        XCTAssertEqual(ToolCategory.classify("message_get"), .agent)
     }
 }

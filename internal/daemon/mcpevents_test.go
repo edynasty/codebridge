@@ -256,7 +256,7 @@ func TestMCPEventsCapabilitiesDiscoveryAndEndToEndDotFlow(t *testing.T) {
 		})
 	}
 
-	// 2. Verify tool exposure isolation: remote_ai only sees dot_reply & dot_message_get, NOT dot_send/dot_subscriptions.
+	// 2. Verify tool exposure isolation: remote_ai only sees message_post & message_get, NOT message_dispatch/message_subscriptions.
 	remoteTools, err := ListMCPTools(ctx, d.Config().MCPSocket, token)
 	if err != nil {
 		t.Fatalf("ListMCPTools remote: %v", err)
@@ -265,14 +265,14 @@ func TestMCPEventsCapabilitiesDiscoveryAndEndToEndDotFlow(t *testing.T) {
 	for _, name := range remoteTools {
 		remoteToolSet[name] = true
 	}
-	for _, want := range []string{"dot_reply", "dot_message_get"} {
+	for _, want := range []string{"message_post", "message_get"} {
 		if !remoteToolSet[want] {
 			t.Fatalf("remote_ai missing expected tool %q", want)
 		}
 	}
-	for _, forbidden := range []string{"dot_send", "dot_inbox", "dot_wait", "dot_subscriptions"} {
+	for _, forbidden := range []string{"message_dispatch", "message_list", "message_wait", "message_subscriptions", "dot_send", "dot_reply"} {
 		if remoteToolSet[forbidden] {
-			t.Fatalf("remote_ai must NOT expose local-only tool %q", forbidden)
+			t.Fatalf("remote_ai must NOT expose local-only or removed tool %q", forbidden)
 		}
 	}
 
@@ -284,13 +284,13 @@ func TestMCPEventsCapabilitiesDiscoveryAndEndToEndDotFlow(t *testing.T) {
 	for _, name := range localTools {
 		localToolSet[name] = true
 	}
-	for _, want := range []string{"dot_reply", "dot_message_get", "dot_send", "dot_inbox", "dot_wait", "dot_subscriptions"} {
+	for _, want := range []string{"message_post", "message_get", "message_dispatch", "message_list", "message_wait", "message_subscriptions"} {
 		if !localToolSet[want] {
 			t.Fatalf("local_mcp missing expected tool %q", want)
 		}
 	}
 
-	// 3. Verify events/list returns dot.message definition.
+	// 3. Verify events/list returns host.message definition.
 	status, _, rawList := rawMCPCall(t, ctx, d.Config().MCPSocket, remoteAuth, nil, map[string]any{
 		"jsonrpc": "2.0",
 		"id":      10,
@@ -307,7 +307,7 @@ func TestMCPEventsCapabilitiesDiscoveryAndEndToEndDotFlow(t *testing.T) {
 	if err := json.Unmarshal(rawList, &listResp); err != nil || listResp.Error != nil {
 		t.Fatalf("events/list decode=%v rpcErr=%+v raw=%s", err, listResp.Error, string(rawList))
 	}
-	if len(listResp.Result.Events) != 1 || listResp.Result.Events[0].Name != dotMessageEventName {
+	if len(listResp.Result.Events) != 1 || listResp.Result.Events[0].Name != hostMessageEventName {
 		t.Fatalf("unexpected events/list result: %+v", listResp.Result)
 	}
 
@@ -394,7 +394,7 @@ func TestMCPEventsCapabilitiesDiscoveryAndEndToEndDotFlow(t *testing.T) {
 		"id":      11,
 		"method":  "events/subscribe",
 		"params": map[string]any{
-			"name":      "dot.message",
+			"name":      "host.message",
 			"arguments": map[string]any{"channel": "code"},
 			"delivery":  map[string]any{"mode": "webhook", "url": webhookSrv.URL + "/code", "secret": secretA},
 		},
@@ -414,7 +414,7 @@ func TestMCPEventsCapabilitiesDiscoveryAndEndToEndDotFlow(t *testing.T) {
 		"id":      12,
 		"method":  "events/subscribe",
 		"params": map[string]any{
-			"name":      "dot.message",
+			"name":      "host.message",
 			"arguments": map[string]any{"channel": "code"},
 			"delivery":  map[string]any{"mode": "webhook", "url": webhookSrv.URL + "/code", "secret": secretA},
 		},
@@ -425,7 +425,7 @@ func TestMCPEventsCapabilitiesDiscoveryAndEndToEndDotFlow(t *testing.T) {
 		t.Fatalf("expected -32015 on redirect, got %s", string(redirectRaw))
 	}
 
-	// 4c. Subscribe to channel=code + target_subagent=reviewer with ttlMs: null (non-expiring).
+	// 4c. Subscribe to channel=code + target=reviewer with ttlMs: null (non-expiring).
 	mu.Lock()
 	verifyCalls = 0
 	mu.Unlock()
@@ -434,8 +434,8 @@ func TestMCPEventsCapabilitiesDiscoveryAndEndToEndDotFlow(t *testing.T) {
 		"id":      13,
 		"method":  "events/subscribe",
 		"params": map[string]any{
-			"name":      "dot.message",
-			"arguments": map[string]any{"channel": "code", "target_subagent": "reviewer"},
+			"name":      "host.message",
+			"arguments": map[string]any{"channel": "code", "target": "reviewer"},
 			"delivery":  map[string]any{"mode": "webhook", "url": webhookSrv.URL + "/code", "secret": secretA},
 			"ttlMs":     nil,
 		},
@@ -458,8 +458,8 @@ func TestMCPEventsCapabilitiesDiscoveryAndEndToEndDotFlow(t *testing.T) {
 		"id":      14,
 		"method":  "events/subscribe",
 		"params": map[string]any{
-			"name":      "dot.message",
-			"arguments": map[string]any{"target_subagent": "reviewer", "channel": "code"},
+			"name":      "host.message",
+			"arguments": map[string]any{"target": "reviewer", "channel": "code"},
 			"delivery":  map[string]any{"mode": "webhook", "url": webhookSrv.URL + "/code", "secret": secretA},
 			"ttlMs":     3600000,
 		},
@@ -487,8 +487,8 @@ func TestMCPEventsCapabilitiesDiscoveryAndEndToEndDotFlow(t *testing.T) {
 		"id":      15,
 		"method":  "events/subscribe",
 		"params": map[string]any{
-			"name":      "dot.message",
-			"arguments": map[string]any{"channel": "code", "target_subagent": "reviewer"},
+			"name":      "host.message",
+			"arguments": map[string]any{"channel": "code", "target": "reviewer"},
 			"delivery":  map[string]any{"mode": "webhook", "url": webhookSrv.URL + "/code", "secret": secretB},
 		},
 	})
@@ -516,7 +516,7 @@ func TestMCPEventsCapabilitiesDiscoveryAndEndToEndDotFlow(t *testing.T) {
 			"id":      16,
 			"method":  "events/subscribe",
 			"params": map[string]any{
-				"name":      "dot.message",
+				"name":      "host.message",
 				"arguments": extra.args,
 				"delivery":  map[string]any{"mode": "webhook", "url": webhookSrv.URL + extra.path, "secret": secretA},
 			},
@@ -526,23 +526,23 @@ func TestMCPEventsCapabilitiesDiscoveryAndEndToEndDotFlow(t *testing.T) {
 		}
 	}
 
-	// 5. Local caller sends a message via dot_send; /code fails once (503) then succeeds (202),
+	// 5. Local caller sends a message via message_dispatch; /code fails once (503) then succeeds (202),
 	//    /gone returns 410 and is pruned, /ops is filtered out.
 	failNextEvent.Store(1)
 	returnGone.Store(true)
-	sendRes, err := ProbeMCP(ctx, d.Config().MCPSocket, "", "dot_send", map[string]any{
-		"channel":         "code",
-		"target_subagent": "reviewer",
-		"task_id":         "task_e2e_1",
-		"text":            "Please review internal/daemon/mcpevents.go",
-		"metadata":        map[string]any{"repo": "codebridge"},
+	sendRes, err := ProbeMCP(ctx, d.Config().MCPSocket, "", "message_dispatch", map[string]any{
+		"channel":  "code",
+		"target":   "reviewer",
+		"task_id":  "task_e2e_1",
+		"text":     "Please review internal/daemon/mcpevents.go",
+		"metadata": map[string]any{"repo": "codebridge"},
 	})
 	if err != nil || sendRes.IsError {
-		t.Fatalf("dot_send failed: err=%v res=%+v", err, sendRes)
+		t.Fatalf("message_dispatch failed: err=%v res=%+v", err, sendRes)
 	}
 	var sendOut dotSendOutput
 	if err := json.Unmarshal(sendRes.Structured, &sendOut); err != nil {
-		t.Fatalf("decode dot_send structured: %v (%s)", err, string(sendRes.Structured))
+		t.Fatalf("decode message_dispatch structured: %v (%s)", err, string(sendRes.Structured))
 	}
 	if sendOut.MatchedSubscriptions != 2 || sendOut.Delivered != 1 || sendOut.Failed != 1 {
 		t.Fatalf("unexpected delivery stats: %+v", sendOut)
@@ -567,22 +567,22 @@ func TestMCPEventsCapabilitiesDiscoveryAndEndToEndDotFlow(t *testing.T) {
 	}
 
 	// Verify /gone subscription was auto-deleted; 2 subscriptions remain (/code and /ops).
-	subsRes, err := ProbeMCP(ctx, d.Config().MCPSocket, "", "dot_subscriptions", map[string]any{})
+	subsRes, err := ProbeMCP(ctx, d.Config().MCPSocket, "", "message_subscriptions", map[string]any{})
 	if err != nil || subsRes.IsError {
-		t.Fatalf("dot_subscriptions failed: err=%v res=%+v", err, subsRes)
+		t.Fatalf("message_subscriptions failed: err=%v res=%+v", err, subsRes)
 	}
 	if strings.Contains(string(subsRes.Structured), "whsec_") {
-		t.Fatalf("dot_subscriptions leaked secret: %s", string(subsRes.Structured))
+		t.Fatalf("message_subscriptions leaked secret: %s", string(subsRes.Structured))
 	}
 	var subsOut dotSubscriptionsOutput
 	if err := json.Unmarshal(subsRes.Structured, &subsOut); err != nil {
-		t.Fatalf("decode dot_subscriptions: %v", err)
+		t.Fatalf("decode message_subscriptions: %v", err)
 	}
 	if len(subsOut.Subscriptions) != 2 {
 		t.Fatalf("expected 2 remaining subscriptions after 410 cleanup, got %d: %+v", len(subsOut.Subscriptions), subsOut.Subscriptions)
 	}
 
-	// 6. Connect a signed Host IPC App client to verify notify.post on inbound dot_reply.
+	// 6. Connect a signed Host IPC App client to verify notify.post on inbound message_post.
 	notifiedCh := make(chan json.RawMessage, 4)
 	appClient, err := hostipc.Dial(ctx, hostipc.ClientOptions{
 		SocketPath:   d.Config().HostSocket,
@@ -590,7 +590,7 @@ func TestMCPEventsCapabilitiesDiscoveryAndEndToEndDotFlow(t *testing.T) {
 		AppVersion:   "0.1.0-test",
 		Capabilities: []hostipc.Capability{hostipc.CapRuntime},
 		OnNotification: func(method string, params json.RawMessage) {
-			if method == hostipc.MethodNotifyPost && strings.Contains(string(params), `"dot.message.received"`) {
+			if method == hostipc.MethodNotifyPost && strings.Contains(string(params), `"host.message.received"`) {
 				select {
 				case notifiedCh <- params:
 				default:
@@ -603,11 +603,11 @@ func TestMCPEventsCapabilitiesDiscoveryAndEndToEndDotFlow(t *testing.T) {
 	}
 	defer func() { _ = appClient.Close() }()
 
-	// Start local dot_wait BEFORE Dot replies to prove event-driven instant wakeup.
+	// Start local message_wait BEFORE remote replies to prove event-driven instant wakeup.
 	waitDone := make(chan MCPProbeResult, 1)
 	waitErr := make(chan error, 1)
 	go func() {
-		r, e := ProbeMCP(ctx, d.Config().MCPSocket, "", "dot_wait", map[string]any{
+		r, e := ProbeMCP(ctx, d.Config().MCPSocket, "", "message_wait", map[string]any{
 			"task_id":     "task_e2e_1",
 			"timeout_sec": 5,
 		})
@@ -619,8 +619,8 @@ func TestMCPEventsCapabilitiesDiscoveryAndEndToEndDotFlow(t *testing.T) {
 	}()
 	time.Sleep(80 * time.Millisecond)
 
-	// Remote Dot calls dot_reply!
-	replyRes, err := ProbeMCP(ctx, d.Config().MCPSocket, token, "dot_reply", map[string]any{
+	// Remote caller posts via message_post!
+	replyRes, err := ProbeMCP(ctx, d.Config().MCPSocket, token, "message_post", map[string]any{
 		"task_id":         "task_e2e_1",
 		"channel":         "code",
 		"sender":          "dot:reviewer",
@@ -630,44 +630,44 @@ func TestMCPEventsCapabilitiesDiscoveryAndEndToEndDotFlow(t *testing.T) {
 		"idempotency_key": "reply-task-e2e-1",
 	})
 	if err != nil || replyRes.IsError {
-		t.Fatalf("dot_reply failed: err=%v res=%+v", err, replyRes)
+		t.Fatalf("message_post failed: err=%v res=%+v", err, replyRes)
 	}
 
-	// dot_wait must wake up immediately with the inbound message.
+	// message_wait must wake up immediately with the inbound message.
 	select {
 	case err := <-waitErr:
-		t.Fatalf("dot_wait error: %v", err)
+		t.Fatalf("message_wait error: %v", err)
 	case wr := <-waitDone:
 		var waitOut dotWaitOutput
 		if err := json.Unmarshal(wr.Structured, &waitOut); err != nil {
-			t.Fatalf("decode dot_wait: %v", err)
+			t.Fatalf("decode message_wait: %v", err)
 		}
 		if !waitOut.Found || len(waitOut.Messages) != 1 || waitOut.Messages[0].Summary != "Audit complete: no issues found." {
-			t.Fatalf("unexpected dot_wait output: %+v", waitOut)
+			t.Fatalf("unexpected message_wait output: %+v", waitOut)
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("dot_wait did not wake up when dot_reply arrived")
+		t.Fatal("message_wait did not wake up when message_post arrived")
 	}
 
-	// App must receive notify.post for dot.message.received.
+	// App must receive notify.post for host.message.received.
 	select {
 	case note := <-notifiedCh:
 		if !strings.Contains(string(note), "task_e2e_1") {
 			t.Fatalf("notify.post missing task_id: %s", string(note))
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("Host IPC App did not receive dot.message.received notification")
+		t.Fatal("Host IPC App did not receive host.message.received notification")
 	}
 
-	// Duplicate dot_reply returns duplicate=true and triggers ZERO outbound webhooks (no feedback loop!).
-	dupRes, err := ProbeMCP(ctx, d.Config().MCPSocket, token, "dot_reply", map[string]any{
+	// Duplicate message_post returns duplicate=true and triggers ZERO outbound webhooks (no feedback loop!).
+	dupRes, err := ProbeMCP(ctx, d.Config().MCPSocket, token, "message_post", map[string]any{
 		"task_id":         "task_e2e_1",
 		"channel":         "code",
 		"summary":         "duplicate retry",
 		"idempotency_key": "reply-task-e2e-1",
 	})
 	if err != nil || dupRes.IsError {
-		t.Fatalf("duplicate dot_reply failed: err=%v res=%+v", err, dupRes)
+		t.Fatalf("duplicate message_post failed: err=%v res=%+v", err, dupRes)
 	}
 	var dupOut dotReplyOutput
 	if err := json.Unmarshal(dupRes.Structured, &dupOut); err != nil || !dupOut.Duplicate {
@@ -676,28 +676,28 @@ func TestMCPEventsCapabilitiesDiscoveryAndEndToEndDotFlow(t *testing.T) {
 	mu.Lock()
 	if len(receivedEvents) != 1 {
 		mu.Unlock()
-		t.Fatalf("feedback loop detected! dot_reply triggered extra outbound events (got %d)", len(receivedEvents))
+		t.Fatalf("feedback loop detected! message_post triggered extra outbound events (got %d)", len(receivedEvents))
 	}
 	mu.Unlock()
 
-	// Remote Dot can fetch full outbound message via dot_message_get.
-	getRes, err := ProbeMCP(ctx, d.Config().MCPSocket, token, "dot_message_get", map[string]any{
+	// Remote caller can fetch full outbound message via message_get.
+	getRes, err := ProbeMCP(ctx, d.Config().MCPSocket, token, "message_get", map[string]any{
 		"message_id": sendOut.MessageID,
 	})
 	if err != nil || getRes.IsError {
-		t.Fatalf("dot_message_get failed: err=%v res=%+v", err, getRes)
+		t.Fatalf("message_get failed: err=%v res=%+v", err, getRes)
 	}
 	if !strings.Contains(string(getRes.Structured), "Please review internal/daemon/mcpevents.go") {
-		t.Fatalf("dot_message_get missing expected body: %s", string(getRes.Structured))
+		t.Fatalf("message_get missing expected body: %s", string(getRes.Structured))
 	}
 
-	// 7. Signed App Host IPC runtime.command (dot_messages, dot_subscriptions, dot_send, dot_subscription_delete).
+	// 7. Signed App Host IPC runtime.command (message_list, message_subscriptions, message_dispatch, message_subscription_delete).
 	var cmdOut runtimeCommandOutput
 	if err := appClient.Call(ctx, hostipc.MethodRuntimeCommand, runtimeCommandInput{
-		Command: "dot_messages",
+		Command: "message_list",
 		Args:    json.RawMessage(`{"task_id":"task_e2e_1"}`),
 	}, &cmdOut); err != nil || !cmdOut.OK {
-		t.Fatalf("runtime.command dot_messages: err=%v out=%+v", err, cmdOut)
+		t.Fatalf("runtime.command message_list: err=%v out=%+v", err, cmdOut)
 	}
 
 	// 8. Unsubscribe isolation: local caller cannot unsubscribe remote_ai's subscription; remote_ai can.
@@ -706,8 +706,8 @@ func TestMCPEventsCapabilitiesDiscoveryAndEndToEndDotFlow(t *testing.T) {
 		"id":      20,
 		"method":  "events/unsubscribe",
 		"params": map[string]any{
-			"name":      "dot.message",
-			"arguments": map[string]any{"channel": "code", "target_subagent": "reviewer"},
+			"name":      "host.message",
+			"arguments": map[string]any{"channel": "code", "target": "reviewer"},
 			"delivery":  map[string]any{"mode": "webhook", "url": webhookSrv.URL + "/code"},
 		},
 	})
@@ -715,7 +715,7 @@ func TestMCPEventsCapabilitiesDiscoveryAndEndToEndDotFlow(t *testing.T) {
 		t.Fatalf("idempotent unsubscribe should not error: %s", string(wrongUnsub))
 	}
 	// Still 2 subscriptions active!
-	subsRes, _ = ProbeMCP(ctx, d.Config().MCPSocket, "", "dot_subscriptions", map[string]any{})
+	subsRes, _ = ProbeMCP(ctx, d.Config().MCPSocket, "", "message_subscriptions", map[string]any{})
 	_ = json.Unmarshal(subsRes.Structured, &subsOut)
 	if len(subsOut.Subscriptions) != 2 {
 		t.Fatalf("wrong principal should not have deleted remote subscription; remaining=%d", len(subsOut.Subscriptions))
@@ -727,28 +727,28 @@ func TestMCPEventsCapabilitiesDiscoveryAndEndToEndDotFlow(t *testing.T) {
 		"id":      21,
 		"method":  "events/unsubscribe",
 		"params": map[string]any{
-			"name":      "dot.message",
-			"arguments": map[string]any{"channel": "code", "target_subagent": "reviewer"},
+			"name":      "host.message",
+			"arguments": map[string]any{"channel": "code", "target": "reviewer"},
 			"delivery":  map[string]any{"mode": "webhook", "url": webhookSrv.URL + "/code"},
 		},
 	})
 	if strings.Contains(string(ownerUnsub), `"error"`) {
 		t.Fatalf("owner unsubscribe failed: %s", string(ownerUnsub))
 	}
-	subsRes, _ = ProbeMCP(ctx, d.Config().MCPSocket, "", "dot_subscriptions", map[string]any{})
+	subsRes, _ = ProbeMCP(ctx, d.Config().MCPSocket, "", "message_subscriptions", map[string]any{})
 	_ = json.Unmarshal(subsRes.Structured, &subsOut)
 	if len(subsOut.Subscriptions) != 1 {
 		t.Fatalf("expected 1 subscription after owner unsubscribe, got %d", len(subsOut.Subscriptions))
 	}
 
-	// Signed App deletes the remaining subscription via runtime.command dot_subscription_delete.
+	// Signed App deletes the remaining subscription via runtime.command message_subscription_delete.
 	if err := appClient.Call(ctx, hostipc.MethodRuntimeCommand, runtimeCommandInput{
-		Command: "dot_subscription_delete",
+		Command: "message_subscription_delete",
 		Args:    json.RawMessage(`{"subscription_id":"` + subsOut.Subscriptions[0].ID + `"}`),
 	}, &cmdOut); err != nil || !cmdOut.OK {
-		t.Fatalf("runtime.command dot_subscription_delete: err=%v out=%+v", err, cmdOut)
+		t.Fatalf("runtime.command message_subscription_delete: err=%v out=%+v", err, cmdOut)
 	}
-	subsRes, _ = ProbeMCP(ctx, d.Config().MCPSocket, "", "dot_subscriptions", map[string]any{})
+	subsRes, _ = ProbeMCP(ctx, d.Config().MCPSocket, "", "message_subscriptions", map[string]any{})
 	_ = json.Unmarshal(subsRes.Structured, &subsOut)
 	if len(subsOut.Subscriptions) != 0 {
 		t.Fatalf("expected 0 subscriptions after operator delete, got %d", len(subsOut.Subscriptions))
@@ -757,7 +757,7 @@ func TestMCPEventsCapabilitiesDiscoveryAndEndToEndDotFlow(t *testing.T) {
 	// Verify MCP SDK ClientSession still works seamlessly with capabilities.events injected!
 	session := connectTestMCP(t, ctx, d.Config().MCPSocket, token)
 	if _, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "dot_message_get",
+		Name:      "message_get",
 		Arguments: map[string]any{"task_id": "task_e2e_1"},
 	}); err != nil {
 		t.Fatalf("MCP SDK ClientSession CallTool failed: %v", err)

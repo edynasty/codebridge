@@ -58,8 +58,8 @@ final class RuntimeDotMessagesTests: XCTestCase {
               "id": "sub_01",
               "caller_class": "remote_ai",
               "principal_id": "tunnel:owner",
-              "event_name": "dot.message",
-              "arguments": {"channel": "code", "target_subagent": "reviewer"},
+              "event_name": "host.message",
+              "arguments": {"channel": "code", "target": "reviewer"},
               "callback_url": "https://chatgpt.com/backend-api/mcp/events/hook",
               "expires_at": "2026-12-16T02:00:00Z",
               "expired": false,
@@ -76,7 +76,7 @@ final class RuntimeDotMessagesTests: XCTestCase {
         let sub = decoded.subscriptions[0]
         XCTAssertEqual(sub.id, "sub_01")
         XCTAssertEqual(sub.channelFilter, "code")
-        XCTAssertEqual(sub.targetSubagentFilter, "reviewer")
+        XCTAssertEqual(sub.targetFilter, "reviewer")
         XCTAssertEqual(sub.callbackHost, "chatgpt.com")
         XCTAssertEqual(sub.last_delivery_status, 202)
         XCTAssertEqual(sub.delivery_count, 3)
@@ -108,8 +108,8 @@ final class RuntimeDotMessagesTests: XCTestCase {
         let note = JSONRPCNotification(
             method: HostIPCNotificationMethod.notifyPost,
             params: .object([
-                "kind": .string(HostIPCNotificationKind.dotMessageReceived),
-                "title": .string("Dot (reviewer) · completed"),
+                "kind": .string(HostIPCNotificationKind.hostMessageReceived),
+                "title": .string("Message (reviewer) · completed"),
                 "body": .string("All checks green"),
                 "message_id": .string("msg_in_10"),
                 "seq": .int(10),

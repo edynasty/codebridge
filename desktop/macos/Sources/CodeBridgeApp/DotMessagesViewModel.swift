@@ -44,7 +44,7 @@ final class DotMessagesViewModel: ObservableObject {
     // MARK: - Composer Draft
     @Published var draftText: String = ""
     @Published var draftChannel: String = "default"
-    @Published var draftSubagent: String = ""
+    @Published var draftTarget: String = ""
     @Published var draftTaskID: String = ""
 
     private let fetchMessages: FetchMessages
@@ -111,16 +111,16 @@ final class DotMessagesViewModel: ObservableObject {
         return ordered
     }
 
-    var availableSubagents: [String] {
+    var availableTargets: [String] {
         var ordered: [String] = []
         var seen: Set<String> = []
         for sub in activeSubscriptions {
-            if let target = sub.targetSubagentFilter, seen.insert(target).inserted {
+            if let target = sub.targetFilter, seen.insert(target).inserted {
                 ordered.append(target)
             }
         }
         for msg in messages {
-            let target = msg.target_subagent.trimmingCharacters(in: .whitespacesAndNewlines)
+            let target = msg.target.trimmingCharacters(in: .whitespacesAndNewlines)
             if !target.isEmpty, seen.insert(target).inserted {
                 ordered.append(target)
             }
@@ -223,14 +223,14 @@ final class DotMessagesViewModel: ObservableObject {
         let channel = draftChannel.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedChannel = channel.isEmpty ? "default" : channel
         let taskID = draftTaskID.trimmingCharacters(in: .whitespacesAndNewlines)
-        let target = draftSubagent.trimmingCharacters(in: .whitespacesAndNewlines)
+        let target = draftTarget.trimmingCharacters(in: .whitespacesAndNewlines)
         let idempotencyKey = "app_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16))"
 
         let request = DotSendRequest(
             text: trimmedText,
             channel: resolvedChannel,
             taskID: taskID,
-            targetSubagent: target,
+            target: target,
             sender: "codebridge_app",
             idempotencyKey: idempotencyKey
         )
@@ -303,8 +303,8 @@ final class DotMessagesViewModel: ObservableObject {
         if !message.task_id.isEmpty {
             draftTaskID = message.task_id
         }
-        if !message.target_subagent.isEmpty {
-            draftSubagent = message.target_subagent
+        if !message.target.isEmpty {
+            draftTarget = message.target
         }
     }
 
@@ -342,7 +342,7 @@ final class DotMessagesViewModel: ObservableObject {
                 kind: .localOnly,
                 message: L10n.format(
                     "dot.send.no_subs",
-                    fallback: "Saved locally (task %@), but no active Dot subscription matched. Ask ChatGPT Dot to subscribe to dot.message first.",
+                    fallback: "Saved locally (task %@), but no active webhook subscription matched. Ask ChatGPT or Dot to subscribe to host.message first.",
                     out.task_id
                 ),
                 taskID: out.task_id
@@ -398,10 +398,10 @@ final class DotMessagesViewModel: ObservableObject {
             return L10n.text("dot.sender.local_mcp", fallback: "Local Agent (MCP)")
         case "cli":
             return L10n.text("dot.sender.cli", fallback: "CodeBridge CLI")
-        case "":
+        case "remote", "":
             return message.isOutbound
                 ? L10n.text("dot.sender.app", fallback: "CodeBridge")
-                : "Dot"
+                : L10n.text("dot.sender.remote", fallback: "ChatGPT / Remote")
         default:
             return raw
         }

@@ -534,7 +534,7 @@ func summarizeToolTarget(toolName string, args map[string]any) string {
 		return firstNonEmpty(str("provider")+" "+compactOneLine(str("task"), 100), str("project_id"))
 	case "agent_status", "agent_result", "agent_cancel":
 		return str("run_id")
-	case "dot_reply":
+	case "message_post":
 		ch := firstNonEmpty(str("channel"), "default")
 		st := firstNonEmpty(str("status"), "completed")
 		label := fmt.Sprintf("[%s:%s]", ch, st)
@@ -545,21 +545,21 @@ func summarizeToolTarget(toolName string, args map[string]any) string {
 			return label + " " + sum
 		}
 		return label
-	case "dot_send":
+	case "message_dispatch":
 		ch := firstNonEmpty(str("channel"), "default")
 		label := "[" + ch + "]"
-		if sub := str("target_subagent"); sub != "" {
-			label += " @" + sub
+		if tgt := str("target"); tgt != "" {
+			label += " @" + tgt
 		}
 		if txt := compactOneLine(str("text"), 120); txt != "" {
 			return label + " " + txt
 		}
 		return label
-	case "dot_message_get":
+	case "message_get":
 		return firstNonEmpty(str("message_id"), str("task_id"), str("channel"))
-	case "dot_inbox", "dot_wait":
+	case "message_list", "message_wait":
 		return firstNonEmpty(str("task_id"), str("channel"), str("direction"))
-	case "dot_subscriptions":
+	case "message_subscriptions":
 		return "subscriptions"
 	}
 	for _, key := range []string{"path", "cwd", "url", "command", "project_id", "session_id", "run_id", "query", "pattern"} {

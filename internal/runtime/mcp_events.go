@@ -99,7 +99,7 @@ type DotMessage struct {
 	Direction      string         `json:"direction"`
 	Channel        string         `json:"channel"`
 	TaskID         string         `json:"task_id,omitempty"`
-	TargetSubagent string         `json:"target_subagent,omitempty"`
+	TargetSubagent string         `json:"target,omitempty"`
 	Sender         string         `json:"sender,omitempty"`
 	Status         string         `json:"status,omitempty"`
 	Summary        string         `json:"summary"`

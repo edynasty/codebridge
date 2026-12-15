@@ -2,7 +2,7 @@ import CodeBridgeIPC
 import Foundation
 import UserNotifications
 
-/// Lightweight background listener for inbound `dot.message.received` pushes
+/// Lightweight background listener for inbound `host.message.received` pushes
 /// over Host IPC. Keeps the menu bar badge fresh and posts native macOS
 /// notifications (when already authorized) even while the Records window is closed.
 final class DotMessageMonitor {
@@ -99,10 +99,10 @@ final class DotMessageMonitor {
             }
             let content = UNMutableNotificationContent()
             content.title = payload.title.isEmpty
-                ? L10n.text("dot.notification.title", fallback: "Dot Reply Received")
+                ? L10n.text("dot.notification.title", fallback: "New Message Received")
                 : payload.title
             content.body = payload.body.isEmpty
-                ? L10n.text("dot.notification.body", fallback: "Open CodeBridge Dot Messages to view details.")
+                ? L10n.text("dot.notification.body", fallback: "Open CodeBridge Messages to view details.")
                 : payload.body
             let requestID = payload.message_id.isEmpty ? "dot-\(UUID().uuidString)" : "dot-\(payload.message_id)"
             center.add(UNNotificationRequest(identifier: requestID, content: content, trigger: nil), withCompletionHandler: nil)

@@ -27,7 +27,7 @@ public enum HostIPCNotificationKind {
     public static let approval = "approval"
     public static let computer = "computer"
     public static let system = "system"
-    public static let dotMessageReceived = "dot.message.received"
+    public static let hostMessageReceived = "host.message.received"
 }
 
 /// Frozen approval scope values (approval.json#/$defs/scope).

@@ -317,18 +317,18 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 		if err = json.Unmarshal(in.Args, &args); err == nil {
 			out.Detail, err = store.ArchiveRuntimeSession(ctx, args.SessionID)
 		}
-	case "dot_send":
+	case "message_dispatch":
 		if d.mcpEvents == nil {
-			return nil, hostipc.NewError(hostipc.CodeUnsupported, "dot_events_unwired", "MCP Events / Dot messaging is not wired")
+			return nil, hostipc.NewError(hostipc.CodeUnsupported, "host_messages_unwired", "MCP Events / host messaging is not wired")
 		}
 		var args dotSendInput
 		if perr := hostipc.DecodeParams(in.Args, &args); perr != nil {
 			return nil, perr
 		}
 		out.Detail, err = d.mcpEvents.dispatchDotMessage(ctx, args, "codebridge_app")
-	case "dot_messages":
+	case "message_list":
 		if d.mcpEvents == nil {
-			return nil, hostipc.NewError(hostipc.CodeUnsupported, "dot_events_unwired", "MCP Events / Dot messaging is not wired")
+			return nil, hostipc.NewError(hostipc.CodeUnsupported, "host_messages_unwired", "MCP Events / host messaging is not wired")
 		}
 		var args runtime.DotMessageListArgs
 		if perr := hostipc.DecodeParams(in.Args, &args); perr != nil {
@@ -348,9 +348,9 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 			}
 			out.Detail = dotInboxOutput{Messages: msgs, LatestSeq: latest}
 		}
-	case "dot_subscriptions":
+	case "message_subscriptions":
 		if d.mcpEvents == nil {
-			return nil, hostipc.NewError(hostipc.CodeUnsupported, "dot_events_unwired", "MCP Events / Dot messaging is not wired")
+			return nil, hostipc.NewError(hostipc.CodeUnsupported, "host_messages_unwired", "MCP Events / host messaging is not wired")
 		}
 		var args dotSubscriptionsInput
 		if perr := hostipc.DecodeParams(in.Args, &args); perr != nil {
@@ -361,9 +361,9 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 		if err == nil {
 			out.Detail = dotSubscriptionsOutput{Subscriptions: views}
 		}
-	case "dot_subscription_delete":
+	case "message_subscription_delete":
 		if d.mcpEvents == nil {
-			return nil, hostipc.NewError(hostipc.CodeUnsupported, "dot_events_unwired", "MCP Events / Dot messaging is not wired")
+			return nil, hostipc.NewError(hostipc.CodeUnsupported, "host_messages_unwired", "MCP Events / host messaging is not wired")
 		}
 		var args struct {
 			SubscriptionID string `json:"subscription_id"`
@@ -373,7 +373,7 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 		}
 		subID := strings.TrimSpace(args.SubscriptionID)
 		if subID == "" {
-			return nil, hostipc.NewError(hostipc.CodeInvalidParams, "dot_subscription_id_required", "subscription_id is required")
+			return nil, hostipc.NewError(hostipc.CodeInvalidParams, "message_subscription_id_required", "subscription_id is required")
 		}
 		var deleted bool
 		deleted, err = d.mcpEvents.store.DeleteMCPEventSubscription(ctx, "", subID)
@@ -431,8 +431,8 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 		if strings.HasPrefix(in.Command, "trusted_execution_") {
 			return nil, trustedExecutionHostError(err)
 		}
-		if strings.HasPrefix(in.Command, "dot_") {
-			return nil, hostipc.NewError(hostipc.CodeInvalidParams, "dot_command_failed", err.Error())
+		if strings.HasPrefix(in.Command, "message_") {
+			return nil, hostipc.NewError(hostipc.CodeInvalidParams, "host_message_command_failed", err.Error())
 		}
 		return nil, hostipc.NewError(hostipc.CodeInvalidParams, "runtime_command_refused", "the typed runtime command could not be applied")
 	}

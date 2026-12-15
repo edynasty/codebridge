@@ -25,6 +25,7 @@ The V2 ChatGPT integration uses its existing App binding and secure outbound MCP
 - `codebridge-agent` — policy notice: local coding-agent delegation (`omp`, `opencode`, `codex`, `agent_*`) is temporarily disabled by default (`-enable-agent-tools` / `CODEBRIDGE_ENABLE_AGENT_TOOLS=1` opt-in).
 - `codebridge-browser` — managed browser sessions and authorized navigation/actions.
 - `codebridge-desktop` — display discovery, Computer sessions, and live preview with explicit authority checks.
+- `codebridge-messaging` — bidirectional messaging via MCP Events (`host.message`) and inbound host messaging tools (`message_post`, `message_get`).
 
 The V1-only `codebridge-ops`, `codebridge-write`, and `codebridge-subagent` workflows are intentionally not included in this V2 package; they remain in the separate V1 source directory.
 
