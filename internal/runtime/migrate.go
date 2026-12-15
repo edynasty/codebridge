@@ -16,6 +16,7 @@ import (
 	storev11 "github.com/edynasty/codebridge/schema/store/v11"
 	storev12 "github.com/edynasty/codebridge/schema/store/v12"
 	storev13 "github.com/edynasty/codebridge/schema/store/v13"
+	storev14 "github.com/edynasty/codebridge/schema/store/v14"
 	storev2 "github.com/edynasty/codebridge/schema/store/v2"
 	storev3 "github.com/edynasty/codebridge/schema/store/v3"
 	storev4 "github.com/edynasty/codebridge/schema/store/v4"
@@ -53,6 +54,7 @@ var migrations = []migration{
 	{version: 11, apply: schemaV11},
 	{version: 12, apply: schemaV12},
 	{version: 13, apply: schemaV13},
+	{version: 14, apply: schemaV14},
 }
 
 func schemaV1(tx *sql.Tx) error {
@@ -275,6 +277,13 @@ func schemaV13(tx *sql.Tx) error {
 		}
 	}
 	return nil
+}
+
+// schemaV14 adds durable MCP Events webhook subscriptions and the bidirectional
+// Dot / subagent message ledger.
+func schemaV14(tx *sql.Tx) error {
+	_, err := tx.Exec(storev14.SQL)
+	return err
 }
 
 // schemaV5 adds the Phase 1.6 credential vault metadata on top of v4

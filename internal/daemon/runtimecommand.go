@@ -72,7 +72,7 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 	if perr := hostipc.DecodeParams(params, &in); perr != nil {
 		return nil, perr
 	}
-	if in.Command == "model_policy_status" || in.Command == "run_cancel" || in.Command == "browser_delegate_revoke" || in.Command == "browser_grants_status" || in.Command == "browser_grant_revoke" || strings.HasPrefix(in.Command, "trusted_execution_") || strings.HasPrefix(in.Command, "native_files_trust_") || strings.HasPrefix(in.Command, "native_shell_trust_") || strings.HasPrefix(in.Command, "native_computer_trust_") {
+	if in.Command == "model_policy_status" || in.Command == "run_cancel" || in.Command == "browser_delegate_revoke" || in.Command == "browser_grants_status" || in.Command == "browser_grant_revoke" || strings.HasPrefix(in.Command, "trusted_execution_") || strings.HasPrefix(in.Command, "native_files_trust_") || strings.HasPrefix(in.Command, "native_shell_trust_") || strings.HasPrefix(in.Command, "native_computer_trust_") || strings.HasPrefix(in.Command, "dot_") {
 		if c.Peer().UID != uint32(os.Getuid()) || d.cfg.NativeFilesOnly {
 			return nil, hostipc.NewError(hostipc.CodeRoleForbidden, "delegate_operator_required", "delegation control requires the signed same-user operator of the unified daemon")
 		}
@@ -317,6 +317,69 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 		if err = json.Unmarshal(in.Args, &args); err == nil {
 			out.Detail, err = store.ArchiveRuntimeSession(ctx, args.SessionID)
 		}
+	case "dot_send":
+		if d.mcpEvents == nil {
+			return nil, hostipc.NewError(hostipc.CodeUnsupported, "dot_events_unwired", "MCP Events / Dot messaging is not wired")
+		}
+		var args dotSendInput
+		if perr := hostipc.DecodeParams(in.Args, &args); perr != nil {
+			return nil, perr
+		}
+		out.Detail, err = d.mcpEvents.dispatchDotMessage(ctx, args, "codebridge_app")
+	case "dot_messages":
+		if d.mcpEvents == nil {
+			return nil, hostipc.NewError(hostipc.CodeUnsupported, "dot_events_unwired", "MCP Events / Dot messaging is not wired")
+		}
+		var args runtime.DotMessageListArgs
+		if perr := hostipc.DecodeParams(in.Args, &args); perr != nil {
+			return nil, perr
+		}
+		var msgs []runtime.DotMessage
+		msgs, err = d.mcpEvents.store.ListDotMessages(ctx, args)
+		if err == nil {
+			if msgs == nil {
+				msgs = []runtime.DotMessage{}
+			}
+			var latest int64
+			for _, msg := range msgs {
+				if msg.Seq > latest {
+					latest = msg.Seq
+				}
+			}
+			out.Detail = dotInboxOutput{Messages: msgs, LatestSeq: latest}
+		}
+	case "dot_subscriptions":
+		if d.mcpEvents == nil {
+			return nil, hostipc.NewError(hostipc.CodeUnsupported, "dot_events_unwired", "MCP Events / Dot messaging is not wired")
+		}
+		var args dotSubscriptionsInput
+		if perr := hostipc.DecodeParams(in.Args, &args); perr != nil {
+			return nil, perr
+		}
+		var views []runtime.MCPEventSubscriptionView
+		views, err = d.mcpEvents.listSubscriptions(ctx, args.IncludeExpired)
+		if err == nil {
+			out.Detail = dotSubscriptionsOutput{Subscriptions: views}
+		}
+	case "dot_subscription_delete":
+		if d.mcpEvents == nil {
+			return nil, hostipc.NewError(hostipc.CodeUnsupported, "dot_events_unwired", "MCP Events / Dot messaging is not wired")
+		}
+		var args struct {
+			SubscriptionID string `json:"subscription_id"`
+		}
+		if perr := hostipc.DecodeParams(in.Args, &args); perr != nil {
+			return nil, perr
+		}
+		subID := strings.TrimSpace(args.SubscriptionID)
+		if subID == "" {
+			return nil, hostipc.NewError(hostipc.CodeInvalidParams, "dot_subscription_id_required", "subscription_id is required")
+		}
+		var deleted bool
+		deleted, err = d.mcpEvents.store.DeleteMCPEventSubscription(ctx, "", subID)
+		if err == nil {
+			out.Detail = map[string]any{"subscription_id": subID, "deleted": deleted}
+		}
 	case "import_v1":
 		var args v1ImportInput
 		if err = json.Unmarshal(in.Args, &args); err == nil {
@@ -367,6 +430,9 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 		}
 		if strings.HasPrefix(in.Command, "trusted_execution_") {
 			return nil, trustedExecutionHostError(err)
+		}
+		if strings.HasPrefix(in.Command, "dot_") {
+			return nil, hostipc.NewError(hostipc.CodeInvalidParams, "dot_command_failed", err.Error())
 		}
 		return nil, hostipc.NewError(hostipc.CodeInvalidParams, "runtime_command_refused", "the typed runtime command could not be applied")
 	}

@@ -54,6 +54,8 @@ func main() {
 		os.Exit(runMCPStdio(args))
 	case "files":
 		os.Exit(runFileAccess(args))
+	case "dot":
+		os.Exit(runDot(args))
 	case "agent-mcp-shim":
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -87,6 +89,7 @@ Usage:
   codebridged ctl call -method M [flags]  ask a RUNNING daemon any Host IPC method (debugging)
   codebridged tunnel doctor [flags]       print the resolved tunnel-client configuration (no secrets)
   codebridged files status|grant|revoke    local native-file authority; grant requires explicit confirmation
+  codebridged dot send|inbox|wait|subs    send messages to ChatGPT Dot via MCP Events and read/wait for callbacks
   codebridged agent-mcp-shim              internal run-scoped browser MCP stdio bridge
   codebridged version
 

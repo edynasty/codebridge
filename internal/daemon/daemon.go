@@ -89,6 +89,9 @@ type Daemon struct {
 	// approvals owns the approval lifecycle: durable requests, in-memory
 	// tokens and grant consumption.
 	approvals *approvalService
+	// mcpEvents owns MCP Events (events/list|subscribe|unsubscribe), Standard
+	// Webhooks delivery, and the bidirectional Dot message ledger/waiters.
+	mcpEvents *mcpEventsManager
 	// secrets is the platform secret backend (design §7). Production builds
 	// the macOS Keychain backend lazily from the store install id; tests
 	// override via cfg.Secrets. Guarded by secretsMu.
@@ -198,6 +201,12 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 	d.tunnelSource = tunnelSource
 	d.approvals = newApprovalService(approvalStore(cfg.Store), log)
 	d.approvals.notify = d.broadcastApprovalNotify
+	if !cfg.NativeFilesOnly {
+		if evStore, ok := cfg.Store.(mcpEventsStore); ok && evStore != nil {
+			d.mcpEvents = newMCPEventsManager(evStore, log, cfg.Tunnel.ExtraArgs, d.nativeFilePrincipal, d.redactor.redact)
+			d.mcpEvents.notify = d.broadcastDotMessageNotify
+		}
+	}
 	// DAEMON_COMPUTER_TCC_MUST_BE_NONE: passive startup check. If the daemon
 	// holds any Computer privilege (user-granted), it must fail closed and
 	// report degraded security; this is recorded, never auto-reset.

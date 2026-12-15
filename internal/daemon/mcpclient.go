@@ -67,6 +67,11 @@ func ProbeMCP(ctx context.Context, socketPath, token, tool string, args map[stri
 		auth = "Bearer " + token
 	}
 	httpClient := dialUnixClient(socketPath, auth)
+	if dl, ok := ctx.Deadline(); ok {
+		if rem := time.Until(dl) + 5*time.Second; rem > httpClient.Timeout {
+			httpClient.Timeout = rem
+		}
+	}
 	client := mcp.NewClient(&mcp.Implementation{Name: "codebridged-probe", Version: Version}, nil)
 	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
 		Endpoint:   "http://localhost/mcp",
@@ -110,6 +115,11 @@ func ListMCPTools(ctx context.Context, socketPath, token string) ([]string, erro
 		auth = "Bearer " + token
 	}
 	httpClient := dialUnixClient(socketPath, auth)
+	if dl, ok := ctx.Deadline(); ok {
+		if rem := time.Until(dl) + 5*time.Second; rem > httpClient.Timeout {
+			httpClient.Timeout = rem
+		}
+	}
 	client := mcp.NewClient(&mcp.Implementation{Name: "codebridged-probe", Version: Version}, nil)
 	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
 		Endpoint:   "http://localhost/mcp",

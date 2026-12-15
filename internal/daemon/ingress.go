@@ -50,11 +50,11 @@ func writeTokenFile(path, token string) error {
 // ingressHandler serves only /mcp through the Streamable HTTP transport. The
 // daemon has no OAuth authorization server or protected-resource metadata.
 func (d *Daemon) ingressHandler() http.Handler {
-	mcpHandler := mcp.NewStreamableHTTPHandler(d.serverForRequest, &mcp.StreamableHTTPOptions{
+	mcpHandler := d.handleMCPEventsIngress(mcp.NewStreamableHTTPHandler(d.serverForRequest, &mcp.StreamableHTTPOptions{
 		Stateless:           true,
 		Logger:              d.log,
 		MaxRequestBodyBytes: 4 << 20,
-	})
+	}))
 	return d.ingressAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/mcp" {
 			// Tunnel OAuth discovery probes must see absent metadata (404), not

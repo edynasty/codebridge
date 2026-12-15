@@ -165,7 +165,15 @@ testing, qualifying, or running an agent/runtime binary,
 launcher, or container (such as omp/opencode/codex in
 Docker or a test harness) as the subject under test,
 executing that user-requested command via bash/shell_wait
-is allowed.`
+is allowed.
+
+Dot messaging and MCP Events:
+- When a Dot or subagent finishes a task or needs to report
+  status back to CodeBridge on the Mac, call dot_reply with
+  task_id, channel, status, summary, optional payload, and
+  a stable idempotency_key.
+- When a delivered dot.message event has truncated=true,
+  call dot_message_get(message_id) to read the full record.`
 
 func (d *Daemon) newMCPServer(class CallerClass, widgetSpike bool) *mcp.Server {
 	var opts *mcp.ServerOptions
@@ -204,6 +212,7 @@ func (d *Daemon) newMCPServer(class CallerClass, widgetSpike bool) *mcp.Server {
 	d.registerNativeFileTools(s, class)
 	d.registerNativeShellTool(s, class)
 	d.registerFastTools(s, class)
+	d.registerDotTools(s, class)
 	// UI-only approval tools (approval_decide, approvals_pending): remote_ai
 	// only, because they are driven by the approval widget on the remote path.
 	// A local_mcp connection never sees or drives the approval surface.
