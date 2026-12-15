@@ -526,3 +526,15 @@
 "dot.delivery.ok" = "Delivered %d/%d";
 "dot.delivery.failed" = "Failed %d/%d";
 "dot.delivery.failed_detail" = "Failed %d/%d · %@";
+"dot.sidebar.all_messages" = "All Messages";
+"dot.channel.new_help" = "Create Channel";
+"dot.channel.new_placeholder" = "Channel name…";
+"dot.channel.create_confirm" = "Create Channel";
+"dot.channel.invalid_name" = "Enter a valid channel name (max 64 chars)";
+"dot.channel.dedicated_sub_help" = "Dedicated webhook subscription active for this channel";
+"dot.channel.remove" = "Remove Channel";
+"dot.channel.copy_name" = "Copy #%@";
+"dot.channel.new_menu" = "New Channel…";
+"dot.empty.channel_title" = "No messages in #%@ yet";
+"dot.empty.channel_ready_hint" = "Messages sent below default to #%@. Active subscriptions matching this channel will receive them immediately.";
+"dot.empty.channel_setup_hint" = "Messages sent below will be tagged #%@. Ask ChatGPT or Dot to subscribe to host.message with channel \"%@\" (or all channels) to receive them automatically.";

@@ -188,4 +188,138 @@ final class DotMessagesViewModelTests: XCTestCase {
         XCTAssertTrue(allItems.contains(where: { $0.action == #selector(NSText.selectAll(_:)) && $0.keyEquivalent == "a" }))
         XCTAssertTrue(allItems.contains(where: { $0.action == Selector(("undo:")) && $0.keyEquivalent == "z" }))
     }
+
+    func testChannelNormalizationAndPersistenceLifecycle() throws {
+        let suiteName = "test.codebridge.channels.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        XCTAssertEqual(DotMessagesViewModel.normalizeChannelName("  ##My Repo  "), "My-Repo")
+        XCTAssertEqual(DotMessagesViewModel.normalizeChannelName("前端-验收"), "前端-验收")
+        XCTAssertNil(DotMessagesViewModel.normalizeChannelName("   "))
+        XCTAssertNil(DotMessagesViewModel.normalizeChannelName("###"))
+        XCTAssertNil(DotMessagesViewModel.normalizeChannelName("bad\u{0007}name"))
+        XCTAssertNil(DotMessagesViewModel.normalizeChannelName(String(repeating: "a", count: 65)))
+
+        let vm = DotMessagesViewModel(
+            fetchMessages: { _, _, _, _, _ in DotMessagesResponse() },
+            fetchSubscriptions: { _ in DotSubscriptionsResponse() },
+            sendMessage: { _ in DotSendResult(message_id: "unused") },
+            deleteSubscription: { id in DotSubscriptionDeleteResult(subscription_id: id, deleted: true) },
+            worker: DispatchQueue(label: "test.dot.vm.channels.1"),
+            userDefaults: defaults
+        )
+
+        XCTAssertFalse(vm.canDeleteChannel("default"))
+        let created = vm.createChannel(" #frontend review ")
+        XCTAssertEqual(created, "frontend-review")
+        XCTAssertEqual(vm.availableChannels, ["default", "frontend-review"])
+        XCTAssertEqual(vm.selectedChannelFilter, "frontend-review")
+        XCTAssertEqual(vm.draftChannel, "frontend-review")
+        XCTAssertTrue(vm.canDeleteChannel("frontend-review"))
+
+        // Persists across ViewModel instances using same UserDefaults
+        let vmReloaded = DotMessagesViewModel(
+            fetchMessages: { _, _, _, _, _ in DotMessagesResponse() },
+            fetchSubscriptions: { _ in DotSubscriptionsResponse() },
+            sendMessage: { _ in DotSendResult(message_id: "unused") },
+            deleteSubscription: { id in DotSubscriptionDeleteResult(subscription_id: id, deleted: true) },
+            worker: DispatchQueue(label: "test.dot.vm.channels.2"),
+            userDefaults: defaults
+        )
+        XCTAssertEqual(vmReloaded.availableChannels, ["default", "frontend-review"])
+
+        // Deleting currently selected channel resets filter & draft back to all/default
+        vm.deleteChannel("frontend-review")
+        XCTAssertEqual(vm.availableChannels, ["default"])
+        XCTAssertEqual(vm.selectedChannelFilter, "")
+        XCTAssertEqual(vm.draftChannel, "default")
+    }
+
+    func testPerChannelUnreadAndHiddenChannelReappearanceOnInbound() throws {
+        let suiteName = "test.codebridge.unread.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let m1 = DotMessageRecord(
+            seq: 1, message_id: "m1", direction: "inbound", channel: "ops",
+            task_id: "t1", sender: "remote", status: "completed", summary: "Alert"
+        )
+        let exp = expectation(description: "loaded")
+        var didFulfillInitialLoad = false
+        let vm = DotMessagesViewModel(
+            fetchMessages: { _, _, _, _, _ in DotMessagesResponse(messages: [m1], latest_seq: 1) },
+            fetchSubscriptions: { _ in
+                if !didFulfillInitialLoad {
+                    didFulfillInitialLoad = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { exp.fulfill() }
+                }
+                return DotSubscriptionsResponse()
+            },
+            sendMessage: { _ in DotSendResult(message_id: "unused") },
+            deleteSubscription: { id in DotSubscriptionDeleteResult(subscription_id: id, deleted: true) },
+            worker: DispatchQueue(label: "test.dot.vm.unread"),
+            userDefaults: defaults
+        )
+        vm.refresh()
+        wait(for: [exp], timeout: 3.0)
+
+        XCTAssertEqual(vm.availableChannels, ["default", "ops"])
+        XCTAssertEqual(vm.messageCount(for: "ops"), 1)
+
+        // Removing a historical channel hides it from the sidebar list while preserving messages
+        vm.deleteChannel("ops")
+        XCTAssertEqual(vm.availableChannels, ["default"])
+        XCTAssertEqual(vm.messages.count, 1)
+
+        // Viewing #default while an inbound notification arrives on #ops unhides #ops and tracks per-channel unread
+        vm.setPaneVisible(true)
+        vm.selectChannel("default")
+        let payloadData = Data(#"{"seq":2,"message_id":"m2","channel":"ops","task_id":"t2"}"#.utf8)
+        let payload = try JSONDecoder().decode(DotMessageNotifyPayload.self, from: payloadData)
+        vm.handleIncomingNotification(payload)
+
+        XCTAssertEqual(vm.availableChannels, ["default", "ops"])
+        XCTAssertEqual(vm.unreadCount(for: "ops"), 1)
+        XCTAssertEqual(vm.unreadCount(for: "default"), 0)
+        XCTAssertEqual(vm.unreadInboundCount, 1)
+
+        // Selecting #ops clears its unread badge and syncs draftChannel
+        vm.selectChannel("ops")
+        XCTAssertEqual(vm.unreadCount(for: "ops"), 0)
+        XCTAssertEqual(vm.unreadInboundCount, 0)
+        XCTAssertEqual(vm.draftChannel, "ops")
+    }
+
+    func testRecordsViewModelCreateAndSelectMessageChannel() throws {
+        let suiteName = "test.codebridge.records.channel.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let dotVM = DotMessagesViewModel(
+            fetchMessages: { _, _, _, _, _ in DotMessagesResponse() },
+            fetchSubscriptions: { _ in DotSubscriptionsResponse() },
+            sendMessage: { _ in DotSendResult(message_id: "unused") },
+            deleteSubscription: { id in DotSubscriptionDeleteResult(subscription_id: id, deleted: true) },
+            worker: DispatchQueue(label: "test.dot.vm.records.ch"),
+            userDefaults: defaults
+        )
+        let recordsVM = RecordsViewModel(
+            fetchToolCalls: { _, _ in throw RuntimeReadError.failed("unused") },
+            fetchToolCallDetail: { _ in throw RuntimeReadError.failed("unused") },
+            fetchRuns: { _, _ in throw RuntimeReadError.failed("unused") },
+            fetchRunInspect: { _, _ in throw RuntimeReadError.failed("unused") },
+            dotViewModel: dotVM,
+            worker: DispatchQueue(label: "test.records.vm.ch")
+        )
+
+        XCTAssertEqual(recordsVM.createMessageChannel("ci-alerts"), "ci-alerts")
+        XCTAssertEqual(recordsVM.sidebarSelection, .dotMessages)
+        XCTAssertEqual(recordsVM.dotViewModel.selectedChannelFilter, "ci-alerts")
+        XCTAssertEqual(recordsVM.dotViewModel.draftChannel, "ci-alerts")
+
+        recordsVM.selectMessageChannel("")
+        XCTAssertEqual(recordsVM.sidebarSelection, .dotMessages)
+        XCTAssertEqual(recordsVM.dotViewModel.selectedChannelFilter, "")
+    }
 }

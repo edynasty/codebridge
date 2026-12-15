@@ -526,3 +526,15 @@
 "dot.delivery.ok" = "已送达 %d/%d";
 "dot.delivery.failed" = "推送失败 %d/%d";
 "dot.delivery.failed_detail" = "推送失败 %d/%d · %@";
+"dot.sidebar.all_messages" = "全部消息";
+"dot.channel.new_help" = "新建频道";
+"dot.channel.new_placeholder" = "输入频道名，回车创建";
+"dot.channel.create_confirm" = "创建频道";
+"dot.channel.invalid_name" = "请输入有效频道名（最多 64 字符）";
+"dot.channel.dedicated_sub_help" = "此频道有独立活跃订阅";
+"dot.channel.remove" = "移除频道";
+"dot.channel.copy_name" = "复制 #%@";
+"dot.channel.new_menu" = "新建频道…";
+"dot.empty.channel_title" = "频道 #%@ 暂无消息";
+"dot.empty.channel_ready_hint" = "下方发送的消息默认归属 #%@，匹配该频道的活跃订阅会实时收到推送。";
+"dot.empty.channel_setup_hint" = "下方发送的消息将归属 #%@。可让 ChatGPT 或 Dot 订阅 channel 为 \"%@\"（或全部频道）的 host.message 事件以自动接收。";

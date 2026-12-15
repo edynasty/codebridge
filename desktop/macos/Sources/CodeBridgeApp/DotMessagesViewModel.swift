@@ -31,7 +31,9 @@ final class DotMessagesViewModel: ObservableObject {
     @Published private(set) var deletingSubscriptionIDs: Set<String> = []
     @Published private(set) var loadError: String?
     @Published var sendNotice: DotSendNotice?
-    @Published private(set) var unreadInboundCount: Int = 0
+    @Published private(set) var unreadByChannel: [String: Int] = [:]
+    @Published private(set) var customChannels: [String] = []
+    @Published private(set) var hiddenChannels: Set<String> = []
 
     // MARK: - Filters & UI State
     @Published var selectedDirectionFilter: String = "" // "", "outbound", "inbound"
@@ -52,6 +54,9 @@ final class DotMessagesViewModel: ObservableObject {
     private let sendMessage: SendMessage
     private let deleteSubscription: DeleteSubscription
     private let worker: DispatchQueue
+    private let userDefaults: UserDefaults
+    private let customChannelsKey: String
+    private let hiddenChannelsKey: String
 
     private var refreshGeneration = UUID()
     private var isPaneVisible = false
@@ -61,7 +66,10 @@ final class DotMessagesViewModel: ObservableObject {
         fetchSubscriptions: FetchSubscriptions? = nil,
         sendMessage: SendMessage? = nil,
         deleteSubscription: DeleteSubscription? = nil,
-        worker: DispatchQueue = DispatchQueue(label: "com.codebridge.dot.ui", qos: .userInitiated)
+        worker: DispatchQueue = DispatchQueue(label: "com.codebridge.dot.ui", qos: .userInitiated),
+        userDefaults: UserDefaults = .standard,
+        customChannelsKey: String = "codebridge.messaging.custom_channels.v1",
+        hiddenChannelsKey: String = "codebridge.messaging.hidden_channels.v1"
     ) {
         self.fetchMessages = fetchMessages ?? { direction, channel, taskID, afterSeq, limit in
             try RuntimeReadClient().dotMessages(
@@ -82,9 +90,18 @@ final class DotMessagesViewModel: ObservableObject {
             try RuntimeReadClient().dotDeleteSubscription(id: id)
         }
         self.worker = worker
+        self.userDefaults = userDefaults
+        self.customChannelsKey = customChannelsKey
+        self.hiddenChannelsKey = hiddenChannelsKey
+        self.customChannels = Self.loadPersistedChannels(from: userDefaults, key: customChannelsKey)
+        self.hiddenChannels = Set(Self.loadPersistedChannels(from: userDefaults, key: hiddenChannelsKey))
     }
 
     // MARK: - Derived Properties
+
+    var unreadInboundCount: Int {
+        unreadByChannel.values.reduce(0, +)
+    }
 
     var activeSubscriptions: [DotSubscriptionRecord] {
         subscriptions.filter { !$0.expired }
@@ -97,14 +114,23 @@ final class DotMessagesViewModel: ObservableObject {
     var availableChannels: [String] {
         var ordered: [String] = ["default"]
         var seen: Set<String> = ["default"]
+        for ch in customChannels {
+            if seen.insert(ch).inserted {
+                ordered.append(ch)
+            }
+        }
         for sub in activeSubscriptions {
-            if let ch = sub.channelFilter, seen.insert(ch).inserted {
+            if let raw = sub.channelFilter,
+               let ch = Self.normalizeChannelName(raw),
+               seen.insert(ch).inserted {
                 ordered.append(ch)
             }
         }
         for msg in messages {
-            let ch = msg.channel.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !ch.isEmpty, seen.insert(ch).inserted {
+            let raw = msg.channel.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let ch = Self.normalizeChannelName(raw) else { continue }
+            if hiddenChannels.contains(ch) { continue }
+            if seen.insert(ch).inserted {
                 ordered.append(ch)
             }
         }
@@ -133,7 +159,9 @@ final class DotMessagesViewModel: ObservableObject {
             if !selectedDirectionFilter.isEmpty && msg.direction != selectedDirectionFilter {
                 return false
             }
-            if !selectedChannelFilter.isEmpty && msg.channel != selectedChannelFilter {
+            let ch = msg.channel.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedChannel = ch.isEmpty ? "default" : ch
+            if !selectedChannelFilter.isEmpty && resolvedChannel != selectedChannelFilter {
                 return false
             }
             if !selectedTaskFilter.isEmpty && msg.task_id != selectedTaskFilter {
@@ -147,8 +175,144 @@ final class DotMessagesViewModel: ObservableObject {
         !selectedDirectionFilter.isEmpty || !selectedChannelFilter.isEmpty || !selectedTaskFilter.isEmpty
     }
 
+    var hasActiveSecondaryFilters: Bool {
+        !selectedDirectionFilter.isEmpty || !selectedTaskFilter.isEmpty
+    }
+
     var canSend: Bool {
         !sending && !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    // MARK: - Channel Management
+
+    static func normalizeChannelName(_ raw: String) -> String? {
+        var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while cleaned.hasPrefix("#") {
+            cleaned.removeFirst()
+        }
+        cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return nil }
+        if cleaned.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) {
+            return nil
+        }
+        let parts = cleaned.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
+        cleaned = parts.joined(separator: "-")
+        guard !cleaned.isEmpty, cleaned.count <= 64 else { return nil }
+        return cleaned
+    }
+
+    private static func loadPersistedChannels(from defaults: UserDefaults, key: String) -> [String] {
+        guard let stored = defaults.stringArray(forKey: key) else { return [] }
+        var ordered: [String] = []
+        var seen: Set<String> = ["default"]
+        for raw in stored {
+            if let name = normalizeChannelName(raw), seen.insert(name).inserted {
+                ordered.append(name)
+            }
+        }
+        return ordered
+    }
+
+    private func persistChannels() {
+        userDefaults.set(customChannels, forKey: customChannelsKey)
+        userDefaults.set(Array(hiddenChannels).sorted(), forKey: hiddenChannelsKey)
+    }
+
+    @discardableResult
+    func createChannel(_ raw: String) -> String? {
+        guard let name = Self.normalizeChannelName(raw) else { return nil }
+        var changed = false
+        if hiddenChannels.remove(name) != nil {
+            changed = true
+        }
+        if name != "default" && !customChannels.contains(name) {
+            customChannels.append(name)
+            changed = true
+        }
+        if changed {
+            persistChannels()
+        }
+        selectChannel(name)
+        return name
+    }
+
+    func canDeleteChannel(_ channel: String) -> Bool {
+        guard let name = Self.normalizeChannelName(channel), name != "default" else { return false }
+        return !hasDedicatedSubscription(for: name)
+    }
+
+    func deleteChannel(_ channel: String) {
+        guard let name = Self.normalizeChannelName(channel), canDeleteChannel(name) else { return }
+        customChannels.removeAll { $0 == name }
+        if messageCount(for: name) > 0 {
+            hiddenChannels.insert(name)
+        } else {
+            hiddenChannels.remove(name)
+        }
+        persistChannels()
+        unreadByChannel[name] = nil
+
+        if selectedChannelFilter == name {
+            selectedChannelFilter = ""
+            selectedTaskFilter = ""
+            draftChannel = "default"
+        } else if draftChannel == name {
+            draftChannel = selectedChannelFilter.isEmpty ? "default" : selectedChannelFilter
+        }
+    }
+
+    func selectChannel(_ channel: String) {
+        let trimmed = channel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolved: String
+        if trimmed.isEmpty {
+            resolved = ""
+        } else if let normalized = Self.normalizeChannelName(trimmed) {
+            resolved = normalized
+        } else {
+            resolved = ""
+        }
+
+        if selectedChannelFilter != resolved {
+            selectedTaskFilter = ""
+        }
+        selectedChannelFilter = resolved
+        if resolved.isEmpty {
+            unreadByChannel.removeAll()
+        } else {
+            draftChannel = resolved
+            unreadByChannel[resolved] = nil
+        }
+    }
+
+    func messageCount(for channel: String) -> Int {
+        messages.reduce(0) { count, msg in
+            let ch = msg.channel.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolved = ch.isEmpty ? "default" : ch
+            return count + (resolved == channel ? 1 : 0)
+        }
+    }
+
+    func unreadCount(for channel: String) -> Int {
+        unreadByChannel[channel] ?? 0
+    }
+
+    func hasDedicatedSubscription(for channel: String) -> Bool {
+        activeSubscriptions.contains { sub in
+            guard let filter = sub.channelFilter, let normalized = Self.normalizeChannelName(filter) else {
+                return false
+            }
+            return normalized == channel
+        }
+    }
+
+    func activeSubscriptionCount(for channel: String) -> Int {
+        activeSubscriptions.reduce(0) { count, sub in
+            guard let filter = sub.channelFilter else {
+                return count + 1
+            }
+            let normalized = Self.normalizeChannelName(filter) ?? filter
+            return count + (normalized == channel ? 1 : 0)
+        }
     }
 
     // MARK: - Lifecycle & Incoming Push
@@ -156,13 +320,21 @@ final class DotMessagesViewModel: ObservableObject {
     func setPaneVisible(_ visible: Bool) {
         isPaneVisible = visible
         if visible {
-            unreadInboundCount = 0
+            if selectedChannelFilter.isEmpty {
+                unreadByChannel.removeAll()
+            } else {
+                unreadByChannel[selectedChannelFilter] = nil
+            }
         }
     }
 
     func handleIncomingNotification(_ payload: DotMessageNotifyPayload) {
-        if !isPaneVisible {
-            unreadInboundCount += 1
+        let resolved = Self.normalizeChannelName(payload.channel) ?? "default"
+        if hiddenChannels.remove(resolved) != nil {
+            persistChannels()
+        }
+        if !isPaneVisible || (!selectedChannelFilter.isEmpty && selectedChannelFilter != resolved) {
+            unreadByChannel[resolved, default: 0] += 1
         }
         refresh(silent: true)
     }
@@ -220,8 +392,8 @@ final class DotMessagesViewModel: ObservableObject {
         let trimmedText = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedText.isEmpty, !sending else { return }
 
-        let channel = draftChannel.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedChannel = channel.isEmpty ? "default" : channel
+        let resolvedChannel = Self.normalizeChannelName(draftChannel) ?? "default"
+        draftChannel = resolvedChannel
         let taskID = draftTaskID.trimmingCharacters(in: .whitespacesAndNewlines)
         let target = draftTarget.trimmingCharacters(in: .whitespacesAndNewlines)
         let idempotencyKey = "app_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16))"
@@ -249,11 +421,14 @@ final class DotMessagesViewModel: ObservableObject {
                     self.draftText = ""
                     self.sendNotice = Self.notice(for: out)
                     // If user was filtering by a different direction/channel, ensure the sent message can be seen cleanly.
+                    if let sentChannel = Self.normalizeChannelName(out.channel), self.hiddenChannels.remove(sentChannel) != nil {
+                        self.persistChannels()
+                    }
                     if self.selectedDirectionFilter == "inbound" {
                         self.selectedDirectionFilter = ""
                     }
                     if !self.selectedChannelFilter.isEmpty && self.selectedChannelFilter != out.channel {
-                        self.selectedChannelFilter = ""
+                        self.selectedChannelFilter = out.channel
                     }
                     if !self.selectedTaskFilter.isEmpty && self.selectedTaskFilter != out.task_id {
                         self.selectedTaskFilter = ""
@@ -323,6 +498,11 @@ final class DotMessagesViewModel: ObservableObject {
     func resetFilters() {
         selectedDirectionFilter = ""
         selectedChannelFilter = ""
+        selectedTaskFilter = ""
+    }
+
+    func resetSecondaryFilters() {
+        selectedDirectionFilter = ""
         selectedTaskFilter = ""
     }
 

@@ -45,13 +45,27 @@ struct DotMessagesPane: View {
     // MARK: - Top Bar
 
     private var topBar: some View {
-        let activeCount = viewModel.activeSubscriptionCount
+        let selectedChannel = viewModel.selectedChannelFilter
+        let activeCount = selectedChannel.isEmpty
+            ? viewModel.activeSubscriptionCount
+            : viewModel.activeSubscriptionCount(for: selectedChannel)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 HStack(spacing: 8) {
-                    Text(L10n.text("dot.title", fallback: "Messages"))
-                        .font(.system(size: 14, weight: .semibold))
-                        .lineLimit(1)
+                    if selectedChannel.isEmpty {
+                        Text(L10n.text("dot.title", fallback: "Messages"))
+                            .font(.system(size: 14, weight: .semibold))
+                            .lineLimit(1)
+                    } else {
+                        HStack(spacing: 4) {
+                            Image(systemName: "number")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundColor(.accentColor)
+                            Text(selectedChannel)
+                                .font(.system(size: 14, weight: .semibold))
+                                .lineLimit(1)
+                        }
+                    }
 
                     // Live subscription status pill (toggles drawer)
                     Button {
@@ -106,12 +120,12 @@ struct DotMessagesPane: View {
                         L10n.text("dot.filter.all_channels", fallback: "All Channels"),
                         active: viewModel.selectedChannelFilter.isEmpty
                     ) {
-                        viewModel.selectedChannelFilter = ""
+                        viewModel.selectChannel("")
                     }
                     Divider()
                     ForEach(viewModel.availableChannels, id: \.self) { ch in
                         filterMenuItem("#\(ch)", active: viewModel.selectedChannelFilter == ch) {
-                            viewModel.selectedChannelFilter = ch
+                            viewModel.selectChannel(ch)
                         }
                     }
                 } label: {
@@ -276,37 +290,61 @@ struct DotMessagesPane: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 12) {
+        let selectedChannel = viewModel.selectedChannelFilter
+        let matchingSubs = selectedChannel.isEmpty
+            ? viewModel.activeSubscriptionCount
+            : viewModel.activeSubscriptionCount(for: selectedChannel)
+
+        return VStack(spacing: 12) {
             Spacer()
-            Image(systemName: viewModel.hasActiveFilters ? "line.3.horizontal.decrease.circle" : "paperplane")
-                .font(.system(size: 28, weight: .light))
-                .foregroundColor(.secondary.opacity(0.65))
+            Image(
+                systemName: viewModel.hasActiveSecondaryFilters
+                    ? "line.3.horizontal.decrease.circle"
+                    : (selectedChannel.isEmpty ? "paperplane" : "number.circle")
+            )
+            .font(.system(size: 28, weight: .light))
+            .foregroundColor(.secondary.opacity(0.65))
 
             Text(
-                viewModel.hasActiveFilters
+                viewModel.hasActiveSecondaryFilters
                     ? L10n.text("dot.empty.filtered", fallback: "No messages match the current filters")
-                    : L10n.text("dot.empty.title", fallback: "Bidirectional Host Messages")
+                    : (selectedChannel.isEmpty
+                        ? L10n.text("dot.empty.title", fallback: "Bidirectional Host Messages")
+                        : L10n.format("dot.empty.channel_title", fallback: "No messages in #%@ yet", selectedChannel))
             )
             .font(.system(size: 13.5, weight: .semibold))
             .foregroundColor(.primary.opacity(0.88))
 
-            if viewModel.hasActiveFilters {
+            if viewModel.hasActiveSecondaryFilters {
                 Button(L10n.text("records.filter.reset", fallback: "Reset")) {
-                    viewModel.resetFilters()
+                    viewModel.resetSecondaryFilters()
                 }
                 .controlSize(.small)
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(
-                        viewModel.activeSubscriptionCount > 0
-                            ? L10n.text(
-                                "dot.empty.ready_hint",
-                                fallback: "Webhook subscription is active. Send a message below — inbound updates from message_post (ChatGPT, Dot, or subagents) will appear here in real time."
-                            )
-                            : L10n.text(
-                                "dot.empty.setup_hint",
-                                fallback: "1. In ChatGPT Plugin settings, click Rescan so host.message events and message_post are discovered.\n2. Ask ChatGPT or Dot to subscribe to CodeBridge host.message events.\n3. Send messages below, or let any ChatGPT chat / Dot subagent post updates back via message_post."
-                            )
+                        selectedChannel.isEmpty
+                            ? (matchingSubs > 0
+                                ? L10n.text(
+                                    "dot.empty.ready_hint",
+                                    fallback: "Webhook subscription is active. Send a message below — inbound updates from message_post (ChatGPT, Dot, or subagents) will appear here in real time."
+                                )
+                                : L10n.text(
+                                    "dot.empty.setup_hint",
+                                    fallback: "1. In ChatGPT Plugin settings, click Rescan so host.message events and message_post are discovered.\n2. Ask ChatGPT or Dot to subscribe to CodeBridge host.message events.\n3. Send messages below, or let any ChatGPT chat / Dot subagent post updates back via message_post."
+                                ))
+                            : (matchingSubs > 0
+                                ? L10n.format(
+                                    "dot.empty.channel_ready_hint",
+                                    fallback: "Messages sent below default to #%@. Active subscriptions matching this channel will receive them immediately.",
+                                    selectedChannel
+                                )
+                                : L10n.format(
+                                    "dot.empty.channel_setup_hint",
+                                    fallback: "Messages sent below will be tagged #%@. Ask ChatGPT or Dot to subscribe to host.message with channel \"%@\" (or all channels) to receive them automatically.",
+                                    selectedChannel,
+                                    selectedChannel
+                                ))
                     )
                     .font(.system(size: 11.5))
                     .foregroundColor(.secondary)

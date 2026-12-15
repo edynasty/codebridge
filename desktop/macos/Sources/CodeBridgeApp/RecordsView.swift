@@ -37,7 +37,7 @@ private struct RecordsSidebarView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    dotMessagesSection
+                    MessagingSidebarSection(viewModel: viewModel)
                     sessionsSection
                     historicalRunsSection
                 }
@@ -96,67 +96,6 @@ private struct RecordsSidebarView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 11)
-    }
-
-    private var dotMessagesSection: some View {
-        let isSelected = viewModel.sidebarSelection == .dotMessages
-        let activeSubs = viewModel.dotViewModel.activeSubscriptionCount
-        let unread = viewModel.dotViewModel.unreadInboundCount
-        let totalMessages = viewModel.dotViewModel.messages.count
-
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(L10n.text("records.sidebar.dot", fallback: "Messaging"))
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundColor(.secondary)
-                Spacer()
-                Circle()
-                    .fill(activeSubs > 0 ? Color(red: 0.16, green: 0.72, blue: 0.44) : Color.secondary.opacity(0.35))
-                    .frame(width: 6, height: 6)
-            }
-            .padding(.horizontal, 8)
-            .padding(.bottom, 2)
-
-            sidebarRow(
-                selected: isSelected,
-                action: { viewModel.selectSidebar(.dotMessages) }
-            ) {
-                HStack(spacing: 8) {
-                    Image(systemName: "paperplane")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundColor(isSelected ? .accentColor : .secondary)
-                        .frame(width: 16)
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(L10n.text("dot.title", fallback: "Messages"))
-                                .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
-                                .lineLimit(1)
-                            Spacer(minLength: 4)
-                            if unread > 0 {
-                                Text("\(unread)")
-                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                                    .foregroundColor(.white)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
-                                    .background(Capsule().fill(Color.accentColor))
-                            } else if totalMessages > 0 {
-                                Text("\(totalMessages)")
-                                    .font(.system(size: 10.5, design: .monospaced))
-                                    .foregroundColor(.secondary)
-                            }
-                        }
-                        Text(
-                            activeSubs > 0
-                                ? L10n.format("dot.subs.active_short", fallback: "%d active subscription(s)", activeSubs)
-                                : L10n.text("dot.sidebar.subtitle", fallback: "Send & receive with ChatGPT / Dot")
-                        )
-                        .font(.system(size: 10))
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                    }
-                }
-            }
-        }
     }
 
     private var sessionsSection: some View {
@@ -394,6 +333,342 @@ private struct RecordsSidebarView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Left Sidebar Messaging & Channels
+
+private struct MessagingSidebarSection: View {
+    @ObservedObject var viewModel: RecordsViewModel
+    @State private var showingNewChannelInput = false
+    @State private var newChannelDraft = ""
+    @State private var newChannelError: String?
+    @FocusState private var newChannelFieldFocused: Bool
+
+    private var dotViewModel: DotMessagesViewModel {
+        viewModel.dotViewModel
+    }
+
+    var body: some View {
+        let activeSubs = dotViewModel.activeSubscriptionCount
+        let isAllMessagesSelected = viewModel.sidebarSelection == .dotMessages && dotViewModel.selectedChannelFilter.isEmpty
+        let totalUnread = dotViewModel.unreadInboundCount
+        let totalMessages = dotViewModel.messages.count
+
+        VStack(alignment: .leading, spacing: 4) {
+            // Section header with live subscription indicator + Create Channel button
+            HStack(spacing: 6) {
+                Text(L10n.text("records.sidebar.dot", fallback: "Messaging"))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundColor(.secondary)
+                Spacer(minLength: 4)
+                Circle()
+                    .fill(activeSubs > 0 ? Color(red: 0.16, green: 0.72, blue: 0.44) : Color.secondary.opacity(0.35))
+                    .frame(width: 6, height: 6)
+                    .help(
+                        activeSubs > 0
+                            ? L10n.format("dot.subs.active_short", fallback: "%d active subscription(s)", activeSubs)
+                            : L10n.text("dot.subs.none_pill", fallback: "Waiting for subscription")
+                    )
+
+                Button {
+                    toggleNewChannelInput()
+                } label: {
+                    Image(systemName: showingNewChannelInput ? "xmark" : "plus")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundColor(showingNewChannelInput ? .accentColor : .secondary)
+                        .frame(width: 18, height: 18)
+                        .background(
+                            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                .fill(showingNewChannelInput ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.10))
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(L10n.text("dot.channel.new_help", fallback: "Create Channel"))
+            }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 2)
+
+            if showingNewChannelInput {
+                newChannelEditor
+                    .padding(.bottom, 2)
+            }
+
+            // All Messages combined inbox
+            Button {
+                viewModel.selectMessageChannel("")
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "paperplane")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(isAllMessagesSelected ? .accentColor : .secondary)
+                        .frame(width: 16)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(L10n.text("dot.sidebar.all_messages", fallback: "All Messages"))
+                                .font(.system(size: 12, weight: isAllMessagesSelected ? .semibold : .medium))
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            if totalUnread > 0 {
+                                Text("\(totalUnread)")
+                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Capsule().fill(Color.accentColor))
+                            } else if totalMessages > 0 {
+                                Text("\(totalMessages)")
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                        Text(
+                            activeSubs > 0
+                                ? L10n.format("dot.subs.active_short", fallback: "%d active subscription(s)", activeSubs)
+                                : L10n.text("dot.sidebar.subtitle", fallback: "Send & receive with ChatGPT / Dot")
+                        )
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(isAllMessagesSelected ? Color.accentColor.opacity(0.14) : Color.clear)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            // Individual channel list
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(dotViewModel.availableChannels, id: \.self) { channel in
+                    MessagingChannelSidebarRow(
+                        channel: channel,
+                        isSelected: viewModel.sidebarSelection == .dotMessages && dotViewModel.selectedChannelFilter == channel,
+                        messageCount: dotViewModel.messageCount(for: channel),
+                        unreadCount: dotViewModel.unreadCount(for: channel),
+                        hasDedicatedSubscription: dotViewModel.hasDedicatedSubscription(for: channel),
+                        canDelete: dotViewModel.canDeleteChannel(channel),
+                        onSelect: {
+                            viewModel.selectMessageChannel(channel)
+                        },
+                        onCreateNew: {
+                            openNewChannelInput()
+                        },
+                        onDelete: {
+                            dotViewModel.deleteChannel(channel)
+                        }
+                    )
+                }
+            }
+            .padding(.top, 2)
+        }
+    }
+
+    private var newChannelEditor: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                Image(systemName: "number")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(.accentColor)
+
+                TextField(
+                    L10n.text("dot.channel.new_placeholder", fallback: "Channel name…"),
+                    text: $newChannelDraft
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 11.5, design: .monospaced))
+                .focused($newChannelFieldFocused)
+                .onSubmit {
+                    submitNewChannel()
+                }
+                .onExitCommand {
+                    cancelNewChannel()
+                }
+                .onChange(of: newChannelDraft) { _ in
+                    if newChannelError != nil {
+                        newChannelError = nil
+                    }
+                }
+
+                Button {
+                    submitNewChannel()
+                } label: {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(.accentColor)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(L10n.text("dot.channel.create_confirm", fallback: "Create"))
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5.5)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Color(nsColor: .textBackgroundColor))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .stroke(
+                                newChannelError != nil
+                                    ? Color(red: 0.90, green: 0.30, blue: 0.28).opacity(0.75)
+                                    : Color.accentColor.opacity(0.55),
+                                lineWidth: 1
+                            )
+                    )
+            )
+
+            if let error = newChannelError {
+                Text(error)
+                    .font(.system(size: 10))
+                    .foregroundColor(Color(red: 0.90, green: 0.30, blue: 0.28))
+                    .padding(.horizontal, 6)
+            }
+        }
+    }
+
+    private func toggleNewChannelInput() {
+        if showingNewChannelInput {
+            cancelNewChannel()
+        } else {
+            openNewChannelInput()
+        }
+    }
+
+    private func openNewChannelInput() {
+        newChannelError = nil
+        withAnimation(.easeOut(duration: 0.14)) {
+            showingNewChannelInput = true
+        }
+        DispatchQueue.main.async {
+            newChannelFieldFocused = true
+        }
+    }
+
+    private func cancelNewChannel() {
+        newChannelDraft = ""
+        newChannelError = nil
+        newChannelFieldFocused = false
+        withAnimation(.easeOut(duration: 0.14)) {
+            showingNewChannelInput = false
+        }
+    }
+
+    private func submitNewChannel() {
+        guard viewModel.createMessageChannel(newChannelDraft) != nil else {
+            newChannelError = L10n.text("dot.channel.invalid_name", fallback: "Enter a valid channel name (max 64 chars)")
+            newChannelFieldFocused = true
+            return
+        }
+        cancelNewChannel()
+    }
+}
+
+private struct MessagingChannelSidebarRow: View {
+    let channel: String
+    let isSelected: Bool
+    let messageCount: Int
+    let unreadCount: Int
+    let hasDedicatedSubscription: Bool
+    let canDelete: Bool
+    let onSelect: () -> Void
+    let onCreateNew: () -> Void
+    let onDelete: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button(action: onSelect) {
+                HStack(spacing: 6) {
+                    Image(systemName: "number")
+                        .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
+                        .foregroundColor(isSelected ? .accentColor : .secondary)
+                        .frame(width: 14)
+
+                    Text(channel)
+                        .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
+                        .foregroundColor(isSelected ? .primary : .primary.opacity(0.88))
+                        .lineLimit(1)
+
+                    if hasDedicatedSubscription {
+                        Circle()
+                            .fill(Color(red: 0.16, green: 0.72, blue: 0.44))
+                            .frame(width: 5.5, height: 5.5)
+                            .help(L10n.text("dot.channel.dedicated_sub_help", fallback: "Dedicated webhook subscription active for this channel"))
+                    }
+
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isHovered && canDelete {
+                Button(action: onDelete) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundColor(.secondary)
+                        .frame(width: 16, height: 16)
+                        .background(
+                            Circle()
+                                .fill(Color.secondary.opacity(0.14))
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(L10n.text("dot.channel.remove", fallback: "Remove Channel"))
+            } else if unreadCount > 0 {
+                Text("\(unreadCount)")
+                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(Capsule().fill(Color.accentColor))
+            } else if messageCount > 0 {
+                Text("\(messageCount)")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundColor(.secondary)
+            }
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 8)
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                .fill(
+                    isSelected
+                        ? Color.accentColor.opacity(0.14)
+                        : (isHovered ? Color.secondary.opacity(0.08) : Color.clear)
+                )
+        )
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .contextMenu {
+            Button(L10n.format("dot.channel.copy_name", fallback: "Copy #%@", channel)) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString("#\(channel)", forType: .string)
+            }
+            Button(L10n.text("dot.channel.new_menu", fallback: "New Channel…")) {
+                onCreateNew()
+            }
+            if canDelete {
+                Divider()
+                Button(role: .destructive) {
+                    onDelete()
+                } label: {
+                    Text(L10n.text("dot.channel.remove", fallback: "Remove Channel"))
+                }
+            }
+        }
     }
 }
 

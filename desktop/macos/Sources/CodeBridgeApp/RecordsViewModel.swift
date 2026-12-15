@@ -336,6 +336,27 @@ final class RecordsViewModel: ObservableObject {
         }
     }
 
+    func selectMessageChannel(_ channel: String) {
+        let alreadyInMessages = sidebarSelection == .dotMessages
+        dotViewModel.selectChannel(channel)
+        if alreadyInMessages {
+            dotViewModel.setPaneVisible(true)
+        } else {
+            selectSidebar(.dotMessages)
+        }
+    }
+
+    @discardableResult
+    func createMessageChannel(_ rawName: String) -> String? {
+        guard let created = dotViewModel.createChannel(rawName) else { return nil }
+        if sidebarSelection == .dotMessages {
+            dotViewModel.setPaneVisible(true)
+        } else {
+            selectSidebar(.dotMessages)
+        }
+        return created
+    }
+
     func setAutoRefresh(_ enabled: Bool) {
         autoRefreshEnabled = enabled
         autoRefreshTimer?.invalidate()
