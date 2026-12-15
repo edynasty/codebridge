@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let hostStateReporter: HostStateReporter
     private let completionMonitor = CompletionMonitor()
 	private let approvalMonitor = ApprovalMonitor()
+    private let dotMessageMonitor = DotMessageMonitor()
 
     init(mode: AppLaunchMode = .normal) {
         // One engine per App process: the volatile controller authority.
@@ -33,8 +34,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.install()
         menuBarController = controller
 		controller.attachCompletionMonitor(completionMonitor)
+        controller.attachDotMessageMonitor(dotMessageMonitor)
 		completionMonitor.start()
 		approvalMonitor.start()
+        if mode.hasRuntimeViews {
+            dotMessageMonitor.start()
+        }
 
         // Phase 1 LOCAL engine handlers live on the authenticated reporting
         // connection. The input preemption tap is created lazily only when an
@@ -76,6 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         UnattendedPowerManager.shared.stop()
 		approvalMonitor.stop()
         completionMonitor.stop()
+        dotMessageMonitor.stop()
         // Close reporting first; EOF suspends the daemon's durable projection.
         // The engine releases held input and drops every session.
         hostStateReporter.stop()

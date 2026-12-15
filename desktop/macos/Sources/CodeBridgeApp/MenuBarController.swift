@@ -22,6 +22,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var completionMonitor: CompletionMonitor?
     private var completionInbox: CompletionInboxController?
     private var completionItem: NSMenuItem?
+    private var dotMessageMonitor: DotMessageMonitor?
+    private var dotMessagesItem: NSMenuItem?
+    private var unreadDotMessages: Int = 0
 	private var approvalMonitor: ApprovalMonitor?
 	private var approvalsItem: NSMenuItem?
 	private var connectionItem: NSMenuItem?
@@ -61,6 +64,43 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 			self.completionItem?.title = L10n.format("menu.completions.count", fallback: "Completed Tasks: %d", monitor.inbox?.events.count ?? 0)
             self.refreshStatusItem()
         }
+    }
+
+    func attachDotMessageMonitor(_ monitor: DotMessageMonitor) {
+        guard mode.hasRuntimeViews else { return }
+        dotMessageMonitor = monitor
+        monitor.onMessageReceived = { [weak self] payload in
+            guard let self else { return }
+            let viewingDot = self.recordsWindow?.window?.isVisible == true
+                && self.recordsWindow?.viewModel.sidebarSelection == .dotMessages
+            if !viewingDot {
+                self.unreadDotMessages += 1
+                self.updateDotMessagesMenuTitle()
+                self.refreshStatusItem()
+            }
+            self.recordsWindow?.viewModel.dotViewModel.handleIncomingNotification(payload)
+        }
+    }
+
+    private func updateDotMessagesMenuTitle() {
+        if unreadDotMessages > 0 {
+            dotMessagesItem?.title = L10n.format(
+                "menu.dot_messages.unread",
+                fallback: "Dot Messages (%d new)…",
+                unreadDotMessages
+            )
+        } else {
+            dotMessagesItem?.title = L10n.text("menu.dot_messages", fallback: "Dot Messages…")
+        }
+    }
+
+    @objc func showDotMessages() {
+        guard mode.hasRuntimeViews else { return }
+        unreadDotMessages = 0
+        updateDotMessagesMenuTitle()
+        refreshStatusItem()
+        if recordsWindow == nil { recordsWindow = RecordsWindowController() }
+        recordsWindow?.present(selectDotMessages: true)
     }
 
     @objc func showCompletionInbox() {
@@ -234,6 +274,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let approvals = NSMenu(title: approvalsItem.title); approvalsItem.submenu = approvals; menu.addItem(approvalsItem)
         self.approvalsItem = approvalsItem; approvalsMenu = approvals; rebuildApprovalsMenu()
         if mode.hasRuntimeViews {
+            let dotMessages = NSMenuItem(title: L10n.text("menu.dot_messages", fallback: "Dot Messages…"), action: #selector(showDotMessages), keyEquivalent: "")
+            dotMessages.identifier = NSUserInterfaceItemIdentifier("dotMessages.open"); dotMessages.target = self
+            menu.addItem(dotMessages); dotMessagesItem = dotMessages
             let completions = NSMenuItem(title: L10n.format("menu.completions.count", fallback: "Completed Tasks: %d", 0), action: #selector(showCompletionInbox), keyEquivalent: "")
             completions.identifier = NSUserInterfaceItemIdentifier("completion.openInbox"); completions.target = self
             menu.addItem(completions); completionItem = completions
@@ -754,7 +797,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
 	private func refreshStatusItem() {
 		let pending = approvalView.status?.pending.count ?? approvalMonitor?.pendingCount ?? 0
-		let hasCompletions = !(completionMonitor?.inbox?.events.isEmpty ?? true)
+		let hasCompletions = !(completionMonitor?.inbox?.events.isEmpty ?? true) || unreadDotMessages > 0
 		statusItem.button?.title = "CB" + (pending > 0 ? " \(pending)" : "") + (hasCompletions ? " •" : "")
         let key: String
         let fallback: String

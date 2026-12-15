@@ -1,0 +1,441 @@
+import CodeBridgeIPC
+import Combine
+import Foundation
+import SwiftUI
+
+enum DotSendNoticeKind: Equatable {
+    case delivered
+    case localOnly
+    case warning
+    case error
+}
+
+struct DotSendNotice: Equatable {
+    let kind: DotSendNoticeKind
+    let message: String
+    let taskID: String?
+}
+
+final class DotMessagesViewModel: ObservableObject {
+    typealias FetchMessages = (_ direction: String?, _ channel: String?, _ taskID: String?, _ afterSeq: Int?, _ limit: Int) throws -> DotMessagesResponse
+    typealias FetchSubscriptions = (_ includeExpired: Bool) throws -> DotSubscriptionsResponse
+    typealias SendMessage = (_ request: DotSendRequest) throws -> DotSendResult
+    typealias DeleteSubscription = (_ id: String) throws -> DotSubscriptionDeleteResult
+
+    // MARK: - Data State
+    @Published private(set) var messages: [DotMessageRecord] = [] // chronological oldest -> newest
+    @Published private(set) var subscriptions: [DotSubscriptionRecord] = []
+    @Published private(set) var latestSeq: Int = 0
+    @Published private(set) var loading: Bool = false
+    @Published private(set) var sending: Bool = false
+    @Published private(set) var deletingSubscriptionIDs: Set<String> = []
+    @Published private(set) var loadError: String?
+    @Published var sendNotice: DotSendNotice?
+    @Published private(set) var unreadInboundCount: Int = 0
+
+    // MARK: - Filters & UI State
+    @Published var selectedDirectionFilter: String = "" // "", "outbound", "inbound"
+    @Published var selectedChannelFilter: String = ""   // "" = all
+    @Published var selectedTaskFilter: String = ""      // "" = all
+    @Published var showSubscriptionsDrawer: Bool = false
+    @Published var includeExpiredSubscriptions: Bool = false
+    @Published var expandedPayloadMessageIDs: Set<String> = []
+
+    // MARK: - Composer Draft
+    @Published var draftText: String = ""
+    @Published var draftChannel: String = "default"
+    @Published var draftSubagent: String = ""
+    @Published var draftTaskID: String = ""
+
+    private let fetchMessages: FetchMessages
+    private let fetchSubscriptions: FetchSubscriptions
+    private let sendMessage: SendMessage
+    private let deleteSubscription: DeleteSubscription
+    private let worker: DispatchQueue
+
+    private var refreshGeneration = UUID()
+    private var isPaneVisible = false
+
+    init(
+        fetchMessages: FetchMessages? = nil,
+        fetchSubscriptions: FetchSubscriptions? = nil,
+        sendMessage: SendMessage? = nil,
+        deleteSubscription: DeleteSubscription? = nil,
+        worker: DispatchQueue = DispatchQueue(label: "com.codebridge.dot.ui", qos: .userInitiated)
+    ) {
+        self.fetchMessages = fetchMessages ?? { direction, channel, taskID, afterSeq, limit in
+            try RuntimeReadClient().dotMessages(
+                direction: direction,
+                channel: channel,
+                taskID: taskID,
+                afterSeq: afterSeq,
+                limit: limit
+            )
+        }
+        self.fetchSubscriptions = fetchSubscriptions ?? { includeExpired in
+            try RuntimeReadClient().dotSubscriptions(includeExpired: includeExpired)
+        }
+        self.sendMessage = sendMessage ?? { request in
+            try RuntimeReadClient().dotSend(request)
+        }
+        self.deleteSubscription = deleteSubscription ?? { id in
+            try RuntimeReadClient().dotDeleteSubscription(id: id)
+        }
+        self.worker = worker
+    }
+
+    // MARK: - Derived Properties
+
+    var activeSubscriptions: [DotSubscriptionRecord] {
+        subscriptions.filter { !$0.expired }
+    }
+
+    var activeSubscriptionCount: Int {
+        activeSubscriptions.count
+    }
+
+    var availableChannels: [String] {
+        var ordered: [String] = ["default"]
+        var seen: Set<String> = ["default"]
+        for sub in activeSubscriptions {
+            if let ch = sub.channelFilter, seen.insert(ch).inserted {
+                ordered.append(ch)
+            }
+        }
+        for msg in messages {
+            let ch = msg.channel.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !ch.isEmpty, seen.insert(ch).inserted {
+                ordered.append(ch)
+            }
+        }
+        return ordered
+    }
+
+    var availableSubagents: [String] {
+        var ordered: [String] = []
+        var seen: Set<String> = []
+        for sub in activeSubscriptions {
+            if let target = sub.targetSubagentFilter, seen.insert(target).inserted {
+                ordered.append(target)
+            }
+        }
+        for msg in messages {
+            let target = msg.target_subagent.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !target.isEmpty, seen.insert(target).inserted {
+                ordered.append(target)
+            }
+        }
+        return ordered
+    }
+
+    var filteredMessages: [DotMessageRecord] {
+        messages.filter { msg in
+            if !selectedDirectionFilter.isEmpty && msg.direction != selectedDirectionFilter {
+                return false
+            }
+            if !selectedChannelFilter.isEmpty && msg.channel != selectedChannelFilter {
+                return false
+            }
+            if !selectedTaskFilter.isEmpty && msg.task_id != selectedTaskFilter {
+                return false
+            }
+            return true
+        }
+    }
+
+    var hasActiveFilters: Bool {
+        !selectedDirectionFilter.isEmpty || !selectedChannelFilter.isEmpty || !selectedTaskFilter.isEmpty
+    }
+
+    var canSend: Bool {
+        !sending && !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    // MARK: - Lifecycle & Incoming Push
+
+    func setPaneVisible(_ visible: Bool) {
+        isPaneVisible = visible
+        if visible {
+            unreadInboundCount = 0
+        }
+    }
+
+    func handleIncomingNotification(_ payload: DotMessageNotifyPayload) {
+        if !isPaneVisible {
+            unreadInboundCount += 1
+        }
+        refresh(silent: true)
+    }
+
+    // MARK: - Actions
+
+    func refresh(silent: Bool = false) {
+        let generation = UUID()
+        refreshGeneration = generation
+        if !silent {
+            loading = true
+            loadError = nil
+        }
+        let includeExpired = includeExpiredSubscriptions
+        let msgReader = fetchMessages
+        let subReader = fetchSubscriptions
+
+        worker.async { [weak self] in
+            let msgResult = Result { try msgReader(nil, nil, nil, nil, 100) }
+            let subResult = Result { try subReader(includeExpired) }
+
+            DispatchQueue.main.async {
+                guard let self, self.refreshGeneration == generation else { return }
+                self.loading = false
+
+                var errors: [String] = []
+                switch msgResult {
+                case .success(let resp):
+                    self.messages = resp.messages.sorted { lhs, rhs in
+                        if lhs.seq != rhs.seq { return lhs.seq < rhs.seq }
+                        return lhs.created_ms < rhs.created_ms
+                    }
+                    self.latestSeq = max(resp.latest_seq, self.messages.last?.seq ?? 0)
+                case .failure(let error):
+                    errors.append(String(describing: error))
+                }
+
+                switch subResult {
+                case .success(let resp):
+                    self.subscriptions = resp.subscriptions
+                case .failure(let error):
+                    errors.append(String(describing: error))
+                }
+
+                if errors.isEmpty {
+                    self.loadError = nil
+                } else if !silent || self.messages.isEmpty {
+                    self.loadError = errors.joined(separator: "\n")
+                }
+            }
+        }
+    }
+
+    func send() {
+        let trimmedText = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedText.isEmpty, !sending else { return }
+
+        let channel = draftChannel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedChannel = channel.isEmpty ? "default" : channel
+        let taskID = draftTaskID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let target = draftSubagent.trimmingCharacters(in: .whitespacesAndNewlines)
+        let idempotencyKey = "app_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16))"
+
+        let request = DotSendRequest(
+            text: trimmedText,
+            channel: resolvedChannel,
+            taskID: taskID,
+            targetSubagent: target,
+            sender: "codebridge_app",
+            idempotencyKey: idempotencyKey
+        )
+
+        sending = true
+        sendNotice = nil
+        let sender = sendMessage
+
+        worker.async { [weak self] in
+            let result = Result { try sender(request) }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.sending = false
+                switch result {
+                case .success(let out):
+                    self.draftText = ""
+                    self.sendNotice = Self.notice(for: out)
+                    // If user was filtering by a different direction/channel, ensure the sent message can be seen cleanly.
+                    if self.selectedDirectionFilter == "inbound" {
+                        self.selectedDirectionFilter = ""
+                    }
+                    if !self.selectedChannelFilter.isEmpty && self.selectedChannelFilter != out.channel {
+                        self.selectedChannelFilter = ""
+                    }
+                    if !self.selectedTaskFilter.isEmpty && self.selectedTaskFilter != out.task_id {
+                        self.selectedTaskFilter = ""
+                    }
+                    self.refresh(silent: true)
+                case .failure(let error):
+                    self.sendNotice = DotSendNotice(
+                        kind: .error,
+                        message: L10n.format(
+                            "dot.send.error",
+                            fallback: "Failed to send message: %@",
+                            String(describing: error)
+                        ),
+                        taskID: nil
+                    )
+                }
+            }
+        }
+    }
+
+    func removeSubscription(_ id: String) {
+        guard !id.isEmpty, !deletingSubscriptionIDs.contains(id) else { return }
+        deletingSubscriptionIDs.insert(id)
+        let deleter = deleteSubscription
+
+        worker.async { [weak self] in
+            let result = Result { try deleter(id) }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.deletingSubscriptionIDs.remove(id)
+                switch result {
+                case .success:
+                    self.subscriptions.removeAll { $0.id == id }
+                    self.refresh(silent: true)
+                case .failure(let error):
+                    self.loadError = String(describing: error)
+                }
+            }
+        }
+    }
+
+    func replyToMessage(_ message: DotMessageRecord) {
+        let ch = message.channel.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !ch.isEmpty {
+            draftChannel = ch
+        }
+        if !message.task_id.isEmpty {
+            draftTaskID = message.task_id
+        }
+        if !message.target_subagent.isEmpty {
+            draftSubagent = message.target_subagent
+        }
+    }
+
+    func reuseTaskID(_ taskID: String) {
+        draftTaskID = taskID
+    }
+
+    func toggleTaskFilter(_ taskID: String) {
+        if selectedTaskFilter == taskID {
+            selectedTaskFilter = ""
+        } else {
+            selectedTaskFilter = taskID
+        }
+    }
+
+    func resetFilters() {
+        selectedDirectionFilter = ""
+        selectedChannelFilter = ""
+        selectedTaskFilter = ""
+    }
+
+    func togglePayloadExpanded(_ messageID: String) {
+        if expandedPayloadMessageIDs.contains(messageID) {
+            expandedPayloadMessageIDs.remove(messageID)
+        } else {
+            expandedPayloadMessageIDs.insert(messageID)
+        }
+    }
+
+    // MARK: - Formatting & Status Helpers
+
+    static func notice(for out: DotSendResult) -> DotSendNotice {
+        if out.matched_subscriptions == 0 {
+            return DotSendNotice(
+                kind: .localOnly,
+                message: L10n.format(
+                    "dot.send.no_subs",
+                    fallback: "Saved locally (task %@), but no active Dot subscription matched. Ask ChatGPT Dot to subscribe to dot.message first.",
+                    out.task_id
+                ),
+                taskID: out.task_id
+            )
+        }
+        if out.failed == 0 && out.delivered > 0 {
+            return DotSendNotice(
+                kind: .delivered,
+                message: L10n.format(
+                    "dot.send.delivered",
+                    fallback: "Delivered to %d/%d subscription(s) · task %@",
+                    out.delivered,
+                    out.matched_subscriptions,
+                    out.task_id
+                ),
+                taskID: out.task_id
+            )
+        }
+        let firstErr = out.deliveries.first(where: { !$0.accepted && !$0.error.isEmpty })?.error ?? ""
+        if out.delivered > 0 {
+            return DotSendNotice(
+                kind: .warning,
+                message: L10n.format(
+                    "dot.send.partial",
+                    fallback: "Delivered %d/%d (%d failed)%@",
+                    out.delivered,
+                    out.matched_subscriptions,
+                    out.failed,
+                    firstErr.isEmpty ? "" : ": \(firstErr)"
+                ),
+                taskID: out.task_id
+            )
+        }
+        return DotSendNotice(
+            kind: .error,
+            message: L10n.format(
+                "dot.send.delivery_failed",
+                fallback: "Webhook delivery failed (%d/%d)%@",
+                out.failed,
+                out.matched_subscriptions,
+                firstErr.isEmpty ? "" : ": \(firstErr)"
+            ),
+            taskID: out.task_id
+        )
+    }
+
+    static func senderDisplayName(_ message: DotMessageRecord) -> String {
+        let raw = message.sender.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch raw {
+        case "codebridge_app":
+            return L10n.text("dot.sender.app", fallback: "CodeBridge App")
+        case "local_mcp":
+            return L10n.text("dot.sender.local_mcp", fallback: "Local Agent (MCP)")
+        case "cli":
+            return L10n.text("dot.sender.cli", fallback: "CodeBridge CLI")
+        case "":
+            return message.isOutbound
+                ? L10n.text("dot.sender.app", fallback: "CodeBridge")
+                : "Dot"
+        default:
+            return raw
+        }
+    }
+
+    static func inboundStatusLabel(_ status: String) -> String {
+        switch status.lowercased() {
+        case "completed":
+            return L10n.text("dot.status.completed", fallback: "Completed")
+        case "progress":
+            return L10n.text("dot.status.progress", fallback: "In Progress")
+        case "failed":
+            return L10n.text("dot.status.failed", fallback: "Failed")
+        case "blocked":
+            return L10n.text("dot.status.blocked", fallback: "Blocked")
+        case "info":
+            return L10n.text("dot.status.info", fallback: "Info")
+        default:
+            return status.isEmpty ? L10n.text("dot.status.completed", fallback: "Completed") : status
+        }
+    }
+
+    static func inboundStatusColor(_ status: String) -> Color {
+        switch status.lowercased() {
+        case "completed":
+            return Color(red: 0.16, green: 0.72, blue: 0.44)
+        case "progress":
+            return Color(red: 0.24, green: 0.56, blue: 0.94)
+        case "failed":
+            return Color(red: 0.90, green: 0.30, blue: 0.28)
+        case "blocked":
+            return Color(red: 0.90, green: 0.54, blue: 0.14)
+        default:
+            return .secondary
+        }
+    }
+}

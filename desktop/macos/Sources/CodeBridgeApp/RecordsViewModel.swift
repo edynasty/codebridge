@@ -12,6 +12,7 @@ enum RecordsTab: String, CaseIterable, Identifiable {
 }
 
 enum RecordsSidebarSelection: Hashable {
+    case dotMessages
     case allCalls
     case session(String)
     case run(String)
@@ -81,7 +82,7 @@ enum ToolCategory: String, Sendable {
             return .desktop
         case _ where toolName.hasPrefix("project_") || toolName.hasPrefix("session_"):
             return .project
-        case _ where toolName.hasPrefix("agent_") || toolName == "runs_list" || toolName == "events_wait":
+        case _ where toolName.hasPrefix("agent_") || toolName.hasPrefix("dot_") || toolName == "runs_list" || toolName == "events_wait":
             return .agent
         default:
             return .system
@@ -154,6 +155,16 @@ enum ToolCategory: String, Sendable {
             return L10n.text("records.verb.shell_wait", fallback: "Awaited shell job")
         case "health", "ping":
             return L10n.text("records.verb.health", fallback: "Checked host")
+        case "dot_send":
+            return L10n.text("records.verb.dot_send", fallback: "Sent Dot message")
+        case "dot_reply":
+            return L10n.text("records.verb.dot_reply", fallback: "Received Dot reply")
+        case "dot_inbox", "dot_message_get":
+            return L10n.text("records.verb.dot_inbox", fallback: "Read Dot messages")
+        case "dot_wait":
+            return L10n.text("records.verb.dot_wait", fallback: "Awaited Dot reply")
+        case "dot_subscriptions":
+            return L10n.text("records.verb.dot_subscriptions", fallback: "Listed Dot subscriptions")
         default:
             return classify(toolName).localizedLabel
         }
@@ -213,12 +224,15 @@ final class RecordsViewModel: ObservableObject {
     @Published private(set) var runDetailLoading = false
     @Published private(set) var runDetailError: String?
 
+    let dotViewModel: DotMessagesViewModel
+
     private let fetchToolCalls: FetchToolCalls
     private let fetchToolCallDetail: FetchToolCallDetail
     private let fetchRuns: FetchRuns
     private let fetchRunInspect: FetchRunInspect
     private let worker: DispatchQueue
     private let maxCachedDetails: Int
+    private var dotChangeCancellable: AnyCancellable?
 
     private var callsGeneration = UUID()
     private var callDetailGeneration = UUID()
@@ -237,9 +251,11 @@ final class RecordsViewModel: ObservableObject {
         fetchToolCallDetail: FetchToolCallDetail? = nil,
         fetchRuns: FetchRuns? = nil,
         fetchRunInspect: FetchRunInspect? = nil,
+        dotViewModel: DotMessagesViewModel = DotMessagesViewModel(),
         worker: DispatchQueue = DispatchQueue(label: "com.codebridge.records.ui", qos: .userInitiated, attributes: .concurrent),
         maxCachedDetails: Int = 100
     ) {
+        self.dotViewModel = dotViewModel
         self.fetchToolCalls = fetchToolCalls ?? { filter, beforeID in
             try RuntimeReadClient().toolCalls(filter: filter, beforeID: beforeID, limit: 100)
         }
@@ -254,6 +270,9 @@ final class RecordsViewModel: ObservableObject {
         }
         self.worker = worker
         self.maxCachedDetails = max(1, maxCachedDetails)
+        self.dotChangeCancellable = dotViewModel.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
     }
 
     deinit {
@@ -304,9 +323,14 @@ final class RecordsViewModel: ObservableObject {
     func selectSidebar(_ selection: RecordsSidebarSelection) {
         sidebarSelection = selection
         switch selection {
+        case .dotMessages:
+            dotViewModel.setPaneVisible(true)
+            dotViewModel.refresh()
         case .allCalls, .session:
+            dotViewModel.setPaneVisible(false)
             activeTab = .toolCalls
         case .run(let runID):
+            dotViewModel.setPaneVisible(false)
             activeTab = .runs
             selectRun(runID)
         }
@@ -319,7 +343,11 @@ final class RecordsViewModel: ObservableObject {
         guard enabled else { return }
         autoRefreshTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { [weak self] _ in
             guard let self else { return }
-            if self.activeTab == .toolCalls {
+            if self.sidebarSelection == .dotMessages {
+                if !self.dotViewModel.loading {
+                    self.dotViewModel.refresh(silent: true)
+                }
+            } else if self.activeTab == .toolCalls {
                 if !self.callsLoading {
                     self.refreshToolCalls(preserveSelection: true, onlyIfChanged: true)
                 }
@@ -346,7 +374,17 @@ final class RecordsViewModel: ObservableObject {
     }
 
     func refreshActiveTab() {
+        if sidebarSelection == .dotMessages {
+            dotViewModel.refresh()
+            if calls.isEmpty && !callsLoading {
+                refreshToolCalls(preserveSelection: true)
+            }
+            return
+        }
         refreshToolCalls(preserveSelection: true)
+        if dotViewModel.messages.isEmpty && dotViewModel.subscriptions.isEmpty && !dotViewModel.loading {
+            dotViewModel.refresh(silent: true)
+        }
         if runs.isEmpty && !runsLoading {
             refreshRuns(preserveSelection: true)
         } else if activeTab == .runs {

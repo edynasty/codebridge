@@ -1,0 +1,1006 @@
+import CodeBridgeIPC
+import SwiftUI
+
+struct DotMessagesPane: View {
+    @ObservedObject var viewModel: DotMessagesViewModel
+    @FocusState private var composerFocused: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            topBar
+            Divider()
+
+            if viewModel.showSubscriptionsDrawer {
+                DotSubscriptionsDrawer(viewModel: viewModel)
+                Divider()
+            }
+
+            if let error = viewModel.loadError {
+                dotErrorBanner(error)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 12)
+            }
+
+            messageStream
+
+            if let notice = viewModel.sendNotice {
+                sendNoticeBanner(notice)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 8)
+            }
+
+            Divider()
+            composerArea
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+        .onAppear {
+            viewModel.setPaneVisible(true)
+            viewModel.refresh()
+        }
+        .onDisappear {
+            viewModel.setPaneVisible(false)
+        }
+    }
+
+    // MARK: - Top Bar
+
+    private var topBar: some View {
+        let activeCount = viewModel.activeSubscriptionCount
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    Text(L10n.text("dot.title", fallback: "Dot Messages"))
+                        .font(.system(size: 14, weight: .semibold))
+                        .lineLimit(1)
+
+                    // Live subscription status pill (toggles drawer)
+                    Button {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            viewModel.showSubscriptionsDrawer.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(activeCount > 0 ? Color(red: 0.16, green: 0.72, blue: 0.44) : Color(red: 0.90, green: 0.54, blue: 0.14))
+                                .frame(width: 6.5, height: 6.5)
+                            Text(
+                                activeCount > 0
+                                    ? L10n.format("dot.subs.active_count", fallback: "%d active subscription(s)", activeCount)
+                                    : L10n.text("dot.subs.none_pill", fallback: "Waiting for Dot subscription")
+                            )
+                            .font(.system(size: 11, weight: .medium))
+                            .monospacedDigit()
+                            Image(systemName: viewModel.showSubscriptionsDrawer ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundColor(.secondary)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            Capsule()
+                                .fill(
+                                    viewModel.showSubscriptionsDrawer
+                                        ? Color.accentColor.opacity(0.14)
+                                        : (activeCount > 0
+                                            ? Color(red: 0.16, green: 0.72, blue: 0.44).opacity(0.12)
+                                            : Color(red: 0.90, green: 0.54, blue: 0.14).opacity(0.12))
+                                )
+                        )
+                        .foregroundColor(
+                            viewModel.showSubscriptionsDrawer
+                                ? .accentColor
+                                : (activeCount > 0
+                                    ? Color(red: 0.14, green: 0.64, blue: 0.38)
+                                    : Color(red: 0.84, green: 0.48, blue: 0.10))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.text("dot.subs.toggle_help", fallback: "Inspect or manage active dot.message webhook subscriptions"))
+                }
+
+                Spacer(minLength: 8)
+
+                // Channel filter menu
+                Menu {
+                    filterMenuItem(
+                        L10n.text("dot.filter.all_channels", fallback: "All Channels"),
+                        active: viewModel.selectedChannelFilter.isEmpty
+                    ) {
+                        viewModel.selectedChannelFilter = ""
+                    }
+                    Divider()
+                    ForEach(viewModel.availableChannels, id: \.self) { ch in
+                        filterMenuItem("#\(ch)", active: viewModel.selectedChannelFilter == ch) {
+                            viewModel.selectedChannelFilter = ch
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "number")
+                            .font(.system(size: 10.5, weight: .medium))
+                        Text(
+                            viewModel.selectedChannelFilter.isEmpty
+                                ? L10n.text("dot.filter.all_channels", fallback: "All Channels")
+                                : viewModel.selectedChannelFilter
+                        )
+                        .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .foregroundColor(viewModel.selectedChannelFilter.isEmpty ? .primary : .accentColor)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+
+                Button {
+                    viewModel.refresh()
+                } label: {
+                    if viewModel.loading {
+                        ProgressView()
+                            .controlSize(.small)
+                            .scaleEffect(0.7)
+                            .frame(width: 14, height: 14)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                }
+                .buttonStyle(.borderless)
+                .help(L10n.text("common.refresh", fallback: "Refresh"))
+            }
+
+            // Row 2: Direction filter pills + active task filter pill + message count
+            HStack(spacing: 6) {
+                directionPill(
+                    title: L10n.text("dot.filter.all", fallback: "All"),
+                    value: ""
+                )
+                directionPill(
+                    title: L10n.text("dot.filter.outbound", fallback: "Sent to Dot"),
+                    value: "outbound"
+                )
+                directionPill(
+                    title: L10n.text("dot.filter.inbound", fallback: "Dot Replies"),
+                    value: "inbound"
+                )
+
+                if !viewModel.selectedTaskFilter.isEmpty {
+                    HStack(spacing: 4) {
+                        Text(viewModel.selectedTaskFilter)
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        Button {
+                            viewModel.selectedTaskFilter = ""
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 8.5, weight: .bold))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(Capsule().fill(Color.accentColor.opacity(0.14)))
+                    .foregroundColor(.accentColor)
+                }
+
+                Spacer(minLength: 8)
+
+                Text(L10n.format("dot.messages.count", fallback: "%d messages", viewModel.filteredMessages.count))
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+                    .monospacedDigit()
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.45))
+    }
+
+    private func directionPill(title: String, value: String) -> some View {
+        let active = viewModel.selectedDirectionFilter == value
+        return Button {
+            viewModel.selectedDirectionFilter = value
+        } label: {
+            Text(title)
+                .font(.system(size: 11, weight: active ? .semibold : .medium))
+                .foregroundColor(active ? .accentColor : .secondary)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3)
+                .background(
+                    Capsule()
+                        .fill(active ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.08))
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func filterMenuItem(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            if active {
+                Label(title, systemImage: "checkmark")
+            } else {
+                Text(title)
+            }
+        }
+    }
+
+    // MARK: - Message Stream
+
+    private var messageStream: some View {
+        let items = viewModel.filteredMessages
+        return Group {
+            if items.isEmpty && !viewModel.loading {
+                emptyState
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 14) {
+                            ForEach(items) { message in
+                                DotMessageRow(
+                                    message: message,
+                                    isPayloadExpanded: viewModel.expandedPayloadMessageIDs.contains(message.message_id),
+                                    isTaskFiltered: !viewModel.selectedTaskFilter.isEmpty && viewModel.selectedTaskFilter == message.task_id,
+                                    onTogglePayload: {
+                                        viewModel.togglePayloadExpanded(message.message_id)
+                                    },
+                                    onReply: {
+                                        viewModel.replyToMessage(message)
+                                        composerFocused = true
+                                    },
+                                    onFilterTask: {
+                                        if !message.task_id.isEmpty {
+                                            viewModel.toggleTaskFilter(message.task_id)
+                                        }
+                                    }
+                                )
+                            }
+
+                            Color.clear
+                                .frame(height: 1)
+                                .id("dot-stream-bottom")
+                        }
+                        .frame(maxWidth: 920, alignment: .leading)
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 18)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                    }
+                    .onChange(of: items.last?.seq) { _ in
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            proxy.scrollTo("dot-stream-bottom", anchor: .bottom)
+                        }
+                    }
+                    .onAppear {
+                        proxy.scrollTo("dot-stream-bottom", anchor: .bottom)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 12) {
+            Spacer()
+            Image(systemName: viewModel.hasActiveFilters ? "line.3.horizontal.decrease.circle" : "paperplane")
+                .font(.system(size: 28, weight: .light))
+                .foregroundColor(.secondary.opacity(0.65))
+
+            Text(
+                viewModel.hasActiveFilters
+                    ? L10n.text("dot.empty.filtered", fallback: "No Dot messages match the current filters")
+                    : L10n.text("dot.empty.title", fallback: "Send a message to ChatGPT Dot or a subagent")
+            )
+            .font(.system(size: 13.5, weight: .semibold))
+            .foregroundColor(.primary.opacity(0.88))
+
+            if viewModel.hasActiveFilters {
+                Button(L10n.text("records.filter.reset", fallback: "Reset")) {
+                    viewModel.resetFilters()
+                }
+                .controlSize(.small)
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(
+                        viewModel.activeSubscriptionCount > 0
+                            ? L10n.text(
+                                "dot.empty.ready_hint",
+                                fallback: "Dot is subscribed and ready. Type a task below — replies from dot_reply will appear here automatically."
+                            )
+                            : L10n.text(
+                                "dot.empty.setup_hint",
+                                fallback: "1. In ChatGPT Plugin settings, click Rescan so dot.message events and dot_reply are discovered.\n2. Ask Dot to subscribe to CodeBridge dot.message events.\n3. Send a message below; when a subagent finishes, its dot_reply appears here in real time."
+                            )
+                    )
+                    .font(.system(size: 11.5))
+                    .foregroundColor(.secondary)
+                    .lineSpacing(3)
+                }
+                .frame(maxWidth: 460, alignment: .leading)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color(nsColor: .controlBackgroundColor).opacity(0.65))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(Color(nsColor: .separatorColor).opacity(0.45), lineWidth: 0.7)
+                        )
+                )
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: - Composer
+
+    private var composerArea: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            // Routing metadata strip: Channel, @Subagent, Task ID
+            HStack(spacing: 8) {
+                // Channel input + quick menu
+                HStack(spacing: 4) {
+                    Image(systemName: "number")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(.secondary)
+                    TextField(
+                        L10n.text("dot.composer.channel_placeholder", fallback: "default"),
+                        text: $viewModel.draftChannel
+                    )
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .frame(width: 96)
+
+                    Menu {
+                        ForEach(viewModel.availableChannels, id: \.self) { ch in
+                            Button("#\(ch)") {
+                                viewModel.draftChannel = ch
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundColor(.secondary)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(composerFieldBackground)
+                .help(L10n.text("dot.composer.channel_help", fallback: "Channel name (matches Dot subscription channel filter)"))
+
+                // Target subagent input + quick menu
+                HStack(spacing: 4) {
+                    Text("@")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundColor(.secondary)
+                    TextField(
+                        L10n.text("dot.composer.subagent_placeholder", fallback: "subagent (optional)"),
+                        text: $viewModel.draftSubagent
+                    )
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .frame(width: 132)
+
+                    if !viewModel.availableSubagents.isEmpty {
+                        Menu {
+                            Button(L10n.text("dot.composer.any_subagent", fallback: "Any subagent")) {
+                                viewModel.draftSubagent = ""
+                            }
+                            Divider()
+                            ForEach(viewModel.availableSubagents, id: \.self) { target in
+                                Button("@\(target)") {
+                                    viewModel.draftSubagent = target
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundColor(.secondary)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                    } else if !viewModel.draftSubagent.isEmpty {
+                        Button {
+                            viewModel.draftSubagent = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 10))
+                                .foregroundColor(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(composerFieldBackground)
+                .help(L10n.text("dot.composer.subagent_help", fallback: "Optional target subagent label (for example reviewer, coder)"))
+
+                // Task ID input
+                HStack(spacing: 4) {
+                    Image(systemName: "tag")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(.secondary)
+                    TextField(
+                        L10n.text("dot.composer.task_placeholder", fallback: "task_id (auto)"),
+                        text: $viewModel.draftTaskID
+                    )
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .frame(minWidth: 118, maxWidth: 180)
+
+                    if !viewModel.draftTaskID.isEmpty {
+                        Button {
+                            viewModel.draftTaskID = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 10))
+                                .foregroundColor(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(composerFieldBackground)
+                .help(L10n.text("dot.composer.task_help", fallback: "Optional task_id to correlate replies; leave blank to generate a new one"))
+
+                Spacer(minLength: 4)
+            }
+
+            // Text editor + Send button
+            HStack(alignment: .bottom, spacing: 10) {
+                ZStack(alignment: .topLeading) {
+                    if viewModel.draftText.isEmpty {
+                        Text(L10n.text("dot.composer.placeholder", fallback: "Write a message or task for Dot / subagent… (⌘↩ to send)"))
+                            .font(.system(size: 12.5))
+                            .foregroundColor(.secondary.opacity(0.72))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 8)
+                            .allowsHitTesting(false)
+                    }
+                    TextEditor(text: $viewModel.draftText)
+                        .font(.system(size: 12.5))
+                        .scrollContentBackground(.hidden)
+                        .focused($composerFocused)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 4)
+                        .frame(minHeight: 54, maxHeight: 128)
+                }
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color(nsColor: .textBackgroundColor))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(
+                                    composerFocused
+                                        ? Color.accentColor.opacity(0.65)
+                                        : Color(nsColor: .separatorColor).opacity(0.8),
+                                    lineWidth: composerFocused ? 1.2 : 0.8
+                                )
+                        )
+                )
+
+                Button {
+                    viewModel.send()
+                } label: {
+                    HStack(spacing: 5) {
+                        if viewModel.sending {
+                            ProgressView()
+                                .controlSize(.small)
+                                .scaleEffect(0.72)
+                                .frame(width: 12, height: 12)
+                        } else {
+                            Image(systemName: "paperplane.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        Text(L10n.text("dot.composer.send", fallback: "Send"))
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!viewModel.canSend)
+                .keyboardShortcut(.return, modifiers: .command)
+                .help(L10n.text("dot.composer.send_help", fallback: "Send message to Dot (⌘↩)"))
+            }
+        }
+        .frame(maxWidth: 920)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.42))
+    }
+
+    private var composerFieldBackground: some View {
+        RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .fill(Color(nsColor: .textBackgroundColor))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(Color(nsColor: .separatorColor).opacity(0.7), lineWidth: 0.7)
+            )
+    }
+
+    // MARK: - Banners
+
+    private func sendNoticeBanner(_ notice: DotSendNotice) -> some View {
+        let color: Color = {
+            switch notice.kind {
+            case .delivered: return Color(red: 0.16, green: 0.72, blue: 0.44)
+            case .localOnly, .warning: return Color(red: 0.90, green: 0.54, blue: 0.14)
+            case .error: return Color(red: 0.90, green: 0.30, blue: 0.28)
+            }
+        }()
+        let symbol: String = {
+            switch notice.kind {
+            case .delivered: return "checkmark.circle.fill"
+            case .localOnly: return "info.circle.fill"
+            case .warning: return "exclamationmark.triangle.fill"
+            case .error: return "xmark.octagon.fill"
+            }
+        }()
+
+        return HStack(spacing: 8) {
+            Image(systemName: symbol)
+                .font(.system(size: 12))
+                .foregroundColor(color)
+            Text(notice.message)
+                .font(.system(size: 11.5))
+                .foregroundColor(.primary)
+                .lineLimit(2)
+                .textSelection(.enabled)
+            Spacer(minLength: 6)
+            if let taskID = notice.taskID, !taskID.isEmpty, viewModel.draftTaskID != taskID {
+                Button(L10n.text("dot.notice.continue_task", fallback: "Continue Task")) {
+                    viewModel.reuseTaskID(taskID)
+                    composerFocused = true
+                }
+                .buttonStyle(.borderless)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundColor(.accentColor)
+            }
+            Button {
+                viewModel.sendNotice = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundColor(.secondary)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(maxWidth: 920)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(color.opacity(0.10))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .stroke(color.opacity(0.32), lineWidth: 0.8)
+                )
+        )
+    }
+
+    private func dotErrorBanner(_ message: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 12))
+                .foregroundColor(Color(red: 0.90, green: 0.30, blue: 0.28))
+            Text(message)
+                .font(.system(size: 11.5))
+                .foregroundColor(.primary)
+                .textSelection(.enabled)
+            Spacer()
+            Button(L10n.text("common.refresh", fallback: "Refresh")) {
+                viewModel.refresh()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(maxWidth: 920)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(Color(red: 0.90, green: 0.30, blue: 0.28).opacity(0.10))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .stroke(Color(red: 0.90, green: 0.30, blue: 0.28).opacity(0.30), lineWidth: 0.8)
+                )
+        )
+    }
+}
+
+// MARK: - Subscriptions Drawer
+
+private struct DotSubscriptionsDrawer: View {
+    @ObservedObject var viewModel: DotMessagesViewModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text(L10n.text("dot.subs.drawer_title", fallback: "Webhook Subscriptions (dot.message)"))
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+                Toggle(isOn: Binding(
+                    get: { viewModel.includeExpiredSubscriptions },
+                    set: { next in
+                        viewModel.includeExpiredSubscriptions = next
+                        viewModel.refresh()
+                    }
+                )) {
+                    Text(L10n.text("dot.subs.include_expired", fallback: "Show expired"))
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
+                }
+                .toggleStyle(.checkbox)
+                .controlSize(.small)
+            }
+
+            if viewModel.subscriptions.isEmpty {
+                Text(
+                    L10n.text(
+                        "dot.subs.drawer_empty",
+                        fallback: "No dot.message webhook subscriptions registered yet. Ask ChatGPT Dot to subscribe to CodeBridge dot.message events; signing secrets are never displayed."
+                    )
+                )
+                .font(.system(size: 11.5))
+                .foregroundColor(.secondary)
+                .padding(.vertical, 4)
+            } else {
+                VStack(spacing: 6) {
+                    ForEach(viewModel.subscriptions) { sub in
+                        subscriptionRow(sub)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .background(Color(nsColor: .underPageBackgroundColor).opacity(0.55))
+    }
+
+    private func subscriptionRow(_ sub: DotSubscriptionRecord) -> some View {
+        let isDeleting = viewModel.deletingSubscriptionIDs.contains(sub.id)
+        return HStack(alignment: .center, spacing: 10) {
+            Circle()
+                .fill(sub.expired ? Color.secondary.opacity(0.5) : Color(red: 0.16, green: 0.72, blue: 0.44))
+                .frame(width: 7, height: 7)
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(sub.id)
+                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                        .lineLimit(1)
+                    if let ch = sub.channelFilter {
+                        metadataChip("#\(ch)", tint: .accentColor)
+                    } else {
+                        metadataChip(L10n.text("dot.subs.all_channels", fallback: "all channels"), tint: .secondary)
+                    }
+                    if let target = sub.targetSubagentFilter {
+                        metadataChip("@\(target)", tint: Color(red: 0.62, green: 0.42, blue: 0.92))
+                    }
+                    if sub.expired {
+                        metadataChip(L10n.text("dot.subs.expired_badge", fallback: "Expired"), tint: Color(red: 0.90, green: 0.30, blue: 0.28))
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    Text(sub.callbackHost)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundColor(.secondary)
+                        .help(sub.callback_url)
+                    Text("·")
+                        .foregroundColor(.secondary.opacity(0.6))
+                    Text(L10n.format("dot.subs.delivery_count", fallback: "%d deliveries", sub.delivery_count))
+                        .font(.system(size: 10.5))
+                        .foregroundColor(.secondary)
+                        .monospacedDigit()
+                    if sub.last_delivery_status > 0 {
+                        Text("·")
+                            .foregroundColor(.secondary.opacity(0.6))
+                        Text("HTTP \(sub.last_delivery_status)")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundColor(sub.last_delivery_status < 300 ? Color(red: 0.16, green: 0.72, blue: 0.44) : Color(red: 0.90, green: 0.30, blue: 0.28))
+                    }
+                    if !sub.expires_at.isEmpty {
+                        Text("·")
+                            .foregroundColor(.secondary.opacity(0.6))
+                        Text(L10n.format("dot.subs.expires", fallback: "Expires %@", RecordsViewModel.compactDateTime(sub.expires_at)))
+                            .font(.system(size: 10.5))
+                            .foregroundColor(.secondary)
+                            .monospacedDigit()
+                    }
+                }
+                .lineLimit(1)
+
+                if !sub.last_delivery_error.isEmpty {
+                    Text(sub.last_delivery_error)
+                        .font(.system(size: 10.5))
+                        .foregroundColor(Color(red: 0.90, green: 0.30, blue: 0.28))
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+                viewModel.removeSubscription(sub.id)
+            } label: {
+                if isDeleting {
+                    ProgressView()
+                        .controlSize(.small)
+                        .scaleEffect(0.7)
+                        .frame(width: 14, height: 14)
+                } else {
+                    Text(L10n.text("dot.subs.remove", fallback: "Remove"))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(Color(red: 0.90, green: 0.30, blue: 0.28))
+                }
+            }
+            .buttonStyle(.borderless)
+            .disabled(isDeleting)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .stroke(Color(nsColor: .separatorColor).opacity(0.5), lineWidth: 0.7)
+                )
+        )
+    }
+
+    private func metadataChip(_ text: String, tint: Color) -> some View {
+        Text(text)
+            .font(.system(size: 10, weight: .medium, design: .monospaced))
+            .foregroundColor(tint)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1.5)
+            .background(Capsule().fill(tint.opacity(0.12)))
+    }
+}
+
+// MARK: - Single Message Row
+
+private struct DotMessageRow: View {
+    let message: DotMessageRecord
+    let isPayloadExpanded: Bool
+    let isTaskFiltered: Bool
+    let onTogglePayload: () -> Void
+    let onReply: () -> Void
+    let onFilterTask: () -> Void
+
+    @State private var copied = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            if message.isOutbound {
+                Spacer(minLength: 72)
+            }
+
+            VStack(alignment: .leading, spacing: 7) {
+                headerRow
+
+                Text(message.summary)
+                    .font(.system(size: 12.5))
+                    .foregroundColor(.primary)
+                    .lineSpacing(3)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                if let payloadJSON = message.formattedPayloadJSON {
+                    payloadSection(payloadJSON)
+                }
+
+                footerRow
+            }
+            .padding(.horizontal, 13)
+            .padding(.vertical, 10)
+            .frame(maxWidth: 680, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(
+                        message.isOutbound
+                            ? Color.accentColor.opacity(0.10)
+                            : Color(nsColor: .controlBackgroundColor)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(
+                                message.isOutbound
+                                    ? Color.accentColor.opacity(0.24)
+                                    : Color(nsColor: .separatorColor).opacity(0.65),
+                                lineWidth: 0.8
+                            )
+                    )
+            )
+
+            if message.isInbound {
+                Spacer(minLength: 72)
+            }
+        }
+    }
+
+    private var headerRow: some View {
+        HStack(spacing: 6) {
+            Image(systemName: message.isOutbound ? "arrow.up.right.circle.fill" : "arrow.down.left.circle.fill")
+                .font(.system(size: 12))
+                .foregroundColor(message.isOutbound ? .accentColor : DotMessagesViewModel.inboundStatusColor(message.status))
+
+            Text(DotMessagesViewModel.senderDisplayName(message))
+                .font(.system(size: 11.5, weight: .semibold))
+                .lineLimit(1)
+
+            if message.isInbound {
+                let statusColor = DotMessagesViewModel.inboundStatusColor(message.status)
+                Text(DotMessagesViewModel.inboundStatusLabel(message.status))
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(statusColor)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule().fill(statusColor.opacity(0.14)))
+            }
+
+            if !message.channel.isEmpty {
+                Text("#\(message.channel)")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundColor(.secondary)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.secondary.opacity(0.11)))
+            }
+
+            if !message.target_subagent.isEmpty {
+                Text("@\(message.target_subagent)")
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundColor(Color(red: 0.62, green: 0.42, blue: 0.92))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color(red: 0.62, green: 0.42, blue: 0.92).opacity(0.12)))
+            }
+
+            Spacer(minLength: 6)
+
+            if !message.created_at.isEmpty {
+                Text(RecordsViewModel.compactDateTime(message.created_at))
+                    .font(.system(size: 10.5))
+                    .foregroundColor(.secondary)
+                    .monospacedDigit()
+            }
+            Text("#\(message.seq)")
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundColor(.secondary.opacity(0.75))
+        }
+    }
+
+    private func payloadSection(_ json: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Button(action: onTogglePayload) {
+                HStack(spacing: 4) {
+                    Image(systemName: isPayloadExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                    Text(L10n.text("dot.message.payload_json", fallback: "Structured Payload (JSON)"))
+                        .font(.system(size: 10.5, weight: .medium))
+                }
+                .foregroundColor(.secondary)
+            }
+            .buttonStyle(.plain)
+
+            if isPayloadExpanded {
+                ScrollView(.horizontal, showsIndicators: true) {
+                    Text(json)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(.primary.opacity(0.9))
+                        .textSelection(.enabled)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 200)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color(nsColor: .textBackgroundColor).opacity(0.85))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(Color(nsColor: .separatorColor).opacity(0.5), lineWidth: 0.6)
+                        )
+                )
+            }
+        }
+    }
+
+    private var footerRow: some View {
+        HStack(spacing: 8) {
+            if !message.task_id.isEmpty {
+                Button(action: onFilterTask) {
+                    HStack(spacing: 3) {
+                        Image(systemName: isTaskFiltered ? "line.3.horizontal.decrease.circle.fill" : "tag")
+                            .font(.system(size: 9.5))
+                        Text(message.task_id)
+                            .font(.system(size: 10, design: .monospaced))
+                    }
+                    .foregroundColor(isTaskFiltered ? .accentColor : .secondary)
+                }
+                .buttonStyle(.plain)
+                .help(L10n.text("dot.message.filter_task_help", fallback: "Filter conversation by this task_id"))
+            }
+
+            if message.isOutbound {
+                deliveryReceiptBadge
+            }
+
+            Spacer(minLength: 6)
+
+            Button {
+                RecordsViewModel.copyToPasteboard(message.summary)
+                copied = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                    copied = false
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 9.5))
+                    Text(copied ? L10n.text("records.copied", fallback: "Copied") : L10n.text("records.copy", fallback: "Copy"))
+                        .font(.system(size: 10.5))
+                }
+                .foregroundColor(copied ? Color(red: 0.16, green: 0.72, blue: 0.44) : .secondary)
+            }
+            .buttonStyle(.plain)
+
+            Button(action: onReply) {
+                HStack(spacing: 3) {
+                    Image(systemName: "arrowshape.turn.up.left")
+                        .font(.system(size: 9.5))
+                    Text(L10n.text("dot.message.reply", fallback: "Reply"))
+                        .font(.system(size: 10.5, weight: .medium))
+                }
+                .foregroundColor(.accentColor)
+            }
+            .buttonStyle(.plain)
+            .help(L10n.text("dot.message.reply_help", fallback: "Fill channel and task_id into composer"))
+        }
+        .padding(.top, 2)
+    }
+
+    @ViewBuilder
+    private var deliveryReceiptBadge: some View {
+        let total = message.delivered_count + message.failed_count
+        if total == 0 {
+            HStack(spacing: 3) {
+                Circle()
+                    .fill(Color(red: 0.90, green: 0.54, blue: 0.14))
+                    .frame(width: 5.5, height: 5.5)
+                Text(L10n.text("dot.delivery.local_only", fallback: "Recorded locally (no subscriber)"))
+                    .font(.system(size: 10))
+                    .foregroundColor(Color(red: 0.84, green: 0.48, blue: 0.10))
+            }
+        } else if message.failed_count == 0 {
+            HStack(spacing: 3) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 10))
+                    .foregroundColor(Color(red: 0.16, green: 0.72, blue: 0.44))
+                Text(L10n.format("dot.delivery.ok", fallback: "Delivered %d/%d", message.delivered_count, total))
+                    .font(.system(size: 10))
+                    .foregroundColor(Color(red: 0.16, green: 0.72, blue: 0.44))
+                    .monospacedDigit()
+            }
+        } else {
+            HStack(spacing: 3) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 10))
+                    .foregroundColor(Color(red: 0.90, green: 0.30, blue: 0.28))
+                Text(
+                    message.delivery_error.isEmpty
+                        ? L10n.format("dot.delivery.failed", fallback: "Failed %d/%d", message.failed_count, total)
+                        : L10n.format("dot.delivery.failed_detail", fallback: "Failed %d/%d · %@", message.failed_count, total, message.delivery_error)
+                )
+                .font(.system(size: 10))
+                .foregroundColor(Color(red: 0.90, green: 0.30, blue: 0.28))
+                .lineLimit(1)
+            }
+        }
+    }
+}

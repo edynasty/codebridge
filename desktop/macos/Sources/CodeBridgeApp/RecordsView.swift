@@ -11,6 +11,8 @@ struct RecordsRootView: View {
 
             Group {
                 switch viewModel.sidebarSelection {
+                case .dotMessages:
+                    DotMessagesPane(viewModel: viewModel.dotViewModel)
                 case .allCalls, .session:
                     AgentTranscriptPane(viewModel: viewModel)
                 case .run:
@@ -35,6 +37,7 @@ private struct RecordsSidebarView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    dotMessagesSection
                     sessionsSection
                     historicalRunsSection
                 }
@@ -77,7 +80,7 @@ private struct RecordsSidebarView: View {
             Button {
                 viewModel.refreshActiveTab()
             } label: {
-                if viewModel.callsLoading || viewModel.runsLoading {
+                if viewModel.callsLoading || viewModel.runsLoading || viewModel.dotViewModel.loading {
                     ProgressView()
                         .controlSize(.small)
                         .scaleEffect(0.7)
@@ -93,6 +96,67 @@ private struct RecordsSidebarView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 11)
+    }
+
+    private var dotMessagesSection: some View {
+        let isSelected = viewModel.sidebarSelection == .dotMessages
+        let activeSubs = viewModel.dotViewModel.activeSubscriptionCount
+        let unread = viewModel.dotViewModel.unreadInboundCount
+        let totalMessages = viewModel.dotViewModel.messages.count
+
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(L10n.text("records.sidebar.dot", fallback: "Dot Messaging"))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundColor(.secondary)
+                Spacer()
+                Circle()
+                    .fill(activeSubs > 0 ? Color(red: 0.16, green: 0.72, blue: 0.44) : Color.secondary.opacity(0.35))
+                    .frame(width: 6, height: 6)
+            }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 2)
+
+            sidebarRow(
+                selected: isSelected,
+                action: { viewModel.selectSidebar(.dotMessages) }
+            ) {
+                HStack(spacing: 8) {
+                    Image(systemName: "paperplane")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(isSelected ? .accentColor : .secondary)
+                        .frame(width: 16)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(L10n.text("dot.title", fallback: "Dot Messages"))
+                                .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            if unread > 0 {
+                                Text("\(unread)")
+                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Capsule().fill(Color.accentColor))
+                            } else if totalMessages > 0 {
+                                Text("\(totalMessages)")
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                        Text(
+                            activeSubs > 0
+                                ? L10n.format("dot.subs.active_short", fallback: "%d active subscription(s)", activeSubs)
+                                : L10n.text("dot.sidebar.subtitle", fallback: "Send & receive with Dot")
+                        )
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                    }
+                }
+            }
+        }
     }
 
     private var sessionsSection: some View {

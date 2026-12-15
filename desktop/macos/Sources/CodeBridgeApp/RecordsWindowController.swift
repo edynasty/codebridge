@@ -41,8 +41,10 @@ final class RecordsWindowController: NSWindowController, NSWindowDelegate {
         fatalError("RecordsWindowController requires programmatic initialization")
     }
 
-    func present(expandTelemetry: Bool = false) {
-        if expandTelemetry {
+    func present(expandTelemetry: Bool = false, selectDotMessages: Bool = false) {
+        if selectDotMessages {
+            viewModel.selectSidebar(.dotMessages)
+        } else if expandTelemetry {
             viewModel.showTelemetryPanel = true
             viewModel.sidebarSelection = .allCalls
             viewModel.activeTab = .toolCalls
@@ -50,11 +52,14 @@ final class RecordsWindowController: NSWindowController, NSWindowDelegate {
         showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
-        viewModel.refreshActiveTab()
+        if !selectDotMessages {
+            viewModel.refreshActiveTab()
+        }
     }
 
     func windowWillClose(_ notification: Notification) {
         viewModel.stopAutoRefresh()
+        viewModel.dotViewModel.setPaneVisible(false)
     }
 
     private func presentBrowseGrants() {
