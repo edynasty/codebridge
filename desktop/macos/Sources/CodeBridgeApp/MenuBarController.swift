@@ -220,10 +220,66 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     func install() {
         NSApp.setActivationPolicy(.accessory)
+        Self.installEditingMenuIfNeeded()
         refreshStatusItem()
         refreshApprovals()
 		refreshConnection()
         refreshTokenStats()
+    }
+
+    /// 菜单栏型 App（`.accessory`）默认没有主菜单，导致 ⌘V / ⌘C / ⌘X / ⌘A / ⌘Z 无法经由
+    /// responder chain 到达任何窗口的输入框（含 SwiftUI TextEditor / TextField 与 AppKit NSTextField）。
+    /// 在启动与打开窗口时统一安装最小主菜单，确保所有输入界面都原生支持标准编辑快捷键。
+    static func installEditingMenuIfNeeded() {
+        let app = NSApplication.shared
+        if let existing = app.mainMenu, menuContainsAction(existing, action: #selector(NSText.paste(_:))) {
+            return
+        }
+        let mainMenu = NSMenu()
+
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: L10n.text("menu.window.close", fallback: "Close Window"),
+                        action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        appMenu.addItem(NSMenuItem.separator())
+        appMenu.addItem(withTitle: L10n.text("menu.quit", fallback: "Quit CodeBridge"),
+                        action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        mainMenu.addItem(appItem)
+
+        let editItem = NSMenuItem()
+        let edit = NSMenu(title: L10n.text("menu.edit", fallback: "Edit"))
+        edit.addItem(withTitle: L10n.text("menu.edit.undo", fallback: "Undo"),
+                     action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: L10n.text("menu.edit.redo", fallback: "Redo"),
+                                action: Selector(("redo:")), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(NSMenuItem.separator())
+        edit.addItem(withTitle: L10n.text("menu.edit.cut", fallback: "Cut"),
+                     action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: L10n.text("menu.edit.copy", fallback: "Copy"),
+                     action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: L10n.text("menu.edit.paste", fallback: "Paste"),
+                     action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        let pastePlain = edit.addItem(withTitle: L10n.text("menu.edit.paste_plain", fallback: "Paste and Match Style"),
+                                      action: #selector(NSTextView.pasteAsPlainText(_:)), keyEquivalent: "v")
+        pastePlain.keyEquivalentModifierMask = [.command, .option, .shift]
+        edit.addItem(withTitle: L10n.text("menu.edit.select_all", fallback: "Select All"),
+                     action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = edit
+        mainMenu.addItem(editItem)
+
+        app.mainMenu = mainMenu
+    }
+
+    private static func menuContainsAction(_ menu: NSMenu, action: Selector) -> Bool {
+        for item in menu.items {
+            if item.action == action { return true }
+            if let sub = item.submenu, menuContainsAction(sub, action: action) {
+                return true
+            }
+        }
+        return false
     }
 
     // MARK: - Menu

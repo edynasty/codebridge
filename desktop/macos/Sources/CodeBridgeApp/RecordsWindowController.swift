@@ -42,6 +42,7 @@ final class RecordsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func present(expandTelemetry: Bool = false, selectDotMessages: Bool = false) {
+        MenuBarController.installEditingMenuIfNeeded()
         if selectDotMessages {
             viewModel.selectSidebar(.dotMessages)
         } else if expandTelemetry {

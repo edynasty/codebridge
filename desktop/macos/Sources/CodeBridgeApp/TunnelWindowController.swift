@@ -60,46 +60,10 @@ final class TunnelWindowController: NSWindowController, NSWindowDelegate {
     required init?(coder: NSCoder) { nil }
 
     func present() {
-        Self.installEditingMenuIfNeeded()
+        MenuBarController.installEditingMenuIfNeeded()
         showWindow(nil); window?.center(); window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         refresh()
-    }
-
-    /// 菜单栏型 App 默认没有主菜单，因此 `Edit → 粘贴` 这个 key equivalent 不存在，⌘V 根本到不了
-    /// 输入框（实测复现）。这里装一个最小主菜单：动作交给 responder chain，输入框的 field editor
-    /// 自己实现 cut/copy/paste/selectAll/undo/redo。
-    private static func installEditingMenuIfNeeded() {
-        guard NSApp.mainMenu == nil else { return }
-        let mainMenu = NSMenu()
-
-        let appItem = NSMenuItem()
-        let appMenu = NSMenu()
-        appMenu.addItem(withTitle: L10n.text("menu.quit", fallback: "Quit CodeBridge"),
-                        action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        appItem.submenu = appMenu
-        mainMenu.addItem(appItem)
-
-        let editItem = NSMenuItem()
-        let edit = NSMenu(title: L10n.text("menu.edit", fallback: "Edit"))
-        edit.addItem(withTitle: L10n.text("menu.edit.undo", fallback: "Undo"),
-                     action: Selector(("undo:")), keyEquivalent: "z")
-        let redo = edit.addItem(withTitle: L10n.text("menu.edit.redo", fallback: "Redo"),
-                                action: Selector(("redo:")), keyEquivalent: "z")
-        redo.keyEquivalentModifierMask = [.command, .shift]
-        edit.addItem(NSMenuItem.separator())
-        edit.addItem(withTitle: L10n.text("menu.edit.cut", fallback: "Cut"),
-                     action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: L10n.text("menu.edit.copy", fallback: "Copy"),
-                     action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: L10n.text("menu.edit.paste", fallback: "Paste"),
-                     action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: L10n.text("menu.edit.select_all", fallback: "Select All"),
-                     action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        editItem.submenu = edit
-        mainMenu.addItem(editItem)
-
-        NSApp.mainMenu = mainMenu
     }
 
     private func build() {

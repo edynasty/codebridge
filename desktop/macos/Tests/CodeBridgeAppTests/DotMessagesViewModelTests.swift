@@ -173,4 +173,19 @@ final class DotMessagesViewModelTests: XCTestCase {
         XCTAssertEqual(ToolCategory.classify("message_post"), .agent)
         XCTAssertEqual(ToolCategory.classify("message_get"), .agent)
     }
+
+    @MainActor
+    func testEditingMainMenuInstallsStandardShortcutsEvenIfEmptyMenuExists() throws {
+        let app = NSApplication.shared
+        app.mainMenu = NSMenu() // Simulate empty mainMenu without Edit items
+        MenuBarController.installEditingMenuIfNeeded()
+
+        let mainMenu = try XCTUnwrap(app.mainMenu)
+        let allItems = mainMenu.items.flatMap { $0.submenu?.items ?? [] }
+        XCTAssertTrue(allItems.contains(where: { $0.action == #selector(NSText.paste(_:)) && $0.keyEquivalent == "v" }))
+        XCTAssertTrue(allItems.contains(where: { $0.action == #selector(NSText.copy(_:)) && $0.keyEquivalent == "c" }))
+        XCTAssertTrue(allItems.contains(where: { $0.action == #selector(NSText.cut(_:)) && $0.keyEquivalent == "x" }))
+        XCTAssertTrue(allItems.contains(where: { $0.action == #selector(NSText.selectAll(_:)) && $0.keyEquivalent == "a" }))
+        XCTAssertTrue(allItems.contains(where: { $0.action == Selector(("undo:")) && $0.keyEquivalent == "z" }))
+    }
 }
