@@ -366,4 +366,151 @@ final class DotMessagesViewModelTests: XCTestCase {
         XCTAssertEqual(recordsVM.sidebarSelection, .dotMessages)
         XCTAssertEqual(recordsVM.dotViewModel.selectedChannelFilter, "")
     }
+
+    func testSilentRefreshEmitsNoObjectWillChangeWhenDataUnchangedAndComposerIsIsolated() {
+        let msg = DotMessageRecord(
+            seq: 1,
+            message_id: "msg_steady_1",
+            direction: "outbound",
+            channel: "cognitive",
+            task_id: "task_1",
+            sender: "codebridge_app",
+            status: "dispatched",
+            summary: "Steady message",
+            delivered_count: 1,
+            created_ms: 1000
+        )
+        let sub = DotSubscriptionRecord(id: "sub_steady_1", callback_url: "https://chatgpt.com/hook", expired: false)
+
+        var fetchCount = 0
+        let firstLoad = expectation(description: "first load")
+        let silentLoad = expectation(description: "silent load")
+
+        let vm = DotMessagesViewModel(
+            fetchMessages: { _, _, _, _, _ in
+                DotMessagesResponse(messages: [msg], latest_seq: 1)
+            },
+            fetchSubscriptions: { _ in
+                fetchCount += 1
+                let count = fetchCount
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    if count == 1 {
+                        firstLoad.fulfill()
+                    } else if count == 2 {
+                        silentLoad.fulfill()
+                    }
+                }
+                return DotSubscriptionsResponse(subscriptions: [sub])
+            },
+            sendMessage: { _ in DotSendResult(message_id: "unused") },
+            deleteSubscription: { id in DotSubscriptionDeleteResult(subscription_id: id, deleted: true) },
+            worker: DispatchQueue(label: "test.dot.vm.silent.diff")
+        )
+
+        vm.refresh()
+        wait(for: [firstLoad], timeout: 3.0)
+
+        var vmChanges = 0
+        let vmSub = vm.objectWillChange.sink { vmChanges += 1 }
+        defer { vmSub.cancel() }
+
+        var composerChanges = 0
+        let composerSub = vm.composer.objectWillChange.sink { composerChanges += 1 }
+        defer { composerSub.cancel() }
+
+        // Typing into the composer updates DotComposerState without redrawing DotMessagesViewModel.
+        vm.draftText = "你好世界"
+        XCTAssertEqual(composerChanges, 1)
+        XCTAssertEqual(vmChanges, 0)
+
+        // Idle silent refresh with identical messages & subscriptions emits zero objectWillChange events.
+        vm.refresh(silent: true)
+        wait(for: [silentLoad], timeout: 3.0)
+        XCTAssertEqual(vmChanges, 0)
+        XCTAssertEqual(vm.draftText, "你好世界")
+    }
+
+    func testAutoRefreshSkipsTickWhileIMEComposingAndResumesAfterCommit() {
+        var dotFetchCount = 0
+        var callsFetchCount = 0
+        var composing = true
+
+        let dotResumed = expectation(description: "dot poll resumed after IME commit")
+        let callsResumed = expectation(description: "calls poll resumed after IME commit")
+
+        let dotVM = DotMessagesViewModel(
+            fetchMessages: { _, _, _, _, _ in
+                dotFetchCount += 1
+                if dotFetchCount == 1 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { dotResumed.fulfill() }
+                }
+                return DotMessagesResponse()
+            },
+            fetchSubscriptions: { _ in DotSubscriptionsResponse() },
+            sendMessage: { _ in DotSendResult(message_id: "unused") },
+            deleteSubscription: { id in DotSubscriptionDeleteResult(subscription_id: id, deleted: true) },
+            worker: DispatchQueue(label: "test.dot.vm.ime.skip")
+        )
+        let recordsVM = RecordsViewModel(
+            fetchToolCalls: { _, _ in
+                callsFetchCount += 1
+                if callsFetchCount == 1 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { callsResumed.fulfill() }
+                }
+                return RuntimeToolCallsPage(server_time: "2026-12-15T08:00:00Z", calls: [])
+            },
+            fetchToolCallDetail: { _ in throw RuntimeReadError.failed("unused") },
+            fetchRuns: { _, _ in throw RuntimeReadError.failed("unused") },
+            fetchRunInspect: { _, _ in throw RuntimeReadError.failed("unused") },
+            dotViewModel: dotVM,
+            isTextInputComposing: { composing },
+            worker: DispatchQueue(label: "test.records.vm.ime.skip")
+        )
+
+        // While IME marked text is active, auto-refresh ticks must be skipped on both Messages and Activity panes.
+        recordsVM.sidebarSelection = .dotMessages
+        recordsVM.performAutoRefreshTick()
+        recordsVM.sidebarSelection = .allCalls
+        recordsVM.performAutoRefreshTick()
+        XCTAssertEqual(dotFetchCount, 0)
+        XCTAssertEqual(callsFetchCount, 0)
+
+        // Once IME composition commits, auto-refresh ticks resume immediately.
+        composing = false
+        recordsVM.sidebarSelection = .dotMessages
+        recordsVM.performAutoRefreshTick()
+        wait(for: [dotResumed], timeout: 3.0)
+        XCTAssertEqual(dotFetchCount, 1)
+
+        recordsVM.sidebarSelection = .allCalls
+        recordsVM.performAutoRefreshTick()
+        wait(for: [callsResumed], timeout: 3.0)
+        XCTAssertEqual(callsFetchCount, 1)
+    }
+
+    @MainActor
+    func testIMESafeTextEditorPreservesActiveMarkedTextOnSync() {
+        _ = NSApplication.shared
+        let textView = IMESafeTextEditor.makeConfiguredTextView(fontSize: 12.5)
+
+        // Simulate active Chinese Pinyin IME composition ("nihao" marked, uncommitted).
+        textView.setMarkedText(
+            "nihao",
+            selectedRange: NSRange(location: 5, length: 0),
+            replacementRange: NSRange(location: NSNotFound, length: 0)
+        )
+        XCTAssertTrue(textView.hasMarkedText())
+        XCTAssertEqual(textView.string, "nihao")
+
+        // Parent SwiftUI re-render syncing old binding ("") must NOT clear or disturb marked text.
+        IMESafeTextEditor.syncTextIfSafe(textView: textView, expected: "")
+        XCTAssertTrue(textView.hasMarkedText())
+        XCTAssertEqual(textView.string, "nihao")
+
+        // After IME commits/unmarks, programmatic clear (e.g. after Send) updates the view cleanly.
+        textView.unmarkText()
+        XCTAssertFalse(textView.hasMarkedText())
+        IMESafeTextEditor.syncTextIfSafe(textView: textView, expected: "")
+        XCTAssertEqual(textView.string, "")
+    }
 }

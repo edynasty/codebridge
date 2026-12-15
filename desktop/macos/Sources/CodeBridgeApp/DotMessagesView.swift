@@ -3,7 +3,7 @@ import SwiftUI
 
 struct DotMessagesPane: View {
     @ObservedObject var viewModel: DotMessagesViewModel
-    @FocusState private var composerFocused: Bool
+    @State private var composerFocusToken: Int = 0
     @State private var confirmClearChannel: String?
 
     var body: some View {
@@ -25,18 +25,35 @@ struct DotMessagesPane: View {
             messageStream
 
             if let notice = viewModel.sendNotice {
-                sendNoticeBanner(notice)
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 8)
+                DotSendNoticeBanner(
+                    notice: notice,
+                    composer: viewModel.composer,
+                    onContinueTask: { taskID in
+                        viewModel.reuseTaskID(taskID)
+                        composerFocusToken += 1
+                    },
+                    onDismiss: {
+                        viewModel.sendNotice = nil
+                    }
+                )
+                .padding(.horizontal, 20)
+                .padding(.bottom, 8)
             }
 
             Divider()
-            composerArea
+            DotComposerView(
+                composer: viewModel.composer,
+                availableChannels: viewModel.availableChannels,
+                availableTargets: viewModel.availableTargets,
+                sending: viewModel.sending,
+                focusRequestToken: composerFocusToken,
+                onSend: { viewModel.send() }
+            )
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
             viewModel.setPaneVisible(true)
-            viewModel.refresh()
+            viewModel.refresh(silent: !viewModel.messages.isEmpty)
         }
         .onDisappear {
             viewModel.setPaneVisible(false)
@@ -291,7 +308,7 @@ struct DotMessagesPane: View {
                                     },
                                     onReply: {
                                         viewModel.replyToMessage(message)
-                                        composerFocused = true
+                                        composerFocusToken += 1
                                     },
                                     onFilterTask: {
                                         if !message.task_id.isEmpty {
@@ -403,264 +420,7 @@ struct DotMessagesPane: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // MARK: - Composer
-
-    private var composerArea: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // Routing metadata strip: Channel, @Subagent, Task ID
-            HStack(spacing: 8) {
-                // Channel input + quick menu
-                HStack(spacing: 4) {
-                    Image(systemName: "number")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundColor(.secondary)
-                    TextField(
-                        L10n.text("dot.composer.channel_placeholder", fallback: "default"),
-                        text: $viewModel.draftChannel
-                    )
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .frame(width: 96)
-
-                    Menu {
-                        ForEach(viewModel.availableChannels, id: \.self) { ch in
-                            Button("#\(ch)") {
-                                viewModel.draftChannel = ch
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundColor(.secondary)
-                            .frame(width: 14, height: 14)
-                            .contentShape(Rectangle())
-                    }
-                    .menuStyle(.button)
-                    .buttonStyle(.plain)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(composerFieldBackground)
-                .help(L10n.text("dot.composer.channel_help", fallback: "Channel name (matches host.message subscription channel filter)"))
-
-                // Target input + quick menu
-                HStack(spacing: 4) {
-                    Text("@")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .foregroundColor(.secondary)
-                    TextField(
-                        L10n.text("dot.composer.subagent_placeholder", fallback: "target (optional)"),
-                        text: $viewModel.draftTarget
-                    )
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .frame(width: 132)
-
-                    if !viewModel.availableTargets.isEmpty {
-                        Menu {
-                            Button(L10n.text("dot.composer.any_subagent", fallback: "Any target")) {
-                                viewModel.draftTarget = ""
-                            }
-                            Divider()
-                            ForEach(viewModel.availableTargets, id: \.self) { target in
-                                Button("@\(target)") {
-                                    viewModel.draftTarget = target
-                                }
-                            }
-                        } label: {
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 8.5, weight: .semibold))
-                                .foregroundColor(.secondary)
-                                .frame(width: 14, height: 14)
-                                .contentShape(Rectangle())
-                        }
-                        .menuStyle(.button)
-                        .buttonStyle(.plain)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                    } else if !viewModel.draftTarget.isEmpty {
-                        Button {
-                            viewModel.draftTarget = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 10))
-                                .foregroundColor(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(composerFieldBackground)
-                .help(L10n.text("dot.composer.subagent_help", fallback: "Optional routing target label (for example subagent, workflow, or role)"))
-
-                // Task ID input
-                HStack(spacing: 4) {
-                    Image(systemName: "tag")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundColor(.secondary)
-                    TextField(
-                        L10n.text("dot.composer.task_placeholder", fallback: "task_id (auto)"),
-                        text: $viewModel.draftTaskID
-                    )
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .frame(minWidth: 118, maxWidth: 180)
-
-                    if !viewModel.draftTaskID.isEmpty {
-                        Button {
-                            viewModel.draftTaskID = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 10))
-                                .foregroundColor(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(composerFieldBackground)
-                .help(L10n.text("dot.composer.task_help", fallback: "Optional task_id to correlate replies; leave blank to generate a new one"))
-
-                Spacer(minLength: 4)
-            }
-
-            // Text editor + Send button
-            HStack(alignment: .bottom, spacing: 10) {
-                ZStack(alignment: .topLeading) {
-                    if viewModel.draftText.isEmpty {
-                        Text(L10n.text("dot.composer.placeholder", fallback: "Write a message or task for ChatGPT, Dot, or a subagent… (⌘↩ to send)"))
-                            .font(.system(size: 12.5))
-                            .foregroundColor(.secondary.opacity(0.72))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 8)
-                            .allowsHitTesting(false)
-                    }
-                    TextEditor(text: $viewModel.draftText)
-                        .font(.system(size: 12.5))
-                        .scrollContentBackground(.hidden)
-                        .focused($composerFocused)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 4)
-                        .frame(minHeight: 54, maxHeight: 128)
-                }
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color(nsColor: .textBackgroundColor))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .stroke(
-                                    composerFocused
-                                        ? Color.accentColor.opacity(0.65)
-                                        : Color(nsColor: .separatorColor).opacity(0.8),
-                                    lineWidth: composerFocused ? 1.2 : 0.8
-                                )
-                        )
-                )
-
-                Button {
-                    viewModel.send()
-                } label: {
-                    HStack(spacing: 5) {
-                        if viewModel.sending {
-                            ProgressView()
-                                .controlSize(.small)
-                                .scaleEffect(0.72)
-                                .frame(width: 12, height: 12)
-                        } else {
-                            Image(systemName: "paperplane.fill")
-                                .font(.system(size: 11, weight: .semibold))
-                        }
-                        Text(L10n.text("dot.composer.send", fallback: "Send"))
-                            .font(.system(size: 12, weight: .semibold))
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(!viewModel.canSend)
-                .keyboardShortcut(.return, modifiers: .command)
-                .help(L10n.text("dot.composer.send_help", fallback: "Dispatch message via host.message (⌘↩)"))
-            }
-        }
-        .frame(maxWidth: 920)
-        .padding(.horizontal, 24)
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.42))
-    }
-
-    private var composerFieldBackground: some View {
-        RoundedRectangle(cornerRadius: 6, style: .continuous)
-            .fill(Color(nsColor: .textBackgroundColor))
-            .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .stroke(Color(nsColor: .separatorColor).opacity(0.7), lineWidth: 0.7)
-            )
-    }
-
-    // MARK: - Banners
-
-    private func sendNoticeBanner(_ notice: DotSendNotice) -> some View {
-        let color: Color = {
-            switch notice.kind {
-            case .delivered: return Color(red: 0.16, green: 0.72, blue: 0.44)
-            case .localOnly, .warning: return Color(red: 0.90, green: 0.54, blue: 0.14)
-            case .error: return Color(red: 0.90, green: 0.30, blue: 0.28)
-            }
-        }()
-        let symbol: String = {
-            switch notice.kind {
-            case .delivered: return "checkmark.circle.fill"
-            case .localOnly: return "info.circle.fill"
-            case .warning: return "exclamationmark.triangle.fill"
-            case .error: return "xmark.octagon.fill"
-            }
-        }()
-
-        return HStack(spacing: 8) {
-            Image(systemName: symbol)
-                .font(.system(size: 12))
-                .foregroundColor(color)
-            Text(notice.message)
-                .font(.system(size: 11.5))
-                .foregroundColor(.primary)
-                .lineLimit(2)
-                .textSelection(.enabled)
-            Spacer(minLength: 6)
-            if let taskID = notice.taskID, !taskID.isEmpty, viewModel.draftTaskID != taskID {
-                Button(L10n.text("dot.notice.continue_task", fallback: "Continue Task")) {
-                    viewModel.reuseTaskID(taskID)
-                    composerFocused = true
-                }
-                .buttonStyle(.borderless)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundColor(.accentColor)
-            }
-            Button {
-                viewModel.sendNotice = nil
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundColor(.secondary)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .frame(maxWidth: 920)
-        .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(color.opacity(0.10))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .stroke(color.opacity(0.32), lineWidth: 0.8)
-                )
-        )
-    }
+    // MARK: - Error Banner
 
     private func dotErrorBanner(_ message: String) -> some View {
         HStack(spacing: 8) {
@@ -1083,5 +843,281 @@ private struct DotMessageRow: View {
                 .lineLimit(1)
             }
         }
+    }
+}
+
+// MARK: - Isolated Composer & Send Notice
+
+/// Isolated from `DotMessagesViewModel`'s message/subscription polling state so
+/// incoming refreshes never rebuild or disturb active IME composition, and
+/// keystrokes never re-render the message stream or sidebar.
+private struct DotComposerView: View {
+    @ObservedObject var composer: DotComposerState
+    let availableChannels: [String]
+    let availableTargets: [String]
+    let sending: Bool
+    let focusRequestToken: Int
+    let onSend: () -> Void
+
+    @State private var editorFocused: Bool = false
+
+    private var canSend: Bool {
+        !sending && !composer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            // Routing metadata strip: Channel, @Subagent, Task ID
+            HStack(spacing: 8) {
+                // Channel input + quick menu
+                HStack(spacing: 4) {
+                    Image(systemName: "number")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(.secondary)
+                    TextField(
+                        L10n.text("dot.composer.channel_placeholder", fallback: "default"),
+                        text: $composer.channel
+                    )
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .frame(width: 96)
+
+                    Menu {
+                        ForEach(availableChannels, id: \.self) { ch in
+                            Button("#\(ch)") {
+                                composer.channel = ch
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundColor(.secondary)
+                            .frame(width: 14, height: 14)
+                            .contentShape(Rectangle())
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(composerFieldBackground)
+                .help(L10n.text("dot.composer.channel_help", fallback: "Channel name (matches host.message subscription channel filter)"))
+
+                // Target input + quick menu
+                HStack(spacing: 4) {
+                    Text("@")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundColor(.secondary)
+                    TextField(
+                        L10n.text("dot.composer.subagent_placeholder", fallback: "target (optional)"),
+                        text: $composer.target
+                    )
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .frame(width: 132)
+
+                    if !availableTargets.isEmpty {
+                        Menu {
+                            Button(L10n.text("dot.composer.any_subagent", fallback: "Any target")) {
+                                composer.target = ""
+                            }
+                            Divider()
+                            ForEach(availableTargets, id: \.self) { target in
+                                Button("@\(target)") {
+                                    composer.target = target
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundColor(.secondary)
+                                .frame(width: 14, height: 14)
+                                .contentShape(Rectangle())
+                        }
+                        .menuStyle(.button)
+                        .buttonStyle(.plain)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                    } else if !composer.target.isEmpty {
+                        Button {
+                            composer.target = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 10))
+                                .foregroundColor(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(composerFieldBackground)
+                .help(L10n.text("dot.composer.subagent_help", fallback: "Optional routing target label (for example subagent, workflow, or role)"))
+
+                // Task ID input
+                HStack(spacing: 4) {
+                    Image(systemName: "tag")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(.secondary)
+                    TextField(
+                        L10n.text("dot.composer.task_placeholder", fallback: "task_id (auto)"),
+                        text: $composer.taskID
+                    )
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .frame(minWidth: 118, maxWidth: 180)
+
+                    if !composer.taskID.isEmpty {
+                        Button {
+                            composer.taskID = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 10))
+                                .foregroundColor(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(composerFieldBackground)
+                .help(L10n.text("dot.composer.task_help", fallback: "Optional task_id to correlate replies; leave blank to generate a new one"))
+
+                Spacer(minLength: 4)
+            }
+
+            // IME-safe text editor + Send button
+            HStack(alignment: .bottom, spacing: 10) {
+                IMESafeTextEditor(
+                    text: $composer.text,
+                    isFocused: $editorFocused,
+                    placeholder: L10n.text("dot.composer.placeholder", fallback: "Write a message or task for ChatGPT, Dot, or a subagent… (⌘↩ to send)"),
+                    fontSize: 12.5,
+                    focusRequestToken: focusRequestToken,
+                    onSubmit: onSend
+                )
+                .padding(.horizontal, 4)
+                .padding(.vertical, 4)
+                .frame(minHeight: 54, maxHeight: 128)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color(nsColor: .textBackgroundColor))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(
+                                    editorFocused
+                                        ? Color.accentColor.opacity(0.65)
+                                        : Color(nsColor: .separatorColor).opacity(0.8),
+                                    lineWidth: editorFocused ? 1.2 : 0.8
+                                )
+                        )
+                )
+
+                Button {
+                    onSend()
+                } label: {
+                    HStack(spacing: 5) {
+                        if sending {
+                            ProgressView()
+                                .controlSize(.small)
+                                .scaleEffect(0.72)
+                                .frame(width: 12, height: 12)
+                        } else {
+                            Image(systemName: "paperplane.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        Text(L10n.text("dot.composer.send", fallback: "Send"))
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!canSend)
+                .keyboardShortcut(.return, modifiers: .command)
+                .help(L10n.text("dot.composer.send_help", fallback: "Dispatch message via host.message (⌘↩)"))
+            }
+        }
+        .frame(maxWidth: 920)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.42))
+    }
+
+    private var composerFieldBackground: some View {
+        RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .fill(Color(nsColor: .textBackgroundColor))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(Color(nsColor: .separatorColor).opacity(0.7), lineWidth: 0.7)
+            )
+    }
+}
+
+private struct DotSendNoticeBanner: View {
+    let notice: DotSendNotice
+    @ObservedObject var composer: DotComposerState
+    let onContinueTask: (String) -> Void
+    let onDismiss: () -> Void
+
+    private var color: Color {
+        switch notice.kind {
+        case .delivered: return Color(red: 0.16, green: 0.72, blue: 0.44)
+        case .localOnly, .warning: return Color(red: 0.90, green: 0.54, blue: 0.14)
+        case .error: return Color(red: 0.90, green: 0.30, blue: 0.28)
+        }
+    }
+
+    private var symbol: String {
+        switch notice.kind {
+        case .delivered: return "checkmark.circle.fill"
+        case .localOnly: return "info.circle.fill"
+        case .warning: return "exclamationmark.triangle.fill"
+        case .error: return "xmark.octagon.fill"
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol)
+                .font(.system(size: 12))
+                .foregroundColor(color)
+            Text(notice.message)
+                .font(.system(size: 11.5))
+                .foregroundColor(.primary)
+                .lineLimit(2)
+                .textSelection(.enabled)
+            Spacer(minLength: 6)
+            if let taskID = notice.taskID, !taskID.isEmpty, composer.taskID != taskID {
+                Button(L10n.text("dot.notice.continue_task", fallback: "Continue Task")) {
+                    onContinueTask(taskID)
+                }
+                .buttonStyle(.borderless)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundColor(.accentColor)
+            }
+            Button {
+                onDismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundColor(.secondary)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(maxWidth: 920)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(color.opacity(0.10))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .stroke(color.opacity(0.32), lineWidth: 0.8)
+                )
+        )
     }
 }

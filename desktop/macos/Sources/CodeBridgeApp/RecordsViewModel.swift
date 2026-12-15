@@ -230,14 +230,16 @@ final class RecordsViewModel: ObservableObject {
     private let fetchToolCallDetail: FetchToolCallDetail
     private let fetchRuns: FetchRuns
     private let fetchRunInspect: FetchRunInspect
+    private let isTextInputComposing: () -> Bool
     private let worker: DispatchQueue
     private let maxCachedDetails: Int
-    private var dotChangeCancellable: AnyCancellable?
 
     private var callsGeneration = UUID()
     private var callDetailGeneration = UUID()
     private var runsGeneration = UUID()
     private var runDetailGeneration = UUID()
+    private var callsRefreshInFlight = false
+    private var runsRefreshInFlight = false
     private var autoRefreshTimer: Timer?
     private var lastObservedLatestID: Int = 0
     private var lastLoadedFilter: RuntimeToolCallsFilter?
@@ -246,12 +248,20 @@ final class RecordsViewModel: ObservableObject {
     var openBrowseGrantsHandler: (() -> Void)?
     var openClassicInspectorHandler: (() -> Void)?
 
+    static func isKeyWindowComposingMarkedText() -> Bool {
+        guard let responder = NSApp?.keyWindow?.firstResponder as? NSTextInputClient else {
+            return false
+        }
+        return responder.hasMarkedText()
+    }
+
     init(
         fetchToolCalls: FetchToolCalls? = nil,
         fetchToolCallDetail: FetchToolCallDetail? = nil,
         fetchRuns: FetchRuns? = nil,
         fetchRunInspect: FetchRunInspect? = nil,
         dotViewModel: DotMessagesViewModel = DotMessagesViewModel(),
+        isTextInputComposing: @escaping () -> Bool = RecordsViewModel.isKeyWindowComposingMarkedText,
         worker: DispatchQueue = DispatchQueue(label: "com.codebridge.records.ui", qos: .userInitiated, attributes: .concurrent),
         maxCachedDetails: Int = 100
     ) {
@@ -268,11 +278,9 @@ final class RecordsViewModel: ObservableObject {
         self.fetchRunInspect = fetchRunInspect ?? { runID, afterSeq in
             try RuntimeReadClient().inspect(runID: runID, after: afterSeq, limit: 50)
         }
+        self.isTextInputComposing = isTextInputComposing
         self.worker = worker
         self.maxCachedDetails = max(1, maxCachedDetails)
-        self.dotChangeCancellable = dotViewModel.objectWillChange.sink { [weak self] _ in
-            self?.objectWillChange.send()
-        }
     }
 
     deinit {
@@ -363,19 +371,24 @@ final class RecordsViewModel: ObservableObject {
         autoRefreshTimer = nil
         guard enabled else { return }
         autoRefreshTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            if self.sidebarSelection == .dotMessages {
-                if !self.dotViewModel.loading {
-                    self.dotViewModel.refresh(silent: true)
-                }
-            } else if self.activeTab == .toolCalls {
-                if !self.callsLoading {
-                    self.refreshToolCalls(preserveSelection: true, onlyIfChanged: true)
-                }
-            } else {
-                if !self.runsLoading {
-                    self.refreshRuns(preserveSelection: true)
-                }
+            self?.performAutoRefreshTick()
+        }
+    }
+
+    func performAutoRefreshTick() {
+        // Never interrupt active IME marked-text composition in any text input.
+        guard !isTextInputComposing() else { return }
+        if sidebarSelection == .dotMessages {
+            if !dotViewModel.loading && !dotViewModel.isRefreshInFlight {
+                dotViewModel.refresh(silent: true)
+            }
+        } else if activeTab == .toolCalls {
+            if !callsLoading && !callsRefreshInFlight {
+                refreshToolCalls(preserveSelection: true, onlyIfChanged: true)
+            }
+        } else {
+            if !runsLoading && !runsRefreshInFlight {
+                refreshRuns(preserveSelection: true, silent: true)
             }
         }
     }
@@ -529,9 +542,15 @@ final class RecordsViewModel: ObservableObject {
     private func loadToolCalls(append: Bool, preserveSelection: Bool, onlyIfChanged: Bool = false) {
         let generation = UUID()
         callsGeneration = generation
-        callsLoading = true
-        if !append {
-            callsError = nil
+        let silent = onlyIfChanged && !append && !calls.isEmpty
+        callsRefreshInFlight = true
+        if !silent {
+            if !callsLoading {
+                callsLoading = true
+            }
+            if !append && callsError != nil {
+                callsError = nil
+            }
         }
         let baseFilter = currentFilter
         var requestFilter = baseFilter
@@ -550,12 +569,21 @@ final class RecordsViewModel: ObservableObject {
             let result = Result { try reader(requestFilter, cursor) }
             DispatchQueue.main.async {
                 guard let self, self.callsGeneration == generation else { return }
-                self.callsLoading = false
+                self.callsRefreshInFlight = false
+                if self.callsLoading {
+                    self.callsLoading = false
+                }
                 switch result {
                 case .success(let page):
                     if page.unchanged {
-                        self.callsServerTime = page.server_time
-                        self.callsError = nil
+                        if !self.isTextInputComposing() {
+                            if self.callsServerTime != page.server_time {
+                                self.callsServerTime = page.server_time
+                            }
+                            if self.callsError != nil {
+                                self.callsError = nil
+                            }
+                        }
                         if page.latest_id > 0 {
                             self.lastObservedLatestID = page.latest_id
                         }
@@ -657,21 +685,27 @@ final class RecordsViewModel: ObservableObject {
 
     // MARK: - Runs Loading
 
-    func refreshRuns(preserveSelection: Bool = true) {
-        loadRuns(append: false, preserveSelection: preserveSelection)
+    func refreshRuns(preserveSelection: Bool = true, silent: Bool = false) {
+        loadRuns(append: false, preserveSelection: preserveSelection, silent: silent)
     }
 
     func loadMoreRuns() {
         guard runsHasMore, let cursor = runsNextCursor, !cursor.isEmpty, !runsLoading else { return }
-        loadRuns(append: true, preserveSelection: true)
+        loadRuns(append: true, preserveSelection: true, silent: false)
     }
 
-    private func loadRuns(append: Bool, preserveSelection: Bool) {
+    private func loadRuns(append: Bool, preserveSelection: Bool, silent: Bool = false) {
         let generation = UUID()
         runsGeneration = generation
-        runsLoading = true
-        if !append {
-            runsError = nil
+        let isSilent = silent && !append && !runs.isEmpty
+        runsRefreshInFlight = true
+        if !isSilent {
+            if !runsLoading {
+                runsLoading = true
+            }
+            if !append && runsError != nil {
+                runsError = nil
+            }
         }
         let trimmed = runSessionFilter.trimmingCharacters(in: .whitespacesAndNewlines)
         let sessionFilter: String? = trimmed.isEmpty ? nil : trimmed
@@ -682,12 +716,26 @@ final class RecordsViewModel: ObservableObject {
             let result = Result { try reader(sessionFilter, cursor) }
             DispatchQueue.main.async {
                 guard let self, self.runsGeneration == generation else { return }
-                self.runsLoading = false
+                self.runsRefreshInFlight = false
+                if self.runsLoading {
+                    self.runsLoading = false
+                }
                 switch result {
                 case .success(let page):
+                    let nextCursor = page.has_more ? page.next_cursor : nil
+                    if isSilent,
+                       self.runs == page.runs,
+                       self.runsHasMore == page.has_more,
+                       self.runsNextCursor == nextCursor,
+                       self.runsError == nil {
+                        if !self.isTextInputComposing(), self.runsServerTime != page.server_time {
+                            self.runsServerTime = page.server_time
+                        }
+                        return
+                    }
                     self.runsServerTime = page.server_time
                     self.runsHasMore = page.has_more
-                    self.runsNextCursor = page.has_more ? page.next_cursor : nil
+                    self.runsNextCursor = nextCursor
                     self.runsError = nil
                     if append {
                         var seen = Set(self.runs.map(\.run_id))

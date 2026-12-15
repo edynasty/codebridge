@@ -37,7 +37,7 @@ private struct RecordsSidebarView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    MessagingSidebarSection(viewModel: viewModel)
+                    MessagingSidebarSection(viewModel: viewModel, dotViewModel: viewModel.dotViewModel)
                     sessionsSection
                     historicalRunsSection
                 }
@@ -77,22 +77,7 @@ private struct RecordsSidebarView: View {
             .toggleStyle(.button)
             .controlSize(.small)
 
-            Button {
-                viewModel.refreshActiveTab()
-            } label: {
-                if viewModel.callsLoading || viewModel.runsLoading || viewModel.dotViewModel.loading {
-                    ProgressView()
-                        .controlSize(.small)
-                        .scaleEffect(0.7)
-                        .frame(width: 14, height: 14)
-                } else {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11.5, weight: .medium))
-                }
-            }
-            .buttonStyle(.borderless)
-            .help(L10n.text("common.refresh", fallback: "Refresh"))
-            .keyboardShortcut("r", modifiers: .command)
+            SidebarRefreshButton(viewModel: viewModel, dotViewModel: viewModel.dotViewModel)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 11)
@@ -357,17 +342,38 @@ private enum PendingChannelAction: Equatable {
     }
 }
 
+private struct SidebarRefreshButton: View {
+    @ObservedObject var viewModel: RecordsViewModel
+    @ObservedObject var dotViewModel: DotMessagesViewModel
+
+    var body: some View {
+        Button {
+            viewModel.refreshActiveTab()
+        } label: {
+            if viewModel.callsLoading || viewModel.runsLoading || dotViewModel.loading {
+                ProgressView()
+                    .controlSize(.small)
+                    .scaleEffect(0.7)
+                    .frame(width: 14, height: 14)
+            } else {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 11.5, weight: .medium))
+            }
+        }
+        .buttonStyle(.borderless)
+        .help(L10n.text("common.refresh", fallback: "Refresh"))
+        .keyboardShortcut("r", modifiers: .command)
+    }
+}
+
 private struct MessagingSidebarSection: View {
     @ObservedObject var viewModel: RecordsViewModel
+    @ObservedObject var dotViewModel: DotMessagesViewModel
     @State private var showingNewChannelInput = false
     @State private var newChannelDraft = ""
     @State private var newChannelError: String?
     @State private var pendingAction: PendingChannelAction?
     @FocusState private var newChannelFieldFocused: Bool
-
-    private var dotViewModel: DotMessagesViewModel {
-        viewModel.dotViewModel
-    }
 
     var body: some View {
         let activeSubs = dotViewModel.activeSubscriptionCount

@@ -16,6 +16,13 @@ struct DotSendNotice: Equatable {
     let taskID: String?
 }
 
+final class DotComposerState: ObservableObject {
+    @Published var text: String = ""
+    @Published var channel: String = "default"
+    @Published var target: String = ""
+    @Published var taskID: String = ""
+}
+
 final class DotMessagesViewModel: ObservableObject {
     typealias FetchMessages = (_ direction: String?, _ channel: String?, _ taskID: String?, _ afterSeq: Int?, _ limit: Int) throws -> DotMessagesResponse
     typealias FetchSubscriptions = (_ includeExpired: Bool) throws -> DotSubscriptionsResponse
@@ -44,11 +51,31 @@ final class DotMessagesViewModel: ObservableObject {
     @Published var includeExpiredSubscriptions: Bool = false
     @Published var expandedPayloadMessageIDs: Set<String> = []
 
-    // MARK: - Composer Draft
-    @Published var draftText: String = ""
-    @Published var draftChannel: String = "default"
-    @Published var draftTarget: String = ""
-    @Published var draftTaskID: String = ""
+    // MARK: - Composer Draft (isolated so keystrokes don't redraw stream/sidebar,
+    // and message/subscription polls don't trigger composer IME resets)
+    let composer = DotComposerState()
+
+    var draftText: String {
+        get { composer.text }
+        set { if composer.text != newValue { composer.text = newValue } }
+    }
+
+    var draftChannel: String {
+        get { composer.channel }
+        set { if composer.channel != newValue { composer.channel = newValue } }
+    }
+
+    var draftTarget: String {
+        get { composer.target }
+        set { if composer.target != newValue { composer.target = newValue } }
+    }
+
+    var draftTaskID: String {
+        get { composer.taskID }
+        set { if composer.taskID != newValue { composer.taskID = newValue } }
+    }
+
+    private(set) var isRefreshInFlight = false
 
     private let fetchMessages: FetchMessages
     private let fetchSubscriptions: FetchSubscriptions
@@ -328,10 +355,14 @@ final class DotMessagesViewModel: ObservableObject {
         }
         selectedChannelFilter = resolved
         if resolved.isEmpty {
-            unreadByChannel.removeAll()
+            if !unreadByChannel.isEmpty {
+                unreadByChannel.removeAll()
+            }
         } else {
             draftChannel = resolved
-            unreadByChannel[resolved] = nil
+            if unreadByChannel[resolved] != nil {
+                unreadByChannel[resolved] = nil
+            }
         }
     }
 
@@ -372,8 +403,10 @@ final class DotMessagesViewModel: ObservableObject {
         isPaneVisible = visible
         if visible {
             if selectedChannelFilter.isEmpty {
-                unreadByChannel.removeAll()
-            } else {
+                if !unreadByChannel.isEmpty {
+                    unreadByChannel.removeAll()
+                }
+            } else if unreadByChannel[selectedChannelFilter] != nil {
                 unreadByChannel[selectedChannelFilter] = nil
             }
         }
@@ -392,9 +425,14 @@ final class DotMessagesViewModel: ObservableObject {
     func refresh(silent: Bool = false) {
         let generation = UUID()
         refreshGeneration = generation
+        isRefreshInFlight = true
         if !silent {
-            loading = true
-            loadError = nil
+            if !loading {
+                loading = true
+            }
+            if loadError != nil {
+                loadError = nil
+            }
         }
         let includeExpired = includeExpiredSubscriptions
         let msgReader = fetchMessages
@@ -406,31 +444,47 @@ final class DotMessagesViewModel: ObservableObject {
 
             DispatchQueue.main.async {
                 guard let self, self.refreshGeneration == generation else { return }
-                self.loading = false
+                self.isRefreshInFlight = false
+                if self.loading {
+                    self.loading = false
+                }
 
                 var errors: [String] = []
                 switch msgResult {
                 case .success(let resp):
-                    self.messages = resp.messages.sorted { lhs, rhs in
+                    let sorted = resp.messages.sorted { lhs, rhs in
                         if lhs.seq != rhs.seq { return lhs.seq < rhs.seq }
                         return lhs.created_ms < rhs.created_ms
                     }
-                    self.latestSeq = max(resp.latest_seq, self.messages.last?.seq ?? 0)
+                    if self.messages != sorted {
+                        self.messages = sorted
+                    }
+                    let nextSeq = max(resp.latest_seq, sorted.last?.seq ?? 0)
+                    if self.latestSeq != nextSeq {
+                        self.latestSeq = nextSeq
+                    }
                 case .failure(let error):
                     errors.append(String(describing: error))
                 }
 
                 switch subResult {
                 case .success(let resp):
-                    self.subscriptions = resp.subscriptions
+                    if self.subscriptions != resp.subscriptions {
+                        self.subscriptions = resp.subscriptions
+                    }
                 case .failure(let error):
                     errors.append(String(describing: error))
                 }
 
                 if errors.isEmpty {
-                    self.loadError = nil
+                    if self.loadError != nil {
+                        self.loadError = nil
+                    }
                 } else if !silent || self.messages.isEmpty {
-                    self.loadError = errors.joined(separator: "\n")
+                    let joined = errors.joined(separator: "\n")
+                    if self.loadError != joined {
+                        self.loadError = joined
+                    }
                 }
             }
         }
