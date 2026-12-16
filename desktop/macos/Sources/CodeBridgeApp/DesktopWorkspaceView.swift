@@ -79,6 +79,9 @@ private struct DesktopSidebarView: View {
     @ObservedObject var viewModel: DesktopWorkspaceViewModel
 
     private var appVersionText: String {
+        if let override = viewModel.appVersionOverride, !override.isEmpty {
+            return override
+        }
         let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
         if let build, !build.isEmpty, build != short {

@@ -1,0 +1,165 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 640" width="1120" height="640" role="img" aria-label="CodeBridge V2 Architecture Diagram">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#111622"/>
+      <stop offset="55%" stop-color="#0D111A"/>
+      <stop offset="100%" stop-color="#0B0F17"/>
+    </linearGradient>
+    <linearGradient id="accentBlue" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#3B82F6"/>
+    </linearGradient>
+    <linearGradient id="accentIndigo" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#818CF8"/>
+      <stop offset="100%" stop-color="#6366F1"/>
+    </linearGradient>
+    <linearGradient id="accentGreen" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+    <linearGradient id="daemonCard" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#171E2E"/>
+      <stop offset="100%" stop-color="#131926"/>
+    </linearGradient>
+    <linearGradient id="appCard" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#182033"/>
+      <stop offset="100%" stop-color="#141A29"/>
+    </linearGradient>
+    <marker id="arrowBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#38BDF8"/>
+    </marker>
+    <marker id="arrowIndigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#818CF8"/>
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#34D399"/>
+    </marker>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .mono { font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+      .title { font-size: 16px; font-weight: 600; fill: #F8FAFC; }
+      .subtitle { font-size: 12.5px; font-weight: 400; fill: #94A3B8; }
+      .eyebrow { font-size: 11px; font-weight: 600; letter-spacing: 0.08em; fill: #64748B; text-transform: uppercase; }
+      .tileTitle { font-size: 13px; font-weight: 600; fill: #E2E8F0; }
+      .tileSub { font-size: 11.5px; font-weight: 400; fill: #94A3B8; }
+      .badgeText { font-size: 11px; font-weight: 600; }
+      .linkLabel { font-size: 11.5px; font-weight: 500; fill: #CBD5E1; }
+    </style>
+  </defs>
+
+  <!-- Outer Canvas -->
+  <rect x="0.5" y="0.5" width="1119" height="639" rx="20" fill="url(#bgGrad)" stroke="#263144" stroke-width="1"/>
+
+  <!-- Subtle Header -->
+  <text x="36" y="38" class="sans eyebrow">CODEBRIDGE V2 · NATIVE MACOS ARCHITECTURE</text>
+  <rect x="824" y="21" width="260" height="24" rx="12" fill="#10B981" fill-opacity="0.12" stroke="#10B981" stroke-opacity="0.35"/>
+  <circle cx="841" cy="33" r="4" fill="#34D399"/>
+  <text x="853" y="37" class="mono badgeText" fill="#6EE7B7">Zero Public TCP · TCC Isolated</text>
+
+  <!-- ==================== TOP LAYER: AI CLIENTS ==================== -->
+  <!-- Left Client Card: ChatGPT -->
+  <rect x="36" y="60" width="504" height="96" rx="14" fill="#151C2B" stroke="#28354D" stroke-width="1"/>
+  <rect x="52" y="78" width="40" height="40" rx="10" fill="url(#accentBlue)" fill-opacity="0.18" stroke="#38BDF8" stroke-opacity="0.45"/>
+  <circle cx="72" cy="98" r="9" fill="none" stroke="#38BDF8" stroke-width="2"/>
+  <circle cx="72" cy="98" r="3" fill="#38BDF8"/>
+  <text x="106" y="96" class="sans title">ChatGPT (Remote)</text>
+  <text x="106" y="116" class="sans subtitle">Web · Desktop · Mobile · Dot &amp; Subagents</text>
+  <rect x="106" y="126" width="206" height="20" rx="6" fill="#38BDF8" fill-opacity="0.12"/>
+  <text x="116" y="140" class="mono badgeText" fill="#7DD3FC">OpenAI Secure MCP Tunnel</text>
+
+  <!-- Right Client Card: Local MCP Clients -->
+  <rect x="580" y="60" width="504" height="96" rx="14" fill="#151C2B" stroke="#28354D" stroke-width="1"/>
+  <rect x="596" y="78" width="40" height="40" rx="10" fill="url(#accentIndigo)" fill-opacity="0.18" stroke="#818CF8" stroke-opacity="0.45"/>
+  <path d="M608 93 L614 98 L608 103 M617 103 L625 103" fill="none" stroke="#A5B4FC" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="650" y="96" class="sans title">Local MCP Clients</text>
+  <text x="650" y="116" class="sans subtitle">Claude Desktop · Cursor · Codex · Antigravity</text>
+  <rect x="650" y="126" width="186" height="20" rx="6" fill="#818CF8" fill-opacity="0.14"/>
+  <text x="660" y="140" class="mono badgeText" fill="#C7D2FE">codebridged mcp-stdio</text>
+
+  <!-- Connectors: Clients -> Daemon -->
+  <line x1="288" y1="156" x2="288" y2="210" stroke="#38BDF8" stroke-width="1.8" marker-end="url(#arrowBlue)"/>
+  <rect x="164" y="171" width="248" height="24" rx="12" fill="#0F172A" stroke="#38BDF8" stroke-opacity="0.4"/>
+  <text x="288" y="187" text-anchor="middle" class="sans linkLabel">Outbound Tunnel · 0600 Key · MCP Events</text>
+
+  <line x1="832" y1="156" x2="832" y2="210" stroke="#818CF8" stroke-width="1.8" marker-end="url(#arrowIndigo)"/>
+  <rect x="720" y="171" width="224" height="24" rx="12" fill="#0F172A" stroke="#818CF8" stroke-opacity="0.4"/>
+  <text x="832" y="187" text-anchor="middle" class="sans linkLabel">Local Stdio → Unix Socket Bridge</text>
+
+  <!-- ==================== MIDDLE LAYER: codebridged DAEMON ==================== -->
+  <rect x="36" y="218" width="1048" height="162" rx="16" fill="url(#daemonCard)" stroke="#2E3D59" stroke-width="1.2"/>
+  <!-- Daemon Header -->
+  <circle cx="62" cy="246" r="6" fill="#34D399"/>
+  <text x="78" y="251" class="mono title">codebridged</text>
+  <text x="196" y="251" class="sans subtitle">Go Per-User LaunchAgent · Installed Outside App Bundle</text>
+  <rect x="752" y="233" width="312" height="24" rx="8" fill="#0B1120" stroke="#28354D"/>
+  <text x="908" y="249" text-anchor="middle" class="mono badgeText" fill="#94A3B8">~/Library/Application Support/CodeBridge</text>
+
+  <!-- 4 Daemon Sub-tiles -->
+  <g transform="translate(56, 272)">
+    <!-- Tile 1 -->
+    <rect x="0" y="0" width="240" height="88" rx="11" fill="#0F1523" stroke="#243047"/>
+    <text x="16" y="26" class="sans tileTitle">MCP Unix Socket</text>
+    <text x="16" y="47" class="mono tileSub" fill="#7DD3FC">run/mcp.sock (0600)</text>
+    <text x="16" y="67" class="sans tileSub">Streamable HTTP · No TCP ports</text>
+
+    <!-- Tile 2 -->
+    <rect x="256" y="0" width="240" height="88" rx="11" fill="#0F1523" stroke="#243047"/>
+    <text x="272" y="26" class="sans tileTitle">Batched Native Tools</text>
+    <text x="272" y="47" class="mono tileSub" fill="#A5B4FC">batch_search · read_batch</text>
+    <text x="272" y="67" class="mono tileSub">quick_outline · apply_edits</text>
+
+    <!-- Tile 3 -->
+    <rect x="512" y="0" width="240" height="88" rx="11" fill="#0F1523" stroke="#243047"/>
+    <text x="528" y="26" class="sans tileTitle">Shell &amp; MCP Events</text>
+    <text x="528" y="47" class="mono tileSub" fill="#6EE7B7">run_checks · shell_start/wait</text>
+    <text x="528" y="67" class="sans tileSub">Bidirectional host.message push</text>
+
+    <!-- Tile 4 -->
+    <rect x="768" y="0" width="240" height="88" rx="11" fill="#0F1523" stroke="#243047"/>
+    <text x="784" y="26" class="sans tileTitle">SQLite Runtime Store</text>
+    <text x="784" y="47" class="mono tileSub" fill="#FCD34D">runtime.db · Schema v14</text>
+    <text x="784" y="67" class="sans tileSub">Grants · Projects · Audit · Tokens</text>
+  </g>
+
+  <!-- ==================== SIGNED HOST IPC BOUNDARY ==================== -->
+  <line x1="560" y1="380" x2="560" y2="440" stroke="#34D399" stroke-width="2" marker-start="url(#arrowGreen)" marker-end="url(#arrowGreen)"/>
+  <rect x="256" y="396" width="608" height="30" rx="15" fill="#0D1F1B" stroke="#10B981" stroke-opacity="0.55" stroke-width="1.2"/>
+  <text x="560" y="415" text-anchor="middle" class="sans badgeText" fill="#6EE7B7">Signed Host IPC (run/hostipc.sock)  ·  Apple Security.framework Team ID + Bundle ID Verification</text>
+
+  <!-- ==================== BOTTOM LAYER: CodeBridge.app ==================== -->
+  <rect x="36" y="446" width="1048" height="162" rx="16" fill="url(#appCard)" stroke="#334566" stroke-width="1.2"/>
+  <!-- App Header -->
+  <rect x="56" y="462" width="28" height="28" rx="7" fill="url(#accentBlue)"/>
+  <path d="M64 476 L69 471 M64 476 L69 481 M76 476 L71 471 M76 476 L71 481" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="96" y="481" class="sans title">CodeBridge.app</text>
+  <text x="232" y="481" class="sans subtitle">Signed Native macOS Desktop App &amp; Menu Bar Extra (SwiftUI + AppKit)</text>
+  <rect x="816" y="463" width="248" height="24" rx="8" fill="#3B82F6" fill-opacity="0.14" stroke="#60A5FA" stroke-opacity="0.4"/>
+  <text x="940" y="479" text-anchor="middle" class="sans badgeText" fill="#93C5FD">Exclusive macOS TCC Owner</text>
+
+  <!-- 4 App Sub-tiles -->
+  <g transform="translate(56, 502)">
+    <!-- Tile 1 -->
+    <rect x="0" y="0" width="240" height="88" rx="11" fill="#0F1523" stroke="#243047"/>
+    <text x="16" y="26" class="sans tileTitle">Unified Desktop Workspace</text>
+    <text x="16" y="47" class="sans tileSub">Overview · Activity · Messages</text>
+    <text x="16" y="67" class="sans tileSub">Projects · Settings (⌘,) · Dock</text>
+
+    <!-- Tile 2 -->
+    <rect x="256" y="0" width="240" height="88" rx="11" fill="#0F1523" stroke="#243047"/>
+    <text x="272" y="26" class="sans tileTitle">Explicit Local Grants</text>
+    <text x="272" y="47" class="sans tileSub">Files · Shell · Desktop Access</text>
+    <text x="272" y="67" class="sans tileSub">Human-approved · Instant revoke</text>
+
+    <!-- Tile 3 -->
+    <rect x="512" y="0" width="240" height="88" rx="11" fill="#0F1523" stroke="#243047"/>
+    <text x="528" y="26" class="sans tileTitle">Session Logs &amp; Telemetry</text>
+    <text x="528" y="47" class="sans tileSub">Agent-style call transcript</text>
+    <text x="528" y="67" class="sans tileSub">Token estimates &amp; latency trends</text>
+
+    <!-- Tile 4 -->
+    <rect x="768" y="0" width="240" height="88" rx="11" fill="#0F1523" stroke="#243047"/>
+    <text x="784" y="26" class="sans tileTitle">Computer Engine &amp; Arbiter</text>
+    <text x="784" y="47" class="sans tileSub">Screen Recording · Accessibility</text>
+    <text x="784" y="67" class="sans tileSub">Physical input preempts instantly</text>
+  </g>
+</svg>

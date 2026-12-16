@@ -121,6 +121,13 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     @Published var tunnelFeedbackIsError = false
     @Published var copiedMCPConfig = false
 
+    // MARK: - Optional Overrides (Testing / Demo Snapshots)
+
+    var appVersionOverride: String?
+    var daemonBinaryPathOverride: String?
+    var mcpSocketPathOverride: String?
+    var observePrivacyOverride: (() -> MacOSPrivacyPosture)?
+
     // MARK: - External Callbacks (Menu Bar / Settings / Modals)
 
     var onOpenSettings: (() -> Void)?
@@ -271,7 +278,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     }
 
     var daemonBinaryPath: String {
-        DaemonInstaller.shared.daemonURL.path
+        daemonBinaryPathOverride ?? DaemonInstaller.shared.daemonURL.path
     }
 
     var launchAgentPlistPath: String {
@@ -279,7 +286,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     }
 
     var mcpSocketPath: String {
-        HostIPCPaths.runDirectory + "/mcp.sock"
+        mcpSocketPathOverride ?? (HostIPCPaths.runDirectory + "/mcp.sock")
     }
 
     var mcpConfigJSON: String {
@@ -444,7 +451,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     // MARK: - Permissions
 
     func refreshPermissions(silent: Bool = false) {
-        privacy = MacOSPrivacyPosture.observe()
+        privacy = observePrivacyOverride?() ?? MacOSPrivacyPosture.observe()
         refreshComputerSessionsFromEngine()
         guard !permissionsLoading else { return }
         permissionsLoading = true

@@ -6,6 +6,25 @@
 >
 > Looking for the legacy Linux/cross-platform self-hosted Manager + Client stack? See [Legacy V1 (Self-Hosted Manager + Client)](#legacy-v1-self-hosted-manager--client) and [docs/v2/README.md](docs/v2/README.md) ([中文设计索引](docs/v2/README.zh-CN.md)).
 
+<p align="center">
+  <img src="docs/images/desktop-overview.png" alt="CodeBridge macOS Desktop App — Overview and Live MCP Telemetry" width="960" />
+</p>
+
+---
+
+## Native macOS Desktop App
+
+CodeBridge ships as a signed native SwiftUI + AppKit desktop app (with optional menu-bar-only mode in `⌘,` Settings) that keeps every local authorization, project scope, session log, and tunnel secret under your direct control.
+
+<p align="center">
+  <img src="docs/images/desktop-activity.png" alt="CodeBridge Activity — Agent-Style Session Logs and Batched MCP Calls" width="960" />
+</p>
+
+| Explicit Permissions & macOS TCC Posture | Secure MCP Tunnel & Local Stdio Bridge |
+| :---: | :---: |
+| <img src="docs/images/desktop-permissions.png" alt="CodeBridge Permissions — Files, Shell, and Desktop Access" width="470" /> | <img src="docs/images/desktop-connections.png" alt="CodeBridge Connections — Secure MCP Tunnel and Local Stdio JSON" width="470" /> |
+| Scoped Files Access, Shell Access with instant revoke, and live Screen Recording / Accessibility / Input Monitoring posture strictly bound to `CodeBridge.app`. | Configure OpenAI Secure MCP Tunnel with `0600` local key isolation, or copy ready-to-paste `mcp-stdio` JSON for Claude Desktop, Cursor, Codex, and Antigravity. |
+
 ---
 
 ## Quick Install with an AI Coding Agent
@@ -99,30 +118,9 @@ Guide me to grant only the capabilities I want in `CodeBridge.app`:
 
 ## Architecture (CodeBridge V2)
 
-```text
-ChatGPT (Web / Desktop / Mobile)                 Local MCP Clients (Claude / Cursor / Codex / Antigravity)
-              │                                                              │
-   OpenAI Secure MCP Tunnel                                    codebridged mcp-stdio
-              │                                                              │
-              ▼                                                              ▼
-  ┌────────────────────────────────────────────────────────────────────────────────────────┐
-  │  codebridged  (Go, per-user LaunchAgent at ~/Library/Application Support/CodeBridge)   │
-  │  • MCP Streamable HTTP over Unix socket (run/mcp.sock — zero public TCP ports)         │
-  │  • Fast batched file/search/edit/check tools + async shell jobs (bg_N / shell_wait)    │
-  │  • Durable SQLite runtime store (runtime.db): grants, projects, sessions, audit, logs  │
-  │  • MCP Events (host.message) bidirectional messaging & webhook delivery                │
-  │  • Supervised tunnel-client child + Host IPC Unix socket (run/hostipc.sock)            │
-  └──────────────────────────────────────────┬─────────────────────────────────────────────┘
-                                             │ Signed peer-verified Host IPC (Security.framework)
-                                             ▼
-  ┌────────────────────────────────────────────────────────────────────────────────────────┐
-  │  CodeBridge.app  (Signed native macOS SwiftUI + AppKit desktop app & menu-bar extra)   │
-  │  • Unified NavigationSplitView workspace: Overview, Activity, Messages, Projects,      │
-  │    Permissions & Security, Connections & Tunnel, and native ⌘, Settings               │
-  │  • Agent-style Session Logs & Token Telemetry UI (auto-scrolled to latest, IME-safe)   │
-  │  • Computer Engine & InputArbiter (holds macOS Screen/Accessibility TCC exclusively)   │
-  └────────────────────────────────────────────────────────────────────────────────────────┘
-```
+<p align="center">
+  <img src="docs/images/architecture.svg" alt="CodeBridge V2 Native macOS Architecture Diagram" width="960" />
+</p>
 
 ### Core Design Boundaries
 - **Single local authority (`codebridged`)**: Installed *outside* `CodeBridge.app` from the signed payload `Contents/Resources/DaemonPayload/codebridged` so macOS never attributes desktop/input TCC permissions to the background daemon (`computer_tcc.safe = true`).
