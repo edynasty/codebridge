@@ -3,12 +3,11 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -238,17 +237,19 @@ func TestBashExplicitAsyncParallelWaitListStatusAndCancel(t *testing.T) {
 		t.Fatalf("unexpected cancel output: %+v", cancelOut)
 	}
 
-	pidBytes, err := os.ReadFile(pidFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, field := range strings.Fields(string(pidBytes)) {
-		pid, err := strconv.Atoi(field)
+	if runtime.GOOS != "windows" {
+		pidBytes, err := os.ReadFile(pidFile)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
-			t.Fatalf("cancelled async job descendant %d survived: %v", pid, err)
+		for _, field := range strings.Fields(string(pidBytes)) {
+			pid, err := strconv.Atoi(field)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if processAlive(pid) {
+				t.Fatalf("cancelled async job descendant %d survived", pid)
+			}
 		}
 	}
 }
@@ -299,17 +300,19 @@ func TestAsyncShellJobRevocationKillsBackgroundProcessGroupAndWakesWaiter(t *tes
 	}
 
 	// Every process in the background process group must already be reaped when revocation returns.
-	pidBytes, err := os.ReadFile(pidFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, field := range strings.Fields(string(pidBytes)) {
-		pid, err := strconv.Atoi(field)
+	if runtime.GOOS != "windows" {
+		pidBytes, err := os.ReadFile(pidFile)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
-			t.Fatalf("background process %d survived shell grant revocation: %v", pid, err)
+		for _, field := range strings.Fields(string(pidBytes)) {
+			pid, err := strconv.Atoi(field)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if processAlive(pid) {
+				t.Fatalf("background process %d survived shell grant revocation", pid)
+			}
 		}
 	}
 

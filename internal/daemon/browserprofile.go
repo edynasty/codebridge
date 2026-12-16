@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"syscall"
 )
 
 // Phase 1.6 Slice 2 — BrowserProfile lifecycle (design §8, §9).
@@ -107,16 +106,6 @@ func singletonLockPID(target string) (int, bool) {
 		return 0, false
 	}
 	return pid, true
-}
-
-// processAlive reports whether pid is a live process. A signal-permission
-// error still means the process exists (another user's or root's).
-func processAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	err := syscall.Kill(pid, 0)
-	return err == nil || err == syscall.EPERM
 }
 
 // safeRemoveBrowserProfile removes one managed profile directory by

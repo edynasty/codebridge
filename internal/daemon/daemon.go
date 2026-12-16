@@ -366,10 +366,10 @@ func (d *Daemon) Run(ctx context.Context) error {
 		"protocol", fmt.Sprintf("%d.%d", hostipc.ProtocolMajor, d.cfg.ProtocolMinor),
 		"tcp_listeners", 0,
 		"store_wired", d.cfg.Store != nil,
-		"app_signing_configured", d.cfg.AppSigningConfigured(),
+		"app_signing_configured", appRoleConfigured(d.cfg),
 		"probe_enabled", d.ProbeEnabled(),
 	)
-	if !d.cfg.AppSigningConfigured() {
+	if !appRoleConfigured(d.cfg) {
 		d.log.Warn("app role refused: no signing identity configured; pass -app-team-id and -app-bundle-id",
 			"reason", "signing_identity_not_configured", "bypass", "none")
 	}
@@ -498,12 +498,7 @@ func (d *Daemon) verifyAppPeer(pid int) error {
 	if d.verifyAppPeerForTests != nil {
 		return d.verifyAppPeerForTests(pid)
 	}
-	if !d.cfg.AppSigningConfigured() {
-		return &hostipc.SignatureError{PID: pid, Reason: "signing_identity_not_configured",
-			Detail: "no -app-team-id/-app-bundle-id configured"}
-	}
-	requirement := hostipc.AppRequirement(d.cfg.AppTeamID, d.cfg.AppBundleID)
-	return hostipc.VerifyPeerCodeSignature(pid, requirement)
+	return d.verifyAppPeerPlatform(pid)
 }
 
 // SocketPaths reports the two sockets the daemon owns (tests and evidence).
@@ -519,7 +514,7 @@ func EnsureRunDir(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	return os.Chmod(dir, 0o700)
+	return ensureRunDirPermissions(dir)
 }
 
 // SocketPath returns the default socket path inside a run directory.

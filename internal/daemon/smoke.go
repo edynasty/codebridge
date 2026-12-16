@@ -19,16 +19,7 @@ type SmokeCheck struct {
 // nativeHostChecks is the frozen Phase 0 check set. It exists to prove that the
 // daemon, running under its real (launchd or foreground) authority, can spawn
 // the same local tooling an agent harness will need.
-var nativeHostChecks = []SmokeCheck{
-	{Name: "shell", Argv: []string{"/bin/sh", "-c", "printf codebridge-native-host"}},
-	{Name: "git", Argv: []string{"git", "--version"}},
-	// `docker version` contacts the Docker Desktop daemon, so the check proves
-	// SERVER access, not just that a client binary exists.
-	{Name: "docker", Argv: []string{"docker", "version"}},
-	{Name: "ssh", Argv: []string{"ssh", "-V"}},
-	{Name: "kubectl", Argv: []string{"kubectl", "version", "--client"}},
-	{Name: "path", Argv: []string{"/usr/bin/which", "-a", "git"}},
-}
+var nativeHostChecks = platformNativeHostChecks()
 
 // LaunchIdentity reports which process tree the checks ran in. It is the
 // daemon's own identity, not the caller's.
@@ -138,7 +129,7 @@ func filepathBase(argv []string) string {
 	}
 	base := argv[0]
 	for i := len(base) - 1; i >= 0; i-- {
-		if base[i] == '/' {
+		if base[i] == '/' || base[i] == '\\' {
 			return base[i+1:]
 		}
 	}

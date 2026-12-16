@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -465,7 +466,7 @@ func runTunnel(args []string) int {
 	if cfg.Tunnel.Binary != "" {
 		if fi, err := os.Stat(cfg.Tunnel.Binary); err == nil {
 			report.BinaryExists = true
-			report.Executable = fi.Mode()&0o111 != 0 && !fi.IsDir()
+			report.Executable = !fi.IsDir() && (runtime.GOOS == "windows" || fi.Mode()&0o111 != 0)
 		} else {
 			report.ExecError = err.Error()
 		}

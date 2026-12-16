@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/edynasty/codebridge/internal/hostipc"
@@ -196,22 +195,12 @@ type TunnelConfig struct {
 // DefaultConfig returns the Phase 0 defaults under the user's Application
 // Support / Logs directories.
 func DefaultConfig() Config {
-	base := ""
-	if dir, err := os.UserConfigDir(); err == nil {
-		base = filepath.Join(dir, "CodeBridge")
-	} else {
-		home, _ := os.UserHomeDir()
-		base = filepath.Join(home, "Library", "Application Support", "CodeBridge")
-	}
-	logDir := ""
-	if home, err := os.UserHomeDir(); err == nil {
-		logDir = filepath.Join(home, "Library", "Logs", "CodeBridge")
-	}
+	dataDir, runDir, logFile, pingCmd := defaultPlatformPaths()
 	cfg := Config{
 		Version: Version,
-		DataDir: base,
-		RunDir:  filepath.Join(base, "run"),
-		LogFile: filepath.Join(logDir, "codebridged.log"),
+		DataDir: dataDir,
+		RunDir:  runDir,
+		LogFile: logFile,
 		// Minor 1 is the Host IPC version that defines the acknowledged
 		// computer.state reporting path; the daemon must negotiate it for the
 		// App to be able to report.
@@ -234,7 +223,7 @@ func DefaultConfig() Config {
 		BrowserMaxBuild:    "154.0.8037.92",
 		BrowserProtocol:    "1.3",
 		BrowserOSCryptMode: "login_keychain",
-		PingCommand:        []string{"/usr/bin/printf", "codebridge-native-host"},
+		PingCommand:        pingCmd,
 		SmokeTimeout:       10 * time.Second,
 		ProbeTimeout:       60 * time.Second,
 		ShutdownGrace:      5 * time.Second,
@@ -272,7 +261,7 @@ func (c *Config) RegisterFlags(fs *flag.FlagSet) {
 			return errors.New("browser shim must be an absolute executable path")
 		}
 		info, err := os.Stat(path)
-		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+		if err != nil || !isExecutableInfo(info) {
 			return errors.New("browser shim executable is unavailable")
 		}
 		c.ModelPolicy.BrowserExecutor.ShimExecutable = path
@@ -429,7 +418,7 @@ func (c *Config) Validate() error {
 			return errors.New("daemon: browser shim must be absolute")
 		}
 		info, err := os.Stat(p.ShimExecutable)
-		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+		if err != nil || !isExecutableInfo(info) {
 			return errors.New("daemon: browser shim executable unavailable")
 		}
 		if !p.validBinding() {
@@ -527,12 +516,8 @@ func (c *Config) ControlPlaneKeyFile() ControlPlaneKeyFileStatus {
 		status.Error = "not a regular file"
 		return status
 	}
-	if fi.Mode().Perm() != 0o600 {
-		status.Error = fmt.Sprintf("mode %s is not 0600", status.Mode)
-		return status
-	}
-	if sys, ok := fi.Sys().(*syscall.Stat_t); ok && sys.Uid != uint32(os.Getuid()) {
-		status.Error = fmt.Sprintf("owner uid %d is not %d", sys.Uid, os.Getuid())
+	if errMsg := checkPrivateKeyModeAndOwner(fi, true); errMsg != "" {
+		status.Error = errMsg
 		return status
 	}
 	f, err := os.Open(path)

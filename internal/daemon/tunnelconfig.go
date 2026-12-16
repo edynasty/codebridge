@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -143,17 +142,14 @@ func validateTunnelAPIKeyFile(path string) error {
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("api key file %q is not a regular file", path)
 	}
-	if perm := info.Mode().Perm(); perm&0o077 != 0 {
-		return fmt.Errorf("api key file %q mode is %04o; 0600 is required", path, perm)
+	if errMsg := checkPrivateKeyModeAndOwner(info, false); errMsg != "" {
+		return fmt.Errorf("api key file %q %s", path, errMsg)
 	}
 	if info.Size() == 0 {
 		return fmt.Errorf("api key file %q is empty", path)
 	}
 	if info.Size() > 4096 {
 		return fmt.Errorf("api key file %q is larger than 4096 bytes", path)
-	}
-	if stat, ok := info.Sys().(*syscall.Stat_t); ok && int(stat.Uid) != os.Getuid() {
-		return fmt.Errorf("api key file %q is owned by uid %d, not the current user", path, stat.Uid)
 	}
 	return nil
 }

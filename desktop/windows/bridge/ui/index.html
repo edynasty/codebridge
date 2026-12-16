@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="codebridge-token" content="__CODEBRIDGE_TOKEN__" />
+  <meta name="codebridge-version" content="__CODEBRIDGE_VERSION__" />
+  <title>CodeBridge</title>
+  <link rel="icon" type="image/png" href="/assets/app-icon.png" />
+  <link rel="stylesheet" href="/assets/app.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <img class="brand-icon" src="/assets/app-icon.png" alt="CodeBridge" />
+        <div class="brand-meta">
+          <div class="brand-name">CodeBridge</div>
+          <div class="brand-version" id="brand-version">__CODEBRIDGE_VERSION__</div>
+        </div>
+      </div>
+
+      <div class="nav-group">
+        <div class="nav-label" data-i18n="nav.workspace">Workspace</div>
+        <button class="nav-item active" data-tab="overview">
+          <span class="nav-glyph">◎</span><span data-i18n="nav.overview">Overview</span>
+        </button>
+        <button class="nav-item" data-tab="activity">
+          <span class="nav-glyph">∿</span><span data-i18n="nav.activity">Activity</span>
+        </button>
+        <button class="nav-item" data-tab="messages">
+          <span class="nav-glyph">✉</span><span data-i18n="nav.messages">Messages</span>
+          <span class="nav-badge hidden" id="nav-msg-badge">0</span>
+        </button>
+        <button class="nav-item" data-tab="projects">
+          <span class="nav-glyph">▤</span><span data-i18n="nav.projects">Projects</span>
+        </button>
+      </div>
+
+      <div class="nav-group">
+        <div class="nav-label" data-i18n="nav.system">System</div>
+        <button class="nav-item" data-tab="permissions">
+          <span class="nav-glyph">⛨</span><span data-i18n="nav.permissions">Permissions</span>
+        </button>
+        <button class="nav-item" data-tab="connections">
+          <span class="nav-glyph">⇄</span><span data-i18n="nav.connections">Connections &amp; Tunnel</span>
+        </button>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="daemon-pill" id="sidebar-daemon-pill">
+          <span class="status-dot" id="sidebar-dot"></span>
+          <div class="daemon-pill-text">
+            <div class="daemon-pill-title" id="sidebar-daemon-title">Connecting…</div>
+            <div class="daemon-pill-sub" id="sidebar-tunnel-sub">Tunnel —</div>
+          </div>
+          <button class="icon-btn" id="btn-open-settings" title="Settings">⚙</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main-stage">
+      <!-- OVERVIEW -->
+      <section class="view active" id="view-overview">
+        <header class="view-header">
+          <div>
+            <h1 data-i18n="overview.title">Overview</h1>
+            <p class="subtitle" data-i18n="overview.subtitle">Local Windows host authority, tunnel link, and real-time MCP activity.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn secondary" id="btn-ov-refresh" data-i18n="common.refresh">Refresh</button>
+            <button class="btn primary" id="btn-ov-restart" data-i18n="daemon.restart">Restart Daemon</button>
+          </div>
+        </header>
+        <div class="view-scroll">
+          <div class="kpi-grid" id="overview-kpis"></div>
+          <div class="two-col">
+            <div class="card">
+              <div class="card-head">
+                <h2 data-i18n="overview.host_status">Host Status</h2>
+                <span class="pill" id="ov-status-pill">—</span>
+              </div>
+              <div class="kv-list" id="ov-host-kv"></div>
+            </div>
+            <div class="card">
+              <div class="card-head">
+                <h2 data-i18n="overview.quick_actions">Quick Actions</h2>
+              </div>
+              <div class="action-grid">
+                <button class="action-tile" data-jump="messages">
+                  <strong data-i18n="nav.messages">Messages</strong>
+                  <span data-i18n="overview.qa_messages">Send &amp; inspect host channel messages</span>
+                </button>
+                <button class="action-tile" data-jump="permissions">
+                  <strong data-i18n="nav.permissions">Permissions</strong>
+                  <span data-i18n="overview.qa_permissions">Manage Native Files &amp; Shell grants</span>
+                </button>
+                <button class="action-tile" data-jump="projects">
+                  <strong data-i18n="nav.projects">Projects</strong>
+                  <span data-i18n="overview.qa_projects">Register local Windows folders</span>
+                </button>
+                <button class="action-tile" data-jump="connections">
+                  <strong data-i18n="nav.connections">Connections &amp; Tunnel</strong>
+                  <span data-i18n="overview.qa_connections">Configure tunnel &amp; copy mcp-stdio config</span>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <h2 data-i18n="overview.recent_calls">Recent MCP Tool Calls</h2>
+              <button class="link-btn" data-jump="activity" data-i18n="overview.view_all">View all →</button>
+            </div>
+            <div id="ov-recent-list" class="compact-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ACTIVITY -->
+      <section class="view" id="view-activity">
+        <header class="view-header">
+          <div>
+            <h1 data-i18n="activity.title">Activity</h1>
+            <p class="subtitle" id="activity-stats-bar">—</p>
+          </div>
+          <div class="header-actions">
+            <input type="search" class="input search-input" id="activity-search" placeholder="Filter tool or path…" />
+            <select class="input select-sm" id="activity-status-filter">
+              <option value="" data-i18n="common.all">All</option>
+              <option value="ok">OK</option>
+              <option value="error">Error</option>
+              <option value="denied">Denied</option>
+            </select>
+            <label class="toggle-chip">
+              <input type="checkbox" id="activity-live" checked />
+              <span data-i18n="activity.live">Live</span>
+            </label>
+            <button class="btn secondary" id="btn-activity-refresh" data-i18n="common.refresh">Refresh</button>
+          </div>
+        </header>
+        <div class="activity-layout">
+          <div class="activity-list" id="activity-list"></div>
+          <aside class="detail-drawer hidden" id="activity-drawer">
+            <div class="drawer-head">
+              <strong id="drawer-title">Tool Call</strong>
+              <button class="icon-btn" id="btn-close-drawer">✕</button>
+            </div>
+            <div class="drawer-body" id="drawer-body"></div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- MESSAGES -->
+      <section class="view" id="view-messages">
+        <div class="messages-layout">
+          <div class="channel-pane">
+            <div class="pane-head">
+              <strong data-i18n="messages.channels">Channels</strong>
+              <button class="icon-btn" id="btn-new-channel" title="New channel">＋</button>
+            </div>
+            <div class="channel-list" id="channel-list"></div>
+          </div>
+
+          <div class="message-main">
+            <header class="msg-header">
+              <div class="msg-title-row">
+                <h2 id="msg-channel-heading"># all</h2>
+                <button class="pill clickable" id="btn-subs-popover">0 subscriptions</button>
+              </div>
+              <div class="header-actions">
+                <div class="segmented" id="msg-dir-filter">
+                  <button class="seg active" data-dir="" data-i18n="common.all">All</button>
+                  <button class="seg" data-dir="outbound" data-i18n="messages.sent">Sent</button>
+                  <button class="seg" data-dir="inbound" data-i18n="messages.received">Received</button>
+                </div>
+                <button class="btn secondary sm" id="btn-clear-channel" data-i18n="messages.clear">Clear</button>
+                <button class="btn secondary sm" id="btn-msg-refresh" data-i18n="common.refresh">Refresh</button>
+              </div>
+            </header>
+
+            <div class="subs-panel hidden" id="subs-panel"></div>
+
+            <div class="msg-stream" id="msg-stream"></div>
+
+            <div class="composer">
+              <div class="composer-meta">
+                <input class="input sm" id="msg-send-channel" value="default" placeholder="channel" style="width:130px" />
+                <input class="input sm" id="msg-send-target" placeholder="target (optional)" style="width:150px" />
+                <input class="input sm" id="msg-send-task" placeholder="task_id (optional)" style="width:180px" />
+              </div>
+              <div class="composer-row">
+                <textarea class="input composer-input" id="msg-input" rows="3" placeholder="Send a message or task to ChatGPT / Dot / Subagent (Ctrl+Enter)…"></textarea>
+                <button class="btn primary send-btn" id="btn-msg-send" data-i18n="messages.send">Send</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PROJECTS -->
+      <section class="view" id="view-projects">
+        <header class="view-header">
+          <div>
+            <h1 data-i18n="projects.title">Projects</h1>
+            <p class="subtitle" data-i18n="projects.subtitle">Registered local folders authorized for project-scoped operations.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn secondary" id="btn-proj-refresh" data-i18n="common.refresh">Refresh</button>
+          </div>
+        </header>
+        <div class="view-scroll">
+          <div class="card">
+            <div class="card-head"><h2 data-i18n="projects.add_title">Register Project Folder</h2></div>
+            <div class="form-row">
+              <input class="input" id="proj-name" placeholder="Project name (e.g. my-app)" style="width:200px" />
+              <input class="input flex-1" id="proj-path" placeholder="Absolute Windows path (e.g. C:\Users\you\code\my-app)" />
+              <label class="checkbox-label">
+                <input type="checkbox" id="proj-writable" checked />
+                <span data-i18n="projects.writable">Writable</span>
+              </label>
+              <button class="btn primary" id="btn-proj-add" data-i18n="projects.add">Register</button>
+            </div>
+          </div>
+          <div id="projects-list" class="stack"></div>
+        </div>
+      </section>
+
+      <!-- PERMISSIONS -->
+      <section class="view" id="view-permissions">
+        <header class="view-header">
+          <div>
+            <h1 data-i18n="permissions.title">Permissions &amp; Security</h1>
+            <p class="subtitle" data-i18n="permissions.subtitle">Explicit owner-approved Native Files and Shell Execution grants.</p>
+          </div>
+          <div class="header-actions">
+            <select class="input select-sm" id="perm-caller">
+              <option value="remote_ai">Remote AI (ChatGPT / Tunnel)</option>
+              <option value="local_mcp">Local MCP (Claude / Cursor / IDE)</option>
+            </select>
+            <button class="btn secondary" id="btn-perm-refresh" data-i18n="common.refresh">Refresh</button>
+          </div>
+        </header>
+        <div class="view-scroll">
+          <div class="card" id="perm-files-card">
+            <div class="card-head">
+              <h2 data-i18n="permissions.files_title">Native Files Access</h2>
+              <span class="pill" id="perm-files-pill">—</span>
+            </div>
+            <div id="perm-files-body"></div>
+            <div class="divider"></div>
+            <div class="form-stack">
+              <label class="field-label" data-i18n="permissions.roots_label">Authorized Folder Paths (one per line, or "/" for full host)</label>
+              <textarea class="input" id="perm-files-roots" rows="2" placeholder="C:\Users\you\Projects&#10;/"></textarea>
+              <div class="form-row">
+                <label class="checkbox-label"><input type="checkbox" class="perm-act" value="read" checked /> read</label>
+                <label class="checkbox-label"><input type="checkbox" class="perm-act" value="list" checked /> list</label>
+                <label class="checkbox-label"><input type="checkbox" class="perm-act" value="edit" checked /> edit</label>
+                <label class="checkbox-label"><input type="checkbox" class="perm-act" value="write" checked /> write</label>
+                <button class="btn primary" id="btn-perm-files-grant" data-i18n="permissions.grant_files">Grant Native Files</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card" id="perm-shell-card">
+            <div class="card-head">
+              <h2 data-i18n="permissions.shell_title">Shell Execution (bash / run_checks)</h2>
+              <span class="pill" id="perm-shell-pill">—</span>
+            </div>
+            <p class="muted" data-i18n="permissions.shell_desc">Executes non-interactive commands via Git Bash or PowerShell inside a Windows Job Object with automatic child process-tree cleanup.</p>
+            <div id="perm-shell-body"></div>
+          </div>
+
+          <div class="card muted-card">
+            <div class="card-head"><h2 data-i18n="permissions.platform_note_title">Windows Capability Scope</h2></div>
+            <p class="muted" data-i18n="permissions.platform_note">Native Files, fast batch tools, Shell Execution, Tunnel supervision, and bidirectional Host Messages run natively on Windows. Dedicated macOS TCC Computer Control and Keychain Browser Delegation remain macOS-only and fail closed on Windows.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- CONNECTIONS & TUNNEL -->
+      <section class="view" id="view-connections">
+        <header class="view-header">
+          <div>
+            <h1 data-i18n="connections.title">Connections &amp; Tunnel</h1>
+            <p class="subtitle" data-i18n="connections.subtitle">Manage the local codebridged daemon, remote tunnel, and local MCP stdio clients.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn secondary" id="btn-daemon-start" data-i18n="daemon.start">Start</button>
+            <button class="btn secondary" id="btn-daemon-stop" data-i18n="daemon.stop">Stop</button>
+            <button class="btn primary" id="btn-daemon-restart" data-i18n="daemon.restart">Restart</button>
+          </div>
+        </header>
+        <div class="view-scroll">
+          <div class="two-col">
+            <div class="card">
+              <div class="card-head">
+                <h2 data-i18n="connections.tunnel_title">Remote Tunnel</h2>
+                <span class="pill" id="conn-tunnel-pill">—</span>
+              </div>
+              <div class="kv-list" id="conn-tunnel-kv"></div>
+              <div class="divider"></div>
+              <div class="form-stack">
+                <input class="input" id="tun-id" placeholder="Tunnel ID (e.g. tun_...)" />
+                <input class="input" id="tun-keyfile" placeholder="API Key file path (optional if pasting key below)" />
+                <input class="input" type="password" id="tun-keytext" placeholder="Or paste Tunnel API Key (saved locally to %LOCALAPPDATA%\CodeBridge)" />
+                <button class="btn primary" id="btn-tun-save" data-i18n="connections.save_tunnel">Save &amp; Apply Tunnel</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h2 data-i18n="connections.local_mcp">Local MCP Client Config</h2>
+                <button class="btn secondary sm" id="btn-copy-mcp" data-i18n="common.copy">Copy</button>
+              </div>
+              <p class="muted" data-i18n="connections.local_mcp_desc">Use this stdio entry in Claude Desktop, Cursor, or Windsurf on Windows:</p>
+              <pre class="code-box" id="mcp-snippet"></pre>
+              <div class="divider"></div>
+              <div class="form-row">
+                <button class="btn secondary sm" id="btn-open-data" data-i18n="settings.open_data">Open Data Folder</button>
+                <button class="btn secondary sm" id="btn-open-logs" data-i18n="settings.open_logs">Open Logs Folder</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2 data-i18n="connections.logs_title">Daemon Logs</h2>
+              <button class="btn secondary sm" id="btn-logs-refresh" data-i18n="common.refresh">Refresh</button>
+            </div>
+            <pre class="log-box" id="daemon-logs"></pre>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- SETTINGS MODAL -->
+  <div class="modal-backdrop hidden" id="settings-modal">
+    <div class="modal">
+      <div class="modal-head">
+        <strong data-i18n="settings.title">Settings</strong>
+        <button class="icon-btn" id="btn-close-settings">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="setting-row">
+          <div>
+            <div class="setting-title" data-i18n="settings.language">Language</div>
+            <div class="muted" data-i18n="settings.language_desc">Switch interface language immediately.</div>
+          </div>
+          <select class="input select-sm" id="set-lang">
+            <option value="zh">简体中文</option>
+            <option value="en">English</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-title" data-i18n="settings.theme">Appearance</div>
+            <div class="muted" data-i18n="settings.theme_desc">Dark or Light desktop workspace theme.</div>
+          </div>
+          <select class="input select-sm" id="set-theme">
+            <option value="dark" data-i18n="settings.dark">Dark</option>
+            <option value="light" data-i18n="settings.light">Light</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-title" data-i18n="settings.autostart">Launch at Windows Sign-in</div>
+            <div class="muted" data-i18n="settings.autostart_desc">Registers CodeBridge under HKCU\...\Run.</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="set-autostart" />
+            <span class="slider"></span>
+          </label>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+  <script src="/assets/app.js"></script>
+</body>
+</html>

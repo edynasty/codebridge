@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/pion/webrtc/v4"
@@ -50,14 +49,13 @@ func defaultPreviewICEConfig() previewICEConfig {
 }
 
 func readPrivatePreviewICEConfig(path string, expected os.FileInfo) ([]byte, error) {
-	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	file, err := openPrivateFileNoFollow(path)
 	if err != nil {
 		return nil, errors.New("private preview ICE configuration unavailable")
 	}
-	file := os.NewFile(uintptr(fd), "private preview ICE configuration")
 	defer file.Close()
 	info, err := file.Stat()
-	if err != nil || !os.SameFile(expected, info) || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > previewICEConfigMaxBytes {
+	if err != nil || !os.SameFile(expected, info) || !info.Mode().IsRegular() || !checkPrivateFileModePerm(info) || info.Size() > previewICEConfigMaxBytes {
 		return nil, errors.New("private preview ICE configuration rejected")
 	}
 	data, err := io.ReadAll(io.LimitReader(file, previewICEConfigMaxBytes+1))
@@ -76,7 +74,7 @@ func loadPreviewICEConfig(path string) (previewICEConfig, error) {
 		return previewICEConfig{}, errors.New("preview ICE configuration path must be absolute")
 	}
 	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > previewICEConfigMaxBytes {
+	if err != nil || !info.Mode().IsRegular() || !checkPrivateFileModePerm(info) || info.Size() > previewICEConfigMaxBytes {
 		return previewICEConfig{}, errors.New("private preview ICE configuration rejected")
 	}
 	data, err := readPrivatePreviewICEConfig(path, info)

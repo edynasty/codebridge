@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -388,15 +389,19 @@ func TestSocketPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat socket: %v", err)
 	}
-	if perm := fi.Mode().Perm(); perm != 0o600 {
-		t.Fatalf("socket mode = %v, want 0600", perm)
+	if runtime.GOOS != "windows" {
+		if perm := fi.Mode().Perm(); perm != 0o600 {
+			t.Fatalf("socket mode = %v, want 0600", perm)
+		}
 	}
 	dir, err := os.Stat(filepath.Dir(sock))
 	if err != nil {
 		t.Fatalf("stat dir: %v", err)
 	}
-	if perm := dir.Mode().Perm(); perm != 0o700 {
-		t.Fatalf("socket dir mode = %v, want 0700", perm)
+	if runtime.GOOS != "windows" {
+		if perm := dir.Mode().Perm(); perm != 0o700 {
+			t.Fatalf("socket dir mode = %v, want 0700", perm)
+		}
 	}
 }
 

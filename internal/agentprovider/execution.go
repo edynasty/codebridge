@@ -9,7 +9,6 @@ import (
 	"io"
 	"os/exec"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/edynasty/codebridge/internal/agentport"
@@ -52,7 +51,7 @@ func launch(ctx context.Context, p *Provider, cmd *exec.Cmd, s agentport.StartSp
 	if s.Session != nil {
 		e.expectedNative = s.Session.NativeID
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	configureIsolatedProcessGroup(cmd)
 	cmd.WaitDelay = 2 * time.Second
 	e.stdout = &recordWriter{onLine: e.record, onOversize: func() { e.mu.Lock(); e.protocolErr = errors.New("provider record exceeded local limit"); e.mu.Unlock() }}
 	e.stderr = &recordWriter{onLine: func(b []byte) { raw, _ := json.Marshal(string(b)); e.emit(agentport.Event{Raw: raw}) }}
@@ -72,11 +71,7 @@ func launch(ctx context.Context, p *Provider, cmd *exec.Cmd, s agentport.StartSp
 	if err != nil {
 		// Start owns an unreaped child, so this PID cannot be reused. Check
 		// its isolated group even when reading its start timestamp failed.
-		if group, groupErr := syscall.Getpgid(cmd.Process.Pid); groupErr == nil && group == cmd.Process.Pid {
-			_ = syscall.Kill(-group, syscall.SIGKILL)
-		} else {
-			_ = cmd.Process.Kill()
-		}
+		killUnstartedGroup(cmd)
 		close(e.ready)
 		_ = cmd.Wait()
 		return nil, fmt.Errorf("read OS process identity: %w", err)
@@ -117,7 +112,7 @@ func (e *execution) Cancel() error {
 		return err
 	}
 	<-e.done
-	if errors.Is(err, syscall.ESRCH) {
+	if isProcessMissingErr(err) {
 		return nil
 	}
 	return err

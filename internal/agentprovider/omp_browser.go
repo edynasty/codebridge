@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"unicode"
 
 	"github.com/edynasty/codebridge/internal/agentport"
@@ -97,12 +96,11 @@ func browserEvidencePath(dir, runID string) (string, error) {
 		return "", errors.New("browser evidence requires an absolute private directory")
 	}
 	info, err := os.Lstat(dir)
-	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+	if err != nil || !info.IsDir() {
 		return "", errors.New("browser evidence directory must be private")
 	}
-	owner, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || owner.Uid != uint32(os.Geteuid()) {
-		return "", errors.New("browser evidence directory must be owned by this user")
+	if err := verifyEvidenceDirOwner(info); err != nil {
+		return "", err
 	}
 	if len(runID) == 0 || len(runID) > 128 {
 		return "", errors.New("browser evidence requires a safe run ID")

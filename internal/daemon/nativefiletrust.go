@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -36,6 +37,12 @@ func canonicalNativeFileRoots(roots []string) ([]string, error) {
 	seen := map[string]bool{}
 	out := make([]string, 0, len(roots))
 	for _, root := range roots {
+		if runtime.GOOS == "windows" && root == "/" {
+			if !seen["/"] {
+				seen["/"], out = true, append(out, "/")
+			}
+			continue
+		}
 		if !filepath.IsAbs(root) || len(root) > 4096 {
 			return nil, errors.New("native_files_roots_invalid")
 		}
@@ -109,7 +116,7 @@ func (d *Daemon) createNativeFileTrust(in nativeFileTrustGrantInput) (NativeFile
 	if err != nil {
 		return NativeFileGrant{}, err
 	}
-	broad := len(roots) == 1 && roots[0] == string(filepath.Separator)
+	broad := len(roots) == 1 && (roots[0] == string(filepath.Separator) || roots[0] == "/" || roots[0] == filepath.Dir(roots[0]))
 	if broad && !in.ConfirmBroad {
 		return NativeFileGrant{}, errors.New("broad_scope_confirmation_required")
 	}

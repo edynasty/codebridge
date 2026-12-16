@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"testing"
 	"time"
@@ -160,14 +161,14 @@ func TestPatchRollbackConflictAndDurableArtifact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stat.Mode().Perm() != 0600 {
+	if goruntime.GOOS != "windows" && stat.Mode().Perm() != 0600 {
 		t.Fatalf("artifact mode %o", stat.Mode().Perm())
 	}
 	stat, err = os.Stat(filepath.Dir(a.Reference))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stat.Mode().Perm() != 0700 {
+	if goruntime.GOOS != "windows" && stat.Mode().Perm() != 0700 {
 		t.Fatalf("artifact directory mode %o", stat.Mode().Perm())
 	}
 	events, err := s.store.EventsForStream(runtime.StreamRun(scope.RunID), 0, 100)
@@ -200,7 +201,7 @@ func TestPatchRollbackConflictAndDurableArtifact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stat.Mode().Perm() != 0750 {
+	if goruntime.GOOS != "windows" && stat.Mode().Perm() != 0750 {
 		t.Fatal("rollback lost file mode")
 	}
 	if _, err := os.Stat(filepath.Join(root, "new.txt")); !errors.Is(err, os.ErrNotExist) {

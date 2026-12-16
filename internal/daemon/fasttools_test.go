@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -957,6 +958,9 @@ func TestApplyEditsCreatesMissingParentsAndReportsSkippedCommitFailures(t *testi
 	}
 
 	// 3. Commit-phase failure populates remaining planned items cleanly (no empty path/action).
+	if goruntime.GOOS == "windows" {
+		return
+	}
 	roDir := filepath.Join(root, "readonly-dir")
 	if err := os.MkdirAll(roDir, 0o755); err != nil {
 		t.Fatal(err)

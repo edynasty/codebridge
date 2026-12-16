@@ -212,6 +212,35 @@ jobs:
             ditto -c -k --sequesterRsrc --keepParent \
               desktop/macos/build/CodeBridge.app \
               "dist/CodeBridge_${VERSION}_darwin_${ARCH_TAG}_unsigned-dev.zip"
+
+            DMG_STAGE="${RUNNER_TEMP}/dmg-stage"
+            rm -rf "${DMG_STAGE}"
+            mkdir -p "${DMG_STAGE}"
+            ditto desktop/macos/build/CodeBridge.app "${DMG_STAGE}/CodeBridge.app"
+            ln -s /Applications "${DMG_STAGE}/Applications"
+            cat > "${DMG_STAGE}/INSTALL-README.txt" <<'EOF'
+CodeBridge (macOS Unsigned Development Build)
+=============================================
+
+This DMG was packaged without a paid Apple Developer ID certificate.
+
+Quick local install:
+1. Drag CodeBridge.app into the Applications folder.
+2. Remove the macOS quarantine attribute in Terminal before first launch:
+     xattr -dr com.apple.quarantine /Applications/CodeBridge.app
+3. Open /Applications/CodeBridge.app.
+
+Recommended for full macOS TCC & LaunchAgent support (free Apple ID):
+Build and sign locally with a free Apple Development certificate in Xcode:
+  git clone https://github.com/edynasty/codebridge.git
+  cd codebridge
+  make build-daemon
+  bash desktop/macos/Building/build-app.sh --daemon bin/codebridged
+
+Documentation: https://github.com/edynasty/codebridge
+EOF
+            hdiutil create -volname "CodeBridge ${VERSION}" -srcfolder "${DMG_STAGE}" -ov -format UDZO \
+              "dist/CodeBridge_${VERSION}_darwin_${ARCH_TAG}_unsigned-dev.dmg"
           fi
 
       - name: Package V2 plugin template
@@ -230,9 +259,115 @@ jobs:
           name: release-assets-macos-v2
           path: dist/*
 
+  build-windows-v2:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.x'
+          cache: true
+
+      - name: Run Windows V2 Go tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:CGO_ENABLED = "0"
+          go mod download
+          go vet ./...
+          go test -count=1 ./internal/hostipc/... ./internal/projectops/... ./internal/runengine/... ./desktop/windows/... ./cmd/codebridged/...
+          go test -count=1 ./internal/daemon -run 'Test(NativeShell|NativeBash|AsyncShell|NativeFile|FastTools|MCPEvents|MCPStdio|MCPRouting|MCPToolAudit|NativeHistory|NativePiTools|ControlPlane|TunnelArgs|HostIPC|NativeHostSmoke|PingCommand|MCPIngress|RuntimeHealth|RuntimeInspector|RuntimeCommand|ApprovalState|BrokenTool)'
+
+      - name: Build Windows V2 desktop app, daemon, and CLI binaries
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:CGO_ENABLED = "0"
+          $env:GOOS = "windows"
+          $env:GOARCH = "amd64"
+          $VERSION = $env:GITHUB_REF_NAME
+          $APP_VER = $VERSION.TrimStart('v')
+          $LDFLAGS = "-s -w -X main.version=$VERSION"
+          $GUI_LDFLAGS = "-H=windowsgui -s -w -X main.version=$VERSION"
+
+          New-Item -ItemType Directory -Force -Path dist, dist\windows-stage, work | Out-Null
+
+          # Embed multi-size application icon, DPI manifest, and version info into CodeBridge.exe
+          go run github.com/tc-hib/go-winres@v0.3.3 make `
+            --in desktop/windows/cmd/codebridge-desktop/winres/winres.json `
+            --out desktop/windows/cmd/codebridge-desktop/rsrc `
+            --arch amd64 `
+            --product-version $APP_VER `
+            --file-version $APP_VER
+
+          go build -trimpath -ldflags="$LDFLAGS" -o dist\windows-stage\codebridged.exe ./cmd/codebridged
+          go build -trimpath -ldflags="$GUI_LDFLAGS" -o dist\windows-stage\CodeBridge.exe ./desktop/windows/cmd/codebridge-desktop
+          go build -trimpath -ldflags="$LDFLAGS" -o dist\windows-stage\codebridge-client.exe ./cmd/client
+          go build -trimpath -ldflags="$LDFLAGS" -o dist\windows-stage\codebridge-manager.exe ./cmd/manager
+          go build -trimpath -ldflags="$LDFLAGS" -o dist\windows-stage\codebridge-doctor.exe ./cmd/doctor
+          Copy-Item README.md, LICENSE dist\windows-stage\
+
+          # Portable Windows V2 archive (desktop app + daemon)
+          $PORTABLE = "codebridged_${VERSION}_windows_amd64"
+          New-Item -ItemType Directory -Force -Path "work\$PORTABLE" | Out-Null
+          Copy-Item dist\windows-stage\codebridged.exe, dist\windows-stage\CodeBridge.exe, README.md, LICENSE "work\$PORTABLE\"
+          Compress-Archive -Path "work\$PORTABLE" -DestinationPath "dist\${PORTABLE}.zip" -Force
+
+      - name: Package Windows Inno Setup installer (.exe)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $VERSION = $env:GITHUB_REF_NAME
+          $APP_VER = $VERSION.TrimStart('v')
+          $NUMERIC_VER = if ($APP_VER -match '^\d+\.\d+\.\d+$') { "$APP_VER.0" } else { "0.3.0.0" }
+          $STAGE_DIR = Join-Path $PWD "dist\windows-stage"
+          $OUT_DIR = Join-Path $PWD "dist"
+          $OUT_BASE = "CodeBridge_${VERSION}_windows_amd64_setup"
+
+          $isccCmd = Get-Command iscc.exe -ErrorAction SilentlyContinue
+          if ($isccCmd) {
+            $iscc = $isccCmd.Source
+          } else {
+            $iscc = @(
+              "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+              "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
+            ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          if (-not (Test-Path $iscc)) {
+            throw "Inno Setup compiler ISCC.exe not found"
+          }
+
+          & $iscc `
+            "/DMyAppVersion=$APP_VER" `
+            "/DMyAppVersionNumeric=$NUMERIC_VER" `
+            "/DStageDir=$STAGE_DIR" `
+            "/DOutputDir=$OUT_DIR" `
+            "/DOutputBaseName=$OUT_BASE" `
+            "desktop\windows\installer\CodeBridge.iss"
+
+          if (-not (Test-Path "dist\${OUT_BASE}.exe")) {
+            throw "Expected Windows installer dist\${OUT_BASE}.exe was not created"
+          }
+          Get-ChildItem dist\*.exe, dist\*.zip | Format-Table Name, Length
+
+      - name: Upload Windows V2 release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-windows-v2
+          path: |
+            dist/*.exe
+            dist/*.zip
+
   publish:
     runs-on: ubuntu-latest
-    needs: [build-v1-cross, build-macos-v2]
+    needs: [build-v1-cross, build-macos-v2, build-windows-v2]
     steps:
       - uses: actions/checkout@v7
 
@@ -248,6 +383,7 @@ jobs:
           mkdir -p release-dist
           cp all-assets/release-assets-v1/* release-dist/
           cp all-assets/release-assets-macos-v2/* release-dist/
+          cp all-assets/release-assets-windows-v2/* release-dist/
           (
             cd release-dist
             sha256sum * > SHA256SUMS

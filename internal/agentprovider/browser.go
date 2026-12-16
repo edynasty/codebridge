@@ -13,7 +13,6 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/edynasty/codebridge/internal/agentport"
@@ -140,8 +139,7 @@ func (p *Provider) probe(ctx context.Context, root string, env []string, args ..
 	cmd := exec.CommandContext(ctx, p.config.Executable, args...)
 	cmd.Dir = root
 	cmd.Env = env
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	configureProbeProcessGroup(cmd)
 	cmd.WaitDelay = time.Second
 	cmd.Stdout = output
 	cmd.Stderr = &discardBounded{}

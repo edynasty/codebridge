@@ -21,3 +21,6 @@ bin/client
 
 # local verification screenshots and benchmark scratch data
 bench/
+
+# generated Windows resource objects (rebuilt in CI with release version)
+desktop/windows/cmd/codebridge-desktop/rsrc_*.syso

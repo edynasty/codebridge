@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -188,7 +187,7 @@ func (t *TunnelSupervisor) loop(ctx context.Context) {
 		cmd.Env = t.BuildEnv()
 		cmd.Stdout = childOutput
 		cmd.Stderr = childOutput
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		configureIsolatedProcess(cmd)
 		// The bearer secret is passed through the environment; arguments and
 		// log lines never contain it.
 		t.log.Info("tunnel starting", "binary", t.cfg.Tunnel.Binary,
@@ -274,7 +273,7 @@ func (t *TunnelSupervisor) Stop() {
 			cancel()
 		}
 		if cmd != nil && cmd.Process != nil {
-			_ = cmd.Process.Signal(syscall.SIGTERM)
+			terminateProcessGracefully(cmd.Process)
 			deadline := time.Now().Add(t.cfg.ShutdownGrace)
 			for time.Now().Before(deadline) {
 				t.mu.Lock()

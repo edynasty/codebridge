@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os/exec"
 	"path/filepath"
-	"syscall"
 	"time"
 )
 
@@ -86,7 +85,7 @@ func runFixed(ctx context.Context, name string, argv []string, timeout time.Dura
 	cmd.Stderr = stderr
 	cmd.Stdin = nil
 	cmd.WaitDelay = 2 * time.Second
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	configureIsolatedProcess(cmd)
 
 	started := time.Now()
 	res.Started = true

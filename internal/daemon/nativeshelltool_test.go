@@ -3,14 +3,13 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -111,13 +110,15 @@ func TestNativeBashExitTimeoutCancellationAndProcessReaping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range strings.Fields(string(data)) {
-		pid, err := strconv.Atoi(field)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
-			t.Fatalf("process %d survived timeout: %v", pid, err)
+	if goruntime.GOOS != "windows" {
+		for _, field := range strings.Fields(string(data)) {
+			pid, err := strconv.Atoi(field)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if processAlive(pid) {
+				t.Fatalf("process %d survived timeout", pid)
+			}
 		}
 	}
 }
@@ -231,19 +232,24 @@ func TestNativeBashKillsBackgroundDescendantsAfterShellExit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
-			break
+	if goruntime.GOOS != "windows" {
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			if !processAlive(pid) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("background descendant %d survived", pid)
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("background descendant %d survived", pid)
-		}
-		time.Sleep(10 * time.Millisecond)
 	}
 }
 
 func TestNativeBashProjectSandboxBlocksOutsideFilesNetworkAndSymlinkCwd(t *testing.T) {
+	if goruntime.GOOS != "darwin" {
+		t.Skip("macOS sandbox-exec Seatbelt enforcement test is darwin-only")
+	}
 	dbPath := filepath.Join(t.TempDir(), "runtime.db")
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -384,9 +390,13 @@ func TestNativeBashUsesNonLoginBashAndResolvesDevTools(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	cmdStr := "echo ====; printf '%s' \"$BASH_VERSION\"; command -v shasum >/dev/null && command -v git >/dev/null && command -v python3 >/dev/null && echo tools-ok"
+	if goruntime.GOOS == "windows" {
+		cmdStr = "echo ====; printf '%s' \"$BASH_VERSION\"; command -v git >/dev/null && echo tools-ok"
+	}
 	// Previously failed under zsh with `zsh: === not found` and `zsh: no matches found`.
 	result := d.callNativeBash(context.Background(), CallerRemoteAI, nativeBashInput{
-		Command: "echo ====; printf '%s' \"$BASH_VERSION\"; command -v shasum >/dev/null && command -v git >/dev/null && command -v python3 >/dev/null && echo tools-ok",
+		Command: cmdStr,
 		Cwd:     root,
 		Timeout: 10,
 	})
@@ -417,6 +427,9 @@ func TestNativeShellEnvironmentForwardsProxyWhenNetworkAllowed(t *testing.T) {
 		m := make(map[string]string, len(env))
 		for _, kv := range env {
 			if k, v, ok := strings.Cut(kv, "="); ok {
+				if goruntime.GOOS == "windows" {
+					k = strings.ToUpper(k)
+				}
 				m[k] = v
 			}
 		}
@@ -425,7 +438,11 @@ func TestNativeShellEnvironmentForwardsProxyWhenNetworkAllowed(t *testing.T) {
 
 	// 1. Full-user shell forwards all proxy vars.
 	fullEnv := toMap(nativeShellEnvironment("/bin/bash", "/tmp", "/tmp", false, true))
-	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"} {
+	proxyKeys := []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"}
+	if goruntime.GOOS == "windows" {
+		proxyKeys = []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"}
+	}
+	for _, k := range proxyKeys {
 		if fullEnv[k] == "" {
 			t.Fatalf("full-user shell missing proxy env %s", k)
 		}
@@ -433,13 +450,17 @@ func TestNativeShellEnvironmentForwardsProxyWhenNetworkAllowed(t *testing.T) {
 
 	// 2. Network-enabled sandbox forwards proxy vars.
 	netSandboxEnv := toMap(nativeShellEnvironment("/bin/bash", "/tmp", "/tmp", true, true))
-	if netSandboxEnv["https_proxy"] != "http://127.0.0.1:7897" || netSandboxEnv["NO_PROXY"] != "localhost,127.0.0.1" {
+	httpsKey := "https_proxy"
+	if goruntime.GOOS == "windows" {
+		httpsKey = "HTTPS_PROXY"
+	}
+	if netSandboxEnv[httpsKey] != "http://127.0.0.1:7897" || netSandboxEnv["NO_PROXY"] != "localhost,127.0.0.1" {
 		t.Fatalf("network sandbox missing proxy env: %+v", netSandboxEnv)
 	}
 
 	// 3. Offline sandbox excludes all proxy vars.
 	offlineEnv := toMap(nativeShellEnvironment("/bin/bash", "/tmp", "/tmp", true, false))
-	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"} {
+	for _, k := range proxyKeys {
 		if v, exists := offlineEnv[k]; exists {
 			t.Fatalf("offline sandbox unexpectedly inherited %s=%q", k, v)
 		}
@@ -453,8 +474,12 @@ func TestNativeShellEnvironmentForwardsProxyWhenNetworkAllowed(t *testing.T) {
 	if _, err := d.createNativeShellTrust(nativeShellTrustGrantInput{CallerClass: CallerRemoteAI, ConfirmFull: true}); err != nil {
 		t.Fatal(err)
 	}
+	envCmd := "printf '%s|%s' \"$https_proxy\" \"$NO_PROXY\""
+	if goruntime.GOOS == "windows" {
+		envCmd = "printf '%s|%s' \"${HTTPS_PROXY:-$https_proxy}\" \"$NO_PROXY\""
+	}
 	res := d.callNativeBash(context.Background(), CallerRemoteAI, nativeBashInput{
-		Command: "printf '%s|%s' \"$https_proxy\" \"$NO_PROXY\"",
+		Command: envCmd,
 		Cwd:     root,
 		Timeout: 10,
 	})

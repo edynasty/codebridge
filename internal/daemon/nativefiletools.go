@@ -102,7 +102,7 @@ func nativeFileGrantPermits(grant *NativeFileGrant, op, canonicalPath string) bo
 	clean := filepath.Clean(canonicalPath)
 	for _, root := range grant.Roots {
 		root = filepath.Clean(root)
-		if root == string(filepath.Separator) || clean == root || strings.HasPrefix(clean, root+string(filepath.Separator)) {
+		if pathWithinRoot(clean, root) {
 			return true
 		}
 	}

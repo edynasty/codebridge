@@ -1,8 +1,11 @@
 # CodeBridge
 
-**CodeBridge V2** connects AI clients (ChatGPT via OpenAI Secure MCP Tunnel, or local MCP clients such as Claude Desktop, Cursor, Codex, and Antigravity via stdio) to your real macOS development environment — with explicit local authorization, batched low-latency code tools, async shell execution, bidirectional MCP messaging, desktop observation/control, and live session telemetry.
+**CodeBridge V2** connects AI clients (ChatGPT via OpenAI Secure MCP Tunnel, or local MCP clients such as Claude Desktop, Cursor, Codex, and Antigravity via stdio) to your real **macOS and Windows** development environment — with explicit local authorization, batched low-latency code tools, async shell execution, bidirectional MCP messaging, desktop observation/control (macOS), and live session telemetry.
 
-> **V2 Native-Host Architecture (Primary):** Single per-user LaunchAgent (`codebridged`, Go) + signed native macOS desktop app & menu-bar host adapter (`CodeBridge.app`, Swift). No public TCP listener and no self-hosted server required.
+> **V2 Native-Host Architecture (Primary):**
+> - **macOS:** Per-user LaunchAgent (`codebridged`, Go) + native SwiftUI/AppKit desktop app & menu-bar host adapter (`CodeBridge.app`), distributed as a `.dmg` installer.
+> - **Windows 10/11 (x64):** Local Windows daemon (`codebridged.exe`, pure Go) + native WebView2 desktop control center (`CodeBridge.exe`), distributed as a standard Windows `.exe` Setup Wizard (Inno Setup) and portable `.zip`.
+> - No public TCP listener and no self-hosted server required.
 >
 > Looking for the legacy Linux/cross-platform self-hosted Manager + Client stack? See [Legacy V1 (Self-Hosted Manager + Client)](#legacy-v1-self-hosted-manager--client) and [docs/v2/README.md](docs/v2/README.md) ([中文设计索引](docs/v2/README.zh-CN.md)).
 
@@ -12,9 +15,16 @@
 
 ---
 
-## Native macOS Desktop App
+## Desktop Installers (macOS `.dmg` & Windows `.exe`)
 
-CodeBridge ships as a signed native SwiftUI + AppKit desktop app (with optional menu-bar-only mode in `⌘,` Settings) that keeps every local authorization, project scope, session log, and tunnel secret under your direct control.
+Download the latest installers from [GitHub Releases](https://github.com/edynasty/codebridge/releases) (see [docs/releases.md](docs/releases.md) for full asset inventory and SHA-256 verification):
+
+- **macOS (Apple Silicon):** `CodeBridge_vX.Y.Z_darwin_arm64.dmg` (or `_unsigned-dev.dmg` when published without a Developer ID secret — run `xattr -dr com.apple.quarantine /Applications/CodeBridge.app` after dragging to `/Applications`, or build & sign locally with a free Apple Development certificate below for full macOS TCC & LaunchAgent support).
+- **Windows 10/11 (x64):** `CodeBridge_vX.Y.Z_windows_amd64_setup.exe` — standard Windows Setup Wizard installing `CodeBridge.exe` (native WebView2 workspace UI), `codebridged.exe`, and CLI tools with Start Menu / Desktop shortcuts, optional autostart, optional user `PATH` registration, and Add/Remove Programs uninstaller. A portable `codebridged_vX.Y.Z_windows_amd64.zip` is also published.
+
+### Native Desktop App
+
+CodeBridge ships as a native SwiftUI + AppKit desktop app on macOS (with optional menu-bar-only mode in `⌘,` Settings) and a lightweight pure-Go WebView2 desktop app on Windows that keeps every local authorization, project scope, session log, bidirectional message channel, and tunnel secret under your direct control.
 
 <p align="center">
   <img src="docs/images/desktop-activity.png" alt="CodeBridge Activity — Agent-Style Session Logs and Batched MCP Calls" width="960" />
@@ -61,8 +71,8 @@ Report your findings concisely and ask only what is not yet known:
 From the repo root:
 ```bash
 REV="$(git rev-parse --short HEAD)"
-make build-daemon VERSION="0.2.0-${REV}"
-bash desktop/macos/Building/build-app.sh --version 0.2.0 --build-number "${REV}" --daemon bin/codebridged
+make build-daemon VERSION="0.3.0-${REV}"
+bash desktop/macos/Building/build-app.sh --version 0.3.0 --build-number "${REV}" --daemon bin/codebridged
 ```
 After strict signature verification passes:
 ```bash

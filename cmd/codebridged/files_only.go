@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 
@@ -20,12 +21,17 @@ func runFilesOnly(args []string) int {
 	cfg := daemon.DefaultConfig()
 	cfg.NativeFilesOnly = true
 	cfg.Tunnel.Enabled = false
-	home, err := os.UserHomeDir()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 2
+	if runtime.GOOS == "windows" {
+		cfg.DataDir = filepath.Join(filepath.Dir(cfg.DataDir), "CodeBridgeNativeFiles")
+	} else {
+		home, herr := os.UserHomeDir()
+		if herr != nil {
+			fmt.Fprintln(os.Stderr, herr)
+			return 2
+		}
+		cfg.DataDir = filepath.Join(home, "Library", "Application Support", "CodeBridgeNativeFiles")
 	}
-	cfg.DataDir = filepath.Join(home, "Library", "Application Support", "CodeBridgeNativeFiles")
+	var err error
 	cfg.RunDir = filepath.Join(cfg.DataDir, "run")
 	cfg.LogFile = filepath.Join(cfg.DataDir, "logs", "native-files.log")
 	cfg.RuntimeDB = filepath.Join(cfg.DataDir, "runtime.db")
@@ -83,11 +89,11 @@ func runFilesOnly(args []string) int {
 		return 1
 	}
 	defer lock.Close()
-	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err = tryLockFile(lock); err != nil {
 		fmt.Fprintln(os.Stderr, "files-only: service already running:", err)
 		return 1
 	}
-	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+	defer unlockFile(lock)
 	logger, cleanup, err := newLogger(cfg.LogFile)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

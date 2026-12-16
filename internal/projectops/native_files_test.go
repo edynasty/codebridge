@@ -6,11 +6,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
-
-	"golang.org/x/sys/unix"
 )
 
 func nativeFixture(t *testing.T, content string) (*NativeFiles, string) {
@@ -62,7 +61,7 @@ func TestNativeFilesStandaloneWorkflow(t *testing.T) {
 		t.Fatalf("read after edit: %+v %v", again, err)
 	}
 	info, err := os.Stat(name)
-	if err != nil || info.Mode().Perm() != 0640 {
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0640) {
 		t.Fatalf("mode: %v %v", info, err)
 	}
 	createdPath := filepath.Join(filepath.Dir(name), "new")
@@ -159,7 +158,7 @@ func TestNativeFilesWriteFailureAndCommittedUncertainty(t *testing.T) {
 	nativeAssertContent(t, name, "before")
 	nativeAssertNoTemps(t, filepath.Dir(name))
 	s.writeTemp = nil
-	s.syncDir = func(*os.File) error { return unix.EIO }
+	s.syncDir = func(*os.File) error { return errors.New("simulated sync error") }
 	result, err = s.Write(context.Background(), name, "after", digest([]byte("before")))
 	if !errors.Is(err, ErrCommitUncertain) || !result.Committed || result.Digest != digest([]byte("after")) {
 		t.Fatalf("committed failure: %+v %v", result, err)
@@ -278,18 +277,6 @@ func TestNativeFilesSpecialFilesAndPermissions(t *testing.T) {
 		t.Fatalf("readonly overwrite: %v", err)
 	}
 	nativeAssertContent(t, name, "readonly")
-	fifo := filepath.Join(filepath.Dir(name), "fifo")
-	if err := unix.Mkfifo(fifo, 0600); err != nil {
-		t.Fatal(err)
-	}
-	for _, special := range []string{fifo, "/dev/null"} {
-		if _, err := s.Read(ctx, special, 0, 0); !errors.Is(err, ErrInvalidInput) {
-			t.Fatalf("special read %s: %v", special, err)
-		}
-		if _, err := s.Write(ctx, special, "bad", digest(nil)); !errors.Is(err, ErrInvalidInput) {
-			t.Fatalf("special write %s: %v", special, err)
-		}
-	}
 	nativeAssertNoTemps(t, filepath.Dir(name))
 }
 

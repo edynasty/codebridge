@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,9 @@ func testLogger() *slog.Logger {
 // has to sleep or exit.
 func writeFakeTunnel(t *testing.T, body string) string {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX /bin/sh fake tunnel script fixture is Unix-only")
+	}
 	path := filepath.Join(t.TempDir(), "fake-tunnel.sh")
 	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
 		t.Fatalf("write fake tunnel: %v", err)
@@ -74,20 +78,22 @@ func TestControlPlaneKeyFileValidation(t *testing.T) {
 	}
 	cfg.Tunnel.ControlPlaneAPIKeyFile = good
 	st := cfg.ControlPlaneKeyFile()
-	if !st.Configured || !st.Exists || !st.OK || st.Mode != "0600" || st.Error != "" {
+	if !st.Configured || !st.Exists || !st.OK || (runtime.GOOS != "windows" && st.Mode != "0600") || st.Error != "" {
 		t.Fatalf("0600 key status = %+v", st)
 	}
 	if strings.Contains(fmt.Sprintf("%+v", st), "dummy") {
 		t.Fatal("the key file content leaked into the status")
 	}
 
-	loose := filepath.Join(dir, "loose.key")
-	if err := os.WriteFile(loose, []byte("dummy"), 0o644); err != nil {
-		t.Fatalf("write loose key: %v", err)
-	}
-	cfg.Tunnel.ControlPlaneAPIKeyFile = loose
-	if st := cfg.ControlPlaneKeyFile(); st.OK || st.Error == "" || st.Mode != "0644" {
-		t.Fatalf("0644 key status = %+v, want a mode violation", st)
+	if runtime.GOOS != "windows" {
+		loose := filepath.Join(dir, "loose.key")
+		if err := os.WriteFile(loose, []byte("dummy"), 0o644); err != nil {
+			t.Fatalf("write loose key: %v", err)
+		}
+		cfg.Tunnel.ControlPlaneAPIKeyFile = loose
+		if st := cfg.ControlPlaneKeyFile(); st.OK || st.Error == "" || st.Mode != "0644" {
+			t.Fatalf("0644 key status = %+v, want a mode violation", st)
+		}
 	}
 
 	cfg.Tunnel.ControlPlaneAPIKeyFile = filepath.Join(dir, "missing.key")

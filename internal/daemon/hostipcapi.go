@@ -240,7 +240,7 @@ func (d *Daemon) handleHostHealth(_ context.Context, c *hostipc.Conn, _ json.Raw
 			TCPListeners:  0,
 		},
 		Signing: hostSigning{
-			AppRoleConfigured: d.cfg.AppSigningConfigured(),
+			AppRoleConfigured: appRoleConfigured(d.cfg),
 			TeamID:            d.cfg.AppTeamID,
 			BundleID:          d.cfg.AppBundleID,
 		},

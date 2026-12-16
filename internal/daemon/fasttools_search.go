@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/edynasty/codebridge/internal/projectops"
@@ -770,7 +769,7 @@ func resolveFastGlobScope(root, pat string) (searchTarget string, maxDepth int, 
 		cur = filepath.Join(cur, seg)
 		fi, err := os.Lstat(cur)
 		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			if errors.Is(err, fs.ErrNotExist) || isDaemonNotDirError(err) {
 				return "", 0, false
 			}
 			return ".", 0, true

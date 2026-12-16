@@ -4,15 +4,23 @@ GitHub Releases are built and published automatically when a version tag matchin
 
 ## Release Assets
 
-### CodeBridge V2 (macOS Native Host)
+### CodeBridge V2 (macOS Desktop App & Daemon)
 
 | Asset | Contents & Usage |
 | --- | --- |
-| `CodeBridge_vX.Y.Z_darwin_arm64.dmg` | Signed (and notarized when Apple notary secrets are configured) macOS desktop app (`CodeBridge.app`) with embedded `codebridged` payload — published when `Developer ID Application` signing secrets are configured |
-| `CodeBridge_vX.Y.Z_darwin_arm64_unsigned-dev.zip` | Unsigned development bundle built automatically when no `Developer ID Application` signing secret is configured. **Not valid for macOS TCC / LaunchAgent verification**; for a real signed local install without a paid Apple Developer account, build locally with a free Apple Development certificate as documented in [README.md](../README.md) |
+| `CodeBridge_vX.Y.Z_darwin_arm64.dmg` | Signed (and notarized when Apple notary secrets are configured) macOS `.dmg` installer containing `CodeBridge.app` + `/Applications` shortcut — published when `Developer ID Application` signing secrets are configured |
+| `CodeBridge_vX.Y.Z_darwin_arm64_unsigned-dev.dmg` | Drag-to-Applications `.dmg` installer built automatically when no `Developer ID Application` signing secret is configured (includes `CodeBridge.app`, `/Applications` symlink, and `INSTALL-README.txt`). Run `xattr -dr com.apple.quarantine /Applications/CodeBridge.app` before first launch. For full macOS TCC / LaunchAgent signing without a paid Apple Developer account, build locally with a free Apple Development certificate as documented in [README.md](../README.md) |
+| `CodeBridge_vX.Y.Z_darwin_arm64_unsigned-dev.zip` | Zipped copy of the unsigned development `CodeBridge.app` bundle |
 | `codebridged_vX.Y.Z_darwin_arm64.tar.gz` | Native CGO `codebridged` daemon binary for macOS Apple Silicon (for standalone/local `mcp-stdio` usage) |
 | `codebridged_vX.Y.Z_darwin_amd64.tar.gz` | Native CGO `codebridged` daemon binary for macOS Intel |
 | `codebridge-plugin-v2-source_vX.Y.Z.zip` | Checked-in V2 ChatGPT / Codex plugin skills and templates (bundle with `go run ./tools/pluginpack`) |
+
+### CodeBridge V2 (Windows Desktop App, Daemon & Setup Installer)
+
+| Asset | Contents & Usage |
+| --- | --- |
+| `CodeBridge_vX.Y.Z_windows_amd64_setup.exe` | Standard Windows 10/11 (x64) Setup Wizard (Inno Setup) installing `CodeBridge.exe` (native WebView2 desktop app), `codebridged.exe`, and V1 CLI tools (`codebridge-client.exe`, `codebridge-manager.exe`, `codebridge-doctor.exe`) with Start Menu / Desktop shortcuts, optional autostart, optional user `PATH` registration, and Add/Remove Programs uninstaller. Supports per-user install without admin privileges or system-wide install |
+| `codebridged_vX.Y.Z_windows_amd64.zip` | Portable Windows x64 archive containing `CodeBridge.exe` and `codebridged.exe` (no installation required) |
 
 ### Legacy V1 (Cross-Platform Self-Hosted Manager + Client)
 
@@ -26,7 +34,7 @@ Each V1 archive contains `codebridge-client`, `codebridge-manager`, and `codebri
 | Linux arm64 | `codebridge_vX.Y.Z_linux_arm64.tar.gz` |
 | Windows x86_64 | `codebridge_vX.Y.Z_windows_amd64.zip` |
 
-A unified `SHA256SUMS` file is published alongside all archives.
+A unified `SHA256SUMS` file is published alongside all archives and installers.
 
 ## Verify Checksums
 
@@ -38,7 +46,13 @@ sha256sum -c SHA256SUMS
 shasum -a 256 <asset>
 ```
 
-## Optional GitHub Actions Secrets for Signed & Notarized `.dmg`
+On Windows (PowerShell):
+
+```powershell
+Get-FileHash .\CodeBridge_vX.Y.Z_windows_amd64_setup.exe -Algorithm SHA256
+```
+
+## Optional GitHub Actions Secrets for Signed & Notarized macOS `.dmg`
 
 To publish a Developer ID-signed and Apple-notarized `CodeBridge_vX.Y.Z_darwin_arm64.dmg` that opens directly on any Mac without Gatekeeper warnings, configure these repository secrets:
 
@@ -48,13 +62,13 @@ To publish a Developer ID-signed and Apple-notarized `CodeBridge_vX.Y.Z_darwin_a
 - `MACOS_TEAM_ID` (optional): Expected 10-character Apple Team ID
 - `APPLE_NOTARY_APPLE_ID`, `APPLE_NOTARY_TEAM_ID`, `APPLE_NOTARY_APP_PASSWORD` (optional): Enables automatic `xcrun notarytool submit --wait` and `xcrun stapler staple`
 
-When these secrets are not set, the release workflow still builds and verifies the full macOS app bundle and publishes an explicitly marked `unsigned-dev` zip plus native `codebridged` binaries and V1 cross-platform archives.
+When these secrets are not set, the release workflow still builds and verifies the full macOS app bundle and publishes an explicitly marked `unsigned-dev.dmg` + `.zip` alongside native `codebridged` binaries, the Windows `.exe` setup installer, and V1 cross-platform archives.
 
 ## Creating a Release
 
 After verifying `make ci` and `swift test --package-path desktop/macos` pass:
 
 ```bash
-git tag -a v0.2.0 -m "CodeBridge v0.2.0"
-git push origin v0.2.0
+git tag -a v0.3.0 -m "CodeBridge v0.3.0"
+git push origin v0.3.0
 ```

@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Command unified-smoke exercises a real, disposable codebridged process offline.
 // It proves isolated-process ingress and refusal boundaries, not production or
 // remote ChatGPT acceptance. It never connects to the production App or daemon.

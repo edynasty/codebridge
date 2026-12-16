@@ -6,7 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"syscall"
+	"runtime"
 	"testing"
 	"time"
 
@@ -99,7 +99,7 @@ func TestTunnelConfigureSwitchesOnlyTheChild(t *testing.T) {
 		t.Fatalf("child pid %d, before %d: the tunnel-client child must be replaced", switched.PID, before.PID)
 	}
 	// The old child is gone: the supervisor stopped it before starting the new one.
-	if err := syscall.Kill(before.PID, 0); err == nil {
+	if processAlive(before.PID) {
 		t.Fatalf("previous tunnel-client pid %d still exists", before.PID)
 	}
 	// The daemon itself never restarted.
@@ -118,8 +118,10 @@ func TestTunnelConfigureSwitchesOnlyTheChild(t *testing.T) {
 	if err != nil {
 		t.Fatalf("override file: %v", err)
 	}
-	if perm := info.Mode().Perm(); perm != 0o600 {
-		t.Fatalf("override mode = %04o, want 0600", perm)
+	if runtime.GOOS != "windows" {
+		if perm := info.Mode().Perm(); perm != 0o600 {
+			t.Fatalf("override mode = %04o, want 0600", perm)
+		}
 	}
 	var ov tunnelOverride
 	body, err := os.ReadFile(path)

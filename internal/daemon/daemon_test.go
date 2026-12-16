@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -122,8 +123,12 @@ func TestNativeHostSmokeReport(t *testing.T) {
 	if got := strings.TrimSpace(shell.Stdout); got != "codebridge-native-host" {
 		t.Fatalf("shell stdout = %q", got)
 	}
-	if shell.Argv[0] != "/bin/sh" {
-		t.Fatalf("shell argv = %v, want the fixed /bin/sh form", shell.Argv)
+	wantShell := "/bin/sh"
+	if runtime.GOOS == "windows" {
+		wantShell = "cmd.exe"
+	}
+	if shell.Argv[0] != wantShell {
+		t.Fatalf("shell argv = %v, want %q", shell.Argv, wantShell)
 	}
 	// A check whose executable is absent must be reported as not started rather
 	// than silently dropped.
@@ -187,14 +192,18 @@ func TestMCPIngressToolsAndBearerAuth(t *testing.T) {
 	}
 	if fi, err := os.Stat(cfg.Tunnel.TokenFile); err != nil {
 		t.Fatalf("stat token file: %v", err)
-	} else if perm := fi.Mode().Perm(); perm != 0o600 {
-		t.Fatalf("token file mode = %v, want 0600", perm)
+	} else if runtime.GOOS != "windows" {
+		if perm := fi.Mode().Perm(); perm != 0o600 {
+			t.Fatalf("token file mode = %v, want 0600", perm)
+		}
 	}
 	if fi, err := os.Stat(cfg.MCPSocket); err != nil {
 		t.Fatalf("stat mcp socket: %v", err)
 	} else {
-		if perm := fi.Mode().Perm(); perm != 0o600 {
-			t.Fatalf("mcp socket mode = %v, want 0600", perm)
+		if runtime.GOOS != "windows" {
+			if perm := fi.Mode().Perm(); perm != 0o600 {
+				t.Fatalf("mcp socket mode = %v, want 0600", perm)
+			}
 		}
 		if fi.Mode()&os.ModeSocket == 0 {
 			t.Fatalf("mcp endpoint is not a unix socket: %v", fi.Mode())
@@ -349,6 +358,9 @@ func TestPhase0ProbeDisabledWithoutGate(t *testing.T) {
 }
 
 func TestPhase0ProbeRunsFixedArgvOnly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Phase 0 POSIX shell probe fixture is Unix-only")
+	}
 	script := filepath.Join(t.TempDir(), "fake-probe.sh")
 	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf '{\"probe\":\"%s\",\"arg\":\"%s\"}\\n' \"$1\" \"$2\"\n"), 0o755); err != nil {
 		t.Fatalf("write probe script: %v", err)
