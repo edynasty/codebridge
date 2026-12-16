@@ -348,11 +348,17 @@ func runFastTextOrRegexSearch(
 	}
 	var b strings.Builder
 	seenFiles := map[string]int{}
+	matchedCount := 0
+	skipNoise := strings.TrimSpace(globFilter) == ""
 	for _, m := range res.Matches {
 		rel := m.Path
 		if r, e := filepath.Rel(root, m.Path); e == nil && !strings.HasPrefix(r, "..") {
 			rel = r
 		}
+		if skipNoise && isFastNoiseFile(filepath.Base(rel)) {
+			continue
+		}
+		matchedCount++
 		seenFiles[rel]++
 		if outputMode == "content" {
 			fmt.Fprintf(&b, "%s:%d: %s\n", rel, m.Line, m.Text)
@@ -378,7 +384,7 @@ func runFastTextOrRegexSearch(
 		}
 	}
 	out, trunc := truncateFastUTF8(strings.TrimSpace(b.String()), maxBytes)
-	return out, len(res.Matches), trunc || res.LimitReached, nil
+	return out, matchedCount, trunc || res.LimitReached, nil
 }
 
 func runPureGoSingleFileSearch(
