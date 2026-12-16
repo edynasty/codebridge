@@ -519,6 +519,8 @@
 "dot.status.blocked" = "Blocked";
 "dot.status.info" = "Info";
 "dot.message.payload_json" = "Structured Payload (JSON)";
+"dot.message.expand_full" = "Show full message (%d lines · %@ chars)";
+"dot.message.collapse_full" = "Collapse message";
 "dot.message.filter_task_help" = "Filter conversation by this task_id";
 "dot.message.reply" = "Reply";
 "dot.message.reply_help" = "Fill channel and task_id into composer";

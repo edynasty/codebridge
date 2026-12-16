@@ -297,7 +297,7 @@ struct DotMessagesPane: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 14) {
                             ForEach(items) { message in
                                 DotMessageRow(
                                     message: message,
@@ -327,27 +327,42 @@ struct DotMessagesPane: View {
                         .padding(.vertical, 18)
                         .frame(maxWidth: .infinity, alignment: .center)
                     }
+                    .id("dot-stream-\(viewModel.selectedChannelFilter)-\(viewModel.selectedDirectionFilter)-\(viewModel.selectedTaskFilter)")
                     .onChange(of: items.last?.seq) { _ in
-                        withAnimation(.easeOut(duration: 0.18)) {
-                            proxy.scrollTo("dot-stream-bottom", anchor: .bottom)
-                        }
+                        scrollToBottom(proxy: proxy, animated: true)
                     }
                     .onChange(of: viewModel.selectedChannelFilter) { _ in
-                        proxy.scrollTo("dot-stream-bottom", anchor: .bottom)
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
-                            proxy.scrollTo("dot-stream-bottom", anchor: .bottom)
-                        }
+                        scrollToBottom(proxy: proxy, animated: false)
+                    }
+                    .onChange(of: viewModel.selectedDirectionFilter) { _ in
+                        scrollToBottom(proxy: proxy, animated: false)
+                    }
+                    .onChange(of: viewModel.selectedTaskFilter) { _ in
+                        scrollToBottom(proxy: proxy, animated: false)
                     }
                     .onAppear {
-                        proxy.scrollTo("dot-stream-bottom", anchor: .bottom)
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
-                            proxy.scrollTo("dot-stream-bottom", anchor: .bottom)
-                        }
+                        scrollToBottom(proxy: proxy, animated: false)
                     }
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func scrollToBottom(proxy: ScrollViewProxy, animated: Bool) {
+        let jump = {
+            if animated {
+                withAnimation(.easeOut(duration: 0.18)) {
+                    proxy.scrollTo("dot-stream-bottom", anchor: .bottom)
+                }
+            } else {
+                proxy.scrollTo("dot-stream-bottom", anchor: .bottom)
+            }
+        }
+        jump()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+            jump()
+        }
     }
 
     private var emptyState: some View {
@@ -613,6 +628,72 @@ private struct DotSubscriptionsDrawer: View {
     }
 }
 
+// MARK: - Long Message Preview Helper
+
+enum DotMessageTextPreview {
+    struct Inspection: Equatable {
+        let isLong: Bool
+        let preview: String
+        let lineCount: Int
+        let charCount: Int
+    }
+
+    static func inspect(
+        _ text: String,
+        maxChars: Int = 900,
+        maxLines: Int = 14
+    ) -> Inspection {
+        let charCount = text.count
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        let lineCount = max(1, lines.count)
+        guard charCount > maxChars || lineCount > maxLines else {
+            return Inspection(isLong: false, preview: text, lineCount: lineCount, charCount: charCount)
+        }
+
+        var previewLines: [Substring] = []
+        var totalChars = 0
+        for line in lines.prefix(maxLines) {
+            let lineLen = line.count
+            let sepLen = previewLines.isEmpty ? 0 : 1
+            if totalChars + sepLen + lineLen > maxChars {
+                let remaining = max(0, maxChars - totalChars - sepLen)
+                if remaining > 0 {
+                    previewLines.append(line.prefix(remaining))
+                }
+                break
+            }
+            previewLines.append(line)
+            totalChars += sepLen + lineLen
+        }
+
+        let joined = previewLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        let preview = joined.isEmpty ? String(text.prefix(maxChars)) + "…" : joined + "…"
+        return Inspection(isLong: true, preview: preview, lineCount: lineCount, charCount: charCount)
+    }
+
+    static func lineChunks(_ text: String, linesPerChunk: Int = 40) -> [String] {
+        let step = max(1, linesPerChunk)
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        guard lines.count > step else { return [text] }
+        var chunks: [String] = []
+        chunks.reserveCapacity((lines.count + step - 1) / step)
+        var start = 0
+        while start < lines.count {
+            let end = min(start + step, lines.count)
+            chunks.append(lines[start..<end].joined(separator: "\n"))
+            start = end
+        }
+        return chunks
+    }
+
+    static func compactCharCount(_ count: Int) -> String {
+        if count >= 1_000 {
+            return String(format: "%.1fK", Double(count) / 1_000.0)
+        }
+        return "\(count)"
+    }
+}
+
 // MARK: - Single Message Row
 
 private struct DotMessageRow: View {
@@ -624,8 +705,11 @@ private struct DotMessageRow: View {
     let onFilterTask: () -> Void
 
     @State private var copied = false
+    @State private var isSummaryExpanded = false
 
     var body: some View {
+        let summaryInfo = DotMessageTextPreview.inspect(message.summary)
+
         HStack(alignment: .top, spacing: 0) {
             if message.isOutbound {
                 Spacer(minLength: 72)
@@ -634,12 +718,92 @@ private struct DotMessageRow: View {
             VStack(alignment: .leading, spacing: 7) {
                 headerRow
 
-                Text(message.summary)
-                    .font(.system(size: 12.5))
-                    .foregroundColor(.primary)
-                    .lineSpacing(3)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !summaryInfo.isLong {
+                    Text(message.summary)
+                        .font(.system(size: 12.5))
+                        .foregroundColor(.primary)
+                        .lineSpacing(3)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else if !isSummaryExpanded {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(summaryInfo.preview)
+                            .font(.system(size: 12.5))
+                            .foregroundColor(.primary)
+                            .lineSpacing(3)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        Button {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                isSummaryExpanded = true
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 9, weight: .semibold))
+                                Text(
+                                    L10n.format(
+                                        "dot.message.expand_full",
+                                        fallback: "Show full message (%d lines · %@ chars)",
+                                        summaryInfo.lineCount,
+                                        DotMessageTextPreview.compactCharCount(summaryInfo.charCount)
+                                    )
+                                )
+                                .font(.system(size: 11, weight: .medium))
+                            }
+                            .foregroundColor(.accentColor)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(
+                                Capsule().fill(Color.accentColor.opacity(0.11))
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 6) {
+                        // Chunked inside a bounded ScrollView so multi-hundred-line messages
+                        // never exceed macOS Metal CALayer max texture height.
+                        ScrollView(.vertical, showsIndicators: true) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                ForEach(Array(DotMessageTextPreview.lineChunks(message.summary).enumerated()), id: \.offset) { _, chunk in
+                                    Text(chunk)
+                                        .font(.system(size: 12.5))
+                                        .foregroundColor(.primary)
+                                        .lineSpacing(3)
+                                        .textSelection(.enabled)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                            .padding(8)
+                        }
+                        .frame(maxHeight: 420)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(Color(nsColor: .textBackgroundColor).opacity(0.65))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .stroke(Color(nsColor: .separatorColor).opacity(0.45), lineWidth: 0.6)
+                                )
+                        )
+
+                        Button {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                isSummaryExpanded = false
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "chevron.up")
+                                    .font(.system(size: 9, weight: .semibold))
+                                Text(L10n.text("dot.message.collapse_full", fallback: "Collapse message"))
+                                    .font(.system(size: 11, weight: .medium))
+                            }
+                            .foregroundColor(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
 
                 if let payloadJSON = message.formattedPayloadJSON {
                     payloadSection(payloadJSON)
@@ -740,7 +904,7 @@ private struct DotMessageRow: View {
             .buttonStyle(.plain)
 
             if isPayloadExpanded {
-                ScrollView(.horizontal, showsIndicators: true) {
+                ScrollView([.vertical, .horizontal], showsIndicators: true) {
                     Text(json)
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundColor(.primary.opacity(0.9))

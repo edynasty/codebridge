@@ -519,6 +519,8 @@
 "dot.status.blocked" = "已阻塞";
 "dot.status.info" = "通知";
 "dot.message.payload_json" = "结构化载荷 (JSON)";
+"dot.message.expand_full" = "展开全文（%d 行 · %@ 字符）";
+"dot.message.collapse_full" = "收起正文";
 "dot.message.filter_task_help" = "按此 task_id 筛选关联对话";
 "dot.message.reply" = "回复此任务";
 "dot.message.reply_help" = "自动带入当前频道与 task_id 到输入框";

@@ -21,11 +21,14 @@ jobs:
           go-version: '1.26.x'
           cache: true
 
-      - name: Verify Go
+      - name: Verify cross-platform Go packages
+        shell: bash
         run: |
+          set -euo pipefail
           go mod download
           make fmt-check
-          go test ./...
+          PKGS=$(go list ./... | grep -Ev '/(cmd/codebridged|internal/daemon|internal/hostipc)(/|$)')
+          go test ${PKGS}
           go vet ./...
 
       - name: Build cross-platform V1 archives
@@ -96,6 +99,17 @@ jobs:
         with:
           go-version: '1.26.x'
           cache: true
+
+      - name: Run macOS V2 Go tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          go mod download
+          env -u CODEBRIDGE_RUN_REAL_BROWSER_FIXTURES -u CODEBRIDGE_A20_BRIDGE \
+            -u CODEBRIDGE_RUN_KEYCHAIN_FIXTURES -u CODEBRIDGE_TEST_OMP_NATIVE \
+            -u CODEBRIDGE_RUN_P20_PHASE_C -u CODEBRIDGE_RUN_P20_PHASE_D -u CODEBRIDGE_RUN_P20_NATIVE -u CODEBRIDGE_PHASE_C_NO_KEYCHAIN_TEST_MODE \
+            -u CODEBRIDGE_CODEX_REAL_HOME \
+            CGO_ENABLED=1 go test -count=1 ./internal/hostipc/... ./cmd/codebridged/... ./internal/daemon/...
 
       - name: Run macOS Swift tests
         run: swift test --package-path desktop/macos

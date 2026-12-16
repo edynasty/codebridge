@@ -513,4 +513,25 @@ final class DotMessagesViewModelTests: XCTestCase {
         IMESafeTextEditor.syncTextIfSafe(textView: textView, expected: "")
         XCTAssertEqual(textView.string, "")
     }
+
+    func testDotMessageTextPreviewCollapsesAndChunksLongMessages() {
+        let short = DotMessageTextPreview.inspect("Short update on #core.")
+        XCTAssertFalse(short.isLong)
+        XCTAssertEqual(short.preview, "Short update on #core.")
+        XCTAssertEqual(short.lineCount, 1)
+
+        let hugeLines = (1...580).map { "line \($0): verification artifact digest and note" }.joined(separator: "\n")
+        let inspected = DotMessageTextPreview.inspect(hugeLines)
+        XCTAssertTrue(inspected.isLong)
+        XCTAssertEqual(inspected.lineCount, 580)
+        XCTAssertEqual(inspected.charCount, hugeLines.count)
+        XCTAssertTrue(inspected.preview.hasSuffix("…"))
+        XCTAssertLessThanOrEqual(inspected.preview.count, 902)
+
+        let chunks = DotMessageTextPreview.lineChunks(hugeLines, linesPerChunk: 40)
+        XCTAssertEqual(chunks.count, 15)
+        XCTAssertEqual(chunks.joined(separator: "\n"), hugeLines)
+        XCTAssertEqual(DotMessageTextPreview.compactCharCount(14_237), "14.2K")
+        XCTAssertEqual(DotMessageTextPreview.compactCharCount(420), "420")
+    }
 }
