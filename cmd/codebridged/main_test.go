@@ -103,14 +103,21 @@ func TestRunProbeRejectsBadArgs(t *testing.T) {
 
 func TestParseMCPStdioArgs(t *testing.T) {
 	t.Run("defaults and env precedence", func(t *testing.T) {
-		t.Setenv(daemon.EnvRunDir, "/tmp/cb-run")
+		tmp := t.TempDir()
+		runDir := filepath.Join(tmp, "cb-run")
+		wantDefaultSock := filepath.Join(runDir, "mcp.sock")
+		customSock := filepath.Join(tmp, "custom", "mcp.sock")
+		flagSock := filepath.Join(tmp, "flag", "mcp.sock")
+		flagLog := filepath.Join(tmp, "flag", "stdio.log")
+
+		t.Setenv(daemon.EnvRunDir, runDir)
 		t.Setenv(daemon.EnvMCPSocket, "")
 		opts, logFile, err := parseMCPStdioArgs(nil)
 		if err != nil {
 			t.Fatalf("parseMCPStdioArgs(nil): %v", err)
 		}
-		if opts.SocketPath != "/tmp/cb-run/mcp.sock" {
-			t.Fatalf("SocketPath = %q, want /tmp/cb-run/mcp.sock", opts.SocketPath)
+		if opts.SocketPath != wantDefaultSock {
+			t.Fatalf("SocketPath = %q, want %q", opts.SocketPath, wantDefaultSock)
 		}
 		if opts.AllowComputer {
 			t.Fatal("AllowComputer defaulted to true, want false")
@@ -120,51 +127,52 @@ func TestParseMCPStdioArgs(t *testing.T) {
 		}
 
 		// Explicit CODEBRIDGE_MCP_SOCKET overrides CODEBRIDGE_RUN_DIR.
-		t.Setenv(daemon.EnvMCPSocket, "/tmp/custom/mcp.sock")
+		t.Setenv(daemon.EnvMCPSocket, customSock)
 		opts, _, err = parseMCPStdioArgs(nil)
 		if err != nil {
 			t.Fatalf("parseMCPStdioArgs with CODEBRIDGE_MCP_SOCKET: %v", err)
 		}
-		if opts.SocketPath != "/tmp/custom/mcp.sock" {
-			t.Fatalf("SocketPath = %q, want /tmp/custom/mcp.sock", opts.SocketPath)
+		if opts.SocketPath != customSock {
+			t.Fatalf("SocketPath = %q, want %q", opts.SocketPath, customSock)
 		}
 
 		// Explicit -socket flag overrides environment.
 		opts, logFile, err = parseMCPStdioArgs([]string{
-			"-socket", "/tmp/flag/mcp.sock",
+			"-socket", flagSock,
 			"-allow-computer",
 			"-connect-timeout", "5s",
 			"-call-timeout", "45s",
 			"-max-frame-bytes", "1048576",
-			"-log", "/tmp/flag/stdio.log",
+			"-log", flagLog,
 		})
 		if err != nil {
 			t.Fatalf("parseMCPStdioArgs flags: %v", err)
 		}
-		if opts.SocketPath != "/tmp/flag/mcp.sock" || !opts.AllowComputer {
+		if opts.SocketPath != flagSock || !opts.AllowComputer {
 			t.Fatalf("opts = %+v", opts)
 		}
 		if opts.ConnectTimeout != 5*time.Second || opts.CallTimeout != 45*time.Second || opts.MaxFrameBytes != 1048576 {
 			t.Fatalf("timeouts/limits = %+v", opts)
 		}
-		if logFile != "/tmp/flag/stdio.log" {
+		if logFile != flagLog {
 			t.Fatalf("logFile = %q", logFile)
 		}
 	})
 
+	absSock := filepath.Join(t.TempDir(), "mcp.sock")
 	badCases := []struct {
 		name string
 		args []string
 	}{
 		{name: "rejects token flag", args: []string{"-token", "secret"}},
-		{name: "rejects token-file flag", args: []string{"-token-file", "/tmp/token"}},
+		{name: "rejects token-file flag", args: []string{"-token-file", filepath.Join(t.TempDir(), "token")}},
 		{name: "rejects relative socket", args: []string{"-socket", "relative/mcp.sock"}},
 		{name: "rejects empty socket", args: []string{"-socket", "   "}},
-		{name: "rejects zero connect timeout", args: []string{"-socket", "/tmp/mcp.sock", "-connect-timeout", "0s"}},
-		{name: "rejects negative call timeout", args: []string{"-socket", "/tmp/mcp.sock", "-call-timeout", "-1s"}},
-		{name: "rejects zero max frame bytes", args: []string{"-socket", "/tmp/mcp.sock", "-max-frame-bytes", "0"}},
-		{name: "rejects oversized max frame bytes", args: []string{"-socket", "/tmp/mcp.sock", "-max-frame-bytes", "33554432"}},
-		{name: "rejects positional args", args: []string{"-socket", "/tmp/mcp.sock", "extra"}},
+		{name: "rejects zero connect timeout", args: []string{"-socket", absSock, "-connect-timeout", "0s"}},
+		{name: "rejects negative call timeout", args: []string{"-socket", absSock, "-call-timeout", "-1s"}},
+		{name: "rejects zero max frame bytes", args: []string{"-socket", absSock, "-max-frame-bytes", "0"}},
+		{name: "rejects oversized max frame bytes", args: []string{"-socket", absSock, "-max-frame-bytes", "33554432"}},
+		{name: "rejects positional args", args: []string{"-socket", absSock, "extra"}},
 	}
 	for _, tc := range badCases {
 		t.Run(tc.name, func(t *testing.T) {

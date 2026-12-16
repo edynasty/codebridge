@@ -291,7 +291,11 @@ func (a *OpenCodeSessionAdapter) openReadOnly(ctx context.Context) (*sql.DB, err
 	if _, err := os.Stat(a.dbPath); err != nil {
 		return nil, err
 	}
-	uri := (&url.URL{Scheme: "file", Path: a.dbPath}).String()
+	p := filepath.ToSlash(a.dbPath)
+	if len(p) >= 2 && p[1] == ':' {
+		p = "/" + p
+	}
+	uri := (&url.URL{Scheme: "file", Path: p}).String()
 	db, err := sql.Open("sqlite", uri+"?mode=ro&_pragma=busy_timeout(5000)&_pragma=query_only(1)")
 	if err != nil {
 		return nil, err

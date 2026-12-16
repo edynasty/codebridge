@@ -89,10 +89,8 @@ func (s *Store) ImportV1(ctx context.Context, spec ImportV1Spec) (ImportV1Result
 	if !errors.Is(err, sql.ErrNoRows) {
 		return ImportV1Result{}, err
 	}
-	uri := url.URL{Scheme: "file", Path: source}
 	q := url.Values{"mode": {"ro"}, "_pragma": {"query_only(1)", "busy_timeout(5000)"}}
-	uri.RawQuery = q.Encode()
-	db, err := sql.Open("sqlite", uri.String())
+	db, err := sql.Open("sqlite", sqliteFileURI(source, q))
 	if err != nil {
 		return ImportV1Result{}, err
 	}

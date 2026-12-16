@@ -278,8 +278,8 @@ jobs:
           $env:CGO_ENABLED = "0"
           go mod download
           go vet ./...
-          go test -count=1 ./internal/hostipc/... ./internal/projectops/... ./internal/runengine/... ./desktop/windows/... ./cmd/codebridged/...
-          go test -count=1 ./internal/daemon -run 'Test(NativeShell|NativeBash|AsyncShell|NativeFile|FastTools|MCPEvents|MCPStdio|MCPRouting|MCPToolAudit|NativeHistory|NativePiTools|ControlPlane|TunnelArgs|HostIPC|NativeHostSmoke|PingCommand|MCPIngress|RuntimeHealth|RuntimeInspector|RuntimeCommand|ApprovalState|BrokenTool)'
+          go test -count=1 -timeout 3m ./internal/runtime/... ./internal/hostipc/... ./internal/projectops/... ./internal/runengine/... ./desktop/windows/... ./cmd/codebridged/...
+          go test -count=1 -timeout 3m ./internal/daemon -run 'Test(NativeShell|NativeBash|AsyncShell|NativeFile|FastTools|MCPEvents|MCPStdio|MCPRouting|MCPToolAudit|NativeHistory|NativePiTools|ControlPlane|TunnelArgs|HostIPC|NativeHostSmoke|PingCommand|MCPIngress|RuntimeHealth|RuntimeInspector|RuntimeCommand|ApprovalState|BrokenTool)'
 
       - name: Build Windows V2 desktop app, daemon, and CLI binaries
         shell: pwsh

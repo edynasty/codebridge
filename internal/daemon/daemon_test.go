@@ -175,7 +175,11 @@ func TestPingCommandExecutesFixedCommand(t *testing.T) {
 	if got := strings.TrimSpace(res.Stdout); got != "codebridge-native-host" {
 		t.Fatalf("ping stdout = %q, want the fixed marker", got)
 	}
-	if len(res.Argv) != 2 || res.Argv[0] != "/usr/bin/printf" {
+	if runtime.GOOS == "windows" {
+		if len(res.Argv) != 4 || res.Argv[0] != "cmd.exe" {
+			t.Fatalf("ping argv = %v, want the fixed Windows daemon-owned command", res.Argv)
+		}
+	} else if len(res.Argv) != 2 || res.Argv[0] != "/usr/bin/printf" {
 		t.Fatalf("ping argv = %v, want the fixed daemon-owned command", res.Argv)
 	}
 }

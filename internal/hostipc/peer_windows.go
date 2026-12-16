@@ -70,28 +70,48 @@ func SocketPeerCredentials(fd int) (PeerCred, error) {
 }
 
 func socketPeerPIDWindows(handle windows.Handle) (int, error) {
-	// Use pointer-sized ULONG_PTR storage (8 bytes on amd64) to avoid WSAEFAULT
-	// when afunix.sys writes a pointer-sized PID value on 64-bit Windows.
-	var peerPID uintptr
+	// Microsoft's afunix.h defines SIO_AF_UNIX_GETPEERPID as returning a ULONG PID.
+	// Note: afunix.sys may leave bytesReturned == 0 even when it populates the output
+	// buffer, so do not reject a non-zero PID when bytesReturned == 0.
+	var pid32 uint32
 	var bytesReturned uint32
 	err := windows.WSAIoctl(
 		handle,
 		sioAFUnixGetPeerPID,
 		nil,
 		0,
-		(*byte)(unsafe.Pointer(&peerPID)),
-		uint32(unsafe.Sizeof(peerPID)),
+		(*byte)(unsafe.Pointer(&pid32)),
+		uint32(unsafe.Sizeof(pid32)),
 		&bytesReturned,
 		nil,
 		0,
 	)
+	if err == nil && pid32 != 0 {
+		return int(pid32), nil
+	}
+
+	// Fallback to pointer-sized ULONG_PTR storage in case a build expects 8 bytes on amd64.
+	var pidPtr uintptr
+	var bytesReturnedPtr uint32
+	errPtr := windows.WSAIoctl(
+		handle,
+		sioAFUnixGetPeerPID,
+		nil,
+		0,
+		(*byte)(unsafe.Pointer(&pidPtr)),
+		uint32(unsafe.Sizeof(pidPtr)),
+		&bytesReturnedPtr,
+		nil,
+		0,
+	)
+	if errPtr == nil && pidPtr != 0 {
+		return int(pidPtr), nil
+	}
 	if err != nil {
-		return 0, fmt.Errorf("SIO_AF_UNIX_GETPEERPID: %w", err)
+		return 0, fmt.Errorf("SIO_AF_UNIX_GETPEERPID: u32=%v ptr=%v", err, errPtr)
 	}
-	if bytesReturned == 0 || peerPID == 0 {
-		return 0, fmt.Errorf("SIO_AF_UNIX_GETPEERPID returned empty pid")
-	}
-	return int(peerPID), nil
+	return 0, fmt.Errorf("SIO_AF_UNIX_GETPEERPID returned empty pid (u32=%d bytes=%d ptr=%d bytesPtr=%d)",
+		pid32, bytesReturned, pidPtr, bytesReturnedPtr)
 }
 
 func processUserSID(proc windows.Handle) (*windows.SID, error) {

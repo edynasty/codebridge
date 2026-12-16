@@ -331,6 +331,9 @@ func TestNativeFilesInvalidTextAndBounds(t *testing.T) {
 }
 
 func TestNativeFilesPinnedParentCannotWriteThroughReplacement(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows locks open directory handles against in-flight rename")
+	}
 	ctx := context.Background()
 	outer := t.TempDir()
 	dir := filepath.Join(outer, "parent")

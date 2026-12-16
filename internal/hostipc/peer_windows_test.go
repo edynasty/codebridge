@@ -12,7 +12,12 @@ import (
 )
 
 func TestWindowsAFUnixPeerCredentialsAndAppVerification(t *testing.T) {
-	sock := filepath.Join(t.TempDir(), "hostipc.sock")
+	dir, err := os.MkdirTemp("", "cbw")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "ipc.sock")
 	ln, err := ListenUnix(sock)
 	if err != nil {
 		t.Fatalf("ListenUnix: %v", err)

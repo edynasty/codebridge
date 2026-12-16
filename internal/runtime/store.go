@@ -211,8 +211,16 @@ type querier interface {
 // transition and an approval decision to be durable before they are
 // acknowledged, and NORMAL can lose the most recent commits when the OS or the
 // machine fails.
+func sqliteFileURI(path string, q url.Values) string {
+	p := filepath.ToSlash(path)
+	if len(p) >= 2 && p[1] == ':' {
+		p = "/" + p
+	}
+	u := &url.URL{Scheme: "file", Path: p, RawQuery: q.Encode()}
+	return u.String()
+}
+
 func dsn(path string) string {
-	u := &url.URL{Scheme: "file", Path: path}
 	q := url.Values{}
 	q.Set("_txlock", "immediate")
 	for _, pragma := range []string{
@@ -224,6 +232,5 @@ func dsn(path string) string {
 	} {
 		q.Add("_pragma", pragma)
 	}
-	u.RawQuery = q.Encode()
-	return u.String()
+	return sqliteFileURI(path, q)
 }
