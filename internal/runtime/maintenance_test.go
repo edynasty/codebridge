@@ -71,7 +71,8 @@ func TestStorePruneHighVolumeEventsPreservesInvariantsAndCheckpointsWAL(t *testi
 				Source:  SourceComputer,
 				Kind:    "computer.state.reported",
 				Payload: `{"seq":1}`,
-			}); if err != nil {
+			})
+			if err != nil {
 				return err
 			}
 			latestHostPos = ev.Pos

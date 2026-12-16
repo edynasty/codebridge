@@ -1,562 +1,433 @@
 # CodeBridge
 
-Self-hosted bridge from ChatGPT Web / any MCP client to source code on machines you control.
+**CodeBridge V2** connects AI clients (ChatGPT via OpenAI Secure MCP Tunnel, or local MCP clients such as Claude Desktop, Cursor, Codex, and Antigravity via stdio) to your real macOS development environment — with explicit local authorization, batched low-latency code tools, async shell execution, bidirectional MCP messaging, desktop observation/control, and live session telemetry.
 
-> This README describes V1 (Manager + Client). The V2 native-host architecture — Bridge, Persistent Runtime and Computer — is defined in [docs/v2](docs/v2/README.md) ([中文](docs/v2/README.zh-CN.md)).
+> **V2 Native-Host Architecture (Primary):** Single per-user LaunchAgent (`codebridged`, Go) + signed macOS menu-bar host adapter (`CodeBridge.app`, Swift). No public TCP listener and no self-hosted server required.
+>
+> Looking for the legacy Linux/cross-platform self-hosted Manager + Client stack? See [Legacy V1 (Self-Hosted Manager + Client)](#legacy-v1-self-hosted-manager--client) and [docs/v2/README.md](docs/v2/README.md) ([中文设计索引](docs/v2/README.zh-CN.md)).
 
-Developer source verification: run `make ci` for the same native Go gate as
-GitHub CI (format, non-cached tests, vet, compile/package, isolated plugin smoke).
-Run `make test-race` for the full native Go race gate (also configured as a separate
-Linux CI job; requires a cgo toolchain). Both targets disable real capability and
-credential fixtures; neither signs, installs or deploys. macOS UI changes also
-require `swift test --package-path desktop/macos` and isolated UI verification.
-Widget/client JavaScript changes also require `node --test internal/daemon/*.test.cjs`
-and a local browser smoke; these are not real ChatGPT host acceptance.
-Pinned source security checks: `make vulncheck` and `make staticcheck`.
-The Go module requires Go 1.26.9 or newer; these checks never rebuild or update
-the installed production App/Daemon. Platform-specific findings and acceptance
-limits are recorded in [engineering security evidence](docs/v2/evidence/phase3-security-gates-20261016.md).
-Run `make secrets GITLEAKS=/path/to/gitleaks` with the checksum-verified official
-8.30.1 binary for a redacted all-local-ref history scan; exact reviewed evidence
-exceptions do not exempt other credentials in those files or JSON lines.
+---
 
-## macOS notifications and read-only Computer observation
+## Quick Install with an AI Coding Agent (AI 自主安装提示词)
 
-The signed `CodeBridge.app` keeps notification, capture, and input permissions separate:
+Want your own AI coding agent (Claude Code, Codex, Antigravity, Cursor, etc.) to install and configure CodeBridge on your Mac automatically? Copy the prompt below and send it directly to your AI agent.
 
-- **Approval notifications:** in the CodeBridge menu, open **Approvals** and choose **Enable Approval Notifications…**. The signed app calls `UNUserNotificationCenter.requestAuthorization` directly; no System Settings navigation is needed while the OS status is not yet determined. If macOS already records a denial, enable **CodeBridge** under **System Settings → Notifications**.
-- **Read-only desktop viewing:** quit **Runtime Only**, launch the same installed signed app in **Normal host mode**, then run its explicit Screen Recording permission request. In **System Settings → Privacy & Security → Screen & System Audio Recording**, enable **CodeBridge** and restart the app when macOS requests it. Start Computer with `input=false`. This path needs Screen Recording only; it neither needs nor enables Accessibility or Input Monitoring and never injects input.
-- **Interactive Computer input:** separate feature. Accessibility and Input Monitoring are needed in addition to Screen Recording. Do not enable either for read-only viewing.
-- **Unrelated permissions:** Files and Folders, browser site policy, Keychain credential access, Docker, and production credentials are separate scopes. Notification or screen consent does not grant them.
+### 中文版提示词（推荐直接复制给你的 AI）
 
-Computer activation is fail closed: `--runtime-only` and `--approvals-only` intentionally have no Computer host. Normal mode exposes the signed engine only while its authenticated Host IPC connection is live. The external daemon must retain **no** Screen Recording, Accessibility, or Input Monitoring TCC authority.
+````text
+请帮我在当前这台 Mac 上自主下载、编译、签名、安装、配置并验证 CodeBridge V2（仓库：https://github.com/edynasty/codebridge.git）。
 
-Approval grants are exact and reviewable. Once grants expire after five minutes if unused; Session grants expire after one hour and become inert when their Session closes. Runtime Only can revoke live approval-issued Once/Session grants by exact grant and approval IDs; its paged Browse Grants manager separately revokes durable exact Project/Always browser grants. Revocation prevents future admissions but cannot undo already-started work.
+请严格按以下阶段执行，不要猜测或编造不存在的命令/参数，也不要绕过 macOS 代码签名、TCC 或本地授权检查。
 
-Engineering evidence and Mac release limits: [permission prerequisites candidate](docs/v2/evidence/phase3-permission-prerequisites-candidate-20261018.md).
+### 阶段 0：先检查环境并向我确认 2 个问题
+先只读探测本机环境：
+1. 系统与芯片：`sw_vers && uname -m`（需要 macOS 13+）
+2. 工具链：`go version`（需要 Go 1.26.9+ 且 CGO 可用）、`swift --version`、`xcode-select -p`、`git --version`、`which rg`
+3. 签名证书：`security find-identity -v -p codesigning`
+4. 是否已有 CodeBridge 源码目录或已安装 `/Applications/CodeBridge.app`、`~/Library/Application Support/CodeBridge/bin/codebridged`
+
+然后简洁汇报环境结果，并只问我以下问题（如果信息已齐就直接进入阶段 1）：
+- **仓库存放路径**（默认 `~/Projects/codebridge` 或当前目录）
+- **接入方式**：
+  - A. 仅本地 MCP 客户端（Claude Desktop / Cursor / Codex / Antigravity，走 `codebridged mcp-stdio`，无需外网或隧道）
+  - B. 远程接入 ChatGPT（走 OpenAI Secure MCP Tunnel，需要你提供本机 `tunnel-client` 路径，稍后在 App 界面填入 Tunnel ID 与 Runtime Key）
+  - C. 两者都要
+
+### 阶段 1：拉取代码与校验前置条件
+1. 若目标目录不存在则 `git clone https://github.com/edynasty/codebridge.git <DIR>`；若已存在且工作区干净，按需更新到 `main`。
+2. 若缺少 Go 1.26.9+ 或 Xcode Command Line Tools，先指导我安装（例如 Homebrew `brew install go`、`xcode-select --install`；可选 `brew install ripgrep` 加速搜索）。
+3. 运行 `bash desktop/macos/Building/check-signing-identity.sh` 检查真实签名身份（`Apple Development` 或 `Developer ID Application`）：
+   - **若检测到有效证书**：继续完整签名安装流程。
+   - **若没有有效证书**：**暂停并明确告知我**如何免费创建一个 Apple Development 证书（打开 Xcode → Settings → Accounts → 登录 Apple ID → Manage Certificates → 点击 `+` 添加 `Apple Development`），等我完成后重新检测；如果我明确只需要纯本地无 App/无 TCC 的 `codebridged` 测试模式，再说明 `--unsigned-dev` 或直接运行 `codebridged` 的限制后再执行。绝不使用 ad-hoc 签名冒充可信构建。
+
+### 阶段 2：编译、签名并安装 CodeBridge.app
+在仓库根目录执行：
+```bash
+REV="$(git rev-parse --short HEAD)"
+make build-daemon VERSION="0.1.0-${REV}"
+bash desktop/macos/Building/build-app.sh --build-number "${REV}" --daemon bin/codebridged
+```
+确认 `desktop/macos/build/CodeBridge.app` 签名校验通过后安装并启动：
+```bash
+# 如已有旧版 CodeBridge.app 运行，先温和退出 UI 进程（不要粗暴删除 runtime.db 数据）
+osascript -e 'tell application "CodeBridge" to quit' 2>/dev/null || true
+rm -rf /Applications/CodeBridge.app
+ditto desktop/macos/build/CodeBridge.app /Applications/CodeBridge.app
+open -a /Applications/CodeBridge.app
+```
+
+### 阶段 3：安装外部后台守护进程（人工确认点）
+`codebridged` 必须由已签名的 `CodeBridge.app` 安装到 app bundle 外部（`~/Library/Application Support/CodeBridge/bin/codebridged`）并注册 per-user LaunchAgent（`~/Library/LaunchAgents/com.codebridge.daemon.plist`），以保证 `computer_tcc.safe=true`。
+
+请指导我在菜单栏点击 **CodeBridge 图标 → 设置与诊断 → 后台服务：安装 / 更新…**（英文界面：**Settings & Diagnostics → Background Service: Install / Update…**），等我确认完成后，执行验证：
+```bash
+~/Library/Application\ Support/CodeBridge/bin/codebridged ctl health
+```
+必须确认返回 JSON 中 `status` 为 `"ok"` 且 `computer_tcc.safe` 为 `true`。
+
+### 阶段 4：按我选择的接入方式完成配置
+- **若选择本地 MCP（A 或 C）**：
+  - 为我的本地 MCP 客户端生成（或在我确认后写入）stdio 配置：
+    - `command`: `$HOME/Library/Application Support/CodeBridge/bin/codebridged`
+    - `args`: `["mcp-stdio"]`（如需要本地桌面控制工具，再询问我是否追加 `"-allow-computer"`）
+- **若选择远程 ChatGPT 隧道（B 或 C）**：
+  1. 确认本机 OpenAI `tunnel-client` 二进制的绝对路径（例如 `~/Library/Application Support/CodeBridge/vendor/tunnel-client/tunnel-client` 或我指定的路径），确保可执行权限。
+  2. 在 `~/Library/LaunchAgents/com.codebridge.daemon.plist` 的 `EnvironmentVariables` 中配置 `CODEBRIDGE_TUNNEL_BINARY` 为该绝对路径；如本机需要代理访问外网，按需在 `ProgramArguments` 追加 `-tunnel-extra-arg=--control-plane.http-proxy=http://127.0.0.1:<端口>`。用 `plutil -lint ~/Library/LaunchAgents/com.codebridge.daemon.plist` 校验后重载服务：
+     ```bash
+     launchctl bootout "gui/$(id -u)/com.codebridge.daemon" 2>/dev/null || true
+     launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.codebridge.daemon.plist
+     launchctl kickstart -k "gui/$(id -u)/com.codebridge.daemon"
+     ```
+     （注意：不要修改 plist 中已有的 `CODEBRIDGE_APP_TEAM_ID` 和 `CODEBRIDGE_APP_BUNDLE_ID`，也不要把 API Key 写进 plist 或聊天记录。）
+  3. **人工输入点**：请指导我打开菜单栏 **CodeBridge → 设置与诊断 → 隧道 / 连接目标…**（**Settings & Diagnostics → Tunnel / Connection Target…**），由我亲自填入自己的 Tunnel ID 和 Runtime Key 并保存（应用会以 `0600` 权限持久化，且仅热重启 `tunnel-client`）。
+  4. 等我保存后执行验证：
+     ```bash
+     ~/Library/Application\ Support/CodeBridge/bin/codebridged tunnel doctor
+     ~/Library/Application\ Support/CodeBridge/bin/codebridged ctl health
+     ```
+     确认 `tunnel.state` 为 `"running"`。
+  5. 如果我需要生成 ChatGPT / Codex V2 插件包，不要运行写死了原作者 App ID 的 `make plugin-v2`，请改用：
+     ```bash
+     go run ./tools/pluginpack \
+       --package-dir deploy/agent-plugin-v2 \
+       --mcp-url "<我的_MCP_ENDPOINT_URL>" \
+       --app-id "<我的_CHATGPT_APP_ID>" \
+       --out dist/codebridge-plugin-v2.zip
+     ```
+
+### 阶段 5：本地权限引导（严格人工授权）
+提醒并引导我按需在菜单栏 **CodeBridge** 中手动开启所需能力（绝不尝试脚本绕过授权或篡改 macOS TCC 数据库）：
+- **文件权限**：`设置与诊断 → 高级权限设置 → 文件权限…`（`Settings & Diagnostics → Advanced Permissions → Files Access…`）
+- **Shell 权限**：`Shell 权限…`（`Shell Access…`）
+- **项目目录**：`我的项目…`（`My Projects…`）
+- **桌面控制（可选）**：`桌面访问…`（`Desktop Access…`），并在 macOS 系统设置中仅向 `CodeBridge.app` 授予「屏幕录制」（只读观察）和「辅助功能 / 输入监控」（交互操作）权限。注意：不要给 `codebridged` 授予桌面/辅助功能 TCC 权限。
+- **消息通道（可选）**：菜单栏 `消息通道…`（`Messages…`）可与 ChatGPT / Dot / subagent 双向收发 `host.message` 事件。
+
+### 安全红线与收尾输出
+- 绝不向我索要或打印 API Key、Token 等敏感凭据；绝不执行 `git push`；绝不绕过签名或 TCC。
+- 完成后输出一份简洁的验收清单：已安装的 `codebridged` 与 `CodeBridge.app` 版本、`ctl health` 关键字段、本地 MCP / Tunnel 连接状态，以及剩余需要我手动点击授权的项目。
+````
+
+<details>
+<summary><strong>English Version Prompt (Click to expand & copy)</strong></summary>
+
+````text
+Please autonomously clone, build, sign, install, configure, and verify CodeBridge V2 on this Mac from https://github.com/edynasty/codebridge.git.
+
+Follow every phase strictly. Do not fabricate flags or commands, and never bypass macOS code signing, TCC, or local authorization boundaries.
+
+### Phase 0: Environment Check & Minimal Questions
+Run read-only checks first:
+1. OS & architecture: `sw_vers && uname -m` (requires macOS 13+)
+2. Toolchain: `go version` (requires Go 1.26.9+ with CGO), `swift --version`, `xcode-select -p`, `git --version`, `which rg`
+3. Signing identities: `security find-identity -v -p codesigning`
+4. Existing checkout or install at `/Applications/CodeBridge.app` and `~/Library/Application Support/CodeBridge/bin/codebridged`
+
+Report your findings concisely and ask only what is not yet known:
+- Target repository directory (default `~/Projects/codebridge` or current working directory)
+- Connection mode:
+  - A. Local MCP client only (Claude Desktop / Cursor / Codex / Antigravity via `codebridged mcp-stdio`, no tunnel required)
+  - B. Remote ChatGPT via OpenAI Secure MCP Tunnel (requires local `tunnel-client` binary path, plus user-entered Tunnel ID & Runtime Key in the App UI)
+  - C. Both
+
+### Phase 1: Repository & Signing Prerequisites
+1. Clone `https://github.com/edynasty/codebridge.git` into the chosen directory (or update `main` if already present and clean).
+2. If Go 1.26.9+ or Xcode Command Line Tools are missing, guide me to install them (`brew install go`, `xcode-select --install`; optional `brew install ripgrep`).
+3. Run `bash desktop/macos/Building/check-signing-identity.sh`:
+   - If a genuine `Apple Development` or `Developer ID Application` identity exists, proceed with the signed build.
+   - If none exists, PAUSE and instruct me how to create a free `Apple Development` certificate in Xcode (`Xcode → Settings → Accounts → Manage Certificates → + Apple Development`), then re-check. Never fake signing with ad-hoc certificates. Only use `--unsigned-dev` or standalone `codebridged` if I explicitly opt into a local-only, non-TCC dev setup.
+
+### Phase 2: Build, Sign, and Install CodeBridge.app
+From the repo root:
+```bash
+REV="$(git rev-parse --short HEAD)"
+make build-daemon VERSION="0.1.0-${REV}"
+bash desktop/macos/Building/build-app.sh --build-number "${REV}" --daemon bin/codebridged
+```
+After strict signature verification passes:
+```bash
+osascript -e 'tell application "CodeBridge" to quit' 2>/dev/null || true
+rm -rf /Applications/CodeBridge.app
+ditto desktop/macos/build/CodeBridge.app /Applications/CodeBridge.app
+open -a /Applications/CodeBridge.app
+```
+
+### Phase 3: Install External Background Service (Human Checkpoint)
+`codebridged` must be installed outside the app bundle (`~/Library/Application Support/CodeBridge/bin/codebridged`) as a per-user LaunchAgent (`~/Library/LaunchAgents/com.codebridge.daemon.plist`) so `computer_tcc.safe=true`.
+
+Instruct me to click **CodeBridge menu bar icon → Settings & Diagnostics → Background Service: Install / Update…** (zh-Hans: `设置与诊断 → 后台服务：安装 / 更新…`). Once I confirm, verify:
+```bash
+~/Library/Application\ Support/CodeBridge/bin/codebridged ctl health
+```
+Confirm `status == "ok"` and `computer_tcc.safe == true`.
+
+### Phase 4: Configure Connection Mode
+- **Local MCP (A or C)**:
+  - Configure my MCP client stdio server with:
+    - `command`: `$HOME/Library/Application Support/CodeBridge/bin/codebridged`
+    - `args`: `["mcp-stdio"]` (ask before adding `"-allow-computer"`)
+- **Remote ChatGPT Tunnel (B or C)**:
+  1. Confirm the absolute path to the local OpenAI `tunnel-client` executable.
+  2. Set `CODEBRIDGE_TUNNEL_BINARY` in `EnvironmentVariables` inside `~/Library/LaunchAgents/com.codebridge.daemon.plist` (preserving existing `CODEBRIDGE_APP_TEAM_ID` and `CODEBRIDGE_APP_BUNDLE_ID`; optionally append `-tunnel-extra-arg=--control-plane.http-proxy=http://127.0.0.1:<port>` to `ProgramArguments` if a proxy is required). Validate with `plutil -lint` and reload via `launchctl bootout` + `bootstrap` + `kickstart -k`.
+  3. **Human secret checkpoint**: Ask me to open **Settings & Diagnostics → Tunnel / Connection Target…** in `CodeBridge.app` and enter my own Tunnel ID and Runtime Key (never paste secrets in chat or store raw keys in the plist).
+  4. Verify with `~/Library/Application\ Support/CodeBridge/bin/codebridged tunnel doctor` and `ctl health` (`tunnel.state == "running"`).
+  5. If I need a ChatGPT/Codex V2 plugin zip, do NOT run `make plugin-v2` (which checks the maintainer's app ID). Use:
+     ```bash
+     go run ./tools/pluginpack \
+       --package-dir deploy/agent-plugin-v2 \
+       --mcp-url "<MY_MCP_ENDPOINT_URL>" \
+       --app-id "<MY_CHATGPT_APP_ID>" \
+       --out dist/codebridge-plugin-v2.zip
+     ```
+
+### Phase 5: Explicit Human Permission Grants
+Guide me to grant only the capabilities I want in `CodeBridge.app`:
+- **Files Access**: `Settings & Diagnostics → Advanced Permissions → Files Access…`
+- **Shell Access**: `Shell Access…`
+- **My Projects**: `My Projects…`
+- **Desktop Access (optional)**: `Desktop Access…`, plus macOS System Settings TCC grants for `CodeBridge.app` ONLY (Screen Recording for observation; Accessibility & Input Monitoring for actions). Never grant desktop TCC to `codebridged`.
+
+### Hard Rules & Final Output
+- Never request, print, or commit secrets/API keys; never push to git; never bypass code signing or TCC.
+- Finish with a concise verification summary: installed versions, `ctl health` status, MCP/Tunnel status, and remaining manual UI grants.
+````
+
+</details>
+
+---
+
+## Architecture (CodeBridge V2)
 
 ```text
-ChatGPT Web / MCP client
-        |
-        | HTTPS - MCP Streamable HTTP
-        v
-+---------------------------+
-| CodeBridge Manager        |
-| /mcp     MCP tools        |
-| gRPC      AgentService    |
-| /admin   device identity  |
-+-------------^-------------+
-              | outbound gRPC / HTTP/2
-        +-----+------+
-        | Local Agent |
-        | list/read   |
-        | bash (gated)|
-        +------+------+
-               |
-       local workspaces
+ChatGPT (Web / Desktop / Mobile)                 Local MCP Clients (Claude / Cursor / Codex / Antigravity)
+              │                                                              │
+   OpenAI Secure MCP Tunnel                                    codebridged mcp-stdio
+              │                                                              │
+              ▼                                                              ▼
+  ┌────────────────────────────────────────────────────────────────────────────────────────┐
+  │  codebridged  (Go, per-user LaunchAgent at ~/Library/Application Support/CodeBridge)   │
+  │  • MCP Streamable HTTP over Unix socket (run/mcp.sock — zero public TCP ports)         │
+  │  • Fast batched file/search/edit/check tools + async shell jobs (bg_N / shell_wait)    │
+  │  • Durable SQLite runtime store (runtime.db): grants, projects, sessions, audit, logs  │
+  │  • MCP Events (host.message) bidirectional messaging & webhook delivery                │
+  │  • Supervised tunnel-client child + Host IPC Unix socket (run/hostipc.sock)            │
+  └──────────────────────────────────────────┬─────────────────────────────────────────────┘
+                                             │ Signed peer-verified Host IPC (Security.framework)
+                                             ▼
+  ┌────────────────────────────────────────────────────────────────────────────────────────┐
+  │  CodeBridge.app  (Signed SwiftUI + AppKit menu-bar host adapter)                       │
+  │  • Native permission UIs: Files, Shell, Projects, Desktop Access, Tunnel settings      │
+  │  • Agent-style Session Logs & Token Telemetry UI (live refresh, IME-safe composer)     │
+  │  • Bidirectional Messaging Channels window (Messages / 消息通道)                        │
+  │  • Computer Engine & InputArbiter (holds macOS Screen/Accessibility TCC exclusively)   │
+  └────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-## Security model
+### Core Design Boundaries
+- **Single local authority (`codebridged`)**: Installed *outside* `CodeBridge.app` from the signed payload `Contents/Resources/DaemonPayload/codebridged` so macOS never attributes desktop/input TCC permissions to the background daemon (`computer_tcc.safe = true`).
+- **Signed Host IPC**: `codebridged` (built with `CGO_ENABLED=1`) verifies the live `CodeBridge.app` peer against its sealed Team ID and Bundle ID (`com.codebridge.app`) using Apple's Security framework.
+- **No model-visible privilege escalation**: Files, Shell, Desktop, and Browser permissions are explicit, principal-bound local decisions owned by the Mac user.
+- **Native-first MCP routing**: The MCP server ships structured `Instructions` and routing-first tool descriptions so models prefer batched native tools (`batch_search`, `quick_outline`, `read_batch`, `apply_edits`, `run_checks`) over unnecessary shell calls.
 
-- Read-only MCP tools by default. File writes (`edit`, `write`, `apply_patch`, `rollback_patch`) are disabled by default and require an explicit **local** per-workspace opt-in (`CODEBRIDGE_WRITABLE_WORKSPACES`) that a remote MCP caller can never enable.
-- `bash` and `agent` exist, but neither runs until the **local** operator approves it: an unmatched command or subagent harness returns a permission request id, and `permission_grant` (`once` or a persisted `always` rule) is what releases it. A remote MCP caller can never grant itself permission. Once approved, a subagent runs autonomously inside its workspace, so that permission rule is the only bound on it.
-- Local paths never need to be exposed to ChatGPT. Agents advertise logical workspace names.
-- Every file path is resolved under an allow-listed workspace root; `..` traversal, absolute paths, and symlink escapes are rejected.
-- File reads are capped at 256 KiB per call.
-- `bash` runs `bash -c` with the workspace root as the working directory, a 30-second timeout, a 256 KiB combined-output cap, and no TTY. Its output is deliberately **not** run through the sensitive-path filter — the permission gate, not output filtering, is the control — so approve commands with that in mind.
-- Common sensitive workspace content such as `.env`, private keys, cloud credentials, `.git` internals, and Terraform state/variables is blocked by default in the file tools (`list`, `read`). Disabling this requires an explicit local Client opt-in. Sensitive paths are **never writable**, even with that opt-in.
-- `edit`, `write`, and `apply_patch` are all-or-nothing, require `preview` then `confirm`, always create a local checkpoint before writing, reject binary content and sensitive paths, and can be undone with `rollback_patch`. They never run shell commands and never push.
-- The manager does not persist source code or tool responses.
-- Device enrollment uses short-lived **one-time enrollment codes**.
-- Each enrolled device receives a random **per-device credential**. The manager persists only its SHA-256 digest; the client persists the credential locally with file mode `0600`.
-- Device credentials can be rotated or revoked through the admin API.
-- Runtime safety limits bound MCP request size/concurrency, per-device in-flight calls, gRPC envelope/agent payloads, directory listings, and agent response payloads.
-- Every MCP/admin/agent request gets a Manager-generated request ID, and security-relevant actions emit structured metadata-only JSONL audit events.
-- MCP user access supports OAuth 2.1 with an external IdP: RFC 9728 protected-resource metadata, JWT signature/issuer/audience/expiry/subject/scope validation, optional subject allowlisting, and OAuth security metadata on each tool.
-- Every device belongs to an account. MCP callers only see and call devices in their own account; wrong-account device IDs behave like unknown ones. See [docs/oauth.md](docs/oauth.md#accounts-and-device-visibility).
-- CodeBridge deliberately does not implement passwords, login pages, authorization-code issuance, or refresh-token storage; use an established authorization server.
+---
 
-## MCP tools
+## Capabilities & MCP Tool Surface
 
-Read-only tools are declared `readOnlyHint=true` and `openWorldHint=false`. The mutating tools — `edit`, `write`, `apply_patch`, `rollback_patch`, `bash`, `agent`, `agent_start`, and `agent_cancel` — are declared `readOnlyHint=false`/`destructiveHint=true`. When OAuth is enabled, each tool also advertises the `codebridge.read` OAuth scope (or your configured scope).
+| Category | MCP Tools | Notes |
+| --- | --- | --- |
+| **Fast Batched Code Tools** | `batch_search`, `quick_outline`, `read_batch`, `apply_edits`, `run_checks` | Multi-query search & read-only Git inspection (uses `rg` when available), symbol/skeleton outlines, budgeted multi-slice reads, prevalidated multi-file edits, concurrent build/lint/test batches |
+| **Single-Op Files & Async Shell** | `read`, `write`, `edit`, `ls`, `find`, `grep`, `bash`, `shell_wait` | Secret redaction; long `bash` calls auto-background after ~30s (or `async=true`) into `bg_N` jobs awaited with `shell_wait` to avoid ~60s tunnel timeouts |
+| **Bidirectional Messaging** | Remote + Local: `message_post`, `message_get`<br>Local (`local_mcp`) only: `message_dispatch`, `message_list`, `message_wait`, `message_subscriptions` | Event-driven bidirectional channels via MCP Events (`host.message`), `CodeBridge.app` Messages window, and CLI `codebridged msg send\|list\|wait\|subs` |
+| **Projects & Sessions** | `project_list`, `project_get`, `project_add`, `project_rename`, `project_remove`, `session_list`, `session_open`, `session_archive` | Scoped to authenticated principal's Native Files authorization |
+| **Desktop / Computer Use** | `computer_displays`, `computer_start`, `computer_observe`, `computer_action`, `computer_status`, `computer_stop`, `preview_view` | Persistent owner-granted Desktop Access, frame-bound actions, physical human-input preemption, emergency stop, optional WebRTC live preview |
+| **Background Browser** | `browser_start`, `browser_navigate`, `browser_observe`, `browser_act`, `browser_credentials`, `browser_auth_required`, `browser_status`, `browser_stop` | Policy-gated dedicated qualified Chromium bundle (never touches your daily Chrome profile) |
+| **Health & Diagnostics** | `health`, `ping` | Reports daemon status, protocol version, store/tunnel health, and `computer_tcc.safe` |
+| **Local Coding Agents (Opt-in)** | `agent_start`, `agent_status`, `agent_result`, `agent_cancel`, `runs_list`, `events_wait` | **Disabled by default** for long-connection stability; opt-in via `-enable-agent-tools` or `CODEBRIDGE_ENABLE_AGENT_TOOLS=1` |
 
-Every tool declares a JSON Schema `outputSchema` and returns the matching result in `structuredContent`, alongside the same JSON serialized into a text block for clients that predate structured output. All output schemas are object-rooted, as the specification requires of `structuredContent`, so tools that naturally produce a list return it inside an object envelope (`{"devices": [...], "count": n}`). The manager validates every payload against its schema before answering, so a client response that does not fit fails the call rather than emitting undocumented output.
+---
 
-Every workspace-scoped tool call targets one device and workspace: pass `device_id` (from `list_devices`) and `workspace` (the logical name from `list_workspaces`). Paths are always **workspace-relative**; absolute paths and `..` traversal are rejected, and symlink escapes are contained inside the workspace root.
+## Manual Installation & Setup (macOS V2)
 
-The local client still routes a few pre-`bash` helper names from older versions, but the manager neither advertises them nor accepts them as custom-tool presets, so they are not part of the public surface.
+### Prerequisites
+- **macOS 13+** (Apple Silicon or Intel)
+- **Go 1.26.9+** with CGO enabled and **Xcode Command Line Tools** (`xcode-select --install`, Swift 5.9+)
+- A genuine macOS code-signing identity (`Apple Development` from a free Apple ID / Xcode Personal Team, or `Developer ID Application`)
+- Optional: `ripgrep` (`brew install ripgrep`) and `git` for fast `batch_search`
+- Optional (for remote ChatGPT access): OpenAI Secure MCP `tunnel-client` binary
 
-### Discovery
+### 1. Clone and Check Signing Identity
 
-#### `list_devices`
-
-No arguments. Returns `{"devices": [...], "count": n}`. Each device carries `id`, `name`, `account_id`, `version`, `online`, `connected_at`, `last_seen`, the `workspaces` it advertises, and the `tool_policy` it registered with.
-
-#### `list_workspaces`
-
-```json
-{ "device_id": "mbp-m1" }
+```bash
+git clone https://github.com/edynasty/codebridge.git
+cd codebridge
+bash desktop/macos/Building/check-signing-identity.sh
 ```
 
-Returns `{"workspaces": [...], "count": n}`. Each workspace carries `name`, plus `"writable": true` when the local client opted that workspace into write mode. Only writable workspaces accept `edit`, `write`, `apply_patch`, and `rollback_patch`.
+If no signing identity is listed, open **Xcode → Settings → Accounts**, sign in with your Apple ID, open **Manage Certificates…**, and add an **Apple Development** certificate.
 
-#### `agents_list`
+### 2. Build `codebridged` and Sign `CodeBridge.app`
 
-```json
-{ "device_id": "mbp-m1" }
+```bash
+REV="$(git rev-parse --short HEAD)"
+make build-daemon VERSION="0.1.0-${REV}"
+bash desktop/macos/Building/build-app.sh --build-number "${REV}" --daemon bin/codebridged
 ```
 
-Returns `{"agents": [...]}`: `name`, `description`, `client`, `agent`, `model`, `thinking`, `timeout_seconds`, and `tab`. Call this before `agent` and pass the chosen `name` as `agent`.
+This builds `bin/codebridged` (`CGO_ENABLED=1`), embeds it at `Contents/Resources/DaemonPayload/codebridged`, signs `desktop/macos/build/CodeBridge.app` nested-first, and runs strict signature checks.
 
-### Files
+> If you want to target a specific certificate or Team ID, pass `--sign-identity "<NAME>"` and/or `--team-id "<YOUR_TEAM_ID>"` (or set `CODEBRIDGE_SIGNING_IDENTITY` / `CODEBRIDGE_TEAM_ID`).
 
-#### `list`
+### 3. Install `CodeBridge.app` and the External Background Service
 
-```json
-{ "device_id": "mbp-m1", "workspace": "pms", "path": "src/main/java" }
+```bash
+osascript -e 'tell application "CodeBridge" to quit' 2>/dev/null || true
+rm -rf /Applications/CodeBridge.app
+ditto desktop/macos/build/CodeBridge.app /Applications/CodeBridge.app
+open -a /Applications/CodeBridge.app
 ```
 
-Directory listing like `ls`. Returns `{"path": "src/main/java", "entries": [...], "count": n}`, where each entry carries `name`, `path`, `type` (`file`, `dir`, or `symlink`), and `size`. `path` is optional and defaults to the workspace root, and the result echoes the directory that was listed. Sensitive entries are omitted; a directory with more than 1000 entries is rejected, so narrow the path.
+Then click the **CodeBridge** icon in the macOS menu bar:
+- English UI: **Settings & Diagnostics → Background Service: Install / Update…**
+- 中文界面：**设置与诊断 → 后台服务：安装 / 更新…**
 
-#### `read`
+This verifies the embedded payload signature, atomically installs `~/Library/Application Support/CodeBridge/bin/codebridged`, writes `~/Library/LaunchAgents/com.codebridge.daemon.plist`, and starts `com.codebridge.daemon`.
 
-```json
-{ "device_id": "mbp-m1", "workspace": "pms", "path": "README.md", "max_bytes": 262144 }
+Verify health:
+
+```bash
+~/Library/Application\ Support/CodeBridge/bin/codebridged ctl health
 ```
 
-Returns `path`, `content`, `truncated`, `bytes_read`. Always capped at 256 KiB per call; `max_bytes` narrows the read (larger values are clamped).
+Expected: `"status": "ok"` and `"computer_tcc": { "safe": true, ... }`.
 
-### Write mode (opt-in)
+### 4. Connect a Local MCP Client (`mcp-stdio`)
 
-The file-write tools (`edit`, `write`, `apply_patch`, `rollback_patch`) only work on workspaces the **local client** explicitly advertised as writable (`CODEBRIDGE_WRITABLE_WORKSPACES` / `writable_workspaces` JSON). A remote MCP caller can never enable this. Any workspace directory works (no git repository required); sensitive paths (`.env`, private keys, …) are never writable; binary content is rejected.
-
-`edit`, `write`, and `apply_patch` are all-or-nothing and two-step: call with `preview: true` to get the diff, then repeat the identical call with `confirm: true` to write. A call that sets neither flag is rejected. Every apply snapshots the affected files into the local content-addressed checkpoint store first and returns a `checkpoint_id`. All three return the same result shape:
+No public server or tunnel is required for local clients (Claude Desktop, Cursor, Codex, Antigravity, etc.). Point your MCP client stdio configuration to the installed `codebridged` binary:
 
 ```json
 {
-  "applied": true,
-  "files": [{ "path": "src/main/java/.../RefundService.java", "action": "replace" }],
-  "checkpoint_id": "cbk_1a2b3c4d5e6f7a8b",
-  "message": "Applied 1 file change(s). Roll back with rollback_patch and checkpoint_id cbk_1a2b3c4d5e6f7a8b."
+  "mcpServers": {
+    "codebridge": {
+      "command": "/Users/<YOUR_USER>/Library/Application Support/CodeBridge/bin/codebridged",
+      "args": ["mcp-stdio"]
+    }
+  }
 }
 ```
 
-A preview call returns `"applied": false`, `"preview": true`, the unified `diff`, the per-file `files` plan, and a message saying nothing was written.
+- Pass `"-allow-computer"` in `args` if you also want `computer_*` desktop tools exposed to that local stdio client.
+- Pass `"-socket", "<PATH>"` only if you run `codebridged` with a custom `-run-dir`.
 
-#### `edit`
+### 5. Connect ChatGPT via OpenAI Secure MCP Tunnel (Optional)
 
-```json
-{ "device_id": "mbp-m1", "workspace": "pms", "path": "src/main/java/.../RefundService.java",
-  "old_text": "    BigDecimal amount = total;", "new_text": "    BigDecimal amount = applyThreshold(total);",
-  "preview": true }
-```
+1. Place your OpenAI `tunnel-client` binary at an absolute path, for example:
+   `~/Library/Application Support/CodeBridge/vendor/tunnel-client/tunnel-client` (`chmod +x`).
+2. Add `CODEBRIDGE_TUNNEL_BINARY` to `EnvironmentVariables` in `~/Library/LaunchAgents/com.codebridge.daemon.plist` (preserving existing `CODEBRIDGE_APP_TEAM_ID` and `CODEBRIDGE_APP_BUNDLE_ID`).
+   - If your network requires an HTTP proxy for tunnel traffic and outbound MCP Event webhooks, append `-tunnel-extra-arg=--control-plane.http-proxy=http://127.0.0.1:<PORT>` to `ProgramArguments`.
+   - Future runs of **Background Service: Install / Update…** automatically preserve custom `ProgramArguments` and `EnvironmentVariables` via `LaunchAgentMerge`.
+3. Validate and reload the LaunchAgent:
+   ```bash
+   plutil -lint ~/Library/LaunchAgents/com.codebridge.daemon.plist
+   launchctl bootout "gui/$(id -u)/com.codebridge.daemon" 2>/dev/null || true
+   launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.codebridge.daemon.plist
+   launchctl kickstart -k "gui/$(id -u)/com.codebridge.daemon"
+   ```
+4. Open **CodeBridge → Settings & Diagnostics → Tunnel / Connection Target…** (`设置与诊断 → 隧道 / 连接目标…`), enter your **Tunnel ID** and **Runtime Key**, and apply. The key is persisted in a `0600` file (never logged), and switching targets restarts only `tunnel-client`.
+5. Verify tunnel readiness:
+   ```bash
+   ~/Library/Application\ Support/CodeBridge/bin/codebridged tunnel doctor
+   ~/Library/Application\ Support/CodeBridge/bin/codebridged ctl health
+   ```
+6. Package the optional V2 ChatGPT / Codex plugin bundle (do not use `make plugin-v2`, which is pinned to the maintainer's app ID):
+   ```bash
+   go run ./tools/pluginpack \
+     --package-dir deploy/agent-plugin-v2 \
+     --mcp-url "https://codebridge.example.com/mcp" \
+     --app-id "<YOUR_CHATGPT_APP_ID>" \
+     --out dist/codebridge-plugin-v2.zip
+   ```
+   See [deploy/agent-plugin-v2/README.md](deploy/agent-plugin-v2/README.md) for skill and plugin packaging details.
 
-Replaces exactly one occurrence of `old_text` with `new_text`; zero matches or more than one match fail the whole call.
+### 6. Grant Local Capabilities & macOS Permissions
 
-#### `write`
+All capabilities fail closed until you explicitly grant them on your Mac:
+- **Files Access** (`Settings & Diagnostics → Advanced Permissions → Files Access…` / `设置与诊断 → 高级权限设置 → 文件权限…`, or CLI `codebridged files status|grant|revoke`)
+- **Shell Access** (`Shell Access…` / `Shell 权限…`)
+- **Projects** (`My Projects…` / `我的项目…`)
+- **Desktop Access** (`Desktop Access…` / `桌面访问…`) + macOS **System Settings → Privacy & Security**:
+  - **Screen Recording**: grant to `CodeBridge.app` for `computer_observe`
+  - **Accessibility** & **Input Monitoring**: grant to `CodeBridge.app` for `computer_action` and physical-input preemption
+  - Never grant Screen Recording / Accessibility / Input Monitoring to `codebridged`
+  - Optional **Full Disk Access** for `codebridged`: only needed if you intentionally want `codebridged` to read macOS app-sandbox containers such as `~/Library/Containers/...`
 
-```json
-{ "device_id": "mbp-m1", "workspace": "pms", "path": "docs/notes.md", "content": "# notes\n", "preview": true }
-```
-
-Writes a file's full content, creating it or overwriting it.
-
-#### `apply_patch`
-
-```json
-{ "device_id": "mbp-m1", "workspace": "pms",
-  "edits": [
-    { "path": "src/main/java/.../RefundService.java", "old_text": "    BigDecimal amount = total;", "new_text": "    BigDecimal amount = applyThreshold(total);" },
-    { "path": "docs/notes/new.md", "new_text": "# notes\n" }
-  ],
-  "preview": true }
-```
-
-Several edits applied together, all-or-nothing. Each edit is one of:
-- **replace** (`old_text` + `new_text`): `old_text` must match exactly once;
-- **create** (`new_text` only): the file must not exist;
-- **delete** (`old_text` only): `old_text` must equal the full file content.
-
-An edit that sets neither field, a duplicate path, or any single failure aborts the whole patch (files already written are restored from the checkpoint). Bounds: 20 files, 512 KiB per file, 2 MiB total.
-
-#### `rollback_patch`
-
-```json
-{ "device_id": "mbp-m1", "workspace": "pms", "checkpoint_id": "cbk_1a2b3c4d5e6f7a8b" }
-```
-
-Restores exactly the files touched by that write to their pre-patch content:
-
-```json
-{
-  "rolled_back": true,
-  "checkpoint_id": "cbk_1a2b3c4d5e6f7a8b",
-  "restored_files": ["src/main/java/.../RefundService.java"],
-  "removed_files": ["docs/notes/new.md"]
-}
-```
-
-`restored_files` lists files returned to earlier content, `removed_files` the files the patch had created. Checkpoints are kept locally, bounded to the most recent 20.
-
-### Shell (permission-gated)
-
-#### `bash`
-
-```json
-{ "device_id": "mbp-m1", "workspace": "pms", "command": "go test ./internal/agentops/..." }
-```
-
-Runs `bash -c <command>` with the workspace root as the working directory: 30-second timeout, combined stdout+stderr capped at 256 KiB, no TTY, `TERM=dumb` and `PAGER=cat`. It does not require the write-mode opt-in, but every command passes the local permission gate first. Returns:
-
-```json
-{ "command": "go test ./...", "output": "ok  \tgithub.com/edynasty/codebridge/internal/agentops\t0.42s\n", "truncated": false }
-```
-
-`error` and `exit_code` are added when the command fails or is killed (a timeout reports `exit_code: -1`). There is no interactive input: stdin is the null device, so a command that prompts reads EOF and fails instead of waiting.
-
-Commands do not run until the **local** operator approves them. The first call for a command that no local rule matches returns a permission request id instead of output:
-
-```text
-permission required: call permission_grant with request_id=req_1a2b3c4d5e6f7a8b decision=once|always|deny to approve command "go test ./..."
-```
-
-#### `permission_grant`
-
-```json
-{ "device_id": "mbp-m1", "workspace": "pms", "request_id": "req_1a2b3c4d5e6f7a8b", "decision": "once" }
-```
-
-Resolves one pending request:
-
-- `once` — approves this single execution; retry the blocked call and it runs;
-- `always` — persists a rule for the command's first word (so a rule for `git` covers `git status` and `git log`) and the retry runs;
-- `deny` — rejects the request.
-
-Pending requests expire after 5 minutes, and a retried blocked call reuses the existing request id instead of minting a new one. Operators can also pre-approve commands without answering prompts, through the client's `permissions` rules (`effect`, `tool`, `pattern`) or `CODEBRIDGE_BASH_PERMISSIONS=full|deny`.
-
-### Subagents
-
-One job is split across three layers: ChatGPT Web does Explore/Plan/Review, CodeBridge does Discover/Route/Manage Runs (`list_devices`, `list_workspaces`, `agents_list`, `agent`, `agent_start`, `agent_status`, `agent_result`, `agent_cancel`, `agent_runs`), and OMP/OpenCode/Codex on the device does Execute. The Manager never runs a subagent itself: it routes the call to the device that owns the workspace.
-
-Two working modes:
-
-- **Short task — `agent`**: one call starts the subagent, waits for it, and returns its final output. Use it when the result should arrive in the same tool call.
-- **Long task — `agent_start` then detach**: `agents_list` → `agent_start` (returns a `run_id` immediately) → end the current ChatGPT turn. Runtime events continue independently of the request and are replayed after reconnects. Use `agent_status` only for an explicit status check/diagnostic/recovery request; once a terminal state is known, call `agent_result` once, or use `agent_cancel` to stop the run. `agent_runs` lists every run the device still knows about. `agent` remains the short-task entry point.
-
-A run started with `agent_start` executes locally on the client, in its own process tree, and is not tied to the MCP connection that started it: a dropped gRPC device stream, a Manager restart, or a closed chat never stops it. V1 scope: a **client** restart does not re-attach to subprocesses of the previous process, so runs that were still queued or running at that moment are marked `interrupted` — run history survives through the local run store, but those runs end there.
-
-#### `agent`
-
-```json
-{ "device_id": "mbp-m1", "workspace": "pms", "agent": "refactor", "task": "Extract the retry logic in internal/agentops into its own file and run the package tests." }
-```
-
-Delegates one self-contained task to a local coding-agent subagent that works autonomously inside the workspace. The subagent shares no conversation context, so `task` must stand on its own. Inputs: `task` (required), `client` (`omp`, the default, or `opencode`/`codex`), `agent` (a profile name from `agents_list`), `model` (`provider/model`), `thinking` (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`), and `timeout_seconds` (0 or omitted means no wall-clock limit). At most 2 subagents run concurrently per client, and live subagent events are streamed to the MCP caller as progress notifications.
-
-Returns `client`, `agent`, `model`, `thinking`, `task`, `status` (`completed`, `failed`, or `timeout`), `output` (the final assistant message plus a bounded raw event tail), `events` (JSONL event count), and `elapsed`.
-
-The harness is permission-gated like `bash`: the client needs an allow rule for it (for example an `agent` rule for `omp`), otherwise the first call returns a permission request id for `permission_grant`. `agent` does not require the write-mode opt-in, and an approved harness runs autonomously (`--auto-approve` / `--auto`) with the workspace as its working directory, so the permission rule — not the write opt-in — is what bounds it.
-
-#### `agent_start`
-
-```json
-{ "device_id": "mbp-m1", "workspace": "pms", "agent": "refactor", "task": "Split internal/agentops by responsibility and run the package tests.", "timeout_seconds": 3600 }
-```
-
-Takes the same inputs as `agent` and answers as soon as the run is admitted: `run_id`, `status` (`queued` until it holds a concurrency slot), `client`, `agent`, `model`, `thinking`, `workspace`, and `started_at` (empty while it is still queued). Admission is synchronous, so an unknown workspace or a profile the client does not know fails here, and a harness without an allow rule answers with the permission request id it parked, exactly like `agent`.
-
-#### `agent_status`
-
-```json
-{ "device_id": "mbp-m1", "workspace": "pms", "run_id": "run_9f2c" }
-```
-
-Returns `run_id`, `status` (`queued`, `running`, `completed`, `failed`, `cancelled`, `timeout`, or `interrupted`), `client`, `agent`, `model`, `thinking`, `workspace`, `started_at`, `elapsed_ms`, `event_count`, and `last_event` (the most recent progress line). It is an inspection/recovery API; normal long-task execution must not keep a ChatGPT turn alive by polling it.
-
-#### `agent_result`
-
-```json
-{ "device_id": "mbp-m1", "workspace": "pms", "run_id": "run_9f2c" }
-```
-
-While the run is not terminal the answer carries only `run_id` and `status`. Once it is terminal the answer adds `output` (the subagent's final message), `error`, `elapsed_ms`, and `finished_at`.
-
-#### `agent_cancel`
-
-```json
-{ "device_id": "mbp-m1", "workspace": "pms", "run_id": "run_9f2c" }
-```
-
-Cancels a queued or running run, waits briefly for the cancellation to land, and returns `run_id`, `status`, and `cancelled`. A run that already finished is reported as it is, with `cancelled: false`.
-
-#### `agent_runs`
-
-```json
-{ "device_id": "mbp-m1", "workspace": "pms", "limit": 20 }
-```
-
-Returns `{"runs": [...], "count": n}`, newest first; each row carries `run_id`, `status`, `workspace`, `client`, `agent`, `started_at`, `elapsed_ms`, and `event_count`. `limit` defaults to 20 and is capped at 100.
-
-## Requirements
-
-- Go 1.26+
-- `git` on each local agent, only needed if you allow git commands through `bash`
-- `rg` (ripgrep) recommended, for shell searches you allow through `bash`
-- Public HTTPS endpoint for ChatGPT Web, e.g. Caddy/Nginx/Cloudflare Tunnel in front of the manager
-
-The project uses the official `github.com/modelcontextprotocol/go-sdk` and exposes MCP Streamable HTTP at `/mcp`.
-
-## Development standards
-
-All human and AI contributors must follow [docs/development-standards.md](docs/development-standards.md).
-
-Use:
-
-- [TODO.md](TODO.md) for product capability milestones;
-- [docs/development-todo.md](docs/development-todo.md) for engineering quality, CI, security regression, integration, and delivery work.
-
-A non-trivial task starts with a Todo/acceptance checklist and is complete only after implementation, tests, documentation/config synchronization, and the final commit's CI are green.
-
-## Build
+### Useful Daemon CLI Commands
 
 ```bash
-go mod tidy
-make test
-make build
+CB="$HOME/Library/Application Support/CodeBridge/bin/codebridged"
+"$CB" version                         # installed daemon version
+"$CB" ctl health                      # daemon, store, tunnel, and TCC safety status
+"$CB" tunnel doctor                   # resolved tunnel-client config (redacted; never prints keys)
+"$CB" files status                    # inspect native file grants
+"$CB" msg list                        # list bidirectional messages (host.message)
+"$CB" msg subs                        # inspect active MCP Event webhook subscriptions
 ```
 
-Client, Manager, and Doctor support `--version`. Tagged GitHub releases automatically publish all three binaries for macOS Intel/Apple Silicon, Linux amd64/arm64, and Windows amd64 with a `SHA256SUMS` file.
+---
 
-See [docs/releases.md](docs/releases.md).
-
-## Local Client configuration
-
-The Client optionally reads `~/.config/codebridge/client.json`, so Manager URL, device identity, and workspace roots do not need to live in shell environment variables. CLI flags override environment variables, which override the JSON configuration.
-
-```json
-{
-  "manager_host": "codebridge.example.com:443",
-  "device_id": "mbp-m1",
-  "device_name": "MacBook Pro",
-  "allow_sensitive_files": false,
-  "workspaces": {
-    "pms": "/Users/me/code/pms"
-  },
-  "writable_workspaces": ["pms"],
-  "enable_lsp": true
-}
-```
-
-`writable_workspaces` is the local write opt-in for `edit`/`write`/`apply_patch`/`rollback_patch`; the same list can be set with `CODEBRIDGE_WRITABLE_WORKSPACES`. `enable_lsp` (or `CODEBRIDGE_ENABLE_LSP=true`) only affects the legacy symbol helpers the client still routes for older configurations, making them prefer locally installed language servers (`gopls`, `typescript-language-server --stdio`, `jdtls`) and fall back to the built-in portable parser; it does not change the advertised tool surface. Local symbol-index and write-checkpoint caches live under `~/.cache/codebridge/` (override with `CODEBRIDGE_STATE_DIR`/`CODEBRIDGE_INDEX_DIR`) and are never uploaded.
-
-Device credentials remain in the separate `credentials.json` file with mode `0600`; enrollment codes and credentials should not be put in `client.json`.
-
-macOS launchd and Linux systemd user-service examples are included. See [docs/client.md](docs/client.md).
-
-## Run locally
-
-### 1. Start the Manager
+## Verification & Development
 
 ```bash
-export CODEBRIDGE_ADMIN_TOKEN='replace-with-a-long-random-admin-token'
-export CODEBRIDGE_STATE_FILE='./data/auth.json'
-go run ./cmd/manager
+# Go formatting, unit tests, vet, builds, and pluginpack check
+make ci
+
+# Full Go race-detector suite (requires native CGO toolchain)
+make test-race
+
+# macOS Swift package tests (AppKit/SwiftUI models, IPC, installer, IME-safe views)
+swift test --package-path desktop/macos
+
+# Pinned security & static analysis gates
+make vulncheck
+make staticcheck
+make secrets
+
+# Inspect / clean up stale local CodeBridge.app bundles
+make apps-status
 ```
 
-`CODEBRIDGE_STATE_FILE` stores device metadata, enrollment-code hashes, and device-credential hashes. It never stores source-code payloads.
+---
 
-### 2. Create a one-time enrollment code
+## Security & Trust Boundaries
 
-```bash
-curl -sS -X POST http://127.0.0.1:8080/admin/enrollments \
-  -H 'Authorization: Bearer replace-with-a-long-random-admin-token' \
-  -H 'Content-Type: application/json' \
-  -d '{"ttl_seconds":600}'
-```
+- **Zero public TCP ports**: MCP ingress listens exclusively on a `0700`-directory Unix socket (`~/Library/Application Support/CodeBridge/run/mcp.sock`) protected by a per-launch bearer token passed only to `tunnel-client` via environment.
+- **External daemon TCC isolation**: `codebridged` lives outside `/Applications/CodeBridge.app` and self-checks `computer_tcc.safe` on health reporting.
+- **Live signature verification**: `codebridged` validates the live `CodeBridge.app` peer process via macOS `Security.framework` (never path-only checks).
+- **Secret redaction & safe logging**: Known daemon secrets are redacted from tool outputs; control-plane API keys live in `0600` files referenced by path only (`file:<path>`).
+- **Human-first Desktop safety**: Physical mouse/keyboard input immediately preempts agent desktop control and requires explicit human resume.
 
-Example response:
+---
 
-```json
-{
-  "enrollment_code": "enr_...",
-  "expires_at": "2026-09-23T04:20:00Z",
-  "expires_in": 599
-}
-```
+## Legacy V1 (Self-Hosted Manager + Client)
 
-The enrollment code is single-use and expires automatically. The enrolled device joins the `default` account unless you pass an explicit `"account_id"` (typically your OAuth subject for a personal deployment, or a shared account name for a team).
+If you need to bridge non-macOS hosts (Linux / Windows / remote servers) through your own public HTTPS endpoint with OAuth2/PKCE and gRPC:
 
-### 3. Start a Local Agent once with the enrollment code
+- Build binaries: `make build` (`bin/codebridge-manager`, `bin/codebridge-client`, `bin/codebridge-doctor`)
+- Deployment & TLS guide: [docs/deployment.md](docs/deployment.md)
+- OAuth2 / OIDC configuration: [docs/oauth.md](docs/oauth.md) and [docs/oauth-providers.md](docs/oauth-providers.md)
+- Client enrollment & sandbox setup: [docs/client.md](docs/client.md) and [docs/device-enrollment.md](docs/device-enrollment.md)
+- ChatGPT Web connector guide (V1): [docs/chatgpt-web.md](docs/chatgpt-web.md)
+- Diagnostics CLI: [docs/doctor.md](docs/doctor.md)
 
-```bash
-export CODEBRIDGE_MANAGER_HOST='127.0.0.1:8081'
-export CODEBRIDGE_DEVICE_ID='mbp-m1'
-export CODEBRIDGE_DEVICE_NAME='MacBook Pro M1'
-export CODEBRIDGE_WORKSPACES='pms=/Users/me/code/pms,portal=/Users/me/code/portal'
-export CODEBRIDGE_ENROLL_CODE='enr_...'
-go run ./cmd/client
-```
+---
 
-After successful enrollment, the client writes its device credential to:
+## Documentation Index
 
-```text
-~/.config/codebridge/credentials.json
-```
+- **V2 Design & Architecture**: [docs/v2/README.md](docs/v2/README.md) · [中文索引](docs/v2/README.zh-CN.md) · [Architecture](docs/v2/architecture.md) · [总体架构 (中文)](docs/v2/architecture.zh-CN.md)
+- **Authorization Model**: [docs/v2/trusted-execution.md](docs/v2/trusted-execution.md)
+- **V2 ChatGPT / Codex Plugin Package**: [deploy/agent-plugin-v2/README.md](deploy/agent-plugin-v2/README.md)
+- **Engineering Standards**: [docs/development-standards.md](docs/development-standards.md)
+- **Legacy V1 Architecture**: [docs/architecture.md](docs/architecture.md)
 
-with file mode `0600`. Remove `CODEBRIDGE_ENROLL_CODE`; future reconnects use the saved device credential.
+## License
 
-### 4. List enrolled devices
-
-```bash
-curl -sS http://127.0.0.1:8080/admin/devices \
-  -H 'Authorization: Bearer replace-with-a-long-random-admin-token'
-```
-
-Each entry includes the device's `account_id` and online state. The admin API is deployment-wide by design; MCP callers only ever see their own account's devices.
-
-### Rotate a device credential
-
-```bash
-curl -sS -X POST http://127.0.0.1:8080/admin/devices/mbp-m1/rotate \
-  -H 'Authorization: Bearer replace-with-a-long-random-admin-token'
-```
-
-The new credential is returned once. Update the local client with `CODEBRIDGE_DEVICE_CREDENTIAL` before its next reconnect; the client will persist the override into its credential file.
-
-### Revoke a device
-
-```bash
-curl -sS -X DELETE http://127.0.0.1:8080/admin/devices/mbp-m1 \
-  -H 'Authorization: Bearer replace-with-a-long-random-admin-token'
-```
-
-Revocation also disconnects the currently active gRPC device stream. Re-enrollment requires a fresh one-time enrollment code.
-
-## OAuth for ChatGPT Web
-
-For private repositories, configure an external OAuth 2.1 authorization server:
-
-```bash
-export CODEBRIDGE_PUBLIC_URL='https://codebridge.example.com'
-export CODEBRIDGE_OAUTH_ISSUER='https://auth.example.com'
-export CODEBRIDGE_OAUTH_JWKS_URL='https://auth.example.com/.well-known/jwks.json'
-export CODEBRIDGE_OAUTH_RESOURCE='https://codebridge.example.com'
-export CODEBRIDGE_OAUTH_SCOPE='codebridge.read'
-# Recommended for a private/personal deployment after you know your IdP subject:
-export CODEBRIDGE_OAUTH_ALLOWED_SUBJECTS='your-oauth-subject'
-# Optional: bind subjects to a shared account. Unmapped subjects are their own
-# account, so enroll devices with account_id=<subject> (or map subjects to the
-# account your devices use, e.g. "default" for migrated single-user state).
-# export CODEBRIDGE_OAUTH_ACCOUNT_MAP='your-oauth-subject=default'
-```
-
-The authorization server must issue JWT access tokens with the exact issuer, the configured resource in `aud`, a non-empty `sub`, a valid expiration, and the required scope. When `CODEBRIDGE_OAUTH_ALLOWED_SUBJECTS` is set, only those exact subjects are accepted. It must also support the MCP/ChatGPT OAuth flow (authorization code + PKCE S256 and a compatible client registration/identification method).
-
-CodeBridge exposes:
-
-```text
-GET /.well-known/oauth-protected-resource
-POST /mcp   Authorization: Bearer <access-token>
-```
-
-See [docs/oauth.md](docs/oauth.md), [docs/oauth-providers.md](docs/oauth-providers.md), [docs/chatgpt-web.md](docs/chatgpt-web.md), [docs/deployment.md](docs/deployment.md), and [docs/audit.md](docs/audit.md).
-
-For a practical walkthrough of the ChatGPT/Codex plugin — skills, tools, permission flow, safe writes, packaging, and troubleshooting — see [docs/plugin-tutorial.md](docs/plugin-tutorial.md) (中文).
-
-## Inspect MCP locally
-
-For a local no-OAuth development run:
-
-```bash
-npx @modelcontextprotocol/inspector
-```
-
-Use:
-
-```text
-http://127.0.0.1:8080/mcp
-```
-
-Do not expose a no-auth MCP endpoint to the public internet.
-
-## Connect ChatGPT Web
-
-Deploy the Manager at a stable HTTPS origin and register the full MCP endpoint in ChatGPT developer mode:
-
-```text
-https://codebridge.example.com/mcp
-```
-
-With OAuth configured, ChatGPT discovers the protected-resource metadata and links the user's account before calling the read-only tools.
-
-A developer-mode MCP connection and an installed plugin package are separate layers. If you want a reusable CodeBridge plugin package, copy the registered connection's `plugin_asdk_app...` technical ID and generate the package:
-
-```bash
-make plugin-web \
-  MCP_URL=https://codebridge.example.com/mcp \
-  APP_ID=plugin_asdk_app_0123456789abcdef \
-  PLUGIN_OUT=dist/codebridge-plugin.zip
-```
-
-The generated package contains portable `plugin.json` / `mcp.json`, Codex compatibility files, and the ChatGPT `.app.json` mapping. The public endpoint and registered app ID are generated locally and are not committed to the repository.
-
-If `@CodeBridge` is visible but the current chat has no CodeBridge Tools, verify the MCP server with Doctor first, then check the registered MCP connection, generated `.app.json` mapping, plugin installation, and a fresh chat. Do not duplicate Tool registration in the Manager.
-
-See [docs/chatgpt-web.md](docs/chatgpt-web.md) for the complete registration, packaging, installation, and troubleshooting flow.
-
-## HTTPS / gRPC deployment
-
-A Caddy + Docker Compose example is included under `deploy/`. It terminates public TLS on port 443, routes MCP/HTTP traffic to the Manager HTTP listener and gRPC `AgentService.Connect` traffic to the Manager gRPC listener, and deliberately returns 404 for public `/admin/*`; the Manager admin API is bound to host loopback only.
-
-See [docs/deployment.md](docs/deployment.md).
-
-## Deployment doctor
-
-`codebridge-doctor` performs metadata-only deployment checks for HTTPS health, OAuth protected-resource discovery, the unauthenticated MCP Bearer challenge, public `/admin` blocking, and optionally private Admin/device-online state.
-
-```bash
-codebridge-doctor --url https://codebridge.example.com
-```
-
-If `CODEBRIDGE_ACCESS_TOKEN` is set, Doctor also performs an authenticated MCP handshake and `list_devices` call with the real token. With `--device-id` and `--workspace`, it can additionally cross the live Agent path with a read-only `list` call on the workspace root.
-
-See [docs/doctor.md](docs/doctor.md).
-
-## Audit logging
-
-By default, audit events are emitted as JSONL to stdout. Set:
-
-```bash
-export CODEBRIDGE_AUDIT_LOG='./data/audit.jsonl'
-```
-
-to persist them locally with mode `0600`.
-
-Audit events include request ID, OAuth subject, tool name, device ID, workspace, duration, and success/error category. They intentionally exclude source contents, result bodies, paths, search queries/patterns, tokens, enrollment codes, and credentials.
-
-See [docs/audit.md](docs/audit.md).
-
-## Integration coverage
-
-CI now exercises three real protocol layers:
-
-- Manager ↔ Client gRPC `AgentService.Connect` enrollment, one-time enrollment-code consumption, tool round-trip, disconnect cleanup, and credential reconnect;
-- official MCP Go SDK Streamable HTTP discovery and tool invocation;
-- signed JWT/JWKS OAuth authentication through `/mcp`, then `read` across Manager → gRPC Client → local workspace, including OAuth `sub` propagation into metadata-only audit records.
-
-The remaining OAuth gap is an external-provider/UI smoke test against a provider that implements the current MCP requirements, plus the interactive ChatGPT linking flow. The provider compatibility guide currently uses WorkOS AuthKit as the reference path because its documentation explicitly covers RFC 8707 Resource Indicators; Keycloak 26.7.x is not treated as fully compatible because its own MCP guide says Resource Indicators are not supported.
-
-## Production hardening roadmap
-
-1. PostgreSQL account/device registry for large multi-tenant deployment (account scoping itself is implemented on the JSON state file).
-2. Run an external-provider OAuth flow and interactive ChatGPT linking test against a current RFC 8707-compatible provider.
-3. Per-tool and per-workspace policy.
-4. Optional LSP / tree-sitter / code graph tools without arbitrary shell access.
-
-## Non-goals for v0.3
-
-- Arbitrary file writes outside the structured, opt-in `apply_patch` flow
-- Running arbitrary commands
-- Building/deploying projects
-- Persistent source-code indexing on the manager
-- Uploading repositories to a third-party relay
+See [LICENSE](LICENSE).

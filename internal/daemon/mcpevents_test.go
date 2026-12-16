@@ -316,13 +316,13 @@ func TestMCPEventsCapabilitiesDiscoveryAndEndToEndDotFlow(t *testing.T) {
 	secretA := testWebhookSecret(0x11)
 	secretB := testWebhookSecret(0x22)
 	var (
-		mu              sync.Mutex
-		verifyCalls     int
-		failNextEvent   atomic.Int32
-		returnGone      atomic.Bool
-		mismatchVerify  atomic.Bool
-		redirectVerify  atomic.Bool
-		receivedEvents  []struct {
+		mu             sync.Mutex
+		verifyCalls    int
+		failNextEvent  atomic.Int32
+		returnGone     atomic.Bool
+		mismatchVerify atomic.Bool
+		redirectVerify atomic.Bool
+		receivedEvents []struct {
 			Path      string
 			EventID   string
 			SubID     string

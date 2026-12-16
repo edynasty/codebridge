@@ -172,7 +172,7 @@ func runMessageWait(args []string) int {
 	if *afterSeq > 0 {
 		toolArgs["after_seq"] = *afterSeq
 	}
-	waitDur := time.Duration((*timeoutSec+10)*float64(time.Second))
+	waitDur := time.Duration((*timeoutSec + 10) * float64(time.Second))
 	if waitDur < 15*time.Second {
 		waitDur = 15 * time.Second
 	}
