@@ -52,6 +52,11 @@ func TestNativeBashRealHostExecutionPersistenceAndRevocation(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "runtime.db")
 	root := t.TempDir()
 	d, store := nativeShellStoreDaemon(t, dbPath, root)
+	t.Cleanup(func() {
+		if store != nil {
+			_ = store.Close()
+		}
+	})
 	if _, err := d.createNativeShellTrust(nativeShellTrustGrantInput{CallerClass: CallerRemoteAI}); err == nil || err.Error() != "full_user_shell_confirmation_required" {
 		t.Fatalf("missing full-shell confirmation accepted: %v", err)
 	}
@@ -61,15 +66,19 @@ func TestNativeBashRealHostExecutionPersistenceAndRevocation(t *testing.T) {
 	}
 	result := d.callNativeBash(context.Background(), CallerRemoteAI, nativeBashInput{Command: "uname -s; pwd", Cwd: root, Timeout: 20})
 	out := decodeNativeBashResult(t, result.StructuredContent)
-	if result.IsError || out.ExitCode != 0 || !strings.Contains(out.Output, "Darwin") || !strings.Contains(out.Output, root) {
+	if goruntime.GOOS == "windows" {
+		if result.IsError || out.ExitCode != 0 || (!strings.Contains(out.Output, "MINGW") && !strings.Contains(out.Output, "MSYS") && !strings.Contains(out.Output, "CYGWIN")) || !strings.Contains(strings.ToLower(out.Output), strings.ToLower(filepath.Base(root))) {
+			t.Fatalf("native host bash: %+v", out)
+		}
+	} else if result.IsError || out.ExitCode != 0 || !strings.Contains(out.Output, "Darwin") || !strings.Contains(out.Output, root) {
 		t.Fatalf("native host bash: %+v", out)
 	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
+	store = nil
 
 	d, store = nativeShellStoreDaemon(t, dbPath, "")
-	defer store.Close()
 	result = d.callNativeBash(context.Background(), CallerRemoteAI, nativeBashInput{Command: "printf persisted", Cwd: root, Timeout: 20})
 	out = decodeNativeBashResult(t, result.StructuredContent)
 	if result.IsError || out.Output != "persisted" {

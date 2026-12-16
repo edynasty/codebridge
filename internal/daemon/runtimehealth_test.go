@@ -56,6 +56,7 @@ func TestRuntimeHealthChannelSummaries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenRuntimeStore: %v", err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	d := testDaemon(t, func(cfg *Config) { cfg.Store = store })
 	d.guardAllowForTests = true
 
@@ -133,6 +134,7 @@ func TestRuntimeHealthRemoteMarkerAbsent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenRuntimeStore: %v", err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	d := testDaemon(t, func(cfg *Config) { cfg.Store = store })
 	d.guardAllowForTests = true
 

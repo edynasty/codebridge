@@ -40,7 +40,7 @@ func TestMCPToolAuditRecordsCallsRedactsSecretsAndServesSignedIPC(t *testing.T) 
 		Name: "bash",
 		Arguments: map[string]any{
 			"command": "echo super-secret-value",
-			"cwd":     "/tmp",
+			"cwd":     t.TempDir(),
 		},
 	})
 	if err != nil || !deniedRes.IsError {

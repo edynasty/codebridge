@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	goruntime "runtime"
 	"strings"
 	"unicode/utf8"
 
@@ -54,7 +55,19 @@ func (s *Service) version(name string) (fileVersion, error) {
 	return fileVersion{Exists: exists, Content: data, Mode: uint32(mode)}, err
 }
 func same(a, b fileVersion) bool {
-	return a.Exists == b.Exists && (!a.Exists || (a.Mode == b.Mode && digest(a.Content) == digest(b.Content)))
+	if a.Exists != b.Exists {
+		return false
+	}
+	if !a.Exists {
+		return true
+	}
+	if digest(a.Content) != digest(b.Content) {
+		return false
+	}
+	if goruntime.GOOS == "windows" {
+		return (a.Mode&0222 == 0) == (b.Mode&0222 == 0)
+	}
+	return a.Mode == b.Mode
 }
 
 func summarize(files []patchFile) []Change {

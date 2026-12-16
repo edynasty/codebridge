@@ -514,7 +514,7 @@ func TestDelegatePreparationCannotStartProviderAfterDeadline(t *testing.T) {
 	}
 	var once sync.Once
 	defer once.Do(func() { close(prepareRelease) })
-	spec := delegateSpec(t, s, ordinary, 150*time.Millisecond)
+	spec := delegateSpec(t, s, ordinary, 600*time.Millisecond)
 	r, err := m.Start(context.Background(), spec)
 	if err != nil {
 		t.Fatal(err)

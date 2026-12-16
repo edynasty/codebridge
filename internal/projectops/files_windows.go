@@ -30,12 +30,47 @@ func openDir(name string) (*os.File, error) {
 	return f, nil
 }
 
+func ensureNoSymlinkPath(r *os.Root, rel string, allowMissingLeaf bool) error {
+	parts := strings.Split(rel, "/")
+	cur := ""
+	for i, part := range parts {
+		if part == "" || part == "." {
+			continue
+		}
+		if cur == "" {
+			cur = part
+		} else {
+			cur = cur + string(filepath.Separator) + part
+		}
+		info, err := r.Lstat(cur)
+		if errors.Is(err, fs.ErrNotExist) {
+			if allowMissingLeaf && i == len(parts)-1 {
+				return nil
+			}
+			return fs.ErrNotExist
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return errors.New("projectops: symlink forbidden")
+		}
+	}
+	return nil
+}
+
 func readFile(root *os.File, rel string, limit int) ([]byte, fs.FileMode, error) {
 	r, err := os.OpenRoot(root.Name())
 	if err != nil {
 		return nil, 0, errors.New("projectops: directory unavailable")
 	}
 	defer r.Close()
+	if err := ensureNoSymlinkPath(r, rel, false); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, 0, fs.ErrNotExist
+		}
+		return nil, 0, errors.New("projectops: file unavailable or symlink forbidden")
+	}
 	relOS := filepath.FromSlash(rel)
 	f, err := r.Open(relOS)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -76,6 +111,9 @@ func replaceFile(root *os.File, rel string, data []byte, mode fs.FileMode, creat
 		if err := r.MkdirAll(filepath.FromSlash(parentSlash), 0o700); err != nil {
 			return errors.New("projectops: directory missing or symlink forbidden")
 		}
+	}
+	if err := ensureNoSymlinkPath(r, rel, true); err != nil {
+		return errors.New("projectops: directory missing or symlink forbidden")
 	}
 
 	id, err := newID()
@@ -134,6 +172,12 @@ func removeFile(root *os.File, rel string) error {
 		return errors.New("projectops: directory unavailable")
 	}
 	defer r.Close()
+	if err := ensureNoSymlinkPath(r, rel, false); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return fs.ErrNotExist
+		}
+		return errors.New("projectops: remove failed")
+	}
 	if err := r.Remove(filepath.FromSlash(rel)); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return fs.ErrNotExist
