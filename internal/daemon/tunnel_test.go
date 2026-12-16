@@ -205,7 +205,7 @@ func TestTunnelSupervisorWritesAndRotatesTunnelLog(t *testing.T) {
 		Binary:            script,
 		RestartBackoff:    5 * time.Millisecond,
 		RestartBackoffMax: 5 * time.Millisecond,
-		MaxRestarts:       1,
+		MaxRestarts:       2,
 	}
 	sup := NewTunnelSupervisor(cfg, "", testLogger())
 	sup.logMaxBytes = 120
