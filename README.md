@@ -2,114 +2,15 @@
 
 **CodeBridge V2** connects AI clients (ChatGPT via OpenAI Secure MCP Tunnel, or local MCP clients such as Claude Desktop, Cursor, Codex, and Antigravity via stdio) to your real macOS development environment — with explicit local authorization, batched low-latency code tools, async shell execution, bidirectional MCP messaging, desktop observation/control, and live session telemetry.
 
-> **V2 Native-Host Architecture (Primary):** Single per-user LaunchAgent (`codebridged`, Go) + signed macOS menu-bar host adapter (`CodeBridge.app`, Swift). No public TCP listener and no self-hosted server required.
+> **V2 Native-Host Architecture (Primary):** Single per-user LaunchAgent (`codebridged`, Go) + signed native macOS desktop app & menu-bar host adapter (`CodeBridge.app`, Swift). No public TCP listener and no self-hosted server required.
 >
 > Looking for the legacy Linux/cross-platform self-hosted Manager + Client stack? See [Legacy V1 (Self-Hosted Manager + Client)](#legacy-v1-self-hosted-manager--client) and [docs/v2/README.md](docs/v2/README.md) ([中文设计索引](docs/v2/README.zh-CN.md)).
 
 ---
 
-## Quick Install with an AI Coding Agent (AI 自主安装提示词)
+## Quick Install with an AI Coding Agent
 
 Want your own AI coding agent (Claude Code, Codex, Antigravity, Cursor, etc.) to install and configure CodeBridge on your Mac automatically? Copy the prompt below and send it directly to your AI agent.
-
-### 中文版提示词（推荐直接复制给你的 AI）
-
-````text
-请帮我在当前这台 Mac 上自主下载、编译、签名、安装、配置并验证 CodeBridge V2（仓库：https://github.com/edynasty/codebridge.git）。
-
-请严格按以下阶段执行，不要猜测或编造不存在的命令/参数，也不要绕过 macOS 代码签名、TCC 或本地授权检查。
-
-### 阶段 0：先检查环境并向我确认 2 个问题
-先只读探测本机环境：
-1. 系统与芯片：`sw_vers && uname -m`（需要 macOS 13+）
-2. 工具链：`go version`（需要 Go 1.26.9+ 且 CGO 可用）、`swift --version`、`xcode-select -p`、`git --version`、`which rg`
-3. 签名证书：`security find-identity -v -p codesigning`
-4. 是否已有 CodeBridge 源码目录或已安装 `/Applications/CodeBridge.app`、`~/Library/Application Support/CodeBridge/bin/codebridged`
-
-然后简洁汇报环境结果，并只问我以下问题（如果信息已齐就直接进入阶段 1）：
-- **仓库存放路径**（默认 `~/Projects/codebridge` 或当前目录）
-- **接入方式**：
-  - A. 仅本地 MCP 客户端（Claude Desktop / Cursor / Codex / Antigravity，走 `codebridged mcp-stdio`，无需外网或隧道）
-  - B. 远程接入 ChatGPT（走 OpenAI Secure MCP Tunnel，需要你提供本机 `tunnel-client` 路径，稍后在 App 界面填入 Tunnel ID 与 Runtime Key）
-  - C. 两者都要
-
-### 阶段 1：拉取代码与校验前置条件
-1. 若目标目录不存在则 `git clone https://github.com/edynasty/codebridge.git <DIR>`；若已存在且工作区干净，按需更新到 `main`。
-2. 若缺少 Go 1.26.9+ 或 Xcode Command Line Tools，先指导我安装（例如 Homebrew `brew install go`、`xcode-select --install`；可选 `brew install ripgrep` 加速搜索）。
-3. 运行 `bash desktop/macos/Building/check-signing-identity.sh` 检查真实签名身份（`Apple Development` 或 `Developer ID Application`）：
-   - **若检测到有效证书**：继续完整签名安装流程。
-   - **若没有有效证书**：**暂停并明确告知我**如何免费创建一个 Apple Development 证书（打开 Xcode → Settings → Accounts → 登录 Apple ID → Manage Certificates → 点击 `+` 添加 `Apple Development`），等我完成后重新检测；如果我明确只需要纯本地无 App/无 TCC 的 `codebridged` 测试模式，再说明 `--unsigned-dev` 或直接运行 `codebridged` 的限制后再执行。绝不使用 ad-hoc 签名冒充可信构建。
-
-### 阶段 2：编译、签名并安装 CodeBridge.app
-在仓库根目录执行：
-```bash
-REV="$(git rev-parse --short HEAD)"
-make build-daemon VERSION="0.1.0-${REV}"
-bash desktop/macos/Building/build-app.sh --build-number "${REV}" --daemon bin/codebridged
-```
-确认 `desktop/macos/build/CodeBridge.app` 签名校验通过后安装并启动：
-```bash
-# 如已有旧版 CodeBridge.app 运行，先温和退出 UI 进程（不要粗暴删除 runtime.db 数据）
-osascript -e 'tell application "CodeBridge" to quit' 2>/dev/null || true
-rm -rf /Applications/CodeBridge.app
-ditto desktop/macos/build/CodeBridge.app /Applications/CodeBridge.app
-open -a /Applications/CodeBridge.app
-```
-
-### 阶段 3：安装外部后台守护进程（人工确认点）
-`codebridged` 必须由已签名的 `CodeBridge.app` 安装到 app bundle 外部（`~/Library/Application Support/CodeBridge/bin/codebridged`）并注册 per-user LaunchAgent（`~/Library/LaunchAgents/com.codebridge.daemon.plist`），以保证 `computer_tcc.safe=true`。
-
-请指导我在菜单栏点击 **CodeBridge 图标 → 设置与诊断 → 后台服务：安装 / 更新…**（英文界面：**Settings & Diagnostics → Background Service: Install / Update…**），等我确认完成后，执行验证：
-```bash
-~/Library/Application\ Support/CodeBridge/bin/codebridged ctl health
-```
-必须确认返回 JSON 中 `status` 为 `"ok"` 且 `computer_tcc.safe` 为 `true`。
-
-### 阶段 4：按我选择的接入方式完成配置
-- **若选择本地 MCP（A 或 C）**：
-  - 为我的本地 MCP 客户端生成（或在我确认后写入）stdio 配置：
-    - `command`: `$HOME/Library/Application Support/CodeBridge/bin/codebridged`
-    - `args`: `["mcp-stdio"]`（如需要本地桌面控制工具，再询问我是否追加 `"-allow-computer"`）
-- **若选择远程 ChatGPT 隧道（B 或 C）**：
-  1. 确认本机 OpenAI `tunnel-client` 二进制的绝对路径（例如 `~/Library/Application Support/CodeBridge/vendor/tunnel-client/tunnel-client` 或我指定的路径），确保可执行权限。
-  2. 在 `~/Library/LaunchAgents/com.codebridge.daemon.plist` 的 `EnvironmentVariables` 中配置 `CODEBRIDGE_TUNNEL_BINARY` 为该绝对路径；如本机需要代理访问外网，按需在 `ProgramArguments` 追加 `-tunnel-extra-arg=--control-plane.http-proxy=http://127.0.0.1:<端口>`。用 `plutil -lint ~/Library/LaunchAgents/com.codebridge.daemon.plist` 校验后重载服务：
-     ```bash
-     launchctl bootout "gui/$(id -u)/com.codebridge.daemon" 2>/dev/null || true
-     launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.codebridge.daemon.plist
-     launchctl kickstart -k "gui/$(id -u)/com.codebridge.daemon"
-     ```
-     （注意：不要修改 plist 中已有的 `CODEBRIDGE_APP_TEAM_ID` 和 `CODEBRIDGE_APP_BUNDLE_ID`，也不要把 API Key 写进 plist 或聊天记录。）
-  3. **人工输入点**：请指导我打开菜单栏 **CodeBridge → 设置与诊断 → 隧道 / 连接目标…**（**Settings & Diagnostics → Tunnel / Connection Target…**），由我亲自填入自己的 Tunnel ID 和 Runtime Key 并保存（应用会以 `0600` 权限持久化，且仅热重启 `tunnel-client`）。
-  4. 等我保存后执行验证：
-     ```bash
-     ~/Library/Application\ Support/CodeBridge/bin/codebridged tunnel doctor
-     ~/Library/Application\ Support/CodeBridge/bin/codebridged ctl health
-     ```
-     确认 `tunnel.state` 为 `"running"`。
-  5. 如果我需要生成 ChatGPT / Codex V2 插件包，不要运行写死了原作者 App ID 的 `make plugin-v2`，请改用：
-     ```bash
-     go run ./tools/pluginpack \
-       --package-dir deploy/agent-plugin-v2 \
-       --mcp-url "<我的_MCP_ENDPOINT_URL>" \
-       --app-id "<我的_CHATGPT_APP_ID>" \
-       --out dist/codebridge-plugin-v2.zip
-     ```
-
-### 阶段 5：本地权限引导（严格人工授权）
-提醒并引导我按需在菜单栏 **CodeBridge** 中手动开启所需能力（绝不尝试脚本绕过授权或篡改 macOS TCC 数据库）：
-- **文件权限**：`设置与诊断 → 高级权限设置 → 文件权限…`（`Settings & Diagnostics → Advanced Permissions → Files Access…`）
-- **Shell 权限**：`Shell 权限…`（`Shell Access…`）
-- **项目目录**：`我的项目…`（`My Projects…`）
-- **桌面控制（可选）**：`桌面访问…`（`Desktop Access…`），并在 macOS 系统设置中仅向 `CodeBridge.app` 授予「屏幕录制」（只读观察）和「辅助功能 / 输入监控」（交互操作）权限。注意：不要给 `codebridged` 授予桌面/辅助功能 TCC 权限。
-- **消息通道（可选）**：菜单栏 `消息通道…`（`Messages…`）可与 ChatGPT / Dot / subagent 双向收发 `host.message` 事件。
-
-### 安全红线与收尾输出
-- 绝不向我索要或打印 API Key、Token 等敏感凭据；绝不执行 `git push`；绝不绕过签名或 TCC。
-- 完成后输出一份简洁的验收清单：已安装的 `codebridged` 与 `CodeBridge.app` 版本、`ctl health` 关键字段、本地 MCP / Tunnel 连接状态，以及剩余需要我手动点击授权的项目。
-````
-
-<details>
-<summary><strong>English Version Prompt (Click to expand & copy)</strong></summary>
 
 ````text
 Please autonomously clone, build, sign, install, configure, and verify CodeBridge V2 on this Mac from https://github.com/edynasty/codebridge.git.
@@ -141,8 +42,8 @@ Report your findings concisely and ask only what is not yet known:
 From the repo root:
 ```bash
 REV="$(git rev-parse --short HEAD)"
-make build-daemon VERSION="0.1.0-${REV}"
-bash desktop/macos/Building/build-app.sh --build-number "${REV}" --daemon bin/codebridged
+make build-daemon VERSION="0.2.0-${REV}"
+bash desktop/macos/Building/build-app.sh --version 0.2.0 --build-number "${REV}" --daemon bin/codebridged
 ```
 After strict signature verification passes:
 ```bash
@@ -155,7 +56,7 @@ open -a /Applications/CodeBridge.app
 ### Phase 3: Install External Background Service (Human Checkpoint)
 `codebridged` must be installed outside the app bundle (`~/Library/Application Support/CodeBridge/bin/codebridged`) as a per-user LaunchAgent (`~/Library/LaunchAgents/com.codebridge.daemon.plist`) so `computer_tcc.safe=true`.
 
-Instruct me to click **CodeBridge menu bar icon → Settings & Diagnostics → Background Service: Install / Update…** (zh-Hans: `设置与诊断 → 后台服务：安装 / 更新…`). Once I confirm, verify:
+Instruct me to install or update the background service in `CodeBridge.app` (**Overview → Install Background Service**, or **Connections & Tunnel → Install / Update Service**, or from the menu bar **Settings & Diagnostics → Background Service: Install / Update…**). Once I confirm, verify:
 ```bash
 ~/Library/Application\ Support/CodeBridge/bin/codebridged ctl health
 ```
@@ -166,10 +67,11 @@ Confirm `status == "ok"` and `computer_tcc.safe == true`.
   - Configure my MCP client stdio server with:
     - `command`: `$HOME/Library/Application Support/CodeBridge/bin/codebridged`
     - `args`: `["mcp-stdio"]` (ask before adding `"-allow-computer"`)
+  - Note: I can also copy the ready-to-paste JSON directly from **CodeBridge.app → Connections & Tunnel → Local MCP Stdio Bridge**.
 - **Remote ChatGPT Tunnel (B or C)**:
   1. Confirm the absolute path to the local OpenAI `tunnel-client` executable.
   2. Set `CODEBRIDGE_TUNNEL_BINARY` in `EnvironmentVariables` inside `~/Library/LaunchAgents/com.codebridge.daemon.plist` (preserving existing `CODEBRIDGE_APP_TEAM_ID` and `CODEBRIDGE_APP_BUNDLE_ID`; optionally append `-tunnel-extra-arg=--control-plane.http-proxy=http://127.0.0.1:<port>` to `ProgramArguments` if a proxy is required). Validate with `plutil -lint` and reload via `launchctl bootout` + `bootstrap` + `kickstart -k`.
-  3. **Human secret checkpoint**: Ask me to open **Settings & Diagnostics → Tunnel / Connection Target…** in `CodeBridge.app` and enter my own Tunnel ID and Runtime Key (never paste secrets in chat or store raw keys in the plist).
+  3. **Human secret checkpoint**: Ask me to open **CodeBridge.app → Connections & Tunnel** and enter my own Tunnel ID and Runtime Key (never paste secrets in chat or store raw keys in the plist).
   4. Verify with `~/Library/Application\ Support/CodeBridge/bin/codebridged tunnel doctor` and `ctl health` (`tunnel.state == "running"`).
   5. If I need a ChatGPT/Codex V2 plugin zip, do NOT run `make plugin-v2` (which checks the maintainer's app ID). Use:
      ```bash
@@ -182,17 +84,16 @@ Confirm `status == "ok"` and `computer_tcc.safe == true`.
 
 ### Phase 5: Explicit Human Permission Grants
 Guide me to grant only the capabilities I want in `CodeBridge.app`:
-- **Files Access**: `Settings & Diagnostics → Advanced Permissions → Files Access…`
-- **Shell Access**: `Shell Access…`
-- **My Projects**: `My Projects…`
-- **Desktop Access (optional)**: `Desktop Access…`, plus macOS System Settings TCC grants for `CodeBridge.app` ONLY (Screen Recording for observation; Accessibility & Input Monitoring for actions). Never grant desktop TCC to `codebridged`.
+- **Files Access**: `Permissions & Security → Files Access`
+- **Shell Access**: `Permissions & Security → Shell Access`
+- **Projects**: `Projects → +`
+- **Desktop Access (optional)**: `Permissions & Security → Desktop Access`, plus macOS System Settings TCC grants for `CodeBridge.app` ONLY (Screen Recording for observation; Accessibility & Input Monitoring for actions). Never grant desktop TCC to `codebridged`.
+- **Messages (optional)**: `Messages` pane for bidirectional `host.message` channels with ChatGPT / Dot / subagents.
 
 ### Hard Rules & Final Output
 - Never request, print, or commit secrets/API keys; never push to git; never bypass code signing or TCC.
 - Finish with a concise verification summary: installed versions, `ctl health` status, MCP/Tunnel status, and remaining manual UI grants.
 ````
-
-</details>
 
 ---
 
@@ -215,10 +116,10 @@ ChatGPT (Web / Desktop / Mobile)                 Local MCP Clients (Claude / Cur
                                              │ Signed peer-verified Host IPC (Security.framework)
                                              ▼
   ┌────────────────────────────────────────────────────────────────────────────────────────┐
-  │  CodeBridge.app  (Signed SwiftUI + AppKit menu-bar host adapter)                       │
-  │  • Native permission UIs: Files, Shell, Projects, Desktop Access, Tunnel settings      │
-  │  • Agent-style Session Logs & Token Telemetry UI (live refresh, IME-safe composer)     │
-  │  • Bidirectional Messaging Channels window (Messages / 消息通道)                        │
+  │  CodeBridge.app  (Signed native macOS SwiftUI + AppKit desktop app & menu-bar extra)   │
+  │  • Unified NavigationSplitView workspace: Overview, Activity, Messages, Projects,      │
+  │    Permissions & Security, Connections & Tunnel, and native ⌘, Settings               │
+  │  • Agent-style Session Logs & Token Telemetry UI (auto-scrolled to latest, IME-safe)   │
   │  • Computer Engine & InputArbiter (holds macOS Screen/Accessibility TCC exclusively)   │
   └────────────────────────────────────────────────────────────────────────────────────────┘
 ```
