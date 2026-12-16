@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  build-v1-cross:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -21,14 +21,14 @@ jobs:
           go-version: '1.26.x'
           cache: true
 
-      - name: Verify
+      - name: Verify Go
         run: |
           go mod download
           make fmt-check
           go test ./...
           go vet ./...
 
-      - name: Build release archives
+      - name: Build cross-platform V1 archives
         shell: bash
         run: |
           set -euo pipefail
@@ -79,17 +79,173 @@ jobs:
             fi
           done
 
+      - name: Upload V1 release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-v1
+          path: dist/*
+
+  build-macos-v2:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.x'
+          cache: true
+
+      - name: Run macOS Swift tests
+        run: swift test --package-path desktop/macos
+
+      - name: Build macOS V2 daemon (codebridged)
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME}"
+          LDFLAGS="-s -w -X main.version=${VERSION}"
+          mkdir -p bin dist work
+
+          for arch in arm64 amd64; do
+            name="codebridged_${VERSION}_darwin_${arch}"
+            dir="work/${name}"
+            mkdir -p "${dir}"
+            CGO_ENABLED=1 GOOS=darwin GOARCH="${arch}" \
+              go build -trimpath -ldflags="${LDFLAGS}" \
+              -o "${dir}/codebridged" ./cmd/codebridged
+            cp README.md LICENSE "${dir}/"
+            tar -C work -czf "dist/${name}.tar.gz" "${name}"
+          done
+
+          # Host-native binary for embedding into CodeBridge.app
+          HOST_ARCH="$(uname -m)"
+          if [[ "${HOST_ARCH}" == "arm64" ]]; then
+            cp "work/codebridged_${VERSION}_darwin_arm64/codebridged" bin/codebridged
+          else
+            cp "work/codebridged_${VERSION}_darwin_amd64/codebridged" bin/codebridged
+          fi
+          chmod +x bin/codebridged
+
+      - name: Package CodeBridge.app (Developer ID signed + notarized when configured, else unsigned-dev)
+        shell: bash
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}
+          APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+          APPLE_NOTARY_APP_PASSWORD: ${{ secrets.APPLE_NOTARY_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME}"
+          APP_VER="${VERSION#v}"
+          BUILD_NUM="${GITHUB_SHA::7}"
+          HOST_ARCH="$(uname -m)"
+          ARCH_TAG="arm64"
+          [[ "${HOST_ARCH}" == "arm64" ]] || ARCH_TAG="amd64"
+
+          if [[ -n "${MACOS_CERT_P12_BASE64}" && -n "${MACOS_CERT_PASSWORD}" && -n "${MACOS_SIGN_IDENTITY}" ]]; then
+            KEYCHAIN_PATH="${RUNNER_TEMP}/codebridge-signing.keychain-db"
+            KEYCHAIN_PASS="$(openssl rand -hex 24)"
+            CERT_PATH="${RUNNER_TEMP}/cert.p12"
+            trap 'security delete-keychain "${KEYCHAIN_PATH}" 2>/dev/null || true; rm -f "${CERT_PATH}"' EXIT
+
+            printf '%s' "${MACOS_CERT_P12_BASE64}" | base64 --decode > "${CERT_PATH}"
+            security create-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+            security set-keychain-settings -lut 21600 "${KEYCHAIN_PATH}"
+            security unlock-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+            security import "${CERT_PATH}" -P "${MACOS_CERT_PASSWORD}" -A -t cert -f pkcs12 -k "${KEYCHAIN_PATH}"
+            security list-keychains -d user -s "${KEYCHAIN_PATH}"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+
+            TEAM_ARGS=()
+            if [[ -n "${MACOS_TEAM_ID}" ]]; then
+              TEAM_ARGS+=(--team-id "${MACOS_TEAM_ID}")
+            fi
+            bash desktop/macos/Building/build-app.sh \
+              --version "${APP_VER}" \
+              --build-number "${BUILD_NUM}" \
+              --daemon bin/codebridged \
+              --sign-identity "${MACOS_SIGN_IDENTITY}" \
+              "${TEAM_ARGS[@]}"
+
+            DMG_STAGE="${RUNNER_TEMP}/dmg-stage"
+            rm -rf "${DMG_STAGE}"
+            mkdir -p "${DMG_STAGE}"
+            ditto desktop/macos/build/CodeBridge.app "${DMG_STAGE}/CodeBridge.app"
+            ln -s /Applications "${DMG_STAGE}/Applications"
+            DMG_OUT="dist/CodeBridge_${VERSION}_darwin_${ARCH_TAG}.dmg"
+            hdiutil create -volname "CodeBridge" -srcfolder "${DMG_STAGE}" -ov -format UDZO "${DMG_OUT}"
+
+            if [[ -n "${APPLE_NOTARY_APPLE_ID}" && -n "${APPLE_NOTARY_TEAM_ID}" && -n "${APPLE_NOTARY_APP_PASSWORD}" ]]; then
+              xcrun notarytool submit "${DMG_OUT}" \
+                --apple-id "${APPLE_NOTARY_APPLE_ID}" \
+                --team-id "${APPLE_NOTARY_TEAM_ID}" \
+                --password "${APPLE_NOTARY_APP_PASSWORD}" \
+                --wait
+              xcrun stapler staple "${DMG_OUT}"
+            fi
+          else
+            bash desktop/macos/Building/build-app.sh \
+              --unsigned-dev \
+              --version "${APP_VER}" \
+              --build-number "${BUILD_NUM}" \
+              --daemon bin/codebridged
+
+            ditto -c -k --sequesterRsrc --keepParent \
+              desktop/macos/build/CodeBridge.app \
+              "dist/CodeBridge_${VERSION}_darwin_${ARCH_TAG}_unsigned-dev.zip"
+          fi
+
+      - name: Package V2 plugin template
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME}"
           (
-            cd dist
-            sha256sum codebridge_* > SHA256SUMS
+            cd deploy
+            zip -q -r "../dist/codebridge-plugin-v2-source_${VERSION}.zip" agent-plugin-v2
           )
+
+      - name: Upload macOS V2 release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-macos-v2
+          path: dist/*
+
+  publish:
+    runs-on: ubuntu-latest
+    needs: [build-v1-cross, build-macos-v2]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: all-assets
+
+      - name: Assemble release directory and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-dist
+          cp all-assets/release-assets-v1/* release-dist/
+          cp all-assets/release-assets-macos-v2/* release-dist/
+          (
+            cd release-dist
+            sha256sum * > SHA256SUMS
+          )
+          ls -lh release-dist
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "${GITHUB_REF_NAME}" \
-            dist/* \
+            release-dist/* \
             --verify-tag \
             --generate-notes \
             --title "CodeBridge ${GITHUB_REF_NAME}"
