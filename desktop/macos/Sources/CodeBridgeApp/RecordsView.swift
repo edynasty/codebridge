@@ -1341,6 +1341,7 @@ private struct AgentTurnSection: View {
                 ForEach(Array(turn.calls.enumerated()), id: \.element.call_id) { idx, item in
                     AgentToolStepRow(
                         item: item,
+                        isFirstInTurn: idx == 0,
                         isLastInTurn: idx == turn.calls.count - 1,
                         isExpanded: viewModel.expandedCallIDs.contains(item.call_id),
                         detail: viewModel.detailsByID[item.call_id],
@@ -1364,6 +1365,7 @@ private struct AgentTurnSection: View {
 
 private struct AgentToolStepRow: View {
     let item: RuntimeToolCallSummary
+    let isFirstInTurn: Bool
     let isLastInTurn: Bool
     let isExpanded: Bool
     let detail: RuntimeToolCallDetail?
@@ -1383,21 +1385,11 @@ private struct AgentToolStepRow: View {
         let targetText = displayTarget(for: item)
 
         HStack(alignment: .top, spacing: 10) {
-            // Timeline node & rail
-            VStack(spacing: 0) {
-                statusGlyph(status: item.status, color: statusColor)
-                    .frame(width: 16, height: 16)
-                    .padding(.top, 7)
-
-                if !isLastInTurn || isExpanded {
-                    Rectangle()
-                        .fill(Color(nsColor: .separatorColor).opacity(0.45))
-                        .frame(width: 1)
-                        .frame(maxHeight: .infinity)
-                        .padding(.top, 2)
-                }
-            }
-            .frame(width: 16)
+            // Timeline node; hairline connectors are rendered in the background so they
+            // never expand row height inside the non-lazy transcript VStack.
+            statusGlyph(status: item.status, color: statusColor)
+                .frame(width: 16, height: 16)
+                .padding(.top, 7)
 
             // Step row + optional expanded inline transcript drawer
             VStack(alignment: .leading, spacing: 6) {
@@ -1498,6 +1490,25 @@ private struct AgentToolStepRow: View {
                 }
             }
             .padding(.bottom, isExpanded ? 4 : 3)
+        }
+        .background(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                if !isFirstInTurn {
+                    Rectangle()
+                        .fill(Color(nsColor: .separatorColor).opacity(0.45))
+                        .frame(width: 1, height: 6)
+                        .padding(.leading, 7.5)
+                }
+                if !isLastInTurn || isExpanded {
+                    Rectangle()
+                        .fill(Color(nsColor: .separatorColor).opacity(0.45))
+                        .frame(width: 1)
+                        .padding(.leading, 7.5)
+                        .padding(.top, 24)
+                        .padding(.bottom, isLastInTurn ? 14 : 0)
+                }
+            }
+            .allowsHitTesting(false)
         }
     }
 
