@@ -1175,7 +1175,11 @@ private struct AgentTranscriptPane: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 22) {
+                        VStack(alignment: .leading, spacing: 22) {
+                            Color.clear
+                                .frame(height: 1)
+                                .id("transcript-top")
+
                             if viewModel.callsHasMore && viewModel.chronologicalOrder {
                                 loadOlderButton
                             }
@@ -1197,15 +1201,42 @@ private struct AgentTranscriptPane: View {
                         .padding(.vertical, 18)
                         .frame(maxWidth: .infinity, alignment: .center)
                     }
+                    .onAppear {
+                        scrollToLatest(proxy: proxy, animated: false)
+                    }
+                    .onChange(of: viewModel.sidebarSelection) { _ in
+                        scrollToLatest(proxy: proxy, animated: false)
+                    }
+                    .onChange(of: viewModel.chronologicalOrder) { _ in
+                        scrollToLatest(proxy: proxy, animated: false)
+                    }
                     .onChange(of: viewModel.calls.first?.call_id) { _ in
-                        if viewModel.autoRefreshEnabled && viewModel.chronologicalOrder {
-                            withAnimation(.easeOut(duration: 0.2)) {
-                                proxy.scrollTo("transcript-bottom", anchor: .bottom)
-                            }
+                        if viewModel.autoRefreshEnabled {
+                            scrollToLatest(proxy: proxy, animated: true)
                         }
                     }
                 }
             }
+        }
+    }
+
+    private func scrollToLatest(proxy: ScrollViewProxy, animated: Bool) {
+        let chronological = viewModel.chronologicalOrder
+        let targetID = chronological ? "transcript-bottom" : "transcript-top"
+        let anchor: UnitPoint = chronological ? .bottom : .top
+        let jump = {
+            if animated {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    proxy.scrollTo(targetID, anchor: anchor)
+                }
+            } else {
+                proxy.scrollTo(targetID, anchor: anchor)
+            }
+        }
+        jump()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            guard viewModel.chronologicalOrder == chronological else { return }
+            jump()
         }
     }
 

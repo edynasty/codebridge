@@ -332,8 +332,17 @@ struct DotMessagesPane: View {
                             proxy.scrollTo("dot-stream-bottom", anchor: .bottom)
                         }
                     }
+                    .onChange(of: viewModel.selectedChannelFilter) { _ in
+                        proxy.scrollTo("dot-stream-bottom", anchor: .bottom)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+                            proxy.scrollTo("dot-stream-bottom", anchor: .bottom)
+                        }
+                    }
                     .onAppear {
                         proxy.scrollTo("dot-stream-bottom", anchor: .bottom)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+                            proxy.scrollTo("dot-stream-bottom", anchor: .bottom)
+                        }
                     }
                 }
             }
