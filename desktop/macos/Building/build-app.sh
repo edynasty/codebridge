@@ -157,9 +157,12 @@ if [[ -d "${RESOURCE_BUNDLE}" ]]; then
   cp -R "${RESOURCE_BUNDLE}" "${APP_BUNDLE}/Contents/Resources/"
 fi
 for LOCALIZATION in en.lproj zh-Hans.lproj; do
-  LOCALIZATION_SOURCE="${RESOURCE_BUNDLE}/Contents/Resources/${LOCALIZATION}"
-  if [[ ! -d "${LOCALIZATION_SOURCE}" ]]; then
-    echo "error: missing packaged localization ${LOCALIZATION_SOURCE}" >&2
+  if [[ -d "${RESOURCE_BUNDLE}/Contents/Resources/${LOCALIZATION}" ]]; then
+    LOCALIZATION_SOURCE="${RESOURCE_BUNDLE}/Contents/Resources/${LOCALIZATION}"
+  elif [[ -d "${RESOURCE_BUNDLE}/${LOCALIZATION}" ]]; then
+    LOCALIZATION_SOURCE="${RESOURCE_BUNDLE}/${LOCALIZATION}"
+  else
+    echo "error: missing packaged localization ${LOCALIZATION} under ${RESOURCE_BUNDLE}" >&2
     exit 2
   fi
   cp -R "${LOCALIZATION_SOURCE}" "${APP_BUNDLE}/Contents/Resources/"
@@ -230,8 +233,8 @@ for binary in "${APP_BUNDLE}/Contents/MacOS/codebridge-probe" \
               "${APP_BUNDLE}"; do
   if [[ -e "${binary}" ]]; then
     echo "-- ${binary}"
-    codesign -dv --verbose=4 "${binary}" 2>&1
-    codesign -d -r- "${binary}" 2>&1
+    codesign -dv --verbose=4 "${binary}" 2>&1 || [[ "${UNSIGNED_DEV}" -eq 1 ]]
+    codesign -d -r- "${binary}" 2>&1 || [[ "${UNSIGNED_DEV}" -eq 1 ]]
     if [[ "${UNSIGNED_DEV}" -eq 0 ]]; then
       case "${binary}" in
         */codebridge-probe) expected_id="com.codebridge.probe" ;;
