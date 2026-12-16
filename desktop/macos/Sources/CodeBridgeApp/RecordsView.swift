@@ -3,10 +3,11 @@ import SwiftUI
 
 struct RecordsRootView: View {
     @ObservedObject var viewModel: RecordsViewModel
+    var includeMessagingSection: Bool = true
 
     var body: some View {
         HSplitView {
-            RecordsSidebarView(viewModel: viewModel)
+            RecordsSidebarView(viewModel: viewModel, includeMessagingSection: includeMessagingSection)
                 .frame(minWidth: 224, idealWidth: 256, maxWidth: 320)
 
             Group {
@@ -29,6 +30,7 @@ struct RecordsRootView: View {
 
 private struct RecordsSidebarView: View {
     @ObservedObject var viewModel: RecordsViewModel
+    var includeMessagingSection: Bool = true
 
     var body: some View {
         VStack(spacing: 0) {
@@ -37,7 +39,9 @@ private struct RecordsSidebarView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    MessagingSidebarSection(viewModel: viewModel, dotViewModel: viewModel.dotViewModel)
+                    if includeMessagingSection {
+                        MessagingSidebarSection(viewModel: viewModel, dotViewModel: viewModel.dotViewModel)
+                    }
                     sessionsSection
                     historicalRunsSection
                 }
@@ -366,7 +370,7 @@ private struct SidebarRefreshButton: View {
     }
 }
 
-private struct MessagingSidebarSection: View {
+struct MessagingSidebarSection: View {
     @ObservedObject var viewModel: RecordsViewModel
     @ObservedObject var dotViewModel: DotMessagesViewModel
     @State private var showingNewChannelInput = false

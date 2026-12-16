@@ -74,5 +74,5 @@ if let identity = Bundle.main.bundleIdentifier,
 let application = NSApplication.shared
 let delegate = AppDelegate(mode: launchMode)
 application.delegate = delegate
-_ = application.setActivationPolicy(.accessory)
+_ = application.setActivationPolicy(DesktopPreferences.desiredActivationPolicy(mode: launchMode, arguments: arguments))
 application.run()

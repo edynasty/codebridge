@@ -1,0 +1,215 @@
+import AppKit
+import CodeBridgeIPC
+import SwiftUI
+
+/// Formal macOS desktop main window hosting the unified Apple HIG `NavigationSplitView` workspace.
+/// Closing the window hides it while keeping CodeBridge alive in the menu bar / Dock.
+final class DesktopMainWindowController: NSWindowController, NSWindowDelegate {
+    let viewModel: DesktopWorkspaceViewModel
+    private var settingsController: DesktopSettingsWindowController?
+    private var browseGrantsController: RuntimeBrowseGrantsController?
+    private var classicInspectorController: RuntimeInspectorController?
+
+    @MainActor
+    init(viewModel: DesktopWorkspaceViewModel) {
+        self.viewModel = viewModel
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1240, height: 800),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "CodeBridge"
+        window.titlebarAppearsTransparent = false
+        window.toolbarStyle = .unified
+        window.minSize = NSSize(width: 980, height: 640)
+        window.isReleasedWhenClosed = false
+        window.setFrameAutosaveName("CodeBridgeDesktopMainWindow")
+        window.setAccessibilityIdentifier("codebridge.desktop.mainWindow")
+        super.init(window: window)
+        window.delegate = self
+
+        viewModel.recordsViewModel.openBrowseGrantsHandler = { [weak self] in
+            self?.presentBrowseGrants()
+        }
+        viewModel.recordsViewModel.openClassicInspectorHandler = { [weak self] in
+            self?.presentClassicInspector()
+        }
+        viewModel.onOpenBrowseGrants = { [weak self] in
+            self?.presentBrowseGrants()
+        }
+        viewModel.onOpenSettings = { [weak self] in
+            self?.presentSettings()
+        }
+
+        let host = NSHostingController(rootView: DesktopWorkspaceView(viewModel: viewModel))
+        window.contentViewController = host
+        if !window.setFrameUsingName("CodeBridgeDesktopMainWindow") {
+            window.center()
+        }
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("DesktopMainWindowController requires programmatic initialization")
+    }
+
+    @MainActor
+    func present(section: DesktopSection? = nil, expandTelemetry: Bool = false) {
+        MenuBarController.installEditingMenuIfNeeded()
+        if let section {
+            viewModel.selectSection(section)
+        }
+        if expandTelemetry {
+            viewModel.selectSection(.activity)
+            viewModel.recordsViewModel.showTelemetryPanel = true
+            viewModel.recordsViewModel.sidebarSelection = .allCalls
+            viewModel.recordsViewModel.activeTab = .toolCalls
+        }
+        showWindow(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+        viewModel.windowDidAppear()
+    }
+
+    @MainActor
+    func presentSettings() {
+        if settingsController == nil {
+            settingsController = DesktopSettingsWindowController(viewModel: viewModel)
+        }
+        settingsController?.present()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        Task { @MainActor [weak self] in
+            self?.viewModel.windowDidClose()
+        }
+    }
+
+    private func presentBrowseGrants() {
+        if browseGrantsController == nil {
+            browseGrantsController = RuntimeBrowseGrantsController()
+        }
+        browseGrantsController?.present()
+    }
+
+    private func presentClassicInspector() {
+        if classicInspectorController == nil {
+            classicInspectorController = RuntimeInspectorController()
+        }
+        classicInspectorController?.present()
+    }
+}
+
+// MARK: - Native macOS Settings Window (⌘,)
+
+final class DesktopSettingsWindowController: NSWindowController {
+    @MainActor
+    init(viewModel: DesktopWorkspaceViewModel) {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 540, height: 495),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = L10n.text("desktop.settings.title", fallback: "Settings")
+        window.isReleasedWhenClosed = false
+        window.setAccessibilityIdentifier("codebridge.desktop.settingsWindow")
+        super.init(window: window)
+        let host = NSHostingController(rootView: DesktopSettingsView(viewModel: viewModel))
+        window.contentViewController = host
+        window.center()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("DesktopSettingsWindowController requires programmatic initialization")
+    }
+
+    func present() {
+        MenuBarController.installEditingMenuIfNeeded()
+        showWindow(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+    }
+}
+
+private struct DesktopSettingsView: View {
+    @ObservedObject var viewModel: DesktopWorkspaceViewModel
+    @ObservedObject var preferences: DesktopPreferences
+
+    @MainActor
+    init(viewModel: DesktopWorkspaceViewModel) {
+        self.viewModel = viewModel
+        self.preferences = viewModel.preferences
+    }
+
+    private var appVersion: String {
+        let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "-"
+        return "\(short) (\(build))"
+    }
+
+    private var signingSummary: String {
+        if let id = PeerIdentity.signingIdentity(pid: getpid()) {
+            return id.description
+        }
+        return L10n.text("desktop.settings.unsigned", fallback: "Unsigned development build")
+    }
+
+    var body: some View {
+        Form {
+            Section(L10n.text("desktop.settings.general", fallback: "General")) {
+                Toggle(
+                    L10n.text("desktop.settings.show_dock", fallback: "Show CodeBridge in Dock and App Switcher"),
+                    isOn: $preferences.showDockIcon
+                )
+                Toggle(
+                    L10n.text("desktop.settings.open_on_launch", fallback: "Open main window on launch"),
+                    isOn: $preferences.openMainWindowOnLaunch
+                )
+                Toggle(
+                    L10n.text("desktop.settings.show_onboarding", fallback: "Show setup checklist in Overview"),
+                    isOn: Binding(
+                        get: { !preferences.onboardingDismissed },
+                        set: { preferences.onboardingDismissed = !$0 }
+                    )
+                )
+            }
+
+            Section(L10n.text("desktop.settings.notifications", fallback: "Notifications")) {
+                HStack {
+                    Text(L10n.text("menu.notifications", fallback: "Approval Notifications…"))
+                    Spacer()
+                    Button(L10n.text("desktop.settings.configure_btn", fallback: "Configure…")) {
+                        viewModel.onEnableNotifications?()
+                    }
+                    .controlSize(.small)
+                }
+            }
+
+            Section(L10n.text("desktop.settings.about", fallback: "About & Diagnostics")) {
+                LabeledContent(L10n.text("desktop.settings.version", fallback: "Version")) {
+                    Text(appVersion)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+                LabeledContent(L10n.text("desktop.settings.signing", fallback: "Code Signature")) {
+                    Text(signingSummary)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.trailing)
+                        .textSelection(.enabled)
+                }
+                LabeledContent(L10n.text("desktop.settings.data_dir", fallback: "Data Directory")) {
+                    Button(L10n.text("desktop.projects.reveal", fallback: "Reveal")) {
+                        viewModel.revealInFinder(HostIPCPaths.applicationSupportDirectory)
+                    }
+                    .controlSize(.small)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 540, height: 495)
+    }
+}

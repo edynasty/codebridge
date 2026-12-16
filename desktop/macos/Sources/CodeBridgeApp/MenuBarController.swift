@@ -15,6 +15,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let mode: AppLaunchMode
     private let worker = DispatchQueue(label: "com.codebridge.app.worker", qos: .userInitiated)
     private weak var engine: ComputerEngine?
+    private weak var desktopWindow: DesktopMainWindowController?
     private var recordsWindow: RecordsWindowController?
     private var projectManager: ProjectManagementWindowController?
     private var desktopAccess: DesktopAccessWindowController?
@@ -66,17 +67,33 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
     }
 
+    func attachDesktopWindow(_ controller: DesktopMainWindowController) {
+        desktopWindow = controller
+    }
+
+    func triggerApprovalNotificationsSetup() {
+        enableApprovalNotifications()
+    }
+
     func attachDotMessageMonitor(_ monitor: DotMessageMonitor) {
         guard mode.hasRuntimeViews else { return }
         dotMessageMonitor = monitor
         monitor.onMessageReceived = { [weak self] payload in
             guard let self else { return }
-            let viewingDot = self.recordsWindow?.window?.isVisible == true
-                && self.recordsWindow?.viewModel.sidebarSelection == .dotMessages
+            let viewingDesktopMessages: Bool = MainActor.assumeIsolated {
+                self.desktopWindow?.window?.isVisible == true
+                    && self.desktopWindow?.viewModel.selectedSection == .messages
+            }
+            let viewingDot = viewingDesktopMessages
+                || (self.recordsWindow?.window?.isVisible == true
+                    && self.recordsWindow?.viewModel.sidebarSelection == .dotMessages)
             if !viewingDot {
                 self.unreadDotMessages += 1
                 self.updateDotMessagesMenuTitle()
                 self.refreshStatusItem()
+            }
+            MainActor.assumeIsolated {
+                self.desktopWindow?.viewModel.recordsViewModel.dotViewModel.handleIncomingNotification(payload)
             }
             self.recordsWindow?.viewModel.dotViewModel.handleIncomingNotification(payload)
         }
@@ -94,11 +111,24 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
     }
 
+    @objc func openMainDesktopWindow() {
+        guard mode.hasRuntimeViews else { return }
+        if let desktopWindow {
+            MainActor.assumeIsolated { desktopWindow.present(section: nil) }
+            return
+        }
+        openRuntimeInspector(expandTelemetry: false)
+    }
+
     @objc func showDotMessages() {
         guard mode.hasRuntimeViews else { return }
         unreadDotMessages = 0
         updateDotMessagesMenuTitle()
         refreshStatusItem()
+        if let desktopWindow {
+            MainActor.assumeIsolated { desktopWindow.present(section: .messages) }
+            return
+        }
         if recordsWindow == nil { recordsWindow = RecordsWindowController() }
         recordsWindow?.present(selectDotMessages: true)
     }
@@ -168,13 +198,26 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         tunnelWindow?.renderSnapshot(to: path) ?? false
     }
 
+    func showStandaloneTunnelWindowForSnapshot() {
+        if tunnelWindow == nil { tunnelWindow = TunnelWindowController() }
+        tunnelWindow?.present()
+    }
+
     @objc func showTunnelSettings() {
+        if let desktopWindow {
+            MainActor.assumeIsolated { desktopWindow.present(section: .connections) }
+            return
+        }
         if tunnelWindow == nil { tunnelWindow = TunnelWindowController() }
         tunnelWindow?.present()
     }
 
     @objc func showDesktopAccess() {
         guard mode.hasComputerHost, let engine else { return }
+        if let desktopWindow {
+            MainActor.assumeIsolated { desktopWindow.present(section: .permissions) }
+            return
+        }
         if desktopAccess == nil { desktopAccess = DesktopAccessWindowController(engine: engine) }
         desktopAccess?.present()
     }
@@ -193,12 +236,22 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     func openRuntimeInspector(expandTelemetry: Bool) {
         guard mode.hasRuntimeViews else { return }
+        if let desktopWindow {
+            MainActor.assumeIsolated {
+                desktopWindow.present(section: .activity, expandTelemetry: expandTelemetry)
+            }
+            return
+        }
         if recordsWindow == nil { recordsWindow = RecordsWindowController() }
         recordsWindow?.present(expandTelemetry: expandTelemetry)
     }
 
     @objc func showProjectManager() {
         guard mode.hasRuntimeViews else { return }
+        if let desktopWindow {
+            MainActor.assumeIsolated { desktopWindow.present(section: .projects) }
+            return
+        }
         if projectManager == nil { projectManager = ProjectManagementWindowController() }
         projectManager?.present()
     }
@@ -219,7 +272,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     func install() {
-        NSApp.setActivationPolicy(.accessory)
+        NSApp.setActivationPolicy(DesktopPreferences.desiredActivationPolicy(mode: mode))
         Self.installEditingMenuIfNeeded()
         refreshStatusItem()
         refreshApprovals()
@@ -227,9 +280,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         refreshTokenStats()
     }
 
-    /// 菜单栏型 App（`.accessory`）默认没有主菜单，导致 ⌘V / ⌘C / ⌘X / ⌘A / ⌘Z 无法经由
-    /// responder chain 到达任何窗口的输入框（含 SwiftUI TextEditor / TextField 与 AppKit NSTextField）。
-    /// 在启动与打开窗口时统一安装最小主菜单，确保所有输入界面都原生支持标准编辑快捷键。
+    /// 安装完整的 macOS 顶栏应用菜单（CodeBridge / File / Edit / View / Window），
+    /// 同时确保即使切换到菜单栏模式（`.accessory`），所有输入框仍原生支持 ⌘V / ⌘C / ⌘X / ⌘A / ⌘Z。
     static func installEditingMenuIfNeeded() {
         let app = NSApplication.shared
         if let existing = app.mainMenu, menuContainsAction(existing, action: #selector(NSText.paste(_:))) {
@@ -237,16 +289,40 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
         let mainMenu = NSMenu()
 
+        // 1. Application Menu (CodeBridge)
         let appItem = NSMenuItem()
-        let appMenu = NSMenu()
-        appMenu.addItem(withTitle: L10n.text("menu.window.close", fallback: "Close Window"),
-                        action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let appMenu = NSMenu(title: "CodeBridge")
+        appMenu.addItem(withTitle: L10n.text("menu.app.about", fallback: "About CodeBridge"),
+                        action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(NSMenuItem.separator())
+        appMenu.addItem(withTitle: L10n.text("menu.app.settings", fallback: "Settings…"),
+                        action: #selector(AppDelegate.showDesktopSettings(_:)), keyEquivalent: ",")
+        appMenu.addItem(NSMenuItem.separator())
+        appMenu.addItem(withTitle: L10n.text("menu.app.hide", fallback: "Hide CodeBridge"),
+                        action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthers = appMenu.addItem(withTitle: L10n.text("menu.app.hide_others", fallback: "Hide Others"),
+                                         action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        hideOthers.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(withTitle: L10n.text("menu.app.show_all", fallback: "Show All"),
+                        action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         appMenu.addItem(NSMenuItem.separator())
         appMenu.addItem(withTitle: L10n.text("menu.quit", fallback: "Quit CodeBridge"),
                         action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         mainMenu.addItem(appItem)
 
+        // 2. File Menu
+        let fileItem = NSMenuItem()
+        let fileMenu = NSMenu(title: L10n.text("menu.file", fallback: "File"))
+        fileMenu.addItem(withTitle: L10n.text("menu.open_main", fallback: "Open CodeBridge…"),
+                         action: #selector(AppDelegate.showMainDesktopWindow(_:)), keyEquivalent: "0")
+        fileMenu.addItem(NSMenuItem.separator())
+        fileMenu.addItem(withTitle: L10n.text("menu.window.close", fallback: "Close Window"),
+                         action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        fileItem.submenu = fileMenu
+        mainMenu.addItem(fileItem)
+
+        // 3. Edit Menu
         let editItem = NSMenuItem()
         let edit = NSMenu(title: L10n.text("menu.edit", fallback: "Edit"))
         edit.addItem(withTitle: L10n.text("menu.edit.undo", fallback: "Undo"),
@@ -269,7 +345,35 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         editItem.submenu = edit
         mainMenu.addItem(editItem)
 
+        // 4. View Menu (Cmd+1 .. Cmd+6 section navigation)
+        let viewItem = NSMenuItem()
+        let viewMenu = NSMenu(title: L10n.text("menu.view", fallback: "View"))
+        for section in DesktopSection.allCases {
+            let item = viewMenu.addItem(
+                withTitle: section.title,
+                action: #selector(AppDelegate.selectDesktopSectionFromMenu(_:)),
+                keyEquivalent: section.shortcutKey
+            )
+            item.representedObject = section.rawValue
+        }
+        viewItem.submenu = viewMenu
+        mainMenu.addItem(viewItem)
+
+        // 5. Window Menu
+        let windowItem = NSMenuItem()
+        let windowMenu = NSMenu(title: L10n.text("menu.window", fallback: "Window"))
+        windowMenu.addItem(withTitle: L10n.text("menu.window.minimize", fallback: "Minimize"),
+                           action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: L10n.text("menu.window.zoom", fallback: "Zoom"),
+                           action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        windowMenu.addItem(NSMenuItem.separator())
+        windowMenu.addItem(withTitle: L10n.text("menu.open_main", fallback: "Open CodeBridge…"),
+                           action: #selector(AppDelegate.showMainDesktopWindow(_:)), keyEquivalent: "")
+        windowItem.submenu = windowMenu
+        mainMenu.addItem(windowItem)
+
         app.mainMenu = mainMenu
+        app.windowsMenu = windowMenu
     }
 
     private static func menuContainsAction(_ menu: NSMenu, action: Selector) -> Bool {
@@ -289,6 +393,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let connection = NSMenuItem(title: L10n.text("menu.connection.connecting", fallback: "Connecting…"), action: nil, keyEquivalent: "")
         connection.identifier = NSUserInterfaceItemIdentifier("connection.status"); connection.isEnabled = false
         menu.addItem(connection); connectionItem = connection
+        if mode.hasRuntimeViews {
+            let openMain = NSMenuItem(title: L10n.text("menu.open_main", fallback: "Open CodeBridge…"), action: #selector(openMainDesktopWindow), keyEquivalent: "")
+            openMain.identifier = NSUserInterfaceItemIdentifier("desktop.openMain")
+            openMain.target = self
+            menu.addItem(openMain)
+            menu.addItem(NSMenuItem.separator())
+        }
         if mode.hasRuntimeViews {
             let statsItem = NSMenuItem()
             statsItem.identifier = NSUserInterfaceItemIdentifier("runtime.tokenStats")

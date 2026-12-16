@@ -3,6 +3,7 @@ import CodeBridgeIPC
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBarController: MenuBarController?
+    private var desktopWindowController: DesktopMainWindowController?
     private let mode: AppLaunchMode
     private let engine: ComputerEngine
     private let hostStateReporter: HostStateReporter
@@ -30,13 +31,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         UnattendedPowerManager.shared.start()
         let controller = MenuBarController(mode: mode, engine: engine)
-		controller.attachApprovalMonitor(approvalMonitor)
+        controller.attachApprovalMonitor(approvalMonitor)
+        if mode.hasComputerHost {
+            MainActor.assumeIsolated {
+                let workspaceVM = DesktopWorkspaceViewModel(engine: engine)
+                let mainWindow = DesktopMainWindowController(viewModel: workspaceVM)
+                workspaceVM.onOpenCompletionInbox = { [weak controller] in
+                    controller?.showCompletionInbox()
+                }
+                workspaceVM.onEnableNotifications = { [weak controller] in
+                    controller?.triggerApprovalNotificationsSetup()
+                }
+                desktopWindowController = mainWindow
+                controller.attachDesktopWindow(mainWindow)
+            }
+        }
         controller.install()
         menuBarController = controller
-		controller.attachCompletionMonitor(completionMonitor)
+        controller.attachCompletionMonitor(completionMonitor)
         controller.attachDotMessageMonitor(dotMessageMonitor)
-		completionMonitor.start()
-		approvalMonitor.start()
+        completionMonitor.start()
+        approvalMonitor.start()
         if mode.hasRuntimeViews {
             dotMessageMonitor.start()
         }
@@ -52,18 +67,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
            index + 1 < CommandLine.arguments.count {
             let path = CommandLine.arguments[index + 1]
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                controller.showTunnelSettings()
+                controller.showStandaloneTunnelWindowForSnapshot()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
                     let ok = controller.renderTunnelSnapshot(to: path)
                     FileHandle.standardError.write(Data("tunnel window snapshot: \(ok ? "written" : "failed") \(path)\n".utf8))
                     NSApplication.shared.terminate(nil)
                 }
             }
+            return
         }
         if CommandLine.arguments.contains("--phase0b-self-synthetic") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                 Self.runSelfSyntheticInjection()
             }
+            return
         }
         if CommandLine.arguments.contains("--phase0b-request-permission") {
             DispatchQueue.main.async {
@@ -74,12 +91,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     NSApplication.shared.terminate(nil)
                 }
             }
+            return
         }
+
+        if mode.hasComputerHost,
+           DesktopPreferences.shared.openMainWindowOnLaunch {
+            MainActor.assumeIsolated {
+                desktopWindowController?.present(section: .overview)
+            }
+        }
+    }
+
+    @MainActor
+    @objc func showMainDesktopWindow(_ sender: Any?) {
+        desktopWindowController?.present(section: nil)
+    }
+
+    @MainActor
+    @objc func showDesktopSettings(_ sender: Any?) {
+        desktopWindowController?.presentSettings()
+    }
+
+    @MainActor
+    @objc func selectDesktopSectionFromMenu(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let section = DesktopSection(rawValue: raw) else { return }
+        desktopWindowController?.present(section: section)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         UnattendedPowerManager.shared.stop()
-		approvalMonitor.stop()
+        approvalMonitor.stop()
         completionMonitor.stop()
         dotMessageMonitor.stop()
         // Close reporting first; EOF suspends the daemon's durable projection.
@@ -87,6 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hostStateReporter.stop()
         engine.handleConnectionLoss()
         engine.stopMonitor()
+        desktopWindowController?.close()
         menuBarController?.shutdown()
     }
 
@@ -131,10 +174,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        let alert = NSAlert()
-        alert.messageText = L10n.text("mode.normal.title", fallback: "CodeBridge is running in Normal host mode")
-        alert.informativeText = L10n.text("mode.normal.reopen", fallback: "Reopening does not change startup mode. Quit CodeBridge before choosing another mode.")
-        alert.runModal()
+        if mode.hasComputerHost {
+            MainActor.assumeIsolated {
+                desktopWindowController?.present(section: nil)
+            }
+            return true
+        }
         return false
     }
 
