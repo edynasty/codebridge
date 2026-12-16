@@ -218,27 +218,27 @@ jobs:
             mkdir -p "${DMG_STAGE}"
             ditto desktop/macos/build/CodeBridge.app "${DMG_STAGE}/CodeBridge.app"
             ln -s /Applications "${DMG_STAGE}/Applications"
-            cat > "${DMG_STAGE}/INSTALL-README.txt" <<'EOF'
-CodeBridge (macOS Unsigned Development Build)
-=============================================
-
-This DMG was packaged without a paid Apple Developer ID certificate.
-
-Quick local install:
-1. Drag CodeBridge.app into the Applications folder.
-2. Remove the macOS quarantine attribute in Terminal before first launch:
-     xattr -dr com.apple.quarantine /Applications/CodeBridge.app
-3. Open /Applications/CodeBridge.app.
-
-Recommended for full macOS TCC & LaunchAgent support (free Apple ID):
-Build and sign locally with a free Apple Development certificate in Xcode:
-  git clone https://github.com/edynasty/codebridge.git
-  cd codebridge
-  make build-daemon
-  bash desktop/macos/Building/build-app.sh --daemon bin/codebridged
-
-Documentation: https://github.com/edynasty/codebridge
-EOF
+            printf '%s\n' \
+              'CodeBridge (macOS Unsigned Development Build)' \
+              '=============================================' \
+              '' \
+              'This DMG was packaged without a paid Apple Developer ID certificate.' \
+              '' \
+              'Quick local install:' \
+              '1. Drag CodeBridge.app into the Applications folder.' \
+              '2. Remove the macOS quarantine attribute in Terminal before first launch:' \
+              '     xattr -dr com.apple.quarantine /Applications/CodeBridge.app' \
+              '3. Open /Applications/CodeBridge.app.' \
+              '' \
+              'Recommended for full macOS TCC & LaunchAgent support (free Apple ID):' \
+              'Build and sign locally with a free Apple Development certificate in Xcode:' \
+              '  git clone https://github.com/edynasty/codebridge.git' \
+              '  cd codebridge' \
+              '  make build-daemon' \
+              '  bash desktop/macos/Building/build-app.sh --daemon bin/codebridged' \
+              '' \
+              'Documentation: https://github.com/edynasty/codebridge' \
+              > "${DMG_STAGE}/INSTALL-README.txt"
             hdiutil create -volname "CodeBridge ${VERSION}" -srcfolder "${DMG_STAGE}" -ov -format UDZO \
               "dist/CodeBridge_${VERSION}_darwin_${ARCH_TAG}_unsigned-dev.dmg"
           fi
