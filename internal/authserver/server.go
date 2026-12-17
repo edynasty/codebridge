@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -43,6 +44,11 @@ type Config struct {
 	KeyPath string
 	// StorePath persists registered clients and refresh tokens.
 	StorePath string
+	// ScopesSupported lists OAuth scopes advertised in metadata. Defaults to
+	// ["codebridge.mcp", "codebridge.read"] when empty.
+	ScopesSupported []string
+	// BrandName is shown on the authorization login page (default "CodeBridge").
+	BrandName string
 }
 
 type Server struct {
@@ -97,6 +103,8 @@ type persisted struct {
 // New builds the server, generating and persisting the signing key on first
 // boot. Users with invalid bcrypt hashes are rejected at startup.
 func New(cfg Config) (*Server, error) {
+	cfg.Issuer = strings.TrimRight(strings.TrimSpace(cfg.Issuer), "/")
+	cfg.Resource = strings.TrimRight(strings.TrimSpace(cfg.Resource), "/")
 	if cfg.Issuer == "" || !strings.HasPrefix(cfg.Issuer, "https://") {
 		return nil, errors.New("issuer must be an https URL")
 	}
@@ -105,6 +113,10 @@ func New(cfg Config) (*Server, error) {
 	}
 	if len(cfg.Users) == 0 {
 		return nil, errors.New("CODEBRIDGE_AS_USERS is required (user:bcryptHash,...)")
+	}
+	cfg.ScopesSupported = normalizeScopes(cfg.ScopesSupported)
+	if strings.TrimSpace(cfg.BrandName) == "" {
+		cfg.BrandName = "CodeBridge"
 	}
 	s := &Server{
 		cfg:        cfg,
@@ -127,6 +139,42 @@ func New(cfg Config) (*Server, error) {
 // JWKS handler serves the same key.
 func (s *Server) Kid() string { return s.kid }
 
+// Issuer returns the normalized public issuer URL.
+func (s *Server) Issuer() string { return s.cfg.Issuer }
+
+// ScopesSupported returns a copy of the configured OAuth scopes.
+func (s *Server) ScopesSupported() []string {
+	out := make([]string, len(s.cfg.ScopesSupported))
+	copy(out, s.cfg.ScopesSupported)
+	return out
+}
+
+// Usernames returns the sorted list of configured login subjects (never hashes).
+func (s *Server) Usernames() []string {
+	out := make([]string, 0, len(s.cfg.Users))
+	for name := range s.cfg.Users {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func normalizeScopes(in []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		s = strings.TrimSpace(s)
+		if s != "" && !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	if len(out) == 0 {
+		return []string{"codebridge.mcp", "codebridge.read"}
+	}
+	return out
+}
+
 // ── HTTP handlers ─────────────────────────────────────────────────────────
 
 // Metadata serves /.well-known/oauth-authorization-server. ChatGPT reads
@@ -146,7 +194,7 @@ func (s *Server) Metadata() http.HandlerFunc {
 			"token_endpoint_auth_methods_supported":          []string{"none", "private_key_jwt"},
 			"client_id_metadata_document_supported":          true,
 			"authorization_response_iss_parameter_supported": true,
-			"scopes_supported":                               []string{"codebridge.read"},
+			"scopes_supported":                               s.ScopesSupported(),
 		})
 	}
 }

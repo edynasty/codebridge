@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"golang.org/x/crypto/bcrypt"
@@ -38,6 +39,11 @@ func (s *Server) loadKey() error {
 			return genErr
 		}
 		b = pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
+		if dir := filepath.Dir(s.cfg.KeyPath); dir != "" && dir != "." {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				return fmt.Errorf("create authserver key dir: %w", err)
+			}
+		}
 		if err := os.WriteFile(s.cfg.KeyPath, b, 0o600); err != nil {
 			return fmt.Errorf("persist authserver key: %w", err)
 		}
@@ -82,6 +88,9 @@ func (s *Server) persist() {
 	b, err := json.Marshal(p)
 	if err != nil {
 		return
+	}
+	if dir := filepath.Dir(s.cfg.StorePath); dir != "" && dir != "." {
+		_ = os.MkdirAll(dir, 0o700)
 	}
 	tmp := s.cfg.StorePath + ".tmp"
 	if os.WriteFile(tmp, b, 0o600) == nil {
@@ -132,11 +141,12 @@ func (s *Server) renderLogin(w http.ResponseWriter, q url.Values, errMsg ...stri
 			escaped.Add(k, v)
 		}
 	}
+	brand := htmlEscape(s.cfg.BrandName)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = io.WriteString(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CodeBridge 登录</title>
+<title>`+brand+` 登录</title>
 <style>
 body{margin:0;background:#f7f8f8;font-family:-apple-system,"PingFang SC",sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh}
 .card{background:#fff;border:1px solid rgba(16,18,27,.11);border-radius:12px;padding:32px;width:320px;box-shadow:0 1px 3px rgba(16,18,27,.08)}
@@ -147,7 +157,7 @@ input:focus{outline:none;border-color:#4d58c4;box-shadow:0 0 0 3px rgba(77,88,19
 button{width:100%;background:#4d58c4;color:#fff;border:none;border-radius:6px;padding:10px;font-size:13px;font-weight:600;cursor:pointer}
 .err{color:#dc2626;font-size:12px;margin:-6px 0 12px}
 </style></head><body><div class="card">
-<h1>CodeBridge 授权</h1><p>登录以允许该应用访问你的 CodeBridge</p>
+<h1>`+brand+` 授权</h1><p>登录以允许该 MCP 客户端访问你的 `+brand+`</p>
 `+(func() string {
 		if msg != "" {
 			return `<div class="err">` + msg + `</div>`
@@ -190,6 +200,9 @@ func (s *Server) issueCode(w http.ResponseWriter, r *http.Request, form url.Valu
 		return
 	}
 	scopes := strings.Fields(form.Get("scope"))
+	if len(scopes) == 0 && len(s.cfg.ScopesSupported) > 0 {
+		scopes = []string{s.cfg.ScopesSupported[0]}
+	}
 	s.mu.Lock()
 	code := randomToken(32)
 	s.codes[code] = authCode{

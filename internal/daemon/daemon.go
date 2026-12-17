@@ -15,6 +15,7 @@ import (
 
 	"github.com/edynasty/codebridge/internal/agentport"
 	"github.com/edynasty/codebridge/internal/hostipc"
+	"github.com/edynasty/codebridge/internal/mcphub"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -46,7 +47,11 @@ type Daemon struct {
 	tunnelMu       sync.RWMutex
 	tunnelSource   string
 	tunnelSwitchMu sync.Mutex
-	runCtx         context.Context
+	embeddedHub    *embeddedHubRuntime
+	// embeddedHubProviderHook lets Slice 3 wrap LocalProvider with a multi-host
+	// peer router + /hub/v1/connect WSS listener when AcceptPeers is true.
+	embeddedHubProviderHook func(cfg EmbeddedHubConfig, localHubID string, local *mcphub.LocalProvider) (mcphub.ToolProvider, func(*http.ServeMux), error)
+	runCtx                  context.Context
 
 	servers map[CallerClass]*mcp.Server
 	hostSrv *hostipc.Server
@@ -214,6 +219,7 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 	}
 	d.tunnel = NewTunnelSupervisor(cfg, token, log)
 	d.tunnelSource = tunnelSource
+	d.initEmbeddedHubConfig()
 	d.approvals = newApprovalService(approvalStore(cfg.Store), log)
 	d.approvals.notify = d.broadcastApprovalNotify
 	if !cfg.NativeFilesOnly {
@@ -362,6 +368,14 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.shutdown(context.Background())
 		return err
 	}
+	if err := d.startEmbeddedHub(); err != nil {
+		d.shutdown(context.Background())
+		return err
+	}
+	tcpListeners := 0
+	if st := d.EmbeddedHubStatus(); st.Running {
+		tcpListeners = 1
+	}
 
 	// The Run context is also what a replacement supervisor starts with; it is
 	// stored under the tunnel lock because tunnel.configure can arrive at any
@@ -379,7 +393,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		"mcp_socket", d.cfg.MCPSocket,
 		"host_socket", d.cfg.HostSocket,
 		"protocol", fmt.Sprintf("%d.%d", hostipc.ProtocolMajor, d.cfg.ProtocolMinor),
-		"tcp_listeners", 0,
+		"tcp_listeners", tcpListeners,
 		"store_wired", d.cfg.Store != nil,
 		"app_signing_configured", appRoleConfigured(d.cfg),
 		"probe_enabled", d.ProbeEnabled(),
@@ -412,6 +426,7 @@ func (d *Daemon) shutdown(parent context.Context) {
 		if sup := d.Tunnel(); sup != nil {
 			sup.Stop()
 		}
+		d.stopEmbeddedHub(ctx)
 		d.stopMCPIngress(ctx)
 		if d.cfg.Agents != nil {
 			if err := d.cfg.Agents.Close(); err != nil {

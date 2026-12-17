@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/edynasty/codebridge/internal/hostipc"
+	"github.com/edynasty/codebridge/internal/mcphub"
+	"github.com/edynasty/codebridge/internal/mcphub/compat"
 )
 
 // Version is the Phase 0 daemon version reported over both wires. It can be
@@ -61,6 +63,26 @@ const (
 	// DefaultTunnelTokenEnv is the environment variable the daemon fills with
 	// the per-launch tunnel bearer secret for its tunnel-client child.
 	DefaultTunnelTokenEnv = "CODEBRIDGE_TUNNEL_TOKEN"
+
+	// Embedded universal MCP HTTP hub environment variables.
+	EnvMCPHTTPListen         = "CODEBRIDGE_MCP_HTTP_LISTEN"
+	EnvMCPPublicURL          = "CODEBRIDGE_MCP_PUBLIC_URL"
+	EnvMCPAuthMode           = "CODEBRIDGE_MCP_AUTH_MODE"
+	EnvMCPHubAcceptPeers     = "CODEBRIDGE_MCP_HUB_ACCEPT_PEERS"
+	EnvMCPStateless          = "CODEBRIDGE_MCP_STATELESS"
+	EnvMCPBehindReverseProxy = "CODEBRIDGE_MCP_BEHIND_REVERSE_PROXY"
+	EnvMCPInsecureLAN        = "CODEBRIDGE_MCP_INSECURE_LAN"
+	EnvMCPAllowComputer      = "CODEBRIDGE_MCP_ALLOW_COMPUTER"
+	EnvMCPSchemaProfile      = "CODEBRIDGE_MCP_SCHEMA_PROFILE"
+	EnvOAuthIssuer           = "CODEBRIDGE_OAUTH_ISSUER"
+	EnvOAuthJWKSURL          = "CODEBRIDGE_OAUTH_JWKS_URL"
+	EnvOAuthResource         = "CODEBRIDGE_OAUTH_RESOURCE"
+	EnvOAuthScope            = "CODEBRIDGE_OAUTH_SCOPE"
+	EnvOAuthAccountMode      = "CODEBRIDGE_OAUTH_ACCOUNT_MODE"
+	EnvOAuthAllowedSubjects  = "CODEBRIDGE_OAUTH_ALLOWED_SUBJECTS"
+	EnvOAuthAccountMap       = "CODEBRIDGE_OAUTH_ACCOUNT_MAP"
+	EnvASUsers               = "CODEBRIDGE_AS_USERS"
+	EnvASAdminPassword       = "CODEBRIDGE_AS_ADMIN_PASSWORD"
 )
 
 // Config is the daemon configuration. Zero values are not valid; start from
@@ -83,6 +105,10 @@ type Config struct {
 
 	// Tunnel configures supervision of the [OI] tunnel-client child.
 	Tunnel TunnelConfig
+
+	// EmbeddedHub configures the optional in-process universal MCP HTTP/OAuth hub.
+	// Disabled by default (ListenAddr == "").
+	EmbeddedHub EmbeddedHubConfig
 
 	// PingCommand is the fixed, non-caller-controlled command the MCP `ping`
 	// tool executes to prove real native host execution.
@@ -302,6 +328,22 @@ func (c *Config) RegisterFlags(fs *flag.FlagSet) {
 	fs.BoolVar(&c.Phase0Debug, "phase0-debug", c.Phase0Debug, "enable fixed Phase 0 harness and native diagnostics")
 	fs.StringVar(&c.Phase0ProbePath, "phase0-probe", c.Phase0ProbePath, "absolute path to the standalone probe binary")
 	fs.StringVar(&c.Phase0HarnessPath, "phase0-harness", c.Phase0HarnessPath, "absolute path to a harness probe binary")
+	fs.StringVar(&c.EmbeddedHub.ListenAddr, "mcp-http-listen", c.EmbeddedHub.ListenAddr, "optional embedded universal MCP HTTP listen address (e.g. 127.0.0.1:8090; empty disables)")
+	fs.StringVar(&c.EmbeddedHub.PublicURL, "mcp-public-url", c.EmbeddedHub.PublicURL, "public https:// URL for embedded MCP OAuth metadata and reverse-proxy Host allowlist")
+	fs.StringVar(&c.EmbeddedHub.AuthMode, "mcp-auth-mode", c.EmbeddedHub.AuthMode, "embedded MCP HTTP auth mode: bearer|oauth|both (default bearer)")
+	fs.BoolVar(&c.EmbeddedHub.AcceptPeers, "mcp-hub-accept-peers", c.EmbeddedHub.AcceptPeers, "allow remote managed PCs to connect to this daemon's embedded MCP hub over /hub/v1/connect")
+	fs.BoolVar(&c.EmbeddedHub.Stateless, "mcp-stateless", c.EmbeddedHub.Stateless, "run embedded Streamable HTTP /mcp in stateless mode (default false: stateful sessions)")
+	fs.BoolVar(&c.EmbeddedHub.BehindReverseProxy, "mcp-behind-reverse-proxy", c.EmbeddedHub.BehindReverseProxy, "allow non-loopback HTTP listen when behind a TLS-terminating reverse proxy with https -mcp-public-url")
+	fs.BoolVar(&c.EmbeddedHub.InsecureLAN, "mcp-insecure-lan", c.EmbeddedHub.InsecureLAN, "explicit opt-in allowing non-loopback plaintext HTTP on a private LAN for development")
+	fs.BoolVar(&c.EmbeddedHub.AllowComputer, "mcp-allow-computer", c.EmbeddedHub.AllowComputer, "allow computer_* tools on embedded HTTP hub OAuth/default local tokens (still gated by local grants)")
+	fs.StringVar(&c.EmbeddedHub.SchemaProfile, "mcp-schema-profile", c.EmbeddedHub.SchemaProfile, "embedded MCP HTTP tool schema profile: universal|raw (default universal)")
+	fs.StringVar(&c.EmbeddedHub.OAuthIssuer, "mcp-oauth-issuer", c.EmbeddedHub.OAuthIssuer, "external OIDC/OAuth 2.1 issuer URL for embedded MCP HTTP hub")
+	fs.StringVar(&c.EmbeddedHub.OAuthJWKSURL, "mcp-oauth-jwks-url", c.EmbeddedHub.OAuthJWKSURL, "external OIDC/OAuth 2.1 JWKS URL for embedded MCP HTTP hub")
+	fs.StringVar(&c.EmbeddedHub.OAuthResource, "mcp-oauth-resource", c.EmbeddedHub.OAuthResource, "RFC 8707 OAuth resource/audience for embedded MCP HTTP hub")
+	fs.StringVar(&c.EmbeddedHub.OAuthScope, "mcp-oauth-scope", c.EmbeddedHub.OAuthScope, "required OAuth scope for embedded MCP HTTP hub (default codebridge.mcp)")
+	fs.StringVar(&c.EmbeddedHub.OAuthAccountMode, "mcp-oauth-account-mode", c.EmbeddedHub.OAuthAccountMode, "OAuth account mapping mode: single_user|multi_account")
+	fs.StringVar(&c.EmbeddedHub.OAuthAllowedSubjects, "mcp-oauth-allowed-subjects", c.EmbeddedHub.OAuthAllowedSubjects, "comma-separated allowed OAuth subjects")
+	fs.StringVar(&c.EmbeddedHub.OAuthAccountMap, "mcp-oauth-account-map", c.EmbeddedHub.OAuthAccountMap, "comma-separated subject=account mappings for multi_account mode")
 }
 
 // ApplyEnv overlays environment overrides onto the config.
@@ -336,6 +378,34 @@ func (c *Config) ApplyEnv() {
 	setIf(&c.BrowserMaxBuild, EnvBrowserMaxBuild)
 	setIf(&c.BrowserProtocol, EnvBrowserProtocol)
 	setIf(&c.BrowserOSCryptMode, EnvBrowserOSCryptMode)
+	setIf(&c.EmbeddedHub.ListenAddr, EnvMCPHTTPListen)
+	setIf(&c.EmbeddedHub.PublicURL, EnvMCPPublicURL)
+	setIf(&c.EmbeddedHub.AuthMode, EnvMCPAuthMode)
+	setIf(&c.EmbeddedHub.SchemaProfile, EnvMCPSchemaProfile)
+	setIf(&c.EmbeddedHub.OAuthIssuer, EnvOAuthIssuer)
+	setIf(&c.EmbeddedHub.OAuthJWKSURL, EnvOAuthJWKSURL)
+	setIf(&c.EmbeddedHub.OAuthResource, EnvOAuthResource)
+	setIf(&c.EmbeddedHub.OAuthScope, EnvOAuthScope)
+	setIf(&c.EmbeddedHub.OAuthAccountMode, EnvOAuthAccountMode)
+	setIf(&c.EmbeddedHub.OAuthAllowedSubjects, EnvOAuthAllowedSubjects)
+	setIf(&c.EmbeddedHub.OAuthAccountMap, EnvOAuthAccountMap)
+	setIf(&c.EmbeddedHub.ASUsers, EnvASUsers)
+	setIf(&c.EmbeddedHub.ASAdminPassword, EnvASAdminPassword)
+	if v := os.Getenv(EnvMCPHubAcceptPeers); v == "1" || strings.EqualFold(v, "true") {
+		c.EmbeddedHub.AcceptPeers = true
+	}
+	if v := os.Getenv(EnvMCPStateless); v == "1" || strings.EqualFold(v, "true") {
+		c.EmbeddedHub.Stateless = true
+	}
+	if v := os.Getenv(EnvMCPBehindReverseProxy); v == "1" || strings.EqualFold(v, "true") {
+		c.EmbeddedHub.BehindReverseProxy = true
+	}
+	if v := os.Getenv(EnvMCPInsecureLAN); v == "1" || strings.EqualFold(v, "true") {
+		c.EmbeddedHub.InsecureLAN = true
+	}
+	if v := os.Getenv(EnvMCPAllowComputer); v == "1" || strings.EqualFold(v, "true") {
+		c.EmbeddedHub.AllowComputer = true
+	}
 	if v := os.Getenv(EnvDisableTunnel); v == "1" || strings.EqualFold(v, "true") {
 		c.Tunnel.Enabled = false
 	}
@@ -456,6 +526,23 @@ func (c *Config) Validate() error {
 	}
 	if c.ProtocolMinor < 0 {
 		return errors.New("daemon: protocol minor must not be negative")
+	}
+	if strings.TrimSpace(c.EmbeddedHub.ListenAddr) != "" {
+		if err := mcphub.ValidateListenPolicy(
+			c.EmbeddedHub.ListenAddr,
+			c.EmbeddedHub.PublicURL,
+			c.EmbeddedHub.BehindReverseProxy,
+			c.EmbeddedHub.InsecureLAN,
+			false,
+		); err != nil {
+			return fmt.Errorf("daemon: embedded hub: %w", err)
+		}
+		if _, err := mcphub.ParseAuthMode(c.EmbeddedHub.AuthMode); err != nil {
+			return fmt.Errorf("daemon: embedded hub: %w", err)
+		}
+		if _, err := compat.ParseSchemaProfile(c.EmbeddedHub.SchemaProfile); err != nil {
+			return fmt.Errorf("daemon: embedded hub: %w", err)
+		}
 	}
 	if c.Tunnel.Enabled && strings.TrimSpace(c.Tunnel.Binary) == "" {
 		// Enabled without a binary is a documented prerequisite gap, not a

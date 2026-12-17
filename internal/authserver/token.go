@@ -4,6 +4,7 @@ import (
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -13,6 +14,69 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 )
+
+// AccessTokenInfo holds verified claims from an access token minted by Server.
+type AccessTokenInfo struct {
+	Subject    string
+	ClientID   string
+	Issuer     string
+	Audience   string
+	Scopes     []string
+	Expiration time.Time
+}
+
+// VerifyAccessToken validates an RS256 access token signed by this embedded
+// authorization server without making a loopback HTTP request to /jwks.json.
+// When expectedAudience is empty, s.cfg.Resource is required.
+func (s *Server) VerifyAccessToken(tokenString, expectedAudience string) (*AccessTokenInfo, error) {
+	if s == nil || s.keys == nil {
+		return nil, errors.New("auth server key unavailable")
+	}
+	aud := strings.TrimRight(strings.TrimSpace(expectedAudience), "/")
+	if aud == "" {
+		aud = s.cfg.Resource
+	}
+	claims := jwt.MapClaims{}
+	parser := jwt.NewParser(
+		jwt.WithValidMethods([]string{"RS256"}),
+		jwt.WithIssuer(s.cfg.Issuer),
+		jwt.WithAudience(aud),
+		jwt.WithExpirationRequired(),
+		jwt.WithLeeway(30*time.Second),
+		jwt.WithTimeFunc(s.now),
+	)
+	tok, err := parser.ParseWithClaims(strings.TrimSpace(tokenString), claims, func(t *jwt.Token) (any, error) {
+		kid, _ := t.Header["kid"].(string)
+		if kid == "" || kid != s.kid {
+			return nil, fmt.Errorf("unknown signing key %q", kid)
+		}
+		return s.keys.Public(), nil
+	})
+	if err != nil || tok == nil || !tok.Valid {
+		return nil, fmt.Errorf("invalid access token: %w", err)
+	}
+	exp, err := claims.GetExpirationTime()
+	if err != nil || exp == nil {
+		return nil, errors.New("missing token expiration")
+	}
+	sub, err := claims.GetSubject()
+	if err != nil || strings.TrimSpace(sub) == "" {
+		return nil, errors.New("missing token subject")
+	}
+	clientID, _ := claims["client_id"].(string)
+	var scopes []string
+	if rawScope, ok := claims["scope"].(string); ok {
+		scopes = strings.Fields(rawScope)
+	}
+	return &AccessTokenInfo{
+		Subject:    strings.TrimSpace(sub),
+		ClientID:   strings.TrimSpace(clientID),
+		Issuer:     s.cfg.Issuer,
+		Audience:   aud,
+		Scopes:     scopes,
+		Expiration: exp.Time,
+	}, nil
+}
 
 // Token implements the token endpoint: authorization_code (+PKCE) and
 // refresh_token grants. Access tokens are RS256 JWTs with aud = resource.

@@ -1,0 +1,681 @@
+package mcphub
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/edynasty/codebridge/internal/authserver"
+	"github.com/edynasty/codebridge/internal/mcphub/compat"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+const (
+	// DefaultSessionTimeout is the idle timeout for stateful Streamable HTTP sessions.
+	DefaultSessionTimeout = 30 * time.Minute
+	// DefaultMaxSessions caps concurrent stateful MCP sessions (Streamable HTTP + SSE).
+	DefaultMaxSessions = 256
+	// DefaultMaxRequestBodyBytes caps inbound HTTP MCP JSON-RPC request bodies (4 MiB).
+	DefaultMaxRequestBodyBytes int64 = 4 << 20
+)
+
+// ServerConfig wires the unified MCP Hub HTTP server (shared by Embedded and Split modes).
+type ServerConfig struct {
+	Version             string
+	HubID               string
+	PublicURL           string
+	AllowedHosts        []string
+	AllowedOrigins      []string
+	Authenticator       *Authenticator
+	EmbeddedAS          *authserver.Server
+	Provider            ToolProvider
+	Stateless           bool
+	SessionTimeout      time.Duration
+	MaxSessions         int
+	MaxRequestBodyBytes int64
+	ExtraRoutes         func(mux *http.ServeMux)
+	Logger              *slog.Logger
+}
+
+// Server serves Streamable HTTP (/mcp), Legacy SSE (/sse + /messages),
+// host-scoped routes (/hosts/{host_id}/mcp and /hosts/{host_id}/sse), OAuth
+// discovery/AS endpoints, and /healthz on a single HTTP handler.
+type Server struct {
+	cfg        ServerConfig
+	handler    http.Handler
+	streamable *mcp.StreamableHTTPHandler
+	sse        *mcp.SSEHandler
+	unsub      func()
+
+	mu               sync.Mutex
+	streamSessions   map[string]*trackedSession
+	sseSessionOwners map[string]sessionOwner
+	liveServers      map[*sessionMCPServer]struct{}
+	activeSSECount   int
+}
+
+type sessionOwner struct {
+	AccountID    string
+	ScopeChannel ScopeChannel
+	FixedHostID  string
+}
+
+type trackedSession struct {
+	owner      sessionOwner
+	lastActive time.Time
+	srv        *sessionMCPServer
+}
+
+type requestTarget struct {
+	Identity    AuthIdentity
+	FixedHostID string
+	CaptureSrv  func(*sessionMCPServer)
+}
+
+type requestTargetCtxKey struct{}
+
+// NewServer validates cfg and constructs the unified MCP Hub HTTP Server.
+func NewServer(cfg ServerConfig) (*Server, error) {
+	if cfg.Authenticator == nil {
+		return nil, errors.New("mcphub server: authenticator is required (unauthenticated HTTP is forbidden)")
+	}
+	if cfg.Provider == nil {
+		return nil, errors.New("mcphub server: tool provider is required")
+	}
+	if strings.TrimSpace(cfg.Version) == "" {
+		cfg.Version = "dev"
+	}
+	if cfg.SessionTimeout <= 0 {
+		cfg.SessionTimeout = DefaultSessionTimeout
+	}
+	if cfg.MaxSessions <= 0 {
+		cfg.MaxSessions = DefaultMaxSessions
+	}
+	if cfg.MaxRequestBodyBytes <= 0 {
+		cfg.MaxRequestBodyBytes = DefaultMaxRequestBodyBytes
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+
+	s := &Server{
+		cfg:              cfg,
+		streamSessions:   make(map[string]*trackedSession),
+		sseSessionOwners: make(map[string]sessionOwner),
+		liveServers:      make(map[*sessionMCPServer]struct{}),
+	}
+
+	s.streamable = mcp.NewStreamableHTTPHandler(s.serverForRequest, &mcp.StreamableHTTPOptions{
+		Stateless:                  cfg.Stateless,
+		SessionTimeout:             cfg.SessionTimeout,
+		Logger:                     cfg.Logger,
+		DisableLocalhostProtection: true, // enforced uniformly by HostAndOriginGuard (supports reverse proxy)
+		MaxRequestBodyBytes:        cfg.MaxRequestBodyBytes,
+	})
+	s.sse = mcp.NewSSEHandler(s.serverForRequest, &mcp.SSEOptions{
+		DisableLocalhostProtection: true, // enforced uniformly by HostAndOriginGuard
+		MaxRequestBodyBytes:        cfg.MaxRequestBodyBytes,
+	})
+
+	s.unsub = cfg.Provider.OnCatalogChanged(s.notifyCatalogChanged)
+	s.handler = s.buildHandler()
+	return s, nil
+}
+
+// Handler returns the root http.Handler for this hub server.
+func (s *Server) Handler() http.Handler {
+	return s.handler
+}
+
+// Close releases internal subscriptions.
+func (s *Server) Close() error {
+	if s.unsub != nil {
+		s.unsub()
+		s.unsub = nil
+	}
+	return nil
+}
+
+// ActiveSessions returns the current number of tracked stateful sessions.
+func (s *Server) ActiveSessions() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pruneExpiredLocked(time.Now())
+	return len(s.streamSessions) + s.activeSSECount
+}
+
+func (s *Server) buildHandler() http.Handler {
+	mux := http.NewServeMux()
+
+	// Health check (unauthenticated, metadata-only, zero secrets).
+	mux.HandleFunc("/healthz", s.handleHealthz)
+
+	// RFC 9728 OAuth Protected Resource Metadata.
+	prm := s.cfg.Authenticator.ProtectedResourceMetadataHandler()
+	mux.HandleFunc("/.well-known/oauth-protected-resource", prm)
+	mux.HandleFunc("/.well-known/oauth-protected-resource/", prm)
+
+	// Embedded OAuth 2.1 Authorization Server endpoints (when enabled).
+	if s.cfg.EmbeddedAS != nil {
+		mux.HandleFunc("/.well-known/oauth-authorization-server", s.cfg.EmbeddedAS.Metadata())
+		mux.HandleFunc("/authorize", s.cfg.EmbeddedAS.Authorize())
+		mux.HandleFunc("/token", s.cfg.EmbeddedAS.Token())
+		mux.HandleFunc("/register", s.cfg.EmbeddedAS.Register())
+		mux.HandleFunc("/jwks.json", s.cfg.EmbeddedAS.JWKS())
+	}
+
+	// Host & Origin guard wraps all MCP endpoints against DNS Rebinding & CSRF.
+	allowedHosts := append([]string(nil), s.cfg.AllowedHosts...)
+	if s.cfg.PublicURL != "" {
+		allowedHosts = append(allowedHosts, s.cfg.PublicURL)
+	}
+	guard := HostAndOriginGuard(allowedHosts, s.cfg.AllowedOrigins)
+
+	mux.Handle("/mcp", guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.handleStreamable(w, r, "", "/mcp")
+	})))
+	mux.Handle("/sse", guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.handleSSE(w, r, "", "/sse")
+	})))
+	mux.Handle("/messages", guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.handleSSE(w, r, "", "/sse")
+	})))
+	mux.Handle("/hosts/", guard(http.HandlerFunc(s.handleHostScoped)))
+
+	if s.cfg.ExtraRoutes != nil {
+		s.cfg.ExtraRoutes(mux)
+	}
+	return mux
+}
+
+func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":          "ok",
+		"version":         s.cfg.Version,
+		"hub_id":          s.cfg.HubID,
+		"multi_host":      s.cfg.Provider.IsMultiHost(),
+		"stateless":       s.cfg.Stateless,
+		"active_sessions": s.ActiveSessions(),
+	})
+}
+
+func (s *Server) handleHostScoped(w http.ResponseWriter, r *http.Request) {
+	// Expected paths:
+	//   /hosts/{host_id}/mcp
+	//   /hosts/{host_id}/sse
+	//   /hosts/{host_id}/messages
+	trimmed := strings.TrimPrefix(r.URL.Path, "/hosts/")
+	parts := strings.Split(trimmed, "/")
+	if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" {
+		http.NotFound(w, r)
+		return
+	}
+	hostID := strings.TrimSpace(parts[0])
+	switch parts[1] {
+	case "mcp":
+		s.handleStreamable(w, r, hostID, "/hosts/"+hostID+"/mcp")
+	case "sse", "messages":
+		s.handleSSE(w, r, hostID, "/hosts/"+hostID+"/sse")
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (s *Server) handleStreamable(w http.ResponseWriter, r *http.Request, fixedHostID, resourcePath string) {
+	id, ok := s.cfg.Authenticator.AuthenticateRequest(w, r, resourcePath)
+	if !ok {
+		return
+	}
+	if fixedHostID != "" && !id.AllowsHost(fixedHostID) {
+		http.Error(w, "forbidden host", http.StatusForbidden)
+		return
+	}
+
+	owner := sessionOwner{
+		AccountID:    id.AccountID,
+		ScopeChannel: id.ScopeChannel,
+		FixedHostID:  fixedHostID,
+	}
+
+	var createdSrv *sessionMCPServer
+	reqSessionID := strings.TrimSpace(r.Header.Get("Mcp-Session-Id"))
+
+	if !s.cfg.Stateless {
+		now := time.Now()
+		s.mu.Lock()
+		s.pruneExpiredLocked(now)
+		if reqSessionID != "" {
+			if existing, exists := s.streamSessions[reqSessionID]; exists {
+				if existing.owner != owner {
+					s.mu.Unlock()
+					http.Error(w, "forbidden session", http.StatusForbidden)
+					return
+				}
+				existing.lastActive = now
+			}
+		} else if r.Method == http.MethodPost {
+			if len(s.streamSessions)+s.activeSSECount >= s.cfg.MaxSessions {
+				s.mu.Unlock()
+				w.Header().Set("Retry-After", "5")
+				http.Error(w, "maximum concurrent MCP sessions reached", http.StatusServiceUnavailable)
+				return
+			}
+		}
+		s.mu.Unlock()
+	}
+
+	ctx := WithAuthIdentity(r.Context(), id)
+	ctx = context.WithValue(ctx, requestTargetCtxKey{}, requestTarget{
+		Identity:    id,
+		FixedHostID: fixedHostID,
+		CaptureSrv: func(ms *sessionMCPServer) {
+			createdSrv = ms
+		},
+	})
+	r = r.WithContext(ctx)
+
+	if s.cfg.Stateless {
+		s.streamable.ServeHTTP(w, r)
+		return
+	}
+
+	if r.Method == http.MethodDelete && reqSessionID != "" {
+		s.streamable.ServeHTTP(w, r)
+		s.mu.Lock()
+		if old, exists := s.streamSessions[reqSessionID]; exists {
+			delete(s.streamSessions, reqSessionID)
+			if old.srv != nil {
+				delete(s.liveServers, old.srv)
+			}
+		}
+		s.mu.Unlock()
+		return
+	}
+
+	cw := &headerCaptureWriter{ResponseWriter: w}
+	s.streamable.ServeHTTP(cw, r)
+
+	if reqSessionID == "" {
+		if newID := strings.TrimSpace(cw.Header().Get("Mcp-Session-Id")); newID != "" {
+			s.mu.Lock()
+			s.streamSessions[newID] = &trackedSession{
+				owner:      owner,
+				lastActive: time.Now(),
+				srv:        createdSrv,
+			}
+			if createdSrv != nil {
+				s.liveServers[createdSrv] = struct{}{}
+			}
+			s.mu.Unlock()
+		}
+	}
+}
+
+func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request, fixedHostID, resourcePath string) {
+	id, ok := s.cfg.Authenticator.AuthenticateRequest(w, r, resourcePath)
+	if !ok {
+		return
+	}
+	if fixedHostID != "" && !id.AllowsHost(fixedHostID) {
+		http.Error(w, "forbidden host", http.StatusForbidden)
+		return
+	}
+	owner := sessionOwner{
+		AccountID:    id.AccountID,
+		ScopeChannel: id.ScopeChannel,
+		FixedHostID:  fixedHostID,
+	}
+
+	if r.Method == http.MethodPost {
+		sid := strings.TrimSpace(r.URL.Query().Get("sessionid"))
+		if sid != "" {
+			s.mu.Lock()
+			if expected, exists := s.sseSessionOwners[sid]; exists && expected != owner {
+				s.mu.Unlock()
+				http.Error(w, "forbidden session", http.StatusForbidden)
+				return
+			}
+			s.mu.Unlock()
+		}
+		ctx := WithAuthIdentity(r.Context(), id)
+		ctx = context.WithValue(ctx, requestTargetCtxKey{}, requestTarget{
+			Identity:    id,
+			FixedHostID: fixedHostID,
+		})
+		s.sse.ServeHTTP(w, r.WithContext(ctx))
+		return
+	}
+
+	if r.Method == http.MethodGet {
+		s.mu.Lock()
+		s.pruneExpiredLocked(time.Now())
+		if len(s.streamSessions)+s.activeSSECount >= s.cfg.MaxSessions {
+			s.mu.Unlock()
+			w.Header().Set("Retry-After", "5")
+			http.Error(w, "maximum concurrent MCP sessions reached", http.StatusServiceUnavailable)
+			return
+		}
+		s.activeSSECount++
+		s.mu.Unlock()
+
+		var (
+			createdSrv *sessionMCPServer
+			capturedID string
+			idMu       sync.Mutex
+		)
+		defer func() {
+			idMu.Lock()
+			sid := capturedID
+			idMu.Unlock()
+			s.mu.Lock()
+			s.activeSSECount--
+			if sid != "" {
+				delete(s.sseSessionOwners, sid)
+			}
+			if createdSrv != nil {
+				delete(s.liveServers, createdSrv)
+			}
+			s.mu.Unlock()
+		}()
+
+		ctx := WithAuthIdentity(r.Context(), id)
+		ctx = context.WithValue(ctx, requestTargetCtxKey{}, requestTarget{
+			Identity:    id,
+			FixedHostID: fixedHostID,
+			CaptureSrv: func(ms *sessionMCPServer) {
+				createdSrv = ms
+				s.mu.Lock()
+				s.liveServers[ms] = struct{}{}
+				s.mu.Unlock()
+			},
+		})
+
+		sw := &sseEndpointCaptureWriter{
+			ResponseWriter: w,
+			onSessionID: func(sid string) {
+				idMu.Lock()
+				capturedID = sid
+				idMu.Unlock()
+				s.mu.Lock()
+				s.sseSessionOwners[sid] = owner
+				s.mu.Unlock()
+			},
+		}
+		s.sse.ServeHTTP(sw, r.WithContext(ctx))
+		return
+	}
+
+	w.Header().Set("Allow", "GET, POST")
+	http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+}
+
+func (s *Server) pruneExpiredLocked(now time.Time) {
+	cutoff := now.Add(-s.cfg.SessionTimeout)
+	for id, ts := range s.streamSessions {
+		if ts.lastActive.Before(cutoff) {
+			delete(s.streamSessions, id)
+			if ts.srv != nil {
+				delete(s.liveServers, ts.srv)
+			}
+		}
+	}
+}
+
+func (s *Server) notifyCatalogChanged() {
+	s.mu.Lock()
+	targets := make([]*sessionMCPServer, 0, len(s.liveServers))
+	for srv := range s.liveServers {
+		targets = append(targets, srv)
+	}
+	s.mu.Unlock()
+
+	for _, srv := range targets {
+		go func(ms *sessionMCPServer) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = ms.syncTools(ctx)
+		}(srv)
+	}
+}
+
+func (s *Server) serverForRequest(r *http.Request) *mcp.Server {
+	target, ok := r.Context().Value(requestTargetCtxKey{}).(requestTarget)
+	if !ok || target.Identity.AccountID == "" {
+		return nil
+	}
+	ms := newSessionMCPServer(s.cfg.Provider, s.cfg.Version, target.Identity, target.FixedHostID, s.cfg.Logger)
+	// Initial tool sync so initialize + tools/call even without prior tools/list works.
+	initCtx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	_ = ms.syncTools(initCtx)
+	cancel()
+	if target.CaptureSrv != nil {
+		target.CaptureSrv(ms)
+	}
+	return ms.server
+}
+
+// sessionMCPServer wraps one per-session *mcp.Server bound to an authenticated
+// caller identity and optional fixed host scope.
+type sessionMCPServer struct {
+	provider    ToolProvider
+	id          AuthIdentity
+	fixedHostID string
+	logger      *slog.Logger
+	server      *mcp.Server
+
+	mu         sync.Mutex
+	registered map[string]string // toolName -> schema digest
+}
+
+func newSessionMCPServer(provider ToolProvider, version string, id AuthIdentity, fixedHostID string, logger *slog.Logger) *sessionMCPServer {
+	ms := &sessionMCPServer{
+		provider:    provider,
+		id:          id,
+		fixedHostID: fixedHostID,
+		logger:      logger,
+		registered:  make(map[string]string),
+	}
+	multiHost := provider.IsMultiHost() && fixedHostID == ""
+	ms.server = mcp.NewServer(
+		&mcp.Implementation{Name: "CodeBridge", Version: version},
+		&mcp.ServerOptions{
+			Logger:       logger,
+			HasTools:     true,
+			Instructions: compat.UniversalInstructions(multiHost),
+		},
+	)
+	ms.server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method == "tools/list" {
+				if err := ms.syncTools(ctx); err != nil {
+					ms.logger.Warn("mcphub tools/list sync failed",
+						"account_id", ms.id.AccountID,
+						"fixed_host_id", ms.fixedHostID,
+						"error", err.Error(),
+					)
+					return nil, &jsonrpc.Error{
+						Code:    jsonrpc.CodeInternalError,
+						Message: "failed to list tools from upstream host",
+					}
+				}
+			}
+			return next(ctx, method, req)
+		}
+	})
+	return ms
+}
+
+func (ms *sessionMCPServer) syncTools(ctx context.Context) error {
+	tools, err := ms.provider.ListTools(ctx, ms.id, ms.fixedHostID)
+	if err != nil {
+		return err
+	}
+
+	nextDigests := make(map[string]string, len(tools))
+	toAdd := make([]*mcp.Tool, 0, len(tools))
+
+	ms.mu.Lock()
+	for _, t := range tools {
+		if t == nil || strings.TrimSpace(t.Name) == "" {
+			continue
+		}
+		dig := toolDigest(t)
+		nextDigests[t.Name] = dig
+		if prev, ok := ms.registered[t.Name]; !ok || prev != dig {
+			toAdd = append(toAdd, t)
+		}
+	}
+	var stale []string
+	for name := range ms.registered {
+		if _, ok := nextDigests[name]; !ok {
+			stale = append(stale, name)
+		}
+	}
+	ms.registered = nextDigests
+	ms.mu.Unlock()
+
+	for _, t := range toAdd {
+		ms.server.AddTool(t, ms.makeToolHandler(t.Name))
+	}
+	if len(stale) > 0 {
+		ms.server.RemoveTools(stale...)
+	}
+	return nil
+}
+
+func (ms *sessionMCPServer) makeToolHandler(toolName string) mcp.ToolHandler {
+	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		started := time.Now()
+		args, err := decodeToolArgs(req.Params.Arguments)
+		if err != nil {
+			var invalid mcp.CallToolResult
+			invalid.SetError(err)
+			return &invalid, nil
+		}
+		res, err := ms.provider.CallTool(ctx, ms.id, ms.fixedHostID, toolName, args)
+		durMS := time.Since(started).Milliseconds()
+		if err != nil {
+			// Metadata-only audit log (never log arguments, source, or secrets).
+			ms.logger.Warn("mcphub tool call failed",
+				"tool", toolName,
+				"account_id", ms.id.AccountID,
+				"scope_channel", string(ms.id.ScopeChannel),
+				"fixed_host_id", ms.fixedHostID,
+				"duration_ms", durMS,
+				"error", err.Error(),
+			)
+			var out mcp.CallToolResult
+			out.SetError(err)
+			return &out, nil
+		}
+		clean := compat.SanitizeResult(res)
+		ms.logger.Info("mcphub tool call",
+			"tool", toolName,
+			"account_id", ms.id.AccountID,
+			"scope_channel", string(ms.id.ScopeChannel),
+			"fixed_host_id", ms.fixedHostID,
+			"duration_ms", durMS,
+			"is_error", clean.IsError,
+		)
+		return clean, nil
+	}
+}
+
+func decodeToolArgs(raw json.RawMessage) (map[string]any, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return map[string]any{}, nil
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(trimmed, &obj); err != nil || obj == nil {
+		return nil, errors.New("invalid tool arguments: must be a JSON object")
+	}
+	return obj, nil
+}
+
+func toolDigest(t *mcp.Tool) string {
+	b, _ := json.Marshal(t)
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:8])
+}
+
+type headerCaptureWriter struct {
+	http.ResponseWriter
+}
+
+func (w *headerCaptureWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (w *headerCaptureWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+type sseEndpointCaptureWriter struct {
+	http.ResponseWriter
+	onSessionID func(string)
+	captured    bool
+	buf         bytes.Buffer
+}
+
+func (w *sseEndpointCaptureWriter) Write(p []byte) (int, error) {
+	if !w.captured {
+		w.buf.Write(p)
+		if idx := bytes.Index(w.buf.Bytes(), []byte("sessionid=")); idx >= 0 {
+			rest := string(w.buf.Bytes()[idx+len("sessionid="):])
+			if end := strings.IndexAny(rest, "\r\n& "); end >= 0 {
+				rest = rest[:end]
+			}
+			rest = strings.TrimSpace(rest)
+			if rest != "" {
+				w.captured = true
+				w.buf.Reset()
+				if w.onSessionID != nil {
+					w.onSessionID(rest)
+				}
+			}
+		} else if w.buf.Len() > 4096 {
+			w.captured = true
+			w.buf.Reset()
+		}
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *sseEndpointCaptureWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (w *sseEndpointCaptureWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	if h, ok := w.ResponseWriter.(http.Hijacker); ok {
+		return h.Hijack()
+	}
+	return nil, nil, errors.New("hijack not supported")
+}
+
+func (w *sseEndpointCaptureWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
