@@ -103,6 +103,20 @@ func terminateProcessGracefully(proc *os.Process) {
 	}
 }
 
+func terminateProcessGroupGracefully(proc *os.Process) {
+	if proc != nil && proc.Pid > 0 {
+		_ = syscall.Kill(-proc.Pid, syscall.SIGTERM)
+		_ = proc.Signal(syscall.SIGTERM)
+	}
+}
+
+func killProcessGroup(proc *os.Process) {
+	if proc != nil && proc.Pid > 0 {
+		_ = syscall.Kill(-proc.Pid, syscall.SIGKILL)
+		_ = proc.Kill()
+	}
+}
+
 func appRoleConfigured(cfg Config) bool {
 	return cfg.AppSigningConfigured()
 }

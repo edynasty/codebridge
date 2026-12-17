@@ -412,6 +412,107 @@ public struct HubTokenRotateResult: Codable, Equatable, Sendable {
     }
 }
 
+/// Secret-free read model for the daemon-supervised Cloudflare Tunnel (`hub.cloudflare_status`).
+public struct CloudflareTunnelStatusResult: Codable, Equatable, Sendable {
+    public var enabled: Bool
+    public var mode: String
+    public var state: String
+    public var pid: Int?
+    public var restarts: Int
+    public var binary: String?
+    public var binary_found: Bool
+    public var target_url: String?
+    public var public_url: String?
+    public var detected_url: String?
+    public var effective_url: String?
+    public var token_file: String?
+    public var has_token: Bool
+    public var last_error: String?
+    public var source: String
+
+    public init(
+        enabled: Bool = false,
+        mode: String = "quick",
+        state: String = "stopped",
+        pid: Int? = nil,
+        restarts: Int = 0,
+        binary: String? = nil,
+        binary_found: Bool = false,
+        target_url: String? = nil,
+        public_url: String? = nil,
+        detected_url: String? = nil,
+        effective_url: String? = nil,
+        token_file: String? = nil,
+        has_token: Bool = false,
+        last_error: String? = nil,
+        source: String = "none"
+    ) {
+        self.enabled = enabled
+        self.mode = mode
+        self.state = state
+        self.pid = pid
+        self.restarts = restarts
+        self.binary = binary
+        self.binary_found = binary_found
+        self.target_url = target_url
+        self.public_url = public_url
+        self.detected_url = detected_url
+        self.effective_url = effective_url
+        self.token_file = token_file
+        self.has_token = has_token
+        self.last_error = last_error
+        self.source = source
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled, mode, state, pid, restarts, binary, binary_found
+        case target_url, public_url, detected_url, effective_url
+        case token_file, has_token, last_error, source
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        self.mode = try c.decodeIfPresent(String.self, forKey: .mode) ?? "quick"
+        self.state = try c.decodeIfPresent(String.self, forKey: .state) ?? "stopped"
+        self.pid = try c.decodeIfPresent(Int.self, forKey: .pid)
+        self.restarts = try c.decodeIfPresent(Int.self, forKey: .restarts) ?? 0
+        self.binary = try c.decodeIfPresent(String.self, forKey: .binary)
+        self.binary_found = try c.decodeIfPresent(Bool.self, forKey: .binary_found) ?? false
+        self.target_url = try c.decodeIfPresent(String.self, forKey: .target_url)
+        self.public_url = try c.decodeIfPresent(String.self, forKey: .public_url)
+        self.detected_url = try c.decodeIfPresent(String.self, forKey: .detected_url)
+        self.effective_url = try c.decodeIfPresent(String.self, forKey: .effective_url)
+        self.token_file = try c.decodeIfPresent(String.self, forKey: .token_file)
+        self.has_token = try c.decodeIfPresent(Bool.self, forKey: .has_token) ?? false
+        self.last_error = try c.decodeIfPresent(String.self, forKey: .last_error)
+        self.source = try c.decodeIfPresent(String.self, forKey: .source) ?? "none"
+    }
+}
+
+/// Request payload for `hub.cloudflare_configure` (never carries raw token plaintext).
+public struct CloudflareTunnelConfigureParams: Codable, Equatable, Sendable {
+    public var enabled: Bool
+    public var mode: String
+    public var public_url: String?
+    public var token_file: String?
+    public var binary_path: String?
+
+    public init(
+        enabled: Bool,
+        mode: String = "quick",
+        publicURL: String? = nil,
+        tokenFile: String? = nil,
+        binaryPath: String? = nil
+    ) {
+        self.enabled = enabled
+        self.mode = mode
+        self.public_url = publicURL
+        self.token_file = tokenFile
+        self.binary_path = binaryPath
+    }
+}
+
 /// Configured caller principal returned by `runtime.command("principals_list")`.
 public struct PrincipalInfo: Codable, Equatable, Identifiable, Sendable {
     public var id: String { principal_id }

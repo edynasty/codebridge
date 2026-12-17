@@ -38,6 +38,8 @@ func TestHubMethodTableContract(t *testing.T) {
 		hostipc.MethodHubEmbeddedStatus,
 		hostipc.MethodHubEmbeddedConfigure,
 		hostipc.MethodHubTokenRotate,
+		hostipc.MethodHubCloudflareStatus,
+		hostipc.MethodHubCloudflareConfigure,
 	}
 	for _, name := range methods {
 		t.Run(name, func(t *testing.T) {

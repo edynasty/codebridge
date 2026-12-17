@@ -115,6 +115,8 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     typealias EmbeddedHubStatusLoader = @Sendable () -> DaemonClient.EmbeddedHubOutcome
     typealias EmbeddedHubConfigureAction = @Sendable (_ params: EmbeddedHubConfigureParams) -> DaemonClient.EmbeddedHubOutcome
     typealias HubTokenRotateAction = @Sendable (_ params: HubTokenRotateParams) -> DaemonClient.HubTokenRotateOutcome
+    typealias CloudflareTunnelStatusLoader = @Sendable () -> DaemonClient.CloudflareTunnelOutcome
+    typealias CloudflareTunnelConfigureAction = @Sendable (_ params: CloudflareTunnelConfigureParams) -> DaemonClient.CloudflareTunnelOutcome
     typealias DaemonInstallAction = @Sendable () throws -> String
     typealias DaemonUninstallAction = @Sendable () throws -> String
 
@@ -187,6 +189,22 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     @Published var copiedEmbeddedToken = false
     @Published var copiedEmbeddedHTTPConfig = false
 
+    // MARK: - Cloudflare Tunnel State
+
+    @Published var cfTunnelStatus: CloudflareTunnelStatusResult?
+    @Published var cfTunnelError: String?
+    @Published var cfTunnelLoading = false
+    @Published var cfTunnelApplying = false
+    @Published var cfEnabledInput = false
+    @Published var cfModeInput: String = "quick"
+    @Published var cfPublicURLInput: String = ""
+    @Published var cfTokenInput: String = ""
+    @Published var cfBinaryPathInput: String = ""
+    @Published var cfFormDirty = false
+    @Published var cfFeedback: String?
+    @Published var cfFeedbackIsError = false
+    @Published var copiedCFInstallCommand = false
+
     // MARK: - Universal Remote MCP Hub Link State
 
     @Published var hubLinkStatus: HubLinkStatusResult?
@@ -244,6 +262,8 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     private let loadEmbeddedHubStatus: EmbeddedHubStatusLoader
     private let configureEmbeddedHubAction: EmbeddedHubConfigureAction
     private let rotateHubTokenAction: HubTokenRotateAction
+    private let loadCloudflareTunnelStatus: CloudflareTunnelStatusLoader
+    private let configureCloudflareTunnelAction: CloudflareTunnelConfigureAction
     private let installDaemonAction: DaemonInstallAction
     private let uninstallDaemonAction: DaemonUninstallAction
 
@@ -253,6 +273,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     // Non-@Published in-flight guards prevent silent refreshes from toggling spinners or forcing redraws.
     private var overviewInFlight = false
     private var embeddedHubInFlight = false
+    private var cfTunnelInFlight = false
     private var hubLinkInFlight = false
     private var tunnelInFlight = false
     private var permissionsInFlight = false
@@ -294,6 +315,8 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         loadEmbeddedHubStatus: @escaping EmbeddedHubStatusLoader = { DaemonClient.hubEmbeddedStatus() },
         configureEmbeddedHubAction: @escaping EmbeddedHubConfigureAction = { DaemonClient.hubEmbeddedConfigure($0) },
         rotateHubTokenAction: @escaping HubTokenRotateAction = { DaemonClient.hubTokenRotate($0) },
+        loadCloudflareTunnelStatus: @escaping CloudflareTunnelStatusLoader = { DaemonClient.hubCloudflareStatus() },
+        configureCloudflareTunnelAction: @escaping CloudflareTunnelConfigureAction = { DaemonClient.hubCloudflareConfigure($0) },
         installDaemonAction: @escaping DaemonInstallAction = { try DesktopWorkspaceViewModel.defaultInstallDaemon() },
         uninstallDaemonAction: @escaping DaemonUninstallAction = { try DesktopWorkspaceViewModel.defaultUninstallDaemon() }
     ) {
@@ -376,6 +399,8 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         self.loadEmbeddedHubStatus = loadEmbeddedHubStatus
         self.configureEmbeddedHubAction = configureEmbeddedHubAction
         self.rotateHubTokenAction = rotateHubTokenAction
+        self.loadCloudflareTunnelStatus = loadCloudflareTunnelStatus
+        self.configureCloudflareTunnelAction = configureCloudflareTunnelAction
         self.installDaemonAction = installDaemonAction
         self.uninstallDaemonAction = uninstallDaemonAction
 
@@ -482,7 +507,25 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         mcpSocketPathOverride ?? (HostIPCPaths.runDirectory + "/mcp.sock")
     }
 
+    var activeCloudflarePublicURL: String? {
+        guard let cf = cfTunnelStatus,
+              cf.enabled,
+              cf.state == "running",
+              let raw = cf.effective_url?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty
+        else { return nil }
+        return raw.hasSuffix("/") ? String(raw.dropLast()) : raw
+    }
+
+    var activeCloudflareMCPURL: String? {
+        guard let base = activeCloudflarePublicURL else { return nil }
+        return "\(base)/mcp"
+    }
+
     var embeddedMCPURL: String {
+        if let cfMCP = activeCloudflareMCPURL {
+            return cfMCP
+        }
         if let pub = embeddedHubStatus?.public_url?.trimmingCharacters(in: .whitespacesAndNewlines), !pub.isEmpty {
             return pub.hasSuffix("/") ? "\(pub)mcp" : "\(pub)/mcp"
         }
@@ -598,6 +641,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         case .overview:
             refreshOverview(silent: overview.updatedAt != nil)
             refreshEmbeddedHub(silent: true)
+            refreshCloudflareTunnel(silent: true)
             refreshHubLink(silent: true)
             refreshPermissions(silent: true)
             refreshProjects(silent: true)
@@ -617,6 +661,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         case .connections:
             refreshOverview(silent: overview.updatedAt != nil)
             refreshEmbeddedHub(silent: embeddedHubStatus != nil)
+            refreshCloudflareTunnel(silent: cfTunnelStatus != nil)
             refreshHubLink(silent: hubLinkStatus != nil)
             refreshTunnel(silent: tunnelStatus != nil)
         }
@@ -725,6 +770,33 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
             self?.copiedEmbeddedHTTPConfig = false
         }
+    }
+
+    func copyBrewInstallCloudflared() {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString("brew install cloudflared", forType: .string)
+        copiedCFInstallCommand = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+            self?.copiedCFInstallCommand = false
+        }
+    }
+
+    func switchEmbeddedTokenScopeToRemote() {
+        embeddedTokenScopeInput = "remote_ai"
+    }
+
+    func chooseCloudflaredBinary() {
+        let panel = NSOpenPanel()
+        panel.title = L10n.text("desktop.cf.choose_binary.title", fallback: "Choose cloudflared executable")
+        panel.prompt = L10n.text("projects.choose", fallback: "Choose")
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        cfBinaryPathInput = url.path
+        cfFormDirty = true
     }
 
     // MARK: - Permissions
@@ -1296,6 +1368,12 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                     self.embeddedFeedbackIsError = false
                     self.refreshOverview()
                     self.refreshPermissions(silent: true)
+                    self.refreshCloudflareTunnel(silent: true)
+                    if self.cfTunnelStatus?.enabled == true {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
+                            self?.refreshCloudflareTunnel(silent: true)
+                        }
+                    }
                 } else {
                     self.embeddedFeedback = outcome.error ?? L10n.text("desktop.hub.embedded.apply_failed", fallback: "Failed to update Embedded HTTP MCP Server.")
                     self.embeddedFeedbackIsError = true
@@ -1336,6 +1414,167 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                 }
             }
         }
+    }
+
+    // MARK: - Cloudflare Tunnel (cloudflared)
+
+    func refreshCloudflareTunnel(silent: Bool = false) {
+        guard !cfTunnelInFlight else { return }
+        cfTunnelInFlight = true
+        if !silent {
+            cfTunnelLoading = true
+        }
+        let loader = loadCloudflareTunnelStatus
+        worker.async { [weak self] in
+            let outcome = loader()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.cfTunnelInFlight = false
+                if self.cfTunnelLoading {
+                    self.cfTunnelLoading = false
+                }
+                if let status = outcome.status {
+                    if self.cfTunnelStatus != status {
+                        self.cfTunnelStatus = status
+                    }
+                    if self.cfTunnelError != nil {
+                        self.cfTunnelError = nil
+                    }
+                    if !self.cfFormDirty {
+                        if self.cfEnabledInput != status.enabled {
+                            self.cfEnabledInput = status.enabled
+                        }
+                        let normalizedMode = status.mode == "named" ? "named" : "quick"
+                        if self.cfModeInput != normalizedMode {
+                            self.cfModeInput = normalizedMode
+                        }
+                        let nextPub = status.public_url ?? ""
+                        if self.cfPublicURLInput != nextPub {
+                            self.cfPublicURLInput = nextPub
+                        }
+                        let nextBin = status.binary ?? ""
+                        if self.cfBinaryPathInput != nextBin {
+                            self.cfBinaryPathInput = nextBin
+                        }
+                    }
+                } else if !silent {
+                    self.cfTunnelError = outcome.error
+                }
+            }
+        }
+    }
+
+    func applyCloudflareTunnelConfiguration(overrideEnabled: Bool? = nil) {
+        guard !cfTunnelApplying else { return }
+        let enabled = overrideEnabled ?? cfEnabledInput
+        let mode = cfModeInput == "named" ? "named" : "quick"
+        let trimmedPub = cfPublicURLInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pastedToken = cfTokenInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedBin = cfBinaryPathInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let existingTokenFile = cfTunnelStatus?.token_file ?? ""
+        let alreadyHasToken = cfTunnelStatus?.has_token == true
+
+        if !trimmedPub.isEmpty && !trimmedPub.hasPrefix("https://") {
+            cfFeedback = L10n.text("desktop.cf.error.public_url_https", fallback: "Public Hostname must start with https:// (e.g. https://mcp.example.com).")
+            cfFeedbackIsError = true
+            return
+        }
+        if enabled && mode == "named" && pastedToken.isEmpty && !alreadyHasToken {
+            let defaultExists = !existingTokenFile.isEmpty && FileManager.default.fileExists(atPath: existingTokenFile)
+            if !defaultExists {
+                cfFeedback = L10n.text("desktop.cf.error.token_required", fallback: "Paste a Cloudflare Tunnel Token from Cloudflare Zero Trust.")
+                cfFeedbackIsError = true
+                return
+            }
+        }
+
+        cfTunnelApplying = true
+        cfFeedback = nil
+        cfFeedbackIsError = false
+        let action = configureCloudflareTunnelAction
+        worker.async { [weak self] in
+            do {
+                var tokenFile: String?
+                if !pastedToken.isEmpty {
+                    tokenFile = try Self.writeCloudflareTokenFile(pastedToken)
+                } else if mode == "named" {
+                    if !existingTokenFile.isEmpty {
+                        tokenFile = existingTokenFile
+                    } else if FileManager.default.fileExists(atPath: HostIPCPaths.cloudflareTokenPath) {
+                        tokenFile = HostIPCPaths.cloudflareTokenPath
+                    }
+                }
+                let params = CloudflareTunnelConfigureParams(
+                    enabled: enabled,
+                    mode: mode,
+                    publicURL: trimmedPub.isEmpty ? nil : trimmedPub,
+                    tokenFile: tokenFile,
+                    binaryPath: trimmedBin.isEmpty ? nil : trimmedBin
+                )
+                let outcome = action(params)
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.cfTunnelApplying = false
+                    if let status = outcome.status {
+                        self.cfTunnelStatus = status
+                        self.cfTunnelError = nil
+                        self.cfTokenInput = ""
+                        self.cfEnabledInput = status.enabled
+                        self.cfFormDirty = false
+                        if !status.enabled {
+                            self.cfFeedback = L10n.text("desktop.cf.applied_stopped", fallback: "Cloudflare Tunnel stopped.")
+                        } else if status.state == "waiting_for_hub" {
+                            self.cfFeedback = L10n.text(
+                                "desktop.cf.applied_waiting_hub",
+                                fallback: "Cloudflare Tunnel enabled — turn on Embedded HTTP MCP Server above to start exposing it."
+                            )
+                        } else if status.state == "running", let url = status.effective_url, !url.isEmpty {
+                            self.cfFeedback = L10n.format(
+                                "desktop.cf.applied_running",
+                                fallback: "Cloudflare Tunnel is live at %@.",
+                                url
+                            )
+                        } else if status.mode == "quick" {
+                            self.cfFeedback = L10n.text(
+                                "desktop.cf.applied_starting_quick",
+                                fallback: "Cloudflare Quick Tunnel is starting — detecting trycloudflare.com URL…"
+                            )
+                        } else {
+                            self.cfFeedback = L10n.text(
+                                "desktop.cf.applied_starting_named",
+                                fallback: "Cloudflare Named Tunnel is starting…"
+                            )
+                        }
+                        self.cfFeedbackIsError = false
+                        if status.enabled && (status.state == "starting" || status.state == "restarting") {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                                self?.refreshCloudflareTunnel(silent: true)
+                            }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) { [weak self] in
+                                self?.refreshCloudflareTunnel(silent: true)
+                            }
+                        }
+                    } else {
+                        self.cfFeedback = outcome.error ?? L10n.text("desktop.cf.apply_failed", fallback: "Failed to update Cloudflare Tunnel.")
+                        self.cfFeedbackIsError = true
+                        self.refreshCloudflareTunnel(silent: true)
+                    }
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.cfTunnelApplying = false
+                    self.cfFeedback = error.localizedDescription
+                    self.cfFeedbackIsError = true
+                }
+            }
+        }
+    }
+
+    func stopCloudflareTunnel() {
+        cfEnabledInput = false
+        cfFormDirty = true
+        applyCloudflareTunnelConfiguration(overrideEnabled: false)
     }
 
     func refreshHubLink(silent: Bool = false) {
@@ -1669,6 +1908,46 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         let staged = directory.appendingPathComponent(".tunnel-api-key.\(UUID().uuidString)")
         guard fm.createFile(atPath: staged.path, contents: Data((key + "\n").utf8), attributes: [.posixPermissions: 0o600]) else {
             throw NSError(domain: "CodeBridgeTunnel", code: 2, userInfo: [NSLocalizedDescriptionKey: "Failed to stage API key file"])
+        }
+        do {
+            if fm.fileExists(atPath: target.path) {
+                try fm.removeItem(at: target)
+            }
+            try fm.moveItem(at: staged, to: target)
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
+        } catch {
+            try? fm.removeItem(at: staged)
+            throw error
+        }
+        return target.path
+    }
+
+    /// Writes the Cloudflare Named Tunnel token strictly to a 0600 file in a 0700 private directory.
+    /// The token plaintext never crosses Host IPC; only the file path is sent to codebridged.
+    nonisolated static func writeCloudflareTokenFile(
+        _ token: String,
+        targetPath: String = HostIPCPaths.cloudflareTokenPath
+    ) throws -> String {
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw NSError(
+                domain: "CodeBridgeCloudflare",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: L10n.text("desktop.cf.error.token_required", fallback: "Paste a Cloudflare Tunnel Token from Cloudflare Zero Trust.")]
+            )
+        }
+        let fm = FileManager.default
+        let target = URL(fileURLWithPath: targetPath)
+        let directory = target.deletingLastPathComponent()
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        let staged = directory.appendingPathComponent(".cf-tunnel-token.\(UUID().uuidString)")
+        guard fm.createFile(atPath: staged.path, contents: Data((trimmed + "\n").utf8), attributes: [.posixPermissions: 0o600]) else {
+            throw NSError(
+                domain: "CodeBridgeCloudflare",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: L10n.text("desktop.cf.error.token_write", fallback: "Failed to stage Cloudflare tunnel token file.")]
+            )
         }
         do {
             if fm.fileExists(atPath: target.path) {

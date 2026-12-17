@@ -787,7 +787,8 @@ struct DesktopConnectionsPane: View {
     }
 
     private var shouldPollEmbeddedClients: Bool {
-        viewModel.selectedConnectionsTab == .embeddedHTTP && (viewModel.embeddedHubStatus?.running == true)
+        viewModel.selectedConnectionsTab == .embeddedHTTP
+            && (viewModel.embeddedHubStatus?.running == true || viewModel.cfTunnelStatus?.enabled == true)
     }
 
     var body: some View {
@@ -839,6 +840,7 @@ struct DesktopConnectionsPane: View {
                 if Task.isCancelled { break }
                 await MainActor.run {
                     viewModel.refreshEmbeddedHub(silent: true)
+                    viewModel.refreshCloudflareTunnel(silent: true)
                 }
             }
         }
@@ -1050,7 +1052,10 @@ struct DesktopConnectionsPane: View {
             }
         }
 
-        // Card 3: Client Setup & Bearer Token
+        // Card 3: Cloudflare Tunnel (Public HTTPS)
+        cloudflareTunnelCard
+
+        // Card 4: Client Setup & Bearer Token
         CBCard(
             title: L10n.text("desktop.connections.client_setup_title", fallback: "Bearer Token & Client Config"),
             icon: "key.horizontal",
@@ -1527,6 +1532,406 @@ struct DesktopConnectionsPane: View {
             return L10n.text("desktop.hub.state.stopped", fallback: "Stopped")
         default:
             return state
+        }
+    }
+
+    @ViewBuilder
+    private var cloudflareTunnelCard: some View {
+        let cfStatus = viewModel.cfTunnelStatus
+        let cfState = cfStatus?.state ?? "stopped"
+        let cfEnabled = cfStatus?.enabled ?? false
+
+        CBCard(
+            title: L10n.text("desktop.cf.heading", fallback: "Cloudflare Tunnel (Public HTTPS)"),
+            subtitle: L10n.text(
+                "desktop.cf.subtitle",
+                fallback: "Expose the local HTTP MCP server over HTTPS via cloudflared without a public IP or port forwarding."
+            ),
+            icon: "cloud.bolt.fill",
+            iconTint: CBColor.teal
+        ) {
+            HStack(spacing: 8) {
+                CBStatusBadge(
+                    text: localizedCloudflareState(cfState),
+                    tint: cloudflareStateTint(cfState)
+                )
+                Button {
+                    viewModel.refreshCloudflareTunnel(silent: false)
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11.5))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(viewModel.cfTunnelLoading || viewModel.cfTunnelApplying)
+                .help(L10n.text("common.refresh", fallback: "Refresh"))
+            }
+        } content: {
+            VStack(alignment: .leading, spacing: 12) {
+                if let err = viewModel.cfTunnelError {
+                    InlineStatusBanner(text: err, isError: true) {
+                        viewModel.cfTunnelError = nil
+                    }
+                }
+                if let fb = viewModel.cfFeedback {
+                    InlineStatusBanner(text: fb, isError: viewModel.cfFeedbackIsError) {
+                        viewModel.cfFeedback = nil
+                    }
+                }
+                if let lastErr = cfStatus?.last_error, !lastErr.isEmpty, lastErr != viewModel.cfFeedback {
+                    CBBanner(message: lastErr, tint: CBColor.warning, icon: "exclamationmark.triangle.fill")
+                }
+
+                // Missing cloudflared binary guidance
+                if let cfStatus, !cfStatus.binary_found {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "arrow.down.circle.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(CBColor.warning)
+                            Text(L10n.text(
+                                "desktop.cf.missing_binary_title",
+                                fallback: "cloudflared is not installed yet"
+                            ))
+                            .font(.system(size: 12, weight: .semibold))
+                            Spacer()
+                        }
+                        Text(L10n.text(
+                            "desktop.cf.missing_binary_hint",
+                            fallback: "Install cloudflared via Homebrew (or choose an existing binary below), then click Re-check."
+                        ))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                        HStack(spacing: 8) {
+                            Text(verbatim: "brew install cloudflared")
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .textSelection(.enabled)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(CBColor.surfaceCode)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .strokeBorder(CBColor.hairline, lineWidth: 0.75)
+                                )
+
+                            Button {
+                                viewModel.copyBrewInstallCloudflared()
+                            } label: {
+                                Label(
+                                    viewModel.copiedCFInstallCommand
+                                        ? L10n.text("desktop.copied", fallback: "Copied")
+                                        : L10n.text("common.copy", fallback: "Copy"),
+                                    systemImage: viewModel.copiedCFInstallCommand ? "checkmark" : "doc.on.doc"
+                                )
+                                .font(.system(size: 11))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+
+                            Button(L10n.text("desktop.cf.choose_binary", fallback: "Choose Binary…")) {
+                                viewModel.chooseCloudflaredBinary()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+
+                            Button(L10n.text("desktop.cf.recheck", fallback: "Re-check")) {
+                                viewModel.refreshCloudflareTunnel(silent: false)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(viewModel.cfTunnelLoading)
+
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    .padding(11)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(CBColor.warning.opacity(0.08))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(CBColor.warning.opacity(0.24), lineWidth: 0.75)
+                    )
+                }
+
+                // Waiting for Embedded HTTP MCP Server
+                if cfEnabled && cfState == "waiting_for_hub" {
+                    CBBanner(
+                        message: L10n.text(
+                            "desktop.cf.waiting_hub_banner",
+                            fallback: "Cloudflare Tunnel is standing by. Enable Embedded HTTP MCP Server above so cloudflared has a local target to forward."
+                        ),
+                        tint: CBColor.info,
+                        icon: "info.circle.fill"
+                    )
+                }
+
+                // Live public HTTPS endpoint box
+                if let pubURL = viewModel.activeCloudflarePublicURL,
+                   let mcpURL = viewModel.activeCloudflareMCPURL {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            CBCopyableChip(L10n.text("desktop.cf.https_chip", fallback: "HTTPS"), value: pubURL, maxWidth: 320)
+                            CBCopyableChip(L10n.text("desktop.hub.embedded.mcp_endpoint", fallback: "MCP"), value: mcpURL, maxWidth: 340)
+                            Spacer(minLength: 0)
+                        }
+
+                        if let cfStatus {
+                            HStack(spacing: 10) {
+                                if let pid = cfStatus.pid, pid > 0 {
+                                    Text(verbatim: "PID \(pid)")
+                                }
+                                if let target = cfStatus.target_url, !target.isEmpty {
+                                    Text(verbatim: "→ \(target)")
+                                }
+                                if cfStatus.restarts > 0 {
+                                    Text(verbatim: "restarts: \(cfStatus.restarts)")
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(11)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(CBColor.positive.opacity(0.08))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(CBColor.positive.opacity(0.24), lineWidth: 0.75)
+                    )
+                } else if cfEnabled && cfState == "running" {
+                    // Named tunnel connected without an optional public_url entered yet
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(CBColor.positive)
+                        Text(L10n.text(
+                            "desktop.cf.named_running_no_url",
+                            fallback: "Named Tunnel is running. Optionally fill in Public Hostname below so CodeBridge auto-fills the MCP JSON URL."
+                        ))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(CBColor.positive.opacity(0.08))
+                    )
+                }
+
+                // Important remote_ai Bearer token reminder when Cloudflare Tunnel is enabled
+                if cfEnabled && viewModel.embeddedTokenScopeInput != "remote_ai" {
+                    HStack(spacing: 10) {
+                        Image(systemName: "shield.lefthalf.filled")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(CBColor.warning)
+                        Text(L10n.text(
+                            "desktop.cf.remote_scope_note",
+                            fallback: "Requests arriving via Cloudflare carry proxy headers, so local_mcp tokens are blocked. Generate a Remote / Multi-PC (remote_ai) Bearer token below for Muse / Gemini."
+                        ))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        Button(L10n.text("desktop.cf.switch_remote_scope", fallback: "Select remote_ai")) {
+                            viewModel.switchEmbeddedTokenScopeToRemote()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                    .padding(10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(CBColor.warning.opacity(0.08))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(CBColor.warning.opacity(0.24), lineWidth: 0.75)
+                    )
+                }
+
+                // Configuration form
+                VStack(spacing: 0) {
+                    CBFormRow(L10n.text("desktop.cf.enable", fallback: "Enable Cloudflare Tunnel")) {
+                        Toggle("", isOn: Binding(
+                            get: { viewModel.cfEnabledInput },
+                            set: {
+                                viewModel.cfEnabledInput = $0
+                                viewModel.cfFormDirty = true
+                            }
+                        ))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                    }
+
+                    CBFormRow(
+                        L10n.text("desktop.cf.mode", fallback: "Tunnel Mode"),
+                        subtitle: viewModel.cfModeInput == "named"
+                            ? L10n.text(
+                                "desktop.cf.mode_named_hint",
+                                fallback: "Fixed custom domain via Cloudflare Zero Trust Tunnel Token (stored locally in a 0600 file, injected via TUNNEL_TOKEN env only)."
+                            )
+                            : L10n.text(
+                                "desktop.cf.mode_quick_hint",
+                                fallback: "No Cloudflare account required. Generates a temporary https://*.trycloudflare.com URL automatically on start."
+                            )
+                    ) {
+                        Picker("", selection: Binding(
+                            get: { viewModel.cfModeInput },
+                            set: {
+                                viewModel.cfModeInput = $0
+                                viewModel.cfFormDirty = true
+                            }
+                        )) {
+                            Text(L10n.text("desktop.cf.mode.quick", fallback: "Quick Tunnel"))
+                                .tag("quick")
+                            Text(L10n.text("desktop.cf.mode.named", fallback: "Named Tunnel"))
+                                .tag("named")
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .frame(width: 240)
+                    }
+
+                    if viewModel.cfModeInput == "named" {
+                        CBFormRow(
+                            L10n.text("desktop.cf.token", fallback: "Tunnel Token"),
+                            subtitle: (cfStatus?.has_token == true)
+                                ? L10n.text("desktop.cf.token_saved_hint", fallback: "A token is saved in the 0600 private file. Leave blank to keep it, or paste a new one to replace.")
+                                : L10n.text("desktop.cf.token_empty_hint", fallback: "Copy the token from Cloudflare Zero Trust → Networks → Tunnels.")
+                        ) {
+                            SecureField(
+                                text: $viewModel.cfTokenInput,
+                                prompt: Text(
+                                    (cfStatus?.has_token == true)
+                                        ? L10n.text("desktop.cf.token_placeholder_saved", fallback: "Saved (paste to replace)")
+                                        : L10n.text("desktop.cf.token_placeholder", fallback: "eyJhIjoi…")
+                                )
+                            ) { EmptyView() }
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12, design: .monospaced))
+                            .frame(width: 280)
+                        }
+
+                        CBFormRow(
+                            L10n.text("desktop.cf.public_hostname", fallback: "Public Hostname"),
+                            subtitle: L10n.text(
+                                "desktop.cf.public_hostname_hint",
+                                fallback: "The https:// hostname configured in Cloudflare Zero Trust pointing to your local HTTP MCP server."
+                            )
+                        ) {
+                            TextField(
+                                text: Binding(
+                                    get: { viewModel.cfPublicURLInput },
+                                    set: {
+                                        viewModel.cfPublicURLInput = $0
+                                        viewModel.cfFormDirty = true
+                                    }
+                                ),
+                                prompt: Text(verbatim: "https://mcp.example.com")
+                            ) { EmptyView() }
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12, design: .monospaced))
+                            .frame(width: 280)
+                        }
+                    }
+
+                    CBFormRow(
+                        L10n.text("desktop.cf.binary_path", fallback: "cloudflared Binary (Optional)"),
+                        showDivider: false
+                    ) {
+                        HStack(spacing: 8) {
+                            TextField(
+                                text: Binding(
+                                    get: { viewModel.cfBinaryPathInput },
+                                    set: {
+                                        viewModel.cfBinaryPathInput = $0
+                                        viewModel.cfFormDirty = true
+                                    }
+                                ),
+                                prompt: Text(L10n.text("desktop.cf.binary_placeholder", fallback: "Auto-detect (/opt/homebrew/bin/cloudflared)"))
+                            ) { EmptyView() }
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12, design: .monospaced))
+                            .frame(width: 240)
+
+                            Button(L10n.text("projects.choose", fallback: "Choose")) {
+                                viewModel.chooseCloudflaredBinary()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+
+                    Divider().opacity(0.6).padding(.vertical, 8)
+
+                    HStack {
+                        if cfEnabled {
+                            Button(L10n.text("desktop.cf.stop", fallback: "Stop Tunnel"), role: .destructive) {
+                                viewModel.stopCloudflareTunnel()
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(viewModel.cfTunnelApplying)
+                        }
+                        Spacer()
+                        Button {
+                            viewModel.applyCloudflareTunnelConfiguration()
+                        } label: {
+                            if viewModel.cfTunnelApplying {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Text(L10n.text("tunnel.apply", fallback: "Apply"))
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(viewModel.cfTunnelApplying)
+                    }
+                }
+            }
+        }
+    }
+
+    private func localizedCloudflareState(_ state: String) -> String {
+        switch state {
+        case "running":
+            return L10n.text("desktop.cf.state.running", fallback: "Live")
+        case "starting":
+            return L10n.text("desktop.cf.state.starting", fallback: "Starting…")
+        case "restarting":
+            return L10n.text("desktop.cf.state.restarting", fallback: "Retrying…")
+        case "waiting_for_hub":
+            return L10n.text("desktop.cf.state.waiting_for_hub", fallback: "Waiting for HTTP MCP")
+        case "binary_missing":
+            return L10n.text("desktop.cf.state.binary_missing", fallback: "cloudflared Missing")
+        case "failed":
+            return L10n.text("desktop.cf.state.failed", fallback: "Failed")
+        default:
+            return L10n.text("desktop.cf.state.stopped", fallback: "Stopped")
+        }
+    }
+
+    private func cloudflareStateTint(_ state: String) -> Color {
+        switch state {
+        case "running":
+            return CBColor.positive
+        case "starting", "restarting", "waiting_for_hub", "binary_missing":
+            return CBColor.warning
+        case "failed":
+            return CBColor.danger
+        default:
+            return CBColor.neutral
         }
     }
 }

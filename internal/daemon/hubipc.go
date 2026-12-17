@@ -156,3 +156,28 @@ func (d *Daemon) handleHubTokenRotate(_ context.Context, c *hostipc.Conn, params
 		EmbeddedStatus: d.EmbeddedHubStatus(),
 	}, nil
 }
+
+func (d *Daemon) handleHubCloudflareStatus(_ context.Context, c *hostipc.Conn, _ json.RawMessage) (any, *hostipc.Error) {
+	if gateErr := d.hubOperatorGate(c); gateErr != nil {
+		return nil, gateErr
+	}
+	return d.CloudflareTunnelStatus(), nil
+}
+
+func (d *Daemon) handleHubCloudflareConfigure(ctx context.Context, c *hostipc.Conn, params json.RawMessage) (any, *hostipc.Error) {
+	if gateErr := d.hubOperatorGate(c); gateErr != nil {
+		return nil, gateErr
+	}
+	var req CloudflareTunnelConfig
+	if len(params) > 0 {
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, hostipc.NewError(hostipc.CodeInvalidParams, "invalid_params",
+				"hub.cloudflare_configure params must be a JSON object")
+		}
+	}
+	st, err := d.ConfigureCloudflareTunnel(ctx, req)
+	if err != nil {
+		return nil, hostipc.NewError(hostipc.CodeInvalidParams, "hub_cloudflare_configure_failed", err.Error())
+	}
+	return st, nil
+}

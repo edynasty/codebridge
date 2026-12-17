@@ -322,6 +322,29 @@
       "note": "Rotates the Embedded HTTP MCP Hub local_mcp Bearer token (or mints a new remote_ai Bearer token) and returns the plaintext cbk_... secret once for the local operator to copy."
     },
     {
+      "name": "hub.cloudflare_status",
+      "direction": "app_to_daemon",
+      "roles": [
+        "app"
+      ],
+      "result": "hub.json#/$defs/cloudflareStatusResult",
+      "phase0": "unsupported",
+      "phase1": "implemented",
+      "note": "Secret-free read model for the daemon-supervised Cloudflare Tunnel (cloudflared) exposing the local Embedded HTTP MCP server (mode, state, detected_url, public_url, effective_url, binary availability, token_file reference)."
+    },
+    {
+      "name": "hub.cloudflare_configure",
+      "direction": "app_to_daemon",
+      "roles": [
+        "app"
+      ],
+      "request": "hub.json#/$defs/cloudflareConfigureParams",
+      "result": "hub.json#/$defs/cloudflareStatusResult",
+      "phase0": "unsupported",
+      "phase1": "implemented",
+      "note": "Persists cloudflare-tunnel.json (non-secret references only) and starts, restarts, or stops the supervised cloudflared child targeting the local Embedded HTTP MCP loopback listener. Named-tunnel tokens stay in a 0600 file and are injected only via child environment."
+    },
+    {
       "name": "computer.describe",
       "direction": "daemon_to_app",
       "roles": [

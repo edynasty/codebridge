@@ -11,6 +11,8 @@ final class HubWireTests: XCTestCase {
         XCTAssertEqual(HostIPCMethod.hubEmbeddedStatus, "hub.embedded_status")
         XCTAssertEqual(HostIPCMethod.hubEmbeddedConfigure, "hub.embedded_configure")
         XCTAssertEqual(HostIPCMethod.hubTokenRotate, "hub.token_rotate")
+        XCTAssertEqual(HostIPCMethod.hubCloudflareStatus, "hub.cloudflare_status")
+        XCTAssertEqual(HostIPCMethod.hubCloudflareConfigure, "hub.cloudflare_configure")
     }
 
     func testHubWireCodableRoundTrips() throws {
@@ -149,6 +151,34 @@ final class HubWireTests: XCTestCase {
         XCTAssertTrue(inferredLink.connected)
         XCTAssertEqual(inferredLink.restarts, 2)
         XCTAssertEqual(inferredLink.source, "override")
+
+        let cfJSON = Data("""
+        {
+          "enabled": true,
+          "mode": "quick",
+          "state": "running",
+          "pid": 12345,
+          "restarts": 0,
+          "binary": "/opt/homebrew/bin/cloudflared",
+          "binary_found": true,
+          "target_url": "http://127.0.0.1:8090",
+          "detected_url": "https://quick-demo-123.trycloudflare.com",
+          "effective_url": "https://quick-demo-123.trycloudflare.com",
+          "has_token": false,
+          "source": "override"
+        }
+        """.utf8)
+        let cf = try JSONDecoder().decode(CloudflareTunnelStatusResult.self, from: cfJSON)
+        XCTAssertTrue(cf.enabled)
+        XCTAssertEqual(cf.mode, "quick")
+        XCTAssertEqual(cf.state, "running")
+        XCTAssertEqual(cf.effective_url, "https://quick-demo-123.trycloudflare.com")
+        XCTAssertTrue(cf.binary_found)
+
+        let minimalCF = try JSONDecoder().decode(CloudflareTunnelStatusResult.self, from: Data("{}".utf8))
+        XCTAssertFalse(minimalCF.enabled)
+        XCTAssertEqual(minimalCF.mode, "quick")
+        XCTAssertEqual(minimalCF.state, "stopped")
     }
 
     func testToolCallSummaryAndStatsDecodePrincipalID() throws {

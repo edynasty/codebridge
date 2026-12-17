@@ -86,9 +86,11 @@ const (
 	MethodHubStatus            = "hub.status"
 	MethodHubConfigure         = "hub.configure"
 	MethodHubDisconnect        = "hub.disconnect"
-	MethodHubEmbeddedStatus    = "hub.embedded_status"
-	MethodHubEmbeddedConfigure = "hub.embedded_configure"
-	MethodHubTokenRotate       = "hub.token_rotate"
+	MethodHubEmbeddedStatus      = "hub.embedded_status"
+	MethodHubEmbeddedConfigure   = "hub.embedded_configure"
+	MethodHubTokenRotate         = "hub.token_rotate"
+	MethodHubCloudflareStatus    = "hub.cloudflare_status"
+	MethodHubCloudflareConfigure = "hub.cloudflare_configure"
 )
 
 // methodTable is the single source of truth for method existence, direction and
@@ -137,6 +139,8 @@ var methodTable = []MethodSpec{
 	{Name: MethodHubEmbeddedStatus, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodHubEmbeddedConfigure, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodHubTokenRotate, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
+	{Name: MethodHubCloudflareStatus, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
+	{Name: MethodHubCloudflareConfigure, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 
 	{Name: MethodComputerDescribe, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: false},
 	{Name: MethodComputerTargets, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: true},

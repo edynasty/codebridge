@@ -99,6 +99,40 @@
         "record": { "type": "object" },
         "embedded_status": { "$ref": "#/$defs/embeddedStatusResult" }
       }
+    },
+    "cloudflareConfigureParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "mode": { "type": "string", "enum": ["quick", "named"] },
+        "public_url": { "type": "string" },
+        "token_file": { "type": "string" },
+        "binary_path": { "type": "string" }
+      }
+    },
+    "cloudflareStatusResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "mode", "state", "restarts", "binary_found", "has_token", "source"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "mode": { "type": "string", "enum": ["quick", "named"] },
+        "state": { "type": "string", "enum": ["stopped", "starting", "running", "waiting_for_hub", "binary_missing", "backoff", "failed"] },
+        "pid": { "type": "integer" },
+        "restarts": { "type": "integer" },
+        "binary": { "type": "string" },
+        "binary_found": { "type": "boolean" },
+        "target_url": { "type": "string" },
+        "public_url": { "type": "string" },
+        "detected_url": { "type": "string" },
+        "effective_url": { "type": "string" },
+        "token_file": { "type": "string" },
+        "has_token": { "type": "boolean" },
+        "last_error": { "type": "string" },
+        "source": { "type": "string", "enum": ["override", "none"] }
+      }
     }
   }
 }

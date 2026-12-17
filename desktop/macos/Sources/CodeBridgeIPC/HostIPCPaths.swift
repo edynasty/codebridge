@@ -66,6 +66,12 @@ public enum HostIPCPaths {
         privateDirectory + "/tunnel-api-key"
     }
 
+    /// The canonical 0600 Cloudflare Named Tunnel token file written by the app and handed to
+    /// `codebridged` by path only. The token never crosses Host IPC or appears in `ps` argv.
+    public static var cloudflareTokenPath: String {
+        privateDirectory + "/cf-tunnel-token"
+    }
+
     /// Explicit local opt-in that lets this client continue when it cannot verify the daemon's
     /// signature. It only affects the client's own pre-check; it cannot produce an app session on a
     /// daemon that rejects unverified peers.

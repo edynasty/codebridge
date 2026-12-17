@@ -168,6 +168,8 @@ func (d *Daemon) registerHostServices(s *hostipc.Server) {
 	s.Handle(hostipc.MethodHubEmbeddedStatus, d.handleHubEmbeddedStatus)
 	s.Handle(hostipc.MethodHubEmbeddedConfigure, d.handleHubEmbeddedConfigure)
 	s.Handle(hostipc.MethodHubTokenRotate, d.handleHubTokenRotate)
+	s.Handle(hostipc.MethodHubCloudflareStatus, d.handleHubCloudflareStatus)
+	s.Handle(hostipc.MethodHubCloudflareConfigure, d.handleHubCloudflareConfigure)
 	if d.ProbeEnabled() {
 		s.Handle(hostipc.MethodPhase0Probe, d.handlePhase0Probe)
 	}

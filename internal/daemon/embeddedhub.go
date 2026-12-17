@@ -658,11 +658,14 @@ func (d *Daemon) ConfigureEmbeddedHub(ctx context.Context, ov EmbeddedHubOverrid
 
 	if !ov.Enabled {
 		d.SetLocalHubID("")
+		d.syncCloudflareTunnelWithEmbeddedHub()
 		return d.EmbeddedHubStatus(), nil
 	}
 	if err := d.startEmbeddedHubLocked(next); err != nil {
+		d.syncCloudflareTunnelWithEmbeddedHub()
 		return d.EmbeddedHubStatus(), err
 	}
+	d.syncCloudflareTunnelWithEmbeddedHub()
 	return d.EmbeddedHubStatus(), nil
 }
 

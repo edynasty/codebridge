@@ -33,6 +33,8 @@ public enum HostIPCMethod {
     public static let hubEmbeddedStatus = "hub.embedded_status"
     public static let hubEmbeddedConfigure = "hub.embedded_configure"
     public static let hubTokenRotate = "hub.token_rotate"
+    public static let hubCloudflareStatus = "hub.cloudflare_status"
+    public static let hubCloudflareConfigure = "hub.cloudflare_configure"
 }
 
 /// Capability names advertised in `host.hello` (frozen with `codebridged`).
@@ -545,6 +547,16 @@ public final class HostIPCClient {
     public func hubTokenRotate(_ params: HubTokenRotateParams = HubTokenRotateParams()) throws -> HubTokenRotateResult {
         let value = try call(method: HostIPCMethod.hubTokenRotate, params: try JSONValue.from(params), timeout: configuration.timeout)
         return try value.decoded(as: HubTokenRotateResult.self)
+    }
+
+    public func hubCloudflareStatus() throws -> CloudflareTunnelStatusResult {
+        let value = try call(method: HostIPCMethod.hubCloudflareStatus, params: .object([:]), timeout: configuration.timeout)
+        return try value.decoded(as: CloudflareTunnelStatusResult.self)
+    }
+
+    public func hubCloudflareConfigure(_ params: CloudflareTunnelConfigureParams) throws -> CloudflareTunnelStatusResult {
+        let value = try call(method: HostIPCMethod.hubCloudflareConfigure, params: try JSONValue.from(params), timeout: max(configuration.timeout, 15))
+        return try value.decoded(as: CloudflareTunnelStatusResult.self)
     }
 
     public func credentialList(_ params: CredentialListParams = CredentialListParams()) throws -> CredentialListResult {

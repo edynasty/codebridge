@@ -243,6 +243,12 @@ enum DaemonClient {
         var ok: Bool { error == nil }
     }
 
+    struct CloudflareTunnelOutcome {
+        var status: CloudflareTunnelStatusResult?
+        var error: String?
+        var ok: Bool { error == nil }
+    }
+
     static func hubStatus() -> HubLinkOutcome {
         let client = hubClient()
         defer { client.close() }
@@ -306,6 +312,28 @@ enum DaemonClient {
             return HubTokenRotateOutcome(result: try client.hubTokenRotate(params), error: nil)
         } catch {
             return HubTokenRotateOutcome(result: nil, error: describe(error))
+        }
+    }
+
+    static func hubCloudflareStatus() -> CloudflareTunnelOutcome {
+        let client = hubClient()
+        defer { client.close() }
+        do {
+            _ = try client.connect()
+            return CloudflareTunnelOutcome(status: try client.hubCloudflareStatus(), error: nil)
+        } catch {
+            return CloudflareTunnelOutcome(status: nil, error: describe(error))
+        }
+    }
+
+    static func hubCloudflareConfigure(_ params: CloudflareTunnelConfigureParams) -> CloudflareTunnelOutcome {
+        let client = hubClient()
+        defer { client.close() }
+        do {
+            _ = try client.connect()
+            return CloudflareTunnelOutcome(status: try client.hubCloudflareConfigure(params), error: nil)
+        } catch {
+            return CloudflareTunnelOutcome(status: nil, error: describe(error))
         }
     }
 

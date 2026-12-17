@@ -99,7 +99,8 @@ final class DesktopWorkspaceTests: XCTestCase {
             loadShellStatus: { try JSONDecoder().decode(NativeShellTrustStatus.self, from: shellJSON) },
             loadComputerStatus: { try JSONDecoder().decode(NativeComputerTrustStatus.self, from: computerJSON) },
             loadProjectsAction: { [] },
-            loadTunnelStatus: { DaemonClient.TunnelOutcome(status: nil, error: nil) }
+            loadTunnelStatus: { DaemonClient.TunnelOutcome(status: nil, error: nil) },
+            loadCloudflareTunnelStatus: { DaemonClient.CloudflareTunnelOutcome(status: CloudflareTunnelStatusResult(), error: nil) }
         )
         let controller = DesktopMainWindowController(viewModel: vm)
         XCTAssertNotNil(controller.window)
@@ -178,7 +179,8 @@ final class DesktopWorkspaceTests: XCTestCase {
             disconnectHubAction: { DaemonClient.HubLinkOutcome(status: disconnectedLink, error: nil) },
             loadEmbeddedHubStatus: { DaemonClient.EmbeddedHubOutcome(status: runningEmbedded, error: nil) },
             configureEmbeddedHubAction: { _ in DaemonClient.EmbeddedHubOutcome(status: runningEmbedded, error: nil) },
-            rotateHubTokenAction: { _ in DaemonClient.HubTokenRotateOutcome(result: rotatedResult, error: nil) }
+            rotateHubTokenAction: { _ in DaemonClient.HubTokenRotateOutcome(result: rotatedResult, error: nil) },
+            loadCloudflareTunnelStatus: { DaemonClient.CloudflareTunnelOutcome(status: CloudflareTunnelStatusResult(), error: nil) }
         )
 
         let exp = expectation(description: "embedded status loaded")
@@ -739,6 +741,9 @@ final class DesktopWorkspaceTests: XCTestCase {
             },
             loadEmbeddedHubStatus: {
                 DaemonClient.EmbeddedHubOutcome(status: embedded, error: nil)
+            },
+            loadCloudflareTunnelStatus: {
+                DaemonClient.CloudflareTunnelOutcome(status: CloudflareTunnelStatusResult(), error: nil)
             }
         )
 
@@ -750,6 +755,7 @@ final class DesktopWorkspaceTests: XCTestCase {
         // Prime initial non-silent loads.
         vm.refreshOverview(silent: false)
         vm.refreshEmbeddedHub(silent: false)
+        vm.refreshCloudflareTunnel(silent: false)
         let primeExp = expectation(description: "prime")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { primeExp.fulfill() }
         wait(for: [primeExp], timeout: 2.0)
@@ -758,6 +764,7 @@ final class DesktopWorkspaceTests: XCTestCase {
         XCTAssertTrue(vm.overview.connected)
         XCTAssertFalse(vm.overviewLoading)
         XCTAssertFalse(vm.embeddedHubLoading)
+        XCTAssertFalse(vm.cfTunnelLoading)
 
         // Now count objectWillChange emissions during unchanged silent refreshes.
         var changeCount = 0
@@ -768,13 +775,120 @@ final class DesktopWorkspaceTests: XCTestCase {
 
         vm.refreshOverview(silent: true)
         vm.refreshEmbeddedHub(silent: true)
+        vm.refreshCloudflareTunnel(silent: true)
         XCTAssertFalse(vm.overviewLoading)
         XCTAssertFalse(vm.embeddedHubLoading)
+        XCTAssertFalse(vm.cfTunnelLoading)
 
         let settleExp = expectation(description: "settle silent refresh")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { settleExp.fulfill() }
         wait(for: [settleExp], timeout: 2.0)
 
         XCTAssertEqual(changeCount, 0, "Unchanged silent refreshes must not trigger SwiftUI redraws")
+    }
+
+    @MainActor
+    func testCloudflareTunnelURLPrecedenceConfigurationAndTokenFilePermissions() throws {
+        let suiteName = "com.codebridge.tests.cf.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let prefs = DesktopPreferences(defaults: defaults)
+
+        let runningEmbedded = EmbeddedHubStatusResult(
+            enabled: true,
+            running: true,
+            listenAddr: "127.0.0.1:8090",
+            effectiveAddr: "127.0.0.1:8090",
+            authMode: "bearer",
+            localHubID: "embedded-cf",
+            principalID: "hub:embedded-cf",
+            hostID: "mac-cf",
+            source: "override"
+        )
+        let quickLive = CloudflareTunnelStatusResult(
+            enabled: true,
+            mode: "quick",
+            state: "running",
+            pid: 55123,
+            restarts: 0,
+            binary: "/opt/homebrew/bin/cloudflared",
+            binary_found: true,
+            target_url: "http://127.0.0.1:8090",
+            detected_url: "https://cool-bridge-42.trycloudflare.com",
+            effective_url: "https://cool-bridge-42.trycloudflare.com",
+            source: "override"
+        )
+        let stoppedCF = CloudflareTunnelStatusResult(
+            enabled: false,
+            mode: "quick",
+            state: "stopped",
+            binary: "/opt/homebrew/bin/cloudflared",
+            binary_found: true,
+            source: "override"
+        )
+
+        final class CapturedParams: @unchecked Sendable {
+            var last: CloudflareTunnelConfigureParams?
+        }
+        let captured = CapturedParams()
+
+        let vm = DesktopWorkspaceViewModel(
+            preferences: prefs,
+            loadOverview: { DaemonOverviewSnapshot(connected: true, daemonBinaryInstalled: true) },
+            loadEmbeddedHubStatus: { DaemonClient.EmbeddedHubOutcome(status: runningEmbedded, error: nil) },
+            loadCloudflareTunnelStatus: { DaemonClient.CloudflareTunnelOutcome(status: quickLive, error: nil) },
+            configureCloudflareTunnelAction: { params in
+                captured.last = params
+                return DaemonClient.CloudflareTunnelOutcome(
+                    status: params.enabled ? quickLive : stoppedCF,
+                    error: nil
+                )
+            }
+        )
+
+        // Refresh Embedded Hub + Cloudflare Tunnel.
+        vm.refreshEmbeddedHub(silent: false)
+        vm.refreshCloudflareTunnel(silent: false)
+        let loadExp = expectation(description: "cf loaded")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { loadExp.fulfill() }
+        wait(for: [loadExp], timeout: 2.0)
+
+        // Live Cloudflare URL must take precedence over local loopback address in MCP, SSE & JSON config.
+        XCTAssertEqual(vm.activeCloudflarePublicURL, "https://cool-bridge-42.trycloudflare.com")
+        XCTAssertEqual(vm.activeCloudflareMCPURL, "https://cool-bridge-42.trycloudflare.com/mcp")
+        XCTAssertEqual(vm.embeddedMCPURL, "https://cool-bridge-42.trycloudflare.com/mcp")
+        XCTAssertEqual(vm.embeddedSSEURL, "https://cool-bridge-42.trycloudflare.com/sse")
+        XCTAssertTrue(vm.embeddedHTTPConfigJSON.contains("https://cool-bridge-42.trycloudflare.com/mcp"))
+
+        // Switch scope helper updates embeddedTokenScopeInput cleanly.
+        XCTAssertEqual(vm.embeddedTokenScopeInput, "local_mcp")
+        vm.switchEmbeddedTokenScopeToRemote()
+        XCTAssertEqual(vm.embeddedTokenScopeInput, "remote_ai")
+
+        // Stopping CF tunnel falls back to local HTTP URL immediately.
+        let stopExp = expectation(description: "cf stopped")
+        vm.stopCloudflareTunnel()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { stopExp.fulfill() }
+        wait(for: [stopExp], timeout: 2.0)
+
+        XCTAssertEqual(captured.last?.enabled, false)
+        XCTAssertNil(vm.activeCloudflarePublicURL)
+        XCTAssertEqual(vm.embeddedMCPURL, "http://127.0.0.1:8090/mcp")
+
+        // Hermetic verification that writeCloudflareTokenFile writes strict 0600 file inside 0700 directory.
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("codebridge-cf-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let tokenPath = tmpDir.appendingPathComponent("private/cf-tunnel-token").path
+        let written = try DesktopWorkspaceViewModel.writeCloudflareTokenFile("eyJ_test_secret_token", targetPath: tokenPath)
+        XCTAssertEqual(written, tokenPath)
+        let attrs = try FileManager.default.attributesOfItem(atPath: tokenPath)
+        let mode = (attrs[.posixPermissions] as? NSNumber)?.intValue
+        XCTAssertEqual(mode, 0o600)
+        let dirAttrs = try FileManager.default.attributesOfItem(atPath: tmpDir.appendingPathComponent("private").path)
+        let dirMode = (dirAttrs[.posixPermissions] as? NSNumber)?.intValue
+        XCTAssertEqual(dirMode, 0o700)
+        let contents = try String(contentsOfFile: tokenPath, encoding: .utf8)
+        XCTAssertEqual(contents, "eyJ_test_secret_token\n")
     }
 }

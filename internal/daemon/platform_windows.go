@@ -113,6 +113,18 @@ func terminateProcessGracefully(proc *os.Process) {
 	}
 }
 
+func terminateProcessGroupGracefully(proc *os.Process) {
+	if proc != nil {
+		_ = proc.Kill()
+	}
+}
+
+func killProcessGroup(proc *os.Process) {
+	if proc != nil {
+		_ = proc.Kill()
+	}
+}
+
 func appRoleConfigured(_ Config) bool {
 	return true
 }
