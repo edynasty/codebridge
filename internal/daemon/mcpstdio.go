@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -16,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/edynasty/codebridge/internal/mcphub/compat"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -53,6 +53,8 @@ type MCPStdioOptions struct {
 	// AllowComputer explicitly exposes computer_* tools on this stdio bridge.
 	// False by default (architecture §6 confused-deputy boundary).
 	AllowComputer bool
+	// SchemaProfile controls tool JSON Schema normalization (default universal).
+	SchemaProfile compat.SchemaProfile
 	// MaxFrameBytes caps inbound stdio JSON-RPC line buffering (default 4 MiB).
 	MaxFrameBytes int
 	// ConnectTimeout bounds initial/reconnect handshakes against SocketPath.
@@ -94,6 +96,11 @@ func normalizeMCPStdioOptions(opts MCPStdioOptions) (MCPStdioOptions, error) {
 	if strings.TrimSpace(opts.Version) == "" {
 		opts.Version = Version
 	}
+	profile, err := compat.ParseSchemaProfile(string(opts.SchemaProfile))
+	if err != nil {
+		return opts, fmt.Errorf("mcp-stdio: %w", err)
+	}
+	opts.SchemaProfile = profile
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
@@ -186,8 +193,9 @@ func newMCPStdioBridge(opts MCPStdioOptions) *mcpStdioBridge {
 	b.server = mcp.NewServer(
 		&mcp.Implementation{Name: "CodeBridge", Version: opts.Version},
 		&mcp.ServerOptions{
-			Logger:   opts.Logger,
-			HasTools: true,
+			Logger:       opts.Logger,
+			HasTools:     true,
+			Instructions: compat.UniversalInstructions(false),
 		},
 	)
 	b.server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
@@ -323,7 +331,7 @@ func (b *mcpStdioBridge) syncTools(ctx context.Context) error {
 		if !b.allowTool(t) {
 			continue
 		}
-		clean := sanitizeLocalMCPTool(t)
+		clean := compat.SanitizeTool(t, b.opts.SchemaProfile)
 		b.server.AddTool(clean, b.makeToolHandler(clean.Name))
 		next[clean.Name] = true
 	}
@@ -345,21 +353,12 @@ func (b *mcpStdioBridge) syncTools(ctx context.Context) error {
 }
 
 func (b *mcpStdioBridge) allowTool(t *mcp.Tool) bool {
-	if t == nil || strings.TrimSpace(t.Name) == "" {
-		return false
-	}
-	if isRemoteUIOnlyTool(t) {
-		return false
-	}
-	if !b.opts.AllowComputer && isComputerTool(t.Name) {
-		return false
-	}
-	return true
+	return compat.IsUniversalAllowedTool(t, b.opts.AllowComputer)
 }
 
 func (b *mcpStdioBridge) makeToolHandler(toolName string) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		if isRemoteUIOnlyTool(&mcp.Tool{Name: toolName}) {
+		if compat.IsRemoteUIOnlyTool(&mcp.Tool{Name: toolName}) {
 			return &mcp.CallToolResult{
 				Content: []mcp.Content{&mcp.TextContent{
 					Text: "preview error unsupported: remote_widget_only (live preview widgets are not available over local mcp-stdio; use computer_observe)",
@@ -367,7 +366,7 @@ func (b *mcpStdioBridge) makeToolHandler(toolName string) mcp.ToolHandler {
 				IsError: true,
 			}, nil
 		}
-		if !b.opts.AllowComputer && isComputerTool(toolName) {
+		if !b.opts.AllowComputer && compat.IsComputerTool(toolName) {
 			return &mcp.CallToolResult{
 				Content: []mcp.Content{&mcp.TextContent{
 					Text: "computer error permission_denied: local_mcp_computer_disabled (start codebridged mcp-stdio with -allow-computer to enable computer tools)",
@@ -421,7 +420,7 @@ func (b *mcpStdioBridge) makeToolHandler(toolName string) mcp.ToolHandler {
 				Message: fmt.Sprintf("upstream tool %q call failed", toolName),
 			}
 		}
-		return sanitizeLocalMCPResult(res), nil
+		return compat.SanitizeResult(res), nil
 	}
 }
 
@@ -442,81 +441,4 @@ func sanitizeBridgeErrorMessage(msg, socketPath string) string {
 		msg = strings.ReplaceAll(msg, socketPath, "<mcp-socket>")
 	}
 	return msg
-}
-
-func isComputerTool(name string) bool {
-	return name == "computer" ||
-		strings.HasPrefix(name, "computer_") ||
-		strings.HasPrefix(name, "computer.")
-}
-
-func isRemoteUIOnlyTool(t *mcp.Tool) bool {
-	name := strings.TrimSpace(t.Name)
-	switch name {
-	case "approval_decide", "approvals_pending", "events_wait",
-		"preview_view", "preview_handoff", "preview_signal", "preview_status", "preview_stop":
-		return true
-	}
-	if strings.HasPrefix(name, "phase0_") ||
-		strings.HasPrefix(name, "preview_") ||
-		strings.HasPrefix(name, "preview.") {
-		return true
-	}
-	if ui, ok := t.Meta["ui"].(map[string]any); ok {
-		if vis, ok := ui["visibility"].([]any); ok && len(vis) > 0 {
-			appOnly := true
-			for _, item := range vis {
-				if s, _ := item.(string); s != "app" {
-					appOnly = false
-					break
-				}
-			}
-			if appOnly {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func sanitizeLocalMCPTool(t *mcp.Tool) *mcp.Tool {
-	cp := *t
-	if cp.InputSchema == nil {
-		cp.InputSchema = map[string]any{"type": "object"}
-	}
-	if len(t.Meta) > 0 {
-		meta := maps.Clone(t.Meta)
-		delete(meta, "ui")
-		delete(meta, "openai/widgetAccessible")
-		delete(meta, "openai/outputTemplate")
-		if len(meta) == 0 {
-			cp.Meta = nil
-		} else {
-			cp.Meta = meta
-		}
-	}
-	return &cp
-}
-
-// sanitizeLocalMCPResult removes remote-widget-only metadata — specifically the
-// in-memory approval token under Meta["codebridge/approval"] — so secret
-// approval tokens never cross stdout to a local MCP client.
-func sanitizeLocalMCPResult(res *mcp.CallToolResult) *mcp.CallToolResult {
-	if res == nil {
-		return &mcp.CallToolResult{Content: []mcp.Content{}}
-	}
-	cp := *res
-	if len(res.Meta) > 0 {
-		meta := maps.Clone(res.Meta)
-		delete(meta, "codebridge/approval")
-		delete(meta, "codebridge/preview")
-		delete(meta, "approval_token")
-		delete(meta, "openai/outputTemplate")
-		if len(meta) == 0 {
-			cp.Meta = nil
-		} else {
-			cp.Meta = meta
-		}
-	}
-	return &cp
 }

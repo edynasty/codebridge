@@ -203,7 +203,7 @@ func (d *Daemon) browserMCPSessionOwned(ctx context.Context, class CallerClass, 
 			return nil
 		}
 	} else if nativeFileClass(class) {
-		if _, err := d.ownedPrincipalSession(class, sessionID, true); err == nil {
+		if _, err := d.ownedPrincipalSessionCtx(ctx, class, sessionID, true); err == nil {
 			return nil
 		}
 	} else if err := browserBrokerStore(d.cfg.Store).OwnedSession(sessionID, string(class)); err == nil {
@@ -283,9 +283,9 @@ func (d *Daemon) registerBrowserStart(s *mcp.Server, class CallerClass) {
 					// consumes the approved selector.
 					ProfileID: profileID,
 					Error:     approvalRequiredErrorOutput(),
-					Approval:  approvalHint(*gate.required),
+					Approval:  approvalHintForContext(ctx, *gate.required),
 				}
-				return approvalRequiredResult(out, *gate.required)
+				return approvalRequiredResultForContext(ctx, out, *gate.required)
 			} else {
 				return toolErrorResult[browserSessionOutput](browserErr("permission_denied", "approval_channel_unavailable", "an internal delegate cannot request new authority"))
 			}
@@ -343,8 +343,8 @@ func (d *Daemon) registerBrowserNavigate(s *mcp.Server, class CallerClass) {
 			} else if class != CallerAgentInternal {
 				out := browserResultOutput{V: 1, BrowserSessionID: id, State: "waiting_for_approval", Actions: []browserActionResult{},
 					Error:    &browserOperationError{Category: "approval_required", Reason: "policy_ask", Dispatch: "none", Retry: "approval_then_replan"},
-					Approval: approvalHint(*gate.required)}
-				return approvalRequiredResult(out, *gate.required)
+					Approval: approvalHintForContext(ctx, *gate.required)}
+				return approvalRequiredResultForContext(ctx, out, *gate.required)
 			} else {
 				return toolErrorResult[browserResultOutput](browserErr("permission_denied", "approval_channel_unavailable", "an internal delegate cannot request new authority"))
 			}
@@ -439,8 +439,8 @@ func (d *Daemon) registerBrowserCredentials(s *mcp.Server, class CallerClass) {
 			"a secure_fill additionally requires a live secret.read grant for the credential, which only a local human approval can create.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)},
 	}
-	mcp.AddTool(s, tool, func(_ context.Context, _ *mcp.CallToolRequest, in browserCredentialsInput) (*mcp.CallToolResult, browserCredentialsOutput, error) {
-		out, cerr := d.browserCredentialsForCaller(class, in.SessionID)
+	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in browserCredentialsInput) (*mcp.CallToolResult, browserCredentialsOutput, error) {
+		out, cerr := d.browserCredentialsForCallerCtx(ctx, class, in.SessionID)
 		if cerr != nil {
 			return toolErrorResult[browserCredentialsOutput](cerr)
 		}
@@ -452,6 +452,10 @@ func (d *Daemon) registerBrowserCredentials(s *mcp.Server, class CallerClass) {
 // already owns an open Session of its own class. It never creates a Session
 // and never accepts another caller's open Session id.
 func (d *Daemon) browserCredentialsForCaller(class CallerClass, sessionID string) (browserCredentialsOutput, *browserError) {
+	return d.browserCredentialsForCallerCtx(context.Background(), class, sessionID)
+}
+
+func (d *Daemon) browserCredentialsForCallerCtx(ctx context.Context, class CallerClass, sessionID string) (browserCredentialsOutput, *browserError) {
 	if d.cfg.Store == nil || credentialStore(d.cfg.Store) == nil || browserBrokerStore(d.cfg.Store) == nil {
 		return browserCredentialsOutput{}, browserErr("unavailable", "credential_store_unwired", "the durable credential store is not wired")
 	}
@@ -459,7 +463,7 @@ func (d *Daemon) browserCredentialsForCaller(class CallerClass, sessionID string
 	if sessionID == "" {
 		return browserCredentialsOutput{}, browserErr("invalid_state", "invalid_params", "session_id is required")
 	}
-	if _, err := d.ownedPrincipalSession(class, sessionID, true); err != nil {
+	if _, err := d.ownedPrincipalSessionCtx(ctx, class, sessionID, true); err != nil {
 		return browserCredentialsOutput{}, browserErr("permission_denied", "session_not_owned", "browser_credentials requires an existing session owned by this caller")
 	}
 	list, cerr := d.credentialList(true)

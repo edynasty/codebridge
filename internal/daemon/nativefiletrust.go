@@ -15,6 +15,7 @@ var nativeFileActions = []string{"edit", "list", "read", "write"}
 
 type nativeFileTrustGrantInput struct {
 	CallerClass  CallerClass `json:"caller_class"`
+	PrincipalID  string      `json:"principal_id,omitempty"`
 	Roots        []string    `json:"roots"`
 	Actions      []string    `json:"actions"`
 	ConfirmBroad bool        `json:"confirm_broad"`
@@ -84,12 +85,16 @@ func canonicalNativeFileActions(actions []string) ([]string, error) {
 }
 
 func (d *Daemon) nativeFileTrustStatus(class CallerClass) (nativeFileTrustStatus, error) {
+	return d.nativeFileTrustStatusFor(class, "")
+}
+
+func (d *Daemon) nativeFileTrustStatusFor(class CallerClass, explicitPrincipalID string) (nativeFileTrustStatus, error) {
 	if d.nativeFiles == nil || d.nativeFiles.trust == nil {
 		return nativeFileTrustStatus{}, errors.New("native_files_trust_unwired")
 	}
 	d.nativeFiles.mu.Lock()
 	defer d.nativeFiles.mu.Unlock()
-	principalID, label, err := d.nativeFilePrincipal(class)
+	principalID, label, err := d.resolveOperatorPrincipal(class, explicitPrincipalID)
 	if err != nil {
 		return nativeFileTrustStatus{}, err
 	}
@@ -104,7 +109,7 @@ func (d *Daemon) createNativeFileTrust(in nativeFileTrustGrantInput) (NativeFile
 	if !nativeFileClass(in.CallerClass) {
 		return NativeFileGrant{}, errors.New("invalid_caller_class")
 	}
-	principalID, label, err := d.nativeFilePrincipal(in.CallerClass)
+	principalID, label, err := d.resolveOperatorPrincipal(in.CallerClass, in.PrincipalID)
 	if err != nil {
 		return NativeFileGrant{}, err
 	}
@@ -156,7 +161,7 @@ func nativeFileTrustHostError(err error) *hostipc.Error {
 	}
 	reason := err.Error()
 	switch reason {
-	case "remote_principal_unconfigured", "broad_scope_confirmation_required", "native_files_live_grant_exists", "native_files_roots_invalid", "native_files_root_unavailable", "native_files_root_not_directory", "native_files_actions_invalid", "native_files_grant_invalid", "invalid_caller_class":
+	case "remote_principal_unconfigured", "invalid_principal_id", "broad_scope_confirmation_required", "native_files_live_grant_exists", "native_files_roots_invalid", "native_files_root_unavailable", "native_files_root_not_directory", "native_files_actions_invalid", "native_files_grant_invalid", "invalid_caller_class":
 		return hostipc.NewError(hostipc.CodeInvalidParams, reason, "Native Files owner trust request was refused")
 	default:
 		return hostipc.NewError(hostipc.CodeInternal, "native_files_trust_failed", "durable Native Files trust state could not be confirmed")

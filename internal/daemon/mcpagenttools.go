@@ -65,6 +65,10 @@ func agentRefusal(err error) (*mcp.CallToolResult, agentOutput, error) {
 	return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: out.Error.Category + ": " + out.Error.Reason}}}, out, nil
 }
 func (d *Daemon) agentRead(class CallerClass, id string) (AgentRunRecord, error) {
+	return d.agentReadCtx(context.Background(), class, id)
+}
+
+func (d *Daemon) agentReadCtx(ctx context.Context, class CallerClass, id string) (AgentRunRecord, error) {
 	if d.cfg.Agents == nil {
 		return AgentRunRecord{}, errors.New("unavailable: agent_runtime_unwired")
 	}
@@ -73,11 +77,11 @@ func (d *Daemon) agentRead(class CallerClass, id string) (AgentRunRecord, error)
 		return AgentRunRecord{}, errors.New("permission_denied: run_not_owned")
 	}
 	if nativeFileClass(class) {
-		session, ownershipErr := d.ownedPrincipalSession(class, run.SessionID, false)
+		session, ownershipErr := d.ownedPrincipalSessionCtx(ctx, class, run.SessionID, false)
 		if ownershipErr != nil || session.ProjectID != run.ProjectID {
 			return AgentRunRecord{}, errors.New("permission_denied: run_not_owned")
 		}
-	} else if err = d.ownedAgentSession(class, run.SessionID, run.ProjectID); err != nil {
+	} else if err = d.ownedAgentSessionCtx(ctx, class, run.SessionID, run.ProjectID); err != nil {
 		return AgentRunRecord{}, err
 	}
 	return run, nil
@@ -109,7 +113,7 @@ func (d *Daemon) registerAgentTools(s *mcp.Server, class CallerClass) {
 	}
 	mcp.AddTool(s, &mcp.Tool{Name: "agent_start", Meta: d.approvalEntryMeta(class), Description: "Start durable agent work on a registered Project and owned Session. Requires exact provider/autonomy Policy approval, or an active Trusted Unattended policy whose Project, provider, model, autonomy, timeout and concurrency ceilings admit the request. A continuation creates a NEW Run on the prior ProviderSession. Request disconnects do not cancel work.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, OpenWorldHint: new(true)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in AgentStartSpec) (*mcp.CallToolResult, agentOutput, error) {
 		admit := func(requestMissing bool) (*AgentRunRecord, *ApprovalRequest, error) {
-			if err := d.prepareAgentStart(class, &in); err != nil {
+			if err := d.prepareAgentStartCtx(ctx, class, &in); err != nil {
 				return nil, nil, err
 			}
 			prior, err := d.cfg.Agents.Lookup(in)
@@ -120,11 +124,11 @@ func (d *Daemon) registerAgentTools(s *mcp.Server, class CallerClass) {
 				return prior, nil, nil
 			}
 			if in.ContinuesRunID != "" {
-				if _, err := d.agentRead(class, in.ContinuesRunID); err != nil {
+				if _, err := d.agentReadCtx(ctx, class, in.ContinuesRunID); err != nil {
 					return nil, nil, err
 				}
 			}
-			approval, err := d.authorizeAgentMode(class, in, "agent.start", "", requestMissing)
+			approval, err := d.authorizeAgentModeCtx(ctx, class, in, "agent.start", "", requestMissing)
 			if err != nil || approval != nil {
 				return nil, approval, err
 			}
@@ -140,7 +144,7 @@ func (d *Daemon) registerAgentTools(s *mcp.Server, class CallerClass) {
 		}
 		if approval != nil {
 			if class == CallerRemoteAI {
-				return approvalRequiredResult(agentOutput{Error: approvalRequiredErrorOutput(), Approval: approvalHint(*approval)}, *approval)
+				return approvalRequiredResultForContext(ctx, agentOutput{Error: approvalRequiredErrorOutput(), Approval: approvalHintForContext(ctx, *approval)}, *approval)
 			}
 			if class != CallerLocalMCP {
 				return agentRefusal(errors.New("permission_denied: approval_channel_unavailable"))
@@ -163,15 +167,15 @@ func (d *Daemon) registerAgentTools(s *mcp.Server, class CallerClass) {
 		}
 		return &mcp.CallToolResult{Meta: d.runtimeWatchMeta(*run)}, agentOutput{Run: run}, nil
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "agent_status", Description: "Explicitly inspect an owned Run. No provider raw records or local paths are returned; do not poll this tool.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}}, func(_ context.Context, _ *mcp.CallToolRequest, in agentIDInput) (*mcp.CallToolResult, agentOutput, error) {
-		run, err := d.agentRead(class, in.RunID)
+	mcp.AddTool(s, &mcp.Tool{Name: "agent_status", Description: "Explicitly inspect an owned Run. No provider raw records or local paths are returned; do not poll this tool.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in agentIDInput) (*mcp.CallToolResult, agentOutput, error) {
+		run, err := d.agentReadCtx(ctx, class, in.RunID)
 		if err != nil {
 			return agentRefusal(err)
 		}
 		return &mcp.CallToolResult{Meta: d.runtimeWatchMeta(run)}, agentOutput{Run: &run}, nil
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "agent_result", Description: "Read the bounded final output of an owned terminal Run. No raw records or hidden reasoning.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}}, func(_ context.Context, _ *mcp.CallToolRequest, in agentIDInput) (*mcp.CallToolResult, agentOutput, error) {
-		run, err := d.agentRead(class, in.RunID)
+	mcp.AddTool(s, &mcp.Tool{Name: "agent_result", Description: "Read the bounded final output of an owned terminal Run. No raw records or hidden reasoning.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in agentIDInput) (*mcp.CallToolResult, agentOutput, error) {
+		run, err := d.agentReadCtx(ctx, class, in.RunID)
 		if err != nil {
 			return agentRefusal(err)
 		}
@@ -181,8 +185,8 @@ func (d *Daemon) registerAgentTools(s *mcp.Server, class CallerClass) {
 		output := boundApprovalText(d.redactor.redact(run.Output), 256*1024)
 		return nil, agentOutput{Run: &run, Output: output}, nil
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "agent_cancel", Description: "Cancel an owned Run without a new approval, including after trust revocation. Idempotent; returns only after the process is stopped and terminal state is durable.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, IdempotentHint: true}}, func(_ context.Context, _ *mcp.CallToolRequest, in agentIDInput) (*mcp.CallToolResult, agentOutput, error) {
-		run, err := d.agentRead(class, in.RunID)
+	mcp.AddTool(s, &mcp.Tool{Name: "agent_cancel", Description: "Cancel an owned Run without a new approval, including after trust revocation. Idempotent; returns only after the process is stopped and terminal state is durable.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, IdempotentHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in agentIDInput) (*mcp.CallToolResult, agentOutput, error) {
+		run, err := d.agentReadCtx(ctx, class, in.RunID)
 		if err != nil {
 			return agentRefusal(err)
 		}
@@ -197,8 +201,8 @@ func (d *Daemon) registerAgentTools(s *mcp.Server, class CallerClass) {
 		}
 		return nil, agentOutput{Run: &run}, nil
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "runs_list", Description: "List bounded Run metadata within one owned Project-bound Session.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}}, func(_ context.Context, _ *mcp.CallToolRequest, in runsListInput) (*mcp.CallToolResult, runsListOutput, error) {
-		if err := d.ownedAgentSession(class, in.SessionID, in.ProjectID); err != nil {
+	mcp.AddTool(s, &mcp.Tool{Name: "runs_list", Description: "List bounded Run metadata within one owned Project-bound Session.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in runsListInput) (*mcp.CallToolResult, runsListOutput, error) {
+		if err := d.ownedAgentSessionCtx(ctx, class, in.SessionID, in.ProjectID); err != nil {
 			return &mcp.CallToolResult{IsError: true}, runsListOutput{Runs: []AgentRunRecord{}, Error: agentError(err)}, nil
 		}
 		runs, err := d.cfg.Agents.List(in.SessionID, in.Limit)
@@ -215,7 +219,7 @@ func (d *Daemon) registerAgentTools(s *mcp.Server, class CallerClass) {
 	}
 	mcp.AddTool(s, &mcp.Tool{Name: "events_wait", Description: "UI-only bounded journal wait. Requires a Session-scoped capability token delivered ONLY through tool-result _meta. Models must never poll.", Meta: mcp.Meta{"ui": map[string]any{"visibility": []string{"app"}}, "openai/widgetAccessible": true}, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in runtimeWaitInput) (*mcp.CallToolResult, runtimeWaitOutput, error) {
 		out := runtimeWaitOutput{Cursor: in.Cursor, Events: []runtimeWaitEvent{}}
-		err := d.ownedAgentSession(class, in.SessionID, in.ProjectID)
+		err := d.ownedAgentSessionCtx(ctx, class, in.SessionID, in.ProjectID)
 		if err == nil && !d.runtimeWatch.valid(in.SessionID, in.Token) {
 			err = errors.New("permission_denied: ui_capability_required")
 		}
@@ -243,7 +247,7 @@ func (d *Daemon) registerAgentTools(s *mcp.Server, class CallerClass) {
 				out.Error = agentError(errors.New("permission_denied: ui_capability_expired"))
 				return &mcp.CallToolResult{IsError: true}, out, nil
 			}
-			if err := d.ownedAgentSession(class, in.SessionID, in.ProjectID); err != nil {
+			if err := d.ownedAgentSessionCtx(ctx, class, in.SessionID, in.ProjectID); err != nil {
 				out.Error = agentError(err)
 				return &mcp.CallToolResult{IsError: true}, out, nil
 			}

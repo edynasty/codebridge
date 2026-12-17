@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/edynasty/codebridge/internal/daemon"
+	"github.com/edynasty/codebridge/internal/mcphub/compat"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -122,6 +123,9 @@ func TestParseMCPStdioArgs(t *testing.T) {
 		if opts.AllowComputer {
 			t.Fatal("AllowComputer defaulted to true, want false")
 		}
+		if opts.SchemaProfile != compat.ProfileUniversal {
+			t.Fatalf("SchemaProfile = %q, want %q", opts.SchemaProfile, compat.ProfileUniversal)
+		}
 		if logFile != "" {
 			t.Fatalf("logFile = %q, want empty", logFile)
 		}
@@ -140,6 +144,7 @@ func TestParseMCPStdioArgs(t *testing.T) {
 		opts, logFile, err = parseMCPStdioArgs([]string{
 			"-socket", flagSock,
 			"-allow-computer",
+			"-schema-profile", "raw",
 			"-connect-timeout", "5s",
 			"-call-timeout", "45s",
 			"-max-frame-bytes", "1048576",
@@ -148,7 +153,7 @@ func TestParseMCPStdioArgs(t *testing.T) {
 		if err != nil {
 			t.Fatalf("parseMCPStdioArgs flags: %v", err)
 		}
-		if opts.SocketPath != flagSock || !opts.AllowComputer {
+		if opts.SocketPath != flagSock || !opts.AllowComputer || opts.SchemaProfile != compat.ProfileRaw {
 			t.Fatalf("opts = %+v", opts)
 		}
 		if opts.ConnectTimeout != 5*time.Second || opts.CallTimeout != 45*time.Second || opts.MaxFrameBytes != 1048576 {
@@ -172,6 +177,7 @@ func TestParseMCPStdioArgs(t *testing.T) {
 		{name: "rejects negative call timeout", args: []string{"-socket", absSock, "-call-timeout", "-1s"}},
 		{name: "rejects zero max frame bytes", args: []string{"-socket", absSock, "-max-frame-bytes", "0"}},
 		{name: "rejects oversized max frame bytes", args: []string{"-socket", absSock, "-max-frame-bytes", "33554432"}},
+		{name: "rejects invalid schema profile", args: []string{"-socket", absSock, "-schema-profile", "bogus"}},
 		{name: "rejects positional args", args: []string{"-socket", absSock, "extra"}},
 	}
 	for _, tc := range badCases {

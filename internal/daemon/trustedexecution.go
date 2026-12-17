@@ -16,6 +16,7 @@ import (
 
 type trustedExecutionApplyInput struct {
 	CallerClass            CallerClass `json:"caller_class"`
+	PrincipalID            string      `json:"principal_id,omitempty"`
 	Mode                   string      `json:"mode"`
 	ProjectIDs             []string    `json:"project_ids"`
 	FileAccess             string      `json:"file_access"`
@@ -68,11 +69,15 @@ func containsString(values []string, value string) bool {
 }
 
 func (d *Daemon) trustedExecutionPolicy(class CallerClass) (*runtime.TrustedExecutionPolicy, error) {
+	return d.trustedExecutionPolicyCtx(context.Background(), class)
+}
+
+func (d *Daemon) trustedExecutionPolicyCtx(ctx context.Context, class CallerClass) (*runtime.TrustedExecutionPolicy, error) {
 	store, err := d.trustedExecutionStore()
 	if err != nil {
 		return nil, err
 	}
-	principalID, _, err := d.nativeFilePrincipal(class)
+	principalID, _, err := d.resolvePrincipal(ctx, class)
 	if err != nil {
 		return nil, err
 	}
@@ -80,11 +85,15 @@ func (d *Daemon) trustedExecutionPolicy(class CallerClass) (*runtime.TrustedExec
 }
 
 func (d *Daemon) trustedExecutionStatusFor(class CallerClass) (trustedExecutionStatus, error) {
+	return d.trustedExecutionStatusForPrincipal(class, "")
+}
+
+func (d *Daemon) trustedExecutionStatusForPrincipal(class CallerClass, explicitPrincipalID string) (trustedExecutionStatus, error) {
 	store, err := d.trustedExecutionStore()
 	if err != nil || !nativeFileClass(class) {
 		return trustedExecutionStatus{}, errors.New("trusted_execution_unwired")
 	}
-	principalID, label, err := d.nativeFilePrincipal(class)
+	principalID, label, err := d.resolveOperatorPrincipal(class, explicitPrincipalID)
 	if err != nil {
 		return trustedExecutionStatus{}, err
 	}
@@ -159,7 +168,7 @@ func (d *Daemon) applyTrustedExecution(in trustedExecutionApplyInput) (trustedEx
 	if !in.Confirm {
 		return trustedExecutionStatus{}, errors.New("trusted_execution_confirmation_required")
 	}
-	principalID, label, err := d.nativeFilePrincipal(in.CallerClass)
+	principalID, label, err := d.resolveOperatorPrincipal(in.CallerClass, in.PrincipalID)
 	if err != nil {
 		return trustedExecutionStatus{}, err
 	}
@@ -229,15 +238,19 @@ func (d *Daemon) applyTrustedExecution(in trustedExecutionApplyInput) (trustedEx
 	d.nativeShell.mu.Lock()
 	d.nativeShell.generation++
 	d.nativeShell.mu.Unlock()
-	return d.trustedExecutionStatusFor(in.CallerClass)
+	return d.trustedExecutionStatusForPrincipal(in.CallerClass, principalID)
 }
 
 func (d *Daemon) revokeTrustedExecution(ctx context.Context, class CallerClass) (trustedExecutionStatus, error) {
+	return d.revokeTrustedExecutionFor(ctx, class, "")
+}
+
+func (d *Daemon) revokeTrustedExecutionFor(ctx context.Context, class CallerClass, explicitPrincipalID string) (trustedExecutionStatus, error) {
 	store, err := d.trustedExecutionStore()
 	if err != nil || !nativeFileClass(class) {
 		return trustedExecutionStatus{}, errors.New("trusted_execution_unwired")
 	}
-	principalID, label, err := d.nativeFilePrincipal(class)
+	principalID, label, err := d.resolveOperatorPrincipal(class, explicitPrincipalID)
 	if err != nil {
 		return trustedExecutionStatus{}, err
 	}
@@ -303,10 +316,14 @@ func (d *Daemon) revokeTrustedExecution(ctx context.Context, class CallerClass) 
 }
 
 func (d *Daemon) trustedAgentAllows(class CallerClass, spec AgentStartSpec, verb string) (bool, error) {
+	return d.trustedAgentAllowsCtx(context.Background(), class, spec, verb)
+}
+
+func (d *Daemon) trustedAgentAllowsCtx(ctx context.Context, class CallerClass, spec AgentStartSpec, verb string) (bool, error) {
 	if !nativeFileClass(class) || spec.Role != "" {
 		return false, nil
 	}
-	policy, err := d.trustedExecutionPolicy(class)
+	policy, err := d.trustedExecutionPolicyCtx(ctx, class)
 	if err != nil {
 		if err.Error() == "remote_principal_unconfigured" {
 			return false, nil
@@ -375,7 +392,7 @@ func trustedExecutionHostError(err error) *hostipc.Error {
 	}
 	reason := err.Error()
 	switch reason {
-	case "trusted_execution_confirmation_required", "trusted_execution_project_required", "trusted_execution_project_unavailable", "trusted_execution_project_read_only", "trusted_execution_browser_site_invalid", "trusted_execution_browser_profile_unavailable", "native_computer_grant_required", "remote_principal_unconfigured":
+	case "trusted_execution_confirmation_required", "trusted_execution_project_required", "trusted_execution_project_unavailable", "trusted_execution_project_read_only", "trusted_execution_browser_site_invalid", "trusted_execution_browser_profile_unavailable", "native_computer_grant_required", "remote_principal_unconfigured", "invalid_principal_id":
 		return hostipc.NewError(hostipc.CodeInvalidParams, reason, "trusted execution request was refused")
 	default:
 		return hostipc.NewError(hostipc.CodeInternal, "trusted_execution_failed", "trusted execution state could not be changed")
@@ -383,10 +400,14 @@ func trustedExecutionHostError(err error) *hostipc.Error {
 }
 
 func (d *Daemon) sessionPrincipal(class CallerClass) (string, string, error) {
+	return d.sessionPrincipalFor(class, "")
+}
+
+func (d *Daemon) sessionPrincipalFor(class CallerClass, explicitPrincipalID string) (string, string, error) {
 	if class == CallerClass(runtime.CallerLocalUI) {
 		return fmt.Sprintf("uid:%d:local_ui", os.Getuid()), fmt.Sprintf("Signed CodeBridge app for macOS user %d", os.Getuid()), nil
 	}
-	return d.nativeFilePrincipal(class)
+	return d.resolveOperatorPrincipal(class, explicitPrincipalID)
 }
 
 type principalSessionStore interface {
@@ -395,6 +416,10 @@ type principalSessionStore interface {
 }
 
 func (d *Daemon) ownedPrincipalSession(class CallerClass, sessionID string, requireOpen bool) (*runtime.Session, error) {
+	return d.ownedPrincipalSessionCtx(context.Background(), class, sessionID, requireOpen)
+}
+
+func (d *Daemon) ownedPrincipalSessionCtx(ctx context.Context, class CallerClass, sessionID string, requireOpen bool) (*runtime.Session, error) {
 	if !nativeFileClass(class) {
 		return nil, runtime.ErrNotFound
 	}
@@ -409,7 +434,7 @@ func (d *Daemon) ownedPrincipalSession(class CallerClass, sessionID string, requ
 	if session.PrincipalID == "" && d.guardAllowForTests {
 		return session, nil
 	}
-	principalID, _, err := d.nativeFilePrincipal(class)
+	principalID, _, err := d.resolvePrincipal(ctx, class)
 	if err != nil || session.PrincipalID == "" || session.PrincipalID != principalID {
 		return nil, runtime.ErrNotFound
 	}

@@ -146,6 +146,7 @@ func (g *nativeShellGate) resumeAdmissions() {
 
 type nativeShellTrustGrantInput struct {
 	CallerClass CallerClass `json:"caller_class"`
+	PrincipalID string      `json:"principal_id,omitempty"`
 	ConfirmFull bool        `json:"confirm_full_user_shell"`
 }
 
@@ -161,10 +162,14 @@ type nativeShellTrustStatus struct {
 }
 
 func (d *Daemon) nativeShellTrustStatus(class CallerClass) (nativeShellTrustStatus, error) {
+	return d.nativeShellTrustStatusFor(class, "")
+}
+
+func (d *Daemon) nativeShellTrustStatusFor(class CallerClass, explicitPrincipalID string) (nativeShellTrustStatus, error) {
 	if d.nativeShell == nil || d.nativeShell.trust == nil {
 		return nativeShellTrustStatus{}, errors.New("native_shell_trust_unwired")
 	}
-	principalID, label, err := d.nativeFilePrincipal(class)
+	principalID, label, err := d.resolveOperatorPrincipal(class, explicitPrincipalID)
 	if err != nil {
 		return nativeShellTrustStatus{}, err
 	}
@@ -182,7 +187,7 @@ func (d *Daemon) createNativeShellTrust(in nativeShellTrustGrantInput) (NativeSh
 	if !in.ConfirmFull {
 		return NativeShellGrant{}, errors.New("full_user_shell_confirmation_required")
 	}
-	principalID, label, err := d.nativeFilePrincipal(in.CallerClass)
+	principalID, label, err := d.resolveOperatorPrincipal(in.CallerClass, in.PrincipalID)
 	if err != nil {
 		return NativeShellGrant{}, err
 	}
@@ -226,7 +231,7 @@ func nativeShellTrustHostError(err error) *hostipc.Error {
 		return nil
 	}
 	switch reason := err.Error(); reason {
-	case "remote_principal_unconfigured", "full_user_shell_confirmation_required", "native_shell_live_grant_exists", "native_shell_grant_invalid", "invalid_caller_class":
+	case "remote_principal_unconfigured", "invalid_principal_id", "full_user_shell_confirmation_required", "native_shell_live_grant_exists", "native_shell_grant_invalid", "invalid_caller_class":
 		return hostipc.NewError(hostipc.CodeInvalidParams, reason, "native shell owner trust request was refused")
 	default:
 		return hostipc.NewError(hostipc.CodeInternal, "native_shell_trust_failed", "durable native shell trust state could not be confirmed")

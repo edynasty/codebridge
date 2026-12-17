@@ -19,8 +19,8 @@ func TestMCPEventSubscriptionsLifecycleAndRedaction(t *testing.T) {
 	defer func() { _ = store.Close() }()
 
 	ver, err := store.readVersion()
-	if err != nil || ver != 14 {
-		t.Fatalf("schema version = %d (err=%v), want 14", ver, err)
+	if err != nil || ver != SchemaVersion {
+		t.Fatalf("schema version = %d (err=%v), want %d", ver, err, SchemaVersion)
 	}
 
 	now := time.Now()

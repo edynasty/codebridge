@@ -72,7 +72,7 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 	if perr := hostipc.DecodeParams(params, &in); perr != nil {
 		return nil, perr
 	}
-	if in.Command == "model_policy_status" || in.Command == "run_cancel" || in.Command == "browser_delegate_revoke" || in.Command == "browser_grants_status" || in.Command == "browser_grant_revoke" || strings.HasPrefix(in.Command, "trusted_execution_") || strings.HasPrefix(in.Command, "native_files_trust_") || strings.HasPrefix(in.Command, "native_shell_trust_") || strings.HasPrefix(in.Command, "native_computer_trust_") || strings.HasPrefix(in.Command, "dot_") || strings.HasPrefix(in.Command, "message_") {
+	if in.Command == "principals_list" || in.Command == "model_policy_status" || in.Command == "run_cancel" || in.Command == "browser_delegate_revoke" || in.Command == "browser_grants_status" || in.Command == "browser_grant_revoke" || strings.HasPrefix(in.Command, "trusted_execution_") || strings.HasPrefix(in.Command, "native_files_trust_") || strings.HasPrefix(in.Command, "native_shell_trust_") || strings.HasPrefix(in.Command, "native_computer_trust_") || strings.HasPrefix(in.Command, "dot_") || strings.HasPrefix(in.Command, "message_") {
 		if c.Peer().UID != uint32(os.Getuid()) || d.cfg.NativeFilesOnly {
 			return nil, hostipc.NewError(hostipc.CodeRoleForbidden, "delegate_operator_required", "delegation control requires the signed same-user operator of the unified daemon")
 		}
@@ -182,14 +182,21 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 			return nil, perr
 		}
 		out.Detail, err = d.approvals.revoke(args)
+	case "principals_list":
+		var args struct{}
+		if perr := decodeDelegateParams(in.Args, &args); perr != nil {
+			return nil, perr
+		}
+		out.Detail = map[string]any{"principals": d.configuredPrincipals()}
 	case "native_files_trust_status":
 		var args struct {
 			CallerClass CallerClass `json:"caller_class"`
+			PrincipalID string      `json:"principal_id,omitempty"`
 		}
 		if perr := decodeDelegateParams(in.Args, &args); perr != nil {
 			return nil, perr
 		}
-		out.Detail, err = d.nativeFileTrustStatus(args.CallerClass)
+		out.Detail, err = d.nativeFileTrustStatusFor(args.CallerClass, args.PrincipalID)
 	case "native_files_trust_grant":
 		var args nativeFileTrustGrantInput
 		if perr := decodeDelegateParams(in.Args, &args); perr != nil {
@@ -205,11 +212,12 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 	case "native_shell_trust_status":
 		var args struct {
 			CallerClass CallerClass `json:"caller_class"`
+			PrincipalID string      `json:"principal_id,omitempty"`
 		}
 		if perr := decodeDelegateParams(in.Args, &args); perr != nil {
 			return nil, perr
 		}
-		out.Detail, err = d.nativeShellTrustStatus(args.CallerClass)
+		out.Detail, err = d.nativeShellTrustStatusFor(args.CallerClass, args.PrincipalID)
 	case "native_shell_trust_grant":
 		var args nativeShellTrustGrantInput
 		if perr := decodeDelegateParams(in.Args, &args); perr != nil {
@@ -225,11 +233,12 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 	case "native_computer_trust_status":
 		var args struct {
 			CallerClass CallerClass `json:"caller_class"`
+			PrincipalID string      `json:"principal_id,omitempty"`
 		}
 		if perr := decodeDelegateParams(in.Args, &args); perr != nil {
 			return nil, perr
 		}
-		out.Detail, err = d.nativeComputerTrustStatus(args.CallerClass)
+		out.Detail, err = d.nativeComputerTrustStatusFor(args.CallerClass, args.PrincipalID)
 	case "native_computer_trust_grant":
 		var args nativeComputerTrustGrantInput
 		if perr := decodeDelegateParams(in.Args, &args); perr != nil {
@@ -247,11 +256,12 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 	case "trusted_execution_status":
 		var args struct {
 			CallerClass CallerClass `json:"caller_class"`
+			PrincipalID string      `json:"principal_id,omitempty"`
 		}
 		if perr := decodeDelegateParams(in.Args, &args); perr != nil {
 			return nil, perr
 		}
-		out.Detail, err = d.trustedExecutionStatusFor(args.CallerClass)
+		out.Detail, err = d.trustedExecutionStatusForPrincipal(args.CallerClass, args.PrincipalID)
 	case "trusted_execution_apply":
 		var args trustedExecutionApplyInput
 		if perr := decodeDelegateParams(in.Args, &args); perr != nil {
@@ -261,11 +271,12 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 	case "trusted_execution_revoke":
 		var args struct {
 			CallerClass CallerClass `json:"caller_class"`
+			PrincipalID string      `json:"principal_id,omitempty"`
 		}
 		if perr := decodeDelegateParams(in.Args, &args); perr != nil {
 			return nil, perr
 		}
-		out.Detail, err = d.revokeTrustedExecution(ctx, args.CallerClass)
+		out.Detail, err = d.revokeTrustedExecutionFor(ctx, args.CallerClass, args.PrincipalID)
 	case "ping":
 		out.Detail = map[string]string{"status": "ok"}
 	case "status":
@@ -278,12 +289,15 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 			d.agentAdmission.Unlock()
 		}
 	case "session_open":
-		var args sessionOpenInput
+		var args struct {
+			sessionOpenInput
+			TargetPrincipalID string `json:"principal_id,omitempty"`
+		}
 		if err = json.Unmarshal(in.Args, &args); err == nil {
-			args.PrincipalID, _, err = d.sessionPrincipal(CallerClass(args.CallerClass))
+			args.PrincipalID, _, err = d.sessionPrincipalFor(CallerClass(args.CallerClass), args.TargetPrincipalID)
 			if err == nil {
 				d.agentAdmission.Lock()
-				out.Detail, err = store.OpenRuntimeSession(ctx, args)
+				out.Detail, err = store.OpenRuntimeSession(ctx, args.sessionOpenInput)
 				d.agentAdmission.Unlock()
 			}
 		}

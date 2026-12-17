@@ -93,16 +93,51 @@ func (d *Daemon) ingressAuth(next http.Handler) http.Handler {
 			return
 		}
 		class := CallerLocalMCP
+		ctx := r.Context()
 		if header := r.Header.Get("Authorization"); header != "" {
 			secret, found := strings.CutPrefix(header, "Bearer ")
-			if !found || subtle.ConstantTimeCompare([]byte(strings.TrimSpace(secret)), []byte(d.token)) != 1 {
+			trimmed := strings.TrimSpace(secret)
+			if !found || trimmed == "" {
 				d.log.Warn("ingress rejected bearer token", "remote", r.RemoteAddr, "peer_uid", cred.UID)
 				http.Error(w, "unauthorized: bad bearer token", http.StatusUnauthorized)
 				return
 			}
-			class = CallerRemoteAI
+			switch {
+			case d.token != "" && subtle.ConstantTimeCompare([]byte(trimmed), []byte(d.token)) == 1:
+				class = CallerRemoteAI
+			case d.embeddedHubToken != "" && subtle.ConstantTimeCompare([]byte(trimmed), []byte(d.embeddedHubToken)) == 1:
+				localID := d.LocalHubID()
+				if !validHubID(localID) {
+					d.log.Warn("ingress rejected embedded hub token: local hub id unconfigured", "remote", r.RemoteAddr, "peer_uid", cred.UID)
+					http.Error(w, "unauthorized: embedded hub unconfigured", http.StatusUnauthorized)
+					return
+				}
+				class = CallerRemoteAI
+				ctx = withCallerPrincipal(ctx, CallerPrincipal{
+					ID:        "hub:embedded:" + localID,
+					Label:     "Embedded Universal MCP Hub (" + localID + ")",
+					Universal: true,
+				})
+			case d.splitHubToken != "" && subtle.ConstantTimeCompare([]byte(trimmed), []byte(d.splitHubToken)) == 1:
+				remoteID := d.RemoteHubID()
+				if !validHubID(remoteID) {
+					d.log.Warn("ingress rejected split hub token: remote hub id unconfigured", "remote", r.RemoteAddr, "peer_uid", cred.UID)
+					http.Error(w, "unauthorized: remote hub unconfigured", http.StatusUnauthorized)
+					return
+				}
+				class = CallerRemoteAI
+				ctx = withCallerPrincipal(ctx, CallerPrincipal{
+					ID:        "hub:" + remoteID,
+					Label:     "Universal MCP Hub (" + remoteID + ")",
+					Universal: true,
+				})
+			default:
+				d.log.Warn("ingress rejected bearer token", "remote", r.RemoteAddr, "peer_uid", cred.UID)
+				http.Error(w, "unauthorized: bad bearer token", http.StatusUnauthorized)
+				return
+			}
 		}
-		next.ServeHTTP(w, r.WithContext(withCallerClass(r.Context(), class)))
+		next.ServeHTTP(w, r.WithContext(withCallerClass(ctx, class)))
 	})
 }
 

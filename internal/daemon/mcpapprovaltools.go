@@ -30,6 +30,13 @@ const approvalInstructions = "A human must approve this request in the CodeBridg
 	"before the capability can run. Only the widget receives the approval token; " +
 	"re-issue the same call after the human decision."
 
+// universalApprovalInstructions is the client-neutral instruction returned to
+// Universal MCP Hub callers (hub:* principals) when an approval-gated tool
+// needs human consent. No OpenAI widget metadata or approval token is emitted.
+const universalApprovalInstructions = "This operation requires human approval on the target PC before it can run. " +
+	"Approve this request in the CodeBridge desktop app on that PC (or enable an appropriate Trusted Execution / browser policy for this Hub principal), " +
+	"then re-issue the same tool call."
+
 // approvalRequiredErrorOutput is the {error:{category,reason}} block of an
 // approval_required result.
 func approvalRequiredErrorOutput() *computerErrorOutput {
@@ -42,6 +49,18 @@ func approvalHint(req ApprovalRequest) *approvalHintOutput {
 		ApprovalID:   req.ApprovalID,
 		ExpiresAt:    req.ExpiresAt.UTC().Format(time.RFC3339),
 		Instructions: approvalInstructions,
+	}
+}
+
+func approvalHintForContext(ctx context.Context, req ApprovalRequest) *approvalHintOutput {
+	instructions := approvalInstructions
+	if isUniversalHubCaller(ctx) {
+		instructions = universalApprovalInstructions
+	}
+	return &approvalHintOutput{
+		ApprovalID:   req.ApprovalID,
+		ExpiresAt:    req.ExpiresAt.UTC().Format(time.RFC3339),
+		Instructions: instructions,
 	}
 }
 
@@ -75,6 +94,23 @@ func approvalRequiredResult[Out any](out Out, req ApprovalRequest) (*mcp.CallToo
 			},
 		},
 	}, out, nil
+}
+
+// approvalRequiredResultForContext returns a client-neutral, token-free
+// approval_required result for Universal MCP Hub callers (hub:*) while
+// preserving the existing OpenAI widget _meta contract for tunnel:* callers.
+func approvalRequiredResultForContext[Out any](ctx context.Context, out Out, req ApprovalRequest) (*mcp.CallToolResult, Out, error) {
+	if isUniversalHubCaller(ctx) {
+		text := "approval_required: policy_ask — approval " + req.ApprovalID +
+			" (verb=" + req.Verb + ", selector=" + req.Selector + ")" +
+			" is pending until " + req.ExpiresAt.UTC().Format(time.RFC3339) +
+			". " + universalApprovalInstructions
+		return &mcp.CallToolResult{
+			Content: []mcp.Content{&mcp.TextContent{Text: text}},
+			IsError: true,
+		}, out, nil
+	}
+	return approvalRequiredResult(out, req)
 }
 
 // approvalDecideInput is the UI-only approval_decide input. There is no verb or
@@ -183,8 +219,8 @@ func (d *Daemon) registerApprovalTools(s *mcp.Server) {
 		InputSchema: decisionSchema,
 		Meta:        callbackMeta(),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(false)},
-	}, func(_ context.Context, _ *mcp.CallToolRequest, in approvalDecideInput) (*mcp.CallToolResult, approvalDecideOutput, error) {
-		principalID, _, _ := d.nativeFilePrincipal(CallerRemoteAI)
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in approvalDecideInput) (*mcp.CallToolResult, approvalDecideOutput, error) {
+		principalID, _, _ := d.resolvePrincipal(ctx, CallerRemoteAI)
 		rec, err := d.approvals.decideRemote(in.ApprovalID, in.Token, in.Decision, in.Scope, principalID)
 		if err != nil {
 			return nil, approvalDecideOutput{}, err

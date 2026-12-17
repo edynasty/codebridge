@@ -307,7 +307,7 @@ func (d *Daemon) registerComputerStart(s *mcp.Server, class CallerClass) {
 		if cerr := d.computerPreflight(); cerr != nil {
 			return toolErrorResult[computerSessionOutput](cerr)
 		}
-		if _, err := d.ownedPrincipalSession(class, sessionID, true); err != nil {
+		if _, err := d.ownedPrincipalSessionCtx(ctx, class, sessionID, true); err != nil {
 			return toolErrorResult[computerSessionOutput](computerErr("permission_denied", "session_not_owned", "computer_start requires an open parent session owned by this principal"))
 		}
 		result, cerr := d.startComputerSession(ctx, string(class), sessionID, display, in.Input, in.AppSelectors, strings.TrimSpace(in.IdempotencyKey))
@@ -399,8 +399,8 @@ func (d *Daemon) registerComputerStatus(s *mcp.Server, class CallerClass) {
 		Description: "Read the durable ComputerSession projection: state, controller, epoch, human hold.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)},
 	}
-	mcp.AddTool(s, tool, func(_ context.Context, _ *mcp.CallToolRequest, in computerStatusInput) (*mcp.CallToolResult, computerStatusOutput, error) {
-		record, cerr := d.statusComputer(class, strings.TrimSpace(in.ComputerSessionID))
+	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in computerStatusInput) (*mcp.CallToolResult, computerStatusOutput, error) {
+		record, cerr := d.statusComputerCtx(ctx, class, strings.TrimSpace(in.ComputerSessionID))
 		if cerr != nil {
 			return toolErrorResult[computerStatusOutput](cerr)
 		}

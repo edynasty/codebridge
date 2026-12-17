@@ -44,7 +44,7 @@ const (
 type mcpEventsManager struct {
 	store     mcpEventsStore
 	log       *slog.Logger
-	principal func(CallerClass) (string, string, error)
+	principal func(context.Context, CallerClass) (string, string, error)
 	redact    func(string) string
 	notify    func(runtime.DotMessage)
 
@@ -65,7 +65,7 @@ func newMCPEventsManager(
 	store mcpEventsStore,
 	log *slog.Logger,
 	extraTunnelArgs []string,
-	principal func(CallerClass) (string, string, error),
+	principal func(context.Context, CallerClass) (string, string, error),
 	redact func(string) string,
 ) *mcpEventsManager {
 	if log == nil {
@@ -375,7 +375,7 @@ func (m *mcpEventsManager) handleRPC(ctx context.Context, class CallerClass, req
 	return resp
 }
 
-func (m *mcpEventsManager) handleEventsList(_ context.Context, class CallerClass, params json.RawMessage) (*mcpEventsListResult, *jsonRPCErrorObj) {
+func (m *mcpEventsManager) handleEventsList(ctx context.Context, class CallerClass, params json.RawMessage) (*mcpEventsListResult, *jsonRPCErrorObj) {
 	if trimmed := bytes.TrimSpace(params); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
 		var p struct {
 			Cursor *string `json:"cursor,omitempty"`
@@ -384,7 +384,7 @@ func (m *mcpEventsManager) handleEventsList(_ context.Context, class CallerClass
 			return nil, &jsonRPCErrorObj{Code: jsonRPCInvalidParams, Message: "invalid events/list params"}
 		}
 	}
-	if _, _, err := m.principal(class); err != nil {
+	if _, _, err := m.principal(ctx, class); err != nil {
 		return nil, &jsonRPCErrorObj{Code: jsonRPCInvalidParams, Message: "caller principal is not configured"}
 	}
 	return &mcpEventsListResult{
@@ -393,7 +393,7 @@ func (m *mcpEventsManager) handleEventsList(_ context.Context, class CallerClass
 }
 
 func (m *mcpEventsManager) handleEventsSubscribe(ctx context.Context, class CallerClass, rawParams json.RawMessage) (*mcpEventSubscribeResult, *jsonRPCErrorObj) {
-	principalID, _, err := m.principal(class)
+	principalID, _, err := m.principal(ctx, class)
 	if err != nil {
 		return nil, &jsonRPCErrorObj{Code: jsonRPCInvalidParams, Message: "caller principal is not configured"}
 	}
@@ -481,7 +481,7 @@ func (m *mcpEventsManager) handleEventsSubscribe(ctx context.Context, class Call
 }
 
 func (m *mcpEventsManager) handleEventsUnsubscribe(ctx context.Context, class CallerClass, rawParams json.RawMessage) (map[string]any, *jsonRPCErrorObj) {
-	principalID, _, err := m.principal(class)
+	principalID, _, err := m.principal(ctx, class)
 	if err != nil {
 		return nil, &jsonRPCErrorObj{Code: jsonRPCInvalidParams, Message: "caller principal is not configured"}
 	}

@@ -392,3 +392,114 @@ func TestListToolCallsUnchangedAndSkipStats(t *testing.T) {
 		t.Fatalf("expected fresh page after new call, got %+v", fresh)
 	}
 }
+
+func TestToolCallsPrincipalPersistenceFilterAndMigrationV14ToV15(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "runtime.db")
+
+	// Build a v14 database directly using migrations[:14].
+	db, err := sql.Open("sqlite", dsn(path))
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatalf("Begin: %v", err)
+	}
+	if _, err := tx.Exec(`CREATE TABLE ` + ledgerTable + ` (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)`); err != nil {
+		t.Fatalf("create ledger: %v", err)
+	}
+	for _, m := range migrations[:14] {
+		if err := m.apply(tx); err != nil {
+			t.Fatalf("apply v%d: %v", m.version, err)
+		}
+		if _, err := tx.Exec(`INSERT INTO `+ledgerTable+` (version, applied_at) VALUES (?, 1)`, m.version); err != nil {
+			t.Fatalf("ledger v%d: %v", m.version, err)
+		}
+	}
+	if _, err := tx.Exec(`
+		INSERT INTO mcp_tool_calls (
+			call_id, at_ms, caller_class, client_name, tool_name, target_summary,
+			args_json, args_truncated, result_summary, result_truncated,
+			status, error_category, error_message, duration_ms,
+			args_bytes, result_bytes, est_args_tokens, est_result_tokens
+		) VALUES ('call_v14legacy', 1765281600000, 'remote_ai', 'ChatGPT', 'read', 'a.go', '{}', 0, 'ok', 0, 'ok', '', '', 10, 2, 2, 1, 1)`); err != nil {
+		t.Fatalf("insert v14 row: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("Commit v14: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("Close v14: %v", err)
+	}
+
+	// Open with current binary -> must migrate v14 -> v15 with backup.
+	store, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open (v14->v15): %v", err)
+	}
+	defer store.Close()
+
+	ver, err := store.readVersion()
+	if err != nil || ver != 15 || SchemaVersion != 15 {
+		t.Fatalf("schema version = %d (SchemaVersion=%d, err=%v), want 15", ver, SchemaVersion, err)
+	}
+	if backups := backupsOf(path); len(backups) != 1 {
+		t.Fatalf("expected 1 backup on v14->v15 migration, got %v", backups)
+	}
+
+	ctx := context.Background()
+	legacy, err := store.GetToolCall(ctx, "call_v14legacy", nil)
+	if err != nil {
+		t.Fatalf("GetToolCall legacy: %v", err)
+	}
+	if legacy.Call.PrincipalID != "" {
+		t.Fatalf("legacy principal_id = %q, want empty", legacy.Call.PrincipalID)
+	}
+
+	base := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	idTunnel, err := store.RecordToolCall(ctx, ToolCallRecord{
+		At:          base,
+		CallerClass: string(CallerRemoteAI),
+		PrincipalID: "tunnel:tun_1",
+		ClientName:  "ChatGPT",
+		ToolName:    "read",
+		ArgsJSON:    `{"path":"a.go"}`,
+		Status:      ToolCallOK,
+	})
+	if err != nil {
+		t.Fatalf("RecordToolCall tunnel: %v", err)
+	}
+	idHub, err := store.RecordToolCall(ctx, ToolCallRecord{
+		At:          base.Add(time.Second),
+		CallerClass: string(CallerRemoteAI),
+		PrincipalID: "hub:hub_home",
+		ClientName:  "Gemini CLI",
+		ToolName:    "bash",
+		ArgsJSON:    `{"command":"ls"}`,
+		Status:      ToolCallOK,
+	})
+	if err != nil {
+		t.Fatalf("RecordToolCall hub: %v", err)
+	}
+
+	// Filter by PrincipalID.
+	hubOnly, err := store.ListToolCalls(ctx, ToolCallsListArgs{PrincipalID: "hub:hub_home"}, nil)
+	if err != nil {
+		t.Fatalf("ListToolCalls hubOnly: %v", err)
+	}
+	if len(hubOnly.Calls) != 1 || hubOnly.Calls[0].CallID != idHub || hubOnly.Calls[0].PrincipalID != "hub:hub_home" {
+		t.Fatalf("unexpected hubOnly calls: %+v", hubOnly.Calls)
+	}
+	if len(hubOnly.Stats.DistinctPrincipals) != 2 {
+		t.Fatalf("distinct_principals = %v, want 2 principals", hubOnly.Stats.DistinctPrincipals)
+	}
+
+	// Detail includes PrincipalID.
+	detail, err := store.GetToolCall(ctx, idTunnel, nil)
+	if err != nil {
+		t.Fatalf("GetToolCall tunnel: %v", err)
+	}
+	if detail.Call.PrincipalID != "tunnel:tun_1" {
+		t.Fatalf("detail principal_id = %q, want tunnel:tun_1", detail.Call.PrincipalID)
+	}
+}

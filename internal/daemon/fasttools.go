@@ -180,7 +180,7 @@ func (d *Daemon) withNativeFileBatchGate(
 		defer g.writeMu.Unlock()
 	}
 
-	principalID, _, principalErr := d.nativeFilePrincipal(class)
+	principalID, _, principalErr := d.resolvePrincipal(ctx, class)
 	if err := g.record(ctx, operation, "request", targetLabel, class, principalID, "", "", false); err != nil {
 		return fastErrorResult("unavailable", "audit_unavailable")
 	}

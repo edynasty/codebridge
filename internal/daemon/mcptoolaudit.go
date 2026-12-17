@@ -56,7 +56,7 @@ func (d *Daemon) mcpToolAuditMiddleware(class CallerClass) mcp.Middleware {
 				return res, err
 			}
 
-			rec := d.buildToolCallAuditRecord(class, startedAt, durationMS, callReq, res, err)
+			rec := d.buildToolCallAuditRecord(ctx, class, startedAt, durationMS, callReq, res, err)
 			persistCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
 			if _, werr := auditStore.RecordMCPToolCall(persistCtx, rec); werr != nil && d.log != nil {
@@ -68,6 +68,7 @@ func (d *Daemon) mcpToolAuditMiddleware(class CallerClass) mcp.Middleware {
 }
 
 func (d *Daemon) buildToolCallAuditRecord(
+	ctx context.Context,
 	class CallerClass,
 	startedAt time.Time,
 	durationMS int64,
@@ -77,6 +78,7 @@ func (d *Daemon) buildToolCallAuditRecord(
 ) runtime.ToolCallRecord {
 	toolName := strings.TrimSpace(req.Params.Name)
 	clientName := extractMCPClientName(req)
+	principalID, _, _ := d.resolvePrincipal(ctx, class)
 	argsObj := decodeJSONObject(req.Params.Arguments)
 	targetSummary := summarizeToolTarget(toolName, argsObj)
 
@@ -106,6 +108,7 @@ func (d *Daemon) buildToolCallAuditRecord(
 	return runtime.ToolCallRecord{
 		At:              startedAt.UTC(),
 		CallerClass:     string(class),
+		PrincipalID:     d.redactor.redact(principalID),
 		ClientName:      d.redactor.redact(clientName),
 		ToolName:        toolName,
 		TargetSummary:   d.redactor.redact(targetSummary),

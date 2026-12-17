@@ -558,7 +558,7 @@ func (d *Daemon) verifyNativeShellGrant(ctx context.Context, class CallerClass, 
 		return "", 0, "native_shell_unavailable"
 	}
 	g := d.nativeShell
-	principalID, _, principalErr := d.nativeFilePrincipal(class)
+	principalID, _, principalErr := d.resolvePrincipal(ctx, class)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	deny := func(reason string) (string, uint64, string) {

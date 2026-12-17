@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/edynasty/codebridge/internal/approvalspike"
+	"github.com/edynasty/codebridge/internal/mcphub/compat"
 	"github.com/edynasty/codebridge/internal/runtime"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -113,6 +114,7 @@ func TestMCPStdioOptionsValidation(t *testing.T) {
 		{name: "oversized max frame", in: r, out: w, opts: MCPStdioOptions{SocketPath: "/tmp/mcp.sock", MaxFrameBytes: maxMCPStdioMaxFrameBytes + 1}},
 		{name: "negative connect timeout", in: r, out: w, opts: MCPStdioOptions{SocketPath: "/tmp/mcp.sock", ConnectTimeout: -time.Second}},
 		{name: "negative call timeout", in: r, out: w, opts: MCPStdioOptions{SocketPath: "/tmp/mcp.sock", CallTimeout: -time.Second}},
+		{name: "invalid schema profile", in: r, out: w, opts: MCPStdioOptions{SocketPath: "/tmp/mcp.sock", SchemaProfile: compat.SchemaProfile("bogus")}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -652,5 +654,63 @@ func TestMCPStdioHidesPreviewViewInBothModes(t *testing.T) {
 				t.Fatalf("mcp-stdio (%s) allowed calling preview_view", name)
 			}
 		})
+	}
+}
+
+func TestMCPStdioUniversalSchemaNormalizationAndTextFallback(t *testing.T) {
+	d := startDaemon(t, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	session, _ := connectStdioBridge(t, ctx, MCPStdioOptions{
+		SocketPath: d.Config().MCPSocket,
+	})
+
+	listRes, err := session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	if len(listRes.Tools) == 0 {
+		t.Fatal("expected tools from mcp-stdio")
+	}
+	for _, tool := range listRes.Tools {
+		rawSchema, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatalf("marshal schema for %s: %v", tool.Name, err)
+		}
+		var obj map[string]any
+		if err := json.Unmarshal(rawSchema, &obj); err != nil {
+			t.Fatalf("unmarshal schema for %s: %v", tool.Name, err)
+		}
+		if _, has := obj["$schema"]; has {
+			t.Fatalf("tool %s still has $schema in universal profile: %s", tool.Name, string(rawSchema))
+		}
+		if _, has := obj["$defs"]; has {
+			t.Fatalf("tool %s still has $defs in universal profile: %s", tool.Name, string(rawSchema))
+		}
+		if _, has := obj["additionalProperties"]; has {
+			t.Fatalf("tool %s still has additionalProperties in universal profile: %s", tool.Name, string(rawSchema))
+		}
+		if _, ok := obj["properties"].(map[string]any); !ok {
+			t.Fatalf("tool %s missing explicit properties map in universal profile: %s", tool.Name, string(rawSchema))
+		}
+	}
+
+	healthRes, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "health"})
+	if err != nil || healthRes.IsError {
+		t.Fatalf("health call: err=%v res=%+v", err, healthRes)
+	}
+	if len(healthRes.Content) == 0 {
+		t.Fatal("expected TextContent fallback alongside StructuredContent")
+	}
+	foundText := false
+	for _, item := range healthRes.Content {
+		if tc, ok := item.(*mcp.TextContent); ok && strings.Contains(tc.Text, "caller_class") {
+			foundText = true
+			break
+		}
+	}
+	if !foundText {
+		t.Fatalf("expected JSON TextContent fallback in health result, got %+v", healthRes.Content)
 	}
 }

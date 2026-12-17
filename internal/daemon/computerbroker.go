@@ -112,6 +112,10 @@ func (d *Daemon) engineConn() *hostipc.Conn {
 // through the operation so revocation cannot race admission. Temporary MCP
 // approvals and Trusted Execution policy never grant desktop access.
 func (d *Daemon) computerAuthorization(class CallerClass, verb, display string) (*NativeComputerGrant, func(), *computerError) {
+	return d.computerAuthorizationCtx(context.Background(), class, verb, display)
+}
+
+func (d *Daemon) computerAuthorizationCtx(ctx context.Context, class CallerClass, verb, display string) (*NativeComputerGrant, func(), *computerError) {
 	if cerr := d.computerGuard(); cerr != nil {
 		return nil, func() {}, cerr
 	}
@@ -121,7 +125,7 @@ func (d *Daemon) computerAuthorization(class CallerClass, verb, display string) 
 	if cerr := d.computerEngineReady(); cerr != nil {
 		return nil, func() {}, cerr
 	}
-	grant, release, grantErr := d.lockNativeComputerGrant(class, verb, display)
+	grant, release, grantErr := d.lockNativeComputerGrantCtx(ctx, class, verb, display)
 	if grantErr == nil {
 		return grant, release, nil
 	}
@@ -235,14 +239,14 @@ func (d *Daemon) startComputerSession(
 		verbs = append(verbs, "computer.input")
 	}
 
-	if _, err := d.ownedPrincipalSession(CallerClass(callerClass), sessionID, true); err != nil {
+	if _, err := d.ownedPrincipalSessionCtx(ctx, CallerClass(callerClass), sessionID, true); err != nil {
 		return hostipc.ComputerSessionStateResult{}, computerErr("permission_denied", "session_not_owned", "computer_start requires an open parent session owned by this principal")
 	}
 	authorityVerb := verbComputerObserve
 	if input {
 		authorityVerb = verbComputerInput
 	}
-	grant, release, cerr := d.computerAuthorization(CallerClass(callerClass), authorityVerb, targetDisplayID)
+	grant, release, cerr := d.computerAuthorizationCtx(ctx, CallerClass(callerClass), authorityVerb, targetDisplayID)
 	if cerr != nil {
 		return hostipc.ComputerSessionStateResult{}, cerr
 	}
@@ -313,7 +317,7 @@ func (d *Daemon) waitForObservedSessionState(ctx context.Context, class CallerCl
 		d.computerState.mu.Lock()
 		changed := d.computerState.changeChannelLocked()
 		live := !d.computerState.faulted && !d.computerState.stopping && d.computerState.peer == (connPeer{c: conn})
-		record, cerr := d.statusComputer(class, id)
+		record, cerr := d.statusComputerCtx(ctx, class, id)
 		d.computerState.mu.Unlock()
 		if ctx.Err() != nil {
 			return computerErr("unavailable", "state_sync_cancelled", "observation state acknowledgement was cancelled")
@@ -368,7 +372,7 @@ func (d *Daemon) observeComputer(ctx context.Context, class CallerClass, compute
 		return hostipc.ComputerObserveResult{}, nil, computerErr("invalid_state", "invalid_params", "computer_session_id is required")
 	}
 	store := computerBrokerStore(d.cfg.Store)
-	record, cerr := d.statusComputer(class, computerSessionID)
+	record, cerr := d.statusComputerCtx(ctx, class, computerSessionID)
 	if cerr != nil {
 		return hostipc.ComputerObserveResult{}, nil, cerr
 	}
@@ -376,7 +380,7 @@ func (d *Daemon) observeComputer(ctx context.Context, class CallerClass, compute
 		return hostipc.ComputerObserveResult{}, nil, computerErr("invalid_state", "session_terminal", "session is "+record.State)
 	}
 	display := strings.TrimPrefix(record.Target, "display:")
-	_, release, authErr := d.computerAuthorization(class, verbComputerObserve, display)
+	_, release, authErr := d.computerAuthorizationCtx(ctx, class, verbComputerObserve, display)
 	if authErr != nil {
 		return hostipc.ComputerObserveResult{}, nil, authErr
 	}
@@ -435,7 +439,7 @@ func (d *Daemon) actComputer(ctx context.Context, class CallerClass, computerSes
 		}
 	}
 	store := computerBrokerStore(d.cfg.Store)
-	record, cerr := d.statusComputer(class, computerSessionID)
+	record, cerr := d.statusComputerCtx(ctx, class, computerSessionID)
 	if cerr != nil {
 		return hostipc.ComputerActResult{}, nil, cerr
 	}
@@ -443,7 +447,7 @@ func (d *Daemon) actComputer(ctx context.Context, class CallerClass, computerSes
 		return hostipc.ComputerActResult{}, nil, computerErr("invalid_state", "session_terminal", "session is "+record.State)
 	}
 	display := strings.TrimPrefix(record.Target, "display:")
-	_, release, authErr := d.computerAuthorization(class, verbComputerInput, display)
+	_, release, authErr := d.computerAuthorizationCtx(ctx, class, verbComputerInput, display)
 	if authErr != nil {
 		return hostipc.ComputerActResult{}, nil, authErr
 	}
@@ -527,7 +531,7 @@ func (d *Daemon) awaitControllerProjection(ctx context.Context, class CallerClas
 	for {
 		d.computerState.mu.Lock()
 		changed := d.computerState.changeChannelLocked()
-		record, cerr := d.statusComputer(class, id)
+		record, cerr := d.statusComputerCtx(ctx, class, id)
 		d.computerState.mu.Unlock()
 		if cerr != nil || record.ControllerEpoch > granted.ControllerEpoch ||
 			(record.ControllerEpoch == granted.ControllerEpoch && record.ControllerKind == granted.Controller) {
@@ -546,7 +550,7 @@ func (d *Daemon) awaitControllerProjection(ctx context.Context, class CallerClas
 // stopComputer is computer_stop: engine close (held-input release) then
 // durable terminal close.
 func (d *Daemon) stopComputer(ctx context.Context, class CallerClass, computerSessionID string) (ComputerSessionRecord, *computerError) {
-	if _, cerr := d.statusComputer(class, computerSessionID); cerr != nil {
+	if _, cerr := d.statusComputerCtx(ctx, class, computerSessionID); cerr != nil {
 		return ComputerSessionRecord{}, cerr
 	}
 	store := computerBrokerStore(d.cfg.Store)
@@ -566,6 +570,10 @@ func (d *Daemon) stopComputer(ctx context.Context, class CallerClass, computerSe
 // human-hold/epoch semantics. The read-model is diagnostics; the MCP result
 // reflects the durable record.
 func (d *Daemon) statusComputer(class CallerClass, computerSessionID string) (ComputerSessionRecord, *computerError) {
+	return d.statusComputerCtx(context.Background(), class, computerSessionID)
+}
+
+func (d *Daemon) statusComputerCtx(ctx context.Context, class CallerClass, computerSessionID string) (ComputerSessionRecord, *computerError) {
 	store := computerBrokerStore(d.cfg.Store)
 	if store == nil {
 		return ComputerSessionRecord{}, computerErr("unavailable", "store_unavailable", "the durable Computer store is not wired")
@@ -578,7 +586,7 @@ func (d *Daemon) statusComputer(class CallerClass, computerSessionID string) (Co
 	if err != nil {
 		return ComputerSessionRecord{}, computerErr("permission_denied", "session_not_owned", "computer operation requires a session owned by this caller")
 	}
-	if _, err := d.ownedPrincipalSession(class, record.SessionID, false); err != nil {
+	if _, err := d.ownedPrincipalSessionCtx(ctx, class, record.SessionID, false); err != nil {
 		return ComputerSessionRecord{}, computerErr("permission_denied", "session_not_owned", "computer operation requires a session owned by this principal")
 	}
 	return record, nil

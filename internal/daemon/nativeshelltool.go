@@ -237,7 +237,7 @@ func (d *Daemon) beginNativeShellCall(ctx context.Context, class CallerClass, cw
 
 func (d *Daemon) beginNativeShellCallWithParent(auditCtx, runParentCtx context.Context, class CallerClass, cwd, command string) (uint64, context.Context, context.CancelFunc, *NativeShellGrant, uint64, string) {
 	g := d.nativeShell
-	principalID, _, principalErr := d.nativeFilePrincipal(class)
+	principalID, _, principalErr := d.resolvePrincipal(auditCtx, class)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	ev := NativeShellAudit{Operation: "bash", Phase: "request", CallerClass: class, PrincipalID: principalID, Generation: g.generation, Cwd: cwd, CommandSHA256: nativeShellCommandDigest(command)}

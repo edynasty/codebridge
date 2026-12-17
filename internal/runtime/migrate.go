@@ -17,6 +17,7 @@ import (
 	storev12 "github.com/edynasty/codebridge/schema/store/v12"
 	storev13 "github.com/edynasty/codebridge/schema/store/v13"
 	storev14 "github.com/edynasty/codebridge/schema/store/v14"
+	storev15 "github.com/edynasty/codebridge/schema/store/v15"
 	storev2 "github.com/edynasty/codebridge/schema/store/v2"
 	storev3 "github.com/edynasty/codebridge/schema/store/v3"
 	storev4 "github.com/edynasty/codebridge/schema/store/v4"
@@ -55,6 +56,7 @@ var migrations = []migration{
 	{version: 12, apply: schemaV12},
 	{version: 13, apply: schemaV13},
 	{version: 14, apply: schemaV14},
+	{version: 15, apply: schemaV15},
 }
 
 func schemaV1(tx *sql.Tx) error {
@@ -283,6 +285,14 @@ func schemaV13(tx *sql.Tx) error {
 // Dot / subagent message ledger.
 func schemaV14(tx *sql.Tx) error {
 	_, err := tx.Exec(storev14.SQL)
+	return err
+}
+
+// schemaV15 adds principal_id to mcp_tool_calls so local/remote Activity views
+// can attribute and filter tool calls per principal (OpenAI tunnel, Embedded
+// HTTP hub, Split remote hub, or local stdio).
+func schemaV15(tx *sql.Tx) error {
+	_, err := tx.Exec(storev15.SQL)
 	return err
 }
 

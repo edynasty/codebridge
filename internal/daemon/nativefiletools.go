@@ -128,7 +128,7 @@ func (d *Daemon) nativeFileCallAs(ctx context.Context, class CallerClass, operat
 	failure := func(category, reason string) *mcp.CallToolResult {
 		return nativeFileResult(nativeFileOutput{Error: &nativeFileError{category, reason}})
 	}
-	principalID, _, principalErr := d.nativeFilePrincipal(class)
+	principalID, _, principalErr := d.resolvePrincipal(ctx, class)
 	if err := g.record(ctx, operation, "request", path, class, principalID, "", "", false); err != nil {
 		return failure("unavailable", "audit_unavailable")
 	}

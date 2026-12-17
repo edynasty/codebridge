@@ -34,6 +34,11 @@ type Daemon struct {
 	// framework requirement check.
 	verifyAppPeerForTests func(pid int) error
 	token                 string
+	embeddedHubToken      string
+	splitHubToken         string
+	hubPrincipalMu        sync.RWMutex
+	localHubID            string
+	remoteHubID           string
 	// tunnel is the live supervisor. It is replaced by an operator switch
 	// (tunnel.configure) while the daemon keeps running, so every read goes
 	// through tunnelMu and the accessors below.
@@ -138,15 +143,25 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 	if err != nil {
 		return nil, err
 	}
+	embeddedHubToken, err := newIngressToken()
+	if err != nil {
+		return nil, err
+	}
+	splitHubToken, err := newIngressToken()
+	if err != nil {
+		return nil, err
+	}
 	d := &Daemon{
-		cfg:           cfg,
-		log:           log,
-		started:       time.Now(),
-		token:         token,
-		errCh:         make(chan error, 4),
-		computerState: &computerStateGate{},
-		browser:       newBrowserBroker(),
-		redactor:      newSecretRedactor(),
+		cfg:              cfg,
+		log:              log,
+		started:          time.Now(),
+		token:            token,
+		embeddedHubToken: embeddedHubToken,
+		splitHubToken:    splitHubToken,
+		errCh:            make(chan error, 4),
+		computerState:    &computerStateGate{},
+		browser:          newBrowserBroker(),
+		redactor:         newSecretRedactor(),
 	}
 	audit, _ := cfg.Store.(NativeFileAuditStore)
 	trust, _ := cfg.Store.(NativeFileTrustStore)
@@ -203,7 +218,7 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 	d.approvals.notify = d.broadcastApprovalNotify
 	if !cfg.NativeFilesOnly {
 		if evStore, ok := cfg.Store.(mcpEventsStore); ok && evStore != nil {
-			d.mcpEvents = newMCPEventsManager(evStore, log, cfg.Tunnel.ExtraArgs, d.nativeFilePrincipal, d.redactor.redact)
+			d.mcpEvents = newMCPEventsManager(evStore, log, cfg.Tunnel.ExtraArgs, d.resolvePrincipal, d.redactor.redact)
 			d.mcpEvents.notify = d.broadcastDotMessageNotify
 		}
 	}

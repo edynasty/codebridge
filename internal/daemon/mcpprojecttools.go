@@ -202,10 +202,10 @@ func (d *Daemon) projectTool(ctx context.Context, class CallerClass, operation s
 	if !ok || d.cfg.Agents == nil {
 		return projectRefusal(errors.New("unavailable: project_runtime_unwired"))
 	}
-	if err := d.ownedAgentSession(class, in.SessionID, in.ProjectID); err != nil {
+	if err := d.ownedAgentSessionCtx(ctx, class, in.SessionID, in.ProjectID); err != nil {
 		return projectRefusal(err)
 	}
-	run, err := d.agentRead(class, in.RunID)
+	run, err := d.agentReadCtx(ctx, class, in.RunID)
 	if err != nil {
 		return projectRefusal(err)
 	}
@@ -303,7 +303,7 @@ func (d *Daemon) projectTool(ctx context.Context, class CallerClass, operation s
 		return projectRefusal(err)
 	}
 	if approval != nil {
-		return approvalRequiredResult(projectToolOutput{Error: approvalRequiredErrorOutput(), Approval: approvalHint(*approval)}, *approval)
+		return approvalRequiredResultForContext(ctx, projectToolOutput{Error: approvalRequiredErrorOutput(), Approval: approvalHintForContext(ctx, *approval)}, *approval)
 	}
 	out := projectToolOutput{}
 	scope := projectops.Scope{SessionID: in.SessionID, RunID: in.RunID}

@@ -120,12 +120,16 @@ func (d *Daemon) agentPolicyStore() AgentPolicyStore {
 	return s
 }
 func (d *Daemon) ownedAgentSession(class CallerClass, sessionID, projectID string) error {
+	return d.ownedAgentSessionCtx(context.Background(), class, sessionID, projectID)
+}
+
+func (d *Daemon) ownedAgentSessionCtx(ctx context.Context, class CallerClass, sessionID, projectID string) error {
 	s := d.agentPolicyStore()
 	if s == nil {
 		return errors.New("unavailable: agent_store_unwired")
 	}
 	if nativeFileClass(class) {
-		if _, err := d.ownedPrincipalSession(class, sessionID, true); err != nil {
+		if _, err := d.ownedPrincipalSessionCtx(ctx, class, sessionID, true); err != nil {
 			return errors.New("permission_denied: session_not_owned")
 		}
 	} else if err := s.OwnedSession(sessionID, string(class)); err != nil {
@@ -138,10 +142,14 @@ func (d *Daemon) ownedAgentSession(class CallerClass, sessionID, projectID strin
 	return nil
 }
 func (d *Daemon) prepareAgentStart(class CallerClass, spec *AgentStartSpec) error {
+	return d.prepareAgentStartCtx(context.Background(), class, spec)
+}
+
+func (d *Daemon) prepareAgentStartCtx(ctx context.Context, class CallerClass, spec *AgentStartSpec) error {
 	if d.cfg.Agents == nil {
 		return errors.New("unavailable: agent_runtime_unwired")
 	}
-	if err := d.ownedAgentSession(class, spec.SessionID, spec.ProjectID); err != nil {
+	if err := d.ownedAgentSessionCtx(ctx, class, spec.SessionID, spec.ProjectID); err != nil {
 		return err
 	}
 	if !d.guardAllowForTests {
@@ -202,6 +210,10 @@ func (d *Daemon) authorizeAgent(class CallerClass, spec AgentStartSpec, verb, ru
 // revalidate and consume only the resulting authority. requestMissing=false
 // must never create a second approval after denial, revoke, expiry, or a race.
 func (d *Daemon) authorizeAgentMode(class CallerClass, spec AgentStartSpec, verb, runID string, requestMissing bool) (*ApprovalRequest, error) {
+	return d.authorizeAgentModeCtx(context.Background(), class, spec, verb, runID, requestMissing)
+}
+
+func (d *Daemon) authorizeAgentModeCtx(ctx context.Context, class CallerClass, spec AgentStartSpec, verb, runID string, requestMissing bool) (*ApprovalRequest, error) {
 	s := d.agentPolicyStore()
 	selector := agentSelector(spec)
 	if spec.Role != "" {
@@ -225,7 +237,7 @@ func (d *Daemon) authorizeAgentMode(class CallerClass, spec AgentStartSpec, verb
 	if effect == "allow" {
 		return nil, nil
 	}
-	trusted, trustedErr := d.trustedAgentAllows(class, spec, verb)
+	trusted, trustedErr := d.trustedAgentAllowsCtx(ctx, class, spec, verb)
 	if trustedErr != nil {
 		return nil, errors.New("unavailable: trusted_execution_store_failed")
 	}

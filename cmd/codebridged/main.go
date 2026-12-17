@@ -26,6 +26,7 @@ import (
 	"github.com/edynasty/codebridge/internal/approvalspike"
 	"github.com/edynasty/codebridge/internal/daemon"
 	"github.com/edynasty/codebridge/internal/hostipc"
+	"github.com/edynasty/codebridge/internal/mcphub/compat"
 )
 
 // version is overridden at link time: -X main.version=...
@@ -532,6 +533,7 @@ func parseMCPStdioArgs(args []string) (daemon.MCPStdioOptions, string, error) {
 	fs.SetOutput(os.Stderr)
 	socket := fs.String("socket", cfg.MCPSocket, "running daemon's MCP ingress Unix socket")
 	allowComputer := fs.Bool("allow-computer", false, "expose computer_* tools to this local stdio client (default false; local_ui approval still applies)")
+	schemaProfile := fs.String("schema-profile", string(compat.ProfileUniversal), "tool JSON Schema compatibility profile: universal|raw")
 	connectTimeout := fs.Duration("connect-timeout", daemon.DefaultMCPStdioConnectTimeout, "timeout for connecting to the daemon MCP socket")
 	callTimeout := fs.Duration("call-timeout", daemon.DefaultMCPStdioCallTimeout, "per-tool-call timeout")
 	maxFrameBytes := fs.Int("max-frame-bytes", daemon.DefaultMCPStdioMaxFrameBytes, "maximum inbound JSON-RPC frame size in bytes")
@@ -555,9 +557,14 @@ func parseMCPStdioArgs(args []string) (daemon.MCPStdioOptions, string, error) {
 	if *maxFrameBytes <= 0 || *maxFrameBytes > 16<<20 {
 		return daemon.MCPStdioOptions{}, "", fmt.Errorf("-max-frame-bytes must be between 1 and %d", 16<<20)
 	}
+	profile, err := compat.ParseSchemaProfile(*schemaProfile)
+	if err != nil {
+		return daemon.MCPStdioOptions{}, "", fmt.Errorf("-schema-profile: %w", err)
+	}
 	return daemon.MCPStdioOptions{
 		SocketPath:     sock,
 		AllowComputer:  *allowComputer,
+		SchemaProfile:  profile,
 		MaxFrameBytes:  *maxFrameBytes,
 		ConnectTimeout: *connectTimeout,
 		CallTimeout:    *callTimeout,

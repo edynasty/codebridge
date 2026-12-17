@@ -157,7 +157,7 @@ func TestBuildToolCallAuditRecordMeasuresUntruncatedTextAndImages(t *testing.T) 
 		StructuredContent: map[string]any{"ignored_when_content_present": strings.Repeat("z", 5000)},
 	}
 
-	rec := d.buildToolCallAuditRecord(CallerRemoteAI, time.Now(), 42, req, res, nil)
+	rec := d.buildToolCallAuditRecord(context.Background(), CallerRemoteAI, time.Now(), 42, req, res, nil)
 	if !rec.ResultTruncated {
 		t.Fatal("expected audit ResultSummary to be truncated for >16KB text")
 	}

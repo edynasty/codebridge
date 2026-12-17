@@ -97,12 +97,16 @@ func (d *Daemon) projectRegistry() (*runtimeStoreAdapter, error) {
 // the same authenticated principal and durable Native Files scope as Pi tools.
 // It holds the grant gate through fn, so revoke cannot race a registry action.
 func (d *Daemon) withProjectRegistryAuthority(class CallerClass, roots []runtime.ProjectRoot, fn func(*runtimeStoreAdapter) error) error {
+	return d.withProjectRegistryAuthorityCtx(context.Background(), class, roots, fn)
+}
+
+func (d *Daemon) withProjectRegistryAuthorityCtx(ctx context.Context, class CallerClass, roots []runtime.ProjectRoot, fn func(*runtimeStoreAdapter) error) error {
 	if d.nativeFiles == nil || d.nativeFiles.trust == nil {
 		return errors.New("native_files_grant_required")
 	}
 	d.nativeFiles.mu.Lock()
 	defer d.nativeFiles.mu.Unlock()
-	principalID, _, err := d.nativeFilePrincipal(class)
+	principalID, _, err := d.resolvePrincipal(ctx, class)
 	if err != nil {
 		return errors.New("trusted_principal_required")
 	}
@@ -146,15 +150,19 @@ func managementReason(err error) (string, string) {
 }
 
 func (d *Daemon) listManagedProjects(class CallerClass, includeArchived bool) ([]projectOutput, error) {
+	return d.listManagedProjectsCtx(context.Background(), class, includeArchived)
+}
+
+func (d *Daemon) listManagedProjectsCtx(ctx context.Context, class CallerClass, includeArchived bool) ([]projectOutput, error) {
 	var out []projectOutput
-	err := d.withProjectRegistryAuthority(class, nil, func(store *runtimeStoreAdapter) error {
+	err := d.withProjectRegistryAuthorityCtx(ctx, class, nil, func(store *runtimeStoreAdapter) error {
 		projects, err := store.store.ListProjects(includeArchived)
 		if err != nil {
 			return err
 		}
+		principalID, _, _ := d.resolvePrincipal(ctx, class)
 		for _, project := range projects {
 			permitted := true
-			principalID, _, _ := d.nativeFilePrincipal(class)
 			grant, grantErr := d.nativeFiles.trust.LiveNativeFileGrant(class, principalID)
 			if grantErr != nil || grant == nil {
 				return errors.New("trust_store_unavailable")
@@ -175,6 +183,10 @@ func (d *Daemon) listManagedProjects(class CallerClass, includeArchived bool) ([
 }
 
 func (d *Daemon) getManagedProject(class CallerClass, id string) (projectOutput, error) {
+	return d.getManagedProjectCtx(context.Background(), class, id)
+}
+
+func (d *Daemon) getManagedProjectCtx(ctx context.Context, class CallerClass, id string) (projectOutput, error) {
 	var out projectOutput
 	store, err := d.projectRegistry()
 	if err != nil {
@@ -184,7 +196,7 @@ func (d *Daemon) getManagedProject(class CallerClass, id string) (projectOutput,
 	if err != nil {
 		return out, err
 	}
-	err = d.withProjectRegistryAuthority(class, project.Roots, func(*runtimeStoreAdapter) error {
+	err = d.withProjectRegistryAuthorityCtx(ctx, class, project.Roots, func(*runtimeStoreAdapter) error {
 		out = projectProjection(*project)
 		return nil
 	})
@@ -210,7 +222,7 @@ func (d *Daemon) addManagedProject(ctx context.Context, class CallerClass, in pr
 	}
 	rootSpec := runtime.ProjectRoot{Path: real, Writable: writable}
 	var out projectOutput
-	err = d.withProjectRegistryAuthority(class, []runtime.ProjectRoot{rootSpec}, func(store *runtimeStoreAdapter) error {
+	err = d.withProjectRegistryAuthorityCtx(ctx, class, []runtime.ProjectRoot{rootSpec}, func(store *runtimeStoreAdapter) error {
 		result, err := store.RegisterRuntimeProject(ctx, projectRegisterInput{Name: name, Roots: []projectRootInput{{Path: real, Writable: writable}}})
 		if err != nil {
 			return err
@@ -227,12 +239,12 @@ func (d *Daemon) addManagedProject(ctx context.Context, class CallerClass, in pr
 }
 
 func (d *Daemon) renameManagedProject(ctx context.Context, class CallerClass, in projectManageInput) (projectOutput, error) {
-	project, err := d.getManagedProject(class, in.ProjectID)
+	project, err := d.getManagedProjectCtx(ctx, class, in.ProjectID)
 	if err != nil {
 		return projectOutput{}, err
 	}
 	var out projectOutput
-	err = d.withProjectRegistryAuthority(class, projectRootsFromOutput(project), func(store *runtimeStoreAdapter) error {
+	err = d.withProjectRegistryAuthorityCtx(ctx, class, projectRootsFromOutput(project), func(store *runtimeStoreAdapter) error {
 		out, err = store.RenameRuntimeProject(ctx, in.ProjectID, strings.TrimSpace(in.Name))
 		return err
 	})
@@ -240,12 +252,12 @@ func (d *Daemon) renameManagedProject(ctx context.Context, class CallerClass, in
 }
 
 func (d *Daemon) removeManagedProject(ctx context.Context, class CallerClass, in projectManageInput) (projectOutput, error) {
-	project, err := d.getManagedProject(class, in.ProjectID)
+	project, err := d.getManagedProjectCtx(ctx, class, in.ProjectID)
 	if err != nil {
 		return projectOutput{}, err
 	}
 	var out projectOutput
-	err = d.withProjectRegistryAuthority(class, projectRootsFromOutput(project), func(store *runtimeStoreAdapter) error {
+	err = d.withProjectRegistryAuthorityCtx(ctx, class, projectRootsFromOutput(project), func(store *runtimeStoreAdapter) error {
 		out, err = store.ArchiveRuntimeProject(ctx, in.ProjectID)
 		return err
 	})
@@ -269,11 +281,11 @@ func (d *Daemon) archiveManagedSession(ctx context.Context, class CallerClass, i
 	if err != nil {
 		return projectSessionOutput{}, err
 	}
-	principalID, _, principalErr := d.nativeFilePrincipal(class)
+	principalID, _, principalErr := d.resolvePrincipal(ctx, class)
 	if principalErr != nil || session.CallerClass != runtime.CallerClass(class) || session.PrincipalID == "" || session.PrincipalID != principalID {
 		return projectSessionOutput{}, runtime.ErrNotFound
 	}
-	if _, err = d.getManagedProject(class, session.ProjectID); err != nil {
+	if _, err = d.getManagedProjectCtx(ctx, class, session.ProjectID); err != nil {
 		return projectSessionOutput{}, err
 	}
 	archived, err := store.store.ArchiveSession(ctx, in.SessionID, runtime.CallerClass(class))
@@ -281,22 +293,26 @@ func (d *Daemon) archiveManagedSession(ctx context.Context, class CallerClass, i
 }
 
 func (d *Daemon) listManagedSessions(class CallerClass, in sessionListInput) ([]projectSessionOutput, error) {
+	return d.listManagedSessionsCtx(context.Background(), class, in)
+}
+
+func (d *Daemon) listManagedSessionsCtx(ctx context.Context, class CallerClass, in sessionListInput) ([]projectSessionOutput, error) {
 	store, err := d.projectRegistry()
 	if err != nil {
 		return nil, err
 	}
 	if in.ProjectID != "" {
-		if _, err := d.getManagedProject(class, in.ProjectID); err != nil {
+		if _, err := d.getManagedProjectCtx(ctx, class, in.ProjectID); err != nil {
 			return nil, err
 		}
-	} else if _, err := d.listManagedProjects(class, true); err != nil {
+	} else if _, err := d.listManagedProjectsCtx(ctx, class, true); err != nil {
 		return nil, err
 	}
 	sessions, err := store.store.ListSessions(in.ProjectID, runtime.CallerClass(class), in.IncludeArchived)
 	if err != nil {
 		return nil, err
 	}
-	principalID, _, err := d.nativeFilePrincipal(class)
+	principalID, _, err := d.resolvePrincipal(ctx, class)
 	if err != nil {
 		return nil, err
 	}
@@ -310,14 +326,14 @@ func (d *Daemon) listManagedSessions(class CallerClass, in sessionListInput) ([]
 }
 
 func (d *Daemon) openManagedSession(ctx context.Context, class CallerClass, in sessionOpenManagementInput) (projectSessionOutput, error) {
-	if _, err := d.getManagedProject(class, in.ProjectID); err != nil {
+	if _, err := d.getManagedProjectCtx(ctx, class, in.ProjectID); err != nil {
 		return projectSessionOutput{}, err
 	}
 	store, err := d.projectRegistry()
 	if err != nil {
 		return projectSessionOutput{}, err
 	}
-	principalID, _, err := d.nativeFilePrincipal(class)
+	principalID, _, err := d.resolvePrincipal(ctx, class)
 	if err != nil {
 		return projectSessionOutput{}, err
 	}
@@ -340,16 +356,16 @@ func (d *Daemon) registerProjectManagementTools(server *mcp.Server, class Caller
 	if _, err := d.projectRegistry(); err != nil {
 		return
 	}
-	mcp.AddTool(server, &mcp.Tool{Name: "project_list", Description: "List registered Projects visible within this authenticated principal's Native Files scope.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}}, func(_ context.Context, _ *mcp.CallToolRequest, in projectListInput) (*mcp.CallToolResult, projectManagementOutput, error) {
-		projects, err := d.listManagedProjects(class, in.IncludeArchived)
+	mcp.AddTool(server, &mcp.Tool{Name: "project_list", Description: "List registered Projects visible within this authenticated principal's Native Files scope.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in projectListInput) (*mcp.CallToolResult, projectManagementOutput, error) {
+		projects, err := d.listManagedProjectsCtx(ctx, class, in.IncludeArchived)
 		if err != nil {
 			category, reason := managementReason(err)
 			return projectManagementFailure(category, reason)
 		}
 		return nil, projectManagementOutput{Projects: projects}, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "project_get", Description: "Read one registered Project root and availability state. Internal IDs are for tool correlation, not user display.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}}, func(_ context.Context, _ *mcp.CallToolRequest, in projectGetInput) (*mcp.CallToolResult, projectManagementOutput, error) {
-		project, err := d.getManagedProject(class, in.ProjectID)
+	mcp.AddTool(server, &mcp.Tool{Name: "project_get", Description: "Read one registered Project root and availability state. Internal IDs are for tool correlation, not user display.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in projectGetInput) (*mcp.CallToolResult, projectManagementOutput, error) {
+		project, err := d.getManagedProjectCtx(ctx, class, in.ProjectID)
 		if err != nil {
 			category, reason := managementReason(err)
 			return projectManagementFailure(category, reason)
@@ -380,8 +396,8 @@ func (d *Daemon) registerProjectManagementTools(server *mcp.Server, class Caller
 		}
 		return nil, projectManagementOutput{Project: &project}, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "session_list", Description: "List this caller's Sessions, optionally within one Project. Select an open session_id and pass it to agent_start to continue work; other caller classes are never returned.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}}, func(_ context.Context, _ *mcp.CallToolRequest, in sessionListInput) (*mcp.CallToolResult, projectManagementOutput, error) {
-		sessions, err := d.listManagedSessions(class, in)
+	mcp.AddTool(server, &mcp.Tool{Name: "session_list", Description: "List this caller's Sessions, optionally within one Project. Select an open session_id and pass it to agent_start to continue work; other caller classes are never returned.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in sessionListInput) (*mcp.CallToolResult, projectManagementOutput, error) {
+		sessions, err := d.listManagedSessionsCtx(ctx, class, in)
 		if err != nil {
 			category, reason := managementReason(err)
 			return projectManagementFailure(category, reason)

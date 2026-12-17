@@ -42,6 +42,7 @@ type nativeComputerGate struct {
 
 type nativeComputerTrustGrantInput struct {
 	CallerClass   CallerClass `json:"caller_class"`
+	PrincipalID   string      `json:"principal_id,omitempty"`
 	CanInput      bool        `json:"can_input"`
 	Displays      []string    `json:"displays"`
 	AppSelectors  []string    `json:"app_selectors"`
@@ -57,12 +58,16 @@ type nativeComputerTrustStatus struct {
 }
 
 func (d *Daemon) nativeComputerTrustStatus(class CallerClass) (nativeComputerTrustStatus, error) {
+	return d.nativeComputerTrustStatusFor(class, "")
+}
+
+func (d *Daemon) nativeComputerTrustStatusFor(class CallerClass, explicitPrincipalID string) (nativeComputerTrustStatus, error) {
 	if d.nativeComputer == nil || d.nativeComputer.trust == nil {
 		return nativeComputerTrustStatus{}, errors.New("native_computer_trust_unwired")
 	}
 	d.nativeComputer.mu.Lock()
 	defer d.nativeComputer.mu.Unlock()
-	principalID, label, err := d.nativeFilePrincipal(class)
+	principalID, label, err := d.resolveOperatorPrincipal(class, explicitPrincipalID)
 	if err != nil {
 		return nativeComputerTrustStatus{}, err
 	}
@@ -119,7 +124,7 @@ func (d *Daemon) createNativeComputerTrust(in nativeComputerTrustGrantInput) (Na
 	if err != nil {
 		return NativeComputerGrant{}, err
 	}
-	principalID, label, err := d.nativeFilePrincipal(in.CallerClass)
+	principalID, label, err := d.resolveOperatorPrincipal(in.CallerClass, in.PrincipalID)
 	if err != nil {
 		return NativeComputerGrant{}, err
 	}
@@ -171,7 +176,7 @@ func nativeComputerTrustHostError(err error) *hostipc.Error {
 		return nil
 	}
 	switch reason := err.Error(); reason {
-	case "remote_principal_unconfigured", "desktop_access_confirmation_required", "native_computer_live_grant_exists", "native_computer_scope_invalid", "native_computer_grant_invalid", "invalid_caller_class":
+	case "remote_principal_unconfigured", "invalid_principal_id", "desktop_access_confirmation_required", "native_computer_live_grant_exists", "native_computer_scope_invalid", "native_computer_grant_invalid", "invalid_caller_class":
 		return hostipc.NewError(hostipc.CodeInvalidParams, reason, "native Computer owner trust request was refused")
 	default:
 		return hostipc.NewError(hostipc.CodeInternal, "native_computer_trust_failed", "durable native Computer trust state could not be confirmed")
@@ -191,11 +196,15 @@ func scopeContains(scope []string, value string) bool {
 // authority is present. The caller must invoke release after the App operation,
 // which makes revocation wait for the bounded in-flight operation to finish.
 func (d *Daemon) lockNativeComputerGrant(class CallerClass, verb, display string) (*NativeComputerGrant, func(), error) {
+	return d.lockNativeComputerGrantCtx(context.Background(), class, verb, display)
+}
+
+func (d *Daemon) lockNativeComputerGrantCtx(ctx context.Context, class CallerClass, verb, display string) (*NativeComputerGrant, func(), error) {
 	if d.nativeComputer == nil || d.nativeComputer.trust == nil {
 		return nil, func() {}, errors.New("native_computer_grant_required")
 	}
 	d.nativeComputer.mu.Lock()
-	principalID, _, err := d.nativeFilePrincipal(class)
+	principalID, _, err := d.resolvePrincipal(ctx, class)
 	if err != nil {
 		d.nativeComputer.mu.Unlock()
 		return nil, func() {}, errors.New("trusted_principal_required")
