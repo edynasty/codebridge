@@ -783,11 +783,11 @@
 "desktop.cf.mode_named_hint" = "Fixed custom domain via Cloudflare Zero Trust Tunnel Token (stored locally in a 0600 file, injected via TUNNEL_TOKEN env only).";
 "desktop.cf.token" = "Tunnel Token";
 "desktop.cf.token_saved_hint" = "A token is saved in the 0600 private file. Leave blank to keep it, or paste a new one to replace.";
-"desktop.cf.token_empty_hint" = "Copy the token from Cloudflare Zero Trust → Networks → Tunnels.";
+"desktop.cf.token_empty_hint" = "Paste the token or full Cloudflare install command (auto-extracted; no sudo service install needed).";
 "desktop.cf.token_placeholder_saved" = "Saved (paste to replace)";
-"desktop.cf.token_placeholder" = "eyJhIjoi…";
+"desktop.cf.token_placeholder" = "eyJhIjoi… or install command";
 "desktop.cf.public_hostname" = "Public Hostname";
-"desktop.cf.public_hostname_hint" = "The https:// hostname configured in Cloudflare Zero Trust pointing to your local HTTP MCP server.";
+"desktop.cf.public_hostname_hint" = "Configure a Public Hostname in Cloudflare Zero Trust pointing to HTTP 127.0.0.1:8090 (matching Listen Address above).";
 "desktop.cf.binary_path" = "cloudflared Binary (Optional)";
 "desktop.cf.binary_placeholder" = "Auto-detect cloudflared";
 "desktop.cf.open_dashboard" = "Cloudflare Console";

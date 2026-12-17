@@ -1499,7 +1499,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         let enabled = overrideEnabled ?? cfEnabledInput
         let mode = cfModeInput == "named" ? "named" : "quick"
         let trimmedPub = cfPublicURLInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        let pastedToken = cfTokenInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pastedToken = Self.extractCloudflareTunnelToken(cfTokenInput)
         let trimmedBin = cfBinaryPathInput.trimmingCharacters(in: .whitespacesAndNewlines)
         let existingTokenFile = cfTunnelStatus?.token_file ?? ""
         let alreadyHasToken = cfTunnelStatus?.has_token == true
@@ -1952,13 +1952,64 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         return target.path
     }
 
+    /// Extracts a clean Cloudflare Tunnel Token from either a raw token string
+    /// or a full install/run command copied from Cloudflare Zero Trust (e.g.
+    /// `brew install cloudflared && sudo cloudflared service install eyJ...`
+    /// or `cloudflared tunnel run --token eyJ...`).
+    nonisolated static func extractCloudflareTunnelToken(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+
+        let stripQuotes: (String) -> String = { token in
+            token.trimmingCharacters(in: CharacterSet(charactersIn: "\"'`;"))
+        }
+
+        if trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil {
+            return stripQuotes(trimmed)
+        }
+
+        let parts = trimmed.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
+
+        for i in parts.indices {
+            let p = parts[i]
+            if p.hasPrefix("--token=") {
+                let val = stripQuotes(String(p.dropFirst("--token=".count)))
+                if !val.isEmpty { return val }
+            } else if p.hasPrefix("-token=") {
+                let val = stripQuotes(String(p.dropFirst("-token=".count)))
+                if !val.isEmpty { return val }
+            } else if (p == "--token" || p == "-token"), i + 1 < parts.count {
+                let val = stripQuotes(parts[i + 1])
+                if !val.isEmpty { return val }
+            }
+        }
+
+        if parts.count >= 3 {
+            for i in 0..<(parts.count - 2) {
+                if parts[i] == "service" && parts[i + 1] == "install" {
+                    let val = stripQuotes(parts[i + 2])
+                    if !val.isEmpty { return val }
+                }
+            }
+        }
+
+        for p in parts {
+            let clean = stripQuotes(p)
+            if clean.hasPrefix("eyJ") && clean.count >= 40 {
+                return clean
+            }
+        }
+
+        return stripQuotes(trimmed)
+    }
+
     /// Writes the Cloudflare Named Tunnel token strictly to a 0600 file in a 0700 private directory.
     /// The token plaintext never crosses Host IPC; only the file path is sent to codebridged.
     nonisolated static func writeCloudflareTokenFile(
         _ token: String,
         targetPath: String = HostIPCPaths.cloudflareTokenPath
     ) throws -> String {
-        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = extractCloudflareTunnelToken(token)
         guard !trimmed.isEmpty else {
             throw NSError(
                 domain: "CodeBridgeCloudflare",

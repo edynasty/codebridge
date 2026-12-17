@@ -900,5 +900,30 @@ final class DesktopWorkspaceTests: XCTestCase {
         XCTAssertEqual(dirMode, 0o700)
         let contents = try String(contentsOfFile: tokenPath, encoding: .utf8)
         XCTAssertEqual(contents, "eyJ_test_secret_token\n")
+
+        // Verify full Cloudflare install/run commands auto-extract the clean token.
+        let fakeToken = "eyJhIjoiMTIzNDU2Nzg5MDEyMzQ1Njc4OTAiLCJ0IjoiYWJjZGVmIn0="
+        XCTAssertEqual(
+            DesktopWorkspaceViewModel.extractCloudflareTunnelToken(
+                "brew install cloudflared &&\n\nsudo cloudflared service install \(fakeToken)"
+            ),
+            fakeToken
+        )
+        XCTAssertEqual(
+            DesktopWorkspaceViewModel.extractCloudflareTunnelToken(
+                "docker run cloudflare/cloudflared:latest tunnel --no-autoupdate run --token \(fakeToken)"
+            ),
+            fakeToken
+        )
+        XCTAssertEqual(
+            DesktopWorkspaceViewModel.extractCloudflareTunnelToken(
+                "cloudflared tunnel run --token=\"\(fakeToken)\""
+            ),
+            fakeToken
+        )
+        XCTAssertEqual(
+            DesktopWorkspaceViewModel.extractCloudflareTunnelToken("  \(fakeToken)\n"),
+            fakeToken
+        )
     }
 }
