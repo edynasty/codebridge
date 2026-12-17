@@ -50,6 +50,21 @@ final class HubWireTests: XCTestCase {
           "principal_id": "hub:embedded:emb_xyz987",
           "host_id": "mac-local",
           "active_sessions": 2,
+          "connected_clients": [
+            {
+              "session_id": "sess_a1b2c3d4e5f6",
+              "client_name": "Muse",
+              "client_version": "2.1.0",
+              "transport": "streamable_http",
+              "scope_channel": "local_mcp",
+              "auth_kind": "bearer",
+              "token_id": "tok_1",
+              "token_label": "embedded-local",
+              "connected_at": "2026-12-17T03:00:00Z",
+              "last_active_at": "2026-12-17T03:01:00Z",
+              "request_count": 7
+            }
+          ],
           "has_local_token": true,
           "local_token_id": "tok_1",
           "active_token_count": 1,
@@ -61,6 +76,23 @@ final class HubWireTests: XCTestCase {
         XCTAssertTrue(emb.accept_peers)
         XCTAssertEqual(emb.local_hub_id, "emb_xyz987")
         XCTAssertEqual(emb.principal_id, "hub:embedded:emb_xyz987")
+        XCTAssertEqual(emb.connected_clients.count, 1)
+        XCTAssertEqual(emb.connected_clients[0].client_name, "Muse")
+        XCTAssertEqual(emb.connected_clients[0].client_version, "2.1.0")
+        XCTAssertEqual(emb.connected_clients[0].transport, "streamable_http")
+        XCTAssertEqual(emb.connected_clients[0].token_label, "embedded-local")
+        XCTAssertEqual(emb.connected_clients[0].request_count, 7)
+
+        // Backwards compatibility when older daemon omits connected_clients.
+        let legacyEmbJSON = Data("""
+        {
+          "enabled": true,
+          "running": true,
+          "active_sessions": 0
+        }
+        """.utf8)
+        let legacyEmb = try JSONDecoder().decode(EmbeddedHubStatusResult.self, from: legacyEmbJSON)
+        XCTAssertTrue(legacyEmb.connected_clients.isEmpty)
 
         let principalsJSON = Data("""
         {

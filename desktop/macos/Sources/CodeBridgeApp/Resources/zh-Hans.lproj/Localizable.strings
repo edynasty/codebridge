@@ -703,6 +703,13 @@
 "desktop.hub.embedded.apply_failed" = "更新内置 HTTP MCP 服务失败。";
 "desktop.hub.embedded.token_rotated" = "已生成新的 Bearer 令牌（仅本次展示，旧令牌已自动吊销）。";
 "desktop.hub.embedded.token_failed" = "轮换 Bearer 令牌失败。";
+"desktop.hub.embedded.connected_apps" = "已连接应用";
+"desktop.hub.embedded.connected_none" = "暂无已连接应用";
+"desktop.hub.embedded.connected_count" = "%d 个在线";
+"desktop.hub.embedded.connected_empty_hint" = "通过 /mcp 或 /sse 接入的应用（Muse、Gemini、Claude、Cursor 等）会自动显示在这里。";
+"desktop.hub.embedded.requests_count" = "%d 次请求";
+"desktop.hub.embedded.last_active_just_now" = "刚刚";
+"desktop.hub.embedded.last_active_ago" = "活跃于 %@";
 
 "desktop.hub.link.heading" = "通用远程 MCP Hub（多机管理）";
 "desktop.hub.link.footer" = "通过出站 WebSocket 将本机接入独立部署的 codebridge-hub 或另一台电脑的内置 Hub。接入后可在“权限与安全”页按端点单独授权。";

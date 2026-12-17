@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -78,9 +79,29 @@ type trackedSession struct {
 	srv        *sessionMCPServer
 }
 
+// ConnectedClientInfo is a secret-free snapshot of one live MCP client session
+// connected to the Hub over Streamable HTTP or Legacy SSE.
+type ConnectedClientInfo struct {
+	SessionID     string       `json:"session_id"`
+	ClientName    string       `json:"client_name"`
+	ClientVersion string       `json:"client_version,omitempty"`
+	Transport     string       `json:"transport"`
+	ScopeChannel  ScopeChannel `json:"scope_channel"`
+	AuthKind      string       `json:"auth_kind"`
+	TokenID       string       `json:"token_id,omitempty"`
+	TokenLabel    string       `json:"token_label,omitempty"`
+	Subject       string       `json:"subject,omitempty"`
+	FixedHostID   string       `json:"fixed_host_id,omitempty"`
+	ConnectedAt   time.Time    `json:"connected_at"`
+	LastActiveAt  time.Time    `json:"last_active_at"`
+	RequestCount  int64        `json:"request_count"`
+}
+
 type requestTarget struct {
 	Identity    AuthIdentity
 	FixedHostID string
+	Transport   string
+	UserAgent   string
 	CaptureSrv  func(*sessionMCPServer)
 }
 
@@ -154,6 +175,54 @@ func (s *Server) ActiveSessions() int {
 	defer s.mu.Unlock()
 	s.pruneExpiredLocked(time.Now())
 	return len(s.streamSessions) + s.activeSSECount
+}
+
+// ConnectedClients returns secret-free snapshots of currently connected stateful
+// MCP clients (Streamable HTTP and Legacy SSE), ordered by most recently active.
+// Session IDs are hashed fingerprints so live Mcp-Session-Id tokens are never leaked.
+func (s *Server) ConnectedClients() []ConnectedClientInfo {
+	s.mu.Lock()
+	s.pruneExpiredLocked(time.Now())
+	servers := make([]*sessionMCPServer, 0, len(s.liveServers))
+	for srv := range s.liveServers {
+		servers = append(servers, srv)
+	}
+	s.mu.Unlock()
+
+	out := make([]ConnectedClientInfo, 0, len(servers))
+	for _, srv := range servers {
+		out = append(out, srv.snapshot())
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].LastActiveAt.Equal(out[j].LastActiveAt) {
+			return out[i].LastActiveAt.After(out[j].LastActiveAt)
+		}
+		if !out[i].ConnectedAt.Equal(out[j].ConnectedAt) {
+			return out[i].ConnectedAt.After(out[j].ConnectedAt)
+		}
+		return out[i].SessionID < out[j].SessionID
+	})
+	return out
+}
+
+func sessionFingerprint(rawID string) string {
+	sum := sha256.Sum256([]byte(rawID))
+	return "sess_" + hex.EncodeToString(sum[:6])
+}
+
+func sanitizeUserAgentName(ua string) string {
+	ua = strings.TrimSpace(ua)
+	if ua == "" {
+		return ""
+	}
+	// Take first product token (e.g. "GeminiCLI/0.5" or "Muse/1.2").
+	if idx := strings.IndexAny(ua, " \t\r\n"); idx > 0 {
+		ua = ua[:idx]
+	}
+	if len(ua) > 64 {
+		ua = ua[:64]
+	}
+	return ua
 }
 
 func (s *Server) buildHandler() http.Handler {
@@ -287,6 +356,8 @@ func (s *Server) handleStreamable(w http.ResponseWriter, r *http.Request, fixedH
 	ctx = context.WithValue(ctx, requestTargetCtxKey{}, requestTarget{
 		Identity:    id,
 		FixedHostID: fixedHostID,
+		Transport:   "streamable_http",
+		UserAgent:   r.UserAgent(),
 		CaptureSrv: func(ms *sessionMCPServer) {
 			createdSrv = ms
 		},
@@ -316,6 +387,9 @@ func (s *Server) handleStreamable(w http.ResponseWriter, r *http.Request, fixedH
 
 	if reqSessionID == "" {
 		if newID := strings.TrimSpace(cw.Header().Get("Mcp-Session-Id")); newID != "" {
+			if createdSrv != nil {
+				createdSrv.setSessionFingerprint(sessionFingerprint(newID))
+			}
 			s.mu.Lock()
 			s.streamSessions[newID] = &trackedSession{
 				owner:      owner,
@@ -401,6 +475,8 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request, fixedHostID, 
 		ctx = context.WithValue(ctx, requestTargetCtxKey{}, requestTarget{
 			Identity:    id,
 			FixedHostID: fixedHostID,
+			Transport:   "sse",
+			UserAgent:   r.UserAgent(),
 			CaptureSrv: func(ms *sessionMCPServer) {
 				createdSrv = ms
 				s.mu.Lock()
@@ -414,7 +490,11 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request, fixedHostID, 
 			onSessionID: func(sid string) {
 				idMu.Lock()
 				capturedID = sid
+				srv := createdSrv
 				idMu.Unlock()
+				if srv != nil {
+					srv.setSessionFingerprint(sessionFingerprint(sid))
+				}
 				s.mu.Lock()
 				s.sseSessionOwners[sid] = owner
 				s.mu.Unlock()
@@ -462,7 +542,15 @@ func (s *Server) serverForRequest(r *http.Request) *mcp.Server {
 	if !ok || target.Identity.AccountID == "" {
 		return nil
 	}
-	ms := newSessionMCPServer(s.cfg.Provider, s.cfg.Version, target.Identity, target.FixedHostID, s.cfg.Logger)
+	ms := newSessionMCPServer(
+		s.cfg.Provider,
+		s.cfg.Version,
+		target.Identity,
+		target.FixedHostID,
+		target.Transport,
+		target.UserAgent,
+		s.cfg.Logger,
+	)
 	// Initial tool sync so initialize + tools/call even without prior tools/list works.
 	initCtx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	_ = ms.syncTools(initCtx)
@@ -479,21 +567,38 @@ type sessionMCPServer struct {
 	provider    ToolProvider
 	id          AuthIdentity
 	fixedHostID string
+	transport   string
+	userAgent   string
+	connectedAt time.Time
 	logger      *slog.Logger
 	server      *mcp.Server
 
-	mu         sync.Mutex
-	registered map[string]string // toolName -> schema digest
+	mu            sync.Mutex
+	registered    map[string]string // toolName -> schema digest
+	sessionFP     string
+	clientName    string
+	clientVersion string
+	lastActiveAt  time.Time
+	requestCount  int64
 }
 
-func newSessionMCPServer(provider ToolProvider, version string, id AuthIdentity, fixedHostID string, logger *slog.Logger) *sessionMCPServer {
-	ms := &sessionMCPServer{
-		provider:    provider,
-		id:          id,
-		fixedHostID: fixedHostID,
-		logger:      logger,
-		registered:  make(map[string]string),
+func newSessionMCPServer(provider ToolProvider, version string, id AuthIdentity, fixedHostID, transport, userAgent string, logger *slog.Logger) *sessionMCPServer {
+	now := time.Now().UTC()
+	if transport == "" {
+		transport = "streamable_http"
 	}
+	ms := &sessionMCPServer{
+		provider:     provider,
+		id:           id,
+		fixedHostID:  fixedHostID,
+		transport:    transport,
+		userAgent:    sanitizeUserAgentName(userAgent),
+		connectedAt:  now,
+		lastActiveAt: now,
+		registered:   make(map[string]string),
+		logger:       logger,
+	}
+	ms.sessionFP = sessionFingerprint(id.AccountID + "|" + id.Subject + "|" + now.Format(time.RFC3339Nano))
 	multiHost := provider.IsMultiHost() && fixedHostID == ""
 	ms.server = mcp.NewServer(
 		&mcp.Implementation{Name: "CodeBridge", Version: version},
@@ -505,6 +610,7 @@ func newSessionMCPServer(provider ToolProvider, version string, id AuthIdentity,
 	)
 	ms.server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			ms.recordActivity(method, req)
 			if method == "tools/list" {
 				if err := ms.syncTools(ctx); err != nil {
 					ms.logger.Warn("mcphub tools/list sync failed",
@@ -522,6 +628,75 @@ func newSessionMCPServer(provider ToolProvider, version string, id AuthIdentity,
 		}
 	})
 	return ms
+}
+
+func (ms *sessionMCPServer) setSessionFingerprint(fp string) {
+	if fp == "" {
+		return
+	}
+	ms.mu.Lock()
+	ms.sessionFP = fp
+	ms.mu.Unlock()
+}
+
+func (ms *sessionMCPServer) recordActivity(method string, req mcp.Request) {
+	var info *mcp.Implementation
+	if req != nil {
+		if ip, ok := req.GetParams().(*mcp.InitializeParams); ok && ip != nil && ip.ClientInfo != nil {
+			info = ip.ClientInfo
+		} else if ss, ok := req.GetSession().(*mcp.ServerSession); ok && ss != nil {
+			if ip := ss.InitializeParams(); ip != nil && ip.ClientInfo != nil {
+				info = ip.ClientInfo
+			}
+		}
+	}
+	now := time.Now().UTC()
+	ms.mu.Lock()
+	ms.lastActiveAt = now
+	if !strings.HasPrefix(method, "notifications/") {
+		ms.requestCount++
+	}
+	if info != nil {
+		if name := strings.TrimSpace(info.Name); name != "" {
+			if len(name) > 128 {
+				name = name[:128]
+			}
+			ms.clientName = name
+		}
+		if ver := strings.TrimSpace(info.Version); ver != "" {
+			if len(ver) > 64 {
+				ver = ver[:64]
+			}
+			ms.clientVersion = ver
+		}
+	}
+	ms.mu.Unlock()
+}
+
+func (ms *sessionMCPServer) snapshot() ConnectedClientInfo {
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	name := ms.clientName
+	if name == "" {
+		name = ms.userAgent
+	}
+	if name == "" {
+		name = "MCP Client"
+	}
+	return ConnectedClientInfo{
+		SessionID:     ms.sessionFP,
+		ClientName:    name,
+		ClientVersion: ms.clientVersion,
+		Transport:     ms.transport,
+		ScopeChannel:  ms.id.ScopeChannel,
+		AuthKind:      ms.id.Kind,
+		TokenID:       ms.id.TokenID,
+		Subject:       ms.id.Subject,
+		FixedHostID:   ms.fixedHostID,
+		ConnectedAt:   ms.connectedAt,
+		LastActiveAt:  ms.lastActiveAt,
+		RequestCount:  ms.requestCount,
+	}
 }
 
 func (ms *sessionMCPServer) syncTools(ctx context.Context) error {

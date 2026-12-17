@@ -72,6 +72,7 @@
         "principal_id": { "type": "string" },
         "host_id": { "type": "string" },
         "active_sessions": { "type": "integer" },
+        "connected_clients": { "type": "array", "items": { "type": "object" } },
         "has_local_token": { "type": "boolean" },
         "local_token_id": { "type": "string" },
         "active_token_count": { "type": "integer" },

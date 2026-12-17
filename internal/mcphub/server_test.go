@@ -351,6 +351,22 @@ func TestServerStreamableHTTPSSEHostScopedAndSecurity(t *testing.T) {
 		t.Fatalf("SSE CallTool: err=%v res=%+v", err, sseRes)
 	}
 
+	// Verify ConnectedClients exposes both Streamable HTTP and SSE app identities without leaking raw Mcp-Session-Id.
+	liveClients := srv.ConnectedClients()
+	if len(liveClients) != 2 {
+		t.Fatalf("ConnectedClients count = %d, want 2 (%+v)", len(liveClients), liveClients)
+	}
+	seenApps := map[string]string{}
+	for _, c := range liveClients {
+		if c.SessionID == session.ID() || !strings.HasPrefix(c.SessionID, "sess_") {
+			t.Fatalf("session fingerprint leaked raw ID or malformed: %+v", c)
+		}
+		seenApps[c.ClientName] = c.Transport
+	}
+	if seenApps["muse-test"] != "streamable_http" || seenApps["legacy-sse-test"] != "sse" {
+		t.Fatalf("unexpected connected clients map: %+v", seenApps)
+	}
+
 	// 6. MaxSessions=2 enforced on 3rd concurrent stateful session.
 	thirdClient := mcp.NewClient(&mcp.Implementation{Name: "third-test", Version: "1.0"}, nil)
 	if _, err := thirdClient.Connect(ctx, &mcp.StreamableClientTransport{

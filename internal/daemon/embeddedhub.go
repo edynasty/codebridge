@@ -70,24 +70,25 @@ type EmbeddedHubOverride struct {
 // EmbeddedHubStatus is the secret-free status snapshot returned to CLI and
 // Host IPC (hub.embedded_status).
 type EmbeddedHubStatus struct {
-	Enabled          bool   `json:"enabled"`
-	Running          bool   `json:"running"`
-	ListenAddr       string `json:"listen_addr,omitempty"`
-	EffectiveAddr    string `json:"effective_addr,omitempty"`
-	PublicURL        string `json:"public_url,omitempty"`
-	AuthMode         string `json:"auth_mode,omitempty"`
-	AcceptPeers      bool   `json:"accept_peers"`
-	Stateless        bool   `json:"stateless"`
-	AllowComputer    bool   `json:"allow_computer"`
-	LocalHubID       string `json:"local_hub_id,omitempty"`
-	PrincipalID      string `json:"principal_id,omitempty"`
-	HostID           string `json:"host_id,omitempty"`
-	ActiveSessions   int    `json:"active_sessions"`
-	HasLocalToken    bool   `json:"has_local_token"`
-	LocalTokenID     string `json:"local_token_id,omitempty"`
-	ActiveTokenCount int    `json:"active_token_count"`
-	Source           string `json:"source"`
-	LastError        string `json:"last_error,omitempty"`
+	Enabled          bool                         `json:"enabled"`
+	Running          bool                         `json:"running"`
+	ListenAddr       string                       `json:"listen_addr,omitempty"`
+	EffectiveAddr    string                       `json:"effective_addr,omitempty"`
+	PublicURL        string                       `json:"public_url,omitempty"`
+	AuthMode         string                       `json:"auth_mode,omitempty"`
+	AcceptPeers      bool                         `json:"accept_peers"`
+	Stateless        bool                         `json:"stateless"`
+	AllowComputer    bool                         `json:"allow_computer"`
+	LocalHubID       string                       `json:"local_hub_id,omitempty"`
+	PrincipalID      string                       `json:"principal_id,omitempty"`
+	HostID           string                       `json:"host_id,omitempty"`
+	ActiveSessions   int                          `json:"active_sessions"`
+	ConnectedClients []mcphub.ConnectedClientInfo `json:"connected_clients,omitempty"`
+	HasLocalToken    bool                         `json:"has_local_token"`
+	LocalTokenID     string                       `json:"local_token_id,omitempty"`
+	ActiveTokenCount int                          `json:"active_token_count"`
+	Source           string                       `json:"source"`
+	LastError        string                       `json:"last_error,omitempty"`
 }
 
 type embeddedHubRuntime struct {
@@ -573,6 +574,19 @@ func (d *Daemon) EmbeddedHubStatus() EmbeddedHubStatus {
 	}
 	if d.embeddedHub.hubSrv != nil {
 		st.ActiveSessions = d.embeddedHub.hubSrv.ActiveSessions()
+		clients := d.embeddedHub.hubSrv.ConnectedClients()
+		if d.embeddedHub.tokens != nil && len(clients) > 0 {
+			labelByID := make(map[string]string)
+			for _, rec := range d.embeddedHub.tokens.ListTokens() {
+				labelByID[rec.TokenID] = rec.Label
+			}
+			for i := range clients {
+				if clients[i].TokenID != "" && clients[i].TokenLabel == "" {
+					clients[i].TokenLabel = labelByID[clients[i].TokenID]
+				}
+			}
+		}
+		st.ConnectedClients = clients
 	}
 	if d.embeddedHub.tokens != nil {
 		if rec, ok := d.embeddedHub.tokens.ActiveLocalToken(); ok {

@@ -87,19 +87,20 @@ type AdminConfig struct {
 
 // DoctorReport is returned by GET /admin/v1/doctor and `codebridge-hub doctor`.
 type DoctorReport struct {
-	Status          string `json:"status"`
-	HubID           string `json:"hub_id"`
-	HubName         string `json:"hub_name,omitempty"`
-	Version         string `json:"version,omitempty"`
-	AuthMode        string `json:"auth_mode"`
-	PublicURL       string `json:"public_url,omitempty"`
-	Stateless       bool   `json:"stateless"`
-	SchemaProfile   string `json:"schema_profile"`
-	OAuthConfigured bool   `json:"oauth_configured"`
-	OnlineHosts     int    `json:"online_hosts"`
-	TotalHosts      int    `json:"total_hosts"`
-	ActiveTokens    int    `json:"active_tokens"`
-	ActiveSessions  int    `json:"active_sessions"`
+	Status           string                `json:"status"`
+	HubID            string                `json:"hub_id"`
+	HubName          string                `json:"hub_name,omitempty"`
+	Version          string                `json:"version,omitempty"`
+	AuthMode         string                `json:"auth_mode"`
+	PublicURL        string                `json:"public_url,omitempty"`
+	Stateless        bool                  `json:"stateless"`
+	SchemaProfile    string                `json:"schema_profile"`
+	OAuthConfigured  bool                  `json:"oauth_configured"`
+	OnlineHosts      int                   `json:"online_hosts"`
+	TotalHosts       int                   `json:"total_hosts"`
+	ActiveTokens     int                   `json:"active_tokens"`
+	ActiveSessions   int                   `json:"active_sessions"`
+	ConnectedClients []ConnectedClientInfo `json:"connected_clients,omitempty"`
 }
 
 // NewAdminHandler builds the authenticated loopback-only Hub Admin HTTP mux.
@@ -351,6 +352,19 @@ func NewAdminHandler(cfg AdminConfig) (http.Handler, error) {
 		}
 		if cfg.Server != nil {
 			rep.ActiveSessions = cfg.Server.ActiveSessions()
+			clients := cfg.Server.ConnectedClients()
+			if cfg.Tokens != nil && len(clients) > 0 {
+				labelByID := make(map[string]string)
+				for _, rec := range cfg.Tokens.ListTokens() {
+					labelByID[rec.TokenID] = rec.Label
+				}
+				for i := range clients {
+					if clients[i].TokenID != "" && clients[i].TokenLabel == "" {
+						clients[i].TokenLabel = labelByID[clients[i].TokenID]
+					}
+				}
+			}
+			rep.ConnectedClients = clients
 		}
 		writeAdminJSON(w, http.StatusOK, rep)
 	})

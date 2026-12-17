@@ -1,0 +1,108 @@
+# CodeBridge Universal Multi-PC MCP Hub — Docker Compose
+#
+# Profiles:
+#   - cloudflare       : Permanent Named Cloudflare Tunnel (requires CF_TUNNEL_TOKEN + CODEBRIDGE_HUB_PUBLIC_URL)
+#   - cloudflare-quick : Zero-account Cloudflare Quick Tunnel (instant https://<random>.trycloudflare.com)
+#   - caddy            : Direct VPS public IP with automatic Let's Encrypt HTTPS (requires CODEBRIDGE_HUB_DOMAIN)
+#   - (no profile)     : Localhost-only loopback deployment (127.0.0.1:${CODEBRIDGE_HUB_PORT:-8090})
+#
+# Quick start:
+#   ./deploy-docker.sh --cf-quick
+#   ./deploy-docker.sh --cf-token <TOKEN> --public-url https://mcp.yourdomain.com
+#   ./deploy-docker.sh --domain mcp.yourdomain.com
+
+name: codebridge-hub
+
+services:
+  hub:
+    build:
+      context: ../..
+      dockerfile: deploy/Dockerfile.hub
+      args:
+        VERSION: ${CODEBRIDGE_HUB_VERSION:-dev}
+    image: ${CODEBRIDGE_HUB_IMAGE:-codebridge-hub:local}
+    restart: unless-stopped
+    environment:
+      CODEBRIDGE_HUB_STATE_DIR: /data
+      CODEBRIDGE_HUB_LISTEN: ${CODEBRIDGE_HUB_LISTEN:-0.0.0.0:8090}
+      CODEBRIDGE_HUB_ADMIN_LISTEN: 127.0.0.1:8091
+      CODEBRIDGE_HUB_NAME: ${CODEBRIDGE_HUB_NAME:-CodeBridge Hub}
+      CODEBRIDGE_HUB_PUBLIC_URL: ${CODEBRIDGE_HUB_PUBLIC_URL:-}
+      CODEBRIDGE_HUB_AUTH_MODE: ${CODEBRIDGE_HUB_AUTH_MODE:-bearer}
+      CODEBRIDGE_HUB_BEHIND_REVERSE_PROXY: ${CODEBRIDGE_HUB_BEHIND_REVERSE_PROXY:-true}
+      CODEBRIDGE_HUB_INSECURE_LAN: ${CODEBRIDGE_HUB_INSECURE_LAN:-false}
+      CODEBRIDGE_HUB_SCHEMA_PROFILE: ${CODEBRIDGE_HUB_SCHEMA_PROFILE:-universal}
+      CODEBRIDGE_HUB_ALLOW_COMPUTER: ${CODEBRIDGE_HUB_ALLOW_COMPUTER:-false}
+      CODEBRIDGE_HUB_ALLOWED_HOSTS: ${CODEBRIDGE_HUB_ALLOWED_HOSTS:-}
+      CODEBRIDGE_HUB_ALLOWED_ORIGINS: ${CODEBRIDGE_HUB_ALLOWED_ORIGINS:-}
+      CODEBRIDGE_AS_ADMIN_PASSWORD: ${CODEBRIDGE_AS_ADMIN_PASSWORD:-}
+    ports:
+      # Strictly loopback-bound on the Docker host; public traffic enters via
+      # Cloudflare Tunnel or Caddy TLS reverse proxy.
+      - "127.0.0.1:${CODEBRIDGE_HUB_PORT:-8090}:8090"
+    volumes:
+      - hub_data:/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  # Named Cloudflare Tunnel (permanent custom domain, zero public IP/ports required).
+  # In Cloudflare Zero Trust -> Tunnels -> Public Hostname, point your domain to:
+  #   Service: HTTP  URL: hub:8090
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    profiles: ["cloudflare"]
+    restart: unless-stopped
+    depends_on:
+      - hub
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${CF_TUNNEL_TOKEN:-}
+    security_opt:
+      - no-new-privileges:true
+
+  # Cloudflare Quick Tunnel (zero account / zero domain needed; instant HTTPS URL).
+  # Shares hub's loopback network namespace so hub binds strictly to 127.0.0.1:8090
+  # and rewrites Host to localhost so HostAndOriginGuard accepts the random subdomain.
+  cloudflared-quick:
+    image: cloudflare/cloudflared:latest
+    profiles: ["cloudflare-quick"]
+    restart: unless-stopped
+    depends_on:
+      - hub
+    network_mode: "service:hub"
+    command:
+      - tunnel
+      - --no-autoupdate
+      - --url
+      - http://127.0.0.1:8090
+      - --http-host-header
+      - localhost
+    security_opt:
+      - no-new-privileges:true
+
+  # Automatic HTTPS reverse proxy via Caddy (for VPS with public IP + DNS A/AAAA record).
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["caddy"]
+    restart: unless-stopped
+    depends_on:
+      - hub
+    environment:
+      CODEBRIDGE_HUB_DOMAIN: ${CODEBRIDGE_HUB_DOMAIN:-}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ../Caddyfile.hub:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  hub_data:
+  caddy_data:
+  caddy_config:

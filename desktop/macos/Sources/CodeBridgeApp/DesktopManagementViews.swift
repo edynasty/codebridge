@@ -573,6 +573,31 @@ struct DesktopConnectionsPane: View {
                                 .textSelection(.enabled)
                         }
                     }
+
+                    LabeledContent(L10n.text("desktop.hub.embedded.connected_apps", fallback: "Connected Apps")) {
+                        let count = status.connected_clients.count
+                        StatusPill(
+                            title: count > 0
+                                ? L10n.format("desktop.hub.embedded.connected_count", fallback: "%d connected", count)
+                                : L10n.text("desktop.hub.embedded.connected_none", fallback: "No active apps"),
+                            tint: count > 0 ? Color(red: 0.16, green: 0.72, blue: 0.44) : .secondary
+                        )
+                    }
+
+                    if status.connected_clients.isEmpty {
+                        Text(L10n.text(
+                            "desktop.hub.embedded.connected_empty_hint",
+                            fallback: "Apps that connect over /mcp or /sse (Muse, Gemini, Claude, Cursor, etc.) will appear here automatically."
+                        ))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                    } else {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(status.connected_clients) { client in
+                                ConnectedMCPClientRow(client: client)
+                            }
+                        }
+                    }
                 }
 
                 Toggle(
@@ -1073,6 +1098,16 @@ struct DesktopConnectionsPane: View {
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
         .background(Color(nsColor: .windowBackgroundColor))
+        .task(id: viewModel.embeddedHubStatus?.running ?? false) {
+            guard viewModel.embeddedHubStatus?.running == true else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                if Task.isCancelled { break }
+                await MainActor.run {
+                    viewModel.refreshEmbeddedHub(silent: true)
+                }
+            }
+        }
     }
 
     private func localizedHubLinkState(_ state: String) -> String {
@@ -1090,6 +1125,102 @@ struct DesktopConnectionsPane: View {
         default:
             return state
         }
+    }
+}
+
+private struct ConnectedMCPClientRow: View {
+    let client: ConnectedMCPClient
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            Circle()
+                .fill(Color(red: 0.16, green: 0.72, blue: 0.44))
+                .frame(width: 7, height: 7)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(client.client_name)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .lineLimit(1)
+                    if let ver = client.client_version, !ver.isEmpty {
+                        Text("v\(ver)")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    StatusPill(
+                        title: transportBadgeTitle,
+                        tint: client.transport == "sse" ? .orange : .accentColor
+                    )
+                    if !client.scope_channel.isEmpty {
+                        Text(client.scope_channel)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(Color.primary.opacity(0.06))
+                            )
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    if let label = client.token_label, !label.isEmpty {
+                        Text(label)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(L10n.format("desktop.hub.embedded.requests_count", fallback: "%d reqs", client.request_count))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    if let activeText = lastActiveDisplay {
+                        Text("· \(activeText)")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            Text(client.session_id)
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(.tertiary)
+                .textSelection(.enabled)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(Color.primary.opacity(0.035))
+        )
+    }
+
+    private var transportBadgeTitle: String {
+        switch client.transport {
+        case "sse":
+            return "SSE"
+        case "streamable_http":
+            return "HTTP"
+        default:
+            return client.transport.uppercased()
+        }
+    }
+
+    private var lastActiveDisplay: String? {
+        guard let raw = client.last_active_at, let date = ApprovalDisplay.date(raw) else {
+            return nil
+        }
+        let elapsed = max(0, Date().timeIntervalSince(date))
+        if elapsed < 5 {
+            return L10n.text("desktop.hub.embedded.last_active_just_now", fallback: "just now")
+        }
+        let formatter = RelativeDateTimeFormatter()
+        formatter.locale = L10n.locale()
+        formatter.unitsStyle = .abbreviated
+        let rel = formatter.localizedString(for: date, relativeTo: Date())
+        return L10n.format("desktop.hub.embedded.last_active_ago", fallback: "active %@", rel)
     }
 }
 

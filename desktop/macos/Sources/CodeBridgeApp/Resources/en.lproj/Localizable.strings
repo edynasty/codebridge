@@ -703,6 +703,13 @@
 "desktop.hub.embedded.apply_failed" = "Failed to update Embedded HTTP MCP Server.";
 "desktop.hub.embedded.token_rotated" = "Generated a new Bearer token (shown once below; previous token for this channel was revoked).";
 "desktop.hub.embedded.token_failed" = "Failed to rotate Bearer token.";
+"desktop.hub.embedded.connected_apps" = "Connected Apps";
+"desktop.hub.embedded.connected_none" = "No active apps";
+"desktop.hub.embedded.connected_count" = "%d connected";
+"desktop.hub.embedded.connected_empty_hint" = "Apps that connect over /mcp or /sse (Muse, Gemini, Claude, Cursor, etc.) will appear here automatically.";
+"desktop.hub.embedded.requests_count" = "%d reqs";
+"desktop.hub.embedded.last_active_just_now" = "just now";
+"desktop.hub.embedded.last_active_ago" = "active %@";
 
 "desktop.hub.link.heading" = "Universal Remote MCP Hub (Multi-PC)";
 "desktop.hub.link.footer" = "Connects this Mac over an outbound WebSocket to a Split codebridge-hub or another PC's Embedded Hub. Once connected, manage per-Hub permissions in the Permissions tab.";

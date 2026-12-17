@@ -5,7 +5,7 @@ PLUGIN_V1_OUT ?= dist/codebridge-plugin-v1-1.0.5.zip
 PLUGIN_V2_OUT ?= dist/codebridge-plugin-v2-1.0.16.zip
 GITLEAKS ?= gitleaks
 
-.PHONY: fmt fmt-check test test-race ci vulncheck staticcheck secrets build build-daemon run-manager run-client run-doctor run-codebridged plugin plugin-web plugin-v1 plugin-v2 verify-plugin-v1 verify-plugin-v2 apps-status apps-cleanup deploy-macos prune-macos-history
+.PHONY: fmt fmt-check test test-race ci vulncheck staticcheck secrets build build-daemon build-hub-all run-manager run-client run-doctor run-codebridged plugin plugin-web plugin-v1 plugin-v2 verify-plugin-v1 verify-plugin-v2 apps-status apps-cleanup deploy-macos prune-macos-history
 
 fmt:
 	gofmt -w ./cmd ./internal
@@ -67,6 +67,17 @@ build:
 build-daemon:
 	mkdir -p bin
 	CGO_ENABLED=1 go build -trimpath -ldflags="$(LDFLAGS)" -o bin/codebridged ./cmd/codebridged
+
+# Cross-compile static standalone codebridge-hub binaries for Linux, Windows, and macOS.
+build-hub-all:
+	mkdir -p dist/hub
+	CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags="$(LDFLAGS)" -o dist/hub/codebridge-hub-linux-amd64       ./cmd/hub
+	CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags="$(LDFLAGS)" -o dist/hub/codebridge-hub-linux-arm64       ./cmd/hub
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="$(LDFLAGS)" -o dist/hub/codebridge-hub-windows-amd64.exe ./cmd/hub
+	CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags="$(LDFLAGS)" -o dist/hub/codebridge-hub-darwin-arm64      ./cmd/hub
+	CGO_ENABLED=0 GOOS=darwin  GOARCH=amd64 go build -trimpath -ldflags="$(LDFLAGS)" -o dist/hub/codebridge-hub-darwin-amd64      ./cmd/hub
+	@cd dist/hub && (shasum -a 256 codebridge-hub-* > SHA256SUMS.txt 2>/dev/null || sha256sum codebridge-hub-* > SHA256SUMS.txt)
+	@ls -lh dist/hub
 
 run-manager:
 	go run ./cmd/manager

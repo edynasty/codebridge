@@ -118,6 +118,77 @@ public struct HubLinkConfigureParams: Codable, Equatable, Sendable {
     }
 }
 
+/// Secret-free snapshot of one live MCP client session connected to the Embedded Hub.
+public struct ConnectedMCPClient: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { session_id }
+    public var session_id: String
+    public var client_name: String
+    public var client_version: String?
+    public var transport: String
+    public var scope_channel: String
+    public var auth_kind: String
+    public var token_id: String?
+    public var token_label: String?
+    public var subject: String?
+    public var fixed_host_id: String?
+    public var connected_at: String?
+    public var last_active_at: String?
+    public var request_count: Int
+
+    public init(
+        sessionID: String,
+        clientName: String,
+        clientVersion: String? = nil,
+        transport: String = "streamable_http",
+        scopeChannel: String = "local_mcp",
+        authKind: String = "bearer",
+        tokenID: String? = nil,
+        tokenLabel: String? = nil,
+        subject: String? = nil,
+        fixedHostID: String? = nil,
+        connectedAt: String? = nil,
+        lastActiveAt: String? = nil,
+        requestCount: Int = 0
+    ) {
+        self.session_id = sessionID
+        self.client_name = clientName
+        self.client_version = clientVersion
+        self.transport = transport
+        self.scope_channel = scopeChannel
+        self.auth_kind = authKind
+        self.token_id = tokenID
+        self.token_label = tokenLabel
+        self.subject = subject
+        self.fixed_host_id = fixedHostID
+        self.connected_at = connectedAt
+        self.last_active_at = lastActiveAt
+        self.request_count = requestCount
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case session_id, client_name, client_version, transport
+        case scope_channel, auth_kind, token_id, token_label
+        case subject, fixed_host_id, connected_at, last_active_at, request_count
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.session_id = try c.decodeIfPresent(String.self, forKey: .session_id) ?? UUID().uuidString
+        self.client_name = try c.decodeIfPresent(String.self, forKey: .client_name) ?? "mcp-client"
+        self.client_version = try c.decodeIfPresent(String.self, forKey: .client_version)
+        self.transport = try c.decodeIfPresent(String.self, forKey: .transport) ?? "streamable_http"
+        self.scope_channel = try c.decodeIfPresent(String.self, forKey: .scope_channel) ?? ""
+        self.auth_kind = try c.decodeIfPresent(String.self, forKey: .auth_kind) ?? ""
+        self.token_id = try c.decodeIfPresent(String.self, forKey: .token_id)
+        self.token_label = try c.decodeIfPresent(String.self, forKey: .token_label)
+        self.subject = try c.decodeIfPresent(String.self, forKey: .subject)
+        self.fixed_host_id = try c.decodeIfPresent(String.self, forKey: .fixed_host_id)
+        self.connected_at = try c.decodeIfPresent(String.self, forKey: .connected_at)
+        self.last_active_at = try c.decodeIfPresent(String.self, forKey: .last_active_at)
+        self.request_count = try c.decodeIfPresent(Int.self, forKey: .request_count) ?? 0
+    }
+}
+
 /// Secret-free read model for the built-in Embedded HTTP MCP Hub (`hub.embedded_status`).
 public struct EmbeddedHubStatusResult: Codable, Equatable, Sendable {
     public var enabled: Bool
@@ -133,6 +204,7 @@ public struct EmbeddedHubStatusResult: Codable, Equatable, Sendable {
     public var principal_id: String?
     public var host_id: String?
     public var active_sessions: Int
+    public var connected_clients: [ConnectedMCPClient]
     public var has_local_token: Bool
     public var local_token_id: String?
     public var active_token_count: Int
@@ -153,6 +225,7 @@ public struct EmbeddedHubStatusResult: Codable, Equatable, Sendable {
         principalID: String? = nil,
         hostID: String? = nil,
         activeSessions: Int = 0,
+        connectedClients: [ConnectedMCPClient] = [],
         hasLocalToken: Bool = false,
         localTokenID: String? = nil,
         activeTokenCount: Int = 0,
@@ -172,6 +245,7 @@ public struct EmbeddedHubStatusResult: Codable, Equatable, Sendable {
         self.principal_id = principalID
         self.host_id = hostID
         self.active_sessions = activeSessions
+        self.connected_clients = connectedClients
         self.has_local_token = hasLocalToken
         self.local_token_id = localTokenID
         self.active_token_count = activeTokenCount
@@ -183,7 +257,7 @@ public struct EmbeddedHubStatusResult: Codable, Equatable, Sendable {
         case enabled, running, listen_addr, effective_addr, public_url, auth_mode
         case accept_peers, stateless, allow_computer
         case local_hub_id, principal_id, host_id
-        case active_sessions, has_local_token, local_token_id, active_token_count
+        case active_sessions, connected_clients, has_local_token, local_token_id, active_token_count
         case source, last_error
     }
 
@@ -202,6 +276,7 @@ public struct EmbeddedHubStatusResult: Codable, Equatable, Sendable {
         self.principal_id = try c.decodeIfPresent(String.self, forKey: .principal_id)
         self.host_id = try c.decodeIfPresent(String.self, forKey: .host_id)
         self.active_sessions = try c.decodeIfPresent(Int.self, forKey: .active_sessions) ?? 0
+        self.connected_clients = try c.decodeIfPresent([ConnectedMCPClient].self, forKey: .connected_clients) ?? []
         self.has_local_token = try c.decodeIfPresent(Bool.self, forKey: .has_local_token) ?? false
         self.local_token_id = try c.decodeIfPresent(String.self, forKey: .local_token_id)
         self.active_token_count = try c.decodeIfPresent(Int.self, forKey: .active_token_count) ?? 0
