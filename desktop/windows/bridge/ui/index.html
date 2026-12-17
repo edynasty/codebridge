@@ -125,6 +125,9 @@
           </div>
           <div class="header-actions">
             <input type="search" class="input search-input" id="activity-search" placeholder="Filter tool or path…" />
+            <select class="input select-sm" id="activity-principal-filter">
+              <option value="" data-i18n="activity.all_principals">All Endpoints</option>
+            </select>
             <select class="input select-sm" id="activity-status-filter">
               <option value="" data-i18n="common.all">All</option>
               <option value="ok">OK</option>
@@ -233,9 +236,9 @@
             <p class="subtitle" data-i18n="permissions.subtitle">Explicit owner-approved Native Files and Shell Execution grants.</p>
           </div>
           <div class="header-actions">
-            <select class="input select-sm" id="perm-caller">
-              <option value="remote_ai">Remote AI (ChatGPT / Tunnel)</option>
-              <option value="local_mcp">Local MCP (Claude / Cursor / IDE)</option>
+            <select class="input select-sm" id="perm-principal" style="min-width:240px">
+              <option value="remote_ai|">Remote AI (Default)</option>
+              <option value="local_mcp|">Local MCP (Claude / Cursor / IDE)</option>
             </select>
             <button class="btn secondary" id="btn-perm-refresh" data-i18n="common.refresh">Refresh</button>
           </div>
@@ -294,6 +297,69 @@
           <div class="two-col">
             <div class="card">
               <div class="card-head">
+                <h2 data-i18n="connections.embedded_title">Embedded HTTP MCP Server</h2>
+                <span class="pill" id="conn-embedded-pill">—</span>
+              </div>
+              <p class="muted" data-i18n="connections.embedded_desc">Streamable HTTP (/mcp) &amp; Legacy SSE (/sse) for Muse, Gemini, Claude, Cursor, and Antigravity. Disabled by default; always authenticated.</p>
+              <div class="kv-list" id="conn-embedded-kv"></div>
+              <div class="divider"></div>
+              <div class="form-stack">
+                <label class="checkbox-label">
+                  <input type="checkbox" id="emb-enabled" />
+                  <span data-i18n="connections.embedded_enable">Enable Embedded HTTP MCP Server</span>
+                </label>
+                <input class="input" id="emb-listen" placeholder="Listen Address (e.g. 127.0.0.1:8090)" value="127.0.0.1:8090" />
+                <input class="input" id="emb-public-url" placeholder="Public URL (optional, e.g. https://mcp.example.com)" />
+                <label class="checkbox-label">
+                  <input type="checkbox" id="emb-accept-peers" />
+                  <span data-i18n="connections.embedded_peers">Accept Peer PCs over /hub/v1/connect (Embedded Hub)</span>
+                </label>
+                <div class="form-row">
+                  <select class="input select-sm" id="emb-token-scope">
+                    <option value="local_mcp" data-i18n="connections.scope_local">Local Machine (local_mcp)</option>
+                    <option value="remote_ai" data-i18n="connections.scope_remote">Remote / Multi-PC (remote_ai)</option>
+                  </select>
+                  <button class="btn secondary sm" id="btn-emb-rotate" data-i18n="connections.rotate_token">Rotate Bearer Token</button>
+                  <button class="btn primary" id="btn-emb-save" data-i18n="connections.save_embedded">Apply Embedded Hub</button>
+                </div>
+                <div id="emb-token-wrap" class="hidden">
+                  <div class="field-label" data-i18n="connections.one_time_token">Bearer Token (shown once — copy now)</div>
+                  <div class="form-row">
+                    <input class="input flex-1" id="emb-token-value" readonly />
+                    <button class="btn secondary sm" id="btn-copy-emb-token" data-i18n="common.copy">Copy</button>
+                  </div>
+                </div>
+                <div class="card-head" style="margin-top:6px">
+                  <span class="field-label" data-i18n="connections.http_json">HTTP MCP Client Config</span>
+                  <button class="btn secondary sm" id="btn-copy-emb-json" data-i18n="common.copy">Copy</button>
+                </div>
+                <pre class="code-box" id="emb-http-snippet"></pre>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h2 data-i18n="connections.hub_title">Universal Remote MCP Hub (Multi-PC)</h2>
+                <span class="pill" id="conn-hub-pill">—</span>
+              </div>
+              <p class="muted" data-i18n="connections.hub_desc">Pair this PC via outbound WebSocket to a Split codebridge-hub or another PC's Embedded Hub.</p>
+              <div class="kv-list" id="conn-hub-kv"></div>
+              <div class="divider"></div>
+              <div class="form-stack">
+                <input class="input" id="hub-url" placeholder="Hub URL (e.g. https://mcp.example.com)" />
+                <input class="input" type="password" id="hub-enroll-code" placeholder="One-time Enrollment Code (cbenroll_…)" />
+                <input class="input" id="hub-host-name" placeholder="Host Name (optional, e.g. Windows Workstation)" />
+                <div class="form-row">
+                  <button class="btn primary" id="btn-hub-pair" data-i18n="connections.hub_pair">Pair &amp; Connect</button>
+                  <button class="btn danger sm" id="btn-hub-disconnect" data-i18n="connections.hub_disconnect">Disconnect</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="two-col">
+            <div class="card">
+              <div class="card-head">
                 <h2 data-i18n="connections.tunnel_title">Remote Tunnel</h2>
                 <span class="pill" id="conn-tunnel-pill">—</span>
               </div>
@@ -312,7 +378,7 @@
                 <h2 data-i18n="connections.local_mcp">Local MCP Client Config</h2>
                 <button class="btn secondary sm" id="btn-copy-mcp" data-i18n="common.copy">Copy</button>
               </div>
-              <p class="muted" data-i18n="connections.local_mcp_desc">Use this stdio entry in Claude Desktop, Cursor, or Windsurf on Windows:</p>
+              <p class="muted" data-i18n="connections.local_mcp_desc">Use this stdio entry in Muse, Gemini, Claude Desktop, Cursor, Codex, or Antigravity on Windows:</p>
               <pre class="code-box" id="mcp-snippet"></pre>
               <div class="divider"></div>
               <div class="form-row">

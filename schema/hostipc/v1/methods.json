@@ -253,6 +253,75 @@
       "note": "Switches the control-plane tunnel: persists the target (tunnel.json, 0600, wins over the launchd environment across daemon restarts) and replaces only the tunnel-client child. The daemon, Runs and the app connection stay up. Carries non-secret references only."
     },
     {
+      "name": "hub.status",
+      "direction": "app_to_daemon",
+      "roles": [
+        "app"
+      ],
+      "result": "hub.json#/$defs/linkStatusResult",
+      "phase0": "unsupported",
+      "phase1": "implemented",
+      "note": "Secret-free read model for this PC's Universal Remote MCP Hub link (hub_url, hub_id, principal_id, host_id, connected state, restarts, last_error). App-only, CapHub required, live signature re-verified."
+    },
+    {
+      "name": "hub.configure",
+      "direction": "app_to_daemon",
+      "roles": [
+        "app"
+      ],
+      "request": "hub.json#/$defs/linkConfigureParams",
+      "result": "hub.json#/$defs/linkStatusResult",
+      "phase0": "unsupported",
+      "phase1": "implemented",
+      "note": "Pairs and connects this PC to a Universal Remote MCP Hub via one-time enrollment code or reconfigures host metadata. Persists device credential to 0600 hub-link-cred.json; never returns secrets."
+    },
+    {
+      "name": "hub.disconnect",
+      "direction": "app_to_daemon",
+      "roles": [
+        "app"
+      ],
+      "result": "hub.json#/$defs/linkStatusResult",
+      "phase0": "unsupported",
+      "phase1": "implemented",
+      "note": "Stops the Universal Remote MCP Hub link and removes local hub-link.json and hub-link-cred.json. App-only, CapHub required, live signature re-verified."
+    },
+    {
+      "name": "hub.embedded_status",
+      "direction": "app_to_daemon",
+      "roles": [
+        "app"
+      ],
+      "result": "hub.json#/$defs/embeddedStatusResult",
+      "phase0": "unsupported",
+      "phase1": "implemented",
+      "note": "Secret-free read model for the daemon's built-in Embedded HTTP MCP Hub (enabled, running, listen_addr, effective_addr, public_url, auth_mode, accept_peers, local_hub_id, principal_id, active sessions/token counts)."
+    },
+    {
+      "name": "hub.embedded_configure",
+      "direction": "app_to_daemon",
+      "roles": [
+        "app"
+      ],
+      "request": "hub.json#/$defs/embeddedConfigureParams",
+      "result": "hub.json#/$defs/embeddedStatusResult",
+      "phase0": "unsupported",
+      "phase1": "implemented",
+      "note": "Persists embedded-hub.json and starts, restarts, or stops the built-in Embedded HTTP MCP Hub live without restarting codebridged. Enforces fail-closed listen transport policy."
+    },
+    {
+      "name": "hub.token_rotate",
+      "direction": "app_to_daemon",
+      "roles": [
+        "app"
+      ],
+      "request": "hub.json#/$defs/tokenRotateParams",
+      "result": "hub.json#/$defs/tokenRotateResult",
+      "phase0": "unsupported",
+      "phase1": "implemented",
+      "note": "Rotates the Embedded HTTP MCP Hub local_mcp Bearer token (or mints a new remote_ai Bearer token) and returns the plaintext cbk_... secret once for the local operator to copy."
+    },
+    {
       "name": "computer.describe",
       "direction": "daemon_to_app",
       "roles": [

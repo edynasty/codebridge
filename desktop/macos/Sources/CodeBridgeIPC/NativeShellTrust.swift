@@ -46,17 +46,21 @@ public struct NativeShellTrustClient {
     public var socketPath: String
     public init(socketPath: String = HostIPCPaths.socketPath) { self.socketPath = socketPath }
 
-    public func status(callerClass: String = "remote_ai") throws -> NativeShellTrustStatus {
-        let result: NativeShellTrustStatus = try command("native_shell_trust_status", args: ["caller_class": .string(callerClass)])
+    public func status(callerClass: String = "remote_ai", principalID: String? = nil) throws -> NativeShellTrustStatus {
+        var args: [String: JSONValue] = ["caller_class": .string(callerClass)]
+        if let principalID, !principalID.isEmpty { args["principal_id"] = .string(principalID) }
+        let result: NativeShellTrustStatus = try command("native_shell_trust_status", args: args)
         try result.validate()
         return result
     }
 
-    public func grant(callerClass: String = "remote_ai", confirmFullUserShell: Bool) throws -> NativeShellTrustGrant {
-        let result: NativeShellTrustGrant = try command("native_shell_trust_grant", args: [
+    public func grant(callerClass: String = "remote_ai", principalID: String? = nil, confirmFullUserShell: Bool) throws -> NativeShellTrustGrant {
+        var args: [String: JSONValue] = [
             "caller_class": .string(callerClass),
             "confirm_full_user_shell": .bool(confirmFullUserShell),
-        ])
+        ]
+        if let principalID, !principalID.isEmpty { args["principal_id"] = .string(principalID) }
+        let result: NativeShellTrustGrant = try command("native_shell_trust_grant", args: args)
         try result.validate()
         return result
     }

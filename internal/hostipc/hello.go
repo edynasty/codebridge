@@ -64,6 +64,10 @@ const (
 	// CapCredentials is the local credential vault group (design §7):
 	// credential.create/update/delete/list on a signature-verified app peer.
 	CapCredentials Capability = "credentials"
+	// CapHub is the Universal MCP Hub control group (Embedded HTTP Hub +
+	// Universal Remote MCP Hub link + local token rotation): app-only on a
+	// signature-verified peer.
+	CapHub Capability = "hub"
 )
 
 // HelloParams is the host.hello request params.

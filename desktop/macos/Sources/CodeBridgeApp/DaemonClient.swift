@@ -223,6 +223,100 @@ enum DaemonClient {
         ))
     }
 
+    // MARK: - Universal MCP Hub (Embedded HTTP + Multi-PC Remote Link)
+
+    struct HubLinkOutcome {
+        var status: HubLinkStatusResult?
+        var error: String?
+        var ok: Bool { error == nil }
+    }
+
+    struct EmbeddedHubOutcome {
+        var status: EmbeddedHubStatusResult?
+        var error: String?
+        var ok: Bool { error == nil }
+    }
+
+    struct HubTokenRotateOutcome {
+        var result: HubTokenRotateResult?
+        var error: String?
+        var ok: Bool { error == nil }
+    }
+
+    static func hubStatus() -> HubLinkOutcome {
+        let client = hubClient()
+        defer { client.close() }
+        do {
+            _ = try client.connect()
+            return HubLinkOutcome(status: try client.hubStatus(), error: nil)
+        } catch {
+            return HubLinkOutcome(status: nil, error: describe(error))
+        }
+    }
+
+    static func hubConfigure(_ params: HubLinkConfigureParams) -> HubLinkOutcome {
+        let client = hubClient()
+        defer { client.close() }
+        do {
+            _ = try client.connect()
+            return HubLinkOutcome(status: try client.hubConfigure(params), error: nil)
+        } catch {
+            return HubLinkOutcome(status: nil, error: describe(error))
+        }
+    }
+
+    static func hubDisconnect() -> HubLinkOutcome {
+        let client = hubClient()
+        defer { client.close() }
+        do {
+            _ = try client.connect()
+            return HubLinkOutcome(status: try client.hubDisconnect(), error: nil)
+        } catch {
+            return HubLinkOutcome(status: nil, error: describe(error))
+        }
+    }
+
+    static func hubEmbeddedStatus() -> EmbeddedHubOutcome {
+        let client = hubClient()
+        defer { client.close() }
+        do {
+            _ = try client.connect()
+            return EmbeddedHubOutcome(status: try client.hubEmbeddedStatus(), error: nil)
+        } catch {
+            return EmbeddedHubOutcome(status: nil, error: describe(error))
+        }
+    }
+
+    static func hubEmbeddedConfigure(_ params: EmbeddedHubConfigureParams) -> EmbeddedHubOutcome {
+        let client = hubClient()
+        defer { client.close() }
+        do {
+            _ = try client.connect()
+            return EmbeddedHubOutcome(status: try client.hubEmbeddedConfigure(params), error: nil)
+        } catch {
+            return EmbeddedHubOutcome(status: nil, error: describe(error))
+        }
+    }
+
+    static func hubTokenRotate(_ params: HubTokenRotateParams = HubTokenRotateParams()) -> HubTokenRotateOutcome {
+        let client = hubClient()
+        defer { client.close() }
+        do {
+            _ = try client.connect()
+            return HubTokenRotateOutcome(result: try client.hubTokenRotate(params), error: nil)
+        } catch {
+            return HubTokenRotateOutcome(result: nil, error: describe(error))
+        }
+    }
+
+    private static func hubClient() -> HostIPCClient {
+        HostIPCClient(configuration: HostIPCClient.Configuration(
+            role: HostIPCRole.app,
+            capabilities: ["host", HostIPCCapability.hub],
+            timeout: 15
+        ))
+    }
+
     private static func describe(_ error: Error) -> String {
         guard let ipcError = error as? HostIPCError else { return String(describing: error) }
         var text = String(describing: ipcError)

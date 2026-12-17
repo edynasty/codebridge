@@ -41,15 +41,19 @@ public struct NativeFileTrustClient {
     public var socketPath: String
     public init(socketPath: String = HostIPCPaths.socketPath) { self.socketPath = socketPath }
 
-    public func status(callerClass: String = "remote_ai") throws -> NativeFileTrustStatus {
-        let result: NativeFileTrustStatus = try command("native_files_trust_status", args: ["caller_class": .string(callerClass)])
+    public func status(callerClass: String = "remote_ai", principalID: String? = nil) throws -> NativeFileTrustStatus {
+        var args: [String: JSONValue] = ["caller_class": .string(callerClass)]
+        if let principalID, !principalID.isEmpty { args["principal_id"] = .string(principalID) }
+        let result: NativeFileTrustStatus = try command("native_files_trust_status", args: args)
         try result.validate(); return result
     }
 
-    public func grant(callerClass: String = "remote_ai", roots: [String], actions: [String], confirmBroad: Bool) throws -> NativeFileTrustGrant {
-        let result: NativeFileTrustGrant = try command("native_files_trust_grant", args: [
+    public func grant(callerClass: String = "remote_ai", principalID: String? = nil, roots: [String], actions: [String], confirmBroad: Bool) throws -> NativeFileTrustGrant {
+        var args: [String: JSONValue] = [
             "caller_class": .string(callerClass), "roots": .array(roots.map { .string($0) }),
-            "actions": .array(actions.map { .string($0) }), "confirm_broad": .bool(confirmBroad)])
+            "actions": .array(actions.map { .string($0) }), "confirm_broad": .bool(confirmBroad)]
+        if let principalID, !principalID.isEmpty { args["principal_id"] = .string(principalID) }
+        let result: NativeFileTrustGrant = try command("native_files_trust_grant", args: args)
         try result.validate(); return result
     }
 

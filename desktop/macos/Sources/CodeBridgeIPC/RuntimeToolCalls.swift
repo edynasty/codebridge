@@ -5,6 +5,7 @@ public struct RuntimeToolCallSummary: Codable, Equatable, Identifiable, Sendable
     public var call_id: String
     public var at: String
     public var caller_class: String
+    public var principal_id: String?
     public var client_name: String?
     public var tool_name: String
     public var target_summary: String?
@@ -27,6 +28,7 @@ public struct RuntimeToolCallSummary: Codable, Equatable, Identifiable, Sendable
         call_id: String,
         at: String,
         caller_class: String,
+        principal_id: String? = nil,
         client_name: String? = nil,
         tool_name: String,
         target_summary: String? = nil,
@@ -44,6 +46,7 @@ public struct RuntimeToolCallSummary: Codable, Equatable, Identifiable, Sendable
         self.call_id = call_id
         self.at = at
         self.caller_class = caller_class
+        self.principal_id = principal_id
         self.client_name = client_name
         self.tool_name = tool_name
         self.target_summary = target_summary
@@ -59,7 +62,7 @@ public struct RuntimeToolCallSummary: Codable, Equatable, Identifiable, Sendable
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, call_id, at, caller_class, client_name, tool_name, target_summary
+        case id, call_id, at, caller_class, principal_id, client_name, tool_name, target_summary
         case status, error_category, duration_ms, args_preview, result_preview
         case args_bytes, result_bytes, est_args_tokens, est_result_tokens
     }
@@ -70,6 +73,7 @@ public struct RuntimeToolCallSummary: Codable, Equatable, Identifiable, Sendable
         call_id = try c.decode(String.self, forKey: .call_id)
         at = try c.decode(String.self, forKey: .at)
         caller_class = try c.decode(String.self, forKey: .caller_class)
+        principal_id = try c.decodeIfPresent(String.self, forKey: .principal_id)
         client_name = try c.decodeIfPresent(String.self, forKey: .client_name)
         tool_name = try c.decode(String.self, forKey: .tool_name)
         target_summary = try c.decodeIfPresent(String.self, forKey: .target_summary)
@@ -90,6 +94,7 @@ public struct RuntimeToolCallDetail: Codable, Equatable, Identifiable, Sendable 
     public var call_id: String
     public var at: String
     public var caller_class: String
+    public var principal_id: String?
     public var client_name: String?
     public var tool_name: String
     public var target_summary: String?
@@ -117,6 +122,7 @@ public struct RuntimeToolCallDetail: Codable, Equatable, Identifiable, Sendable 
         call_id: String,
         at: String,
         caller_class: String,
+        principal_id: String? = nil,
         client_name: String? = nil,
         tool_name: String,
         target_summary: String? = nil,
@@ -139,6 +145,7 @@ public struct RuntimeToolCallDetail: Codable, Equatable, Identifiable, Sendable 
         self.call_id = call_id
         self.at = at
         self.caller_class = caller_class
+        self.principal_id = principal_id
         self.client_name = client_name
         self.tool_name = tool_name
         self.target_summary = target_summary
@@ -159,7 +166,7 @@ public struct RuntimeToolCallDetail: Codable, Equatable, Identifiable, Sendable 
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, call_id, at, caller_class, client_name, tool_name, target_summary
+        case id, call_id, at, caller_class, principal_id, client_name, tool_name, target_summary
         case status, error_category, duration_ms, args_preview, result_preview
         case args_json, args_truncated, result_summary, result_truncated, error_message
         case args_bytes, result_bytes, est_args_tokens, est_result_tokens
@@ -171,6 +178,7 @@ public struct RuntimeToolCallDetail: Codable, Equatable, Identifiable, Sendable 
         call_id = try c.decode(String.self, forKey: .call_id)
         at = try c.decode(String.self, forKey: .at)
         caller_class = try c.decode(String.self, forKey: .caller_class)
+        principal_id = try c.decodeIfPresent(String.self, forKey: .principal_id)
         client_name = try c.decodeIfPresent(String.self, forKey: .client_name)
         tool_name = try c.decode(String.self, forKey: .tool_name)
         target_summary = try c.decodeIfPresent(String.self, forKey: .target_summary)
@@ -291,6 +299,7 @@ public struct RuntimeToolCallStats: Codable, Equatable, Sendable {
     public var denied_count: Int
     public var avg_duration_ms: Int
     public var distinct_tools: [String]
+    public var distinct_principals: [String]
     public var total_args_bytes: Int
     public var total_result_bytes: Int
     public var total_args_tokens: Int
@@ -311,6 +320,7 @@ public struct RuntimeToolCallStats: Codable, Equatable, Sendable {
         denied_count: Int = 0,
         avg_duration_ms: Int = 0,
         distinct_tools: [String] = [],
+        distinct_principals: [String] = [],
         total_args_bytes: Int = 0,
         total_result_bytes: Int = 0,
         total_args_tokens: Int = 0,
@@ -330,6 +340,7 @@ public struct RuntimeToolCallStats: Codable, Equatable, Sendable {
         self.denied_count = denied_count
         self.avg_duration_ms = avg_duration_ms
         self.distinct_tools = distinct_tools
+        self.distinct_principals = distinct_principals
         self.total_args_bytes = total_args_bytes
         self.total_result_bytes = total_result_bytes
         self.total_args_tokens = total_args_tokens
@@ -344,7 +355,7 @@ public struct RuntimeToolCallStats: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case total_count, ok_count, error_count, approval_count, denied_count, avg_duration_ms, distinct_tools
+        case total_count, ok_count, error_count, approval_count, denied_count, avg_duration_ms, distinct_tools, distinct_principals
         case total_args_bytes, total_result_bytes, total_args_tokens, total_result_tokens, total_tokens
         case avg_tokens_per_call, peak_call_tokens, last_call_tokens, truncated_result_count
         case tool_breakdown, recent_series
@@ -359,6 +370,7 @@ public struct RuntimeToolCallStats: Codable, Equatable, Sendable {
         denied_count = try c.decodeIfPresent(Int.self, forKey: .denied_count) ?? 0
         avg_duration_ms = try c.decodeIfPresent(Int.self, forKey: .avg_duration_ms) ?? 0
         distinct_tools = try c.decodeIfPresent([String].self, forKey: .distinct_tools) ?? []
+        distinct_principals = try c.decodeIfPresent([String].self, forKey: .distinct_principals) ?? []
         total_args_bytes = try c.decodeIfPresent(Int.self, forKey: .total_args_bytes) ?? 0
         total_result_bytes = try c.decodeIfPresent(Int.self, forKey: .total_result_bytes) ?? 0
         total_args_tokens = try c.decodeIfPresent(Int.self, forKey: .total_args_tokens) ?? 0
@@ -462,6 +474,7 @@ public struct RuntimeToolCallsFilter: Equatable, Sendable {
     public var toolName: String?
     public var status: String?
     public var callerClass: String?
+    public var principalID: String?
     public var query: String?
     public var skipStats: Bool
     public var ifChangedAfterID: Int?
@@ -470,6 +483,7 @@ public struct RuntimeToolCallsFilter: Equatable, Sendable {
         toolName: String? = nil,
         status: String? = nil,
         callerClass: String? = nil,
+        principalID: String? = nil,
         query: String? = nil,
         skipStats: Bool = false,
         ifChangedAfterID: Int? = nil
@@ -477,6 +491,7 @@ public struct RuntimeToolCallsFilter: Equatable, Sendable {
         self.toolName = toolName
         self.status = status
         self.callerClass = callerClass
+        self.principalID = principalID
         self.query = query
         self.skipStats = skipStats
         self.ifChangedAfterID = ifChangedAfterID
@@ -489,6 +504,7 @@ public extension RuntimeReadClient {
         if let toolName = filter.toolName, !toolName.isEmpty { baseArgs["tool_name"] = .string(toolName) }
         if let status = filter.status, !status.isEmpty { baseArgs["status"] = .string(status) }
         if let caller = filter.callerClass, !caller.isEmpty { baseArgs["caller_class"] = .string(caller) }
+        if let principal = filter.principalID, !principal.isEmpty { baseArgs["principal_id"] = .string(principal) }
         if let query = filter.query, !query.isEmpty { baseArgs["query"] = .string(query) }
         if let beforeID, beforeID > 0 { baseArgs["before_id"] = .int(beforeID) }
 

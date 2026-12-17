@@ -499,7 +499,7 @@ func newSessionMCPServer(provider ToolProvider, version string, id AuthIdentity,
 		&mcp.Implementation{Name: "CodeBridge", Version: version},
 		&mcp.ServerOptions{
 			Logger:       logger,
-			HasTools:     true,
+			Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{ListChanged: true}},
 			Instructions: compat.UniversalInstructions(multiHost),
 		},
 	)

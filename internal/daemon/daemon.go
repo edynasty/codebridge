@@ -498,7 +498,7 @@ func (d *Daemon) reportErr(err error) {
 // computer_state is advertised only when a durable Computer-state store is
 // wired: it is the acknowledged reporting path, never an operation capability.
 func (d *Daemon) hostCapabilities() []hostipc.Capability {
-	caps := []hostipc.Capability{hostipc.CapHost, hostipc.CapNativeHostSmoke}
+	caps := []hostipc.Capability{hostipc.CapHost, hostipc.CapNativeHostSmoke, hostipc.CapHub}
 	if d.cfg.Store != nil {
 		caps = append(caps, hostipc.CapRuntime)
 	}

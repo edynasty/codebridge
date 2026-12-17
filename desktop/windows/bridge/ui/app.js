@@ -33,6 +33,7 @@
       "overview.view_all": "查看全部 →",
       "activity.title": "会话日志",
       "activity.live": "实时刷新",
+      "activity.all_principals": "全部端点",
       "messages.channels": "消息频道",
       "messages.sent": "已发送",
       "messages.received": "已收到",
@@ -55,11 +56,25 @@
       "permissions.platform_note_title": "Windows 平台能力范围",
       "permissions.platform_note": "本机文件读写与批量搜索、Shell 执行、隧道守护及双向 Host Messages 在 Windows 上完整原生运行。依赖 macOS TCC 与钥匙串的桌面视觉控制及专用浏览器委托保持仅 macOS 可用（在 Windows 上默认 fail-closed）。",
       "connections.title": "连接与隧道",
-      "connections.subtitle": "管理本地 codebridged.exe 守护进程、远端隧道及本地 MCP stdio 接入。",
-      "connections.tunnel_title": "远端隧道",
+      "connections.subtitle": "管理本地 codebridged.exe 守护进程、内置 HTTP MCP、通用多机 Hub、OpenAI 隧道及本地 stdio 接入。",
+      "connections.embedded_title": "内置 HTTP MCP 服务",
+      "connections.embedded_desc": "提供带鉴权的 Streamable HTTP (/mcp) 与 Legacy SSE (/sse) 通用协议入口，支持 Muse、Gemini、Claude、Cursor 与 Antigravity。默认关闭。",
+      "connections.embedded_enable": "启用内置 HTTP MCP 服务",
+      "connections.embedded_peers": "允许其他 PC 通过 /hub/v1/connect 接入（自带 Hub 模式）",
+      "connections.scope_local": "仅本机 (local_mcp)",
+      "connections.scope_remote": "远程 / 多机 (remote_ai)",
+      "connections.rotate_token": "生成 / 轮换令牌",
+      "connections.save_embedded": "应用内置 HTTP 配置",
+      "connections.one_time_token": "Bearer 令牌（仅显示一次，请立即复制）",
+      "connections.http_json": "HTTP MCP 客户端配置",
+      "connections.hub_title": "通用远程 MCP Hub（多机管理）",
+      "connections.hub_desc": "通过出站 WebSocket 将本机接入独立部署的 codebridge-hub 或其他电脑的内置 Hub。",
+      "connections.hub_pair": "配对并连接",
+      "connections.hub_disconnect": "断开连接",
+      "connections.tunnel_title": "OpenAI 远端隧道",
       "connections.save_tunnel": "保存并切换隧道",
       "connections.local_mcp": "本地 MCP 客户端配置",
-      "connections.local_mcp_desc": "在 Windows 的 Claude Desktop、Cursor 或 Windsurf 中使用以下 stdio 配置：",
+      "connections.local_mcp_desc": "在 Windows 的 Muse、Gemini、Claude Desktop、Cursor、Codex 或 Antigravity 中使用以下 stdio 配置：",
       "connections.logs_title": "守护进程日志",
       "settings.title": "设置",
       "settings.language": "界面语言",
@@ -103,6 +118,7 @@
       "overview.view_all": "View all →",
       "activity.title": "Activity",
       "activity.live": "Live",
+      "activity.all_principals": "All Endpoints",
       "messages.channels": "Channels",
       "messages.sent": "Sent",
       "messages.received": "Received",
@@ -125,11 +141,25 @@
       "permissions.platform_note_title": "Windows Capability Scope",
       "permissions.platform_note": "Native Files, fast batch tools, Shell Execution, Tunnel supervision, and bidirectional Host Messages run natively on Windows. macOS TCC Computer Control and Keychain Browser Delegation remain macOS-only and fail closed on Windows.",
       "connections.title": "Connections & Tunnel",
-      "connections.subtitle": "Manage the local codebridged.exe daemon, remote tunnel, and local MCP stdio clients.",
-      "connections.tunnel_title": "Remote Tunnel",
+      "connections.subtitle": "Manage codebridged.exe, Embedded HTTP MCP, Universal Multi-PC Hub, OpenAI Tunnel, and local stdio clients.",
+      "connections.embedded_title": "Embedded HTTP MCP Server",
+      "connections.embedded_desc": "Authenticated Streamable HTTP (/mcp) & Legacy SSE (/sse) for Muse, Gemini, Claude, Cursor, and Antigravity. Disabled by default.",
+      "connections.embedded_enable": "Enable Embedded HTTP MCP Server",
+      "connections.embedded_peers": "Accept Peer PCs over /hub/v1/connect (Embedded Hub)",
+      "connections.scope_local": "Local Machine (local_mcp)",
+      "connections.scope_remote": "Remote / Multi-PC (remote_ai)",
+      "connections.rotate_token": "Rotate Bearer Token",
+      "connections.save_embedded": "Apply Embedded Hub",
+      "connections.one_time_token": "Bearer Token (shown once — copy now)",
+      "connections.http_json": "HTTP MCP Client Config",
+      "connections.hub_title": "Universal Remote MCP Hub (Multi-PC)",
+      "connections.hub_desc": "Pair this PC via outbound WebSocket to a Split codebridge-hub or another PC's Embedded Hub.",
+      "connections.hub_pair": "Pair & Connect",
+      "connections.hub_disconnect": "Disconnect",
+      "connections.tunnel_title": "OpenAI Remote Tunnel",
       "connections.save_tunnel": "Save & Apply Tunnel",
       "connections.local_mcp": "Local MCP Client Config",
-      "connections.local_mcp_desc": "Use this stdio entry in Claude Desktop, Cursor, or Windsurf on Windows:",
+      "connections.local_mcp_desc": "Use this stdio entry in Muse, Gemini, Claude Desktop, Cursor, Codex, or Antigravity on Windows:",
       "connections.logs_title": "Daemon Logs",
       "settings.title": "Settings",
       "settings.language": "Language",
@@ -158,6 +188,10 @@
     isComposing: false,
     lastMsgSignature: "",
     lastActivitySignature: "",
+    latestEmbeddedToken: "",
+    embeddedStatus: null,
+    principals: [],
+    selectedPrincipalKey: "remote_ai|",
   };
 
   const t = (k) => (I18N[state.lang] && I18N[state.lang][k]) || I18N.en[k] || k;
@@ -227,9 +261,13 @@
       state.overview = ov;
       const connected = Boolean(ov.connected);
       const tunnelState = ov.tunnel?.state || (ov.tunnel?.configured ? "stopped" : "not_configured");
+      const hubState = ov.hub_link?.state || "not_configured";
+      const embRunning = Boolean(ov.embedded_hub?.running);
       $("sidebar-dot").className = "status-dot " + (connected ? "ok" : "err");
       $("sidebar-daemon-title").textContent = connected ? t("daemon.running") : t("daemon.stopped");
-      $("sidebar-tunnel-sub").textContent = `Tunnel: ${tunnelState}`;
+      $("sidebar-tunnel-sub").textContent = ov.hub_link?.connected
+        ? `Hub: connected`
+        : (embRunning ? `HTTP MCP: running` : `Tunnel: ${tunnelState}`);
       $("set-autostart").checked = Boolean(ov.autostart);
 
       const projects = Array.isArray(ov.projects) ? ov.projects : (ov.projects?.projects || []);
@@ -245,12 +283,14 @@
         { label: state.lang === "zh" ? "MCP 总调用" : "Total Calls", val: stats.total_count || 0, sub: fmtTok(stats.total_tokens || 0) },
         { label: state.lang === "zh" ? "已注册项目" : "Projects", val: projects.length, sub: state.lang === "zh" ? "已授权根目录" : "Registered roots" },
         { label: state.lang === "zh" ? "活跃授权" : "Active Grants", val: filesGrants.length + shellGrants.length, sub: `Files ${filesGrants.length} · Shell ${shellGrants.length}` },
-        { label: state.lang === "zh" ? "消息订阅" : "Subscriptions", val: subs.length, sub: `Tunnel ${tunnelState}` },
+        { label: state.lang === "zh" ? "通用 Hub / 隧道" : "Hub / Tunnel", val: ov.hub_link?.connected ? "Hub" : (embRunning ? "HTTP" : tunnelState), sub: `Subs ${subs.length} · Hub ${hubState}` },
       ].map((k) => `<div class="kpi-card"><div class="kpi-label">${esc(k.label)}</div><div class="kpi-val">${esc(k.val)}</div><div class="kpi-sub">${esc(k.sub)}</div></div>`).join("");
 
       $("ov-host-kv").innerHTML = [
         ["Daemon PID", ov.health?.pid || ov.daemon?.pid || "—"],
         ["Version", ov.health?.daemon_version || ov.version || "—"],
+        ["Embedded HTTP MCP", embRunning ? (ov.embedded_hub?.effective_addr || ov.embedded_hub?.listen_addr || "running") : "stopped"],
+        ["Universal MCP Hub", ov.hub_link?.connected ? `${ov.hub_link.hub_id || "connected"} (${ov.hub_link.host_id || ""})` : hubState],
         ["Host IPC", ov.host_socket || "—"],
         ["MCP Socket", ov.mcp_socket || "—"],
         ["Data Dir", ov.data_dir || "—"],
@@ -271,14 +311,25 @@
     }
   }
 
+  function formatPrincipalLabel(pid) {
+    if (!pid) return "";
+    if (pid.startsWith("hub:embedded:")) return `Embedded (${pid.slice(13)})`;
+    if (pid.startsWith("hub:")) return `Hub (${pid.slice(4)})`;
+    if (pid.startsWith("tunnel:")) return `Tunnel (${pid.slice(7)})`;
+    if (pid.endsWith(":local_mcp")) return "Local MCP";
+    return pid;
+  }
+
   function renderCallRowHTML(c, selectable = true) {
     const ok = c.status === "ok";
     const tok = Number(c.est_args_tokens || 0) + Number(c.est_result_tokens || 0);
     const dot = ok ? '<span class="status-dot ok"></span>' : '<span class="status-dot err"></span>';
     const sel = selectable && state.selectedCallID === c.call_id ? " selected" : "";
+    const pBadge = c.principal_id ? `<span class="pill" style="font-size:10px;padding:1px 6px">${esc(formatPrincipalLabel(c.principal_id))}</span>` : "";
     return `<div class="call-row${sel}" data-call-id="${esc(c.call_id)}">
       ${dot}
       <span class="call-tool">${esc(c.tool_name)}</span>
+      ${pBadge}
       <span class="call-target">${esc(c.target_summary || c.args_preview || "")}</span>
       <span class="call-tok">${esc(fmtTok(tok))}</span>
       <span class="call-dur">${esc(c.duration_ms || 0)} ms</span>
@@ -292,13 +343,25 @@
       const q = new URLSearchParams({ limit: "100" });
       const search = $("activity-search").value.trim();
       const st = $("activity-status-filter").value;
+      const principalFilter = $("activity-principal-filter").value;
       if (search) q.set("query", search);
       if (st) q.set("status", st);
+      if (principalFilter) q.set("principal_id", principalFilter);
       const data = await api(`/api/activity?${q.toString()}`);
       const items = (data.items || []).slice().reverse(); // chronological: newest at bottom
       const s = data.stats || {};
+      const distinctPrincipals = Array.isArray(s.distinct_principals) ? s.distinct_principals : [];
+      const pSel = $("activity-principal-filter");
+      const prevVal = pSel.value;
+      const opts = [`<option value="">${esc(t("activity.all_principals"))}</option>`]
+        .concat(distinctPrincipals.map((pid) => `<option value="${esc(pid)}">${esc(formatPrincipalLabel(pid))}</option>`));
+      if (prevVal && !distinctPrincipals.includes(prevVal)) {
+        opts.push(`<option value="${esc(prevVal)}">${esc(formatPrincipalLabel(prevVal))}</option>`);
+      }
+      pSel.innerHTML = opts.join("");
+      pSel.value = prevVal;
       $("activity-stats-bar").textContent = `${s.total_count || items.length} calls · ${s.ok_count || 0} OK · ${s.error_count || 0} err · avg ${s.avg_duration_ms || 0} ms · ${fmtTok(s.total_tokens || 0)}`;
-      const sig = JSON.stringify(items.map((x) => [x.id, x.status, x.duration_ms]));
+      const sig = JSON.stringify([principalFilter, items.map((x) => [x.id, x.status, x.duration_ms])]);
       if (sig === state.lastActivitySignature && !force) return;
       state.lastActivitySignature = sig;
       const list = $("activity-list");
@@ -329,6 +392,7 @@
         <div class="kv-list">
           <div class="kv-row"><span class="kv-k">Call ID</span><span class="kv-v">${esc(d.call_id)}</span></div>
           <div class="kv-row"><span class="kv-k">Caller</span><span class="kv-v">${esc(d.caller_class)} ${esc(d.client_name || "")}</span></div>
+          ${d.principal_id ? `<div class="kv-row"><span class="kv-k">Endpoint</span><span class="kv-v">${esc(d.principal_id)}</span></div>` : ""}
           <div class="kv-row"><span class="kv-k">Duration</span><span class="kv-v">${esc(d.duration_ms)} ms</span></div>
           <div class="kv-row"><span class="kv-k">Tokens</span><span class="kv-v">in ${esc(d.est_args_tokens || 0)} · out ${esc(d.est_result_tokens || 0)}</span></div>
         </div>
@@ -480,19 +544,54 @@
     }
   }
 
+  function selectedPrincipalParts() {
+    const raw = $("perm-principal").value || state.selectedPrincipalKey || "remote_ai|";
+    const idx = raw.indexOf("|");
+    if (idx < 0) return { caller_class: raw || "remote_ai", principal_id: "" };
+    return { caller_class: raw.slice(0, idx) || "remote_ai", principal_id: raw.slice(idx + 1) };
+  }
+
   async function refreshPermissions() {
-    const caller = $("perm-caller").value;
+    const sel = selectedPrincipalParts();
+    const q = new URLSearchParams({ caller_class: sel.caller_class });
+    if (sel.principal_id) q.set("principal_id", sel.principal_id);
     try {
-      const data = await api(`/api/permissions?caller_class=${encodeURIComponent(caller)}`);
+      const data = await api(`/api/permissions?${q.toString()}`);
+      const principals = data.principals?.principals || [];
+      if (principals.length) {
+        state.principals = principals;
+        const selEl = $("perm-principal");
+        const currentKey = selEl.value;
+        selEl.innerHTML = principals.map((p) => {
+          const val = `${p.caller_class}|${p.principal_id}`;
+          const activeNote = p.active ? "" : (state.lang === "zh" ? " (未激活)" : " (inactive)");
+          return `<option value="${esc(val)}">${esc(p.label)} · ${esc(p.kind)}${activeNote}</option>`;
+        }).join("");
+        const validKeys = principals.map((p) => `${p.caller_class}|${p.principal_id}`);
+        if (validKeys.includes(currentKey)) {
+          selEl.value = currentKey;
+        } else {
+          const preferred = principals.find((p) => p.caller_class === "remote_ai" && p.active) || principals[0];
+          const nextKey = `${preferred.caller_class}|${preferred.principal_id}`;
+          selEl.value = nextKey;
+          state.selectedPrincipalKey = nextKey;
+          if (sel.principal_id !== preferred.principal_id || sel.caller_class !== preferred.caller_class) {
+            return refreshPermissions();
+          }
+        }
+        state.selectedPrincipalKey = selEl.value;
+      }
+
+      const activeSel = selectedPrincipalParts();
       const liveFiles = (data.files?.grants || []).filter((g) => !g.revoked_at);
       $("perm-files-pill").textContent = liveFiles.length ? (state.lang === "zh" ? "已授权" : "Active") : (state.lang === "zh" ? "未授权" : "Not Granted");
       $("perm-files-pill").className = "pill " + (liveFiles.length ? "ok" : "warn");
       $("perm-files-body").innerHTML = liveFiles.length
         ? liveFiles.map((g) => `<div class="sub-item">
-            <div><strong>${esc((g.roots || []).join(", "))}</strong> · ${esc((g.actions || []).join(", "))}</div>
+            <div><strong>${esc((g.roots || []).join(", "))}</strong> · ${esc((g.actions || []).join(", "))} <span class="muted">${esc(g.principal_id || "")}</span></div>
             <button class="btn danger sm rev-file" data-gid="${esc(g.grant_id)}">${state.lang === "zh" ? "撤销" : "Revoke"}</button>
           </div>`).join("")
-        : `<div class="muted">${esc(data.files_error || (state.lang === "zh" ? "当前无有效文件授权" : "No active Native Files grant."))}</div>`;
+        : `<div class="muted">${esc(data.files_error || (state.lang === "zh" ? "当前端点无有效文件授权" : "No active Native Files grant for this endpoint."))}</div>`;
       $("perm-files-body").querySelectorAll(".rev-file").forEach((b) => {
         b.addEventListener("click", async () => {
           try {
@@ -525,7 +624,9 @@
       if (grantShellBtn) {
         grantShellBtn.addEventListener("click", async () => {
           try {
-            await api("/api/permissions/shell/grant", { method: "POST", body: { caller_class: caller, confirm_full_user_shell: true } });
+            const payload = { caller_class: activeSel.caller_class, confirm_full_user_shell: true };
+            if (activeSel.principal_id) payload.principal_id = activeSel.principal_id;
+            await api("/api/permissions/shell/grant", { method: "POST", body: payload });
             showToast("Shell Access granted");
             refreshPermissions();
           } catch (e) { showToast(e.message); }
@@ -534,6 +635,32 @@
     } catch (e) {
       showToast(e.message);
     }
+  }
+
+  function buildEmbeddedMCPURL(emb) {
+    const pub = (emb?.public_url || "").trim();
+    if (pub) return pub.endsWith("/") ? `${pub}mcp` : `${pub}/mcp`;
+    const addr = (emb?.effective_addr || emb?.listen_addr || $("emb-listen").value || "127.0.0.1:8090").trim();
+    if (addr.startsWith("http://") || addr.startsWith("https://")) {
+      return addr.endsWith("/") ? `${addr}mcp` : `${addr}/mcp`;
+    }
+    return `http://${addr}/mcp`;
+  }
+
+  function updateEmbeddedHTTPSnippet(emb) {
+    const url = buildEmbeddedMCPURL(emb);
+    const tok = state.latestEmbeddedToken || "<PASTE_BEARER_TOKEN>";
+    const snippet = JSON.stringify({
+      mcpServers: {
+        "codebridge-http": {
+          url,
+          headers: {
+            Authorization: `Bearer ${tok}`,
+          },
+        },
+      },
+    }, null, 2);
+    $("emb-http-snippet").textContent = snippet;
   }
 
   function updateMCPSnippet(ov) {
@@ -551,10 +678,51 @@
 
   async function refreshConnections() {
     try {
-      const [tun, logs] = await Promise.all([
+      const [hubData, tun, logs] = await Promise.all([
+        api("/api/hub").catch((e) => ({ link_error: e.message, embedded_error: e.message })),
         api("/api/tunnel").catch((e) => ({ state: "offline", last_error: e.message })),
         api("/api/logs").catch(() => ({ text: "" })),
       ]);
+
+      // Embedded HTTP MCP Server
+      const emb = hubData.embedded || {};
+      state.embeddedStatus = emb;
+      const embRunning = Boolean(emb.running);
+      $("conn-embedded-pill").textContent = embRunning ? (state.lang === "zh" ? "运行中" : "Running") : (state.lang === "zh" ? "已停止" : "Stopped");
+      $("conn-embedded-pill").className = "pill " + (embRunning ? "ok" : "warn");
+      const mcpURL = buildEmbeddedMCPURL(emb);
+      const sseURL = mcpURL.endsWith("/mcp") ? mcpURL.slice(0, -4) + "/sse" : mcpURL;
+      $("conn-embedded-kv").innerHTML = [
+        ["MCP Endpoint", embRunning ? mcpURL : "—"],
+        ["Legacy SSE", embRunning ? sseURL : "—"],
+        ["Principal ID", emb.principal_id || "—"],
+        ["Active Tokens", String(emb.active_token_count ?? 0)],
+        ["Error", hubData.embedded_error || emb.last_error || "—"],
+      ].filter((r) => r[0] !== "Error" || r[1] !== "—")
+       .map(([k, v]) => `<div class="kv-row"><span class="kv-k">${esc(k)}</span><span class="kv-v">${esc(v)}</span></div>`).join("");
+      $("emb-enabled").checked = Boolean(emb.enabled);
+      if (emb.listen_addr) $("emb-listen").value = emb.listen_addr;
+      if (emb.public_url !== undefined) $("emb-public-url").value = emb.public_url || "";
+      $("emb-accept-peers").checked = Boolean(emb.accept_peers);
+      updateEmbeddedHTTPSnippet(emb);
+
+      // Universal Remote MCP Hub Link
+      const link = hubData.link || {};
+      const linkState = link.state || "not_configured";
+      $("conn-hub-pill").textContent = linkState;
+      $("conn-hub-pill").className = "pill " + (link.connected ? "ok" : linkState === "error" ? "err" : "warn");
+      $("conn-hub-kv").innerHTML = [
+        ["Hub ID", link.hub_id || "—"],
+        ["Host ID", link.host_id || "—"],
+        ["Principal ID", link.principal_id || "—"],
+        ["State", linkState],
+        ["Last Error", hubData.link_error || link.last_error || "—"],
+      ].filter((r) => r[0] !== "Last Error" || r[1] !== "—")
+       .map(([k, v]) => `<div class="kv-row"><span class="kv-k">${esc(k)}</span><span class="kv-v">${esc(v)}</span></div>`).join("");
+      if (link.hub_url && !$("hub-url").value) $("hub-url").value = link.hub_url;
+      if (link.host_name && !$("hub-host-name").value) $("hub-host-name").value = link.host_name;
+
+      // OpenAI Tunnel
       $("conn-tunnel-pill").textContent = tun.state || "—";
       $("conn-tunnel-pill").className = "pill " + (tun.state === "running" ? "ok" : tun.state === "failed" ? "err" : "warn");
       $("conn-tunnel-kv").innerHTML = [
@@ -608,6 +776,7 @@
 
   $("btn-activity-refresh").addEventListener("click", () => refreshActivity(true));
   $("activity-search").addEventListener("input", () => refreshActivity(true));
+  $("activity-principal-filter").addEventListener("change", () => refreshActivity(true));
   $("activity-status-filter").addEventListener("change", () => refreshActivity(true));
   $("btn-close-drawer").addEventListener("click", () => $("activity-drawer").classList.add("hidden"));
 
@@ -688,24 +857,114 @@
     } catch (e) { showToast(e.message); }
   });
 
-  $("perm-caller").addEventListener("change", refreshPermissions);
+  $("perm-principal").addEventListener("change", () => {
+    state.selectedPrincipalKey = $("perm-principal").value;
+    refreshPermissions();
+  });
   $("btn-perm-refresh").addEventListener("click", refreshPermissions);
   $("btn-perm-files-grant").addEventListener("click", async () => {
     const roots = $("perm-files-roots").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
     const actions = Array.from(document.querySelectorAll(".perm-act:checked")).map((c) => c.value);
     if (!roots.length) return showToast("Enter at least one folder path");
+    const activeSel = selectedPrincipalParts();
+    const payload = {
+      caller_class: activeSel.caller_class,
+      roots,
+      actions,
+      confirm_broad: roots.includes("/") || roots.some((r) => /^[a-zA-Z]:\\?$/.test(r)),
+    };
+    if (activeSel.principal_id) payload.principal_id = activeSel.principal_id;
     try {
       await api("/api/permissions/files/grant", {
         method: "POST",
-        body: {
-          caller_class: $("perm-caller").value,
-          roots,
-          actions,
-          confirm_broad: roots.includes("/") || roots.some((r) => /^[a-zA-Z]:\\?$/.test(r)),
-        },
+        body: payload,
       });
       showToast("Native Files grant activated");
       refreshPermissions();
+    } catch (e) { showToast(e.message); }
+  });
+
+  $("btn-emb-save").addEventListener("click", async () => {
+    try {
+      await api("/api/hub/embedded/configure", {
+        method: "POST",
+        body: {
+          enabled: $("emb-enabled").checked,
+          listen_addr: $("emb-listen").value.trim() || "127.0.0.1:8090",
+          public_url: $("emb-public-url").value.trim(),
+          auth_mode: "bearer",
+          accept_peers: $("emb-accept-peers").checked,
+          schema_profile: "universal",
+        },
+      });
+      showToast(state.lang === "zh" ? "内置 HTTP MCP 配置已生效" : "Embedded HTTP MCP updated");
+      refreshConnections();
+      refreshOverview();
+    } catch (e) { showToast(e.message); }
+  });
+
+  $("btn-emb-rotate").addEventListener("click", async () => {
+    try {
+      const scope = $("emb-token-scope").value || "local_mcp";
+      const res = await api("/api/hub/token/rotate", {
+        method: "POST",
+        body: {
+          scope_channel: scope,
+          label: scope === "remote_ai" ? "Windows Desktop (Remote AI)" : "Windows Desktop (Local)",
+        },
+      });
+      if (res.token) {
+        state.latestEmbeddedToken = res.token;
+        $("emb-token-value").value = res.token;
+        $("emb-token-wrap").classList.remove("hidden");
+        updateEmbeddedHTTPSnippet(res.embedded_status || state.embeddedStatus);
+      }
+      showToast(state.lang === "zh" ? "已生成新 Bearer 令牌" : "Bearer token rotated");
+      refreshConnections();
+    } catch (e) { showToast(e.message); }
+  });
+
+  $("btn-copy-emb-token").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText($("emb-token-value").value);
+      showToast(t("common.copied"));
+    } catch { showToast("Copy failed"); }
+  });
+
+  $("btn-copy-emb-json").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText($("emb-http-snippet").textContent);
+      showToast(t("common.copied"));
+    } catch { showToast("Copy failed"); }
+  });
+
+  $("btn-hub-pair").addEventListener("click", async () => {
+    const hubURL = $("hub-url").value.trim();
+    if (!hubURL) return showToast(state.lang === "zh" ? "请填写 Hub 地址" : "Hub URL is required");
+    try {
+      await api("/api/hub/configure", {
+        method: "POST",
+        body: {
+          hub_url: hubURL,
+          enrollment_code: $("hub-enroll-code").value.trim(),
+          host_name: $("hub-host-name").value.trim(),
+        },
+      });
+      $("hub-enroll-code").value = "";
+      showToast(state.lang === "zh" ? "已配对通用远程 MCP Hub" : "Paired with Universal MCP Hub");
+      refreshConnections();
+      refreshOverview();
+    } catch (e) { showToast(e.message); }
+  });
+
+  $("btn-hub-disconnect").addEventListener("click", async () => {
+    if (!confirm(state.lang === "zh" ? "确认断开当前通用远程 MCP Hub 连接？" : "Disconnect from Universal MCP Hub?")) return;
+    try {
+      await api("/api/hub/disconnect", { method: "POST", body: {} });
+      $("hub-enroll-code").value = "";
+      showToast(state.lang === "zh" ? "已断开通用远程 MCP Hub" : "Disconnected from Universal MCP Hub");
+      refreshConnections();
+      refreshOverview();
     } catch (e) { showToast(e.message); }
   });
 

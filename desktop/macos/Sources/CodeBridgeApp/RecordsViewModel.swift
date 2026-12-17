@@ -187,6 +187,7 @@ final class RecordsViewModel: ObservableObject {
     @Published var selectedToolFilter: String = ""
     @Published var selectedStatusFilter: String = ""
     @Published var selectedCallerFilter: String = ""
+    @Published var selectedPrincipalFilter: String = ""
     @Published var autoRefreshEnabled: Bool = false
 
     @Published private(set) var calls: [RuntimeToolCallSummary] = []
@@ -292,6 +293,7 @@ final class RecordsViewModel: ObservableObject {
             || !selectedToolFilter.isEmpty
             || !selectedStatusFilter.isEmpty
             || !selectedCallerFilter.isEmpty
+            || !selectedPrincipalFilter.isEmpty
     }
 
     var currentFilter: RuntimeToolCallsFilter {
@@ -300,6 +302,7 @@ final class RecordsViewModel: ObservableObject {
             toolName: selectedToolFilter.isEmpty ? nil : selectedToolFilter,
             status: selectedStatusFilter.isEmpty ? nil : selectedStatusFilter,
             callerClass: selectedCallerFilter.isEmpty ? nil : selectedCallerFilter,
+            principalID: selectedPrincipalFilter.isEmpty ? nil : selectedPrincipalFilter,
             query: trimmed.isEmpty ? nil : trimmed
         )
     }
@@ -404,7 +407,24 @@ final class RecordsViewModel: ObservableObject {
         selectedToolFilter = ""
         selectedStatusFilter = ""
         selectedCallerFilter = ""
+        selectedPrincipalFilter = ""
         refreshToolCalls(preserveSelection: true)
+    }
+
+    static func principalLabel(_ principalID: String) -> String {
+        if principalID.hasPrefix("hub:embedded:") {
+            return "Embedded Hub (\(principalID.dropFirst("hub:embedded:".count)))"
+        }
+        if principalID.hasPrefix("hub:") {
+            return "MCP Hub (\(principalID.dropFirst("hub:".count)))"
+        }
+        if principalID.hasPrefix("tunnel:") {
+            return "Tunnel (\(principalID.dropFirst("tunnel:".count)))"
+        }
+        if principalID.hasSuffix(":local_mcp") {
+            return L10n.text("records.caller.local", fallback: "Local MCP")
+        }
+        return principalID
     }
 
     func refreshActiveTab() {

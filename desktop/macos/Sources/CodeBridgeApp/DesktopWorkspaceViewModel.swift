@@ -53,14 +53,21 @@ struct MacOSPrivacyPosture: Equatable {
 @MainActor
 final class DesktopWorkspaceViewModel: ObservableObject {
     typealias OverviewLoader = @Sendable () -> DaemonOverviewSnapshot
+    typealias PrincipalsLoader = @Sendable () throws -> [PrincipalInfo]
     typealias FilesStatusLoader = @Sendable () throws -> NativeFileTrustStatus
+    typealias FilesStatusForPrincipalLoader = @Sendable (_ callerClass: String, _ principalID: String?) throws -> NativeFileTrustStatus
     typealias FilesGrantAction = @Sendable (_ roots: [String], _ actions: [String], _ confirmBroad: Bool) throws -> NativeFileTrustGrant
+    typealias FilesGrantForPrincipalAction = @Sendable (_ callerClass: String, _ principalID: String?, _ roots: [String], _ actions: [String], _ confirmBroad: Bool) throws -> NativeFileTrustGrant
     typealias FilesRevokeAction = @Sendable (_ grantID: String) throws -> NativeFileTrustGrant
     typealias ShellStatusLoader = @Sendable () throws -> NativeShellTrustStatus
+    typealias ShellStatusForPrincipalLoader = @Sendable (_ callerClass: String, _ principalID: String?) throws -> NativeShellTrustStatus
     typealias ShellGrantAction = @Sendable () throws -> NativeShellTrustGrant
+    typealias ShellGrantForPrincipalAction = @Sendable (_ callerClass: String, _ principalID: String?) throws -> NativeShellTrustGrant
     typealias ShellRevokeAction = @Sendable (_ grantID: String) throws -> NativeShellTrustGrant
     typealias ComputerStatusLoader = @Sendable () throws -> NativeComputerTrustStatus
+    typealias ComputerStatusForPrincipalLoader = @Sendable (_ callerClass: String, _ principalID: String?) throws -> NativeComputerTrustStatus
     typealias ComputerGrantAction = @Sendable (_ input: Bool) throws -> NativeComputerGrantRecord
+    typealias ComputerGrantForPrincipalAction = @Sendable (_ callerClass: String, _ principalID: String?, _ input: Bool) throws -> NativeComputerGrantRecord
     typealias ComputerRevokeAction = @Sendable (_ grantID: String) throws -> NativeComputerGrantRecord
     typealias ProjectsLoader = @Sendable () throws -> [ProjectRecord]
     typealias ProjectAddAction = @Sendable (_ root: String, _ name: String) throws -> ProjectRecord
@@ -71,6 +78,12 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     typealias ProjectSessionArchiveAction = @Sendable (_ sessionID: String) throws -> ProjectSessionRecord
     typealias TunnelStatusLoader = @Sendable () -> DaemonClient.TunnelOutcome
     typealias TunnelConfigureAction = @Sendable (_ tunnelID: String, _ apiKeyFile: String) -> DaemonClient.TunnelOutcome
+    typealias HubStatusLoader = @Sendable () -> DaemonClient.HubLinkOutcome
+    typealias HubConfigureAction = @Sendable (_ params: HubLinkConfigureParams) -> DaemonClient.HubLinkOutcome
+    typealias HubDisconnectAction = @Sendable () -> DaemonClient.HubLinkOutcome
+    typealias EmbeddedHubStatusLoader = @Sendable () -> DaemonClient.EmbeddedHubOutcome
+    typealias EmbeddedHubConfigureAction = @Sendable (_ params: EmbeddedHubConfigureParams) -> DaemonClient.EmbeddedHubOutcome
+    typealias HubTokenRotateAction = @Sendable (_ params: HubTokenRotateParams) -> DaemonClient.HubTokenRotateOutcome
     typealias DaemonInstallAction = @Sendable () throws -> String
     typealias DaemonUninstallAction = @Sendable () throws -> String
 
@@ -91,6 +104,8 @@ final class DesktopWorkspaceViewModel: ObservableObject {
 
     // MARK: - Permissions State
 
+    @Published var principals: [PrincipalInfo] = []
+    @Published var selectedPrincipalID: String = ""
     @Published var privacy = MacOSPrivacyPosture()
     @Published var filesStatus: NativeFileTrustStatus?
     @Published var shellStatus: NativeShellTrustStatus?
@@ -121,6 +136,39 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     @Published var tunnelFeedbackIsError = false
     @Published var copiedMCPConfig = false
 
+    // MARK: - Embedded HTTP MCP Hub State
+
+    @Published var embeddedHubStatus: EmbeddedHubStatusResult?
+    @Published var embeddedHubError: String?
+    @Published var embeddedHubLoading = false
+    @Published var embeddedHubApplying = false
+    @Published var embeddedEnabledInput = false
+    @Published var embeddedListenInput: String = "127.0.0.1:8090"
+    @Published var embeddedPublicURLInput: String = ""
+    @Published var embeddedAcceptPeersInput = false
+    @Published var embeddedAllowComputerInput = false
+    @Published var embeddedTokenScopeInput: String = "local_mcp"
+    @Published var embeddedFormDirty = false
+    @Published var embeddedFeedback: String?
+    @Published var embeddedFeedbackIsError = false
+    @Published var latestEmbeddedToken: String?
+    @Published var copiedEmbeddedToken = false
+    @Published var copiedEmbeddedHTTPConfig = false
+
+    // MARK: - Universal Remote MCP Hub Link State
+
+    @Published var hubLinkStatus: HubLinkStatusResult?
+    @Published var hubLinkError: String?
+    @Published var hubLinkLoading = false
+    @Published var hubLinkApplying = false
+    @Published var hubURLInput: String = ""
+    @Published var hubEnrollmentCodeInput: String = ""
+    @Published var hubHostNameInput: String = ""
+    @Published var hubAllowComputerInput = false
+    @Published var hubFormDirty = false
+    @Published var hubFeedback: String?
+    @Published var hubFeedbackIsError = false
+
     // MARK: - Optional Overrides (Testing / Demo Snapshots)
 
     var appVersionOverride: String?
@@ -139,14 +187,15 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     // MARK: - Injectable IO Dependencies
 
     private let loadOverview: OverviewLoader
-    private let loadFilesStatus: FilesStatusLoader
-    private let grantFilesAction: FilesGrantAction
+    private let loadPrincipalsAction: PrincipalsLoader
+    private let loadFilesStatusForPrincipal: FilesStatusForPrincipalLoader
+    private let grantFilesForPrincipalAction: FilesGrantForPrincipalAction
     private let revokeFilesAction: FilesRevokeAction
-    private let loadShellStatus: ShellStatusLoader
-    private let grantShellAction: ShellGrantAction
+    private let loadShellStatusForPrincipal: ShellStatusForPrincipalLoader
+    private let grantShellForPrincipalAction: ShellGrantForPrincipalAction
     private let revokeShellAction: ShellRevokeAction
-    private let loadComputerStatus: ComputerStatusLoader
-    private let grantComputerAction: ComputerGrantAction
+    private let loadComputerStatusForPrincipal: ComputerStatusForPrincipalLoader
+    private let grantComputerForPrincipalAction: ComputerGrantForPrincipalAction
     private let revokeComputerAction: ComputerRevokeAction
     private let loadProjectsAction: ProjectsLoader
     private let addProjectAction: ProjectAddAction
@@ -157,6 +206,12 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     private let archiveProjectSessionAction: ProjectSessionArchiveAction
     private let loadTunnelStatus: TunnelStatusLoader
     private let configureTunnelAction: TunnelConfigureAction
+    private let loadHubStatus: HubStatusLoader
+    private let configureHubAction: HubConfigureAction
+    private let disconnectHubAction: HubDisconnectAction
+    private let loadEmbeddedHubStatus: EmbeddedHubStatusLoader
+    private let configureEmbeddedHubAction: EmbeddedHubConfigureAction
+    private let rotateHubTokenAction: HubTokenRotateAction
     private let installDaemonAction: DaemonInstallAction
     private let uninstallDaemonAction: DaemonUninstallAction
 
@@ -168,14 +223,21 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         preferences: DesktopPreferences = .shared,
         engine: ComputerEngine? = nil,
         loadOverview: @escaping OverviewLoader = { DesktopWorkspaceViewModel.defaultLoadOverview() },
-        loadFilesStatus: @escaping FilesStatusLoader = { try NativeFileTrustClient().status() },
-        grantFilesAction: @escaping FilesGrantAction = { try NativeFileTrustClient().grant(roots: $0, actions: $1, confirmBroad: $2) },
+        loadPrincipalsAction: @escaping PrincipalsLoader = { try PrincipalsClient().list() },
+        loadFilesStatus: FilesStatusLoader? = nil,
+        loadFilesStatusForPrincipal: FilesStatusForPrincipalLoader? = nil,
+        grantFilesAction: FilesGrantAction? = nil,
+        grantFilesForPrincipalAction: FilesGrantForPrincipalAction? = nil,
         revokeFilesAction: @escaping FilesRevokeAction = { try NativeFileTrustClient().revoke(grantID: $0) },
-        loadShellStatus: @escaping ShellStatusLoader = { try NativeShellTrustClient().status() },
-        grantShellAction: @escaping ShellGrantAction = { try NativeShellTrustClient().grant(confirmFullUserShell: true) },
+        loadShellStatus: ShellStatusLoader? = nil,
+        loadShellStatusForPrincipal: ShellStatusForPrincipalLoader? = nil,
+        grantShellAction: ShellGrantAction? = nil,
+        grantShellForPrincipalAction: ShellGrantForPrincipalAction? = nil,
         revokeShellAction: @escaping ShellRevokeAction = { try NativeShellTrustClient().revoke(grantID: $0) },
-        loadComputerStatus: @escaping ComputerStatusLoader = { try NativeComputerTrustClient().status() },
-        grantComputerAction: @escaping ComputerGrantAction = { try NativeComputerTrustClient().grant(input: $0) },
+        loadComputerStatus: ComputerStatusLoader? = nil,
+        loadComputerStatusForPrincipal: ComputerStatusForPrincipalLoader? = nil,
+        grantComputerAction: ComputerGrantAction? = nil,
+        grantComputerForPrincipalAction: ComputerGrantForPrincipalAction? = nil,
         revokeComputerAction: @escaping ComputerRevokeAction = { try NativeComputerTrustClient().revoke(grantID: $0) },
         loadProjectsAction: @escaping ProjectsLoader = { try ProjectManagementClient().projects(includeArchived: false) },
         addProjectAction: @escaping ProjectAddAction = { try ProjectManagementClient().add(root: $0, name: $1) },
@@ -186,6 +248,12 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         archiveProjectSessionAction: @escaping ProjectSessionArchiveAction = { try ProjectManagementClient().archiveSession(id: $0) },
         loadTunnelStatus: @escaping TunnelStatusLoader = { DaemonClient.tunnelStatus() },
         configureTunnelAction: @escaping TunnelConfigureAction = { DaemonClient.tunnelConfigure(tunnelID: $0, apiKeyFile: $1) },
+        loadHubStatus: @escaping HubStatusLoader = { DaemonClient.hubStatus() },
+        configureHubAction: @escaping HubConfigureAction = { DaemonClient.hubConfigure($0) },
+        disconnectHubAction: @escaping HubDisconnectAction = { DaemonClient.hubDisconnect() },
+        loadEmbeddedHubStatus: @escaping EmbeddedHubStatusLoader = { DaemonClient.hubEmbeddedStatus() },
+        configureEmbeddedHubAction: @escaping EmbeddedHubConfigureAction = { DaemonClient.hubEmbeddedConfigure($0) },
+        rotateHubTokenAction: @escaping HubTokenRotateAction = { DaemonClient.hubTokenRotate($0) },
         installDaemonAction: @escaping DaemonInstallAction = { try DesktopWorkspaceViewModel.defaultInstallDaemon() },
         uninstallDaemonAction: @escaping DaemonUninstallAction = { try DesktopWorkspaceViewModel.defaultUninstallDaemon() }
     ) {
@@ -193,14 +261,65 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         self.preferences = preferences
         self.engine = engine
         self.loadOverview = loadOverview
-        self.loadFilesStatus = loadFilesStatus
-        self.grantFilesAction = grantFilesAction
+        self.loadPrincipalsAction = loadPrincipalsAction
+        if let loadFilesStatusForPrincipal {
+            self.loadFilesStatusForPrincipal = loadFilesStatusForPrincipal
+        } else if let loadFilesStatus {
+            self.loadFilesStatusForPrincipal = { _, _ in try loadFilesStatus() }
+        } else {
+            self.loadFilesStatusForPrincipal = { callerClass, principalID in
+                try NativeFileTrustClient().status(callerClass: callerClass, principalID: principalID)
+            }
+        }
+        if let grantFilesForPrincipalAction {
+            self.grantFilesForPrincipalAction = grantFilesForPrincipalAction
+        } else if let grantFilesAction {
+            self.grantFilesForPrincipalAction = { _, _, roots, actions, broad in
+                try grantFilesAction(roots, actions, broad)
+            }
+        } else {
+            self.grantFilesForPrincipalAction = { callerClass, principalID, roots, actions, broad in
+                try NativeFileTrustClient().grant(callerClass: callerClass, principalID: principalID, roots: roots, actions: actions, confirmBroad: broad)
+            }
+        }
         self.revokeFilesAction = revokeFilesAction
-        self.loadShellStatus = loadShellStatus
-        self.grantShellAction = grantShellAction
+        if let loadShellStatusForPrincipal {
+            self.loadShellStatusForPrincipal = loadShellStatusForPrincipal
+        } else if let loadShellStatus {
+            self.loadShellStatusForPrincipal = { _, _ in try loadShellStatus() }
+        } else {
+            self.loadShellStatusForPrincipal = { callerClass, principalID in
+                try NativeShellTrustClient().status(callerClass: callerClass, principalID: principalID)
+            }
+        }
+        if let grantShellForPrincipalAction {
+            self.grantShellForPrincipalAction = grantShellForPrincipalAction
+        } else if let grantShellAction {
+            self.grantShellForPrincipalAction = { _, _ in try grantShellAction() }
+        } else {
+            self.grantShellForPrincipalAction = { callerClass, principalID in
+                try NativeShellTrustClient().grant(callerClass: callerClass, principalID: principalID, confirmFullUserShell: true)
+            }
+        }
         self.revokeShellAction = revokeShellAction
-        self.loadComputerStatus = loadComputerStatus
-        self.grantComputerAction = grantComputerAction
+        if let loadComputerStatusForPrincipal {
+            self.loadComputerStatusForPrincipal = loadComputerStatusForPrincipal
+        } else if let loadComputerStatus {
+            self.loadComputerStatusForPrincipal = { _, _ in try loadComputerStatus() }
+        } else {
+            self.loadComputerStatusForPrincipal = { callerClass, principalID in
+                try NativeComputerTrustClient().status(callerClass: callerClass, principalID: principalID)
+            }
+        }
+        if let grantComputerForPrincipalAction {
+            self.grantComputerForPrincipalAction = grantComputerForPrincipalAction
+        } else if let grantComputerAction {
+            self.grantComputerForPrincipalAction = { _, _, input in try grantComputerAction(input) }
+        } else {
+            self.grantComputerForPrincipalAction = { callerClass, principalID, input in
+                try NativeComputerTrustClient().grant(input: input, callerClass: callerClass, principalID: principalID)
+            }
+        }
         self.revokeComputerAction = revokeComputerAction
         self.loadProjectsAction = loadProjectsAction
         self.addProjectAction = addProjectAction
@@ -211,6 +330,12 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         self.archiveProjectSessionAction = archiveProjectSessionAction
         self.loadTunnelStatus = loadTunnelStatus
         self.configureTunnelAction = configureTunnelAction
+        self.loadHubStatus = loadHubStatus
+        self.configureHubAction = configureHubAction
+        self.disconnectHubAction = disconnectHubAction
+        self.loadEmbeddedHubStatus = loadEmbeddedHubStatus
+        self.configureEmbeddedHubAction = configureEmbeddedHubAction
+        self.rotateHubTokenAction = rotateHubTokenAction
         self.installDaemonAction = installDaemonAction
         self.uninstallDaemonAction = uninstallDaemonAction
 
@@ -237,14 +362,30 @@ final class DesktopWorkspaceViewModel: ObservableObject {
 
     // MARK: - Derived Onboarding & Status Properties
 
+    var selectedPrincipal: PrincipalInfo? {
+        if !selectedPrincipalID.isEmpty,
+           let match = principals.first(where: { $0.principal_id == selectedPrincipalID }) {
+            return match
+        }
+        return principals.first(where: { $0.caller_class == "remote_ai" && $0.active })
+            ?? principals.first(where: { $0.caller_class == "remote_ai" })
+            ?? principals.first
+    }
+
+    var selectedCallerClass: String {
+        selectedPrincipal?.caller_class ?? "remote_ai"
+    }
+
     var liveFilesGrant: NativeFileTrustGrant? {
         guard let status = filesStatus else { return nil }
-        return status.grants.first { $0.live && $0.caller_class == "remote_ai" && $0.principal_id == status.principal_id }
+        let targetClass = selectedCallerClass
+        return status.grants.first { $0.live && $0.caller_class == targetClass && $0.principal_id == status.principal_id }
     }
 
     var liveShellGrant: NativeShellTrustGrant? {
         guard let status = shellStatus else { return nil }
-        return status.grants.first { $0.live && $0.caller_class == "remote_ai" && $0.principal_id == status.principal_id }
+        let targetClass = selectedCallerClass
+        return status.grants.first { $0.live && $0.caller_class == targetClass && $0.principal_id == status.principal_id }
     }
 
     var liveComputerGrant: NativeComputerGrantRecord? {
@@ -265,7 +406,10 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     }
 
     var connectionStepDone: Bool {
-        overview.tunnelState == "running" || recordsViewModel.stats.total_count > 0
+        overview.tunnelState == "running"
+            || hubLinkStatus?.connected == true
+            || embeddedHubStatus?.running == true
+            || recordsViewModel.stats.total_count > 0
     }
 
     var workspaceStepDone: Bool {
@@ -287,6 +431,54 @@ final class DesktopWorkspaceViewModel: ObservableObject {
 
     var mcpSocketPath: String {
         mcpSocketPathOverride ?? (HostIPCPaths.runDirectory + "/mcp.sock")
+    }
+
+    var embeddedMCPURL: String {
+        if let pub = embeddedHubStatus?.public_url?.trimmingCharacters(in: .whitespacesAndNewlines), !pub.isEmpty {
+            return pub.hasSuffix("/") ? "\(pub)mcp" : "\(pub)/mcp"
+        }
+        let addr: String
+        if let effective = embeddedHubStatus?.effective_addr, !effective.isEmpty {
+            addr = effective
+        } else if let listen = embeddedHubStatus?.listen_addr, !listen.isEmpty {
+            addr = listen
+        } else {
+            let trimmed = embeddedListenInput.trimmingCharacters(in: .whitespacesAndNewlines)
+            addr = trimmed.isEmpty ? "127.0.0.1:8090" : trimmed
+        }
+        if addr.hasPrefix("http://") || addr.hasPrefix("https://") {
+            return addr.hasSuffix("/") ? "\(addr)mcp" : "\(addr)/mcp"
+        }
+        return "http://\(addr)/mcp"
+    }
+
+    var embeddedSSEURL: String {
+        if embeddedMCPURL.hasSuffix("/mcp") {
+            return String(embeddedMCPURL.dropLast(4)) + "/sse"
+        }
+        return embeddedMCPURL
+    }
+
+    var embeddedHTTPConfigJSON: String {
+        let escapedURL = embeddedMCPURL
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        let rawToken = latestEmbeddedToken ?? "<PASTE_BEARER_TOKEN>"
+        let escapedToken = rawToken
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        return """
+        {
+          "mcpServers": {
+            "codebridge-http": {
+              "url": "\(escapedURL)",
+              "headers": {
+                "Authorization": "Bearer \(escapedToken)"
+              }
+            }
+          }
+        }
+        """
     }
 
     var mcpConfigJSON: String {
@@ -351,6 +543,8 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         switch section {
         case .overview:
             refreshOverview()
+            refreshEmbeddedHub(silent: true)
+            refreshHubLink(silent: true)
             refreshPermissions(silent: true)
             refreshProjects(silent: true)
             recordsViewModel.refreshToolCalls(preserveSelection: true, onlyIfChanged: !recordsViewModel.calls.isEmpty)
@@ -368,6 +562,8 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             refreshPermissions(silent: false)
         case .connections:
             refreshOverview()
+            refreshEmbeddedHub(silent: false)
+            refreshHubLink(silent: false)
             refreshTunnel()
         }
     }
@@ -448,9 +644,36 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         }
     }
 
+    func copyEmbeddedTokenToClipboard() {
+        guard let token = latestEmbeddedToken, !token.isEmpty else { return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(token, forType: .string)
+        copiedEmbeddedToken = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+            self?.copiedEmbeddedToken = false
+        }
+    }
+
+    func copyEmbeddedHTTPConfigToClipboard() {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(embeddedHTTPConfigJSON, forType: .string)
+        copiedEmbeddedHTTPConfig = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+            self?.copiedEmbeddedHTTPConfig = false
+        }
+    }
+
     // MARK: - Permissions
 
-    func refreshPermissions(silent: Bool = false) {
+    func selectPrincipal(_ principalID: String) {
+        guard selectedPrincipalID != principalID else { return }
+        selectedPrincipalID = principalID
+        refreshPermissions(silent: false, reloadPrincipals: false)
+    }
+
+    func refreshPermissions(silent: Bool = false, reloadPrincipals: Bool = true) {
         privacy = observePrivacyOverride?() ?? MacOSPrivacyPosture.observe()
         refreshComputerSessionsFromEngine()
         guard !permissionsLoading else { return }
@@ -458,19 +681,55 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         if !silent {
             permissionsBanner = nil
         }
-        let fLoader = loadFilesStatus
-        let sLoader = loadShellStatus
-        let cLoader = loadComputerStatus
+        let pLoader = loadPrincipalsAction
+        let fLoader = loadFilesStatusForPrincipal
+        let sLoader = loadShellStatusForPrincipal
+        let cLoader = loadComputerStatusForPrincipal
+        let existingPrincipals = principals
+        let previousSelectedID = selectedPrincipalID
         worker.async { [weak self] in
-            let filesResult = Result { try fLoader() }
-            let shellResult = Result { try sLoader() }
-            let computerResult = Result { try cLoader() }
+            let loadedPrincipals: [PrincipalInfo]
+            if reloadPrincipals {
+                loadedPrincipals = (try? pLoader()) ?? existingPrincipals
+            } else {
+                loadedPrincipals = existingPrincipals
+            }
+            let targetPrincipal: PrincipalInfo?
+            if !previousSelectedID.isEmpty,
+               let match = loadedPrincipals.first(where: { $0.principal_id == previousSelectedID }) {
+                targetPrincipal = match
+            } else {
+                targetPrincipal = loadedPrincipals.first(where: { $0.caller_class == "remote_ai" && $0.active })
+                    ?? loadedPrincipals.first(where: { $0.caller_class == "remote_ai" })
+                    ?? loadedPrincipals.first
+            }
+            let callerClass = targetPrincipal?.caller_class ?? "remote_ai"
+            let principalID = targetPrincipal?.principal_id
+            let filesResult = Result { try fLoader(callerClass, principalID) }
+            let shellResult = Result { try sLoader(callerClass, principalID) }
+            let computerResult = Result { try cLoader(callerClass, principalID) }
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.permissionsLoading = false
-                if case .success(let f) = filesResult { self.filesStatus = f }
-                if case .success(let s) = shellResult { self.shellStatus = s }
-                if case .success(let c) = computerResult { self.computerStatus = c }
+                let switchedPrincipal = (targetPrincipal?.principal_id ?? "") != previousSelectedID || !reloadPrincipals
+                if !loadedPrincipals.isEmpty {
+                    self.principals = loadedPrincipals
+                    if let targetPrincipal {
+                        self.selectedPrincipalID = targetPrincipal.principal_id
+                    }
+                }
+                switch filesResult {
+                case .success(let f): self.filesStatus = f
+                case .failure: if switchedPrincipal { self.filesStatus = nil }
+                }
+                switch shellResult {
+                case .success(let s): self.shellStatus = s
+                case .failure: if switchedPrincipal { self.shellStatus = nil }
+                }
+                switch computerResult {
+                case .success(let c): self.computerStatus = c
+                case .failure: if switchedPrincipal { self.computerStatus = nil }
+                }
                 if !silent,
                    case .failure(let err) = filesResult,
                    case .failure = shellResult,
@@ -525,10 +784,12 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         let choice = panel.runModal()
         guard choice == .alertSecondButtonReturn || choice == .alertThirdButtonReturn else { return }
         let actions = choice == .alertSecondButtonReturn ? ["read", "list"] : ["read", "list", "write", "edit"]
+        let targetClass = selectedCallerClass
+        let targetPrincipalID = selectedPrincipal?.principal_id
         runPermissionMutation(
             successMessage: L10n.text("files.success", fallback: "Files access is on for the selected folders.")
-        ) { [grantFilesAction] in
-            _ = try grantFilesAction(roots, actions, broad)
+        ) { [grantFilesForPrincipalAction] in
+            _ = try grantFilesForPrincipalAction(targetClass, targetPrincipalID, roots, actions, broad)
         }
     }
 
@@ -568,10 +829,12 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         panel.addButton(withTitle: L10n.text("common.cancel", fallback: "Cancel"))
         panel.addButton(withTitle: L10n.text("shell.enable", fallback: "Allow Full User Shell"))
         guard panel.runModal() == .alertSecondButtonReturn else { return }
+        let targetClass = selectedCallerClass
+        let targetPrincipalID = selectedPrincipal?.principal_id
         runPermissionMutation(
             successMessage: L10n.text("shell.success", fallback: "Shell access is on until you revoke it.")
-        ) { [grantShellAction] in
-            _ = try grantShellAction()
+        ) { [grantShellForPrincipalAction] in
+            _ = try grantShellForPrincipalAction(targetClass, targetPrincipalID)
         }
     }
 
@@ -608,12 +871,14 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         alert.addButton(withTitle: L10n.text("common.cancel", fallback: "Cancel"))
         alert.addButton(withTitle: L10n.text("common.allow", fallback: "Allow"))
         guard alert.runModal() == .alertSecondButtonReturn else { return }
+        let targetClass = selectedCallerClass
+        let targetPrincipalID = selectedPrincipal?.principal_id
         runPermissionMutation(
             successMessage: input
                 ? L10n.text("desktop.scope.control", fallback: "Viewing and input control")
                 : L10n.text("desktop.scope.observe", fallback: "Screen viewing only")
-        ) { [grantComputerAction] in
-            _ = try grantComputerAction(input)
+        ) { [grantComputerForPrincipalAction] in
+            _ = try grantComputerForPrincipalAction(targetClass, targetPrincipalID, input)
         }
     }
 
@@ -840,6 +1105,220 @@ final class DesktopWorkspaceViewModel: ObservableObject {
 
     func revealInFinder(_ path: String) {
         NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path)
+    }
+
+    // MARK: - Embedded HTTP MCP Hub & Universal Remote MCP Hub
+
+    func refreshEmbeddedHub(silent: Bool = false) {
+        guard !embeddedHubLoading else { return }
+        embeddedHubLoading = true
+        let loader = loadEmbeddedHubStatus
+        worker.async { [weak self] in
+            let outcome = loader()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.embeddedHubLoading = false
+                if let status = outcome.status {
+                    self.embeddedHubStatus = status
+                    self.embeddedHubError = nil
+                    if !self.embeddedFormDirty {
+                        self.embeddedEnabledInput = status.enabled
+                        if let listen = status.listen_addr, !listen.isEmpty {
+                            self.embeddedListenInput = listen
+                        }
+                        self.embeddedPublicURLInput = status.public_url ?? ""
+                        self.embeddedAcceptPeersInput = status.accept_peers
+                        self.embeddedAllowComputerInput = status.allow_computer
+                    }
+                } else if !silent {
+                    self.embeddedHubError = outcome.error
+                }
+            }
+        }
+    }
+
+    func applyEmbeddedHubConfiguration() {
+        guard !embeddedHubApplying else { return }
+        embeddedHubApplying = true
+        embeddedFeedback = nil
+        embeddedFeedbackIsError = false
+        let listen = embeddedListenInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pubURL = embeddedPublicURLInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let params = EmbeddedHubConfigureParams(
+            enabled: embeddedEnabledInput,
+            listenAddr: listen.isEmpty ? "127.0.0.1:8090" : listen,
+            publicURL: pubURL.isEmpty ? nil : pubURL,
+            authMode: "bearer",
+            acceptPeers: embeddedAcceptPeersInput,
+            stateless: false,
+            behindReverseProxy: false,
+            insecureLAN: false,
+            allowComputer: embeddedAllowComputerInput,
+            schemaProfile: "universal"
+        )
+        let action = configureEmbeddedHubAction
+        worker.async { [weak self] in
+            let outcome = action(params)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.embeddedHubApplying = false
+                if let status = outcome.status {
+                    self.embeddedHubStatus = status
+                    self.embeddedHubError = nil
+                    self.embeddedFormDirty = false
+                    self.embeddedFeedback = status.running
+                        ? L10n.format(
+                            "desktop.hub.embedded.applied_running",
+                            fallback: "Embedded HTTP MCP Server is running at %@.",
+                            self.embeddedMCPURL
+                        )
+                        : L10n.text("desktop.hub.embedded.applied_stopped", fallback: "Embedded HTTP MCP Server stopped.")
+                    self.embeddedFeedbackIsError = false
+                    self.refreshOverview()
+                    self.refreshPermissions(silent: true)
+                } else {
+                    self.embeddedFeedback = outcome.error ?? L10n.text("desktop.hub.embedded.apply_failed", fallback: "Failed to update Embedded HTTP MCP Server.")
+                    self.embeddedFeedbackIsError = true
+                }
+            }
+        }
+    }
+
+    func rotateEmbeddedLocalToken() {
+        guard !embeddedHubApplying else { return }
+        embeddedHubApplying = true
+        embeddedFeedback = nil
+        embeddedFeedbackIsError = false
+        let scope = embeddedTokenScopeInput == "remote_ai" ? "remote_ai" : "local_mcp"
+        let params = HubTokenRotateParams(
+            scopeChannel: scope,
+            label: scope == "remote_ai" ? "macOS Desktop (Remote AI)" : "macOS Desktop (Local)",
+            allowComputer: embeddedAllowComputerInput
+        )
+        let action = rotateHubTokenAction
+        worker.async { [weak self] in
+            let outcome = action(params)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.embeddedHubApplying = false
+                if let result = outcome.result {
+                    self.latestEmbeddedToken = result.token
+                    self.embeddedHubStatus = result.embedded_status
+                    self.embeddedHubError = nil
+                    self.embeddedFeedback = L10n.text(
+                        "desktop.hub.embedded.token_rotated",
+                        fallback: "Generated a new Bearer token (shown once below; previous token for this channel was revoked)."
+                    )
+                    self.embeddedFeedbackIsError = false
+                } else {
+                    self.embeddedFeedback = outcome.error ?? L10n.text("desktop.hub.embedded.token_failed", fallback: "Failed to rotate Bearer token.")
+                    self.embeddedFeedbackIsError = true
+                }
+            }
+        }
+    }
+
+    func refreshHubLink(silent: Bool = false) {
+        guard !hubLinkLoading else { return }
+        hubLinkLoading = true
+        let loader = loadHubStatus
+        worker.async { [weak self] in
+            let outcome = loader()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.hubLinkLoading = false
+                if let status = outcome.status {
+                    self.hubLinkStatus = status
+                    self.hubLinkError = nil
+                    if !self.hubFormDirty {
+                        self.hubURLInput = status.hub_url ?? ""
+                        self.hubHostNameInput = status.host_name ?? ""
+                        self.hubAllowComputerInput = status.allow_computer
+                    }
+                } else if !silent {
+                    self.hubLinkError = outcome.error
+                }
+            }
+        }
+    }
+
+    func pairUniversalHub() {
+        guard !hubLinkApplying else { return }
+        let trimmedURL = hubURLInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedURL.isEmpty else {
+            hubFeedback = L10n.text("desktop.hub.link.error.url_required", fallback: "Enter the Hub URL (e.g. https://mcp.example.com or http://127.0.0.1:8090).")
+            hubFeedbackIsError = true
+            return
+        }
+        let code = hubEnrollmentCodeInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hostName = hubHostNameInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        hubLinkApplying = true
+        hubFeedback = nil
+        hubFeedbackIsError = false
+        let params = HubLinkConfigureParams(
+            hubURL: trimmedURL,
+            enrollmentCode: code.isEmpty ? nil : code,
+            hostID: nil,
+            hostName: hostName.isEmpty ? nil : hostName,
+            allowComputer: hubAllowComputerInput,
+            tlsCAFile: nil
+        )
+        let action = configureHubAction
+        worker.async { [weak self] in
+            let outcome = action(params)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.hubLinkApplying = false
+                if let status = outcome.status {
+                    self.hubLinkStatus = status
+                    self.hubLinkError = nil
+                    self.hubEnrollmentCodeInput = ""
+                    self.hubFormDirty = false
+                    self.hubFeedback = L10n.format(
+                        "desktop.hub.link.paired",
+                        fallback: "Connected to Hub %@; reverse link is active.",
+                        status.hub_id ?? trimmedURL
+                    )
+                    self.hubFeedbackIsError = false
+                    self.refreshOverview()
+                    self.refreshPermissions(silent: true)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                        self?.refreshHubLink(silent: true)
+                    }
+                } else {
+                    self.hubFeedback = outcome.error ?? L10n.text("desktop.hub.link.pair_failed", fallback: "Failed to pair with Universal MCP Hub.")
+                    self.hubFeedbackIsError = true
+                }
+            }
+        }
+    }
+
+    func disconnectUniversalHub() {
+        guard !hubLinkApplying else { return }
+        hubLinkApplying = true
+        hubFeedback = nil
+        hubFeedbackIsError = false
+        let action = disconnectHubAction
+        worker.async { [weak self] in
+            let outcome = action()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.hubLinkApplying = false
+                if let status = outcome.status {
+                    self.hubLinkStatus = status
+                    self.hubLinkError = nil
+                    self.hubEnrollmentCodeInput = ""
+                    self.hubFormDirty = false
+                    self.hubFeedback = L10n.text("desktop.hub.link.disconnected", fallback: "Disconnected from Universal MCP Hub and removed stored host credentials.")
+                    self.hubFeedbackIsError = false
+                    self.refreshOverview()
+                    self.refreshPermissions(silent: true)
+                } else {
+                    self.hubFeedback = outcome.error ?? L10n.text("desktop.hub.link.disconnect_failed", fallback: "Failed to disconnect from Universal MCP Hub.")
+                    self.hubFeedbackIsError = true
+                }
+            }
+        }
     }
 
     // MARK: - Tunnel & Connections

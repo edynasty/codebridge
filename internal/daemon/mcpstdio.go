@@ -271,7 +271,7 @@ func newMCPStdioBridge(opts MCPStdioOptions) *mcpStdioBridge {
 		&mcp.Implementation{Name: "CodeBridge", Version: opts.Version},
 		&mcp.ServerOptions{
 			Logger:       opts.Logger,
-			HasTools:     true,
+			Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{ListChanged: true}},
 			Instructions: compat.UniversalInstructions(multiHost),
 		},
 	)

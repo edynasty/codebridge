@@ -160,6 +160,14 @@ func (d *Daemon) registerHostServices(s *hostipc.Server) {
 	// authentication boundary).
 	s.Handle(hostipc.MethodTunnelStatus, d.handleTunnelStatus)
 	s.Handle(hostipc.MethodTunnelConfigure, d.handleTunnelConfigure)
+	// Universal MCP Hub control (Embedded HTTP Hub + Remote Multi-PC Hub link):
+	// app-only, CapHub required, live signature re-verified in every handler.
+	s.Handle(hostipc.MethodHubStatus, d.handleHubStatus)
+	s.Handle(hostipc.MethodHubConfigure, d.handleHubConfigure)
+	s.Handle(hostipc.MethodHubDisconnect, d.handleHubDisconnect)
+	s.Handle(hostipc.MethodHubEmbeddedStatus, d.handleHubEmbeddedStatus)
+	s.Handle(hostipc.MethodHubEmbeddedConfigure, d.handleHubEmbeddedConfigure)
+	s.Handle(hostipc.MethodHubTokenRotate, d.handleHubTokenRotate)
 	if d.ProbeEnabled() {
 		s.Handle(hostipc.MethodPhase0Probe, d.handlePhase0Probe)
 	}
@@ -223,6 +231,10 @@ func (d *Daemon) handleHostHealth(_ context.Context, c *hostipc.Conn, _ json.Raw
 	if computer.Error != "" {
 		status = "degraded"
 	}
+	tcpListeners := 0
+	if d.EmbeddedHubStatus().Running {
+		tcpListeners = 1
+	}
 	return hostHealthResult{
 		Status:        status,
 		DaemonVersion: d.cfg.Version,
@@ -237,7 +249,7 @@ func (d *Daemon) handleHostHealth(_ context.Context, c *hostipc.Conn, _ json.Raw
 			MCPSocket:     d.cfg.MCPSocket,
 			MCPSocketMode: mode,
 			HostSocket:    d.cfg.HostSocket,
-			TCPListeners:  0,
+			TCPListeners:  tcpListeners,
 		},
 		Signing: hostSigning{
 			AppRoleConfigured: appRoleConfigured(d.cfg),

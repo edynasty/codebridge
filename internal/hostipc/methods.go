@@ -78,6 +78,17 @@ const (
 	// carry non-secret references only (tunnel id, key-file path).
 	MethodTunnelStatus    = "tunnel.status"
 	MethodTunnelConfigure = "tunnel.configure"
+
+	// Universal MCP Hub control (Embedded HTTP Hub + Remote Multi-PC Hub link):
+	// app-only, requires CapHub and live signature re-verification in every
+	// handler. Status responses never carry secrets; hub.token_rotate returns
+	// a newly minted Bearer token once for the local operator to copy.
+	MethodHubStatus            = "hub.status"
+	MethodHubConfigure         = "hub.configure"
+	MethodHubDisconnect        = "hub.disconnect"
+	MethodHubEmbeddedStatus    = "hub.embedded_status"
+	MethodHubEmbeddedConfigure = "hub.embedded_configure"
+	MethodHubTokenRotate       = "hub.token_rotate"
 )
 
 // methodTable is the single source of truth for method existence, direction and
@@ -117,6 +128,15 @@ var methodTable = []MethodSpec{
 	// app-only, signature re-verified in the handler, never model-reachable.
 	{Name: MethodTunnelStatus, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodTunnelConfigure, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
+
+	// Universal MCP Hub (Embedded HTTP Hub + Remote Multi-PC Hub link):
+	// app-only, CapHub required, live signature re-verified in the handler.
+	{Name: MethodHubStatus, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
+	{Name: MethodHubConfigure, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
+	{Name: MethodHubDisconnect, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
+	{Name: MethodHubEmbeddedStatus, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
+	{Name: MethodHubEmbeddedConfigure, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
+	{Name: MethodHubTokenRotate, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 
 	{Name: MethodComputerDescribe, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: false},
 	{Name: MethodComputerTargets, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: true},

@@ -110,6 +110,202 @@ final class DesktopWorkspaceTests: XCTestCase {
         controller.close()
     }
 
+    @MainActor
+    func testEmbeddedHTTPConfigAndTokenRotationAndHubLink() throws {
+        let suiteName = "com.codebridge.tests.hub.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let prefs = DesktopPreferences(defaults: defaults)
+
+        let runningEmbedded = EmbeddedHubStatusResult(
+            enabled: true,
+            running: true,
+            listenAddr: "127.0.0.1:8090",
+            effectiveAddr: "127.0.0.1:8090",
+            publicURL: "https://mcp.example.com",
+            authMode: "bearer",
+            acceptPeers: true,
+            allowComputer: true,
+            localHubID: "embedded-local123",
+            principalID: "hub:embedded-local123",
+            hostID: "mac-main",
+            activeSessions: 1,
+            hasLocalToken: true,
+            localTokenID: "cbtok_1",
+            activeTokenCount: 1,
+            source: "override"
+        )
+        let rotatedResult = HubTokenRotateResult(
+            token: "cb_test_rotated_bearer_token",
+            record: HubPublicTokenRecord(
+                token_id: "cbtok_2",
+                label: "macOS Desktop (Local)",
+                account_id: "local",
+                scope_channel: "local_mcp",
+                allow_computer: true
+            ),
+            embedded_status: runningEmbedded
+        )
+        let connectedLink = HubLinkStatusResult(
+            configured: true,
+            connected: true,
+            state: "connected",
+            hubURL: "https://hub.example.com",
+            hubID: "hub_prod_1",
+            principalID: "hub:hub_prod_1",
+            hostID: "macbook-pro",
+            hostName: "MacBook Pro",
+            allowComputer: false,
+            source: "override"
+        )
+        let disconnectedLink = HubLinkStatusResult(configured: false, connected: false, state: "not_configured", source: "none")
+
+        let vm = DesktopWorkspaceViewModel(
+            preferences: prefs,
+            loadOverview: { DaemonOverviewSnapshot(connected: true, daemonBinaryInstalled: true) },
+            loadPrincipalsAction: { [] },
+            loadFilesStatus: { try JSONDecoder().decode(NativeFileTrustStatus.self, from: Data(#"{"grants":[]}"#.utf8)) },
+            loadShellStatus: { try JSONDecoder().decode(NativeShellTrustStatus.self, from: Data(#"{"scope":"macos_user_identity","grants":[]}"#.utf8)) },
+            loadComputerStatus: { try JSONDecoder().decode(NativeComputerTrustStatus.self, from: Data(#"{"generation":1,"grants":[]}"#.utf8)) },
+            loadTunnelStatus: { DaemonClient.TunnelOutcome(status: nil, error: nil) },
+            loadHubStatus: { DaemonClient.HubLinkOutcome(status: disconnectedLink, error: nil) },
+            configureHubAction: { params in
+                XCTAssertEqual(params.hub_url, "https://hub.example.com")
+                XCTAssertEqual(params.enrollment_code, "cbenroll_secret")
+                return DaemonClient.HubLinkOutcome(status: connectedLink, error: nil)
+            },
+            disconnectHubAction: { DaemonClient.HubLinkOutcome(status: disconnectedLink, error: nil) },
+            loadEmbeddedHubStatus: { DaemonClient.EmbeddedHubOutcome(status: runningEmbedded, error: nil) },
+            configureEmbeddedHubAction: { _ in DaemonClient.EmbeddedHubOutcome(status: runningEmbedded, error: nil) },
+            rotateHubTokenAction: { _ in DaemonClient.HubTokenRotateOutcome(result: rotatedResult, error: nil) }
+        )
+
+        let exp = expectation(description: "embedded status loaded")
+        vm.refreshEmbeddedHub()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { exp.fulfill() }
+        wait(for: [exp], timeout: 2.0)
+
+        XCTAssertEqual(vm.embeddedMCPURL, "https://mcp.example.com/mcp")
+        XCTAssertEqual(vm.embeddedSSEURL, "https://mcp.example.com/sse")
+        XCTAssertTrue(vm.connectionStepDone)
+        XCTAssertTrue(vm.embeddedHTTPConfigJSON.contains("<PASTE_BEARER_TOKEN>"))
+
+        let rotExp = expectation(description: "token rotated")
+        vm.rotateEmbeddedLocalToken()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { rotExp.fulfill() }
+        wait(for: [rotExp], timeout: 2.0)
+
+        XCTAssertEqual(vm.latestEmbeddedToken, "cb_test_rotated_bearer_token")
+        let httpData = try XCTUnwrap(vm.embeddedHTTPConfigJSON.data(using: .utf8))
+        let httpJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: httpData) as? [String: Any])
+        let servers = try XCTUnwrap(httpJSON["mcpServers"] as? [String: Any])
+        let cbHTTP = try XCTUnwrap(servers["codebridge-http"] as? [String: Any])
+        XCTAssertEqual(cbHTTP["url"] as? String, "https://mcp.example.com/mcp")
+        let headers = try XCTUnwrap(cbHTTP["headers"] as? [String: Any])
+        XCTAssertEqual(headers["Authorization"] as? String, "Bearer cb_test_rotated_bearer_token")
+
+        vm.hubURLInput = "https://hub.example.com"
+        vm.hubEnrollmentCodeInput = "cbenroll_secret"
+        let pairExp = expectation(description: "hub paired")
+        vm.pairUniversalHub()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { pairExp.fulfill() }
+        wait(for: [pairExp], timeout: 2.0)
+
+        XCTAssertEqual(vm.hubLinkStatus?.connected, true)
+        XCTAssertEqual(vm.hubLinkStatus?.principal_id, "hub:hub_prod_1")
+        XCTAssertEqual(vm.hubEnrollmentCodeInput, "")
+
+        let discExp = expectation(description: "hub disconnected")
+        vm.disconnectUniversalHub()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { discExp.fulfill() }
+        wait(for: [discExp], timeout: 2.0)
+        XCTAssertEqual(vm.hubLinkStatus?.configured, false)
+    }
+
+    @MainActor
+    func testPerPrincipalPermissionSwitching() throws {
+        final class QueryBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var items: [(String, String?)] = []
+            func append(_ pair: (String, String?)) {
+                lock.lock()
+                items.append(pair)
+                lock.unlock()
+            }
+            func snapshot() -> [(String, String?)] {
+                lock.lock()
+                defer { lock.unlock() }
+                return items
+            }
+        }
+        let principals = [
+            PrincipalInfo(callerClass: "remote_ai", principalID: "hub:prod_1", label: "Prod Hub", kind: "hub_split", active: true),
+            PrincipalInfo(callerClass: "local_mcp", principalID: "local:local_mcp", label: "Local MCP", kind: "local_mcp", active: true),
+        ]
+        let queryBox = QueryBox()
+
+        let vm = DesktopWorkspaceViewModel(
+            loadOverview: { DaemonOverviewSnapshot() },
+            loadPrincipalsAction: { principals },
+            loadFilesStatusForPrincipal: { callerClass, principalID in
+                queryBox.append((callerClass, principalID))
+                let pid = principalID ?? "unknown"
+                let json = """
+                {
+                  "principal_id": "\(pid)",
+                  "principal_label": "\(pid)",
+                  "grants": [
+                    {
+                      "grant_id": "nfg_test1234",
+                      "caller_class": "\(callerClass)",
+                      "principal_id": "\(pid)",
+                      "principal_label": "\(pid)",
+                      "roots": ["/tmp"],
+                      "actions": ["read"],
+                      "broad": false,
+                      "created_at": "2026-12-17T00:00:00Z"
+                    }
+                  ]
+                }
+                """
+                return try JSONDecoder().decode(NativeFileTrustStatus.self, from: Data(json.utf8))
+            },
+            loadShellStatusForPrincipal: { _, principalID in
+                let pid = principalID ?? "unknown"
+                let json = #"{"principal_id":"\#(pid)","scope":"macos_user_identity","grants":[]}"#
+                return try JSONDecoder().decode(NativeShellTrustStatus.self, from: Data(json.utf8))
+            },
+            loadComputerStatusForPrincipal: { _, principalID in
+                let pid = principalID ?? "unknown"
+                let json = #"{"principal_id":"\#(pid)","generation":1,"grants":[]}"#
+                return try JSONDecoder().decode(NativeComputerTrustStatus.self, from: Data(json.utf8))
+            }
+        )
+
+        let exp1 = expectation(description: "initial principal loaded")
+        vm.refreshPermissions()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { exp1.fulfill() }
+        wait(for: [exp1], timeout: 2.0)
+
+        XCTAssertEqual(vm.selectedPrincipalID, "hub:prod_1")
+        XCTAssertEqual(vm.liveFilesGrant?.principal_id, "hub:prod_1")
+        XCTAssertEqual(vm.liveFilesGrant?.caller_class, "remote_ai")
+
+        let exp2 = expectation(description: "switched to local_mcp")
+        vm.selectPrincipal("local:local_mcp")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { exp2.fulfill() }
+        wait(for: [exp2], timeout: 2.0)
+
+        XCTAssertEqual(vm.selectedPrincipalID, "local:local_mcp")
+        XCTAssertEqual(vm.selectedCallerClass, "local_mcp")
+        XCTAssertEqual(vm.liveFilesGrant?.principal_id, "local:local_mcp")
+        XCTAssertEqual(vm.liveFilesGrant?.caller_class, "local_mcp")
+
+        let recorded = queryBox.snapshot()
+        XCTAssertTrue(recorded.contains(where: { $0.0 == "remote_ai" && $0.1 == "hub:prod_1" }))
+        XCTAssertTrue(recorded.contains(where: { $0.0 == "local_mcp" && $0.1 == "local:local_mcp" }))
+    }
+
     /// Reproducible, sanitized README screenshot renderer.
     /// No-op during normal `swift test`; runs only when `CODEBRIDGE_CAPTURE_DEMO_DIR` is set.
     @MainActor

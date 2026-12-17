@@ -1,0 +1,124 @@
+import CodeBridgeIPC
+import Foundation
+import XCTest
+
+final class HubWireTests: XCTestCase {
+    func testHubMethodAndCapabilityConstantsMatchFrozenSchema() {
+        XCTAssertEqual(HostIPCCapability.hub, "hub")
+        XCTAssertEqual(HostIPCMethod.hubStatus, "hub.status")
+        XCTAssertEqual(HostIPCMethod.hubConfigure, "hub.configure")
+        XCTAssertEqual(HostIPCMethod.hubDisconnect, "hub.disconnect")
+        XCTAssertEqual(HostIPCMethod.hubEmbeddedStatus, "hub.embedded_status")
+        XCTAssertEqual(HostIPCMethod.hubEmbeddedConfigure, "hub.embedded_configure")
+        XCTAssertEqual(HostIPCMethod.hubTokenRotate, "hub.token_rotate")
+    }
+
+    func testHubWireCodableRoundTrips() throws {
+        let linkJSON = Data("""
+        {
+          "configured": true,
+          "connected": true,
+          "state": "connected",
+          "hub_url": "https://hub.example.com",
+          "hub_id": "hub_abc123",
+          "hub_name": "Studio Hub",
+          "principal_id": "hub:hub_abc123",
+          "host_id": "mac-studio",
+          "host_name": "Mac Studio",
+          "allow_computer": false,
+          "restarts": 1,
+          "source": "override"
+        }
+        """.utf8)
+        let link = try JSONDecoder().decode(HubLinkStatusResult.self, from: linkJSON)
+        XCTAssertTrue(link.configured)
+        XCTAssertTrue(link.connected)
+        XCTAssertEqual(link.hub_id, "hub_abc123")
+        XCTAssertEqual(link.principal_id, "hub:hub_abc123")
+
+        let embJSON = Data("""
+        {
+          "enabled": true,
+          "running": true,
+          "listen_addr": "127.0.0.1:8090",
+          "effective_addr": "127.0.0.1:8090",
+          "auth_mode": "bearer",
+          "accept_peers": true,
+          "stateless": false,
+          "allow_computer": false,
+          "local_hub_id": "emb_xyz987",
+          "principal_id": "hub:embedded:emb_xyz987",
+          "host_id": "mac-local",
+          "active_sessions": 2,
+          "has_local_token": true,
+          "local_token_id": "tok_1",
+          "active_token_count": 1,
+          "source": "override"
+        }
+        """.utf8)
+        let emb = try JSONDecoder().decode(EmbeddedHubStatusResult.self, from: embJSON)
+        XCTAssertTrue(emb.running)
+        XCTAssertTrue(emb.accept_peers)
+        XCTAssertEqual(emb.local_hub_id, "emb_xyz987")
+        XCTAssertEqual(emb.principal_id, "hub:embedded:emb_xyz987")
+
+        let principalsJSON = Data("""
+        {
+          "principals": [
+            {
+              "caller_class": "local_mcp",
+              "principal_id": "uid:501:local_mcp",
+              "label": "Local MCP clients",
+              "kind": "local_mcp",
+              "active": true
+            },
+            {
+              "caller_class": "remote_ai",
+              "principal_id": "hub:hub_abc123",
+              "label": "Universal MCP Hub (hub_abc123)",
+              "kind": "hub_split",
+              "active": true
+            }
+          ]
+        }
+        """.utf8)
+        let list = try JSONDecoder().decode(PrincipalsListResult.self, from: principalsJSON)
+        XCTAssertEqual(list.principals.count, 2)
+        XCTAssertEqual(list.principals[1].kind, "hub_split")
+    }
+
+    func testToolCallSummaryAndStatsDecodePrincipalID() throws {
+        let pageJSON = Data("""
+        {
+          "runtime_view_version": 1,
+          "server_time": "2026-12-17T03:00:00Z",
+          "calls": [
+            {
+              "id": 10,
+              "call_id": "call_10",
+              "at": "2026-12-17T02:59:59Z",
+              "caller_class": "remote_ai",
+              "principal_id": "hub:hub_abc123",
+              "client_name": "gemini-mcp",
+              "tool_name": "health",
+              "status": "ok",
+              "duration_ms": 5
+            }
+          ],
+          "stats": {
+            "total_count": 1,
+            "ok_count": 1,
+            "distinct_tools": ["health"],
+            "distinct_principals": ["hub:hub_abc123", "uid:501:local_mcp"]
+          },
+          "has_more": false,
+          "next_cursor": 0,
+          "latest_id": 10
+        }
+        """.utf8)
+        let page = try JSONDecoder().decode(RuntimeToolCallsPage.self, from: pageJSON)
+        try page.validate()
+        XCTAssertEqual(page.calls.first?.principal_id, "hub:hub_abc123")
+        XCTAssertEqual(page.stats.distinct_principals, ["hub:hub_abc123", "uid:501:local_mcp"])
+    }
+}

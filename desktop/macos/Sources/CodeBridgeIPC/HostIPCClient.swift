@@ -25,6 +25,14 @@ public enum HostIPCMethod {
     /// only the non-secret tunnel id and the path of the 0600 key file.
     public static let tunnelStatus = "tunnel.status"
     public static let tunnelConfigure = "tunnel.configure"
+    /// App→daemon Universal MCP Hub controls (schema/hostipc/v1/hub.json): app role only,
+    /// requires negotiated `hub` capability and live signature re-verification.
+    public static let hubStatus = "hub.status"
+    public static let hubConfigure = "hub.configure"
+    public static let hubDisconnect = "hub.disconnect"
+    public static let hubEmbeddedStatus = "hub.embedded_status"
+    public static let hubEmbeddedConfigure = "hub.embedded_configure"
+    public static let hubTokenRotate = "hub.token_rotate"
 }
 
 /// Capability names advertised in `host.hello` (frozen with `codebridged`).
@@ -32,6 +40,7 @@ public enum HostIPCCapability {
     /// Adds the `computer.state` App→daemon reporting method (protocol minor 1).
     public static let computerState = "computer_state"
     public static let credentials = "credentials"
+    public static let hub = "hub"
 }
 
 public enum HostIPCRole {
@@ -506,6 +515,36 @@ public final class HostIPCClient {
     public func tunnelConfigure(_ params: TunnelConfigureParams) throws -> TunnelStatusResult {
         let value = try call(method: HostIPCMethod.tunnelConfigure, params: try JSONValue.from(params), timeout: configuration.timeout)
         return try value.decoded(as: TunnelStatusResult.self)
+    }
+
+    public func hubStatus() throws -> HubLinkStatusResult {
+        let value = try call(method: HostIPCMethod.hubStatus, params: nil, timeout: configuration.timeout)
+        return try value.decoded(as: HubLinkStatusResult.self)
+    }
+
+    public func hubConfigure(_ params: HubLinkConfigureParams) throws -> HubLinkStatusResult {
+        let value = try call(method: HostIPCMethod.hubConfigure, params: try JSONValue.from(params), timeout: max(configuration.timeout, 15))
+        return try value.decoded(as: HubLinkStatusResult.self)
+    }
+
+    public func hubDisconnect() throws -> HubLinkStatusResult {
+        let value = try call(method: HostIPCMethod.hubDisconnect, params: nil, timeout: configuration.timeout)
+        return try value.decoded(as: HubLinkStatusResult.self)
+    }
+
+    public func hubEmbeddedStatus() throws -> EmbeddedHubStatusResult {
+        let value = try call(method: HostIPCMethod.hubEmbeddedStatus, params: nil, timeout: configuration.timeout)
+        return try value.decoded(as: EmbeddedHubStatusResult.self)
+    }
+
+    public func hubEmbeddedConfigure(_ params: EmbeddedHubConfigureParams) throws -> EmbeddedHubStatusResult {
+        let value = try call(method: HostIPCMethod.hubEmbeddedConfigure, params: try JSONValue.from(params), timeout: max(configuration.timeout, 15))
+        return try value.decoded(as: EmbeddedHubStatusResult.self)
+    }
+
+    public func hubTokenRotate(_ params: HubTokenRotateParams = HubTokenRotateParams()) throws -> HubTokenRotateResult {
+        let value = try call(method: HostIPCMethod.hubTokenRotate, params: try JSONValue.from(params), timeout: configuration.timeout)
+        return try value.decoded(as: HubTokenRotateResult.self)
     }
 
     public func credentialList(_ params: CredentialListParams = CredentialListParams()) throws -> CredentialListResult {

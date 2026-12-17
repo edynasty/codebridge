@@ -230,6 +230,40 @@ struct DesktopPermissionsPane: View {
                 }
             }
 
+            // 0. Target Endpoint / Principal Selector
+            if !viewModel.principals.isEmpty {
+                Section {
+                    Picker(
+                        L10n.text("desktop.perm.principal", fallback: "Endpoint"),
+                        selection: Binding(
+                            get: { viewModel.selectedPrincipal?.principal_id ?? "" },
+                            set: { viewModel.selectPrincipal($0) }
+                        )
+                    ) {
+                        ForEach(viewModel.principals) { principal in
+                            Text(principalPickerLabel(principal))
+                                .tag(principal.principal_id)
+                        }
+                    }
+
+                    if let selected = viewModel.selectedPrincipal {
+                        LabeledContent(L10n.text("desktop.perm.principal_id", fallback: "Principal ID")) {
+                            Text(selected.principal_id)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                    }
+                } header: {
+                    Text(L10n.text("desktop.perm.principal_section", fallback: "Authorized Endpoint"))
+                } footer: {
+                    Text(L10n.text(
+                        "desktop.perm.principal_footer",
+                        fallback: "Files, Shell, and Desktop authorizations are isolated per endpoint (Tunnel, Universal Hub, Embedded HTTP, or Local MCP)."
+                    ))
+                }
+            }
+
             // 1. Files Access
             Section {
                 LabeledContent(L10n.text("desktop.perm.status", fallback: "Status")) {
@@ -457,6 +491,24 @@ struct DesktopPermissionsPane: View {
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
+    private func principalPickerLabel(_ principal: PrincipalInfo) -> String {
+        let kindTag: String
+        switch principal.kind {
+        case "hub_split":
+            kindTag = L10n.text("desktop.principal.kind.hub_split", fallback: "Universal Hub")
+        case "hub_embedded":
+            kindTag = L10n.text("desktop.principal.kind.hub_embedded", fallback: "Embedded HTTP")
+        case "tunnel":
+            kindTag = L10n.text("desktop.principal.kind.tunnel", fallback: "OpenAI Tunnel")
+        case "local_mcp":
+            kindTag = L10n.text("desktop.principal.kind.local_mcp", fallback: "Local MCP")
+        default:
+            kindTag = principal.kind
+        }
+        let statusTag = principal.active ? "" : " (\(L10n.text("common.inactive", fallback: "Inactive")))"
+        return "\(principal.label) · \(kindTag)\(statusTag)"
+    }
+
     private func tccRow(title: String, granted: Bool, anchor: String) -> some View {
         LabeledContent(title) {
             HStack(spacing: 10) {
@@ -482,7 +534,340 @@ struct DesktopConnectionsPane: View {
 
     var body: some View {
         Form {
-            // 1. OpenAI Secure MCP Tunnel
+            // 1. Embedded HTTP MCP Server (Universal: Streamable HTTP + SSE)
+            Section {
+                if let err = viewModel.embeddedHubError {
+                    InlineStatusBanner(text: err, isError: true) {
+                        viewModel.embeddedHubError = nil
+                    }
+                }
+
+                LabeledContent(L10n.text("desktop.perm.status", fallback: "Status")) {
+                    let running = viewModel.embeddedHubStatus?.running ?? false
+                    StatusPill(
+                        title: running
+                            ? L10n.text("desktop.hub.embedded.running", fallback: "Running")
+                            : L10n.text("desktop.hub.embedded.stopped", fallback: "Stopped"),
+                        tint: running ? Color(red: 0.16, green: 0.72, blue: 0.44) : .secondary
+                    )
+                }
+
+                if let status = viewModel.embeddedHubStatus, status.running {
+                    LabeledContent(L10n.text("desktop.hub.embedded.mcp_endpoint", fallback: "MCP Endpoint")) {
+                        Text(viewModel.embeddedMCPURL)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                    LabeledContent(L10n.text("desktop.hub.embedded.sse_endpoint", fallback: "Legacy SSE")) {
+                        Text(viewModel.embeddedSSEURL)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                    if let principalID = status.principal_id, !principalID.isEmpty {
+                        LabeledContent(L10n.text("desktop.perm.principal_id", fallback: "Principal ID")) {
+                            Text(principalID)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+
+                Toggle(
+                    L10n.text("desktop.hub.embedded.enable", fallback: "Enable Embedded HTTP MCP Server"),
+                    isOn: Binding(
+                        get: { viewModel.embeddedEnabledInput },
+                        set: {
+                            viewModel.embeddedEnabledInput = $0
+                            viewModel.embeddedFormDirty = true
+                        }
+                    )
+                )
+
+                TextField(
+                    L10n.text("desktop.hub.embedded.listen", fallback: "Listen Address"),
+                    text: Binding(
+                        get: { viewModel.embeddedListenInput },
+                        set: {
+                            viewModel.embeddedListenInput = $0
+                            viewModel.embeddedFormDirty = true
+                        }
+                    ),
+                    prompt: Text("127.0.0.1:8090")
+                )
+                .font(.system(size: 12.5, design: .monospaced))
+
+                TextField(
+                    L10n.text("desktop.hub.embedded.public_url", fallback: "Public URL (Optional)"),
+                    text: Binding(
+                        get: { viewModel.embeddedPublicURLInput },
+                        set: {
+                            viewModel.embeddedPublicURLInput = $0
+                            viewModel.embeddedFormDirty = true
+                        }
+                    ),
+                    prompt: Text("https://mcp.example.com")
+                )
+                .font(.system(size: 12.5, design: .monospaced))
+
+                Toggle(
+                    L10n.text("desktop.hub.embedded.accept_peers", fallback: "Accept Peer PCs over /hub/v1/connect (Embedded Hub)"),
+                    isOn: Binding(
+                        get: { viewModel.embeddedAcceptPeersInput },
+                        set: {
+                            viewModel.embeddedAcceptPeersInput = $0
+                            viewModel.embeddedFormDirty = true
+                        }
+                    )
+                )
+
+                Toggle(
+                    L10n.text("desktop.hub.embedded.allow_computer", fallback: "Allow Desktop tools when authorized"),
+                    isOn: Binding(
+                        get: { viewModel.embeddedAllowComputerInput },
+                        set: {
+                            viewModel.embeddedAllowComputerInput = $0
+                            viewModel.embeddedFormDirty = true
+                        }
+                    )
+                )
+
+                Picker(
+                    L10n.text("desktop.hub.embedded.token_scope", fallback: "Token Scope"),
+                    selection: $viewModel.embeddedTokenScopeInput
+                ) {
+                    Text(L10n.text("desktop.hub.embedded.scope_local", fallback: "Local Machine (local_mcp)"))
+                        .tag("local_mcp")
+                    Text(L10n.text("desktop.hub.embedded.scope_remote", fallback: "Remote / Multi-PC (remote_ai)"))
+                        .tag("remote_ai")
+                }
+
+                if let token = viewModel.latestEmbeddedToken, !token.isEmpty {
+                    LabeledContent(L10n.text("desktop.hub.embedded.one_time_token", fallback: "Bearer Token (Shown Once)")) {
+                        HStack(spacing: 8) {
+                            Text(token)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .textSelection(.enabled)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Button {
+                                viewModel.copyEmbeddedTokenToClipboard()
+                            } label: {
+                                Label(
+                                    viewModel.copiedEmbeddedToken
+                                        ? L10n.text("desktop.copied", fallback: "Copied")
+                                        : L10n.text("common.copy", fallback: "Copy"),
+                                    systemImage: viewModel.copiedEmbeddedToken ? "checkmark" : "doc.on.doc"
+                                )
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(viewModel.embeddedHTTPConfigJSON)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .textSelection(.enabled)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(Color.primary.opacity(0.04))
+                        )
+
+                    HStack {
+                        Button(L10n.text("desktop.hub.embedded.rotate_token", fallback: "Rotate Bearer Token")) {
+                            viewModel.rotateEmbeddedLocalToken()
+                        }
+                        .disabled(viewModel.embeddedHubApplying)
+
+                        Button {
+                            viewModel.copyEmbeddedHTTPConfigToClipboard()
+                        } label: {
+                            Label(
+                                viewModel.copiedEmbeddedHTTPConfig
+                                    ? L10n.text("desktop.copied", fallback: "Copied")
+                                    : L10n.text("desktop.hub.embedded.copy_json", fallback: "Copy HTTP MCP JSON"),
+                                systemImage: viewModel.copiedEmbeddedHTTPConfig ? "checkmark" : "doc.on.doc"
+                            )
+                        }
+                        .buttonStyle(.bordered)
+
+                        Spacer()
+
+                        Button(L10n.text("common.refresh", fallback: "Refresh")) {
+                            viewModel.refreshEmbeddedHub(silent: false)
+                        }
+                        .disabled(viewModel.embeddedHubLoading || viewModel.embeddedHubApplying)
+
+                        Button {
+                            viewModel.applyEmbeddedHubConfiguration()
+                        } label: {
+                            if viewModel.embeddedHubApplying {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Text(L10n.text("tunnel.apply", fallback: "Apply"))
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(viewModel.embeddedHubApplying)
+                    }
+                }
+
+                if let fb = viewModel.embeddedFeedback {
+                    InlineStatusBanner(text: fb, isError: viewModel.embeddedFeedbackIsError) {
+                        viewModel.embeddedFeedback = nil
+                    }
+                }
+            } header: {
+                Text(L10n.text("desktop.hub.embedded.heading", fallback: "Embedded HTTP MCP Server"))
+            } footer: {
+                Text(L10n.text(
+                    "desktop.hub.embedded.footer",
+                    fallback: "Runs an authenticated Streamable HTTP (/mcp) and Legacy SSE (/sse) MCP server inside codebridged for Muse, Gemini, Claude, Cursor, and Antigravity. Disabled by default; never exposes unauthenticated listeners."
+                ))
+            }
+
+            // 2. Universal Remote MCP Hub (Multi-PC Reverse Link)
+            Section {
+                if let err = viewModel.hubLinkError {
+                    InlineStatusBanner(text: err, isError: true) {
+                        viewModel.hubLinkError = nil
+                    }
+                }
+
+                LabeledContent(L10n.text("desktop.perm.status", fallback: "Status")) {
+                    let state = viewModel.hubLinkStatus?.state ?? "not_configured"
+                    let connected = viewModel.hubLinkStatus?.connected ?? false
+                    StatusPill(
+                        title: localizedHubLinkState(state),
+                        tint: connected ? Color(red: 0.16, green: 0.72, blue: 0.44) : .secondary
+                    )
+                }
+
+                if let status = viewModel.hubLinkStatus, status.configured {
+                    if let hubID = status.hub_id, !hubID.isEmpty {
+                        LabeledContent(L10n.text("desktop.hub.link.hub_id", fallback: "Hub ID")) {
+                            Text(hubID)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    if let hostID = status.host_id, !hostID.isEmpty {
+                        LabeledContent(L10n.text("desktop.hub.link.host_id", fallback: "Host ID")) {
+                            Text(hostID)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    if let principalID = status.principal_id, !principalID.isEmpty {
+                        LabeledContent(L10n.text("desktop.perm.principal_id", fallback: "Principal ID")) {
+                            Text(principalID)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    if let lastErr = status.last_error, !lastErr.isEmpty {
+                        LabeledContent(L10n.text("desktop.hub.link.last_error", fallback: "Last Error")) {
+                            Text(lastErr)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.orange)
+                                .multilineTextAlignment(.trailing)
+                        }
+                    }
+                }
+
+                TextField(
+                    L10n.text("desktop.hub.link.url", fallback: "Hub URL"),
+                    text: Binding(
+                        get: { viewModel.hubURLInput },
+                        set: {
+                            viewModel.hubURLInput = $0
+                            viewModel.hubFormDirty = true
+                        }
+                    ),
+                    prompt: Text("https://mcp.example.com")
+                )
+                .font(.system(size: 12.5, design: .monospaced))
+
+                SecureField(
+                    L10n.text("desktop.hub.link.enrollment_code", fallback: "Enrollment Code"),
+                    text: $viewModel.hubEnrollmentCodeInput,
+                    prompt: Text(L10n.text("desktop.hub.link.enrollment_placeholder", fallback: "cbenroll_… (one-time code from Hub)"))
+                )
+                .font(.system(size: 12.5, design: .monospaced))
+
+                TextField(
+                    L10n.text("desktop.hub.link.host_name", fallback: "Host Name (Optional)"),
+                    text: Binding(
+                        get: { viewModel.hubHostNameInput },
+                        set: {
+                            viewModel.hubHostNameInput = $0
+                            viewModel.hubFormDirty = true
+                        }
+                    ),
+                    prompt: Text("MacBook Pro")
+                )
+                .font(.system(size: 12.5))
+
+                Toggle(
+                    L10n.text("desktop.hub.link.allow_computer", fallback: "Allow Desktop tools over Hub when authorized"),
+                    isOn: Binding(
+                        get: { viewModel.hubAllowComputerInput },
+                        set: {
+                            viewModel.hubAllowComputerInput = $0
+                            viewModel.hubFormDirty = true
+                        }
+                    )
+                )
+
+                if let fb = viewModel.hubFeedback {
+                    InlineStatusBanner(text: fb, isError: viewModel.hubFeedbackIsError) {
+                        viewModel.hubFeedback = nil
+                    }
+                }
+
+                HStack {
+                    if viewModel.hubLinkStatus?.configured == true {
+                        Button(L10n.text("desktop.hub.link.disconnect", fallback: "Disconnect"), role: .destructive) {
+                            viewModel.disconnectUniversalHub()
+                        }
+                        .disabled(viewModel.hubLinkApplying)
+                    }
+                    Spacer()
+                    Button(L10n.text("common.refresh", fallback: "Refresh")) {
+                        viewModel.refreshHubLink(silent: false)
+                    }
+                    .disabled(viewModel.hubLinkLoading || viewModel.hubLinkApplying)
+
+                    Button {
+                        viewModel.pairUniversalHub()
+                    } label: {
+                        if viewModel.hubLinkApplying {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text(L10n.text("desktop.hub.link.pair", fallback: "Pair & Connect"))
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(viewModel.hubLinkApplying)
+                }
+            } header: {
+                Text(L10n.text("desktop.hub.link.heading", fallback: "Universal Remote MCP Hub (Multi-PC)"))
+            } footer: {
+                Text(L10n.text(
+                    "desktop.hub.link.footer",
+                    fallback: "Connects this Mac over an outbound WebSocket to a Split codebridge-hub or another PC's Embedded Hub. Once connected, manage per-Hub permissions in the Permissions tab."
+                ))
+            }
+
+            // 3. OpenAI Secure MCP Tunnel
             Section {
                 if let err = viewModel.tunnelError {
                     InlineStatusBanner(text: err, isError: true) {
@@ -639,7 +1024,7 @@ struct DesktopConnectionsPane: View {
             } footer: {
                 Text(L10n.text(
                     "desktop.connections.local_mcp_footer",
-                    fallback: "Paste this configuration into Claude Desktop, Cursor, Codex, or Antigravity to connect directly over the local Unix socket."
+                    fallback: "Paste this configuration into Muse, Gemini, Claude Desktop, Cursor, Codex, or Antigravity to connect directly over the local Unix socket."
                 ))
             }
 
@@ -688,6 +1073,21 @@ struct DesktopConnectionsPane: View {
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
         .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private func localizedHubLinkState(_ state: String) -> String {
+        switch state {
+        case "connected":
+            return L10n.text("desktop.hub.state.connected", fallback: "Connected")
+        case "connecting", "reconnecting":
+            return L10n.text("desktop.hub.state.connecting", fallback: "Connecting…")
+        case "not_configured":
+            return L10n.text("desktop.hub.state.not_configured", fallback: "Not Configured")
+        case "error":
+            return L10n.text("desktop.hub.state.error", fallback: "Error")
+        default:
+            return state
+        }
     }
 }
 

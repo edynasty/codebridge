@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://codebridge.local/schema/hostipc/v1/hub.json",
+  "title": "Host IPC v1 Universal MCP Hub controls",
+  "description": "Wire shapes for hub.status, hub.configure, hub.disconnect, hub.embedded_status, hub.embedded_configure, and hub.token_rotate. App→daemon only, requiring the negotiated hub capability and live signature re-verification.",
+  "$defs": {
+    "linkConfigureParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hub_url"],
+      "properties": {
+        "hub_url": { "type": "string", "minLength": 1 },
+        "enrollment_code": { "type": "string" },
+        "host_id": { "type": "string" },
+        "host_name": { "type": "string" },
+        "allow_computer": { "type": "boolean" },
+        "tls_ca_file": { "type": "string" }
+      }
+    },
+    "linkStatusResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["configured", "connected", "state", "restarts", "allow_computer", "source"],
+      "properties": {
+        "configured": { "type": "boolean" },
+        "connected": { "type": "boolean" },
+        "state": { "type": "string", "enum": ["not_configured", "connecting", "connected", "reconnecting", "failed", "stopped"] },
+        "hub_url": { "type": "string" },
+        "hub_id": { "type": "string" },
+        "hub_name": { "type": "string" },
+        "principal_id": { "type": "string" },
+        "host_id": { "type": "string" },
+        "host_name": { "type": "string" },
+        "allow_computer": { "type": "boolean" },
+        "restarts": { "type": "integer" },
+        "last_error": { "type": "string" },
+        "source": { "type": "string", "enum": ["override", "config", "none"] }
+      }
+    },
+    "embeddedConfigureParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "listen_addr": { "type": "string" },
+        "public_url": { "type": "string" },
+        "auth_mode": { "type": "string", "enum": ["bearer", "oauth", "both"] },
+        "accept_peers": { "type": "boolean" },
+        "stateless": { "type": "boolean" },
+        "behind_reverse_proxy": { "type": "boolean" },
+        "insecure_lan": { "type": "boolean" },
+        "allow_computer": { "type": "boolean" },
+        "schema_profile": { "type": "string", "enum": ["universal", "raw"] }
+      }
+    },
+    "embeddedStatusResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "running", "accept_peers", "stateless", "allow_computer", "active_sessions", "has_local_token", "active_token_count", "source"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "running": { "type": "boolean" },
+        "listen_addr": { "type": "string" },
+        "effective_addr": { "type": "string" },
+        "public_url": { "type": "string" },
+        "auth_mode": { "type": "string" },
+        "accept_peers": { "type": "boolean" },
+        "stateless": { "type": "boolean" },
+        "allow_computer": { "type": "boolean" },
+        "local_hub_id": { "type": "string" },
+        "principal_id": { "type": "string" },
+        "host_id": { "type": "string" },
+        "active_sessions": { "type": "integer" },
+        "has_local_token": { "type": "boolean" },
+        "local_token_id": { "type": "string" },
+        "active_token_count": { "type": "integer" },
+        "source": { "type": "string" },
+        "last_error": { "type": "string" }
+      }
+    },
+    "tokenRotateParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "scope_channel": { "type": "string", "enum": ["local_mcp", "remote_ai"] },
+        "label": { "type": "string" },
+        "allow_computer": { "type": "boolean" },
+        "allowed_hosts": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "tokenRotateResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["token", "record", "embedded_status"],
+      "properties": {
+        "token": { "type": "string" },
+        "record": { "type": "object" },
+        "embedded_status": { "$ref": "#/$defs/embeddedStatusResult" }
+      }
+    }
+  }
+}

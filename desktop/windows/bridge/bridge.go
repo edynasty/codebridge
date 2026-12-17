@@ -131,6 +131,11 @@ func New(opt Options) (*Server, error) {
 	mux.HandleFunc("/api/permissions/shell/revoke", s.withAuth(s.handleShellRevoke))
 	mux.HandleFunc("/api/tunnel", s.withAuth(s.handleTunnel))
 	mux.HandleFunc("/api/tunnel/configure", s.withAuth(s.handleTunnelConfigure))
+	mux.HandleFunc("/api/hub", s.withAuth(s.handleHub))
+	mux.HandleFunc("/api/hub/configure", s.withAuth(s.handleHubConfigure))
+	mux.HandleFunc("/api/hub/disconnect", s.withAuth(s.handleHubDisconnect))
+	mux.HandleFunc("/api/hub/embedded/configure", s.withAuth(s.handleHubEmbeddedConfigure))
+	mux.HandleFunc("/api/hub/token/rotate", s.withAuth(s.handleHubTokenRotate))
 	mux.HandleFunc("/api/daemon/start", s.withAuth(s.handleDaemonStart))
 	mux.HandleFunc("/api/daemon/stop", s.withAuth(s.handleDaemonStop))
 	mux.HandleFunc("/api/daemon/restart", s.withAuth(s.handleDaemonRestart))
@@ -196,6 +201,7 @@ func (s *Server) dialHostIPC(ctx context.Context) (IPCClient, error) {
 		Capabilities: []hostipc.Capability{
 			hostipc.CapHost,
 			hostipc.CapRuntime,
+			hostipc.CapHub,
 			hostipc.CapNativeHostSmoke,
 			hostipc.CapNotify,
 		},
@@ -387,6 +393,18 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	if err := s.callIPC(ctx, hostipc.MethodTunnelStatus, nil, &tunnel); err == nil {
 		out["tunnel"] = tunnel
 	}
+	var hubLink json.RawMessage
+	if err := s.callIPC(ctx, hostipc.MethodHubStatus, nil, &hubLink); err == nil {
+		out["hub_link"] = hubLink
+	}
+	var embeddedHub json.RawMessage
+	if err := s.callIPC(ctx, hostipc.MethodHubEmbeddedStatus, nil, &embeddedHub); err == nil {
+		out["embedded_hub"] = embeddedHub
+	}
+	var principals json.RawMessage
+	if err := s.runtimeCommand(ctx, "principals_list", map[string]any{}, &principals); err == nil {
+		out["principals"] = principals
+	}
 	var projects json.RawMessage
 	if err := s.runtimeCommand(ctx, "project_list", map[string]any{"include_archived": false}, &projects); err == nil {
 		out["projects"] = projects
@@ -427,6 +445,9 @@ func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 	}
 	if v := strings.TrimSpace(q.Get("status")); v != "" {
 		args["status"] = v
+	}
+	if v := strings.TrimSpace(q.Get("principal_id")); v != "" {
+		args["principal_id"] = v
 	}
 	if v, err := strconv.ParseInt(q.Get("before_id"), 10, 64); err == nil && v > 0 {
 		args["before_id"] = v
@@ -668,16 +689,26 @@ func (s *Server) handlePermissions(w http.ResponseWriter, r *http.Request) {
 	if caller == "" {
 		caller = "remote_ai"
 	}
+	principalID := strings.TrimSpace(r.URL.Query().Get("principal_id"))
+	var principals json.RawMessage
+	_ = s.runtimeCommand(ctx, "principals_list", map[string]any{}, &principals)
+
+	args := map[string]any{"caller_class": caller}
+	if principalID != "" {
+		args["principal_id"] = principalID
+	}
 	var filesStatus, shellStatus json.RawMessage
 	var filesErr, shellErr string
-	if err := s.runtimeCommand(ctx, "native_files_trust_status", map[string]any{"caller_class": caller}, &filesStatus); err != nil {
+	if err := s.runtimeCommand(ctx, "native_files_trust_status", args, &filesStatus); err != nil {
 		filesErr = err.Error()
 	}
-	if err := s.runtimeCommand(ctx, "native_shell_trust_status", map[string]any{"caller_class": caller}, &shellStatus); err != nil {
+	if err := s.runtimeCommand(ctx, "native_shell_trust_status", args, &shellStatus); err != nil {
 		shellErr = err.Error()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"caller_class": caller,
+		"principal_id": principalID,
+		"principals":   principals,
 		"files":        filesStatus,
 		"files_error":  filesErr,
 		"shell":        shellStatus,
@@ -692,6 +723,7 @@ func (s *Server) handleFilesGrant(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		CallerClass  string   `json:"caller_class"`
+		PrincipalID  string   `json:"principal_id,omitempty"`
 		Roots        []string `json:"roots"`
 		Actions      []string `json:"actions"`
 		ConfirmBroad bool     `json:"confirm_broad"`
@@ -703,6 +735,7 @@ func (s *Server) handleFilesGrant(w http.ResponseWriter, r *http.Request) {
 	if in.CallerClass == "" {
 		in.CallerClass = "remote_ai"
 	}
+	in.PrincipalID = strings.TrimSpace(in.PrincipalID)
 	if len(in.Actions) == 0 {
 		in.Actions = []string{"read", "list", "write", "edit"}
 	}
@@ -749,6 +782,7 @@ func (s *Server) handleShellGrant(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		CallerClass string `json:"caller_class"`
+		PrincipalID string `json:"principal_id,omitempty"`
 		ConfirmFull bool   `json:"confirm_full_user_shell"`
 	}
 	if err := decodeBody(r, &in); err != nil {
@@ -758,6 +792,7 @@ func (s *Server) handleShellGrant(w http.ResponseWriter, r *http.Request) {
 	if in.CallerClass == "" {
 		in.CallerClass = "remote_ai"
 	}
+	in.PrincipalID = strings.TrimSpace(in.PrincipalID)
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	var detail json.RawMessage
@@ -851,6 +886,148 @@ func (s *Server) handleTunnelConfigure(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(status)
+}
+
+func (s *Server) handleHub(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	var linkStatus, embeddedStatus, principals json.RawMessage
+	var linkErr, embeddedErr string
+	if err := s.callIPC(ctx, hostipc.MethodHubStatus, nil, &linkStatus); err != nil {
+		linkErr = err.Error()
+	}
+	if err := s.callIPC(ctx, hostipc.MethodHubEmbeddedStatus, nil, &embeddedStatus); err != nil {
+		embeddedErr = err.Error()
+	}
+	_ = s.runtimeCommand(ctx, "principals_list", map[string]any{}, &principals)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"link":           linkStatus,
+		"link_error":     linkErr,
+		"embedded":       embeddedStatus,
+		"embedded_error": embeddedErr,
+		"principals":     principals,
+	})
+}
+
+func (s *Server) handleHubConfigure(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+		return
+	}
+	var in struct {
+		HubURL         string `json:"hub_url"`
+		EnrollmentCode string `json:"enrollment_code,omitempty"`
+		HostID         string `json:"host_id,omitempty"`
+		HostName       string `json:"host_name,omitempty"`
+		AllowComputer  *bool  `json:"allow_computer,omitempty"`
+		TLSCAFile      string `json:"tls_ca_file,omitempty"`
+	}
+	if err := decodeBody(r, &in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	in.HubURL = strings.TrimSpace(in.HubURL)
+	in.EnrollmentCode = strings.TrimSpace(in.EnrollmentCode)
+	in.HostID = strings.TrimSpace(in.HostID)
+	in.HostName = strings.TrimSpace(in.HostName)
+	in.TLSCAFile = strings.TrimSpace(in.TLSCAFile)
+	if in.HubURL == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "hub_url is required"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	var status json.RawMessage
+	if err := s.callIPC(ctx, hostipc.MethodHubConfigure, in, &status); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(status)
+}
+
+func (s *Server) handleHubDisconnect(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	var status json.RawMessage
+	if err := s.callIPC(ctx, hostipc.MethodHubDisconnect, map[string]any{}, &status); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(status)
+}
+
+func (s *Server) handleHubEmbeddedConfigure(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+		return
+	}
+	var in struct {
+		Enabled            bool   `json:"enabled"`
+		ListenAddr         string `json:"listen_addr,omitempty"`
+		PublicURL          string `json:"public_url,omitempty"`
+		AuthMode           string `json:"auth_mode,omitempty"`
+		AcceptPeers        bool   `json:"accept_peers"`
+		Stateless          bool   `json:"stateless"`
+		BehindReverseProxy bool   `json:"behind_reverse_proxy"`
+		InsecureLAN        bool   `json:"insecure_lan"`
+		AllowComputer      bool   `json:"allow_computer"`
+		SchemaProfile      string `json:"schema_profile,omitempty"`
+	}
+	if err := decodeBody(r, &in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	in.ListenAddr = strings.TrimSpace(in.ListenAddr)
+	in.PublicURL = strings.TrimSpace(in.PublicURL)
+	in.AuthMode = strings.TrimSpace(in.AuthMode)
+	in.SchemaProfile = strings.TrimSpace(in.SchemaProfile)
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	var status json.RawMessage
+	if err := s.callIPC(ctx, hostipc.MethodHubEmbeddedConfigure, in, &status); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(status)
+}
+
+func (s *Server) handleHubTokenRotate(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+		return
+	}
+	var in struct {
+		ScopeChannel  string   `json:"scope_channel,omitempty"`
+		Label         string   `json:"label,omitempty"`
+		AllowComputer *bool    `json:"allow_computer,omitempty"`
+		AllowedHosts  []string `json:"allowed_hosts,omitempty"`
+	}
+	if err := decodeBody(r, &in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	in.ScopeChannel = strings.TrimSpace(in.ScopeChannel)
+	in.Label = strings.TrimSpace(in.Label)
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	var res json.RawMessage
+	if err := s.callIPC(ctx, hostipc.MethodHubTokenRotate, in, &res); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(res)
 }
 
 func (s *Server) handleDaemonStart(w http.ResponseWriter, r *http.Request) {

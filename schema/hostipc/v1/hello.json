@@ -19,7 +19,7 @@
     },
     "capability": {
       "type": "string",
-      "enum": ["host", "computer", "computer_state", "approval", "notify", "runtime", "native_host_smoke"]
+      "enum": ["host", "computer", "computer_state", "approval", "notify", "runtime", "native_host_smoke", "credentials", "hub"]
     },
     "helloRequest": {
       "type": "object",

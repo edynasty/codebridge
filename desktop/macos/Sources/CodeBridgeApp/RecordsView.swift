@@ -939,6 +939,21 @@ private struct AgentTranscriptPane: View {
                         }
                     }
 
+                    if !viewModel.stats.distinct_principals.isEmpty {
+                        Menu(L10n.text("records.filter.principal", fallback: "Endpoint")) {
+                            filterMenuItem(L10n.text("records.filter.all_principals", fallback: "All Endpoints"), active: viewModel.selectedPrincipalFilter.isEmpty) {
+                                viewModel.selectedPrincipalFilter = ""
+                                viewModel.refreshToolCalls(preserveSelection: false)
+                            }
+                            ForEach(viewModel.stats.distinct_principals, id: \.self) { pid in
+                                filterMenuItem(RecordsViewModel.principalLabel(pid), active: viewModel.selectedPrincipalFilter == pid) {
+                                    viewModel.selectedPrincipalFilter = pid
+                                    viewModel.refreshToolCalls(preserveSelection: false)
+                                }
+                            }
+                        }
+                    }
+
                     if viewModel.hasActiveCallFilters {
                         Divider()
                         Button(L10n.text("records.filter.reset", fallback: "Reset")) {
@@ -1086,6 +1101,12 @@ private struct AgentTranscriptPane: View {
                     if !viewModel.selectedCallerFilter.isEmpty {
                         activeFilterBadge(RecordsViewModel.callerLabel(viewModel.selectedCallerFilter)) {
                             viewModel.selectedCallerFilter = ""
+                            viewModel.refreshToolCalls(preserveSelection: false)
+                        }
+                    }
+                    if !viewModel.selectedPrincipalFilter.isEmpty {
+                        activeFilterBadge(RecordsViewModel.principalLabel(viewModel.selectedPrincipalFilter)) {
+                            viewModel.selectedPrincipalFilter = ""
                             viewModel.refreshToolCalls(preserveSelection: false)
                         }
                     }
@@ -1765,7 +1786,7 @@ private struct AgentToolStepRow: View {
                         Call ID: \(detail.call_id)
                         Status: \(detail.status) (\(RecordsViewModel.formatDuration(detail.duration_ms)))
                         Time: \(detail.at)
-                        Caller: \(detail.caller_class) \(detail.client_name ?? "")
+                        Caller: \(detail.caller_class) \(detail.principal_id.map { "[\($0)]" } ?? "") \(detail.client_name ?? "")
                         MCP Payload (est.): args \(TokenFormat.bytes(detail.args_bytes)) (~\(detail.est_args_tokens) tok), result \(TokenFormat.bytes(detail.result_bytes)) (~\(detail.est_result_tokens) tok)
 
                         --- Arguments ---

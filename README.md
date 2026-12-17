@@ -1,13 +1,14 @@
 # CodeBridge
 
-**CodeBridge V2** connects AI clients (ChatGPT via OpenAI Secure MCP Tunnel, or local MCP clients such as Claude Desktop, Cursor, Codex, and Antigravity via stdio) to your real **macOS and Windows** development environment — with explicit local authorization, batched low-latency code tools, async shell execution, bidirectional MCP messaging, desktop observation/control (macOS), and live session telemetry.
+**CodeBridge V2** connects universal AI clients (**Muse, Gemini, Claude Desktop, ChatGPT, Cursor, Codex, Antigravity**, and any standard MCP client) to one or many real **macOS and Windows** machines — with explicit per-endpoint local authorization, batched low-latency code tools, async shell execution, bidirectional MCP messaging, desktop observation/control (macOS), and live session telemetry.
 
-> **V2 Native-Host Architecture (Primary):**
+> **V2 Native-Host + Universal MCP Architecture (Primary):**
 > - **macOS:** Per-user LaunchAgent (`codebridged`, Go) + native SwiftUI/AppKit desktop app & menu-bar host adapter (`CodeBridge.app`), distributed as a `.dmg` installer.
 > - **Windows 10/11 (x64):** Local Windows daemon (`codebridged.exe`, pure Go) + native WebView2 desktop control center (`CodeBridge.exe`), distributed as a standard Windows `.exe` Setup Wizard (Inno Setup) and portable `.zip`.
-> - No public TCP listener and no self-hosted server required.
+> - **Both Local & Remote MCP Channels Upgraded:** Zero-port `mcp-stdio` + optional **Embedded HTTP MCP** (`/mcp` Streamable HTTP & `/sse` Legacy SSE) inside `codebridged`, plus **Split Multi-PC Hub** (`codebridge-hub`, pure Go `CGO_ENABLED=0`) alongside full backward compatibility for OpenAI Secure MCP Tunnel.
+> - No public TCP listener by default; every HTTP endpoint is authenticated and opt-in.
 >
-> Looking for the legacy Linux/cross-platform self-hosted Manager + Client stack? See [Legacy V1 (Self-Hosted Manager + Client)](#legacy-v1-self-hosted-manager--client) and [docs/v2/README.md](docs/v2/README.md) ([中文设计索引](docs/v2/README.zh-CN.md)).
+> See **[Universal MCP & Multi-PC Hub Guide](docs/universal-mcp.md)** for Muse / Gemini / Claude / Cursor / Codex / Antigravity setup, or [Legacy V1 (Self-Hosted Manager + Client)](#legacy-v1-self-hosted-manager--client) and [docs/v2/README.md](docs/v2/README.md) ([中文设计索引](docs/v2/README.zh-CN.md)).
 
 <p align="center">
   <img src="docs/images/desktop-overview.png" alt="CodeBridge macOS Desktop App — Overview and Live MCP Telemetry" width="960" />
@@ -150,8 +151,22 @@ Guide me to grant only the capabilities I want in `CodeBridge.app`:
 | **Projects & Sessions** | `project_list`, `project_get`, `project_add`, `project_rename`, `project_remove`, `session_list`, `session_open`, `session_archive` | Scoped to authenticated principal's Native Files authorization |
 | **Desktop / Computer Use** | `computer_displays`, `computer_start`, `computer_observe`, `computer_action`, `computer_status`, `computer_stop`, `preview_view` | Persistent owner-granted Desktop Access, frame-bound actions, physical human-input preemption, emergency stop, optional WebRTC live preview |
 | **Background Browser** | `browser_start`, `browser_navigate`, `browser_observe`, `browser_act`, `browser_credentials`, `browser_auth_required`, `browser_status`, `browser_stop` | Policy-gated dedicated qualified Chromium bundle (never touches your daily Chrome profile) |
+| **Multi-PC Hub Routing** | `host_list`, optional `host` argument on routed tools, `/hosts/{host_id}/mcp` & `/hosts/{host_id}/sse` | Manage multiple macOS & Windows PCs from one AI client via Split `codebridge-hub` or Embedded Hub (`accept_peers`) |
 | **Health & Diagnostics** | `health`, `ping` | Reports daemon status, protocol version, store/tunnel health, and `computer_tcc.safe` |
 | **Local Coding Agents (Opt-in)** | `agent_start`, `agent_status`, `agent_result`, `agent_cancel`, `runs_list`, `events_wait` | **Disabled by default** for long-connection stability; opt-in via `-enable-agent-tools` or `CODEBRIDGE_ENABLE_AGENT_TOOLS=1` |
+
+---
+
+## Universal MCP & Multi-PC Hub (Muse / Gemini / Claude / Cursor / Antigravity)
+
+CodeBridge V2 supports **both Embedded ("自带") and Split ("拆分") Universal MCP Hub modes** using a single Go core (`internal/mcphub`), serving **Streamable HTTP (`/mcp`)**, **Legacy SSE (`/sse`)**, **Bearer Token + OAuth 2.1 / RFC 9728**, and Gemini/Muse-compatible schemas (`-schema-profile universal`):
+
+- **Local Stdio (Zero Ports):** `codebridged mcp-stdio` — ready-to-paste JSON in macOS/Windows Desktop Apps.
+- **Embedded HTTP MCP (Built into `codebridged`):** Enable in **Connections & Tunnel → Embedded HTTP MCP Server** (disabled by default) to expose an authenticated local `/mcp` + `/sse` endpoint, or enable **Accept Peer PCs** to manage additional PCs from one machine.
+- **Split Multi-PC Hub (`codebridge-hub` / `codebridged hub`):** Run `make build-hub` (or Docker [deploy/Dockerfile.hub](deploy/Dockerfile.hub) + Caddy [deploy/Caddyfile.hub](deploy/Caddyfile.hub)), enroll macOS and Windows PCs with one-time codes (`codebridge-hub enroll create`), and control them from any MCP client via `host_list` + `host` routing or `/hosts/{host_id}/mcp`.
+- **Per-Principal Authorization & Audit:** Files, Shell, and Desktop grants are isolated per endpoint (`tunnel:*`, `hub:*`, `hub:embedded:*`, `local_mcp`) in both macOS and Windows desktop UIs, with per-endpoint Activity filtering.
+
+Full setup instructions and client JSON examples: **[docs/universal-mcp.md](docs/universal-mcp.md)**.
 
 ---
 

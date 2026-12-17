@@ -37,17 +37,21 @@ public struct NativeComputerTrustClient {
     public var socketPath: String
     public init(socketPath: String = HostIPCPaths.socketPath) { self.socketPath = socketPath }
 
-    public func status(callerClass: String = "remote_ai") throws -> NativeComputerTrustStatus {
-        try command("native_computer_trust_status", args: ["caller_class": .string(callerClass)])
+    public func status(callerClass: String = "remote_ai", principalID: String? = nil) throws -> NativeComputerTrustStatus {
+        var args: [String: JSONValue] = ["caller_class": .string(callerClass)]
+        if let principalID, !principalID.isEmpty { args["principal_id"] = .string(principalID) }
+        return try command("native_computer_trust_status", args: args)
     }
 
-    public func grant(input: Bool, displays: [String] = ["*"], appSelectors: [String] = ["*"], callerClass: String = "remote_ai") throws -> NativeComputerGrantRecord {
-        try command("native_computer_trust_grant", args: [
+    public func grant(input: Bool, displays: [String] = ["*"], appSelectors: [String] = ["*"], callerClass: String = "remote_ai", principalID: String? = nil) throws -> NativeComputerGrantRecord {
+        var args: [String: JSONValue] = [
             "caller_class": .string(callerClass), "can_input": .bool(input),
             "displays": .array(displays.map(JSONValue.string)),
             "app_selectors": .array(appSelectors.map(JSONValue.string)),
             "confirm_desktop_access": .bool(true), "confirm_input_control": .bool(input),
-        ])
+        ]
+        if let principalID, !principalID.isEmpty { args["principal_id"] = .string(principalID) }
+        return try command("native_computer_trust_grant", args: args)
     }
 
     public func revoke(grantID: String) throws -> NativeComputerGrantRecord {

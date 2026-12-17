@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"unicode/utf8"
 )
@@ -212,8 +211,4 @@ func (d *Daemon) configuredPrincipals() []PrincipalInfo {
 		})
 	}
 	return out
-}
-
-func localUserLabel() string {
-	return fmt.Sprintf("Local MCP clients for user %d", os.Getuid())
 }
