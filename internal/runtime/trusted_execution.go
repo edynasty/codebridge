@@ -45,11 +45,11 @@ type TrustedExecutionPolicy struct {
 	BrowserProfileIDs      []string      `json:"browser_profile_ids"`
 	ComputerObserve        bool          `json:"computer_observe"`
 	ComputerInput          bool          `json:"computer_input"`
-	ExpiresAt              time.Time     `json:"expires_at,omitempty"`
+	ExpiresAt              time.Time     `json:"expires_at,omitzero"`
 	Revision               int64         `json:"revision"`
 	CreatedAt              time.Time     `json:"created_at"`
 	UpdatedAt              time.Time     `json:"updated_at"`
-	RevokedAt              time.Time     `json:"revoked_at,omitempty"`
+	RevokedAt              time.Time     `json:"revoked_at,omitzero"`
 	RevokeReason           string        `json:"revoke_reason,omitempty"`
 }
 

@@ -304,7 +304,7 @@ public final class HostIPCSession {
         if let error = response.error {
             throw HostIPCError.rpc(
                 code: error.code,
-                name: HostIPCErrorCode.name(for: error.code),
+                name: error.effectiveErrorName,
                 message: error.message
             )
         }
@@ -352,7 +352,7 @@ public final class HostIPCSession {
                 if let error = response.error {
                     throw HostIPCError.rpc(
                         code: error.code,
-                        name: HostIPCErrorCode.name(for: error.code),
+                        name: error.effectiveErrorName,
                         message: error.message
                     )
                 }

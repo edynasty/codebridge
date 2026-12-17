@@ -34,7 +34,7 @@ type NativeFileGrant struct {
 	Actions        []string    `json:"actions"`
 	Broad          bool        `json:"broad"`
 	CreatedAt      time.Time   `json:"created_at"`
-	RevokedAt      time.Time   `json:"revoked_at,omitempty"`
+	RevokedAt      time.Time   `json:"revoked_at,omitzero"`
 	RevokeReason   string      `json:"revoke_reason,omitempty"`
 }
 

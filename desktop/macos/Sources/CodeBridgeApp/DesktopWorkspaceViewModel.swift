@@ -434,7 +434,11 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     }
 
     var liveComputerGrant: NativeComputerGrantRecord? {
-        computerStatus?.liveGrant
+        guard let status = computerStatus else { return nil }
+        let targetClass = selectedCallerClass
+        return status.grants.first {
+            $0.live && $0.caller_class == targetClass && (status.principal_id == nil || $0.principal_id == status.principal_id)
+        }
     }
 
     var selectedProject: ProjectRecord? {

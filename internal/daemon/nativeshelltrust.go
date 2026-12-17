@@ -36,7 +36,7 @@ type NativeShellGrant struct {
 	Roots          []string    `json:"roots,omitempty"`
 	AllowNetwork   bool        `json:"allow_network"`
 	CreatedAt      time.Time   `json:"created_at"`
-	RevokedAt      time.Time   `json:"revoked_at,omitempty"`
+	RevokedAt      time.Time   `json:"revoked_at,omitzero"`
 	RevokeReason   string      `json:"revoke_reason,omitempty"`
 }
 

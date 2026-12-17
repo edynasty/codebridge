@@ -607,6 +607,25 @@ struct DesktopPermissionsPane: View {
             }
         } content: {
             VStack(alignment: .leading, spacing: 12) {
+                if let grant = viewModel.liveComputerGrant {
+                    HStack(spacing: 12) {
+                        Text(L10n.text("desktop.perm.grant_id", fallback: "Grant ID"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                        CBCopyableChip(value: grant.grant_id)
+                        Spacer()
+                        if !grant.app_selectors.isEmpty && grant.app_selectors != ["*"] {
+                            Text(grant.app_selectors.joined(separator: ", "))
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                    }
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(CBColor.surfaceRecessed))
+                }
+
                 if !viewModel.computerSessionSnapshots.isEmpty {
                     VStack(spacing: 6) {
                         ForEach(viewModel.computerSessionSnapshots, id: \.id) { entry in

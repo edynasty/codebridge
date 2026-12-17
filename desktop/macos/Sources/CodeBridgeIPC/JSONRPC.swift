@@ -13,6 +13,18 @@ public struct JSONRPCError: Codable, Equatable, Sendable, Error, CustomStringCon
     }
 
     public var description: String { "JSON-RPC error \(code): \(message)" }
+
+    /// Machine-readable reason carried in `data.reason` by `codebridged` Host IPC errors.
+    public var reason: String? {
+        guard let value = data?["reason"]?.stringValue, !value.isEmpty else { return nil }
+        return value
+    }
+
+    /// Prefers the specific daemon `data.reason` (for example `native_computer_live_grant_exists`)
+    /// over the generic JSON-RPC code name (`invalid_params`).
+    public var effectiveErrorName: String {
+        reason ?? HostIPCErrorCode.name(for: code)
+    }
 }
 
 /// Error codes on the CodeBridge Host IPC wire (frozen with `codebridged` 2026-10-02).

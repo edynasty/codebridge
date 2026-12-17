@@ -12,6 +12,23 @@ public struct NativeComputerGrantRecord: Codable, Equatable, Sendable {
     public var created_at: String
     public var revoked_at: String?
     public var revoke_reason: String?
+
+    private static let zeroTime = "0001-01-01T00:00:00Z"
+
+    public var live: Bool {
+        revoked_at == nil || revoked_at == Self.zeroTime || revoked_at?.isEmpty == true
+    }
+
+    public func validate() throws {
+        guard grant_id.hasPrefix("ncg_"),
+              principal_id.utf8.count <= 512,
+              can_observe,
+              !displays.isEmpty,
+              !app_selectors.isEmpty,
+              revoked_at.map({ $0.isEmpty || $0 == Self.zeroTime || ApprovalDisplay.date($0) != nil }) ?? true else {
+            throw ApprovalManagementError.invalid("Invalid desktop-access status")
+        }
+    }
 }
 
 public struct NativeComputerTrustStatus: Codable, Equatable, Sendable {
@@ -21,15 +38,14 @@ public struct NativeComputerTrustStatus: Codable, Equatable, Sendable {
     public var grants: [NativeComputerGrantRecord]
 
     public var liveGrant: NativeComputerGrantRecord? {
-        grants.first { $0.revoked_at == nil }
+        grants.first { $0.live }
     }
 
     public func validate() throws {
-        guard generation < UInt64.max,
-              grants.count <= 200,
-              grants.allSatisfy({ $0.grant_id.hasPrefix("ncg_") && $0.principal_id.utf8.count <= 512 && $0.can_observe && !$0.displays.isEmpty && !$0.app_selectors.isEmpty }) else {
+        guard generation < UInt64.max, grants.count <= 200 else {
             throw ApprovalManagementError.invalid("Invalid desktop-access status")
         }
+        try grants.forEach { try $0.validate() }
     }
 }
 

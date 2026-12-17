@@ -30,7 +30,7 @@ type NativeComputerGrant struct {
 	Displays       []string    `json:"displays"`
 	AppSelectors   []string    `json:"app_selectors"`
 	CreatedAt      time.Time   `json:"created_at"`
-	RevokedAt      time.Time   `json:"revoked_at,omitempty"`
+	RevokedAt      time.Time   `json:"revoked_at,omitzero"`
 	RevokeReason   string      `json:"revoke_reason,omitempty"`
 }
 

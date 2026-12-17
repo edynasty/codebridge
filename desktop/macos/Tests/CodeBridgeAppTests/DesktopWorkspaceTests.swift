@@ -276,9 +276,29 @@ final class DesktopWorkspaceTests: XCTestCase {
                 let json = #"{"principal_id":"\#(pid)","scope":"macos_user_identity","grants":[]}"#
                 return try JSONDecoder().decode(NativeShellTrustStatus.self, from: Data(json.utf8))
             },
-            loadComputerStatusForPrincipal: { _, principalID in
+            loadComputerStatusForPrincipal: { callerClass, principalID in
                 let pid = principalID ?? "unknown"
-                let json = #"{"principal_id":"\#(pid)","generation":1,"grants":[]}"#
+                let json = """
+                {
+                  "principal_id": "\(pid)",
+                  "principal_label": "\(pid)",
+                  "generation": 1,
+                  "grants": [
+                    {
+                      "grant_id": "ncg_test1234",
+                      "caller_class": "\(callerClass)",
+                      "principal_id": "\(pid)",
+                      "principal_label": "\(pid)",
+                      "can_observe": true,
+                      "can_input": true,
+                      "displays": ["*"],
+                      "app_selectors": ["*"],
+                      "created_at": "2026-12-17T00:00:00Z",
+                      "revoked_at": "0001-01-01T00:00:00Z"
+                    }
+                  ]
+                }
+                """
                 return try JSONDecoder().decode(NativeComputerTrustStatus.self, from: Data(json.utf8))
             }
         )
@@ -291,6 +311,9 @@ final class DesktopWorkspaceTests: XCTestCase {
         XCTAssertEqual(vm.selectedPrincipalID, "hub:prod_1")
         XCTAssertEqual(vm.liveFilesGrant?.principal_id, "hub:prod_1")
         XCTAssertEqual(vm.liveFilesGrant?.caller_class, "remote_ai")
+        XCTAssertEqual(vm.liveComputerGrant?.grant_id, "ncg_test1234")
+        XCTAssertEqual(vm.liveComputerGrant?.principal_id, "hub:prod_1")
+        XCTAssertEqual(vm.liveComputerGrant?.caller_class, "remote_ai")
 
         let exp2 = expectation(description: "switched to local_mcp")
         vm.selectPrincipal("local:local_mcp")
@@ -301,6 +324,9 @@ final class DesktopWorkspaceTests: XCTestCase {
         XCTAssertEqual(vm.selectedCallerClass, "local_mcp")
         XCTAssertEqual(vm.liveFilesGrant?.principal_id, "local:local_mcp")
         XCTAssertEqual(vm.liveFilesGrant?.caller_class, "local_mcp")
+        XCTAssertEqual(vm.liveComputerGrant?.grant_id, "ncg_test1234")
+        XCTAssertEqual(vm.liveComputerGrant?.principal_id, "local:local_mcp")
+        XCTAssertEqual(vm.liveComputerGrant?.caller_class, "local_mcp")
 
         let recorded = queryBox.snapshot()
         XCTAssertTrue(recorded.contains(where: { $0.0 == "remote_ai" && $0.1 == "hub:prod_1" }))

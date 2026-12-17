@@ -729,6 +729,26 @@ func TestNativeComputerTrustStatusIsPrincipalScoped(t *testing.T) {
 	if status.PrincipalID != wantPrincipal || status.Grants[0].PrincipalID != wantPrincipal {
 		t.Fatalf("principal mismatch: %q vs %q", status.PrincipalID, wantPrincipal)
 	}
+
+	raw, err := json.Marshal(status)
+	if err != nil {
+		t.Fatalf("marshal status: %v", err)
+	}
+	if strings.Contains(string(raw), "0001-01-01") || strings.Contains(string(raw), `"revoked_at"`) {
+		t.Fatalf("live native computer grant must omit zero revoked_at on wire, got: %s", string(raw))
+	}
+
+	revoked, err := d.revokeNativeComputerTrust(context.Background(), grant.ID)
+	if err != nil {
+		t.Fatalf("revoke: %v", err)
+	}
+	revokedRaw, err := json.Marshal(revoked)
+	if err != nil {
+		t.Fatalf("marshal revoked: %v", err)
+	}
+	if !strings.Contains(string(revokedRaw), `"revoked_at"`) || strings.Contains(string(revokedRaw), "0001-01-01") {
+		t.Fatalf("revoked native computer grant must serialize non-zero revoked_at, got: %s", string(revokedRaw))
+	}
 }
 
 func TestNativeComputerTrustScopeDenialIsNotApprovalRequired(t *testing.T) {

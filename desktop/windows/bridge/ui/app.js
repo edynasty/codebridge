@@ -270,9 +270,10 @@
         : (embRunning ? `HTTP MCP: running` : `Tunnel: ${tunnelState}`);
       $("set-autostart").checked = Boolean(ov.autostart);
 
+      const isLiveGrant = (g) => !g.revoked_at || g.revoked_at === "0001-01-01T00:00:00Z";
       const projects = Array.isArray(ov.projects) ? ov.projects : (ov.projects?.projects || []);
-      const filesGrants = (ov.files_trust?.grants || []).filter((g) => !g.revoked_at);
-      const shellGrants = (ov.shell_trust?.grants || []).filter((g) => !g.revoked_at);
+      const filesGrants = (ov.files_trust?.grants || []).filter(isLiveGrant);
+      const shellGrants = (ov.shell_trust?.grants || []).filter(isLiveGrant);
       const stats = ov.activity_summary?.stats || {};
       const subs = (ov.subscriptions?.subscriptions || []).filter((s) => !s.expired);
 
@@ -582,8 +583,9 @@
         state.selectedPrincipalKey = selEl.value;
       }
 
+      const isLiveGrant = (g) => !g.revoked_at || g.revoked_at === "0001-01-01T00:00:00Z";
       const activeSel = selectedPrincipalParts();
-      const liveFiles = (data.files?.grants || []).filter((g) => !g.revoked_at);
+      const liveFiles = (data.files?.grants || []).filter(isLiveGrant);
       $("perm-files-pill").textContent = liveFiles.length ? (state.lang === "zh" ? "已授权" : "Active") : (state.lang === "zh" ? "未授权" : "Not Granted");
       $("perm-files-pill").className = "pill " + (liveFiles.length ? "ok" : "warn");
       $("perm-files-body").innerHTML = liveFiles.length
@@ -602,7 +604,7 @@
         });
       });
 
-      const liveShell = (data.shell?.grants || []).filter((g) => !g.revoked_at);
+      const liveShell = (data.shell?.grants || []).filter(isLiveGrant);
       $("perm-shell-pill").textContent = liveShell.length ? (state.lang === "zh" ? "已授权" : "Active") : (state.lang === "zh" ? "未授权" : "Not Granted");
       $("perm-shell-pill").className = "pill " + (liveShell.length ? "ok" : "warn");
       $("perm-shell-body").innerHTML = liveShell.length
