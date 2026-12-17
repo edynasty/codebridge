@@ -1069,7 +1069,10 @@ struct DesktopConnectionsPane: View {
         // Card 3: Cloudflare Tunnel (Public HTTPS)
         cloudflareTunnelCard
 
-        // Card 4: Client Setup & Bearer Token
+        // Card 4: Built-in OAuth 2.1 Authorization Server (Gemini / ChatGPT Web)
+        oauthAuthorizationCard
+
+        // Card 5: Client Setup & Bearer Token
         CBCard(
             title: L10n.text("desktop.connections.client_setup_title", fallback: "Bearer Token & Client Config"),
             icon: "key.horizontal",
@@ -1971,6 +1974,283 @@ struct DesktopConnectionsPane: View {
                         }
                         .buttonStyle(.borderedProminent)
                         .disabled(viewModel.cfTunnelApplying)
+                    }
+                }
+            }
+        }
+    }
+
+    private var oauthAuthorizationCard: some View {
+        let status = viewModel.embeddedHubStatus
+        let oauthActive = status?.oauth_enabled == true
+        let hasPassword = status?.oauth_has_password == true
+        let issuer = viewModel.effectiveOAuthIssuerURL
+        let clients = status?.oauth_clients ?? []
+
+        return CBCard(
+            title: L10n.text("desktop.oauth.heading", fallback: "OAuth 2.1 Authorization (Gemini / ChatGPT Web)"),
+            subtitle: L10n.text(
+                "desktop.oauth.subtitle",
+                fallback: "Built-in OAuth 2.1 server (PKCE S256 + RFC 7591 DCR + Static Client ID & Secret) for web AI connectors like Google Gemini and ChatGPT."
+            ),
+            icon: "person.badge.key.fill",
+            iconTint: CBColor.info
+        ) {
+            HStack(spacing: 8) {
+                if let discoveryURL = viewModel.oauthDiscoveryURL, oauthActive {
+                    Button {
+                        viewModel.openURLInBrowser(discoveryURL)
+                    } label: {
+                        Label(
+                            L10n.text("desktop.oauth.open_metadata", fallback: "Metadata"),
+                            systemImage: "arrow.up.forward.square"
+                        )
+                        .font(.system(size: 11))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help(discoveryURL.absoluteString)
+                }
+                CBStatusBadge(
+                    text: oauthActive
+                        ? L10n.text("desktop.perm.enabled", fallback: "Enabled")
+                        : L10n.text("desktop.perm.off", fallback: "Off"),
+                    tint: oauthActive ? CBColor.positive : CBColor.neutral
+                )
+            }
+        } content: {
+            VStack(alignment: .leading, spacing: 12) {
+                if let fb = viewModel.oauthFeedback {
+                    InlineStatusBanner(text: fb, isError: viewModel.oauthFeedbackIsError) {
+                        viewModel.oauthFeedback = nil
+                    }
+                }
+
+                if oauthActive {
+                    if let issuer {
+                        HStack(spacing: 8) {
+                            CBCopyableChip(
+                                L10n.text("desktop.oauth.issuer_chip", fallback: "Issuer"),
+                                value: issuer,
+                                maxWidth: 340
+                            )
+                            CBCopyableChip(
+                                L10n.text("desktop.hub.embedded.mcp_endpoint", fallback: "MCP"),
+                                value: "\(issuer)/mcp",
+                                maxWidth: 340
+                            )
+                            Spacer(minLength: 0)
+                        }
+                    } else {
+                        CBBanner(
+                            message: L10n.text(
+                                "desktop.oauth.need_https_banner",
+                                fallback: "OAuth 2.1 needs a public HTTPS URL. Start Cloudflare Tunnel above or fill in Public URL (https://...) in Server Configuration."
+                            ),
+                            tint: CBColor.warning,
+                            icon: "exclamationmark.triangle.fill"
+                        )
+                    }
+                }
+
+                VStack(spacing: 0) {
+                    CBFormRow(
+                        L10n.text("desktop.oauth.enable", fallback: "Enable OAuth 2.1 (compatible with Bearer tokens)"),
+                        showDivider: viewModel.embeddedOAuthEnabledInput
+                    ) {
+                        Toggle("", isOn: Binding(
+                            get: { viewModel.embeddedOAuthEnabledInput },
+                            set: {
+                                viewModel.embeddedOAuthEnabledInput = $0
+                                viewModel.embeddedFormDirty = true
+                            }
+                        ))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                    }
+
+                    if viewModel.embeddedOAuthEnabledInput {
+                        CBFormRow(
+                            L10n.text("desktop.oauth.username", fallback: "Login Username"),
+                            subtitle: L10n.text("desktop.oauth.username_hint", fallback: "Entered on the browser authorization page when connecting Gemini or ChatGPT.")
+                        ) {
+                            TextField(
+                                text: Binding(
+                                    get: { viewModel.embeddedOAuthUsernameInput },
+                                    set: {
+                                        viewModel.embeddedOAuthUsernameInput = $0
+                                        viewModel.embeddedFormDirty = true
+                                    }
+                                ),
+                                prompt: Text(verbatim: "admin")
+                            ) { EmptyView() }
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12, design: .monospaced))
+                            .frame(width: 240)
+                        }
+
+                        CBFormRow(
+                            L10n.text("desktop.oauth.password", fallback: "Login Password"),
+                            subtitle: hasPassword
+                                ? L10n.text("desktop.oauth.password_saved_hint", fallback: "Password bcrypt hash is saved in local 0600 file. Leave blank to keep it, or enter a new password to change.")
+                                : L10n.text("desktop.oauth.password_empty_hint", fallback: "Only the bcrypt hash is persisted locally (0600); never stored in plaintext."),
+                            showDivider: false
+                        ) {
+                            SecureField(
+                                text: $viewModel.embeddedOAuthPasswordInput,
+                                prompt: Text(
+                                    hasPassword
+                                        ? L10n.text("desktop.oauth.password_placeholder_saved", fallback: "Saved (type to change)")
+                                        : L10n.text("desktop.oauth.password_placeholder", fallback: "At least 4 characters")
+                                )
+                            ) { EmptyView() }
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12, design: .monospaced))
+                            .frame(width: 240)
+                        }
+                    }
+
+                    Divider().opacity(0.6).padding(.vertical, 8)
+
+                    HStack {
+                        Spacer()
+                        Button {
+                            viewModel.applyEmbeddedHubConfiguration(fromOAuthCard: true)
+                        } label: {
+                            if viewModel.embeddedHubApplying {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Text(L10n.text("desktop.oauth.save_settings", fallback: "Save OAuth Settings"))
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(viewModel.embeddedHubApplying)
+                    }
+                }
+
+                if oauthActive {
+                    Divider().opacity(0.6)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(L10n.text("desktop.oauth.clients_heading", fallback: "OAuth Clients (Client ID & Secret)"))
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Text(L10n.text(
+                            "desktop.oauth.clients_hint",
+                            fallback: "Dynamic Client Registration (DCR) works automatically if you leave Client ID / Secret blank. To use static credentials (e.g. Gemini Web), copy its Redirect URI, paste below, and generate a Client ID & Secret."
+                        ))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+
+                        HStack(spacing: 8) {
+                            TextField(
+                                text: $viewModel.oauthClientNameInput,
+                                prompt: Text(verbatim: "Gemini Web")
+                            ) { EmptyView() }
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12))
+                            .frame(width: 130)
+
+                            TextField(
+                                text: $viewModel.oauthRedirectURIInput,
+                                prompt: Text(L10n.text("desktop.oauth.redirect_placeholder", fallback: "Paste Redirect URI from Gemini (https://…)"))
+                            ) { EmptyView() }
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12, design: .monospaced))
+
+                            Button {
+                                viewModel.createOAuthStaticClient()
+                            } label: {
+                                if viewModel.oauthBusy {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Text(L10n.text("desktop.oauth.generate_client", fallback: "Generate Client"))
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(viewModel.oauthBusy)
+                        }
+
+                        if let cid = viewModel.latestOAuthClientID, let secret = viewModel.latestOAuthClientSecret {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "key.fill")
+                                        .foregroundStyle(CBColor.warning)
+                                    Text(L10n.text("desktop.oauth.one_time_credentials", fallback: "Client Credentials (Secret Shown Once)"))
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                }
+                                HStack(spacing: 8) {
+                                    CBCopyableChip(
+                                        L10n.text("desktop.oauth.client_id", fallback: "Client ID"),
+                                        value: cid,
+                                        maxWidth: 260
+                                    )
+                                    CBCopyableChip(
+                                        L10n.text("desktop.oauth.client_secret", fallback: "Client Secret"),
+                                        value: secret,
+                                        maxWidth: 300
+                                    )
+                                    Spacer(minLength: 0)
+                                }
+                            }
+                            .padding(10)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(CBColor.warning.opacity(0.09))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(CBColor.warning.opacity(0.28), lineWidth: 0.75)
+                            )
+                        }
+
+                        if !clients.isEmpty {
+                            VStack(spacing: 6) {
+                                ForEach(clients) { client in
+                                    HStack(spacing: 10) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            HStack(spacing: 6) {
+                                                Text(client.name)
+                                                    .font(.system(size: 12, weight: .semibold))
+                                                    .lineLimit(1)
+                                                CBStatusBadge(
+                                                    text: client.kind == "static"
+                                                        ? L10n.text("desktop.oauth.kind_static", fallback: "Static")
+                                                        : "DCR",
+                                                    tint: client.kind == "static" ? CBColor.info : CBColor.purple,
+                                                    showDot: false,
+                                                    compact: true
+                                                )
+                                                CBCopyableChip(value: client.client_id, maxWidth: 200)
+                                            }
+                                            if let firstURI = client.redirect_uris.first {
+                                                Text(firstURI)
+                                                    .font(.system(size: 10.5, design: .monospaced))
+                                                    .foregroundStyle(.secondary)
+                                                    .lineLimit(1)
+                                                    .truncationMode(.middle)
+                                            }
+                                        }
+                                        Spacer(minLength: 6)
+                                        Button(L10n.text("desktop.oauth.revoke", fallback: "Revoke"), role: .destructive) {
+                                            viewModel.deleteOAuthClient(client.client_id)
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.small)
+                                        .disabled(viewModel.oauthBusy)
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 8)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(CBColor.surfaceRecessed)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

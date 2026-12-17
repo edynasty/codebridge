@@ -51,7 +51,9 @@
         "behind_reverse_proxy": { "type": "boolean" },
         "insecure_lan": { "type": "boolean" },
         "allow_computer": { "type": "boolean" },
-        "schema_profile": { "type": "string", "enum": ["universal", "raw"] }
+        "schema_profile": { "type": "string", "enum": ["universal", "raw"] },
+        "oauth_username": { "type": "string" },
+        "oauth_password": { "type": "string" }
       }
     },
     "embeddedStatusResult": {
@@ -76,8 +78,62 @@
         "has_local_token": { "type": "boolean" },
         "local_token_id": { "type": "string" },
         "active_token_count": { "type": "integer" },
+        "oauth_enabled": { "type": "boolean" },
+        "oauth_issuer": { "type": "string" },
+        "oauth_username": { "type": "string" },
+        "oauth_has_password": { "type": "boolean" },
+        "oauth_clients": { "type": "array", "items": { "$ref": "#/$defs/oauthPublicClient" } },
         "source": { "type": "string" },
         "last_error": { "type": "string" }
+      }
+    },
+    "oauthPublicClient": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["client_id", "name", "kind", "redirect_uris", "has_secret", "created_at"],
+      "properties": {
+        "client_id": { "type": "string" },
+        "name": { "type": "string" },
+        "kind": { "type": "string", "enum": ["static", "dcr"] },
+        "redirect_uris": { "type": "array", "items": { "type": "string" } },
+        "has_secret": { "type": "boolean" },
+        "created_at": { "type": "string" }
+      }
+    },
+    "oauthClientCreateParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["redirect_uris"],
+      "properties": {
+        "name": { "type": "string" },
+        "redirect_uris": { "type": "array", "items": { "type": "string" }, "minItems": 1 }
+      }
+    },
+    "oauthClientCreateResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["client", "client_secret", "embedded_status"],
+      "properties": {
+        "client": { "$ref": "#/$defs/oauthPublicClient" },
+        "client_secret": { "type": "string" },
+        "embedded_status": { "$ref": "#/$defs/embeddedStatusResult" }
+      }
+    },
+    "oauthClientDeleteParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["client_id"],
+      "properties": {
+        "client_id": { "type": "string", "minLength": 1 }
+      }
+    },
+    "oauthClientDeleteResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["deleted", "embedded_status"],
+      "properties": {
+        "deleted": { "type": "boolean" },
+        "embedded_status": { "$ref": "#/$defs/embeddedStatusResult" }
       }
     },
     "tokenRotateParams": {

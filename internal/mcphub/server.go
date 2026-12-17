@@ -37,6 +37,7 @@ type ServerConfig struct {
 	Version             string
 	HubID               string
 	PublicURL           string
+	DynamicPublicURL    func() string
 	AllowedHosts        []string
 	AllowedOrigins      []string
 	Authenticator       *Authenticator
@@ -238,7 +239,10 @@ func (s *Server) buildHandler() http.Handler {
 
 	// Embedded OAuth 2.1 Authorization Server endpoints (when enabled).
 	if s.cfg.EmbeddedAS != nil {
-		mux.HandleFunc("/.well-known/oauth-authorization-server", s.cfg.EmbeddedAS.Metadata())
+		asMeta := s.cfg.EmbeddedAS.Metadata()
+		mux.HandleFunc("/.well-known/oauth-authorization-server", asMeta)
+		mux.HandleFunc("/.well-known/oauth-authorization-server/", asMeta)
+		mux.HandleFunc("/.well-known/openid-configuration", asMeta)
 		mux.HandleFunc("/authorize", s.cfg.EmbeddedAS.Authorize())
 		mux.HandleFunc("/token", s.cfg.EmbeddedAS.Token())
 		mux.HandleFunc("/register", s.cfg.EmbeddedAS.Register())
@@ -250,7 +254,26 @@ func (s *Server) buildHandler() http.Handler {
 	if s.cfg.PublicURL != "" {
 		allowedHosts = append(allowedHosts, s.cfg.PublicURL)
 	}
-	guard := HostAndOriginGuard(allowedHosts, s.cfg.AllowedOrigins)
+	var dynamicHosts func() []string
+	if s.cfg.DynamicPublicURL != nil || s.cfg.EmbeddedAS != nil {
+		dynFn := s.cfg.DynamicPublicURL
+		embeddedAS := s.cfg.EmbeddedAS
+		dynamicHosts = func() []string {
+			var out []string
+			if dynFn != nil {
+				if u := strings.TrimSpace(dynFn()); u != "" {
+					out = append(out, u)
+				}
+			}
+			if embeddedAS != nil {
+				if iss := strings.TrimSpace(embeddedAS.Issuer()); iss != "" {
+					out = append(out, iss)
+				}
+			}
+			return out
+		}
+	}
+	guard := HostAndOriginGuardWithDynamic(allowedHosts, s.cfg.AllowedOrigins, dynamicHosts)
 
 	mux.Handle("/mcp", guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.handleStreamable(w, r, "", "/mcp")

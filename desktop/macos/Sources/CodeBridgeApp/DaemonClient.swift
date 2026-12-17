@@ -249,6 +249,18 @@ enum DaemonClient {
         var ok: Bool { error == nil }
     }
 
+    struct HubOAuthClientCreateOutcome {
+        var result: HubOAuthClientCreateResult?
+        var error: String?
+        var ok: Bool { error == nil }
+    }
+
+    struct HubOAuthClientDeleteOutcome {
+        var result: HubOAuthClientDeleteResult?
+        var error: String?
+        var ok: Bool { error == nil }
+    }
+
     static func hubStatus() -> HubLinkOutcome {
         let client = hubClient()
         defer { client.close() }
@@ -334,6 +346,28 @@ enum DaemonClient {
             return CloudflareTunnelOutcome(status: try client.hubCloudflareConfigure(params), error: nil)
         } catch {
             return CloudflareTunnelOutcome(status: nil, error: describe(error))
+        }
+    }
+
+    static func hubOAuthClientCreate(_ params: HubOAuthClientCreateParams) -> HubOAuthClientCreateOutcome {
+        let client = hubClient()
+        defer { client.close() }
+        do {
+            _ = try client.connect()
+            return HubOAuthClientCreateOutcome(result: try client.hubOAuthClientCreate(params), error: nil)
+        } catch {
+            return HubOAuthClientCreateOutcome(result: nil, error: describe(error))
+        }
+    }
+
+    static func hubOAuthClientDelete(clientID: String) -> HubOAuthClientDeleteOutcome {
+        let client = hubClient()
+        defer { client.close() }
+        do {
+            _ = try client.connect()
+            return HubOAuthClientDeleteOutcome(result: try client.hubOAuthClientDelete(HubOAuthClientDeleteParams(clientID: clientID)), error: nil)
+        } catch {
+            return HubOAuthClientDeleteOutcome(result: nil, error: describe(error))
         }
     }
 

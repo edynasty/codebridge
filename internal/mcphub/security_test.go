@@ -76,3 +76,53 @@ func TestHostAndOriginGuardBlocksDNSRebindingAndCrossOriginCSRF(t *testing.T) {
 		})
 	}
 }
+
+func TestHostAndOriginGuardWithDynamicCloudflareHost(t *testing.T) {
+	okHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	liveURL := ""
+	guarded := HostAndOriginGuardWithDynamic(nil, nil, func() []string {
+		if liveURL == "" {
+			return nil
+		}
+		return []string{liveURL}
+	})(okHandler)
+
+	// Before tunnel starts, quick tunnel host is blocked.
+	req := httptest.NewRequest(http.MethodPost, "http://alpha-beta.trycloudflare.com/mcp", nil)
+	req.Host = "alpha-beta.trycloudflare.com"
+	rec := httptest.NewRecorder()
+	guarded.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("before tunnel start status = %d, want 403", rec.Code)
+	}
+
+	// Once Cloudflare Quick Tunnel publishes URL, host and same-origin HTTPS pass immediately.
+	liveURL = "https://alpha-beta.trycloudflare.com"
+	req2 := httptest.NewRequest(http.MethodPost, "http://alpha-beta.trycloudflare.com/mcp", nil)
+	req2.Host = "alpha-beta.trycloudflare.com"
+	req2.Header.Set("Origin", "https://alpha-beta.trycloudflare.com")
+	rec2 := httptest.NewRecorder()
+	guarded.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("with active tunnel host status = %d, want 200", rec2.Code)
+	}
+
+	// Untrusted host still rejected.
+	reqEvil := httptest.NewRequest(http.MethodPost, "http://other.trycloudflare.com/mcp", nil)
+	reqEvil.Host = "other.trycloudflare.com"
+	recEvil := httptest.NewRecorder()
+	guarded.ServeHTTP(recEvil, reqEvil)
+	if recEvil.Code != http.StatusForbidden {
+		t.Fatalf("other host status = %d, want 403", recEvil.Code)
+	}
+
+	// Stopping tunnel revokes host immediately.
+	liveURL = ""
+	rec3 := httptest.NewRecorder()
+	guarded.ServeHTTP(rec3, req)
+	if rec3.Code != http.StatusForbidden {
+		t.Fatalf("after tunnel stop status = %d, want 403", rec3.Code)
+	}
+}

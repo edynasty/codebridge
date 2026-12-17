@@ -13,6 +13,8 @@ final class HubWireTests: XCTestCase {
         XCTAssertEqual(HostIPCMethod.hubTokenRotate, "hub.token_rotate")
         XCTAssertEqual(HostIPCMethod.hubCloudflareStatus, "hub.cloudflare_status")
         XCTAssertEqual(HostIPCMethod.hubCloudflareConfigure, "hub.cloudflare_configure")
+        XCTAssertEqual(HostIPCMethod.hubOAuthClientCreate, "hub.oauth_client_create")
+        XCTAssertEqual(HostIPCMethod.hubOAuthClientDelete, "hub.oauth_client_delete")
     }
 
     func testHubWireCodableRoundTrips() throws {
@@ -70,6 +72,20 @@ final class HubWireTests: XCTestCase {
           "has_local_token": true,
           "local_token_id": "tok_1",
           "active_token_count": 1,
+          "oauth_enabled": true,
+          "oauth_issuer": "https://quick-demo-123.trycloudflare.com",
+          "oauth_username": "admin",
+          "oauth_has_password": true,
+          "oauth_clients": [
+            {
+              "client_id": "cb-client-gemini01",
+              "name": "Gemini Web",
+              "kind": "static",
+              "redirect_uris": ["https://gemini.google.com/oauth/callback"],
+              "has_secret": true,
+              "created_at": "2026-12-17T03:00:00Z"
+            }
+          ],
           "source": "override"
         }
         """.utf8)
@@ -84,8 +100,16 @@ final class HubWireTests: XCTestCase {
         XCTAssertEqual(emb.connected_clients[0].transport, "streamable_http")
         XCTAssertEqual(emb.connected_clients[0].token_label, "embedded-local")
         XCTAssertEqual(emb.connected_clients[0].request_count, 7)
+        XCTAssertTrue(emb.oauth_enabled)
+        XCTAssertEqual(emb.oauth_issuer, "https://quick-demo-123.trycloudflare.com")
+        XCTAssertEqual(emb.oauth_username, "admin")
+        XCTAssertTrue(emb.oauth_has_password)
+        XCTAssertEqual(emb.oauth_clients.count, 1)
+        XCTAssertEqual(emb.oauth_clients[0].client_id, "cb-client-gemini01")
+        XCTAssertEqual(emb.oauth_clients[0].kind, "static")
+        XCTAssertTrue(emb.oauth_clients[0].has_secret)
 
-        // Backwards compatibility when older daemon omits connected_clients.
+        // Backwards compatibility when older daemon omits connected_clients and OAuth fields.
         let legacyEmbJSON = Data("""
         {
           "enabled": true,
@@ -95,6 +119,56 @@ final class HubWireTests: XCTestCase {
         """.utf8)
         let legacyEmb = try JSONDecoder().decode(EmbeddedHubStatusResult.self, from: legacyEmbJSON)
         XCTAssertTrue(legacyEmb.connected_clients.isEmpty)
+        XCTAssertFalse(legacyEmb.oauth_enabled)
+        XCTAssertFalse(legacyEmb.oauth_has_password)
+        XCTAssertTrue(legacyEmb.oauth_clients.isEmpty)
+
+        // OAuth static client create & delete wire round-trips.
+        let createParams = HubOAuthClientCreateParams(
+            name: "Gemini Web",
+            redirectURIs: ["https://gemini.google.com/oauth/callback"]
+        )
+        let encodedCreate = try JSONEncoder().encode(createParams)
+        let decodedCreateParams = try JSONDecoder().decode(HubOAuthClientCreateParams.self, from: encodedCreate)
+        XCTAssertEqual(decodedCreateParams, createParams)
+
+        let createResJSON = Data("""
+        {
+          "client": {
+            "client_id": "cb-client-gemini02",
+            "name": "Gemini Web",
+            "kind": "static",
+            "redirect_uris": ["https://gemini.google.com/oauth/callback"],
+            "has_secret": true
+          },
+          "client_secret": "cbs_one_time_secret",
+          "embedded_status": {
+            "enabled": true,
+            "running": true,
+            "oauth_enabled": true,
+            "oauth_has_password": true
+          }
+        }
+        """.utf8)
+        let createRes = try JSONDecoder().decode(HubOAuthClientCreateResult.self, from: createResJSON)
+        XCTAssertEqual(createRes.client.client_id, "cb-client-gemini02")
+        XCTAssertEqual(createRes.client_secret, "cbs_one_time_secret")
+        XCTAssertTrue(createRes.embedded_status.oauth_enabled)
+
+        let deleteResJSON = Data("""
+        {
+          "deleted": true,
+          "embedded_status": {
+            "enabled": true,
+            "running": true,
+            "oauth_enabled": true,
+            "oauth_clients": []
+          }
+        }
+        """.utf8)
+        let deleteRes = try JSONDecoder().decode(HubOAuthClientDeleteResult.self, from: deleteResJSON)
+        XCTAssertTrue(deleteRes.deleted)
+        XCTAssertTrue(deleteRes.embedded_status.oauth_clients.isEmpty)
 
         let principalsJSON = Data("""
         {

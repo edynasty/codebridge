@@ -24,9 +24,10 @@ import (
 )
 
 const (
-	embeddedHubOverrideFile = "embedded-hub.json"
-	embeddedHubIDFile       = "embedded-hub-id"
-	embeddedHubTokensFile   = "embedded-tokens.json"
+	embeddedHubOverrideFile   = "embedded-hub.json"
+	embeddedHubIDFile         = "embedded-hub-id"
+	embeddedHubTokensFile     = "embedded-tokens.json"
+	embeddedHubOAuthUsersFile = "embedded-oauth-users.json"
 )
 
 // EmbeddedHubConfig configures the optional in-process universal MCP HTTP Hub
@@ -67,28 +68,48 @@ type EmbeddedHubOverride struct {
 	SchemaProfile      string `json:"schema_profile,omitempty"`
 }
 
+// EmbeddedHubConfigureRequest extends EmbeddedHubOverride with transient OAuth
+// credential fields accepted by hub.embedded_configure. OAuthPassword is never
+// persisted to embedded-hub.json; only its bcrypt hash is stored in a 0600 file
+// under <data-dir>/private/.
+type EmbeddedHubConfigureRequest struct {
+	EmbeddedHubOverride
+	OAuthUsername string `json:"oauth_username,omitempty"`
+	OAuthPassword string `json:"oauth_password,omitempty"`
+}
+
+type embeddedOAuthUserFile struct {
+	Username   string `json:"username"`
+	BcryptHash string `json:"bcrypt_hash"`
+}
+
 // EmbeddedHubStatus is the secret-free status snapshot returned to CLI and
 // Host IPC (hub.embedded_status).
 type EmbeddedHubStatus struct {
-	Enabled          bool                         `json:"enabled"`
-	Running          bool                         `json:"running"`
-	ListenAddr       string                       `json:"listen_addr,omitempty"`
-	EffectiveAddr    string                       `json:"effective_addr,omitempty"`
-	PublicURL        string                       `json:"public_url,omitempty"`
-	AuthMode         string                       `json:"auth_mode,omitempty"`
-	AcceptPeers      bool                         `json:"accept_peers"`
-	Stateless        bool                         `json:"stateless"`
-	AllowComputer    bool                         `json:"allow_computer"`
-	LocalHubID       string                       `json:"local_hub_id,omitempty"`
-	PrincipalID      string                       `json:"principal_id,omitempty"`
-	HostID           string                       `json:"host_id,omitempty"`
-	ActiveSessions   int                          `json:"active_sessions"`
-	ConnectedClients []mcphub.ConnectedClientInfo `json:"connected_clients,omitempty"`
-	HasLocalToken    bool                         `json:"has_local_token"`
-	LocalTokenID     string                       `json:"local_token_id,omitempty"`
-	ActiveTokenCount int                          `json:"active_token_count"`
-	Source           string                       `json:"source"`
-	LastError        string                       `json:"last_error,omitempty"`
+	Enabled          bool                            `json:"enabled"`
+	Running          bool                            `json:"running"`
+	ListenAddr       string                          `json:"listen_addr,omitempty"`
+	EffectiveAddr    string                          `json:"effective_addr,omitempty"`
+	PublicURL        string                          `json:"public_url,omitempty"`
+	AuthMode         string                          `json:"auth_mode,omitempty"`
+	AcceptPeers      bool                            `json:"accept_peers"`
+	Stateless        bool                            `json:"stateless"`
+	AllowComputer    bool                            `json:"allow_computer"`
+	LocalHubID       string                          `json:"local_hub_id,omitempty"`
+	PrincipalID      string                          `json:"principal_id,omitempty"`
+	HostID           string                          `json:"host_id,omitempty"`
+	ActiveSessions   int                             `json:"active_sessions"`
+	ConnectedClients []mcphub.ConnectedClientInfo    `json:"connected_clients,omitempty"`
+	HasLocalToken    bool                            `json:"has_local_token"`
+	LocalTokenID     string                          `json:"local_token_id,omitempty"`
+	ActiveTokenCount int                             `json:"active_token_count"`
+	OAuthEnabled     bool                            `json:"oauth_enabled"`
+	OAuthIssuer      string                          `json:"oauth_issuer,omitempty"`
+	OAuthUsername    string                          `json:"oauth_username,omitempty"`
+	OAuthHasPassword bool                            `json:"oauth_has_password"`
+	OAuthClients     []authserver.PublicClientRecord `json:"oauth_clients,omitempty"`
+	Source           string                          `json:"source"`
+	LastError        string                          `json:"last_error,omitempty"`
 }
 
 type embeddedHubRuntime struct {
@@ -102,20 +123,127 @@ type embeddedHubRuntime struct {
 	hostID     string
 	lastError  string
 
-	tokens     *mcphub.TokenStore
-	peerAuth   *authstore.Store
-	peerReg    *mcphub.HostRegistry
-	provider   mcphub.ToolProvider
-	hubSrv     *mcphub.Server
-	httpSrv    *http.Server
-	ln         net.Listener
-	effectiveA string
-	serveDone  chan struct{}
-	srvCancel  context.CancelFunc
+	tokens           *mcphub.TokenStore
+	embeddedAS       *authserver.Server
+	hasExternalOAuth bool
+	peerAuth         *authstore.Store
+	peerReg          *mcphub.HostRegistry
+	provider         mcphub.ToolProvider
+	hubSrv           *mcphub.Server
+	httpSrv          *http.Server
+	ln               net.Listener
+	effectiveA       string
+	serveDone        chan struct{}
+	srvCancel        context.CancelFunc
 }
 
 func embeddedHubOverridePath(dataDir string) string {
 	return filepath.Join(dataDir, embeddedHubOverrideFile)
+}
+
+func embeddedOAuthUsersPath(dataDir string) string {
+	return filepath.Join(dataDir, "private", embeddedHubOAuthUsersFile)
+}
+
+func normalizeOAuthUsername(raw string) (string, error) {
+	u := strings.TrimSpace(raw)
+	if u == "" {
+		return "admin", nil
+	}
+	if len(u) > 64 || strings.ContainsAny(u, ":, \t\r\n\x00") {
+		return "", errors.New("oauth_username must be 1-64 characters without spaces or ':'")
+	}
+	return u, nil
+}
+
+func loadEmbeddedOAuthUser(dataDir string) (embeddedOAuthUserFile, bool, error) {
+	if strings.TrimSpace(dataDir) == "" {
+		return embeddedOAuthUserFile{}, false, nil
+	}
+	b, err := os.ReadFile(embeddedOAuthUsersPath(dataDir))
+	if errors.Is(err, os.ErrNotExist) {
+		return embeddedOAuthUserFile{}, false, nil
+	}
+	if err != nil {
+		return embeddedOAuthUserFile{}, false, err
+	}
+	var rec embeddedOAuthUserFile
+	if err := json.Unmarshal(b, &rec); err != nil {
+		return embeddedOAuthUserFile{}, false, err
+	}
+	rec.Username = strings.TrimSpace(rec.Username)
+	rec.BcryptHash = strings.TrimSpace(rec.BcryptHash)
+	if rec.Username == "" || !strings.HasPrefix(rec.BcryptHash, "$2") {
+		return embeddedOAuthUserFile{}, false, nil
+	}
+	return rec, true, nil
+}
+
+func writeEmbeddedOAuthUserFile(dataDir string, rec embeddedOAuthUserFile) error {
+	if strings.TrimSpace(dataDir) == "" {
+		return errors.New("data_dir is empty")
+	}
+	privDir := filepath.Join(dataDir, "private")
+	if err := os.MkdirAll(privDir, 0o700); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(rec, "", "  ")
+	if err != nil {
+		return err
+	}
+	path := embeddedOAuthUsersPath(dataDir)
+	tmp, err := os.CreateTemp(privDir, ".embedded-oauth-users-*.json")
+	if err != nil {
+		return err
+	}
+	staged := tmp.Name()
+	defer func() { _ = os.Remove(staged) }()
+	if _, err := tmp.Write(b); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(staged, path)
+}
+
+func saveEmbeddedOAuthUser(dataDir, username, password string) (embeddedOAuthUserFile, error) {
+	normUser, err := normalizeOAuthUsername(username)
+	if err != nil {
+		return embeddedOAuthUserFile{}, err
+	}
+	if len(strings.TrimSpace(password)) < 4 {
+		return embeddedOAuthUserFile{}, errors.New("oauth_password must be at least 4 characters")
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return embeddedOAuthUserFile{}, fmt.Errorf("hash oauth password: %w", err)
+	}
+	rec := embeddedOAuthUserFile{
+		Username:   normUser,
+		BcryptHash: string(hash),
+	}
+	if err := writeEmbeddedOAuthUserFile(dataDir, rec); err != nil {
+		return embeddedOAuthUserFile{}, err
+	}
+	return rec, nil
+}
+
+func (d *Daemon) effectiveEmbeddedPublicURL() string {
+	if d.embeddedHub != nil {
+		d.embeddedHub.mu.Lock()
+		pub := strings.TrimRight(strings.TrimSpace(d.embeddedHub.effective.PublicURL), "/")
+		d.embeddedHub.mu.Unlock()
+		if strings.HasPrefix(pub, "https://") {
+			return pub
+		}
+	}
+	return d.activeCloudflarePublicURL()
 }
 
 func loadEmbeddedHubOverride(dataDir string) (EmbeddedHubOverride, bool, error) {
@@ -315,7 +443,7 @@ func (d *Daemon) startEmbeddedHubLocked(cfg EmbeddedHubConfig) error {
 		}
 	}
 
-	embeddedAS, externalVerifier, err := buildEmbeddedOAuth(d.cfg.DataDir, cfg, authMode)
+	embeddedAS, externalVerifier, err := buildEmbeddedOAuth(d.cfg.DataDir, cfg, authMode, d.effectiveEmbeddedPublicURL)
 	if err != nil {
 		d.setEmbeddedHubErr(err)
 		return err
@@ -335,6 +463,7 @@ func (d *Daemon) startEmbeddedHubLocked(cfg EmbeddedHubConfig) error {
 	auth, err := mcphub.NewAuthenticator(mcphub.AuthConfig{
 		Mode:               authMode,
 		PublicURL:          cfg.PublicURL,
+		DynamicPublicURL:   d.effectiveEmbeddedPublicURL,
 		EmbeddedMode:       true,
 		Tokens:             tokens,
 		EmbeddedAS:         embeddedAS,
@@ -409,15 +538,16 @@ func (d *Daemon) startEmbeddedHubLocked(cfg EmbeddedHubConfig) error {
 	}
 
 	hubSrv, err := mcphub.NewServer(mcphub.ServerConfig{
-		Version:       d.cfg.Version,
-		HubID:         localHubID,
-		PublicURL:     cfg.PublicURL,
-		Authenticator: auth,
-		EmbeddedAS:    embeddedAS,
-		Provider:      provider,
-		Stateless:     cfg.Stateless,
-		ExtraRoutes:   extraRoutes,
-		Logger:        d.log,
+		Version:          d.cfg.Version,
+		HubID:            localHubID,
+		PublicURL:        cfg.PublicURL,
+		DynamicPublicURL: d.effectiveEmbeddedPublicURL,
+		Authenticator:    auth,
+		EmbeddedAS:       embeddedAS,
+		Provider:         provider,
+		Stateless:        cfg.Stateless,
+		ExtraRoutes:      extraRoutes,
+		Logger:           d.log,
 	})
 	if err != nil {
 		_ = provider.Close()
@@ -456,6 +586,8 @@ func (d *Daemon) startEmbeddedHubLocked(cfg EmbeddedHubConfig) error {
 	d.embeddedHub.localHubID = localHubID
 	d.embeddedHub.hostID = localProv.HostID()
 	d.embeddedHub.tokens = tokens
+	d.embeddedHub.embeddedAS = embeddedAS
+	d.embeddedHub.hasExternalOAuth = externalVerifier != nil
 	d.embeddedHub.peerAuth = peerAuth
 	d.embeddedHub.peerReg = peerReg
 	d.embeddedHub.provider = provider
@@ -498,6 +630,8 @@ func (d *Daemon) stopEmbeddedHubLocked(ctx context.Context) {
 	srvCancel := d.embeddedHub.srvCancel
 	d.embeddedHub.httpSrv = nil
 	d.embeddedHub.hubSrv = nil
+	d.embeddedHub.embeddedAS = nil
+	d.embeddedHub.hasExternalOAuth = false
 	d.embeddedHub.peerAuth = nil
 	d.embeddedHub.peerReg = nil
 	d.embeddedHub.provider = nil
@@ -552,8 +686,6 @@ func (d *Daemon) EmbeddedHubStatus() EmbeddedHubStatus {
 		return EmbeddedHubStatus{Source: "none"}
 	}
 	d.embeddedHub.mu.Lock()
-	defer d.embeddedHub.mu.Unlock()
-
 	st := EmbeddedHubStatus{
 		Enabled:       d.embeddedHub.enabled,
 		Running:       d.embeddedHub.httpSrv != nil,
@@ -569,15 +701,21 @@ func (d *Daemon) EmbeddedHubStatus() EmbeddedHubStatus {
 		Source:        d.embeddedHub.source,
 		LastError:     d.embeddedHub.lastError,
 	}
+	hubSrv := d.embeddedHub.hubSrv
+	tokens := d.embeddedHub.tokens
+	embeddedAS := d.embeddedHub.embeddedAS
+	hasExternalOAuth := d.embeddedHub.hasExternalOAuth
+	d.embeddedHub.mu.Unlock()
+
 	if st.LocalHubID != "" {
 		st.PrincipalID = "hub:embedded:" + st.LocalHubID
 	}
-	if d.embeddedHub.hubSrv != nil {
-		st.ActiveSessions = d.embeddedHub.hubSrv.ActiveSessions()
-		clients := d.embeddedHub.hubSrv.ConnectedClients()
-		if d.embeddedHub.tokens != nil && len(clients) > 0 {
+	if hubSrv != nil {
+		st.ActiveSessions = hubSrv.ActiveSessions()
+		clients := hubSrv.ConnectedClients()
+		if tokens != nil && len(clients) > 0 {
 			labelByID := make(map[string]string)
-			for _, rec := range d.embeddedHub.tokens.ListTokens() {
+			for _, rec := range tokens.ListTokens() {
 				labelByID[rec.TokenID] = rec.Label
 			}
 			for i := range clients {
@@ -588,12 +726,29 @@ func (d *Daemon) EmbeddedHubStatus() EmbeddedHubStatus {
 		}
 		st.ConnectedClients = clients
 	}
-	if d.embeddedHub.tokens != nil {
-		if rec, ok := d.embeddedHub.tokens.ActiveLocalToken(); ok {
+	if tokens != nil {
+		if rec, ok := tokens.ActiveLocalToken(); ok {
 			st.HasLocalToken = true
 			st.LocalTokenID = rec.TokenID
 		}
-		st.ActiveTokenCount = d.embeddedHub.tokens.ActiveCount()
+		st.ActiveTokenCount = tokens.ActiveCount()
+	}
+	if u, ok, err := loadEmbeddedOAuthUser(d.cfg.DataDir); err == nil && ok {
+		st.OAuthUsername = u.Username
+		st.OAuthHasPassword = true
+	}
+	if st.Running && (embeddedAS != nil || hasExternalOAuth) {
+		st.OAuthEnabled = true
+	}
+	if embeddedAS != nil {
+		st.OAuthIssuer = embeddedAS.Issuer()
+		st.OAuthClients = embeddedAS.ListClients()
+		if !st.OAuthHasPassword {
+			if names := embeddedAS.Usernames(); len(names) > 0 {
+				st.OAuthUsername = names[0]
+				st.OAuthHasPassword = true
+			}
+		}
 	}
 	return st
 }
@@ -602,12 +757,21 @@ func (d *Daemon) EmbeddedHubStatus() EmbeddedHubStatus {
 // (starting, restarting, or stopping the Embedded HTTP MCP Hub without
 // restarting codebridged).
 func (d *Daemon) ConfigureEmbeddedHub(ctx context.Context, ov EmbeddedHubOverride) (EmbeddedHubStatus, error) {
+	return d.ConfigureEmbeddedHubRequest(ctx, EmbeddedHubConfigureRequest{EmbeddedHubOverride: ov})
+}
+
+// ConfigureEmbeddedHubRequest persists non-secret hub config plus optional
+// bcrypt-hashed OAuth user credentials (in 0600 private/embedded-oauth-users.json)
+// and live-applies the Embedded HTTP MCP Hub configuration.
+func (d *Daemon) ConfigureEmbeddedHubRequest(ctx context.Context, req EmbeddedHubConfigureRequest) (EmbeddedHubStatus, error) {
 	if d.embeddedHub == nil {
 		return EmbeddedHubStatus{}, errors.New("embedded hub not initialized")
 	}
 	d.embeddedHub.switchMu.Lock()
 	defer d.embeddedHub.switchMu.Unlock()
 
+	ov := req.EmbeddedHubOverride
+	var authMode mcphub.AuthMode
 	if ov.Enabled {
 		if strings.TrimSpace(ov.ListenAddr) == "" {
 			ov.ListenAddr = "127.0.0.1:8090"
@@ -621,11 +785,45 @@ func (d *Daemon) ConfigureEmbeddedHub(ctx context.Context, ov EmbeddedHubOverrid
 		if err := mcphub.ValidateListenPolicy(ov.ListenAddr, ov.PublicURL, ov.BehindReverseProxy, ov.InsecureLAN, false); err != nil {
 			return d.EmbeddedHubStatus(), err
 		}
-		if _, err := mcphub.ParseAuthMode(ov.AuthMode); err != nil {
+		var err error
+		authMode, err = mcphub.ParseAuthMode(ov.AuthMode)
+		if err != nil {
 			return d.EmbeddedHubStatus(), err
 		}
 		if _, err := compat.ParseSchemaProfile(ov.SchemaProfile); err != nil {
 			return d.EmbeddedHubStatus(), err
+		}
+	}
+
+	// Handle optional OAuth user credential update (stored only as bcrypt hash in 0600 private file).
+	rawPW := req.OAuthPassword
+	rawUser := strings.TrimSpace(req.OAuthUsername)
+	if rawPW != "" {
+		if _, err := saveEmbeddedOAuthUser(d.cfg.DataDir, rawUser, rawPW); err != nil {
+			return d.EmbeddedHubStatus(), err
+		}
+	} else if rawUser != "" {
+		if existing, ok, err := loadEmbeddedOAuthUser(d.cfg.DataDir); err == nil && ok && existing.Username != rawUser {
+			normUser, normErr := normalizeOAuthUsername(rawUser)
+			if normErr != nil {
+				return d.EmbeddedHubStatus(), normErr
+			}
+			existing.Username = normUser
+			if err := writeEmbeddedOAuthUserFile(d.cfg.DataDir, existing); err != nil {
+				return d.EmbeddedHubStatus(), err
+			}
+		}
+	}
+
+	if ov.Enabled && (authMode == mcphub.AuthModeOAuth || authMode == mcphub.AuthModeBoth) {
+		d.embeddedHub.mu.Lock()
+		cur := d.embeddedHub.effective
+		d.embeddedHub.mu.Unlock()
+		hasExternal := strings.TrimSpace(cur.OAuthIssuer) != "" && strings.TrimSpace(cur.OAuthJWKSURL) != ""
+		hasCLIUsers := strings.TrimSpace(cur.ASUsers) != "" || strings.TrimSpace(cur.ASAdminPassword) != ""
+		_, hasSavedUser, _ := loadEmbeddedOAuthUser(d.cfg.DataDir)
+		if !hasExternal && !hasCLIUsers && !hasSavedUser {
+			return d.EmbeddedHubStatus(), errors.New("enabling OAuth 2.1 requires setting an OAuth login password (oauth_password)")
 		}
 	}
 
@@ -667,6 +865,35 @@ func (d *Daemon) ConfigureEmbeddedHub(ctx context.Context, ov EmbeddedHubOverrid
 	}
 	d.syncCloudflareTunnelWithEmbeddedHub()
 	return d.EmbeddedHubStatus(), nil
+}
+
+// CreateEmbeddedOAuthClient creates a static confidential OAuth 2.1 client
+// (client_id + one-time client_secret) on the running Embedded AS.
+func (d *Daemon) CreateEmbeddedOAuthClient(name string, redirectURIs []string) (authserver.PublicClientRecord, string, error) {
+	if d.embeddedHub == nil {
+		return authserver.PublicClientRecord{}, "", errors.New("embedded hub not initialized")
+	}
+	d.embeddedHub.mu.Lock()
+	as := d.embeddedHub.embeddedAS
+	d.embeddedHub.mu.Unlock()
+	if as == nil {
+		return authserver.PublicClientRecord{}, "", errors.New("embedded OAuth 2.1 server is not enabled; enable OAuth 2.1 first")
+	}
+	return as.CreateStaticClient(name, redirectURIs)
+}
+
+// DeleteEmbeddedOAuthClient revokes and removes a static or DCR OAuth 2.1 client.
+func (d *Daemon) DeleteEmbeddedOAuthClient(clientID string) (bool, error) {
+	if d.embeddedHub == nil {
+		return false, errors.New("embedded hub not initialized")
+	}
+	d.embeddedHub.mu.Lock()
+	as := d.embeddedHub.embeddedAS
+	d.embeddedHub.mu.Unlock()
+	if as == nil {
+		return false, errors.New("embedded OAuth 2.1 server is not enabled")
+	}
+	return as.DeleteClient(clientID), nil
 }
 
 // RotateEmbeddedLocalToken revokes previous local_mcp tokens and mints a fresh
@@ -730,7 +957,7 @@ func (d *Daemon) ensureEmbeddedTokenStore() (*mcphub.TokenStore, bool, error) {
 	return d.embeddedHub.tokens, d.embeddedHub.effective.AllowComputer, nil
 }
 
-func buildEmbeddedOAuth(dataDir string, cfg EmbeddedHubConfig, mode mcphub.AuthMode) (*authserver.Server, *oauthresource.Verifier, error) {
+func buildEmbeddedOAuth(dataDir string, cfg EmbeddedHubConfig, mode mcphub.AuthMode, dynamicPublicURL func() string) (*authserver.Server, *oauthresource.Verifier, error) {
 	if mode != mcphub.AuthModeOAuth && mode != mcphub.AuthModeBoth {
 		return nil, nil, nil
 	}
@@ -739,34 +966,46 @@ func buildEmbeddedOAuth(dataDir string, cfg EmbeddedHubConfig, mode mcphub.AuthM
 		verifier   *oauthresource.Verifier
 	)
 
+	var users map[string]string
 	usersRaw := strings.TrimSpace(cfg.ASUsers)
 	adminPW := strings.TrimSpace(cfg.ASAdminPassword)
-	if adminPW != "" && usersRaw == "" {
+	if usersRaw != "" {
+		parsed, err := parseASUsers(usersRaw)
+		if err != nil {
+			return nil, nil, err
+		}
+		users = parsed
+	} else if adminPW != "" {
 		hash, err := bcrypt.GenerateFromPassword([]byte(adminPW), bcrypt.DefaultCost)
 		if err != nil {
 			return nil, nil, fmt.Errorf("hash embedded AS admin password: %w", err)
 		}
-		usersRaw = "admin:" + string(hash)
+		users = map[string]string{"admin": string(hash)}
+	} else if saved, ok, err := loadEmbeddedOAuthUser(dataDir); err != nil {
+		return nil, nil, fmt.Errorf("read embedded oauth users: %w", err)
+	} else if ok {
+		users = map[string]string{saved.Username: saved.BcryptHash}
 	}
-	if usersRaw != "" {
-		users, err := parseASUsers(usersRaw)
-		if err != nil {
-			return nil, nil, err
-		}
+
+	if len(users) > 0 {
 		pub := strings.TrimRight(strings.TrimSpace(cfg.PublicURL), "/")
-		if !strings.HasPrefix(pub, "https://") {
+		if pub != "" && !strings.HasPrefix(pub, "https://") {
+			return nil, nil, errors.New("embedded OAuth AS requires an https:// public URL")
+		}
+		if pub == "" && dynamicPublicURL == nil {
 			return nil, nil, errors.New("embedded OAuth AS requires an https:// -mcp-public-url")
 		}
 		resource := strings.TrimRight(strings.TrimSpace(cfg.OAuthResource), "/")
-		if resource == "" {
+		if resource == "" && pub != "" {
 			resource = pub + "/mcp"
 		}
 		as, err := authserver.New(authserver.Config{
-			Issuer:    pub,
-			Resource:  resource,
-			Users:     users,
-			KeyPath:   filepath.Join(dataDir, "embedded-as-key.pem"),
-			StorePath: filepath.Join(dataDir, "embedded-as-store.json"),
+			Issuer:     pub,
+			IssuerFunc: dynamicPublicURL,
+			Resource:   resource,
+			Users:      users,
+			KeyPath:    filepath.Join(dataDir, "embedded-as-key.pem"),
+			StorePath:  filepath.Join(dataDir, "embedded-as-store.json"),
 		})
 		if err != nil {
 			return nil, nil, err

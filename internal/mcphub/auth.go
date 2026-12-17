@@ -147,6 +147,7 @@ func AuthIdentityFromContext(ctx context.Context) (AuthIdentity, bool) {
 type AuthConfig struct {
 	Mode               AuthMode
 	PublicURL          string
+	DynamicPublicURL   func() string // optional live public HTTPS URL (e.g. Cloudflare Tunnel)
 	EmbeddedMode       bool
 	Tokens             *TokenStore
 	EmbeddedAS         *authserver.Server
@@ -373,17 +374,28 @@ func (a *Authenticator) acceptedAudiences(resourcePath string) []string {
 			out = append(out, s)
 		}
 	}
-	if a.cfg.OAuthResource != "" {
-		add(a.cfg.OAuthResource)
-	}
-	if a.cfg.PublicURL != "" {
-		add(a.cfg.PublicURL)
+	addBase := func(base string) {
+		base = strings.TrimRight(strings.TrimSpace(base), "/")
+		if base == "" {
+			return
+		}
+		add(base)
 		if rp := strings.TrimSpace(resourcePath); rp != "" && rp != "/" {
 			if !strings.HasPrefix(rp, "/") {
 				rp = "/" + rp
 			}
-			add(a.cfg.PublicURL + rp)
+			add(base + rp)
 		}
+	}
+	if a.cfg.OAuthResource != "" {
+		add(a.cfg.OAuthResource)
+	}
+	addBase(a.cfg.PublicURL)
+	if a.cfg.DynamicPublicURL != nil {
+		addBase(a.cfg.DynamicPublicURL())
+	}
+	if a.cfg.EmbeddedAS != nil {
+		addBase(a.cfg.EmbeddedAS.Issuer())
 	}
 	if len(out) == 0 {
 		out = append(out, "")
@@ -432,8 +444,15 @@ func (a *Authenticator) writeUnauthorized(w http.ResponseWriter, r *http.Request
 // (such as /mcp or /hosts/{host_id}/mcp).
 func (a *Authenticator) ProtectedResourceMetadataHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, MCP-Protocol-Version")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			w.Header().Set("Allow", "GET, HEAD")
+			w.Header().Set("Allow", "GET, HEAD, OPTIONS")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
@@ -453,15 +472,28 @@ func (a *Authenticator) ProtectedResourceMetadataHandler() http.HandlerFunc {
 		}
 		var authServers []string
 		if a.cfg.EmbeddedAS != nil {
-			authServers = append(authServers, a.cfg.EmbeddedAS.Issuer())
+			if iss := strings.TrimSpace(a.cfg.EmbeddedAS.Issuer()); iss != "" {
+				authServers = append(authServers, iss)
+			}
 		}
 		if a.cfg.ExternalAuthServer != "" && !slices.Contains(authServers, a.cfg.ExternalAuthServer) {
 			authServers = append(authServers, a.cfg.ExternalAuthServer)
+		}
+		if len(authServers) == 0 {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"error":             "temporarily_unavailable",
+				"error_description": "OAuth authorization server URL is not ready; configure Public URL or start Cloudflare Tunnel",
+			})
+			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"resource":                 resource,
+			"resource_name":            "CodeBridge",
 			"authorization_servers":    authServers,
 			"scopes_supported":         a.cfg.ScopesSupported,
 			"bearer_methods_supported": []string{"header"},
@@ -472,6 +504,11 @@ func (a *Authenticator) ProtectedResourceMetadataHandler() http.HandlerFunc {
 func (a *Authenticator) effectivePublicURL(r *http.Request) string {
 	if a.cfg.PublicURL != "" {
 		return a.cfg.PublicURL
+	}
+	if a.cfg.DynamicPublicURL != nil {
+		if dyn := strings.TrimRight(strings.TrimSpace(a.cfg.DynamicPublicURL()), "/"); dyn != "" {
+			return dyn
+		}
 	}
 	scheme := "http"
 	if r != nil && r.TLS != nil {

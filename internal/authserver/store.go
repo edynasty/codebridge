@@ -62,6 +62,9 @@ func (s *Server) loadKey() error {
 }
 
 func (s *Server) loadStore() error {
+	if strings.TrimSpace(s.cfg.StorePath) == "" {
+		return nil
+	}
 	b, err := os.ReadFile(s.cfg.StorePath)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -76,6 +79,9 @@ func (s *Server) loadStore() error {
 	if p.DCRClients != nil {
 		s.dcrClients = p.DCRClients
 	}
+	if p.StaticClients != nil {
+		s.staticClients = p.StaticClients
+	}
 	if p.Refresh != nil {
 		s.refresh = p.Refresh
 	}
@@ -84,7 +90,25 @@ func (s *Server) loadStore() error {
 }
 
 func (s *Server) persist() {
-	p := persisted{DCRClients: s.dcrClients, Refresh: s.refresh}
+	if strings.TrimSpace(s.cfg.StorePath) == "" {
+		return
+	}
+	s.mu.Lock()
+	p := persisted{
+		DCRClients:    make(map[string]dcrClient, len(s.dcrClients)),
+		StaticClients: make(map[string]staticClient, len(s.staticClients)),
+		Refresh:       make(map[string]refreshGrant, len(s.refresh)),
+	}
+	for k, v := range s.dcrClients {
+		p.DCRClients[k] = v
+	}
+	for k, v := range s.staticClients {
+		p.StaticClients[k] = v
+	}
+	for k, v := range s.refresh {
+		p.Refresh[k] = v
+	}
+	s.mu.Unlock()
 	b, err := json.Marshal(p)
 	if err != nil {
 		return
@@ -174,7 +198,7 @@ button{width:100%;background:#4d58c4;color:#fff;border:none;border-radius:6px;pa
 
 func hiddenFields(q url.Values) string {
 	var b strings.Builder
-	for _, k := range []string{"client_id", "redirect_uri", "code_challenge", "code_challenge_method", "resource", "scope", "state"} {
+	for _, k := range []string{"response_type", "client_id", "redirect_uri", "code_challenge", "code_challenge_method", "resource", "scope", "state"} {
 		if v := q.Get(k); v != "" {
 			fmt.Fprintf(&b, `<input type="hidden" name="%s" value="%s">`, k, htmlEscape(v))
 		}
@@ -224,8 +248,10 @@ func (s *Server) issueCode(w http.ResponseWriter, r *http.Request, form url.Valu
 	if req.State != "" {
 		qs.Set("state", req.State)
 	}
-	// RFC 9207 issuer identification; ChatGPT requires this.
-	qs.Set("iss", s.cfg.Issuer)
+	// RFC 9207 issuer identification; ChatGPT and modern MCP clients require this.
+	if iss := s.currentIssuer(); iss != "" {
+		qs.Set("iss", iss)
+	}
 	redirect.RawQuery = qs.Encode()
 	http.Redirect(w, r, redirect.String(), http.StatusFound)
 }

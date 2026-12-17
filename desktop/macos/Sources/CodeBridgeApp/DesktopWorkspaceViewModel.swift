@@ -117,6 +117,8 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     typealias HubTokenRotateAction = @Sendable (_ params: HubTokenRotateParams) -> DaemonClient.HubTokenRotateOutcome
     typealias CloudflareTunnelStatusLoader = @Sendable () -> DaemonClient.CloudflareTunnelOutcome
     typealias CloudflareTunnelConfigureAction = @Sendable (_ params: CloudflareTunnelConfigureParams) -> DaemonClient.CloudflareTunnelOutcome
+    typealias HubOAuthClientCreateAction = @Sendable (_ params: HubOAuthClientCreateParams) -> DaemonClient.HubOAuthClientCreateOutcome
+    typealias HubOAuthClientDeleteAction = @Sendable (_ clientID: String) -> DaemonClient.HubOAuthClientDeleteOutcome
     typealias DaemonInstallAction = @Sendable () throws -> String
     typealias DaemonUninstallAction = @Sendable () throws -> String
 
@@ -188,6 +190,19 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     @Published var latestEmbeddedToken: String?
     @Published var copiedEmbeddedToken = false
     @Published var copiedEmbeddedHTTPConfig = false
+
+    // MARK: - Embedded OAuth 2.1 State (Gemini / ChatGPT Web Connectors)
+
+    @Published var embeddedOAuthEnabledInput = false
+    @Published var embeddedOAuthUsernameInput: String = "admin"
+    @Published var embeddedOAuthPasswordInput: String = ""
+    @Published var oauthClientNameInput: String = "Gemini Web"
+    @Published var oauthRedirectURIInput: String = ""
+    @Published var latestOAuthClientID: String?
+    @Published var latestOAuthClientSecret: String?
+    @Published var oauthBusy = false
+    @Published var oauthFeedback: String?
+    @Published var oauthFeedbackIsError = false
 
     // MARK: - Cloudflare Tunnel State
 
@@ -264,6 +279,8 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     private let rotateHubTokenAction: HubTokenRotateAction
     private let loadCloudflareTunnelStatus: CloudflareTunnelStatusLoader
     private let configureCloudflareTunnelAction: CloudflareTunnelConfigureAction
+    private let createOAuthClientAction: HubOAuthClientCreateAction
+    private let deleteOAuthClientAction: HubOAuthClientDeleteAction
     private let installDaemonAction: DaemonInstallAction
     private let uninstallDaemonAction: DaemonUninstallAction
 
@@ -317,6 +334,8 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         rotateHubTokenAction: @escaping HubTokenRotateAction = { DaemonClient.hubTokenRotate($0) },
         loadCloudflareTunnelStatus: @escaping CloudflareTunnelStatusLoader = { DaemonClient.hubCloudflareStatus() },
         configureCloudflareTunnelAction: @escaping CloudflareTunnelConfigureAction = { DaemonClient.hubCloudflareConfigure($0) },
+        createOAuthClientAction: @escaping HubOAuthClientCreateAction = { DaemonClient.hubOAuthClientCreate($0) },
+        deleteOAuthClientAction: @escaping HubOAuthClientDeleteAction = { DaemonClient.hubOAuthClientDelete(clientID: $0) },
         installDaemonAction: @escaping DaemonInstallAction = { try DesktopWorkspaceViewModel.defaultInstallDaemon() },
         uninstallDaemonAction: @escaping DaemonUninstallAction = { try DesktopWorkspaceViewModel.defaultUninstallDaemon() }
     ) {
@@ -401,6 +420,8 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         self.rotateHubTokenAction = rotateHubTokenAction
         self.loadCloudflareTunnelStatus = loadCloudflareTunnelStatus
         self.configureCloudflareTunnelAction = configureCloudflareTunnelAction
+        self.createOAuthClientAction = createOAuthClientAction
+        self.deleteOAuthClientAction = deleteOAuthClientAction
         self.installDaemonAction = installDaemonAction
         self.uninstallDaemonAction = uninstallDaemonAction
 
@@ -542,6 +563,26 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     var activeCloudflareMCPURL: String? {
         guard let base = activeCloudflarePublicURL else { return nil }
         return "\(base)/mcp"
+    }
+
+    var effectiveOAuthIssuerURL: String? {
+        if let iss = embeddedHubStatus?.oauth_issuer?.trimmingCharacters(in: .whitespacesAndNewlines),
+           iss.hasPrefix("https://") {
+            return iss.hasSuffix("/") ? String(iss.dropLast()) : iss
+        }
+        if let cf = activeCloudflarePublicURL {
+            return cf
+        }
+        if let pub = embeddedHubStatus?.public_url?.trimmingCharacters(in: .whitespacesAndNewlines),
+           pub.hasPrefix("https://") {
+            return pub.hasSuffix("/") ? String(pub.dropLast()) : pub
+        }
+        return nil
+    }
+
+    var oauthDiscoveryURL: URL? {
+        guard let base = effectiveOAuthIssuerURL else { return nil }
+        return URL(string: "\(base)/.well-known/oauth-protected-resource/mcp")
     }
 
     var embeddedMCPURL: String {
@@ -1351,6 +1392,16 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                         if self.embeddedAllowComputerInput != status.allow_computer {
                             self.embeddedAllowComputerInput = status.allow_computer
                         }
+                        let nextOAuthEnabled = status.oauth_enabled
+                            || status.auth_mode == "oauth"
+                            || status.auth_mode == "both"
+                        if self.embeddedOAuthEnabledInput != nextOAuthEnabled {
+                            self.embeddedOAuthEnabledInput = nextOAuthEnabled
+                        }
+                        let nextOAuthUser = (status.oauth_username?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "admin"
+                        if self.embeddedOAuthUsernameInput != nextOAuthUser {
+                            self.embeddedOAuthUsernameInput = nextOAuthUser
+                        }
                     }
                 } else if !silent {
                     self.embeddedHubError = outcome.error
@@ -1359,24 +1410,52 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         }
     }
 
-    func applyEmbeddedHubConfiguration() {
+    func applyEmbeddedHubConfiguration(fromOAuthCard: Bool = false) {
         guard !embeddedHubApplying else { return }
-        embeddedHubApplying = true
-        embeddedFeedback = nil
-        embeddedFeedbackIsError = false
         let listen = embeddedListenInput.trimmingCharacters(in: .whitespacesAndNewlines)
         let pubURL = embeddedPublicURLInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let enableServer = fromOAuthCard ? (embeddedEnabledInput || embeddedOAuthEnabledInput) : embeddedEnabledInput
+        let oauthEnabled = embeddedOAuthEnabledInput
+        let oauthUser = embeddedOAuthUsernameInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let oauthPass = embeddedOAuthPasswordInput
+
+        if enableServer && oauthEnabled && oauthPass.isEmpty && embeddedHubStatus?.oauth_has_password != true {
+            let msg = L10n.text(
+                "desktop.oauth.error.password_required",
+                fallback: "Set an OAuth login password (at least 4 characters) before enabling OAuth 2.1."
+            )
+            if fromOAuthCard {
+                oauthFeedback = msg
+                oauthFeedbackIsError = true
+            } else {
+                embeddedFeedback = msg
+                embeddedFeedbackIsError = true
+            }
+            return
+        }
+
+        embeddedHubApplying = true
+        if fromOAuthCard {
+            oauthFeedback = nil
+            oauthFeedbackIsError = false
+        } else {
+            embeddedFeedback = nil
+            embeddedFeedbackIsError = false
+        }
+
         let params = EmbeddedHubConfigureParams(
-            enabled: embeddedEnabledInput,
+            enabled: enableServer,
             listenAddr: listen.isEmpty ? "127.0.0.1:8090" : listen,
             publicURL: pubURL.isEmpty ? nil : pubURL,
-            authMode: "bearer",
+            authMode: oauthEnabled ? "both" : "bearer",
             acceptPeers: embeddedAcceptPeersInput,
             stateless: false,
             behindReverseProxy: false,
             insecureLAN: false,
             allowComputer: embeddedAllowComputerInput,
-            schemaProfile: "universal"
+            schemaProfile: "universal",
+            oauthUsername: oauthUser.isEmpty ? "admin" : oauthUser,
+            oauthPassword: oauthPass.isEmpty ? nil : oauthPass
         )
         let action = configureEmbeddedHubAction
         worker.async { [weak self] in
@@ -1387,26 +1466,115 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                 if let status = outcome.status {
                     self.embeddedHubStatus = status
                     self.embeddedHubError = nil
+                    self.embeddedEnabledInput = status.enabled
+                    self.embeddedOAuthPasswordInput = ""
                     self.embeddedFormDirty = false
-                    self.embeddedFeedback = status.running
-                        ? L10n.format(
-                            "desktop.hub.embedded.applied_running",
-                            fallback: "Embedded HTTP MCP Server is running at %@.",
-                            self.embeddedMCPURL
-                        )
-                        : L10n.text("desktop.hub.embedded.applied_stopped", fallback: "Embedded HTTP MCP Server stopped.")
-                    self.embeddedFeedbackIsError = false
+                    if fromOAuthCard {
+                        self.oauthFeedback = status.oauth_enabled
+                            ? L10n.text("desktop.oauth.applied_enabled", fallback: "OAuth 2.1 Authorization Server is active (Bearer tokens remain supported).")
+                            : L10n.text("desktop.oauth.applied_disabled", fallback: "OAuth 2.1 disabled (Bearer token mode only).")
+                        self.oauthFeedbackIsError = false
+                    } else {
+                        self.embeddedFeedback = status.running
+                            ? L10n.format(
+                                "desktop.hub.embedded.applied_running",
+                                fallback: "Embedded HTTP MCP Server is running at %@.",
+                                self.embeddedMCPURL
+                            )
+                            : L10n.text("desktop.hub.embedded.applied_stopped", fallback: "Embedded HTTP MCP Server stopped.")
+                        self.embeddedFeedbackIsError = false
+                    }
                     self.refreshOverview()
                     self.refreshPermissions(silent: true)
                     self.refreshCloudflareTunnel(silent: true)
                     if self.cfTunnelStatus?.enabled == true {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
                             self?.refreshCloudflareTunnel(silent: true)
+                            self?.refreshEmbeddedHub(silent: true)
                         }
                     }
                 } else {
-                    self.embeddedFeedback = outcome.error ?? L10n.text("desktop.hub.embedded.apply_failed", fallback: "Failed to update Embedded HTTP MCP Server.")
-                    self.embeddedFeedbackIsError = true
+                    let errMsg = outcome.error ?? L10n.text("desktop.hub.embedded.apply_failed", fallback: "Failed to update Embedded HTTP MCP Server.")
+                    if fromOAuthCard {
+                        self.oauthFeedback = errMsg
+                        self.oauthFeedbackIsError = true
+                    } else {
+                        self.embeddedFeedback = errMsg
+                        self.embeddedFeedbackIsError = true
+                    }
+                }
+            }
+        }
+    }
+
+    func createOAuthStaticClient() {
+        guard !oauthBusy else { return }
+        let rawURIs = oauthRedirectURIInput
+            .components(separatedBy: CharacterSet(charactersIn: ",\n"))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !rawURIs.isEmpty else {
+            oauthFeedback = L10n.text(
+                "desktop.oauth.error.redirect_required",
+                fallback: "Paste the Redirect URI copied from Gemini / ChatGPT (e.g. https://...)."
+            )
+            oauthFeedbackIsError = true
+            return
+        }
+        let name = oauthClientNameInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        oauthBusy = true
+        oauthFeedback = nil
+        oauthFeedbackIsError = false
+        let params = HubOAuthClientCreateParams(
+            name: name.isEmpty ? "Gemini Web" : name,
+            redirectURIs: rawURIs
+        )
+        let action = createOAuthClientAction
+        worker.async { [weak self] in
+            let outcome = action(params)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.oauthBusy = false
+                if let result = outcome.result {
+                    self.embeddedHubStatus = result.embedded_status
+                    self.latestOAuthClientID = result.client.client_id
+                    self.latestOAuthClientSecret = result.client_secret
+                    self.oauthRedirectURIInput = ""
+                    self.oauthFeedback = L10n.text(
+                        "desktop.oauth.client_created",
+                        fallback: "OAuth Client ID and Secret generated (Secret is shown once below)."
+                    )
+                    self.oauthFeedbackIsError = false
+                } else {
+                    self.oauthFeedback = outcome.error ?? L10n.text("desktop.oauth.client_create_failed", fallback: "Failed to create OAuth client.")
+                    self.oauthFeedbackIsError = true
+                }
+            }
+        }
+    }
+
+    func deleteOAuthClient(_ clientID: String) {
+        guard !oauthBusy else { return }
+        oauthBusy = true
+        oauthFeedback = nil
+        oauthFeedbackIsError = false
+        let action = deleteOAuthClientAction
+        worker.async { [weak self] in
+            let outcome = action(clientID)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.oauthBusy = false
+                if let result = outcome.result {
+                    self.embeddedHubStatus = result.embedded_status
+                    if self.latestOAuthClientID == clientID {
+                        self.latestOAuthClientID = nil
+                        self.latestOAuthClientSecret = nil
+                    }
+                    self.oauthFeedback = L10n.text("desktop.oauth.client_deleted", fallback: "OAuth client revoked.")
+                    self.oauthFeedbackIsError = false
+                } else {
+                    self.oauthFeedback = outcome.error ?? L10n.text("desktop.oauth.client_delete_failed", fallback: "Failed to revoke OAuth client.")
+                    self.oauthFeedbackIsError = true
                 }
             }
         }

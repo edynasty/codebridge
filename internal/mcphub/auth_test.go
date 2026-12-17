@@ -241,3 +241,84 @@ func mintTestOAuthToken(t *testing.T, as *authserver.Server, user, pass, resourc
 	_ = json.Unmarshal(tokRec.Body.Bytes(), &out)
 	return out.AccessToken
 }
+
+func TestDynamicPublicURLOAuthDiscoveryAndAudience(t *testing.T) {
+	dir := t.TempDir()
+	hash, err := bcrypt.GenerateFromPassword([]byte("pw-dyn"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	liveURL := ""
+	dyn := func() string { return liveURL }
+	as, err := authserver.New(authserver.Config{
+		IssuerFunc: dyn,
+		Users:      map[string]string{"admin": string(hash)},
+		KeyPath:    filepath.Join(dir, "as.pem"),
+		StorePath:  filepath.Join(dir, "as.json"),
+	})
+	if err != nil {
+		t.Fatalf("authserver.New: %v", err)
+	}
+	tokens, err := OpenTokenStore(filepath.Join(dir, "tokens.json"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth, err := NewAuthenticator(AuthConfig{
+		Mode:             AuthModeBoth,
+		DynamicPublicURL: dyn,
+		EmbeddedMode:     true,
+		Tokens:           tokens,
+		EmbeddedAS:       as,
+	})
+	if err != nil {
+		t.Fatalf("NewAuthenticator: %v", err)
+	}
+
+	// Before tunnel is ready, RFC 9728 returns 503 cleanly.
+	rec503 := httptest.NewRecorder()
+	auth.ProtectedResourceMetadataHandler()(rec503, httptest.NewRequest(http.MethodGet, "/.well-known/oauth-protected-resource/mcp", nil))
+	if rec503.Code != http.StatusServiceUnavailable {
+		t.Fatalf("metadata before dynamic URL = %d, want 503", rec503.Code)
+	}
+
+	// Simulate Cloudflare Quick Tunnel becoming active.
+	liveURL = "https://steady-wave.trycloudflare.com"
+
+	// Unauthenticated /mcp returns 401 with dynamic HTTPS resource_metadata.
+	reqNoAuth := httptest.NewRequest(http.MethodPost, "http://steady-wave.trycloudflare.com/mcp", nil)
+	reqNoAuth.Host = "steady-wave.trycloudflare.com"
+	rec401 := httptest.NewRecorder()
+	if _, ok := auth.AuthenticateRequest(rec401, reqNoAuth, "/mcp"); ok {
+		t.Fatal("expected 401")
+	}
+	www := rec401.Header().Get("WWW-Authenticate")
+	if !strings.Contains(www, `resource_metadata="https://steady-wave.trycloudflare.com/.well-known/oauth-protected-resource/mcp"`) {
+		t.Fatalf("unexpected WWW-Authenticate: %q", www)
+	}
+
+	// RFC 9728 metadata reflects live dynamic URL + resource_name + CORS.
+	recMeta := httptest.NewRecorder()
+	auth.ProtectedResourceMetadataHandler()(recMeta, httptest.NewRequest(http.MethodGet, "/.well-known/oauth-protected-resource/mcp", nil))
+	if recMeta.Code != http.StatusOK {
+		t.Fatalf("metadata status = %d: %s", recMeta.Code, recMeta.Body.String())
+	}
+	if recMeta.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("missing CORS header on protected resource metadata")
+	}
+	var prm map[string]any
+	_ = json.Unmarshal(recMeta.Body.Bytes(), &prm)
+	if prm["resource"] != "https://steady-wave.trycloudflare.com/mcp" || prm["resource_name"] != "CodeBridge" {
+		t.Fatalf("unexpected PRM: %+v", prm)
+	}
+
+	// Mint token with default resource (issuer root) and verify accepted on /mcp!
+	jwtTok := mintTestOAuthToken(t, as, "admin", "pw-dyn", "")
+	reqAuth := httptest.NewRequest(http.MethodPost, "http://steady-wave.trycloudflare.com/mcp", nil)
+	reqAuth.Host = "steady-wave.trycloudflare.com"
+	reqAuth.Header.Set("Authorization", "Bearer "+jwtTok)
+	recOK := httptest.NewRecorder()
+	id, ok := auth.AuthenticateRequest(recOK, reqAuth, "/mcp")
+	if !ok || id.Kind != "oauth" || id.AccountID != "default" {
+		t.Fatalf("dynamic OAuth auth failed: id=%+v ok=%v code=%d", id, ok, recOK.Code)
+	}
+}

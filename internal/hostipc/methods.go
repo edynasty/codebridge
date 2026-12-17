@@ -91,6 +91,8 @@ const (
 	MethodHubTokenRotate         = "hub.token_rotate"
 	MethodHubCloudflareStatus    = "hub.cloudflare_status"
 	MethodHubCloudflareConfigure = "hub.cloudflare_configure"
+	MethodHubOAuthClientCreate   = "hub.oauth_client_create"
+	MethodHubOAuthClientDelete   = "hub.oauth_client_delete"
 )
 
 // methodTable is the single source of truth for method existence, direction and
@@ -141,6 +143,8 @@ var methodTable = []MethodSpec{
 	{Name: MethodHubTokenRotate, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodHubCloudflareStatus, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodHubCloudflareConfigure, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
+	{Name: MethodHubOAuthClientCreate, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
+	{Name: MethodHubOAuthClientDelete, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 
 	{Name: MethodComputerDescribe, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: false},
 	{Name: MethodComputerTargets, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: true},

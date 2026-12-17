@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,6 +43,8 @@ func TestHubMethodTableContract(t *testing.T) {
 		hostipc.MethodHubTokenRotate,
 		hostipc.MethodHubCloudflareStatus,
 		hostipc.MethodHubCloudflareConfigure,
+		hostipc.MethodHubOAuthClientCreate,
+		hostipc.MethodHubOAuthClientDelete,
 	}
 	for _, name := range methods {
 		t.Run(name, func(t *testing.T) {
@@ -214,5 +219,200 @@ func TestHubIPCAuthGatesAndEndToEndLifecycle(t *testing.T) {
 	verifyErr = errors.New("signature revoked")
 	if herr := app.Call(ctx, hostipc.MethodHubStatus, nil, nil); herr == nil || herr.Code != hostipc.CodeUnauthorizedPeer {
 		t.Fatalf("expected unauthorized_peer after live signature failure, got %v", herr)
+	}
+}
+
+func TestEmbeddedHubCloudflareDynamicHostAndOAuth21Flow(t *testing.T) {
+	d := startDaemon(t, nil)
+	d.verifyAppPeerForTests = func(int) error { return nil }
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	app, err := hostipc.Dial(ctx, hostipc.ClientOptions{
+		SocketPath:   d.Config().HostSocket,
+		Role:         hostipc.RoleApp,
+		Capabilities: []hostipc.Capability{hostipc.CapHost, hostipc.CapHub},
+	})
+	if err != nil {
+		t.Fatalf("dial app: %v", err)
+	}
+	defer app.Close()
+
+	// Enabling OAuth without a password fails closed cleanly.
+	if herr := app.Call(ctx, hostipc.MethodHubEmbeddedConfigure, EmbeddedHubConfigureRequest{
+		EmbeddedHubOverride: EmbeddedHubOverride{
+			Enabled:    true,
+			ListenAddr: "127.0.0.1:0",
+			AuthMode:   "both",
+		},
+	}, nil); herr == nil {
+		t.Fatal("expected error when enabling OAuth without oauth_password")
+	}
+
+	// Enable Embedded Hub with auth_mode=both and an OAuth login password.
+	var embSt EmbeddedHubStatus
+	if herr := app.Call(ctx, hostipc.MethodHubEmbeddedConfigure, EmbeddedHubConfigureRequest{
+		EmbeddedHubOverride: EmbeddedHubOverride{
+			Enabled:    true,
+			ListenAddr: "127.0.0.1:0",
+			AuthMode:   "both",
+		},
+		OAuthUsername: "admin",
+		OAuthPassword: "gemini-test-password",
+	}, &embSt); herr != nil {
+		t.Fatalf("hub.embedded_configure oauth: %v", herr)
+	}
+	if !embSt.Running || !embSt.OAuthEnabled || !embSt.OAuthHasPassword || embSt.OAuthUsername != "admin" {
+		t.Fatalf("unexpected oauth embedded status: %+v", embSt)
+	}
+
+	// Verify plaintext password NEVER appears in embedded-hub.json or private/embedded-oauth-users.json.
+	if b, err := os.ReadFile(embeddedHubOverridePath(d.Config().DataDir)); err == nil && strings.Contains(string(b), "gemini-test-password") {
+		t.Fatal("plaintext oauth password leaked into embedded-hub.json")
+	}
+	if b, err := os.ReadFile(embeddedOAuthUsersPath(d.Config().DataDir)); err != nil || strings.Contains(string(b), "gemini-test-password") || !strings.Contains(string(b), "$2") {
+		t.Fatalf("unexpected embedded-oauth-users.json: err=%v content=%q", err, string(b))
+	}
+
+	// Simulate Cloudflare Quick Tunnel publishing a trycloudflare.com URL live (without restarting Embedded Hub!).
+	d.cfTunnel.mu.Lock()
+	d.cfTunnel.cfg.Enabled = true
+	d.cfTunnel.cfg.Mode = CFModeQuick
+	d.cfTunnel.state = CFStateRunning
+	d.cfTunnel.detectedURL = "https://mock-gemini.trycloudflare.com"
+	d.cfTunnel.mu.Unlock()
+
+	base := "http://" + embSt.EffectiveAddr
+	httpClient := &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+
+	// 1. Unauthenticated /mcp with Cloudflare Tunnel Host must return 401 (NOT 403 forbidden host) with RFC 9728 WWW-Authenticate!
+	req401, _ := http.NewRequest(http.MethodPost, base+"/mcp", strings.NewReader(`{}`))
+	req401.Host = "mock-gemini.trycloudflare.com"
+	resp401, err := httpClient.Do(req401)
+	if err != nil {
+		t.Fatalf("POST /mcp unauthenticated: %v", err)
+	}
+	resp401.Body.Close()
+	if resp401.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("POST /mcp with active CF host = %d, want 401 (not 403)", resp401.StatusCode)
+	}
+	www := resp401.Header.Get("WWW-Authenticate")
+	if !strings.Contains(www, `resource_metadata="https://mock-gemini.trycloudflare.com/.well-known/oauth-protected-resource/mcp"`) {
+		t.Fatalf("unexpected WWW-Authenticate: %q", www)
+	}
+
+	// 2. Discovery endpoints return live Cloudflare HTTPS issuer.
+	for _, path := range []string{
+		"/.well-known/oauth-protected-resource/mcp",
+		"/.well-known/oauth-authorization-server",
+		"/.well-known/oauth-authorization-server/mcp",
+		"/.well-known/openid-configuration",
+	} {
+		req, _ := http.NewRequest(http.MethodGet, base+path, nil)
+		req.Host = "mock-gemini.trycloudflare.com"
+		resp, err := httpClient.Do(req)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "https://mock-gemini.trycloudflare.com") {
+			t.Fatalf("GET %s -> %d: %s", path, resp.StatusCode, string(body))
+		}
+	}
+
+	// 3. Create a static confidential OAuth client via Host IPC (matching Gemini Web UI).
+	var created hubOAuthClientCreateResult
+	if herr := app.Call(ctx, hostipc.MethodHubOAuthClientCreate, hubOAuthClientCreateParams{
+		Name:         "Gemini Web",
+		RedirectURIs: []string{"https://gemini.google.com/u/0/oauth/callback"},
+	}, &created); herr != nil {
+		t.Fatalf("hub.oauth_client_create: %v", herr)
+	}
+	if !strings.HasPrefix(created.Client.ClientID, "cb-client-") || !strings.HasPrefix(created.ClientSecret, "cbs_") {
+		t.Fatalf("unexpected created client: %+v", created)
+	}
+	if created.EmbeddedStatus.OAuthIssuer != "https://mock-gemini.trycloudflare.com" || len(created.EmbeddedStatus.OAuthClients) != 1 {
+		t.Fatalf("unexpected embedded status after client create: %+v", created.EmbeddedStatus)
+	}
+
+	// 4. Complete /authorize + /token with Basic Auth and verify /mcp accepts the minted JWT!
+	authForm := url.Values{
+		"response_type": {"code"},
+		"client_id":     {created.Client.ClientID},
+		"redirect_uri":  {"https://gemini.google.com/u/0/oauth/callback"},
+		"state":         {"g-state"},
+		"username":      {"admin"},
+		"password":      {"gemini-test-password"},
+	}
+	authReq, _ := http.NewRequest(http.MethodPost, base+"/authorize", strings.NewReader(authForm.Encode()))
+	authReq.Host = "mock-gemini.trycloudflare.com"
+	authReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	authResp, err := httpClient.Do(authReq)
+	if err != nil {
+		t.Fatalf("POST /authorize: %v", err)
+	}
+	authResp.Body.Close()
+	if authResp.StatusCode != http.StatusFound {
+		t.Fatalf("POST /authorize status = %d, want 302", authResp.StatusCode)
+	}
+	loc, _ := url.Parse(authResp.Header.Get("Location"))
+	code := loc.Query().Get("code")
+	if code == "" || loc.Query().Get("iss") != "https://mock-gemini.trycloudflare.com" {
+		t.Fatalf("unexpected redirect: %s", loc.String())
+	}
+
+	tokForm := url.Values{
+		"grant_type":   {"authorization_code"},
+		"code":         {code},
+		"redirect_uri": {"https://gemini.google.com/u/0/oauth/callback"},
+	}
+	tokReq, _ := http.NewRequest(http.MethodPost, base+"/token", strings.NewReader(tokForm.Encode()))
+	tokReq.Host = "mock-gemini.trycloudflare.com"
+	tokReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	tokReq.SetBasicAuth(created.Client.ClientID, created.ClientSecret)
+	tokResp, err := httpClient.Do(tokReq)
+	if err != nil {
+		t.Fatalf("POST /token: %v", err)
+	}
+	tokBody, _ := io.ReadAll(tokResp.Body)
+	tokResp.Body.Close()
+	if tokResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /token status = %d: %s", tokResp.StatusCode, string(tokBody))
+	}
+	var tokOut struct {
+		AccessToken string `json:"access_token"`
+	}
+	_ = json.Unmarshal(tokBody, &tokOut)
+
+	// Send MCP initialize request over Streamable HTTP with OAuth Bearer JWT and CF Host!
+	initPayload := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"Gemini Web","version":"1.0"}}}`
+	mcpReq, _ := http.NewRequest(http.MethodPost, base+"/mcp", strings.NewReader(initPayload))
+	mcpReq.Host = "mock-gemini.trycloudflare.com"
+	mcpReq.Header.Set("Authorization", "Bearer "+tokOut.AccessToken)
+	mcpReq.Header.Set("Content-Type", "application/json")
+	mcpReq.Header.Set("Accept", "application/json, text/event-stream")
+	mcpResp, err := httpClient.Do(mcpReq)
+	if err != nil {
+		t.Fatalf("POST /mcp with OAuth JWT: %v", err)
+	}
+	mcpBody, _ := io.ReadAll(mcpResp.Body)
+	mcpResp.Body.Close()
+	if mcpResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /mcp initialize with OAuth JWT status = %d: %s", mcpResp.StatusCode, string(mcpBody))
+	}
+
+	// 5. Delete static client via Host IPC.
+	var delRes hubOAuthClientDeleteResult
+	if herr := app.Call(ctx, hostipc.MethodHubOAuthClientDelete, hubOAuthClientDeleteParams{
+		ClientID: created.Client.ClientID,
+	}, &delRes); herr != nil {
+		t.Fatalf("hub.oauth_client_delete: %v", herr)
+	}
+	if !delRes.Deleted || len(delRes.EmbeddedStatus.OAuthClients) != 0 {
+		t.Fatalf("unexpected delete result: %+v", delRes)
 	}
 }

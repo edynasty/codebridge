@@ -342,7 +342,31 @@
       "result": "hub.json#/$defs/cloudflareStatusResult",
       "phase0": "unsupported",
       "phase1": "implemented",
-      "note": "Persists cloudflare-tunnel.json (non-secret references only) and starts, restarts, or stops the supervised cloudflared child targeting the local Embedded HTTP MCP loopback listener. Named-tunnel tokens stay in a 0600 file and are injected only via child environment."
+      "note": "Persists cloudflare-tunnel.json (non-secret references only) and starts, restarts, or stops the supervised cloudflared child targeting the local Embedded HTTP MCP server loopback listener. Named-tunnel tokens stay in a 0600 file and are injected only via child environment."
+    },
+    {
+      "name": "hub.oauth_client_create",
+      "direction": "app_to_daemon",
+      "roles": [
+        "app"
+      ],
+      "request": "hub.json#/$defs/oauthClientCreateParams",
+      "result": "hub.json#/$defs/oauthClientCreateResult",
+      "phase0": "unsupported",
+      "phase1": "implemented",
+      "note": "Creates a static confidential OAuth 2.1 client (client_id + one-time client_secret) bound to redirect_uris for connectors such as Google Gemini Web. Only the SHA-256 hash of client_secret is persisted."
+    },
+    {
+      "name": "hub.oauth_client_delete",
+      "direction": "app_to_daemon",
+      "roles": [
+        "app"
+      ],
+      "request": "hub.json#/$defs/oauthClientDeleteParams",
+      "result": "hub.json#/$defs/oauthClientDeleteResult",
+      "phase0": "unsupported",
+      "phase1": "implemented",
+      "note": "Deletes a static or DCR OAuth 2.1 client and revokes its active refresh tokens and authorization codes."
     },
     {
       "name": "computer.describe",

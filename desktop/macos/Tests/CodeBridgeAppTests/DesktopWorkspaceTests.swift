@@ -926,4 +926,197 @@ final class DesktopWorkspaceTests: XCTestCase {
             fakeToken
         )
     }
+
+    @MainActor
+    func testOAuthSettingsValidationStaticClientLifecycleAndDiscoveryURL() throws {
+        let suiteName = "com.codebridge.tests.oauth.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let prefs = DesktopPreferences(defaults: defaults)
+
+        let issuerURL = "https://oauth-live.trycloudflare.com"
+        let baseEmbedded = EmbeddedHubStatusResult(
+            enabled: true,
+            running: true,
+            listenAddr: "127.0.0.1:8090",
+            effectiveAddr: "127.0.0.1:8090",
+            authMode: "bearer",
+            localHubID: "emb-oauth",
+            principalID: "hub:emb-oauth",
+            hostID: "mac-oauth",
+            oauthEnabled: false,
+            oauthIssuer: nil,
+            oauthUsername: "admin",
+            oauthHasPassword: false,
+            oauthClients: [],
+            source: "override"
+        )
+        let quickLive = CloudflareTunnelStatusResult(
+            enabled: true,
+            mode: "quick",
+            state: "running",
+            pid: 55124,
+            binary: "/opt/homebrew/bin/cloudflared",
+            binary_found: true,
+            target_url: "http://127.0.0.1:8090",
+            detected_url: issuerURL,
+            effective_url: issuerURL,
+            source: "override"
+        )
+        let createdClient = OAuthPublicClient(
+            clientID: "cb-client-gemini-test",
+            name: "Gemini Web",
+            kind: "static",
+            redirectURIs: ["https://gemini.google.com/oauth/callback"],
+            hasSecret: true
+        )
+
+        final class CapturedOAuth: @unchecked Sendable {
+            var lastConfigure: EmbeddedHubConfigureParams?
+            var lastCreate: HubOAuthClientCreateParams?
+            var lastDeleteID: String?
+        }
+        let captured = CapturedOAuth()
+
+        let vm = DesktopWorkspaceViewModel(
+            preferences: prefs,
+            loadOverview: { DaemonOverviewSnapshot(connected: true, daemonBinaryInstalled: true) },
+            loadEmbeddedHubStatus: { DaemonClient.EmbeddedHubOutcome(status: baseEmbedded, error: nil) },
+            configureEmbeddedHubAction: { params in
+                captured.lastConfigure = params
+                let updated = EmbeddedHubStatusResult(
+                    enabled: params.enabled,
+                    running: params.enabled,
+                    listenAddr: params.listen_addr,
+                    effectiveAddr: params.listen_addr,
+                    authMode: params.auth_mode,
+                    localHubID: "emb-oauth",
+                    principalID: "hub:emb-oauth",
+                    hostID: "mac-oauth",
+                    oauthEnabled: params.auth_mode == "both" || params.auth_mode == "oauth",
+                    oauthIssuer: issuerURL,
+                    oauthUsername: params.oauth_username ?? "admin",
+                    oauthHasPassword: true,
+                    oauthClients: [],
+                    source: "override"
+                )
+                return DaemonClient.EmbeddedHubOutcome(status: updated, error: nil)
+            },
+            loadCloudflareTunnelStatus: { DaemonClient.CloudflareTunnelOutcome(status: quickLive, error: nil) },
+            createOAuthClientAction: { params in
+                captured.lastCreate = params
+                let withClient = EmbeddedHubStatusResult(
+                    enabled: true,
+                    running: true,
+                    listenAddr: "127.0.0.1:8090",
+                    effectiveAddr: "127.0.0.1:8090",
+                    authMode: "both",
+                    localHubID: "emb-oauth",
+                    principalID: "hub:emb-oauth",
+                    hostID: "mac-oauth",
+                    oauthEnabled: true,
+                    oauthIssuer: issuerURL,
+                    oauthUsername: "admin",
+                    oauthHasPassword: true,
+                    oauthClients: [createdClient],
+                    source: "override"
+                )
+                return DaemonClient.HubOAuthClientCreateOutcome(
+                    result: HubOAuthClientCreateResult(
+                        client: createdClient,
+                        clientSecret: "cbs_secret_once_123",
+                        embeddedStatus: withClient
+                    ),
+                    error: nil
+                )
+            },
+            deleteOAuthClientAction: { clientID in
+                captured.lastDeleteID = clientID
+                let emptyClients = EmbeddedHubStatusResult(
+                    enabled: true,
+                    running: true,
+                    listenAddr: "127.0.0.1:8090",
+                    effectiveAddr: "127.0.0.1:8090",
+                    authMode: "both",
+                    localHubID: "emb-oauth",
+                    principalID: "hub:emb-oauth",
+                    hostID: "mac-oauth",
+                    oauthEnabled: true,
+                    oauthIssuer: issuerURL,
+                    oauthUsername: "admin",
+                    oauthHasPassword: true,
+                    oauthClients: [],
+                    source: "override"
+                )
+                return DaemonClient.HubOAuthClientDeleteOutcome(
+                    result: HubOAuthClientDeleteResult(deleted: true, embeddedStatus: emptyClients),
+                    error: nil
+                )
+            }
+        )
+
+        vm.refreshEmbeddedHub(silent: false)
+        vm.refreshCloudflareTunnel(silent: false)
+        let loadExp = expectation(description: "initial oauth state loaded")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { loadExp.fulfill() }
+        wait(for: [loadExp], timeout: 2.0)
+
+        // Enabling OAuth without setting a password first must fail validation synchronously.
+        vm.embeddedOAuthEnabledInput = true
+        vm.embeddedOAuthPasswordInput = ""
+        vm.applyEmbeddedHubConfiguration(fromOAuthCard: true)
+        XCTAssertTrue(vm.oauthFeedbackIsError)
+        XCTAssertNil(captured.lastConfigure)
+
+        // Supplying a password applies auth_mode="both" and clears plaintext password field afterwards.
+        vm.embeddedOAuthUsernameInput = "owner"
+        vm.embeddedOAuthPasswordInput = "topsecret99"
+        vm.applyEmbeddedHubConfiguration(fromOAuthCard: true)
+        let saveExp = expectation(description: "oauth enabled")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { saveExp.fulfill() }
+        wait(for: [saveExp], timeout: 2.0)
+
+        XCTAssertEqual(captured.lastConfigure?.auth_mode, "both")
+        XCTAssertEqual(captured.lastConfigure?.oauth_username, "owner")
+        XCTAssertEqual(captured.lastConfigure?.oauth_password, "topsecret99")
+        XCTAssertEqual(vm.embeddedOAuthPasswordInput, "")
+        XCTAssertFalse(vm.oauthFeedbackIsError)
+        XCTAssertEqual(vm.effectiveOAuthIssuerURL, issuerURL)
+        XCTAssertEqual(
+            vm.oauthDiscoveryURL?.absoluteString,
+            "\(issuerURL)/.well-known/oauth-protected-resource/mcp"
+        )
+
+        // Empty redirect URI must fail validation before calling IPC.
+        vm.oauthRedirectURIInput = "   "
+        vm.createOAuthStaticClient()
+        XCTAssertTrue(vm.oauthFeedbackIsError)
+        XCTAssertNil(captured.lastCreate)
+
+        // Valid redirect URI generates client ID + one-time secret and updates list.
+        vm.oauthClientNameInput = "Gemini Web"
+        vm.oauthRedirectURIInput = "https://gemini.google.com/oauth/callback"
+        vm.createOAuthStaticClient()
+        let createExp = expectation(description: "static client created")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { createExp.fulfill() }
+        wait(for: [createExp], timeout: 2.0)
+
+        XCTAssertEqual(captured.lastCreate?.name, "Gemini Web")
+        XCTAssertEqual(captured.lastCreate?.redirect_uris, ["https://gemini.google.com/oauth/callback"])
+        XCTAssertEqual(vm.latestOAuthClientID, "cb-client-gemini-test")
+        XCTAssertEqual(vm.latestOAuthClientSecret, "cbs_secret_once_123")
+        XCTAssertEqual(vm.oauthRedirectURIInput, "")
+        XCTAssertEqual(vm.embeddedHubStatus?.oauth_clients.count, 1)
+
+        // Deleting the client revokes it and clears matching one-time credentials callout.
+        vm.deleteOAuthClient("cb-client-gemini-test")
+        let deleteExp = expectation(description: "static client deleted")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { deleteExp.fulfill() }
+        wait(for: [deleteExp], timeout: 2.0)
+
+        XCTAssertEqual(captured.lastDeleteID, "cb-client-gemini-test")
+        XCTAssertNil(vm.latestOAuthClientID)
+        XCTAssertNil(vm.latestOAuthClientSecret)
+        XCTAssertEqual(vm.embeddedHubStatus?.oauth_clients.count, 0)
+    }
 }

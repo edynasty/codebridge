@@ -189,6 +189,95 @@ public struct ConnectedMCPClient: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// Secret-free metadata for a registered OAuth 2.1 client (static or DCR).
+public struct OAuthPublicClient: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { client_id }
+    public var client_id: String
+    public var name: String
+    public var kind: String
+    public var redirect_uris: [String]
+    public var has_secret: Bool
+    public var created_at: String?
+
+    public init(
+        clientID: String,
+        name: String = "OAuth Client",
+        kind: String = "static",
+        redirectURIs: [String] = [],
+        hasSecret: Bool = true,
+        createdAt: String? = nil
+    ) {
+        self.client_id = clientID
+        self.name = name
+        self.kind = kind
+        self.redirect_uris = redirectURIs
+        self.has_secret = hasSecret
+        self.created_at = createdAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case client_id, name, kind, redirect_uris, has_secret, created_at
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.client_id = try c.decode(String.self, forKey: .client_id)
+        self.name = try c.decodeIfPresent(String.self, forKey: .name) ?? "OAuth Client"
+        self.kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "static"
+        self.redirect_uris = try c.decodeIfPresent([String].self, forKey: .redirect_uris) ?? []
+        self.has_secret = try c.decodeIfPresent(Bool.self, forKey: .has_secret) ?? false
+        self.created_at = try c.decodeIfPresent(String.self, forKey: .created_at)
+    }
+}
+
+/// Request payload for `hub.oauth_client_create`.
+public struct HubOAuthClientCreateParams: Codable, Equatable, Sendable {
+    public var name: String?
+    public var redirect_uris: [String]
+
+    public init(name: String? = nil, redirectURIs: [String]) {
+        self.name = name
+        self.redirect_uris = redirectURIs
+    }
+}
+
+/// Response payload for `hub.oauth_client_create` (client_secret shown once).
+public struct HubOAuthClientCreateResult: Codable, Equatable, Sendable {
+    public var client: OAuthPublicClient
+    public var client_secret: String
+    public var embedded_status: EmbeddedHubStatusResult
+
+    public init(
+        client: OAuthPublicClient,
+        clientSecret: String,
+        embeddedStatus: EmbeddedHubStatusResult
+    ) {
+        self.client = client
+        self.client_secret = clientSecret
+        self.embedded_status = embeddedStatus
+    }
+}
+
+/// Request payload for `hub.oauth_client_delete`.
+public struct HubOAuthClientDeleteParams: Codable, Equatable, Sendable {
+    public var client_id: String
+
+    public init(clientID: String) {
+        self.client_id = clientID
+    }
+}
+
+/// Response payload for `hub.oauth_client_delete`.
+public struct HubOAuthClientDeleteResult: Codable, Equatable, Sendable {
+    public var deleted: Bool
+    public var embedded_status: EmbeddedHubStatusResult
+
+    public init(deleted: Bool, embeddedStatus: EmbeddedHubStatusResult) {
+        self.deleted = deleted
+        self.embedded_status = embeddedStatus
+    }
+}
+
 /// Secret-free read model for the built-in Embedded HTTP MCP Hub (`hub.embedded_status`).
 public struct EmbeddedHubStatusResult: Codable, Equatable, Sendable {
     public var enabled: Bool
@@ -208,6 +297,11 @@ public struct EmbeddedHubStatusResult: Codable, Equatable, Sendable {
     public var has_local_token: Bool
     public var local_token_id: String?
     public var active_token_count: Int
+    public var oauth_enabled: Bool
+    public var oauth_issuer: String?
+    public var oauth_username: String?
+    public var oauth_has_password: Bool
+    public var oauth_clients: [OAuthPublicClient]
     public var source: String
     public var last_error: String?
 
@@ -229,6 +323,11 @@ public struct EmbeddedHubStatusResult: Codable, Equatable, Sendable {
         hasLocalToken: Bool = false,
         localTokenID: String? = nil,
         activeTokenCount: Int = 0,
+        oauthEnabled: Bool = false,
+        oauthIssuer: String? = nil,
+        oauthUsername: String? = nil,
+        oauthHasPassword: Bool = false,
+        oauthClients: [OAuthPublicClient] = [],
         source: String = "none",
         lastError: String? = nil
     ) {
@@ -249,6 +348,11 @@ public struct EmbeddedHubStatusResult: Codable, Equatable, Sendable {
         self.has_local_token = hasLocalToken
         self.local_token_id = localTokenID
         self.active_token_count = activeTokenCount
+        self.oauth_enabled = oauthEnabled
+        self.oauth_issuer = oauthIssuer
+        self.oauth_username = oauthUsername
+        self.oauth_has_password = oauthHasPassword
+        self.oauth_clients = oauthClients
         self.source = source
         self.last_error = lastError
     }
@@ -258,6 +362,7 @@ public struct EmbeddedHubStatusResult: Codable, Equatable, Sendable {
         case accept_peers, stateless, allow_computer
         case local_hub_id, principal_id, host_id
         case active_sessions, connected_clients, has_local_token, local_token_id, active_token_count
+        case oauth_enabled, oauth_issuer, oauth_username, oauth_has_password, oauth_clients
         case source, last_error
     }
 
@@ -280,6 +385,11 @@ public struct EmbeddedHubStatusResult: Codable, Equatable, Sendable {
         self.has_local_token = try c.decodeIfPresent(Bool.self, forKey: .has_local_token) ?? false
         self.local_token_id = try c.decodeIfPresent(String.self, forKey: .local_token_id)
         self.active_token_count = try c.decodeIfPresent(Int.self, forKey: .active_token_count) ?? 0
+        self.oauth_enabled = try c.decodeIfPresent(Bool.self, forKey: .oauth_enabled) ?? false
+        self.oauth_issuer = try c.decodeIfPresent(String.self, forKey: .oauth_issuer)
+        self.oauth_username = try c.decodeIfPresent(String.self, forKey: .oauth_username)
+        self.oauth_has_password = try c.decodeIfPresent(Bool.self, forKey: .oauth_has_password) ?? false
+        self.oauth_clients = try c.decodeIfPresent([OAuthPublicClient].self, forKey: .oauth_clients) ?? []
         self.source = try c.decodeIfPresent(String.self, forKey: .source) ?? "none"
         self.last_error = try c.decodeIfPresent(String.self, forKey: .last_error)
     }
@@ -297,6 +407,8 @@ public struct EmbeddedHubConfigureParams: Codable, Equatable, Sendable {
     public var insecure_lan: Bool
     public var allow_computer: Bool
     public var schema_profile: String?
+    public var oauth_username: String?
+    public var oauth_password: String?
 
     public init(
         enabled: Bool,
@@ -308,7 +420,9 @@ public struct EmbeddedHubConfigureParams: Codable, Equatable, Sendable {
         behindReverseProxy: Bool = false,
         insecureLAN: Bool = false,
         allowComputer: Bool = false,
-        schemaProfile: String? = "universal"
+        schemaProfile: String? = "universal",
+        oauthUsername: String? = nil,
+        oauthPassword: String? = nil
     ) {
         self.enabled = enabled
         self.listen_addr = listenAddr
@@ -320,6 +434,8 @@ public struct EmbeddedHubConfigureParams: Codable, Equatable, Sendable {
         self.insecure_lan = insecureLAN
         self.allow_computer = allowComputer
         self.schema_profile = schemaProfile
+        self.oauth_username = oauthUsername
+        self.oauth_password = oauthPassword
     }
 }
 

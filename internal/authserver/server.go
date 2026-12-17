@@ -10,10 +10,13 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -33,9 +36,14 @@ const (
 // Config wires the embedded AS.
 type Config struct {
 	// Issuer is the public base URL of the manager, e.g. https://cb.example.com.
+	// Optional when IssuerFunc is provided for dynamic HTTPS endpoints (e.g.
+	// Cloudflare Quick Tunnel).
 	Issuer string
+	// IssuerFunc dynamically resolves the current https:// public base URL when
+	// Issuer is empty.
+	IssuerFunc func() string
 	// Resource is the RFC 8707 audience minted into access tokens; defaults
-	// to the issuer when empty.
+	// to the current issuer when empty.
 	Resource string
 	// Users maps login names to bcrypt password hashes,
 	// "alice:$2a$10$...,bob:$2a$10$...".
@@ -51,16 +59,29 @@ type Config struct {
 	BrandName string
 }
 
+// PublicClientRecord is a secret-free summary of a registered OAuth client
+// (either operator-created static confidential client or RFC 7591 DCR client).
+type PublicClientRecord struct {
+	ClientID     string    `json:"client_id"`
+	Name         string    `json:"name"`
+	Kind         string    `json:"kind"` // "static" or "dcr"
+	RedirectURIs []string  `json:"redirect_uris"`
+	HasSecret    bool      `json:"has_secret"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
 type Server struct {
 	cfg  Config
 	keys *rsa.PrivateKey
 	kid  string
 
-	mu         sync.Mutex
-	codes      map[string]authCode // code -> pending grant
-	sessions   map[string]session  // session id -> login
-	refresh    map[string]refreshGrant
-	dcrClients map[string]dcrClient // client_id -> registered metadata
+	mu            sync.Mutex
+	users         map[string]string
+	codes         map[string]authCode // code -> pending grant
+	sessions      map[string]session  // session id -> login
+	refresh       map[string]refreshGrant
+	dcrClients    map[string]dcrClient    // client_id -> DCR metadata
+	staticClients map[string]staticClient // client_id -> static confidential client
 
 	now func() time.Time
 }
@@ -90,14 +111,26 @@ type refreshGrant struct {
 
 type dcrClient struct {
 	ID           string
+	Name         string `json:"Name,omitempty"`
+	SecretHash   string `json:"SecretHash,omitempty"`
+	AuthMethod   string `json:"AuthMethod,omitempty"`
 	RedirectURIs []string
 	CreatedAt    time.Time
 }
 
+type staticClient struct {
+	ID           string    `json:"id"`
+	Name         string    `json:"name"`
+	SecretHash   string    `json:"secret_hash"`
+	RedirectURIs []string  `json:"redirect_uris"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
 // persisted holds everything that must survive restarts.
 type persisted struct {
-	DCRClients map[string]dcrClient    `json:"dcr_clients"`
-	Refresh    map[string]refreshGrant `json:"refresh"`
+	DCRClients    map[string]dcrClient    `json:"dcr_clients"`
+	StaticClients map[string]staticClient `json:"static_clients,omitempty"`
+	Refresh       map[string]refreshGrant `json:"refresh"`
 }
 
 // New builds the server, generating and persisting the signing key on first
@@ -105,13 +138,25 @@ type persisted struct {
 func New(cfg Config) (*Server, error) {
 	cfg.Issuer = strings.TrimRight(strings.TrimSpace(cfg.Issuer), "/")
 	cfg.Resource = strings.TrimRight(strings.TrimSpace(cfg.Resource), "/")
-	if cfg.Issuer == "" || !strings.HasPrefix(cfg.Issuer, "https://") {
+	if cfg.Issuer != "" {
+		if !strings.HasPrefix(cfg.Issuer, "https://") {
+			return nil, errors.New("issuer must be an https URL")
+		}
+	} else if cfg.IssuerFunc == nil {
 		return nil, errors.New("issuer must be an https URL")
 	}
-	if cfg.Resource == "" {
-		cfg.Resource = cfg.Issuer
-	}
 	if len(cfg.Users) == 0 {
+		return nil, errors.New("CODEBRIDGE_AS_USERS is required (user:bcryptHash,...)")
+	}
+	usersCopy := make(map[string]string, len(cfg.Users))
+	for k, v := range cfg.Users {
+		k = strings.TrimSpace(k)
+		v = strings.TrimSpace(v)
+		if k != "" && v != "" {
+			usersCopy[k] = v
+		}
+	}
+	if len(usersCopy) == 0 {
 		return nil, errors.New("CODEBRIDGE_AS_USERS is required (user:bcryptHash,...)")
 	}
 	cfg.ScopesSupported = normalizeScopes(cfg.ScopesSupported)
@@ -119,12 +164,14 @@ func New(cfg Config) (*Server, error) {
 		cfg.BrandName = "CodeBridge"
 	}
 	s := &Server{
-		cfg:        cfg,
-		codes:      map[string]authCode{},
-		sessions:   map[string]session{},
-		refresh:    map[string]refreshGrant{},
-		dcrClients: map[string]dcrClient{},
-		now:        time.Now,
+		cfg:           cfg,
+		users:         usersCopy,
+		codes:         map[string]authCode{},
+		sessions:      map[string]session{},
+		refresh:       map[string]refreshGrant{},
+		dcrClients:    map[string]dcrClient{},
+		staticClients: map[string]staticClient{},
+		now:           time.Now,
 	}
 	if err := s.loadKey(); err != nil {
 		return nil, err
@@ -135,12 +182,31 @@ func New(cfg Config) (*Server, error) {
 	return s, nil
 }
 
-// PublicKey returns the verification key the manager's verifier needs; the
-// JWKS handler serves the same key.
+// Kid returns the signing key identifier advertised in JWKS and JWT headers.
 func (s *Server) Kid() string { return s.kid }
 
-// Issuer returns the normalized public issuer URL.
-func (s *Server) Issuer() string { return s.cfg.Issuer }
+// Issuer returns the normalized active https:// public issuer URL (empty if dynamic issuer is not yet ready).
+func (s *Server) Issuer() string { return s.currentIssuer() }
+
+func (s *Server) currentIssuer() string {
+	if s.cfg.Issuer != "" {
+		return s.cfg.Issuer
+	}
+	if s.cfg.IssuerFunc != nil {
+		raw := strings.TrimRight(strings.TrimSpace(s.cfg.IssuerFunc()), "/")
+		if strings.HasPrefix(raw, "https://") {
+			return raw
+		}
+	}
+	return ""
+}
+
+func (s *Server) currentResource() string {
+	if s.cfg.Resource != "" {
+		return s.cfg.Resource
+	}
+	return s.currentIssuer()
+}
 
 // ScopesSupported returns a copy of the configured OAuth scopes.
 func (s *Server) ScopesSupported() []string {
@@ -151,12 +217,150 @@ func (s *Server) ScopesSupported() []string {
 
 // Usernames returns the sorted list of configured login subjects (never hashes).
 func (s *Server) Usernames() []string {
-	out := make([]string, 0, len(s.cfg.Users))
-	for name := range s.cfg.Users {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]string, 0, len(s.users))
+	for name := range s.users {
 		out = append(out, name)
 	}
 	sort.Strings(out)
 	return out
+}
+
+// UpdateUsers replaces the allowed login username->bcryptHash map and revokes
+// existing browser login sessions so password changes take effect immediately.
+func (s *Server) UpdateUsers(users map[string]string) error {
+	next := make(map[string]string, len(users))
+	for k, v := range users {
+		k = strings.TrimSpace(k)
+		v = strings.TrimSpace(v)
+		if k != "" && v != "" {
+			next[k] = v
+		}
+	}
+	if len(next) == 0 {
+		return errors.New("at least one OAuth user is required")
+	}
+	s.mu.Lock()
+	s.users = next
+	s.sessions = map[string]session{}
+	s.mu.Unlock()
+	return nil
+}
+
+// CreateStaticClient generates a confidential OAuth 2.1 client (client_id +
+// one-time client_secret) bound to redirectURIs, suitable for connectors such
+// as Google Gemini Web that accept a manual Client ID, Client Secret, and
+// Redirect URI. Only the SHA-256 hash of client_secret is persisted on disk.
+func (s *Server) CreateStaticClient(name string, redirectURIs []string) (PublicClientRecord, string, error) {
+	cleanURIs, err := validateRedirectURIs(redirectURIs)
+	if err != nil {
+		return PublicClientRecord{}, "", err
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = "OAuth Client"
+	}
+	if len(name) > 80 {
+		name = name[:80]
+	}
+	clientID := "cb-client-" + randomToken(12)
+	clientSecret := "cbs_" + randomToken(24)
+	now := s.now().UTC()
+	rec := staticClient{
+		ID:           clientID,
+		Name:         name,
+		SecretHash:   hashClientSecret(clientSecret),
+		RedirectURIs: cleanURIs,
+		CreatedAt:    now,
+	}
+	s.mu.Lock()
+	s.staticClients[clientID] = rec
+	s.mu.Unlock()
+	s.persist()
+	return PublicClientRecord{
+		ClientID:     rec.ID,
+		Name:         rec.Name,
+		Kind:         "static",
+		RedirectURIs: append([]string(nil), rec.RedirectURIs...),
+		HasSecret:    true,
+		CreatedAt:    rec.CreatedAt,
+	}, clientSecret, nil
+}
+
+// ListClients returns secret-free metadata for all static and DCR OAuth clients
+// sorted newest-first.
+func (s *Server) ListClients() []PublicClientRecord {
+	s.mu.Lock()
+	out := make([]PublicClientRecord, 0, len(s.staticClients)+len(s.dcrClients))
+	for _, sc := range s.staticClients {
+		out = append(out, PublicClientRecord{
+			ClientID:     sc.ID,
+			Name:         sc.Name,
+			Kind:         "static",
+			RedirectURIs: append([]string(nil), sc.RedirectURIs...),
+			HasSecret:    sc.SecretHash != "",
+			CreatedAt:    sc.CreatedAt,
+		})
+	}
+	for _, dc := range s.dcrClients {
+		name := strings.TrimSpace(dc.Name)
+		if name == "" {
+			name = "DCR Client"
+		}
+		out = append(out, PublicClientRecord{
+			ClientID:     dc.ID,
+			Name:         name,
+			Kind:         "dcr",
+			RedirectURIs: append([]string(nil), dc.RedirectURIs...),
+			HasSecret:    dc.SecretHash != "",
+			CreatedAt:    dc.CreatedAt,
+		})
+	}
+	s.mu.Unlock()
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].ClientID < out[j].ClientID
+	})
+	return out
+}
+
+// DeleteClient deletes a static or DCR OAuth client and revokes any pending
+// authorization codes and refresh tokens issued to it.
+func (s *Server) DeleteClient(clientID string) bool {
+	clientID = strings.TrimSpace(clientID)
+	if clientID == "" {
+		return false
+	}
+	s.mu.Lock()
+	deleted := false
+	if _, ok := s.staticClients[clientID]; ok {
+		delete(s.staticClients, clientID)
+		deleted = true
+	}
+	if _, ok := s.dcrClients[clientID]; ok {
+		delete(s.dcrClients, clientID)
+		deleted = true
+	}
+	if deleted {
+		for code, grant := range s.codes {
+			if grant.ClientID == clientID {
+				delete(s.codes, code)
+			}
+		}
+		for tok, grant := range s.refresh {
+			if grant.ClientID == clientID {
+				delete(s.refresh, tok)
+			}
+		}
+	}
+	s.mu.Unlock()
+	if deleted {
+		s.persist()
+	}
+	return deleted
 }
 
 func normalizeScopes(in []string) []string {
@@ -177,11 +381,31 @@ func normalizeScopes(in []string) []string {
 
 // ── HTTP handlers ─────────────────────────────────────────────────────────
 
-// Metadata serves /.well-known/oauth-authorization-server. ChatGPT reads
-// this to decide between CIMD and DCR.
+// Metadata serves /.well-known/oauth-authorization-server (and OpenID Connect
+// discovery aliases). Clients read this to discover endpoints, PKCE, and DCR.
 func (s *Server) Metadata() http.HandlerFunc {
-	issuer := s.cfg.Issuer
 	return func(w http.ResponseWriter, r *http.Request) {
+		setDiscoveryCORS(w)
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD, OPTIONS")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		issuer := s.currentIssuer()
+		if issuer == "" {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"error":             "temporarily_unavailable",
+				"error_description": "OAuth issuer URL is not ready; configure an HTTPS Public URL or start Cloudflare Tunnel",
+			})
+			return
+		}
 		writeJSON(w, map[string]any{
 			"issuer":                                         issuer,
 			"authorization_endpoint":                         issuer + "/authorize",
@@ -191,12 +415,18 @@ func (s *Server) Metadata() http.HandlerFunc {
 			"response_types_supported":                       []string{"code"},
 			"grant_types_supported":                          []string{"authorization_code", "refresh_token"},
 			"code_challenge_methods_supported":               []string{"S256"},
-			"token_endpoint_auth_methods_supported":          []string{"none", "private_key_jwt"},
+			"token_endpoint_auth_methods_supported":          []string{"none", "client_secret_basic", "client_secret_post"},
 			"client_id_metadata_document_supported":          true,
 			"authorization_response_iss_parameter_supported": true,
 			"scopes_supported":                               s.ScopesSupported(),
 		})
 	}
+}
+
+func setDiscoveryCORS(w http.ResponseWriter) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, MCP-Protocol-Version")
 }
 
 // Authorize implements the authorization endpoint: login form (GET) and
@@ -205,6 +435,10 @@ func (s *Server) Metadata() http.HandlerFunc {
 // screen would be ceremony.
 func (s *Server) Authorize() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if s.currentIssuer() == "" {
+			http.Error(w, "OAuth issuer URL is not ready; configure an HTTPS Public URL or start Cloudflare Tunnel", http.StatusServiceUnavailable)
+			return
+		}
 		if r.Method == http.MethodPost {
 			s.authorizePost(w, r)
 			return
@@ -233,7 +467,9 @@ func (s *Server) authorizePost(w http.ResponseWriter, r *http.Request) {
 	}
 	username := strings.TrimSpace(r.PostFormValue("username"))
 	password := r.PostFormValue("password")
-	hash, ok := s.cfg.Users[username]
+	s.mu.Lock()
+	hash, ok := s.users[username]
+	s.mu.Unlock()
 	if !ok || !bcryptCompare(password, hash) {
 		time.Sleep(400 * time.Millisecond) // constant-ish delay vs. user enum
 		s.renderLogin(w, r.Form, "用户名或密码不正确")
@@ -255,10 +491,12 @@ func (s *Server) authorizePost(w http.ResponseWriter, r *http.Request) {
 	s.issueCode(w, r, r.Form, username)
 }
 
-// validateAuthorizeRequest checks client_id (CIMD fetch, DCR-registered, or
-// bare https URL accepted as a last resort for pre-registered clients),
-// redirect_uri, PKCE and resource.
+// validateAuthorizeRequest checks client_id (static confidential client,
+// DCR-registered, or CIMD https URL), redirect_uri, PKCE and resource.
 func (s *Server) validateAuthorizeRequest(form url.Values) (*authorizeRequest, error) {
+	if rt := strings.TrimSpace(form.Get("response_type")); rt != "" && rt != "code" {
+		return nil, errors.New("unsupported response_type; only code is supported")
+	}
 	req := &authorizeRequest{
 		ClientID:      strings.TrimSpace(form.Get("client_id")),
 		RedirectURI:   strings.TrimSpace(form.Get("redirect_uri")),
@@ -270,18 +508,26 @@ func (s *Server) validateAuthorizeRequest(form url.Values) (*authorizeRequest, e
 	if req.ClientID == "" || req.RedirectURI == "" {
 		return nil, errors.New("client_id and redirect_uri are required")
 	}
-	if req.Method != "S256" || req.CodeChallenge == "" {
-		return nil, errors.New("PKCE with S256 is required")
-	}
-	if req.Resource == "" {
-		req.Resource = s.cfg.Resource
-	}
-	allowed, err := s.allowedRedirectURIs(req.ClientID)
+	allowed, isConfidential, err := s.lookupClientRedirectURIs(req.ClientID)
 	if err != nil {
 		return nil, err
 	}
 	if !redirectAllowed(allowed, req.RedirectURI) {
 		return nil, fmt.Errorf("redirect_uri is not allowed for this client")
+	}
+	// Public clients must always use PKCE S256 (OAuth 2.1). Confidential
+	// clients (which authenticate with client_secret on /token) may use PKCE
+	// S256 (verified if present) or omit PKCE when the connector does not send
+	// code_challenge. Plain PKCE is never accepted.
+	if req.CodeChallenge != "" || req.Method != "" {
+		if req.Method != "S256" || req.CodeChallenge == "" {
+			return nil, errors.New("PKCE with S256 is required")
+		}
+	} else if !isConfidential {
+		return nil, errors.New("PKCE with S256 is required")
+	}
+	if req.Resource == "" {
+		req.Resource = s.currentResource()
 	}
 	return req, nil
 }
@@ -322,26 +568,90 @@ type authorizeRequest struct {
 	State         string
 }
 
-// allowedRedirectURIs resolves the client's permitted redirect URIs.
-// CIMD clients (https client_id URLs) are fetched and validated against
-// their published document; DCR-registered clients use their stored list;
-// any other client gets the ChatGPT callback allowlist (this deployment
-// only serves ChatGPT connectors, which always redirect to chatgpt.com).
-func (s *Server) allowedRedirectURIs(clientID string) ([]string, error) {
+// lookupClientRedirectURIs resolves the client's permitted redirect URIs and
+// whether the client authenticates with a client_secret.
+func (s *Server) lookupClientRedirectURIs(clientID string) ([]string, bool, error) {
 	if strings.HasPrefix(clientID, "https://") {
 		doc, err := s.fetchCIMD(clientID)
 		if err != nil {
-			return nil, fmt.Errorf("client metadata: %w", err)
+			return nil, false, fmt.Errorf("client metadata: %w", err)
 		}
-		return doc.RedirectURIs, nil
+		return doc.RedirectURIs, false, nil
 	}
 	s.mu.Lock()
-	dcr, ok := s.dcrClients[clientID]
+	sc, okStatic := s.staticClients[clientID]
+	dcr, okDCR := s.dcrClients[clientID]
 	s.mu.Unlock()
-	if ok {
-		return dcr.RedirectURIs, nil
+	if okStatic {
+		return append([]string(nil), sc.RedirectURIs...), sc.SecretHash != "", nil
 	}
-	return nil, fmt.Errorf("unknown client_id")
+	if okDCR {
+		return append([]string(nil), dcr.RedirectURIs...), dcr.SecretHash != "", nil
+	}
+	return nil, false, fmt.Errorf("unknown client_id")
+}
+
+func (s *Server) clientSecretHash(clientID string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sc, ok := s.staticClients[clientID]; ok {
+		return sc.SecretHash
+	}
+	if dcr, ok := s.dcrClients[clientID]; ok {
+		return dcr.SecretHash
+	}
+	return ""
+}
+
+func (s *Server) verifyClientSecret(clientID, clientSecret string) bool {
+	expectedHash := s.clientSecretHash(clientID)
+	if expectedHash == "" {
+		return true
+	}
+	if clientSecret == "" {
+		return false
+	}
+	gotHash := hashClientSecret(clientSecret)
+	return subtle.ConstantTimeCompare([]byte(gotHash), []byte(expectedHash)) == 1
+}
+
+func hashClientSecret(secret string) string {
+	sum := sha256.Sum256([]byte(secret))
+	return hex.EncodeToString(sum[:])
+}
+
+func validateRedirectURIs(raw []string) ([]string, error) {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(raw))
+	for _, entry := range raw {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		u, err := url.Parse(entry)
+		if err != nil || u.Scheme == "" || u.Hostname() == "" || u.Fragment != "" {
+			return nil, fmt.Errorf("invalid redirect_uri %q", entry)
+		}
+		scheme := strings.ToLower(u.Scheme)
+		host := strings.ToLower(u.Hostname())
+		isLoopback := host == "localhost" || host == "127.0.0.1" || host == "::1"
+		if !isLoopback {
+			if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+				isLoopback = true
+			}
+		}
+		if scheme != "https" && !(scheme == "http" && isLoopback) {
+			return nil, fmt.Errorf("redirect_uri %q must use https or a loopback http URL", entry)
+		}
+		if !seen[entry] {
+			seen[entry] = true
+			out = append(out, entry)
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("at least one redirect_uri is required")
+	}
+	return out, nil
 }
 
 func randomToken(n int) string {

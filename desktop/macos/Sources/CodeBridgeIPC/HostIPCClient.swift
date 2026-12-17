@@ -35,6 +35,8 @@ public enum HostIPCMethod {
     public static let hubTokenRotate = "hub.token_rotate"
     public static let hubCloudflareStatus = "hub.cloudflare_status"
     public static let hubCloudflareConfigure = "hub.cloudflare_configure"
+    public static let hubOAuthClientCreate = "hub.oauth_client_create"
+    public static let hubOAuthClientDelete = "hub.oauth_client_delete"
 }
 
 /// Capability names advertised in `host.hello` (frozen with `codebridged`).
@@ -557,6 +559,16 @@ public final class HostIPCClient {
     public func hubCloudflareConfigure(_ params: CloudflareTunnelConfigureParams) throws -> CloudflareTunnelStatusResult {
         let value = try call(method: HostIPCMethod.hubCloudflareConfigure, params: try JSONValue.from(params), timeout: max(configuration.timeout, 15))
         return try value.decoded(as: CloudflareTunnelStatusResult.self)
+    }
+
+    public func hubOAuthClientCreate(_ params: HubOAuthClientCreateParams) throws -> HubOAuthClientCreateResult {
+        let value = try call(method: HostIPCMethod.hubOAuthClientCreate, params: try JSONValue.from(params), timeout: configuration.timeout)
+        return try value.decoded(as: HubOAuthClientCreateResult.self)
+    }
+
+    public func hubOAuthClientDelete(_ params: HubOAuthClientDeleteParams) throws -> HubOAuthClientDeleteResult {
+        let value = try call(method: HostIPCMethod.hubOAuthClientDelete, params: try JSONValue.from(params), timeout: configuration.timeout)
+        return try value.decoded(as: HubOAuthClientDeleteResult.self)
     }
 
     public func credentialList(_ params: CredentialListParams = CredentialListParams()) throws -> CredentialListResult {

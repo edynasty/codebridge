@@ -811,3 +811,36 @@
 "desktop.cf.applied_starting_quick" = "正在启动快速隧道，自动获取 trycloudflare.com 地址…";
 "desktop.cf.applied_starting_named" = "正在启动 Cloudflare 固定域名隧道…";
 "desktop.cf.apply_failed" = "更新 Cloudflare Tunnel 配置失败。";
+
+/* 内置 OAuth 2.1 授权服务器（Gemini / ChatGPT 网页版） */
+"desktop.oauth.heading" = "OAuth 2.1 授权（Gemini / ChatGPT 网页版）";
+"desktop.oauth.subtitle" = "内置 OAuth 2.1 授权服务器（支持 PKCE S256、RFC 7591 动态注册 DCR 与静态客户端 ID/密钥），可直接接入 Google Gemini 与 ChatGPT 网页端 MCP。";
+"desktop.oauth.open_metadata" = "查看元数据";
+"desktop.oauth.issuer_chip" = "Issuer";
+"desktop.oauth.need_https_banner" = "OAuth 2.1 需要公网 HTTPS 地址。请先开启上方 Cloudflare Tunnel，或在服务参数中填写对外 HTTPS URL。";
+"desktop.oauth.enable" = "启用 OAuth 2.1 授权（同时保留 Bearer 令牌兼容）";
+"desktop.oauth.username" = "授权登录用户名";
+"desktop.oauth.username_hint" = "在 Gemini 或 ChatGPT 弹出浏览器登录授权页时输入的账号。";
+"desktop.oauth.password" = "授权登录密码";
+"desktop.oauth.password_saved_hint" = "已保存密码的 bcrypt 哈希到本地 0600 私密文件。留空将沿用现有密码，输入新密码可修改。";
+"desktop.oauth.password_empty_hint" = "密码仅以 bcrypt 哈希写入本地 0600 文件，绝不存明文。";
+"desktop.oauth.password_placeholder_saved" = "已保存（输入新密码可修改）";
+"desktop.oauth.password_placeholder" = "至少 4 位字符";
+"desktop.oauth.save_settings" = "保存 OAuth 配置";
+"desktop.oauth.clients_heading" = "OAuth 客户端（客户端 ID 与密钥）";
+"desktop.oauth.clients_hint" = "在 Gemini 中留空客户端 ID/密钥时将自动走动态注册（DCR）；若需手动填写静态凭据，点击 Gemini 中的“复制重定向 URI”粘贴到下方并生成客户端 ID 与密钥。";
+"desktop.oauth.redirect_placeholder" = "粘贴 Gemini 复制的重定向 URI (https://…)";
+"desktop.oauth.generate_client" = "生成客户端";
+"desktop.oauth.one_time_credentials" = "客户端凭据（密钥仅显示一次）";
+"desktop.oauth.client_id" = "客户端 ID";
+"desktop.oauth.client_secret" = "客户端密钥";
+"desktop.oauth.kind_static" = "静态";
+"desktop.oauth.revoke" = "吊销";
+"desktop.oauth.error.password_required" = "开启 OAuth 2.1 前请先设置授权登录密码（至少 4 位字符）。";
+"desktop.oauth.error.redirect_required" = "请先粘贴从 Gemini / ChatGPT 复制的重定向 URI（例如 https://...）。";
+"desktop.oauth.applied_enabled" = "OAuth 2.1 授权服务器已启用（Bearer 令牌仍可同时使用）。";
+"desktop.oauth.applied_disabled" = "OAuth 2.1 已关闭（当前仅启用 Bearer 令牌模式）。";
+"desktop.oauth.client_created" = "已生成 OAuth 客户端 ID 与密钥（密钥仅在下方展示一次）。";
+"desktop.oauth.client_create_failed" = "生成 OAuth 客户端失败。";
+"desktop.oauth.client_deleted" = "已吊销该 OAuth 客户端。";
+"desktop.oauth.client_delete_failed" = "吊销 OAuth 客户端失败。";

@@ -2,6 +2,7 @@ package authserver
 
 import (
 	"crypto/rsa"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"math/big"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -32,14 +34,18 @@ func (s *Server) VerifyAccessToken(tokenString, expectedAudience string) (*Acces
 	if s == nil || s.keys == nil {
 		return nil, errors.New("auth server key unavailable")
 	}
+	issuer := s.currentIssuer()
+	if issuer == "" {
+		return nil, errors.New("auth server issuer unavailable")
+	}
 	aud := strings.TrimRight(strings.TrimSpace(expectedAudience), "/")
 	if aud == "" {
-		aud = s.cfg.Resource
+		aud = s.currentResource()
 	}
 	claims := jwt.MapClaims{}
 	parser := jwt.NewParser(
 		jwt.WithValidMethods([]string{"RS256"}),
-		jwt.WithIssuer(s.cfg.Issuer),
+		jwt.WithIssuer(issuer),
 		jwt.WithAudience(aud),
 		jwt.WithExpirationRequired(),
 		jwt.WithLeeway(30*time.Second),
@@ -71,7 +77,7 @@ func (s *Server) VerifyAccessToken(tokenString, expectedAudience string) (*Acces
 	return &AccessTokenInfo{
 		Subject:    strings.TrimSpace(sub),
 		ClientID:   strings.TrimSpace(clientID),
-		Issuer:     s.cfg.Issuer,
+		Issuer:     issuer,
 		Audience:   aud,
 		Scopes:     scopes,
 		Expiration: exp.Time,
@@ -105,8 +111,16 @@ func (s *Server) Token() http.HandlerFunc {
 func (s *Server) tokenCode(w http.ResponseWriter, r *http.Request) {
 	code := strings.TrimSpace(r.PostFormValue("code"))
 	verifier := strings.TrimSpace(r.PostFormValue("code_verifier"))
-	clientID := strings.TrimSpace(r.PostFormValue("client_id"))
 	redirectURI := strings.TrimSpace(r.PostFormValue("redirect_uri"))
+	clientID, clientSecret, credOK := extractClientCredentials(r)
+	if !credOK || clientID == "" {
+		tokenError(w, "invalid_request", "missing or conflicting client credentials")
+		return
+	}
+	if !s.verifyClientSecret(clientID, clientSecret) {
+		tokenClientError(w, "client authentication failed")
+		return
+	}
 
 	s.mu.Lock()
 	gr, ok := s.codes[code]
@@ -126,7 +140,12 @@ func (s *Server) tokenCode(w http.ResponseWriter, r *http.Request) {
 		tokenError(w, "invalid_grant", "client_id or redirect_uri does not match the authorization request")
 		return
 	}
-	if pkceS256(verifier) != gr.CodeChallenge {
+	if gr.CodeChallenge != "" {
+		if verifier == "" || subtle.ConstantTimeCompare([]byte(pkceS256(verifier)), []byte(gr.CodeChallenge)) != 1 {
+			tokenError(w, "invalid_grant", "PKCE verification failed")
+			return
+		}
+	} else if s.clientSecretHash(gr.ClientID) == "" {
 		tokenError(w, "invalid_grant", "PKCE verification failed")
 		return
 	}
@@ -135,7 +154,15 @@ func (s *Server) tokenCode(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) tokenRefresh(w http.ResponseWriter, r *http.Request) {
 	raw := strings.TrimSpace(r.PostFormValue("refresh_token"))
-	clientID := strings.TrimSpace(r.PostFormValue("client_id"))
+	clientID, clientSecret, credOK := extractClientCredentials(r)
+	if !credOK || clientID == "" {
+		tokenError(w, "invalid_request", "missing or conflicting client credentials")
+		return
+	}
+	if !s.verifyClientSecret(clientID, clientSecret) {
+		tokenClientError(w, "client authentication failed")
+		return
+	}
 
 	s.mu.Lock()
 	gr, ok := s.refresh[raw]
@@ -152,6 +179,31 @@ func (s *Server) tokenRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.issueTokens(w, gr.ClientID, gr.Subject, gr.Resource, gr.Scopes)
+}
+
+// extractClientCredentials reads client_id and optional client_secret from
+// either HTTP Basic authentication (RFC 6749 §2.3.1 client_secret_basic) or
+// form parameters (client_secret_post). Conflicting values are rejected.
+func extractClientCredentials(r *http.Request) (clientID, clientSecret string, ok bool) {
+	formID := strings.TrimSpace(r.PostFormValue("client_id"))
+	formSecret := r.PostFormValue("client_secret")
+	if basicID, basicSecret, hasBasic := r.BasicAuth(); hasBasic {
+		if u, err := url.QueryUnescape(basicID); err == nil {
+			basicID = u
+		}
+		if u, err := url.QueryUnescape(basicSecret); err == nil {
+			basicSecret = u
+		}
+		basicID = strings.TrimSpace(basicID)
+		if formID != "" && formID != basicID {
+			return "", "", false
+		}
+		if formSecret != "" && formSecret != basicSecret {
+			return "", "", false
+		}
+		return basicID, basicSecret, true
+	}
+	return formID, formSecret, true
 }
 
 func (s *Server) issueTokens(w http.ResponseWriter, clientID, subject, resource string, scopes []string) {
@@ -181,8 +233,15 @@ func (s *Server) issueTokens(w http.ResponseWriter, clientID, subject, resource 
 }
 
 func (s *Server) signAccessToken(now time.Time, clientID, subject, resource string, scopes []string) (string, error) {
+	issuer := s.currentIssuer()
+	if issuer == "" {
+		return "", errors.New("oauth issuer is unavailable")
+	}
+	if resource == "" {
+		resource = s.currentResource()
+	}
 	claims := jwt.MapClaims{
-		"iss": s.cfg.Issuer,
+		"iss": issuer,
 		"sub": subject,
 		"aud": resource,
 		"iat": now.Unix(),
@@ -208,11 +267,29 @@ func tokenError(w http.ResponseWriter, code, desc string) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": code, "error_description": desc})
 }
 
+func tokenClientError(w http.ResponseWriter, desc string) {
+	w.Header().Set("WWW-Authenticate", `Basic realm="CodeBridge"`)
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusUnauthorized)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_client", "error_description": desc})
+}
+
 // ── JWKS ──────────────────────────────────────────────────────────────────
 
 // JWKS serves the public signing key.
 func (s *Server) JWKS() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		setDiscoveryCORS(w)
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD, OPTIONS")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
 		pub, ok := s.keys.Public().(*rsa.PublicKey)
 		if !ok {
 			http.Error(w, "key unavailable", http.StatusInternalServerError)
@@ -233,11 +310,10 @@ func (s *Server) JWKS() http.HandlerFunc {
 
 // ── dynamic client registration (RFC 7591) ────────────────────────────────
 
-// Register accepts any DCR request and returns a fresh client_id with the
-// caller's redirect URIs stored. This is a personal deployment: the AS is
-// already public and rate-limited by the manager; we keep the register
-// endpoint open so ChatGPT's DCR fallback works, but only redirect URIs on
-// the ChatGPT callback host pass authorize-time validation anyway.
+// Register implements RFC 7591 Dynamic Client Registration for MCP OAuth 2.1
+// clients (ChatGPT, Gemini, Claude, Muse, Codex, etc.), supporting both public
+// PKCE clients ("none") and confidential clients ("client_secret_basic",
+// "client_secret_post").
 func (s *Server) Register() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -247,31 +323,73 @@ func (s *Server) Register() http.HandlerFunc {
 		}
 		body, err := io.ReadAll(io.LimitReader(r.Body, 16*1024))
 		if err != nil {
-			http.Error(w, "bad request", http.StatusBadRequest)
+			tokenError(w, "invalid_client_metadata", "bad request")
 			return
 		}
 		var in struct {
-			RedirectURIs []string `json:"redirect_uris"`
-			ClientName   string   `json:"client_name"`
+			RedirectURIs            []string `json:"redirect_uris"`
+			ClientName              string   `json:"client_name"`
+			TokenEndpointAuthMethod string   `json:"token_endpoint_auth_method"`
 		}
 		if err := json.Unmarshal(body, &in); err != nil {
-			http.Error(w, "invalid JSON", http.StatusBadRequest)
+			tokenError(w, "invalid_client_metadata", "invalid JSON")
 			return
 		}
+		cleanURIs, err := validateRedirectURIs(in.RedirectURIs)
+		if err != nil {
+			tokenError(w, "invalid_redirect_uri", err.Error())
+			return
+		}
+		authMethod := strings.ToLower(strings.TrimSpace(in.TokenEndpointAuthMethod))
+		if authMethod == "" {
+			authMethod = "none"
+		}
+		var clientSecret, secretHash string
+		switch authMethod {
+		case "none":
+		case "client_secret_basic", "client_secret_post":
+			clientSecret = "cbs_" + randomToken(24)
+			secretHash = hashClientSecret(clientSecret)
+		default:
+			tokenError(w, "invalid_client_metadata", "unsupported token_endpoint_auth_method")
+			return
+		}
+		clientName := strings.TrimSpace(in.ClientName)
+		if len(clientName) > 80 {
+			clientName = clientName[:80]
+		}
+		now := s.now().UTC()
 		clientID := "cb-" + randomToken(12)
 		s.mu.Lock()
-		s.dcrClients[clientID] = dcrClient{ID: clientID, RedirectURIs: in.RedirectURIs, CreatedAt: s.now()}
+		s.dcrClients[clientID] = dcrClient{
+			ID:           clientID,
+			Name:         clientName,
+			SecretHash:   secretHash,
+			AuthMethod:   authMethod,
+			RedirectURIs: cleanURIs,
+			CreatedAt:    now,
+		}
 		s.mu.Unlock()
 		s.persist()
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		resp := map[string]any{
 			"client_id":                  clientID,
-			"client_id_issued_at":        s.now().Unix(),
-			"redirect_uris":              in.RedirectURIs,
-			"token_endpoint_auth_method": "none",
+			"client_id_issued_at":        now.Unix(),
+			"redirect_uris":              cleanURIs,
+			"token_endpoint_auth_method": authMethod,
 			"grant_types":                []string{"authorization_code", "refresh_token"},
-		})
+			"response_types":             []string{"code"},
+		}
+		if clientName != "" {
+			resp["client_name"] = clientName
+		}
+		if clientSecret != "" {
+			resp["client_secret"] = clientSecret
+			resp["client_secret_expires_at"] = 0
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(resp)
 	}
 }
 

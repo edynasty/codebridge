@@ -811,3 +811,36 @@
 "desktop.cf.applied_starting_quick" = "Cloudflare Quick Tunnel is starting — detecting trycloudflare.com URL…";
 "desktop.cf.applied_starting_named" = "Cloudflare Named Tunnel is starting…";
 "desktop.cf.apply_failed" = "Failed to update Cloudflare Tunnel.";
+
+/* Built-in OAuth 2.1 Authorization Server (Gemini / ChatGPT Web) */
+"desktop.oauth.heading" = "OAuth 2.1 Authorization (Gemini / ChatGPT Web)";
+"desktop.oauth.subtitle" = "Built-in OAuth 2.1 server (PKCE S256 + RFC 7591 DCR + Static Client ID & Secret) for web AI connectors like Google Gemini and ChatGPT.";
+"desktop.oauth.open_metadata" = "Metadata";
+"desktop.oauth.issuer_chip" = "Issuer";
+"desktop.oauth.need_https_banner" = "OAuth 2.1 needs a public HTTPS URL. Start Cloudflare Tunnel above or fill in Public URL (https://...) in Server Configuration.";
+"desktop.oauth.enable" = "Enable OAuth 2.1 (compatible with Bearer tokens)";
+"desktop.oauth.username" = "Login Username";
+"desktop.oauth.username_hint" = "Entered on the browser authorization page when connecting Gemini or ChatGPT.";
+"desktop.oauth.password" = "Login Password";
+"desktop.oauth.password_saved_hint" = "Password bcrypt hash is saved in local 0600 file. Leave blank to keep it, or enter a new password to change.";
+"desktop.oauth.password_empty_hint" = "Only the bcrypt hash is persisted locally (0600); never stored in plaintext.";
+"desktop.oauth.password_placeholder_saved" = "Saved (type to change)";
+"desktop.oauth.password_placeholder" = "At least 4 characters";
+"desktop.oauth.save_settings" = "Save OAuth Settings";
+"desktop.oauth.clients_heading" = "OAuth Clients (Client ID & Secret)";
+"desktop.oauth.clients_hint" = "Dynamic Client Registration (DCR) works automatically if you leave Client ID / Secret blank. To use static credentials (e.g. Gemini Web), copy its Redirect URI, paste below, and generate a Client ID & Secret.";
+"desktop.oauth.redirect_placeholder" = "Paste Redirect URI from Gemini (https://…)";
+"desktop.oauth.generate_client" = "Generate Client";
+"desktop.oauth.one_time_credentials" = "Client Credentials (Secret Shown Once)";
+"desktop.oauth.client_id" = "Client ID";
+"desktop.oauth.client_secret" = "Client Secret";
+"desktop.oauth.kind_static" = "Static";
+"desktop.oauth.revoke" = "Revoke";
+"desktop.oauth.error.password_required" = "Set an OAuth login password (at least 4 characters) before enabling OAuth 2.1.";
+"desktop.oauth.error.redirect_required" = "Paste the Redirect URI copied from Gemini / ChatGPT (e.g. https://...).";
+"desktop.oauth.applied_enabled" = "OAuth 2.1 Authorization Server is active (Bearer tokens remain supported).";
+"desktop.oauth.applied_disabled" = "OAuth 2.1 disabled (Bearer token mode only).";
+"desktop.oauth.client_created" = "OAuth Client ID and Secret generated (Secret is shown once below).";
+"desktop.oauth.client_create_failed" = "Failed to create OAuth client.";
+"desktop.oauth.client_deleted" = "OAuth client revoked.";
+"desktop.oauth.client_delete_failed" = "Failed to revoke OAuth client.";

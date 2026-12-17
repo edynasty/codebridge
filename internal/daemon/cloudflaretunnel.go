@@ -390,6 +390,39 @@ func (d *Daemon) CloudflareTunnelStatus() CloudflareTunnelStatus {
 	return st
 }
 
+// activeCloudflarePublicURL returns the currently live https:// URL exposed by
+// the supervised Cloudflare Tunnel (Quick trycloudflare.com or Named public_url),
+// or "" when the tunnel is disabled or not yet running.
+func (d *Daemon) activeCloudflarePublicURL() string {
+	if d.cfTunnel == nil {
+		return ""
+	}
+	d.cfTunnel.mu.Lock()
+	defer d.cfTunnel.mu.Unlock()
+	if !d.cfTunnel.cfg.Enabled {
+		return ""
+	}
+	mode := normalizeCFMode(d.cfTunnel.cfg.Mode)
+	var raw string
+	switch mode {
+	case CFModeQuick:
+		if d.cfTunnel.state != CFStateRunning {
+			return ""
+		}
+		raw = d.cfTunnel.detectedURL
+	case CFModeNamed:
+		if d.cfTunnel.state != CFStateRunning && d.cfTunnel.state != CFStateStarting {
+			return ""
+		}
+		raw = d.cfTunnel.cfg.PublicURL
+	}
+	raw = strings.TrimRight(strings.TrimSpace(raw), "/")
+	if strings.HasPrefix(raw, "https://") {
+		return raw
+	}
+	return ""
+}
+
 // ConfigureCloudflareTunnel validates and persists non-secret Cloudflare Tunnel
 // settings, then starts, restarts, or stops the supervised cloudflared child.
 func (d *Daemon) ConfigureCloudflareTunnel(_ context.Context, req CloudflareTunnelConfig) (CloudflareTunnelStatus, error) {

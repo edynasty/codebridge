@@ -69,6 +69,14 @@ func ValidateListenPolicy(listenAddr, publicURL string, behindReverseProxy, inse
 // rebinding (strict Host header allowlist) and browser CSRF (rejects unknown
 // Origin headers while permitting non-browser clients that omit Origin).
 func HostAndOriginGuard(allowedHosts, allowedOrigins []string) func(http.Handler) http.Handler {
+	return HostAndOriginGuardWithDynamic(allowedHosts, allowedOrigins, nil)
+}
+
+// HostAndOriginGuardWithDynamic extends HostAndOriginGuard with a dynamic host
+// resolver (e.g. a live Cloudflare Quick/Named Tunnel URL supervised by the
+// daemon) so public tunnel hosts are accepted immediately without restarting
+// the HTTP server, while untrusted Host headers still fail closed with 403.
+func HostAndOriginGuardWithDynamic(allowedHosts, allowedOrigins []string, dynamicHosts func() []string) func(http.Handler) http.Handler {
 	hostSet := map[string]bool{
 		"localhost": true,
 		"127.0.0.1": true,
@@ -87,16 +95,32 @@ func HostAndOriginGuard(allowedHosts, allowedOrigins []string) func(http.Handler
 			originSet[o] = true
 		}
 	}
+	isHostAllowed := func(host string) bool {
+		if host == "" {
+			return false
+		}
+		if hostSet[host] {
+			return true
+		}
+		if dynamicHosts != nil {
+			for _, raw := range dynamicHosts() {
+				if h := normalizeHostname(raw); h != "" && h == host {
+					return true
+				}
+			}
+		}
+		return false
+	}
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			reqHost := normalizeHostname(r.Host)
-			if reqHost == "" || !hostSet[reqHost] {
+			if !isHostAllowed(reqHost) {
 				http.Error(w, "forbidden host", http.StatusForbidden)
 				return
 			}
 			if rawOrigin := strings.TrimSpace(r.Header.Get("Origin")); rawOrigin != "" {
-				if !originAllowed(rawOrigin, reqHost, hostSet, originSet) {
+				if !originAllowed(rawOrigin, reqHost, isHostAllowed, originSet) {
 					http.Error(w, "forbidden origin", http.StatusForbidden)
 					return
 				}
@@ -106,7 +130,7 @@ func HostAndOriginGuard(allowedHosts, allowedOrigins []string) func(http.Handler
 	}
 }
 
-func originAllowed(rawOrigin, reqHost string, hostSet, originSet map[string]bool) bool {
+func originAllowed(rawOrigin, reqHost string, isHostAllowed func(string) bool, originSet map[string]bool) bool {
 	u, err := url.Parse(rawOrigin)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
 		return false
@@ -121,7 +145,7 @@ func originAllowed(rawOrigin, reqHost string, hostSet, originSet map[string]bool
 		return true
 	}
 	// Same-host HTTPS origin matching an allowed public host.
-	if strings.EqualFold(u.Scheme, "https") && origHost == reqHost && hostSet[origHost] {
+	if strings.EqualFold(u.Scheme, "https") && origHost == reqHost && isHostAllowed(origHost) {
 		return true
 	}
 	return false

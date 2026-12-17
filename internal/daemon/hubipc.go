@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/edynasty/codebridge/internal/authserver"
 	"github.com/edynasty/codebridge/internal/authstore"
 	"github.com/edynasty/codebridge/internal/hostipc"
 	"github.com/edynasty/codebridge/internal/mcphub"
@@ -87,22 +88,85 @@ func (d *Daemon) handleHubEmbeddedStatus(_ context.Context, c *hostipc.Conn, _ j
 	return d.EmbeddedHubStatus(), nil
 }
 
+type hubOAuthClientCreateParams struct {
+	Name         string   `json:"name,omitempty"`
+	RedirectURIs []string `json:"redirect_uris"`
+}
+
+type hubOAuthClientCreateResult struct {
+	Client         authserver.PublicClientRecord `json:"client"`
+	ClientSecret   string                        `json:"client_secret"`
+	EmbeddedStatus EmbeddedHubStatus             `json:"embedded_status"`
+}
+
+type hubOAuthClientDeleteParams struct {
+	ClientID string `json:"client_id"`
+}
+
+type hubOAuthClientDeleteResult struct {
+	Deleted        bool              `json:"deleted"`
+	EmbeddedStatus EmbeddedHubStatus `json:"embedded_status"`
+}
+
 func (d *Daemon) handleHubEmbeddedConfigure(ctx context.Context, c *hostipc.Conn, params json.RawMessage) (any, *hostipc.Error) {
 	if gateErr := d.hubOperatorGate(c); gateErr != nil {
 		return nil, gateErr
 	}
-	var ov EmbeddedHubOverride
+	var req EmbeddedHubConfigureRequest
 	if len(params) > 0 {
-		if err := json.Unmarshal(params, &ov); err != nil {
+		if err := json.Unmarshal(params, &req); err != nil {
 			return nil, hostipc.NewError(hostipc.CodeInvalidParams, "invalid_params",
 				"hub.embedded_configure params must be a JSON object")
 		}
 	}
-	st, err := d.ConfigureEmbeddedHub(ctx, ov)
+	st, err := d.ConfigureEmbeddedHubRequest(ctx, req)
 	if err != nil {
 		return nil, hostipc.NewError(hostipc.CodeInvalidParams, "hub_embedded_configure_failed", err.Error())
 	}
 	return st, nil
+}
+
+func (d *Daemon) handleHubOAuthClientCreate(_ context.Context, c *hostipc.Conn, params json.RawMessage) (any, *hostipc.Error) {
+	if gateErr := d.hubOperatorGate(c); gateErr != nil {
+		return nil, gateErr
+	}
+	var in hubOAuthClientCreateParams
+	if len(params) > 0 {
+		if err := json.Unmarshal(params, &in); err != nil {
+			return nil, hostipc.NewError(hostipc.CodeInvalidParams, "invalid_params",
+				"hub.oauth_client_create params must be a JSON object")
+		}
+	}
+	client, secret, err := d.CreateEmbeddedOAuthClient(in.Name, in.RedirectURIs)
+	if err != nil {
+		return nil, hostipc.NewError(hostipc.CodeInvalidParams, "hub_oauth_client_create_failed", err.Error())
+	}
+	return hubOAuthClientCreateResult{
+		Client:         client,
+		ClientSecret:   secret,
+		EmbeddedStatus: d.EmbeddedHubStatus(),
+	}, nil
+}
+
+func (d *Daemon) handleHubOAuthClientDelete(_ context.Context, c *hostipc.Conn, params json.RawMessage) (any, *hostipc.Error) {
+	if gateErr := d.hubOperatorGate(c); gateErr != nil {
+		return nil, gateErr
+	}
+	var in hubOAuthClientDeleteParams
+	if len(params) > 0 {
+		if err := json.Unmarshal(params, &in); err != nil {
+			return nil, hostipc.NewError(hostipc.CodeInvalidParams, "invalid_params",
+				"hub.oauth_client_delete params must be a JSON object")
+		}
+	}
+	deleted, err := d.DeleteEmbeddedOAuthClient(in.ClientID)
+	if err != nil {
+		return nil, hostipc.NewError(hostipc.CodeInvalidParams, "hub_oauth_client_delete_failed", err.Error())
+	}
+	return hubOAuthClientDeleteResult{
+		Deleted:        deleted,
+		EmbeddedStatus: d.EmbeddedHubStatus(),
+	}, nil
 }
 
 func (d *Daemon) handleHubTokenRotate(_ context.Context, c *hostipc.Conn, params json.RawMessage) (any, *hostipc.Error) {
