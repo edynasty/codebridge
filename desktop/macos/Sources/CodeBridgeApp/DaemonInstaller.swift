@@ -185,14 +185,17 @@ final class DaemonInstaller {
         let hadPrevious = fm.fileExists(atPath: daemonURL.path)
         if hadPrevious { try fm.copyItem(at: daemonURL, to: previousBinary) }
         let previousPlist = fm.fileExists(atPath: plistURL.path) ? try Data(contentsOf: plistURL) : nil
-        let wasLoaded = (try? DaemonLaunchctl.inspect(label: label)) != nil
+        let existingJob = try? DaemonLaunchctl.inspect(label: label)
+        let wasLoaded = existingJob != nil || ((try? DaemonLaunchctl.containsJob(label: label)) == true)
         var swapped = false
         do {
             try atomicRename(stagingBinary, to: daemonURL)
             swapped = true
             try writeLaunchAgentPlist()
-            if wasLoaded { try launchctl(["bootout", "gui/\(getuid())/\(label)"]) }
-            try launchctl(["bootstrap", "gui/\(getuid())", plistURL.path])
+            if wasLoaded {
+                try bootoutAndWait(fallbackPID: existingJob?.pid)
+            }
+            try bootstrapWithRetry()
             try launchctl(["kickstart", "-k", "gui/\(getuid())/\(label)"])
             // A launchd PID alone is not readiness: an immediately exiting signed
             // payload can briefly have a PID and still leave a dead installed job.
@@ -238,8 +241,12 @@ final class DaemonInstaller {
             // Restore the binary AND launch configuration, not a previous binary
             // under the new release's arguments. Store migrations remain forward-only.
             do {
-                if (try? DaemonLaunchctl.inspect(label: label)) != nil {
-                    try launchctl(["bootout", "gui/\(getuid())/\(label)"])
+                let currentJob = try? DaemonLaunchctl.inspect(label: label)
+                let stillLoaded = currentJob != nil || ((try? DaemonLaunchctl.containsJob(label: label)) == true)
+                if stillLoaded {
+                    try bootoutAndWait(fallbackPID: currentJob?.pid ?? existingJob?.pid)
+                } else if wasLoaded {
+                    _ = DaemonLaunchctl.waitForBootoutTeardown(label: label, previousPID: existingJob?.pid)
                 }
                 if hadPrevious {
                     try atomicRename(previousBinary, to: daemonURL)
@@ -252,7 +259,7 @@ final class DaemonInstaller {
                     try fm.removeItem(at: plistURL)
                 }
                 if wasLoaded {
-                    try launchctl(["bootstrap", "gui/\(getuid())", plistURL.path])
+                    try bootstrapWithRetry()
                 }
             } catch let rollbackError {
                 throw DaemonInstallerError.rollback("\(error); recovery failed: \(rollbackError)")
@@ -270,10 +277,38 @@ final class DaemonInstaller {
     /// Uninstalls the external daemon: bootout, remove plist and binary, keep runtime data.
     func uninstall() throws {
         let fm = FileManager.default
-        _ = try? launchctl(["bootout", "gui/\(getuid())/\(label)"])
+        _ = try? bootoutAndWait()
         if fm.fileExists(atPath: plistURL.path) { try fm.removeItem(at: plistURL) }
         if fm.fileExists(atPath: daemonURL.path) { try fm.removeItem(at: daemonURL) }
         _ = try? fm.removeItem(at: stagingDirectory)
+    }
+
+    private func bootoutAndWait(fallbackPID: Int32? = nil, timeout: TimeInterval = 5.0) throws {
+        let livePID = (try? DaemonLaunchctl.inspect(label: label))?.pid ?? fallbackPID
+        let target = "gui/\(getuid())/\(label)"
+        do {
+            try launchctl(["bootout", target])
+        } catch {
+            guard DaemonLaunchctl.isNotLoadedBootoutError(error) else {
+                throw error
+            }
+        }
+        _ = DaemonLaunchctl.waitForBootoutTeardown(
+            label: label,
+            previousPID: livePID,
+            timeout: timeout
+        )
+    }
+
+    private func bootstrapWithRetry(timeout: TimeInterval = 6.0) throws {
+        try DaemonLaunchctl.bootstrapWithRetry(
+            domain: "gui/\(getuid())",
+            label: label,
+            plistPath: plistURL.path,
+            timeout: timeout
+        ) { arguments in
+            _ = try self.launchctl(arguments)
+        }
     }
 
     // MARK: - LaunchAgent plist
@@ -457,6 +492,129 @@ enum DaemonLaunchctl {
 
     static func removalConfirmed(jobPresent: Bool, processProbe: Int32, processErrno: Int32) -> Bool {
         !jobPresent && processProbe == -1 && processErrno == ESRCH
+    }
+
+    /// Returns true when `launchctl bootstrap` failed with a transient macOS launchd
+    /// teardown/settling error (e.g., exit 5 `Input/output error` right after `bootout`,
+    /// or exit 37 `Operation already in progress`).
+    static func isTransientBootstrapTeardownError(_ error: Error) -> Bool {
+        guard case let DaemonInstallerError.launchctlFailed(command, exitCode, stderr) = error else {
+            return false
+        }
+        guard command.hasPrefix("bootstrap ") || command == "bootstrap" else {
+            return false
+        }
+        if exitCode == 5 || exitCode == 37 {
+            return true
+        }
+        let lowered = stderr.lowercased()
+        return lowered.contains("input/output error") || lowered.contains("operation already in progress")
+    }
+
+    /// Returns true when `launchctl bootout` failed only because the service was already
+    /// unloaded (exit 3 `No such process` or exit 113 `Could not find specified service`).
+    static func isNotLoadedBootoutError(_ error: Error) -> Bool {
+        guard case let DaemonInstallerError.launchctlFailed(command, exitCode, stderr) = error else {
+            return false
+        }
+        guard command.hasPrefix("bootout ") || command == "bootout" else {
+            return false
+        }
+        if exitCode == 3 || exitCode == 113 {
+            return true
+        }
+        let lowered = stderr.lowercased()
+        return lowered.contains("no such process") || lowered.contains("could not find specified service")
+    }
+
+    /// Polls until launchd has removed `label` from `launchctl list` and, when a
+    /// previous PID was observed, `kill(pid, 0)` confirms `ESRCH`.
+    @discardableResult
+    static func waitForBootoutTeardown(
+        label: String,
+        previousPID: Int32?,
+        timeout: TimeInterval = 5.0,
+        pollInterval: TimeInterval = 0.05,
+        now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
+        isJobPresent: (String) throws -> Bool = { try containsJob(label: $0) },
+        probePID: (Int32) -> (Int32, Int32) = { pid in
+            errno = 0
+            let rc = Darwin.kill(pid, 0)
+            return (rc, rc == 0 ? 0 : errno)
+        }
+    ) -> Bool {
+        let deadline = now() + max(0, timeout)
+        while true {
+            let present = (try? isJobPresent(label)) ?? true
+            let confirmed: Bool
+            if let pid = previousPID, pid > 1 {
+                let (probe, probeErrno) = probePID(pid)
+                confirmed = removalConfirmed(jobPresent: present, processProbe: probe, processErrno: probeErrno)
+            } else {
+                confirmed = !present
+            }
+            if confirmed {
+                return true
+            }
+            let remaining = deadline - now()
+            if remaining <= 0 {
+                return false
+            }
+            sleep(min(max(pollInterval, 0.01), remaining))
+        }
+    }
+
+    /// Runs `launchctl bootstrap <domain> <plistPath>` with bounded retries on
+    /// transient launchd teardown errors (exit 5 EIO / exit 37 EALREADY).
+    static func bootstrapWithRetry(
+        domain: String,
+        label: String,
+        plistPath: String,
+        timeout: TimeInterval = 6.0,
+        retryDelays: [TimeInterval] = [0.15, 0.25, 0.4, 0.5, 0.5],
+        now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
+        isJobPresent: (String) throws -> Bool = { try containsJob(label: $0) },
+        run: ([String]) throws -> Void
+    ) throws {
+        let serviceTarget = "\(domain)/\(label)"
+        let deadline = now() + max(0, timeout)
+        var attempt = 0
+        var enabledAttempted = false
+        var bootoutAttempted = false
+
+        while true {
+            do {
+                try run(["bootstrap", domain, plistPath])
+                return
+            } catch {
+                guard isTransientBootstrapTeardownError(error) else {
+                    throw error
+                }
+                let remaining = deadline - now()
+                guard remaining > 0 else {
+                    throw error
+                }
+                if !enabledAttempted {
+                    enabledAttempted = true
+                    _ = try? run(["enable", serviceTarget])
+                }
+                if !bootoutAttempted, (try? isJobPresent(label)) == true {
+                    bootoutAttempted = true
+                    _ = try? run(["bootout", serviceTarget])
+                }
+                let delayIndex = min(attempt, max(0, retryDelays.count - 1))
+                let plannedDelay = max(0.01, retryDelays.isEmpty ? 0.25 : retryDelays[delayIndex])
+                let sleepDuration = min(plannedDelay, max(0, deadline - now()))
+                if sleepDuration > 0 {
+                    sleep(sleepDuration)
+                } else {
+                    throw error
+                }
+                attempt += 1
+            }
+        }
     }
 
     static func containsJob(label: String) throws -> Bool {
