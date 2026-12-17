@@ -858,6 +858,16 @@ final class DesktopWorkspaceTests: XCTestCase {
         XCTAssertEqual(vm.activeCloudflareMCPURL, "https://cool-bridge-42.trycloudflare.com/mcp")
         XCTAssertEqual(vm.embeddedMCPURL, "https://cool-bridge-42.trycloudflare.com/mcp")
         XCTAssertEqual(vm.embeddedSSEURL, "https://cool-bridge-42.trycloudflare.com/sse")
+        XCTAssertEqual(vm.embeddedHealthzURL?.absoluteString, "https://cool-bridge-42.trycloudflare.com/healthz")
+        XCTAssertEqual(
+            DesktopWorkspaceViewModel.healthzURL(fromBase: "https://mcp.example.com/")?.absoluteString,
+            "https://mcp.example.com/healthz"
+        )
+        XCTAssertNil(DesktopWorkspaceViewModel.healthzURL(fromBase: "javascript:alert(1)"))
+        XCTAssertEqual(
+            DesktopWorkspaceViewModel.cloudflareTunnelsDashboardURL.absoluteString,
+            "https://one.dash.cloudflare.com/?to=/:account/networks/tunnels"
+        )
         XCTAssertTrue(vm.embeddedHTTPConfigJSON.contains("https://cool-bridge-42.trycloudflare.com/mcp"))
 
         // Switch scope helper updates embeddedTokenScopeInput cleanly.

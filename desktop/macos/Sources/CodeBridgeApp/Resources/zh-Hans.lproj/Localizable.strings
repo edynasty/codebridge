@@ -789,7 +789,11 @@
 "desktop.cf.public_hostname" = "公网域名 (Public Hostname)";
 "desktop.cf.public_hostname_hint" = "在 Cloudflare Zero Trust 中绑定的 https:// 域名，指向本机 HTTP MCP 服务。";
 "desktop.cf.binary_path" = "cloudflared 路径（可选）";
-"desktop.cf.binary_placeholder" = "自动检测 (/opt/homebrew/bin/cloudflared)";
+"desktop.cf.binary_placeholder" = "自动检测 cloudflared";
+"desktop.cf.open_dashboard" = "Cloudflare 控制台";
+"desktop.cf.open_dashboard_help" = "在浏览器中打开 Cloudflare Zero Trust Tunnels 配置页";
+"desktop.cf.open_tunnels" = "去获取";
+"desktop.cf.open_page" = "打开页面";
 "desktop.cf.stop" = "停止隧道";
 "desktop.cf.state.running" = "公网已连通";
 "desktop.cf.state.starting" = "启动中…";

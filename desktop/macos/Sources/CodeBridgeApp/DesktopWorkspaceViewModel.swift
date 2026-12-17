@@ -507,6 +507,28 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         mcpSocketPathOverride ?? (HostIPCPaths.runDirectory + "/mcp.sock")
     }
 
+    static let cloudflareTunnelsDashboardURL = URL(string: "https://one.dash.cloudflare.com/?to=/:account/networks/tunnels")!
+
+    static func healthzURL(fromBase raw: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") else { return nil }
+        let base = trimmed.hasSuffix("/") ? String(trimmed.dropLast()) : trimmed
+        guard let url = URL(string: "\(base)/healthz"),
+              let host = url.host, !host.isEmpty
+        else { return nil }
+        return url
+    }
+
+    var embeddedHealthzURL: URL? {
+        if let cfPub = activeCloudflarePublicURL {
+            return Self.healthzURL(fromBase: cfPub)
+        }
+        if embeddedMCPURL.hasSuffix("/mcp") {
+            return Self.healthzURL(fromBase: String(embeddedMCPURL.dropLast(4)))
+        }
+        return Self.healthzURL(fromBase: embeddedMCPURL)
+    }
+
     var activeCloudflarePublicURL: String? {
         guard let cf = cfTunnelStatus,
               cf.enabled,
@@ -784,6 +806,14 @@ final class DesktopWorkspaceViewModel: ObservableObject {
 
     func switchEmbeddedTokenScopeToRemote() {
         embeddedTokenScopeInput = "remote_ai"
+    }
+
+    func openCloudflareDashboard() {
+        NSWorkspace.shared.open(Self.cloudflareTunnelsDashboardURL)
+    }
+
+    func openURLInBrowser(_ url: URL) {
+        NSWorkspace.shared.open(url)
     }
 
     func chooseCloudflaredBinary() {

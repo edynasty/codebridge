@@ -901,6 +901,20 @@ struct DesktopConnectionsPane: View {
                             CBCopyableChip(L10n.text("desktop.perm.principal_id", fallback: "ID"), value: pid)
                         }
                         Spacer(minLength: 0)
+                        if let healthURL = viewModel.embeddedHealthzURL {
+                            Button {
+                                viewModel.openURLInBrowser(healthURL)
+                            } label: {
+                                Label(
+                                    L10n.text("desktop.cf.open_page", fallback: "Open"),
+                                    systemImage: "arrow.up.forward.square"
+                                )
+                                .font(.system(size: 11))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .help(healthURL.absoluteString)
+                        }
                     }
 
                     Divider().opacity(0.55)
@@ -1556,6 +1570,18 @@ struct DesktopConnectionsPane: View {
                     tint: cloudflareStateTint(cfState)
                 )
                 Button {
+                    viewModel.openCloudflareDashboard()
+                } label: {
+                    Label(
+                        L10n.text("desktop.cf.open_dashboard", fallback: "Cloudflare Console"),
+                        systemImage: "arrow.up.forward.square"
+                    )
+                    .font(.system(size: 11.5))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help(L10n.text("desktop.cf.open_dashboard_help", fallback: "Open Cloudflare Zero Trust Tunnels in browser"))
+                Button {
                     viewModel.refreshCloudflareTunnel(silent: false)
                 } label: {
                     Image(systemName: "arrow.clockwise")
@@ -1680,6 +1706,20 @@ struct DesktopConnectionsPane: View {
                             CBCopyableChip(L10n.text("desktop.cf.https_chip", fallback: "HTTPS"), value: pubURL, maxWidth: 320)
                             CBCopyableChip(L10n.text("desktop.hub.embedded.mcp_endpoint", fallback: "MCP"), value: mcpURL, maxWidth: 340)
                             Spacer(minLength: 0)
+                            if let checkURL = DesktopWorkspaceViewModel.healthzURL(fromBase: pubURL) {
+                                Button {
+                                    viewModel.openURLInBrowser(checkURL)
+                                } label: {
+                                    Label(
+                                        L10n.text("desktop.cf.open_page", fallback: "Open"),
+                                        systemImage: "safari"
+                                    )
+                                    .font(.system(size: 11))
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .help(checkURL.absoluteString)
+                            }
                         }
 
                         if let cfStatus {
@@ -1809,18 +1849,33 @@ struct DesktopConnectionsPane: View {
                                 ? L10n.text("desktop.cf.token_saved_hint", fallback: "A token is saved in the 0600 private file. Leave blank to keep it, or paste a new one to replace.")
                                 : L10n.text("desktop.cf.token_empty_hint", fallback: "Copy the token from Cloudflare Zero Trust → Networks → Tunnels.")
                         ) {
-                            SecureField(
-                                text: $viewModel.cfTokenInput,
-                                prompt: Text(
-                                    (cfStatus?.has_token == true)
-                                        ? L10n.text("desktop.cf.token_placeholder_saved", fallback: "Saved (paste to replace)")
-                                        : L10n.text("desktop.cf.token_placeholder", fallback: "eyJhIjoi…")
-                                )
-                            ) { EmptyView() }
-                            .labelsHidden()
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12, design: .monospaced))
-                            .frame(width: 280)
+                            HStack(spacing: 8) {
+                                SecureField(
+                                    text: $viewModel.cfTokenInput,
+                                    prompt: Text(
+                                        (cfStatus?.has_token == true)
+                                            ? L10n.text("desktop.cf.token_placeholder_saved", fallback: "Saved (paste to replace)")
+                                            : L10n.text("desktop.cf.token_placeholder", fallback: "eyJhIjoi…")
+                                    )
+                                ) { EmptyView() }
+                                .labelsHidden()
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12, design: .monospaced))
+                                .frame(width: 240)
+
+                                Button {
+                                    viewModel.openCloudflareDashboard()
+                                } label: {
+                                    Label(
+                                        L10n.text("desktop.cf.open_tunnels", fallback: "Get Token"),
+                                        systemImage: "arrow.up.forward.square"
+                                    )
+                                    .font(.system(size: 11.5))
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .help(L10n.text("desktop.cf.open_dashboard_help", fallback: "Open Cloudflare Zero Trust Tunnels in browser"))
+                            }
                         }
 
                         CBFormRow(
@@ -1830,20 +1885,39 @@ struct DesktopConnectionsPane: View {
                                 fallback: "The https:// hostname configured in Cloudflare Zero Trust pointing to your local HTTP MCP server."
                             )
                         ) {
-                            TextField(
-                                text: Binding(
-                                    get: { viewModel.cfPublicURLInput },
-                                    set: {
-                                        viewModel.cfPublicURLInput = $0
-                                        viewModel.cfFormDirty = true
+                            let hostCheckURL = DesktopWorkspaceViewModel.healthzURL(fromBase: viewModel.cfPublicURLInput)
+                            HStack(spacing: 8) {
+                                TextField(
+                                    text: Binding(
+                                        get: { viewModel.cfPublicURLInput },
+                                        set: {
+                                            viewModel.cfPublicURLInput = $0
+                                            viewModel.cfFormDirty = true
+                                        }
+                                    ),
+                                    prompt: Text(verbatim: "https://mcp.example.com")
+                                ) { EmptyView() }
+                                .labelsHidden()
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12, design: .monospaced))
+                                .frame(width: 240)
+
+                                Button {
+                                    if let hostCheckURL {
+                                        viewModel.openURLInBrowser(hostCheckURL)
                                     }
-                                ),
-                                prompt: Text(verbatim: "https://mcp.example.com")
-                            ) { EmptyView() }
-                            .labelsHidden()
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12, design: .monospaced))
-                            .frame(width: 280)
+                                } label: {
+                                    Label(
+                                        L10n.text("desktop.cf.open_page", fallback: "Open"),
+                                        systemImage: "arrow.up.forward.square"
+                                    )
+                                    .font(.system(size: 11.5))
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .disabled(hostCheckURL == nil)
+                                .help(hostCheckURL?.absoluteString ?? L10n.text("desktop.cf.error.public_url_https", fallback: "Public Hostname must start with https:// (e.g. https://mcp.example.com)."))
+                            }
                         }
                     }
 
@@ -1860,7 +1934,7 @@ struct DesktopConnectionsPane: View {
                                         viewModel.cfFormDirty = true
                                     }
                                 ),
-                                prompt: Text(L10n.text("desktop.cf.binary_placeholder", fallback: "Auto-detect (/opt/homebrew/bin/cloudflared)"))
+                                prompt: Text(L10n.text("desktop.cf.binary_placeholder", fallback: "Auto-detect cloudflared"))
                             ) { EmptyView() }
                             .labelsHidden()
                             .textFieldStyle(.roundedBorder)

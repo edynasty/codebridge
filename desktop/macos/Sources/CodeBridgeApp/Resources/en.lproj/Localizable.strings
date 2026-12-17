@@ -789,7 +789,11 @@
 "desktop.cf.public_hostname" = "Public Hostname";
 "desktop.cf.public_hostname_hint" = "The https:// hostname configured in Cloudflare Zero Trust pointing to your local HTTP MCP server.";
 "desktop.cf.binary_path" = "cloudflared Binary (Optional)";
-"desktop.cf.binary_placeholder" = "Auto-detect (/opt/homebrew/bin/cloudflared)";
+"desktop.cf.binary_placeholder" = "Auto-detect cloudflared";
+"desktop.cf.open_dashboard" = "Cloudflare Console";
+"desktop.cf.open_dashboard_help" = "Open Cloudflare Zero Trust Tunnels in browser";
+"desktop.cf.open_tunnels" = "Get Token";
+"desktop.cf.open_page" = "Open";
 "desktop.cf.stop" = "Stop Tunnel";
 "desktop.cf.state.running" = "Live";
 "desktop.cf.state.starting" = "Starting…";
