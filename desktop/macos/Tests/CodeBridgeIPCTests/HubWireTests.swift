@@ -85,6 +85,38 @@ final class HubWireTests: XCTestCase {
         let list = try JSONDecoder().decode(PrincipalsListResult.self, from: principalsJSON)
         XCTAssertEqual(list.principals.count, 2)
         XCTAssertEqual(list.principals[1].kind, "hub_split")
+
+        // Backwards-compatible decoding when an older daemon omits connected/restarts/source
+        // and uses state="disabled" + reconnect_count.
+        let legacyLinkJSON = Data("""
+        {
+          "configured": false,
+          "state": "disabled",
+          "allow_computer": false,
+          "reconnect_count": 3
+        }
+        """.utf8)
+        let legacyLink = try JSONDecoder().decode(HubLinkStatusResult.self, from: legacyLinkJSON)
+        XCTAssertFalse(legacyLink.configured)
+        XCTAssertFalse(legacyLink.connected)
+        XCTAssertEqual(legacyLink.state, "not_configured")
+        XCTAssertEqual(legacyLink.restarts, 3)
+        XCTAssertEqual(legacyLink.source, "none")
+
+        // Connected state inferred when connected key is omitted.
+        let inferredConnectedJSON = Data("""
+        {
+          "configured": true,
+          "state": "connected",
+          "hub_id": "hub_legacy",
+          "reconnect_count": 2
+        }
+        """.utf8)
+        let inferredLink = try JSONDecoder().decode(HubLinkStatusResult.self, from: inferredConnectedJSON)
+        XCTAssertTrue(inferredLink.configured)
+        XCTAssertTrue(inferredLink.connected)
+        XCTAssertEqual(inferredLink.restarts, 2)
+        XCTAssertEqual(inferredLink.source, "override")
     }
 
     func testToolCallSummaryAndStatsDecodePrincipalID() throws {

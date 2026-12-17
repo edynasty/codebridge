@@ -56,15 +56,17 @@ type HubLinkConfigureRequest struct {
 type HubLinkState string
 
 const (
-	HubLinkDisabled   HubLinkState = "disabled"
-	HubLinkConnecting HubLinkState = "connecting"
-	HubLinkConnected  HubLinkState = "connected"
-	HubLinkError      HubLinkState = "error"
+	HubLinkNotConfigured HubLinkState = "not_configured"
+	HubLinkDisabled      HubLinkState = "disabled"
+	HubLinkConnecting    HubLinkState = "connecting"
+	HubLinkConnected     HubLinkState = "connected"
+	HubLinkError         HubLinkState = "error"
 )
 
 // HubLinkStatus is the secret-free status returned by CLI and Host IPC (hub.status).
 type HubLinkStatus struct {
 	Configured     bool         `json:"configured"`
+	Connected      bool         `json:"connected"`
 	State          HubLinkState `json:"state"`
 	HubURL         string       `json:"hub_url,omitempty"`
 	HubID          string       `json:"hub_id,omitempty"`
@@ -78,6 +80,8 @@ type HubLinkStatus struct {
 	ConnectedSince *time.Time   `json:"connected_since,omitempty"`
 	LastError      string       `json:"last_error,omitempty"`
 	ReconnectCount int          `json:"reconnect_count"`
+	Restarts       int          `json:"restarts"`
+	Source         string       `json:"source"`
 }
 
 // persistedHubLink holds non-secret metadata only (symmetric with tunnel.json).
@@ -105,6 +109,7 @@ type hubLinkRuntime struct {
 
 	cfg            persistedHubLink
 	configured     bool
+	source         string
 	state          HubLinkState
 	connectedSince *time.Time
 	lastError      string
@@ -115,7 +120,7 @@ type hubLinkRuntime struct {
 }
 
 func (d *Daemon) initHubLinkConfig() {
-	rt := &hubLinkRuntime{state: HubLinkDisabled}
+	rt := &hubLinkRuntime{state: HubLinkNotConfigured, source: "none"}
 	d.hubLink = rt
 
 	if link, ok, err := loadPersistedHubLink(d.cfg.DataDir); err != nil {
@@ -123,6 +128,7 @@ func (d *Daemon) initHubLinkConfig() {
 	} else if ok {
 		rt.cfg = link
 		rt.configured = true
+		rt.source = "override"
 		if link.HubID != "" {
 			d.SetRemoteHubID(link.HubID)
 		}
@@ -158,6 +164,7 @@ func (d *Daemon) initHubLinkConfig() {
 			InsecureLAN:   d.cfg.HubLink.InsecureLAN,
 		}
 		rt.configured = true
+		rt.source = "config"
 		if hubID != "" {
 			d.SetRemoteHubID(hubID)
 		}
@@ -236,13 +243,26 @@ func (d *Daemon) launchHubLinkSupervisorLocked(parent context.Context, cfg persi
 // HubLinkStatus returns the secret-free status snapshot of the Split Hub link.
 func (d *Daemon) HubLinkStatus() HubLinkStatus {
 	if d.hubLink == nil {
-		return HubLinkStatus{State: HubLinkDisabled}
+		return HubLinkStatus{State: HubLinkNotConfigured, Source: "none"}
 	}
 	d.hubLink.mu.Lock()
 	defer d.hubLink.mu.Unlock()
+	state := d.hubLink.state
+	if !d.hubLink.configured && (state == "" || state == HubLinkDisabled) {
+		state = HubLinkNotConfigured
+	}
+	source := d.hubLink.source
+	if source == "" {
+		if d.hubLink.configured {
+			source = "override"
+		} else {
+			source = "none"
+		}
+	}
 	st := HubLinkStatus{
 		Configured:     d.hubLink.configured,
-		State:          d.hubLink.state,
+		Connected:      state == HubLinkConnected,
+		State:          state,
 		HubURL:         d.hubLink.cfg.HubURL,
 		HubID:          d.hubLink.cfg.HubID,
 		HubName:        d.hubLink.cfg.HubName,
@@ -254,6 +274,8 @@ func (d *Daemon) HubLinkStatus() HubLinkStatus {
 		ConnectedSince: d.hubLink.connectedSince,
 		LastError:      d.hubLink.lastError,
 		ReconnectCount: d.hubLink.reconnects,
+		Restarts:       d.hubLink.reconnects,
+		Source:         source,
 	}
 	if st.HubID != "" {
 		st.PrincipalID = "hub:" + st.HubID
@@ -387,6 +409,9 @@ func (d *Daemon) ConfigureHubLink(ctx context.Context, req HubLinkConfigureReque
 
 	d.stopHubLinkLocked()
 	d.SetRemoteHubID(nextCfg.HubID)
+	d.hubLink.mu.Lock()
+	d.hubLink.source = "override"
+	d.hubLink.mu.Unlock()
 
 	d.tunnelMu.RLock()
 	parent := d.runCtx
@@ -414,7 +439,8 @@ func (d *Daemon) DisconnectHubLink(_ context.Context) error {
 	credFile := d.hubLink.cfg.CredFile
 	d.hubLink.cfg = persistedHubLink{}
 	d.hubLink.configured = false
-	d.hubLink.state = HubLinkDisabled
+	d.hubLink.source = "none"
+	d.hubLink.state = HubLinkNotConfigured
 	d.hubLink.lastError = ""
 	d.hubLink.reconnects = 0
 	d.hubLink.mu.Unlock()

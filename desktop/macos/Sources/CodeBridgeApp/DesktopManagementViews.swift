@@ -1081,10 +1081,12 @@ struct DesktopConnectionsPane: View {
             return L10n.text("desktop.hub.state.connected", fallback: "Connected")
         case "connecting", "reconnecting":
             return L10n.text("desktop.hub.state.connecting", fallback: "Connecting…")
-        case "not_configured":
+        case "not_configured", "disabled":
             return L10n.text("desktop.hub.state.not_configured", fallback: "Not Configured")
-        case "error":
+        case "error", "failed":
             return L10n.text("desktop.hub.state.error", fallback: "Error")
+        case "stopped":
+            return L10n.text("desktop.hub.state.stopped", fallback: "Stopped")
         default:
             return state
         }

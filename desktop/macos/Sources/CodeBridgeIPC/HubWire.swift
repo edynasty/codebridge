@@ -45,6 +45,51 @@ public struct HubLinkStatusResult: Codable, Equatable, Sendable {
         self.last_error = lastError
         self.source = source
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case configured, connected, state
+        case hub_url, hub_id, hub_name, principal_id, host_id, host_name
+        case allow_computer, restarts, reconnect_count, last_error, source
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let configured = try c.decodeIfPresent(Bool.self, forKey: .configured) ?? false
+        let rawState = try c.decodeIfPresent(String.self, forKey: .state) ?? (configured ? "connecting" : "not_configured")
+        let normalizedState = (!configured && rawState == "disabled") ? "not_configured" : rawState
+        self.configured = configured
+        self.state = normalizedState
+        self.connected = try c.decodeIfPresent(Bool.self, forKey: .connected) ?? (normalizedState == "connected")
+        self.hub_url = try c.decodeIfPresent(String.self, forKey: .hub_url)
+        self.hub_id = try c.decodeIfPresent(String.self, forKey: .hub_id)
+        self.hub_name = try c.decodeIfPresent(String.self, forKey: .hub_name)
+        self.principal_id = try c.decodeIfPresent(String.self, forKey: .principal_id)
+        self.host_id = try c.decodeIfPresent(String.self, forKey: .host_id)
+        self.host_name = try c.decodeIfPresent(String.self, forKey: .host_name)
+        self.allow_computer = try c.decodeIfPresent(Bool.self, forKey: .allow_computer) ?? false
+        self.restarts = try c.decodeIfPresent(Int.self, forKey: .restarts)
+            ?? c.decodeIfPresent(Int.self, forKey: .reconnect_count)
+            ?? 0
+        self.last_error = try c.decodeIfPresent(String.self, forKey: .last_error)
+        self.source = try c.decodeIfPresent(String.self, forKey: .source) ?? (configured ? "override" : "none")
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(configured, forKey: .configured)
+        try c.encode(connected, forKey: .connected)
+        try c.encode(state, forKey: .state)
+        try c.encodeIfPresent(hub_url, forKey: .hub_url)
+        try c.encodeIfPresent(hub_id, forKey: .hub_id)
+        try c.encodeIfPresent(hub_name, forKey: .hub_name)
+        try c.encodeIfPresent(principal_id, forKey: .principal_id)
+        try c.encodeIfPresent(host_id, forKey: .host_id)
+        try c.encodeIfPresent(host_name, forKey: .host_name)
+        try c.encode(allow_computer, forKey: .allow_computer)
+        try c.encode(restarts, forKey: .restarts)
+        try c.encodeIfPresent(last_error, forKey: .last_error)
+        try c.encode(source, forKey: .source)
+    }
 }
 
 /// Request payload for `hub.configure`.
@@ -133,6 +178,36 @@ public struct EmbeddedHubStatusResult: Codable, Equatable, Sendable {
         self.source = source
         self.last_error = lastError
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled, running, listen_addr, effective_addr, public_url, auth_mode
+        case accept_peers, stateless, allow_computer
+        case local_hub_id, principal_id, host_id
+        case active_sessions, has_local_token, local_token_id, active_token_count
+        case source, last_error
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        self.running = try c.decodeIfPresent(Bool.self, forKey: .running) ?? false
+        self.listen_addr = try c.decodeIfPresent(String.self, forKey: .listen_addr)
+        self.effective_addr = try c.decodeIfPresent(String.self, forKey: .effective_addr)
+        self.public_url = try c.decodeIfPresent(String.self, forKey: .public_url)
+        self.auth_mode = try c.decodeIfPresent(String.self, forKey: .auth_mode)
+        self.accept_peers = try c.decodeIfPresent(Bool.self, forKey: .accept_peers) ?? false
+        self.stateless = try c.decodeIfPresent(Bool.self, forKey: .stateless) ?? false
+        self.allow_computer = try c.decodeIfPresent(Bool.self, forKey: .allow_computer) ?? false
+        self.local_hub_id = try c.decodeIfPresent(String.self, forKey: .local_hub_id)
+        self.principal_id = try c.decodeIfPresent(String.self, forKey: .principal_id)
+        self.host_id = try c.decodeIfPresent(String.self, forKey: .host_id)
+        self.active_sessions = try c.decodeIfPresent(Int.self, forKey: .active_sessions) ?? 0
+        self.has_local_token = try c.decodeIfPresent(Bool.self, forKey: .has_local_token) ?? false
+        self.local_token_id = try c.decodeIfPresent(String.self, forKey: .local_token_id)
+        self.active_token_count = try c.decodeIfPresent(Int.self, forKey: .active_token_count) ?? 0
+        self.source = try c.decodeIfPresent(String.self, forKey: .source) ?? "none"
+        self.last_error = try c.decodeIfPresent(String.self, forKey: .last_error)
+    }
 }
 
 /// Request payload for `hub.embedded_configure`.
@@ -206,6 +281,23 @@ public struct HubPublicTokenRecord: Codable, Equatable, Sendable {
         self.expires_at = expires_at
         self.revoked_at = revoked_at
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case token_id, label, account_id, scope_channel, allow_computer, allowed_hosts, created_at, expires_at, revoked_at
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.token_id = try c.decode(String.self, forKey: .token_id)
+        self.label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+        self.account_id = try c.decodeIfPresent(String.self, forKey: .account_id) ?? ""
+        self.scope_channel = try c.decodeIfPresent(String.self, forKey: .scope_channel) ?? ""
+        self.allow_computer = try c.decodeIfPresent(Bool.self, forKey: .allow_computer) ?? false
+        self.allowed_hosts = try c.decodeIfPresent([String].self, forKey: .allowed_hosts)
+        self.created_at = try c.decodeIfPresent(String.self, forKey: .created_at)
+        self.expires_at = try c.decodeIfPresent(String.self, forKey: .expires_at)
+        self.revoked_at = try c.decodeIfPresent(String.self, forKey: .revoked_at)
+    }
 }
 
 /// Request payload for `hub.token_rotate`.
@@ -271,6 +363,19 @@ public struct PrincipalInfo: Codable, Equatable, Identifiable, Sendable {
 
 public struct PrincipalsListResult: Codable, Equatable, Sendable {
     public var principals: [PrincipalInfo]
+
+    public init(principals: [PrincipalInfo] = []) {
+        self.principals = principals
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case principals
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.principals = try c.decodeIfPresent([PrincipalInfo].self, forKey: .principals) ?? []
+    }
 }
 
 public struct PrincipalsClient {

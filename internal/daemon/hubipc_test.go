@@ -109,13 +109,36 @@ func TestHubIPCAuthGatesAndEndToEndLifecycle(t *testing.T) {
 	}
 	defer app.Close()
 
-	// Embedded hub starts disabled.
+	// Embedded hub starts disabled and includes all required hub.json wire keys.
+	var rawEmb map[string]any
+	if herr := app.Call(ctx, hostipc.MethodHubEmbeddedStatus, nil, &rawEmb); herr != nil {
+		t.Fatalf("hub.embedded_status raw: %v", herr)
+	}
+	for _, key := range []string{"enabled", "running", "accept_peers", "stateless", "allow_computer", "active_sessions", "has_local_token", "active_token_count", "source"} {
+		if _, ok := rawEmb[key]; !ok {
+			t.Fatalf("hub.embedded_status missing required wire key %q: %+v", key, rawEmb)
+		}
+	}
 	var embSt EmbeddedHubStatus
 	if herr := app.Call(ctx, hostipc.MethodHubEmbeddedStatus, nil, &embSt); herr != nil {
 		t.Fatalf("hub.embedded_status: %v", herr)
 	}
 	if embSt.Enabled || embSt.Running {
 		t.Fatalf("expected embedded hub disabled initially: %+v", embSt)
+	}
+
+	// Hub link starts unconfigured and includes all required hub.json wire keys.
+	var rawLink map[string]any
+	if herr := app.Call(ctx, hostipc.MethodHubStatus, nil, &rawLink); herr != nil {
+		t.Fatalf("hub.status raw: %v", herr)
+	}
+	for _, key := range []string{"configured", "connected", "state", "allow_computer", "restarts", "source"} {
+		if _, ok := rawLink[key]; !ok {
+			t.Fatalf("hub.status missing required wire key %q: %+v", key, rawLink)
+		}
+	}
+	if rawLink["state"] != string(HubLinkNotConfigured) || rawLink["source"] != "none" || rawLink["connected"] != false {
+		t.Fatalf("unexpected initial hub.status wire payload: %+v", rawLink)
 	}
 
 	// Enable Embedded Hub live over Host IPC.
@@ -174,11 +197,14 @@ func TestHubIPCAuthGatesAndEndToEndLifecycle(t *testing.T) {
 	if linkSt.PrincipalID != "hub:"+splitHub.HubID {
 		t.Fatalf("principal_id = %q, want hub:%s", linkSt.PrincipalID, splitHub.HubID)
 	}
+	if linkSt.Source != "override" {
+		t.Fatalf("source = %q, want override", linkSt.Source)
+	}
 
 	if herr := app.Call(ctx, hostipc.MethodHubDisconnect, nil, &linkSt); herr != nil {
 		t.Fatalf("hub.disconnect: %v", herr)
 	}
-	if linkSt.Configured {
+	if linkSt.Configured || linkSt.Connected || linkSt.Source != "none" || linkSt.State != HubLinkNotConfigured {
 		t.Fatalf("expected hub link unconfigured after disconnect: %+v", linkSt)
 	}
 
