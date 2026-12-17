@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -162,9 +163,50 @@ func (d *Daemon) startCompletionTail(parent context.Context) error {
 				}); err != nil {
 					d.log.Warn("completion wake hint unavailable")
 				}
+				d.dispatchRunCompletionMessage(ctx, ev)
 			}
 			pos = page.NextPos
 		}
 	}()
 	return nil
+}
+
+func (d *Daemon) dispatchRunCompletionMessage(parent context.Context, ev runtime.CompletionEvent) {
+	if d.mcpEvents == nil || !d.mcpEvents.hasOutboundTargets(parent) {
+		return
+	}
+	go func(event runtime.CompletionEvent) {
+		dispatchCtx, cancel := context.WithTimeout(parent, 15*time.Second)
+		defer cancel()
+		status := strings.TrimSpace(event.Status)
+		if status == "" {
+			status = "completed"
+		}
+		summary := fmt.Sprintf("Run %s finished with status: %s", event.RunID, status)
+		if strings.TrimSpace(event.ProjectID) != "" {
+			summary = fmt.Sprintf("Run %s (%s) finished with status: %s", event.RunID, event.ProjectID, status)
+		}
+		meta := map[string]any{
+			"kind":            "run_completion",
+			"notification_id": event.NotificationID,
+			"run_id":          event.RunID,
+			"session_id":      event.SessionID,
+			"project_id":      event.ProjectID,
+			"status":          status,
+			"journal_pos":     event.Pos,
+			"at":              event.At.UTC().Format(time.RFC3339),
+		}
+		if _, err := d.mcpEvents.dispatchDotMessage(dispatchCtx, dotSendInput{
+			Text:           summary,
+			Channel:        "runs",
+			TaskID:         event.RunID,
+			Sender:         "codebridge_run",
+			Status:         status,
+			Metadata:       meta,
+			IdempotencyKey: "run_completion:" + event.NotificationID,
+			NotifyMac:      false,
+		}, "codebridge_run"); err != nil && d.log != nil {
+			d.log.Warn("run completion webhook bridge failed", "run_id", event.RunID, "error", err.Error())
+		}
+	}(ev)
 }

@@ -87,8 +87,8 @@ struct DotMessagesPane: View {
     private var topBar: some View {
         let selectedChannel = viewModel.selectedChannelFilter
         let activeCount = selectedChannel.isEmpty
-            ? viewModel.activeSubscriptionCount
-            : viewModel.activeSubscriptionCount(for: selectedChannel)
+            ? viewModel.totalActiveTargetsCount
+            : viewModel.activeTargetCount(for: selectedChannel)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 HStack(spacing: 8) {
@@ -107,7 +107,7 @@ struct DotMessagesPane: View {
                         }
                     }
 
-                    // Live subscription status pill (toggles drawer)
+                    // Live webhook & subscription status pill (toggles drawer)
                     Button {
                         withAnimation(.easeOut(duration: 0.16)) {
                             viewModel.showSubscriptionsDrawer.toggle()
@@ -119,8 +119,8 @@ struct DotMessagesPane: View {
                                 .frame(width: 6.5, height: 6.5)
                             Text(
                                 activeCount > 0
-                                    ? L10n.format("dot.subs.active_count", fallback: "%d active subscription(s)", activeCount)
-                                    : L10n.text("dot.subs.none_pill", fallback: "Waiting for subscription")
+                                    ? L10n.format("dot.targets.active_count", fallback: "%d webhook target(s)", activeCount)
+                                    : L10n.text("dot.targets.configure_pill", fallback: "Webhooks & Hooks")
                             )
                             .font(.system(size: 11, weight: .medium))
                             .monospacedDigit()
@@ -149,7 +149,7 @@ struct DotMessagesPane: View {
                         )
                     }
                     .buttonStyle(.plain)
-                    .help(L10n.text("dot.subs.toggle_help", fallback: "Inspect or manage active host.message webhook subscriptions"))
+                    .help(L10n.text("dot.subs.toggle_help", fallback: "Manage static outbound HTTP Webhooks, inbound Hooks, and MCP Event subscriptions"))
                 }
 
                 Spacer(minLength: 8)
@@ -368,8 +368,8 @@ struct DotMessagesPane: View {
     private var emptyState: some View {
         let selectedChannel = viewModel.selectedChannelFilter
         let matchingSubs = selectedChannel.isEmpty
-            ? viewModel.activeSubscriptionCount
-            : viewModel.activeSubscriptionCount(for: selectedChannel)
+            ? viewModel.totalActiveTargetsCount
+            : viewModel.activeTargetCount(for: selectedChannel)
 
         return VStack(spacing: 12) {
             Spacer()
@@ -476,15 +476,341 @@ struct DotMessagesPane: View {
     }
 }
 
-// MARK: - Subscriptions Drawer
+// MARK: - Webhooks, Hooks & Subscriptions Drawer
 
 private struct DotSubscriptionsDrawer: View {
     @ObservedObject var viewModel: DotMessagesViewModel
 
+    @State private var showAddWebhookForm = false
+    @State private var draftWebhookName = ""
+    @State private var draftWebhookURL = ""
+    @State private var draftWebhookSecret = ""
+    @State private var draftWebhookChannel = ""
+    @State private var draftWebhookTarget = ""
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        ScrollView(.vertical, showsIndicators: true) {
+            VStack(alignment: .leading, spacing: 14) {
+                // Section 1: Static Outbound HTTP Webhooks (Dot / Feishu / Slack / Custom Relays)
+                staticWebhooksSection
+
+                Divider().opacity(0.5)
+
+                // Section 2: Inbound Task-Complete / Message Hook Endpoint
+                inboundHookSection
+
+                Divider().opacity(0.5)
+
+                // Section 3: Dynamic MCP Events Subscriptions (host.message)
+                dynamicSubscriptionsSection
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+        }
+        .frame(maxHeight: 370)
+        .background(Color(nsColor: .underPageBackgroundColor).opacity(0.55))
+    }
+
+    private var staticWebhooksSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text(L10n.text("dot.subs.drawer_title", fallback: "Webhook Subscriptions (host.message)"))
+                Image(systemName: "arrow.up.right.circle.fill")
+                    .font(.system(size: 12))
+                    .foregroundColor(.accentColor)
+                Text(L10n.text("dot.webhooks.section_title", fallback: "Static Outbound HTTP Webhooks (Dot / Bots)"))
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+                Button {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        showAddWebhookForm.toggle()
+                    }
+                } label: {
+                    Label(
+                        showAddWebhookForm
+                            ? L10n.text("common.cancel", fallback: "Cancel")
+                            : L10n.text("dot.webhooks.add_btn", fallback: "Add Webhook"),
+                        systemImage: showAddWebhookForm ? "xmark" : "plus"
+                    )
+                    .font(.system(size: 11, weight: .medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+            if let feedback = viewModel.webhookFeedback {
+                HStack(spacing: 6) {
+                    Image(systemName: viewModel.webhookFeedbackIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundColor(viewModel.webhookFeedbackIsError ? Color(red: 0.90, green: 0.30, blue: 0.28) : Color(red: 0.16, green: 0.72, blue: 0.44))
+                    Text(feedback)
+                        .font(.system(size: 11))
+                        .foregroundColor(.primary)
+                        .textSelection(.enabled)
+                    Spacer()
+                    Button {
+                        viewModel.webhookFeedback = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill((viewModel.webhookFeedbackIsError ? Color(red: 0.90, green: 0.30, blue: 0.28) : Color(red: 0.16, green: 0.72, blue: 0.44)).opacity(0.10))
+                )
+            }
+
+            if showAddWebhookForm {
+                addWebhookForm
+            }
+
+            if viewModel.webhooks.isEmpty && !showAddWebhookForm {
+                Text(
+                    L10n.text(
+                        "dot.webhooks.empty",
+                        fallback: "Add any HTTPS or local/LAN HTTP Webhook URL (Dot, Feishu/Slack/Discord relay, or custom agent bridge) so CodeBridge proactively pushes completed tasks and messages to it."
+                    )
+                )
+                .font(.system(size: 11.5))
+                .foregroundColor(.secondary)
+                .padding(.vertical, 2)
+            } else if !viewModel.webhooks.isEmpty {
+                VStack(spacing: 6) {
+                    ForEach(viewModel.webhooks) { webhook in
+                        staticWebhookRow(webhook)
+                    }
+                }
+            }
+        }
+    }
+
+    private var addWebhookForm: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                TextField(
+                    L10n.text("dot.webhooks.name_placeholder", fallback: "Name (e.g. My Dot Bot)"),
+                    text: $draftWebhookName
+                )
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 11.5))
+                .frame(width: 170)
+
+                TextField(
+                    L10n.text("dot.webhooks.url_placeholder", fallback: "Webhook URL (https://… or http://127.0.0.1:…)"),
+                    text: $draftWebhookURL
+                )
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 11.5, design: .monospaced))
+            }
+
+            HStack(spacing: 8) {
+                SecureField(
+                    L10n.text("dot.webhooks.secret_placeholder", fallback: "HMAC Secret (optional, stored 0600)"),
+                    text: $draftWebhookSecret
+                )
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 11.5, design: .monospaced))
+
+                TextField(
+                    L10n.text("dot.webhooks.channel_placeholder", fallback: "Channel (blank = all)"),
+                    text: $draftWebhookChannel
+                )
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 11.5))
+                .frame(width: 135)
+
+                TextField(
+                    L10n.text("dot.webhooks.target_placeholder", fallback: "Target (optional)"),
+                    text: $draftWebhookTarget
+                )
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 11.5))
+                .frame(width: 120)
+
+                Button {
+                    viewModel.saveWebhook(
+                        name: draftWebhookName,
+                        url: draftWebhookURL,
+                        secret: draftWebhookSecret.isEmpty ? nil : draftWebhookSecret,
+                        channel: draftWebhookChannel,
+                        target: draftWebhookTarget,
+                        enabled: true
+                    ) {
+                        draftWebhookName = ""
+                        draftWebhookURL = ""
+                        draftWebhookSecret = ""
+                        draftWebhookChannel = ""
+                        draftWebhookTarget = ""
+                        showAddWebhookForm = false
+                    }
+                } label: {
+                    if viewModel.webhookSaving {
+                        ProgressView().controlSize(.small).scaleEffect(0.75)
+                    } else {
+                        Text(L10n.text("dot.webhooks.save_btn", fallback: "Save"))
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(viewModel.webhookSaving || draftWebhookURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .stroke(Color.accentColor.opacity(0.32), lineWidth: 0.8)
+                )
+        )
+    }
+
+    private func staticWebhookRow(_ wh: MessageWebhookRecord) -> some View {
+        let isTesting = viewModel.webhookTestingIDs.contains(wh.id)
+        let isDeleting = viewModel.webhookDeletingIDs.contains(wh.id)
+        return HStack(alignment: .center, spacing: 10) {
+            Circle()
+                .fill(wh.enabled ? Color(red: 0.16, green: 0.72, blue: 0.44) : Color.secondary.opacity(0.45))
+                .frame(width: 7, height: 7)
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(wh.name.isEmpty ? wh.urlHost : wh.name)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .lineLimit(1)
+                    if !wh.channel.isEmpty {
+                        metadataChip("#\(wh.channel)", tint: .accentColor)
+                    } else {
+                        metadataChip(L10n.text("dot.subs.all_channels", fallback: "all channels"), tint: .secondary)
+                    }
+                    if !wh.target.isEmpty {
+                        metadataChip("@\(wh.target)", tint: Color(red: 0.62, green: 0.42, blue: 0.92))
+                    }
+                    if wh.has_secret {
+                        metadataChip("HMAC", tint: Color(red: 0.16, green: 0.72, blue: 0.44))
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    Text(wh.url)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(wh.url)
+                    if wh.last_status > 0 {
+                        Text("·")
+                            .foregroundColor(.secondary.opacity(0.6))
+                        Text("HTTP \(wh.last_status)")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundColor(wh.last_status < 300 ? Color(red: 0.16, green: 0.72, blue: 0.44) : Color(red: 0.90, green: 0.30, blue: 0.28))
+                    }
+                }
+                .lineLimit(1)
+
+                if !wh.last_error.isEmpty {
+                    Text(wh.last_error)
+                        .font(.system(size: 10.5))
+                        .foregroundColor(Color(red: 0.90, green: 0.30, blue: 0.28))
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            Toggle("", isOn: Binding(
+                get: { wh.enabled },
+                set: { _ in viewModel.toggleWebhookEnabled(wh) }
+            ))
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .disabled(viewModel.webhookSaving)
+
+            Button {
+                viewModel.testWebhookConnection(wh.id)
+            } label: {
+                if isTesting {
+                    ProgressView().controlSize(.small).scaleEffect(0.65).frame(width: 14, height: 14)
+                } else {
+                    Text(L10n.text("dot.webhooks.test_btn", fallback: "Test"))
+                        .font(.system(size: 11, weight: .medium))
+                }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+            .disabled(isTesting || isDeleting)
+
+            Button {
+                viewModel.removeWebhook(wh.id)
+            } label: {
+                if isDeleting {
+                    ProgressView().controlSize(.small).scaleEffect(0.65).frame(width: 14, height: 14)
+                } else {
+                    Text(L10n.text("dot.subs.remove", fallback: "Remove"))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(Color(red: 0.90, green: 0.30, blue: 0.28))
+                }
+            }
+            .buttonStyle(.borderless)
+            .disabled(isDeleting)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .stroke(Color(nsColor: .separatorColor).opacity(0.5), lineWidth: 0.7)
+                )
+        )
+    }
+
+    private var inboundHookSection: some View {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Image(systemName: "bolt.horizontal.circle.fill")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(Color(red: 0.16, green: 0.72, blue: 0.44))
+                    Text(L10n.text("dot.hooks.section_title", fallback: "Task Completion / Message Hook API"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
+                Text(viewModel.taskCompleteHookURL)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundColor(.secondary)
+                    .textSelection(.enabled)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer(minLength: 8)
+            Button {
+                viewModel.copyHookCurlCommand()
+            } label: {
+                Label(
+                    viewModel.copiedHookCommand
+                        ? L10n.text("desktop.copied", fallback: "Copied")
+                        : L10n.text("dot.hooks.copy_curl", fallback: "Copy curl Hook"),
+                    systemImage: viewModel.copiedHookCommand ? "checkmark" : "doc.on.doc"
+                )
+                .font(.system(size: 11, weight: .medium))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+    }
+
+    private var dynamicSubscriptionsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(L10n.text("dot.subs.drawer_title", fallback: "MCP Events Subscriptions (host.message)"))
                     .font(.system(size: 12, weight: .semibold))
                 Spacer()
                 Toggle(isOn: Binding(
@@ -506,12 +832,12 @@ private struct DotSubscriptionsDrawer: View {
                 Text(
                     L10n.text(
                         "dot.subs.drawer_empty",
-                        fallback: "No host.message webhook subscriptions registered yet. Ask ChatGPT or Dot to subscribe to CodeBridge host.message events; signing secrets are never displayed."
+                        fallback: "No dynamic host.message subscriptions registered yet. ChatGPT or Dot can subscribe via MCP Events, or you can configure a static HTTP Webhook above."
                     )
                 )
                 .font(.system(size: 11.5))
                 .foregroundColor(.secondary)
-                .padding(.vertical, 4)
+                .padding(.vertical, 2)
             } else {
                 VStack(spacing: 6) {
                     ForEach(viewModel.subscriptions) { sub in
@@ -520,9 +846,6 @@ private struct DotSubscriptionsDrawer: View {
                 }
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
-        .background(Color(nsColor: .underPageBackgroundColor).opacity(0.55))
     }
 
     private func subscriptionRow(_ sub: DotSubscriptionRecord) -> some View {

@@ -110,7 +110,7 @@ func (d *Daemon) withProjectRegistryAuthorityCtx(ctx context.Context, class Call
 	if err != nil {
 		return errors.New("trusted_principal_required")
 	}
-	grant, err := d.nativeFiles.trust.LiveNativeFileGrant(class, principalID)
+	grant, err := d.nativeFiles.effectiveLiveGrant(class, principalID)
 	if err != nil {
 		return errors.New("trust_store_unavailable")
 	}
@@ -163,7 +163,7 @@ func (d *Daemon) listManagedProjectsCtx(ctx context.Context, class CallerClass, 
 		principalID, _, _ := d.resolvePrincipal(ctx, class)
 		for _, project := range projects {
 			permitted := true
-			grant, grantErr := d.nativeFiles.trust.LiveNativeFileGrant(class, principalID)
+			grant, grantErr := d.nativeFiles.effectiveLiveGrant(class, principalID)
 			if grantErr != nil || grant == nil {
 				return errors.New("trust_store_unavailable")
 			}

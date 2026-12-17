@@ -534,4 +534,73 @@ final class DotMessagesViewModelTests: XCTestCase {
         XCTAssertEqual(DotMessageTextPreview.compactCharCount(14_237), "14.2K")
         XCTAssertEqual(DotMessageTextPreview.compactCharCount(420), "420")
     }
+
+    func testStaticWebhooksCRUDAndActiveTargetCounting() {
+        var stored: [MessageWebhookRecord] = []
+        let lock = NSLock()
+
+        let vm = DotMessagesViewModel(
+            fetchMessages: { _, _, _, _, _ in DotMessagesResponse() },
+            fetchSubscriptions: { _ in DotSubscriptionsResponse() },
+            sendMessage: { _ in DotSendResult(message_id: "unused") },
+            deleteSubscription: { id in DotSubscriptionDeleteResult(subscription_id: id, deleted: true) },
+            fetchWebhooks: {
+                lock.lock(); defer { lock.unlock() }
+                return MessageWebhooksResponse(webhooks: stored)
+            },
+            upsertWebhook: { req in
+                lock.lock(); defer { lock.unlock() }
+                let rec = MessageWebhookRecord(
+                    id: req.id ?? "wh_new_1",
+                    name: req.name.isEmpty ? "Dot Hook" : req.name,
+                    url: req.url,
+                    has_secret: !(req.secret ?? "").isEmpty,
+                    channel: req.channel,
+                    target: req.target,
+                    enabled: req.enabled ?? true
+                )
+                if let idx = stored.firstIndex(where: { $0.id == rec.id }) {
+                    stored[idx] = rec
+                } else {
+                    stored.append(rec)
+                }
+                return rec
+            },
+            deleteWebhook: { id in
+                lock.lock(); defer { lock.unlock() }
+                stored.removeAll { $0.id == id }
+                return MessageWebhookDeleteResult(webhook_id: id, deleted: true)
+            },
+            testWebhook: { id in
+                MessageWebhookTestResult(webhook_id: id, name: "My Dot", accepted: true, status: 200, attempts: 1, duration_ms: 18)
+            },
+            worker: DispatchQueue(label: "test.dot.vm.webhooks")
+        )
+
+        let savedExp = expectation(description: "webhook saved")
+        vm.saveWebhook(name: "My Dot", url: "https://dot.example.com/hook", secret: "sec123", channel: "runs", enabled: true) {
+            savedExp.fulfill()
+        }
+        wait(for: [savedExp], timeout: 2.0)
+
+        XCTAssertEqual(vm.webhooks.count, 1)
+        XCTAssertEqual(vm.totalActiveTargetsCount, 1)
+        XCTAssertEqual(vm.activeTargetCount(for: "runs"), 1)
+        XCTAssertEqual(vm.activeTargetCount(for: "other"), 0)
+        XCTAssertFalse(vm.webhookFeedbackIsError)
+
+        let testedExp = expectation(description: "webhook tested")
+        vm.testWebhookConnection("wh_new_1")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { testedExp.fulfill() }
+        wait(for: [testedExp], timeout: 2.0)
+        XCTAssertFalse(vm.webhookFeedbackIsError)
+        XCTAssertTrue(vm.webhookFeedback?.contains("200") == true)
+
+        let deletedExp = expectation(description: "webhook deleted")
+        vm.removeWebhook("wh_new_1")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { deletedExp.fulfill() }
+        wait(for: [deletedExp], timeout: 2.0)
+        XCTAssertTrue(vm.webhooks.isEmpty)
+        XCTAssertEqual(vm.totalActiveTargetsCount, 0)
+    }
 }

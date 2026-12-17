@@ -188,6 +188,8 @@ public struct DotSubscriptionRecord: Codable, Equatable, Identifiable, Sendable 
 public struct DotDeliveryOutcome: Codable, Equatable, Identifiable, Sendable {
     public var id: String { subscription_id }
     public var subscription_id: String
+    public var kind: String
+    public var name: String
     public var accepted: Bool
     public var status: Int
     public var attempts: Int
@@ -196,6 +198,8 @@ public struct DotDeliveryOutcome: Codable, Equatable, Identifiable, Sendable {
 
     public init(
         subscription_id: String,
+        kind: String = "",
+        name: String = "",
         accepted: Bool,
         status: Int = 0,
         attempts: Int = 0,
@@ -203,6 +207,8 @@ public struct DotDeliveryOutcome: Codable, Equatable, Identifiable, Sendable {
         error: String = ""
     ) {
         self.subscription_id = subscription_id
+        self.kind = kind
+        self.name = name
         self.accepted = accepted
         self.status = status
         self.attempts = attempts
@@ -211,12 +217,14 @@ public struct DotDeliveryOutcome: Codable, Equatable, Identifiable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case subscription_id, accepted, status, attempts, gone, error
+        case subscription_id, kind, name, accepted, status, attempts, gone, error
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         subscription_id = try c.decode(String.self, forKey: .subscription_id)
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? ""
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
         accepted = try c.decodeIfPresent(Bool.self, forKey: .accepted) ?? false
         status = try c.decodeIfPresent(Int.self, forKey: .status) ?? 0
         attempts = try c.decodeIfPresent(Int.self, forKey: .attempts) ?? 0
@@ -423,6 +431,181 @@ public struct DotMessageNotifyPayload: Codable, Equatable, Sendable {
     }
 }
 
+public struct MessageWebhookRecord: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var name: String
+    public var url: String
+    public var has_secret: Bool
+    public var channel: String
+    public var target: String
+    public var enabled: Bool
+    public var created_at: String
+    public var updated_at: String
+    public var last_status: Int
+    public var last_error: String
+    public var last_delivered_at: String
+
+    public var urlHost: String {
+        guard let parsed = URL(string: url), let host = parsed.host, !host.isEmpty else {
+            return url
+        }
+        if let port = parsed.port {
+            return "\(host):\(port)"
+        }
+        return host
+    }
+
+    public init(
+        id: String,
+        name: String,
+        url: String,
+        has_secret: Bool = false,
+        channel: String = "",
+        target: String = "",
+        enabled: Bool = true,
+        created_at: String = "",
+        updated_at: String = "",
+        last_status: Int = 0,
+        last_error: String = "",
+        last_delivered_at: String = ""
+    ) {
+        self.id = id
+        self.name = name
+        self.url = url
+        self.has_secret = has_secret
+        self.channel = channel
+        self.target = target
+        self.enabled = enabled
+        self.created_at = created_at
+        self.updated_at = updated_at
+        self.last_status = last_status
+        self.last_error = last_error
+        self.last_delivered_at = last_delivered_at
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, url, has_secret, channel, target, enabled
+        case created_at, updated_at, last_status, last_error, last_delivered_at
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
+        has_secret = try c.decodeIfPresent(Bool.self, forKey: .has_secret) ?? false
+        channel = try c.decodeIfPresent(String.self, forKey: .channel) ?? ""
+        target = try c.decodeIfPresent(String.self, forKey: .target) ?? ""
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        created_at = try c.decodeIfPresent(String.self, forKey: .created_at) ?? ""
+        updated_at = try c.decodeIfPresent(String.self, forKey: .updated_at) ?? ""
+        last_status = try c.decodeIfPresent(Int.self, forKey: .last_status) ?? 0
+        last_error = try c.decodeIfPresent(String.self, forKey: .last_error) ?? ""
+        last_delivered_at = try c.decodeIfPresent(String.self, forKey: .last_delivered_at) ?? ""
+    }
+}
+
+public struct MessageWebhooksResponse: Codable, Equatable, Sendable {
+    public var webhooks: [MessageWebhookRecord]
+
+    public init(webhooks: [MessageWebhookRecord] = []) {
+        self.webhooks = webhooks
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case webhooks
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        webhooks = try c.decodeIfPresent([MessageWebhookRecord].self, forKey: .webhooks) ?? []
+    }
+}
+
+public struct MessageWebhookUpsertRequest: Equatable, Sendable {
+    public var id: String?
+    public var name: String
+    public var url: String
+    public var secret: String?
+    public var clearSecret: Bool
+    public var channel: String
+    public var target: String
+    public var enabled: Bool?
+
+    public init(
+        id: String? = nil,
+        name: String,
+        url: String,
+        secret: String? = nil,
+        clearSecret: Bool = false,
+        channel: String = "",
+        target: String = "",
+        enabled: Bool? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.url = url
+        self.secret = secret
+        self.clearSecret = clearSecret
+        self.channel = channel
+        self.target = target
+        self.enabled = enabled
+    }
+}
+
+public struct MessageWebhookDeleteResult: Codable, Equatable, Sendable {
+    public var webhook_id: String
+    public var deleted: Bool
+
+    public init(webhook_id: String, deleted: Bool) {
+        self.webhook_id = webhook_id
+        self.deleted = deleted
+    }
+}
+
+public struct MessageWebhookTestResult: Codable, Equatable, Sendable {
+    public var webhook_id: String
+    public var name: String
+    public var accepted: Bool
+    public var status: Int
+    public var attempts: Int
+    public var error: String
+    public var duration_ms: Int64
+
+    public init(
+        webhook_id: String,
+        name: String = "",
+        accepted: Bool,
+        status: Int = 0,
+        attempts: Int = 0,
+        error: String = "",
+        duration_ms: Int64 = 0
+    ) {
+        self.webhook_id = webhook_id
+        self.name = name
+        self.accepted = accepted
+        self.status = status
+        self.attempts = attempts
+        self.error = error
+        self.duration_ms = duration_ms
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case webhook_id, name, accepted, status, attempts, error, duration_ms
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        webhook_id = try c.decode(String.self, forKey: .webhook_id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        accepted = try c.decodeIfPresent(Bool.self, forKey: .accepted) ?? false
+        status = try c.decodeIfPresent(Int.self, forKey: .status) ?? 0
+        attempts = try c.decodeIfPresent(Int.self, forKey: .attempts) ?? 0
+        error = try c.decodeIfPresent(String.self, forKey: .error) ?? ""
+        duration_ms = try c.decodeIfPresent(Int64.self, forKey: .duration_ms) ?? 0
+    }
+}
+
 public extension RuntimeReadClient {
     func dotMessages(
         direction: String? = nil,
@@ -483,6 +666,58 @@ public extension RuntimeReadClient {
             throw RuntimeReadError.failed("channel is required")
         }
         return try runDotCommand("message_channel_clear", args: ["channel": .string(trimmed)], timeout: 10)
+    }
+
+    func dotWebhooks() throws -> MessageWebhooksResponse {
+        try runDotCommand("message_webhooks_list", args: [:], timeout: 5)
+    }
+
+    func dotUpsertWebhook(_ request: MessageWebhookUpsertRequest) throws -> MessageWebhookRecord {
+        let trimmedURL = request.url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedURL.isEmpty else {
+            throw RuntimeReadError.failed("Webhook URL cannot be empty")
+        }
+        var args: [String: JSONValue] = [
+            "name": .string(request.name.trimmingCharacters(in: .whitespacesAndNewlines)),
+            "url": .string(trimmedURL),
+        ]
+        if let id = request.id?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty {
+            args["id"] = .string(id)
+        }
+        if let secret = request.secret?.trimmingCharacters(in: .whitespacesAndNewlines), !secret.isEmpty {
+            args["secret"] = .string(secret)
+        }
+        if request.clearSecret {
+            args["clear_secret"] = .bool(true)
+        }
+        let channel = request.channel.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !channel.isEmpty {
+            args["channel"] = .string(channel)
+        }
+        let target = request.target.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !target.isEmpty {
+            args["target"] = .string(target)
+        }
+        if let enabled = request.enabled {
+            args["enabled"] = .bool(enabled)
+        }
+        return try runDotCommand("message_webhook_upsert", args: args, timeout: 10)
+    }
+
+    func dotDeleteWebhook(id: String) throws -> MessageWebhookDeleteResult {
+        let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw RuntimeReadError.failed("webhook_id is required")
+        }
+        return try runDotCommand("message_webhook_delete", args: ["webhook_id": .string(trimmed)], timeout: 10)
+    }
+
+    func dotTestWebhook(id: String) throws -> MessageWebhookTestResult {
+        let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw RuntimeReadError.failed("webhook_id is required")
+        }
+        return try runDotCommand("message_webhook_test", args: ["webhook_id": .string(trimmed)], timeout: 20)
     }
 
     private func runDotCommand<T: Decodable>(

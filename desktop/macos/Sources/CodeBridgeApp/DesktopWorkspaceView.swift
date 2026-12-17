@@ -333,6 +333,10 @@ struct DesktopOverviewPane: View {
             VStack(alignment: .leading, spacing: 20) {
                 headerBanner
 
+                if viewModel.shouldShowNotificationBanner {
+                    notificationPromptBanner
+                }
+
                 if viewModel.shouldShowOnboarding {
                     onboardingSection
                 }
@@ -438,6 +442,63 @@ struct DesktopOverviewPane: View {
             ? L10n.format("desktop.overview.active_channels", fallback: "%d active channel(s)", activeChannels)
             : L10n.text("desktop.status.local_ready", fallback: "Local MCP Ready")
         return "\(pid) · Schema v\(viewModel.overview.schemaVersion) · \(channelText)"
+    }
+
+    private var notificationPromptBanner: some View {
+        let denied = viewModel.notificationAuthState == .denied
+        let tint = denied ? CBColor.warning : CBColor.info
+        return HStack(spacing: 12) {
+            CBIconBadge(systemName: "bell.badge.fill", tint: tint, size: 28, symbolSize: 13)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(
+                    denied
+                        ? L10n.text("desktop.overview.notify_denied_title", fallback: "macOS notifications are currently blocked for CodeBridge")
+                        : L10n.text("desktop.overview.notify_prompt_title", fallback: "Enable macOS notifications for task completions & messages")
+                )
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(.primary)
+                Text(
+                    denied
+                        ? L10n.text("desktop.overview.notify_denied_detail", fallback: "Open System Settings → Notifications and allow CodeBridge so completed runs and hooks can alert you.")
+                        : L10n.text("desktop.overview.notify_prompt_detail", fallback: "Get instant macOS alerts with sound when AI tasks, webhooks, or approvals arrive.")
+                )
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            if denied {
+                Button(L10n.text("desktop.tcc.open_settings", fallback: "System Settings")) {
+                    viewModel.openSystemNotificationSettings()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            } else {
+                Button(L10n.text("desktop.settings.notifications.enable_btn", fallback: "Enable Notifications")) {
+                    viewModel.requestNotificationPermission()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
+            Button {
+                viewModel.preferences.notificationPromptDismissed = true
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help(L10n.text("desktop.onboarding.dismiss", fallback: "Hide"))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(tint.opacity(0.09))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(tint.opacity(0.24), lineWidth: 0.75)
+        )
     }
 
     // MARK: - 3-Column Live Channels Strip
@@ -687,32 +748,32 @@ struct DesktopOverviewPane: View {
                 postureRow(
                     icon: "folder",
                     label: L10n.text("files.title", fallback: "Files Access"),
-                    value: viewModel.liveFilesGrant != nil
-                        ? (viewModel.liveFilesGrant?.broad == true
+                    value: viewModel.effectiveFilesGrant != nil
+                        ? (viewModel.effectiveFilesGrant?.broad == true
                             ? L10n.text("desktop.perm.broad", fallback: "Broad Access")
-                            : L10n.format("desktop.perm.folders_count", fallback: "%d folder(s)", viewModel.liveFilesGrant?.roots.count ?? 0))
+                            : L10n.format("desktop.perm.folders_count", fallback: "%d folder(s)", viewModel.effectiveFilesGrant?.roots.count ?? 0))
                         : L10n.text("desktop.perm.off", fallback: "Off"),
-                    tint: viewModel.liveFilesGrant != nil ? CBColor.positive : CBColor.neutral
+                    tint: viewModel.effectiveFilesGrant != nil ? CBColor.positive : CBColor.neutral
                 )
                 Divider().opacity(0.55)
                 postureRow(
                     icon: "terminal",
                     label: L10n.text("shell.title", fallback: "Shell Access"),
-                    value: viewModel.liveShellGrant != nil
+                    value: viewModel.effectiveShellGrant != nil
                         ? L10n.text("desktop.perm.enabled", fallback: "Enabled")
                         : L10n.text("desktop.perm.off", fallback: "Off"),
-                    tint: viewModel.liveShellGrant != nil ? CBColor.positive : CBColor.neutral
+                    tint: viewModel.effectiveShellGrant != nil ? CBColor.positive : CBColor.neutral
                 )
                 Divider().opacity(0.55)
                 postureRow(
                     icon: "display",
                     label: L10n.text("desktop.window.title", fallback: "Desktop Access"),
-                    value: viewModel.liveComputerGrant.map {
+                    value: viewModel.effectiveComputerGrant.map {
                         $0.can_input
                             ? L10n.text("desktop.perm.control", fallback: "Viewing & Control")
                             : L10n.text("desktop.perm.observe", fallback: "Screen Viewing")
                     } ?? L10n.text("desktop.perm.off", fallback: "Off"),
-                    tint: viewModel.liveComputerGrant != nil ? CBColor.positive : CBColor.neutral
+                    tint: viewModel.effectiveComputerGrant != nil ? CBColor.positive : CBColor.neutral
                 )
                 Divider().opacity(0.55)
                 postureRow(

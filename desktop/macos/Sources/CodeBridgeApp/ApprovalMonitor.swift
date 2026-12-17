@@ -1,6 +1,15 @@
+import AppKit
 import Foundation
 import CodeBridgeIPC
 import UserNotifications
+
+enum NotificationAuthState: Equatable {
+    case unknown
+    case notDetermined
+    case authorized
+    case denied
+    case unavailable
+}
 
 protocol ApprovalFeed: AnyObject {
     func connect(wake: @escaping (String?) -> Void, disconnected: @escaping () -> Void) throws
@@ -46,17 +55,41 @@ final class HostApprovalFeed: ApprovalFeed {
 
 protocol ApprovalNotificationPresenting: AnyObject {
     var authorizationDescription: String { get }
+    var authorizationState: NotificationAuthState { get }
     func activate(open: @escaping (String) -> Void)
+    func setRouteHandlers(onCompletion: @escaping (String) -> Void, onMessage: @escaping (String) -> Void)
+    func refreshAuthorizationState(completion: ((NotificationAuthState, String) -> Void)?)
     func submit(approvalID: String, failed: @escaping (String) -> Void)
     func requestAuthorization(completion: @escaping (Result<Bool, Error>) -> Void)
+    func sendTestNotification(completion: @escaping (Result<Void, Error>) -> Void)
+}
+
+extension ApprovalNotificationPresenting {
+    var authorizationState: NotificationAuthState { .unavailable }
+    func setRouteHandlers(onCompletion: @escaping (String) -> Void, onMessage: @escaping (String) -> Void) {}
+    func refreshAuthorizationState(completion: ((NotificationAuthState, String) -> Void)?) {
+        completion?(authorizationState, authorizationDescription)
+    }
+    func sendTestNotification(completion: @escaping (Result<Void, Error>) -> Void) {
+        completion(.failure(NSError(
+            domain: "com.codebridge.notifications",
+            code: 1,
+            userInfo: [NSLocalizedDescriptionKey: L10n.text("notifications.unavailable", fallback: "System notifications are unavailable in this process.")]
+        )))
+    }
 }
 
 /// Notification content deliberately excludes selector, Session, summary and
 /// every token. Clicking only asks the menu to re-read and review the exact ID.
+/// Also acts as the single `UNUserNotificationCenterDelegate` for the app,
+/// routing task completion and message notification clicks to the appropriate window.
 final class SystemApprovalNotificationPresenter: NSObject, ApprovalNotificationPresenting, UNUserNotificationCenterDelegate {
     private let center: UNUserNotificationCenter
     private var open: ((String) -> Void)?
+    private var onOpenCompletion: ((String) -> Void)?
+    private var onOpenMessage: ((String) -> Void)?
     private(set) var authorizationDescription = L10n.text("notifications.state.unchecked", fallback: "Not checked")
+    private(set) var authorizationState: NotificationAuthState = .unknown
 
     init(center: UNUserNotificationCenter = .current()) {
         self.center = center
@@ -66,32 +99,53 @@ final class SystemApprovalNotificationPresenter: NSObject, ApprovalNotificationP
     func activate(open: @escaping (String) -> Void) {
         self.open = open
         center.delegate = self
-        refreshAuthorizationDescription()
+        refreshAuthorizationState(completion: nil)
     }
 
-    private func refreshAuthorizationDescription() {
+    func setRouteHandlers(onCompletion: @escaping (String) -> Void, onMessage: @escaping (String) -> Void) {
+        self.onOpenCompletion = onCompletion
+        self.onOpenMessage = onMessage
+    }
+
+    func refreshAuthorizationState(completion: ((NotificationAuthState, String) -> Void)?) {
         center.getNotificationSettings { [weak self] settings in
+            let state: NotificationAuthState
             let text: String
             switch settings.authorizationStatus {
-            case .authorized, .provisional, .ephemeral: text = L10n.text("notifications.state.enabled", fallback: "Enabled")
-            case .denied: text = L10n.text("notifications.state.denied", fallback: "Denied in System Settings")
-            case .notDetermined: text = L10n.text("notifications.state.disabled", fallback: "Not enabled")
-            @unknown default: text = L10n.text("notifications.state.unknown", fallback: "Unknown")
+            case .authorized, .provisional, .ephemeral:
+                state = .authorized
+                text = L10n.text("notifications.state.enabled", fallback: "Enabled")
+            case .denied:
+                state = .denied
+                text = L10n.text("notifications.state.denied", fallback: "Denied in System Settings")
+            case .notDetermined:
+                state = .notDetermined
+                text = L10n.text("notifications.state.disabled", fallback: "Not enabled")
+            @unknown default:
+                state = .unknown
+                text = L10n.text("notifications.state.unknown", fallback: "Unknown")
             }
-            DispatchQueue.main.async { self?.authorizationDescription = text }
+            DispatchQueue.main.async {
+                self?.authorizationState = state
+                self?.authorizationDescription = text
+                completion?(state, text)
+            }
         }
     }
 
     func submit(approvalID: String, failed: @escaping (String) -> Void) {
         center.getNotificationSettings { [weak self] settings in
             guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
-                self?.refreshAuthorizationDescription()
+                self?.refreshAuthorizationState(completion: nil)
                 return
             }
             let content = UNMutableNotificationContent()
-			content.title = L10n.text("notification.approval.title", fallback: "Approval needed")
-			content.body = L10n.text("notification.approval.body", fallback: "Open CodeBridge to review the request.")
-            content.userInfo = ["approval_id": approvalID]
+            content.title = L10n.text("notification.approval.title", fallback: "Approval needed")
+            content.body = L10n.text("notification.approval.body", fallback: "Open CodeBridge to review the request.")
+            if DesktopPreferences.shared.notifySound {
+                content.sound = .default
+            }
+            content.userInfo = ["kind": "approval", "approval_id": approvalID]
             self?.center.add(UNNotificationRequest(identifier: "codebridge.approval.\(approvalID)", content: content, trigger: nil)) { error in
                 if let error { failed(L10n.format("notifications.approval.failed", fallback: "Approval notification failed: %@", error.localizedDescription)) }
             }
@@ -99,24 +153,109 @@ final class SystemApprovalNotificationPresenter: NSObject, ApprovalNotificationP
     }
 
     func requestAuthorization(completion: @escaping (Result<Bool, Error>) -> Void) {
-        center.requestAuthorization(options: [.alert, .sound]) { [weak self] granted, error in
-            self?.refreshAuthorizationDescription()
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { [weak self] granted, error in
+            self?.refreshAuthorizationState(completion: nil)
             if let error { completion(.failure(error)) } else { completion(.success(granted)) }
+        }
+    }
+
+    func sendTestNotification(completion: @escaping (Result<Void, Error>) -> Void) {
+        let postTest = { [weak self] in
+            guard let self else { return }
+            let content = UNMutableNotificationContent()
+            content.title = L10n.text("notifications.test.title", fallback: "CodeBridge Notifications Ready")
+            content.body = L10n.text("notifications.test.body", fallback: "Task completion, approval, and message alerts will appear here.")
+            if DesktopPreferences.shared.notifySound {
+                content.sound = .default
+            }
+            content.userInfo = ["kind": "dot_message", "message_id": "test"]
+            let req = UNNotificationRequest(identifier: "codebridge.test.\(UUID().uuidString)", content: content, trigger: nil)
+            self.center.add(req) { error in
+                DispatchQueue.main.async {
+                    if let error {
+                        completion(.failure(error))
+                    } else {
+                        completion(.success(()))
+                    }
+                }
+            }
+        }
+        center.getNotificationSettings { [weak self] settings in
+            switch settings.authorizationStatus {
+            case .authorized, .provisional, .ephemeral:
+                postTest()
+            case .notDetermined:
+                self?.requestAuthorization { result in
+                    switch result {
+                    case .success(true):
+                        postTest()
+                    case .success(false):
+                        DispatchQueue.main.async {
+                            completion(.failure(NSError(
+                                domain: "com.codebridge.notifications",
+                                code: 2,
+                                userInfo: [NSLocalizedDescriptionKey: L10n.text("notifications.test.not_granted", fallback: "Notification permission was not granted. Enable CodeBridge in macOS System Settings → Notifications.")]
+                            )))
+                        }
+                    case .failure(let err):
+                        DispatchQueue.main.async { completion(.failure(err)) }
+                    }
+                }
+            case .denied:
+                self?.refreshAuthorizationState(completion: nil)
+                DispatchQueue.main.async {
+                    completion(.failure(NSError(
+                        domain: "com.codebridge.notifications",
+                        code: 3,
+                        userInfo: [NSLocalizedDescriptionKey: L10n.text("notifications.test.denied", fallback: "Notifications are blocked for CodeBridge in macOS System Settings → Notifications.")]
+                    )))
+                }
+            @unknown default:
+                postTest()
+            }
         }
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         defer { completionHandler() }
-        guard let approvalID = response.notification.request.content.userInfo["approval_id"] as? String,
-              approvalID.hasPrefix("apr_"), approvalID.utf8.count <= 64 else { return }
-        DispatchQueue.main.async { [weak self] in self?.open?(approvalID) }
+        let userInfo = response.notification.request.content.userInfo
+        if let approvalID = userInfo["approval_id"] as? String,
+           approvalID.hasPrefix("apr_"), approvalID.utf8.count <= 64 {
+            DispatchQueue.main.async { [weak self] in
+                NSApp?.activate(ignoringOtherApps: true)
+                self?.open?(approvalID)
+            }
+            return
+        }
+        if let kind = userInfo["kind"] as? String {
+            switch kind {
+            case "run":
+                let runID = (userInfo["run_id"] as? String) ?? ""
+                DispatchQueue.main.async { [weak self] in
+                    NSApp?.activate(ignoringOtherApps: true)
+                    self?.onOpenCompletion?(runID)
+                }
+            case "dot_message":
+                let messageID = (userInfo["message_id"] as? String) ?? ""
+                DispatchQueue.main.async { [weak self] in
+                    NSApp?.activate(ignoringOtherApps: true)
+                    self?.onOpenMessage?(messageID)
+                }
+            default:
+                break
+            }
+        }
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        completionHandler([.banner, .sound])
+        if DesktopPreferences.shared.notifySound {
+            completionHandler([.banner, .sound, .list])
+        } else {
+            completionHandler([.banner, .list])
+        }
     }
 }
 
@@ -154,6 +293,8 @@ final class ApprovalMonitor {
     private(set) var stale = true
     var onChange: (() -> Void)?
     var onReview: ((String) -> Void)?
+    var onOpenCompletion: ((String) -> Void)?
+    var onOpenMessage: ((String) -> Void)?
 
     init(socketPath: String = HostIPCPaths.socketPath,
          feed: ApprovalFeed? = nil,
@@ -172,14 +313,33 @@ final class ApprovalMonitor {
 
     var pendingCount: Int { status?.pending.count ?? 0 }
     var notificationAuthorization: String { presenter.authorizationDescription }
+    var notificationAuthState: NotificationAuthState { presenter.authorizationState }
 
     func start() {
         guard !running else { return }
         running = true
         generation = UUID()
+        presenter.setRouteHandlers(
+            onCompletion: { [weak self] runID in self?.onOpenCompletion?(runID) },
+            onMessage: { [weak self] messageID in self?.onOpenMessage?(messageID) }
+        )
         presenter.activate { [weak self] approvalID in self?.open(approvalID) }
         timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in self?.refresh() }
         refresh()
+    }
+
+    func refreshNotificationAuthorizationState(completion: ((NotificationAuthState, String) -> Void)? = nil) {
+        presenter.refreshAuthorizationState { [weak self] state, text in
+            completion?(state, text)
+            self?.onChange?()
+        }
+    }
+
+    func sendTestNotification(completion: @escaping (Result<Void, Error>) -> Void) {
+        presenter.sendTestNotification { [weak self] result in
+            self?.refreshNotificationAuthorizationState(completion: nil)
+            completion(result)
+        }
     }
 
     func stop() {

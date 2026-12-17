@@ -252,7 +252,7 @@ func (d *Daemon) beginNativeShellCallWithParent(auditCtx, runParentCtx context.C
 	if g.closed || g.revoking || g.trust == nil || principalErr != nil || !nativeFileClass(class) {
 		return deny("native_shell_trusted_principal_required")
 	}
-	grant, err := g.trust.LiveNativeShellGrant(class, principalID)
+	grant, err := g.effectiveLiveGrant(class, principalID)
 	if err != nil {
 		return 0, nil, nil, nil, 0, "trust_store_unavailable"
 	}

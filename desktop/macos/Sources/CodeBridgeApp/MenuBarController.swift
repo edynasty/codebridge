@@ -54,6 +54,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 			self.refreshStatusItem()
 		}
 		monitor.onReview = { [weak self] approvalID in self?.review(id: approvalID, grant: false) }
+		monitor.onOpenCompletion = { [weak self] _ in self?.showCompletionInbox() }
+		monitor.onOpenMessage = { [weak self] _ in self?.showDotMessages() }
 	}
 
     func attachCompletionMonitor(_ monitor: CompletionMonitor) {

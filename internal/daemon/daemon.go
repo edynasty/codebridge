@@ -229,6 +229,7 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 	if !cfg.NativeFilesOnly {
 		if evStore, ok := cfg.Store.(mcpEventsStore); ok && evStore != nil {
 			d.mcpEvents = newMCPEventsManager(evStore, log, cfg.Tunnel.ExtraArgs, d.resolvePrincipal, d.redactor.redact)
+			d.mcpEvents.webhooks = newMessageWebhookStore(cfg.DataDir)
 			d.mcpEvents.notify = d.broadcastDotMessageNotify
 		}
 	}

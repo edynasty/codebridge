@@ -81,7 +81,14 @@ func (d *Daemon) trustedExecutionPolicyCtx(ctx context.Context, class CallerClas
 	if err != nil {
 		return nil, err
 	}
-	return store.TrustedExecutionPolicy(runtime.CallerClass(class), principalID, time.Now())
+	policy, err := store.TrustedExecutionPolicy(runtime.CallerClass(class), principalID, time.Now())
+	if err != nil || policy != nil {
+		return policy, err
+	}
+	if class == CallerRemoteAI && principalID != PrincipalAllRemote {
+		return store.TrustedExecutionPolicy(runtime.CallerClass(CallerRemoteAI), PrincipalAllRemote, time.Now())
+	}
+	return nil, nil
 }
 
 func (d *Daemon) trustedExecutionStatusFor(class CallerClass) (trustedExecutionStatus, error) {

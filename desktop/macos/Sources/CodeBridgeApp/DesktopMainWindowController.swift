@@ -103,10 +103,13 @@ final class DesktopMainWindowController: NSWindowController, NSWindowDelegate {
 // MARK: - Native macOS Settings Window (⌘,)
 
 final class DesktopSettingsWindowController: NSWindowController {
+    private let viewModel: DesktopWorkspaceViewModel
+
     @MainActor
     init(viewModel: DesktopWorkspaceViewModel) {
+        self.viewModel = viewModel
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 540, height: 495),
+            contentRect: NSRect(x: 0, y: 0, width: 560, height: 610),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -124,8 +127,10 @@ final class DesktopSettingsWindowController: NSWindowController {
         fatalError("DesktopSettingsWindowController requires programmatic initialization")
     }
 
+    @MainActor
     func present() {
         MenuBarController.installEditingMenuIfNeeded()
+        viewModel.refreshNotificationStatus()
         showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
@@ -180,13 +185,61 @@ private struct DesktopSettingsView: View {
             }
 
             Section(L10n.text("desktop.settings.notifications", fallback: "Notifications")) {
-                HStack {
-                    Text(L10n.text("menu.notifications", fallback: "Approval Notifications…"))
-                    Spacer()
-                    Button(L10n.text("desktop.settings.configure_btn", fallback: "Configure…")) {
-                        viewModel.onEnableNotifications?()
+                LabeledContent(L10n.text("desktop.settings.notifications.system_status", fallback: "macOS System Permission")) {
+                    HStack(spacing: 8) {
+                        CBStatusBadge(
+                            text: viewModel.notificationStatusText,
+                            tint: viewModel.notificationAuthState == .authorized
+                                ? CBColor.positive
+                                : (viewModel.notificationAuthState == .denied ? CBColor.danger : CBColor.warning),
+                            compact: true
+                        )
+                        if viewModel.notificationAuthState == .denied {
+                            Button(L10n.text("desktop.tcc.open_settings", fallback: "System Settings")) {
+                                viewModel.openSystemNotificationSettings()
+                            }
+                            .controlSize(.small)
+                        } else if viewModel.notificationAuthState != .authorized {
+                            Button(L10n.text("desktop.settings.notifications.enable_btn", fallback: "Enable Notifications")) {
+                                viewModel.requestNotificationPermission()
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+                }
+
+                Toggle(
+                    L10n.text("desktop.settings.notifications.completions", fallback: "Notify when tasks or runs complete"),
+                    isOn: $preferences.notifyTaskCompletions
+                )
+                Toggle(
+                    L10n.text("desktop.settings.notifications.messages", fallback: "Notify on incoming messages and hooks"),
+                    isOn: $preferences.notifyMessages
+                )
+                Toggle(
+                    L10n.text("desktop.settings.notifications.sound", fallback: "Play notification sound"),
+                    isOn: $preferences.notifySound
+                )
+
+                HStack(spacing: 8) {
+                    Button(L10n.text("desktop.settings.notifications.test_btn", fallback: "Send Test Notification")) {
+                        viewModel.sendTestNotification()
                     }
                     .controlSize(.small)
+
+                    Button(L10n.text("desktop.tcc.open_settings", fallback: "System Settings")) {
+                        viewModel.openSystemNotificationSettings()
+                    }
+                    .controlSize(.small)
+
+                    Spacer()
+                }
+
+                if let fb = viewModel.notificationFeedback, !fb.isEmpty {
+                    Text(fb)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(viewModel.notificationFeedbackIsError ? CBColor.danger : CBColor.positive)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
@@ -214,6 +267,9 @@ private struct DesktopSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 540, height: 495)
+        .frame(width: 560, height: 610)
+        .onAppear {
+            viewModel.refreshNotificationStatus()
+        }
     }
 }

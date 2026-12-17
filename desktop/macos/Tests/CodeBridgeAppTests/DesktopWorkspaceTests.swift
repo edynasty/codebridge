@@ -1119,4 +1119,111 @@ final class DesktopWorkspaceTests: XCTestCase {
         XCTAssertNil(vm.latestOAuthClientSecret)
         XCTAssertEqual(vm.embeddedHubStatus?.oauth_clients.count, 0)
     }
+
+    @MainActor
+    func testSharedRemoteAllPrincipalCoversRemoteEndpointsAndOneClickGrantsMissingCapabilities() throws {
+        final class GrantRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            var filesGranted = false
+            var shellGranted = false
+            var computerGranted = false
+            func markFiles() { lock.lock(); filesGranted = true; lock.unlock() }
+            func markShell() { lock.lock(); shellGranted = true; lock.unlock() }
+            func markComputer() { lock.lock(); computerGranted = true; lock.unlock() }
+            func snapshot() -> (Bool, Bool, Bool) {
+                lock.lock(); defer { lock.unlock() }
+                return (filesGranted, shellGranted, computerGranted)
+            }
+        }
+        let rec = GrantRecorder()
+        let principals = [
+            PrincipalInfo(callerClass: "remote_ai", principalID: "hub:embedded:local1", label: "Embedded HTTP MCP", kind: "hub_embedded", active: true),
+            PrincipalInfo(callerClass: "remote_ai", principalID: "remote:all", label: "All Remote AI Endpoints", kind: "remote_all", active: true),
+        ]
+
+        let vm = DesktopWorkspaceViewModel(
+            loadOverview: { DaemonOverviewSnapshot(connected: true) },
+            loadPrincipalsAction: { principals },
+            loadFilesStatusForPrincipal: { _, pid in
+                let (hasF, _, _) = rec.snapshot()
+                let grants = hasF
+                    ? """
+                      [{"grant_id":"nfg_all","caller_class":"remote_ai","principal_id":"remote:all","principal_label":"All Remote","roots":["/"],"actions":["read","list","write","edit"],"broad":true,"created_at":"2026-12-17T00:00:00Z","revoked_at":"0001-01-01T00:00:00Z"}]
+                      """
+                    : "[]"
+                let json = #"{"principal_id":"\#(pid ?? "hub:embedded:local1")","principal_label":"Endpoint","grants":\#(grants)}"#
+                return try JSONDecoder().decode(NativeFileTrustStatus.self, from: Data(json.utf8))
+            },
+            grantFilesForPrincipalAction: { callerClass, pid, roots, actions, broad in
+                XCTAssertEqual(callerClass, "remote_ai")
+                XCTAssertEqual(pid, "remote:all")
+                XCTAssertEqual(roots, ["/"])
+                XCTAssertTrue(broad)
+                rec.markFiles()
+                let json = #"{"grant_id":"nfg_all","caller_class":"remote_ai","principal_id":"remote:all","principal_label":"All Remote","roots":["/"],"actions":["read","list","write","edit"],"broad":true,"created_at":"2026-12-17T00:00:00Z","revoked_at":"0001-01-01T00:00:00Z"}"#
+                return try JSONDecoder().decode(NativeFileTrustGrant.self, from: Data(json.utf8))
+            },
+            loadShellStatusForPrincipal: { _, pid in
+                let (_, hasS, _) = rec.snapshot()
+                let grants = hasS
+                    ? #"[{"grant_id":"nsg_all","caller_class":"remote_ai","principal_id":"remote:all","principal_label":"All Remote","scope":"macos_user_identity","allow_network":true,"created_at":"2026-12-17T00:00:00Z","revoked_at":"0001-01-01T00:00:00Z"}]"#
+                    : "[]"
+                let json = #"{"principal_id":"\#(pid ?? "hub:embedded:local1")","scope":"macos_user_identity","grants":\#(grants)}"#
+                return try JSONDecoder().decode(NativeShellTrustStatus.self, from: Data(json.utf8))
+            },
+            grantShellForPrincipalAction: { callerClass, pid in
+                XCTAssertEqual(callerClass, "remote_ai")
+                XCTAssertEqual(pid, "remote:all")
+                rec.markShell()
+                let json = #"{"grant_id":"nsg_all","caller_class":"remote_ai","principal_id":"remote:all","principal_label":"All Remote","scope":"macos_user_identity","allow_network":true,"created_at":"2026-12-17T00:00:00Z","revoked_at":"0001-01-01T00:00:00Z"}"#
+                return try JSONDecoder().decode(NativeShellTrustGrant.self, from: Data(json.utf8))
+            },
+            loadComputerStatusForPrincipal: { _, pid in
+                let (_, _, hasC) = rec.snapshot()
+                let grants = hasC
+                    ? #"[{"grant_id":"ncg_all","caller_class":"remote_ai","principal_id":"remote:all","principal_label":"All Remote","can_observe":true,"can_input":true,"displays":["*"],"app_selectors":["*"],"created_at":"2026-12-17T00:00:00Z","revoked_at":"0001-01-01T00:00:00Z"}]"#
+                    : "[]"
+                let json = #"{"principal_id":"\#(pid ?? "hub:embedded:local1")","principal_label":"Endpoint","generation":1,"grants":\#(grants)}"#
+                return try JSONDecoder().decode(NativeComputerTrustStatus.self, from: Data(json.utf8))
+            },
+            grantComputerForPrincipalAction: { callerClass, pid, input in
+                XCTAssertEqual(callerClass, "remote_ai")
+                XCTAssertEqual(pid, "remote:all")
+                XCTAssertTrue(input)
+                rec.markComputer()
+                let json = #"{"grant_id":"ncg_all","caller_class":"remote_ai","principal_id":"remote:all","principal_label":"All Remote","can_observe":true,"can_input":true,"displays":["*"],"app_selectors":["*"],"created_at":"2026-12-17T00:00:00Z","revoked_at":"0001-01-01T00:00:00Z"}"#
+                return try JSONDecoder().decode(NativeComputerGrantRecord.self, from: Data(json.utf8))
+            }
+        )
+
+        let initExp = expectation(description: "initial permissions loaded")
+        vm.refreshPermissions()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { initExp.fulfill() }
+        wait(for: [initExp], timeout: 2.0)
+
+        XCTAssertEqual(vm.selectedPrincipalID, "hub:embedded:local1")
+        XCTAssertNil(vm.effectiveFilesGrant)
+        XCTAssertFalse(vm.isEmbeddedHubFilesAuthorized)
+
+        let grantExp = expectation(description: "remote:all granted")
+        vm.grantAllRemoteFullAccessConfirmed()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { grantExp.fulfill() }
+        wait(for: [grantExp], timeout: 2.0)
+
+        XCTAssertEqual(vm.selectedPrincipalID, "remote:all")
+        XCTAssertTrue(vm.sharedRemoteFullAccessReady)
+        XCTAssertTrue(vm.isEmbeddedHubFilesAuthorized)
+
+        // Switching back to specific embedded hub principal shows inherited shared coverage.
+        let switchExp = expectation(description: "switched back to embedded hub")
+        vm.selectPrincipal("hub:embedded:local1")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { switchExp.fulfill() }
+        wait(for: [switchExp], timeout: 2.0)
+
+        XCTAssertNil(vm.liveFilesGrant)
+        XCTAssertEqual(vm.effectiveFilesGrant?.principal_id, "remote:all")
+        XCTAssertTrue(vm.isFilesCoveredBySharedRemote)
+        XCTAssertTrue(vm.isShellCoveredBySharedRemote)
+        XCTAssertTrue(vm.isComputerCoveredBySharedRemote)
+    }
 }

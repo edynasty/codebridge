@@ -92,6 +92,17 @@ func nativeShellCommandDigest(command string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func (g *nativeShellGate) effectiveLiveGrant(class CallerClass, principalID string) (*NativeShellGrant, error) {
+	grant, err := g.trust.LiveNativeShellGrant(class, principalID)
+	if err != nil || grant != nil {
+		return grant, err
+	}
+	if class == CallerRemoteAI && principalID != PrincipalAllRemote {
+		return g.trust.LiveNativeShellGrant(CallerRemoteAI, PrincipalAllRemote)
+	}
+	return nil, nil
+}
+
 func (g *nativeShellGate) record(ctx context.Context, ev NativeShellAudit) error {
 	if g.audit == nil {
 		return errors.New("native shell audit unavailable")

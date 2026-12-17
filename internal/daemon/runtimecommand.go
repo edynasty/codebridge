@@ -413,6 +413,58 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 		if err == nil {
 			out.Detail = map[string]any{"channel": ch, "deleted_count": deletedCount}
 		}
+	case "message_webhooks_list":
+		if d.mcpEvents == nil {
+			return nil, hostipc.NewError(hostipc.CodeUnsupported, "host_messages_unwired", "MCP Events / host messaging is not wired")
+		}
+		var webhooks []MessageWebhookView
+		webhooks, err = d.mcpEvents.listStaticWebhooks()
+		if err == nil {
+			out.Detail = map[string]any{"webhooks": webhooks}
+		}
+	case "message_webhook_upsert":
+		if d.mcpEvents == nil {
+			return nil, hostipc.NewError(hostipc.CodeUnsupported, "host_messages_unwired", "MCP Events / host messaging is not wired")
+		}
+		var args MessageWebhookUpsertInput
+		if perr := hostipc.DecodeParams(in.Args, &args); perr != nil {
+			return nil, perr
+		}
+		out.Detail, err = d.mcpEvents.upsertStaticWebhook(args)
+	case "message_webhook_delete":
+		if d.mcpEvents == nil {
+			return nil, hostipc.NewError(hostipc.CodeUnsupported, "host_messages_unwired", "MCP Events / host messaging is not wired")
+		}
+		var args struct {
+			WebhookID string `json:"webhook_id"`
+		}
+		if perr := hostipc.DecodeParams(in.Args, &args); perr != nil {
+			return nil, perr
+		}
+		whID := strings.TrimSpace(args.WebhookID)
+		if whID == "" {
+			return nil, hostipc.NewError(hostipc.CodeInvalidParams, "webhook_id_required", "webhook_id is required")
+		}
+		var deleted bool
+		deleted, err = d.mcpEvents.deleteStaticWebhook(whID)
+		if err == nil {
+			out.Detail = map[string]any{"webhook_id": whID, "deleted": deleted}
+		}
+	case "message_webhook_test":
+		if d.mcpEvents == nil {
+			return nil, hostipc.NewError(hostipc.CodeUnsupported, "host_messages_unwired", "MCP Events / host messaging is not wired")
+		}
+		var args struct {
+			WebhookID string `json:"webhook_id"`
+		}
+		if perr := hostipc.DecodeParams(in.Args, &args); perr != nil {
+			return nil, perr
+		}
+		whID := strings.TrimSpace(args.WebhookID)
+		if whID == "" {
+			return nil, hostipc.NewError(hostipc.CodeInvalidParams, "webhook_id_required", "webhook_id is required")
+		}
+		out.Detail, err = d.mcpEvents.testStaticWebhook(ctx, whID)
 	case "import_v1":
 		var args v1ImportInput
 		if err = json.Unmarshal(in.Args, &args); err == nil {

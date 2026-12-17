@@ -92,6 +92,13 @@ final class DotMessageMonitor {
     }
 
     private func postBannerIfAuthorized(_ payload: DotMessageNotifyPayload) {
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
+        let isTaskAlert = payload.channel == "runs"
+            || ["completed", "failed", "blocked"].contains(payload.status.lowercased())
+        let enabled = isTaskAlert
+            ? (DesktopPreferences.shared.notifyTaskCompletions || DesktopPreferences.shared.notifyMessages)
+            : DesktopPreferences.shared.notifyMessages
+        guard enabled else { return }
         let center = UNUserNotificationCenter.current()
         center.getNotificationSettings { settings in
             guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
@@ -104,6 +111,15 @@ final class DotMessageMonitor {
             content.body = payload.body.isEmpty
                 ? L10n.text("dot.notification.body", fallback: "Open CodeBridge Messages to view details.")
                 : payload.body
+            if DesktopPreferences.shared.notifySound {
+                content.sound = .default
+            }
+            content.userInfo = [
+                "kind": "dot_message",
+                "message_id": payload.message_id,
+                "channel": payload.channel,
+                "task_id": payload.task_id,
+            ]
             let requestID = payload.message_id.isEmpty ? "dot-\(UUID().uuidString)" : "dot-\(payload.message_id)"
             center.add(UNNotificationRequest(identifier: requestID, content: content, trigger: nil), withCompletionHandler: nil)
         }

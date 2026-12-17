@@ -43,6 +43,7 @@ const (
 
 type mcpEventsManager struct {
 	store     mcpEventsStore
+	webhooks  *messageWebhookStore
 	log       *slog.Logger
 	principal func(context.Context, CallerClass) (string, string, error)
 	redact    func(string) string
@@ -50,6 +51,7 @@ type mcpEventsManager struct {
 
 	mu            sync.Mutex
 	client        *http.Client
+	staticClient  *http.Client
 	verifiedCache map[string]time.Time
 
 	waitersMu sync.Mutex
@@ -84,6 +86,7 @@ func newMCPEventsManager(
 		principal:     principal,
 		redact:        redact,
 		client:        newWebhookHTTPClient(proxyURL),
+		staticClient:  newStaticWebhookHTTPClient(proxyURL),
 		verifiedCache: make(map[string]time.Time),
 		waitCh:        make(chan struct{}),
 	}
@@ -102,10 +105,35 @@ func (m *mcpEventsManager) httpClient() *http.Client {
 	return m.client
 }
 
+func (m *mcpEventsManager) staticHTTPClient() *http.Client {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.staticClient != nil {
+		return m.staticClient
+	}
+	return m.client
+}
+
 func (m *mcpEventsManager) setHTTPClientForTests(c *http.Client) {
 	m.mu.Lock()
 	m.client = c
+	m.staticClient = c
 	m.mu.Unlock()
+}
+
+func (m *mcpEventsManager) hasOutboundTargets(ctx context.Context) bool {
+	if m == nil {
+		return false
+	}
+	if m.webhooks != nil && m.webhooks.EnabledCount() > 0 {
+		return true
+	}
+	if m.store != nil {
+		if subs, err := m.store.ListMCPEventSubscriptions(ctx, hostMessageEventName, true, m.now()); err == nil && len(subs) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *mcpEventsManager) waitSignal() <-chan struct{} {
@@ -521,12 +549,16 @@ type dotSendInput struct {
 	TaskID         string         `json:"task_id,omitempty"`
 	Target         string         `json:"target,omitempty"`
 	Sender         string         `json:"sender,omitempty"`
+	Status         string         `json:"status,omitempty"`
 	Metadata       map[string]any `json:"metadata,omitempty"`
 	IdempotencyKey string         `json:"idempotency_key,omitempty"`
+	NotifyMac      bool           `json:"notify_mac,omitempty"`
 }
 
 type dotDeliveryOutcome struct {
 	SubscriptionID string `json:"subscription_id"`
+	Kind           string `json:"kind,omitempty"`
+	Name           string `json:"name,omitempty"`
 	Accepted       bool   `json:"accepted"`
 	Status         int    `json:"status,omitempty"`
 	Attempts       int    `json:"attempts,omitempty"`
@@ -741,6 +773,10 @@ func (m *mcpEventsManager) dispatchDotMessage(ctx context.Context, in dotSendInp
 		return dotSendOutput{}, err
 	}
 	eventID := "evt_" + evtTok
+	status := strings.TrimSpace(in.Status)
+	if status == "" {
+		status = "dispatched"
+	}
 	now := m.now()
 
 	saved, duplicate, err := m.store.RecordDotMessage(ctx, runtime.DotMessage{
@@ -749,7 +785,7 @@ func (m *mcpEventsManager) dispatchDotMessage(ctx context.Context, in dotSendInp
 		TaskID:         taskID,
 		TargetSubagent: strings.TrimSpace(in.Target),
 		Sender:         m.redact(sender),
-		Status:         "dispatched",
+		Status:         status,
 		Summary:        text,
 		Payload:        redactMap(in.Metadata, m.redact),
 		IdempotencyKey: strings.TrimSpace(in.IdempotencyKey),
@@ -774,6 +810,10 @@ func (m *mcpEventsManager) dispatchDotMessage(ctx context.Context, in dotSendInp
 		}, nil
 	}
 
+	if in.NotifyMac && m.notify != nil {
+		m.notify(saved)
+	}
+
 	subs, err := m.store.ListMCPEventSubscriptions(ctx, hostMessageEventName, true, now)
 	if err != nil {
 		return dotSendOutput{}, err
@@ -784,6 +824,15 @@ func (m *mcpEventsManager) dispatchDotMessage(ctx context.Context, in dotSendInp
 			matched = append(matched, sub)
 		}
 	}
+	var matchedWebhooks []MessageWebhook
+	if m.webhooks != nil {
+		if whs, werr := m.webhooks.MatchEnabled(saved); werr == nil {
+			matchedWebhooks = whs
+		} else {
+			m.log.Warn("load static webhooks failed", "error", werr.Error())
+		}
+	}
+	totalMatched := len(matched) + len(matchedWebhooks)
 	out := dotSendOutput{
 		MessageID:            saved.MessageID,
 		Seq:                  saved.Seq,
@@ -791,22 +840,33 @@ func (m *mcpEventsManager) dispatchDotMessage(ctx context.Context, in dotSendInp
 		Channel:              saved.Channel,
 		Target:               saved.TargetSubagent,
 		EventID:              saved.EventID,
-		MatchedSubscriptions: len(matched),
+		MatchedSubscriptions: totalMatched,
 	}
-	if len(matched) == 0 {
-		out.Note = "message recorded locally, but no active host.message webhook subscriptions matched; ask ChatGPT or Dot to subscribe to CodeBridge host.message events first"
+	if totalMatched == 0 {
+		out.Note = "message recorded locally, but no active host.message subscriptions or static webhooks matched; configure a static webhook URL in CodeBridge Messages or ask ChatGPT/Dot to subscribe to host.message events"
 		return out, nil
 	}
 
-	eventBody, err := buildDotMessageEventBody(saved.EventID, now, saved)
-	if err != nil {
-		return dotSendOutput{}, err
+	var eventBody []byte
+	if len(matched) > 0 {
+		eventBody, err = buildDotMessageEventBody(saved.EventID, now, saved)
+		if err != nil {
+			return dotSendOutput{}, err
+		}
+	}
+	var staticBody []byte
+	if len(matchedWebhooks) > 0 {
+		staticBody, err = buildStaticWebhookBody(saved.EventID, now, saved)
+		if err != nil {
+			return dotSendOutput{}, err
+		}
 	}
 
-	outcomes := make([]dotDeliveryOutcome, len(matched))
+	outcomes := make([]dotDeliveryOutcome, totalMatched)
 	sem := make(chan struct{}, maxWebhookDispatchConcurrency)
 	var wg sync.WaitGroup
 	client := m.httpClient()
+	staticClient := m.staticHTTPClient()
 
 	for i, sub := range matched {
 		wg.Add(1)
@@ -822,6 +882,7 @@ func (m *mcpEventsManager) dispatchDotMessage(ctx context.Context, in dotSendInp
 			}
 			outcomes[idx] = dotDeliveryOutcome{
 				SubscriptionID: target.ID,
+				Kind:           "mcp_event",
 				Accepted:       res.Accepted,
 				Status:         res.Status,
 				Attempts:       res.Attempts,
@@ -837,6 +898,30 @@ func (m *mcpEventsManager) dispatchDotMessage(ctx context.Context, in dotSendInp
 				_ = m.store.RecordMCPEventDelivery(persistCtx, target.ID, res.Status, errMsg, time.Now())
 			}
 		}(i, sub)
+	}
+	for j, wh := range matchedWebhooks {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(idx int, target MessageWebhook) {
+			defer wg.Done()
+			defer func() { <-sem }()
+
+			res, derr := deliverStaticWebhook(ctx, staticClient, target, saved.EventID, staticBody, now, m.retryBackoffForTests)
+			errMsg := ""
+			if derr != nil {
+				errMsg = derr.Error()
+			}
+			outcomes[idx] = dotDeliveryOutcome{
+				SubscriptionID: target.ID,
+				Kind:           "static_webhook",
+				Name:           target.Name,
+				Accepted:       res.Accepted,
+				Status:         res.Status,
+				Attempts:       res.Attempts,
+				Error:          errMsg,
+			}
+			m.webhooks.RecordDelivery(target.ID, res.Status, errMsg, time.Now())
+		}(len(matched)+j, wh)
 	}
 	wg.Wait()
 
@@ -864,6 +949,10 @@ func (m *mcpEventsManager) dispatchDotMessage(ctx context.Context, in dotSendInp
 }
 
 func (m *mcpEventsManager) receiveDotReply(ctx context.Context, in dotReplyInput) (dotReplyOutput, error) {
+	return m.receiveDotReplyWithNotify(ctx, in, true)
+}
+
+func (m *mcpEventsManager) receiveDotReplyWithNotify(ctx context.Context, in dotReplyInput, notifyMac bool) (dotReplyOutput, error) {
 	summary := strings.TrimSpace(in.Summary)
 	if summary == "" {
 		return dotReplyOutput{}, errors.New("summary is required")
@@ -900,7 +989,7 @@ func (m *mcpEventsManager) receiveDotReply(ctx context.Context, in dotReplyInput
 	}
 	if !duplicate {
 		m.wakeWaiters()
-		if m.notify != nil {
+		if notifyMac && m.notify != nil {
 			m.notify(saved)
 		}
 	}

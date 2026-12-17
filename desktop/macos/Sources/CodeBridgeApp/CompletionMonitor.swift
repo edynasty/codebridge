@@ -37,12 +37,41 @@ protocol CompletionPresenting {
 
 struct AuthorizedCompletionPresenter: CompletionPresenting {
     func submit(_ event: CompletionEvent, failed: @escaping (String) -> Void) {
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
+        guard DesktopPreferences.shared.notifyTaskCompletions else { return }
         let center = UNUserNotificationCenter.current()
         center.getNotificationSettings { settings in
             guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
             let content = UNMutableNotificationContent()
-			content.title = L10n.text("notification.completion.title", fallback: "Task finished")
-			content.body = L10n.text("notification.completion.body", fallback: "Open CodeBridge to view the result.")
+            let shortRun = String(event.run_id.prefix(12))
+            switch event.status {
+            case "completed":
+                content.title = L10n.text("notification.completion.title.completed", fallback: "Task completed")
+            case "failed":
+                content.title = L10n.text("notification.completion.title.failed", fallback: "Task failed")
+            case "cancelled":
+                content.title = L10n.text("notification.completion.title.cancelled", fallback: "Task cancelled")
+            case "timeout":
+                content.title = L10n.text("notification.completion.title.timeout", fallback: "Task timed out")
+            case "interrupted":
+                content.title = L10n.text("notification.completion.title.interrupted", fallback: "Task interrupted")
+            default:
+                content.title = L10n.text("notification.completion.title", fallback: "Task finished")
+            }
+            content.body = L10n.format(
+                "notification.completion.body_with_run",
+                fallback: "Run %@ finished. Click to open CodeBridge and view the result.",
+                shortRun
+            )
+            if DesktopPreferences.shared.notifySound {
+                content.sound = .default
+            }
+            content.userInfo = [
+                "kind": "run",
+                "run_id": event.run_id,
+                "notification_id": event.notification_id,
+                "status": event.status,
+            ]
             center.add(UNNotificationRequest(identifier: event.notification_id, content: content, trigger: nil)) { error in
                 if let error { failed("System banner submission failed: \(error.localizedDescription)") }
             }

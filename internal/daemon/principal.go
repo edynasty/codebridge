@@ -8,6 +8,17 @@ import (
 	"unicode/utf8"
 )
 
+// PrincipalAllRemote is an owner-authorized shared wildcard principal for
+// CallerRemoteAI. When the signed owner app explicitly grants Files, Shell,
+// Computer, or Trusted Execution authority to PrincipalAllRemote, any
+// authenticated remote AI endpoint (OpenAI tunnel, Embedded HTTP MCP, or Split
+// Hub) falls back to it if it does not have a stricter per-principal grant.
+// Strict per-principal isolation remains the default until the owner opts in.
+const (
+	PrincipalAllRemote      = "remote:all"
+	PrincipalAllRemoteLabel = "All Remote AI Endpoints (ChatGPT / Gemini / Muse / Hub)"
+)
+
 // CallerPrincipal identifies the exact authenticated caller bound to a request
 // context. It separates OpenAI tunnel callers (tunnel:<id>), Embedded Universal
 // Hub callers (hub:embedded:<id>), Split Universal Hub callers (hub:<id>), and
@@ -25,7 +36,7 @@ type PrincipalInfo struct {
 	CallerClass CallerClass `json:"caller_class"`
 	PrincipalID string      `json:"principal_id"`
 	Label       string      `json:"label"`
-	Kind        string      `json:"kind"` // "local_mcp", "tunnel", "hub_embedded", "hub_split"
+	Kind        string      `json:"kind"` // "local_mcp", "remote_all", "tunnel", "hub_embedded", "hub_split"
 	Active      bool        `json:"active"`
 }
 
@@ -179,6 +190,13 @@ func (d *Daemon) configuredPrincipals() []PrincipalInfo {
 			PrincipalID: localID,
 			Label:       localLabel,
 			Kind:        "local_mcp",
+			Active:      true,
+		},
+		{
+			CallerClass: CallerRemoteAI,
+			PrincipalID: PrincipalAllRemote,
+			Label:       PrincipalAllRemoteLabel,
+			Kind:        "remote_all",
 			Active:      true,
 		},
 	}

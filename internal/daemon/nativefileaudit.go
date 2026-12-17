@@ -99,6 +99,19 @@ func (g *nativeFileGate) liveGrant(class CallerClass, principalID string) (*Nati
 	return g.trust.LiveNativeFileGrant(class, principalID)
 }
 
+func (g *nativeFileGate) effectiveLiveGrant(class CallerClass, principalID string) (*NativeFileGrant, error) {
+	g.auditMu.Lock()
+	defer g.auditMu.Unlock()
+	grant, err := g.trust.LiveNativeFileGrant(class, principalID)
+	if err != nil || grant != nil {
+		return grant, err
+	}
+	if class == CallerRemoteAI && principalID != PrincipalAllRemote {
+		return g.trust.LiveNativeFileGrant(CallerRemoteAI, PrincipalAllRemote)
+	}
+	return nil, nil
+}
+
 func (g *nativeFileGate) record(ctx context.Context, op, phase, path string, class CallerClass, principalID, grantID, digest string, committed bool) error {
 	if g.audit == nil {
 		return errors.New("native file audit unavailable")

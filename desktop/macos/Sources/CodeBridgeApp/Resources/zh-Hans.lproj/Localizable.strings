@@ -844,3 +844,69 @@
 "desktop.oauth.client_create_failed" = "生成 OAuth 客户端失败。";
 "desktop.oauth.client_deleted" = "已吊销该 OAuth 客户端。";
 "desktop.oauth.client_delete_failed" = "吊销 OAuth 客户端失败。";
+
+/* 系统通知、全局远程授权 (remote:all) 与静态 Webhook / Hook */
+"notifications.test.title" = "CodeBridge 通知测试成功";
+"notifications.test.body" = "任务完成、审批请求与消息通知将在此处实时弹出。";
+"notifications.test.sent" = "已发送测试通知，请留意屏幕右上角通知横幅。";
+"notifications.test.not_granted" = "未获得系统通知授权。请前往 macOS「系统设置 → 通知」允许 CodeBridge 发送通知。";
+"notifications.test.denied" = "CodeBridge 通知已在系统设置中被禁止。请前往 macOS「系统设置 → 通知」重新开启。";
+
+"notification.completion.title.completed" = "任务已完成";
+"notification.completion.title.failed" = "任务执行失败";
+"notification.completion.title.cancelled" = "任务已取消";
+"notification.completion.title.timeout" = "任务执行超时";
+"notification.completion.title.interrupted" = "任务已中断";
+"notification.completion.body_with_run" = "运行 %@ 已结束，点击打开 CodeBridge 查看结果。";
+
+"desktop.settings.notifications.system_status" = "macOS 系统通知权限";
+"desktop.settings.notifications.enable_btn" = "开启系统通知";
+"desktop.settings.notifications.completions" = "后台任务 / 运行完成时发送通知";
+"desktop.settings.notifications.messages" = "收到消息或 Hook 回调时发送通知";
+"desktop.settings.notifications.sound" = "播放通知提示音";
+"desktop.settings.notifications.test_btn" = "发送测试通知";
+
+"desktop.overview.notify_denied_title" = "macOS 系统通知当前已被禁止";
+"desktop.overview.notify_denied_detail" = "请在「系统设置 → 通知」中允许 CodeBridge，以便在任务完成或收到 Dot 消息时及时提醒。";
+"desktop.overview.notify_prompt_title" = "开启 macOS 系统通知（任务完成与消息提醒）";
+"desktop.overview.notify_prompt_detail" = "授权后，AI 任务完成、Hook 回调和审批请求将带提示音实时弹窗提醒。";
+
+"desktop.principal.kind.remote_all" = "全部远程端点 (共享)";
+"desktop.perm.remote_all.title" = "全部远程 AI 端点共享授权（ChatGPT / Gemini / Muse / HTTP MCP）";
+"desktop.perm.remote_all.subtitle" = "在共享端点 remote:all 上一次性授权后，Gemini、Muse、ChatGPT 与 Hub 等所有远程端点均可直接使用，不再反复提示 native_files_grant_required。";
+"desktop.perm.remote_all.ready" = "全部远程已就绪";
+"desktop.perm.remote_all.partial" = "一键配置";
+"desktop.perm.remote_all.manage" = "管理共享授权";
+"desktop.perm.remote_all.grant_all" = "一键授权全部远程端点（文件 + Shell + 桌面）";
+"desktop.perm.remote_all.confirm_title" = "一键授权全部远程 AI 端点（文件 + Shell + 桌面）？";
+"desktop.perm.remote_all.confirm_detail" = "将为共享端点「全部远程 AI 端点 (remote:all)」创建文件全局读写、完整用户 Shell 与桌面观察控制授权，覆盖 ChatGPT、Gemini、Muse、内置 HTTP MCP 与通用 Hub，避免再遇到 native_files_grant_required。\n\n你随时可以在本页单独撤销任意能力；macOS 系统隐私权限仍严格隔离在 CodeBridge.app 内。";
+"desktop.perm.remote_all.confirm_btn" = "确认授权全部远程端点";
+"desktop.perm.remote_all.success" = "已为「全部远程 AI 端点 (remote:all)」完成文件、Shell 与桌面授权，Gemini / Muse / ChatGPT 现已可直接调用。";
+"desktop.perm.covered_by_remote_all" = "已由共享授权覆盖";
+"desktop.perm.covered_banner" = "当前端点已继承「全部远程 AI 端点 (remote:all)」的共享授权。";
+
+"desktop.hub.embedded.need_files_grant_title" = "HTTP MCP（Gemini / Muse）尚未获得文件访问授权";
+"desktop.hub.embedded.need_files_grant_detail" = "一键授权「全部远程 AI 端点 (remote:all)」后，Gemini / Muse 调用文件与项目工具将不再报 native_files_grant_required。";
+"desktop.hub.embedded.grant_remote_all_btn" = "立即一键授权";
+
+"dot.targets.active_count" = "%d 个推送目标活跃";
+"dot.targets.configure_pill" = "Webhook 与钩子";
+"dot.sender.run" = "后台任务";
+"dot.sender.hook" = "HTTP 钩子";
+"dot.webhooks.section_title" = "静态 HTTP Webhook 主动推送（Dot / 飞书 / 自定义机器人）";
+"dot.webhooks.add_btn" = "添加 Webhook";
+"dot.webhooks.empty" = "手动填写任意 HTTPS 或本机/局域网 HTTP Webhook URL（Dot、飞书/Slack/Discord 中转或自建服务），任务完成与消息将自动主动推送过去。";
+"dot.webhooks.name_placeholder" = "名称（如 My Dot Bot）";
+"dot.webhooks.url_placeholder" = "Webhook URL（https://… 或 http://127.0.0.1:…）";
+"dot.webhooks.secret_placeholder" = "HMAC 密钥（可选，仅存 0600 文件）";
+"dot.webhooks.channel_placeholder" = "频道（留空=全部）";
+"dot.webhooks.target_placeholder" = "目标（可选）";
+"dot.webhooks.save_btn" = "保存";
+"dot.webhooks.test_btn" = "测试";
+"dot.webhooks.error.url_required" = "请填写有效的 Webhook URL（https://… 或本机 http://127.0.0.1:…）。";
+"dot.webhooks.saved" = "已保存 Webhook「%@」，后续消息与任务完成通知将自动推送。";
+"dot.webhooks.test_ok" = "Webhook「%@」测试成功：HTTP %d（%lld ms）。";
+"dot.webhooks.test_failed" = "Webhook「%@」测试失败：%@";
+"dot.webhooks.deleted" = "已移除该静态 Webhook。";
+"dot.hooks.section_title" = "任务完成 / 消息回调钩子接口 (Hook API)";
+"dot.hooks.copy_curl" = "复制 curl 示例";

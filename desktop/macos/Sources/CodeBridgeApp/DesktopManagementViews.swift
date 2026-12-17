@@ -289,6 +289,9 @@ struct DesktopPermissionsPane: View {
                     }
                 }
 
+                // 0. Quick Shared Remote AI Authorization (`remote:all`)
+                sharedAllRemoteQuickCard
+
                 // 1. Target Endpoint / Principal Selector
                 if !viewModel.principals.isEmpty {
                     endpointSelectorCard
@@ -317,6 +320,94 @@ struct DesktopPermissionsPane: View {
             .frame(maxWidth: 1080, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var sharedAllRemoteQuickCard: some View {
+        let hasFiles = viewModel.sharedRemoteFilesGrant != nil
+        let hasShell = viewModel.sharedRemoteShellGrant != nil
+        let hasDesktop = viewModel.sharedRemoteComputerGrant != nil
+        let allReady = hasFiles && hasShell && hasDesktop
+        return CBCard(
+            title: L10n.text("desktop.perm.remote_all.title", fallback: "Unified Remote AI Authorization (ChatGPT / Gemini / Muse / HTTP MCP)"),
+            subtitle: L10n.text(
+                "desktop.perm.remote_all.subtitle",
+                fallback: "Authorize once on the shared remote:all principal so Gemini, Muse, ChatGPT, and Hub endpoints all work without hitting native_files_grant_required."
+            ),
+            icon: "checkmark.shield.fill",
+            iconTint: allReady ? CBColor.positive : CBColor.info,
+            padding: 15
+        ) {
+            CBStatusBadge(
+                text: allReady
+                    ? L10n.text("desktop.perm.remote_all.ready", fallback: "All Remote Ready")
+                    : L10n.text("desktop.perm.remote_all.partial", fallback: "Quick Setup"),
+                tint: allReady ? CBColor.positive : CBColor.info,
+                compact: true
+            )
+        } content: {
+            HStack(spacing: 10) {
+                sharedCapabilityPill(
+                    icon: "folder",
+                    label: L10n.text("files.title", fallback: "Files Access"),
+                    active: hasFiles
+                )
+                sharedCapabilityPill(
+                    icon: "terminal",
+                    label: L10n.text("shell.title", fallback: "Shell Access"),
+                    active: hasShell
+                )
+                sharedCapabilityPill(
+                    icon: "display",
+                    label: L10n.text("desktop.window.title", fallback: "Desktop Access"),
+                    active: hasDesktop
+                )
+
+                Spacer(minLength: 8)
+
+                if viewModel.selectedPrincipal?.principal_id != DesktopWorkspaceViewModel.sharedAllRemotePrincipalID {
+                    Button(L10n.text("desktop.perm.remote_all.manage", fallback: "Manage Shared")) {
+                        viewModel.selectSharedAllRemotePrincipal()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+
+                if !allReady {
+                    Button {
+                        viewModel.confirmAndGrantAllRemoteFullAccess()
+                    } label: {
+                        Label(
+                            L10n.text("desktop.perm.remote_all.grant_all", fallback: "Authorize All Remote (Files + Shell + Desktop)"),
+                            systemImage: "bolt.shield.fill"
+                        )
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(viewModel.permissionsLoading)
+                }
+            }
+        }
+    }
+
+    private func sharedCapabilityPill(icon: String, label: String, active: Bool) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: active ? "checkmark.circle.fill" : icon)
+                .font(.system(size: 11))
+                .foregroundStyle(active ? CBColor.positive : .secondary)
+            Text(label)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(active ? .primary : .secondary)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4.5)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(active ? CBColor.positive.opacity(0.11) : CBColor.surfaceRecessed)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(active ? CBColor.positive.opacity(0.28) : Color.clear, lineWidth: 0.7)
+        )
     }
 
     private var endpointSelectorCard: some View {
@@ -437,11 +528,13 @@ struct DesktopPermissionsPane: View {
             iconTint: CBColor.info,
             fillHeight: true
         ) {
-            if let live = viewModel.liveFilesGrant {
+            if let live = viewModel.effectiveFilesGrant {
                 CBStatusBadge(
-                    text: live.broad
-                        ? L10n.text("desktop.perm.broad", fallback: "Broad Access")
-                        : L10n.text("desktop.perm.enabled", fallback: "Enabled"),
+                    text: viewModel.isFilesCoveredBySharedRemote
+                        ? L10n.text("desktop.perm.covered_by_remote_all", fallback: "Covered by All Remote")
+                        : (live.broad
+                            ? L10n.text("desktop.perm.broad", fallback: "Broad Access")
+                            : L10n.text("desktop.perm.enabled", fallback: "Enabled")),
                     tint: CBColor.positive,
                     compact: true
                 )
@@ -454,7 +547,10 @@ struct DesktopPermissionsPane: View {
             }
         } content: {
             VStack(alignment: .leading, spacing: 12) {
-                if let live = viewModel.liveFilesGrant {
+                if let live = viewModel.effectiveFilesGrant {
+                    if viewModel.isFilesCoveredBySharedRemote {
+                        sharedCoverageBanner
+                    }
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 6) {
                             Text(L10n.text("desktop.perm.actions", fallback: "Allowed Actions"))
@@ -538,15 +634,20 @@ struct DesktopPermissionsPane: View {
             fillHeight: true
         ) {
             CBStatusBadge(
-                text: viewModel.liveShellGrant != nil
-                    ? L10n.text("desktop.perm.enabled", fallback: "Enabled")
-                    : L10n.text("desktop.perm.off", fallback: "Off"),
-                tint: viewModel.liveShellGrant != nil ? CBColor.positive : CBColor.neutral,
+                text: viewModel.isShellCoveredBySharedRemote
+                    ? L10n.text("desktop.perm.covered_by_remote_all", fallback: "Covered by All Remote")
+                    : (viewModel.effectiveShellGrant != nil
+                        ? L10n.text("desktop.perm.enabled", fallback: "Enabled")
+                        : L10n.text("desktop.perm.off", fallback: "Off")),
+                tint: viewModel.effectiveShellGrant != nil ? CBColor.positive : CBColor.neutral,
                 compact: true
             )
         } content: {
             VStack(alignment: .leading, spacing: 12) {
-                if let live = viewModel.liveShellGrant {
+                if let live = viewModel.effectiveShellGrant {
+                    if viewModel.isShellCoveredBySharedRemote {
+                        sharedCoverageBanner
+                    }
                     HStack {
                         Text(L10n.text("desktop.perm.grant_id", fallback: "Grant ID"))
                             .font(.system(size: 11.5))
@@ -590,11 +691,13 @@ struct DesktopPermissionsPane: View {
             icon: "display",
             iconTint: CBColor.teal
         ) {
-            if let grant = viewModel.liveComputerGrant {
+            if let grant = viewModel.effectiveComputerGrant {
                 CBStatusBadge(
-                    text: grant.can_input
-                        ? L10n.text("desktop.perm.control", fallback: "Viewing & Control")
-                        : L10n.text("desktop.perm.observe", fallback: "Screen Viewing"),
+                    text: viewModel.isComputerCoveredBySharedRemote
+                        ? L10n.text("desktop.perm.covered_by_remote_all", fallback: "Covered by All Remote")
+                        : (grant.can_input
+                            ? L10n.text("desktop.perm.control", fallback: "Viewing & Control")
+                            : L10n.text("desktop.perm.observe", fallback: "Screen Viewing")),
                     tint: CBColor.positive,
                     compact: true
                 )
@@ -607,7 +710,10 @@ struct DesktopPermissionsPane: View {
             }
         } content: {
             VStack(alignment: .leading, spacing: 12) {
-                if let grant = viewModel.liveComputerGrant {
+                if let grant = viewModel.effectiveComputerGrant {
+                    if viewModel.isComputerCoveredBySharedRemote {
+                        sharedCoverageBanner
+                    }
                     HStack(spacing: 12) {
                         Text(L10n.text("desktop.perm.grant_id", fallback: "Grant ID"))
                             .font(.system(size: 11.5))
@@ -726,9 +832,35 @@ struct DesktopPermissionsPane: View {
         }
     }
 
+    private var sharedCoverageBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "checkmark.shield.fill")
+                .font(.system(size: 11.5))
+                .foregroundStyle(CBColor.positive)
+            Text(L10n.text(
+                "desktop.perm.covered_banner",
+                fallback: "Inherited from shared \"All Remote AI Endpoints (remote:all)\" grant."
+            ))
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            Button(L10n.text("desktop.perm.remote_all.manage", fallback: "Manage Shared")) {
+                viewModel.selectSharedAllRemotePrincipal()
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(Color.accentColor)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(CBColor.positive.opacity(0.09)))
+    }
+
     private func principalPickerLabel(_ principal: PrincipalInfo) -> String {
         let kindTag: String
         switch principal.kind {
+        case "remote_all":
+            kindTag = L10n.text("desktop.principal.kind.remote_all", fallback: "All Remote (Shared)")
         case "hub_split":
             kindTag = L10n.text("desktop.principal.kind.hub_split", fallback: "Universal Hub")
         case "hub_embedded":
@@ -965,6 +1097,42 @@ struct DesktopConnectionsPane: View {
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
             }
+        }
+
+        if running && !viewModel.isEmbeddedHubFilesAuthorized {
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.shield.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(CBColor.warning)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.text(
+                        "desktop.hub.embedded.need_files_grant_title",
+                        fallback: "Files access not yet authorized for HTTP MCP (Gemini / Muse)"
+                    ))
+                    .font(.system(size: 12, weight: .semibold))
+                    Text(L10n.text(
+                        "desktop.hub.embedded.need_files_grant_detail",
+                        fallback: "Authorize \"All Remote AI Endpoints (remote:all)\" once so Gemini / Muse won't receive native_files_grant_required."
+                    ))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Button(L10n.text("desktop.hub.embedded.grant_remote_all_btn", fallback: "Authorize Now")) {
+                    viewModel.confirmAndGrantAllRemoteFullAccess()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
+            .padding(12)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(CBColor.warning.opacity(0.10))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(CBColor.warning.opacity(0.28), lineWidth: 0.75)
+            )
         }
 
         // Card 2: Server Configuration

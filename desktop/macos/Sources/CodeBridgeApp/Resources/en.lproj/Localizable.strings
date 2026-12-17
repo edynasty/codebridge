@@ -844,3 +844,69 @@
 "desktop.oauth.client_create_failed" = "Failed to create OAuth client.";
 "desktop.oauth.client_deleted" = "OAuth client revoked.";
 "desktop.oauth.client_delete_failed" = "Failed to revoke OAuth client.";
+
+/* System Notifications, Shared Remote All Authorization & Static Webhooks / Hooks */
+"notifications.test.title" = "CodeBridge Notifications Ready";
+"notifications.test.body" = "Task completion, approval, and message alerts will appear here.";
+"notifications.test.sent" = "Test notification sent. Check the top-right corner of your screen.";
+"notifications.test.not_granted" = "Notification permission was not granted. Enable CodeBridge in macOS System Settings → Notifications.";
+"notifications.test.denied" = "Notifications are blocked for CodeBridge in macOS System Settings → Notifications.";
+
+"notification.completion.title.completed" = "Task completed";
+"notification.completion.title.failed" = "Task failed";
+"notification.completion.title.cancelled" = "Task cancelled";
+"notification.completion.title.timeout" = "Task timed out";
+"notification.completion.title.interrupted" = "Task interrupted";
+"notification.completion.body_with_run" = "Run %@ finished. Click to open CodeBridge and view the result.";
+
+"desktop.settings.notifications.system_status" = "macOS System Permission";
+"desktop.settings.notifications.enable_btn" = "Enable Notifications";
+"desktop.settings.notifications.completions" = "Notify when tasks or runs complete";
+"desktop.settings.notifications.messages" = "Notify on incoming messages and hooks";
+"desktop.settings.notifications.sound" = "Play notification sound";
+"desktop.settings.notifications.test_btn" = "Send Test Notification";
+
+"desktop.overview.notify_denied_title" = "macOS notifications are currently blocked for CodeBridge";
+"desktop.overview.notify_denied_detail" = "Open System Settings → Notifications and allow CodeBridge so completed runs and hooks can alert you.";
+"desktop.overview.notify_prompt_title" = "Enable macOS notifications for task completions & messages";
+"desktop.overview.notify_prompt_detail" = "Get instant macOS alerts with sound when AI tasks, webhooks, or approvals arrive.";
+
+"desktop.principal.kind.remote_all" = "All Remote (Shared)";
+"desktop.perm.remote_all.title" = "Unified Remote AI Authorization (ChatGPT / Gemini / Muse / HTTP MCP)";
+"desktop.perm.remote_all.subtitle" = "Authorize once on the shared remote:all principal so Gemini, Muse, ChatGPT, and Hub endpoints all work without hitting native_files_grant_required.";
+"desktop.perm.remote_all.ready" = "All Remote Ready";
+"desktop.perm.remote_all.partial" = "Quick Setup";
+"desktop.perm.remote_all.manage" = "Manage Shared";
+"desktop.perm.remote_all.grant_all" = "Authorize All Remote (Files + Shell + Desktop)";
+"desktop.perm.remote_all.confirm_title" = "Authorize all remote AI endpoints (Files + Shell + Desktop)?";
+"desktop.perm.remote_all.confirm_detail" = "This creates owner-approved grants on the shared \"All Remote AI Endpoints (remote:all)\" principal so ChatGPT, Gemini, Muse, Built-in HTTP MCP, and Universal Hub can access Files (read/write), Shell, and Desktop viewing & control without hitting native_files_grant_required on each new endpoint.\n\nYou can revoke any individual capability anytime on this page. macOS Privacy (TCC) permissions remain strictly inside CodeBridge.app.";
+"desktop.perm.remote_all.confirm_btn" = "Authorize All Remote Endpoints";
+"desktop.perm.remote_all.success" = "Authorized All Remote AI Endpoints (remote:all) for Files, Shell, and Desktop. Gemini, Muse, ChatGPT, and Hub endpoints are now ready.";
+"desktop.perm.covered_by_remote_all" = "Covered by All Remote";
+"desktop.perm.covered_banner" = "Inherited from shared \"All Remote AI Endpoints (remote:all)\" grant.";
+
+"desktop.hub.embedded.need_files_grant_title" = "Files access not yet authorized for HTTP MCP (Gemini / Muse)";
+"desktop.hub.embedded.need_files_grant_detail" = "Authorize \"All Remote AI Endpoints (remote:all)\" once so Gemini / Muse won't receive native_files_grant_required.";
+"desktop.hub.embedded.grant_remote_all_btn" = "Authorize Now";
+
+"dot.targets.active_count" = "%d webhook target(s)";
+"dot.targets.configure_pill" = "Webhooks & Hooks";
+"dot.sender.run" = "Background Run";
+"dot.sender.hook" = "HTTP Hook";
+"dot.webhooks.section_title" = "Static Outbound HTTP Webhooks (Dot / Bots)";
+"dot.webhooks.add_btn" = "Add Webhook";
+"dot.webhooks.empty" = "Add any HTTPS or local/LAN HTTP Webhook URL (Dot, Feishu/Slack/Discord relay, or custom agent bridge) so CodeBridge proactively pushes completed tasks and messages to it.";
+"dot.webhooks.name_placeholder" = "Name (e.g. My Dot Bot)";
+"dot.webhooks.url_placeholder" = "Webhook URL (https://… or http://127.0.0.1:…)";
+"dot.webhooks.secret_placeholder" = "HMAC Secret (optional, stored 0600)";
+"dot.webhooks.channel_placeholder" = "Channel (blank = all)";
+"dot.webhooks.target_placeholder" = "Target (optional)";
+"dot.webhooks.save_btn" = "Save";
+"dot.webhooks.test_btn" = "Test";
+"dot.webhooks.error.url_required" = "Please enter a Webhook URL (https://… or http://127.0.0.1:…).";
+"dot.webhooks.saved" = "Saved webhook \"%@\". Outbound messages & completed tasks will be pushed automatically.";
+"dot.webhooks.test_ok" = "Webhook \"%@\" responded HTTP %d (%lld ms).";
+"dot.webhooks.test_failed" = "Webhook \"%@\" test failed: %@";
+"dot.webhooks.deleted" = "Static webhook removed.";
+"dot.hooks.section_title" = "Task Completion / Message Hook API";
+"dot.hooks.copy_curl" = "Copy curl Hook";

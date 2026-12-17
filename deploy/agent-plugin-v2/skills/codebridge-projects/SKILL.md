@@ -11,5 +11,4 @@ description: Manage registered CodeBridge projects and project-bound sessions on
 - `project_rename` requires the exact `project_id` and intended `name`. `project_remove` unregisters the exact `project_id` and archives child sessions without deleting files. `session_archive` archives an idle `session_id`; verify the target and obtain explicit authorization before archive/remove.
 - Do not delete files to remove a project. Never treat a registered project as unlimited native filesystem scope.
 - Return the project name, confirmed root, availability, session status, and next action. Distinguish denied, archived, missing, and active states.
-
-- Session reuse here means a CodeBridge owned `ses_...` Session. It does not select an OMP native session. For OMP CLI continuation follow `codebridge-agent` native OMP guidance; for CodeBridge Agent continuation retain the same `project_id` and `session_id` and pass the intended `continues_run_id`.
+- CodeBridge Sessions are owned `ses_...` contexts. Do not confuse them with native OpenCode, OMP, or Codex session identifiers; local coding-agent delegation is disabled by default in this CodeBridge configuration.

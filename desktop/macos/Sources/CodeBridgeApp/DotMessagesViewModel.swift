@@ -1,3 +1,4 @@
+import AppKit
 import CodeBridgeIPC
 import Combine
 import Foundation
@@ -29,15 +30,27 @@ final class DotMessagesViewModel: ObservableObject {
     typealias SendMessage = (_ request: DotSendRequest) throws -> DotSendResult
     typealias DeleteSubscription = (_ id: String) throws -> DotSubscriptionDeleteResult
     typealias ClearChannel = (_ channel: String) throws -> DotChannelClearResult
+    typealias FetchWebhooks = () throws -> MessageWebhooksResponse
+    typealias UpsertWebhook = (_ request: MessageWebhookUpsertRequest) throws -> MessageWebhookRecord
+    typealias DeleteWebhook = (_ id: String) throws -> MessageWebhookDeleteResult
+    typealias TestWebhook = (_ id: String) throws -> MessageWebhookTestResult
 
     // MARK: - Data State
     @Published private(set) var messages: [DotMessageRecord] = [] // chronological oldest -> newest
     @Published private(set) var subscriptions: [DotSubscriptionRecord] = []
+    @Published private(set) var webhooks: [MessageWebhookRecord] = []
     @Published private(set) var latestSeq: Int = 0
     @Published private(set) var loading: Bool = false
     @Published private(set) var sending: Bool = false
     @Published private(set) var deletingSubscriptionIDs: Set<String> = []
     @Published private(set) var clearingChannels: Set<String> = []
+    @Published private(set) var webhookSaving: Bool = false
+    @Published private(set) var webhookTestingIDs: Set<String> = []
+    @Published private(set) var webhookDeletingIDs: Set<String> = []
+    @Published var webhookFeedback: String?
+    @Published var webhookFeedbackIsError: Bool = false
+    @Published var hookBaseURL: String = "http://127.0.0.1:8090"
+    @Published var copiedHookCommand: Bool = false
     @Published private(set) var loadError: String?
     @Published var sendNotice: DotSendNotice?
     @Published private(set) var unreadByChannel: [String: Int] = [:]
@@ -82,6 +95,10 @@ final class DotMessagesViewModel: ObservableObject {
     private let sendMessage: SendMessage
     private let deleteSubscription: DeleteSubscription
     private let clearChannel: ClearChannel
+    private let fetchWebhooks: FetchWebhooks
+    private let upsertWebhook: UpsertWebhook
+    private let deleteWebhook: DeleteWebhook
+    private let testWebhook: TestWebhook
     private let worker: DispatchQueue
     private let userDefaults: UserDefaults
     private let customChannelsKey: String
@@ -95,6 +112,10 @@ final class DotMessagesViewModel: ObservableObject {
         sendMessage: SendMessage? = nil,
         deleteSubscription: DeleteSubscription? = nil,
         clearChannel: ClearChannel? = nil,
+        fetchWebhooks: FetchWebhooks? = nil,
+        upsertWebhook: UpsertWebhook? = nil,
+        deleteWebhook: DeleteWebhook? = nil,
+        testWebhook: TestWebhook? = nil,
         worker: DispatchQueue = DispatchQueue(label: "com.codebridge.dot.ui", qos: .userInitiated),
         userDefaults: UserDefaults = .standard,
         customChannelsKey: String = "codebridge.messaging.custom_channels.v1"
@@ -120,6 +141,20 @@ final class DotMessagesViewModel: ObservableObject {
         self.clearChannel = clearChannel ?? { channel in
             try RuntimeReadClient().dotClearChannel(channel: channel)
         }
+        let hasCustomTransport = fetchMessages != nil || fetchSubscriptions != nil
+        self.fetchWebhooks = fetchWebhooks ?? {
+            if hasCustomTransport { return MessageWebhooksResponse(webhooks: []) }
+            return try RuntimeReadClient().dotWebhooks()
+        }
+        self.upsertWebhook = upsertWebhook ?? { request in
+            try RuntimeReadClient().dotUpsertWebhook(request)
+        }
+        self.deleteWebhook = deleteWebhook ?? { id in
+            try RuntimeReadClient().dotDeleteWebhook(id: id)
+        }
+        self.testWebhook = testWebhook ?? { id in
+            try RuntimeReadClient().dotTestWebhook(id: id)
+        }
         self.worker = worker
         self.userDefaults = userDefaults
         self.customChannelsKey = customChannelsKey
@@ -138,6 +173,33 @@ final class DotMessagesViewModel: ObservableObject {
 
     var activeSubscriptionCount: Int {
         activeSubscriptions.count
+    }
+
+    var enabledWebhooks: [MessageWebhookRecord] {
+        webhooks.filter(\.enabled)
+    }
+
+    var enabledWebhookCount: Int {
+        enabledWebhooks.count
+    }
+
+    var totalActiveTargetsCount: Int {
+        activeSubscriptionCount + enabledWebhookCount
+    }
+
+    var taskCompleteHookURL: String {
+        let base = hookBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let clean = base.isEmpty ? "http://127.0.0.1:8090" : (base.hasSuffix("/") ? String(base.dropLast()) : base)
+        return "\(clean)/hooks/task-complete"
+    }
+
+    var taskCompleteHookCurl: String {
+        """
+        curl -X POST "\(taskCompleteHookURL)" \\
+          -H "Authorization: Bearer <TOKEN>" \\
+          -H "Content-Type: application/json" \\
+          -d '{"text":"Build completed","status":"completed","channel":"default"}'
+        """
     }
 
     var availableChannels: [String] {
@@ -397,6 +459,17 @@ final class DotMessagesViewModel: ObservableObject {
         }
     }
 
+    func activeTargetCount(for channel: String) -> Int {
+        let subCount = activeSubscriptionCount(for: channel)
+        let whCount = enabledWebhooks.reduce(0) { count, wh in
+            let filter = wh.channel.trimmingCharacters(in: .whitespacesAndNewlines)
+            if filter.isEmpty { return count + 1 }
+            let normalized = Self.normalizeChannelName(filter) ?? filter
+            return count + (normalized == channel ? 1 : 0)
+        }
+        return subCount + whCount
+    }
+
     // MARK: - Lifecycle & Incoming Push
 
     func setPaneVisible(_ visible: Bool) {
@@ -437,10 +510,12 @@ final class DotMessagesViewModel: ObservableObject {
         let includeExpired = includeExpiredSubscriptions
         let msgReader = fetchMessages
         let subReader = fetchSubscriptions
+        let whReader = fetchWebhooks
 
         worker.async { [weak self] in
             let msgResult = Result { try msgReader(nil, nil, nil, nil, 100) }
             let subResult = Result { try subReader(includeExpired) }
+            let whResult = Result { try whReader() }
 
             DispatchQueue.main.async {
                 guard let self, self.refreshGeneration == generation else { return }
@@ -474,6 +549,12 @@ final class DotMessagesViewModel: ObservableObject {
                     }
                 case .failure(let error):
                     errors.append(String(describing: error))
+                }
+
+                if case .success(let resp) = whResult {
+                    if self.webhooks != resp.webhooks {
+                        self.webhooks = resp.webhooks
+                    }
                 }
 
                 if errors.isEmpty {
@@ -566,6 +647,155 @@ final class DotMessagesViewModel: ObservableObject {
                     self.loadError = String(describing: error)
                 }
             }
+        }
+    }
+
+    // MARK: - Static Outbound Webhooks
+
+    func saveWebhook(
+        id: String? = nil,
+        name: String,
+        url: String,
+        secret: String? = nil,
+        clearSecret: Bool = false,
+        channel: String = "",
+        target: String = "",
+        enabled: Bool? = true,
+        onSuccess: (() -> Void)? = nil
+    ) {
+        let trimmedURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedURL.isEmpty else {
+            webhookFeedback = L10n.text("dot.webhooks.error.url_required", fallback: "Please enter a Webhook URL (https://… or http://127.0.0.1:…).")
+            webhookFeedbackIsError = true
+            return
+        }
+        guard !webhookSaving else { return }
+        webhookSaving = true
+        webhookFeedback = nil
+        webhookFeedbackIsError = false
+        let request = MessageWebhookUpsertRequest(
+            id: id,
+            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+            url: trimmedURL,
+            secret: secret,
+            clearSecret: clearSecret,
+            channel: channel.trimmingCharacters(in: .whitespacesAndNewlines),
+            target: target.trimmingCharacters(in: .whitespacesAndNewlines),
+            enabled: enabled
+        )
+        let saver = upsertWebhook
+        worker.async { [weak self] in
+            let result = Result { try saver(request) }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.webhookSaving = false
+                switch result {
+                case .success(let saved):
+                    if let idx = self.webhooks.firstIndex(where: { $0.id == saved.id }) {
+                        self.webhooks[idx] = saved
+                    } else {
+                        self.webhooks.append(saved)
+                    }
+                    self.webhookFeedback = L10n.format(
+                        "dot.webhooks.saved",
+                        fallback: "Saved webhook \"%@\". Outbound messages & completed tasks will be pushed automatically.",
+                        saved.name
+                    )
+                    self.webhookFeedbackIsError = false
+                    onSuccess?()
+                    self.refresh(silent: true)
+                case .failure(let error):
+                    self.webhookFeedback = String(describing: error)
+                    self.webhookFeedbackIsError = true
+                }
+            }
+        }
+    }
+
+    func toggleWebhookEnabled(_ webhook: MessageWebhookRecord) {
+        saveWebhook(
+            id: webhook.id,
+            name: webhook.name,
+            url: webhook.url,
+            secret: nil,
+            clearSecret: false,
+            channel: webhook.channel,
+            target: webhook.target,
+            enabled: !webhook.enabled
+        )
+    }
+
+    func testWebhookConnection(_ id: String) {
+        guard !id.isEmpty, !webhookTestingIDs.contains(id) else { return }
+        webhookTestingIDs.insert(id)
+        webhookFeedback = nil
+        webhookFeedbackIsError = false
+        let tester = testWebhook
+        worker.async { [weak self] in
+            let result = Result { try tester(id) }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.webhookTestingIDs.remove(id)
+                switch result {
+                case .success(let outcome):
+                    if outcome.accepted {
+                        self.webhookFeedback = L10n.format(
+                            "dot.webhooks.test_ok",
+                            fallback: "Webhook \"%@\" responded HTTP %d (%lld ms).",
+                            outcome.name.isEmpty ? id : outcome.name,
+                            outcome.status,
+                            outcome.duration_ms
+                        )
+                        self.webhookFeedbackIsError = false
+                    } else {
+                        let detail = outcome.error.isEmpty ? "HTTP \(outcome.status)" : outcome.error
+                        self.webhookFeedback = L10n.format(
+                            "dot.webhooks.test_failed",
+                            fallback: "Webhook \"%@\" test failed: %@",
+                            outcome.name.isEmpty ? id : outcome.name,
+                            detail
+                        )
+                        self.webhookFeedbackIsError = true
+                    }
+                    self.refresh(silent: true)
+                case .failure(let error):
+                    self.webhookFeedback = String(describing: error)
+                    self.webhookFeedbackIsError = true
+                }
+            }
+        }
+    }
+
+    func removeWebhook(_ id: String) {
+        guard !id.isEmpty, !webhookDeletingIDs.contains(id) else { return }
+        webhookDeletingIDs.insert(id)
+        let deleter = deleteWebhook
+        worker.async { [weak self] in
+            let result = Result { try deleter(id) }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.webhookDeletingIDs.remove(id)
+                switch result {
+                case .success:
+                    self.webhooks.removeAll { $0.id == id }
+                    self.webhookFeedback = L10n.text("dot.webhooks.deleted", fallback: "Static webhook removed.")
+                    self.webhookFeedbackIsError = false
+                    self.refresh(silent: true)
+                case .failure(let error):
+                    self.webhookFeedback = String(describing: error)
+                    self.webhookFeedbackIsError = true
+                }
+            }
+        }
+    }
+
+    func copyHookCurlCommand() {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(taskCompleteHookCurl, forType: .string)
+        copiedHookCommand = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+            self?.copiedHookCommand = false
         }
     }
 
@@ -677,6 +907,10 @@ final class DotMessagesViewModel: ObservableObject {
             return L10n.text("dot.sender.local_mcp", fallback: "Local Agent (MCP)")
         case "cli":
             return L10n.text("dot.sender.cli", fallback: "CodeBridge CLI")
+        case "codebridge_run":
+            return L10n.text("dot.sender.run", fallback: "Background Run")
+        case "hook":
+            return L10n.text("dot.sender.hook", fallback: "HTTP Hook")
         case "remote", "":
             return message.isOutbound
                 ? L10n.text("dot.sender.app", fallback: "CodeBridge")

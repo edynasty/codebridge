@@ -40,6 +40,17 @@ type nativeComputerGate struct {
 	generation uint64
 }
 
+func (g *nativeComputerGate) effectiveLiveGrant(class CallerClass, principalID string) (*NativeComputerGrant, error) {
+	grant, err := g.trust.LiveNativeComputerGrant(class, principalID)
+	if err != nil || grant != nil {
+		return grant, err
+	}
+	if class == CallerRemoteAI && principalID != PrincipalAllRemote {
+		return g.trust.LiveNativeComputerGrant(CallerRemoteAI, PrincipalAllRemote)
+	}
+	return nil, nil
+}
+
 type nativeComputerTrustGrantInput struct {
 	CallerClass   CallerClass `json:"caller_class"`
 	PrincipalID   string      `json:"principal_id,omitempty"`
@@ -77,7 +88,7 @@ func (d *Daemon) nativeComputerTrustStatusFor(class CallerClass, explicitPrincip
 	}
 	visible := make([]NativeComputerGrant, 0, len(grants))
 	for _, grant := range grants {
-		if grant.CallerClass == class && grant.PrincipalID == principalID {
+		if grant.CallerClass == class && (grant.PrincipalID == principalID || (class == CallerRemoteAI && grant.PrincipalID == PrincipalAllRemote && grant.RevokedAt.IsZero())) {
 			visible = append(visible, grant)
 		}
 	}
@@ -209,7 +220,7 @@ func (d *Daemon) lockNativeComputerGrantCtx(ctx context.Context, class CallerCla
 		d.nativeComputer.mu.Unlock()
 		return nil, func() {}, errors.New("trusted_principal_required")
 	}
-	grant, err := d.nativeComputer.trust.LiveNativeComputerGrant(class, principalID)
+	grant, err := d.nativeComputer.effectiveLiveGrant(class, principalID)
 	if err != nil || grant == nil {
 		d.nativeComputer.mu.Unlock()
 		return nil, func() {}, errors.New("native_computer_grant_required")

@@ -190,7 +190,7 @@ func (d *Daemon) withNativeFileBatchGate(
 		}
 		return fastErrorResult("permission_denied", "native_files_trusted_principal_required")
 	}
-	grant, err := g.liveGrant(class, principalID)
+	grant, err := g.effectiveLiveGrant(class, principalID)
 	if err != nil {
 		return fastErrorResult("unavailable", "trust_store_unavailable")
 	}

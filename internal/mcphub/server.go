@@ -47,6 +47,7 @@ type ServerConfig struct {
 	SessionTimeout      time.Duration
 	MaxSessions         int
 	MaxRequestBodyBytes int64
+	EventsMiddleware    func(http.Handler) http.Handler
 	ExtraRoutes         func(mux *http.ServeMux)
 	Logger              *slog.Logger
 }
@@ -387,13 +388,18 @@ func (s *Server) handleStreamable(w http.ResponseWriter, r *http.Request, fixedH
 	})
 	r = r.WithContext(ctx)
 
+	streamHandler := http.Handler(s.streamable)
+	if s.cfg.EventsMiddleware != nil {
+		streamHandler = s.cfg.EventsMiddleware(streamHandler)
+	}
+
 	if s.cfg.Stateless {
-		s.streamable.ServeHTTP(w, r)
+		streamHandler.ServeHTTP(w, r)
 		return
 	}
 
 	if r.Method == http.MethodDelete && reqSessionID != "" {
-		s.streamable.ServeHTTP(w, r)
+		streamHandler.ServeHTTP(w, r)
 		s.mu.Lock()
 		if old, exists := s.streamSessions[reqSessionID]; exists {
 			delete(s.streamSessions, reqSessionID)
@@ -406,7 +412,7 @@ func (s *Server) handleStreamable(w http.ResponseWriter, r *http.Request, fixedH
 	}
 
 	cw := &headerCaptureWriter{ResponseWriter: w}
-	s.streamable.ServeHTTP(cw, r)
+	streamHandler.ServeHTTP(cw, r)
 
 	if reqSessionID == "" {
 		if newID := strings.TrimSpace(cw.Header().Get("Mcp-Session-Id")); newID != "" {

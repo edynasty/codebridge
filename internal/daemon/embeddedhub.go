@@ -537,6 +537,30 @@ func (d *Daemon) startEmbeddedHubLocked(cfg EmbeddedHubConfig) error {
 		}
 	}
 
+	var hookAllowedHosts []string
+	if strings.TrimSpace(cfg.PublicURL) != "" {
+		hookAllowedHosts = append(hookAllowedHosts, cfg.PublicURL)
+	}
+	hookGuard := mcphub.HostAndOriginGuardWithDynamic(hookAllowedHosts, nil, func() []string {
+		var out []string
+		if u := strings.TrimSpace(d.effectiveEmbeddedPublicURL()); u != "" {
+			out = append(out, u)
+		}
+		if embeddedAS != nil {
+			if iss := strings.TrimSpace(embeddedAS.Issuer()); iss != "" {
+				out = append(out, iss)
+			}
+		}
+		return out
+	})
+	baseExtra := extraRoutes
+	combinedExtra := func(mux *http.ServeMux) {
+		if baseExtra != nil {
+			baseExtra(mux)
+		}
+		d.registerEmbeddedHookRoutes(mux, auth, hookGuard)
+	}
+
 	hubSrv, err := mcphub.NewServer(mcphub.ServerConfig{
 		Version:          d.cfg.Version,
 		HubID:            localHubID,
@@ -546,7 +570,8 @@ func (d *Daemon) startEmbeddedHubLocked(cfg EmbeddedHubConfig) error {
 		EmbeddedAS:       embeddedAS,
 		Provider:         provider,
 		Stateless:        cfg.Stateless,
-		ExtraRoutes:      extraRoutes,
+		EventsMiddleware: d.embeddedHubEventsMiddleware(localHubID),
+		ExtraRoutes:      combinedExtra,
 		Logger:           d.log,
 	})
 	if err != nil {

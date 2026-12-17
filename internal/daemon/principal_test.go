@@ -297,3 +297,191 @@ func TestUniversalHubApprovalRequiredIsClientNeutral(t *testing.T) {
 		t.Fatalf("universal hub approval hint should be client-neutral, got %q", hint.Instructions)
 	}
 }
+
+func TestRemoteAllSharedPrincipalCoversAllRemoteEndpointsAndRevokesCleanly(t *testing.T) {
+	dir := t.TempDir()
+	workDir := filepath.Join(dir, "work")
+	if err := os.MkdirAll(workDir, 0o700); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	filePath := filepath.Join(workDir, "shared.txt")
+	if err := os.WriteFile(filePath, []byte("shared remote ok\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+
+	rtStore, err := runtime.Open(filepath.Join(dir, "runtime.db"))
+	if err != nil {
+		t.Fatalf("runtime.Open: %v", err)
+	}
+	defer func() { _ = rtStore.Close() }()
+
+	cfg := DefaultConfig()
+	cfg.RunDir = filepath.Join(dir, "run")
+	cfg.DataDir = filepath.Join(dir, "data")
+	cfg.HostSocket = filepath.Join(cfg.RunDir, "host.sock")
+	cfg.MCPSocket = filepath.Join(cfg.RunDir, "mcp.sock")
+	cfg.Store = &runtimeStoreAdapter{store: rtStore}
+	cfg.Tunnel.ControlPlaneTunnelID = "tun_shared"
+	d, err := New(cfg, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	d.SetLocalHubID("emb_shared")
+	d.SetRemoteHubID("hub_shared")
+
+	// configuredPrincipals must expose PrincipalAllRemote with kind "remote_all".
+	var foundShared bool
+	for _, p := range d.configuredPrincipals() {
+		if p.PrincipalID == PrincipalAllRemote && p.CallerClass == CallerRemoteAI && p.Kind == "remote_all" {
+			foundShared = true
+		}
+	}
+	if !foundShared {
+		t.Fatalf("expected PrincipalAllRemote in configuredPrincipals()")
+	}
+
+	handler := d.ingressHandler()
+	peer := hostipc.PeerCred{UID: uint32(os.Getuid()), PID: os.Getpid()}
+	callTool := func(token, toolName string, args map[string]any) map[string]any {
+		t.Helper()
+		payload, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      1,
+			"method":  "tools/call",
+			"params": map[string]any{
+				"name":      toolName,
+				"arguments": args,
+			},
+		})
+		req := httptest.NewRequest(http.MethodPost, "http://localhost/mcp", bytes.NewReader(payload))
+		req = req.WithContext(context.WithValue(req.Context(), connCredKey{}, peer))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("tools/call %s status=%d body=%s", toolName, w.Code, w.Body.String())
+		}
+		body := w.Body.String()
+		for _, line := range strings.Split(body, "\n") {
+			if cut, ok := strings.CutPrefix(strings.TrimSpace(line), "data:"); ok {
+				body = strings.TrimSpace(cut)
+				break
+			}
+		}
+		var env map[string]any
+		if err := json.Unmarshal([]byte(body), &env); err != nil {
+			t.Fatalf("decode rpc response %q: %v", body, err)
+		}
+		res, _ := env["result"].(map[string]any)
+		return res
+	}
+
+	// Before granting remote:all, embedded hub is denied for both read and project_list.
+	if isErr, _ := callTool(d.EmbeddedHubToken(), "read", map[string]any{"path": filePath})["isError"].(bool); !isErr {
+		t.Fatalf("expected embedded hub read denied before remote:all grant")
+	}
+	if isErr, _ := callTool(d.EmbeddedHubToken(), "project_list", map[string]any{})["isError"].(bool); !isErr {
+		t.Fatalf("expected embedded hub project_list denied before remote:all grant")
+	}
+
+	// Grant Files, Shell, and Computer on PrincipalAllRemote.
+	fg, err := d.createNativeFileTrust(nativeFileTrustGrantInput{
+		CallerClass: CallerRemoteAI,
+		PrincipalID: PrincipalAllRemote,
+		Roots:       []string{workDir},
+		Actions:     []string{"read", "list", "write", "edit"},
+	})
+	if err != nil {
+		t.Fatalf("createNativeFileTrust remote:all: %v", err)
+	}
+	sg, err := d.createNativeShellTrust(nativeShellTrustGrantInput{
+		CallerClass: CallerRemoteAI,
+		PrincipalID: PrincipalAllRemote,
+		ConfirmFull: true,
+	})
+	if err != nil {
+		t.Fatalf("createNativeShellTrust remote:all: %v", err)
+	}
+	cg, err := d.createNativeComputerTrust(nativeComputerTrustGrantInput{
+		CallerClass:   CallerRemoteAI,
+		PrincipalID:   PrincipalAllRemote,
+		CanInput:      true,
+		Displays:      []string{"*"},
+		AppSelectors:  []string{"*"},
+		ConfirmAccess: true,
+		ConfirmInput:  true,
+	})
+	if err != nil {
+		t.Fatalf("createNativeComputerTrust remote:all: %v", err)
+	}
+
+	// All 3 remote endpoints (Embedded Hub, Split Hub, OpenAI Tunnel) MUST now succeed on read, project_list, and bash!
+	for _, tc := range []struct {
+		name  string
+		token string
+	}{
+		{"embedded_hub", d.EmbeddedHubToken()},
+		{"split_hub", d.SplitHubToken()},
+		{"openai_tunnel", d.Token()},
+	} {
+		res := callTool(tc.token, "read", map[string]any{"path": filePath})
+		if isErr, _ := res["isError"].(bool); isErr {
+			t.Fatalf("%s read failed after remote:all grant: %+v", tc.name, res)
+		}
+		res = callTool(tc.token, "project_list", map[string]any{})
+		if isErr, _ := res["isError"].(bool); isErr {
+			t.Fatalf("%s project_list failed after remote:all grant: %+v", tc.name, res)
+		}
+		res = callTool(tc.token, "bash", map[string]any{"command": "printf ok", "cwd": workDir})
+		if isErr, _ := res["isError"].(bool); isErr {
+			t.Fatalf("%s bash failed after remote:all grant: %+v", tc.name, res)
+		}
+	}
+
+	// Computer grant lock must succeed for embedded hub via remote:all fallback.
+	embCtx := withCallerPrincipal(context.Background(), CallerPrincipal{ID: "hub:embedded:emb_shared", Label: "Emb", Universal: true})
+	cGrant, release, err := d.lockNativeComputerGrantCtx(embCtx, CallerRemoteAI, verbComputerInput, "display:main")
+	if err != nil || cGrant == nil || cGrant.ID != cg.ID {
+		t.Fatalf("lockNativeComputerGrantCtx embedded fallback got (%+v, %v), want %s", cGrant, err, cg.ID)
+	}
+	release()
+
+	// nativeComputerTrustStatusFor on embedded hub should include live shared grant.
+	cStatus, err := d.nativeComputerTrustStatusFor(CallerRemoteAI, "hub:embedded:emb_shared")
+	if err != nil || len(cStatus.Grants) != 1 || cStatus.Grants[0].PrincipalID != PrincipalAllRemote {
+		t.Fatalf("nativeComputerTrustStatusFor embedded hub = %+v, err=%v", cStatus, err)
+	}
+
+	// Local MCP (no token) MUST NOT inherit remote:all!
+	localRes := callTool("", "read", map[string]any{"path": filePath})
+	if isErr, _ := localRes["isError"].(bool); !isErr {
+		t.Fatalf("local_mcp must NOT inherit remote:all file grant: %+v", localRes)
+	}
+
+	// Revoking remote:all immediately blocks embedded hub again.
+	if _, err := d.revokeNativeFileTrust(fg.ID); err != nil {
+		t.Fatalf("revokeNativeFileTrust: %v", err)
+	}
+	if _, err := d.revokeNativeShellTrust(sg.ID); err != nil {
+		t.Fatalf("revokeNativeShellTrust: %v", err)
+	}
+	if _, err := d.revokeNativeComputerTrust(context.Background(), cg.ID); err != nil {
+		t.Fatalf("revokeNativeComputerTrust: %v", err)
+	}
+
+	afterRead := callTool(d.EmbeddedHubToken(), "read", map[string]any{"path": filePath})
+	if isErr, _ := afterRead["isError"].(bool); !isErr {
+		t.Fatalf("expected embedded hub read denied after remote:all revoke: %+v", afterRead)
+	}
+	afterBash := callTool(d.EmbeddedHubToken(), "bash", map[string]any{"command": "printf ok", "cwd": workDir})
+	if isErr, _ := afterBash["isError"].(bool); !isErr {
+		t.Fatalf("expected embedded hub bash denied after remote:all revoke: %+v", afterBash)
+	}
+	if _, _, err := d.lockNativeComputerGrantCtx(embCtx, CallerRemoteAI, verbComputerObserve, "display:main"); err == nil {
+		t.Fatalf("expected embedded hub computer denied after remote:all revoke")
+	}
+}

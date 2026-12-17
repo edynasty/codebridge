@@ -3,9 +3,13 @@ LDFLAGS := -s -w -X main.version=$(VERSION)
 PLUGIN_OUT ?= dist/codebridge-plugin.zip
 PLUGIN_V1_OUT ?= dist/codebridge-plugin-v1-1.0.5.zip
 PLUGIN_V2_OUT ?= dist/codebridge-plugin-v2-1.0.16.zip
+UNIFIED_VERSION ?= 1.0.23
+UNIFIED_APP_ID ?= asdk_app_6aebba6fa8c88191bcaec58a39ff7bcf
+PLUGIN_UNIFIED_OUT ?= dist/codebridge-unified-$(UNIFIED_VERSION).tar.gz
+GEMINI_SKILLS_OUT ?= dist/codebridge-gemini-skills-$(UNIFIED_VERSION).zip
 GITLEAKS ?= gitleaks
 
-.PHONY: fmt fmt-check test test-race ci vulncheck staticcheck secrets build build-daemon build-hub-all run-manager run-client run-doctor run-codebridged plugin plugin-web plugin-v1 plugin-v2 verify-plugin-v1 verify-plugin-v2 apps-status apps-cleanup deploy-macos prune-macos-history
+.PHONY: fmt fmt-check test test-race ci vulncheck staticcheck secrets build build-daemon build-hub-all run-manager run-client run-doctor run-codebridged plugin plugin-web plugin-v1 plugin-v2 plugin-unified gemini-skills release-packages verify-plugin-v1 verify-plugin-v2 apps-status apps-cleanup deploy-macos prune-macos-history
 
 fmt:
 	gofmt -w ./cmd ./internal
@@ -109,6 +113,15 @@ plugin-v2:
 	@if [ "$(APP_ID)" != "asdk_app_6acecc3b5d488191912cbdf8414eacf2" ] && [ "$(APP_ID)" != "plugin_asdk_app_6acecc3b5d488191912cbdf8414eacf2" ]; then echo "APP_ID must be the registered V2 app ID"; exit 2; fi
 	@if [ -z "$(MCP_URL)" ]; then echo "MCP_URL is required, e.g. https://cb.edynasty.asia/mcp"; exit 2; fi
 	go run ./tools/pluginpack --package-dir deploy/agent-plugin-v2 --mcp-url "$(MCP_URL)" --app-id "$(APP_ID)" --out "$(PLUGIN_V2_OUT)"
+
+plugin-unified:
+	go run ./tools/pluginpack --mode unified --package-dir deploy/agent-plugin-v2 --app-id "$(UNIFIED_APP_ID)" --version "$(UNIFIED_VERSION)" --out "$(PLUGIN_UNIFIED_OUT)"
+
+gemini-skills:
+	go run ./tools/pluginpack --mode gemini-skills --package-dir deploy/agent-plugin-v2 --version "$(UNIFIED_VERSION)" --out "$(GEMINI_SKILLS_OUT)"
+
+release-packages: plugin-unified gemini-skills
+	@ls -lh "$(PLUGIN_UNIFIED_OUT)" "$(GEMINI_SKILLS_OUT)"
 
 verify-plugin-v1:
 	go test ./tools/pluginpack

@@ -138,7 +138,7 @@ func (d *Daemon) nativeFileCallAs(ctx context.Context, class CallerClass, operat
 		}
 		return failure("permission_denied", "native_files_trusted_principal_required")
 	}
-	grant, err := g.liveGrant(class, principalID)
+	grant, err := g.effectiveLiveGrant(class, principalID)
 	if err != nil {
 		return failure("unavailable", "trust_store_unavailable")
 	}

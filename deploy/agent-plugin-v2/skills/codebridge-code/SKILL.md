@@ -1,28 +1,48 @@
 ---
 name: codebridge-code
-description: Inspect, edit, build, and test code in a registered CodeBridge project on the connected Mac using fast batched file, search, outline, edit, and verification tools.
+description: Inspect, review, edit, build, and test code in an approved CodeBridge project on the connected Mac. Use for repository discovery, read-only Git, source inspection, exact changes, and verification with native or batched tools. Prefer native tools over equivalent shell operations.
 ---
 
-# Code changes on the Mac
+# Work on project code
 
-## Fast batch tool routing (minimize round trips)
+## Select the tool by intent
 
-Every remote MCP tool call crosses the tunnel. Pack independent operations into one batched call whenever possible:
+Each remote call crosses a tunnel or HTTP MCP boundary. Batch independent work; do not force a batch for one simple operation.
 
-| Task | Preferred Tool |
-| :--- | :--- |
-| Explore repo: 2+ directory listings (`ls`), text/regex/glob/fuzzy searches, or read-only git (`status`, `diff`, `log`, `branch`, `show`) | **`batch_search`** (`queries: [...]`, up to 20 parallel queries; skips `.git`, `node_modules`, lockfiles, `*.min.*`, `*.map`) |
-| Inspect large (>400-line) or 3+ unknown files before reading bodies | **`quick_outline`** (`paths: [...]`, `mode: "outline"` for line map or `"skeleton"` for signatures without bodies, up to 40 files) |
-| Read 2+ files or specific line slices | **`read_batch`** (`cwd`, `items: [{path, start_line?, end_line?}]`, up to 40 slices in one call; use `read` only for 1 tiny file) |
-| Edit 2+ files, apply multiple hunks, or edit + immediately verify | **`apply_edits`** (`cwd`, `edits: [{path, hunks|create}]`, atomic by default; supports `dry_run`, `diff`, `best_effort`, and inline `verify`) |
-| Run 2+ independent build/lint/test commands (or noisy checks) | **`run_checks`** (`cwd`, `commands: [{name?, command}]`, concurrent with `CI=1` and compact pass folding; use `bash` for 1 short command) |
-| Run a single slow command (>30s, e.g. long build/test or container run) | **`bash`** (auto-backgrounds after 30s or pass `async: true` as `bg_N`) + **`shell_wait`** (event-driven wait <=25s, `list`/`status`/`cancel`) |
+| Intent | Tool |
+|---|---|
+| Repository discovery, multiple searches, supported read-only Git, or 2+ directory listings | `batch_search` (up to 20 queries; supports directory listings via `{"type": "ls", "path": "..."}`; when listing multiple directories, batch the `ls` queries in one call instead of issuing repeated single-directory `ls` calls; includes supported read-only `git config --local` and `git remote` within the repository) |
+| Structure of large or unfamiliar files, when useful | `quick_outline`, then targeted `read_batch` |
+| Multiple files or exact line ranges | `read_batch` (up to 40 slices; `tail_lines` or negative `start_line` for file tails) |
+| Multiple files/hunks, creations, or bounded inline verification | `apply_edits` (all-files prevalidation by default; creates missing parent directories safely within authorized roots) |
+| Independent short or noisy build, lint, test commands | `run_checks` (up to 12; compact output; total call time target below 45s) |
+| One simple directory, search, read, or edit | `ls`, `find`, `grep`, `read`, `edit`, or `write` |
+| Necessary command not covered by native tools | `bash`; for slow commands use managed background jobs and `shell_wait` |
 
-## Workflow & safety rules
+Do not use shell commands or scripts to duplicate supported native reads, searches, read-only Git, or edits (including `mkdir -p` before `apply_edits` creations). Use the actual exposed tool schemas; do not invent arguments or assume unavailable tools exist.
 
-1. Resolve the intended project and approved root using `project_list` / `project_get` or an exact user-provided path. Confirm the actual working tree before edits.
-2. Start exploration with a single `batch_search` call combining `git` (`status --short`, `branch --show-current`) with your initial `text`/`regex`/`glob`/`fuzzy` queries, then `quick_outline` and `read_batch` to read exact line ranges.
-3. Prefer `apply_edits` with exact, unique `target`/`replacement` hunks (pass `start_line`/`end_line` only when disambiguating duplicate lines) and inline `verify` when Shell Access is granted. Use `write` only when replacing an entire single file.
-4. Remote `bash`, `shell_wait`, `run_checks`, and `apply_edits.verify` require a live Shell Access grant created by the owner in the signed Mac App's main menu; without it the call returns `native_shell_grant_required`. Report that as a local owner decision and never retry or request broader access.
-5. **Do NOT call `agent_*` tools or autonomously delegate your own coding work to local coding agents (`omp`, `opencode`, `codex`)** — local agent delegation is disabled to keep long-lived ChatGPT connections stable. Perform code inspection, edits, and verification directly with the fast batch tools above. **Exception:** when the user explicitly asks to build, test, qualify, or run an agent/runtime binary, launcher, or Docker container (including `omp` / `opencode` / `codex` as the subject under test), executing that user-requested command via `bash` / `shell_wait` is allowed.
-6. Run the smallest relevant tests first, then expand validation via `run_checks`. Report changed paths, checks executed, commits (if any), and remaining blockers. Require explicit user authorization before destructive cleanup, deployment, credential changes, publishing, or pushing. Never print secrets or expose tokens.
+## Slow commands and managed background jobs
+
+- Remote `bash` automatically promotes a command still running after 30s to a managed `bg_N` job and returns `status: "running"`, `job_id`, and an output preview. Default total timeout: 300s; maximum: 600s; at most 8 concurrent background jobs. Short commands and explicitly short timeouts (`timeout <= 31s`) remain synchronous by default.
+- For a command known to exceed 30s (long builds, full test suites, or observation scripts), use `bash` with `async: true` to obtain the job ID immediately. Start 2-3 independent slow jobs when useful; avoid resource contention and conflicting changes. Use `run_checks` for independent short checks, not as a background-job substitute.
+- Call `shell_wait({})` by default: deliver an already-finished undelivered result immediately, or wait on completion events for up to 25s. Completion wakes the wait immediately. Use `job_id` for a specific job, `wait_all: true` for all running jobs, and `max_wait_seconds <= 25` to bound a wait.
+- `action: "wait"` is the default. Use `"list"` to list jobs, `"status"` with `job_id` to inspect live/final output without consuming delivery, or `"cancel"` with `job_id` (or `"all"`) to terminate the selected process group(s). `max_output_bytes` overrides the default 32 KiB head+tail budget (maximum 1 MiB) when needed.
+- On `status: "running"`, perform other non-conflicting reads/edits or wait again. On `status: "idle"` (no running or undelivered jobs), stop waiting. Inspect terminal results and actual exit status before claiming success. Interrupting a wait does not cancel the job; use explicit cancellation when needed.
+- Never emulate background execution with `nohup`, shell `&`, or sleep/poll loops to evade the tunnel deadline. Use the managed job tools instead.
+
+## Work and verify
+
+1. Resolve the approved root and intended worktree. Reuse known context; call `project_list` / `project_get` only when necessary. Inspect relevant Git state with `batch_search` before modifying a worktree.
+2. Combine independent discovery queries. Use `quick_outline` only when it saves reading bodies; read relevant slices with `read_batch`. Follow offsets, line ranges, and truncation indicators. Do not treat capped results as exhaustive.
+3. Inspect original content before editing. Prefer exact, unique hunks; use line bounds to disambiguate. Use `dry_run` when impact or matching is uncertain. Keep default prevalidation; it is not a transaction or rollback guarantee. Use `best_effort` only when partial changes are explicitly acceptable. Use `write` for whole-file creation/replacement, not a small patch.
+4. Re-read affected content and inspect the diff. Run targeted checks first, then complete required validation gates. Use `run_checks` for independent short commands, bounded inline `verify` with live Shell Access, and managed `bash` jobs for slow gates. Keep dependent steps ordered; avoid unrelated shell chains. An applied edit, dry run, or running job is not a passing test.
+5. Keep total synchronous call time below 45s, including all command waves. `run_checks` and inline `verify` do not bypass transport deadlines. Never skip, weaken, or falsely pass required validation. Await and inspect the terminal result of each required background check; report a gate as incomplete if its result cannot be verified.
+6. On a timeout/disconnect with uncertain effects, inspect actual state and existing jobs (`shell_wait` list/status) before retrying; never blindly replay mutations or launch duplicate jobs. Report changed paths, actual checks and exit status, commit status, and unresolved gates.
+
+## Authority
+
+- Native file and Shell Access grants are separate. `bash`, `run_checks`, `apply_edits.verify`, and `shell_wait` require live Shell Access. On `native_files_grant_required`, `native_shell_grant_required`, or other authorization denial, stop the affected operation and tell the user they can enable the grant (or 1-click **All Remote AI Endpoints (`remote:all`)**) in CodeBridge.app → Permissions & Security. Never route around a denial, expand scope, or expose secrets.
+- Shell Access revocation or daemon shutdown immediately terminates all running background process groups.
+- Local coding-agent delegation is disabled by default. Do not invoke `agent_*` tools or autonomously outsource your own code reading, editing, or development work to local coding agents (e.g. `omp`, `opencode`, `codex`), including through managed background jobs.
+- **Subject-under-test exception:** When the user explicitly requests building, testing, acceptance testing, or starting an agent/runtime binary, launcher, or Docker container as the subject under test (including `omp`, `opencode`, or `codex` inside containers or test fixtures), perform the requested operation through `bash` and, when needed, `shell_wait`, subject to existing Shell Access and scope constraints. Do not refuse solely because the agent is the test subject. This exception does not enable `agent_*` tools or permit outsourcing your own work.
+- Preserve unrelated work. Obtain explicit authorization before destructive cleanup, credential changes, deployment, publishing, or pushing.

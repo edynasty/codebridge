@@ -132,4 +132,53 @@ final class RuntimeDotMessagesTests: XCTestCase {
         )
         XCTAssertNil(DotMessageNotifyPayload.decode(unrelated))
     }
+
+    func testDecodeStaticWebhooksAndTestResult() throws {
+        let listJSON = #"""
+        {
+          "webhooks": [
+            {
+              "id": "wh_abc123",
+              "name": "My Dot Bot",
+              "url": "https://dot.example.com/hook",
+              "has_secret": true,
+              "channel": "runs",
+              "target": "planner",
+              "enabled": true,
+              "created_at": "2026-12-17T10:00:00Z",
+              "updated_at": "2026-12-17T10:05:00Z",
+              "last_status": 200,
+              "last_error": "",
+              "last_delivered_at": "2026-12-17T10:06:00Z"
+            }
+          ]
+        }
+        """#
+        let resp = try JSONDecoder().decode(MessageWebhooksResponse.self, from: Data(listJSON.utf8))
+        XCTAssertEqual(resp.webhooks.count, 1)
+        let wh = try XCTUnwrap(resp.webhooks.first)
+        XCTAssertEqual(wh.id, "wh_abc123")
+        XCTAssertEqual(wh.name, "My Dot Bot")
+        XCTAssertTrue(wh.has_secret)
+        XCTAssertEqual(wh.channel, "runs")
+        XCTAssertEqual(wh.target, "planner")
+        XCTAssertEqual(wh.urlHost, "dot.example.com")
+        XCTAssertEqual(wh.last_status, 200)
+
+        let testJSON = #"""
+        {
+          "webhook_id": "wh_abc123",
+          "name": "My Dot Bot",
+          "accepted": true,
+          "status": 204,
+          "attempts": 1,
+          "duration_ms": 42
+        }
+        """#
+        let testRes = try JSONDecoder().decode(MessageWebhookTestResult.self, from: Data(testJSON.utf8))
+        XCTAssertEqual(testRes.webhook_id, "wh_abc123")
+        XCTAssertTrue(testRes.accepted)
+        XCTAssertEqual(testRes.status, 204)
+        XCTAssertEqual(testRes.duration_ms, 42)
+    }
 }

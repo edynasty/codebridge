@@ -75,6 +75,10 @@ final class DesktopPreferences: ObservableObject {
         static let openMainWindowOnLaunch = "CodeBridge.Desktop.OpenMainWindowOnLaunch"
         static let onboardingDismissed = "CodeBridge.Desktop.OnboardingDismissed"
         static let mcpAllowComputer = "CodeBridge.Desktop.MCPAllowComputer"
+        static let notifyTaskCompletions = "CodeBridge.Desktop.NotifyTaskCompletions"
+        static let notifyMessages = "CodeBridge.Desktop.NotifyMessages"
+        static let notifySound = "CodeBridge.Desktop.NotifySound"
+        static let notificationPromptDismissed = "CodeBridge.Desktop.NotificationPromptDismissed"
     }
 
     private let defaults: UserDefaults
@@ -104,6 +108,30 @@ final class DesktopPreferences: ObservableObject {
         }
     }
 
+    @Published var notifyTaskCompletions: Bool {
+        didSet {
+            defaults.set(notifyTaskCompletions, forKey: Keys.notifyTaskCompletions)
+        }
+    }
+
+    @Published var notifyMessages: Bool {
+        didSet {
+            defaults.set(notifyMessages, forKey: Keys.notifyMessages)
+        }
+    }
+
+    @Published var notifySound: Bool {
+        didSet {
+            defaults.set(notifySound, forKey: Keys.notifySound)
+        }
+    }
+
+    @Published var notificationPromptDismissed: Bool {
+        didSet {
+            defaults.set(notificationPromptDismissed, forKey: Keys.notificationPromptDismissed)
+        }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         defaults.register(defaults: [
@@ -111,11 +139,19 @@ final class DesktopPreferences: ObservableObject {
             Keys.openMainWindowOnLaunch: true,
             Keys.onboardingDismissed: false,
             Keys.mcpAllowComputer: false,
+            Keys.notifyTaskCompletions: true,
+            Keys.notifyMessages: true,
+            Keys.notifySound: true,
+            Keys.notificationPromptDismissed: false,
         ])
         self.showDockIcon = defaults.bool(forKey: Keys.showDockIcon)
         self.openMainWindowOnLaunch = defaults.bool(forKey: Keys.openMainWindowOnLaunch)
         self.onboardingDismissed = defaults.bool(forKey: Keys.onboardingDismissed)
         self.mcpAllowComputer = defaults.bool(forKey: Keys.mcpAllowComputer)
+        self.notifyTaskCompletions = defaults.bool(forKey: Keys.notifyTaskCompletions)
+        self.notifyMessages = defaults.bool(forKey: Keys.notifyMessages)
+        self.notifySound = defaults.bool(forKey: Keys.notifySound)
+        self.notificationPromptDismissed = defaults.bool(forKey: Keys.notificationPromptDismissed)
     }
 
     /// Applies `.regular` (Dock icon + Cmd+Tab + full menu bar) or `.accessory` (menu bar only).

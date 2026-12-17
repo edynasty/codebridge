@@ -23,6 +23,8 @@ func runMessage(args []string) int {
 	switch sub {
 	case "send", "dispatch":
 		return runMessageSend(rest)
+	case "hook", "complete":
+		return runMessageHook(rest)
 	case "list", "inbox":
 		return runMessageList(rest)
 	case "wait":
@@ -43,7 +45,8 @@ func messageUsage() {
 	fmt.Fprint(os.Stderr, `codebridged msg — send and receive bidirectional messages with ChatGPT, Dot, or subagents
 
 Usage:
-  codebridged msg send [flags] [text...]  dispatch a message via MCP Events (host.message)
+  codebridged msg send [flags] [text...]  dispatch a message via MCP Events & static webhooks
+  codebridged msg hook [flags] [text...]  emit a task-complete hook (notifies Mac + dispatches to Dot & webhooks)
   codebridged msg list [flags]            list persisted host messages (default: inbound; alias: inbox)
   codebridged msg wait [flags]            wait for an inbound message_post from ChatGPT, Dot, or subagents
   codebridged msg subs [flags]            list active MCP Events webhook subscriptions (redacted)
@@ -103,6 +106,71 @@ func runMessageSend(args []string) int {
 		meta, err := parseProbeArgs(*metaRaw)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "codebridged msg send: invalid -meta: %v\n", err)
+			return 2
+		}
+		toolArgs["metadata"] = meta
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	return callLocalMessageTool(ctx, *socket, "message_dispatch", toolArgs)
+}
+
+func runMessageHook(args []string) int {
+	cfg := daemon.DefaultConfig()
+	cfg.ApplyEnv()
+	fs := flag.NewFlagSet("msg hook", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	socket := fs.String("socket", cfg.MCPSocket, "MCP ingress Unix socket")
+	channel := fs.String("channel", "tasks", "logical channel name")
+	taskID := fs.String("task", "", "optional task_id (auto-generated if omitted)")
+	target := fs.String("target", "", "optional routing target label")
+	sender := fs.String("sender", "hook", "sender label")
+	status := fs.String("status", "completed", "completion status (completed|failed|cancelled)")
+	textFlag := fs.String("text", "", "summary text (pass '-' to read from stdin; or provide positional args)")
+	metaRaw := fs.String("meta", "", "optional JSON object of metadata")
+	idemKey := fs.String("key", "", "optional idempotency_key")
+	notifyMac := fs.Bool("notify", true, "trigger macOS desktop notification")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	text := *textFlag
+	if text == "-" {
+		raw, err := io.ReadAll(io.LimitReader(os.Stdin, 256*1024))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "codebridged msg hook: read stdin: %v\n", err)
+			return 1
+		}
+		text = string(raw)
+	} else if strings.TrimSpace(text) == "" && fs.NArg() > 0 {
+		text = strings.Join(fs.Args(), " ")
+	}
+	if strings.TrimSpace(text) == "" {
+		fmt.Fprintln(os.Stderr, "codebridged msg hook: summary text is required (use -text or positional args)")
+		return 2
+	}
+
+	toolArgs := map[string]any{
+		"text":       text,
+		"channel":    *channel,
+		"sender":     *sender,
+		"status":     *status,
+		"notify_mac": *notifyMac,
+	}
+	if strings.TrimSpace(*taskID) != "" {
+		toolArgs["task_id"] = strings.TrimSpace(*taskID)
+	}
+	if strings.TrimSpace(*target) != "" {
+		toolArgs["target"] = strings.TrimSpace(*target)
+	}
+	if strings.TrimSpace(*idemKey) != "" {
+		toolArgs["idempotency_key"] = strings.TrimSpace(*idemKey)
+	}
+	if strings.TrimSpace(*metaRaw) != "" {
+		meta, err := parseProbeArgs(*metaRaw)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "codebridged msg hook: invalid -meta: %v\n", err)
 			return 2
 		}
 		toolArgs["metadata"] = meta

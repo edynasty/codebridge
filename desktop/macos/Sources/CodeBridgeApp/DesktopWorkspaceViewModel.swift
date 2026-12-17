@@ -138,6 +138,13 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     @Published var serviceActionMessage: String?
     @Published var serviceActionIsError = false
 
+    // MARK: - macOS Notifications State
+
+    @Published var notificationAuthState: NotificationAuthState = .unknown
+    @Published var notificationStatusText: String = L10n.text("notifications.state.unchecked", fallback: "Not checked")
+    @Published var notificationFeedback: String?
+    @Published var notificationFeedbackIsError = false
+
     // MARK: - Permissions State
 
     @Published var principals: [PrincipalInfo] = []
@@ -247,6 +254,8 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     var onOpenCompletionInbox: (() -> Void)?
     var onOpenBrowseGrants: (() -> Void)?
     var onEnableNotifications: (() -> Void)?
+    var onRefreshNotificationStatus: (() -> Void)?
+    var onSendTestNotification: (() -> Void)?
     var onActiveSectionChanged: ((DesktopSection) -> Void)?
 
     // MARK: - Injectable IO Dependencies
@@ -453,6 +462,8 @@ final class DesktopWorkspaceViewModel: ObservableObject {
 
     // MARK: - Derived Onboarding & Status Properties
 
+    static let sharedAllRemotePrincipalID = "remote:all"
+
     var selectedPrincipal: PrincipalInfo? {
         if !selectedPrincipalID.isEmpty,
            let match = principals.first(where: { $0.principal_id == selectedPrincipalID }) {
@@ -487,6 +498,69 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         }
     }
 
+    var sharedRemoteFilesGrant: NativeFileTrustGrant? {
+        filesStatus?.grants.first {
+            $0.live && $0.caller_class == "remote_ai" && $0.principal_id == Self.sharedAllRemotePrincipalID
+        }
+    }
+
+    var sharedRemoteShellGrant: NativeShellTrustGrant? {
+        shellStatus?.grants.first {
+            $0.live && $0.caller_class == "remote_ai" && $0.principal_id == Self.sharedAllRemotePrincipalID
+        }
+    }
+
+    var sharedRemoteComputerGrant: NativeComputerGrantRecord? {
+        computerStatus?.grants.first {
+            $0.live && $0.caller_class == "remote_ai" && $0.principal_id == Self.sharedAllRemotePrincipalID
+        }
+    }
+
+    var effectiveFilesGrant: NativeFileTrustGrant? {
+        liveFilesGrant ?? (selectedCallerClass == "remote_ai" ? sharedRemoteFilesGrant : nil)
+    }
+
+    var effectiveShellGrant: NativeShellTrustGrant? {
+        liveShellGrant ?? (selectedCallerClass == "remote_ai" ? sharedRemoteShellGrant : nil)
+    }
+
+    var effectiveComputerGrant: NativeComputerGrantRecord? {
+        liveComputerGrant ?? (selectedCallerClass == "remote_ai" ? sharedRemoteComputerGrant : nil)
+    }
+
+    var isFilesCoveredBySharedRemote: Bool {
+        liveFilesGrant == nil && selectedCallerClass == "remote_ai" && sharedRemoteFilesGrant != nil
+    }
+
+    var isShellCoveredBySharedRemote: Bool {
+        liveShellGrant == nil && selectedCallerClass == "remote_ai" && sharedRemoteShellGrant != nil
+    }
+
+    var isComputerCoveredBySharedRemote: Bool {
+        liveComputerGrant == nil && selectedCallerClass == "remote_ai" && sharedRemoteComputerGrant != nil
+    }
+
+    var sharedRemoteFullAccessReady: Bool {
+        sharedRemoteFilesGrant != nil && sharedRemoteShellGrant != nil && sharedRemoteComputerGrant != nil
+    }
+
+    var isEmbeddedHubFilesAuthorized: Bool {
+        guard let grants = filesStatus?.grants else { return true }
+        if grants.contains(where: { $0.live && $0.caller_class == "remote_ai" && $0.principal_id == Self.sharedAllRemotePrincipalID }) {
+            return true
+        }
+        if let pid = embeddedHubStatus?.principal_id, !pid.isEmpty,
+           grants.contains(where: { $0.live && $0.principal_id == pid }) {
+            return true
+        }
+        return false
+    }
+
+    var shouldShowNotificationBanner: Bool {
+        !preferences.notificationPromptDismissed
+            && (notificationAuthState == .notDetermined || notificationAuthState == .denied)
+    }
+
     var selectedProject: ProjectRecord? {
         guard let id = selectedProjectID else { return projects.first }
         return projects.first(where: { $0.project_id == id }) ?? projects.first
@@ -508,7 +582,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     }
 
     var workspaceStepDone: Bool {
-        liveFilesGrant != nil || liveShellGrant != nil || !projects.isEmpty
+        effectiveFilesGrant != nil || effectiveShellGrant != nil || !projects.isEmpty
     }
 
     var shouldShowOnboarding: Bool {
@@ -671,9 +745,41 @@ final class DesktopWorkspaceViewModel: ObservableObject {
 
     func windowDidAppear() {
         syncPaneVisibility()
+        refreshNotificationStatus()
         refresh(section: selectedSection)
         if selectedSection != .overview {
             refreshOverview()
+        }
+    }
+
+    func refreshNotificationStatus() {
+        onRefreshNotificationStatus?()
+    }
+
+    func requestNotificationPermission() {
+        onEnableNotifications?()
+    }
+
+    func sendTestNotification() {
+        onSendTestNotification?()
+    }
+
+    func openSystemNotificationSettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    private func syncHookBaseURLToMessages() {
+        let base: String
+        if let cf = activeCloudflarePublicURL {
+            base = cf
+        } else if embeddedMCPURL.hasSuffix("/mcp") {
+            base = String(embeddedMCPURL.dropLast(4))
+        } else {
+            base = embeddedMCPURL
+        }
+        if recordsViewModel.dotViewModel.hookBaseURL != base {
+            recordsViewModel.dotViewModel.hookBaseURL = base
         }
     }
 
@@ -715,6 +821,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             }
             recordsViewModel.refreshActiveTab()
         case .messages:
+            syncHookBaseURLToMessages()
             recordsViewModel.sidebarSelection = .dotMessages
             recordsViewModel.dotViewModel.refresh(silent: false)
         case .projects:
@@ -727,6 +834,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             refreshCloudflareTunnel(silent: cfTunnelStatus != nil)
             refreshHubLink(silent: hubLinkStatus != nil)
             refreshTunnel(silent: tunnelStatus != nil)
+            refreshPermissions(silent: true)
         }
     }
 
@@ -876,6 +984,81 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         guard selectedPrincipalID != principalID else { return }
         selectedPrincipalID = principalID
         refreshPermissions(silent: false, reloadPrincipals: false)
+    }
+
+    func selectSharedAllRemotePrincipal() {
+        selectPrincipal(Self.sharedAllRemotePrincipalID)
+    }
+
+    /// Owner-confirmed 1-click authorization for the shared `remote:all` principal
+    /// covering ChatGPT, Gemini, Muse, Built-in HTTP MCP, and Universal Hub endpoints.
+    func confirmAndGrantAllRemoteFullAccess() {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L10n.text(
+            "desktop.perm.remote_all.confirm_title",
+            fallback: "Authorize all remote AI endpoints (Files + Shell + Desktop)?"
+        )
+        alert.informativeText = L10n.text(
+            "desktop.perm.remote_all.confirm_detail",
+            fallback: "This creates owner-approved grants on the shared \"All Remote AI Endpoints (remote:all)\" principal so ChatGPT, Gemini, Muse, Built-in HTTP MCP, and Universal Hub can access Files (read/write), Shell, and Desktop viewing & control without hitting native_files_grant_required on each new endpoint.\n\nYou can revoke any individual capability anytime on this page. macOS Privacy (TCC) permissions remain strictly inside CodeBridge.app."
+        )
+        alert.addButton(withTitle: L10n.text("common.cancel", fallback: "Cancel"))
+        alert.addButton(withTitle: L10n.text("desktop.perm.remote_all.confirm_btn", fallback: "Authorize All Remote Endpoints"))
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+        grantAllRemoteFullAccessConfirmed()
+    }
+
+    func grantAllRemoteFullAccessConfirmed() {
+        let fStatusLoader = loadFilesStatusForPrincipal
+        let sStatusLoader = loadShellStatusForPrincipal
+        let cStatusLoader = loadComputerStatusForPrincipal
+        let fGrant = grantFilesForPrincipalAction
+        let sGrant = grantShellForPrincipalAction
+        let cGrant = grantComputerForPrincipalAction
+        let pid = Self.sharedAllRemotePrincipalID
+
+        permissionsLoading = true
+        permissionsBanner = nil
+        worker.async { [weak self] in
+            let result = Result { () throws -> Void in
+                let fStatus = try? fStatusLoader("remote_ai", pid)
+                let hasFiles = fStatus?.grants.contains(where: { $0.live && $0.caller_class == "remote_ai" && $0.principal_id == pid }) ?? false
+                if !hasFiles {
+                    _ = try fGrant("remote_ai", pid, ["/"], ["read", "list", "write", "edit"], true)
+                }
+
+                let sStatus = try? sStatusLoader("remote_ai", pid)
+                let hasShell = sStatus?.grants.contains(where: { $0.live && $0.caller_class == "remote_ai" && $0.principal_id == pid }) ?? false
+                if !hasShell {
+                    _ = try sGrant("remote_ai", pid)
+                }
+
+                let cStatus = try? cStatusLoader("remote_ai", pid)
+                let hasComputer = cStatus?.grants.contains(where: { $0.live && $0.caller_class == "remote_ai" && $0.principal_id == pid }) ?? false
+                if !hasComputer {
+                    _ = try cGrant("remote_ai", pid, true)
+                }
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.permissionsLoading = false
+                switch result {
+                case .success:
+                    self.selectedPrincipalID = pid
+                    self.permissionsBanner = L10n.text(
+                        "desktop.perm.remote_all.success",
+                        fallback: "Authorized All Remote AI Endpoints (remote:all) for Files, Shell, and Desktop. Gemini, Muse, ChatGPT, and Hub endpoints are now ready."
+                    )
+                    self.permissionsBannerIsError = false
+                    self.refreshPermissions(silent: true, reloadPrincipals: true)
+                    self.refreshOverview()
+                case .failure(let error):
+                    self.permissionsBanner = String(describing: error)
+                    self.permissionsBannerIsError = true
+                }
+            }
+        }
     }
 
     func refreshPermissions(silent: Bool = false, reloadPrincipals: Bool = true) {
@@ -1372,6 +1555,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                     if self.embeddedHubStatus != status {
                         self.embeddedHubStatus = status
                     }
+                    self.syncHookBaseURLToMessages()
                     if self.embeddedHubError != nil {
                         self.embeddedHubError = nil
                     }
@@ -1635,6 +1819,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                     if self.cfTunnelStatus != status {
                         self.cfTunnelStatus = status
                     }
+                    self.syncHookBaseURLToMessages()
                     if self.cfTunnelError != nil {
                         self.cfTunnelError = nil
                     }

@@ -39,8 +39,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 workspaceVM.onOpenCompletionInbox = { [weak controller] in
                     controller?.showCompletionInbox()
                 }
-                workspaceVM.onEnableNotifications = { [weak controller] in
-                    controller?.triggerApprovalNotificationsSetup()
+                workspaceVM.onEnableNotifications = { [weak self, weak workspaceVM] in
+                    self?.approvalMonitor.requestNotificationAuthorization { [weak workspaceVM] message in
+                        MainActor.assumeIsolated {
+                            workspaceVM?.refreshNotificationStatus()
+                            workspaceVM?.notificationFeedback = message
+                            workspaceVM?.notificationFeedbackIsError = false
+                        }
+                    }
+                }
+                workspaceVM.onRefreshNotificationStatus = { [weak self, weak workspaceVM] in
+                    self?.approvalMonitor.refreshNotificationAuthorizationState { [weak workspaceVM] state, text in
+                        MainActor.assumeIsolated {
+                            workspaceVM?.notificationAuthState = state
+                            workspaceVM?.notificationStatusText = text
+                        }
+                    }
+                }
+                workspaceVM.onSendTestNotification = { [weak self, weak workspaceVM] in
+                    self?.approvalMonitor.sendTestNotification { [weak workspaceVM] result in
+                        MainActor.assumeIsolated {
+                            workspaceVM?.refreshNotificationStatus()
+                            switch result {
+                            case .success:
+                                workspaceVM?.notificationFeedback = L10n.text(
+                                    "notifications.test.sent",
+                                    fallback: "Test notification sent. Check the top-right corner of your screen."
+                                )
+                                workspaceVM?.notificationFeedbackIsError = false
+                            case .failure(let error):
+                                workspaceVM?.notificationFeedback = error.localizedDescription
+                                workspaceVM?.notificationFeedbackIsError = true
+                            }
+                        }
+                    }
                 }
                 desktopWindowController = mainWindow
                 controller.attachDesktopWindow(mainWindow)
