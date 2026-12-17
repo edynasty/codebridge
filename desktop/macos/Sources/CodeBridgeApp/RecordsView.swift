@@ -808,15 +808,15 @@ private struct AgentTranscriptPane: View {
     }
 
     private var transcriptTopBar: some View {
-        let activeCalls = viewModel.visibleTranscriptCalls
-        let okCount = activeCalls.filter { $0.status == "ok" }.count
-        let issueCount = activeCalls.count - okCount
-        let avgMS = activeCalls.isEmpty ? 0 : activeCalls.reduce(0) { $0 + $1.duration_ms } / activeCalls.count
-        let visibleTokens = activeCalls.reduce(0) { $0 + $1.est_total_tokens }
+        let summary = viewModel.cachedVisibleStats
+        let okCount = summary.okCount
+        let issueCount = summary.issueCount
+        let avgMS = summary.avgDurationMS
+        let visibleTokens = summary.totalTokens
         let showingGrandTotal = viewModel.activeSession == nil
             && !viewModel.hasActiveCallFilters
             && viewModel.stats.total_tokens > 0
-            && viewModel.stats.total_count > activeCalls.count
+            && viewModel.stats.total_count > summary.total
         let headerTitle = viewModel.activeSession?.title
             ?? L10n.text("records.sidebar.all_timeline", fallback: "All Activity")
 
@@ -1040,7 +1040,7 @@ private struct AgentTranscriptPane: View {
 
             // Row 2: Full-width quiet single-line telemetry summary (never wraps vertically)
             HStack(spacing: 6) {
-                Text(L10n.format("records.steps_count", fallback: "%d steps", activeCalls.count))
+                Text(L10n.format("records.steps_count", fallback: "%d steps", summary.total))
                     .monospacedDigit()
                 Text("·")
                 Text(L10n.format("records.summary.ok", fallback: "%d ok", okCount))
@@ -1052,7 +1052,7 @@ private struct AgentTranscriptPane: View {
                         .foregroundColor(RecordsViewModel.statusColor("error"))
                         .monospacedDigit()
                 }
-                if !activeCalls.isEmpty {
+                if summary.total > 0 {
                     Text("·")
                     Text(L10n.format("records.summary.avg", fallback: "avg %@", RecordsViewModel.formatDuration(avgMS)))
                         .monospacedDigit()
@@ -1155,7 +1155,7 @@ private struct AgentTranscriptPane: View {
     }
 
     private var transcriptStream: some View {
-        let turns = viewModel.visibleTurns
+        let turns = viewModel.cachedVisibleTurns
         return Group {
             if let error = viewModel.callsError {
                 VStack {
@@ -1196,7 +1196,7 @@ private struct AgentTranscriptPane: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 22) {
+                        LazyVStack(alignment: .leading, spacing: 20) {
                             Color.clear
                                 .frame(height: 1)
                                 .id("transcript-top")
@@ -1254,8 +1254,7 @@ private struct AgentTranscriptPane: View {
                 proxy.scrollTo(targetID, anchor: anchor)
             }
         }
-        jump()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+        DispatchQueue.main.async {
             guard viewModel.chronologicalOrder == chronological else { return }
             jump()
         }

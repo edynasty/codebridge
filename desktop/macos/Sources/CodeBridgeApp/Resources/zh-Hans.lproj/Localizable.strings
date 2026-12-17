@@ -732,3 +732,32 @@
 "desktop.hub.state.connecting" = "连接中…";
 "desktop.hub.state.not_configured" = "未配置";
 "desktop.hub.state.error" = "连接异常";
+"desktop.hub.state.stopped" = "已停止";
+
+/* 界面重构：总览、连接通道与权限中心 */
+"desktop.overview.apps_connected_short" = "%d 个应用在线";
+"desktop.overview.http_mcp_live" = "HTTP MCP 已就绪";
+"desktop.overview.manage_channels" = "管理通道";
+"desktop.overview.active_channels" = "%d 条通道在线";
+"desktop.overview.channel_http" = "内置 HTTP MCP";
+"desktop.overview.channel_http_hint" = "供 Muse、Gemini、Cursor 与 Claude 接入";
+"desktop.overview.channel_hub" = "多机远程 Hub";
+"desktop.overview.channel_hub_hint" = "统一管理多台 Mac 与服务器";
+"desktop.overview.pair_hub_hint" = "配对远程 Hub";
+"desktop.overview.channel_tunnel_hint" = "ChatGPT 云端安全直连通道";
+
+"desktop.connections.subtitle" = "按需配置 Muse、Gemini、ChatGPT、Claude、Cursor 或多台设备如何接入本机。";
+"desktop.connections.tab.http" = "内置 HTTP MCP";
+"desktop.connections.tab.hub" = "多机远程 Hub";
+"desktop.connections.tab.tunnel" = "OpenAI 隧道";
+"desktop.connections.tab.local" = "本地 Stdio 与服务";
+"desktop.connections.config_title" = "服务参数配置";
+"desktop.connections.client_setup_title" = "Bearer 令牌与客户端配置";
+"desktop.connections.embedded_stopped_hint" = "默认关闭以保持零端口暴露；在下方开启并应用后即可通过 /mcp 或 /sse 接入。";
+"desktop.connections.hub_empty_hint" = "尚未配对远程 Hub。填写 Hub 地址与一次性配对码即可建立多机反向连接。";
+"desktop.connections.hub_pair_title" = "配对远程 Hub";
+"desktop.connections.tunnel_credentials_title" = "隧道凭据配置";
+
+"desktop.permissions.subtitle" = "按接入端点独立隔离并随时可撤销。macOS 系统隐私权限严格归属 CodeBridge.app。";
+"desktop.permissions.tcc_section" = "macOS 系统隐私与安全 (TCC)";
+"desktop.permissions.tcc_hint" = "仅归属 CodeBridge.app，绝不授予后台守护进程";

@@ -61,22 +61,25 @@ struct TelemetryTrendChartView: View {
     let chartHeight: CGFloat
     let showHeader: Bool
     let showLatestFooter: Bool
+    let embedded: Bool
 
     init(
         series: [RuntimeToolCallTrendPoint],
         chartHeight: CGFloat = 72,
         showHeader: Bool = true,
-        showLatestFooter: Bool = true
+        showLatestFooter: Bool = true,
+        embedded: Bool = false
     ) {
         self.series = series
         self.chartHeight = chartHeight
         self.showHeader = showHeader
         self.showLatestFooter = showLatestFooter
+        self.embedded = embedded
     }
 
-    private static let tokenColor = Color(red: 0.25, green: 0.56, blue: 0.99)
-    private static let latencyColor = Color(red: 0.45, green: 0.80, blue: 0.24)
-    private static let pillTint = Color(red: 0.45, green: 0.34, blue: 0.88)
+    private static let tokenColor = CBColor.info
+    private static let latencyColor = CBColor.positive
+    private static let pillTint = Color.purple
 
     private var recentAverageTokens: Int {
         guard !series.isEmpty else { return 0 }
@@ -163,37 +166,37 @@ struct TelemetryTrendChartView: View {
                     Spacer(minLength: 4)
 
                     Text(latest.tool_name)
-                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                        .foregroundColor(Color(red: 0.76, green: 0.68, blue: 1.0))
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Self.pillTint)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(
                             RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill(Self.pillTint.opacity(0.28))
+                                .fill(Self.pillTint.opacity(0.14))
                         )
                         .lineLimit(1)
 
                     Text(RecordsViewModel.statusLabel(latest.status))
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundColor(latest.status == "ok" ? .secondary : RecordsViewModel.statusColor(latest.status))
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(latest.status == "ok" ? .secondary : RecordsViewModel.statusColor(latest.status))
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
                         .background(
                             RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill(Color.primary.opacity(0.08))
+                                .fill(Color.primary.opacity(0.06))
                         )
                 }
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 9)
+        .padding(.horizontal, embedded ? 12 : 10)
+        .padding(.vertical, embedded ? 10 : 9)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.primary.opacity(0.035))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(Color.primary.opacity(0.14), lineWidth: 0.8)
-                )
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(CBColor.surfaceRecessed)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(embedded ? Color.clear : CBColor.hairline, lineWidth: 0.75)
         )
     }
 
@@ -349,12 +352,12 @@ struct MenuBarTokenStatsView: View {
                 Spacer(minLength: 4)
                 Text(L10n.text("telemetry.badge.estimated", fallback: "Est."))
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(Color(red: 0.76, green: 0.68, blue: 1.0))
+                    .foregroundStyle(Color.purple)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1.5)
                     .background(
                         RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(Self.badgeTint.opacity(0.28))
+                            .fill(Color.purple.opacity(0.16))
                     )
                 if let stats {
                     Text(L10n.format("telemetry.menu.calls_count", fallback: "%d calls", stats.total_count))
@@ -561,7 +564,8 @@ struct RecordsTelemetryDrawerView: View {
                     series: stats.recent_series,
                     chartHeight: 98,
                     showHeader: true,
-                    showLatestFooter: true
+                    showLatestFooter: true,
+                    embedded: true
                 )
                 .frame(maxWidth: .infinity)
 
@@ -600,51 +604,43 @@ struct RecordsTelemetryDrawerView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 9)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
                 .frame(width: 288, alignment: .topLeading)
                 .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.primary.opacity(0.03))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .stroke(Color.primary.opacity(0.10), lineWidth: 0.8)
-                        )
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(CBColor.surfaceRecessed)
                 )
             }
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.32))
+        .background(CBColor.surface.opacity(0.65))
     }
 
     private func compactKPI(title: String, value: String, sub: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
-                .font(.system(size: 10, weight: .medium))
+                .font(.system(size: 10.5, weight: .medium))
                 .foregroundColor(.secondary)
                 .lineLimit(1)
             Text(value)
-                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
                 .foregroundColor(.primary)
                 .monospacedDigit()
                 .lineLimit(1)
             Text(sub)
-                .font(.system(size: 9.5))
+                .font(.system(size: 10))
                 .foregroundColor(.secondary)
                 .monospacedDigit()
                 .lineLimit(1)
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 7)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.primary.opacity(0.035))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(Color.primary.opacity(0.08), lineWidth: 0.7)
-                )
+                .fill(CBColor.surfaceRecessed)
         )
     }
 

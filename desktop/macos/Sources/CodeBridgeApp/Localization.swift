@@ -21,25 +21,57 @@ enum L10n {
         return String(format: template, locale: locale(language: selected), arguments: arguments)
     }
 
+    private static let formatterLock = NSLock()
+    private static var dateFormatters: [String: DateFormatter] = [:]
+    private static var relativeFormatters: [String: RelativeDateTimeFormatter] = [:]
+
     static func date(_ raw: String, language: String? = nil) -> String {
         let selected = language ?? languageOverride
         guard let date = ApprovalDisplay.date(raw) else { return text("common.date.unavailable", fallback: "Date unavailable", language: selected) }
-        let formatter = DateFormatter()
-        formatter.locale = locale(language: selected)
-        formatter.timeZone = .autoupdatingCurrent
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        return formatter.string(from: date)
+        return self.date(date, language: selected)
     }
 
     static func date(_ date: Date, language: String? = nil) -> String {
         let selected = language ?? languageOverride
-        let formatter = DateFormatter()
-        formatter.locale = locale(language: selected)
-        formatter.timeZone = .autoupdatingCurrent
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
+        let loc = locale(language: selected)
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
+        let formatter: DateFormatter
+        if let cached = dateFormatters[loc.identifier] {
+            formatter = cached
+        } else {
+            let f = DateFormatter()
+            f.locale = loc
+            f.timeZone = .autoupdatingCurrent
+            f.dateStyle = .medium
+            f.timeStyle = .short
+            dateFormatters[loc.identifier] = f
+            formatter = f
+        }
         return formatter.string(from: date)
+    }
+
+    static func relativeTime(from raw: String, relativeTo now: Date = Date(), language: String? = nil) -> String {
+        guard let date = ApprovalDisplay.date(raw) else { return raw }
+        return relativeTime(from: date, relativeTo: now, language: language)
+    }
+
+    static func relativeTime(from date: Date, relativeTo now: Date = Date(), language: String? = nil) -> String {
+        let selected = language ?? languageOverride
+        let loc = locale(language: selected)
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
+        let formatter: RelativeDateTimeFormatter
+        if let cached = relativeFormatters[loc.identifier] {
+            formatter = cached
+        } else {
+            let f = RelativeDateTimeFormatter()
+            f.locale = loc
+            f.unitsStyle = .abbreviated
+            relativeFormatters[loc.identifier] = f
+            formatter = f
+        }
+        return formatter.localizedString(for: date, relativeTo: now)
     }
 
     static func locale(language: String? = nil) -> Locale {

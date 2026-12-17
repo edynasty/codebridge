@@ -26,6 +26,37 @@ struct DaemonOverviewSnapshot: Equatable {
     var launchAgentState: String?
     var daemonBinaryInstalled: Bool = false
     var updatedAt: Date?
+
+    func isEffectivelyEqual(to other: DaemonOverviewSnapshot) -> Bool {
+        connected == other.connected
+            && errorMessage == other.errorMessage
+            && storeWired == other.storeWired
+            && schemaVersion == other.schemaVersion
+            && runsActive == other.runsActive
+            && sessionsOpen == other.sessionsOpen
+            && approvalsPending == other.approvalsPending
+            && computerSessionsCount == other.computerSessionsCount
+            && browserSessionsCount == other.browserSessionsCount
+            && daemonTCCSafe == other.daemonTCCSafe
+            && hostReporting == other.hostReporting
+            && hostEnvironment == other.hostEnvironment
+            && tunnelState == other.tunnelState
+            && tunnelConfigured == other.tunnelConfigured
+            && tunnelRestarts == other.tunnelRestarts
+            && launchAgentPID == other.launchAgentPID
+            && launchAgentState == other.launchAgentState
+            && daemonBinaryInstalled == other.daemonBinaryInstalled
+    }
+}
+
+/// Sub-tab inside the Connections workspace pane.
+enum ConnectionsChannelTab: String, CaseIterable, Identifiable {
+    case embeddedHTTP
+    case remoteHub
+    case openaiTunnel
+    case localService
+
+    var id: String { rawValue }
 }
 
 /// Live macOS Privacy & Security (TCC) posture observed on this App process.
@@ -90,6 +121,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     // MARK: - Navigation & Shared Children
 
     @Published var selectedSection: DesktopSection = .overview
+    @Published var selectedConnectionsTab: ConnectionsChannelTab = .embeddedHTTP
     let recordsViewModel: RecordsViewModel
     let preferences: DesktopPreferences
     private weak var engine: ComputerEngine?
@@ -215,8 +247,16 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     private let installDaemonAction: DaemonInstallAction
     private let uninstallDaemonAction: DaemonUninstallAction
 
-    private let worker = DispatchQueue(label: "com.codebridge.app.desktop.workspace", qos: .userInitiated)
+    private let worker = DispatchQueue(label: "com.codebridge.app.desktop.workspace", qos: .userInitiated, attributes: .concurrent)
     private var cancellables: Set<AnyCancellable> = []
+
+    // Non-@Published in-flight guards prevent silent refreshes from toggling spinners or forcing redraws.
+    private var overviewInFlight = false
+    private var embeddedHubInFlight = false
+    private var hubLinkInFlight = false
+    private var tunnelInFlight = false
+    private var permissionsInFlight = false
+    private var projectsInFlight = false
 
     init(
         recordsViewModel: RecordsViewModel = RecordsViewModel(),
@@ -339,14 +379,19 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         self.installDaemonAction = installDaemonAction
         self.uninstallDaemonAction = uninstallDaemonAction
 
-        // Forward child ObservableObject updates so sidebar badges & MCP JSON update live.
-        recordsViewModel.dotViewModel.objectWillChange
+        // Forward only sidebar-relevant child state changes (avoid full-window redraw storms).
+        recordsViewModel.dotViewModel.$unreadByChannel
+            .map { $0.values.reduce(0, +) }
+            .removeDuplicates()
+            .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.objectWillChange.send()
             }
             .store(in: &cancellables)
         recordsViewModel.$stats
+            .removeDuplicates()
+            .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.objectWillChange.send()
@@ -509,6 +554,11 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         refresh(section: section)
     }
 
+    func openConnections(tab: ConnectionsChannelTab) {
+        selectedConnectionsTab = tab
+        selectSection(.connections)
+    }
+
     func windowDidAppear() {
         syncPaneVisibility()
         refresh(section: selectedSection)
@@ -542,7 +592,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     func refresh(section: DesktopSection) {
         switch section {
         case .overview:
-            refreshOverview()
+            refreshOverview(silent: overview.updatedAt != nil)
             refreshEmbeddedHub(silent: true)
             refreshHubLink(silent: true)
             refreshPermissions(silent: true)
@@ -561,25 +611,33 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         case .permissions:
             refreshPermissions(silent: false)
         case .connections:
-            refreshOverview()
-            refreshEmbeddedHub(silent: false)
-            refreshHubLink(silent: false)
-            refreshTunnel()
+            refreshOverview(silent: overview.updatedAt != nil)
+            refreshEmbeddedHub(silent: embeddedHubStatus != nil)
+            refreshHubLink(silent: hubLinkStatus != nil)
+            refreshTunnel(silent: tunnelStatus != nil)
         }
     }
 
     // MARK: - Overview & Daemon Service
 
-    func refreshOverview() {
-        guard !overviewLoading else { return }
-        overviewLoading = true
+    func refreshOverview(silent: Bool = false) {
+        guard !overviewInFlight else { return }
+        overviewInFlight = true
+        if !silent {
+            overviewLoading = true
+        }
         let loader = loadOverview
         worker.async { [weak self] in
             let snapshot = loader()
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.overview = snapshot
-                self.overviewLoading = false
+                self.overviewInFlight = false
+                if self.overviewLoading {
+                    self.overviewLoading = false
+                }
+                if !silent || !self.overview.isEffectivelyEqual(to: snapshot) {
+                    self.overview = snapshot
+                }
                 self.refreshComputerSessionsFromEngine()
             }
         }
@@ -674,11 +732,15 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     }
 
     func refreshPermissions(silent: Bool = false, reloadPrincipals: Bool = true) {
-        privacy = observePrivacyOverride?() ?? MacOSPrivacyPosture.observe()
+        let nextPrivacy = observePrivacyOverride?() ?? MacOSPrivacyPosture.observe()
+        if privacy != nextPrivacy {
+            privacy = nextPrivacy
+        }
         refreshComputerSessionsFromEngine()
-        guard !permissionsLoading else { return }
-        permissionsLoading = true
+        guard !permissionsInFlight else { return }
+        permissionsInFlight = true
         if !silent {
+            permissionsLoading = true
             permissionsBanner = nil
         }
         let pLoader = loadPrincipalsAction
@@ -710,25 +772,36 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             let computerResult = Result { try cLoader(callerClass, principalID) }
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.permissionsLoading = false
+                self.permissionsInFlight = false
+                if self.permissionsLoading {
+                    self.permissionsLoading = false
+                }
                 let switchedPrincipal = (targetPrincipal?.principal_id ?? "") != previousSelectedID || !reloadPrincipals
                 if !loadedPrincipals.isEmpty {
-                    self.principals = loadedPrincipals
-                    if let targetPrincipal {
+                    if self.principals != loadedPrincipals {
+                        self.principals = loadedPrincipals
+                    }
+                    if let targetPrincipal, self.selectedPrincipalID != targetPrincipal.principal_id {
                         self.selectedPrincipalID = targetPrincipal.principal_id
                     }
                 }
                 switch filesResult {
-                case .success(let f): self.filesStatus = f
-                case .failure: if switchedPrincipal { self.filesStatus = nil }
+                case .success(let f):
+                    if self.filesStatus != f { self.filesStatus = f }
+                case .failure:
+                    if switchedPrincipal && self.filesStatus != nil { self.filesStatus = nil }
                 }
                 switch shellResult {
-                case .success(let s): self.shellStatus = s
-                case .failure: if switchedPrincipal { self.shellStatus = nil }
+                case .success(let s):
+                    if self.shellStatus != s { self.shellStatus = s }
+                case .failure:
+                    if switchedPrincipal && self.shellStatus != nil { self.shellStatus = nil }
                 }
                 switch computerResult {
-                case .success(let c): self.computerStatus = c
-                case .failure: if switchedPrincipal { self.computerStatus = nil }
+                case .success(let c):
+                    if self.computerStatus != c { self.computerStatus = c }
+                case .failure:
+                    if switchedPrincipal && self.computerStatus != nil { self.computerStatus = nil }
                 }
                 if !silent,
                    case .failure(let err) = filesResult,
@@ -743,11 +816,17 @@ final class DesktopWorkspaceViewModel: ObservableObject {
 
     func refreshComputerSessionsFromEngine() {
         guard let engine else {
-            computerSessionSnapshots = []
+            if !computerSessionSnapshots.isEmpty {
+                computerSessionSnapshots = []
+            }
             return
         }
-        computerSessionSnapshots = engine.sessionIDs.compactMap { id in
+        let next = engine.sessionIDs.compactMap { id in
             engine.snapshot(for: id).map { (id: id, snapshot: $0) }
+        }
+        if next.count != computerSessionSnapshots.count
+            || zip(next, computerSessionSnapshots).contains(where: { $0.id != $1.id || $0.snapshot.state != $1.snapshot.state }) {
+            computerSessionSnapshots = next
         }
     }
 
@@ -938,27 +1017,45 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     // MARK: - Projects & Sessions
 
     func refreshProjects(silent: Bool = false, selectID: String? = nil) {
-        guard !projectsLoading else { return }
-        projectsLoading = true
-        if !silent { projectsError = nil }
+        guard !projectsInFlight else { return }
+        projectsInFlight = true
+        if !silent {
+            projectsLoading = true
+            projectsError = nil
+        }
         let loader = loadProjectsAction
         worker.async { [weak self] in
             let result = Result { try loader() }
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.projectsLoading = false
+                self.projectsInFlight = false
+                if self.projectsLoading {
+                    self.projectsLoading = false
+                }
                 switch result {
                 case .success(let list):
-                    self.projects = list
-                    self.projectsError = nil
-                    if let selectID, list.contains(where: { $0.project_id == selectID }) {
-                        self.selectedProjectID = selectID
-                    } else if let current = self.selectedProjectID, list.contains(where: { $0.project_id == current }) {
-                        // preserve current selection
-                    } else {
-                        self.selectedProjectID = list.first?.project_id
+                    let changed = self.projects != list
+                    if changed {
+                        self.projects = list
                     }
-                    self.loadSessionsForSelectedProject()
+                    if self.projectsError != nil {
+                        self.projectsError = nil
+                    }
+                    let nextSelectedID: String?
+                    if let selectID, list.contains(where: { $0.project_id == selectID }) {
+                        nextSelectedID = selectID
+                    } else if let current = self.selectedProjectID, list.contains(where: { $0.project_id == current }) {
+                        nextSelectedID = current
+                    } else {
+                        nextSelectedID = list.first?.project_id
+                    }
+                    let selectionChanged = self.selectedProjectID != nextSelectedID
+                    if selectionChanged {
+                        self.selectedProjectID = nextSelectedID
+                    }
+                    if !silent || changed || selectionChanged {
+                        self.loadSessionsForSelectedProject()
+                    }
                 case .failure(let error):
                     if !silent {
                         self.projectsError = String(describing: error)
@@ -983,7 +1080,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             let result = Result { try loader(projectID) }
             DispatchQueue.main.async {
                 guard let self, self.selectedProject?.project_id == projectID else { return }
-                if case .success(let list) = result {
+                if case .success(let list) = result, self.projectSessions != list {
                     self.projectSessions = list
                 }
             }
@@ -1110,25 +1207,44 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     // MARK: - Embedded HTTP MCP Hub & Universal Remote MCP Hub
 
     func refreshEmbeddedHub(silent: Bool = false) {
-        guard !embeddedHubLoading else { return }
-        embeddedHubLoading = true
+        guard !embeddedHubInFlight else { return }
+        embeddedHubInFlight = true
+        if !silent {
+            embeddedHubLoading = true
+        }
         let loader = loadEmbeddedHubStatus
         worker.async { [weak self] in
             let outcome = loader()
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.embeddedHubLoading = false
+                self.embeddedHubInFlight = false
+                if self.embeddedHubLoading {
+                    self.embeddedHubLoading = false
+                }
                 if let status = outcome.status {
-                    self.embeddedHubStatus = status
-                    self.embeddedHubError = nil
+                    if self.embeddedHubStatus != status {
+                        self.embeddedHubStatus = status
+                    }
+                    if self.embeddedHubError != nil {
+                        self.embeddedHubError = nil
+                    }
                     if !self.embeddedFormDirty {
-                        self.embeddedEnabledInput = status.enabled
-                        if let listen = status.listen_addr, !listen.isEmpty {
+                        if self.embeddedEnabledInput != status.enabled {
+                            self.embeddedEnabledInput = status.enabled
+                        }
+                        if let listen = status.listen_addr, !listen.isEmpty, self.embeddedListenInput != listen {
                             self.embeddedListenInput = listen
                         }
-                        self.embeddedPublicURLInput = status.public_url ?? ""
-                        self.embeddedAcceptPeersInput = status.accept_peers
-                        self.embeddedAllowComputerInput = status.allow_computer
+                        let nextPub = status.public_url ?? ""
+                        if self.embeddedPublicURLInput != nextPub {
+                            self.embeddedPublicURLInput = nextPub
+                        }
+                        if self.embeddedAcceptPeersInput != status.accept_peers {
+                            self.embeddedAcceptPeersInput = status.accept_peers
+                        }
+                        if self.embeddedAllowComputerInput != status.allow_computer {
+                            self.embeddedAllowComputerInput = status.allow_computer
+                        }
                     }
                 } else if !silent {
                     self.embeddedHubError = outcome.error
@@ -1219,21 +1335,39 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     }
 
     func refreshHubLink(silent: Bool = false) {
-        guard !hubLinkLoading else { return }
-        hubLinkLoading = true
+        guard !hubLinkInFlight else { return }
+        hubLinkInFlight = true
+        if !silent {
+            hubLinkLoading = true
+        }
         let loader = loadHubStatus
         worker.async { [weak self] in
             let outcome = loader()
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.hubLinkLoading = false
+                self.hubLinkInFlight = false
+                if self.hubLinkLoading {
+                    self.hubLinkLoading = false
+                }
                 if let status = outcome.status {
-                    self.hubLinkStatus = status
-                    self.hubLinkError = nil
+                    if self.hubLinkStatus != status {
+                        self.hubLinkStatus = status
+                    }
+                    if self.hubLinkError != nil {
+                        self.hubLinkError = nil
+                    }
                     if !self.hubFormDirty {
-                        self.hubURLInput = status.hub_url ?? ""
-                        self.hubHostNameInput = status.host_name ?? ""
-                        self.hubAllowComputerInput = status.allow_computer
+                        let nextURL = status.hub_url ?? ""
+                        if self.hubURLInput != nextURL {
+                            self.hubURLInput = nextURL
+                        }
+                        let nextHost = status.host_name ?? ""
+                        if self.hubHostNameInput != nextHost {
+                            self.hubHostNameInput = nextHost
+                        }
+                        if self.hubAllowComputerInput != status.allow_computer {
+                            self.hubAllowComputerInput = status.allow_computer
+                        }
                     }
                 } else if !silent {
                     self.hubLinkError = outcome.error
@@ -1323,22 +1457,35 @@ final class DesktopWorkspaceViewModel: ObservableObject {
 
     // MARK: - Tunnel & Connections
 
-    func refreshTunnel() {
-        guard !tunnelLoading else { return }
-        tunnelLoading = true
+    func refreshTunnel(silent: Bool = false) {
+        guard !tunnelInFlight else { return }
+        tunnelInFlight = true
+        if !silent {
+            tunnelLoading = true
+        }
         let loader = loadTunnelStatus
         worker.async { [weak self] in
             let outcome = loader()
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.tunnelLoading = false
+                self.tunnelInFlight = false
+                if self.tunnelLoading {
+                    self.tunnelLoading = false
+                }
                 if let status = outcome.status {
-                    self.tunnelStatus = status
-                    self.tunnelError = nil
-                    if !self.tunnelIDDirty {
-                        self.tunnelIDInput = status.tunnel_id ?? ""
+                    if self.tunnelStatus != status {
+                        self.tunnelStatus = status
                     }
-                } else {
+                    if self.tunnelError != nil {
+                        self.tunnelError = nil
+                    }
+                    if !self.tunnelIDDirty {
+                        let nextID = status.tunnel_id ?? ""
+                        if self.tunnelIDInput != nextID {
+                            self.tunnelIDInput = nextID
+                        }
+                    }
+                } else if !silent {
                     self.tunnelError = outcome.error
                 }
             }
@@ -1411,14 +1558,47 @@ final class DesktopWorkspaceViewModel: ObservableObject {
 
     // MARK: - Default Live Loaders & Helpers
 
+    private nonisolated static let launchctlCacheLock = NSLock()
+    private nonisolated(unsafe) static var cachedLaunchctlTime: Date?
+    private nonisolated(unsafe) static var cachedLaunchctlPID: Int?
+    private nonisolated(unsafe) static var cachedLaunchctlState: String?
+
+    nonisolated static func invalidateLaunchctlCache() {
+        launchctlCacheLock.lock()
+        cachedLaunchctlTime = nil
+        cachedLaunchctlPID = nil
+        cachedLaunchctlState = nil
+        launchctlCacheLock.unlock()
+    }
+
+    private nonisolated static func cachedInspectLaunchAgent() -> (pid: Int?, state: String?) {
+        launchctlCacheLock.lock()
+        if let ts = cachedLaunchctlTime, Date().timeIntervalSince(ts) < 10.0 {
+            let pid = cachedLaunchctlPID
+            let state = cachedLaunchctlState
+            launchctlCacheLock.unlock()
+            return (pid, state)
+        }
+        launchctlCacheLock.unlock()
+
+        let job = try? DaemonLaunchctl.inspect(label: HostIPCPaths.daemonLaunchAgentLabel)
+        let pid = job?.pid.map { Int($0) }
+        let state = job?.state
+        launchctlCacheLock.lock()
+        cachedLaunchctlTime = Date()
+        cachedLaunchctlPID = pid
+        cachedLaunchctlState = state
+        launchctlCacheLock.unlock()
+        return (pid, state)
+    }
+
     nonisolated static func defaultLoadOverview() -> DaemonOverviewSnapshot {
         var snapshot = DaemonOverviewSnapshot()
         snapshot.updatedAt = Date()
         snapshot.daemonBinaryInstalled = FileManager.default.isExecutableFile(atPath: DaemonInstaller.shared.daemonURL.path)
-        if let job = try? DaemonLaunchctl.inspect(label: HostIPCPaths.daemonLaunchAgentLabel) {
-            snapshot.launchAgentPID = job.pid.map { Int($0) }
-            snapshot.launchAgentState = job.state
-        }
+        let launchInfo = cachedInspectLaunchAgent()
+        snapshot.launchAgentPID = launchInfo.pid
+        snapshot.launchAgentState = launchInfo.state
         let client = HostIPCClient(configuration: .init(
             socketPath: HostIPCPaths.socketPath,
             role: HostIPCRole.app,
@@ -1458,6 +1638,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
 
     nonisolated static func defaultInstallDaemon() throws -> String {
         let installed = try DaemonInstaller.shared.install()
+        invalidateLaunchctlCache()
         let snapshot = try DaemonLaunchctl.inspect(label: HostIPCPaths.daemonLaunchAgentLabel)
         let pidText = snapshot.pid.map { "PID \($0)" } ?? "starting"
         return L10n.format(
@@ -1470,6 +1651,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
 
     nonisolated static func defaultUninstallDaemon() throws -> String {
         try DaemonInstaller.shared.uninstall()
+        invalidateLaunchctlCache()
         return L10n.text("desktop.service.uninstalled_summary", fallback: "Background service removed (runtime data preserved).")
     }
 

@@ -662,4 +662,43 @@ final class RecordsViewModelTests: XCTestCase {
         XCTAssertNotNil(vm.detailsByID["call-4"])
         XCTAssertNotNil(vm.detailsByID["call-5"])
     }
+
+    func testCachedVisibleTurnsStatsAndDateCachingStayConsistent() {
+        let c1 = Self.makeSummary(id: 1, callID: "call-1", toolName: "read", status: "ok", durationMS: 20)
+        let c2 = Self.makeSummary(id: 2, callID: "call-2", toolName: "bash", status: "error", durationMS: 80)
+        let loaded = expectation(description: "loaded")
+        let vm = RecordsViewModel(
+            fetchToolCalls: { _, _ in
+                defer { loaded.fulfill() }
+                return RuntimeToolCallsPage(server_time: "2026-12-17T06:00:15Z", calls: [c2, c1])
+            },
+            fetchToolCallDetail: { callID in
+                let match = callID == "call-1" ? c1 : c2
+                return RuntimeToolCallDetailResponse(server_time: "2026-12-17T06:00:15Z", call: Self.makeDetail(from: match))
+            },
+            worker: DispatchQueue(label: "test.records.vm.cached")
+        )
+
+        vm.refreshToolCalls(preserveSelection: false)
+        wait(for: [loaded], timeout: 3.0)
+        let drain = expectation(description: "drain")
+        DispatchQueue.main.async { drain.fulfill() }
+        wait(for: [drain], timeout: 2.0)
+
+        XCTAssertEqual(vm.cachedVisibleStats.total, 2)
+        XCTAssertEqual(vm.cachedVisibleStats.okCount, 1)
+        XCTAssertEqual(vm.cachedVisibleStats.issueCount, 1)
+        XCTAssertEqual(vm.cachedVisibleStats.avgDurationMS, 50)
+        XCTAssertEqual(vm.cachedVisibleTurns.first?.calls.map { $0.call_id }, ["call-1", "call-2"])
+
+        vm.chronologicalOrder = false
+        XCTAssertEqual(vm.cachedVisibleTurns.first?.calls.map { $0.call_id }, ["call-2", "call-1"])
+
+        // Verify cached date parsing and relative time formatting return stable values.
+        let d1 = ApprovalDisplay.date("2026-12-17T06:00:00Z")
+        let d2 = ApprovalDisplay.date("2026-12-17T06:00:00Z")
+        XCTAssertNotNil(d1)
+        XCTAssertEqual(d1, d2)
+        XCTAssertFalse(L10n.relativeTime(from: "2026-12-17T06:00:00Z").isEmpty)
+    }
 }

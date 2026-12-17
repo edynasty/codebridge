@@ -732,3 +732,32 @@
 "desktop.hub.state.connecting" = "Connecting…";
 "desktop.hub.state.not_configured" = "Not Configured";
 "desktop.hub.state.error" = "Error";
+"desktop.hub.state.stopped" = "Stopped";
+
+/* Redesigned Overview, Connections & Permissions */
+"desktop.overview.apps_connected_short" = "%d app(s) live";
+"desktop.overview.http_mcp_live" = "HTTP MCP Ready";
+"desktop.overview.manage_channels" = "Channels";
+"desktop.overview.active_channels" = "%d active channel(s)";
+"desktop.overview.channel_http" = "Built-in HTTP MCP";
+"desktop.overview.channel_http_hint" = "For Muse, Gemini, Cursor & Claude";
+"desktop.overview.channel_hub" = "Multi-PC Remote Hub";
+"desktop.overview.channel_hub_hint" = "Manage multiple Macs & servers";
+"desktop.overview.pair_hub_hint" = "Pair remote Hub";
+"desktop.overview.channel_tunnel_hint" = "Direct ChatGPT cloud bridge";
+
+"desktop.connections.subtitle" = "Configure how Muse, Gemini, ChatGPT, Claude, Cursor, or peer machines connect to this Mac.";
+"desktop.connections.tab.http" = "HTTP MCP";
+"desktop.connections.tab.hub" = "Remote Hub";
+"desktop.connections.tab.tunnel" = "OpenAI Tunnel";
+"desktop.connections.tab.local" = "Stdio & Service";
+"desktop.connections.config_title" = "Server Configuration";
+"desktop.connections.client_setup_title" = "Bearer Token & Client Config";
+"desktop.connections.embedded_stopped_hint" = "Disabled by default so no local HTTP listener is exposed until you enable it below.";
+"desktop.connections.hub_empty_hint" = "Not paired with a remote Hub yet. Enter a Hub URL and one-time enrollment code below to link this Mac.";
+"desktop.connections.hub_pair_title" = "Pair with Remote Hub";
+"desktop.connections.tunnel_credentials_title" = "Tunnel Credentials";
+
+"desktop.permissions.subtitle" = "Explicit, revocable authorization per AI endpoint. macOS privacy permissions stay strictly isolated inside CodeBridge.app.";
+"desktop.permissions.tcc_section" = "macOS Privacy & Security (TCC)";
+"desktop.permissions.tcc_hint" = "Belongs to CodeBridge.app only — never codebridged";

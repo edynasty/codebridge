@@ -55,6 +55,14 @@ struct AgentTurnGroup: Identifiable, Equatable {
     }
 }
 
+struct VisibleTranscriptStats: Equatable {
+    var total: Int = 0
+    var okCount: Int = 0
+    var issueCount: Int = 0
+    var avgDurationMS: Int = 0
+    var totalTokens: Int = 0
+}
+
 enum ToolCategory: String, Sendable {
     case read
     case search
@@ -178,8 +186,20 @@ final class RecordsViewModel: ObservableObject {
     typealias FetchRunInspect = (_ runID: String, _ afterSeq: Int) throws -> RuntimeInspectPage
 
     @Published var activeTab: RecordsTab = .toolCalls
-    @Published var sidebarSelection: RecordsSidebarSelection = .allCalls
-    @Published var chronologicalOrder: Bool = true
+    @Published var sidebarSelection: RecordsSidebarSelection = .allCalls {
+        didSet {
+            if oldValue != sidebarSelection {
+                recomputeVisibleTranscript()
+            }
+        }
+    }
+    @Published var chronologicalOrder: Bool = true {
+        didSet {
+            if oldValue != chronologicalOrder {
+                recomputeVisibleTranscript()
+            }
+        }
+    }
     @Published var showTelemetryPanel: Bool = false
 
     // MARK: - Tool Calls State
@@ -192,10 +212,13 @@ final class RecordsViewModel: ObservableObject {
 
     @Published private(set) var calls: [RuntimeToolCallSummary] = []
     @Published private(set) var sessions: [AgentSessionGroup] = []
+    @Published private(set) var cachedVisibleTurns: [AgentTurnGroup] = []
+    @Published private(set) var cachedVisibleStats = VisibleTranscriptStats()
+    private(set) var cachedVisibleTranscriptCalls: [RuntimeToolCallSummary] = []
     @Published private(set) var stats = RuntimeToolCallStats()
     @Published private(set) var callsLoading = false
     @Published private(set) var callsError: String?
-    @Published private(set) var callsServerTime: String?
+    private(set) var callsServerTime: String?
     @Published private(set) var callsHasMore = false
     @Published private(set) var callsNextCursor: Int = 0
 
@@ -216,7 +239,7 @@ final class RecordsViewModel: ObservableObject {
     @Published private(set) var runs: [RuntimeRun] = []
     @Published private(set) var runsLoading = false
     @Published private(set) var runsError: String?
-    @Published private(set) var runsServerTime: String?
+    private(set) var runsServerTime: String?
     @Published private(set) var runsHasMore = false
     @Published private(set) var runsNextCursor: String?
 
@@ -314,6 +337,15 @@ final class RecordsViewModel: ObservableObject {
 
     /// Calls visible in the active transcript pane (either all loaded calls or the selected session).
     var visibleTranscriptCalls: [RuntimeToolCallSummary] {
+        cachedVisibleTranscriptCalls
+    }
+
+    /// Turn-grouped stream for the active transcript pane (precomputed off the hot render path).
+    var visibleTurns: [AgentTurnGroup] {
+        cachedVisibleTurns
+    }
+
+    private func recomputeVisibleTranscript() {
         let base: [RuntimeToolCallSummary]
         if let session = activeSession {
             base = session.calls
@@ -323,12 +355,36 @@ final class RecordsViewModel: ObservableObject {
                 return lhs.at < rhs.at
             }
         }
-        return chronologicalOrder ? base : Array(base.reversed())
-    }
-
-    /// Turn-grouped stream for the active transcript pane.
-    var visibleTurns: [AgentTurnGroup] {
-        Self.groupIntoTurns(visibleTranscriptCalls, chronological: chronologicalOrder)
+        let ordered = chronologicalOrder ? base : Array(base.reversed())
+        let turns = Self.groupIntoTurns(ordered, chronological: chronologicalOrder)
+        let total = ordered.count
+        var okCount = 0
+        var issueCount = 0
+        var durationSum = 0
+        var tokenSum = 0
+        for call in ordered {
+            if call.status == "ok" {
+                okCount += 1
+            } else {
+                issueCount += 1
+            }
+            durationSum += call.duration_ms
+            tokenSum += call.est_total_tokens
+        }
+        let nextStats = VisibleTranscriptStats(
+            total: total,
+            okCount: okCount,
+            issueCount: issueCount,
+            avgDurationMS: total > 0 ? durationSum / total : 0,
+            totalTokens: tokenSum
+        )
+        cachedVisibleTranscriptCalls = ordered
+        if cachedVisibleTurns != turns {
+            cachedVisibleTurns = turns
+        }
+        if cachedVisibleStats != nextStats {
+            cachedVisibleStats = nextStats
+        }
     }
 
     func selectSidebar(_ selection: RecordsSidebarSelection) {
@@ -610,11 +666,13 @@ final class RecordsViewModel: ObservableObject {
                         return
                     }
                     if !append {
-                        self.stats = page.stats
+                        if self.stats != page.stats {
+                            self.stats = page.stats
+                        }
                         self.lastLoadedFilter = baseFilter
                         self.lastObservedLatestID = max(page.latest_id, page.calls.first?.id ?? 0)
                     } else {
-                        if page.stats.total_count > 0 {
+                        if page.stats.total_count > 0, self.stats != page.stats {
                             self.stats = page.stats
                         }
                         if page.latest_id > self.lastObservedLatestID {
@@ -624,7 +682,9 @@ final class RecordsViewModel: ObservableObject {
                     self.callsServerTime = page.server_time
                     self.callsHasMore = page.has_more
                     self.callsNextCursor = page.next_cursor
-                    self.callsError = nil
+                    if self.callsError != nil {
+                        self.callsError = nil
+                    }
                     if append {
                         var seen = Set(self.calls.map(\.call_id))
                         let extra = page.calls.filter { seen.insert($0.call_id).inserted }
@@ -638,6 +698,8 @@ final class RecordsViewModel: ObservableObject {
                     if case .session(let sid) = self.sidebarSelection,
                        !self.sessions.contains(where: { $0.id == sid }) {
                         self.sidebarSelection = .allCalls
+                    } else {
+                        self.recomputeVisibleTranscript()
                     }
 
                     // Keep single-selection compatibility and auto-expand the first error or latest step on fresh load.
@@ -1047,31 +1109,48 @@ final class RecordsViewModel: ObservableObject {
 
     // MARK: - Formatting Helpers
 
-    static func shortTime(_ raw: String) -> String {
-        guard let date = ApprovalDisplay.date(raw) else { return "" }
+    private static let timeFormatterLock = NSLock()
+    private static let hmsFormatter: DateFormatter = {
         let f = DateFormatter()
         f.timeZone = .autoupdatingCurrent
         f.dateFormat = "HH:mm:ss"
-        return f.string(from: date)
+        return f
+    }()
+    private static let mdhmFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.timeZone = .autoupdatingCurrent
+        f.dateFormat = "MM-dd HH:mm"
+        return f
+    }()
+    private static let hmFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.timeZone = .autoupdatingCurrent
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+
+    static func shortTime(_ raw: String) -> String {
+        guard let date = ApprovalDisplay.date(raw) else { return "" }
+        timeFormatterLock.lock()
+        defer { timeFormatterLock.unlock() }
+        return hmsFormatter.string(from: date)
     }
 
     static func compactDateTime(_ raw: String) -> String {
         guard let date = ApprovalDisplay.date(raw) else { return L10n.date(raw) }
-        let f = DateFormatter()
-        f.timeZone = .autoupdatingCurrent
-        f.dateFormat = "MM-dd HH:mm"
-        return f.string(from: date)
+        timeFormatterLock.lock()
+        defer { timeFormatterLock.unlock() }
+        return mdhmFormatter.string(from: date)
     }
 
     static func shortTimeRange(start: String, end: String) -> String {
         guard let d1 = ApprovalDisplay.date(start) else { return L10n.date(start) }
-        let hm = DateFormatter()
-        hm.timeZone = .autoupdatingCurrent
-        hm.dateFormat = "HH:mm"
-        let s1 = hm.string(from: d1)
-        if let d2 = ApprovalDisplay.date(end) {
-            let s2 = hm.string(from: d2)
-            if s1 != s2 { return "\(s1) – \(s2)" }
+        timeFormatterLock.lock()
+        let s1 = hmFormatter.string(from: d1)
+        let s2 = ApprovalDisplay.date(end).map { hmFormatter.string(from: $0) }
+        timeFormatterLock.unlock()
+        if let s2, s1 != s2 {
+            return "\(s1) – \(s2)"
         }
         return s1
     }

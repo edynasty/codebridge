@@ -48,6 +48,26 @@ public enum ApprovalManagementError: Error, CustomStringConvertible {
 }
 
 public enum ApprovalDisplay {
+    private static let formatterLock = NSLock()
+    private static let isoFractional: ISO8601DateFormatter = {
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return parser
+    }()
+    private static let isoStandard: ISO8601DateFormatter = {
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime]
+        return parser
+    }()
+    private static let localDeadlineFormatter: DateFormatter = {
+        let local = DateFormatter()
+        local.dateStyle = .medium
+        local.timeStyle = .long
+        local.timeZone = .autoupdatingCurrent
+        return local
+    }()
+    private static var parsedDateCache: [String: Date] = [:]
+
     /// Remote text remains data, including newlines and invisible controls.
     public static func literal(_ text: String) -> String {
         text.unicodeScalars.map { scalar in
@@ -59,19 +79,28 @@ public enum ApprovalDisplay {
     }
 
     public static func date(_ text: String) -> Date? {
-        let parser = ISO8601DateFormatter()
-        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let result = parser.date(from: text) { return result }
-        parser.formatOptions = [.withInternetDateTime]
-        return parser.date(from: text)
+        guard !text.isEmpty else { return nil }
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
+        if let cached = parsedDateCache[text] {
+            return cached
+        }
+        let parsed = isoFractional.date(from: text) ?? isoStandard.date(from: text)
+        if let parsed {
+            if parsedDateCache.count >= 1024 {
+                parsedDateCache.removeAll(keepingCapacity: true)
+            }
+            parsedDateCache[text] = parsed
+        }
+        return parsed
     }
 
     public static func deadline(_ text: String, now: Date) -> String {
         guard let date = date(text) else { return "Invalid deadline: \(literal(text))" }
-        let local = DateFormatter()
-        local.dateStyle = .medium
-        local.timeStyle = .long
-        return "\(literal(text)) (UTC)\nLocal: \(local.string(from: date)) · \(max(0, Int(date.timeIntervalSince(now)))) seconds remaining"
+        formatterLock.lock()
+        let formatted = localDeadlineFormatter.string(from: date)
+        formatterLock.unlock()
+        return "\(literal(text)) (UTC)\nLocal: \(formatted) · \(max(0, Int(date.timeIntervalSince(now)))) seconds remaining"
     }
 }
 

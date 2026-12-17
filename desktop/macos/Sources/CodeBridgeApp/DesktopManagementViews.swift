@@ -10,7 +10,7 @@ struct DesktopProjectsPane: View {
     var body: some View {
         HSplitView {
             projectListColumn
-                .frame(minWidth: 260, idealWidth: 300, maxWidth: 380)
+                .frame(minWidth: 256, idealWidth: 296, maxWidth: 360)
             projectDetailColumn
                 .frame(minWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -18,9 +18,17 @@ struct DesktopProjectsPane: View {
 
     private var projectListColumn: some View {
         VStack(spacing: 0) {
-            HStack {
+            HStack(spacing: 8) {
                 Text(L10n.text("projects.window.title", fallback: "My Projects"))
                     .font(.system(size: 13, weight: .semibold))
+                if !viewModel.projects.isEmpty {
+                    Text("\(viewModel.projects.count)")
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(Color.primary.opacity(0.07)))
+                }
                 Spacer()
                 Button {
                     viewModel.promptAndAddProject()
@@ -33,21 +41,19 @@ struct DesktopProjectsPane: View {
                 .help(L10n.text("projects.add", fallback: "Add Project…"))
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.vertical, 11)
 
-            Divider()
+            Divider().opacity(0.6)
 
             if viewModel.projects.isEmpty {
-                VStack(spacing: 10) {
+                VStack(spacing: 12) {
                     Spacer()
-                    Image(systemName: "folder.badge.plus")
-                        .font(.system(size: 28))
-                        .foregroundStyle(.secondary)
+                    CBIconBadge(systemName: "folder.badge.plus", tint: CBColor.info, size: 42, symbolSize: 19)
                     Text(L10n.text("projects.empty", fallback: "No projects registered. Add a folder to begin."))
                         .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
-                        .padding(.horizontal, 20)
+                        .padding(.horizontal, 24)
                     Button(L10n.text("projects.add", fallback: "Add Project…")) {
                         viewModel.promptAndAddProject()
                     }
@@ -57,33 +63,18 @@ struct DesktopProjectsPane: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List(viewModel.projects, id: \.project_id, selection: Binding(
-                    get: { viewModel.selectedProjectID },
-                    set: { id in
-                        if let id { viewModel.selectProject(id) }
-                    }
-                )) { project in
-                    HStack(spacing: 10) {
-                        Image(systemName: project.roots.allSatisfy(\.available) ? "folder.fill" : "folder.badge.questionmark")
-                            .foregroundStyle(project.roots.allSatisfy(\.available) ? Color.accentColor : Color.orange)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(project.name)
-                                .font(.system(size: 13, weight: .medium))
-                                .lineLimit(1)
-                            if let root = project.roots.first?.path {
-                                Text(abbreviateHomePath(root))
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                            }
+                ScrollView {
+                    LazyVStack(spacing: 4) {
+                        ForEach(viewModel.projects, id: \.project_id) { project in
+                            ProjectSidebarRow(
+                                project: project,
+                                isSelected: viewModel.selectedProject?.project_id == project.project_id,
+                                onSelect: { viewModel.selectProject(project.project_id) }
+                            )
                         }
-                        Spacer(minLength: 4)
                     }
-                    .padding(.vertical, 3)
-                    .tag(project.project_id)
+                    .padding(10)
                 }
-                .listStyle(.inset)
             }
         }
         .background(Color(nsColor: .underPageBackgroundColor).opacity(0.45))
@@ -100,14 +91,17 @@ struct DesktopProjectsPane: View {
                 }
 
                 if let project = viewModel.selectedProject {
-                    HStack(alignment: .center, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .center, spacing: 14) {
+                        CBIconBadge(
+                            systemName: project.roots.allSatisfy(\.available) ? "folder.fill" : "folder.badge.questionmark",
+                            tint: project.roots.allSatisfy(\.available) ? CBColor.info : CBColor.warning,
+                            size: 38,
+                            symbolSize: 17
+                        )
+                        VStack(alignment: .leading, spacing: 4) {
                             Text(project.name)
                                 .font(.system(size: 20, weight: .semibold))
-                            Text(project.project_id)
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
+                            CBCopyableChip(value: project.project_id)
                         }
                         Spacer(minLength: 8)
                         Button(L10n.text("projects.rename", fallback: "Rename…")) {
@@ -123,13 +117,18 @@ struct DesktopProjectsPane: View {
                         .controlSize(.small)
                     }
 
-                    DesktopSurfaceGroup(title: L10n.text("desktop.projects.roots_title", fallback: "Registered Folders")) {
+                    CBCard(
+                        title: L10n.text("desktop.projects.roots_title", fallback: "Registered Folders"),
+                        icon: "folder",
+                        iconTint: CBColor.info
+                    ) {
                         VStack(spacing: 0) {
                             ForEach(Array(project.roots.enumerated()), id: \.offset) { index, root in
-                                if index > 0 { Divider() }
+                                if index > 0 { Divider().opacity(0.55) }
                                 HStack(spacing: 10) {
                                     Image(systemName: root.available ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                                        .foregroundStyle(root.available ? Color(red: 0.16, green: 0.72, blue: 0.44) : Color.orange)
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(root.available ? CBColor.positive : CBColor.warning)
                                     Text(root.path)
                                         .font(.system(size: 12, design: .monospaced))
                                         .textSelection(.enabled)
@@ -139,53 +138,55 @@ struct DesktopProjectsPane: View {
                                     Button {
                                         viewModel.revealInFinder(root.path)
                                     } label: {
-                                        Label(L10n.text("desktop.projects.reveal", fallback: "Reveal"), systemImage: "folder")
+                                        Label(L10n.text("desktop.projects.reveal", fallback: "Reveal"), systemImage: "arrow.up.forward.square")
                                             .font(.system(size: 11.5))
                                     }
                                     .buttonStyle(.bordered)
                                     .controlSize(.small)
                                 }
-                                .padding(.vertical, 6)
+                                .padding(.vertical, 7)
                             }
                         }
                     }
 
-                    DesktopSurfaceGroup(
+                    CBCard(
                         title: L10n.text("sessions.heading", fallback: "Sessions"),
-                        trailing: {
-                            Button {
-                                viewModel.promptAndOpenSession(for: project)
-                            } label: {
-                                Label(L10n.text("sessions.new", fallback: "New Session…"), systemImage: "plus")
-                                    .font(.system(size: 12))
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        }
+                        icon: "rectangle.stack",
+                        iconTint: CBColor.purple
                     ) {
+                        Button {
+                            viewModel.promptAndOpenSession(for: project)
+                        } label: {
+                            Label(L10n.text("sessions.new", fallback: "New Session…"), systemImage: "plus")
+                                .font(.system(size: 11.5))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    } content: {
                         if viewModel.projectSessions.isEmpty {
                             Text(L10n.text("desktop.projects.no_sessions", fallback: "No sessions recorded for this project yet."))
                                 .font(.system(size: 12.5))
                                 .foregroundStyle(.secondary)
-                                .padding(.vertical, 8)
+                                .padding(.vertical, 6)
                         } else {
                             VStack(spacing: 0) {
                                 ForEach(Array(viewModel.projectSessions.enumerated()), id: \.element.session_id) { idx, session in
-                                    if idx > 0 { Divider() }
+                                    if idx > 0 { Divider().opacity(0.55) }
                                     HStack(spacing: 10) {
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(session.title.isEmpty ? L10n.text("sessions.untitled", fallback: "Untitled Session") : session.title)
-                                                .font(.system(size: 13, weight: .medium))
+                                                .font(.system(size: 12.5, weight: .medium))
                                             Text("\(session.caller_class == "remote_ai" ? "ChatGPT" : L10n.text("sessions.owner.local", fallback: "This Mac")) · \(session.session_id)")
                                                 .font(.system(size: 11, design: .monospaced))
                                                 .foregroundStyle(.secondary)
                                         }
                                         Spacer()
-                                        StatusPill(
-                                            title: session.status == "open"
+                                        CBStatusBadge(
+                                            text: session.status == "open"
                                                 ? L10n.text("common.active", fallback: "Active")
                                                 : L10n.text("common.archived", fallback: "Archived"),
-                                            tint: session.status == "open" ? Color(red: 0.16, green: 0.72, blue: 0.44) : .secondary
+                                            tint: session.status == "open" ? CBColor.positive : CBColor.neutral,
+                                            compact: true
                                         )
                                         if session.status == "open" {
                                             Button(L10n.text("sessions.archive", fallback: "Archive Session…")) {
@@ -195,121 +196,315 @@ struct DesktopProjectsPane: View {
                                             .controlSize(.small)
                                         }
                                     }
-                                    .padding(.vertical, 7)
+                                    .padding(.vertical, 8)
                                 }
                             }
                         }
                     }
                 } else {
-                    VStack(spacing: 10) {
+                    VStack(spacing: 12) {
+                        CBIconBadge(systemName: "folder", tint: CBColor.neutral, size: 40, symbolSize: 18)
                         Text(L10n.text("desktop.projects.select_prompt", fallback: "Select a registered project or add a local folder."))
                             .font(.system(size: 13))
                             .foregroundStyle(.secondary)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 240)
+                    .frame(maxWidth: .infinity, minHeight: 280)
                 }
             }
-            .padding(24)
-            .frame(maxWidth: 820, alignment: .leading)
+            .padding(.horizontal, 28)
+            .padding(.vertical, 24)
+            .frame(maxWidth: 880, alignment: .leading)
         }
     }
 }
 
-// MARK: - Permissions Workspace Pane (Apple System Settings Style)
+private struct ProjectSidebarRow: View {
+    let project: ProjectRecord
+    let isSelected: Bool
+    let onSelect: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        let allAvailable = project.roots.allSatisfy(\.available)
+        Button(action: onSelect) {
+            HStack(spacing: 10) {
+                CBIconBadge(
+                    systemName: allAvailable ? "folder.fill" : "folder.badge.questionmark",
+                    tint: allAvailable ? CBColor.info : CBColor.warning,
+                    size: 26,
+                    symbolSize: 12,
+                    style: isSelected ? .solid : .tinted
+                )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(project.name)
+                        .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if let root = project.roots.first?.path {
+                        Text(abbreviateHomePath(root))
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+                Spacer(minLength: 4)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isSelected ? CBColor.selectedFill : (isHovered ? CBColor.hoverFill : Color.clear))
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.1)) {
+                isHovered = hovering
+            }
+        }
+    }
+}
+
+// MARK: - Permissions Workspace Pane (Fast Native Card Layout)
 
 struct DesktopPermissionsPane: View {
     @ObservedObject var viewModel: DesktopWorkspaceViewModel
 
     var body: some View {
-        Form {
-            if let banner = viewModel.permissionsBanner {
-                Section {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                CBPaneHeader(
+                    title: L10n.text("desktop.nav.permissions", fallback: "Permissions"),
+                    subtitle: L10n.text(
+                        "desktop.permissions.subtitle",
+                        fallback: "Explicit, revocable authorization per AI endpoint. macOS privacy permissions stay strictly isolated inside CodeBridge.app."
+                    )
+                )
+
+                if let banner = viewModel.permissionsBanner {
                     InlineStatusBanner(text: banner, isError: viewModel.permissionsBannerIsError) {
                         viewModel.permissionsBanner = nil
                     }
                 }
-            }
 
-            // 0. Target Endpoint / Principal Selector
-            if !viewModel.principals.isEmpty {
-                Section {
-                    Picker(
-                        L10n.text("desktop.perm.principal", fallback: "Endpoint"),
-                        selection: Binding(
-                            get: { viewModel.selectedPrincipal?.principal_id ?? "" },
-                            set: { viewModel.selectPrincipal($0) }
-                        )
-                    ) {
-                        ForEach(viewModel.principals) { principal in
-                            Text(principalPickerLabel(principal))
-                                .tag(principal.principal_id)
-                        }
-                    }
-
-                    if let selected = viewModel.selectedPrincipal {
-                        LabeledContent(L10n.text("desktop.perm.principal_id", fallback: "Principal ID")) {
-                            Text(selected.principal_id)
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
-                        }
-                    }
-                } header: {
-                    Text(L10n.text("desktop.perm.principal_section", fallback: "Authorized Endpoint"))
-                } footer: {
-                    Text(L10n.text(
-                        "desktop.perm.principal_footer",
-                        fallback: "Files, Shell, and Desktop authorizations are isolated per endpoint (Tunnel, Universal Hub, Embedded HTTP, or Local MCP)."
-                    ))
-                }
-            }
-
-            // 1. Files Access
-            Section {
-                LabeledContent(L10n.text("desktop.perm.status", fallback: "Status")) {
-                    if let live = viewModel.liveFilesGrant {
-                        StatusPill(
-                            title: live.broad
-                                ? L10n.text("desktop.perm.broad", fallback: "Broad Access")
-                                : L10n.text("desktop.perm.enabled", fallback: "Enabled"),
-                            tint: Color(red: 0.16, green: 0.72, blue: 0.44)
-                        )
-                    } else {
-                        StatusPill(
-                            title: L10n.text("desktop.perm.off", fallback: "Off"),
-                            tint: .secondary
-                        )
-                    }
+                // 1. Target Endpoint / Principal Selector
+                if !viewModel.principals.isEmpty {
+                    endpointSelectorCard
                 }
 
+                // 2. macOS Privacy (TCC) 3-Column Strip
+                tccPrivacyStrip
+
+                // 3. Files & Shell 2-Column Capability Grid
+                HStack(alignment: .top, spacing: 16) {
+                    filesCapabilityCard
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    shellCapabilityCard
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+
+                // 4. Desktop Access & Active Control Sessions
+                desktopCapabilityCard
+
+                // 5. Browser Grants & Pending Approvals Bar
+                approvalsAndBrowserCard
+            }
+            .padding(.horizontal, 28)
+            .padding(.vertical, 22)
+            .frame(maxWidth: 1080, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var endpointSelectorCard: some View {
+        CBCard(
+            title: L10n.text("desktop.perm.principal_section", fallback: "Authorized Endpoint"),
+            subtitle: L10n.text(
+                "desktop.perm.principal_footer",
+                fallback: "Files, Shell, and Desktop authorizations are isolated per endpoint (Tunnel, Universal Hub, Embedded HTTP, or Local MCP)."
+            ),
+            icon: "person.badge.key",
+            iconTint: CBColor.purple,
+            padding: 15
+        ) {
+            HStack(spacing: 12) {
+                Picker(
+                    L10n.text("desktop.perm.principal", fallback: "Endpoint"),
+                    selection: Binding(
+                        get: { viewModel.selectedPrincipal?.principal_id ?? "" },
+                        set: { viewModel.selectPrincipal($0) }
+                    )
+                ) {
+                    ForEach(viewModel.principals) { principal in
+                        Text(principalPickerLabel(principal))
+                            .tag(principal.principal_id)
+                    }
+                }
+                .labelsHidden()
+                .frame(maxWidth: 340)
+
+                Spacer(minLength: 8)
+
+                if let selected = viewModel.selectedPrincipal {
+                    CBCopyableChip(
+                        L10n.text("desktop.perm.principal_id", fallback: "ID"),
+                        value: selected.principal_id
+                    )
+                }
+            }
+        }
+    }
+
+    private var tccPrivacyStrip: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text(L10n.text("desktop.permissions.tcc_section", fallback: "macOS Privacy & Security (TCC)"))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(L10n.text("desktop.permissions.tcc_hint", fallback: "Belongs to CodeBridge.app only — never codebridged"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+            }
+
+            HStack(spacing: 12) {
+                tccTile(
+                    icon: "rectangle.dashed.badge.record",
+                    title: L10n.text("desktop.tcc.screen", fallback: "Screen Recording"),
+                    granted: viewModel.privacy.screenRecording,
+                    anchor: "Privacy_ScreenCapture"
+                )
+                tccTile(
+                    icon: "figure.stand",
+                    title: L10n.text("desktop.tcc.accessibility", fallback: "Accessibility"),
+                    granted: viewModel.privacy.accessibility,
+                    anchor: "Privacy_Accessibility"
+                )
+                tccTile(
+                    icon: "keyboard",
+                    title: L10n.text("desktop.tcc.input", fallback: "Input Monitoring"),
+                    granted: viewModel.privacy.inputMonitoring,
+                    anchor: "Privacy_ListenEvent"
+                )
+            }
+        }
+    }
+
+    private func tccTile(icon: String, title: String, granted: Bool, anchor: String) -> some View {
+        let tint = granted ? CBColor.positive : CBColor.warning
+        return CBInteractiveTile(accentTint: tint) {
+            viewModel.openSystemPrivacyPane(anchor)
+        } content: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    CBIconBadge(systemName: icon, tint: tint, size: 26, symbolSize: 12)
+                    Spacer()
+                    CBStatusBadge(
+                        text: granted
+                            ? L10n.text("common.granted", fallback: "Granted")
+                            : L10n.text("common.not_granted", fallback: "Not granted"),
+                        tint: granted ? CBColor.positive : CBColor.neutral,
+                        compact: true
+                    )
+                }
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                HStack(spacing: 4) {
+                    Text(L10n.text("desktop.tcc.open_settings", fallback: "System Settings"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+        }
+    }
+
+    private var filesCapabilityCard: some View {
+        CBCard(
+            title: L10n.text("files.title", fallback: "Files Access"),
+            subtitle: L10n.text(
+                "desktop.perm.files_footer",
+                fallback: "Native file reads, searches, and edits are bound to your authenticated endpoint."
+            ),
+            icon: "folder.badge.gearshape",
+            iconTint: CBColor.info,
+            fillHeight: true
+        ) {
+            if let live = viewModel.liveFilesGrant {
+                CBStatusBadge(
+                    text: live.broad
+                        ? L10n.text("desktop.perm.broad", fallback: "Broad Access")
+                        : L10n.text("desktop.perm.enabled", fallback: "Enabled"),
+                    tint: CBColor.positive,
+                    compact: true
+                )
+            } else {
+                CBStatusBadge(
+                    text: L10n.text("desktop.perm.off", fallback: "Off"),
+                    tint: CBColor.neutral,
+                    compact: true
+                )
+            }
+        } content: {
+            VStack(alignment: .leading, spacing: 12) {
                 if let live = viewModel.liveFilesGrant {
-                    LabeledContent(L10n.text("desktop.perm.actions", fallback: "Allowed Actions")) {
-                        Text(live.actions.joined(separator: ", "))
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                    }
-                    LabeledContent(L10n.text("desktop.perm.scope", fallback: "Scope")) {
-                        VStack(alignment: .trailing, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 6) {
+                            Text(L10n.text("desktop.perm.actions", fallback: "Allowed Actions"))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            HStack(spacing: 4) {
+                                ForEach(live.actions, id: \.self) { act in
+                                    Text(act)
+                                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(RoundedRectangle(cornerRadius: 4).fill(CBColor.info.opacity(0.12)))
+                                        .foregroundStyle(CBColor.info)
+                                }
+                            }
+                        }
+
+                        Divider().opacity(0.55)
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(L10n.text("desktop.perm.scope", fallback: "Scope"))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
                             if live.broad {
                                 Text(L10n.text("files.scope.all", fallback: "All filesystem paths reachable by the daemon's macOS user"))
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.orange)
-                                    .multilineTextAlignment(.trailing)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(CBColor.warning)
                             } else {
                                 ForEach(live.roots.prefix(5), id: \.self) { root in
                                     Text(abbreviateHomePath(root))
-                                        .font(.system(size: 11.5, design: .monospaced))
-                                        .foregroundStyle(.secondary)
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
                                 }
                                 if live.roots.count > 5 {
                                     Text("+\(live.roots.count - 5) more")
-                                        .font(.system(size: 11))
+                                        .font(.system(size: 10.5))
                                         .foregroundStyle(.secondary)
                                 }
                             }
                         }
                     }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(CBColor.surfaceRecessed))
                 }
+
+                Spacer(minLength: 0)
 
                 HStack {
                     Spacer()
@@ -317,6 +512,7 @@ struct DesktopPermissionsPane: View {
                         Button(L10n.text("files.revoke", fallback: "Revoke Files Access"), role: .destructive) {
                             viewModel.confirmAndRevokeFilesAccess()
                         }
+                        .buttonStyle(.bordered)
                         .disabled(viewModel.permissionsLoading)
                     } else {
                         Button(L10n.text("desktop.perm.grant_files", fallback: "Grant Folder Access…")) {
@@ -326,34 +522,43 @@ struct DesktopPermissionsPane: View {
                         .disabled(viewModel.permissionsLoading)
                     }
                 }
-            } header: {
-                Text(L10n.text("files.title", fallback: "Files Access"))
-            } footer: {
-                Text(L10n.text(
-                    "desktop.perm.files_footer",
-                    fallback: "Native file reads, searches, and edits are bound to your authenticated endpoint. macOS privacy consent remains separate."
-                ))
             }
+        }
+    }
 
-            // 2. Shell Access
-            Section {
-                LabeledContent(L10n.text("desktop.perm.status", fallback: "Status")) {
-                    StatusPill(
-                        title: viewModel.liveShellGrant != nil
-                            ? L10n.text("desktop.perm.enabled", fallback: "Enabled")
-                            : L10n.text("desktop.perm.off", fallback: "Off"),
-                        tint: viewModel.liveShellGrant != nil ? Color(red: 0.16, green: 0.72, blue: 0.44) : .secondary
-                    )
-                }
-
+    private var shellCapabilityCard: some View {
+        CBCard(
+            title: L10n.text("shell.title", fallback: "Shell Access"),
+            subtitle: L10n.text(
+                "desktop.perm.shell_footer",
+                fallback: "Runs non-interactive commands as your macOS user. Revocation stops active commands immediately."
+            ),
+            icon: "terminal",
+            iconTint: CBColor.warning,
+            fillHeight: true
+        ) {
+            CBStatusBadge(
+                text: viewModel.liveShellGrant != nil
+                    ? L10n.text("desktop.perm.enabled", fallback: "Enabled")
+                    : L10n.text("desktop.perm.off", fallback: "Off"),
+                tint: viewModel.liveShellGrant != nil ? CBColor.positive : CBColor.neutral,
+                compact: true
+            )
+        } content: {
+            VStack(alignment: .leading, spacing: 12) {
                 if let live = viewModel.liveShellGrant {
-                    LabeledContent(L10n.text("desktop.perm.grant_id", fallback: "Grant ID")) {
-                        Text(live.grant_id)
-                            .font(.system(size: 11.5, design: .monospaced))
+                    HStack {
+                        Text(L10n.text("desktop.perm.grant_id", fallback: "Grant ID"))
+                            .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
+                        Spacer()
+                        CBCopyableChip(value: live.grant_id)
                     }
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(CBColor.surfaceRecessed))
                 }
+
+                Spacer(minLength: 0)
 
                 HStack {
                     Spacer()
@@ -361,6 +566,7 @@ struct DesktopPermissionsPane: View {
                         Button(L10n.text("shell.revoke.active", fallback: "Revoke and Stop Active Commands"), role: .destructive) {
                             viewModel.confirmAndRevokeShellAccess()
                         }
+                        .buttonStyle(.bordered)
                         .disabled(viewModel.permissionsLoading)
                     } else {
                         Button(L10n.text("shell.enable", fallback: "Allow Full User Shell")) {
@@ -370,67 +576,67 @@ struct DesktopPermissionsPane: View {
                         .disabled(viewModel.permissionsLoading)
                     }
                 }
-            } header: {
-                Text(L10n.text("shell.title", fallback: "Shell Access"))
-            } footer: {
-                Text(L10n.text(
-                    "desktop.perm.shell_footer",
-                    fallback: "Runs non-interactive commands as your macOS user (working directory is not a sandbox). Revocation stops active commands immediately."
-                ))
             }
+        }
+    }
 
-            // 3. Desktop Access & macOS Privacy (TCC)
-            Section {
-                tccRow(
-                    title: L10n.text("desktop.tcc.screen", fallback: "Screen Recording"),
-                    granted: viewModel.privacy.screenRecording,
-                    anchor: "Privacy_ScreenCapture"
+    private var desktopCapabilityCard: some View {
+        CBCard(
+            title: L10n.text("desktop.window.title", fallback: "Desktop Access"),
+            subtitle: L10n.text(
+                "desktop.perm.desktop_footer",
+                fallback: "macOS Privacy permissions belong strictly to CodeBridge.app (never codebridged). Physical keyboard or mouse input immediately preempts agent control."
+            ),
+            icon: "display",
+            iconTint: CBColor.teal
+        ) {
+            if let grant = viewModel.liveComputerGrant {
+                CBStatusBadge(
+                    text: grant.can_input
+                        ? L10n.text("desktop.perm.control", fallback: "Viewing & Control")
+                        : L10n.text("desktop.perm.observe", fallback: "Screen Viewing"),
+                    tint: CBColor.positive,
+                    compact: true
                 )
-                tccRow(
-                    title: L10n.text("desktop.tcc.accessibility", fallback: "Accessibility"),
-                    granted: viewModel.privacy.accessibility,
-                    anchor: "Privacy_Accessibility"
+            } else {
+                CBStatusBadge(
+                    text: L10n.text("desktop.perm.off", fallback: "Off"),
+                    tint: CBColor.neutral,
+                    compact: true
                 )
-                tccRow(
-                    title: L10n.text("desktop.tcc.input", fallback: "Input Monitoring"),
-                    granted: viewModel.privacy.inputMonitoring,
-                    anchor: "Privacy_ListenEvent"
-                )
-
-                LabeledContent(L10n.text("desktop.perm.codebridge_grant", fallback: "CodeBridge Desktop Authorization")) {
-                    if let grant = viewModel.liveComputerGrant {
-                        StatusPill(
-                            title: grant.can_input
-                                ? L10n.text("desktop.perm.control", fallback: "Viewing & Control")
-                                : L10n.text("desktop.perm.observe", fallback: "Screen Viewing"),
-                            tint: Color(red: 0.16, green: 0.72, blue: 0.44)
-                        )
-                    } else {
-                        StatusPill(title: L10n.text("desktop.perm.off", fallback: "Off"), tint: .secondary)
-                    }
-                }
-
+            }
+        } content: {
+            VStack(alignment: .leading, spacing: 12) {
                 if !viewModel.computerSessionSnapshots.isEmpty {
-                    ForEach(viewModel.computerSessionSnapshots, id: \.id) { entry in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(entry.id)
-                                    .font(.system(size: 12, design: .monospaced))
-                                Text(entry.snapshot.human_hold
-                                    ? L10n.text("desktop.control.human", fallback: "You have control")
-                                    : (entry.snapshot.controller == .agent
-                                        ? L10n.text("desktop.control.agent", fallback: "Agent has control")
-                                        : L10n.text("desktop.control.none", fallback: "No input controller")))
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if entry.snapshot.human_hold {
-                                Button(L10n.text("desktop.resume", fallback: "Resume Agent After Fresh View")) {
-                                    viewModel.resumeComputerSession(entry.id)
+                    VStack(spacing: 6) {
+                        ForEach(viewModel.computerSessionSnapshots, id: \.id) { entry in
+                            HStack(spacing: 10) {
+                                Circle()
+                                    .fill(entry.snapshot.human_hold ? CBColor.warning : CBColor.positive)
+                                    .frame(width: 7, height: 7)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(entry.id)
+                                        .font(.system(size: 11.5, design: .monospaced))
+                                    Text(entry.snapshot.human_hold
+                                        ? L10n.text("desktop.control.human", fallback: "You have control")
+                                        : (entry.snapshot.controller == .agent
+                                            ? L10n.text("desktop.control.agent", fallback: "Agent has control")
+                                            : L10n.text("desktop.control.none", fallback: "No input controller")))
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.secondary)
                                 }
-                                .controlSize(.small)
+                                Spacer()
+                                if entry.snapshot.human_hold {
+                                    Button(L10n.text("desktop.resume", fallback: "Resume Agent After Fresh View")) {
+                                        viewModel.resumeComputerSession(entry.id)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                }
                             }
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 8)
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(CBColor.surfaceRecessed))
                         }
                     }
                 }
@@ -440,18 +646,22 @@ struct DesktopPermissionsPane: View {
                         Button(L10n.text("desktop.stop", fallback: "Stop Agent Control"), role: .destructive) {
                             viewModel.emergencyStopComputer()
                         }
+                        .buttonStyle(.bordered)
                     }
                     Spacer()
                     if viewModel.liveComputerGrant != nil {
                         Button(L10n.text("desktop.revoke", fallback: "Revoke Desktop Access"), role: .destructive) {
                             viewModel.revokeComputerAccess()
                         }
+                        .buttonStyle(.bordered)
                         .disabled(viewModel.permissionsLoading)
                     } else {
                         Button(L10n.text("desktop.allow.observe", fallback: "Allow Screen Viewing")) {
                             viewModel.confirmAndGrantComputerAccess(input: false)
                         }
+                        .buttonStyle(.bordered)
                         .disabled(viewModel.permissionsLoading)
+
                         Button(L10n.text("desktop.allow.control", fallback: "Allow Viewing & Control")) {
                             viewModel.confirmAndGrantComputerAccess(input: true)
                         }
@@ -459,36 +669,42 @@ struct DesktopPermissionsPane: View {
                         .disabled(viewModel.permissionsLoading)
                     }
                 }
-            } header: {
-                Text(L10n.text("desktop.window.title", fallback: "Desktop Access"))
-            } footer: {
-                Text(L10n.text(
-                    "desktop.perm.desktop_footer",
-                    fallback: "macOS Privacy permissions belong strictly to CodeBridge.app (never codebridged). Physical keyboard or mouse input immediately preempts agent control."
-                ))
-            }
-
-            // 4. Browser & Pending Approvals
-            Section(L10n.text("desktop.perm.approvals_section", fallback: "Browser & Approvals")) {
-                LabeledContent(L10n.text("desktop.overview.pending_approvals", fallback: "Pending Approvals")) {
-                    Text("\(viewModel.overview.approvalsPending)")
-                        .monospacedDigit()
-                        .foregroundStyle(viewModel.overview.approvalsPending > 0 ? .orange : .secondary)
-                }
-                HStack(spacing: 10) {
-                    Button(L10n.text("records.action.browse_grants", fallback: "Manage Browser Grants…")) {
-                        viewModel.onOpenBrowseGrants?()
-                    }
-                    Button(L10n.text("desktop.perm.completed_inbox", fallback: "Completed Tasks Inbox…")) {
-                        viewModel.onOpenCompletionInbox?()
-                    }
-                    Spacer()
-                }
             }
         }
-        .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
-        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private var approvalsAndBrowserCard: some View {
+        CBCard(
+            title: L10n.text("desktop.perm.approvals_section", fallback: "Browser & Approvals"),
+            icon: "globe",
+            iconTint: CBColor.info,
+            padding: 15
+        ) {
+            CBStatusBadge(
+                text: L10n.text("desktop.overview.pending_approvals", fallback: "Pending Approvals") + ": \(viewModel.overview.approvalsPending)",
+                tint: viewModel.overview.approvalsPending > 0 ? CBColor.warning : CBColor.neutral,
+                showDot: viewModel.overview.approvalsPending > 0,
+                compact: true
+            )
+        } content: {
+            HStack(spacing: 10) {
+                Button {
+                    viewModel.onOpenBrowseGrants?()
+                } label: {
+                    Label(L10n.text("records.action.browse_grants", fallback: "Manage Browser Grants…"), systemImage: "safari")
+                }
+                .buttonStyle(.bordered)
+
+                Button {
+                    viewModel.onOpenCompletionInbox?()
+                } label: {
+                    Label(L10n.text("desktop.perm.completed_inbox", fallback: "Completed Tasks Inbox…"), systemImage: "tray.full")
+                }
+                .buttonStyle(.bordered)
+
+                Spacer()
+            }
+        }
     }
 
     private func principalPickerLabel(_ principal: PrincipalInfo) -> String {
@@ -508,369 +724,523 @@ struct DesktopPermissionsPane: View {
         let statusTag = principal.active ? "" : " (\(L10n.text("common.inactive", fallback: "Inactive")))"
         return "\(principal.label) · \(kindTag)\(statusTag)"
     }
-
-    private func tccRow(title: String, granted: Bool, anchor: String) -> some View {
-        LabeledContent(title) {
-            HStack(spacing: 10) {
-                StatusPill(
-                    title: granted
-                        ? L10n.text("common.granted", fallback: "Granted")
-                        : L10n.text("common.not_granted", fallback: "Not granted"),
-                    tint: granted ? Color(red: 0.16, green: 0.72, blue: 0.44) : .secondary
-                )
-                Button(L10n.text("desktop.tcc.open_settings", fallback: "System Settings")) {
-                    viewModel.openSystemPrivacyPane(anchor)
-                }
-                .controlSize(.small)
-            }
-        }
-    }
 }
 
-// MARK: - Connections & Tunnel Pane (Apple System Settings Style)
+// MARK: - Connections & Channels Pane (Segmented Control-Center Layout)
 
 struct DesktopConnectionsPane: View {
     @ObservedObject var viewModel: DesktopWorkspaceViewModel
 
+    private var channelTabs: [CBTabItem<ConnectionsChannelTab>] {
+        let embeddedRunning = viewModel.embeddedHubStatus?.running == true
+        let embeddedClients = viewModel.embeddedHubStatus?.connected_clients.count ?? 0
+        let hubConnected = viewModel.hubLinkStatus?.connected == true
+        let hubConfigured = viewModel.hubLinkStatus?.configured == true
+        let tunnelRunning = (viewModel.tunnelStatus?.state ?? viewModel.overview.tunnelState) == "running"
+
+        return [
+            CBTabItem(
+                id: .embeddedHTTP,
+                title: L10n.text("desktop.connections.tab.http", fallback: "HTTP MCP"),
+                icon: "server.rack",
+                statusColor: embeddedRunning ? CBColor.positive : nil,
+                badgeCount: embeddedRunning ? embeddedClients : 0
+            ),
+            CBTabItem(
+                id: .remoteHub,
+                title: L10n.text("desktop.connections.tab.hub", fallback: "Remote Hub"),
+                icon: "point.3.connected.trianglepath.dotted",
+                statusColor: hubConnected ? CBColor.positive : (hubConfigured ? CBColor.warning : nil)
+            ),
+            CBTabItem(
+                id: .openaiTunnel,
+                title: L10n.text("desktop.connections.tab.tunnel", fallback: "OpenAI Tunnel"),
+                icon: "bolt.shield",
+                statusColor: tunnelRunning ? CBColor.positive : nil
+            ),
+            CBTabItem(
+                id: .localService,
+                title: L10n.text("desktop.connections.tab.local", fallback: "Stdio & Service"),
+                icon: "terminal",
+                statusColor: viewModel.overview.connected ? CBColor.positive : CBColor.warning
+            ),
+        ]
+    }
+
+    private var shouldPollEmbeddedClients: Bool {
+        viewModel.selectedConnectionsTab == .embeddedHTTP && (viewModel.embeddedHubStatus?.running == true)
+    }
+
     var body: some View {
-        Form {
-            // 1. Embedded HTTP MCP Server (Universal: Streamable HTTP + SSE)
-            Section {
-                if let err = viewModel.embeddedHubError {
-                    InlineStatusBanner(text: err, isError: true) {
-                        viewModel.embeddedHubError = nil
-                    }
-                }
-
-                LabeledContent(L10n.text("desktop.perm.status", fallback: "Status")) {
-                    let running = viewModel.embeddedHubStatus?.running ?? false
-                    StatusPill(
-                        title: running
-                            ? L10n.text("desktop.hub.embedded.running", fallback: "Running")
-                            : L10n.text("desktop.hub.embedded.stopped", fallback: "Stopped"),
-                        tint: running ? Color(red: 0.16, green: 0.72, blue: 0.44) : .secondary
+        VStack(spacing: 0) {
+            // Sticky Header + Segmented Channel Switcher
+            VStack(alignment: .leading, spacing: 14) {
+                CBPaneHeader(
+                    title: L10n.text("desktop.nav.connections", fallback: "Connections"),
+                    subtitle: L10n.text(
+                        "desktop.connections.subtitle",
+                        fallback: "Configure how Muse, Gemini, ChatGPT, Claude, Cursor, or peer machines connect to this Mac."
                     )
+                )
+
+                CBSegmentedTabBar(items: channelTabs, selection: $viewModel.selectedConnectionsTab)
+            }
+            .padding(.horizontal, 28)
+            .padding(.top, 20)
+            .padding(.bottom, 14)
+            .frame(maxWidth: 1080, alignment: .leading)
+
+            Divider().opacity(0.6)
+
+            // Active Channel Detail Scroll Canvas
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    switch viewModel.selectedConnectionsTab {
+                    case .embeddedHTTP:
+                        embeddedHTTPTabContent
+                    case .remoteHub:
+                        remoteHubTabContent
+                    case .openaiTunnel:
+                        openaiTunnelTabContent
+                    case .localService:
+                        localServiceTabContent
+                    }
                 }
+                .padding(.horizontal, 28)
+                .padding(.vertical, 20)
+                .frame(maxWidth: 1080, alignment: .leading)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .task(id: shouldPollEmbeddedClients) {
+            guard shouldPollEmbeddedClients else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                if Task.isCancelled { break }
+                await MainActor.run {
+                    viewModel.refreshEmbeddedHub(silent: true)
+                }
+            }
+        }
+    }
 
-                if let status = viewModel.embeddedHubStatus, status.running {
-                    LabeledContent(L10n.text("desktop.hub.embedded.mcp_endpoint", fallback: "MCP Endpoint")) {
-                        Text(viewModel.embeddedMCPURL)
-                            .font(.system(size: 11.5, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                    }
-                    LabeledContent(L10n.text("desktop.hub.embedded.sse_endpoint", fallback: "Legacy SSE")) {
-                        Text(viewModel.embeddedSSEURL)
-                            .font(.system(size: 11.5, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                    }
-                    if let principalID = status.principal_id, !principalID.isEmpty {
-                        LabeledContent(L10n.text("desktop.perm.principal_id", fallback: "Principal ID")) {
-                            Text(principalID)
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
+    // MARK: Tab 1 — Built-in HTTP MCP Server
+
+    @ViewBuilder
+    private var embeddedHTTPTabContent: some View {
+        if let err = viewModel.embeddedHubError {
+            InlineStatusBanner(text: err, isError: true) {
+                viewModel.embeddedHubError = nil
+            }
+        }
+        if let fb = viewModel.embeddedFeedback {
+            InlineStatusBanner(text: fb, isError: viewModel.embeddedFeedbackIsError) {
+                viewModel.embeddedFeedback = nil
+            }
+        }
+
+        // Card 1: Status, Endpoints & Live Connected Apps
+        let running = viewModel.embeddedHubStatus?.running ?? false
+        CBCard(
+            title: L10n.text("desktop.hub.embedded.heading", fallback: "Embedded HTTP MCP Server"),
+            subtitle: L10n.text(
+                "desktop.hub.embedded.footer",
+                fallback: "Authenticated Streamable HTTP (/mcp) & Legacy SSE (/sse) server inside codebridged for Muse, Gemini, Claude, Cursor, and Antigravity."
+            ),
+            icon: "server.rack",
+            iconTint: CBColor.info
+        ) {
+            HStack(spacing: 8) {
+                CBStatusBadge(
+                    text: running
+                        ? L10n.text("desktop.hub.embedded.running", fallback: "Running")
+                        : L10n.text("desktop.hub.embedded.stopped", fallback: "Stopped"),
+                    tint: running ? CBColor.positive : CBColor.neutral
+                )
+                Button {
+                    viewModel.refreshEmbeddedHub(silent: false)
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11.5))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(viewModel.embeddedHubLoading || viewModel.embeddedHubApplying)
+                .help(L10n.text("common.refresh", fallback: "Refresh"))
+            }
+        } content: {
+            if let status = viewModel.embeddedHubStatus, status.running {
+                VStack(alignment: .leading, spacing: 14) {
+                    // Endpoint chips
+                    HStack(spacing: 8) {
+                        CBCopyableChip(L10n.text("desktop.hub.embedded.mcp_endpoint", fallback: "MCP"), value: viewModel.embeddedMCPURL)
+                        CBCopyableChip(L10n.text("desktop.hub.embedded.sse_endpoint", fallback: "SSE"), value: viewModel.embeddedSSEURL)
+                        if let pid = status.principal_id, !pid.isEmpty {
+                            CBCopyableChip(L10n.text("desktop.perm.principal_id", fallback: "ID"), value: pid)
                         }
+                        Spacer(minLength: 0)
                     }
 
-                    LabeledContent(L10n.text("desktop.hub.embedded.connected_apps", fallback: "Connected Apps")) {
+                    Divider().opacity(0.55)
+
+                    // Connected Apps Live Section
+                    HStack {
+                        Text(L10n.text("desktop.hub.embedded.connected_apps", fallback: "Connected Apps"))
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Spacer()
                         let count = status.connected_clients.count
-                        StatusPill(
-                            title: count > 0
+                        CBStatusBadge(
+                            text: count > 0
                                 ? L10n.format("desktop.hub.embedded.connected_count", fallback: "%d connected", count)
                                 : L10n.text("desktop.hub.embedded.connected_none", fallback: "No active apps"),
-                            tint: count > 0 ? Color(red: 0.16, green: 0.72, blue: 0.44) : .secondary
+                            tint: count > 0 ? CBColor.positive : CBColor.neutral,
+                            compact: true
                         )
                     }
 
                     if status.connected_clients.isEmpty {
-                        Text(L10n.text(
-                            "desktop.hub.embedded.connected_empty_hint",
-                            fallback: "Apps that connect over /mcp or /sse (Muse, Gemini, Claude, Cursor, etc.) will appear here automatically."
-                        ))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
+                        HStack(spacing: 9) {
+                            Image(systemName: "sparkle.magnifyingglass")
+                                .font(.system(size: 13))
+                                .foregroundStyle(.tertiary)
+                            Text(L10n.text(
+                                "desktop.hub.embedded.connected_empty_hint",
+                                fallback: "Apps that connect over /mcp or /sse (Muse, Gemini, Claude, Cursor, etc.) will appear here automatically."
+                            ))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                        }
+                        .padding(11)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(CBColor.surfaceRecessed))
                     } else {
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(spacing: 6) {
                             ForEach(status.connected_clients) { client in
                                 ConnectedMCPClientRow(client: client)
                             }
                         }
                     }
                 }
+            } else {
+                Text(L10n.text(
+                    "desktop.connections.embedded_stopped_hint",
+                    fallback: "Disabled by default so no local HTTP listener is exposed until you enable it below."
+                ))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+            }
+        }
 
-                Toggle(
-                    L10n.text("desktop.hub.embedded.enable", fallback: "Enable Embedded HTTP MCP Server"),
-                    isOn: Binding(
+        // Card 2: Server Configuration
+        CBCard(
+            title: L10n.text("desktop.connections.config_title", fallback: "Server Configuration"),
+            icon: "slider.horizontal.3",
+            iconTint: CBColor.info
+        ) {
+            VStack(spacing: 0) {
+                CBFormRow(L10n.text("desktop.hub.embedded.enable", fallback: "Enable Embedded HTTP MCP Server")) {
+                    Toggle("", isOn: Binding(
                         get: { viewModel.embeddedEnabledInput },
                         set: {
                             viewModel.embeddedEnabledInput = $0
                             viewModel.embeddedFormDirty = true
                         }
-                    )
-                )
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                }
 
-                TextField(
-                    L10n.text("desktop.hub.embedded.listen", fallback: "Listen Address"),
-                    text: Binding(
-                        get: { viewModel.embeddedListenInput },
-                        set: {
-                            viewModel.embeddedListenInput = $0
-                            viewModel.embeddedFormDirty = true
-                        }
-                    ),
-                    prompt: Text("127.0.0.1:8090")
-                )
-                .font(.system(size: 12.5, design: .monospaced))
+                CBFormRow(L10n.text("desktop.hub.embedded.listen", fallback: "Listen Address")) {
+                    TextField(
+                        text: Binding(
+                            get: { viewModel.embeddedListenInput },
+                            set: {
+                                viewModel.embeddedListenInput = $0
+                                viewModel.embeddedFormDirty = true
+                            }
+                        ),
+                        prompt: Text(verbatim: "127.0.0.1:8090")
+                    ) { EmptyView() }
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+                    .frame(width: 240)
+                }
 
-                TextField(
-                    L10n.text("desktop.hub.embedded.public_url", fallback: "Public URL (Optional)"),
-                    text: Binding(
-                        get: { viewModel.embeddedPublicURLInput },
-                        set: {
-                            viewModel.embeddedPublicURLInput = $0
-                            viewModel.embeddedFormDirty = true
-                        }
-                    ),
-                    prompt: Text("https://mcp.example.com")
-                )
-                .font(.system(size: 12.5, design: .monospaced))
+                CBFormRow(L10n.text("desktop.hub.embedded.public_url", fallback: "Public URL (Optional)")) {
+                    TextField(
+                        text: Binding(
+                            get: { viewModel.embeddedPublicURLInput },
+                            set: {
+                                viewModel.embeddedPublicURLInput = $0
+                                viewModel.embeddedFormDirty = true
+                            }
+                        ),
+                        prompt: Text(verbatim: "https://mcp.example.com")
+                    ) { EmptyView() }
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+                    .frame(width: 280)
+                }
 
-                Toggle(
-                    L10n.text("desktop.hub.embedded.accept_peers", fallback: "Accept Peer PCs over /hub/v1/connect (Embedded Hub)"),
-                    isOn: Binding(
+                CBFormRow(L10n.text("desktop.hub.embedded.accept_peers", fallback: "Accept Peer PCs over /hub/v1/connect (Embedded Hub)")) {
+                    Toggle("", isOn: Binding(
                         get: { viewModel.embeddedAcceptPeersInput },
                         set: {
                             viewModel.embeddedAcceptPeersInput = $0
                             viewModel.embeddedFormDirty = true
                         }
-                    )
-                )
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                }
 
-                Toggle(
+                CBFormRow(
                     L10n.text("desktop.hub.embedded.allow_computer", fallback: "Allow Desktop tools when authorized"),
-                    isOn: Binding(
+                    showDivider: false
+                ) {
+                    Toggle("", isOn: Binding(
                         get: { viewModel.embeddedAllowComputerInput },
                         set: {
                             viewModel.embeddedAllowComputerInput = $0
                             viewModel.embeddedFormDirty = true
                         }
-                    )
-                )
-
-                Picker(
-                    L10n.text("desktop.hub.embedded.token_scope", fallback: "Token Scope"),
-                    selection: $viewModel.embeddedTokenScopeInput
-                ) {
-                    Text(L10n.text("desktop.hub.embedded.scope_local", fallback: "Local Machine (local_mcp)"))
-                        .tag("local_mcp")
-                    Text(L10n.text("desktop.hub.embedded.scope_remote", fallback: "Remote / Multi-PC (remote_ai)"))
-                        .tag("remote_ai")
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
                 }
 
-                if let token = viewModel.latestEmbeddedToken, !token.isEmpty {
-                    LabeledContent(L10n.text("desktop.hub.embedded.one_time_token", fallback: "Bearer Token (Shown Once)")) {
-                        HStack(spacing: 8) {
-                            Text(token)
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .textSelection(.enabled)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            Button {
-                                viewModel.copyEmbeddedTokenToClipboard()
-                            } label: {
-                                Label(
-                                    viewModel.copiedEmbeddedToken
-                                        ? L10n.text("desktop.copied", fallback: "Copied")
-                                        : L10n.text("common.copy", fallback: "Copy"),
-                                    systemImage: viewModel.copiedEmbeddedToken ? "checkmark" : "doc.on.doc"
-                                )
-                            }
-                            .controlSize(.small)
+                Divider().opacity(0.6).padding(.vertical, 8)
+
+                HStack {
+                    Spacer()
+                    Button {
+                        viewModel.applyEmbeddedHubConfiguration()
+                    } label: {
+                        if viewModel.embeddedHubApplying {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text(L10n.text("tunnel.apply", fallback: "Apply"))
                         }
                     }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(viewModel.embeddedHubApplying)
                 }
+            }
+        }
 
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(viewModel.embeddedHTTPConfigJSON)
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .textSelection(.enabled)
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(Color.primary.opacity(0.04))
-                        )
+        // Card 3: Client Setup & Bearer Token
+        CBCard(
+            title: L10n.text("desktop.connections.client_setup_title", fallback: "Bearer Token & Client Config"),
+            icon: "key.horizontal",
+            iconTint: CBColor.purple
+        ) {
+            VStack(alignment: .leading, spacing: 12) {
+                CBFormRow(
+                    L10n.text("desktop.hub.embedded.token_scope", fallback: "Token Scope"),
+                    showDivider: false
+                ) {
+                    HStack(spacing: 10) {
+                        Picker("", selection: $viewModel.embeddedTokenScopeInput) {
+                            Text(L10n.text("desktop.hub.embedded.scope_local", fallback: "Local Machine (local_mcp)"))
+                                .tag("local_mcp")
+                            Text(L10n.text("desktop.hub.embedded.scope_remote", fallback: "Remote / Multi-PC (remote_ai)"))
+                                .tag("remote_ai")
+                        }
+                        .labelsHidden()
+                        .frame(width: 220)
 
-                    HStack {
                         Button(L10n.text("desktop.hub.embedded.rotate_token", fallback: "Rotate Bearer Token")) {
                             viewModel.rotateEmbeddedLocalToken()
                         }
-                        .disabled(viewModel.embeddedHubApplying)
-
-                        Button {
-                            viewModel.copyEmbeddedHTTPConfigToClipboard()
-                        } label: {
-                            Label(
-                                viewModel.copiedEmbeddedHTTPConfig
-                                    ? L10n.text("desktop.copied", fallback: "Copied")
-                                    : L10n.text("desktop.hub.embedded.copy_json", fallback: "Copy HTTP MCP JSON"),
-                                systemImage: viewModel.copiedEmbeddedHTTPConfig ? "checkmark" : "doc.on.doc"
-                            )
-                        }
                         .buttonStyle(.bordered)
-
-                        Spacer()
-
-                        Button(L10n.text("common.refresh", fallback: "Refresh")) {
-                            viewModel.refreshEmbeddedHub(silent: false)
-                        }
-                        .disabled(viewModel.embeddedHubLoading || viewModel.embeddedHubApplying)
-
-                        Button {
-                            viewModel.applyEmbeddedHubConfiguration()
-                        } label: {
-                            if viewModel.embeddedHubApplying {
-                                ProgressView().controlSize(.small)
-                            } else {
-                                Text(L10n.text("tunnel.apply", fallback: "Apply"))
-                            }
-                        }
-                        .buttonStyle(.borderedProminent)
                         .disabled(viewModel.embeddedHubApplying)
                     }
                 }
 
-                if let fb = viewModel.embeddedFeedback {
-                    InlineStatusBanner(text: fb, isError: viewModel.embeddedFeedbackIsError) {
-                        viewModel.embeddedFeedback = nil
+                if let token = viewModel.latestEmbeddedToken, !token.isEmpty {
+                    HStack(spacing: 10) {
+                        Image(systemName: "key.fill")
+                            .foregroundStyle(CBColor.warning)
+                        Text(L10n.text("desktop.hub.embedded.one_time_token", fallback: "Bearer Token (Shown Once)"))
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Spacer(minLength: 8)
+                        CBCopyableChip(value: token, maxWidth: 340)
                     }
-                }
-            } header: {
-                Text(L10n.text("desktop.hub.embedded.heading", fallback: "Embedded HTTP MCP Server"))
-            } footer: {
-                Text(L10n.text(
-                    "desktop.hub.embedded.footer",
-                    fallback: "Runs an authenticated Streamable HTTP (/mcp) and Legacy SSE (/sse) MCP server inside codebridged for Muse, Gemini, Claude, Cursor, and Antigravity. Disabled by default; never exposes unauthenticated listeners."
-                ))
-            }
-
-            // 2. Universal Remote MCP Hub (Multi-PC Reverse Link)
-            Section {
-                if let err = viewModel.hubLinkError {
-                    InlineStatusBanner(text: err, isError: true) {
-                        viewModel.hubLinkError = nil
-                    }
-                }
-
-                LabeledContent(L10n.text("desktop.perm.status", fallback: "Status")) {
-                    let state = viewModel.hubLinkStatus?.state ?? "not_configured"
-                    let connected = viewModel.hubLinkStatus?.connected ?? false
-                    StatusPill(
-                        title: localizedHubLinkState(state),
-                        tint: connected ? Color(red: 0.16, green: 0.72, blue: 0.44) : .secondary
+                    .padding(10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(CBColor.warning.opacity(0.09))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(CBColor.warning.opacity(0.28), lineWidth: 0.75)
                     )
                 }
 
-                if let status = viewModel.hubLinkStatus, status.configured {
-                    if let hubID = status.hub_id, !hubID.isEmpty {
-                        LabeledContent(L10n.text("desktop.hub.link.hub_id", fallback: "Hub ID")) {
-                            Text(hubID)
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
+                CBCodeSnippetBox(
+                    title: "mcpServers · HTTP / SSE JSON",
+                    code: viewModel.embeddedHTTPConfigJSON,
+                    copied: viewModel.copiedEmbeddedHTTPConfig,
+                    copyLabel: L10n.text("desktop.hub.embedded.copy_json", fallback: "Copy HTTP MCP JSON"),
+                    copiedLabel: L10n.text("desktop.copied", fallback: "Copied"),
+                    onCopy: { viewModel.copyEmbeddedHTTPConfigToClipboard() }
+                )
+            }
+        }
+    }
+
+    // MARK: Tab 2 — Multi-PC Remote MCP Hub
+
+    @ViewBuilder
+    private var remoteHubTabContent: some View {
+        if let err = viewModel.hubLinkError {
+            InlineStatusBanner(text: err, isError: true) {
+                viewModel.hubLinkError = nil
+            }
+        }
+        if let fb = viewModel.hubFeedback {
+            InlineStatusBanner(text: fb, isError: viewModel.hubFeedbackIsError) {
+                viewModel.hubFeedback = nil
+            }
+        }
+
+        let state = viewModel.hubLinkStatus?.state ?? "not_configured"
+        let connected = viewModel.hubLinkStatus?.connected ?? false
+
+        CBCard(
+            title: L10n.text("desktop.hub.link.heading", fallback: "Universal Remote MCP Hub (Multi-PC)"),
+            subtitle: L10n.text(
+                "desktop.hub.link.footer",
+                fallback: "Connects this Mac over an outbound WebSocket to a Split codebridge-hub or another PC's Embedded Hub."
+            ),
+            icon: "point.3.connected.trianglepath.dotted",
+            iconTint: CBColor.purple
+        ) {
+            HStack(spacing: 8) {
+                CBStatusBadge(
+                    text: localizedHubLinkState(state),
+                    tint: connected ? CBColor.positive : (viewModel.hubLinkStatus?.configured == true ? CBColor.warning : CBColor.neutral)
+                )
+                Button {
+                    viewModel.refreshHubLink(silent: false)
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11.5))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(viewModel.hubLinkLoading || viewModel.hubLinkApplying)
+            }
+        } content: {
+            if let status = viewModel.hubLinkStatus, status.configured {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        if let hubID = status.hub_id, !hubID.isEmpty {
+                            CBCopyableChip(L10n.text("desktop.hub.link.hub_id", fallback: "Hub"), value: hubID)
                         }
-                    }
-                    if let hostID = status.host_id, !hostID.isEmpty {
-                        LabeledContent(L10n.text("desktop.hub.link.host_id", fallback: "Host ID")) {
-                            Text(hostID)
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
+                        if let hostID = status.host_id, !hostID.isEmpty {
+                            CBCopyableChip(L10n.text("desktop.hub.link.host_id", fallback: "Host"), value: hostID)
                         }
-                    }
-                    if let principalID = status.principal_id, !principalID.isEmpty {
-                        LabeledContent(L10n.text("desktop.perm.principal_id", fallback: "Principal ID")) {
-                            Text(principalID)
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
+                        if let pid = status.principal_id, !pid.isEmpty {
+                            CBCopyableChip(L10n.text("desktop.perm.principal_id", fallback: "ID"), value: pid)
                         }
+                        Spacer(minLength: 0)
                     }
+
                     if let lastErr = status.last_error, !lastErr.isEmpty {
-                        LabeledContent(L10n.text("desktop.hub.link.last_error", fallback: "Last Error")) {
-                            Text(lastErr)
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.orange)
-                                .multilineTextAlignment(.trailing)
-                        }
+                        CBBanner(message: lastErr, tint: CBColor.warning, icon: "exclamationmark.triangle.fill")
                     }
                 }
+            } else {
+                Text(L10n.text(
+                    "desktop.connections.hub_empty_hint",
+                    fallback: "Not paired with a remote Hub yet. Enter a Hub URL and one-time enrollment code below to link this Mac."
+                ))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+            }
+        }
 
-                TextField(
-                    L10n.text("desktop.hub.link.url", fallback: "Hub URL"),
-                    text: Binding(
-                        get: { viewModel.hubURLInput },
-                        set: {
-                            viewModel.hubURLInput = $0
-                            viewModel.hubFormDirty = true
-                        }
-                    ),
-                    prompt: Text("https://mcp.example.com")
-                )
-                .font(.system(size: 12.5, design: .monospaced))
+        CBCard(
+            title: L10n.text("desktop.connections.hub_pair_title", fallback: "Pair with Remote Hub"),
+            icon: "link",
+            iconTint: CBColor.purple
+        ) {
+            VStack(spacing: 0) {
+                CBFormRow(L10n.text("desktop.hub.link.url", fallback: "Hub URL")) {
+                    TextField(
+                        text: Binding(
+                            get: { viewModel.hubURLInput },
+                            set: {
+                                viewModel.hubURLInput = $0
+                                viewModel.hubFormDirty = true
+                            }
+                        ),
+                        prompt: Text(verbatim: "https://mcp.example.com")
+                    ) { EmptyView() }
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+                    .frame(width: 300)
+                }
 
-                SecureField(
-                    L10n.text("desktop.hub.link.enrollment_code", fallback: "Enrollment Code"),
-                    text: $viewModel.hubEnrollmentCodeInput,
-                    prompt: Text(L10n.text("desktop.hub.link.enrollment_placeholder", fallback: "cbenroll_… (one-time code from Hub)"))
-                )
-                .font(.system(size: 12.5, design: .monospaced))
+                CBFormRow(L10n.text("desktop.hub.link.enrollment_code", fallback: "Enrollment Code")) {
+                    SecureField(
+                        text: $viewModel.hubEnrollmentCodeInput,
+                        prompt: Text(L10n.text("desktop.hub.link.enrollment_placeholder", fallback: "cbenroll_…"))
+                    ) { EmptyView() }
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+                    .frame(width: 300)
+                }
 
-                TextField(
-                    L10n.text("desktop.hub.link.host_name", fallback: "Host Name (Optional)"),
-                    text: Binding(
-                        get: { viewModel.hubHostNameInput },
-                        set: {
-                            viewModel.hubHostNameInput = $0
-                            viewModel.hubFormDirty = true
-                        }
-                    ),
-                    prompt: Text("MacBook Pro")
-                )
-                .font(.system(size: 12.5))
+                CBFormRow(L10n.text("desktop.hub.link.host_name", fallback: "Host Name (Optional)")) {
+                    TextField(
+                        text: Binding(
+                            get: { viewModel.hubHostNameInput },
+                            set: {
+                                viewModel.hubHostNameInput = $0
+                                viewModel.hubFormDirty = true
+                            }
+                        ),
+                        prompt: Text(verbatim: "MacBook Pro")
+                    ) { EmptyView() }
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12))
+                    .frame(width: 240)
+                }
 
-                Toggle(
+                CBFormRow(
                     L10n.text("desktop.hub.link.allow_computer", fallback: "Allow Desktop tools over Hub when authorized"),
-                    isOn: Binding(
+                    showDivider: false
+                ) {
+                    Toggle("", isOn: Binding(
                         get: { viewModel.hubAllowComputerInput },
                         set: {
                             viewModel.hubAllowComputerInput = $0
                             viewModel.hubFormDirty = true
                         }
-                    )
-                )
-
-                if let fb = viewModel.hubFeedback {
-                    InlineStatusBanner(text: fb, isError: viewModel.hubFeedbackIsError) {
-                        viewModel.hubFeedback = nil
-                    }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
                 }
+
+                Divider().opacity(0.6).padding(.vertical, 8)
 
                 HStack {
                     if viewModel.hubLinkStatus?.configured == true {
                         Button(L10n.text("desktop.hub.link.disconnect", fallback: "Disconnect"), role: .destructive) {
                             viewModel.disconnectUniversalHub()
                         }
+                        .buttonStyle(.bordered)
                         .disabled(viewModel.hubLinkApplying)
                     }
                     Spacer()
-                    Button(L10n.text("common.refresh", fallback: "Refresh")) {
-                        viewModel.refreshHubLink(silent: false)
-                    }
-                    .disabled(viewModel.hubLinkLoading || viewModel.hubLinkApplying)
-
                     Button {
                         viewModel.pairUniversalHub()
                     } label: {
@@ -883,92 +1253,118 @@ struct DesktopConnectionsPane: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(viewModel.hubLinkApplying)
                 }
-            } header: {
-                Text(L10n.text("desktop.hub.link.heading", fallback: "Universal Remote MCP Hub (Multi-PC)"))
-            } footer: {
-                Text(L10n.text(
-                    "desktop.hub.link.footer",
-                    fallback: "Connects this Mac over an outbound WebSocket to a Split codebridge-hub or another PC's Embedded Hub. Once connected, manage per-Hub permissions in the Permissions tab."
-                ))
             }
+        }
+    }
 
-            // 3. OpenAI Secure MCP Tunnel
-            Section {
-                if let err = viewModel.tunnelError {
-                    InlineStatusBanner(text: err, isError: true) {
-                        viewModel.tunnelError = nil
-                    }
+    // MARK: Tab 3 — OpenAI Secure MCP Tunnel
+
+    @ViewBuilder
+    private var openaiTunnelTabContent: some View {
+        if let err = viewModel.tunnelError {
+            InlineStatusBanner(text: err, isError: true) {
+                viewModel.tunnelError = nil
+            }
+        }
+        if let fb = viewModel.tunnelFeedback {
+            InlineStatusBanner(text: fb, isError: viewModel.tunnelFeedbackIsError) {
+                viewModel.tunnelFeedback = nil
+            }
+        }
+
+        let state = viewModel.tunnelStatus?.state ?? viewModel.overview.tunnelState
+
+        CBCard(
+            title: L10n.text("tunnel.heading", fallback: "Secure MCP Tunnel"),
+            subtitle: L10n.text(
+                "tunnel.note",
+                fallback: "The key is written to a 0600 file and sent to the daemon as a path only. Runs, desktop sessions and the daemon keep running."
+            ),
+            icon: "bolt.shield",
+            iconTint: CBColor.teal
+        ) {
+            HStack(spacing: 8) {
+                CBStatusBadge(
+                    text: localizedTunnelState(state),
+                    tint: state == "running" ? CBColor.positive : (viewModel.overview.tunnelConfigured ? CBColor.warning : CBColor.neutral)
+                )
+                Button {
+                    viewModel.refreshTunnel(silent: false)
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11.5))
                 }
-
-                LabeledContent(L10n.text("desktop.perm.status", fallback: "Status")) {
-                    let state = viewModel.tunnelStatus?.state ?? viewModel.overview.tunnelState
-                    StatusPill(
-                        title: localizedTunnelState(state),
-                        tint: state == "running" ? Color(red: 0.16, green: 0.72, blue: 0.44) : .secondary
-                    )
-                }
-
-                if let status = viewModel.tunnelStatus {
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(viewModel.tunnelLoading || viewModel.tunnelApplying)
+            }
+        } content: {
+            if let status = viewModel.tunnelStatus, (status.pid ?? 0) > 0 || !(status.binary ?? "").isEmpty || !(status.api_key_file ?? "").isEmpty {
+                VStack(spacing: 4) {
                     if let pid = status.pid, pid > 0 {
-                        LabeledContent("PID") {
+                        CBKeyValueRow("PID") {
                             Text(verbatim: "\(pid) · restarts: \(status.restarts) · source: \(status.source)")
-                                .font(.system(size: 12, design: .monospaced))
+                                .font(.system(size: 11.5, design: .monospaced))
                                 .foregroundStyle(.secondary)
                         }
                     }
                     if let bin = status.binary, !bin.isEmpty {
-                        LabeledContent(L10n.text("desktop.connections.tunnel_bin", fallback: "Tunnel Binary")) {
-                            Text(abbreviateHomePath(bin))
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
+                        CBKeyValueRow(L10n.text("desktop.connections.tunnel_bin", fallback: "Tunnel Binary")) {
+                            CBCopyableChip(value: abbreviateHomePath(bin))
                         }
                     }
                     if let keyFile = status.api_key_file, !keyFile.isEmpty {
-                        LabeledContent(L10n.text("desktop.connections.key_file", fallback: "Key File (0600)")) {
-                            Text(abbreviateHomePath(keyFile))
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
+                        CBKeyValueRow(L10n.text("desktop.connections.key_file", fallback: "Key File (0600)")) {
+                            CBCopyableChip(value: abbreviateHomePath(keyFile))
                         }
                     }
                 }
+            } else {
+                Text(L10n.text("desktop.overview.channel_tunnel_hint", fallback: "Direct ChatGPT cloud bridge"))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+        }
 
-                TextField(
-                    L10n.text("tunnel.field.id", fallback: "Tunnel ID"),
-                    text: Binding(
-                        get: { viewModel.tunnelIDInput },
-                        set: {
-                            viewModel.tunnelIDInput = $0
-                            viewModel.tunnelIDDirty = true
-                        }
-                    ),
-                    prompt: Text(L10n.text("tunnel.field.id.placeholder", fallback: "tunnel_…"))
-                )
-                .font(.system(size: 12.5, design: .monospaced))
+        CBCard(
+            title: L10n.text("desktop.connections.tunnel_credentials_title", fallback: "Tunnel Credentials"),
+            icon: "key",
+            iconTint: CBColor.teal
+        ) {
+            VStack(spacing: 0) {
+                CBFormRow(L10n.text("tunnel.field.id", fallback: "Tunnel ID")) {
+                    TextField(
+                        L10n.text("tunnel.field.id.placeholder", fallback: "tunnel_…"),
+                        text: Binding(
+                            get: { viewModel.tunnelIDInput },
+                            set: {
+                                viewModel.tunnelIDInput = $0
+                                viewModel.tunnelIDDirty = true
+                            }
+                        )
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+                    .frame(width: 300)
+                }
 
-                SecureField(
+                CBFormRow(
                     L10n.text("tunnel.field.key", fallback: "Runtime key"),
-                    text: $viewModel.tunnelKeyInput,
-                    prompt: Text(L10n.text("tunnel.field.key.placeholder", fallback: "Paste to replace the stored key"))
-                )
-                .font(.system(size: 12.5, design: .monospaced))
-
-                if let fb = viewModel.tunnelFeedback {
-                    InlineStatusBanner(text: fb, isError: viewModel.tunnelFeedbackIsError) {
-                        viewModel.tunnelFeedback = nil
-                    }
+                    showDivider: false
+                ) {
+                    SecureField(
+                        L10n.text("tunnel.field.key.placeholder", fallback: "Paste to replace the stored key"),
+                        text: $viewModel.tunnelKeyInput
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+                    .frame(width: 300)
                 }
+
+                Divider().opacity(0.6).padding(.vertical, 8)
 
                 HStack {
                     Spacer()
-                    Button(L10n.text("common.refresh", fallback: "Refresh")) {
-                        viewModel.refreshTunnel()
-                    }
-                    .disabled(viewModel.tunnelLoading || viewModel.tunnelApplying)
-
                     Button {
                         viewModel.applyTunnelConfiguration()
                     } label: {
@@ -981,86 +1377,81 @@ struct DesktopConnectionsPane: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(viewModel.tunnelApplying)
                 }
-            } header: {
-                Text(L10n.text("tunnel.heading", fallback: "Secure MCP Tunnel"))
-            } footer: {
-                Text(L10n.text(
-                    "tunnel.note",
-                    fallback: "The key is written to a 0600 file and sent to the daemon as a path only. Runs, desktop sessions and the daemon keep running."
-                ))
             }
+        }
+    }
 
-            // 2. Local MCP Stdio Client Configuration
-            Section {
-                LabeledContent(L10n.text("desktop.connections.daemon_bin", fallback: "Daemon Binary")) {
-                    Text(abbreviateHomePath(viewModel.daemonBinaryPath))
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
+    // MARK: Tab 4 — Local MCP Stdio & Background Service
 
-                LabeledContent(L10n.text("desktop.connections.mcp_socket", fallback: "MCP Unix Socket")) {
-                    Text(abbreviateHomePath(viewModel.mcpSocketPath))
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-
-                Toggle(
-                    L10n.text("desktop.connections.allow_computer", fallback: "Include -allow-computer in stdio config"),
-                    isOn: Binding(
-                        get: { viewModel.preferences.mcpAllowComputer },
-                        set: { viewModel.preferences.mcpAllowComputer = $0 }
-                    )
-                )
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(viewModel.mcpConfigJSON)
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .textSelection(.enabled)
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(Color.primary.opacity(0.04))
-                        )
-
-                    HStack {
-                        Spacer()
-                        Button {
-                            viewModel.copyMCPConfigToClipboard()
-                        } label: {
-                            Label(
-                                viewModel.copiedMCPConfig
-                                    ? L10n.text("desktop.copied", fallback: "Copied")
-                                    : L10n.text("desktop.connections.copy_json", fallback: "Copy MCP JSON"),
-                                systemImage: viewModel.copiedMCPConfig ? "checkmark" : "doc.on.doc"
-                            )
-                        }
-                        .buttonStyle(.bordered)
+    @ViewBuilder
+    private var localServiceTabContent: some View {
+        CBCard(
+            title: L10n.text("desktop.overview.local_mcp_title", fallback: "Local MCP Stdio Bridge"),
+            subtitle: L10n.text(
+                "desktop.connections.local_mcp_footer",
+                fallback: "Paste this configuration into Muse, Gemini, Claude Desktop, Cursor, Codex, or Antigravity to connect directly over the local Unix socket."
+            ),
+            icon: "terminal",
+            iconTint: CBColor.info
+        ) {
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(spacing: 4) {
+                    CBKeyValueRow(L10n.text("desktop.connections.daemon_bin", fallback: "Daemon Binary")) {
+                        CBCopyableChip(value: abbreviateHomePath(viewModel.daemonBinaryPath))
+                    }
+                    CBKeyValueRow(L10n.text("desktop.connections.mcp_socket", fallback: "MCP Unix Socket")) {
+                        CBCopyableChip(value: abbreviateHomePath(viewModel.mcpSocketPath))
                     }
                 }
-            } header: {
-                Text(L10n.text("desktop.overview.local_mcp_title", fallback: "Local MCP Stdio Bridge"))
-            } footer: {
-                Text(L10n.text(
-                    "desktop.connections.local_mcp_footer",
-                    fallback: "Paste this configuration into Muse, Gemini, Claude Desktop, Cursor, Codex, or Antigravity to connect directly over the local Unix socket."
-                ))
-            }
 
-            // 3. Background Service (LaunchAgent)
-            Section {
-                LabeledContent(L10n.text("desktop.connections.launchagent", fallback: "LaunchAgent")) {
-                    Text(abbreviateHomePath(viewModel.launchAgentPlistPath))
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                Divider().opacity(0.55)
+
+                CBFormRow(
+                    L10n.text("desktop.connections.allow_computer", fallback: "Include -allow-computer in stdio config"),
+                    showDivider: false
+                ) {
+                    Toggle("", isOn: Binding(
+                        get: { viewModel.preferences.mcpAllowComputer },
+                        set: { viewModel.preferences.mcpAllowComputer = $0 }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                }
+
+                CBCodeSnippetBox(
+                    title: "mcpServers · Stdio JSON",
+                    code: viewModel.mcpConfigJSON,
+                    copied: viewModel.copiedMCPConfig,
+                    copyLabel: L10n.text("desktop.connections.copy_json", fallback: "Copy MCP JSON"),
+                    copiedLabel: L10n.text("desktop.copied", fallback: "Copied"),
+                    onCopy: { viewModel.copyMCPConfigToClipboard() }
+                )
+            }
+        }
+
+        CBCard(
+            title: L10n.text("desktop.connections.service_title", fallback: "Background Service"),
+            icon: "gearshape.2",
+            iconTint: viewModel.overview.connected ? CBColor.positive : CBColor.warning
+        ) {
+            CBStatusBadge(
+                text: viewModel.overview.connected
+                    ? L10n.text("desktop.status.daemon_running", fallback: "Service Running")
+                    : L10n.text("desktop.status.daemon_offline", fallback: "Service Offline"),
+                tint: viewModel.overview.connected ? CBColor.positive : CBColor.warning
+            )
+        } content: {
+            VStack(alignment: .leading, spacing: 12) {
+                CBKeyValueRow(L10n.text("desktop.connections.launchagent", fallback: "LaunchAgent")) {
+                    CBCopyableChip(value: abbreviateHomePath(viewModel.launchAgentPlistPath))
+                }
+
+                if let pid = viewModel.overview.launchAgentPID {
+                    CBKeyValueRow("PID") {
+                        Text("\(pid)")
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 if let msg = viewModel.serviceActionMessage {
@@ -1069,14 +1460,22 @@ struct DesktopConnectionsPane: View {
                     }
                 }
 
+                Divider().opacity(0.55)
+
                 HStack(spacing: 10) {
-                    Button(L10n.text("desktop.connections.open_logs", fallback: "Open Logs Folder")) {
+                    Button {
                         viewModel.revealInFinder(HostIPCPaths.applicationSupportDirectory + "/logs")
+                    } label: {
+                        Label(L10n.text("desktop.connections.open_logs", fallback: "Open Logs Folder"), systemImage: "folder")
                     }
+                    .buttonStyle(.bordered)
+
                     Spacer()
+
                     Button(L10n.text("desktop.connections.uninstall_service", fallback: "Uninstall"), role: .destructive) {
                         viewModel.uninstallBackgroundService()
                     }
+                    .buttonStyle(.bordered)
                     .disabled(viewModel.serviceActionBusy)
 
                     Button {
@@ -1090,21 +1489,6 @@ struct DesktopConnectionsPane: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(viewModel.serviceActionBusy)
-                }
-            } header: {
-                Text(L10n.text("desktop.connections.service_title", fallback: "Background Service"))
-            }
-        }
-        .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
-        .background(Color(nsColor: .windowBackgroundColor))
-        .task(id: viewModel.embeddedHubStatus?.running ?? false) {
-            guard viewModel.embeddedHubStatus?.running == true else { return }
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
-                if Task.isCancelled { break }
-                await MainActor.run {
-                    viewModel.refreshEmbeddedHub(silent: true)
                 }
             }
         }
@@ -1133,35 +1517,37 @@ private struct ConnectedMCPClientRow: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
-            Circle()
-                .fill(Color(red: 0.16, green: 0.72, blue: 0.44))
-                .frame(width: 7, height: 7)
+            CBIconBadge(
+                systemName: "app.connected.to.app.below.fill",
+                tint: CBColor.positive,
+                size: 26,
+                symbolSize: 11.5
+            )
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(client.client_name)
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.system(size: 12.5, weight: .semibold))
                         .lineLimit(1)
                     if let ver = client.client_version, !ver.isEmpty {
                         Text("v\(ver)")
-                            .font(.system(size: 11, design: .monospaced))
+                            .font(.system(size: 10.5, design: .monospaced))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
-                    StatusPill(
-                        title: transportBadgeTitle,
-                        tint: client.transport == "sse" ? .orange : .accentColor
+                    CBStatusBadge(
+                        text: transportBadgeTitle,
+                        tint: client.transport == "sse" ? CBColor.warning : CBColor.info,
+                        showDot: false,
+                        compact: true
                     )
                     if !client.scope_channel.isEmpty {
                         Text(client.scope_channel)
-                            .font(.system(size: 10.5, design: .monospaced))
+                            .font(.system(size: 10, design: .monospaced))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(Color.primary.opacity(0.06))
-                            )
+                            .padding(.vertical, 1.5)
+                            .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.06)))
                     }
                 }
 
@@ -1172,7 +1558,7 @@ private struct ConnectedMCPClientRow: View {
                             .foregroundStyle(.secondary)
                     }
                     Text(L10n.format("desktop.hub.embedded.requests_count", fallback: "%d reqs", client.request_count))
-                        .font(.system(size: 11))
+                        .font(.system(size: 11).monospacedDigit())
                         .foregroundStyle(.secondary)
                     if let activeText = lastActiveDisplay {
                         Text("· \(activeText)")
@@ -1189,11 +1575,11 @@ private struct ConnectedMCPClientRow: View {
                 .foregroundStyle(.tertiary)
                 .textSelection(.enabled)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
         .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(Color.primary.opacity(0.035))
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(CBColor.surfaceRecessed)
         )
     }
 
@@ -1212,14 +1598,11 @@ private struct ConnectedMCPClientRow: View {
         guard let raw = client.last_active_at, let date = ApprovalDisplay.date(raw) else {
             return nil
         }
-        let elapsed = max(0, Date().timeIntervalSince(date))
-        if elapsed < 5 {
+        let now = Date()
+        if max(0, now.timeIntervalSince(date)) < 5 {
             return L10n.text("desktop.hub.embedded.last_active_just_now", fallback: "just now")
         }
-        let formatter = RelativeDateTimeFormatter()
-        formatter.locale = L10n.locale()
-        formatter.unitsStyle = .abbreviated
-        let rel = formatter.localizedString(for: date, relativeTo: Date())
+        let rel = L10n.relativeTime(from: date, relativeTo: now)
         return L10n.format("desktop.hub.embedded.last_active_ago", fallback: "active %@", rel)
     }
 }

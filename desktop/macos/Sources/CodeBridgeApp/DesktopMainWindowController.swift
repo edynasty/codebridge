@@ -20,7 +20,7 @@ final class DesktopMainWindowController: NSWindowController, NSWindowDelegate {
             defer: false
         )
         window.title = "CodeBridge"
-        window.titlebarAppearsTransparent = false
+        window.titlebarAppearsTransparent = true
         window.toolbarStyle = .unified
         window.minSize = NSSize(width: 980, height: 640)
         window.isReleasedWhenClosed = false
@@ -148,11 +148,15 @@ private struct DesktopSettingsView: View {
         return "\(short) (\(build))"
     }
 
-    private var signingSummary: String {
+    private static let cachedSigningSummary: String = {
         if let id = PeerIdentity.signingIdentity(pid: getpid()) {
             return id.description
         }
         return L10n.text("desktop.settings.unsigned", fallback: "Unsigned development build")
+    }()
+
+    private var signingSummary: String {
+        Self.cachedSigningSummary
     }
 
     var body: some View {

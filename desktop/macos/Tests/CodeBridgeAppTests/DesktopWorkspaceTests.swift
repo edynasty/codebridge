@@ -1,6 +1,7 @@
 import AppKit
 @testable import CodeBridgeApp
 import CodeBridgeIPC
+import Combine
 import XCTest
 
 final class DesktopWorkspaceTests: XCTestCase {
@@ -652,5 +653,102 @@ final class DesktopWorkspaceTests: XCTestCase {
         }
 
         controller.close()
+    }
+
+    @MainActor
+    func testSilentRefreshDiffGatesWithoutSpuriousRedrawsAndChannelTabNavigation() throws {
+        let suiteName = "com.codebridge.tests.diffgate.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let prefs = DesktopPreferences(defaults: defaults)
+
+        let embedded = EmbeddedHubStatusResult(
+            enabled: true,
+            running: true,
+            listenAddr: "127.0.0.1:8090",
+            effectiveAddr: "127.0.0.1:8090",
+            authMode: "bearer",
+            acceptPeers: false,
+            allowComputer: false,
+            localHubID: "embedded-local",
+            principalID: "hub:embedded-local",
+            hostID: "mac-1",
+            activeSessions: 1,
+            connectedClients: [
+                ConnectedMCPClient(
+                    sessionID: "sess-1",
+                    clientName: "Muse",
+                    clientVersion: "1.2.0",
+                    transport: "streamable_http",
+                    scopeChannel: "local_mcp",
+                    tokenLabel: "macOS Desktop",
+                    connectedAt: "2026-12-17T06:00:00Z",
+                    lastActiveAt: "2026-12-17T06:01:00Z",
+                    requestCount: 3
+                ),
+            ],
+            hasLocalToken: true,
+            activeTokenCount: 1,
+            source: "config"
+        )
+        let snapshot = DaemonOverviewSnapshot(
+            connected: true,
+            storeWired: true,
+            schemaVersion: 14,
+            daemonTCCSafe: true,
+            hostReporting: true,
+            tunnelState: "not_configured",
+            launchAgentPID: 4242,
+            launchAgentState: "running",
+            daemonBinaryInstalled: true,
+            updatedAt: Date()
+        )
+
+        let vm = DesktopWorkspaceViewModel(
+            preferences: prefs,
+            loadOverview: {
+                var copy = snapshot
+                copy.updatedAt = Date()
+                return copy
+            },
+            loadEmbeddedHubStatus: {
+                DaemonClient.EmbeddedHubOutcome(status: embedded, error: nil)
+            }
+        )
+
+        // Verify channel jump helper sets both section and sub-tab.
+        vm.openConnections(tab: .remoteHub)
+        XCTAssertEqual(vm.selectedSection, DesktopSection.connections)
+        XCTAssertEqual(vm.selectedConnectionsTab, ConnectionsChannelTab.remoteHub)
+
+        // Prime initial non-silent loads.
+        vm.refreshOverview(silent: false)
+        vm.refreshEmbeddedHub(silent: false)
+        let primeExp = expectation(description: "prime")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { primeExp.fulfill() }
+        wait(for: [primeExp], timeout: 2.0)
+
+        XCTAssertEqual(vm.embeddedHubStatus, embedded)
+        XCTAssertTrue(vm.overview.connected)
+        XCTAssertFalse(vm.overviewLoading)
+        XCTAssertFalse(vm.embeddedHubLoading)
+
+        // Now count objectWillChange emissions during unchanged silent refreshes.
+        var changeCount = 0
+        let cancellable = vm.objectWillChange.sink { _ in
+            changeCount += 1
+        }
+        defer { cancellable.cancel() }
+
+        vm.refreshOverview(silent: true)
+        vm.refreshEmbeddedHub(silent: true)
+        XCTAssertFalse(vm.overviewLoading)
+        XCTAssertFalse(vm.embeddedHubLoading)
+
+        let settleExp = expectation(description: "settle silent refresh")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { settleExp.fulfill() }
+        wait(for: [settleExp], timeout: 2.0)
+
+        XCTAssertEqual(changeCount, 0, "Unchanged silent refreshes must not trigger SwiftUI redraws")
     }
 }

@@ -297,7 +297,7 @@ struct DotMessagesPane: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 14) {
+                        LazyVStack(alignment: .leading, spacing: 14) {
                             ForEach(items) { message in
                                 DotMessageRow(
                                     message: message,
