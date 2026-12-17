@@ -5,7 +5,7 @@ PLUGIN_V1_OUT ?= dist/codebridge-plugin-v1-1.0.5.zip
 PLUGIN_V2_OUT ?= dist/codebridge-plugin-v2-1.0.16.zip
 GITLEAKS ?= gitleaks
 
-.PHONY: fmt fmt-check test test-race ci vulncheck staticcheck secrets build build-daemon run-manager run-client run-doctor run-codebridged plugin plugin-web plugin-v1 plugin-v2 verify-plugin-v1 verify-plugin-v2 apps-status apps-cleanup
+.PHONY: fmt fmt-check test test-race ci vulncheck staticcheck secrets build build-daemon run-manager run-client run-doctor run-codebridged plugin plugin-web plugin-v1 plugin-v2 verify-plugin-v1 verify-plugin-v2 apps-status apps-cleanup deploy-macos prune-macos-history
 
 fmt:
 	gofmt -w ./cmd ./internal
@@ -117,3 +117,15 @@ apps-status:
 apps-cleanup:
 	@if [ "$(APPLY)" != "1" ]; then echo "set APPLY=1 to quarantine and purge the reviewed stale bundles"; exit 2; fi
 	bash desktop/macos/Building/cleanup-stale-apps.sh --apply
+
+# Canonical zero-residue macOS local build + atomic overwrite + daemon sync + verify.
+deploy-macos:
+	bash desktop/macos/Building/deploy-local.sh
+
+# Inspect (default) or prune (APPLY=1) historical macOS deploy/build/DB-backup residues.
+prune-macos-history:
+	@if [ "$(APPLY)" = "1" ]; then \
+		bash desktop/macos/Building/deploy-local.sh --prune-only; \
+	else \
+		bash desktop/macos/Building/deploy-local.sh --prune-only --dry-run; \
+	fi

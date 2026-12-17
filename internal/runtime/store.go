@@ -150,7 +150,11 @@ func (s *Store) prepare(migs []migration) error {
 			return err
 		}
 	}
-	return s.migrate(version, migs)
+	if err := s.migrate(version, migs); err != nil {
+		return err
+	}
+	_ = s.pruneMigrationBackups(defaultMigrationBackupKeep)
+	return nil
 }
 
 // Update runs fn in one transaction and commits it. Returning an error from fn

@@ -50,9 +50,16 @@ final class DaemonInstaller {
         let teamIdentifier: String?
     }
 
+    enum DaemonSyncDecision: Equatable {
+        case upToDate(cdhash: String)
+        case needsUpdate(payloadCDHash: String, installedCDHash: String?)
+        case skip(reason: String)
+    }
+
     /// The daemon's signing identifier; matches the sealed Info.plist expectation.
     static let daemonSigningIdentifier = "com.codebridge.daemon"
 
+    private let installLock = NSLock()
     let supportDirectory: URL
     let binDirectory: URL
     let daemonURL: URL
@@ -98,6 +105,61 @@ final class DaemonInstaller {
 
     var isInstalled: Bool {
         FileManager.default.fileExists(atPath: daemonURL.path)
+    }
+
+    /// Pure policy helper deciding whether an already-installed external daemon
+    /// should be automatically reconciled to the App bundle's signed payload.
+    /// Never installs on a fresh machine where no external daemon/plist exists,
+    /// and never runs when the bundle payload fails signature verification.
+    static func evaluateInstalledSync(
+        daemonBinaryInstalled: Bool,
+        plistInstalled: Bool,
+        payloadCDHash: String?,
+        installedCDHash: String?
+    ) -> DaemonSyncDecision {
+        guard daemonBinaryInstalled, plistInstalled else {
+            return .skip(reason: "not_installed")
+        }
+        guard let payloadCDHash, !payloadCDHash.isEmpty else {
+            return .skip(reason: "payload_unverified")
+        }
+        if installedCDHash == payloadCDHash {
+            return .upToDate(cdhash: payloadCDHash)
+        }
+        return .needsUpdate(payloadCDHash: payloadCDHash, installedCDHash: installedCDHash)
+    }
+
+    func syncDecision() -> DaemonSyncDecision {
+        let fm = FileManager.default
+        let binaryInstalled = fm.fileExists(atPath: daemonURL.path)
+        let plistInstalled = fm.fileExists(atPath: plistURL.path)
+        guard binaryInstalled, plistInstalled else {
+            return .skip(reason: "not_installed")
+        }
+        guard fm.fileExists(atPath: payloadURL.path),
+              let payloadInfo = try? verifySignature(at: payloadURL) else {
+            return .skip(reason: "payload_unverified")
+        }
+        let installedInfo = try? verifySignature(at: daemonURL)
+        return Self.evaluateInstalledSync(
+            daemonBinaryInstalled: binaryInstalled,
+            plistInstalled: plistInstalled,
+            payloadCDHash: payloadInfo.cdhash,
+            installedCDHash: installedInfo?.cdhash
+        )
+    }
+
+    /// Automatically upgrades an already-installed external daemon when the App
+    /// bundle carries a verified newer/different signed payload CDHash.
+    /// Returns the newly installed daemon if an upgrade ran, or nil if no-op.
+    @discardableResult
+    func reconcileInstalledDaemonIfNeeded() throws -> InstalledDaemon? {
+        installLock.lock()
+        defer { installLock.unlock() }
+        guard case .needsUpdate = syncDecision() else {
+            return nil
+        }
+        return try installUnlocked()
     }
 
     /// The production daemon must live outside the app bundle (F2 topology invariant).
@@ -160,6 +222,12 @@ final class DaemonInstaller {
     /// Installs (or updates) the external daemon and bootstraps the LaunchAgent.
     /// Any failure rolls back to the previous binary or leaves the daemon uninstalled.
     func install() throws -> InstalledDaemon {
+        installLock.lock()
+        defer { installLock.unlock() }
+        return try installUnlocked()
+    }
+
+    private func installUnlocked() throws -> InstalledDaemon {
         let fm = FileManager.default
         guard fm.fileExists(atPath: payloadURL.path) else {
             throw DaemonInstallerError.payloadMissing(payloadURL.path)
@@ -235,7 +303,13 @@ final class DaemonInstaller {
                 if delay > 0 { Thread.sleep(forTimeInterval: delay) }
             }
             guard healthy else { throw DaemonInstallerError.daemonNotRunning }
-            return try verifySignature(at: daemonURL)
+            let verified = try verifySignature(at: daemonURL)
+            // Sweep legacy ad-hoc rollback binary if present after verified upgrade.
+            let legacyPrevious = binDirectory.appendingPathComponent("codebridged.previous")
+            if fm.fileExists(atPath: legacyPrevious.path) {
+                try? fm.removeItem(at: legacyPrevious)
+            }
+            return verified
         } catch {
             guard swapped else { throw error }
             // Restore the binary AND launch configuration, not a previous binary
@@ -276,10 +350,14 @@ final class DaemonInstaller {
 
     /// Uninstalls the external daemon: bootout, remove plist and binary, keep runtime data.
     func uninstall() throws {
+        installLock.lock()
+        defer { installLock.unlock() }
         let fm = FileManager.default
         _ = try? bootoutAndWait()
         if fm.fileExists(atPath: plistURL.path) { try fm.removeItem(at: plistURL) }
         if fm.fileExists(atPath: daemonURL.path) { try fm.removeItem(at: daemonURL) }
+        let legacyPrevious = binDirectory.appendingPathComponent("codebridged.previous")
+        if fm.fileExists(atPath: legacyPrevious.path) { try? fm.removeItem(at: legacyPrevious) }
         _ = try? fm.removeItem(at: stagingDirectory)
     }
 

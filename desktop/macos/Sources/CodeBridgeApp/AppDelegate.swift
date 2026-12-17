@@ -100,6 +100,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 desktopWindowController?.present(section: .overview)
             }
         }
+
+#if !P27_SYSTEM_QUALIFICATION
+        if mode.hasComputerHost,
+           ProcessInfo.processInfo.environment["CODEBRIDGE_DISABLE_DAEMON_AUTOSYNC"] != "1" {
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                do {
+                    if let updated = try DaemonInstaller.shared.reconcileInstalledDaemonIfNeeded() {
+                        FileHandle.standardError.write(Data(
+                            "CodeBridge: auto-synced external daemon to bundle payload (cdhash=\(updated.cdhash ?? "unknown"))\n".utf8
+                        ))
+                        DispatchQueue.main.async { [weak self] in
+                            MainActor.assumeIsolated {
+                                self?.desktopWindowController?.viewModel.refreshOverview()
+                                self?.desktopWindowController?.viewModel.refreshActiveSection()
+                            }
+                            self?.menuBarController?.refreshConnection()
+                        }
+                    }
+                } catch {
+                    FileHandle.standardError.write(Data(
+                        "CodeBridge: background daemon sync skipped/failed: \(error)\n".utf8
+                    ))
+                }
+            }
+        }
+#endif
     }
 
     @MainActor

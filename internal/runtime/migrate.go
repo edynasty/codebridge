@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -439,6 +441,80 @@ func (s *Store) backup(fromVersion int) (string, error) {
 		return "", fmt.Errorf("runtime: restrict backup file: %w", err)
 	}
 	return dst, nil
+}
+
+const defaultMigrationBackupKeep = 2
+
+// pruneMigrationBackups retains at most `keep` most-recent schema migration
+// backups next to the store (matching `<base>.backup-v<N>-<timestamp>`) and
+// removes older snapshots so upgrades never grow disk usage without bound.
+// Directories and symlinks are never removed.
+func (s *Store) pruneMigrationBackups(keep int) error {
+	if keep < 1 || s.path == "" || s.path == ":memory:" {
+		return nil
+	}
+	dir := filepath.Dir(s.path)
+	prefix := filepath.Base(s.path) + ".backup-v"
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	type candidate struct {
+		path      string
+		name      string
+		version   int
+		timestamp string
+		modTime   time.Time
+	}
+	var backups []candidate
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasPrefix(name, prefix) {
+			continue
+		}
+		// Never follow or remove directories or symlinks.
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		rest := strings.TrimPrefix(name, prefix)
+		verPart, tsPart, _ := strings.Cut(rest, "-")
+		ver, _ := strconv.Atoi(verPart)
+		backups = append(backups, candidate{
+			path:      filepath.Join(dir, name),
+			name:      name,
+			version:   ver,
+			timestamp: tsPart,
+			modTime:   info.ModTime(),
+		})
+	}
+	if len(backups) <= keep {
+		return nil
+	}
+	// Newest first: timestamp (RFC3339-like UTC sortable string), then version,
+	// then modTime, then name for complete determinism.
+	sort.Slice(backups, func(i, j int) bool {
+		if backups[i].timestamp != backups[j].timestamp {
+			return backups[i].timestamp > backups[j].timestamp
+		}
+		if backups[i].version != backups[j].version {
+			return backups[i].version > backups[j].version
+		}
+		if !backups[i].modTime.Equal(backups[j].modTime) {
+			return backups[i].modTime.After(backups[j].modTime)
+		}
+		return backups[i].name > backups[j].name
+	})
+	var firstErr error
+	for _, stale := range backups[keep:] {
+		if err := os.Remove(stale.path); err != nil && !os.IsNotExist(err) && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }
 
 // migrate applies every migration above from in one transaction, so a failed

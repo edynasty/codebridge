@@ -326,4 +326,74 @@ final class DaemonLaunchctlTests: XCTestCase {
         XCTAssertEqual(eioAttempts, 3)
         XCTAssertEqual(clock, 0.3, accuracy: 0.0001)
     }
+
+    func testEvaluateInstalledSyncPolicyDecisions() {
+        // Fresh machine without installed binary or plist must skip (never auto-install).
+        XCTAssertEqual(
+            DaemonInstaller.evaluateInstalledSync(
+                daemonBinaryInstalled: false,
+                plistInstalled: false,
+                payloadCDHash: "aaa",
+                installedCDHash: nil
+            ),
+            .skip(reason: "not_installed")
+        )
+        XCTAssertEqual(
+            DaemonInstaller.evaluateInstalledSync(
+                daemonBinaryInstalled: true,
+                plistInstalled: false,
+                payloadCDHash: "aaa",
+                installedCDHash: "bbb"
+            ),
+            .skip(reason: "not_installed")
+        )
+        // Unsigned or missing bundle payload must skip.
+        XCTAssertEqual(
+            DaemonInstaller.evaluateInstalledSync(
+                daemonBinaryInstalled: true,
+                plistInstalled: true,
+                payloadCDHash: nil,
+                installedCDHash: "bbb"
+            ),
+            .skip(reason: "payload_unverified")
+        )
+        XCTAssertEqual(
+            DaemonInstaller.evaluateInstalledSync(
+                daemonBinaryInstalled: true,
+                plistInstalled: true,
+                payloadCDHash: "",
+                installedCDHash: "bbb"
+            ),
+            .skip(reason: "payload_unverified")
+        )
+        // Matching CDHash is a no-op.
+        XCTAssertEqual(
+            DaemonInstaller.evaluateInstalledSync(
+                daemonBinaryInstalled: true,
+                plistInstalled: true,
+                payloadCDHash: "abc123",
+                installedCDHash: "abc123"
+            ),
+            .upToDate(cdhash: "abc123")
+        )
+        // Drifted or unverifiable installed daemon triggers update.
+        XCTAssertEqual(
+            DaemonInstaller.evaluateInstalledSync(
+                daemonBinaryInstalled: true,
+                plistInstalled: true,
+                payloadCDHash: "new999",
+                installedCDHash: "old111"
+            ),
+            .needsUpdate(payloadCDHash: "new999", installedCDHash: "old111")
+        )
+        XCTAssertEqual(
+            DaemonInstaller.evaluateInstalledSync(
+                daemonBinaryInstalled: true,
+                plistInstalled: true,
+                payloadCDHash: "new999",
+                installedCDHash: nil
+            ),
+            .needsUpdate(payloadCDHash: "new999", installedCDHash: nil)
+        )
+    }
 }

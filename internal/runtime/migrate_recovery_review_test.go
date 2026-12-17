@@ -218,3 +218,55 @@ func TestV7MigrationPreservesV6RollbackSnapshot(t *testing.T) {
 		t.Fatalf("rollback snapshot version: %d", got)
 	}
 }
+
+func TestPruneMigrationBackupsKeepsLatestAndSkipsSymlinks(t *testing.T) {
+	store := openTemp(t)
+	dir := filepath.Dir(store.Path())
+	base := filepath.Base(store.Path())
+
+	names := []string{
+		base + ".backup-v1-20261004T095554.000000000Z",
+		base + ".backup-v10-20261025T001208.000000000Z",
+		base + ".backup-v13-20261215T014400.000000000Z",
+		base + ".backup-v14-20261217T035221.000000000Z",
+	}
+	for _, n := range names {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("snap"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// An unrelated file and a symlink must never be deleted.
+	unrelated := filepath.Join(dir, "runtime.db.keep")
+	if err := os.WriteFile(unrelated, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	symTarget := filepath.Join(t.TempDir(), "external.db")
+	if err := os.WriteFile(symTarget, []byte("external"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	symPath := filepath.Join(dir, base+".backup-v0-20260101T000000.000000000Z")
+	if err := os.Symlink(symTarget, symPath); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.pruneMigrationBackups(2); err != nil {
+		t.Fatalf("pruneMigrationBackups: %v", err)
+	}
+
+	for _, removed := range names[:2] {
+		if _, err := os.Stat(filepath.Join(dir, removed)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected old backup %s removed, stat err=%v", removed, err)
+		}
+	}
+	for _, kept := range names[2:] {
+		if _, err := os.Stat(filepath.Join(dir, kept)); err != nil {
+			t.Fatalf("expected recent backup %s kept, err=%v", kept, err)
+		}
+	}
+	if _, err := os.Stat(unrelated); err != nil {
+		t.Fatalf("unrelated file touched: %v", err)
+	}
+	if _, err := os.Lstat(symPath); err != nil {
+		t.Fatalf("symlink should not be removed by pruner: %v", err)
+	}
+}
