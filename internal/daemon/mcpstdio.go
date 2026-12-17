@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -48,8 +49,19 @@ const (
 //     phase0_*) and strips remote-widget-only _meta fields (including
 //     codebridge/approval tokens) before returning any result to stdout.
 type MCPStdioOptions struct {
-	// SocketPath is the absolute path to the running daemon's MCP Unix socket.
+	// SocketPath is the absolute path to the running daemon's MCP Unix socket
+	// (used when HubURL is empty; always authenticates as CallerLocalMCP with
+	// no bearer token).
 	SocketPath string
+	// HubURL optionally switches mcp-stdio to remote multi-PC Hub mode,
+	// connecting over Streamable HTTP(S) to a CodeBridge Embedded or Split Hub.
+	HubURL string
+	// HubToken is the Bearer token (cbk_...) used when HubURL is set. Rejected
+	// in local Unix socket mode.
+	HubToken string
+	// HubHost optionally pins remote Hub mode to a single managed PC via
+	// /hosts/{host_id}/mcp. Rejected in local Unix socket mode.
+	HubHost string
 	// AllowComputer explicitly exposes computer_* tools on this stdio bridge.
 	// False by default (architecture §6 confused-deputy boundary).
 	AllowComputer bool
@@ -69,11 +81,42 @@ type MCPStdioOptions struct {
 
 func normalizeMCPStdioOptions(opts MCPStdioOptions) (MCPStdioOptions, error) {
 	opts.SocketPath = strings.TrimSpace(opts.SocketPath)
-	if opts.SocketPath == "" {
-		return opts, errors.New("mcp-stdio: socket path is required")
-	}
-	if !filepath.IsAbs(opts.SocketPath) {
-		return opts, errors.New("mcp-stdio: socket path must be an absolute path")
+	opts.HubURL = strings.TrimSpace(opts.HubURL)
+	opts.HubToken = strings.TrimSpace(opts.HubToken)
+	opts.HubHost = strings.TrimSpace(opts.HubHost)
+
+	if opts.HubURL != "" {
+		u, err := url.Parse(opts.HubURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || strings.TrimSpace(u.Host) == "" {
+			return opts, errors.New("mcp-stdio: -hub-url must be a valid http:// or https:// URL")
+		}
+		if opts.HubToken == "" {
+			return opts, errors.New("mcp-stdio: remote -hub-url requires a bearer token via -hub-token-file or CODEBRIDGE_HUB_TOKEN")
+		}
+		basePath := strings.TrimRight(u.Path, "/")
+		if opts.HubHost != "" {
+			basePath = strings.TrimSuffix(basePath, "/mcp")
+			basePath = strings.TrimSuffix(basePath, "/sse")
+			u.Path = basePath + "/hosts/" + url.PathEscape(opts.HubHost) + "/mcp"
+		} else if !strings.HasSuffix(basePath, "/mcp") {
+			basePath = strings.TrimSuffix(basePath, "/sse")
+			u.Path = basePath + "/mcp"
+		} else {
+			u.Path = basePath
+		}
+		u.RawQuery = ""
+		u.Fragment = ""
+		opts.HubURL = u.String()
+	} else {
+		if opts.HubToken != "" || opts.HubHost != "" {
+			return opts, errors.New("mcp-stdio: hub token/host options require -hub-url (local Unix socket mode never uses bearer tokens)")
+		}
+		if opts.SocketPath == "" {
+			return opts, errors.New("mcp-stdio: socket path is required")
+		}
+		if !filepath.IsAbs(opts.SocketPath) {
+			return opts, errors.New("mcp-stdio: socket path must be an absolute path")
+		}
 	}
 	if opts.MaxFrameBytes == 0 {
 		opts.MaxFrameBytes = DefaultMCPStdioMaxFrameBytes
@@ -163,6 +206,7 @@ func serveMCPTransportNormalized(ctx context.Context, downstream mcp.Transport, 
 
 type mcpStdioBridge struct {
 	opts       MCPStdioOptions
+	endpoint   string
 	httpClient *http.Client
 	closeHTTP  func()
 	server     *mcp.Server
@@ -172,21 +216,54 @@ type mcpStdioBridge struct {
 	registered map[string]bool
 }
 
+type stdioBearerTransport struct {
+	base  http.RoundTripper
+	token string
+}
+
+func (t stdioBearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	clone := req.Clone(req.Context())
+	clone.Header.Set("Authorization", "Bearer "+t.token)
+	return t.base.RoundTrip(clone)
+}
+
 func newMCPStdioBridge(opts MCPStdioOptions) *mcpStdioBridge {
-	tr := &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", opts.SocketPath)
-		},
-		DisableCompression:    true,
-		MaxIdleConns:          4,
-		MaxIdleConnsPerHost:   4,
-		IdleConnTimeout:       90 * time.Second,
-		ResponseHeaderTimeout: opts.CallTimeout,
+	var (
+		tr        *http.Transport
+		roundTrip http.RoundTripper
+		endpoint  string
+		multiHost bool
+	)
+	if opts.HubURL != "" {
+		tr = &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			MaxIdleConns:          4,
+			MaxIdleConnsPerHost:   4,
+			IdleConnTimeout:       90 * time.Second,
+			ResponseHeaderTimeout: opts.CallTimeout,
+		}
+		roundTrip = stdioBearerTransport{base: tr, token: opts.HubToken}
+		endpoint = opts.HubURL
+		multiHost = opts.HubHost == ""
+	} else {
+		tr = &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(ctx, "unix", opts.SocketPath)
+			},
+			DisableCompression:    true,
+			MaxIdleConns:          4,
+			MaxIdleConnsPerHost:   4,
+			IdleConnTimeout:       90 * time.Second,
+			ResponseHeaderTimeout: opts.CallTimeout,
+		}
+		roundTrip = tr
+		endpoint = "http://localhost/mcp"
 	}
 	b := &mcpStdioBridge{
 		opts:       opts,
-		httpClient: &http.Client{Transport: tr},
+		endpoint:   endpoint,
+		httpClient: &http.Client{Transport: roundTrip},
 		closeHTTP:  tr.CloseIdleConnections,
 		registered: make(map[string]bool),
 	}
@@ -195,7 +272,7 @@ func newMCPStdioBridge(opts MCPStdioOptions) *mcpStdioBridge {
 		&mcp.ServerOptions{
 			Logger:       opts.Logger,
 			HasTools:     true,
-			Instructions: compat.UniversalInstructions(false),
+			Instructions: compat.UniversalInstructions(multiHost),
 		},
 	)
 	b.server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
@@ -250,7 +327,7 @@ func (b *mcpStdioBridge) getUpstream(ctx context.Context) (*mcp.ClientSession, e
 		&mcp.ClientOptions{Logger: b.opts.Logger},
 	)
 	session, err := client.Connect(connectCtx, &mcp.StreamableClientTransport{
-		Endpoint:             "http://localhost/mcp",
+		Endpoint:             b.endpoint,
 		HTTPClient:           b.httpClient,
 		DisableStandaloneSSE: true,
 		MaxRetries:           -1,
@@ -409,7 +486,7 @@ func (b *mcpStdioBridge) makeToolHandler(toolName string) mcp.ToolHandler {
 			if errors.As(err, &wireErr) {
 				return nil, &jsonrpc.Error{
 					Code:    wireErr.Code,
-					Message: sanitizeBridgeErrorMessage(wireErr.Message, b.opts.SocketPath),
+					Message: sanitizeBridgeErrorMessage(wireErr.Message, b.opts.SocketPath, b.opts.HubToken),
 				}
 			}
 			if callCtx.Err() != nil {
@@ -436,9 +513,12 @@ func decodeForwardedArguments(raw json.RawMessage) (any, error) {
 	return json.RawMessage(trimmed), nil
 }
 
-func sanitizeBridgeErrorMessage(msg, socketPath string) string {
+func sanitizeBridgeErrorMessage(msg, socketPath, hubToken string) string {
 	if socketPath != "" {
 		msg = strings.ReplaceAll(msg, socketPath, "<mcp-socket>")
+	}
+	if hubToken != "" {
+		msg = strings.ReplaceAll(msg, hubToken, "<redacted>")
 	}
 	return msg
 }

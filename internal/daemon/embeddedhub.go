@@ -102,6 +102,8 @@ type embeddedHubRuntime struct {
 	lastError  string
 
 	tokens     *mcphub.TokenStore
+	peerAuth   *authstore.Store
+	peerReg    *mcphub.HostRegistry
 	provider   mcphub.ToolProvider
 	hubSrv     *mcphub.Server
 	httpSrv    *http.Server
@@ -364,6 +366,8 @@ func (d *Daemon) startEmbeddedHubLocked(cfg EmbeddedHubConfig) error {
 
 	var (
 		provider    mcphub.ToolProvider = localProv
+		peerAuth    *authstore.Store
+		peerReg     *mcphub.HostRegistry
 		extraRoutes func(*http.ServeMux)
 	)
 	if d.embeddedHubProviderHook != nil {
@@ -372,6 +376,34 @@ func (d *Daemon) startEmbeddedHubLocked(cfg EmbeddedHubConfig) error {
 			_ = localProv.Close()
 			d.setEmbeddedHubErr(err)
 			return err
+		}
+	} else if cfg.AcceptPeers {
+		pa, err := authstore.Open(filepath.Join(d.cfg.DataDir, "embedded-peers-auth.json"))
+		if err != nil {
+			_ = localProv.Close()
+			d.setEmbeddedHubErr(err)
+			return err
+		}
+		peerAuth = pa
+		reg, err := mcphub.NewHostRegistry(mcphub.RegistryConfig{
+			HubID:     localHubID,
+			HubName:   localProv.HostName() + " (Embedded Hub)",
+			AuthStore: peerAuth,
+			Logger:    d.log,
+		})
+		if err != nil {
+			_ = localProv.Close()
+			d.setEmbeddedHubErr(err)
+			return err
+		}
+		peerReg = reg
+		provider = mcphub.NewMultiHostRouter(mcphub.RouterConfig{
+			Local:         localProv,
+			Registry:      reg,
+			SchemaProfile: profile,
+		})
+		extraRoutes = func(mux *http.ServeMux) {
+			mux.HandleFunc("/hub/v1/connect", reg.ConnectHandler())
 		}
 	}
 
@@ -423,6 +455,8 @@ func (d *Daemon) startEmbeddedHubLocked(cfg EmbeddedHubConfig) error {
 	d.embeddedHub.localHubID = localHubID
 	d.embeddedHub.hostID = localProv.HostID()
 	d.embeddedHub.tokens = tokens
+	d.embeddedHub.peerAuth = peerAuth
+	d.embeddedHub.peerReg = peerReg
 	d.embeddedHub.provider = provider
 	d.embeddedHub.hubSrv = hubSrv
 	d.embeddedHub.httpSrv = httpSrv
@@ -456,12 +490,15 @@ func (d *Daemon) stopEmbeddedHubLocked(ctx context.Context) {
 	d.embeddedHub.mu.Lock()
 	httpSrv := d.embeddedHub.httpSrv
 	hubSrv := d.embeddedHub.hubSrv
+	peerReg := d.embeddedHub.peerReg
 	prov := d.embeddedHub.provider
 	ln := d.embeddedHub.ln
 	done := d.embeddedHub.serveDone
 	srvCancel := d.embeddedHub.srvCancel
 	d.embeddedHub.httpSrv = nil
 	d.embeddedHub.hubSrv = nil
+	d.embeddedHub.peerAuth = nil
+	d.embeddedHub.peerReg = nil
 	d.embeddedHub.provider = nil
 	d.embeddedHub.ln = nil
 	d.embeddedHub.effectiveA = ""
@@ -490,6 +527,9 @@ func (d *Daemon) stopEmbeddedHubLocked(ctx context.Context) {
 	}
 	if hubSrv != nil {
 		_ = hubSrv.Close()
+	}
+	if peerReg != nil {
+		_ = peerReg.Close()
 	}
 	if prov != nil {
 		_ = prov.Close()
@@ -633,6 +673,28 @@ func (d *Daemon) CreateEmbeddedToken(req mcphub.CreateTokenRequest) (string, mcp
 		return "", mcphub.PublicTokenRecord{}, err
 	}
 	return tokens.CreateToken(req)
+}
+
+// CreateEmbeddedPeerEnrollment mints a one-time enrollment code so another PC's
+// codebridged can attach to this daemon's Embedded Hub (requires AcceptPeers).
+func (d *Daemon) CreateEmbeddedPeerEnrollment(ttl time.Duration, accountID string) (string, time.Time, error) {
+	if d.embeddedHub == nil {
+		return "", time.Time{}, errors.New("embedded hub not initialized")
+	}
+	d.embeddedHub.mu.Lock()
+	pa := d.embeddedHub.peerAuth
+	acceptPeers := d.embeddedHub.effective.AcceptPeers
+	d.embeddedHub.mu.Unlock()
+	if !acceptPeers || pa == nil {
+		return "", time.Time{}, errors.New("embedded hub peer mode is not enabled")
+	}
+	if ttl <= 0 {
+		ttl = 10 * time.Minute
+	}
+	if strings.TrimSpace(accountID) == "" {
+		accountID = authstore.DefaultAccount
+	}
+	return pa.CreateEnrollment(ttl, accountID)
 }
 
 func (d *Daemon) ensureEmbeddedTokenStore() (*mcphub.TokenStore, bool, error) {

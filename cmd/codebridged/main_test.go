@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/edynasty/codebridge/internal/daemon"
+	"github.com/edynasty/codebridge/internal/mcphub"
 	"github.com/edynasty/codebridge/internal/mcphub/compat"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -171,6 +172,8 @@ func TestParseMCPStdioArgs(t *testing.T) {
 	}{
 		{name: "rejects token flag", args: []string{"-token", "secret"}},
 		{name: "rejects token-file flag", args: []string{"-token-file", filepath.Join(t.TempDir(), "token")}},
+		{name: "rejects hub-url without token", args: []string{"-hub-url", "https://hub.example.com/mcp"}},
+		{name: "rejects hub-host without hub-url", args: []string{"-socket", absSock, "-hub-host", "mac-1"}},
 		{name: "rejects relative socket", args: []string{"-socket", "relative/mcp.sock"}},
 		{name: "rejects empty socket", args: []string{"-socket", "   "}},
 		{name: "rejects zero connect timeout", args: []string{"-socket", absSock, "-connect-timeout", "0s"}},
@@ -348,5 +351,140 @@ func TestRotatingLogWriterRotatesAndPreservesPermissions(t *testing.T) {
 	}
 	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("log permissions = %o, want 0600", info.Mode().Perm())
+	}
+}
+
+func TestRunMCPStdioRemoteMultiPCHub(t *testing.T) {
+	base, err := os.MkdirTemp("", "cbhubstdio")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+
+	// 1. Start a real Split Hub.
+	hub, err := mcphub.StartSplitHub(mcphub.ServeConfig{
+		ListenAddr:      "127.0.0.1:0",
+		AdminListenAddr: "",
+		StateDir:        filepath.Join(base, "hub-state"),
+		HubName:         "Stdio Remote Hub",
+		Version:         "test",
+	})
+	if err != nil {
+		t.Fatalf("StartSplitHub: %v", err)
+	}
+	defer hub.Close(context.Background())
+
+	// 2. Start a real codebridged daemon and attach it to the Split Hub.
+	cfg := daemon.DefaultConfig()
+	cfg.DataDir = filepath.Join(base, "data")
+	cfg.RunDir = filepath.Join(base, "run")
+	cfg.MCPSocket = filepath.Join(cfg.RunDir, "mcp.sock")
+	cfg.HostSocket = filepath.Join(cfg.RunDir, "hostipc.sock")
+	cfg.Tunnel.Enabled = false
+	cfg.Tunnel.TokenFile = filepath.Join(cfg.RunDir, "tunnel-token")
+	cfg.Tunnel.HealthSocket = filepath.Join(cfg.RunDir, "tunnel-health.sock")
+	cfg.LogFile = ""
+	d, err := daemon.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dCtx, cancelDaemon := context.WithCancel(context.Background())
+	daemonDone := make(chan error, 1)
+	go func() { daemonDone <- d.Run(dCtx) }()
+	t.Cleanup(func() {
+		cancelDaemon()
+		<-daemonDone
+	})
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(cfg.MCPSocket); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	enrCode, _, err := hub.Registry.AuthStore().CreateEnrollment(10*time.Minute, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if _, err := d.ConfigureHubLink(ctx, daemon.HubLinkConfigureRequest{
+		HubURL:         "http://" + hub.MainAddr,
+		EnrollmentCode: enrCode,
+		HostID:         "mac-remote-1",
+		HostName:       "Mac Remote",
+	}); err != nil {
+		t.Fatalf("ConfigureHubLink: %v", err)
+	}
+	waitUntil := time.Now().Add(5 * time.Second)
+	for time.Now().Before(waitUntil) {
+		hs := hub.Registry.ListHosts("default")
+		if len(hs) == 1 && hs[0].Online && hs[0].ToolCount > 0 {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	// 3. Create a revocable Bearer token stored in a 0600 file.
+	tokPlain, _, err := hub.Tokens.CreateToken(mcphub.CreateTokenRequest{
+		Label:        "stdio-remote",
+		AccountID:    "default",
+		ScopeChannel: mcphub.ScopeChannelRemoteAI,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokFile := filepath.Join(base, "hub-token")
+	if err := os.WriteFile(tokFile, []byte(tokPlain+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 4. Bridge stdio -> remote Hub via -hub-url + -hub-token-file.
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	cliDone := make(chan int, 1)
+	go func() {
+		cliDone <- runMCPStdioWithIO(context.Background(), []string{
+			"-hub-url", "http://" + hub.MainAddr,
+			"-hub-token-file", tokFile,
+		}, inR, outW)
+	}()
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "muse-stdio", Version: "1.0"}, nil)
+	session, err := client.Connect(ctx, &mcp.IOTransport{Reader: outR, Writer: inW}, nil)
+	if err != nil {
+		t.Fatalf("client.Connect remote stdio: %v", err)
+	}
+
+	// Call host_list and health via remote Hub stdio bridge.
+	hl, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "host_list"})
+	if err != nil || hl.IsError {
+		t.Fatalf("host_list over remote stdio: err=%v res=%+v", err, hl)
+	}
+	hlRaw, _ := json.Marshal(hl.StructuredContent)
+	if !strings.Contains(string(hlRaw), "mac-remote-1") {
+		t.Fatalf("host_list missing mac-remote-1: %s", string(hlRaw))
+	}
+
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "health",
+		Arguments: map[string]any{"host": "mac-remote-1"},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("health over remote stdio: err=%v res=%+v", err, res)
+	}
+
+	_ = session.Close()
+	_ = inW.Close()
+	_ = outR.Close()
+	select {
+	case code := <-cliDone:
+		if code != 0 {
+			t.Fatalf("remote mcp-stdio exit code = %d, want 0", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("remote mcp-stdio hung on EOF")
 	}
 }

@@ -26,6 +26,7 @@ import (
 	"github.com/edynasty/codebridge/internal/approvalspike"
 	"github.com/edynasty/codebridge/internal/daemon"
 	"github.com/edynasty/codebridge/internal/hostipc"
+	"github.com/edynasty/codebridge/internal/mcphub"
 	"github.com/edynasty/codebridge/internal/mcphub/compat"
 )
 
@@ -54,6 +55,8 @@ func main() {
 		os.Exit(runTunnel(args))
 	case "mcp-stdio":
 		os.Exit(runMCPStdio(args))
+	case "hub":
+		os.Exit(mcphub.RunCLI(args, version))
 	case "files":
 		os.Exit(runFileAccess(args))
 	case "msg", "message":
@@ -81,7 +84,8 @@ func usage() {
 
 Usage:
   codebridged run [flags]                 run the daemon in the foreground (launchd authority)
-  codebridged mcp-stdio [flags]           bridge MCP stdio to the running daemon's Unix socket (local_mcp)
+  codebridged mcp-stdio [flags]           bridge MCP stdio to local daemon socket or remote Universal Hub (-hub-url)
+  codebridged hub <cmd> [flags]           run or administer the Universal Multi-PC MCP Hub (serve|enroll|hosts|tokens|doctor)
   codebridged files-only [flags]          isolated native files + health; no Host IPC, agents or browser
   codebridged smoke native-host [flags]   run the daemon's fixed harmless host checks, print the JSON report
   codebridged probe ingress [flags]       call any MCP tool on the ingress over its Unix socket (-tool/-args, bearer auth)
@@ -531,10 +535,13 @@ func parseMCPStdioArgs(args []string) (daemon.MCPStdioOptions, string, error) {
 
 	fs := flag.NewFlagSet("mcp-stdio", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	socket := fs.String("socket", cfg.MCPSocket, "running daemon's MCP ingress Unix socket")
+	socket := fs.String("socket", cfg.MCPSocket, "running daemon's MCP ingress Unix socket (local mode)")
+	hubURL := fs.String("hub-url", strings.TrimSpace(os.Getenv("CODEBRIDGE_HUB_URL")), "optional remote Universal MCP Hub URL (switches mcp-stdio to remote multi-PC mode)")
+	hubTokenFile := fs.String("hub-token-file", strings.TrimSpace(os.Getenv("CODEBRIDGE_HUB_TOKEN_FILE")), "0600 file containing the Hub Bearer token (or set CODEBRIDGE_HUB_TOKEN; remote mode only)")
+	hubHost := fs.String("hub-host", strings.TrimSpace(os.Getenv("CODEBRIDGE_HUB_HOST")), "optional fixed host_id to target /hosts/{host_id}/mcp (remote mode only)")
 	allowComputer := fs.Bool("allow-computer", false, "expose computer_* tools to this local stdio client (default false; local_ui approval still applies)")
 	schemaProfile := fs.String("schema-profile", string(compat.ProfileUniversal), "tool JSON Schema compatibility profile: universal|raw")
-	connectTimeout := fs.Duration("connect-timeout", daemon.DefaultMCPStdioConnectTimeout, "timeout for connecting to the daemon MCP socket")
+	connectTimeout := fs.Duration("connect-timeout", daemon.DefaultMCPStdioConnectTimeout, "timeout for connecting to the daemon MCP socket or Hub")
 	callTimeout := fs.Duration("call-timeout", daemon.DefaultMCPStdioCallTimeout, "per-tool-call timeout")
 	maxFrameBytes := fs.Int("max-frame-bytes", daemon.DefaultMCPStdioMaxFrameBytes, "maximum inbound JSON-RPC frame size in bytes")
 	logFile := fs.String("log", "", "optional log file path (empty logs warnings/errors to stderr only; never stdout)")
@@ -544,9 +551,32 @@ func parseMCPStdioArgs(args []string) (daemon.MCPStdioOptions, string, error) {
 	if fs.NArg() > 0 {
 		return daemon.MCPStdioOptions{}, "", fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
 	}
+	trimmedHubURL := strings.TrimSpace(*hubURL)
+	trimmedHubTokenFile := strings.TrimSpace(*hubTokenFile)
+	trimmedHubHost := strings.TrimSpace(*hubHost)
+	hubToken := ""
 	sock := strings.TrimSpace(*socket)
-	if sock == "" || !filepath.IsAbs(sock) {
-		return daemon.MCPStdioOptions{}, "", errors.New("-socket must be a non-empty absolute path")
+	if trimmedHubURL != "" {
+		if trimmedHubTokenFile != "" {
+			tok, err := daemon.ReadTokenFile(trimmedHubTokenFile)
+			if err != nil {
+				return daemon.MCPStdioOptions{}, "", fmt.Errorf("read -hub-token-file: %w", err)
+			}
+			hubToken = tok
+		} else {
+			hubToken = strings.TrimSpace(os.Getenv("CODEBRIDGE_HUB_TOKEN"))
+		}
+		if hubToken == "" {
+			return daemon.MCPStdioOptions{}, "", errors.New("-hub-url requires a token via -hub-token-file or CODEBRIDGE_HUB_TOKEN")
+		}
+		sock = ""
+	} else {
+		if trimmedHubTokenFile != "" || trimmedHubHost != "" {
+			return daemon.MCPStdioOptions{}, "", errors.New("-hub-token-file and -hub-host require -hub-url")
+		}
+		if sock == "" || !filepath.IsAbs(sock) {
+			return daemon.MCPStdioOptions{}, "", errors.New("-socket must be a non-empty absolute path")
+		}
 	}
 	if *connectTimeout <= 0 {
 		return daemon.MCPStdioOptions{}, "", errors.New("-connect-timeout must be positive")
@@ -563,6 +593,9 @@ func parseMCPStdioArgs(args []string) (daemon.MCPStdioOptions, string, error) {
 	}
 	return daemon.MCPStdioOptions{
 		SocketPath:     sock,
+		HubURL:         trimmedHubURL,
+		HubToken:       hubToken,
+		HubHost:        trimmedHubHost,
 		AllowComputer:  *allowComputer,
 		SchemaProfile:  profile,
 		MaxFrameBytes:  *maxFrameBytes,

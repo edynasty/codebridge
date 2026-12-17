@@ -83,6 +83,14 @@ const (
 	EnvOAuthAccountMap       = "CODEBRIDGE_OAUTH_ACCOUNT_MAP"
 	EnvASUsers               = "CODEBRIDGE_AS_USERS"
 	EnvASAdminPassword       = "CODEBRIDGE_AS_ADMIN_PASSWORD"
+
+	// Outbound split MCP Hub reverse-link environment variables.
+	EnvHubURL               = "CODEBRIDGE_HUB_URL"
+	EnvHubHostID            = "CODEBRIDGE_HUB_HOST_ID"
+	EnvHubHostName          = "CODEBRIDGE_HUB_HOST_NAME"
+	EnvHubCredFile          = "CODEBRIDGE_HUB_CRED_FILE"
+	EnvHubLinkAllowComputer = "CODEBRIDGE_HUB_LINK_ALLOW_COMPUTER"
+	EnvHubLinkInsecureLAN   = "CODEBRIDGE_HUB_LINK_INSECURE_LAN"
 )
 
 // Config is the daemon configuration. Zero values are not valid; start from
@@ -109,6 +117,10 @@ type Config struct {
 	// EmbeddedHub configures the optional in-process universal MCP HTTP/OAuth hub.
 	// Disabled by default (ListenAddr == "").
 	EmbeddedHub EmbeddedHubConfig
+
+	// HubLink configures the optional outbound reverse MCP WebSocket link to a
+	// Split Hub (or another PC's Embedded-with-Peers Hub).
+	HubLink HubLinkConfig
 
 	// PingCommand is the fixed, non-caller-controlled command the MCP `ping`
 	// tool executes to prove real native host execution.
@@ -344,6 +356,12 @@ func (c *Config) RegisterFlags(fs *flag.FlagSet) {
 	fs.StringVar(&c.EmbeddedHub.OAuthAccountMode, "mcp-oauth-account-mode", c.EmbeddedHub.OAuthAccountMode, "OAuth account mapping mode: single_user|multi_account")
 	fs.StringVar(&c.EmbeddedHub.OAuthAllowedSubjects, "mcp-oauth-allowed-subjects", c.EmbeddedHub.OAuthAllowedSubjects, "comma-separated allowed OAuth subjects")
 	fs.StringVar(&c.EmbeddedHub.OAuthAccountMap, "mcp-oauth-account-map", c.EmbeddedHub.OAuthAccountMap, "comma-separated subject=account mappings for multi_account mode")
+	fs.StringVar(&c.HubLink.HubURL, "hub-url", c.HubLink.HubURL, "remote CodeBridge Split Hub URL (wss://.../hub/v1/connect or https://...)")
+	fs.StringVar(&c.HubLink.HostID, "hub-host-id", c.HubLink.HostID, "stable host_id advertised to the Split Hub (defaults to normalized hostname)")
+	fs.StringVar(&c.HubLink.HostName, "hub-host-name", c.HubLink.HostName, "display name advertised to the Split Hub (defaults to hostname)")
+	fs.StringVar(&c.HubLink.CredFile, "hub-cred-file", c.HubLink.CredFile, "0600 JSON file holding the Split Hub device credential")
+	fs.BoolVar(&c.HubLink.AllowComputer, "hub-link-allow-computer", c.HubLink.AllowComputer, "expose computer_* tools over the outbound Split Hub link (still gated by local grants)")
+	fs.BoolVar(&c.HubLink.InsecureLAN, "hub-link-insecure-lan", c.HubLink.InsecureLAN, "explicit opt-in allowing ws:// plaintext hub link on a private LAN for development")
 }
 
 // ApplyEnv overlays environment overrides onto the config.
@@ -405,6 +423,16 @@ func (c *Config) ApplyEnv() {
 	}
 	if v := os.Getenv(EnvMCPAllowComputer); v == "1" || strings.EqualFold(v, "true") {
 		c.EmbeddedHub.AllowComputer = true
+	}
+	setIf(&c.HubLink.HubURL, EnvHubURL)
+	setIf(&c.HubLink.HostID, EnvHubHostID)
+	setIf(&c.HubLink.HostName, EnvHubHostName)
+	setIf(&c.HubLink.CredFile, EnvHubCredFile)
+	if v := os.Getenv(EnvHubLinkAllowComputer); v == "1" || strings.EqualFold(v, "true") {
+		c.HubLink.AllowComputer = true
+	}
+	if v := os.Getenv(EnvHubLinkInsecureLAN); v == "1" || strings.EqualFold(v, "true") {
+		c.HubLink.InsecureLAN = true
 	}
 	if v := os.Getenv(EnvDisableTunnel); v == "1" || strings.EqualFold(v, "true") {
 		c.Tunnel.Enabled = false

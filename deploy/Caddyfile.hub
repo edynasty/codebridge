@@ -1,0 +1,22 @@
+{$CODEBRIDGE_HUB_DOMAIN} {
+	# Never expose the loopback Admin API through the public reverse proxy.
+	@admin path /admin /admin/*
+	respond @admin 404
+
+	# Single-port HTTPS reverse proxy for:
+	#   - Streamable HTTP MCP (/mcp, /hosts/{id}/mcp)
+	#   - Legacy SSE MCP (/sse, /messages, /hosts/{id}/sse)
+	#   - OAuth 2.1 / OIDC discovery & embedded AS (/.well-known/*, /authorize, /token, /register, /jwks.json)
+	#   - Reverse WebSocket link from managed PCs (/hub/v1/connect)
+	#   - Health check (/healthz)
+	# flush_interval -1 ensures SSE and WebSocket streams are never buffered.
+	reverse_proxy hub:8090 {
+		flush_interval -1
+	}
+
+	header {
+		-Server
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+	}
+}

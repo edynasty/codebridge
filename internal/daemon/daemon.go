@@ -48,6 +48,7 @@ type Daemon struct {
 	tunnelSource   string
 	tunnelSwitchMu sync.Mutex
 	embeddedHub    *embeddedHubRuntime
+	hubLink        *hubLinkRuntime
 	// embeddedHubProviderHook lets Slice 3 wrap LocalProvider with a multi-host
 	// peer router + /hub/v1/connect WSS listener when AcceptPeers is true.
 	embeddedHubProviderHook func(cfg EmbeddedHubConfig, localHubID string, local *mcphub.LocalProvider) (mcphub.ToolProvider, func(*http.ServeMux), error)
@@ -220,6 +221,7 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 	d.tunnel = NewTunnelSupervisor(cfg, token, log)
 	d.tunnelSource = tunnelSource
 	d.initEmbeddedHubConfig()
+	d.initHubLinkConfig()
 	d.approvals = newApprovalService(approvalStore(cfg.Store), log)
 	d.approvals.notify = d.broadcastApprovalNotify
 	if !cfg.NativeFilesOnly {
@@ -385,6 +387,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	current := d.tunnel
 	d.tunnelMu.Unlock()
 	current.Start(ctx)
+	d.startHubLink(ctx)
 	d.log.Info("codebridged ready",
 		"version", d.cfg.Version,
 		"pid", os.Getpid(),
@@ -426,6 +429,7 @@ func (d *Daemon) shutdown(parent context.Context) {
 		if sup := d.Tunnel(); sup != nil {
 			sup.Stop()
 		}
+		d.stopHubLink()
 		d.stopEmbeddedHub(ctx)
 		d.stopMCPIngress(ctx)
 		if d.cfg.Agents != nil {

@@ -1,0 +1,19 @@
+FROM golang:1.26-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/codebridge-hub ./cmd/hub
+RUN mkdir -p /out/data && chmod 700 /out/data
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /out/codebridge-hub /codebridge-hub
+COPY --chown=65532:65532 --from=build /out/data /data
+ENV CODEBRIDGE_HUB_STATE_DIR=/data
+ENV CODEBRIDGE_HUB_LISTEN=0.0.0.0:8090
+ENV CODEBRIDGE_HUB_ADMIN_LISTEN=127.0.0.1:8091
+ENV CODEBRIDGE_HUB_BEHIND_REVERSE_PROXY=true
+EXPOSE 8090
+ENTRYPOINT ["/codebridge-hub"]
+CMD ["serve"]
