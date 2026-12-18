@@ -46,6 +46,7 @@ func TestHubMethodTableContract(t *testing.T) {
 		hostipc.MethodHubOAuthClientCreate,
 		hostipc.MethodHubOAuthClientDelete,
 		hostipc.MethodHubReconnect,
+		hostipc.MethodHubExportPackage,
 	}
 	for _, name := range methods {
 		t.Run(name, func(t *testing.T) {

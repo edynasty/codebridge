@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -234,10 +235,56 @@ func saveEmbeddedOAuthUser(dataDir, username, password string) (embeddedOAuthUse
 	return rec, nil
 }
 
+// normalizeEmbeddedPublicURL sanitizes operator-supplied PublicURL values:
+//   - splits multiline paste mistakes and prefers the first https:// (or http://) line,
+//     falling back to the last non-empty line,
+//   - auto-prepends https:// when a bare hostname (e.g. "cb.example.com") is entered,
+//   - trims trailing slashes and trailing "/mcp" or "/sse" suffixes so issuer/resource URLs stay clean.
+func normalizeEmbeddedPublicURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	var chosen string
+	for _, line := range strings.FieldsFunc(raw, func(r rune) bool {
+		return r == '\r' || r == '\n'
+	}) {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "https://") || strings.HasPrefix(line, "http://") {
+			chosen = line
+			break
+		}
+		chosen = line
+	}
+	if chosen == "" {
+		return ""
+	}
+	// If someone pasted two URLs separated by spaces on one line, take the first token.
+	if fields := strings.Fields(chosen); len(fields) > 0 {
+		chosen = fields[0]
+	}
+	if !strings.Contains(chosen, "://") && !strings.ContainsAny(chosen, " \t") {
+		chosen = "https://" + chosen
+	}
+	chosen = strings.TrimRight(chosen, "/")
+	if u, err := url.Parse(chosen); err == nil && u.Host != "" {
+		p := strings.TrimRight(u.Path, "/")
+		switch p {
+		case "/mcp", "/sse":
+			u.Path = ""
+			chosen = strings.TrimRight(u.String(), "/")
+		}
+	}
+	return chosen
+}
+
 func (d *Daemon) effectiveEmbeddedPublicURL() string {
 	if d.embeddedHub != nil {
 		d.embeddedHub.mu.Lock()
-		pub := strings.TrimRight(strings.TrimSpace(d.embeddedHub.effective.PublicURL), "/")
+		pub := normalizeEmbeddedPublicURL(d.embeddedHub.effective.PublicURL)
 		d.embeddedHub.mu.Unlock()
 		if strings.HasPrefix(pub, "https://") {
 			return pub
@@ -340,7 +387,7 @@ func (d *Daemon) initEmbeddedHubConfig() {
 		} else if enabled && strings.TrimSpace(eff.ListenAddr) == "" {
 			eff.ListenAddr = "127.0.0.1:8090"
 		}
-		eff.PublicURL = strings.TrimSpace(ov.PublicURL)
+		eff.PublicURL = normalizeEmbeddedPublicURL(ov.PublicURL)
 		if strings.TrimSpace(ov.AuthMode) != "" {
 			eff.AuthMode = strings.TrimSpace(ov.AuthMode)
 		}
@@ -796,6 +843,7 @@ func (d *Daemon) ConfigureEmbeddedHubRequest(ctx context.Context, req EmbeddedHu
 	defer d.embeddedHub.switchMu.Unlock()
 
 	ov := req.EmbeddedHubOverride
+	ov.PublicURL = normalizeEmbeddedPublicURL(ov.PublicURL)
 	var authMode mcphub.AuthMode
 	if ov.Enabled {
 		if strings.TrimSpace(ov.ListenAddr) == "" {
@@ -861,7 +909,7 @@ func (d *Daemon) ConfigureEmbeddedHubRequest(ctx context.Context, req EmbeddedHu
 	d.embeddedHub.mu.Lock()
 	next := d.embeddedHub.effective
 	next.ListenAddr = strings.TrimSpace(ov.ListenAddr)
-	next.PublicURL = strings.TrimSpace(ov.PublicURL)
+	next.PublicURL = normalizeEmbeddedPublicURL(ov.PublicURL)
 	if strings.TrimSpace(ov.AuthMode) != "" {
 		next.AuthMode = strings.TrimSpace(ov.AuthMode)
 	}
@@ -1013,7 +1061,7 @@ func buildEmbeddedOAuth(dataDir string, cfg EmbeddedHubConfig, mode mcphub.AuthM
 	}
 
 	if len(users) > 0 {
-		pub := strings.TrimRight(strings.TrimSpace(cfg.PublicURL), "/")
+		pub := normalizeEmbeddedPublicURL(cfg.PublicURL)
 		if pub != "" && !strings.HasPrefix(pub, "https://") {
 			return nil, nil, errors.New("embedded OAuth AS requires an https:// public URL")
 		}

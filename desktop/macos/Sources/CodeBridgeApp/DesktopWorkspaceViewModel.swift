@@ -55,6 +55,16 @@ enum ConnectionsChannelTab: String, CaseIterable, Identifiable {
     case remoteHub
     case openaiTunnel
     case localService
+    case pluginsSkills
+
+    var id: String { rawValue }
+}
+
+/// Exportable archive kinds served by `hub.export_package`.
+enum ClientPackageExportKind: String, CaseIterable, Identifiable {
+    case geminiSkills = "gemini_skills"
+    case chatgptUnified = "chatgpt_unified"
+    case chatgptPlugin = "chatgpt_plugin"
 
     var id: String { rawValue }
 }
@@ -120,6 +130,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     typealias HubOAuthClientCreateAction = @Sendable (_ params: HubOAuthClientCreateParams) -> DaemonClient.HubOAuthClientCreateOutcome
     typealias HubOAuthClientDeleteAction = @Sendable (_ clientID: String) -> DaemonClient.HubOAuthClientDeleteOutcome
     typealias ChannelsReconnectAction = @Sendable (_ targets: [String], _ reason: String) -> DaemonClient.HubReconnectOutcome
+    typealias ExportPackageAction = @Sendable (_ params: HubExportPackageParams) -> DaemonClient.HubExportPackageOutcome
     typealias DaemonInstallAction = @Sendable () throws -> String
     typealias DaemonUninstallAction = @Sendable () throws -> String
 
@@ -244,6 +255,18 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     @Published var hubFeedback: String?
     @Published var hubFeedbackIsError = false
 
+    // MARK: - Client Plugins & Skills Export State
+
+    @Published var pluginExportAppIDInput: String = "asdk_app_6aebba6fa8c88191bcaec58a39ff7bcf"
+    @Published var pluginExportMCPURLInput: String = ""
+    @Published var pluginExportPluginNameInput: String = ""
+    @Published var pluginExportVersionInput: String = ""
+    @Published var pluginExportFormatUnifiedZip: Bool = false
+    @Published var pluginExportBusyKind: ClientPackageExportKind?
+    @Published var pluginExportFeedback: String?
+    @Published var pluginExportFeedbackIsError = false
+    @Published var lastExportedPackage: HubExportPackageResult?
+
     // MARK: - Optional Overrides (Testing / Demo Snapshots)
 
     var appVersionOverride: String?
@@ -294,6 +317,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     private let createOAuthClientAction: HubOAuthClientCreateAction
     private let deleteOAuthClientAction: HubOAuthClientDeleteAction
     private let reconnectChannelsAction: ChannelsReconnectAction
+    private let exportPackageAction: ExportPackageAction
     private let installDaemonAction: DaemonInstallAction
     private let uninstallDaemonAction: DaemonUninstallAction
 
@@ -350,6 +374,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         createOAuthClientAction: @escaping HubOAuthClientCreateAction = { DaemonClient.hubOAuthClientCreate($0) },
         deleteOAuthClientAction: @escaping HubOAuthClientDeleteAction = { DaemonClient.hubOAuthClientDelete(clientID: $0) },
         reconnectChannelsAction: @escaping ChannelsReconnectAction = { DaemonClient.hubReconnect(targets: $0, reason: $1) },
+        exportPackageAction: @escaping ExportPackageAction = { DaemonClient.hubExportPackage($0) },
         installDaemonAction: @escaping DaemonInstallAction = { try DesktopWorkspaceViewModel.defaultInstallDaemon() },
         uninstallDaemonAction: @escaping DaemonUninstallAction = { try DesktopWorkspaceViewModel.defaultUninstallDaemon() }
     ) {
@@ -437,6 +462,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         self.createOAuthClientAction = createOAuthClientAction
         self.deleteOAuthClientAction = deleteOAuthClientAction
         self.reconnectChannelsAction = reconnectChannelsAction
+        self.exportPackageAction = exportPackageAction
         self.installDaemonAction = installDaemonAction
         self.uninstallDaemonAction = uninstallDaemonAction
 
@@ -1538,7 +1564,173 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     }
 
     func revealInFinder(_ path: String) {
-        NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path)
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        if fm.fileExists(atPath: path, isDirectory: &isDir), !isDir.boolValue {
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+        } else {
+            NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path)
+        }
+    }
+
+    // MARK: - Client Plugins & Skills Export
+
+    /// Normalizes a user-pasted Public URL on the client before sending to the daemon.
+    static func normalizePublicURLInput(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let lines = trimmed
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !lines.isEmpty else { return "" }
+        var chosen = lines.first(where: { $0.hasPrefix("https://") || $0.hasPrefix("http://") }) ?? lines.last!
+        if let firstToken = chosen.split(whereSeparator: { $0.isWhitespace }).first {
+            chosen = String(firstToken)
+        }
+        if !chosen.contains("://") {
+            chosen = "https://" + chosen
+        }
+        while chosen.hasSuffix("/") {
+            chosen.removeLast()
+        }
+        if chosen.hasSuffix("/mcp") {
+            chosen = String(chosen.dropLast(4))
+        } else if chosen.hasSuffix("/sse") {
+            chosen = String(chosen.dropLast(4))
+        }
+        while chosen.hasSuffix("/") {
+            chosen.removeLast()
+        }
+        return chosen
+    }
+
+    /// Best currently available public HTTPS MCP endpoint (used as default when exporting packages).
+    var resolvedExportMCPURL: String? {
+        let custom = Self.normalizePublicURLInput(pluginExportMCPURLInput)
+        if custom.hasPrefix("https://") {
+            return "\(custom)/mcp"
+        }
+        if let cfMCP = activeCloudflareMCPURL {
+            return cfMCP
+        }
+        if let pub = embeddedHubStatus?.public_url {
+            let norm = Self.normalizePublicURLInput(pub)
+            if norm.hasPrefix("https://") {
+                return "\(norm)/mcp"
+            }
+        }
+        return nil
+    }
+
+    func suggestedExportFilename(for kind: ClientPackageExportKind) -> String {
+        let ver = pluginExportVersionInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let suffix = ver.isEmpty ? "1.0.23" : ver
+        switch kind {
+        case .geminiSkills:
+            return "codebridge-gemini-skills-\(suffix).zip"
+        case .chatgptUnified:
+            let ext = pluginExportFormatUnifiedZip ? "zip" : "tar.gz"
+            return "codebridge-unified-\(suffix).\(ext)"
+        case .chatgptPlugin:
+            return "codebridge-plugin-v2-\(ver.isEmpty ? "1.0.16" : ver).zip"
+        }
+    }
+
+    func exportClientPackageWithSavePanel(kind: ClientPackageExportKind) {
+        guard pluginExportBusyKind == nil else { return }
+        if kind == .chatgptPlugin && resolvedExportMCPURL == nil {
+            pluginExportFeedback = L10n.text(
+                "desktop.export.error.mcp_url_required",
+                fallback: "Enter an https://.../mcp endpoint URL (or start Cloudflare Tunnel) before generating a full ChatGPT/Codex plugin ZIP."
+            )
+            pluginExportFeedbackIsError = true
+            return
+        }
+
+        let panel = NSSavePanel()
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        panel.nameFieldStringValue = suggestedExportFilename(for: kind)
+        switch kind {
+        case .geminiSkills:
+            panel.title = L10n.text("desktop.export.panel.gemini_title", fallback: "Save Gemini / Muse Skills ZIP")
+            panel.prompt = L10n.text("desktop.export.panel.save_button", fallback: "Export")
+        case .chatgptUnified:
+            panel.title = L10n.text("desktop.export.panel.unified_title", fallback: "Save ChatGPT Unified Plugin")
+            panel.prompt = L10n.text("desktop.export.panel.save_button", fallback: "Export")
+        case .chatgptPlugin:
+            panel.title = L10n.text("desktop.export.panel.plugin_title", fallback: "Save ChatGPT / Codex Full Plugin ZIP")
+            panel.prompt = L10n.text("desktop.export.panel.save_button", fallback: "Export")
+        }
+        if let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first {
+            panel.directoryURL = downloads
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        exportClientPackage(kind: kind, outputPath: url.path, revealOnSuccess: true)
+    }
+
+    func exportClientPackage(kind: ClientPackageExportKind, outputPath: String, revealOnSuccess: Bool = false) {
+        guard pluginExportBusyKind == nil else { return }
+        let trimmedOut = outputPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedOut.isEmpty else { return }
+
+        let mcpURL = resolvedExportMCPURL
+        if kind == .chatgptPlugin && mcpURL == nil {
+            pluginExportFeedback = L10n.text(
+                "desktop.export.error.mcp_url_required",
+                fallback: "Enter an https://.../mcp endpoint URL (or start Cloudflare Tunnel) before generating a full ChatGPT/Codex plugin ZIP."
+            )
+            pluginExportFeedbackIsError = true
+            return
+        }
+
+        let appIDTrimmed = pluginExportAppIDInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nameTrimmed = pluginExportPluginNameInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let versionTrimmed = pluginExportVersionInput.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let params = HubExportPackageParams(
+            kind: kind.rawValue,
+            outputPath: trimmedOut,
+            mcpURL: mcpURL,
+            appID: kind == .geminiSkills ? nil : (appIDTrimmed.isEmpty ? nil : appIDTrimmed),
+            pluginName: kind == .geminiSkills ? nil : (nameTrimmed.isEmpty ? nil : nameTrimmed),
+            version: versionTrimmed.isEmpty ? nil : versionTrimmed
+        )
+
+        pluginExportBusyKind = kind
+        pluginExportFeedback = nil
+        pluginExportFeedbackIsError = false
+        let action = exportPackageAction
+        worker.async { [weak self] in
+            let outcome = action(params)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.pluginExportBusyKind = nil
+                if let res = outcome.result {
+                    self.lastExportedPackage = res
+                    let fileName = URL(fileURLWithPath: res.output_path).lastPathComponent
+                    let sizeKB = max(1, Int((Double(res.size_bytes) / 1024.0).rounded()))
+                    self.pluginExportFeedback = L10n.format(
+                        "desktop.export.success",
+                        fallback: "Exported %@ (%d KB, %d skills).",
+                        fileName,
+                        sizeKB,
+                        res.skills.count
+                    )
+                    self.pluginExportFeedbackIsError = false
+                    if revealOnSuccess {
+                        self.revealInFinder(res.output_path)
+                    }
+                } else {
+                    self.pluginExportFeedback = outcome.error ?? L10n.text(
+                        "desktop.export.failed",
+                        fallback: "Failed to export package."
+                    )
+                    self.pluginExportFeedbackIsError = true
+                }
+            }
+        }
     }
 
     // MARK: - Embedded HTTP MCP Hub & Universal Remote MCP Hub
@@ -1604,7 +1796,10 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     func applyEmbeddedHubConfiguration(fromOAuthCard: Bool = false) {
         guard !embeddedHubApplying else { return }
         let listen = embeddedListenInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        let pubURL = embeddedPublicURLInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pubURL = Self.normalizePublicURLInput(embeddedPublicURLInput)
+        if pubURL != embeddedPublicURLInput {
+            embeddedPublicURLInput = pubURL
+        }
         let enableServer = fromOAuthCard ? (embeddedEnabledInput || embeddedOAuthEnabledInput) : embeddedEnabledInput
         let oauthEnabled = embeddedOAuthEnabledInput
         let oauthUser = embeddedOAuthUsernameInput.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1858,7 +2053,10 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         guard !cfTunnelApplying else { return }
         let enabled = overrideEnabled ?? cfEnabledInput
         let mode = cfModeInput == "named" ? "named" : "quick"
-        let trimmedPub = cfPublicURLInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedPub = Self.normalizePublicURLInput(cfPublicURLInput)
+        if trimmedPub != cfPublicURLInput {
+            cfPublicURLInput = trimmedPub
+        }
         let pastedToken = Self.extractCloudflareTunnelToken(cfTokenInput)
         let trimmedBin = cfBinaryPathInput.trimmingCharacters(in: .whitespacesAndNewlines)
         let existingTokenFile = cfTunnelStatus?.token_file ?? ""

@@ -173,6 +173,7 @@ func (d *Daemon) registerHostServices(s *hostipc.Server) {
 	s.Handle(hostipc.MethodHubOAuthClientCreate, d.handleHubOAuthClientCreate)
 	s.Handle(hostipc.MethodHubOAuthClientDelete, d.handleHubOAuthClientDelete)
 	s.Handle(hostipc.MethodHubReconnect, d.handleHubReconnect)
+	s.Handle(hostipc.MethodHubExportPackage, d.handleHubExportPackage)
 	if d.ProbeEnabled() {
 		s.Handle(hostipc.MethodPhase0Probe, d.handlePhase0Probe)
 	}

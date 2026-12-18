@@ -381,6 +381,18 @@
       "note": "Reconnects one or more active outbound remote channels (tunnel, cloudflare, hub_link) without restarting codebridged or disturbing running tasks. App-only, CapHub required, live signature re-verified."
     },
     {
+      "name": "hub.export_package",
+      "direction": "app_to_daemon",
+      "roles": [
+        "app"
+      ],
+      "request": "hub.json#/$defs/exportPackageParams",
+      "result": "hub.json#/$defs/exportPackageResult",
+      "phase0": "unsupported",
+      "phase1": "implemented",
+      "note": "Builds and writes a Gemini/Muse skills ZIP or ChatGPT/Codex plugin archive from the daemon's embedded V2 source package. App-only, CapHub required, live signature re-verified."
+    },
+    {
       "name": "computer.describe",
       "direction": "daemon_to_app",
       "roles": [

@@ -214,6 +214,37 @@
         "cloudflare": { "$ref": "#/$defs/cloudflareStatusResult" },
         "hub_link": { "$ref": "#/$defs/linkStatusResult" }
       }
+    },
+    "exportPackageParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "output_path"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["gemini_skills", "chatgpt_unified", "chatgpt_plugin"] },
+        "output_path": { "type": "string", "minLength": 1 },
+        "mcp_url": { "type": "string" },
+        "app_id": { "type": "string" },
+        "plugin_name": { "type": "string" },
+        "version": { "type": "string" },
+        "developer_name": { "type": "string" },
+        "developer_email": { "type": "string" }
+      }
+    },
+    "exportPackageResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "output_path", "size_bytes", "sha256", "file_count"],
+      "properties": {
+        "kind": { "type": "string" },
+        "output_path": { "type": "string" },
+        "size_bytes": { "type": "integer" },
+        "sha256": { "type": "string" },
+        "file_count": { "type": "integer" },
+        "skills": { "type": "array", "items": { "type": "string" } },
+        "version": { "type": "string" },
+        "app_id": { "type": "string" },
+        "mcp_url": { "type": "string" }
+      }
     }
   }
 }

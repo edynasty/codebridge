@@ -38,6 +38,7 @@ public enum HostIPCMethod {
     public static let hubOAuthClientCreate = "hub.oauth_client_create"
     public static let hubOAuthClientDelete = "hub.oauth_client_delete"
     public static let hubReconnect = "hub.reconnect"
+    public static let hubExportPackage = "hub.export_package"
 }
 
 /// Capability names advertised in `host.hello` (frozen with `codebridged`).
@@ -575,6 +576,11 @@ public final class HostIPCClient {
     public func hubReconnect(_ params: HubReconnectParams = HubReconnectParams()) throws -> HubReconnectResult {
         let value = try call(method: HostIPCMethod.hubReconnect, params: try JSONValue.from(params), timeout: max(configuration.timeout, 15))
         return try value.decoded(as: HubReconnectResult.self)
+    }
+
+    public func hubExportPackage(_ params: HubExportPackageParams) throws -> HubExportPackageResult {
+        let value = try call(method: HostIPCMethod.hubExportPackage, params: try JSONValue.from(params), timeout: max(configuration.timeout, 20))
+        return try value.decoded(as: HubExportPackageResult.self)
     }
 
     public func credentialList(_ params: CredentialListParams = CredentialListParams()) throws -> CredentialListResult {

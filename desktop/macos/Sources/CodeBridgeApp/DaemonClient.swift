@@ -267,6 +267,12 @@ enum DaemonClient {
         var ok: Bool { error == nil }
     }
 
+    struct HubExportPackageOutcome {
+        var result: HubExportPackageResult?
+        var error: String?
+        var ok: Bool { error == nil }
+    }
+
     static func hubStatus() -> HubLinkOutcome {
         let client = hubClient()
         defer { client.close() }
@@ -386,6 +392,17 @@ enum DaemonClient {
             return HubReconnectOutcome(result: try client.hubReconnect(params), error: nil)
         } catch {
             return HubReconnectOutcome(result: nil, error: describe(error))
+        }
+    }
+
+    static func hubExportPackage(_ params: HubExportPackageParams) -> HubExportPackageOutcome {
+        let client = hubClient()
+        defer { client.close() }
+        do {
+            _ = try client.connect()
+            return HubExportPackageOutcome(result: try client.hubExportPackage(params), error: nil)
+        } catch {
+            return HubExportPackageOutcome(result: nil, error: describe(error))
         }
     }
 

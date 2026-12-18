@@ -94,6 +94,7 @@ const (
 	MethodHubOAuthClientCreate   = "hub.oauth_client_create"
 	MethodHubOAuthClientDelete   = "hub.oauth_client_delete"
 	MethodHubReconnect           = "hub.reconnect"
+	MethodHubExportPackage       = "hub.export_package"
 )
 
 // methodTable is the single source of truth for method existence, direction and
@@ -147,6 +148,7 @@ var methodTable = []MethodSpec{
 	{Name: MethodHubOAuthClientCreate, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodHubOAuthClientDelete, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodHubReconnect, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
+	{Name: MethodHubExportPackage, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 
 	{Name: MethodComputerDescribe, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: false},
 	{Name: MethodComputerTargets, Direction: DaemonToApp, Roles: []Role{RoleApp}, Implemented: true},

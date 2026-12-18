@@ -915,6 +915,11 @@ struct DesktopConnectionsPane: View {
                 icon: "terminal",
                 statusColor: viewModel.overview.connected ? CBColor.positive : CBColor.warning
             ),
+            CBTabItem(
+                id: .pluginsSkills,
+                title: L10n.text("desktop.connections.tab.plugins_skills", fallback: "Plugins & Skills"),
+                icon: "shippingbox"
+            ),
         ]
     }
 
@@ -956,6 +961,8 @@ struct DesktopConnectionsPane: View {
                         openaiTunnelTabContent
                     case .localService:
                         localServiceTabContent
+                    case .pluginsSkills:
+                        pluginsSkillsTabContent
                     }
                 }
                 .padding(.horizontal, 28)
@@ -1297,6 +1304,47 @@ struct DesktopConnectionsPane: View {
                     copiedLabel: L10n.text("desktop.copied", fallback: "Copied"),
                     onCopy: { viewModel.copyEmbeddedHTTPConfigToClipboard() }
                 )
+
+                Divider().opacity(0.55)
+
+                HStack(spacing: 10) {
+                    Image(systemName: "shippingbox.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(CBColor.info)
+                    Text(L10n.text(
+                        "desktop.export.quick_bar_hint",
+                        fallback: "Need Gemini / Muse Skills ZIP or ChatGPT / Codex Plugin archives?"
+                    ))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Button {
+                        viewModel.exportClientPackageWithSavePanel(kind: .geminiSkills)
+                    } label: {
+                        if viewModel.pluginExportBusyKind == .geminiSkills {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label(
+                                L10n.text("desktop.export.gemini.download_btn", fallback: "Download Skills ZIP"),
+                                systemImage: "arrow.down.doc"
+                            )
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(viewModel.pluginExportBusyKind != nil || !viewModel.overview.connected)
+
+                    Button {
+                        viewModel.selectedConnectionsTab = .pluginsSkills
+                    } label: {
+                        Label(
+                            L10n.text("desktop.export.open_tab_btn", fallback: "ChatGPT Plugins…"),
+                            systemImage: "chevron.right"
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
             }
         }
     }
@@ -1629,6 +1677,44 @@ struct DesktopConnectionsPane: View {
                 }
             }
         }
+
+        // Quick link to generate ChatGPT Plugin package bound to this OpenAI Tunnel / App
+        CBCard(
+            title: L10n.text("desktop.export.chatgpt_unified.title", fallback: "ChatGPT / Codex Plugin Generator"),
+            subtitle: L10n.text(
+                "desktop.export.tunnel_shortcut_subtitle",
+                fallback: "Package CodeBridge V2 Skills and App binding (.app.json) into a ready-to-upload ChatGPT / Codex plugin archive."
+            ),
+            icon: "puzzlepiece.extension",
+            iconTint: CBColor.purple
+        ) {
+            HStack(spacing: 10) {
+                Button {
+                    viewModel.selectedConnectionsTab = .pluginsSkills
+                } label: {
+                    Label(
+                        L10n.text("desktop.export.open_generator_btn", fallback: "Open Plugin & Skills Export"),
+                        systemImage: "shippingbox"
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+
+                Button {
+                    viewModel.exportClientPackageWithSavePanel(kind: .chatgptUnified)
+                } label: {
+                    if viewModel.pluginExportBusyKind == .chatgptUnified {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Label(
+                            L10n.text("desktop.export.unified.quick_btn", fallback: "Generate Unified Plugin"),
+                            systemImage: "arrow.down.doc"
+                        )
+                    }
+                }
+                .buttonStyle(.bordered)
+                .disabled(viewModel.pluginExportBusyKind != nil || !viewModel.overview.connected)
+            }
+        }
     }
 
     // MARK: Tab 4 — Local MCP Stdio & Background Service
@@ -1739,6 +1825,204 @@ struct DesktopConnectionsPane: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(viewModel.serviceActionBusy)
+                }
+            }
+        }
+    }
+
+    // MARK: Tab 5 — Plugins & Skills Export (Gemini / Muse / ChatGPT / Codex)
+
+    @ViewBuilder
+    private var pluginsSkillsTabContent: some View {
+        if let fb = viewModel.pluginExportFeedback {
+            InlineStatusBanner(text: fb, isError: viewModel.pluginExportFeedbackIsError) {
+                viewModel.pluginExportFeedback = nil
+            }
+        }
+
+        if let exported = viewModel.lastExportedPackage {
+            CBCard(
+                title: L10n.text("desktop.export.last_result_title", fallback: "Latest Exported Archive"),
+                icon: "checkmark.seal.fill",
+                iconTint: CBColor.positive
+            ) {
+                Button {
+                    viewModel.revealInFinder(exported.output_path)
+                } label: {
+                    Label(L10n.text("desktop.projects.reveal", fallback: "Reveal"), systemImage: "folder")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            } content: {
+                VStack(alignment: .leading, spacing: 6) {
+                    CBKeyValueRow(L10n.text("desktop.export.field.file", fallback: "File")) {
+                        CBCopyableChip(value: abbreviateHomePath(exported.output_path), maxWidth: 420)
+                    }
+                    if let mcp = exported.mcp_url, !mcp.isEmpty {
+                        CBKeyValueRow(L10n.text("desktop.export.field.mcp_url", fallback: "MCP Endpoint")) {
+                            CBCopyableChip(value: mcp, maxWidth: 420)
+                        }
+                    }
+                    if let appID = exported.app_id, !appID.isEmpty {
+                        CBKeyValueRow(L10n.text("desktop.export.field.app_id", fallback: "App ID")) {
+                            CBCopyableChip(value: appID, maxWidth: 420)
+                        }
+                    }
+                    CBKeyValueRow("SHA-256") {
+                        CBCopyableChip(value: exported.sha256, maxWidth: 420)
+                    }
+                }
+            }
+        }
+
+        // Card 1: Gemini / Muse / Antigravity Standalone Skills ZIP
+        CBCard(
+            title: L10n.text("desktop.export.gemini.title", fallback: "Gemini / Muse Skills Package (.zip)"),
+            subtitle: L10n.text(
+                "desktop.export.gemini.subtitle",
+                fallback: "Clean standalone V2 Skills bundle (codebridge-*/SKILL.md + setup README, no OpenAI-only manifests). Upload in Gemini Web Custom Skills or unzip into ~/.gemini/skills/."
+            ),
+            icon: "sparkles",
+            iconTint: CBColor.info
+        ) {
+            Button {
+                viewModel.exportClientPackageWithSavePanel(kind: .geminiSkills)
+            } label: {
+                if viewModel.pluginExportBusyKind == .geminiSkills {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Label(
+                        L10n.text("desktop.export.gemini.download_btn", fallback: "Download Skills ZIP"),
+                        systemImage: "arrow.down.doc.fill"
+                    )
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(viewModel.pluginExportBusyKind != nil || !viewModel.overview.connected)
+        } content: {
+            VStack(alignment: .leading, spacing: 10) {
+                if let resolved = viewModel.resolvedExportMCPURL {
+                    CBKeyValueRow(L10n.text("desktop.export.detected_endpoint", fallback: "Active HTTPS Endpoint")) {
+                        CBCopyableChip(value: resolved, maxWidth: 420)
+                    }
+                }
+                Text(L10n.text(
+                    "desktop.export.gemini.skills_list",
+                    fallback: "Includes 7 V2 skills: codebridge-setup, codebridge-projects, codebridge-code, codebridge-agent, codebridge-browser, codebridge-desktop, codebridge-messaging."
+                ))
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+
+        // Card 2: ChatGPT / Codex Plugin Generator
+        CBCard(
+            title: L10n.text("desktop.export.chatgpt.title", fallback: "ChatGPT / Codex Plugin Generator"),
+            subtitle: L10n.text(
+                "desktop.export.chatgpt.subtitle",
+                fallback: "Generate installable ChatGPT & Codex plugin packages directly from the bundled V2 source without running CLI commands."
+            ),
+            icon: "puzzlepiece.extension.fill",
+            iconTint: CBColor.purple
+        ) {
+            VStack(alignment: .leading, spacing: 0) {
+                CBFormRow(L10n.text("desktop.export.field.app_id", fallback: "ChatGPT App ID")) {
+                    TextField(
+                        "asdk_app_… / plugin_asdk_app_…",
+                        text: $viewModel.pluginExportAppIDInput
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+                    .frame(width: 340)
+                }
+
+                CBFormRow(L10n.text("desktop.export.field.mcp_url_optional", fallback: "MCP HTTPS Endpoint (Full ZIP)")) {
+                    TextField(
+                        viewModel.activeCloudflareMCPURL ?? "https://cb.example.com/mcp",
+                        text: $viewModel.pluginExportMCPURLInput
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+                    .frame(width: 340)
+                }
+
+                CBFormRow(L10n.text("desktop.export.field.plugin_name", fallback: "Plugin Name (Optional)")) {
+                    TextField(
+                        L10n.text("desktop.export.field.plugin_name_placeholder", fallback: "Default: codebridge-unified"),
+                        text: $viewModel.pluginExportPluginNameInput
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+                    .frame(width: 260)
+                }
+
+                CBFormRow(L10n.text("desktop.export.field.version", fallback: "Version (Optional)")) {
+                    TextField(
+                        L10n.text("desktop.export.field.version_placeholder", fallback: "Default: 1.0.23"),
+                        text: $viewModel.pluginExportVersionInput
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+                    .frame(width: 160)
+                }
+
+                CBFormRow(
+                    L10n.text("desktop.export.field.unified_format", fallback: "Unified Archive Format"),
+                    showDivider: false
+                ) {
+                    Picker("", selection: $viewModel.pluginExportFormatUnifiedZip) {
+                        Text(".tar.gz").tag(false)
+                        Text(".zip").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 160)
+                }
+
+                Divider().opacity(0.6).padding(.vertical, 10)
+
+                Text(L10n.text(
+                    "desktop.export.chatgpt.mode_hint",
+                    fallback: "Unified Plugin binds to your existing ChatGPT MCP App (.app.json only, recommended for OpenAI Tunnel). Full V2 Plugin ZIP also embeds mcp.json / .mcp.json pointing to the HTTPS endpoint above."
+                ))
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 12)
+
+                HStack(spacing: 10) {
+                    Button {
+                        viewModel.exportClientPackageWithSavePanel(kind: .chatgptUnified)
+                    } label: {
+                        if viewModel.pluginExportBusyKind == .chatgptUnified {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label(
+                                L10n.text("desktop.export.unified.btn", fallback: "Generate Unified Plugin"),
+                                systemImage: "shippingbox.fill"
+                            )
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(viewModel.pluginExportBusyKind != nil || !viewModel.overview.connected)
+
+                    Button {
+                        viewModel.exportClientPackageWithSavePanel(kind: .chatgptPlugin)
+                    } label: {
+                        if viewModel.pluginExportBusyKind == .chatgptPlugin {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label(
+                                L10n.text("desktop.export.full_plugin.btn", fallback: "Generate Full V2 Plugin (.zip)"),
+                                systemImage: "doc.zipper"
+                            )
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(viewModel.pluginExportBusyKind != nil || !viewModel.overview.connected)
+
+                    Spacer()
                 }
             }
         }

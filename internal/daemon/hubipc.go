@@ -263,3 +263,21 @@ func (d *Daemon) handleHubReconnect(ctx context.Context, c *hostipc.Conn, params
 	}
 	return res, nil
 }
+
+func (d *Daemon) handleHubExportPackage(ctx context.Context, c *hostipc.Conn, params json.RawMessage) (any, *hostipc.Error) {
+	if gateErr := d.hubOperatorGate(c); gateErr != nil {
+		return nil, gateErr
+	}
+	var req ExportPackageRequest
+	if len(params) > 0 {
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, hostipc.NewError(hostipc.CodeInvalidParams, "invalid_params",
+				"hub.export_package params must be a JSON object")
+		}
+	}
+	res, err := d.ExportClientPackage(ctx, req)
+	if err != nil {
+		return nil, hostipc.NewError(hostipc.CodeInvalidParams, "hub_export_package_failed", err.Error())
+	}
+	return res, nil
+}

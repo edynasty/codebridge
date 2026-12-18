@@ -16,6 +16,41 @@ final class HubWireTests: XCTestCase {
         XCTAssertEqual(HostIPCMethod.hubOAuthClientCreate, "hub.oauth_client_create")
         XCTAssertEqual(HostIPCMethod.hubOAuthClientDelete, "hub.oauth_client_delete")
         XCTAssertEqual(HostIPCMethod.hubReconnect, "hub.reconnect")
+        XCTAssertEqual(HostIPCMethod.hubExportPackage, "hub.export_package")
+    }
+
+    func testHubExportPackageWireRoundTrip() throws {
+        let params = HubExportPackageParams(
+            kind: "chatgpt_unified",
+            outputPath: "/tmp/codebridge-unified.tar.gz",
+            mcpURL: "https://cb.edynasty.asia/mcp",
+            appID: "asdk_app_demo123",
+            pluginName: "codebridge-unified",
+            version: "1.0.23"
+        )
+        let encoded = try JSONEncoder().encode(params)
+        let decodedParams = try JSONDecoder().decode(HubExportPackageParams.self, from: encoded)
+        XCTAssertEqual(decodedParams, params)
+
+        let resJSON = Data("""
+        {
+          "kind": "gemini_skills",
+          "output_path": "/tmp/codebridge-gemini-skills.zip",
+          "size_bytes": 12345,
+          "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "file_count": 9,
+          "skills": ["codebridge-code", "codebridge-setup"],
+          "version": "1.0.23",
+          "mcp_url": "https://cb.edynasty.asia/mcp"
+        }
+        """.utf8)
+        let decoded = try JSONDecoder().decode(HubExportPackageResult.self, from: resJSON)
+        XCTAssertEqual(decoded.kind, "gemini_skills")
+        XCTAssertEqual(decoded.output_path, "/tmp/codebridge-gemini-skills.zip")
+        XCTAssertEqual(decoded.size_bytes, 12345)
+        XCTAssertEqual(decoded.file_count, 9)
+        XCTAssertEqual(decoded.skills, ["codebridge-code", "codebridge-setup"])
+        XCTAssertEqual(decoded.mcp_url, "https://cb.edynasty.asia/mcp")
     }
 
     func testHubReconnectWireDecoding() throws {

@@ -684,6 +684,90 @@ public struct HubReconnectResult: Codable, Equatable, Sendable {
     }
 }
 
+/// Request payload for `hub.export_package` (export Gemini/Muse skills ZIP or ChatGPT/Codex plugin archive).
+public struct HubExportPackageParams: Codable, Equatable, Sendable {
+    public var kind: String
+    public var output_path: String
+    public var mcp_url: String?
+    public var app_id: String?
+    public var plugin_name: String?
+    public var version: String?
+    public var developer_name: String?
+    public var developer_email: String?
+
+    public init(
+        kind: String,
+        outputPath: String,
+        mcpURL: String? = nil,
+        appID: String? = nil,
+        pluginName: String? = nil,
+        version: String? = nil,
+        developerName: String? = nil,
+        developerEmail: String? = nil
+    ) {
+        self.kind = kind
+        self.output_path = outputPath
+        self.mcp_url = mcpURL
+        self.app_id = appID
+        self.plugin_name = pluginName
+        self.version = version
+        self.developer_name = developerName
+        self.developer_email = developerEmail
+    }
+}
+
+/// Response payload for `hub.export_package`.
+public struct HubExportPackageResult: Codable, Equatable, Sendable {
+    public var kind: String
+    public var output_path: String
+    public var size_bytes: Int64
+    public var sha256: String
+    public var file_count: Int
+    public var skills: [String]
+    public var version: String?
+    public var app_id: String?
+    public var mcp_url: String?
+
+    public init(
+        kind: String,
+        outputPath: String,
+        sizeBytes: Int64,
+        sha256: String,
+        fileCount: Int,
+        skills: [String] = [],
+        version: String? = nil,
+        appID: String? = nil,
+        mcpURL: String? = nil
+    ) {
+        self.kind = kind
+        self.output_path = outputPath
+        self.size_bytes = sizeBytes
+        self.sha256 = sha256
+        self.file_count = fileCount
+        self.skills = skills
+        self.version = version
+        self.app_id = appID
+        self.mcp_url = mcpURL
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind, output_path, size_bytes, sha256, file_count, skills, version, app_id, mcp_url
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.kind = try c.decode(String.self, forKey: .kind)
+        self.output_path = try c.decode(String.self, forKey: .output_path)
+        self.size_bytes = try c.decode(Int64.self, forKey: .size_bytes)
+        self.sha256 = try c.decode(String.self, forKey: .sha256)
+        self.file_count = try c.decode(Int.self, forKey: .file_count)
+        self.skills = try c.decodeIfPresent([String].self, forKey: .skills) ?? []
+        self.version = try c.decodeIfPresent(String.self, forKey: .version)
+        self.app_id = try c.decodeIfPresent(String.self, forKey: .app_id)
+        self.mcp_url = try c.decodeIfPresent(String.self, forKey: .mcp_url)
+    }
+}
+
 /// Configured caller principal returned by `runtime.command("principals_list")`.
 public struct PrincipalInfo: Codable, Equatable, Identifiable, Sendable {
     public var id: String { principal_id }
