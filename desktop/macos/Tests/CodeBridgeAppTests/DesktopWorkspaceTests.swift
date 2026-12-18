@@ -1557,4 +1557,201 @@ final class DesktopWorkspaceTests: XCTestCase {
         XCTAssertEqual(vm.recordsViewModel.sidebarSelection, .allCalls)
         XCTAssertEqual(vm.recordsViewModel.selectedAppFilterKey, "muse")
     }
+
+    @MainActor
+    func testProjectsSplitAvailableAndUnavailableAndBulkCleanup() throws {
+        let suiteName = "com.codebridge.tests.projects.unavailable.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let prefs = DesktopPreferences(defaults: defaults)
+
+        let initialProjectsJSON = Data("""
+        [
+          {
+            "project_id": "proj_stale_1",
+            "name": "tmp-snapshot-1",
+            "status": "active",
+            "roots": [{"path": "/tmp/gone-1", "writable": true, "available": false}],
+            "updated_at": "2026-12-10T00:00:00Z"
+          },
+          {
+            "project_id": "proj_ok_1",
+            "name": "codebridge",
+            "status": "active",
+            "roots": [{"path": "/Users/test/codebridge", "writable": true, "available": true}],
+            "updated_at": "2026-12-12T00:00:00Z"
+          },
+          {
+            "project_id": "proj_stale_2",
+            "name": "tmp-snapshot-2",
+            "status": "active",
+            "roots": [{"path": "/tmp/gone-2", "writable": true, "available": false}],
+            "updated_at": "2026-12-11T00:00:00Z"
+          }
+        ]
+        """.utf8)
+        let initialProjects = try JSONDecoder().decode([ProjectRecord].self, from: initialProjectsJSON)
+
+        final class ProjectStore: @unchecked Sendable {
+            var list: [ProjectRecord]
+            var archivedIDs: [String] = []
+            init(list: [ProjectRecord]) { self.list = list }
+        }
+        let store = ProjectStore(list: initialProjects)
+        let loadExp = expectation(description: "initial projects loaded")
+        let cleanExp = expectation(description: "unavailable projects cleaned")
+        final class RefreshCounter: @unchecked Sendable { var count = 0 }
+        let counter = RefreshCounter()
+
+        let vm = DesktopWorkspaceViewModel(
+            preferences: prefs,
+            loadProjectsAction: {
+                counter.count += 1
+                let snap = store.list
+                if counter.count == 1 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { loadExp.fulfill() }
+                } else if snap.count == 1 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { cleanExp.fulfill() }
+                }
+                return snap
+            },
+            archiveProjectAction: { id in
+                store.archivedIDs.append(id)
+                let removed = store.list.first(where: { $0.project_id == id })!
+                store.list.removeAll { $0.project_id == id }
+                return removed
+            }
+        )
+
+        vm.refreshProjects(silent: false)
+        wait(for: [loadExp], timeout: 3.0)
+
+        XCTAssertEqual(vm.availableProjects.map(\.project_id), ["proj_ok_1"])
+        XCTAssertEqual(vm.unavailableProjects.map(\.project_id), ["proj_stale_1", "proj_stale_2"])
+        // Auto-selection prefers available projects over stale ones.
+        XCTAssertEqual(vm.selectedProject?.project_id, "proj_ok_1")
+
+        vm.archiveProjects(vm.unavailableProjects.map(\.project_id))
+        wait(for: [cleanExp], timeout: 3.0)
+
+        XCTAssertEqual(store.archivedIDs, ["proj_stale_1", "proj_stale_2"])
+        XCTAssertEqual(vm.projects.map(\.project_id), ["proj_ok_1"])
+        XCTAssertTrue(vm.unavailableProjects.isEmpty)
+    }
+
+    @MainActor
+    func testMultiAccountConnectedAppsNotesAndDistinctSessionLogsFiltering() throws {
+        let suiteName = "com.codebridge.tests.multiaccount.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let prefs = DesktopPreferences(defaults: defaults)
+
+        final class UpdateCapture: @unchecked Sendable {
+            var lastParams: HubOAuthClientUpdateParams?
+        }
+        let capture = UpdateCapture()
+        let updateExp = expectation(description: "oauth client note updated")
+
+        let geminiWork = OAuthPublicClient(
+            clientID: "cb-client-work",
+            name: "Gemini Web",
+            note: "Work",
+            kind: "static",
+            redirectURIs: ["https://oauth-redirect.googleusercontent.com/r/work"],
+            hasSecret: true,
+            authorized: true,
+            createdAt: "2026-12-18T08:00:00Z"
+        )
+        let geminiPersonal = OAuthPublicClient(
+            clientID: "cb-client-personal",
+            name: "Gemini Web",
+            note: nil,
+            kind: "static",
+            redirectURIs: ["https://oauth-redirect.googleusercontent.com/r/personal"],
+            hasSecret: true,
+            authorized: true,
+            createdAt: "2026-12-18T09:00:00Z"
+        )
+
+        let vm = DesktopWorkspaceViewModel(
+            preferences: prefs,
+            loadOverview: { DaemonOverviewSnapshot(connected: true, tunnelState: "running", daemonBinaryInstalled: true) },
+            updateOAuthClientAction: { params in
+                capture.lastParams = params
+                let updatedPersonal = OAuthPublicClient(
+                    clientID: "cb-client-personal",
+                    name: "Gemini Web",
+                    note: params.note,
+                    kind: "static",
+                    redirectURIs: ["https://oauth-redirect.googleusercontent.com/r/personal"],
+                    hasSecret: true,
+                    authorized: true,
+                    createdAt: "2026-12-18T09:00:00Z"
+                )
+                let res = HubOAuthClientUpdateResult(
+                    client: updatedPersonal,
+                    embeddedStatus: EmbeddedHubStatusResult(
+                        enabled: true,
+                        running: true,
+                        listenAddr: "127.0.0.1:8090",
+                        oauthEnabled: true,
+                        oauthClients: [geminiWork, updatedPersonal],
+                        source: "override"
+                    )
+                )
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { updateExp.fulfill() }
+                return .init(result: res, error: nil)
+            }
+        )
+        vm.overview = DaemonOverviewSnapshot(connected: true, tunnelState: "running", daemonBinaryInstalled: true)
+        vm.embeddedHubStatus = EmbeddedHubStatusResult(
+            enabled: true,
+            running: true,
+            listenAddr: "127.0.0.1:8090",
+            oauthEnabled: true,
+            oauthClients: [geminiWork, geminiPersonal],
+            source: "override"
+        )
+
+        // Both Gemini Web accounts stay distinct in unifiedConnectedApps and in Session Logs seeds.
+        let unified = vm.unifiedConnectedApps
+        XCTAssertEqual(unified.count, 3) // ChatGPT tunnel + 2 Gemini Web accounts
+        let workApp = try XCTUnwrap(unified.first(where: { $0.oauthClient?.client_id == "cb-client-work" }))
+        let personalApp = try XCTUnwrap(unified.first(where: { $0.oauthClient?.client_id == "cb-client-personal" }))
+        let chatgptApp = try XCTUnwrap(unified.first(where: { $0.isOpenAITunnel }))
+
+        XCTAssertEqual(workApp.accountNote, "Work")
+        XCTAssertEqual(workApp.displayTitleWithNote, "Gemini Web · Work")
+        XCTAssertNil(personalApp.accountNote)
+
+        // Multi-account family uses unique per-account filter keys, while single-account family uses family key.
+        XCTAssertEqual(vm.filterKey(for: workApp), "oauth:cb-client-work")
+        XCTAssertEqual(vm.filterKey(for: personalApp), "oauth:cb-client-personal")
+        XCTAssertEqual(vm.filterKey(for: chatgptApp), "chatgpt")
+        XCTAssertEqual(vm.recordsViewModel.connectedAppSeeds.count, 3)
+
+        // Editing an OAuth client's account note persists via Host IPC and updates RecordsViewModel seeds.
+        vm.updateConnectedAppNote(personalApp, note: "Personal")
+        wait(for: [updateExp], timeout: 3.0)
+        XCTAssertEqual(capture.lastParams?.client_id, "cb-client-personal")
+        XCTAssertEqual(capture.lastParams?.note, "Personal")
+        XCTAssertEqual(
+            vm.unifiedConnectedApps.first(where: { $0.oauthClient?.client_id == "cb-client-personal" })?.accountNote,
+            "Personal"
+        )
+        XCTAssertEqual(
+            vm.recordsViewModel.connectedAppSeeds.first(where: { $0.id == "oauth:cb-client-personal" })?.accountNote,
+            "Personal"
+        )
+
+        // Editing a non-OAuth app's account note (OpenAI Tunnel) persists in DesktopPreferences.
+        vm.updateConnectedAppNote(chatgptApp, note: "Team Pro")
+        XCTAssertEqual(prefs.connectedAppNotes["channel:openai_tunnel"], "Team Pro")
+        XCTAssertEqual(vm.unifiedConnectedApps.first(where: { $0.isOpenAITunnel })?.accountNote, "Team Pro")
+
+        // Jumping to Logs from Work account filters specifically to Work account.
+        vm.openActivityFilteredByApp(vm.filterKey(for: workApp))
+        XCTAssertEqual(vm.recordsViewModel.selectedAppFilterKey, "oauth:cb-client-work")
+        XCTAssertEqual(vm.recordsViewModel.activeAppFilterOption?.accountNote, "Work")
+    }
 }

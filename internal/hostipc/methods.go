@@ -92,6 +92,7 @@ const (
 	MethodHubCloudflareStatus    = "hub.cloudflare_status"
 	MethodHubCloudflareConfigure = "hub.cloudflare_configure"
 	MethodHubOAuthClientCreate   = "hub.oauth_client_create"
+	MethodHubOAuthClientUpdate   = "hub.oauth_client_update"
 	MethodHubOAuthClientDelete   = "hub.oauth_client_delete"
 	MethodHubReconnect           = "hub.reconnect"
 	MethodHubExportPackage       = "hub.export_package"
@@ -146,6 +147,7 @@ var methodTable = []MethodSpec{
 	{Name: MethodHubCloudflareStatus, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodHubCloudflareConfigure, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodHubOAuthClientCreate, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
+	{Name: MethodHubOAuthClientUpdate, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodHubOAuthClientDelete, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodHubReconnect, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodHubExportPackage, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},

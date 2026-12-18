@@ -64,13 +64,58 @@ struct DesktopProjectsPane: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 4) {
-                        ForEach(viewModel.projects, id: \.project_id) { project in
+                    LazyVStack(alignment: .leading, spacing: 4) {
+                        ForEach(viewModel.availableProjects, id: \.project_id) { project in
                             ProjectSidebarRow(
                                 project: project,
+                                isAvailable: true,
                                 isSelected: viewModel.selectedProject?.project_id == project.project_id,
-                                onSelect: { viewModel.selectProject(project.project_id) }
+                                onSelect: { viewModel.selectProject(project.project_id) },
+                                onRemove: { viewModel.confirmAndArchiveProject(project) }
                             )
+                        }
+
+                        if !viewModel.unavailableProjects.isEmpty {
+                            if !viewModel.availableProjects.isEmpty {
+                                Divider()
+                                    .opacity(0.6)
+                                    .padding(.vertical, 6)
+                            }
+                            HStack(spacing: 6) {
+                                Image(systemName: "folder.badge.questionmark")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                Text(L10n.format(
+                                    "desktop.projects.unavailable_section",
+                                    fallback: "Path Unavailable (%d)",
+                                    viewModel.unavailableProjects.count
+                                ))
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                Spacer(minLength: 4)
+                                Button(role: .destructive) {
+                                    viewModel.confirmAndCleanUnavailableProjects()
+                                } label: {
+                                    Text(L10n.text("desktop.projects.clean_unavailable", fallback: "Clean All"))
+                                        .font(.system(size: 10.5, weight: .medium))
+                                }
+                                .buttonStyle(.borderless)
+                                .disabled(viewModel.projectsLoading)
+                                .help(L10n.text("desktop.projects.clean_unavailable_help", fallback: "Remove all projects whose folders no longer exist"))
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 4)
+
+                            ForEach(viewModel.unavailableProjects, id: \.project_id) { project in
+                                ProjectSidebarRow(
+                                    project: project,
+                                    isAvailable: false,
+                                    isSelected: viewModel.selectedProject?.project_id == project.project_id,
+                                    onSelect: { viewModel.selectProject(project.project_id) },
+                                    onRemove: { viewModel.confirmAndArchiveProject(project) }
+                                )
+                            }
                         }
                     }
                     .padding(10)
@@ -91,16 +136,28 @@ struct DesktopProjectsPane: View {
                 }
 
                 if let project = viewModel.selectedProject {
+                    let isAvailable = DesktopWorkspaceViewModel.isProjectAvailable(project)
                     HStack(alignment: .center, spacing: 14) {
                         CBIconBadge(
-                            systemName: project.roots.allSatisfy(\.available) ? "folder.fill" : "folder.badge.questionmark",
-                            tint: project.roots.allSatisfy(\.available) ? CBColor.info : CBColor.warning,
+                            systemName: isAvailable ? "folder.fill" : "folder.badge.questionmark",
+                            tint: isAvailable ? CBColor.info : CBColor.neutral,
                             size: 38,
                             symbolSize: 17
                         )
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(project.name)
-                                .font(.system(size: 20, weight: .semibold))
+                            HStack(spacing: 8) {
+                                Text(project.name)
+                                    .font(.system(size: 20, weight: .semibold))
+                                    .foregroundStyle(isAvailable ? .primary : .secondary)
+                                if !isAvailable {
+                                    CBStatusBadge(
+                                        text: L10n.text("desktop.projects.path_unavailable", fallback: "Path Unavailable"),
+                                        tint: CBColor.neutral,
+                                        showDot: false,
+                                        compact: true
+                                    )
+                                }
+                            }
                             CBCopyableChip(value: project.project_id)
                         }
                         Spacer(minLength: 8)
@@ -117,23 +174,78 @@ struct DesktopProjectsPane: View {
                         .controlSize(.small)
                     }
 
+                    if !isAvailable {
+                        HStack(spacing: 12) {
+                            Image(systemName: "folder.badge.questionmark")
+                                .font(.system(size: 16, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(L10n.text(
+                                    "desktop.projects.unavailable_banner_title",
+                                    fallback: "Folder no longer exists on disk"
+                                ))
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                Text(L10n.text(
+                                    "desktop.projects.unavailable_banner_hint",
+                                    fallback: "This path appears to be a deleted snapshot or temporary directory. Removing the registration keeps your project list clean without deleting any files."
+                                ))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 8)
+                            Button(role: .destructive) {
+                                viewModel.confirmAndArchiveProject(project)
+                            } label: {
+                                Label(
+                                    L10n.text("desktop.projects.remove_stale", fallback: "Remove Project"),
+                                    systemImage: "trash"
+                                )
+                                .font(.system(size: 11.5, weight: .medium))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(viewModel.projectsLoading)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(Color.primary.opacity(0.04))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
+                        )
+                    }
+
                     CBCard(
                         title: L10n.text("desktop.projects.roots_title", fallback: "Registered Folders"),
                         icon: "folder",
-                        iconTint: CBColor.info
+                        iconTint: isAvailable ? CBColor.info : CBColor.neutral
                     ) {
                         VStack(spacing: 0) {
                             ForEach(Array(project.roots.enumerated()), id: \.offset) { index, root in
                                 if index > 0 { Divider().opacity(0.55) }
                                 HStack(spacing: 10) {
-                                    Image(systemName: root.available ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                    Image(systemName: root.available ? "checkmark.circle.fill" : "folder.badge.questionmark")
                                         .font(.system(size: 13))
-                                        .foregroundStyle(root.available ? CBColor.positive : CBColor.warning)
+                                        .foregroundStyle(root.available ? CBColor.positive : CBColor.neutral)
                                     Text(root.path)
                                         .font(.system(size: 12, design: .monospaced))
+                                        .foregroundStyle(root.available ? .primary : .secondary)
+                                        .strikethrough(!root.available, color: .secondary.opacity(0.6))
                                         .textSelection(.enabled)
                                         .lineLimit(1)
                                         .truncationMode(.middle)
+                                    if !root.available {
+                                        CBStatusBadge(
+                                            text: L10n.text("desktop.projects.missing_tag", fallback: "Missing"),
+                                            tint: CBColor.neutral,
+                                            showDot: false,
+                                            compact: true
+                                        )
+                                    }
                                     Spacer(minLength: 8)
                                     Button {
                                         viewModel.revealInFinder(root.path)
@@ -143,6 +255,7 @@ struct DesktopProjectsPane: View {
                                     }
                                     .buttonStyle(.bordered)
                                     .controlSize(.small)
+                                    .disabled(!root.available)
                                 }
                                 .padding(.vertical, 7)
                             }
@@ -220,48 +333,93 @@ struct DesktopProjectsPane: View {
 
 private struct ProjectSidebarRow: View {
     let project: ProjectRecord
+    let isAvailable: Bool
     let isSelected: Bool
     let onSelect: () -> Void
+    let onRemove: () -> Void
     @State private var isHovered = false
 
     var body: some View {
-        let allAvailable = project.roots.allSatisfy(\.available)
-        Button(action: onSelect) {
-            HStack(spacing: 10) {
-                CBIconBadge(
-                    systemName: allAvailable ? "folder.fill" : "folder.badge.questionmark",
-                    tint: allAvailable ? CBColor.info : CBColor.warning,
-                    size: 26,
-                    symbolSize: 12,
-                    style: isSelected ? .solid : .tinted
-                )
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(project.name)
-                        .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    if let root = project.roots.first?.path {
-                        Text(abbreviateHomePath(root))
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(.secondary)
+        HStack(spacing: 6) {
+            Button(action: onSelect) {
+                HStack(spacing: 10) {
+                    CBIconBadge(
+                        systemName: isAvailable ? "folder.fill" : "folder.badge.questionmark",
+                        tint: isAvailable ? CBColor.info : CBColor.neutral,
+                        size: 26,
+                        symbolSize: 12,
+                        style: isSelected ? .solid : .tinted
+                    )
+                    .opacity(isAvailable ? 1.0 : 0.72)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(project.name)
+                            .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                            .foregroundStyle(isAvailable ? .primary : .secondary)
                             .lineLimit(1)
-                            .truncationMode(.middle)
+
+                        if isAvailable {
+                            if let root = project.roots.first?.path {
+                                Text(abbreviateHomePath(root))
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                        } else {
+                            if let root = project.roots.first?.path {
+                                Text(abbreviateHomePath(root))
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(.tertiary)
+                                    .strikethrough(true, color: .secondary.opacity(0.45))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            Text(L10n.text("desktop.projects.unavailable_delete_hint", fallback: "Folder missing · Recommend removing"))
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
                     }
+                    Spacer(minLength: 2)
                 }
-                Spacer(minLength: 4)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isSelected ? CBColor.selectedFill : (isHovered ? CBColor.hoverFill : Color.clear))
-            )
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+
+            if !isAvailable || isHovered {
+                Button(role: .destructive, action: onRemove) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 11))
+                        .foregroundStyle(!isAvailable ? CBColor.danger.opacity(isHovered ? 0.95 : 0.72) : .secondary)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(L10n.text("projects.archive", fallback: "Remove Registration…"))
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(
+                    isSelected
+                        ? CBColor.selectedFill
+                        : (isHovered
+                            ? CBColor.hoverFill
+                            : (isAvailable ? Color.clear : Color.primary.opacity(0.025)))
+                )
+        )
+        .opacity(isAvailable ? 1.0 : (isSelected || isHovered ? 0.95 : 0.78))
         .onHover { hovering in
             withAnimation(.easeOut(duration: 0.1)) {
                 isHovered = hovering
+            }
+        }
+        .contextMenu {
+            Button(role: .destructive, action: onRemove) {
+                Label(L10n.text("projects.archive", fallback: "Remove Registration…"), systemImage: "trash")
             }
         }
     }
@@ -881,6 +1039,7 @@ struct DesktopPermissionsPane: View {
 
 struct DesktopConnectionsPane: View {
     @ObservedObject var viewModel: DesktopWorkspaceViewModel
+    @State private var showAddAccountForm = false
 
     private var channelTabs: [CBTabItem<ConnectionsChannelTab>] {
         let embeddedRunning = viewModel.embeddedHubStatus?.running == true
@@ -2733,80 +2892,10 @@ struct DesktopConnectionsPane: View {
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
 
-                        HStack(spacing: 8) {
-                            TextField(
-                                text: $viewModel.oauthClientNameInput,
-                                prompt: Text(verbatim: "Gemini Web")
-                            ) { EmptyView() }
-                            .labelsHidden()
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12))
-                            .frame(width: 130)
-
-                            TextField(
-                                text: $viewModel.oauthRedirectURIInput,
-                                prompt: Text(L10n.text("desktop.oauth.redirect_placeholder", fallback: "Paste Redirect URI from Gemini (https://…)"))
-                            ) { EmptyView() }
-                            .labelsHidden()
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12, design: .monospaced))
-
-                            Button {
-                                viewModel.createOAuthStaticClient()
-                            } label: {
-                                if viewModel.oauthBusy {
-                                    ProgressView().controlSize(.small)
-                                } else {
-                                    Text(L10n.text("desktop.oauth.generate_client", fallback: "Generate Client"))
-                                }
-                            }
-                            .buttonStyle(.bordered)
-                            .disabled(viewModel.oauthBusy)
-                        }
+                        oauthStaticClientCreateForm
 
                         if let cid = viewModel.latestOAuthClientID, let secret = viewModel.latestOAuthClientSecret {
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "key.fill")
-                                        .foregroundStyle(CBColor.warning)
-                                    Text(L10n.text("desktop.oauth.one_time_credentials", fallback: "Client Credentials (Secret Shown Once)"))
-                                        .font(.system(size: 11.5, weight: .semibold))
-                                    Spacer(minLength: 8)
-                                    Button {
-                                        viewModel.dismissLatestOAuthClientCredentials()
-                                    } label: {
-                                        Label(
-                                            L10n.text("desktop.credentials.confirm_hide", fallback: "I've Saved It"),
-                                            systemImage: "checkmark.circle.fill"
-                                        )
-                                        .font(.system(size: 11, weight: .medium))
-                                    }
-                                    .buttonStyle(.borderedProminent)
-                                    .controlSize(.small)
-                                }
-                                HStack(spacing: 8) {
-                                    CBCopyableChip(
-                                        L10n.text("desktop.oauth.client_id", fallback: "Client ID"),
-                                        value: cid,
-                                        maxWidth: 260
-                                    )
-                                    CBCopyableChip(
-                                        L10n.text("desktop.oauth.client_secret", fallback: "Client Secret"),
-                                        value: secret,
-                                        maxWidth: 300
-                                    )
-                                    Spacer(minLength: 0)
-                                }
-                            }
-                            .padding(10)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(CBColor.warning.opacity(0.09))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .strokeBorder(CBColor.warning.opacity(0.28), lineWidth: 0.75)
-                            )
+                            oauthOneTimeCredentialsBanner(clientID: cid, clientSecret: secret)
                         }
 
                         if !clients.isEmpty {
@@ -2860,11 +2949,101 @@ struct DesktopConnectionsPane: View {
         }
     }
 
+    private var oauthStaticClientCreateForm: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                TextField(
+                    text: $viewModel.oauthClientNameInput,
+                    prompt: Text(verbatim: "Gemini Web")
+                ) { EmptyView() }
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 12))
+                .frame(width: 120)
+
+                TextField(
+                    text: $viewModel.oauthClientNoteInput,
+                    prompt: Text(L10n.text("desktop.oauth.note_placeholder", fallback: "Account note (optional, e.g. Work)"))
+                ) { EmptyView() }
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 12))
+                .frame(width: 165)
+
+                TextField(
+                    text: $viewModel.oauthRedirectURIInput,
+                    prompt: Text(L10n.text("desktop.oauth.redirect_placeholder", fallback: "Paste Redirect URI from Gemini (https://…)"))
+                ) { EmptyView() }
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 12, design: .monospaced))
+
+                Button {
+                    viewModel.createOAuthStaticClient()
+                } label: {
+                    if viewModel.oauthBusy {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text(L10n.text("desktop.oauth.generate_client", fallback: "Generate Client"))
+                    }
+                }
+                .buttonStyle(.bordered)
+                .disabled(viewModel.oauthBusy)
+            }
+        }
+    }
+
+    private func oauthOneTimeCredentialsBanner(clientID: String, clientSecret: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "key.fill")
+                    .foregroundStyle(CBColor.warning)
+                Text(L10n.text("desktop.oauth.one_time_credentials", fallback: "Client Credentials (Secret Shown Once)"))
+                    .font(.system(size: 11.5, weight: .semibold))
+                Spacer(minLength: 8)
+                Button {
+                    viewModel.dismissLatestOAuthClientCredentials()
+                } label: {
+                    Label(
+                        L10n.text("desktop.credentials.confirm_hide", fallback: "I've Saved It"),
+                        systemImage: "checkmark.circle.fill"
+                    )
+                    .font(.system(size: 11, weight: .medium))
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
+            HStack(spacing: 8) {
+                CBCopyableChip(
+                    L10n.text("desktop.oauth.client_id", fallback: "Client ID"),
+                    value: clientID,
+                    maxWidth: 260
+                )
+                CBCopyableChip(
+                    L10n.text("desktop.oauth.client_secret", fallback: "Client Secret"),
+                    value: clientSecret,
+                    maxWidth: 300
+                )
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(CBColor.warning.opacity(0.09))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(CBColor.warning.opacity(0.28), lineWidth: 0.75)
+        )
+    }
+
     // MARK: Tab 2 — Connected Apps (Unified Deduplicated Live + OAuth + Tunnel View)
 
     @ViewBuilder
     private var connectedAppsTabContent: some View {
         let running = viewModel.embeddedHubStatus?.running == true
+        let oauthActive = running && viewModel.embeddedHubStatus?.oauth_enabled == true
         let apps = viewModel.unifiedConnectedApps
         let liveCount = apps.filter { $0.state == .live }.count
 
@@ -2878,7 +3057,7 @@ struct DesktopConnectionsPane: View {
             title: L10n.text("desktop.hub.embedded.connected_apps", fallback: "Connected Apps"),
             subtitle: L10n.text(
                 "desktop.hub.embedded.connected_subtitle",
-                fallback: "All AI apps connected or paired with this Mac (live HTTP/SSE sessions, authorized OAuth 2.1 apps like Muse & Gemini Web, and active OpenAI Tunnel). Duplicate sessions are merged automatically."
+                fallback: "All AI apps connected or paired with this Mac (live HTTP/SSE sessions, authorized OAuth 2.1 apps like Muse & Gemini Web, and active OpenAI Tunnel). Add account notes to distinguish multiple accounts."
             ),
             icon: "app.connected.to.app.below.fill",
             iconTint: liveCount > 0 ? CBColor.positive : CBColor.info
@@ -2896,6 +3075,27 @@ struct DesktopConnectionsPane: View {
                     compact: true
                 )
                 Button {
+                    if oauthActive {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            showAddAccountForm.toggle()
+                        }
+                    } else {
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            viewModel.selectedConnectionsTab = .embeddedHTTP
+                        }
+                    }
+                } label: {
+                    Label(
+                        L10n.text("desktop.connected_apps.add_account", fallback: "Add Account"),
+                        systemImage: showAddAccountForm ? "chevron.up" : "plus"
+                    )
+                    .font(.system(size: 11.5, weight: .medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help(L10n.text("desktop.connected_apps.add_account_help", fallback: "Connect another account (e.g. a second Gemini Web or Muse account)"))
+
+                Button {
                     viewModel.refreshEmbeddedHub()
                     viewModel.refreshOverview()
                 } label: {
@@ -2909,6 +3109,52 @@ struct DesktopConnectionsPane: View {
             }
         } content: {
             VStack(alignment: .leading, spacing: 10) {
+                if oauthActive && (showAddAccountForm || viewModel.latestOAuthClientID != nil) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "person.badge.plus")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(CBColor.info)
+                            Text(L10n.text("desktop.connected_apps.add_account_title", fallback: "Connect Another Account (Multi-Account OAuth)"))
+                                .font(.system(size: 12, weight: .semibold))
+                            Spacer()
+                            if showAddAccountForm {
+                                Button {
+                                    withAnimation(.easeOut(duration: 0.14)) {
+                                        showAddAccountForm = false
+                                    }
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        Text(L10n.text(
+                            "desktop.connected_apps.add_account_desc",
+                            fallback: "Generate a separate Client ID & Secret with an account note for static OAuth apps (e.g. multiple Gemini Web accounts). DCR apps like Muse register a new client automatically when connected from another account — then click Note to label it."
+                        ))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+
+                        oauthStaticClientCreateForm
+
+                        if let cid = viewModel.latestOAuthClientID, let secret = viewModel.latestOAuthClientSecret {
+                            oauthOneTimeCredentialsBanner(clientID: cid, clientSecret: secret)
+                        }
+                    }
+                    .padding(11)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(CBColor.surfaceRecessed)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(CBColor.info.opacity(0.22), lineWidth: 0.75)
+                    )
+                }
+
                 if !running {
                     HStack(spacing: 10) {
                         Image(systemName: "server.rack")
@@ -2954,9 +3200,12 @@ struct DesktopConnectionsPane: View {
                         ForEach(apps) { app in
                             UnifiedConnectedAppRow(
                                 app: app,
-                                revokeDisabled: viewModel.oauthBusy,
+                                actionDisabled: viewModel.oauthBusy,
+                                onEditNote: {
+                                    viewModel.promptAndEditConnectedAppNote(app)
+                                },
                                 onViewLogs: {
-                                    viewModel.openActivityFilteredByApp(app.appearance.key)
+                                    viewModel.openActivityFilteredByApp(viewModel.filterKey(for: app))
                                 },
                                 onRevokeOAuth: { clientID in
                                     viewModel.deleteOAuthClient(clientID)
@@ -3009,7 +3258,8 @@ struct DesktopConnectionsPane: View {
 
 private struct UnifiedConnectedAppRow: View {
     let app: UnifiedConnectedApp
-    let revokeDisabled: Bool
+    let actionDisabled: Bool
+    let onEditNote: () -> Void
     let onViewLogs: () -> Void
     let onRevokeOAuth: (String) -> Void
     let onOpenTunnel: () -> Void
@@ -3028,6 +3278,28 @@ private struct UnifiedConnectedAppRow: View {
                     Text(app.displayName)
                         .font(.system(size: 12.5, weight: .semibold))
                         .lineLimit(1)
+
+                    if let note = app.accountNote, !note.isEmpty {
+                        Button(action: onEditNote) {
+                            HStack(spacing: 3.5) {
+                                Image(systemName: "tag.fill")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                Text(note)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(app.appearance.tintColor)
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 2)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(app.appearance.tintColor.opacity(0.14))
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(actionDisabled)
+                        .help(L10n.text("desktop.connected_apps.note.edit_help", fallback: "Edit account note"))
+                    }
 
                     if let ver = app.liveClient?.client_version, !ver.isEmpty {
                         Text("v\(ver)")
@@ -3125,6 +3397,20 @@ private struct UnifiedConnectedAppRow: View {
             Spacer(minLength: 6)
 
             HStack(spacing: 6) {
+                Button(action: onEditNote) {
+                    Label(
+                        app.accountNote?.isEmpty == false
+                            ? L10n.text("desktop.connected_apps.note.edit_btn", fallback: "Note")
+                            : L10n.text("desktop.connected_apps.note.add_btn", fallback: "Add Note"),
+                        systemImage: "tag"
+                    )
+                    .font(.system(size: 11))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(actionDisabled)
+                .help(L10n.text("desktop.connected_apps.note.edit_help", fallback: "Edit account note"))
+
                 Button {
                     onViewLogs()
                 } label: {
@@ -3143,7 +3429,7 @@ private struct UnifiedConnectedAppRow: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .disabled(revokeDisabled)
+                    .disabled(actionDisabled)
                 } else if app.isOpenAITunnel {
                     Button(L10n.text("desktop.hub.embedded.open_tunnel_btn", fallback: "Manage")) {
                         onOpenTunnel()

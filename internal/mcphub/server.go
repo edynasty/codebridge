@@ -668,6 +668,7 @@ func (s *Server) serverForRequest(r *http.Request) *mcp.Server {
 	}
 	ms := newSessionMCPServer(
 		s.cfg.Provider,
+		s.cfg.Authenticator,
 		s.cfg.Version,
 		target.Identity,
 		target.FixedHostID,
@@ -689,6 +690,7 @@ func (s *Server) serverForRequest(r *http.Request) *mcp.Server {
 // caller identity and optional fixed host scope.
 type sessionMCPServer struct {
 	provider    ToolProvider
+	auth        *Authenticator
 	id          AuthIdentity
 	fixedHostID string
 	transport   string
@@ -706,13 +708,14 @@ type sessionMCPServer struct {
 	requestCount  int64
 }
 
-func newSessionMCPServer(provider ToolProvider, version string, id AuthIdentity, fixedHostID, transport, userAgent string, logger *slog.Logger) *sessionMCPServer {
+func newSessionMCPServer(provider ToolProvider, auth *Authenticator, version string, id AuthIdentity, fixedHostID, transport, userAgent string, logger *slog.Logger) *sessionMCPServer {
 	now := time.Now().UTC()
 	if transport == "" {
 		transport = "streamable_http"
 	}
 	ms := &sessionMCPServer{
 		provider:     provider,
+		auth:         auth,
 		id:           id,
 		fixedHostID:  fixedHostID,
 		transport:    transport,
@@ -865,6 +868,11 @@ func (ms *sessionMCPServer) resolvedClientIdentityLocked() (name string, version
 	mcpName := SanitizeClientName(ms.clientName)
 	mcpVer := SanitizeClientName(ms.clientVersion)
 	oauthName := SanitizeClientName(ms.id.ClientName)
+	if ms.auth != nil && ms.id.ClientID != "" {
+		if liveName := SanitizeClientName(ms.auth.ClientDisplayName(ms.id.ClientID)); liveName != "" {
+			oauthName = liveName
+		}
+	}
 	tokenLabel := SanitizeClientName(ms.id.TokenLabel)
 	ua := SanitizeClientName(ms.userAgent)
 

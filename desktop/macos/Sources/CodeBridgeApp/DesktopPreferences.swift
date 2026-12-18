@@ -80,6 +80,7 @@ final class DesktopPreferences: ObservableObject {
         static let notifySound = "CodeBridge.Desktop.NotifySound"
         static let notificationPromptDismissed = "CodeBridge.Desktop.NotificationPromptDismissed"
         static let embeddedTokenScope = "CodeBridge.Desktop.EmbeddedTokenScope"
+        static let connectedAppNotes = "CodeBridge.Desktop.ConnectedAppNotes"
     }
 
     private let defaults: UserDefaults
@@ -146,6 +147,31 @@ final class DesktopPreferences: ObservableObject {
         }
     }
 
+    /// Optional local account remarks for non-OAuth connected apps (such as
+    /// OpenAI Tunnel or Bearer HTTP clients), keyed by `UnifiedConnectedApp.id`.
+    @Published var connectedAppNotes: [String: String] {
+        didSet {
+            if connectedAppNotes.isEmpty {
+                defaults.removeObject(forKey: Keys.connectedAppNotes)
+            } else {
+                defaults.set(connectedAppNotes, forKey: Keys.connectedAppNotes)
+            }
+        }
+    }
+
+    func setConnectedAppNote(_ raw: String, for appID: String) {
+        let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var next = connectedAppNotes
+        if cleaned.isEmpty {
+            next.removeValue(forKey: appID)
+        } else {
+            next[appID] = String(cleaned.prefix(80))
+        }
+        if next != connectedAppNotes {
+            connectedAppNotes = next
+        }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         defaults.register(defaults: [
@@ -172,6 +198,7 @@ final class DesktopPreferences: ObservableObject {
         } else {
             self.embeddedTokenScope = nil
         }
+        self.connectedAppNotes = (defaults.dictionary(forKey: Keys.connectedAppNotes) as? [String: String]) ?? [:]
     }
 
     /// Applies `.regular` (Dock icon + Cmd+Tab + full menu bar) or `.accessory` (menu bar only).

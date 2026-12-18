@@ -90,12 +90,24 @@ func (d *Daemon) handleHubEmbeddedStatus(_ context.Context, c *hostipc.Conn, _ j
 
 type hubOAuthClientCreateParams struct {
 	Name         string   `json:"name,omitempty"`
+	Note         string   `json:"note,omitempty"`
 	RedirectURIs []string `json:"redirect_uris"`
 }
 
 type hubOAuthClientCreateResult struct {
 	Client         authserver.PublicClientRecord `json:"client"`
 	ClientSecret   string                        `json:"client_secret"`
+	EmbeddedStatus EmbeddedHubStatus             `json:"embedded_status"`
+}
+
+type hubOAuthClientUpdateParams struct {
+	ClientID string  `json:"client_id"`
+	Name     *string `json:"name,omitempty"`
+	Note     *string `json:"note,omitempty"`
+}
+
+type hubOAuthClientUpdateResult struct {
+	Client         authserver.PublicClientRecord `json:"client"`
 	EmbeddedStatus EmbeddedHubStatus             `json:"embedded_status"`
 }
 
@@ -137,13 +149,34 @@ func (d *Daemon) handleHubOAuthClientCreate(_ context.Context, c *hostipc.Conn, 
 				"hub.oauth_client_create params must be a JSON object")
 		}
 	}
-	client, secret, err := d.CreateEmbeddedOAuthClient(in.Name, in.RedirectURIs)
+	client, secret, err := d.CreateEmbeddedOAuthClient(in.Name, in.Note, in.RedirectURIs)
 	if err != nil {
 		return nil, hostipc.NewError(hostipc.CodeInvalidParams, "hub_oauth_client_create_failed", err.Error())
 	}
 	return hubOAuthClientCreateResult{
 		Client:         client,
 		ClientSecret:   secret,
+		EmbeddedStatus: d.EmbeddedHubStatus(),
+	}, nil
+}
+
+func (d *Daemon) handleHubOAuthClientUpdate(_ context.Context, c *hostipc.Conn, params json.RawMessage) (any, *hostipc.Error) {
+	if gateErr := d.hubOperatorGate(c); gateErr != nil {
+		return nil, gateErr
+	}
+	var in hubOAuthClientUpdateParams
+	if len(params) > 0 {
+		if err := json.Unmarshal(params, &in); err != nil {
+			return nil, hostipc.NewError(hostipc.CodeInvalidParams, "invalid_params",
+				"hub.oauth_client_update params must be a JSON object")
+		}
+	}
+	client, err := d.UpdateEmbeddedOAuthClient(in.ClientID, in.Name, in.Note)
+	if err != nil {
+		return nil, hostipc.NewError(hostipc.CodeInvalidParams, "hub_oauth_client_update_failed", err.Error())
+	}
+	return hubOAuthClientUpdateResult{
+		Client:         client,
 		EmbeddedStatus: d.EmbeddedHubStatus(),
 	}, nil
 }

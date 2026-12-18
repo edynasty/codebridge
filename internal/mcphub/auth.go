@@ -368,6 +368,15 @@ func (a *Authenticator) AuthenticateRequest(w http.ResponseWriter, r *http.Reque
 	return id, true
 }
 
+// ClientDisplayName resolves the latest operator-configured display name
+// (including account note) for an OAuth client ID from the embedded AS.
+func (a *Authenticator) ClientDisplayName(clientID string) string {
+	if a == nil || a.cfg.EmbeddedAS == nil {
+		return ""
+	}
+	return a.cfg.EmbeddedAS.ClientDisplayName(clientID)
+}
+
 func (a *Authenticator) verifyOAuthToken(ctx context.Context, rawToken string, r *http.Request, resourcePath string) (AuthIdentity, error) {
 	var (
 		subject    string

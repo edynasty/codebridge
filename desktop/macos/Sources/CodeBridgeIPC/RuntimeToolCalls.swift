@@ -505,6 +505,41 @@ public struct RuntimeToolCallsDeleteResponse: Codable, Equatable, Sendable {
     }
 }
 
+public struct RuntimeRunsDeleteResponse: Codable, Equatable, Sendable {
+    public var runtime_view_version: Int
+    public var server_time: String
+    public var deleted_count: Int
+    public var skipped_active_count: Int
+    public var remaining_count: Int
+
+    public init(
+        runtime_view_version: Int = 1,
+        server_time: String = "",
+        deleted_count: Int = 0,
+        skipped_active_count: Int = 0,
+        remaining_count: Int = 0
+    ) {
+        self.runtime_view_version = runtime_view_version
+        self.server_time = server_time
+        self.deleted_count = deleted_count
+        self.skipped_active_count = skipped_active_count
+        self.remaining_count = remaining_count
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case runtime_view_version, server_time, deleted_count, skipped_active_count, remaining_count
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        runtime_view_version = try c.decodeIfPresent(Int.self, forKey: .runtime_view_version) ?? 1
+        server_time = try c.decodeIfPresent(String.self, forKey: .server_time) ?? ""
+        deleted_count = try c.decodeIfPresent(Int.self, forKey: .deleted_count) ?? 0
+        skipped_active_count = try c.decodeIfPresent(Int.self, forKey: .skipped_active_count) ?? 0
+        remaining_count = try c.decodeIfPresent(Int.self, forKey: .remaining_count) ?? 0
+    }
+}
+
 public struct RuntimeToolCallsFilter: Equatable, Sendable {
     public var toolName: String?
     public var status: String?
@@ -610,6 +645,24 @@ public extension RuntimeReadClient {
             args["delete_all"] = .bool(true)
         }
         return try readToolCommand("tool_calls_delete", args: args)
+    }
+
+    func deleteRuns(
+        runIDs: [String] = [],
+        sessionID: String? = nil,
+        deleteAll: Bool = false
+    ) throws -> RuntimeRunsDeleteResponse {
+        var args: [String: JSONValue] = [:]
+        if !runIDs.isEmpty {
+            args["run_ids"] = .array(runIDs.map { .string($0) })
+        }
+        if let sessionID, !sessionID.isEmpty {
+            args["session_id"] = .string(sessionID)
+        }
+        if deleteAll {
+            args["delete_all"] = .bool(true)
+        }
+        return try readToolCommand("runs_delete", args: args)
     }
 
     private func readToolCommand<T: Decodable>(_ command: String, args: [String: JSONValue]) throws -> T {

@@ -74,11 +74,19 @@ struct UnifiedConnectedApp: Identifiable, Equatable {
 
     let id: String
     let displayName: String
+    let accountNote: String?
     let appearance: CallerDisplayInfo
     let state: ConnectionState
     let liveClient: ConnectedMCPClient?
     let oauthClient: OAuthPublicClient?
     let isOpenAITunnel: Bool
+
+    var displayTitleWithNote: String {
+        guard let note = accountNote?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty else {
+            return displayName
+        }
+        return "\(displayName) · \(note)"
+    }
 }
 
 /// Exportable archive / folder kinds served by `hub.export_package`.
@@ -150,6 +158,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     typealias CloudflareTunnelStatusLoader = @Sendable () -> DaemonClient.CloudflareTunnelOutcome
     typealias CloudflareTunnelConfigureAction = @Sendable (_ params: CloudflareTunnelConfigureParams) -> DaemonClient.CloudflareTunnelOutcome
     typealias HubOAuthClientCreateAction = @Sendable (_ params: HubOAuthClientCreateParams) -> DaemonClient.HubOAuthClientCreateOutcome
+    typealias HubOAuthClientUpdateAction = @Sendable (_ params: HubOAuthClientUpdateParams) -> DaemonClient.HubOAuthClientUpdateOutcome
     typealias HubOAuthClientDeleteAction = @Sendable (_ clientID: String) -> DaemonClient.HubOAuthClientDeleteOutcome
     typealias ChannelsReconnectAction = @Sendable (_ targets: [String], _ reason: String) -> DaemonClient.HubReconnectOutcome
     typealias ExportPackageAction = @Sendable (_ params: HubExportPackageParams) -> DaemonClient.HubExportPackageOutcome
@@ -250,6 +259,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     @Published var embeddedOAuthUsernameInput: String = "admin"
     @Published var embeddedOAuthPasswordInput: String = ""
     @Published var oauthClientNameInput: String = "Gemini Web"
+    @Published var oauthClientNoteInput: String = ""
     @Published var oauthRedirectURIInput: String = ""
     @Published var latestOAuthClientID: String?
     @Published var latestOAuthClientSecret: String?
@@ -347,6 +357,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     private let loadCloudflareTunnelStatus: CloudflareTunnelStatusLoader
     private let configureCloudflareTunnelAction: CloudflareTunnelConfigureAction
     private let createOAuthClientAction: HubOAuthClientCreateAction
+    private let updateOAuthClientAction: HubOAuthClientUpdateAction
     private let deleteOAuthClientAction: HubOAuthClientDeleteAction
     private let reconnectChannelsAction: ChannelsReconnectAction
     private let exportPackageAction: ExportPackageAction
@@ -404,6 +415,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         loadCloudflareTunnelStatus: @escaping CloudflareTunnelStatusLoader = { DaemonClient.hubCloudflareStatus() },
         configureCloudflareTunnelAction: @escaping CloudflareTunnelConfigureAction = { DaemonClient.hubCloudflareConfigure($0) },
         createOAuthClientAction: @escaping HubOAuthClientCreateAction = { DaemonClient.hubOAuthClientCreate($0) },
+        updateOAuthClientAction: @escaping HubOAuthClientUpdateAction = { DaemonClient.hubOAuthClientUpdate($0) },
         deleteOAuthClientAction: @escaping HubOAuthClientDeleteAction = { DaemonClient.hubOAuthClientDelete(clientID: $0) },
         reconnectChannelsAction: @escaping ChannelsReconnectAction = { DaemonClient.hubReconnect(targets: $0, reason: $1) },
         exportPackageAction: @escaping ExportPackageAction = { DaemonClient.hubExportPackage($0) },
@@ -495,6 +507,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         self.loadCloudflareTunnelStatus = loadCloudflareTunnelStatus
         self.configureCloudflareTunnelAction = configureCloudflareTunnelAction
         self.createOAuthClientAction = createOAuthClientAction
+        self.updateOAuthClientAction = updateOAuthClientAction
         self.deleteOAuthClientAction = deleteOAuthClientAction
         self.reconnectChannelsAction = reconnectChannelsAction
         self.exportPackageAction = exportPackageAction
@@ -525,30 +538,45 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                 self?.objectWillChange.send()
             }
             .store(in: &cancellables)
+        preferences.$connectedAppNotes
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.syncConnectedAppsToRecords()
+            }
+            .store(in: &cancellables)
+        recordsViewModel.onEditConnectedAppNote = { [weak self] appID in
+            self?.promptAndEditConnectedAppNote(byID: appID)
+        }
         syncConnectedAppsToRecords()
     }
 
-    /// Mirrors connected & paired apps (Muse, Gemini Web, ChatGPT, etc.) into
-    /// Session Logs so they always appear in the one-click App Icon filter bar.
+    /// Mirrors connected & paired apps (including multiple accounts with notes) into
+    /// Session Logs so the left sidebar can switch directly by connected app/account.
     func syncConnectedAppsToRecords() {
-        var seedsByKey: [String: ConnectedAppFilterSeed] = [:]
-        var orderedKeys: [String] = []
-        for app in unifiedConnectedApps {
-            let key = app.appearance.key
-            let isLive = app.state == .live
-            if let existing = seedsByKey[key] {
-                if isLive && !existing.isLive {
-                    seedsByKey[key] = ConnectedAppFilterSeed(appearance: existing.appearance, isLive: true)
-                }
-            } else {
-                orderedKeys.append(key)
-                seedsByKey[key] = ConnectedAppFilterSeed(appearance: app.appearance, isLive: isLive)
-            }
+        let next: [ConnectedAppFilterSeed] = unifiedConnectedApps.map { app in
+            ConnectedAppFilterSeed(
+                id: app.id,
+                displayName: app.displayName,
+                accountNote: app.accountNote,
+                appearance: app.appearance,
+                isLive: app.state == .live,
+                isStandby: app.state == .authorized,
+                oauthClientID: app.oauthClient?.client_id
+            )
         }
-        let next = orderedKeys.compactMap { seedsByKey[$0] }
         if recordsViewModel.connectedAppSeeds != next {
             recordsViewModel.connectedAppSeeds = next
         }
+    }
+
+    /// Filter identifier for a connected app in Session Logs.
+    /// Uses the family key (e.g. `"muse"`) when a single account is connected,
+    /// or the unique per-account ID (`"oauth:<client_id>"`) when multiple accounts share the same app.
+    func filterKey(for app: UnifiedConnectedApp) -> String {
+        let sameFamilyCount = unifiedConnectedApps.filter { $0.appearance.key == app.appearance.key }.count
+        return sameFamilyCount > 1 ? app.id : app.appearance.key
     }
 
     func openActivityFilteredByApp(_ appKey: String) {
@@ -657,9 +685,21 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             && (notificationAuthState == .notDetermined || notificationAuthState == .denied)
     }
 
+    static func isProjectAvailable(_ project: ProjectRecord) -> Bool {
+        !project.roots.isEmpty && project.roots.allSatisfy(\.available)
+    }
+
+    var availableProjects: [ProjectRecord] {
+        projects.filter(Self.isProjectAvailable)
+    }
+
+    var unavailableProjects: [ProjectRecord] {
+        projects.filter { !Self.isProjectAvailable($0) }
+    }
+
     var selectedProject: ProjectRecord? {
-        guard let id = selectedProjectID else { return projects.first }
-        return projects.first(where: { $0.project_id == id }) ?? projects.first
+        guard let id = selectedProjectID else { return availableProjects.first ?? projects.first }
+        return projects.first(where: { $0.project_id == id }) ?? availableProjects.first ?? projects.first
     }
 
     var hasActiveComputerSessions: Bool {
@@ -836,11 +876,29 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         }
     }
 
+    private static func cleanNote(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+
+    private static func stripAppendedNote(_ rawName: String, note: String?) -> String {
+        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let note, !note.isEmpty else { return trimmed }
+        let suffix = " · \(note)"
+        if trimmed.lowercased().hasSuffix(suffix.lowercased()) {
+            let base = String(trimmed.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !base.isEmpty { return base }
+        }
+        return trimmed
+    }
+
     /// Unified, deduplicated list of connected & authorized AI apps shown in the
     /// Connected Apps tab. Live HTTP/SSE sessions are merged with their matching
-    /// OAuth 2.1 client record so an app never appears twice; idle OAuth apps
-    /// (such as Muse and Gemini Web after daemon restart or between prompts)
-    /// remain visible with standby state and one-click revoke.
+    /// OAuth 2.1 client record so an app never appears twice; multiple distinct
+    /// OAuth accounts of the same app (e.g. 2 Gemini Web or 2 Muse accounts) remain
+    /// separate entries distinguished by Client ID and account note.
     var unifiedConnectedApps: [UnifiedConnectedApp] {
         let liveClients = deduplicatedConnectedClients
         let oauthClients = embeddedHubStatus?.oauth_clients ?? []
@@ -849,6 +907,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             oauthByID[oc.client_id] = oc
         }
         var matchedOAuthIDs = Set<String>()
+        var liveIndexByRowID: [String: Int] = [:]
         var result: [UnifiedConnectedApp] = []
 
         for live in liveClients {
@@ -861,6 +920,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                     !matchedOAuthIDs.contains(oc.client_id)
                         && !oc.name.isEmpty
                         && (oc.name.lowercased() == liveLower
+                            || liveLower.hasPrefix(oc.name.lowercased() + " · ")
                             || liveLower.hasPrefix(oc.name.lowercased() + " (")
                             || liveLower.contains(oc.name.lowercased()))
                 })
@@ -868,16 +928,45 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             if let matchedOAuth {
                 matchedOAuthIDs.insert(matchedOAuth.client_id)
             }
-            let displayName = live.client_name.isEmpty ? (matchedOAuth?.name ?? "MCP Client") : live.client_name
+            let rowID = matchedOAuth.map { "oauth:\($0.client_id)" } ?? "live:\(live.id)"
+            if let existingIdx = liveIndexByRowID[rowID], var existingLive = result[existingIdx].liveClient {
+                existingLive.session_count += max(1, live.session_count)
+                existingLive.request_count += live.request_count
+                if let rhs = live.last_active_at, existingLive.last_active_at.map({ rhs > $0 }) ?? true {
+                    existingLive.last_active_at = rhs
+                }
+                let prev = result[existingIdx]
+                result[existingIdx] = UnifiedConnectedApp(
+                    id: prev.id,
+                    displayName: prev.displayName,
+                    accountNote: prev.accountNote,
+                    appearance: prev.appearance,
+                    state: prev.state,
+                    liveClient: existingLive,
+                    oauthClient: prev.oauthClient,
+                    isOpenAITunnel: prev.isOpenAITunnel
+                )
+                continue
+            }
+            let note = Self.cleanNote(matchedOAuth?.note) ?? Self.cleanNote(preferences.connectedAppNotes[rowID])
+            let rawDisplay: String
+            if let ocName = matchedOAuth?.name.trimmingCharacters(in: .whitespacesAndNewlines), !ocName.isEmpty {
+                rawDisplay = ocName
+            } else if !live.client_name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                rawDisplay = Self.stripAppendedNote(live.client_name, note: note)
+            } else {
+                rawDisplay = "MCP Client"
+            }
             let appearance = RecordsViewModel.resolveCallerDisplay(
                 callerClass: live.scope_channel,
-                clientName: displayName,
+                clientName: rawDisplay,
                 principalID: ""
             )
-            let rowID = matchedOAuth.map { "oauth:\($0.client_id)" } ?? "live:\(live.id)"
+            liveIndexByRowID[rowID] = result.count
             result.append(UnifiedConnectedApp(
                 id: rowID,
-                displayName: displayName,
+                displayName: rawDisplay,
+                accountNote: note,
                 appearance: appearance,
                 state: .live,
                 liveClient: live,
@@ -889,14 +978,17 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         for oc in oauthClients where !matchedOAuthIDs.contains(oc.client_id) {
             let name = oc.name.trimmingCharacters(in: .whitespacesAndNewlines)
             let displayName = name.isEmpty ? "OAuth Client" : name
+            let rowID = "oauth:\(oc.client_id)"
+            let note = Self.cleanNote(oc.note) ?? Self.cleanNote(preferences.connectedAppNotes[rowID])
             let appearance = RecordsViewModel.resolveCallerDisplay(
                 callerClass: "remote_ai",
                 clientName: displayName,
                 principalID: ""
             )
             result.append(UnifiedConnectedApp(
-                id: "oauth:\(oc.client_id)",
+                id: rowID,
                 displayName: displayName,
+                accountNote: note,
                 appearance: appearance,
                 state: oc.authorized ? .authorized : .registered,
                 liveClient: nil,
@@ -907,14 +999,16 @@ final class DesktopWorkspaceViewModel: ObservableObject {
 
         let tunnelState = tunnelStatus?.state ?? overview.tunnelState
         if tunnelState == "running" {
+            let rowID = "channel:openai_tunnel"
             let appearance = RecordsViewModel.resolveCallerDisplay(
                 callerClass: "remote_ai",
                 clientName: "ChatGPT",
                 principalID: "tunnel:openai"
             )
             result.append(UnifiedConnectedApp(
-                id: "channel:openai_tunnel",
+                id: rowID,
                 displayName: "ChatGPT",
+                accountNote: Self.cleanNote(preferences.connectedAppNotes[rowID]),
                 appearance: appearance,
                 state: .live,
                 liveClient: nil,
@@ -937,7 +1031,9 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             let lt = lhs.liveClient?.last_active_at ?? lhs.oauthClient?.created_at ?? ""
             let rt = rhs.liveClient?.last_active_at ?? rhs.oauthClient?.created_at ?? ""
             if lt != rt { return lt > rt }
-            return lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName) == .orderedAscending
+            let nameOrder = lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName)
+            if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
+            return (lhs.accountNote ?? "").localizedCaseInsensitiveCompare(rhs.accountNote ?? "") == .orderedAscending
         }
     }
 
@@ -1681,7 +1777,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                     } else if let current = self.selectedProjectID, list.contains(where: { $0.project_id == current }) {
                         nextSelectedID = current
                     } else {
-                        nextSelectedID = list.first?.project_id
+                        nextSelectedID = list.first(where: Self.isProjectAvailable)?.project_id ?? list.first?.project_id
                     }
                     let selectionChanged = self.selectedProjectID != nextSelectedID
                     if selectionChanged {
@@ -1774,26 +1870,68 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     }
 
     func confirmAndArchiveProject(_ project: ProjectRecord) {
+        let isAvailable = Self.isProjectAvailable(project)
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = L10n.format("projects.archive.title", fallback: "Remove %@ from CodeBridge?", project.name)
-        alert.informativeText = L10n.text("projects.archive.detail", fallback: "Your files on disk will not be deleted. Idle sessions for this project will be archived.")
+        alert.informativeText = isAvailable
+            ? L10n.text("projects.archive.detail", fallback: "Your files on disk will not be deleted. Idle sessions for this project will be archived.")
+            : L10n.text("projects.archive.detail_unavailable", fallback: "This project's folder no longer exists on disk. Removing it cleans up the stale registration and archives its idle sessions.")
         alert.addButton(withTitle: L10n.text("common.cancel", fallback: "Cancel"))
         alert.addButton(withTitle: L10n.text("common.remove", fallback: "Remove"))
         guard alert.runModal() == .alertSecondButtonReturn else { return }
-        let id = project.project_id
+        archiveProject(project.project_id)
+    }
+
+    func archiveProject(_ id: String) {
+        archiveProjects([id])
+    }
+
+    func confirmAndCleanUnavailableProjects() {
+        let stale = unavailableProjects
+        guard !stale.isEmpty else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L10n.format(
+            "projects.clean_unavailable.confirm_title",
+            fallback: "Remove %d Unavailable Project(s)?",
+            stale.count
+        )
+        let previewNames = stale.prefix(4).map(\.name).joined(separator: ", ")
+        let suffix = stale.count > 4 ? " +\(stale.count - 4)" : ""
+        alert.informativeText = L10n.format(
+            "projects.clean_unavailable.confirm_detail",
+            fallback: "Their folders no longer exist on disk (%@). No disk files will be touched; stale registrations and idle sessions will be archived.",
+            previewNames + suffix
+        )
+        alert.addButton(withTitle: L10n.text("common.cancel", fallback: "Cancel"))
+        alert.addButton(withTitle: L10n.text("projects.clean_unavailable.btn", fallback: "Remove All"))
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+        archiveProjects(stale.map(\.project_id))
+    }
+
+    func archiveProjects(_ ids: [String]) {
+        let uniqueIDs = Array(NSOrderedSet(array: ids).compactMap { $0 as? String })
+        guard !uniqueIDs.isEmpty else { return }
         projectsLoading = true
+        projectsError = nil
+        let archive = archiveProjectAction
         worker.async { [weak self] in
-            guard let self else { return }
-            let result = Result { try self.archiveProjectAction(id) }
-            DispatchQueue.main.async {
-                self.projectsLoading = false
-                switch result {
-                case .success:
-                    self.refreshProjects(silent: false)
-                case .failure(let error):
-                    self.projectsError = String(describing: error)
+            var errors: [String] = []
+            for id in uniqueIDs {
+                do {
+                    _ = try archive(id)
+                } catch {
+                    errors.append(String(describing: error))
                 }
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.projectsLoading = false
+                if !errors.isEmpty {
+                    self.projectsError = errors.joined(separator: "\n")
+                }
+                self.refreshProjects(silent: false)
             }
         }
     }
@@ -2230,11 +2368,13 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             return
         }
         let name = oauthClientNameInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let note = oauthClientNoteInput.trimmingCharacters(in: .whitespacesAndNewlines)
         oauthBusy = true
         oauthFeedback = nil
         oauthFeedbackIsError = false
         let params = HubOAuthClientCreateParams(
             name: name.isEmpty ? "Gemini Web" : name,
+            note: note.isEmpty ? nil : note,
             redirectURIs: rawURIs
         )
         let action = createOAuthClientAction
@@ -2248,6 +2388,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                     self.latestOAuthClientID = result.client.client_id
                     self.latestOAuthClientSecret = result.client_secret
                     self.oauthRedirectURIInput = ""
+                    self.oauthClientNoteInput = ""
                     self.oauthFeedback = L10n.text(
                         "desktop.oauth.client_created",
                         fallback: "OAuth Client ID and Secret generated (Secret is shown once below)."
@@ -2258,6 +2399,65 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                     self.oauthFeedbackIsError = true
                 }
             }
+        }
+    }
+
+    func promptAndEditConnectedAppNote(byID appID: String) {
+        guard let app = unifiedConnectedApps.first(where: { $0.id == appID }) else { return }
+        promptAndEditConnectedAppNote(app)
+    }
+
+    func promptAndEditConnectedAppNote(_ app: UnifiedConnectedApp) {
+        guard let edited = Self.promptForText(
+            title: L10n.format("desktop.connected_apps.note.prompt_title", fallback: "Account Note for %@", app.displayName),
+            informativeText: L10n.text(
+                "desktop.connected_apps.note.prompt_detail",
+                fallback: "Add a short label (e.g. Work, Personal, Team) to tell multiple accounts apart in Connected Apps and Session Logs. Leave empty to clear."
+            ),
+            placeholder: L10n.text("desktop.connected_apps.note.placeholder", fallback: "e.g. Work Account / Personal"),
+            initialValue: app.accountNote ?? ""
+        ) else { return }
+        updateConnectedAppNote(app, note: edited)
+    }
+
+    func updateConnectedAppNote(_ app: UnifiedConnectedApp, note: String, name: String? = nil) {
+        let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let oauth = app.oauthClient {
+            guard !oauthBusy else { return }
+            oauthBusy = true
+            oauthFeedback = nil
+            oauthFeedbackIsError = false
+            let params = HubOAuthClientUpdateParams(
+                clientID: oauth.client_id,
+                name: name,
+                note: trimmedNote
+            )
+            let action = updateOAuthClientAction
+            worker.async { [weak self] in
+                let outcome = action(params)
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.oauthBusy = false
+                    if let result = outcome.result {
+                        self.embeddedHubStatus = result.embedded_status
+                        self.preferences.setConnectedAppNote("", for: app.id)
+                        self.oauthFeedback = trimmedNote.isEmpty
+                            ? L10n.text("desktop.connected_apps.note.cleared", fallback: "Account note cleared.")
+                            : L10n.format("desktop.connected_apps.note.saved", fallback: "Account note updated: %@", trimmedNote)
+                        self.oauthFeedbackIsError = false
+                    } else {
+                        self.oauthFeedback = outcome.error ?? L10n.text("desktop.connected_apps.note.save_failed", fallback: "Failed to save account note.")
+                        self.oauthFeedbackIsError = true
+                    }
+                }
+            }
+        } else {
+            preferences.setConnectedAppNote(trimmedNote, for: app.id)
+            syncConnectedAppsToRecords()
+            oauthFeedback = trimmedNote.isEmpty
+                ? L10n.text("desktop.connected_apps.note.cleared", fallback: "Account note cleared.")
+                : L10n.format("desktop.connected_apps.note.saved", fallback: "Account note updated: %@", trimmedNote)
+            oauthFeedbackIsError = false
         }
     }
 
@@ -3128,10 +3328,21 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         return target.path
     }
 
-    private static func promptForText(title: String, initialValue: String) -> String? {
+    private static func promptForText(
+        title: String,
+        informativeText: String? = nil,
+        placeholder: String? = nil,
+        initialValue: String
+    ) -> String? {
         let alert = NSAlert()
         alert.messageText = title
+        if let informativeText, !informativeText.isEmpty {
+            alert.informativeText = informativeText
+        }
         let field = NSTextField(string: initialValue)
+        if let placeholder, !placeholder.isEmpty {
+            field.placeholderString = placeholder
+        }
         field.frame = NSRect(x: 0, y: 0, width: 340, height: 24)
         alert.accessoryView = field
         alert.addButton(withTitle: L10n.text("common.save", fallback: "Save"))

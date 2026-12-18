@@ -730,7 +730,7 @@
 "desktop.hub.embedded.token_rotated" = "已生成新的 Bearer 令牌（仅本次展示，旧令牌已自动吊销）。";
 "desktop.hub.embedded.token_failed" = "轮换 Bearer 令牌失败。";
 "desktop.hub.embedded.connected_apps" = "已连接应用";
-"desktop.hub.embedded.connected_subtitle" = "统一展示已接入或已配对的 AI 应用（实时 HTTP/SSE 会话、Muse / Gemini Web 等 OAuth 2.1 授权应用与 OpenAI 隧道），重复会话自动合并去重。";
+"desktop.hub.embedded.connected_subtitle" = "统一展示已接入或已配对的 AI 应用（实时 HTTP/SSE 会话、Muse / Gemini Web 等 OAuth 2.1 授权应用与 OpenAI 隧道），支持连接多个账号并添加账号备注加以区分。";
 "desktop.hub.embedded.connected_none" = "暂无已连接应用";
 "desktop.hub.embedded.connected_count" = "%d 个在线";
 "desktop.hub.embedded.paired_count" = "%d 个已配对";
@@ -1015,3 +1015,47 @@
 "desktop.export.success_folder" = "已导出「%@/」文件夹（%d 个 Markdown 文件，%d KB），可直接拖入 Gemini Web「自定义 → Skill → 上传技能」。";
 "desktop.export.failed" = "导出包失败。";
 "desktop.export.error.mcp_url_required" = "生成完整 V2 插件 ZIP 前，请先填写 https://.../mcp 公网地址或开启 Cloudflare 隧道。";
+
+/* 不可用项目清理、已连接应用账号备注与多账号、会话日志左侧应用切换与 Agent 历史删除 */
+"projects.archive.detail_unavailable" = "该项目的本地目录已不存在。移除后将清理这条失效记录并归档其空闲会话，不会触碰磁盘文件。";
+"projects.clean_unavailable.confirm_title" = "清理全部 %d 个路径不可用的项目？";
+"projects.clean_unavailable.confirm_detail" = "这些项目的本地文件夹已不存在（%@）。移除后不会删除任何磁盘文件，仅清理失效的项目注册与空闲会话。";
+"projects.clean_unavailable.btn" = "全部移除";
+"desktop.projects.unavailable_section" = "路径不可用（%d）";
+"desktop.projects.clean_unavailable" = "清理全部";
+"desktop.projects.clean_unavailable_help" = "一键移除所有本地目录已不存在的失效项目";
+"desktop.projects.path_unavailable" = "路径不可用";
+"desktop.projects.unavailable_banner_title" = "本地目录已不存在，建议删除";
+"desktop.projects.unavailable_banner_hint" = "该路径大概率为历史快照或临时目录，已从磁盘移除。移除此项目记录不会影响磁盘文件，可保持项目列表整洁。";
+"desktop.projects.remove_stale" = "移除此项目";
+"desktop.projects.missing_tag" = "目录不存在";
+"desktop.projects.unavailable_delete_hint" = "目录不存在 · 建议删除";
+
+"desktop.oauth.note_placeholder" = "账号备注（选填，如：工作号）";
+"desktop.connected_apps.add_account" = "添加账号";
+"desktop.connected_apps.add_account_help" = "为同一应用连接多个账号（例如多个 Gemini Web 或 Muse 账号）";
+"desktop.connected_apps.add_account_title" = "连接新账号（支持同一应用多账号）";
+"desktop.connected_apps.add_account_desc" = "静态 OAuth 应用（如 Gemini Web）可为每个账号单独生成一组客户端 ID/密钥并填写账号备注；支持 DCR 的应用（如 Muse）用另一账号直接添加 MCP URL 即可自动注册，随后点击「添加备注」区分账号。";
+"desktop.connected_apps.note.add_btn" = "添加备注";
+"desktop.connected_apps.note.edit_btn" = "备注";
+"desktop.connected_apps.note.edit_help" = "编辑账号备注…";
+"desktop.connected_apps.note.prompt_title" = "设置「%@」的账号备注";
+"desktop.connected_apps.note.prompt_detail" = "填写简短备注（例如：工作号、个人号、团队号），以便在「已连接应用」和「会话日志」中区分同一应用的多个账号；留空保存则清除备注。";
+"desktop.connected_apps.note.placeholder" = "例如：工作号 / 个人号";
+"desktop.connected_apps.note.saved" = "已更新账号备注：%@";
+"desktop.connected_apps.note.cleared" = "已清除账号备注。";
+"desktop.connected_apps.note.save_failed" = "保存账号备注失败。";
+
+"records.sidebar.connected_apps" = "已连接应用";
+"records.sidebar.all_apps" = "全部应用";
+"records.sidebar.other_sources" = "其他调用来源";
+"records.sidebar.time_sessions" = "按时间会话";
+"records.runs.delete_active_blocked" = "排队中或运行中的任务无法删除，请等待其结束。";
+"records.runs.delete_confirm_title" = "删除这条 Agent 历史任务？";
+"records.runs.delete_confirm_message" = "将永久删除历史任务「%@」（%@）及其关联事件与产物，删除后无法恢复。";
+"records.runs.clear_all_title" = "清空已结束的 Agent 历史任务？";
+"records.runs.clear_all_message" = "将永久删除全部 %d 条已结束的历史任务及其事件与产物，正在运行或排队中的任务会自动保留。";
+"records.runs.clear_all_help" = "清空所有已结束的历史任务";
+"records.runs.delete_btn" = "删除";
+"records.runs.delete_btn_help" = "删除这条历史任务";
+"records.runs.delete_menu" = "删除历史任务…";

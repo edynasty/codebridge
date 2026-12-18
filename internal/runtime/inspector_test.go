@@ -348,3 +348,74 @@ func TestInspectorRawRedactsDecodedEscapesFromRealStore(t *testing.T) {
 		t.Fatal("unchanged raw formatting was not preserved")
 	}
 }
+
+func TestDeleteRunsCleansRelatedRowsAndProtectsActiveRuns(t *testing.T) {
+	s := openTemp(t)
+	seedGraph(t, s)
+	ctx := context.Background()
+
+	mustWrite(t, s, func(tx *Tx) error {
+		runs := []Run{
+			{ID: "run_done_a", SessionID: "ses_t", ProjectID: "prj_t", Kind: RunAgent, Provider: "codex", Status: RunCompleted, CreatedAt: testNow},
+			{ID: "run_fail_b", SessionID: "ses_t", ProjectID: "prj_t", Kind: RunAgent, Provider: "codex", Status: RunFailed, CreatedAt: testNow.Add(time.Second)},
+			{ID: "run_live_c", SessionID: "ses_t", ProjectID: "prj_t", Kind: RunAgent, Provider: "codex", Status: RunRunning, CreatedAt: testNow.Add(2 * time.Second)},
+		}
+		for _, r := range runs {
+			if err := tx.PutRun(r); err != nil {
+				return err
+			}
+			if _, err := tx.AppendEvent(Event{Stream: StreamRun(r.ID), Source: SourceRuntime, Kind: "run.note", At: testNow, Payload: `{}`}); err != nil {
+				return err
+			}
+			if _, err := tx.tx.Exec(`INSERT INTO run_raw_records(run_id,at_ms,data) VALUES(?,?,?)`, r.ID, ms(testNow), []byte(`{"status":"ok"}`)); err != nil {
+				return err
+			}
+			if err := tx.PutArtifact(Artifact{ID: "art_" + r.ID, ProducerKind: ProducedByRun, ProducerID: r.ID, Kind: ArtifactReport, Reference: "mem://" + r.ID, CreatedAt: testNow}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+
+	// Fail closed on empty request.
+	if _, err := s.DeleteRuns(ctx, RunsDeleteArgs{}); !errors.Is(err, ErrInspectorCursor) {
+		t.Fatalf("empty DeleteRuns err = %v, want ErrInspectorCursor", err)
+	}
+
+	// Refuses deleting an explicitly targeted running run.
+	if _, err := s.DeleteRuns(ctx, RunsDeleteArgs{RunIDs: []string{"run_live_c"}}); !errors.Is(err, ErrRunConflict) {
+		t.Fatalf("active run DeleteRuns err = %v, want ErrRunConflict", err)
+	}
+
+	// Single terminal run delete removes run + events + artifacts + raw records.
+	delOne, err := s.DeleteRuns(ctx, RunsDeleteArgs{RunIDs: []string{"run_done_a"}})
+	if err != nil {
+		t.Fatalf("DeleteRuns single: %v", err)
+	}
+	if delOne.DeletedCount != 1 || delOne.SkippedActiveCount != 0 || delOne.RemainingCount != 2 {
+		t.Fatalf("unexpected single delete result: %+v", delOne)
+	}
+	var evCount, artCount, rawCount int
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM events WHERE stream = ?`, StreamRun("run_done_a")).Scan(&evCount)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM artifacts WHERE producer_kind = 'run' AND producer_id = ?`, "run_done_a").Scan(&artCount)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM run_raw_records WHERE run_id = ?`, "run_done_a").Scan(&rawCount)
+	if evCount != 0 || artCount != 0 || rawCount != 0 {
+		t.Fatalf("deleted run left orphan rows: events=%d artifacts=%d raw=%d", evCount, artCount, rawCount)
+	}
+
+	// DeleteAll removes remaining terminal runs while preserving active runs.
+	delAll, err := s.DeleteRuns(ctx, RunsDeleteArgs{DeleteAll: true})
+	if err != nil {
+		t.Fatalf("DeleteRuns all: %v", err)
+	}
+	if delAll.DeletedCount != 1 || delAll.SkippedActiveCount != 1 || delAll.RemainingCount != 1 {
+		t.Fatalf("unexpected delete_all result: %+v", delAll)
+	}
+	list, err := s.InspectorRuns(ctx, RunsListArgs{}, nil)
+	if err != nil {
+		t.Fatalf("InspectorRuns after delete_all: %v", err)
+	}
+	if len(list.Runs) != 1 || list.Runs[0].RunID != "run_live_c" {
+		t.Fatalf("expected only active run_live_c to remain, got %+v", list.Runs)
+	}
+}

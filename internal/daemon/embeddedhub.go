@@ -946,7 +946,7 @@ func (d *Daemon) ConfigureEmbeddedHubRequest(ctx context.Context, req EmbeddedHu
 
 // CreateEmbeddedOAuthClient creates a static confidential OAuth 2.1 client
 // (client_id + one-time client_secret) on the running Embedded AS.
-func (d *Daemon) CreateEmbeddedOAuthClient(name string, redirectURIs []string) (authserver.PublicClientRecord, string, error) {
+func (d *Daemon) CreateEmbeddedOAuthClient(name, note string, redirectURIs []string) (authserver.PublicClientRecord, string, error) {
 	if d.embeddedHub == nil {
 		return authserver.PublicClientRecord{}, "", errors.New("embedded hub not initialized")
 	}
@@ -956,7 +956,22 @@ func (d *Daemon) CreateEmbeddedOAuthClient(name string, redirectURIs []string) (
 	if as == nil {
 		return authserver.PublicClientRecord{}, "", errors.New("embedded OAuth 2.1 server is not enabled; enable OAuth 2.1 first")
 	}
-	return as.CreateStaticClient(name, redirectURIs)
+	return as.CreateStaticClientWithNote(name, note, redirectURIs)
+}
+
+// UpdateEmbeddedOAuthClient updates the display name and/or account note of a
+// registered static or DCR OAuth 2.1 client on the running Embedded AS.
+func (d *Daemon) UpdateEmbeddedOAuthClient(clientID string, name *string, note *string) (authserver.PublicClientRecord, error) {
+	if d.embeddedHub == nil {
+		return authserver.PublicClientRecord{}, errors.New("embedded hub not initialized")
+	}
+	d.embeddedHub.mu.Lock()
+	as := d.embeddedHub.embeddedAS
+	d.embeddedHub.mu.Unlock()
+	if as == nil {
+		return authserver.PublicClientRecord{}, errors.New("embedded OAuth 2.1 server is not enabled")
+	}
+	return as.UpdateClient(clientID, name, note)
 }
 
 // DeleteEmbeddedOAuthClient revokes and removes a static or DCR OAuth 2.1 client.

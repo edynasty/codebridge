@@ -96,9 +96,11 @@
       "properties": {
         "client_id": { "type": "string" },
         "name": { "type": "string" },
+        "note": { "type": "string" },
         "kind": { "type": "string", "enum": ["static", "dcr"] },
         "redirect_uris": { "type": "array", "items": { "type": "string" } },
         "has_secret": { "type": "boolean" },
+        "authorized": { "type": "boolean" },
         "created_at": { "type": "string" }
       }
     },
@@ -108,6 +110,7 @@
       "required": ["redirect_uris"],
       "properties": {
         "name": { "type": "string" },
+        "note": { "type": "string" },
         "redirect_uris": { "type": "array", "items": { "type": "string" }, "minItems": 1 }
       }
     },
@@ -118,6 +121,25 @@
       "properties": {
         "client": { "$ref": "#/$defs/oauthPublicClient" },
         "client_secret": { "type": "string" },
+        "embedded_status": { "$ref": "#/$defs/embeddedStatusResult" }
+      }
+    },
+    "oauthClientUpdateParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["client_id"],
+      "properties": {
+        "client_id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string" },
+        "note": { "type": "string" }
+      }
+    },
+    "oauthClientUpdateResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["client", "embedded_status"],
+      "properties": {
+        "client": { "$ref": "#/$defs/oauthPublicClient" },
         "embedded_status": { "$ref": "#/$defs/embeddedStatusResult" }
       }
     },

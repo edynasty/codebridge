@@ -380,3 +380,84 @@ func TestDCRConfidentialClientFlow(t *testing.T) {
 		t.Fatalf("ClientDisplayName(unknown) = %q, want empty", got)
 	}
 }
+
+func TestClientAccountNotesAndMultipleAccounts(t *testing.T) {
+	dir := t.TempDir()
+	hash, err := bcrypt.GenerateFromPassword([]byte("test-pass"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatalf("GenerateFromPassword: %v", err)
+	}
+	cfg := Config{
+		Issuer:    "https://cb.example.com",
+		Users:     map[string]string{"admin": string(hash)},
+		KeyPath:   filepath.Join(dir, "key.pem"),
+		StorePath: filepath.Join(dir, "store.json"),
+	}
+	s, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	work, _, err := s.CreateStaticClientWithNote("Gemini Web", "Work Account", []string{"https://gemini.google.com/u/0/oauth/callback"})
+	if err != nil {
+		t.Fatalf("CreateStaticClientWithNote work: %v", err)
+	}
+	personal, _, err := s.CreateStaticClientWithNote("Gemini Web", "Personal", []string{"https://gemini.google.com/u/1/oauth/callback"})
+	if err != nil {
+		t.Fatalf("CreateStaticClientWithNote personal: %v", err)
+	}
+	if work.ClientID == personal.ClientID {
+		t.Fatalf("expected distinct client_ids for multiple accounts")
+	}
+	if got := s.ClientDisplayName(work.ClientID); got != "Gemini Web · Work Account" {
+		t.Fatalf("ClientDisplayName(work) = %q", got)
+	}
+	if got := s.ClientDisplayName(personal.ClientID); got != "Gemini Web · Personal" {
+		t.Fatalf("ClientDisplayName(personal) = %q", got)
+	}
+
+	// Register a DCR client (e.g. Muse) and attach an account note afterwards.
+	regRec := httptest.NewRecorder()
+	s.Register().ServeHTTP(regRec, httptest.NewRequest(http.MethodPost, "/register", strings.NewReader(`{
+		"client_name": "Muse",
+		"redirect_uris": ["https://agent.meta.ai/api/hatch/oauth/callback"]
+	}`)))
+	if regRec.Code != http.StatusCreated {
+		t.Fatalf("DCR register status = %d: %s", regRec.Code, regRec.Body.String())
+	}
+	var reg struct {
+		ClientID string `json:"client_id"`
+	}
+	_ = json.Unmarshal(regRec.Body.Bytes(), &reg)
+
+	museNote := "主账号"
+	updated, err := s.UpdateClient(reg.ClientID, nil, &museNote)
+	if err != nil {
+		t.Fatalf("UpdateClient DCR note: %v", err)
+	}
+	if updated.Note != "主账号" || s.ClientDisplayName(reg.ClientID) != "Muse · 主账号" {
+		t.Fatalf("unexpected updated DCR client: %+v display=%q", updated, s.ClientDisplayName(reg.ClientID))
+	}
+
+	// Reload from persisted store and verify notes survive restart.
+	s2, err := New(cfg)
+	if err != nil {
+		t.Fatalf("reload New: %v", err)
+	}
+	if got := s2.ClientDisplayName(reg.ClientID); got != "Muse · 主账号" {
+		t.Fatalf("reloaded ClientDisplayName(DCR) = %q, want Muse · 主账号", got)
+	}
+	if got := s2.ClientDisplayName(work.ClientID); got != "Gemini Web · Work Account" {
+		t.Fatalf("reloaded ClientDisplayName(work) = %q", got)
+	}
+
+	// Clearing a note restores the base display name.
+	empty := ""
+	cleared, err := s2.UpdateClient(reg.ClientID, nil, &empty)
+	if err != nil {
+		t.Fatalf("clear note: %v", err)
+	}
+	if cleared.Note != "" || s2.ClientDisplayName(reg.ClientID) != "Muse" {
+		t.Fatalf("expected cleared note, got %+v display=%q", cleared, s2.ClientDisplayName(reg.ClientID))
+	}
+}

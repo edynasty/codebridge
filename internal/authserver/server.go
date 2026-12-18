@@ -64,6 +64,7 @@ type Config struct {
 type PublicClientRecord struct {
 	ClientID     string    `json:"client_id"`
 	Name         string    `json:"name"`
+	Note         string    `json:"note,omitempty"`
 	Kind         string    `json:"kind"` // "static" or "dcr"
 	RedirectURIs []string  `json:"redirect_uris"`
 	HasSecret    bool      `json:"has_secret"`
@@ -113,6 +114,7 @@ type refreshGrant struct {
 type dcrClient struct {
 	ID           string
 	Name         string `json:"Name,omitempty"`
+	Note         string `json:"Note,omitempty"`
 	SecretHash   string `json:"SecretHash,omitempty"`
 	AuthMethod   string `json:"AuthMethod,omitempty"`
 	RedirectURIs []string
@@ -122,6 +124,7 @@ type dcrClient struct {
 type staticClient struct {
 	ID           string    `json:"id"`
 	Name         string    `json:"name"`
+	Note         string    `json:"note,omitempty"`
 	SecretHash   string    `json:"secret_hash"`
 	RedirectURIs []string  `json:"redirect_uris"`
 	CreatedAt    time.Time `json:"created_at"`
@@ -254,23 +257,29 @@ func (s *Server) UpdateUsers(users map[string]string) error {
 // as Google Gemini Web that accept a manual Client ID, Client Secret, and
 // Redirect URI. Only the SHA-256 hash of client_secret is persisted on disk.
 func (s *Server) CreateStaticClient(name string, redirectURIs []string) (PublicClientRecord, string, error) {
+	return s.CreateStaticClientWithNote(name, "", redirectURIs)
+}
+
+// CreateStaticClientWithNote creates a static confidential OAuth 2.1 client
+// with an optional operator account note to distinguish multiple accounts of
+// the same AI app (for example, work vs personal Gemini Web accounts).
+func (s *Server) CreateStaticClientWithNote(name, note string, redirectURIs []string) (PublicClientRecord, string, error) {
 	cleanURIs, err := validateRedirectURIs(redirectURIs)
 	if err != nil {
 		return PublicClientRecord{}, "", err
 	}
-	name = strings.TrimSpace(name)
+	name = sanitizeClientLabel(name, 80)
 	if name == "" {
 		name = "OAuth Client"
 	}
-	if len(name) > 80 {
-		name = name[:80]
-	}
+	note = sanitizeClientLabel(note, 80)
 	clientID := "cb-client-" + randomToken(12)
 	clientSecret := "cbs_" + randomToken(24)
 	now := s.now().UTC()
 	rec := staticClient{
 		ID:           clientID,
 		Name:         name,
+		Note:         note,
 		SecretHash:   hashClientSecret(clientSecret),
 		RedirectURIs: cleanURIs,
 		CreatedAt:    now,
@@ -282,11 +291,85 @@ func (s *Server) CreateStaticClient(name string, redirectURIs []string) (PublicC
 	return PublicClientRecord{
 		ClientID:     rec.ID,
 		Name:         rec.Name,
+		Note:         rec.Note,
 		Kind:         "static",
 		RedirectURIs: append([]string(nil), rec.RedirectURIs...),
 		HasSecret:    true,
 		CreatedAt:    rec.CreatedAt,
 	}, clientSecret, nil
+}
+
+// UpdateClient updates the operator-visible display name and/or account note
+// for an existing static or DCR OAuth 2.1 client. Passing a non-nil empty note
+// clears the note; passing nil leaves that field unchanged.
+func (s *Server) UpdateClient(clientID string, name *string, note *string) (PublicClientRecord, error) {
+	clientID = strings.TrimSpace(clientID)
+	if clientID == "" {
+		return PublicClientRecord{}, errors.New("client_id is required")
+	}
+	now := s.now().UTC()
+	s.mu.Lock()
+	authorized := false
+	for _, grant := range s.refresh {
+		if grant.ClientID == clientID && grant.ExpiresAt.After(now) {
+			authorized = true
+			break
+		}
+	}
+	if sc, ok := s.staticClients[clientID]; ok {
+		if name != nil {
+			if clean := sanitizeClientLabel(*name, 80); clean != "" {
+				sc.Name = clean
+			}
+		}
+		if note != nil {
+			sc.Note = sanitizeClientLabel(*note, 80)
+		}
+		s.staticClients[clientID] = sc
+		out := PublicClientRecord{
+			ClientID:     sc.ID,
+			Name:         sc.Name,
+			Note:         sc.Note,
+			Kind:         "static",
+			RedirectURIs: append([]string(nil), sc.RedirectURIs...),
+			HasSecret:    sc.SecretHash != "",
+			Authorized:   authorized,
+			CreatedAt:    sc.CreatedAt,
+		}
+		s.mu.Unlock()
+		s.persist()
+		return out, nil
+	}
+	if dc, ok := s.dcrClients[clientID]; ok {
+		if name != nil {
+			if clean := sanitizeClientLabel(*name, 80); clean != "" {
+				dc.Name = clean
+			}
+		}
+		if note != nil {
+			dc.Note = sanitizeClientLabel(*note, 80)
+		}
+		s.dcrClients[clientID] = dc
+		displayName := strings.TrimSpace(dc.Name)
+		if displayName == "" {
+			displayName = "DCR Client"
+		}
+		out := PublicClientRecord{
+			ClientID:     dc.ID,
+			Name:         displayName,
+			Note:         dc.Note,
+			Kind:         "dcr",
+			RedirectURIs: append([]string(nil), dc.RedirectURIs...),
+			HasSecret:    dc.SecretHash != "",
+			Authorized:   authorized,
+			CreatedAt:    dc.CreatedAt,
+		}
+		s.mu.Unlock()
+		s.persist()
+		return out, nil
+	}
+	s.mu.Unlock()
+	return PublicClientRecord{}, errors.New("oauth client not found")
 }
 
 // ListClients returns secret-free metadata for all static and DCR OAuth clients
@@ -305,6 +388,7 @@ func (s *Server) ListClients() []PublicClientRecord {
 		out = append(out, PublicClientRecord{
 			ClientID:     sc.ID,
 			Name:         sc.Name,
+			Note:         sc.Note,
 			Kind:         "static",
 			RedirectURIs: append([]string(nil), sc.RedirectURIs...),
 			HasSecret:    sc.SecretHash != "",
@@ -320,6 +404,7 @@ func (s *Server) ListClients() []PublicClientRecord {
 		out = append(out, PublicClientRecord{
 			ClientID:     dc.ID,
 			Name:         name,
+			Note:         dc.Note,
 			Kind:         "dcr",
 			RedirectURIs: append([]string(nil), dc.RedirectURIs...),
 			HasSecret:    dc.SecretHash != "",
@@ -339,7 +424,8 @@ func (s *Server) ListClients() []PublicClientRecord {
 
 // ClientDisplayName returns the human-readable client name registered for
 // clientID (checking static confidential clients, RFC 7591 DCR clients, and
-// builtin CIMD metadata). Returns "" if clientID is unknown or unnamed.
+// builtin CIMD metadata), appending the operator account note when present.
+// Returns "" if clientID is unknown or unnamed.
 func (s *Server) ClientDisplayName(clientID string) string {
 	clientID = strings.TrimSpace(clientID)
 	if clientID == "" {
@@ -347,12 +433,12 @@ func (s *Server) ClientDisplayName(clientID string) string {
 	}
 	s.mu.Lock()
 	if sc, ok := s.staticClients[clientID]; ok {
-		name := strings.TrimSpace(sc.Name)
+		name := formatClientDisplayName(sc.Name, sc.Note)
 		s.mu.Unlock()
 		return name
 	}
 	if dc, ok := s.dcrClients[clientID]; ok {
-		name := strings.TrimSpace(dc.Name)
+		name := formatClientDisplayName(dc.Name, dc.Note)
 		s.mu.Unlock()
 		return name
 	}
@@ -361,6 +447,38 @@ func (s *Server) ClientDisplayName(clientID string) string {
 		return strings.TrimSpace(doc.ClientName)
 	}
 	return ""
+}
+
+func sanitizeClientLabel(raw string, maxRunes int) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(raw) {
+		if r < 0x20 || r == 0x7f {
+			b.WriteByte(' ')
+			continue
+		}
+		b.WriteRune(r)
+	}
+	clean := strings.Join(strings.Fields(b.String()), " ")
+	runes := []rune(clean)
+	if len(runes) > maxRunes {
+		clean = strings.TrimSpace(string(runes[:maxRunes]))
+	}
+	return clean
+}
+
+func formatClientDisplayName(name, note string) string {
+	name = sanitizeClientLabel(name, 80)
+	note = sanitizeClientLabel(note, 80)
+	if name == "" {
+		return note
+	}
+	if note == "" {
+		return name
+	}
+	if strings.Contains(strings.ToLower(name), strings.ToLower(note)) {
+		return name
+	}
+	return name + " · " + note
 }
 
 // DeleteClient deletes a static or DCR OAuth client and revokes any pending

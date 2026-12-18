@@ -255,6 +255,12 @@ enum DaemonClient {
         var ok: Bool { error == nil }
     }
 
+    struct HubOAuthClientUpdateOutcome {
+        var result: HubOAuthClientUpdateResult?
+        var error: String?
+        var ok: Bool { error == nil }
+    }
+
     struct HubOAuthClientDeleteOutcome {
         var result: HubOAuthClientDeleteResult?
         var error: String?
@@ -369,6 +375,17 @@ enum DaemonClient {
             return HubOAuthClientCreateOutcome(result: try client.hubOAuthClientCreate(params), error: nil)
         } catch {
             return HubOAuthClientCreateOutcome(result: nil, error: describe(error))
+        }
+    }
+
+    static func hubOAuthClientUpdate(_ params: HubOAuthClientUpdateParams) -> HubOAuthClientUpdateOutcome {
+        let client = hubClient()
+        defer { client.close() }
+        do {
+            _ = try client.connect()
+            return HubOAuthClientUpdateOutcome(result: try client.hubOAuthClientUpdate(params), error: nil)
+        } catch {
+            return HubOAuthClientUpdateOutcome(result: nil, error: describe(error))
         }
     }
 

@@ -357,6 +357,18 @@
       "note": "Creates a static confidential OAuth 2.1 client (client_id + one-time client_secret) bound to redirect_uris for connectors such as Google Gemini Web. Only the SHA-256 hash of client_secret is persisted."
     },
     {
+      "name": "hub.oauth_client_update",
+      "direction": "app_to_daemon",
+      "roles": [
+        "app"
+      ],
+      "request": "hub.json#/$defs/oauthClientUpdateParams",
+      "result": "hub.json#/$defs/oauthClientUpdateResult",
+      "phase0": "unsupported",
+      "phase1": "implemented",
+      "note": "Updates the display name and/or account note on a static or DCR OAuth 2.1 client so operators can label and distinguish multiple connected accounts."
+    },
+    {
       "name": "hub.oauth_client_delete",
       "direction": "app_to_daemon",
       "roles": [

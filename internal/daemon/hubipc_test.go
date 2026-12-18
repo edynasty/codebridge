@@ -44,6 +44,7 @@ func TestHubMethodTableContract(t *testing.T) {
 		hostipc.MethodHubCloudflareStatus,
 		hostipc.MethodHubCloudflareConfigure,
 		hostipc.MethodHubOAuthClientCreate,
+		hostipc.MethodHubOAuthClientUpdate,
 		hostipc.MethodHubOAuthClientDelete,
 		hostipc.MethodHubReconnect,
 		hostipc.MethodHubExportPackage,
@@ -347,19 +348,33 @@ func TestEmbeddedHubCloudflareDynamicHostAndOAuth21Flow(t *testing.T) {
 		}
 	}
 
-	// 3. Create a static confidential OAuth client via Host IPC (matching Gemini Web UI).
+	// 3. Create a static confidential OAuth client with an account note via Host IPC.
 	var created hubOAuthClientCreateResult
 	if herr := app.Call(ctx, hostipc.MethodHubOAuthClientCreate, hubOAuthClientCreateParams{
 		Name:         "Gemini Web",
+		Note:         "Work Account",
 		RedirectURIs: []string{"https://gemini.google.com/u/0/oauth/callback"},
 	}, &created); herr != nil {
 		t.Fatalf("hub.oauth_client_create: %v", herr)
 	}
-	if !strings.HasPrefix(created.Client.ClientID, "cb-client-") || !strings.HasPrefix(created.ClientSecret, "cbs_") {
+	if !strings.HasPrefix(created.Client.ClientID, "cb-client-") || !strings.HasPrefix(created.ClientSecret, "cbs_") || created.Client.Note != "Work Account" {
 		t.Fatalf("unexpected created client: %+v", created)
 	}
 	if created.EmbeddedStatus.OAuthIssuer != "https://mock-gemini.trycloudflare.com" || len(created.EmbeddedStatus.OAuthClients) != 1 {
 		t.Fatalf("unexpected embedded status after client create: %+v", created.EmbeddedStatus)
+	}
+
+	// Update account note via signed app Host IPC.
+	newNote := "Personal Account"
+	var updated hubOAuthClientUpdateResult
+	if herr := app.Call(ctx, hostipc.MethodHubOAuthClientUpdate, hubOAuthClientUpdateParams{
+		ClientID: created.Client.ClientID,
+		Note:     &newNote,
+	}, &updated); herr != nil {
+		t.Fatalf("hub.oauth_client_update: %v", herr)
+	}
+	if updated.Client.Note != "Personal Account" || len(updated.EmbeddedStatus.OAuthClients) != 1 || updated.EmbeddedStatus.OAuthClients[0].Note != "Personal Account" {
+		t.Fatalf("unexpected updated client: %+v", updated)
 	}
 
 	// 4. Complete /authorize + /token with Basic Auth and verify /mcp accepts the minted JWT!

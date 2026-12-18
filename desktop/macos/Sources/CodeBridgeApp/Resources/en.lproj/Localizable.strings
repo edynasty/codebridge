@@ -730,7 +730,7 @@
 "desktop.hub.embedded.token_rotated" = "Generated a new Bearer token (shown once below; previous token for this channel was revoked).";
 "desktop.hub.embedded.token_failed" = "Failed to rotate Bearer token.";
 "desktop.hub.embedded.connected_apps" = "Connected Apps";
-"desktop.hub.embedded.connected_subtitle" = "All AI apps connected or paired with this Mac (live HTTP/SSE sessions, authorized OAuth 2.1 apps like Muse & Gemini Web, and active OpenAI Tunnel). Duplicate sessions are merged automatically.";
+"desktop.hub.embedded.connected_subtitle" = "All AI apps connected or paired with this Mac (live HTTP/SSE sessions, authorized OAuth 2.1 apps like Muse & Gemini Web, and active OpenAI Tunnel). Add account notes to distinguish multiple accounts.";
 "desktop.hub.embedded.connected_none" = "No connected apps";
 "desktop.hub.embedded.connected_count" = "%d live";
 "desktop.hub.embedded.paired_count" = "%d paired";
@@ -1015,3 +1015,47 @@
 "desktop.export.success_folder" = "Exported \"%@/\" folder (%d Markdown files, %d KB). Drag it directly into Gemini Web → Customize → Skills → Upload Skill.";
 "desktop.export.failed" = "Failed to export package.";
 "desktop.export.error.mcp_url_required" = "Enter an https://.../mcp endpoint URL (or start Cloudflare Tunnel) before generating a full ChatGPT/Codex plugin ZIP.";
+
+/* Unavailable project cleanup, Connected Apps account notes & multi-account, Session Logs sidebar & Agent Run deletion */
+"projects.archive.detail_unavailable" = "This project's folder no longer exists on disk. Removing it cleans up the stale registration and archives its idle sessions.";
+"projects.clean_unavailable.confirm_title" = "Remove %d Unavailable Project(s)?";
+"projects.clean_unavailable.confirm_detail" = "Their folders no longer exist on disk (%@). No disk files will be touched; stale registrations and idle sessions will be archived.";
+"projects.clean_unavailable.btn" = "Remove All";
+"desktop.projects.unavailable_section" = "Path Unavailable (%d)";
+"desktop.projects.clean_unavailable" = "Clean All";
+"desktop.projects.clean_unavailable_help" = "Remove all projects whose folders no longer exist";
+"desktop.projects.path_unavailable" = "Path Unavailable";
+"desktop.projects.unavailable_banner_title" = "Folder no longer exists on disk";
+"desktop.projects.unavailable_banner_hint" = "This path appears to be a deleted snapshot or temporary directory. Removing the registration keeps your project list clean without deleting any files.";
+"desktop.projects.remove_stale" = "Remove Project";
+"desktop.projects.missing_tag" = "Missing";
+"desktop.projects.unavailable_delete_hint" = "Folder missing · Recommend removing";
+
+"desktop.oauth.note_placeholder" = "Account note (optional, e.g. Work)";
+"desktop.connected_apps.add_account" = "Add Account";
+"desktop.connected_apps.add_account_help" = "Connect another account (e.g. a second Gemini Web or Muse account)";
+"desktop.connected_apps.add_account_title" = "Connect Another Account (Multi-Account OAuth)";
+"desktop.connected_apps.add_account_desc" = "Generate a separate Client ID & Secret with an account note for static OAuth apps (e.g. multiple Gemini Web accounts). DCR apps like Muse register a new client automatically when connected from another account — then click Note to label it.";
+"desktop.connected_apps.note.add_btn" = "Add Note";
+"desktop.connected_apps.note.edit_btn" = "Note";
+"desktop.connected_apps.note.edit_help" = "Edit Account Note…";
+"desktop.connected_apps.note.prompt_title" = "Account Note for %@";
+"desktop.connected_apps.note.prompt_detail" = "Add a short label (e.g. Work, Personal, Team) to tell multiple accounts apart in Connected Apps and Session Logs. Leave empty to clear.";
+"desktop.connected_apps.note.placeholder" = "e.g. Work Account / Personal";
+"desktop.connected_apps.note.saved" = "Account note updated: %@";
+"desktop.connected_apps.note.cleared" = "Account note cleared.";
+"desktop.connected_apps.note.save_failed" = "Failed to save account note.";
+
+"records.sidebar.connected_apps" = "Connected Apps";
+"records.sidebar.all_apps" = "All Apps";
+"records.sidebar.other_sources" = "Other Sources";
+"records.sidebar.time_sessions" = "Sessions by Time";
+"records.runs.delete_active_blocked" = "Active runs cannot be deleted while queued or running.";
+"records.runs.delete_confirm_title" = "Delete Agent Run?";
+"records.runs.delete_confirm_message" = "Permanently delete run \"%@\" (%@) along with its events and artifacts? This cannot be undone.";
+"records.runs.clear_all_title" = "Clear Finished Agent Runs?";
+"records.runs.clear_all_message" = "Permanently delete all %d finished agent run(s) and their events/artifacts? Active queued or running jobs will be kept.";
+"records.runs.clear_all_help" = "Clear all finished agent runs";
+"records.runs.delete_btn" = "Delete";
+"records.runs.delete_btn_help" = "Delete this run";
+"records.runs.delete_menu" = "Delete Run…";

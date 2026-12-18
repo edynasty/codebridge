@@ -31,7 +31,10 @@ struct RecordsRootView: View {
 private struct RecordsSidebarView: View {
     @ObservedObject var viewModel: RecordsViewModel
     var includeMessagingSection: Bool = true
+    @State private var showTimeSessions = false
     @State private var pendingDeleteSession: AgentSessionGroup?
+    @State private var pendingDeleteRun: RuntimeRun?
+    @State private var confirmClearAllRuns = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -39,10 +42,11 @@ private struct RecordsSidebarView: View {
             Divider()
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 16) {
                     if includeMessagingSection {
                         MessagingSidebarSection(viewModel: viewModel, dotViewModel: viewModel.dotViewModel)
                     }
+                    connectedAppsSidebarSection
                     sessionsSection
                     historicalRunsSection
                 }
@@ -81,6 +85,50 @@ private struct RecordsSidebarView: View {
                 )
             )
         }
+        .alert(
+            L10n.text("records.runs.delete_confirm_title", fallback: "Delete Agent Run?"),
+            isPresented: Binding(
+                get: { pendingDeleteRun != nil },
+                set: { if !$0 { pendingDeleteRun = nil } }
+            ),
+            presenting: pendingDeleteRun
+        ) { run in
+            Button(L10n.text("common.cancel", fallback: "Cancel"), role: .cancel) {
+                pendingDeleteRun = nil
+            }
+            Button(L10n.text("records.delete.confirm_btn", fallback: "Delete"), role: .destructive) {
+                let runID = run.run_id
+                pendingDeleteRun = nil
+                viewModel.deleteRun(runID)
+            }
+        } message: { run in
+            let runTitle = run.model.isEmpty ? (run.provider.isEmpty ? run.run_id : run.provider) : "\(run.provider) · \(run.model)"
+            Text(
+                L10n.format(
+                    "records.runs.delete_confirm_message",
+                    fallback: "Permanently delete run \"%@\" (%@) along with its events and artifacts? This cannot be undone.",
+                    runTitle,
+                    run.run_id
+                )
+            )
+        }
+        .alert(
+            L10n.text("records.runs.clear_all_title", fallback: "Clear Finished Agent Runs?"),
+            isPresented: $confirmClearAllRuns
+        ) {
+            Button(L10n.text("common.cancel", fallback: "Cancel"), role: .cancel) {}
+            Button(L10n.text("records.delete.confirm_btn", fallback: "Delete"), role: .destructive) {
+                viewModel.clearAllRuns()
+            }
+        } message: {
+            Text(
+                L10n.format(
+                    "records.runs.clear_all_message",
+                    fallback: "Permanently delete all %d finished agent run(s) and their events/artifacts? Active queued or running jobs will be kept.",
+                    viewModel.deletableRunsCount
+                )
+            )
+        }
     }
 
     private var sidebarHeader: some View {
@@ -115,38 +163,16 @@ private struct RecordsSidebarView: View {
         .padding(.vertical, 11)
     }
 
-    private var sessionsSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
+    private var connectedAppsSidebarSection: some View {
+        let connectedOptions = viewModel.connectedAppFilterOptions
+        let otherOptions = viewModel.otherAppFilterOptions
+        let isViewingAllApps = viewModel.sidebarSelection == .allCalls && viewModel.selectedAppFilterKey.isEmpty
+
+        return VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(L10n.text("records.sidebar.sessions", fallback: "Agent Sessions"))
+                Text(L10n.text("records.sidebar.connected_apps", fallback: "Connected Apps"))
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundColor(.secondary)
-                if let activeApp = viewModel.activeAppFilterInfo {
-                    Button {
-                        withAnimation(.easeOut(duration: 0.14)) {
-                            viewModel.selectAppFilter("")
-                        }
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: activeApp.symbolName)
-                                .font(.system(size: 8.5, weight: .semibold))
-                            Text(activeApp.label)
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .lineLimit(1)
-                            Image(systemName: "xmark")
-                                .font(.system(size: 7.5, weight: .bold))
-                        }
-                        .foregroundColor(activeApp.tintColor)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(activeApp.tintColor.opacity(0.14))
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .help(L10n.text("records.filter.clear_app", fallback: "Clear app filter"))
-                }
                 Spacer()
                 if viewModel.stats.total_count > 0 {
                     Text("\(viewModel.stats.total_count)")
@@ -157,20 +183,20 @@ private struct RecordsSidebarView: View {
             .padding(.horizontal, 8)
             .padding(.bottom, 2)
 
-            // All Activity combined stream
+            // All Connected Apps combined stream
             sidebarRow(
-                selected: viewModel.sidebarSelection == .allCalls,
-                action: { viewModel.selectSidebar(.allCalls) }
+                selected: isViewingAllApps,
+                action: { viewModel.selectSidebarAllApps() }
             ) {
                 HStack(spacing: 8) {
                     Image(systemName: "waveform.path")
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundColor(viewModel.sidebarSelection == .allCalls ? .accentColor : .secondary)
-                        .frame(width: 16)
+                        .foregroundColor(isViewingAllApps ? .accentColor : .secondary)
+                        .frame(width: 18)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
-                            Text(L10n.text("records.sidebar.all_timeline", fallback: "All Activity"))
-                                .font(.system(size: 12, weight: viewModel.sidebarSelection == .allCalls ? .semibold : .medium))
+                            Text(L10n.text("records.sidebar.all_apps", fallback: "All Apps"))
+                                .font(.system(size: 12, weight: isViewingAllApps ? .semibold : .medium))
                                 .lineLimit(1)
                             Spacer(minLength: 4)
                             if (viewModel.stats.error_count + viewModel.stats.denied_count) > 0 {
@@ -178,7 +204,7 @@ private struct RecordsSidebarView: View {
                                     .fill(RecordsViewModel.statusColor("error"))
                                     .frame(width: 6, height: 6)
                             }
-                            Text("\(viewModel.filteredCallsCount)")
+                            Text("\(viewModel.calls.count)")
                                 .font(.system(size: 10.5, design: .monospaced))
                                 .foregroundColor(.secondary)
                         }
@@ -192,33 +218,105 @@ private struct RecordsSidebarView: View {
                 }
             }
 
-            if viewModel.filteredSessions.isEmpty && !viewModel.selectedAppFilterKey.isEmpty {
-                HStack(spacing: 6) {
-                    Text(L10n.text("records.filter.no_sessions_for_app", fallback: "No sessions for this app"))
-                        .font(.system(size: 11))
+            ForEach(connectedOptions) { option in
+                let isSelected = (viewModel.sidebarSelection == .allCalls || isViewingSessionForApp(option))
+                    && viewModel.activeAppFilterOption?.id == option.id
+                ConnectedAppSidebarRow(
+                    option: option,
+                    selected: isSelected,
+                    onSelect: {
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            viewModel.applyConnectedAppFilter(option.id)
+                        }
+                    },
+                    onEditNote: (option.connectedAppID != nil && viewModel.onEditConnectedAppNote != nil)
+                        ? {
+                            if let appID = option.connectedAppID {
+                                viewModel.onEditConnectedAppNote?(appID)
+                            }
+                        }
+                        : nil
+                )
+            }
+
+            if !otherOptions.isEmpty {
+                Text(L10n.text("records.sidebar.other_sources", fallback: "Other Sources"))
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(.secondary.opacity(0.85))
+                    .padding(.horizontal, 8)
+                    .padding(.top, 8)
+                    .padding(.bottom, 1)
+
+                ForEach(otherOptions) { option in
+                    let isSelected = viewModel.sidebarSelection == .allCalls
+                        && viewModel.activeAppFilterOption?.id == option.id
+                    ConnectedAppSidebarRow(
+                        option: option,
+                        selected: isSelected,
+                        onSelect: {
+                            withAnimation(.easeOut(duration: 0.14)) {
+                                viewModel.applyConnectedAppFilter(option.id)
+                            }
+                        },
+                        onEditNote: nil
+                    )
+                }
+            }
+        }
+    }
+
+    private func isViewingSessionForApp(_ option: AppFilterOption) -> Bool {
+        if case .session = viewModel.sidebarSelection {
+            return viewModel.activeAppFilterOption?.id == option.id
+        }
+        return false
+    }
+
+    private var sessionsSection: some View {
+        let filtered = viewModel.filteredSessions
+        return VStack(alignment: .leading, spacing: 4) {
+            Button {
+                withAnimation(.easeOut(duration: 0.15)) {
+                    showTimeSessions.toggle()
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: showTimeSessions ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundColor(.secondary)
+                        .frame(width: 10)
+                    Text(L10n.text("records.sidebar.time_sessions", fallback: "Sessions by Time"))
+                        .font(.system(size: 10.5, weight: .semibold))
                         .foregroundColor(.secondary)
                     Spacer()
-                    Button(L10n.text("records.filter.show_all", fallback: "Show All")) {
-                        withAnimation(.easeOut(duration: 0.14)) {
-                            viewModel.selectAppFilter("")
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.accentColor)
+                    Text("\(filtered.count)")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(.secondary)
                 }
                 .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-            } else {
-                ForEach(viewModel.filteredSessions) { session in
-                    let isSelected = viewModel.sidebarSelection == .session(session.id)
-                    AgentSessionSidebarRow(
-                        session: session,
-                        selected: isSelected,
-                        disabled: viewModel.deletingCalls,
-                        onSelect: { viewModel.selectSidebar(.session(session.id)) },
-                        onRequestDelete: { pendingDeleteSession = session }
-                    )
+                .padding(.vertical, 3)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if showTimeSessions {
+                if filtered.isEmpty {
+                    Text(L10n.text("records.filter.no_sessions_for_app", fallback: "No sessions for this app"))
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary.opacity(0.85))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                } else {
+                    ForEach(filtered) { session in
+                        let isSelected = viewModel.sidebarSelection == .session(session.id)
+                        AgentSessionSidebarRow(
+                            session: session,
+                            selected: isSelected,
+                            disabled: viewModel.deletingCalls,
+                            onSelect: { viewModel.selectSidebar(.session(session.id)) },
+                            onRequestDelete: { pendingDeleteSession = session }
+                        )
+                    }
                 }
             }
         }
@@ -226,11 +324,32 @@ private struct RecordsSidebarView: View {
 
     private var historicalRunsSection: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack {
+            HStack(spacing: 8) {
                 Text(L10n.text("records.tab.runs", fallback: "Agent Runs"))
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundColor(.secondary)
+                if !viewModel.runs.isEmpty {
+                    Text("\(viewModel.runs.count)")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(.secondary.opacity(0.85))
+                }
                 Spacer()
+                if viewModel.deletingRuns {
+                    ProgressView()
+                        .controlSize(.small)
+                        .scaleEffect(0.65)
+                        .frame(width: 12, height: 12)
+                } else if viewModel.deletableRunsCount > 0 {
+                    Button {
+                        confirmClearAllRuns = true
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 10))
+                            .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.text("records.runs.clear_all_help", fallback: "Clear all finished agent runs"))
+                }
                 Button {
                     viewModel.refreshRuns(preserveSelection: true)
                 } label: {
@@ -244,6 +363,15 @@ private struct RecordsSidebarView: View {
             .padding(.horizontal, 8)
             .padding(.bottom, 2)
 
+            if let runsErr = viewModel.runsError, !runsErr.isEmpty {
+                Text(runsErr)
+                    .font(.system(size: 10.5))
+                    .foregroundColor(RecordsViewModel.statusColor("error"))
+                    .lineLimit(2)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 2)
+            }
+
             if viewModel.runs.isEmpty {
                 Text(L10n.text("history.empty", fallback: "No runs found"))
                     .font(.system(size: 11))
@@ -253,27 +381,13 @@ private struct RecordsSidebarView: View {
             } else {
                 ForEach(viewModel.runs, id: \.run_id) { run in
                     let isSelected = viewModel.sidebarSelection == .run(run.run_id)
-                    sidebarRow(
+                    HistoricalRunSidebarRow(
+                        run: run,
                         selected: isSelected,
-                        action: { viewModel.selectSidebar(.run(run.run_id)) }
-                    ) {
-                        HStack(alignment: .top, spacing: 8) {
-                            Circle()
-                                .fill(RecordsViewModel.statusColor(run.status))
-                                .frame(width: 7, height: 7)
-                                .padding(.top, 4)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(run.model.isEmpty ? (run.provider.isEmpty ? run.run_id : run.provider) : "\(run.provider) · \(run.model)")
-                                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
-                                    .lineLimit(1)
-                                Text(L10n.date(run.created_at))
-                                    .font(.system(size: 10))
-                                    .foregroundColor(.secondary)
-                                    .lineLimit(1)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                    }
+                        deleting: viewModel.deletingRuns,
+                        onSelect: { viewModel.selectSidebar(.run(run.run_id)) },
+                        onRequestDelete: { pendingDeleteRun = run }
+                    )
                 }
                 if viewModel.runsHasMore {
                     Button(L10n.text("inspector.runs.more", fallback: "Load More Runs")) {
@@ -353,66 +467,182 @@ private struct RecordsSidebarView: View {
     }
 }
 
-private struct AppIconFilterPill: View {
-    let symbolName: String
-    let label: String
-    let tintColor: Color
-    let count: Int
+private struct ConnectedAppSidebarRow: View {
+    let option: AppFilterOption
     let selected: Bool
-    var isConnectedApp: Bool = false
-    var isLiveApp: Bool = false
-    let helpText: String
-    let action: () -> Void
-    @State private var isHovered = false
+    let onSelect: () -> Void
+    let onEditNote: (() -> Void)?
+
+    @State private var isHovering = false
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                if isConnectedApp {
-                    Circle()
-                        .fill(isLiveApp ? Color(red: 0.16, green: 0.72, blue: 0.44) : tintColor.opacity(0.65))
-                        .frame(width: 5.5, height: 5.5)
+        HStack(alignment: .center, spacing: 6) {
+            Button(action: onSelect) {
+                HStack(alignment: .center, spacing: 8) {
+                    ZStack(alignment: .bottomTrailing) {
+                        Image(systemName: option.info.symbolName)
+                            .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                            .foregroundColor(selected ? option.info.tintColor : option.info.tintColor.opacity(0.9))
+                            .frame(width: 18, height: 18)
+                        if option.isConnectedApp {
+                            Circle()
+                                .fill(
+                                    option.isLiveApp
+                                        ? Color(red: 0.16, green: 0.72, blue: 0.44)
+                                        : (option.isStandbyApp ? Color(red: 0.24, green: 0.56, blue: 0.96) : Color.secondary.opacity(0.5))
+                                )
+                                .frame(width: 6, height: 6)
+                                .overlay(Circle().stroke(Color(nsColor: .underPageBackgroundColor), lineWidth: 1))
+                                .offset(x: 2, y: 1)
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 5) {
+                            Text(option.displayName)
+                                .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                                .foregroundColor(.primary)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            if option.count > 0 {
+                                Text("\(option.count)")
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundColor(selected ? option.info.tintColor : .secondary)
+                            }
+                        }
+
+                        if let note = option.accountNote, !note.isEmpty {
+                            HStack(spacing: 3.5) {
+                                Image(systemName: "tag.fill")
+                                    .font(.system(size: 8))
+                                Text(note)
+                                    .font(.system(size: 10, weight: .medium))
+                                    .lineLimit(1)
+                            }
+                            .foregroundColor(option.info.tintColor.opacity(0.92))
+                        } else if option.isConnectedApp {
+                            Text(
+                                option.isLiveApp
+                                    ? L10n.text("desktop.hub.embedded.state_live", fallback: "Live")
+                                    : (option.isStandbyApp
+                                        ? L10n.text("desktop.hub.embedded.state_standby", fallback: "Connected · Standby")
+                                        : L10n.text("desktop.hub.embedded.state_registered", fallback: "Registered · Pending Auth"))
+                            )
+                            .font(.system(size: 9.5))
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                        }
+                    }
                 }
-                Image(systemName: symbolName)
-                    .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
-                    .foregroundColor(selected ? tintColor : tintColor.opacity(0.85))
-                Text(label)
-                    .font(.system(size: 11, weight: selected ? .semibold : .medium))
-                    .foregroundColor(selected ? tintColor : .primary)
-                    .lineLimit(1)
-                if count > 0 {
-                    Text("\(count)")
-                        .font(.system(size: 9.5, weight: .medium).monospacedDigit())
-                        .foregroundColor(selected ? tintColor.opacity(0.9) : .secondary)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 0.5)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(selected ? tintColor.opacity(0.16) : Color.primary.opacity(0.06))
-                        )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isHovering, let onEditNote {
+                Button(action: onEditNote) {
+                    Image(systemName: "tag")
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondary)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(L10n.text("desktop.connected_apps.note.edit_help", fallback: "Edit account note"))
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6.5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(
+                    selected
+                        ? option.info.tintColor.opacity(0.14)
+                        : (isHovering ? Color.primary.opacity(0.045) : Color.clear)
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(selected ? option.info.tintColor.opacity(0.28) : Color.clear, lineWidth: 0.75)
+        )
+        .onHover { hovering in
+            isHovering = hovering
+        }
+        .contextMenu {
+            if let onEditNote {
+                Button(action: onEditNote) {
+                    Label(L10n.text("desktop.connected_apps.note.edit_help", fallback: "Edit Account Note…"), systemImage: "tag")
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(
-                        selected
-                            ? tintColor.opacity(0.14)
-                            : (isHovered ? Color.primary.opacity(0.06) : Color(nsColor: .controlBackgroundColor).opacity(0.75))
-                    )
-            )
-            .overlay(
-                Capsule(style: .continuous)
-                    .strokeBorder(
-                        selected ? tintColor.opacity(0.45) : Color(nsColor: .separatorColor).opacity(0.55),
-                        lineWidth: selected ? 1.0 : 0.75
-                    )
-            )
         }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .help(helpText)
+    }
+}
+
+private struct HistoricalRunSidebarRow: View {
+    let run: RuntimeRun
+    let selected: Bool
+    let deleting: Bool
+    let onSelect: () -> Void
+    let onRequestDelete: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        let isActive = RecordsViewModel.isRunActive(run.status)
+        let title = run.model.isEmpty ? (run.provider.isEmpty ? run.run_id : run.provider) : "\(run.provider) · \(run.model)"
+        HStack(alignment: .center, spacing: 6) {
+            Button(action: onSelect) {
+                HStack(alignment: .top, spacing: 8) {
+                    Circle()
+                        .fill(RecordsViewModel.statusColor(run.status))
+                        .frame(width: 7, height: 7)
+                        .padding(.top, 4)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title)
+                            .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
+                            .foregroundColor(.primary)
+                            .lineLimit(1)
+                        Text(L10n.date(run.created_at))
+                            .font(.system(size: 10))
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isHovering && !isActive && !deleting {
+                Button(role: .destructive, action: onRequestDelete) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 10.5))
+                        .foregroundColor(.secondary)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(L10n.text("records.runs.delete_btn_help", fallback: "Delete this run"))
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6.5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(selected ? Color.accentColor.opacity(0.14) : (isHovering ? Color.primary.opacity(0.045) : Color.clear))
+        )
+        .onHover { hovering in
+            isHovering = hovering
+        }
+        .contextMenu {
+            if !isActive {
+                Button(role: .destructive, action: onRequestDelete) {
+                    Label(L10n.text("records.runs.delete_menu", fallback: "Delete Run…"), systemImage: "trash")
+                }
+                .disabled(deleting)
+            }
+        }
     }
 }
 
@@ -1077,13 +1307,20 @@ private struct AgentTranscriptPane: View {
             && !viewModel.hasActiveCallFilters
             && viewModel.stats.total_tokens > 0
             && viewModel.stats.total_count > summary.total
+        let activeAppOpt = viewModel.activeAppFilterOption
         let headerTitle = viewModel.activeSession?.title
+            ?? activeAppOpt?.displayName
             ?? L10n.text("records.sidebar.all_timeline", fallback: "All Activity")
 
         return VStack(alignment: .leading, spacing: 7) {
             // Row 1: Title + search & action controls (never squeezes summary metrics)
             HStack(spacing: 10) {
                 HStack(spacing: 7) {
+                    if viewModel.activeSession == nil, let activeAppOpt {
+                        Image(systemName: activeAppOpt.info.symbolName)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(activeAppOpt.info.tintColor)
+                    }
                     Text(headerTitle)
                         .font(.system(size: 14, weight: .semibold))
                         .lineLimit(1)
@@ -1104,6 +1341,53 @@ private struct AgentTranscriptPane: View {
                                 .fill(caller.tintColor.opacity(0.14))
                         )
                         .fixedSize(horizontal: true, vertical: false)
+                    } else if let activeAppOpt {
+                        if let note = activeAppOpt.accountNote, !note.isEmpty {
+                            Button {
+                                if let appID = activeAppOpt.connectedAppID {
+                                    viewModel.onEditConnectedAppNote?(appID)
+                                }
+                            } label: {
+                                HStack(spacing: 3.5) {
+                                    Image(systemName: "tag.fill")
+                                        .font(.system(size: 8.5, weight: .semibold))
+                                    Text(note)
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                }
+                                .foregroundColor(activeAppOpt.info.tintColor)
+                                .padding(.horizontal, 6.5)
+                                .padding(.vertical, 2)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(activeAppOpt.info.tintColor.opacity(0.14))
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(activeAppOpt.connectedAppID == nil || viewModel.onEditConnectedAppNote == nil)
+                            .help(L10n.text("desktop.connected_apps.note.edit_help", fallback: "Edit account note"))
+                            .fixedSize(horizontal: true, vertical: false)
+                        } else if let appID = activeAppOpt.connectedAppID, let onEdit = viewModel.onEditConnectedAppNote {
+                            Button {
+                                onEdit(appID)
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "tag")
+                                        .font(.system(size: 9))
+                                    Text(L10n.text("desktop.connected_apps.note.add_btn", fallback: "Add Note"))
+                                        .font(.system(size: 10, weight: .medium))
+                                }
+                                .foregroundColor(.secondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(Color.primary.opacity(0.06))
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .help(L10n.text("desktop.connected_apps.note.edit_help", fallback: "Edit account note"))
+                            .fixedSize(horizontal: true, vertical: false)
+                        }
                     }
                 }
                 .layoutPriority(1)
@@ -1356,45 +1640,6 @@ private struct AgentTranscriptPane: View {
                 .help(L10n.text("records.delete_logs.help", fallback: "Delete session or clear all logs"))
             }
 
-            // App Icon Quick Filter Bar (one-click filtering by Muse / Gemini / ChatGPT / etc.)
-            let appFilters = viewModel.availableAppFilters
-            if !appFilters.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        AppIconFilterPill(
-                            symbolName: "square.grid.2x2",
-                            label: L10n.text("records.filter.all_apps_short", fallback: "All"),
-                            tintColor: .accentColor,
-                            count: viewModel.calls.count,
-                            selected: viewModel.selectedAppFilterKey.isEmpty,
-                            helpText: L10n.text("records.filter.all_clients", fallback: "All MCP Clients")
-                        ) {
-                            withAnimation(.easeOut(duration: 0.14)) {
-                                viewModel.selectAppFilter("")
-                            }
-                        }
-
-                        ForEach(appFilters) { option in
-                            AppIconFilterPill(
-                                symbolName: option.info.symbolName,
-                                label: option.info.label,
-                                tintColor: option.info.tintColor,
-                                count: option.count,
-                                selected: viewModel.selectedAppFilterKey == option.info.key,
-                                isConnectedApp: option.isConnectedApp,
-                                isLiveApp: option.isLiveApp,
-                                helpText: L10n.format("records.filter.by_app_help", fallback: "Filter logs by %@", option.info.label)
-                            ) {
-                                withAnimation(.easeOut(duration: 0.14)) {
-                                    viewModel.selectAppFilter(option.info.key)
-                                }
-                            }
-                        }
-                    }
-                    .padding(.vertical, 1)
-                }
-            }
-
             // Row 2: Full-width quiet single-line telemetry summary (never wraps vertically)
             HStack(spacing: 6) {
                 Text(L10n.format("records.steps_count", fallback: "%d steps", summary.total))
@@ -1440,8 +1685,8 @@ private struct AgentTranscriptPane: View {
             .lineLimit(1)
             .fixedSize(horizontal: false, vertical: true)
 
-            // Active filter tags strip (only shown when a filter is active)
-            if viewModel.hasActiveCallFilters {
+            // Active filter tags strip (only shown when non-sidebar filters are active)
+            if viewModel.hasNonAppCallFilters {
                 HStack(spacing: 6) {
                     if !viewModel.selectedStatusFilter.isEmpty {
                         activeFilterBadge(RecordsViewModel.statusLabel(viewModel.selectedStatusFilter)) {
@@ -1465,13 +1710,6 @@ private struct AgentTranscriptPane: View {
                         activeFilterBadge(RecordsViewModel.principalLabel(viewModel.selectedPrincipalFilter)) {
                             viewModel.selectedPrincipalFilter = ""
                             viewModel.refreshToolCalls(preserveSelection: false)
-                        }
-                    }
-                    if let activeApp = viewModel.activeAppFilterInfo {
-                        activeAppFilterBadge(activeApp) {
-                            withAnimation(.easeOut(duration: 0.14)) {
-                                viewModel.selectAppFilter("")
-                            }
                         }
                     }
                     if !viewModel.selectedClientFilter.isEmpty && viewModel.selectedAppFilterKey.isEmpty {
@@ -1503,24 +1741,6 @@ private struct AgentTranscriptPane: View {
                 Text(title)
             }
         }
-    }
-
-    private func activeAppFilterBadge(_ info: CallerDisplayInfo, onRemove: @escaping () -> Void) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: info.symbolName)
-                .font(.system(size: 9.5, weight: .semibold))
-            Text(info.label)
-                .font(.system(size: 10.5, weight: .semibold))
-            Button(action: onRemove) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 8.5, weight: .bold))
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 2.5)
-        .foregroundColor(info.tintColor)
-        .background(Capsule(style: .continuous).fill(info.tintColor.opacity(0.14)))
     }
 
     private func activeFilterBadge(_ label: String, onRemove: @escaping () -> Void) -> some View {
@@ -1564,7 +1784,7 @@ private struct AgentTranscriptPane: View {
                             L10n.format(
                                 "records.empty.for_app",
                                 fallback: "No tool calls recorded for %@ yet",
-                                activeOpt.info.label
+                                activeOpt.displayTitleWithNote
                             )
                         )
                         .font(.system(size: 13, weight: .medium))
@@ -1574,7 +1794,7 @@ private struct AgentTranscriptPane: View {
                                 L10n.format(
                                     "records.empty.for_app_hint",
                                     fallback: "New tool calls from %@ will appear here automatically. Earlier calls recorded before the upgrade remain under HTTP MCP.",
-                                    activeOpt.info.label
+                                    activeOpt.displayTitleWithNote
                                 )
                             )
                             .font(.system(size: 11.5))
@@ -1727,7 +1947,9 @@ private struct AgentTurnSection: View {
     var body: some View {
         let caller = turn.callerDisplay
         let rawClient = (turn.clientName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let showRawClient = !rawClient.isEmpty
+        let accountNote = RecordsViewModel.extractClientAccountNote(rawClient)
+        let showRawClient = accountNote == nil
+            && !rawClient.isEmpty
             && rawClient.lowercased() != caller.label.lowercased()
             && !rawClient.lowercased().hasPrefix("codebridge-embedded-hub")
             && !rawClient.lowercased().hasPrefix("codebridged-hub-link")
@@ -1750,7 +1972,23 @@ private struct AgentTurnSection: View {
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
 
-                if showRawClient {
+                if let accountNote, !accountNote.isEmpty {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "tag.fill")
+                            .font(.system(size: 8.5, weight: .semibold))
+                        Text(accountNote)
+                            .font(.system(size: 10, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundColor(caller.tintColor)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(caller.tintColor.opacity(0.14))
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
+                } else if showRawClient {
                     Text(rawClient)
                         .font(.system(size: 10.5, design: .monospaced))
                         .foregroundColor(.secondary)
@@ -2417,6 +2655,7 @@ private struct HistoricalRunTranscriptPane: View {
     @ObservedObject var viewModel: RecordsViewModel
     @State private var showEvents = false
     @State private var showArtifacts = false
+    @State private var confirmDeleteRun = false
 
     var body: some View {
         Group {
@@ -2434,6 +2673,7 @@ private struct HistoricalRunTranscriptPane: View {
                     .padding(24)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else if let page = viewModel.selectedRunDetail {
+                let isActive = RecordsViewModel.isRunActive(page.run.status)
                 VStack(spacing: 0) {
                     // Slim run header
                     HStack(spacing: 10) {
@@ -2449,10 +2689,56 @@ private struct HistoricalRunTranscriptPane: View {
                         Text("\(page.run.run_id) · \(L10n.date(page.run.created_at))")
                             .font(.system(size: 10.5, design: .monospaced))
                             .foregroundColor(.secondary)
+
+                        Button(role: .destructive) {
+                            confirmDeleteRun = true
+                        } label: {
+                            if viewModel.deletingRuns {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .scaleEffect(0.7)
+                                    .frame(width: 14, height: 14)
+                            } else {
+                                Label(
+                                    L10n.text("records.runs.delete_btn", fallback: "Delete"),
+                                    systemImage: "trash"
+                                )
+                                .font(.system(size: 11.5, weight: .medium))
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(isActive || viewModel.deletingRuns)
+                        .help(
+                            isActive
+                                ? L10n.text("records.runs.delete_active_blocked", fallback: "Active runs cannot be deleted while queued or running.")
+                                : L10n.text("records.runs.delete_btn_help", fallback: "Delete this run")
+                        )
                     }
                     .padding(.horizontal, 20)
                     .padding(.vertical, 12)
                     .background(Color(nsColor: .controlBackgroundColor).opacity(0.45))
+                    .alert(
+                        L10n.text("records.runs.delete_confirm_title", fallback: "Delete Agent Run?"),
+                        isPresented: $confirmDeleteRun
+                    ) {
+                        Button(L10n.text("common.cancel", fallback: "Cancel"), role: .cancel) {}
+                        Button(L10n.text("records.delete.confirm_btn", fallback: "Delete"), role: .destructive) {
+                            viewModel.deleteRun(page.run.run_id)
+                        }
+                    } message: {
+                        let runTitle = page.run.model.isEmpty
+                            ? (page.run.provider.isEmpty ? page.run.run_id : page.run.provider)
+                            : "\(page.run.provider) · \(page.run.model)"
+                        Text(
+                            L10n.format(
+                                "records.runs.delete_confirm_message",
+                                fallback: "Permanently delete run \"%@\" (%@) along with its events and artifacts? This cannot be undone.",
+                                runTitle,
+                                page.run.run_id
+                            )
+                        )
+                    }
 
                     Divider()
 

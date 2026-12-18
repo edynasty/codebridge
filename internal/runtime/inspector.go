@@ -16,6 +16,18 @@ type RunsListArgs struct {
 	BeforeRunID string `json:"before_run_id,omitempty"`
 	Limit       int    `json:"limit,omitempty"`
 }
+type RunsDeleteArgs struct {
+	RunIDs    []string `json:"run_ids,omitempty"`
+	SessionID string   `json:"session_id,omitempty"`
+	DeleteAll bool     `json:"delete_all,omitempty"`
+}
+type RunsDeleteDetail struct {
+	RuntimeViewVersion int       `json:"runtime_view_version"`
+	ServerTime         time.Time `json:"server_time"`
+	DeletedCount       int64     `json:"deleted_count"`
+	SkippedActiveCount int64     `json:"skipped_active_count"`
+	RemainingCount     int64     `json:"remaining_count"`
+}
 type RunInspectArgs struct {
 	RunID    string `json:"run_id"`
 	AfterSeq int64  `json:"after_seq,omitempty"`
@@ -568,6 +580,144 @@ func inspectorDelegateAuthority(q querier, r InspectorRun, at time.Time, redact 
 	}
 	if unsafe {
 		out.State, out.Reason, out.CanRevoke = "unknown", "redacted_scope", false
+	}
+	return out, nil
+}
+
+// DeleteRuns removes terminal historical Agent runs (and their per-run journal
+// events, run-produced artifacts, and raw provider records) matching run_ids,
+// session_id, or delete_all. Active runs (queued/running) are never deleted.
+// Fail-closed: an empty request without delete_all is rejected with ErrInspectorCursor.
+func (s *Store) DeleteRuns(ctx context.Context, in RunsDeleteArgs) (RunsDeleteDetail, error) {
+	out := RunsDeleteDetail{
+		RuntimeViewVersion: 1,
+		ServerTime:         s.now().UTC(),
+	}
+	sessionID := strings.TrimSpace(in.SessionID)
+	if sessionID != "" && (len(sessionID) > 256 || checkID(sessionID, idSession) != nil) {
+		return out, ErrInspectorCursor
+	}
+	if len(in.RunIDs) > 500 {
+		return out, ErrInspectorCursor
+	}
+	seenIDs := make(map[string]struct{}, len(in.RunIDs))
+	runIDs := make([]string, 0, len(in.RunIDs))
+	for _, raw := range in.RunIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if len(id) > 256 || checkID(id, idRun) != nil {
+			return out, ErrInspectorCursor
+		}
+		if _, dup := seenIDs[id]; !dup {
+			seenIDs[id] = struct{}{}
+			runIDs = append(runIDs, id)
+		}
+	}
+
+	hasFilter := len(runIDs) > 0 || sessionID != ""
+	if !in.DeleteAll && !hasFilter {
+		return out, ErrInspectorCursor
+	}
+
+	err := s.UpdateContext(ctx, func(tx *Tx) error {
+		var (
+			clauses []string
+			args    []any
+		)
+		if len(runIDs) > 0 {
+			placeholders := make([]string, len(runIDs))
+			for i, id := range runIDs {
+				placeholders[i] = "?"
+				args = append(args, id)
+			}
+			clauses = append(clauses, "id IN ("+strings.Join(placeholders, ",")+")")
+		}
+		if sessionID != "" {
+			clauses = append(clauses, "session_id = ?")
+			args = append(args, sessionID)
+		}
+
+		selectQ := `SELECT id, status FROM runs`
+		if len(clauses) > 0 {
+			selectQ += ` WHERE ` + strings.Join(clauses, " AND ")
+		}
+		rows, err := tx.tx.QueryContext(ctx, selectQ, args...)
+		if err != nil {
+			return err
+		}
+		var deletableIDs []string
+		var skippedActive int64
+		for rows.Next() {
+			var id, status string
+			if err := rows.Scan(&id, &status); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			if RunStatus(status).Terminal() {
+				deletableIDs = append(deletableIDs, id)
+			} else {
+				skippedActive++
+			}
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+
+		if !in.DeleteAll && len(runIDs) > 0 && len(deletableIDs) == 0 && skippedActive > 0 {
+			return ErrRunConflict
+		}
+
+		var totalDeleted int64
+		const chunkSize = 200
+		for start := 0; start < len(deletableIDs); start += chunkSize {
+			end := start + chunkSize
+			if end > len(deletableIDs) {
+				end = len(deletableIDs)
+			}
+			chunk := deletableIDs[start:end]
+			placeholders := make([]string, len(chunk))
+			idArgs := make([]any, len(chunk))
+			streamArgs := make([]any, len(chunk))
+			for i, id := range chunk {
+				placeholders[i] = "?"
+				idArgs[i] = id
+				streamArgs[i] = StreamRun(id)
+			}
+			inList := "(" + strings.Join(placeholders, ",") + ")"
+
+			if _, err := tx.tx.ExecContext(ctx, `DELETE FROM events WHERE stream IN `+inList, streamArgs...); err != nil {
+				return err
+			}
+			if _, err := tx.tx.ExecContext(ctx, `DELETE FROM artifacts WHERE producer_kind = 'run' AND producer_id IN `+inList, idArgs...); err != nil {
+				return err
+			}
+			if _, err := tx.tx.ExecContext(ctx, `DELETE FROM run_raw_records WHERE run_id IN `+inList, idArgs...); err != nil {
+				return err
+			}
+			res, err := tx.tx.ExecContext(ctx, `DELETE FROM runs WHERE id IN `+inList+` AND status NOT IN ('queued', 'running')`, idArgs...)
+			if err != nil {
+				return err
+			}
+			if n, rerr := res.RowsAffected(); rerr == nil {
+				totalDeleted += n
+			}
+		}
+
+		out.DeletedCount = totalDeleted
+		out.SkippedActiveCount = skippedActive
+		if err := tx.tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs`).Scan(&out.RemainingCount); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return out, err
 	}
 	return out, nil
 }

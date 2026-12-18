@@ -205,6 +205,7 @@ public struct OAuthPublicClient: Codable, Equatable, Identifiable, Sendable {
     public var id: String { client_id }
     public var client_id: String
     public var name: String
+    public var note: String?
     public var kind: String
     public var redirect_uris: [String]
     public var has_secret: Bool
@@ -214,6 +215,7 @@ public struct OAuthPublicClient: Codable, Equatable, Identifiable, Sendable {
     public init(
         clientID: String,
         name: String = "OAuth Client",
+        note: String? = nil,
         kind: String = "static",
         redirectURIs: [String] = [],
         hasSecret: Bool = true,
@@ -222,6 +224,7 @@ public struct OAuthPublicClient: Codable, Equatable, Identifiable, Sendable {
     ) {
         self.client_id = clientID
         self.name = name
+        self.note = note
         self.kind = kind
         self.redirect_uris = redirectURIs
         self.has_secret = hasSecret
@@ -230,13 +233,14 @@ public struct OAuthPublicClient: Codable, Equatable, Identifiable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case client_id, name, kind, redirect_uris, has_secret, authorized, created_at
+        case client_id, name, note, kind, redirect_uris, has_secret, authorized, created_at
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.client_id = try c.decode(String.self, forKey: .client_id)
         self.name = try c.decodeIfPresent(String.self, forKey: .name) ?? "OAuth Client"
+        self.note = try c.decodeIfPresent(String.self, forKey: .note)
         self.kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "static"
         self.redirect_uris = try c.decodeIfPresent([String].self, forKey: .redirect_uris) ?? []
         self.has_secret = try c.decodeIfPresent(Bool.self, forKey: .has_secret) ?? false
@@ -248,10 +252,12 @@ public struct OAuthPublicClient: Codable, Equatable, Identifiable, Sendable {
 /// Request payload for `hub.oauth_client_create`.
 public struct HubOAuthClientCreateParams: Codable, Equatable, Sendable {
     public var name: String?
+    public var note: String?
     public var redirect_uris: [String]
 
-    public init(name: String? = nil, redirectURIs: [String]) {
+    public init(name: String? = nil, note: String? = nil, redirectURIs: [String]) {
         self.name = name
+        self.note = note
         self.redirect_uris = redirectURIs
     }
 }
@@ -269,6 +275,33 @@ public struct HubOAuthClientCreateResult: Codable, Equatable, Sendable {
     ) {
         self.client = client
         self.client_secret = clientSecret
+        self.embedded_status = embeddedStatus
+    }
+}
+
+/// Request payload for `hub.oauth_client_update`.
+public struct HubOAuthClientUpdateParams: Codable, Equatable, Sendable {
+    public var client_id: String
+    public var name: String?
+    public var note: String?
+
+    public init(clientID: String, name: String? = nil, note: String? = nil) {
+        self.client_id = clientID
+        self.name = name
+        self.note = note
+    }
+}
+
+/// Response payload for `hub.oauth_client_update`.
+public struct HubOAuthClientUpdateResult: Codable, Equatable, Sendable {
+    public var client: OAuthPublicClient
+    public var embedded_status: EmbeddedHubStatusResult
+
+    public init(
+        client: OAuthPublicClient,
+        embeddedStatus: EmbeddedHubStatusResult
+    ) {
+        self.client = client
         self.embedded_status = embeddedStatus
     }
 }

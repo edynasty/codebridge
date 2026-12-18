@@ -12,6 +12,7 @@ type runtimeInspectorStore interface {
 	RuntimeToolCalls(context.Context, runtime.ToolCallsListArgs, func(string) string) (runtime.ToolCallsListDetail, error)
 	RuntimeToolCallDetail(context.Context, runtime.ToolCallDetailArgs, func(string) string) (runtime.ToolCallDetailView, error)
 	RuntimeDeleteToolCalls(context.Context, runtime.ToolCallsDeleteArgs) (runtime.ToolCallsDeleteDetail, error)
+	RuntimeDeleteRuns(context.Context, runtime.RunsDeleteArgs) (runtime.RunsDeleteDetail, error)
 }
 
 func (a *runtimeStoreAdapter) RuntimeRuns(ctx context.Context, in runtime.RunsListArgs, redact func(string) string) (runtime.RunsListDetail, error) {
@@ -28,6 +29,9 @@ func (a *runtimeStoreAdapter) RuntimeToolCallDetail(ctx context.Context, in runt
 }
 func (a *runtimeStoreAdapter) RuntimeDeleteToolCalls(ctx context.Context, in runtime.ToolCallsDeleteArgs) (runtime.ToolCallsDeleteDetail, error) {
 	return a.store.DeleteToolCalls(ctx, in)
+}
+func (a *runtimeStoreAdapter) RuntimeDeleteRuns(ctx context.Context, in runtime.RunsDeleteArgs) (runtime.RunsDeleteDetail, error) {
+	return a.store.DeleteRuns(ctx, in)
 }
 
 type runtimeMaintenanceStore interface {

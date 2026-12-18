@@ -160,6 +160,53 @@ func TestMCPToolAuditRecordsCallsRedactsSecretsAndServesSignedIPC(t *testing.T) 
 	if !delResp.OK || delResp.Detail.DeletedCount != 1 || delResp.Detail.RemainingCount != 0 {
 		t.Fatalf("unexpected delete_all result: %+v", delResp)
 	}
+
+	// Verify signed app boundary + active run protection on runs_delete.
+	storeAdapter, ok := d.cfg.Store.(*runtimeStoreAdapter)
+	if !ok {
+		t.Fatalf("expected runtimeStoreAdapter, got %T", d.cfg.Store)
+	}
+	if err := storeAdapter.store.UpdateContext(ipcCtx, func(tx *runtime.Tx) error {
+		now := time.Now().UTC()
+		if err := tx.PutProject(runtime.Project{ID: "prj_rundel", Name: "RunDel", Status: runtime.ProjectActive, CreatedAt: now, UpdatedAt: now}); err != nil {
+			return err
+		}
+		if err := tx.PutSession(runtime.Session{ID: "ses_rundel", ProjectID: "prj_rundel", CallerClass: runtime.CallerLocalUI, Status: runtime.SessionOpen, CreatedAt: now, UpdatedAt: now}); err != nil {
+			return err
+		}
+		if err := tx.PutRun(runtime.Run{ID: "run_hist_1", SessionID: "ses_rundel", ProjectID: "prj_rundel", Kind: runtime.RunAgent, Provider: "codex", Status: runtime.RunFailed, CreatedAt: now}); err != nil {
+			return err
+		}
+		return tx.PutRun(runtime.Run{ID: "run_active_1", SessionID: "ses_rundel", ProjectID: "prj_rundel", Kind: runtime.RunAgent, Provider: "codex", Status: runtime.RunRunning, CreatedAt: now.Add(time.Second)})
+	}); err != nil {
+		t.Fatalf("seed runs: %v", err)
+	}
+
+	rejected.Store(true)
+	var runDelResp struct {
+		OK     bool                     `json:"ok"`
+		Detail runtime.RunsDeleteDetail `json:"detail"`
+	}
+	credentialIPCRequireError(t, app.Call(ipcCtx, hostipc.MethodRuntimeCommand, runtimeCommandInput{
+		Command: "runs_delete",
+		Args:    json.RawMessage(`{"delete_all":true}`),
+	}, &runDelResp), hostipc.CodeUnauthorizedPeer, "runtime_command_signature_invalid")
+	rejected.Store(false)
+
+	credentialIPCRequireError(t, app.Call(ipcCtx, hostipc.MethodRuntimeCommand, runtimeCommandInput{
+		Command: "runs_delete",
+		Args:    json.RawMessage(`{"run_ids":["run_active_1"]}`),
+	}, &runDelResp), hostipc.CodeInvalidParams, "runtime_run_active")
+
+	if err := app.Call(ipcCtx, hostipc.MethodRuntimeCommand, runtimeCommandInput{
+		Command: "runs_delete",
+		Args:    json.RawMessage(`{"delete_all":true}`),
+	}, &runDelResp); err != nil {
+		t.Fatalf("runs_delete all: %v", err)
+	}
+	if !runDelResp.OK || runDelResp.Detail.DeletedCount != 1 || runDelResp.Detail.SkippedActiveCount != 1 || runDelResp.Detail.RemainingCount != 1 {
+		t.Fatalf("unexpected runs_delete all result: %+v", runDelResp)
+	}
 }
 
 func TestSanitizeJSONForAuditScrubsSensitiveKeys(t *testing.T) {

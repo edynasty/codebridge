@@ -14,6 +14,7 @@ final class HubWireTests: XCTestCase {
         XCTAssertEqual(HostIPCMethod.hubCloudflareStatus, "hub.cloudflare_status")
         XCTAssertEqual(HostIPCMethod.hubCloudflareConfigure, "hub.cloudflare_configure")
         XCTAssertEqual(HostIPCMethod.hubOAuthClientCreate, "hub.oauth_client_create")
+        XCTAssertEqual(HostIPCMethod.hubOAuthClientUpdate, "hub.oauth_client_update")
         XCTAssertEqual(HostIPCMethod.hubOAuthClientDelete, "hub.oauth_client_delete")
         XCTAssertEqual(HostIPCMethod.hubReconnect, "hub.reconnect")
         XCTAssertEqual(HostIPCMethod.hubExportPackage, "hub.export_package")
@@ -467,5 +468,57 @@ final class HubWireTests: XCTestCase {
         """.utf8)
         let legacyClient = try JSONDecoder().decode(OAuthPublicClient.self, from: legacyClientJSON)
         XCTAssertFalse(legacyClient.authorized)
+        XCTAssertNil(legacyClient.note)
+
+        // OAuth client account note + update wire round-trip.
+        let noteCreate = HubOAuthClientCreateParams(
+            name: "Gemini Web",
+            note: "Work Account",
+            redirectURIs: ["https://oauth-redirect.googleusercontent.com/r/work"]
+        )
+        let decodedNoteCreate = try JSONDecoder().decode(HubOAuthClientCreateParams.self, from: try JSONEncoder().encode(noteCreate))
+        XCTAssertEqual(decodedNoteCreate, noteCreate)
+
+        let updateParams = HubOAuthClientUpdateParams(clientID: "cb-gemini-1", name: nil, note: "Personal")
+        let decodedUpdateParams = try JSONDecoder().decode(HubOAuthClientUpdateParams.self, from: try JSONEncoder().encode(updateParams))
+        XCTAssertEqual(decodedUpdateParams, updateParams)
+
+        let updateResJSON = Data("""
+        {
+          "client": {
+            "client_id": "cb-gemini-1",
+            "name": "Gemini Web",
+            "note": "Personal",
+            "kind": "static",
+            "redirect_uris": ["https://oauth-redirect.googleusercontent.com/r/test"],
+            "has_secret": true,
+            "authorized": true
+          },
+          "embedded_status": {
+            "enabled": true,
+            "running": true,
+            "oauth_enabled": true
+          }
+        }
+        """.utf8)
+        let updateRes = try JSONDecoder().decode(HubOAuthClientUpdateResult.self, from: updateResJSON)
+        XCTAssertEqual(updateRes.client.note, "Personal")
+        XCTAssertTrue(updateRes.client.authorized)
+        XCTAssertTrue(updateRes.embedded_status.oauth_enabled)
+
+        // RuntimeRunsDeleteResponse decoding (full + minimal).
+        let delRunsJSON = Data("""
+        {
+          "runtime_view_version": 1,
+          "server_time": "2026-12-18T14:00:00Z",
+          "deleted_count": 2,
+          "skipped_active_count": 1,
+          "remaining_count": 1
+        }
+        """.utf8)
+        let delRuns = try JSONDecoder().decode(RuntimeRunsDeleteResponse.self, from: delRunsJSON)
+        XCTAssertEqual(delRuns.deleted_count, 2)
+        XCTAssertEqual(delRuns.skipped_active_count, 1)
+        XCTAssertEqual(delRuns.remaining_count, 1)
     }
 }

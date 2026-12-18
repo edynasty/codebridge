@@ -26,17 +26,51 @@ struct CallerDisplayInfo: Equatable {
 }
 
 struct ConnectedAppFilterSeed: Equatable {
+    let id: String
+    let displayName: String
+    let accountNote: String?
     let appearance: CallerDisplayInfo
     let isLive: Bool
+    let isStandby: Bool
+    let oauthClientID: String?
+
+    init(
+        id: String? = nil,
+        displayName: String? = nil,
+        accountNote: String? = nil,
+        appearance: CallerDisplayInfo,
+        isLive: Bool,
+        isStandby: Bool = false,
+        oauthClientID: String? = nil
+    ) {
+        self.id = (id?.isEmpty == false) ? id! : appearance.key
+        self.displayName = (displayName?.isEmpty == false) ? displayName! : appearance.label
+        let trimmedNote = accountNote?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.accountNote = (trimmedNote?.isEmpty == false) ? trimmedNote : nil
+        self.appearance = appearance
+        self.isLive = isLive
+        self.isStandby = isStandby
+        self.oauthClientID = oauthClientID
+    }
 }
 
 struct AppFilterOption: Identifiable, Equatable {
-    var id: String { info.key }
+    let id: String
     let info: CallerDisplayInfo
+    let displayName: String
+    let accountNote: String?
     let count: Int
     let matchingRawClients: [String]
     let isConnectedApp: Bool
     let isLiveApp: Bool
+    let isStandbyApp: Bool
+    let connectedAppID: String?
+    let isMultiAccountFamily: Bool
+
+    var displayTitleWithNote: String {
+        guard let note = accountNote, !note.isEmpty else { return displayName }
+        return "\(displayName) · \(note)"
+    }
 }
 
 struct AgentSessionGroup: Identifiable, Equatable {
@@ -224,6 +258,7 @@ final class RecordsViewModel: ObservableObject {
     typealias DeleteToolCalls = (_ callIDs: [String], _ deleteAll: Bool) throws -> RuntimeToolCallsDeleteResponse
     typealias FetchRuns = (_ sessionID: String?, _ beforeRunID: String?) throws -> RuntimeRunsPage
     typealias FetchRunInspect = (_ runID: String, _ afterSeq: Int) throws -> RuntimeInspectPage
+    typealias DeleteRuns = (_ runIDs: [String], _ deleteAll: Bool) throws -> RuntimeRunsDeleteResponse
 
     @Published var activeTab: RecordsTab = .toolCalls
     @Published var sidebarSelection: RecordsSidebarSelection = .allCalls {
@@ -256,7 +291,13 @@ final class RecordsViewModel: ObservableObject {
             }
         }
     }
-    @Published var connectedAppSeeds: [ConnectedAppFilterSeed] = []
+    @Published var connectedAppSeeds: [ConnectedAppFilterSeed] = [] {
+        didSet {
+            if oldValue != connectedAppSeeds && !selectedAppFilterKey.isEmpty {
+                recomputeVisibleTranscript()
+            }
+        }
+    }
     @Published var autoRefreshEnabled: Bool = false
 
     @Published private(set) var calls: [RuntimeToolCallSummary] = []
@@ -288,6 +329,7 @@ final class RecordsViewModel: ObservableObject {
     @Published var runSessionFilter: String = ""
     @Published private(set) var runs: [RuntimeRun] = []
     @Published private(set) var runsLoading = false
+    @Published private(set) var deletingRuns = false
     @Published private(set) var runsError: String?
     private(set) var runsServerTime: String?
     @Published private(set) var runsHasMore = false
@@ -305,6 +347,7 @@ final class RecordsViewModel: ObservableObject {
     private let deleteToolCallsAction: DeleteToolCalls
     private let fetchRuns: FetchRuns
     private let fetchRunInspect: FetchRunInspect
+    private let deleteRunsAction: DeleteRuns
     private let isTextInputComposing: () -> Bool
     private let worker: DispatchQueue
     private let maxCachedDetails: Int
@@ -323,6 +366,7 @@ final class RecordsViewModel: ObservableObject {
 
     var openBrowseGrantsHandler: (() -> Void)?
     var openClassicInspectorHandler: (() -> Void)?
+    var onEditConnectedAppNote: ((String) -> Void)?
 
     static func isKeyWindowComposingMarkedText() -> Bool {
         guard let responder = NSApp?.keyWindow?.firstResponder as? NSTextInputClient else {
@@ -337,6 +381,7 @@ final class RecordsViewModel: ObservableObject {
         deleteToolCalls: DeleteToolCalls? = nil,
         fetchRuns: FetchRuns? = nil,
         fetchRunInspect: FetchRunInspect? = nil,
+        deleteRuns: DeleteRuns? = nil,
         dotViewModel: DotMessagesViewModel = DotMessagesViewModel(),
         isTextInputComposing: @escaping () -> Bool = RecordsViewModel.isKeyWindowComposingMarkedText,
         worker: DispatchQueue = DispatchQueue(label: "com.codebridge.records.ui", qos: .userInitiated, attributes: .concurrent),
@@ -357,6 +402,9 @@ final class RecordsViewModel: ObservableObject {
         }
         self.fetchRunInspect = fetchRunInspect ?? { runID, afterSeq in
             try RuntimeReadClient().inspect(runID: runID, after: afterSeq, limit: 50)
+        }
+        self.deleteRunsAction = deleteRuns ?? { runIDs, deleteAll in
+            try RuntimeReadClient().deleteRuns(runIDs: runIDs, deleteAll: deleteAll)
         }
         self.isTextInputComposing = isTextInputComposing
         self.worker = worker
@@ -391,24 +439,170 @@ final class RecordsViewModel: ObservableObject {
         return lower.hasPrefix("codebridged-probe") || lower.hasPrefix("codebridge-probe")
     }
 
-    /// Distinct MCP apps observed across currently connected/paired apps, loaded calls,
-    /// and server-wide `distinct_clients`, ready to render as one-click icon filter pills.
-    /// Connected apps appear first so Muse, Gemini Web, ChatGPT, etc. are always filterable.
-    var availableAppFilters: [AppFilterOption] {
-        var infoByKey: [String: CallerDisplayInfo] = [:]
-        var countByKey: [String: Int] = [:]
-        var rawClientsByKey: [String: Set<String>] = [:]
-        var connectedKeys = Set<String>()
-        var liveKeys = Set<String>()
+    /// Extracts an optional account note appended with `" · "` (e.g. `"Gemini Web · Work 2.0"` -> `"Work"`).
+    static func extractClientAccountNote(_ rawClientName: String?) -> String? {
+        guard let raw = rawClientName?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        guard let range = raw.range(of: " · ") else { return nil }
+        let suffix = String(raw[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !suffix.isEmpty else { return nil }
+        let cleaned = shortClientBadgeName(suffix).trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? nil : cleaned
+    }
 
+    private func siblingNotesByFamily() -> [String: Set<String>] {
+        var map: [String: Set<String>] = [:]
         for seed in connectedAppSeeds {
-            let key = seed.appearance.key
-            infoByKey[key] = seed.appearance
-            connectedKeys.insert(key)
-            if seed.isLive {
-                liveKeys.insert(key)
+            if let note = seed.accountNote?.lowercased(), !note.isEmpty {
+                map[seed.appearance.key, default: []].insert(note)
             }
         }
+        return map
+    }
+
+    private static func clientMatchesOption(
+        callerClass: String,
+        clientName: String?,
+        principalID: String?,
+        option: AppFilterOption,
+        siblingNotes: Set<String>
+    ) -> Bool {
+        let info = resolveCallerDisplay(
+            callerClass: callerClass,
+            clientName: clientName,
+            principalID: principalID
+        )
+        guard info.key == option.info.key else { return false }
+        guard option.isMultiAccountFamily else { return true }
+
+        let rawTrimmed = (clientName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawLower = rawTrimmed.lowercased()
+        let extracted = extractClientAccountNote(rawTrimmed)?.lowercased()
+
+        if let targetNote = option.accountNote?.lowercased(), !targetNote.isEmpty {
+            if extracted == targetNote { return true }
+            if rawLower.contains("· \(targetNote)")
+                || rawLower.contains("(\(targetNote))")
+                || rawLower == "\(option.displayName.lowercased()) \(targetNote)" {
+                return true
+            }
+            return false
+        }
+
+        // Unlabeled sibling account in a multi-account family matches calls that don't carry any sibling's note.
+        if let extracted, siblingNotes.contains(extracted) {
+            return false
+        }
+        for sib in siblingNotes {
+            if rawLower.contains("· \(sib)") || rawLower.contains("(\(sib))") {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// Distinct MCP apps & accounts observed across currently connected/paired apps,
+    /// loaded calls, and server-wide `distinct_clients`.
+    /// Connected apps (including multiple accounts of the same app with distinct notes)
+    /// appear first so the Session Logs sidebar can switch directly by connected account.
+    var availableAppFilters: [AppFilterOption] {
+        var familyCounts: [String: Int] = [:]
+        var siblingNotes: [String: Set<String>] = [:]
+        var connectedFamilyKeys = Set<String>()
+
+        for seed in connectedAppSeeds {
+            let fKey = seed.appearance.key
+            familyCounts[fKey, default: 0] += 1
+            connectedFamilyKeys.insert(fKey)
+            if let note = seed.accountNote?.lowercased(), !note.isEmpty {
+                siblingNotes[fKey, default: []].insert(note)
+            }
+        }
+
+        // 1. Build one option per connected app/account seed.
+        var connectedOptions: [AppFilterOption] = []
+        var usedConnectedIDs = Set<String>()
+        for seed in connectedAppSeeds {
+            let fKey = seed.appearance.key
+            let isMulti = (familyCounts[fKey] ?? 0) > 1
+            let optionID = isMulti ? seed.id : fKey
+            if usedConnectedIDs.contains(optionID) { continue }
+            usedConnectedIDs.insert(optionID)
+
+            let stub = AppFilterOption(
+                id: optionID,
+                info: seed.appearance,
+                displayName: seed.displayName,
+                accountNote: seed.accountNote,
+                count: 0,
+                matchingRawClients: [],
+                isConnectedApp: true,
+                isLiveApp: seed.isLive,
+                isStandbyApp: seed.isStandby,
+                connectedAppID: seed.id,
+                isMultiAccountFamily: isMulti
+            )
+            let sibs = siblingNotes[fKey] ?? []
+            var matchCount = 0
+            var rawClients = Set<String>()
+            for call in calls {
+                if let raw = call.client_name?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !raw.isEmpty,
+                   Self.isInternalProbeClientName(raw) {
+                    continue
+                }
+                if Self.clientMatchesOption(
+                    callerClass: call.caller_class,
+                    clientName: call.client_name,
+                    principalID: call.principal_id,
+                    option: stub,
+                    siblingNotes: sibs
+                ) {
+                    matchCount += 1
+                    if let raw = call.client_name?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+                        rawClients.insert(raw)
+                    }
+                }
+            }
+            for raw in stats.distinct_clients {
+                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { continue }
+                let lower = trimmed.lowercased()
+                if lower.hasPrefix("codebridge-embedded-hub")
+                    || lower.hasPrefix("codebridged-hub-link")
+                    || Self.isInternalProbeClientName(trimmed) {
+                    continue
+                }
+                if Self.clientMatchesOption(
+                    callerClass: "remote_ai",
+                    clientName: trimmed,
+                    principalID: nil,
+                    option: stub,
+                    siblingNotes: sibs
+                ) {
+                    rawClients.insert(trimmed)
+                }
+            }
+            connectedOptions.append(AppFilterOption(
+                id: optionID,
+                info: seed.appearance,
+                displayName: seed.displayName,
+                accountNote: seed.accountNote,
+                count: matchCount,
+                matchingRawClients: rawClients.sorted(),
+                isConnectedApp: true,
+                isLiveApp: seed.isLive,
+                isStandbyApp: seed.isStandby,
+                connectedAppID: seed.id,
+                isMultiAccountFamily: isMulti
+            ))
+        }
+
+        // 2. Build options for observed non-connected historical sources (e.g. HTTP MCP, Codex, Claude).
+        var otherInfoByKey: [String: CallerDisplayInfo] = [:]
+        var otherCountByKey: [String: Int] = [:]
+        var otherRawClientsByKey: [String: Set<String>] = [:]
 
         for call in calls {
             if let raw = call.client_name?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -421,12 +615,13 @@ final class RecordsViewModel: ObservableObject {
                 clientName: call.client_name,
                 principalID: call.principal_id
             )
-            if infoByKey[info.key] == nil {
-                infoByKey[info.key] = info
+            guard !connectedFamilyKeys.contains(info.key) else { continue }
+            if otherInfoByKey[info.key] == nil {
+                otherInfoByKey[info.key] = info
             }
-            countByKey[info.key, default: 0] += 1
+            otherCountByKey[info.key, default: 0] += 1
             if let raw = call.client_name?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
-                rawClientsByKey[info.key, default: []].insert(raw)
+                otherRawClientsByKey[info.key, default: []].insert(raw)
             }
         }
 
@@ -434,8 +629,6 @@ final class RecordsViewModel: ObservableObject {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { continue }
             let lower = trimmed.lowercased()
-            // Skip internal proxies and self-test probes from the primary app icon bar
-            // (they remain accessible via the full Filter → MCP Client menu if needed).
             if lower.hasPrefix("codebridge-embedded-hub")
                 || lower.hasPrefix("codebridged-hub-link")
                 || Self.isInternalProbeClientName(trimmed) {
@@ -446,21 +639,30 @@ final class RecordsViewModel: ObservableObject {
                 clientName: trimmed,
                 principalID: nil
             )
-            if infoByKey[info.key] == nil {
-                infoByKey[info.key] = info
+            guard !connectedFamilyKeys.contains(info.key) else { continue }
+            if otherInfoByKey[info.key] == nil {
+                otherInfoByKey[info.key] = info
             }
-            rawClientsByKey[info.key, default: []].insert(trimmed)
+            otherRawClientsByKey[info.key, default: []].insert(trimmed)
         }
 
-        return infoByKey.values.map { info in
+        let otherOptions = otherInfoByKey.values.map { info in
             AppFilterOption(
+                id: info.key,
                 info: info,
-                count: countByKey[info.key] ?? 0,
-                matchingRawClients: Array(rawClientsByKey[info.key] ?? []).sorted(),
-                isConnectedApp: connectedKeys.contains(info.key),
-                isLiveApp: liveKeys.contains(info.key)
+                displayName: info.label,
+                accountNote: nil,
+                count: otherCountByKey[info.key] ?? 0,
+                matchingRawClients: Array(otherRawClientsByKey[info.key] ?? []).sorted(),
+                isConnectedApp: false,
+                isLiveApp: false,
+                isStandbyApp: false,
+                connectedAppID: nil,
+                isMultiAccountFamily: false
             )
-        }.sorted { lhs, rhs in
+        }
+
+        return (connectedOptions + otherOptions).sorted { lhs, rhs in
             if lhs.isConnectedApp != rhs.isConnectedApp {
                 return lhs.isConnectedApp && !rhs.isConnectedApp
             }
@@ -468,13 +670,26 @@ final class RecordsViewModel: ObservableObject {
             if lhs.isLiveApp != rhs.isLiveApp {
                 return lhs.isLiveApp && !rhs.isLiveApp
             }
-            return lhs.info.label.localizedCaseInsensitiveCompare(rhs.info.label) == .orderedAscending
+            let labelOrder = lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName)
+            if labelOrder != .orderedSame { return labelOrder == .orderedAscending }
+            return (lhs.accountNote ?? "").localizedCaseInsensitiveCompare(rhs.accountNote ?? "") == .orderedAscending
         }
+    }
+
+    var connectedAppFilterOptions: [AppFilterOption] {
+        availableAppFilters.filter(\.isConnectedApp)
+    }
+
+    var otherAppFilterOptions: [AppFilterOption] {
+        availableAppFilters.filter { !$0.isConnectedApp }
     }
 
     var activeAppFilterOption: AppFilterOption? {
         guard !selectedAppFilterKey.isEmpty else { return nil }
-        return availableAppFilters.first(where: { $0.info.key == selectedAppFilterKey })
+        let filters = availableAppFilters
+        return filters.first(where: { $0.id == selectedAppFilterKey })
+            ?? filters.first(where: { $0.connectedAppID == selectedAppFilterKey })
+            ?? filters.first(where: { $0.info.key == selectedAppFilterKey })
     }
 
     var hasHistoricalHTTPMCPCalls: Bool {
@@ -482,42 +697,78 @@ final class RecordsViewModel: ObservableObject {
     }
 
     var activeAppFilterInfo: CallerDisplayInfo? {
-        guard !selectedAppFilterKey.isEmpty else { return nil }
-        return availableAppFilters.first(where: { $0.info.key == selectedAppFilterKey })?.info
+        activeAppFilterOption?.info
     }
 
-    /// Sessions matching the active app icon filter (or all sessions when unfiltered).
+    private func matchesActiveAppFilter(callerClass: String, clientName: String?, principalID: String?) -> Bool {
+        guard !selectedAppFilterKey.isEmpty else { return true }
+        if let option = activeAppFilterOption {
+            let sibs = siblingNotesByFamily()[option.info.key] ?? []
+            return Self.clientMatchesOption(
+                callerClass: callerClass,
+                clientName: clientName,
+                principalID: principalID,
+                option: option,
+                siblingNotes: sibs
+            )
+        }
+        let key = Self.resolveCallerDisplay(
+            callerClass: callerClass,
+            clientName: clientName,
+            principalID: principalID
+        ).key
+        return key == selectedAppFilterKey
+    }
+
+    /// Sessions matching the active app/account filter (or all sessions when unfiltered).
     var filteredSessions: [AgentSessionGroup] {
         guard !selectedAppFilterKey.isEmpty else { return sessions }
-        return sessions.filter { $0.callerDisplay.key == selectedAppFilterKey }
+        return sessions.filter { session in
+            matchesActiveAppFilter(
+                callerClass: session.callerClass,
+                clientName: session.clientName,
+                principalID: session.principalID
+            )
+        }
     }
 
-    /// Loaded calls matching the active app icon filter (used for All Activity count).
+    /// Loaded calls matching the active app/account filter (used for All Activity count).
     var filteredCallsCount: Int {
         guard !selectedAppFilterKey.isEmpty else { return calls.count }
         return calls.reduce(0) { acc, call in
-            let key = Self.resolveCallerDisplay(
+            acc + (matchesActiveAppFilter(
                 callerClass: call.caller_class,
                 clientName: call.client_name,
                 principalID: call.principal_id
-            ).key
-            return acc + (key == selectedAppFilterKey ? 1 : 0)
+            ) ? 1 : 0)
         }
     }
 
     func selectAppFilter(_ key: String) {
-        let next = (!key.isEmpty && key == selectedAppFilterKey) ? "" : key
+        let resolvedKey: String
+        if key.isEmpty {
+            resolvedKey = ""
+        } else if let match = availableAppFilters.first(where: { $0.id == key || $0.connectedAppID == key || $0.info.key == key }) {
+            resolvedKey = match.id
+        } else {
+            resolvedKey = key
+        }
+        let next = (!resolvedKey.isEmpty && resolvedKey == selectedAppFilterKey) ? "" : resolvedKey
         selectedAppFilterKey = next
 
         if !next.isEmpty, case .session(let sid) = sidebarSelection {
             if let current = sessions.first(where: { $0.id == sid }),
-               current.callerDisplay.key != next {
+               !matchesActiveAppFilter(
+                callerClass: current.callerClass,
+                clientName: current.clientName,
+                principalID: current.principalID
+               ) {
                 sidebarSelection = .allCalls
             }
         }
 
         if !next.isEmpty {
-            let option = availableAppFilters.first(where: { $0.info.key == next })
+            let option = activeAppFilterOption
             if let option, option.count == 0, option.matchingRawClients.count == 1 {
                 let rawClient = option.matchingRawClients[0]
                 if selectedClientFilter != rawClient {
@@ -538,16 +789,28 @@ final class RecordsViewModel: ObservableObject {
         }
     }
 
-    /// Selects a specific connected app without toggling it off if already selected,
-    /// and clears any conflicting manual dropdown client filter.
+    /// Selects a specific connected app/account without toggling it off if already selected,
+    /// switches back to the live activity stream, and clears any conflicting manual dropdown client filter.
     func applyConnectedAppFilter(_ key: String) {
+        dotViewModel.setPaneVisible(false)
         sidebarSelection = .allCalls
         activeTab = .toolCalls
         if !selectedClientFilter.isEmpty && selectedClientFilter != appFilterBackedByClientFilter {
             selectedClientFilter = ""
         }
-        if selectedAppFilterKey != key {
-            selectAppFilter(key)
+        let targetID = availableAppFilters.first(where: { $0.id == key || $0.connectedAppID == key || $0.info.key == key })?.id ?? key
+        if selectedAppFilterKey != targetID {
+            selectAppFilter(targetID)
+        }
+    }
+
+    /// Switches the left sidebar back to the unfiltered All Activity stream across all connected apps.
+    func selectSidebarAllApps() {
+        dotViewModel.setPaneVisible(false)
+        sidebarSelection = .allCalls
+        activeTab = .toolCalls
+        if !selectedAppFilterKey.isEmpty {
+            selectAppFilter("")
         }
     }
 
@@ -581,17 +844,22 @@ final class RecordsViewModel: ObservableObject {
     private func recomputeVisibleTranscript() {
         let base: [RuntimeToolCallSummary]
         if let session = activeSession,
-           selectedAppFilterKey.isEmpty || session.callerDisplay.key == selectedAppFilterKey {
+           selectedAppFilterKey.isEmpty
+            || matchesActiveAppFilter(
+                callerClass: session.callerClass,
+                clientName: session.clientName,
+                principalID: session.principalID
+            ) {
             base = session.calls
         } else {
             let matching = selectedAppFilterKey.isEmpty
                 ? calls
                 : calls.filter { call in
-                    Self.resolveCallerDisplay(
+                    matchesActiveAppFilter(
                         callerClass: call.caller_class,
                         clientName: call.client_name,
                         principalID: call.principal_id
-                    ).key == selectedAppFilterKey
+                    )
                 }
             base = matching.sorted { lhs, rhs in
                 if lhs.id != rhs.id { return lhs.id < rhs.id }
@@ -1212,6 +1480,73 @@ final class RecordsViewModel: ObservableObject {
         }
     }
 
+    static func isRunActive(_ status: String) -> Bool {
+        let lower = status.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lower == "queued" || lower == "running"
+    }
+
+    var deletableRunsCount: Int {
+        runs.filter { !Self.isRunActive($0.status) }.count
+    }
+
+    func deleteRun(_ runID: String) {
+        let trimmed = runID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !deletingRuns else { return }
+        if let run = runs.first(where: { $0.run_id == trimmed }), Self.isRunActive(run.status) {
+            runsError = L10n.text("records.runs.delete_active_blocked", fallback: "Active runs cannot be deleted while queued or running.")
+            return
+        }
+        performDeleteRuns(runIDs: [trimmed], deleteAll: false)
+    }
+
+    func clearAllRuns() {
+        guard !deletingRuns, deletableRunsCount > 0 else { return }
+        performDeleteRuns(runIDs: [], deleteAll: true)
+    }
+
+    private func performDeleteRuns(runIDs: [String], deleteAll: Bool) {
+        deletingRuns = true
+        runsError = nil
+        let action = deleteRunsAction
+        worker.async { [weak self] in
+            let result = Result { try action(runIDs, deleteAll) }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.deletingRuns = false
+                switch result {
+                case .success:
+                    if deleteAll {
+                        self.runs.removeAll { !Self.isRunActive($0.status) }
+                    } else {
+                        let removed = Set(runIDs)
+                        self.runs.removeAll { removed.contains($0.run_id) }
+                    }
+                    if let current = self.selectedRunID,
+                       !self.runs.contains(where: { $0.run_id == current }) {
+                        if let next = self.runs.first {
+                            if case .run = self.sidebarSelection {
+                                self.selectSidebar(.run(next.run_id))
+                            } else {
+                                self.selectRun(next.run_id)
+                            }
+                        } else {
+                            self.selectedRunID = nil
+                            self.selectedRunDetail = nil
+                            self.runDetailError = nil
+                            if case .run = self.sidebarSelection {
+                                self.sidebarSelection = .allCalls
+                                self.activeTab = .toolCalls
+                            }
+                        }
+                    }
+                    self.refreshRuns(preserveSelection: true, silent: true)
+                case .failure(let error):
+                    self.runsError = String(describing: error)
+                }
+            }
+        }
+    }
+
     // MARK: - Session & Turn Grouping
 
     static func groupIntoSessions(_ calls: [RuntimeToolCallSummary], sessionGapSeconds: TimeInterval = 600) -> [AgentSessionGroup] {
@@ -1241,7 +1576,9 @@ final class RecordsViewModel: ObservableObject {
                     clientName: call.client_name,
                     principalID: call.principal_id
                 ).key
-                if last.caller_class != call.caller_class || prevCallerKey != nextCallerKey {
+                let prevNote = extractClientAccountNote(last.client_name)?.lowercased() ?? ""
+                let nextNote = extractClientAccountNote(call.client_name)?.lowercased() ?? ""
+                if last.caller_class != call.caller_class || prevCallerKey != nextCallerKey || prevNote != nextNote {
                     startNew = true
                 } else if let prevDate = currentDate, let nowDate = callDate {
                     let gap = nowDate.timeIntervalSince(prevDate)

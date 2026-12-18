@@ -1144,4 +1144,240 @@ final class RecordsViewModelTests: XCTestCase {
         vm.applyConnectedAppFilter("gemini_web")
         XCTAssertEqual(vm.selectedAppFilterKey, "gemini_web")
     }
+
+    func testMultiAccountAppFilteringDistinguishesNotesAndSeparatesSessions() {
+        let workCall = RuntimeToolCallSummary(
+            id: 30,
+            call_id: "call-gemini-work",
+            at: "2026-12-18T14:00:00Z",
+            caller_class: "remote_ai",
+            principal_id: "hub:embedded:emb_1",
+            client_name: "Gemini Web · Work 2.0",
+            tool_name: "read",
+            status: "ok",
+            duration_ms: 14
+        )
+        let personalCall = RuntimeToolCallSummary(
+            id: 31,
+            call_id: "call-gemini-personal",
+            at: "2026-12-18T14:00:10Z",
+            caller_class: "remote_ai",
+            principal_id: "hub:embedded:emb_1",
+            client_name: "Gemini Web · Personal",
+            tool_name: "grep",
+            status: "ok",
+            duration_ms: 19
+        )
+        let unlabeledCall = RuntimeToolCallSummary(
+            id: 32,
+            call_id: "call-gemini-plain",
+            at: "2026-12-18T14:00:20Z",
+            caller_class: "remote_ai",
+            principal_id: "hub:embedded:emb_1",
+            client_name: "Gemini Web 2.0",
+            tool_name: "ls",
+            status: "ok",
+            duration_ms: 10
+        )
+
+        let exp = expectation(description: "multi-account calls loaded")
+        let vm = RecordsViewModel(
+            fetchToolCalls: { _, _ in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { exp.fulfill() }
+                return RuntimeToolCallsPage(
+                    server_time: "2026-12-18T14:01:00Z",
+                    calls: [workCall, personalCall, unlabeledCall],
+                    stats: RuntimeToolCallStats(
+                        total_count: 3,
+                        ok_count: 3,
+                        distinct_tools: ["grep", "ls", "read"],
+                        distinct_clients: ["Gemini Web · Work 2.0", "Gemini Web · Personal", "Gemini Web 2.0"]
+                    )
+                )
+            },
+            fetchToolCallDetail: { _ in
+                RuntimeToolCallDetailResponse(server_time: "2026-12-18T14:01:00Z", call: Self.makeDetail(from: workCall))
+            },
+            worker: DispatchQueue(label: "test.records.vm.multiaccount")
+        )
+
+        let geminiAppearance = RecordsViewModel.resolveCallerDisplay(callerClass: "remote_ai", clientName: "Gemini Web", principalID: "")
+        vm.connectedAppSeeds = [
+            ConnectedAppFilterSeed(id: "oauth:cb-work", displayName: "Gemini Web", accountNote: "Work", appearance: geminiAppearance, isLive: true, oauthClientID: "cb-work"),
+            ConnectedAppFilterSeed(id: "oauth:cb-personal", displayName: "Gemini Web", accountNote: "Personal", appearance: geminiAppearance, isLive: false, isStandby: true, oauthClientID: "cb-personal"),
+            ConnectedAppFilterSeed(id: "oauth:cb-default", displayName: "Gemini Web", accountNote: nil, appearance: geminiAppearance, isLive: false, isStandby: true, oauthClientID: "cb-default"),
+        ]
+
+        vm.refreshToolCalls(preserveSelection: false)
+        wait(for: [exp], timeout: 3.0)
+
+        // Account note extraction strips trailing version token.
+        XCTAssertEqual(RecordsViewModel.extractClientAccountNote("Gemini Web · Work 2.0"), "Work")
+        XCTAssertEqual(RecordsViewModel.extractClientAccountNote("Gemini Web · Personal"), "Personal")
+        XCTAssertNil(RecordsViewModel.extractClientAccountNote("Gemini Web 2.0"))
+
+        // Sessions split by distinct account notes even within the same minute.
+        XCTAssertEqual(vm.sessions.count, 3)
+
+        let connected = vm.connectedAppFilterOptions
+        XCTAssertEqual(connected.count, 3)
+        XCTAssertEqual(connected.first(where: { $0.id == "oauth:cb-work" })?.count, 1)
+        XCTAssertEqual(connected.first(where: { $0.id == "oauth:cb-personal" })?.count, 1)
+        XCTAssertEqual(connected.first(where: { $0.id == "oauth:cb-default" })?.count, 1)
+
+        // Filtering by Work account shows only Work call; Personal shows only Personal; Default shows unlabeled call.
+        vm.applyConnectedAppFilter("oauth:cb-work")
+        XCTAssertEqual(vm.visibleTurns.flatMap(\.calls).map(\.call_id), ["call-gemini-work"])
+        XCTAssertEqual(vm.filteredSessions.count, 1)
+
+        vm.applyConnectedAppFilter("oauth:cb-personal")
+        XCTAssertEqual(vm.visibleTurns.flatMap(\.calls).map(\.call_id), ["call-gemini-personal"])
+
+        vm.applyConnectedAppFilter("oauth:cb-default")
+        XCTAssertEqual(vm.visibleTurns.flatMap(\.calls).map(\.call_id), ["call-gemini-plain"])
+
+        // Switching back to All Apps restores all 3 calls.
+        vm.selectSidebarAllApps()
+        XCTAssertEqual(vm.selectedAppFilterKey, "")
+        XCTAssertEqual(vm.visibleTurns.flatMap(\.calls).count, 3)
+    }
+
+    private static func makeRunFixture(id: String, provider: String, model: String, status: String, createdAt: String) throws -> RuntimeRun {
+        let json = """
+        {
+          "run_id": "\(id)",
+          "session_id": "sess_1",
+          "project_id": "proj_1",
+          "provider": "\(provider)",
+          "model": "\(model)",
+          "autonomy": "supervised",
+          "status": "\(status)",
+          "created_at": "\(createdAt)",
+          "last_seq": 1
+        }
+        """
+        return try JSONDecoder().decode(RuntimeRun.self, from: Data(json.utf8))
+    }
+
+    private static func makeRunsPageFixture(runs: [RuntimeRun]) throws -> RuntimeRunsPage {
+        let runsData = try JSONEncoder().encode(runs)
+        let runsJSON = String(data: runsData, encoding: .utf8) ?? "[]"
+        let pageJSON = """
+        {
+          "runtime_view_version": 1,
+          "server_time": "2026-12-18T14:06:00Z",
+          "runs": \(runsJSON),
+          "has_more": false,
+          "next_cursor": ""
+        }
+        """
+        return try JSONDecoder().decode(RuntimeRunsPage.self, from: Data(pageJSON.utf8))
+    }
+
+    private static func makeInspectPageFixture(run: RuntimeRun) throws -> RuntimeInspectPage {
+        let runData = try JSONEncoder().encode(run)
+        let runJSON = String(data: runData, encoding: .utf8) ?? "{}"
+        let pageJSON = """
+        {
+          "runtime_view_version": 1,
+          "server_time": "2026-12-18T14:06:00Z",
+          "run": \(runJSON),
+          "events": [],
+          "raw": [],
+          "artifacts": [],
+          "computer_sessions": [],
+          "artifacts_truncated": false,
+          "computer_sessions_truncated": false,
+          "next_seq": 1,
+          "has_more": false
+        }
+        """
+        return try JSONDecoder().decode(RuntimeInspectPage.self, from: Data(pageJSON.utf8))
+    }
+
+    func testDeleteSingleRunClearAllRunsAndActiveRunProtection() throws {
+        final class RunStore: @unchecked Sendable {
+            var runs: [RuntimeRun]
+            var deleteRequests: [(ids: [String], deleteAll: Bool)] = []
+            init(runs: [RuntimeRun]) { self.runs = runs }
+        }
+
+        let store = RunStore(runs: [
+            try Self.makeRunFixture(id: "run_active", provider: "claude", model: "sonnet", status: "running", createdAt: "2026-12-18T14:05:00Z"),
+            try Self.makeRunFixture(id: "run_done_1", provider: "codex", model: "gpt-5", status: "completed", createdAt: "2026-12-18T14:02:00Z"),
+            try Self.makeRunFixture(id: "run_failed_1", provider: "gemini", model: "pro", status: "failed", createdAt: "2026-12-18T14:00:00Z"),
+        ])
+        let loadExp = expectation(description: "runs loaded")
+        let delOneExp = expectation(description: "single run deleted")
+        let clearAllExp = expectation(description: "clear all runs completed")
+        final class Counter: @unchecked Sendable { var loads = 0 }
+        let counter = Counter()
+
+        let vm = RecordsViewModel(
+            fetchToolCalls: { _, _ in RuntimeToolCallsPage(server_time: "2026-12-18T14:06:00Z", calls: []) },
+            fetchToolCallDetail: { _ in fatalError("unused") },
+            fetchRuns: { _, _ in
+                counter.loads += 1
+                if counter.loads == 1 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { loadExp.fulfill() }
+                }
+                return try Self.makeRunsPageFixture(runs: store.runs)
+            },
+            fetchRunInspect: { runID, _ in
+                let run = store.runs.first(where: { $0.run_id == runID }) ?? store.runs[0]
+                return try Self.makeInspectPageFixture(run: run)
+            },
+            deleteRuns: { ids, deleteAll in
+                store.deleteRequests.append((ids, deleteAll))
+                if deleteAll {
+                    let removed = store.runs.filter { !RecordsViewModel.isRunActive($0.status) }.map(\.run_id)
+                    store.runs.removeAll { !RecordsViewModel.isRunActive($0.status) }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { clearAllExp.fulfill() }
+                    return RuntimeRunsDeleteResponse(
+                        server_time: "2026-12-18T14:06:00Z",
+                        deleted_count: removed.count,
+                        skipped_active_count: store.runs.count,
+                        remaining_count: store.runs.count
+                    )
+                } else {
+                    store.runs.removeAll { ids.contains($0.run_id) }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { delOneExp.fulfill() }
+                    return RuntimeRunsDeleteResponse(
+                        server_time: "2026-12-18T14:06:00Z",
+                        deleted_count: ids.count,
+                        skipped_active_count: 0,
+                        remaining_count: store.runs.count
+                    )
+                }
+            },
+            worker: DispatchQueue(label: "test.records.vm.runsdelete")
+        )
+
+        vm.refreshRuns(preserveSelection: false)
+        wait(for: [loadExp], timeout: 3.0)
+
+        XCTAssertEqual(vm.runs.count, 3)
+        XCTAssertEqual(vm.deletableRunsCount, 2)
+
+        // Attempting to delete an active running job is blocked client-side without calling IPC.
+        vm.deleteRun("run_active")
+        XCTAssertNotNil(vm.runsError)
+        XCTAssertTrue(store.deleteRequests.isEmpty)
+
+        // Deleting a finished run succeeds and updates selection cleanly.
+        vm.selectSidebar(.run("run_done_1"))
+        vm.deleteRun("run_done_1")
+        wait(for: [delOneExp], timeout: 3.0)
+        XCTAssertEqual(store.deleteRequests.count, 1)
+        XCTAssertEqual(store.deleteRequests[0].ids, ["run_done_1"])
+        XCTAssertEqual(vm.runs.map { $0.run_id }, ["run_active", "run_failed_1"])
+
+        // Clear all finished runs deletes remaining finished runs while keeping active run.
+        vm.clearAllRuns()
+        wait(for: [clearAllExp], timeout: 3.0)
+        XCTAssertEqual(store.deleteRequests.count, 2)
+        XCTAssertTrue(store.deleteRequests[1].deleteAll)
+        XCTAssertEqual(vm.runs.map { $0.run_id }, ["run_active"])
+        XCTAssertEqual(vm.deletableRunsCount, 0)
+    }
 }
