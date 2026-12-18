@@ -118,10 +118,14 @@ public struct HubLinkConfigureParams: Codable, Equatable, Sendable {
     }
 }
 
-/// Secret-free snapshot of one live MCP client session connected to the Embedded Hub.
+/// Secret-free snapshot of one live MCP client app connected to the Embedded Hub.
+/// Multiple concurrent sessions from the same app are aggregated with `session_count`.
 public struct ConnectedMCPClient: Codable, Equatable, Identifiable, Sendable {
-    public var id: String { session_id }
+    public var id: String {
+        "\(client_name.lowercased())|\(transport)|\(auth_kind)|\(token_id ?? "")|\(oauth_client_id ?? "")|\(subject ?? "")|\(scope_channel)|\(fixed_host_id ?? "")"
+    }
     public var session_id: String
+    public var session_count: Int
     public var client_name: String
     public var client_version: String?
     public var transport: String
@@ -129,6 +133,7 @@ public struct ConnectedMCPClient: Codable, Equatable, Identifiable, Sendable {
     public var auth_kind: String
     public var token_id: String?
     public var token_label: String?
+    public var oauth_client_id: String?
     public var subject: String?
     public var fixed_host_id: String?
     public var connected_at: String?
@@ -137,6 +142,7 @@ public struct ConnectedMCPClient: Codable, Equatable, Identifiable, Sendable {
 
     public init(
         sessionID: String,
+        sessionCount: Int = 1,
         clientName: String,
         clientVersion: String? = nil,
         transport: String = "streamable_http",
@@ -144,6 +150,7 @@ public struct ConnectedMCPClient: Codable, Equatable, Identifiable, Sendable {
         authKind: String = "bearer",
         tokenID: String? = nil,
         tokenLabel: String? = nil,
+        oauthClientID: String? = nil,
         subject: String? = nil,
         fixedHostID: String? = nil,
         connectedAt: String? = nil,
@@ -151,6 +158,7 @@ public struct ConnectedMCPClient: Codable, Equatable, Identifiable, Sendable {
         requestCount: Int = 0
     ) {
         self.session_id = sessionID
+        self.session_count = max(1, sessionCount)
         self.client_name = clientName
         self.client_version = clientVersion
         self.transport = transport
@@ -158,6 +166,7 @@ public struct ConnectedMCPClient: Codable, Equatable, Identifiable, Sendable {
         self.auth_kind = authKind
         self.token_id = tokenID
         self.token_label = tokenLabel
+        self.oauth_client_id = oauthClientID
         self.subject = subject
         self.fixed_host_id = fixedHostID
         self.connected_at = connectedAt
@@ -166,14 +175,15 @@ public struct ConnectedMCPClient: Codable, Equatable, Identifiable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case session_id, client_name, client_version, transport
-        case scope_channel, auth_kind, token_id, token_label
+        case session_id, session_count, client_name, client_version, transport
+        case scope_channel, auth_kind, token_id, token_label, oauth_client_id
         case subject, fixed_host_id, connected_at, last_active_at, request_count
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.session_id = try c.decodeIfPresent(String.self, forKey: .session_id) ?? UUID().uuidString
+        self.session_count = max(1, try c.decodeIfPresent(Int.self, forKey: .session_count) ?? 1)
         self.client_name = try c.decodeIfPresent(String.self, forKey: .client_name) ?? "mcp-client"
         self.client_version = try c.decodeIfPresent(String.self, forKey: .client_version)
         self.transport = try c.decodeIfPresent(String.self, forKey: .transport) ?? "streamable_http"
@@ -181,6 +191,7 @@ public struct ConnectedMCPClient: Codable, Equatable, Identifiable, Sendable {
         self.auth_kind = try c.decodeIfPresent(String.self, forKey: .auth_kind) ?? ""
         self.token_id = try c.decodeIfPresent(String.self, forKey: .token_id)
         self.token_label = try c.decodeIfPresent(String.self, forKey: .token_label)
+        self.oauth_client_id = try c.decodeIfPresent(String.self, forKey: .oauth_client_id)
         self.subject = try c.decodeIfPresent(String.self, forKey: .subject)
         self.fixed_host_id = try c.decodeIfPresent(String.self, forKey: .fixed_host_id)
         self.connected_at = try c.decodeIfPresent(String.self, forKey: .connected_at)

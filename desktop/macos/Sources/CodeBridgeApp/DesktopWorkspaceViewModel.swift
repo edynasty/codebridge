@@ -52,6 +52,7 @@ struct DaemonOverviewSnapshot: Equatable {
 /// Sub-tab inside the Connections workspace pane.
 enum ConnectionsChannelTab: String, CaseIterable, Identifiable {
     case embeddedHTTP
+    case connectedApps
     case remoteHub
     case openaiTunnel
     case localService
@@ -722,6 +723,58 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             return String(embeddedMCPURL.dropLast(4)) + "/sse"
         }
         return embeddedMCPURL
+    }
+
+    /// Live MCP client apps deduplicated by logical app identity so repeated
+    /// Streamable HTTP sessions from the same client (e.g. Muse / Gemini Web)
+    /// always appear as a single row with summed session and request counts.
+    var deduplicatedConnectedClients: [ConnectedMCPClient] {
+        guard let raw = embeddedHubStatus?.connected_clients, !raw.isEmpty else {
+            return []
+        }
+        var order: [String] = []
+        var merged: [String: ConnectedMCPClient] = [:]
+        for item in raw {
+            let key = item.id
+            if var existing = merged[key] {
+                existing.session_count += max(1, item.session_count)
+                existing.request_count += item.request_count
+                if existing.client_version == nil || existing.client_version?.isEmpty == true {
+                    existing.client_version = item.client_version
+                }
+                if existing.token_label == nil || existing.token_label?.isEmpty == true {
+                    existing.token_label = item.token_label
+                }
+                if let lhs = existing.connected_at, let rhs = item.connected_at {
+                    if rhs < lhs { existing.connected_at = rhs }
+                } else if existing.connected_at == nil {
+                    existing.connected_at = item.connected_at
+                }
+                let itemNewer: Bool
+                if let lhs = existing.last_active_at, let rhs = item.last_active_at {
+                    itemNewer = rhs >= lhs
+                } else {
+                    itemNewer = item.last_active_at != nil
+                }
+                if itemNewer {
+                    existing.last_active_at = item.last_active_at
+                    existing.session_id = item.session_id
+                    if let ver = item.client_version, !ver.isEmpty {
+                        existing.client_version = ver
+                    }
+                }
+                merged[key] = existing
+            } else {
+                order.append(key)
+                merged[key] = item
+            }
+        }
+        return order.compactMap { merged[$0] }.sorted { lhs, rhs in
+            let l = lhs.last_active_at ?? ""
+            let r = rhs.last_active_at ?? ""
+            if l != r { return l > r }
+            return lhs.client_name.localizedCaseInsensitiveCompare(rhs.client_name) == .orderedAscending
+        }
     }
 
     var embeddedHTTPConfigJSON: String {
@@ -2039,6 +2092,15 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                 }
             }
         }
+    }
+
+    func dismissLatestOAuthClientCredentials() {
+        latestOAuthClientID = nil
+        latestOAuthClientSecret = nil
+    }
+
+    func dismissLatestEmbeddedToken() {
+        latestEmbeddedToken = nil
     }
 
     func deleteOAuthClient(_ clientID: String) {

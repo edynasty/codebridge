@@ -268,14 +268,18 @@ func (p *LocalProvider) getSession(ctx context.Context, ch ScopeChannel) (*mcp.C
 		return existing, nil
 	}
 
-	httpClient := p.httpClient
+	httpClient := &http.Client{
+		Transport: localIngressTransport{
+			base: p.httpClient.Transport,
+		},
+	}
 	if ch != ScopeChannelLocalMCP {
 		tok := strings.TrimSpace(p.cfg.EmbeddedHubToken)
 		if tok == "" {
 			return nil, errors.New("embedded hub remote ingress token not configured")
 		}
 		httpClient = &http.Client{
-			Transport: authHeaderTransport{
+			Transport: localIngressTransport{
 				base:  p.httpClient.Transport,
 				token: tok,
 			},
@@ -338,14 +342,19 @@ func (p *LocalProvider) resetSession(ch ScopeChannel, failed *mcp.ClientSession)
 	_ = failed.Close()
 }
 
-type authHeaderTransport struct {
+type localIngressTransport struct {
 	base  http.RoundTripper
 	token string
 }
 
-func (t authHeaderTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (t localIngressTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	cp := req.Clone(req.Context())
-	cp.Header.Set("Authorization", "Bearer "+t.token)
+	if t.token != "" {
+		cp.Header.Set("Authorization", "Bearer "+t.token)
+	}
+	if clientName := CallerClientNameFromContext(req.Context()); clientName != "" {
+		cp.Header.Set(HeaderClientName, clientName)
+	}
 	return t.base.RoundTrip(cp)
 }
 

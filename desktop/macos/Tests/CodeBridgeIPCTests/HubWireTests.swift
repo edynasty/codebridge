@@ -378,4 +378,68 @@ final class HubWireTests: XCTestCase {
         XCTAssertEqual(page.calls.first?.principal_id, "hub:hub_abc123")
         XCTAssertEqual(page.stats.distinct_principals, ["hub:hub_abc123", "uid:501:local_mcp"])
     }
+
+    func testConnectedMCPClientSessionCountOAuthClientIDAndDeleteWire() throws {
+        let modernJSON = Data("""
+        {
+          "session_id": "sess_new",
+          "session_count": 4,
+          "client_name": "Muse",
+          "client_version": "1.2.0",
+          "transport": "streamable_http",
+          "scope_channel": "remote_ai",
+          "auth_kind": "oauth",
+          "oauth_client_id": "cb-muse-123",
+          "subject": "owner",
+          "request_count": 19
+        }
+        """.utf8)
+        let modern = try JSONDecoder().decode(ConnectedMCPClient.self, from: modernJSON)
+        XCTAssertEqual(modern.session_count, 4)
+        XCTAssertEqual(modern.oauth_client_id, "cb-muse-123")
+        XCTAssertEqual(modern.request_count, 19)
+
+        // Legacy payload without session_count or oauth_client_id defaults session_count to 1.
+        let legacyJSON = Data("""
+        {
+          "session_id": "sess_legacy",
+          "client_name": "Gemini Web",
+          "transport": "streamable_http",
+          "scope_channel": "remote_ai",
+          "auth_kind": "oauth",
+          "request_count": 3
+        }
+        """.utf8)
+        let legacy = try JSONDecoder().decode(ConnectedMCPClient.self, from: legacyJSON)
+        XCTAssertEqual(legacy.session_count, 1)
+        XCTAssertNil(legacy.oauth_client_id)
+
+        // Tool call stats distinct_clients + delete response round-trip.
+        let statsJSON = Data("""
+        {
+          "total_count": 3,
+          "distinct_tools": ["read"],
+          "distinct_principals": ["hub:embedded:emb_1"],
+          "distinct_clients": ["Muse 1.0", "Gemini Web"]
+        }
+        """.utf8)
+        let stats = try JSONDecoder().decode(RuntimeToolCallStats.self, from: statsJSON)
+        XCTAssertEqual(stats.distinct_clients, ["Muse 1.0", "Gemini Web"])
+
+        let delJSON = Data("""
+        {
+          "runtime_view_version": 1,
+          "server_time": "2026-12-18T12:00:00Z",
+          "deleted_count": 5,
+          "remaining_count": 12
+        }
+        """.utf8)
+        let delResp = try JSONDecoder().decode(RuntimeToolCallsDeleteResponse.self, from: delJSON)
+        XCTAssertEqual(delResp.deleted_count, 5)
+        XCTAssertEqual(delResp.remaining_count, 12)
+
+        let minimalDelResp = try JSONDecoder().decode(RuntimeToolCallsDeleteResponse.self, from: Data("{\"deleted_count\": 2}".utf8))
+        XCTAssertEqual(minimalDelResp.deleted_count, 2)
+        XCTAssertEqual(minimalDelResp.remaining_count, 0)
+    }
 }

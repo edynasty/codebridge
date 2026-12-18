@@ -77,7 +77,7 @@ func (d *Daemon) buildToolCallAuditRecord(
 	callErr error,
 ) runtime.ToolCallRecord {
 	toolName := strings.TrimSpace(req.Params.Name)
-	clientName := extractMCPClientName(req)
+	clientName := extractMCPClientName(ctx, req)
 	principalID, _, _ := d.resolvePrincipal(ctx, class)
 	argsObj := decodeJSONObject(req.Params.Arguments)
 	targetSummary := summarizeToolTarget(toolName, argsObj)
@@ -127,7 +127,10 @@ func (d *Daemon) buildToolCallAuditRecord(
 	}
 }
 
-func extractMCPClientName(req *mcp.CallToolRequest) string {
+func extractMCPClientName(ctx context.Context, req *mcp.CallToolRequest) string {
+	if forwarded := callerClientNameFromContext(ctx); forwarded != "" {
+		return forwarded
+	}
 	if req == nil {
 		return ""
 	}

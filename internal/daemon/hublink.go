@@ -697,6 +697,9 @@ func (d *Daemon) runHubLinkSession(ctx context.Context, cfg persistedHubLink) er
 					timeout = time.Duration(callMsg.TimeoutMS) * time.Millisecond
 				}
 				callCtx, cf := context.WithTimeout(ctx, timeout)
+				if callMsg.ClientName != "" {
+					callCtx = mcphub.WithCallerClientName(callCtx, callMsg.ClientName)
+				}
 				inflightMu.Lock()
 				inflight[callMsg.CallID] = cf
 				inflightMu.Unlock()
@@ -765,6 +768,9 @@ type splitTokenTransport struct {
 func (t splitTokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	cp := req.Clone(req.Context())
 	cp.Header.Set("Authorization", "Bearer "+t.token)
+	if clientName := mcphub.CallerClientNameFromContext(req.Context()); clientName != "" {
+		cp.Header.Set(mcphub.HeaderClientName, clientName)
+	}
 	return t.base.RoundTrip(cp)
 }
 

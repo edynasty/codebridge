@@ -33,6 +33,7 @@ type fakeCall struct {
 	ScopeChannel ScopeChannel
 	FixedHostID  string
 	ToolName     string
+	ClientName   string
 	Args         map[string]any
 }
 
@@ -66,13 +67,14 @@ func (f *fakeProvider) ListTools(_ context.Context, id AuthIdentity, fixedHostID
 	return out, nil
 }
 
-func (f *fakeProvider) CallTool(_ context.Context, id AuthIdentity, fixedHostID, toolName string, args map[string]any) (*mcp.CallToolResult, error) {
+func (f *fakeProvider) CallTool(ctx context.Context, id AuthIdentity, fixedHostID, toolName string, args map[string]any) (*mcp.CallToolResult, error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, fakeCall{
 		AccountID:    id.AccountID,
 		ScopeChannel: id.ScopeChannel,
 		FixedHostID:  fixedHostID,
 		ToolName:     toolName,
+		ClientName:   CallerClientNameFromContext(ctx),
 		Args:         args,
 	})
 	f.mu.Unlock()
@@ -407,5 +409,302 @@ func TestServerStreamableHTTPSSEHostScopedAndSecurity(t *testing.T) {
 	raw, _ := json.Marshal(hostCall.StructuredContent)
 	if !strings.Contains(string(raw), `"fixed_host_id":"mac-1"`) {
 		t.Fatalf("expected fixed_host_id=mac-1, got %s", string(raw))
+	}
+}
+
+func TestServerRootPathMCPCompatibilityAndUnknownPath404(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenTokenStore(filepath.Join(dir, "tokens.json"), true)
+	if err != nil {
+		t.Fatalf("OpenTokenStore: %v", err)
+	}
+	remoteTok, _, err := store.CreateToken(CreateTokenRequest{
+		Label:        "muse-root",
+		AccountID:    "alice",
+		ScopeChannel: ScopeChannelRemoteAI,
+	})
+	if err != nil {
+		t.Fatalf("CreateToken: %v", err)
+	}
+
+	pwHash, err := bcrypt.GenerateFromPassword([]byte("hubpw"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatalf("bcrypt: %v", err)
+	}
+	as, err := authserver.New(authserver.Config{
+		Issuer:    "https://hub.example.com",
+		Users:     map[string]string{"alice": string(pwHash)},
+		KeyPath:   filepath.Join(dir, "as.pem"),
+		StorePath: filepath.Join(dir, "as-store.json"),
+	})
+	if err != nil {
+		t.Fatalf("authserver.New: %v", err)
+	}
+
+	auth, err := NewAuthenticator(AuthConfig{
+		Mode:        AuthModeBoth,
+		PublicURL:   "https://hub.example.com",
+		Tokens:      store,
+		EmbeddedAS:  as,
+		AccountMode: AccountModeSingleUser,
+	})
+	if err != nil {
+		t.Fatalf("NewAuthenticator: %v", err)
+	}
+
+	prov := &fakeProvider{
+		tools: []*mcp.Tool{
+			{
+				Name:        "echo_tool",
+				Description: "Echo test tool",
+				InputSchema: json.RawMessage(`{"type":"object","properties":{"msg":{"type":"string"}}}`),
+			},
+		},
+	}
+
+	srv, err := NewServer(ServerConfig{
+		Version:       "test-root",
+		HubID:         "hub_root",
+		PublicURL:     "https://hub.example.com",
+		Authenticator: auth,
+		EmbeddedAS:    as,
+		Provider:      prov,
+		MaxSessions:   8,
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	defer srv.Close()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// 1. Unauthenticated POST / triggers RFC 9728 401 with root resource metadata.
+	unauthResp, err := http.Post(ts.URL+"/", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatalf("unauth POST /: %v", err)
+	}
+	_ = unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauth POST / status = %d, want 401", unauthResp.StatusCode)
+	}
+	wwwAuth := unauthResp.Header.Get("WWW-Authenticate")
+	if !strings.Contains(wwwAuth, `resource_metadata="https://hub.example.com/.well-known/oauth-protected-resource"`) {
+		t.Fatalf("unexpected WWW-Authenticate for root /: %q", wwwAuth)
+	}
+
+	// 2. Non-root unknown paths still fail closed with 404 Not Found.
+	notFoundResp, err := http.Get(ts.URL + "/does-not-exist")
+	if err != nil {
+		t.Fatalf("GET /does-not-exist: %v", err)
+	}
+	_ = notFoundResp.Body.Close()
+	if notFoundResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET /does-not-exist status = %d, want 404", notFoundResp.StatusCode)
+	}
+
+	// 3. Untrusted Host on / is blocked by HostAndOriginGuard (403).
+	evilReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/", strings.NewReader(`{}`))
+	evilReq.Host = "evil.example"
+	evilResp, err := ts.Client().Do(evilReq)
+	if err != nil {
+		t.Fatalf("evil Host POST /: %v", err)
+	}
+	_ = evilResp.Body.Close()
+	if evilResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("evil Host POST / status = %d, want 403", evilResp.StatusCode)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	// 4. OAuth token with root audience (https://hub.example.com) works on "/".
+	rootJWT := mintTestOAuthToken(t, as, "alice", "hubpw", "https://hub.example.com")
+	rootClient := mcp.NewClient(&mcp.Implementation{Name: "muse-root-aud", Version: "1.0"}, nil)
+	rootSession, err := rootClient.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint:   ts.URL + "/",
+		HTTPClient: &http.Client{Transport: bearerRoundTripper{base: ts.Client().Transport, token: rootJWT}},
+	}, nil)
+	if err != nil {
+		t.Fatalf("Connect / with root aud JWT: %v", err)
+	}
+	res1, err := rootSession.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "echo_tool",
+		Arguments: map[string]any{"msg": "from-root-aud"},
+	})
+	_ = rootSession.Close()
+	if err != nil || res1.IsError {
+		t.Fatalf("CallTool via / (root aud): err=%v res=%+v", err, res1)
+	}
+
+	// 5. OAuth token with /mcp audience (https://hub.example.com/mcp) also works on "/".
+	mcpJWT := mintTestOAuthToken(t, as, "alice", "hubpw", "https://hub.example.com/mcp")
+	mcpAudClient := mcp.NewClient(&mcp.Implementation{Name: "muse-mcp-aud", Version: "1.0"}, nil)
+	mcpAudSession, err := mcpAudClient.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint:   ts.URL,
+		HTTPClient: &http.Client{Transport: bearerRoundTripper{base: ts.Client().Transport, token: mcpJWT}},
+	}, nil)
+	if err != nil {
+		t.Fatalf("Connect / with /mcp aud JWT: %v", err)
+	}
+	res2, err := mcpAudSession.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "echo_tool",
+		Arguments: map[string]any{"msg": "from-mcp-aud"},
+	})
+	_ = mcpAudSession.Close()
+	if err != nil || res2.IsError {
+		t.Fatalf("CallTool via / (/mcp aud): err=%v res=%+v", err, res2)
+	}
+
+	// 6. Static remote Bearer token also works on "/".
+	bearerClient := mcp.NewClient(&mcp.Implementation{Name: "bearer-root", Version: "1.0"}, nil)
+	bearerSession, err := bearerClient.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint:   ts.URL + "/",
+		HTTPClient: &http.Client{Transport: bearerRoundTripper{base: ts.Client().Transport, token: remoteTok}},
+	}, nil)
+	if err != nil {
+		t.Fatalf("Connect / with Bearer token: %v", err)
+	}
+	res3, err := bearerSession.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "echo_tool",
+		Arguments: map[string]any{"msg": "from-bearer"},
+	})
+	_ = bearerSession.Close()
+	if err != nil || res3.IsError {
+		t.Fatalf("CallTool via / (Bearer): err=%v res=%+v", err, res3)
+	}
+}
+
+func TestServerConnectedClientsDeduplicatesRepeatedSessionsAndPropagatesCallerName(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenTokenStore(filepath.Join(dir, "tokens.json"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	museTok, _, err := store.CreateToken(CreateTokenRequest{
+		Label:        "Muse",
+		AccountID:    "alice",
+		ScopeChannel: ScopeChannelRemoteAI,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	geminiTok, _, err := store.CreateToken(CreateTokenRequest{
+		Label:        "Gemini Web",
+		AccountID:    "alice",
+		ScopeChannel: ScopeChannelRemoteAI,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	auth, err := NewAuthenticator(AuthConfig{
+		Mode:      AuthModeBearer,
+		PublicURL: "https://hub.example.com",
+		Tokens:    store,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := &fakeProvider{
+		tools: []*mcp.Tool{{
+			Name:        "echo_tool",
+			Description: "echo",
+			InputSchema: map[string]any{"type": "object"},
+		}},
+	}
+	srv, err := NewServer(ServerConfig{
+		Version:       "0.2.0-test",
+		PublicURL:     "https://hub.example.com",
+		Authenticator: auth,
+		Provider:      provider,
+		MaxSessions:   10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	// Open 3 separate Streamable HTTP sessions for Muse (generic MCP client name falls back to token label "Muse").
+	museHTTP := &http.Client{Transport: bearerRoundTripper{base: ts.Client().Transport, token: museTok}}
+	var museSessions []*mcp.ClientSession
+	for range 3 {
+		c := mcp.NewClient(&mcp.Implementation{Name: "python-sdk", Version: "1.0"}, nil)
+		s, err := c.Connect(ctx, &mcp.StreamableClientTransport{
+			Endpoint:   ts.URL + "/mcp",
+			HTTPClient: museHTTP,
+		}, nil)
+		if err != nil {
+			t.Fatalf("muse Connect: %v", err)
+		}
+		museSessions = append(museSessions, s)
+		if _, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "echo_tool"}); err != nil {
+			t.Fatalf("muse CallTool: %v", err)
+		}
+	}
+	defer func() {
+		for _, s := range museSessions {
+			_ = s.Close()
+		}
+	}()
+
+	// Open 1 session for Gemini Web.
+	geminiHTTP := &http.Client{Transport: bearerRoundTripper{base: ts.Client().Transport, token: geminiTok}}
+	gc := mcp.NewClient(&mcp.Implementation{Name: "mcp-client", Version: "2.0"}, nil)
+	gs, err := gc.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint:   ts.URL + "/mcp",
+		HTTPClient: geminiHTTP,
+	}, nil)
+	if err != nil {
+		t.Fatalf("gemini Connect: %v", err)
+	}
+	defer gs.Close()
+	if _, err := gs.CallTool(ctx, &mcp.CallToolParams{Name: "echo_tool"}); err != nil {
+		t.Fatalf("gemini CallTool: %v", err)
+	}
+
+	// ConnectedClients must deduplicate the 3 Muse sessions into 1 entry with SessionCount=3,
+	// alongside 1 Gemini Web entry -> 2 unique apps total (while ActiveSessions == 4).
+	if active := srv.ActiveSessions(); active != 4 {
+		t.Fatalf("ActiveSessions = %d, want 4", active)
+	}
+	live := srv.ConnectedClients()
+	if len(live) != 2 {
+		t.Fatalf("ConnectedClients count = %d, want 2 deduplicated apps: %+v", len(live), live)
+	}
+	byName := map[string]ConnectedClientInfo{}
+	for _, c := range live {
+		byName[c.ClientName] = c
+	}
+	if byName["Muse"].SessionCount != 3 {
+		t.Fatalf("Muse SessionCount = %d, want 3 (%+v)", byName["Muse"].SessionCount, byName["Muse"])
+	}
+	if byName["Muse"].RequestCount < 6 {
+		t.Fatalf("Muse aggregated RequestCount = %d, want >= 6", byName["Muse"].RequestCount)
+	}
+	if byName["Gemini Web"].SessionCount != 1 {
+		t.Fatalf("Gemini Web SessionCount = %d, want 1 (%+v)", byName["Gemini Web"].SessionCount, byName["Gemini Web"])
+	}
+
+	// Verify ToolProvider received resolved caller names via context.
+	provider.mu.Lock()
+	calls := append([]fakeCall(nil), provider.calls...)
+	provider.mu.Unlock()
+	if len(calls) != 4 {
+		t.Fatalf("provider calls = %d, want 4", len(calls))
+	}
+	for i := range 3 {
+		if calls[i].ClientName != "Muse 1.0" {
+			t.Fatalf("call[%d].ClientName = %q, want Muse 1.0", i, calls[i].ClientName)
+		}
+	}
+	if calls[3].ClientName != "Gemini Web 2.0" {
+		t.Fatalf("call[3].ClientName = %q, want Gemini Web 2.0", calls[3].ClientName)
 	}
 }

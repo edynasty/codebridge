@@ -327,6 +327,32 @@ func (s *Server) ListClients() []PublicClientRecord {
 	return out
 }
 
+// ClientDisplayName returns the human-readable client name registered for
+// clientID (checking static confidential clients, RFC 7591 DCR clients, and
+// builtin CIMD metadata). Returns "" if clientID is unknown or unnamed.
+func (s *Server) ClientDisplayName(clientID string) string {
+	clientID = strings.TrimSpace(clientID)
+	if clientID == "" {
+		return ""
+	}
+	s.mu.Lock()
+	if sc, ok := s.staticClients[clientID]; ok {
+		name := strings.TrimSpace(sc.Name)
+		s.mu.Unlock()
+		return name
+	}
+	if dc, ok := s.dcrClients[clientID]; ok {
+		name := strings.TrimSpace(dc.Name)
+		s.mu.Unlock()
+		return name
+	}
+	s.mu.Unlock()
+	if doc, ok := builtinCIMD[clientID]; ok {
+		return strings.TrimSpace(doc.ClientName)
+	}
+	return ""
+}
+
 // DeleteClient deletes a static or DCR OAuth client and revokes any pending
 // authorization codes and refresh tokens issued to it.
 func (s *Server) DeleteClient(clientID string) bool {

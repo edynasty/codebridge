@@ -31,6 +31,7 @@ struct RecordsRootView: View {
 private struct RecordsSidebarView: View {
     @ObservedObject var viewModel: RecordsViewModel
     var includeMessagingSection: Bool = true
+    @State private var pendingDeleteSession: AgentSessionGroup?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -53,6 +54,33 @@ private struct RecordsSidebarView: View {
             sidebarFooter
         }
         .background(Color(nsColor: .underPageBackgroundColor).opacity(0.6))
+        .alert(
+            L10n.text("records.delete_session.confirm_title", fallback: "Delete Session Logs?"),
+            isPresented: Binding(
+                get: { pendingDeleteSession != nil },
+                set: { if !$0 { pendingDeleteSession = nil } }
+            ),
+            presenting: pendingDeleteSession
+        ) { session in
+            Button(L10n.text("common.cancel", fallback: "Cancel"), role: .cancel) {
+                pendingDeleteSession = nil
+            }
+            Button(L10n.text("records.delete.confirm_btn", fallback: "Delete"), role: .destructive) {
+                let target = session
+                pendingDeleteSession = nil
+                viewModel.deleteSessionLogs(target)
+            }
+        } message: { session in
+            Text(
+                L10n.format(
+                    "records.delete_session.confirm_message",
+                    fallback: "Permanently delete %d tool call log(s) in \"%@\" (%@)? This cannot be undone.",
+                    session.calls.count,
+                    session.title,
+                    session.callerDisplay.label
+                )
+            )
+        }
     }
 
     private var sidebarHeader: some View {
@@ -140,58 +168,13 @@ private struct RecordsSidebarView: View {
 
             ForEach(viewModel.sessions) { session in
                 let isSelected = viewModel.sidebarSelection == .session(session.id)
-                sidebarRow(
+                AgentSessionSidebarRow(
+                    session: session,
                     selected: isSelected,
-                    action: { viewModel.selectSidebar(.session(session.id)) }
-                ) {
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: session.callerClass == "remote_ai" ? "bubble.left.and.text.bubble.right" : "terminal")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundColor(isSelected ? .accentColor : .secondary)
-                            .frame(width: 16)
-                            .padding(.top, 2)
-
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 5) {
-                                Text(session.title)
-                                    .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
-                                    .foregroundColor(.primary)
-                                    .lineLimit(1)
-                                Spacer(minLength: 4)
-                                if session.errorCount > 0 {
-                                    Text("\(session.errorCount)")
-                                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                                        .foregroundColor(RecordsViewModel.statusColor("error"))
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, 1)
-                                        .background(Capsule().fill(RecordsViewModel.statusColor("error").opacity(0.14)))
-                                }
-                            }
-
-                            HStack(spacing: 4) {
-                                Text(RecordsViewModel.shortTimeRange(start: session.startedAt, end: session.endedAt))
-                                    .monospacedDigit()
-                                Text("·")
-                                Text(L10n.format("records.steps_count", fallback: "%d steps", session.calls.count))
-                                Spacer(minLength: 4)
-                                HStack(spacing: 3) {
-                                    if session.totalTokens > 0 {
-                                        Text("~\(TokenFormat.tokens(session.totalTokens))")
-                                            .foregroundColor(Color(red: 0.32, green: 0.60, blue: 0.96))
-                                        Text("·")
-                                            .foregroundColor(.secondary.opacity(0.6))
-                                    }
-                                    Text(RecordsViewModel.formatDuration(session.totalDurationMS))
-                                }
-                                .font(.system(size: 9.5, design: .monospaced))
-                                .fixedSize(horizontal: true, vertical: false)
-                            }
-                            .font(.system(size: 10))
-                            .foregroundColor(.secondary)
-                            .lineLimit(1)
-                        }
-                    }
-                }
+                    disabled: viewModel.deletingCalls,
+                    onSelect: { viewModel.selectSidebar(.session(session.id)) },
+                    onRequestDelete: { pendingDeleteSession = session }
+                )
             }
         }
     }
@@ -322,6 +305,117 @@ private struct RecordsSidebarView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+private struct AgentSessionSidebarRow: View {
+    let session: AgentSessionGroup
+    let selected: Bool
+    let disabled: Bool
+    let onSelect: () -> Void
+    let onRequestDelete: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        let caller = session.callerDisplay
+        HStack(alignment: .top, spacing: 6) {
+            Button(action: onSelect) {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: caller.symbolName)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(selected ? .accentColor : caller.tintColor)
+                        .frame(width: 16)
+                        .padding(.top, 2)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 5) {
+                            Text(session.title)
+                                .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                                .foregroundColor(.primary)
+                                .lineLimit(1)
+                            if session.title.lowercased() != caller.label.lowercased() {
+                                Text(caller.label)
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundColor(caller.tintColor)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(
+                                        Capsule(style: .continuous)
+                                            .fill(caller.tintColor.opacity(0.14))
+                                    )
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                            Spacer(minLength: 4)
+                            if session.errorCount > 0 {
+                                Text("\(session.errorCount)")
+                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                    .foregroundColor(RecordsViewModel.statusColor("error"))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Capsule().fill(RecordsViewModel.statusColor("error").opacity(0.14)))
+                            }
+                        }
+
+                        HStack(spacing: 4) {
+                            Text(RecordsViewModel.shortTimeRange(start: session.startedAt, end: session.endedAt))
+                                .monospacedDigit()
+                            Text("·")
+                            Text(L10n.format("records.steps_count", fallback: "%d steps", session.calls.count))
+                            Spacer(minLength: 4)
+                            HStack(spacing: 3) {
+                                if session.totalTokens > 0 {
+                                    Text("~\(TokenFormat.tokens(session.totalTokens))")
+                                        .foregroundColor(Color(red: 0.32, green: 0.60, blue: 0.96))
+                                    Text("·")
+                                        .foregroundColor(.secondary.opacity(0.6))
+                                }
+                                Text(RecordsViewModel.formatDuration(session.totalDurationMS))
+                            }
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isHovering && !disabled {
+                Button(role: .destructive, action: onRequestDelete) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 10.5))
+                        .foregroundColor(.secondary)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(L10n.text("records.delete_session.menu", fallback: "Delete Session Logs…"))
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(selected ? Color.accentColor.opacity(0.14) : (isHovering ? Color.primary.opacity(0.05) : Color.clear))
+        )
+        .onHover { hovering in
+            isHovering = hovering
+        }
+        .contextMenu {
+            Button(role: .destructive, action: onRequestDelete) {
+                Label(
+                    L10n.text("records.delete_session.menu", fallback: "Delete Session Logs…"),
+                    systemImage: "trash"
+                )
+            }
+            .disabled(disabled)
+        }
     }
 }
 
@@ -784,8 +878,14 @@ private struct MessagingChannelSidebarRow: View {
 
 // MARK: - Main Agent Session Transcript Pane
 
+private enum PendingLogClearAction: Equatable {
+    case session(AgentSessionGroup)
+    case all(Int)
+}
+
 private struct AgentTranscriptPane: View {
     @ObservedObject var viewModel: RecordsViewModel
+    @State private var pendingClearAction: PendingLogClearAction?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -805,6 +905,58 @@ private struct AgentTranscriptPane: View {
             transcriptStream
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .alert(
+            pendingClearTitle,
+            isPresented: Binding(
+                get: { pendingClearAction != nil },
+                set: { if !$0 { pendingClearAction = nil } }
+            ),
+            presenting: pendingClearAction
+        ) { action in
+            Button(L10n.text("common.cancel", fallback: "Cancel"), role: .cancel) {
+                pendingClearAction = nil
+            }
+            Button(L10n.text("records.delete.confirm_btn", fallback: "Delete"), role: .destructive) {
+                let target = action
+                pendingClearAction = nil
+                switch target {
+                case .session(let session):
+                    viewModel.deleteSessionLogs(session)
+                case .all:
+                    viewModel.clearAllToolCalls()
+                }
+            }
+        } message: { action in
+            switch action {
+            case .session(let session):
+                Text(
+                    L10n.format(
+                        "records.delete_session.confirm_message",
+                        fallback: "Permanently delete %d tool call log(s) in \"%@\" (%@)? This cannot be undone.",
+                        session.calls.count,
+                        session.title,
+                        session.callerDisplay.label
+                    )
+                )
+            case .all(let count):
+                Text(
+                    L10n.format(
+                        "records.clear_all.confirm_message",
+                        fallback: "Permanently delete all %d recorded MCP tool call logs? This cannot be undone.",
+                        count
+                    )
+                )
+            }
+        }
+    }
+
+    private var pendingClearTitle: String {
+        switch pendingClearAction {
+        case .session:
+            return L10n.text("records.delete_session.confirm_title", fallback: "Delete Session Logs?")
+        case .all, .none:
+            return L10n.text("records.clear_all.confirm_title", fallback: "Clear All Session Logs?")
+        }
     }
 
     private var transcriptTopBar: some View {
@@ -828,18 +980,22 @@ private struct AgentTranscriptPane: View {
                         .font(.system(size: 14, weight: .semibold))
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    if let client = viewModel.activeSession?.clientName, !client.isEmpty {
-                        Text(client)
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundColor(.secondary)
-                            .lineLimit(1)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1.5)
-                            .background(
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                    .fill(Color.secondary.opacity(0.12))
-                            )
-                            .fixedSize(horizontal: true, vertical: false)
+                    if let activeSession = viewModel.activeSession {
+                        let caller = activeSession.callerDisplay
+                        HStack(spacing: 4) {
+                            Image(systemName: caller.symbolName)
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text(caller.label)
+                                .font(.system(size: 10.5, weight: .semibold))
+                        }
+                        .foregroundColor(caller.tintColor)
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 2)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(caller.tintColor.opacity(0.14))
+                        )
+                        .fixedSize(horizontal: true, vertical: false)
                     }
                 }
                 .layoutPriority(1)
@@ -924,18 +1080,33 @@ private struct AgentTranscriptPane: View {
                         }
                     }
 
-                    Menu(L10n.text("records.filter.caller", fallback: "Caller")) {
-                        filterMenuItem(L10n.text("records.filter.all_callers", fallback: "All Callers"), active: viewModel.selectedCallerFilter.isEmpty) {
+                    Menu(L10n.text("records.filter.caller", fallback: "Channel")) {
+                        filterMenuItem(L10n.text("records.filter.all_callers", fallback: "All Channels"), active: viewModel.selectedCallerFilter.isEmpty) {
                             viewModel.selectedCallerFilter = ""
                             viewModel.refreshToolCalls(preserveSelection: false)
                         }
-                        filterMenuItem(L10n.text("records.caller.remote", fallback: "ChatGPT / Remote"), active: viewModel.selectedCallerFilter == "remote_ai") {
+                        filterMenuItem(L10n.text("records.caller.remote", fallback: "Remote MCP"), active: viewModel.selectedCallerFilter == "remote_ai") {
                             viewModel.selectedCallerFilter = "remote_ai"
                             viewModel.refreshToolCalls(preserveSelection: false)
                         }
                         filterMenuItem(L10n.text("records.caller.local", fallback: "Local MCP"), active: viewModel.selectedCallerFilter == "local_mcp") {
                             viewModel.selectedCallerFilter = "local_mcp"
                             viewModel.refreshToolCalls(preserveSelection: false)
+                        }
+                    }
+
+                    if !viewModel.stats.distinct_clients.isEmpty {
+                        Menu(L10n.text("records.filter.client", fallback: "MCP Client")) {
+                            filterMenuItem(L10n.text("records.filter.all_clients", fallback: "All MCP Clients"), active: viewModel.selectedClientFilter.isEmpty) {
+                                viewModel.selectedClientFilter = ""
+                                viewModel.refreshToolCalls(preserveSelection: false)
+                            }
+                            ForEach(viewModel.stats.distinct_clients, id: \.self) { client in
+                                filterMenuItem(RecordsViewModel.clientFilterLabel(client), active: viewModel.selectedClientFilter == client) {
+                                    viewModel.selectedClientFilter = client
+                                    viewModel.refreshToolCalls(preserveSelection: false)
+                                }
+                            }
                         }
                     }
 
@@ -1036,6 +1207,45 @@ private struct AgentTranscriptPane: View {
                         ? L10n.text("records.expand_all", fallback: "Expand all steps")
                         : L10n.text("records.collapse_all", fallback: "Collapse all steps")
                 )
+
+                // Delete current session / clear all logs menu
+                let totalLogCount = max(viewModel.stats.total_count, viewModel.calls.count)
+                Menu {
+                    if let activeSession = viewModel.activeSession {
+                        Button(role: .destructive) {
+                            pendingClearAction = .session(activeSession)
+                        } label: {
+                            Label(
+                                L10n.text("records.delete_session.menu", fallback: "Delete Session Logs…"),
+                                systemImage: "trash"
+                            )
+                        }
+                        Divider()
+                    }
+                    Button(role: .destructive) {
+                        pendingClearAction = .all(totalLogCount)
+                    } label: {
+                        Label(
+                            L10n.text("records.clear_all.menu", fallback: "Clear All Session Logs…"),
+                            systemImage: "trash.slash"
+                        )
+                    }
+                } label: {
+                    if viewModel.deletingCalls {
+                        ProgressView()
+                            .controlSize(.small)
+                            .scaleEffect(0.7)
+                            .frame(width: 14, height: 14)
+                    } else {
+                        Image(systemName: "trash")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundColor(totalLogCount > 0 ? .secondary : .secondary.opacity(0.4))
+                    }
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .disabled(totalLogCount == 0 || viewModel.deletingCalls)
+                .help(L10n.text("records.delete_logs.help", fallback: "Delete session or clear all logs"))
             }
 
             // Row 2: Full-width quiet single-line telemetry summary (never wraps vertically)
@@ -1107,6 +1317,12 @@ private struct AgentTranscriptPane: View {
                     if !viewModel.selectedPrincipalFilter.isEmpty {
                         activeFilterBadge(RecordsViewModel.principalLabel(viewModel.selectedPrincipalFilter)) {
                             viewModel.selectedPrincipalFilter = ""
+                            viewModel.refreshToolCalls(preserveSelection: false)
+                        }
+                    }
+                    if !viewModel.selectedClientFilter.isEmpty {
+                        activeFilterBadge(RecordsViewModel.clientFilterLabel(viewModel.selectedClientFilter)) {
+                            viewModel.selectedClientFilter = ""
                             viewModel.refreshToolCalls(preserveSelection: false)
                         }
                     }
@@ -1291,26 +1507,33 @@ private struct AgentTurnSection: View {
     @ObservedObject var viewModel: RecordsViewModel
 
     var body: some View {
+        let caller = turn.callerDisplay
+        let rawClient = (turn.clientName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let showRawClient = !rawClient.isEmpty
+            && rawClient.lowercased() != caller.label.lowercased()
+            && !rawClient.lowercased().hasPrefix("codebridge-embedded-hub")
+            && !rawClient.lowercased().hasPrefix("codebridged-hub-link")
+
         VStack(alignment: .leading, spacing: 0) {
             // Turn author & timestamp header (like an Assistant message header)
             HStack(spacing: 8) {
                 ZStack {
                     Circle()
-                        .fill(Color.accentColor.opacity(0.14))
+                        .fill(caller.tintColor.opacity(0.15))
                         .frame(width: 22, height: 22)
-                    Image(systemName: turn.callerClass == "remote_ai" ? "sparkles" : "terminal")
+                    Image(systemName: caller.symbolName)
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundColor(.accentColor)
+                        .foregroundColor(caller.tintColor)
                 }
 
-                Text(RecordsViewModel.callerLabel(turn.callerClass))
+                Text(caller.label)
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundColor(.primary)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
 
-                if let client = turn.clientName, !client.isEmpty {
-                    Text(client)
+                if showRawClient {
+                    Text(rawClient)
                         .font(.system(size: 10.5, design: .monospaced))
                         .foregroundColor(.secondary)
                         .lineLimit(1)
@@ -1374,6 +1597,9 @@ private struct AgentTurnSection: View {
                         },
                         onRetryDetail: {
                             viewModel.ensureDetailLoaded(item.call_id, force: true)
+                        },
+                        onDelete: {
+                            viewModel.deleteToolCall(item.call_id)
                         }
                     )
                 }
@@ -1393,6 +1619,7 @@ private struct AgentToolStepRow: View {
     let detailError: String?
     let onToggle: () -> Void
     let onRetryDetail: () -> Void
+    let onDelete: () -> Void
 
     @State private var isHovering = false
     @State private var showArgsJSON = false
@@ -1469,6 +1696,18 @@ private struct AgentToolStepRow: View {
                                 .frame(minWidth: 54, alignment: .trailing)
                                 .fixedSize(horizontal: true, vertical: false)
 
+                            if isHovering {
+                                Button(role: .destructive, action: onDelete) {
+                                    Image(systemName: "trash")
+                                        .font(.system(size: 10))
+                                        .foregroundColor(.secondary)
+                                        .frame(width: 18, height: 18)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .help(L10n.text("records.delete_entry.menu", fallback: "Delete Log Entry"))
+                            }
+
                             Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                                 .font(.system(size: 9.5, weight: .semibold))
                                 .foregroundColor(.secondary.opacity(0.7))
@@ -1500,6 +1739,17 @@ private struct AgentToolStepRow: View {
                 .buttonStyle(.plain)
                 .onHover { hovering in
                     isHovering = hovering
+                }
+                .contextMenu {
+                    Button {
+                        RecordsViewModel.copyToPasteboard(item.tool_name)
+                    } label: {
+                        Label(L10n.text("records.copy_tool_name", fallback: "Copy Tool Name"), systemImage: "doc.on.doc")
+                    }
+                    Divider()
+                    Button(role: .destructive, action: onDelete) {
+                        Label(L10n.text("records.delete_entry.menu", fallback: "Delete Log Entry"), systemImage: "trash")
+                    }
                 }
 
                 if isExpanded {

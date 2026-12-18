@@ -13,12 +13,34 @@ import (
 	"time"
 
 	"github.com/edynasty/codebridge/internal/hostipc"
+	"github.com/edynasty/codebridge/internal/mcphub"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // connCredKey carries the accepted connection's peer credentials into the
 // request context so authentication never trusts a header for identity.
 type connCredKey struct{}
+
+// callerClientNameKey carries the sanitized downstream MCP client display name
+// forwarded over the authenticated local Unix socket by the Embedded/Split Hub
+// (audit/display metadata only; never used for authorization).
+type callerClientNameKey struct{}
+
+func withCallerClientName(ctx context.Context, name string) context.Context {
+	clean := mcphub.SanitizeClientName(name)
+	if clean == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, callerClientNameKey{}, clean)
+}
+
+func callerClientNameFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	name, _ := ctx.Value(callerClientNameKey{}).(string)
+	return name
+}
 
 // newIngressToken mints the per-launch bearer secret used by tunnel-client.
 // The value lives in memory (and optionally in a 0600 file for local probes)
@@ -136,6 +158,9 @@ func (d *Daemon) ingressAuth(next http.Handler) http.Handler {
 				http.Error(w, "unauthorized: bad bearer token", http.StatusUnauthorized)
 				return
 			}
+		}
+		if forwardedClient := mcphub.SanitizeClientName(r.Header.Get(mcphub.HeaderClientName)); forwardedClient != "" {
+			ctx = withCallerClientName(ctx, forwardedClient)
 		}
 		next.ServeHTTP(w, r.WithContext(withCallerClass(ctx, class)))
 	})

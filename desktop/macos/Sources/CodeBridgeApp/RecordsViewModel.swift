@@ -18,11 +18,19 @@ enum RecordsSidebarSelection: Hashable {
     case run(String)
 }
 
+struct CallerDisplayInfo: Equatable {
+    let key: String
+    let label: String
+    let symbolName: String
+    let tintColor: Color
+}
+
 struct AgentSessionGroup: Identifiable, Equatable {
     let id: String
     let title: String
     let workspace: String?
     let callerClass: String
+    let principalID: String?
     let clientName: String?
     let startedAt: String
     let endedAt: String
@@ -31,6 +39,14 @@ struct AgentSessionGroup: Identifiable, Equatable {
     let totalDurationMS: Int
     let totalArgsTokens: Int
     let totalResultTokens: Int
+
+    var callerDisplay: CallerDisplayInfo {
+        RecordsViewModel.resolveCallerDisplay(
+            callerClass: callerClass,
+            clientName: clientName,
+            principalID: principalID
+        )
+    }
 
     var totalTokens: Int {
         totalArgsTokens + totalResultTokens
@@ -42,6 +58,7 @@ struct AgentTurnGroup: Identifiable, Equatable {
     let startedAt: String
     let endedAt: String
     let callerClass: String
+    let principalID: String?
     let clientName: String?
     let workspace: String?
     let calls: [RuntimeToolCallSummary]
@@ -49,6 +66,14 @@ struct AgentTurnGroup: Identifiable, Equatable {
     let errorCount: Int
     let totalArgsTokens: Int
     let totalResultTokens: Int
+
+    var callerDisplay: CallerDisplayInfo {
+        RecordsViewModel.resolveCallerDisplay(
+            callerClass: callerClass,
+            clientName: clientName,
+            principalID: principalID
+        )
+    }
 
     var totalTokens: Int {
         totalArgsTokens + totalResultTokens
@@ -182,6 +207,7 @@ enum ToolCategory: String, Sendable {
 final class RecordsViewModel: ObservableObject {
     typealias FetchToolCalls = (_ filter: RuntimeToolCallsFilter, _ beforeID: Int?) throws -> RuntimeToolCallsPage
     typealias FetchToolCallDetail = (_ callID: String) throws -> RuntimeToolCallDetailResponse
+    typealias DeleteToolCalls = (_ callIDs: [String], _ deleteAll: Bool) throws -> RuntimeToolCallsDeleteResponse
     typealias FetchRuns = (_ sessionID: String?, _ beforeRunID: String?) throws -> RuntimeRunsPage
     typealias FetchRunInspect = (_ runID: String, _ afterSeq: Int) throws -> RuntimeInspectPage
 
@@ -208,6 +234,7 @@ final class RecordsViewModel: ObservableObject {
     @Published var selectedStatusFilter: String = ""
     @Published var selectedCallerFilter: String = ""
     @Published var selectedPrincipalFilter: String = ""
+    @Published var selectedClientFilter: String = ""
     @Published var autoRefreshEnabled: Bool = false
 
     @Published private(set) var calls: [RuntimeToolCallSummary] = []
@@ -217,6 +244,7 @@ final class RecordsViewModel: ObservableObject {
     private(set) var cachedVisibleTranscriptCalls: [RuntimeToolCallSummary] = []
     @Published private(set) var stats = RuntimeToolCallStats()
     @Published private(set) var callsLoading = false
+    @Published private(set) var deletingCalls = false
     @Published private(set) var callsError: String?
     private(set) var callsServerTime: String?
     @Published private(set) var callsHasMore = false
@@ -252,6 +280,7 @@ final class RecordsViewModel: ObservableObject {
 
     private let fetchToolCalls: FetchToolCalls
     private let fetchToolCallDetail: FetchToolCallDetail
+    private let deleteToolCallsAction: DeleteToolCalls
     private let fetchRuns: FetchRuns
     private let fetchRunInspect: FetchRunInspect
     private let isTextInputComposing: () -> Bool
@@ -282,6 +311,7 @@ final class RecordsViewModel: ObservableObject {
     init(
         fetchToolCalls: FetchToolCalls? = nil,
         fetchToolCallDetail: FetchToolCallDetail? = nil,
+        deleteToolCalls: DeleteToolCalls? = nil,
         fetchRuns: FetchRuns? = nil,
         fetchRunInspect: FetchRunInspect? = nil,
         dotViewModel: DotMessagesViewModel = DotMessagesViewModel(),
@@ -295,6 +325,9 @@ final class RecordsViewModel: ObservableObject {
         }
         self.fetchToolCallDetail = fetchToolCallDetail ?? { callID in
             try RuntimeReadClient().toolCallDetail(callID: callID)
+        }
+        self.deleteToolCallsAction = deleteToolCalls ?? { callIDs, deleteAll in
+            try RuntimeReadClient().deleteToolCalls(callIDs: callIDs, deleteAll: deleteAll)
         }
         self.fetchRuns = fetchRuns ?? { sessionID, beforeRunID in
             try RuntimeReadClient().runs(sessionID: sessionID, before: beforeRunID, limit: 50)
@@ -317,6 +350,7 @@ final class RecordsViewModel: ObservableObject {
             || !selectedStatusFilter.isEmpty
             || !selectedCallerFilter.isEmpty
             || !selectedPrincipalFilter.isEmpty
+            || !selectedClientFilter.isEmpty
     }
 
     var currentFilter: RuntimeToolCallsFilter {
@@ -326,6 +360,7 @@ final class RecordsViewModel: ObservableObject {
             status: selectedStatusFilter.isEmpty ? nil : selectedStatusFilter,
             callerClass: selectedCallerFilter.isEmpty ? nil : selectedCallerFilter,
             principalID: selectedPrincipalFilter.isEmpty ? nil : selectedPrincipalFilter,
+            clientName: selectedClientFilter.isEmpty ? nil : selectedClientFilter,
             query: trimmed.isEmpty ? nil : trimmed
         )
     }
@@ -464,7 +499,100 @@ final class RecordsViewModel: ObservableObject {
         selectedStatusFilter = ""
         selectedCallerFilter = ""
         selectedPrincipalFilter = ""
+        selectedClientFilter = ""
         refreshToolCalls(preserveSelection: true)
+    }
+
+    func deleteToolCall(_ callID: String) {
+        let trimmed = callID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !deletingCalls else { return }
+        performDeleteToolCalls(callIDs: [trimmed], deleteAll: false, deletedSessionID: nil)
+    }
+
+    func deleteSessionLogs(_ session: AgentSessionGroup) {
+        guard !deletingCalls else { return }
+        let ids = session.calls.map(\.call_id).filter { !$0.isEmpty }
+        guard !ids.isEmpty else { return }
+        performDeleteToolCalls(callIDs: ids, deleteAll: false, deletedSessionID: session.id)
+    }
+
+    func clearAllToolCalls() {
+        guard !deletingCalls else { return }
+        performDeleteToolCalls(callIDs: [], deleteAll: true, deletedSessionID: nil)
+    }
+
+    private func performDeleteToolCalls(callIDs: [String], deleteAll: Bool, deletedSessionID: String?) {
+        deletingCalls = true
+        callsError = nil
+        let action = deleteToolCallsAction
+        worker.async { [weak self] in
+            let result = Result { () -> Int in
+                if deleteAll {
+                    let resp = try action([], true)
+                    return resp.deleted_count
+                }
+                var totalDeleted = 0
+                let chunkSize = 400
+                var start = 0
+                while start < callIDs.count {
+                    let end = min(start + chunkSize, callIDs.count)
+                    let chunk = Array(callIDs[start..<end])
+                    let resp = try action(chunk, false)
+                    totalDeleted += resp.deleted_count
+                    start = end
+                }
+                return totalDeleted
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.deletingCalls = false
+                switch result {
+                case .success:
+                    if deleteAll {
+                        self.calls = []
+                        self.sessions = []
+                        self.detailsByID.removeAll()
+                        self.detailErrorsByID.removeAll()
+                        self.detailCacheOrder.removeAll()
+                        self.expandedCallIDs.removeAll()
+                        self.selectedCallID = nil
+                        self.selectedCallDetail = nil
+                        self.stats = RuntimeToolCallStats()
+                        self.callsHasMore = false
+                        self.callsNextCursor = 0
+                        if case .session = self.sidebarSelection {
+                            self.sidebarSelection = .allCalls
+                        }
+                    } else {
+                        let removed = Set(callIDs)
+                        self.calls.removeAll { removed.contains($0.call_id) }
+                        for id in removed {
+                            self.detailsByID.removeValue(forKey: id)
+                            self.detailErrorsByID.removeValue(forKey: id)
+                            self.expandedCallIDs.remove(id)
+                        }
+                        self.detailCacheOrder.removeAll { removed.contains($0) }
+                        if let sel = self.selectedCallID, removed.contains(sel) {
+                            self.selectedCallID = self.calls.first?.call_id
+                            self.selectedCallDetail = self.selectedCallID.flatMap { self.detailsByID[$0] }
+                        }
+                        self.sessions = Self.groupIntoSessions(self.calls)
+                        if let deletedSessionID,
+                           self.sidebarSelection == .session(deletedSessionID)
+                           || !self.sessions.contains(where: { .session($0.id) == self.sidebarSelection }) {
+                            if case .session = self.sidebarSelection {
+                                self.sidebarSelection = .allCalls
+                            }
+                        }
+                    }
+                    self.lastObservedLatestID = 0
+                    self.recomputeVisibleTranscript()
+                    self.refreshToolCalls(preserveSelection: true, onlyIfChanged: false)
+                case .failure(let error):
+                    self.callsError = String(describing: error)
+                }
+            }
+        }
     }
 
     static func principalLabel(_ principalID: String) -> String {
@@ -893,7 +1021,17 @@ final class RecordsViewModel: ObservableObject {
             let callWorkspace = inferWorkspaceName(from: call)
             var startNew = false
             if let last = current.last {
-                if last.caller_class != call.caller_class {
+                let prevCallerKey = resolveCallerDisplay(
+                    callerClass: last.caller_class,
+                    clientName: last.client_name,
+                    principalID: last.principal_id
+                ).key
+                let nextCallerKey = resolveCallerDisplay(
+                    callerClass: call.caller_class,
+                    clientName: call.client_name,
+                    principalID: call.principal_id
+                ).key
+                if last.caller_class != call.caller_class || prevCallerKey != nextCallerKey {
                     startNew = true
                 } else if let prevDate = currentDate, let nowDate = callDate {
                     let gap = nowDate.timeIntervalSince(prevDate)
@@ -927,6 +1065,12 @@ final class RecordsViewModel: ObservableObject {
             guard let first = groupCalls.first, let last = groupCalls.last else { return nil }
             let ws = mostFrequentWorkspace(in: groupCalls)
             let client = groupCalls.compactMap(\.client_name).first(where: { !$0.isEmpty })
+            let principal = groupCalls.compactMap(\.principal_id).first(where: { !$0.isEmpty })
+            let callerDisplay = resolveCallerDisplay(
+                callerClass: first.caller_class,
+                clientName: client,
+                principalID: principal
+            )
             let errors = groupCalls.filter { $0.status != "ok" }.count
             let totalMS = groupCalls.reduce(0) { $0 + $1.duration_ms }
             let argsTok = groupCalls.reduce(0) { $0 + $1.est_args_tokens }
@@ -934,16 +1078,15 @@ final class RecordsViewModel: ObservableObject {
             let title: String
             if let ws, !ws.isEmpty {
                 title = ws
-            } else if let client, !client.isEmpty {
-                title = client
             } else {
-                title = callerLabel(first.caller_class)
+                title = callerDisplay.label
             }
             return AgentSessionGroup(
                 id: "sess-\(first.id)-\(first.call_id)",
                 title: title,
                 workspace: ws,
                 callerClass: first.caller_class,
+                principalID: principal,
                 clientName: client,
                 startedAt: first.at,
                 endedAt: last.at,
@@ -975,7 +1118,17 @@ final class RecordsViewModel: ObservableObject {
             let date = ApprovalDisplay.date(call.at)
             var startNew = false
             if let prev = current.last {
-                if prev.caller_class != call.caller_class {
+                let prevCallerKey = resolveCallerDisplay(
+                    callerClass: prev.caller_class,
+                    clientName: prev.client_name,
+                    principalID: prev.principal_id
+                ).key
+                let nextCallerKey = resolveCallerDisplay(
+                    callerClass: call.caller_class,
+                    clientName: call.client_name,
+                    principalID: call.principal_id
+                ).key
+                if prev.caller_class != call.caller_class || prevCallerKey != nextCallerKey {
                     startNew = true
                 } else if let prevDate = lastDate, let curDate = date, curDate.timeIntervalSince(prevDate) > turnGapSeconds {
                     startNew = true
@@ -1001,6 +1154,7 @@ final class RecordsViewModel: ObservableObject {
                 startedAt: first.at,
                 endedAt: last.at,
                 callerClass: first.caller_class,
+                principalID: bucket.compactMap(\.principal_id).first(where: { !$0.isEmpty }),
                 clientName: bucket.compactMap(\.client_name).first(where: { !$0.isEmpty }),
                 workspace: mostFrequentWorkspace(in: bucket),
                 calls: orderedCalls,
@@ -1192,12 +1346,171 @@ final class RecordsViewModel: ObservableObject {
     static func callerLabel(_ callerClass: String) -> String {
         switch callerClass {
         case "remote_ai":
-            return L10n.text("records.caller.remote", fallback: "ChatGPT / Remote")
+            return L10n.text("records.caller.remote", fallback: "Remote MCP")
         case "local_mcp":
             return L10n.text("records.caller.local", fallback: "Local MCP")
         default:
             return callerClass
         }
+    }
+
+    /// Resolves the actual MCP calling application (Muse, Gemini, ChatGPT, Codex,
+    /// Claude, Cursor, Antigravity, HTTP MCP, Local MCP, etc.) from persisted
+    /// `client_name`, `principal_id`, and `caller_class` so remote HTTP MCP calls
+    /// are never mislabeled as ChatGPT.
+    static func resolveCallerDisplay(
+        callerClass: String,
+        clientName: String?,
+        principalID: String?
+    ) -> CallerDisplayInfo {
+        let raw = (clientName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = raw.lowercased()
+        let pid = (principalID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if lower.contains("muse") {
+            return CallerDisplayInfo(
+                key: "muse",
+                label: "Muse",
+                symbolName: "wand.and.stars",
+                tintColor: Color(red: 0.58, green: 0.36, blue: 0.92)
+            )
+        }
+        if lower.contains("gemini") {
+            let key: String
+            let label: String
+            if lower.contains("cli") {
+                key = "gemini_cli"
+                label = "Gemini CLI"
+            } else if lower.contains("web") {
+                key = "gemini_web"
+                label = "Gemini Web"
+            } else {
+                key = "gemini"
+                label = "Gemini"
+            }
+            return CallerDisplayInfo(
+                key: key,
+                label: label,
+                symbolName: "sparkle",
+                tintColor: Color(red: 0.24, green: 0.56, blue: 0.96)
+            )
+        }
+        if lower.contains("codex") {
+            return CallerDisplayInfo(
+                key: "codex",
+                label: "Codex",
+                symbolName: "chevron.left.forwardslash.chevron.right",
+                tintColor: Color(red: 0.14, green: 0.68, blue: 0.56)
+            )
+        }
+        if lower.contains("openai-mcp") || lower.contains("chatgpt") {
+            return CallerDisplayInfo(
+                key: "chatgpt",
+                label: "ChatGPT",
+                symbolName: "bubble.left.and.text.bubble.right.fill",
+                tintColor: Color(red: 0.12, green: 0.68, blue: 0.46)
+            )
+        }
+        if lower.contains("claude") {
+            return CallerDisplayInfo(
+                key: "claude",
+                label: "Claude",
+                symbolName: "sparkles",
+                tintColor: Color(red: 0.86, green: 0.48, blue: 0.24)
+            )
+        }
+        if lower.contains("cursor") {
+            return CallerDisplayInfo(
+                key: "cursor",
+                label: "Cursor",
+                symbolName: "cursorarrow.rays",
+                tintColor: Color(red: 0.36, green: 0.52, blue: 0.94)
+            )
+        }
+        if lower.contains("antigravity") {
+            return CallerDisplayInfo(
+                key: "antigravity",
+                label: "Antigravity",
+                symbolName: "atom",
+                tintColor: Color(red: 0.34, green: 0.46, blue: 0.92)
+            )
+        }
+
+        let isLegacyProxy = raw.isEmpty
+            || lower.hasPrefix("codebridge-embedded-hub")
+            || lower.hasPrefix("codebridged-hub-link")
+            || lower == "mcp client"
+
+        if isLegacyProxy {
+            if pid.hasPrefix("tunnel:") {
+                return CallerDisplayInfo(
+                    key: "chatgpt",
+                    label: "ChatGPT",
+                    symbolName: "bubble.left.and.text.bubble.right.fill",
+                    tintColor: Color(red: 0.12, green: 0.68, blue: 0.46)
+                )
+            }
+            if pid.hasPrefix("hub:embedded:") {
+                return CallerDisplayInfo(
+                    key: "http_mcp",
+                    label: L10n.text("records.caller.http_mcp", fallback: "HTTP MCP"),
+                    symbolName: "server.rack",
+                    tintColor: Color(red: 0.24, green: 0.56, blue: 0.96)
+                )
+            }
+            if pid.hasPrefix("hub:") {
+                return CallerDisplayInfo(
+                    key: "remote_hub",
+                    label: L10n.text("records.caller.remote_hub", fallback: "Remote Hub"),
+                    symbolName: "point.3.connected.trianglepath.dotted",
+                    tintColor: Color(red: 0.58, green: 0.36, blue: 0.92)
+                )
+            }
+            if callerClass == "local_mcp" {
+                return CallerDisplayInfo(
+                    key: "local_mcp",
+                    label: L10n.text("records.caller.local", fallback: "Local MCP"),
+                    symbolName: "terminal",
+                    tintColor: Color.secondary
+                )
+            }
+            return CallerDisplayInfo(
+                key: "remote_ai",
+                label: callerLabel(callerClass),
+                symbolName: "network",
+                tintColor: Color.accentColor
+            )
+        }
+
+        // Non-empty explicit custom client name: strip trailing version token for badge compactness.
+        let cleanLabel = shortClientBadgeName(raw)
+        return CallerDisplayInfo(
+            key: "client:\(cleanLabel.lowercased())",
+            label: cleanLabel,
+            symbolName: callerClass == "local_mcp" ? "terminal" : "app.connected.to.app.below.fill",
+            tintColor: callerClass == "local_mcp" ? Color.secondary : Color(red: 0.30, green: 0.58, blue: 0.96)
+        )
+    }
+
+    static func shortClientBadgeName(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let parts = trimmed.split(separator: " ")
+        if parts.count >= 2,
+           let last = parts.last,
+           last.first?.isNumber == true {
+            return parts.dropLast().joined(separator: " ")
+        }
+        return trimmed
+    }
+
+    static func clientFilterLabel(_ rawClientName: String) -> String {
+        let info = resolveCallerDisplay(callerClass: "remote_ai", clientName: rawClientName, principalID: nil)
+        let trimmed = rawClientName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.lowercased() == info.label.lowercased() || trimmed.isEmpty {
+            return info.label
+        }
+        return "\(info.label) (\(trimmed))"
     }
 
     static func latencyColor(_ ms: Int) -> Color {

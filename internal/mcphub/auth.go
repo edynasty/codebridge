@@ -107,6 +107,9 @@ type AuthIdentity struct {
 	AccountID     string
 	Subject       string
 	TokenID       string
+	TokenLabel    string
+	ClientID      string
+	ClientName    string
 	ScopeChannel  ScopeChannel
 	AllowComputer bool
 	AllowedHosts  []string
@@ -141,6 +144,65 @@ func AuthIdentityFromContext(ctx context.Context) (AuthIdentity, bool) {
 	}
 	id, ok := ctx.Value(authIdentityCtxKey{}).(AuthIdentity)
 	return id, ok && id.AccountID != ""
+}
+
+// HeaderClientName is the internal Unix-socket header carrying the resolved
+// downstream MCP client display name (e.g. "Muse", "Gemini Web", "ChatGPT")
+// from an authenticated Hub to codebridged for session audit attribution.
+const HeaderClientName = "X-CodeBridge-Client-Name"
+
+type callerClientNameCtxKey struct{}
+
+// SanitizeClientName strips control characters, collapses surrounding space,
+// and bounds raw to 128 UTF-8 bytes so it is safe in HTTP headers and audit logs.
+func SanitizeClientName(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(raw))
+	lastSpace := false
+	for _, r := range raw {
+		if r < 0x20 || r == 0x7f {
+			if !lastSpace && b.Len() > 0 {
+				b.WriteByte(' ')
+				lastSpace = true
+			}
+			continue
+		}
+		if r == ' ' || r == '\t' {
+			if !lastSpace && b.Len() > 0 {
+				b.WriteByte(' ')
+				lastSpace = true
+			}
+			continue
+		}
+		if b.Len()+4 > 128 {
+			break
+		}
+		b.WriteRune(r)
+		lastSpace = false
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// WithCallerClientName attaches a sanitized downstream MCP client display name to ctx.
+func WithCallerClientName(ctx context.Context, name string) context.Context {
+	clean := SanitizeClientName(name)
+	if clean == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, callerClientNameCtxKey{}, clean)
+}
+
+// CallerClientNameFromContext extracts the downstream MCP client display name from ctx.
+func CallerClientNameFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	name, _ := ctx.Value(callerClientNameCtxKey{}).(string)
+	return name
 }
 
 // AuthConfig wires inbound authentication for the unified MCP Hub.
@@ -284,6 +346,7 @@ func (a *Authenticator) AuthenticateRequest(w http.ResponseWriter, r *http.Reque
 			AccountID:     rec.AccountID,
 			Subject:       rec.TokenID,
 			TokenID:       rec.TokenID,
+			TokenLabel:    rec.Label,
 			ScopeChannel:  rec.ScopeChannel,
 			AllowComputer: rec.AllowComputer,
 			AllowedHosts:  append([]string(nil), rec.AllowedHosts...),
@@ -307,8 +370,10 @@ func (a *Authenticator) AuthenticateRequest(w http.ResponseWriter, r *http.Reque
 
 func (a *Authenticator) verifyOAuthToken(ctx context.Context, rawToken string, r *http.Request, resourcePath string) (AuthIdentity, error) {
 	var (
-		subject string
-		scopes  []string
+		subject    string
+		clientID   string
+		clientName string
+		scopes     []string
 	)
 
 	if a.cfg.EmbeddedAS != nil {
@@ -319,6 +384,8 @@ func (a *Authenticator) verifyOAuthToken(ctx context.Context, rawToken string, r
 			info, err := a.cfg.EmbeddedAS.VerifyAccessToken(rawToken, aud)
 			if err == nil {
 				subject = info.Subject
+				clientID = info.ClientID
+				clientName = a.cfg.EmbeddedAS.ClientDisplayName(info.ClientID)
 				scopes = info.Scopes
 				verified = true
 				break
@@ -358,6 +425,8 @@ func (a *Authenticator) verifyOAuthToken(ctx context.Context, rawToken string, r
 		Kind:          "oauth",
 		AccountID:     accountID,
 		Subject:       subject,
+		ClientID:      clientID,
+		ClientName:    clientName,
 		ScopeChannel:  ScopeChannelRemoteAI,
 		AllowComputer: a.cfg.OAuthAllowComputer,
 		Scopes:        scopes,
@@ -380,12 +449,17 @@ func (a *Authenticator) acceptedAudiences(resourcePath string) []string {
 			return
 		}
 		add(base)
-		if rp := strings.TrimSpace(resourcePath); rp != "" && rp != "/" {
-			if !strings.HasPrefix(rp, "/") {
-				rp = "/" + rp
-			}
-			add(base + rp)
+		rp := strings.TrimSpace(resourcePath)
+		if rp == "" || rp == "/" {
+			// Root "/" serves the same Streamable HTTP MCP endpoint as "/mcp",
+			// so accept tokens minted for either the root base URL or "/mcp".
+			add(base + "/mcp")
+			return
 		}
+		if !strings.HasPrefix(rp, "/") {
+			rp = "/" + rp
+		}
+		add(base + rp)
 	}
 	if a.cfg.OAuthResource != "" {
 		add(a.cfg.OAuthResource)

@@ -503,3 +503,99 @@ func TestToolCallsPrincipalPersistenceFilterAndMigrationV14ToV15(t *testing.T) {
 		t.Fatalf("detail principal_id = %q, want tunnel:tun_1", detail.Call.PrincipalID)
 	}
 }
+
+func TestDeleteToolCallsAndClientFilter(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "runtime.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer store.Close()
+
+	ctx := context.Background()
+	base := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	idMuse, err := store.RecordToolCall(ctx, ToolCallRecord{
+		At:          base,
+		CallerClass: string(CallerRemoteAI),
+		PrincipalID: "hub:embedded:emb_1",
+		ClientName:  "Muse",
+		ToolName:    "health",
+		Status:      ToolCallOK,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	idGemini, err := store.RecordToolCall(ctx, ToolCallRecord{
+		At:          base.Add(time.Second),
+		CallerClass: string(CallerRemoteAI),
+		PrincipalID: "hub:embedded:emb_1",
+		ClientName:  "Gemini Web",
+		ToolName:    "project_list",
+		Status:      ToolCallOK,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	idChatGPT, err := store.RecordToolCall(ctx, ToolCallRecord{
+		At:          base.Add(2 * time.Second),
+		CallerClass: string(CallerRemoteAI),
+		PrincipalID: "tunnel:tun_1",
+		ClientName:  "openai-mcp 1.0.0",
+		ToolName:    "read",
+		Status:      ToolCallOK,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// DistinctClients and ClientName filter.
+	museOnly, err := store.ListToolCalls(ctx, ToolCallsListArgs{ClientName: "Muse"}, nil)
+	if err != nil {
+		t.Fatalf("ListToolCalls(ClientName=Muse): %v", err)
+	}
+	if len(museOnly.Calls) != 1 || museOnly.Calls[0].CallID != idMuse {
+		t.Fatalf("unexpected museOnly calls: %+v", museOnly.Calls)
+	}
+	if len(museOnly.Stats.DistinctClients) != 3 {
+		t.Fatalf("distinct_clients = %v, want 3", museOnly.Stats.DistinctClients)
+	}
+
+	// Fail-closed: empty delete without DeleteAll must be rejected.
+	if _, err := store.DeleteToolCalls(ctx, ToolCallsDeleteArgs{}); err == nil {
+		t.Fatal("expected empty DeleteToolCalls without DeleteAll to fail")
+	}
+
+	// Delete a single call by call_id.
+	delOne, err := store.DeleteToolCalls(ctx, ToolCallsDeleteArgs{CallIDs: []string{idMuse}})
+	if err != nil {
+		t.Fatalf("DeleteToolCalls single: %v", err)
+	}
+	if delOne.DeletedCount != 1 || delOne.RemainingCount != 2 {
+		t.Fatalf("delOne = %+v, want deleted=1 remaining=2", delOne)
+	}
+
+	// Delete by client_name filter.
+	delClient, err := store.DeleteToolCalls(ctx, ToolCallsDeleteArgs{ClientName: "Gemini Web"})
+	if err != nil {
+		t.Fatalf("DeleteToolCalls by client: %v", err)
+	}
+	if delClient.DeletedCount != 1 || delClient.RemainingCount != 1 {
+		t.Fatalf("delClient = %+v, want deleted=1 remaining=1", delClient)
+	}
+
+	// Only idChatGPT remains; verify DeleteAll clears the rest.
+	remaining, err := store.ListToolCalls(ctx, ToolCallsListArgs{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(remaining.Calls) != 1 || remaining.Calls[0].CallID != idChatGPT {
+		t.Fatalf("remaining calls = %+v, want only %s", remaining.Calls, idChatGPT)
+	}
+	delAll, err := store.DeleteToolCalls(ctx, ToolCallsDeleteArgs{DeleteAll: true})
+	if err != nil {
+		t.Fatalf("DeleteToolCalls all: %v", err)
+	}
+	if delAll.DeletedCount != 1 || delAll.RemainingCount != 0 {
+		t.Fatalf("delAll = %+v, want deleted=1 remaining=0", delAll)
+	}
+	_ = idGemini
+}

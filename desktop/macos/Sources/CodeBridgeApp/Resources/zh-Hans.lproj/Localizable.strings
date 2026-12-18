@@ -393,7 +393,9 @@
 "records.status.denied" = "已拒绝";
 "records.status.approval" = "需审批";
 "records.status.running" = "运行中";
-"records.caller.remote" = "ChatGPT / 远程";
+"records.caller.remote" = "远程 MCP";
+"records.caller.http_mcp" = "HTTP MCP";
+"records.caller.remote_hub" = "远程 Hub";
 "records.caller.local" = "本地 MCP";
 "records.sidebar.title" = "会话日志";
 "records.sidebar.sessions" = "Agent 会话";
@@ -405,7 +407,19 @@
 "records.summary.ledger_total" = "累计 %@（%d 次）";
 "records.search.compact" = "筛选日志…";
 "records.filter.status" = "状态";
+"records.filter.client" = "MCP 调用端";
+"records.filter.all_clients" = "全部调用端";
 "records.filter.button" = "筛选";
+"records.delete_logs.help" = "删除当前会话或清空全部日志";
+"records.delete_entry.menu" = "删除此条日志";
+"records.copy_tool_name" = "复制工具名称";
+"records.delete_session.menu" = "删除该会话日志…";
+"records.delete_session.confirm_title" = "删除该会话日志？";
+"records.delete_session.confirm_message" = "确定要永久删除「%2$@」（%3$@）中的 %1$d 条工具调用日志吗？此操作无法撤销。";
+"records.clear_all.menu" = "清空全部会话日志…";
+"records.clear_all.confirm_title" = "清空全部会话日志？";
+"records.clear_all.confirm_message" = "确定要永久删除全部 %d 条 MCP 工具调用日志吗？此操作无法撤销。";
+"records.delete.confirm_btn" = "确认删除";
 "records.order.asc" = "按时间正序（会话流）";
 "records.order.desc" = "最新优先";
 "records.expand_all" = "展开全部步骤";
@@ -708,9 +722,13 @@
 "desktop.hub.embedded.token_rotated" = "已生成新的 Bearer 令牌（仅本次展示，旧令牌已自动吊销）。";
 "desktop.hub.embedded.token_failed" = "轮换 Bearer 令牌失败。";
 "desktop.hub.embedded.connected_apps" = "已连接应用";
+"desktop.hub.embedded.connected_subtitle" = "当前通过 HTTP MCP 或 Legacy SSE 接入本机的实时 AI 应用；同一应用的重复会话会自动合并计数。";
 "desktop.hub.embedded.connected_none" = "暂无已连接应用";
 "desktop.hub.embedded.connected_count" = "%d 个在线";
 "desktop.hub.embedded.connected_empty_hint" = "通过 /mcp 或 /sse 接入的应用（Muse、Gemini、Claude、Cursor 等）会自动显示在这里。";
+"desktop.hub.embedded.view_connected_apps" = "查看已连接应用";
+"desktop.hub.embedded.enable_http_btn" = "前往开启 HTTP MCP";
+"desktop.hub.embedded.sessions_count" = "%d 个会话";
 "desktop.hub.embedded.requests_count" = "%d 次请求";
 "desktop.hub.embedded.last_active_just_now" = "刚刚";
 "desktop.hub.embedded.last_active_ago" = "活跃于 %@";
@@ -752,6 +770,7 @@
 
 "desktop.connections.subtitle" = "按需配置 Muse、Gemini、ChatGPT、Claude、Cursor 或多台设备如何接入本机。";
 "desktop.connections.tab.http" = "内置 HTTP MCP";
+"desktop.connections.tab.connected_apps" = "已连接应用";
 "desktop.connections.tab.hub" = "多机远程 Hub";
 "desktop.connections.tab.tunnel" = "OpenAI 隧道";
 "desktop.connections.tab.local" = "本地 Stdio 与服务";
@@ -792,6 +811,7 @@
 "desktop.cf.token_placeholder" = "eyJhIjoi… 或整段安装命令";
 "desktop.cf.public_hostname" = "公网域名 (Public Hostname)";
 "desktop.cf.public_hostname_hint" = "需在 Cloudflare 隧道的 Public Hostname 中指向 HTTP 127.0.0.1:8090（与上方监听地址一致）。";
+"desktop.cf.bic_1010_hint" = "提示：若 Muse 等客户端连接时报 Cloudflare 403（error code: 1010），请在 Cloudflare 控制台 → Rules → Configuration Rules 为此域名关闭 Browser Integrity Check。";
 "desktop.cf.binary_path" = "cloudflared 路径（可选）";
 "desktop.cf.binary_placeholder" = "自动检测 cloudflared";
 "desktop.cf.open_dashboard" = "Cloudflare 控制台";
@@ -836,6 +856,7 @@
 "desktop.oauth.redirect_placeholder" = "粘贴 Gemini 复制的重定向 URI (https://…)";
 "desktop.oauth.generate_client" = "生成客户端";
 "desktop.oauth.one_time_credentials" = "客户端凭据（密钥仅显示一次）";
+"desktop.credentials.confirm_hide" = "已保存，确认隐藏";
 "desktop.oauth.client_id" = "客户端 ID";
 "desktop.oauth.client_secret" = "客户端密钥";
 "desktop.oauth.kind_static" = "静态";
@@ -959,8 +980,8 @@
 "desktop.export.gemini.subtitle" = "符合 Gemini Web 规范的标准单技能目录（一级目录含 SKILL.md + references/codebridge-*.md，纯 Markdown 无 PNG/OpenAI 清单）。导出的 codebridge 文件夹可直接拖入 Gemini Web「自定义 → Skill → 上传技能」。";
 "desktop.export.gemini.export_dir_btn" = "导出技能文件夹 (Gemini Web)";
 "desktop.export.gemini.export_dir_short_btn" = "导出 Gemini 技能文件夹";
-"desktop.export.gemini.download_btn" = "下载 ZIP";
-"desktop.export.gemini.skills_list" = "生成 codebridge/SKILL.md（kebab-case 主技能入口）、README.md 与 references/ 下 7 份模块参考文档（setup、projects、code、agent、browser、desktop、messaging），全部为 Gemini 允许的 .md 文件。";
+"desktop.export.gemini.download_btn" = "下载 ZIP (Muse / CLI)";
+"desktop.export.gemini.skills_list" = "生成 codebridge/SKILL.md（kebab-case 主技能入口）、README.md 与 references/ 下 7 份参考文档。注意：Gemini 网页版「上传技能」只支持文件夹或 .md 文件（不能直接拖 .zip），请点击「导出技能文件夹 (Gemini Web)」，或先解压 ZIP 再拖入解压后的文件夹。";
 "desktop.export.chatgpt.title" = "生成 ChatGPT / Codex 插件包";
 "desktop.export.chatgpt_unified.title" = "生成 ChatGPT / Codex 插件包";
 "desktop.export.chatgpt.subtitle" = "无需命令行，直接基于内置 V2 源码生成可上传的 ChatGPT / Codex 插件包。";

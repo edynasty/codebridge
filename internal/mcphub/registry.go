@@ -577,11 +577,12 @@ func (r *HostRegistry) CallTool(ctx context.Context, accountID, hostID, toolName
 	defer cancel()
 
 	if err := sess.conn.WriteJSON(LinkMessage{
-		Type:      MsgTypeCallTool,
-		CallID:    callID,
-		ToolName:  toolName,
-		Arguments: args,
-		TimeoutMS: int(timeout.Milliseconds()),
+		Type:       MsgTypeCallTool,
+		CallID:     callID,
+		ToolName:   toolName,
+		ClientName: CallerClientNameFromContext(ctx),
+		Arguments:  args,
+		TimeoutMS:  int(timeout.Milliseconds()),
 	}); err != nil {
 		cleanupPending()
 		sess.close(ErrHostOffline)

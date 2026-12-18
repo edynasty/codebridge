@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/edynasty/codebridge/internal/hostipc"
+	"github.com/edynasty/codebridge/internal/mcphub"
 	"github.com/edynasty/codebridge/internal/runtime"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -115,13 +116,50 @@ func TestMCPToolAuditRecordsCallsRedactsSecretsAndServesSignedIPC(t *testing.T) 
 		t.Fatalf("expected payload byte/token telemetry on detail: %+v", detail.Detail.Call)
 	}
 
-	// Verify signed app boundary on tool_calls_list / tool_call_detail.
+	// Verify signed app boundary on tool_calls_list / tool_call_detail / tool_calls_delete.
 	rejected.Store(true)
 	credentialIPCRequireError(t, app.Call(ipcCtx, hostipc.MethodRuntimeCommand, runtimeCommandInput{
 		Command: "tool_calls_list",
 		Args:    json.RawMessage(`{}`),
 	}, &listed), hostipc.CodeUnauthorizedPeer, "runtime_command_signature_invalid")
+	credentialIPCRequireError(t, app.Call(ipcCtx, hostipc.MethodRuntimeCommand, runtimeCommandInput{
+		Command: "tool_calls_delete",
+		Args:    json.RawMessage(`{"delete_all":true}`),
+	}, &listed), hostipc.CodeUnauthorizedPeer, "runtime_command_signature_invalid")
 	rejected.Store(false)
+
+	// Fail-closed: empty delete payload is refused.
+	var delResp struct {
+		OK     bool                          `json:"ok"`
+		Detail runtime.ToolCallsDeleteDetail `json:"detail"`
+	}
+	credentialIPCRequireError(t, app.Call(ipcCtx, hostipc.MethodRuntimeCommand, runtimeCommandInput{
+		Command: "tool_calls_delete",
+		Args:    json.RawMessage(`{}`),
+	}, &delResp), hostipc.CodeInvalidParams, "runtime_inspector_refused")
+
+	// Delete one call by call_id via signed app IPC.
+	delOneArgs, _ := json.Marshal(map[string]any{"call_ids": []string{bashRow.CallID}})
+	if err := app.Call(ipcCtx, hostipc.MethodRuntimeCommand, runtimeCommandInput{
+		Command: "tool_calls_delete",
+		Args:    delOneArgs,
+	}, &delResp); err != nil {
+		t.Fatalf("tool_calls_delete single: %v", err)
+	}
+	if !delResp.OK || delResp.Detail.DeletedCount != 1 || delResp.Detail.RemainingCount != 1 {
+		t.Fatalf("unexpected single delete result: %+v", delResp)
+	}
+
+	// Clear remaining logs with delete_all.
+	if err := app.Call(ipcCtx, hostipc.MethodRuntimeCommand, runtimeCommandInput{
+		Command: "tool_calls_delete",
+		Args:    json.RawMessage(`{"delete_all":true}`),
+	}, &delResp); err != nil {
+		t.Fatalf("tool_calls_delete all: %v", err)
+	}
+	if !delResp.OK || delResp.Detail.DeletedCount != 1 || delResp.Detail.RemainingCount != 0 {
+		t.Fatalf("unexpected delete_all result: %+v", delResp)
+	}
 }
 
 func TestSanitizeJSONForAuditScrubsSensitiveKeys(t *testing.T) {
@@ -180,5 +218,12 @@ func TestBuildToolCallAuditRecordMeasuresUntruncatedTextAndImages(t *testing.T) 
 	sBytes, sTok := measureCallToolResultPayload(structuredOnly)
 	if sBytes == 0 || sTok == 0 {
 		t.Fatalf("expected non-zero structured fallback telemetry, got bytes=%d tok=%d", sBytes, sTok)
+	}
+
+	// Forwarded downstream MCP client name in context overrides embedded-hub proxy ClientInfo.
+	ctxWithClient := withCallerClientName(context.Background(), mcphub.SanitizeClientName("Muse\r\n"))
+	recForwarded := d.buildToolCallAuditRecord(ctxWithClient, CallerRemoteAI, time.Now(), 5, req, res, nil)
+	if recForwarded.ClientName != "Muse" {
+		t.Fatalf("ClientName = %q, want Muse", recForwarded.ClientName)
 	}
 }

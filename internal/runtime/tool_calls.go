@@ -97,6 +97,7 @@ type ToolCallsListArgs struct {
 	Status           string `json:"status,omitempty"`
 	CallerClass      string `json:"caller_class,omitempty"`
 	PrincipalID      string `json:"principal_id,omitempty"`
+	ClientName       string `json:"client_name,omitempty"`
 	Query            string `json:"query,omitempty"`
 	BeforeID         int64  `json:"before_id,omitempty"`
 	Limit            int    `json:"limit,omitempty"`
@@ -107,6 +108,26 @@ type ToolCallsListArgs struct {
 // ToolCallDetailArgs requests one persisted MCP tool call by call_id.
 type ToolCallDetailArgs struct {
 	CallID string `json:"call_id"`
+}
+
+// ToolCallsDeleteArgs deletes persisted MCP tool call audit records by explicit
+// call_ids, filter criteria, or DeleteAll. Fail-closed: at least one selector
+// or DeleteAll=true is required.
+type ToolCallsDeleteArgs struct {
+	CallIDs     []string `json:"call_ids,omitempty"`
+	BeforeID    int64    `json:"before_id,omitempty"`
+	CallerClass string   `json:"caller_class,omitempty"`
+	PrincipalID string   `json:"principal_id,omitempty"`
+	ClientName  string   `json:"client_name,omitempty"`
+	DeleteAll   bool     `json:"delete_all,omitempty"`
+}
+
+// ToolCallsDeleteDetail is the Host IPC payload for tool_calls_delete.
+type ToolCallsDeleteDetail struct {
+	RuntimeViewVersion int       `json:"runtime_view_version"`
+	ServerTime         time.Time `json:"server_time"`
+	DeletedCount       int64     `json:"deleted_count"`
+	RemainingCount     int64     `json:"remaining_count"`
 }
 
 // ToolCallSummary is one compact row returned in the list view.
@@ -173,6 +194,7 @@ type ToolCallStats struct {
 	AvgDurationMS        int64                `json:"avg_duration_ms"`
 	DistinctTools        []string             `json:"distinct_tools"`
 	DistinctPrincipals   []string             `json:"distinct_principals,omitempty"`
+	DistinctClients      []string             `json:"distinct_clients,omitempty"`
 	TotalArgsBytes       int64                `json:"total_args_bytes,omitempty"`
 	TotalResultBytes     int64                `json:"total_result_bytes,omitempty"`
 	TotalArgsTokens      int64                `json:"total_args_tokens,omitempty"`
@@ -551,6 +573,24 @@ func (s *Store) ListToolCalls(ctx context.Context, in ToolCallsListArgs, redact 
 			return out, err
 		}
 		principalRows.Close()
+
+		clientRows, err := tx.QueryContext(ctx, `SELECT DISTINCT client_name FROM mcp_tool_calls WHERE client_name <> '' ORDER BY client_name ASC LIMIT 100`)
+		if err != nil {
+			return out, fmt.Errorf("runtime: distinct clients: %w", err)
+		}
+		for clientRows.Next() {
+			var cname string
+			if err := clientRows.Scan(&cname); err != nil {
+				clientRows.Close()
+				return out, err
+			}
+			out.Stats.DistinctClients = append(out.Stats.DistinctClients, inspectorText(cname, maxToolCallClientBytes, redact))
+		}
+		if err := clientRows.Err(); err != nil {
+			clientRows.Close()
+			return out, err
+		}
+		clientRows.Close()
 	}
 
 	// Build filtered list query with keyset pagination on id DESC.
@@ -575,6 +615,10 @@ func (s *Store) ListToolCalls(ctx context.Context, in ToolCallsListArgs, redact 
 	if pid := strings.TrimSpace(in.PrincipalID); pid != "" {
 		clauses = append(clauses, "principal_id = ?")
 		args = append(args, pid)
+	}
+	if cname := strings.TrimSpace(in.ClientName); cname != "" {
+		clauses = append(clauses, "client_name = ?")
+		args = append(args, cname)
 	}
 	if q := strings.TrimSpace(in.Query); q != "" {
 		like := "%" + escapeLike(strings.ToLower(q)) + "%"
@@ -692,6 +736,102 @@ func (s *Store) GetToolCall(ctx context.Context, callID string, redact func(stri
 	d.ArgsPreview = oneLinePreview(d.ArgsJSON, maxToolCallPreviewLen)
 	d.ResultPreview = oneLinePreview(d.ResultSummary, maxToolCallPreviewLen)
 	out.Call = d
+	return out, nil
+}
+
+// DeleteToolCalls deletes persisted MCP tool-call audit records matching the
+// supplied call_ids, filters, or DeleteAll. Fail-closed: an empty request
+// without DeleteAll is rejected with ErrInspectorCursor.
+func (s *Store) DeleteToolCalls(ctx context.Context, in ToolCallsDeleteArgs) (ToolCallsDeleteDetail, error) {
+	out := ToolCallsDeleteDetail{
+		RuntimeViewVersion: 1,
+		ServerTime:         s.now().UTC(),
+	}
+	if in.BeforeID < 0 {
+		return out, ErrInspectorCursor
+	}
+	callerClass := strings.TrimSpace(in.CallerClass)
+	if callerClass != "" && !validToolCallCallerClass(callerClass) {
+		return out, ErrInspectorCursor
+	}
+	principalID := strings.TrimSpace(in.PrincipalID)
+	clientName := strings.TrimSpace(in.ClientName)
+
+	if len(in.CallIDs) > 500 {
+		return out, ErrInspectorCursor
+	}
+	seenIDs := make(map[string]struct{}, len(in.CallIDs))
+	callIDs := make([]string, 0, len(in.CallIDs))
+	for _, raw := range in.CallIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if !strings.HasPrefix(id, "call_") || len(id) > 128 {
+			return out, ErrInspectorCursor
+		}
+		if _, dup := seenIDs[id]; !dup {
+			seenIDs[id] = struct{}{}
+			callIDs = append(callIDs, id)
+		}
+	}
+
+	hasFilter := len(callIDs) > 0 || in.BeforeID > 0 || callerClass != "" || principalID != "" || clientName != ""
+	if !in.DeleteAll && !hasFilter {
+		return out, ErrInspectorCursor
+	}
+
+	err := s.UpdateContext(ctx, func(tx *Tx) error {
+		var (
+			res sql.Result
+			err error
+		)
+		if in.DeleteAll && !hasFilter {
+			res, err = tx.tx.ExecContext(ctx, `DELETE FROM mcp_tool_calls`)
+		} else {
+			var clauses []string
+			var args []any
+			if len(callIDs) > 0 {
+				placeholders := make([]string, len(callIDs))
+				for i, id := range callIDs {
+					placeholders[i] = "?"
+					args = append(args, id)
+				}
+				clauses = append(clauses, "call_id IN ("+strings.Join(placeholders, ",")+")")
+			}
+			if in.BeforeID > 0 {
+				clauses = append(clauses, "id < ?")
+				args = append(args, in.BeforeID)
+			}
+			if callerClass != "" {
+				clauses = append(clauses, "caller_class = ?")
+				args = append(args, callerClass)
+			}
+			if principalID != "" {
+				clauses = append(clauses, "principal_id = ?")
+				args = append(args, principalID)
+			}
+			if clientName != "" {
+				clauses = append(clauses, "client_name = ?")
+				args = append(args, clientName)
+			}
+			q := `DELETE FROM mcp_tool_calls WHERE ` + strings.Join(clauses, " AND ")
+			res, err = tx.tx.ExecContext(ctx, q, args...)
+		}
+		if err != nil {
+			return fmt.Errorf("runtime: delete mcp_tool_calls: %w", err)
+		}
+		if n, rerr := res.RowsAffected(); rerr == nil {
+			out.DeletedCount = n
+		}
+		if err := tx.tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM mcp_tool_calls`).Scan(&out.RemainingCount); err != nil {
+			return fmt.Errorf("runtime: count remaining mcp_tool_calls: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return out, err
+	}
 	return out, nil
 }
 

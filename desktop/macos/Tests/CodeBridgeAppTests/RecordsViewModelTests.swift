@@ -701,4 +701,200 @@ final class RecordsViewModelTests: XCTestCase {
         XCTAssertEqual(d1, d2)
         XCTAssertFalse(L10n.relativeTime(from: "2026-12-17T06:00:00Z").isEmpty)
     }
+
+    func testResolveCallerDisplayDistinguishesMuseGeminiChatGPTAndLegacyHub() {
+        let muse = RecordsViewModel.resolveCallerDisplay(callerClass: "remote_ai", clientName: "Muse (meta-agent) 1.0", principalID: "hub:embedded:abc")
+        XCTAssertEqual(muse.key, "muse")
+        XCTAssertEqual(muse.label, "Muse")
+
+        let geminiWeb = RecordsViewModel.resolveCallerDisplay(callerClass: "remote_ai", clientName: "Gemini Web", principalID: "hub:embedded:abc")
+        XCTAssertEqual(geminiWeb.key, "gemini_web")
+        XCTAssertEqual(geminiWeb.label, "Gemini Web")
+
+        let geminiCLI = RecordsViewModel.resolveCallerDisplay(callerClass: "remote_ai", clientName: "gemini-cli 0.4.2", principalID: "hub:embedded:abc")
+        XCTAssertEqual(geminiCLI.key, "gemini_cli")
+        XCTAssertEqual(geminiCLI.label, "Gemini CLI")
+
+        let chatgpt = RecordsViewModel.resolveCallerDisplay(callerClass: "remote_ai", clientName: "openai-mcp 1.0.0", principalID: "tunnel:tok_1")
+        XCTAssertEqual(chatgpt.key, "chatgpt")
+        XCTAssertEqual(chatgpt.label, "ChatGPT")
+
+        let codex = RecordsViewModel.resolveCallerDisplay(callerClass: "remote_ai", clientName: "openai-mcp (Codex) 1.0", principalID: "tunnel:tok_1")
+        XCTAssertEqual(codex.key, "codex")
+        XCTAssertEqual(codex.label, "Codex")
+
+        // Legacy calls recorded before caller forwarding arrived as codebridge-embedded-hub;
+        // must NOT mislabel them as ChatGPT.
+        let legacyEmbedded = RecordsViewModel.resolveCallerDisplay(
+            callerClass: "remote_ai",
+            clientName: "codebridge-embedded-hub 0.2.0",
+            principalID: "hub:embedded:abc"
+        )
+        XCTAssertEqual(legacyEmbedded.key, "http_mcp")
+        XCTAssertNotEqual(legacyEmbedded.label, "ChatGPT")
+    }
+
+    func testSessionAndTurnGroupingSplitsDifferentMCPClients() {
+        let museCall = RuntimeToolCallSummary(
+            id: 1,
+            call_id: "call-muse",
+            at: "2026-12-18T10:00:00Z",
+            caller_class: "remote_ai",
+            principal_id: "hub:embedded:emb_1",
+            client_name: "Muse 1.0",
+            tool_name: "read",
+            target_summary: "README.md",
+            status: "ok",
+            duration_ms: 10
+        )
+        let geminiCall = RuntimeToolCallSummary(
+            id: 2,
+            call_id: "call-gemini",
+            at: "2026-12-18T10:00:05Z",
+            caller_class: "remote_ai",
+            principal_id: "hub:embedded:emb_1",
+            client_name: "Gemini Web",
+            tool_name: "read",
+            target_summary: "README.md",
+            status: "ok",
+            duration_ms: 12
+        )
+        let chatgptCall = RuntimeToolCallSummary(
+            id: 3,
+            call_id: "call-chatgpt",
+            at: "2026-12-18T10:00:08Z",
+            caller_class: "remote_ai",
+            principal_id: "tunnel:t1",
+            client_name: "openai-mcp 1.0",
+            tool_name: "read",
+            target_summary: "README.md",
+            status: "ok",
+            duration_ms: 14
+        )
+
+        let sessions = RecordsViewModel.groupIntoSessions([chatgptCall, geminiCall, museCall])
+        XCTAssertEqual(sessions.count, 3)
+        XCTAssertEqual(Set(sessions.map(\.callerDisplay.label)), Set(["Muse", "Gemini Web", "ChatGPT"]))
+
+        let turns = RecordsViewModel.groupIntoTurns([museCall, geminiCall, chatgptCall], chronological: true)
+        XCTAssertEqual(turns.count, 3)
+        XCTAssertEqual(turns.map(\.callerDisplay.label), ["Muse", "Gemini Web", "ChatGPT"])
+    }
+
+    func testDeleteSingleCallDeleteSessionAndClearAllUpdateState() {
+        let c1 = RuntimeToolCallSummary(
+            id: 1,
+            call_id: "call-1",
+            at: "2026-12-18T11:00:00Z",
+            caller_class: "remote_ai",
+            principal_id: "hub:embedded:emb_1",
+            client_name: "Muse",
+            tool_name: "read",
+            status: "ok",
+            duration_ms: 10
+        )
+        let c2 = RuntimeToolCallSummary(
+            id: 2,
+            call_id: "call-2",
+            at: "2026-12-18T11:00:05Z",
+            caller_class: "remote_ai",
+            principal_id: "hub:embedded:emb_1",
+            client_name: "Muse",
+            tool_name: "ls",
+            status: "ok",
+            duration_ms: 12
+        )
+        let c3 = RuntimeToolCallSummary(
+            id: 3,
+            call_id: "call-3",
+            at: "2026-12-18T11:00:10Z",
+            caller_class: "remote_ai",
+            principal_id: "hub:embedded:emb_1",
+            client_name: "Gemini Web",
+            tool_name: "read",
+            status: "ok",
+            duration_ms: 15
+        )
+
+        final class DeleteRecorder: @unchecked Sendable {
+            var remaining: [RuntimeToolCallSummary]
+            var calls: [([String], Bool)] = []
+            init(_ initial: [RuntimeToolCallSummary]) { self.remaining = initial }
+        }
+        let recorder = DeleteRecorder([c3, c2, c1])
+
+        let initialLoad = expectation(description: "initial load")
+        var didInitialLoad = false
+
+        let vm = RecordsViewModel(
+            fetchToolCalls: { _, _ in
+                if !didInitialLoad {
+                    didInitialLoad = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { initialLoad.fulfill() }
+                }
+                return RuntimeToolCallsPage(
+                    server_time: "2026-12-18T11:01:00Z",
+                    calls: recorder.remaining,
+                    stats: RuntimeToolCallStats(
+                        total_count: recorder.remaining.count,
+                        ok_count: recorder.remaining.count,
+                        distinct_tools: Array(Set(recorder.remaining.map(\.tool_name))).sorted(),
+                        distinct_clients: Array(Set(recorder.remaining.compactMap(\.client_name))).sorted()
+                    )
+                )
+            },
+            fetchToolCallDetail: { callID in
+                let match = recorder.remaining.first(where: { $0.call_id == callID }) ?? c1
+                return RuntimeToolCallDetailResponse(
+                    server_time: "2026-12-18T11:01:00Z",
+                    call: Self.makeDetail(from: match)
+                )
+            },
+            deleteToolCalls: { callIDs, deleteAll in
+                recorder.calls.append((callIDs, deleteAll))
+                let before = recorder.remaining.count
+                if deleteAll {
+                    recorder.remaining.removeAll()
+                } else if !callIDs.isEmpty {
+                    let set = Set(callIDs)
+                    recorder.remaining.removeAll { set.contains($0.call_id) }
+                }
+                return RuntimeToolCallsDeleteResponse(
+                    server_time: "2026-12-18T11:01:01Z",
+                    deleted_count: before - recorder.remaining.count
+                )
+            },
+            worker: DispatchQueue(label: "test.records.vm.delete")
+        )
+
+        vm.refreshToolCalls(preserveSelection: false)
+        wait(for: [initialLoad], timeout: 3.0)
+        XCTAssertEqual(vm.calls.count, 3)
+
+        // Delete a single entry.
+        vm.deleteToolCall("call-1")
+        let expSingle = expectation(description: "single deleted")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { expSingle.fulfill() }
+        wait(for: [expSingle], timeout: 2.0)
+        XCTAssertEqual(vm.calls.map(\.call_id), ["call-3", "call-2"])
+        XCTAssertEqual(recorder.calls.first?.0, ["call-1"])
+        XCTAssertEqual(recorder.calls.first?.1, false)
+
+        // Delete an entire session (Muse session with call-2).
+        let museSession = try! XCTUnwrap(vm.sessions.first(where: { $0.callerDisplay.key == "muse" }))
+        vm.deleteSessionLogs(museSession)
+        let expSession = expectation(description: "session deleted")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { expSession.fulfill() }
+        wait(for: [expSession], timeout: 2.0)
+        XCTAssertEqual(vm.calls.map(\.call_id), ["call-3"])
+
+        // Clear all remaining logs.
+        vm.clearAllToolCalls()
+        let expAll = expectation(description: "all cleared")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { expAll.fulfill() }
+        wait(for: [expAll], timeout: 2.0)
+        XCTAssertTrue(vm.calls.isEmpty)
+        XCTAssertTrue(vm.sessions.isEmpty)
+        XCTAssertEqual(recorder.calls.last?.1, true)
+    }
 }

@@ -176,7 +176,7 @@ struct DesktopProjectsPane: View {
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(session.title.isEmpty ? L10n.text("sessions.untitled", fallback: "Untitled Session") : session.title)
                                                 .font(.system(size: 12.5, weight: .medium))
-                                            Text("\(session.caller_class == "remote_ai" ? "ChatGPT" : L10n.text("sessions.owner.local", fallback: "This Mac")) · \(session.session_id)")
+                                            Text("\(session.caller_class == "remote_ai" ? L10n.text("records.caller.remote", fallback: "Remote MCP") : L10n.text("sessions.owner.local", fallback: "This Mac")) · \(session.session_id)")
                                                 .font(.system(size: 11, design: .monospaced))
                                                 .foregroundStyle(.secondary)
                                         }
@@ -884,7 +884,7 @@ struct DesktopConnectionsPane: View {
 
     private var channelTabs: [CBTabItem<ConnectionsChannelTab>] {
         let embeddedRunning = viewModel.embeddedHubStatus?.running == true
-        let embeddedClients = viewModel.embeddedHubStatus?.connected_clients.count ?? 0
+        let embeddedClients = viewModel.deduplicatedConnectedClients.count
         let hubConnected = viewModel.hubLinkStatus?.connected == true
         let hubConfigured = viewModel.hubLinkStatus?.configured == true
         let tunnelRunning = (viewModel.tunnelStatus?.state ?? viewModel.overview.tunnelState) == "running"
@@ -894,7 +894,13 @@ struct DesktopConnectionsPane: View {
                 id: .embeddedHTTP,
                 title: L10n.text("desktop.connections.tab.http", fallback: "HTTP MCP"),
                 icon: "server.rack",
-                statusColor: embeddedRunning ? CBColor.positive : nil,
+                statusColor: embeddedRunning ? CBColor.positive : nil
+            ),
+            CBTabItem(
+                id: .connectedApps,
+                title: L10n.text("desktop.connections.tab.connected_apps", fallback: "Connected Apps"),
+                icon: "app.connected.to.app.below.fill",
+                statusColor: embeddedRunning && embeddedClients > 0 ? CBColor.positive : nil,
                 badgeCount: embeddedRunning ? embeddedClients : 0
             ),
             CBTabItem(
@@ -924,7 +930,7 @@ struct DesktopConnectionsPane: View {
     }
 
     private var shouldPollEmbeddedClients: Bool {
-        viewModel.selectedConnectionsTab == .embeddedHTTP
+        (viewModel.selectedConnectionsTab == .embeddedHTTP || viewModel.selectedConnectionsTab == .connectedApps)
             && (viewModel.embeddedHubStatus?.running == true || viewModel.cfTunnelStatus?.enabled == true)
     }
 
@@ -955,6 +961,8 @@ struct DesktopConnectionsPane: View {
                     switch viewModel.selectedConnectionsTab {
                     case .embeddedHTTP:
                         embeddedHTTPTabContent
+                    case .connectedApps:
+                        connectedAppsTabContent
                     case .remoteHub:
                         remoteHubTabContent
                     case .openaiTunnel:
@@ -1058,12 +1066,13 @@ struct DesktopConnectionsPane: View {
 
                     Divider().opacity(0.55)
 
-                    // Connected Apps Live Section
-                    HStack {
+                    HStack(spacing: 10) {
+                        let count = viewModel.deduplicatedConnectedClients.count
+                        Image(systemName: "app.connected.to.app.below.fill")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(count > 0 ? CBColor.positive : .secondary)
                         Text(L10n.text("desktop.hub.embedded.connected_apps", fallback: "Connected Apps"))
                             .font(.system(size: 12.5, weight: .semibold))
-                        Spacer()
-                        let count = status.connected_clients.count
                         CBStatusBadge(
                             text: count > 0
                                 ? L10n.format("desktop.hub.embedded.connected_count", fallback: "%d connected", count)
@@ -1071,29 +1080,20 @@ struct DesktopConnectionsPane: View {
                             tint: count > 0 ? CBColor.positive : CBColor.neutral,
                             compact: true
                         )
-                    }
-
-                    if status.connected_clients.isEmpty {
-                        HStack(spacing: 9) {
-                            Image(systemName: "sparkle.magnifyingglass")
-                                .font(.system(size: 13))
-                                .foregroundStyle(.tertiary)
-                            Text(L10n.text(
-                                "desktop.hub.embedded.connected_empty_hint",
-                                fallback: "Apps that connect over /mcp or /sse (Muse, Gemini, Claude, Cursor, etc.) will appear here automatically."
-                            ))
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
-                        }
-                        .padding(11)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(CBColor.surfaceRecessed))
-                    } else {
-                        VStack(spacing: 6) {
-                            ForEach(status.connected_clients) { client in
-                                ConnectedMCPClientRow(client: client)
+                        Spacer()
+                        Button {
+                            withAnimation(.easeOut(duration: 0.14)) {
+                                viewModel.selectedConnectionsTab = .connectedApps
                             }
+                        } label: {
+                            Label(
+                                L10n.text("desktop.hub.embedded.view_connected_apps", fallback: "Open Connected Apps"),
+                                systemImage: "arrow.right.circle"
+                            )
+                            .font(.system(size: 11.5))
                         }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                     }
                 }
             } else {
@@ -1287,7 +1287,18 @@ struct DesktopConnectionsPane: View {
                         Text(L10n.text("desktop.hub.embedded.one_time_token", fallback: "Bearer Token (Shown Once)"))
                             .font(.system(size: 11.5, weight: .semibold))
                         Spacer(minLength: 8)
-                        CBCopyableChip(value: token, maxWidth: 340)
+                        CBCopyableChip(value: token, maxWidth: 300)
+                        Button {
+                            viewModel.dismissLatestEmbeddedToken()
+                        } label: {
+                            Label(
+                                L10n.text("desktop.credentials.confirm_hide", fallback: "I've Saved It"),
+                                systemImage: "checkmark.circle.fill"
+                            )
+                            .font(.system(size: 11, weight: .medium))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                     }
                     .padding(10)
                     .background(
@@ -1915,7 +1926,7 @@ struct DesktopConnectionsPane: View {
                         ProgressView().controlSize(.small)
                     } else {
                         Label(
-                            L10n.text("desktop.export.gemini.download_btn", fallback: "Download ZIP"),
+                            L10n.text("desktop.export.gemini.download_btn", fallback: "Download ZIP (Muse / CLI)"),
                             systemImage: "arrow.down.doc"
                         )
                     }
@@ -2458,6 +2469,16 @@ struct DesktopConnectionsPane: View {
                                 .help(hostCheckURL?.absoluteString ?? L10n.text("desktop.cf.error.public_url_https", fallback: "Public Hostname must start with https:// (e.g. https://mcp.example.com)."))
                             }
                         }
+
+                        CBBanner(
+                            message: L10n.text(
+                                "desktop.cf.bic_1010_hint",
+                                fallback: "Tip: If Muse or another headless MCP client fails with Cloudflare 403 (error code: 1010), disable \"Browser Integrity Check\" for this hostname under Cloudflare Dashboard → Rules → Configuration Rules."
+                            ),
+                            tint: CBColor.info,
+                            icon: "info.circle.fill"
+                        )
+                        .padding(.top, 8)
                     }
 
                     CBFormRow(
@@ -2746,6 +2767,18 @@ struct DesktopConnectionsPane: View {
                                         .foregroundStyle(CBColor.warning)
                                     Text(L10n.text("desktop.oauth.one_time_credentials", fallback: "Client Credentials (Secret Shown Once)"))
                                         .font(.system(size: 11.5, weight: .semibold))
+                                    Spacer(minLength: 8)
+                                    Button {
+                                        viewModel.dismissLatestOAuthClientCredentials()
+                                    } label: {
+                                        Label(
+                                            L10n.text("desktop.credentials.confirm_hide", fallback: "I've Saved It"),
+                                            systemImage: "checkmark.circle.fill"
+                                        )
+                                        .font(.system(size: 11, weight: .medium))
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .controlSize(.small)
                                 }
                                 HStack(spacing: 8) {
                                     CBCopyableChip(
@@ -2822,6 +2855,92 @@ struct DesktopConnectionsPane: View {
         }
     }
 
+    // MARK: Tab 2 — Connected Apps (Dedicated Deduplicated Live View)
+
+    @ViewBuilder
+    private var connectedAppsTabContent: some View {
+        let running = viewModel.embeddedHubStatus?.running == true
+        let clients = viewModel.deduplicatedConnectedClients
+
+        CBCard(
+            title: L10n.text("desktop.hub.embedded.connected_apps", fallback: "Connected Apps"),
+            subtitle: L10n.text(
+                "desktop.hub.embedded.connected_subtitle",
+                fallback: "Live AI apps currently connected to this Mac over HTTP MCP or Legacy SSE. Repeated sessions from the same app are automatically merged."
+            ),
+            icon: "app.connected.to.app.below.fill",
+            iconTint: running && !clients.isEmpty ? CBColor.positive : CBColor.info
+        ) {
+            HStack(spacing: 8) {
+                CBStatusBadge(
+                    text: !running
+                        ? L10n.text("desktop.hub.embedded.stopped", fallback: "Stopped")
+                        : (clients.isEmpty
+                            ? L10n.text("desktop.hub.embedded.connected_none", fallback: "No active apps")
+                            : L10n.format("desktop.hub.embedded.connected_count", fallback: "%d connected", clients.count)),
+                    tint: !running ? CBColor.neutral : (clients.isEmpty ? CBColor.neutral : CBColor.positive),
+                    compact: true
+                )
+                Button {
+                    viewModel.refreshEmbeddedHub()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11.5))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(viewModel.embeddedHubLoading)
+                .help(L10n.text("common.refresh", fallback: "Refresh"))
+            }
+        } content: {
+            if !running {
+                HStack(spacing: 10) {
+                    Image(systemName: "server.rack")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.secondary)
+                    Text(L10n.text(
+                        "desktop.connections.embedded_stopped_hint",
+                        fallback: "Disabled by default so no local HTTP listener is exposed until you enable it below."
+                    ))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Button(L10n.text("desktop.hub.embedded.enable_http_btn", fallback: "Configure HTTP MCP")) {
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            viewModel.selectedConnectionsTab = .embeddedHTTP
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(CBColor.surfaceRecessed))
+            } else if clients.isEmpty {
+                HStack(spacing: 9) {
+                    Image(systemName: "sparkle.magnifyingglass")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.tertiary)
+                    Text(L10n.text(
+                        "desktop.hub.embedded.connected_empty_hint",
+                        fallback: "Apps that connect over /mcp or /sse (Muse, Gemini, Claude, Cursor, etc.) will appear here automatically."
+                    ))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(CBColor.surfaceRecessed))
+            } else {
+                VStack(spacing: 8) {
+                    ForEach(clients) { client in
+                        ConnectedMCPClientRow(client: client)
+                    }
+                }
+            }
+        }
+    }
+
     private func localizedCloudflareState(_ state: String) -> String {
         switch state {
         case "running":
@@ -2858,11 +2977,19 @@ struct DesktopConnectionsPane: View {
 private struct ConnectedMCPClientRow: View {
     let client: ConnectedMCPClient
 
+    private var appAppearance: CallerDisplayInfo {
+        RecordsViewModel.resolveCallerDisplay(
+            callerClass: client.scope_channel,
+            clientName: client.client_name,
+            principalID: ""
+        )
+    }
+
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
             CBIconBadge(
-                systemName: "app.connected.to.app.below.fill",
-                tint: CBColor.positive,
+                systemName: appAppearance.symbolName,
+                tint: appAppearance.tintColor,
                 size: 26,
                 symbolSize: 11.5
             )
@@ -2884,6 +3011,25 @@ private struct ConnectedMCPClientRow: View {
                         showDot: false,
                         compact: true
                     )
+                    if !client.auth_kind.isEmpty {
+                        Text(client.auth_kind == "oauth" ? "OAuth" : "Token")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(client.auth_kind == "oauth" ? CBColor.purple : .secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill((client.auth_kind == "oauth" ? CBColor.purple : Color.primary).opacity(0.08))
+                            )
+                    }
+                    if client.session_count > 1 {
+                        Text(L10n.format("desktop.hub.embedded.sessions_count", fallback: "%d sessions", client.session_count))
+                            .font(.system(size: 10, weight: .medium).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.06)))
+                    }
                     if !client.scope_channel.isEmpty {
                         Text(client.scope_channel)
                             .font(.system(size: 10, design: .monospaced))

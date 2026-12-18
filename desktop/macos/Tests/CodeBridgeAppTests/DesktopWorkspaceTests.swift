@@ -1367,4 +1367,91 @@ final class DesktopWorkspaceTests: XCTestCase {
         XCTAssertEqual(prefs2.embeddedTokenScope, "remote_ai")
         XCTAssertFalse(vm3.shouldShowCloudflareRemoteScopeWarning)
     }
+
+    @MainActor
+    func testConnectedAppsTabDeduplicationAndCredentialDismissal() throws {
+        let suiteName = "com.codebridge.tests.connectedapps.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let prefs = DesktopPreferences(defaults: defaults)
+
+        let vm = DesktopWorkspaceViewModel(
+            preferences: prefs,
+            loadOverview: { DaemonOverviewSnapshot(connected: true, daemonBinaryInstalled: true) }
+        )
+
+        // Connected Apps is a first-class Connections sub-tab.
+        vm.openConnections(tab: .connectedApps)
+        XCTAssertEqual(vm.selectedSection, .connections)
+        XCTAssertEqual(vm.selectedConnectionsTab, .connectedApps)
+
+        // Duplicate sessions from the same app merge into a single row with summed counts.
+        let muse1 = ConnectedMCPClient(
+            sessionID: "sess_1",
+            sessionCount: 1,
+            clientName: "Muse",
+            transport: "streamable_http",
+            scopeChannel: "remote_ai",
+            authKind: "oauth",
+            oauthClientID: "cb-muse",
+            subject: "owner",
+            connectedAt: "2026-12-18T09:00:00Z",
+            lastActiveAt: "2026-12-18T09:05:00Z",
+            requestCount: 3
+        )
+        let muse2 = ConnectedMCPClient(
+            sessionID: "sess_2",
+            sessionCount: 1,
+            clientName: "Muse",
+            clientVersion: "1.2.0",
+            transport: "streamable_http",
+            scopeChannel: "remote_ai",
+            authKind: "oauth",
+            oauthClientID: "cb-muse",
+            subject: "owner",
+            connectedAt: "2026-12-18T09:10:00Z",
+            lastActiveAt: "2026-12-18T09:15:00Z",
+            requestCount: 7
+        )
+        let gemini = ConnectedMCPClient(
+            sessionID: "sess_3",
+            sessionCount: 1,
+            clientName: "Gemini Web",
+            transport: "streamable_http",
+            scopeChannel: "remote_ai",
+            authKind: "oauth",
+            oauthClientID: "cb-gemini",
+            subject: "owner",
+            connectedAt: "2026-12-18T09:12:00Z",
+            lastActiveAt: "2026-12-18T09:12:30Z",
+            requestCount: 2
+        )
+        vm.embeddedHubStatus = EmbeddedHubStatusResult(
+            enabled: true,
+            running: true,
+            listenAddr: "127.0.0.1:8090",
+            connectedClients: [muse1, muse2, gemini],
+            source: "override"
+        )
+
+        let deduped = vm.deduplicatedConnectedClients
+        XCTAssertEqual(deduped.count, 2)
+        XCTAssertEqual(deduped[0].client_name, "Muse")
+        XCTAssertEqual(deduped[0].session_count, 2)
+        XCTAssertEqual(deduped[0].request_count, 10)
+        XCTAssertEqual(deduped[0].session_id, "sess_2")
+        XCTAssertEqual(deduped[0].client_version, "1.2.0")
+        XCTAssertEqual(deduped[1].client_name, "Gemini Web")
+
+        // One-time credentials confirm/hide actions clear sensitive ephemeral state cleanly.
+        vm.latestOAuthClientID = "cb-client-123"
+        vm.latestOAuthClientSecret = "cbs_secret_xyz"
+        vm.dismissLatestOAuthClientCredentials()
+        XCTAssertNil(vm.latestOAuthClientID)
+        XCTAssertNil(vm.latestOAuthClientSecret)
+
+        vm.latestEmbeddedToken = "cb_tok_secret"
+        vm.dismissLatestEmbeddedToken()
+        XCTAssertNil(vm.latestEmbeddedToken)
+    }
 }

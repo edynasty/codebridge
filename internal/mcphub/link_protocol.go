@@ -50,6 +50,7 @@ type LinkMessage struct {
 	Error      string              `json:"error,omitempty"`
 	Tools      []*mcp.Tool         `json:"tools,omitempty"`
 	ToolName   string              `json:"tool_name,omitempty"`
+	ClientName string              `json:"client_name,omitempty"`
 	Arguments  map[string]any      `json:"arguments,omitempty"`
 	TimeoutMS  int                 `json:"timeout_ms,omitempty"`
 	Result     *mcp.CallToolResult `json:"result,omitempty"`

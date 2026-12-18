@@ -393,7 +393,9 @@
 "records.status.denied" = "Denied";
 "records.status.approval" = "Approval";
 "records.status.running" = "Running";
-"records.caller.remote" = "ChatGPT / Remote";
+"records.caller.remote" = "Remote MCP";
+"records.caller.http_mcp" = "HTTP MCP";
+"records.caller.remote_hub" = "Remote Hub";
 "records.caller.local" = "Local MCP";
 "records.sidebar.title" = "Session Logs";
 "records.sidebar.sessions" = "Agent Sessions";
@@ -405,7 +407,19 @@
 "records.summary.ledger_total" = "Total %@ (%d calls)";
 "records.search.compact" = "Filter log…";
 "records.filter.status" = "Status";
+"records.filter.client" = "MCP Client";
+"records.filter.all_clients" = "All MCP Clients";
 "records.filter.button" = "Filter";
+"records.delete_logs.help" = "Delete session or clear all logs";
+"records.delete_entry.menu" = "Delete Log Entry";
+"records.copy_tool_name" = "Copy Tool Name";
+"records.delete_session.menu" = "Delete Session Logs…";
+"records.delete_session.confirm_title" = "Delete Session Logs?";
+"records.delete_session.confirm_message" = "Permanently delete %d tool call log(s) in \"%@\" (%@)? This cannot be undone.";
+"records.clear_all.menu" = "Clear All Session Logs…";
+"records.clear_all.confirm_title" = "Clear All Session Logs?";
+"records.clear_all.confirm_message" = "Permanently delete all %d recorded MCP tool call logs? This cannot be undone.";
+"records.delete.confirm_btn" = "Delete";
 "records.order.asc" = "Chronological (oldest first)";
 "records.order.desc" = "Newest first";
 "records.expand_all" = "Expand all steps";
@@ -708,9 +722,13 @@
 "desktop.hub.embedded.token_rotated" = "Generated a new Bearer token (shown once below; previous token for this channel was revoked).";
 "desktop.hub.embedded.token_failed" = "Failed to rotate Bearer token.";
 "desktop.hub.embedded.connected_apps" = "Connected Apps";
+"desktop.hub.embedded.connected_subtitle" = "Live AI apps currently connected to this Mac over HTTP MCP or Legacy SSE. Repeated sessions from the same app are automatically merged.";
 "desktop.hub.embedded.connected_none" = "No active apps";
 "desktop.hub.embedded.connected_count" = "%d connected";
 "desktop.hub.embedded.connected_empty_hint" = "Apps that connect over /mcp or /sse (Muse, Gemini, Claude, Cursor, etc.) will appear here automatically.";
+"desktop.hub.embedded.view_connected_apps" = "Open Connected Apps";
+"desktop.hub.embedded.enable_http_btn" = "Configure HTTP MCP";
+"desktop.hub.embedded.sessions_count" = "%d sessions";
 "desktop.hub.embedded.requests_count" = "%d reqs";
 "desktop.hub.embedded.last_active_just_now" = "just now";
 "desktop.hub.embedded.last_active_ago" = "active %@";
@@ -752,6 +770,7 @@
 
 "desktop.connections.subtitle" = "Configure how Muse, Gemini, ChatGPT, Claude, Cursor, or peer machines connect to this Mac.";
 "desktop.connections.tab.http" = "HTTP MCP";
+"desktop.connections.tab.connected_apps" = "Connected Apps";
 "desktop.connections.tab.hub" = "Remote Hub";
 "desktop.connections.tab.tunnel" = "OpenAI Tunnel";
 "desktop.connections.tab.local" = "Stdio & Service";
@@ -792,6 +811,7 @@
 "desktop.cf.token_placeholder" = "eyJhIjoi… or install command";
 "desktop.cf.public_hostname" = "Public Hostname";
 "desktop.cf.public_hostname_hint" = "Configure a Public Hostname in Cloudflare Zero Trust pointing to HTTP 127.0.0.1:8090 (matching Listen Address above).";
+"desktop.cf.bic_1010_hint" = "Tip: If Muse or another headless MCP client fails with Cloudflare 403 (error code: 1010), disable \"Browser Integrity Check\" for this hostname under Cloudflare Dashboard → Rules → Configuration Rules.";
 "desktop.cf.binary_path" = "cloudflared Binary (Optional)";
 "desktop.cf.binary_placeholder" = "Auto-detect cloudflared";
 "desktop.cf.open_dashboard" = "Cloudflare Console";
@@ -836,6 +856,7 @@
 "desktop.oauth.redirect_placeholder" = "Paste Redirect URI from Gemini (https://…)";
 "desktop.oauth.generate_client" = "Generate Client";
 "desktop.oauth.one_time_credentials" = "Client Credentials (Secret Shown Once)";
+"desktop.credentials.confirm_hide" = "I've Saved It";
 "desktop.oauth.client_id" = "Client ID";
 "desktop.oauth.client_secret" = "Client Secret";
 "desktop.oauth.kind_static" = "Static";
@@ -959,8 +980,8 @@
 "desktop.export.gemini.subtitle" = "Standard Agent Skill layout (root SKILL.md + references/codebridge-*.md, pure Markdown with zero PNG or OpenAI manifests). Drag the exported codebridge folder directly into Gemini Web → Customize → Skills → Upload Skill.";
 "desktop.export.gemini.export_dir_btn" = "Export Skill Folder (Gemini Web)";
 "desktop.export.gemini.export_dir_short_btn" = "Export Gemini Skill Folder";
-"desktop.export.gemini.download_btn" = "Download ZIP";
-"desktop.export.gemini.skills_list" = "Outputs codebridge/SKILL.md (kebab-case \"codebridge\" master skill), README.md, and 7 reference guides under references/ (setup, projects, code, agent, browser, desktop, messaging) — 100% .md files accepted by Gemini Web.";
+"desktop.export.gemini.download_btn" = "Download ZIP (Muse / CLI)";
+"desktop.export.gemini.skills_list" = "Outputs codebridge/SKILL.md (kebab-case \"codebridge\" master skill), README.md, and 7 reference guides under references/. Note: Gemini Web only accepts a folder or .md files (not .zip directly) — click \"Export Skill Folder (Gemini Web)\" or unzip the ZIP first and drag the folder.";
 "desktop.export.chatgpt.title" = "ChatGPT / Codex Plugin Generator";
 "desktop.export.chatgpt_unified.title" = "ChatGPT / Codex Plugin Generator";
 "desktop.export.chatgpt.subtitle" = "Generate installable ChatGPT & Codex plugin packages directly from the bundled V2 source without running CLI commands.";

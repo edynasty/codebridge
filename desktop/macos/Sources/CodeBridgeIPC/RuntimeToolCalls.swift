@@ -300,6 +300,7 @@ public struct RuntimeToolCallStats: Codable, Equatable, Sendable {
     public var avg_duration_ms: Int
     public var distinct_tools: [String]
     public var distinct_principals: [String]
+    public var distinct_clients: [String]
     public var total_args_bytes: Int
     public var total_result_bytes: Int
     public var total_args_tokens: Int
@@ -321,6 +322,7 @@ public struct RuntimeToolCallStats: Codable, Equatable, Sendable {
         avg_duration_ms: Int = 0,
         distinct_tools: [String] = [],
         distinct_principals: [String] = [],
+        distinct_clients: [String] = [],
         total_args_bytes: Int = 0,
         total_result_bytes: Int = 0,
         total_args_tokens: Int = 0,
@@ -341,6 +343,7 @@ public struct RuntimeToolCallStats: Codable, Equatable, Sendable {
         self.avg_duration_ms = avg_duration_ms
         self.distinct_tools = distinct_tools
         self.distinct_principals = distinct_principals
+        self.distinct_clients = distinct_clients
         self.total_args_bytes = total_args_bytes
         self.total_result_bytes = total_result_bytes
         self.total_args_tokens = total_args_tokens
@@ -355,7 +358,7 @@ public struct RuntimeToolCallStats: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case total_count, ok_count, error_count, approval_count, denied_count, avg_duration_ms, distinct_tools, distinct_principals
+        case total_count, ok_count, error_count, approval_count, denied_count, avg_duration_ms, distinct_tools, distinct_principals, distinct_clients
         case total_args_bytes, total_result_bytes, total_args_tokens, total_result_tokens, total_tokens
         case avg_tokens_per_call, peak_call_tokens, last_call_tokens, truncated_result_count
         case tool_breakdown, recent_series
@@ -371,6 +374,7 @@ public struct RuntimeToolCallStats: Codable, Equatable, Sendable {
         avg_duration_ms = try c.decodeIfPresent(Int.self, forKey: .avg_duration_ms) ?? 0
         distinct_tools = try c.decodeIfPresent([String].self, forKey: .distinct_tools) ?? []
         distinct_principals = try c.decodeIfPresent([String].self, forKey: .distinct_principals) ?? []
+        distinct_clients = try c.decodeIfPresent([String].self, forKey: .distinct_clients) ?? []
         total_args_bytes = try c.decodeIfPresent(Int.self, forKey: .total_args_bytes) ?? 0
         total_result_bytes = try c.decodeIfPresent(Int.self, forKey: .total_result_bytes) ?? 0
         total_args_tokens = try c.decodeIfPresent(Int.self, forKey: .total_args_tokens) ?? 0
@@ -470,11 +474,43 @@ public struct RuntimeToolCallDetailResponse: Codable, Equatable, Sendable {
     }
 }
 
+public struct RuntimeToolCallsDeleteResponse: Codable, Equatable, Sendable {
+    public var runtime_view_version: Int
+    public var server_time: String
+    public var deleted_count: Int
+    public var remaining_count: Int
+
+    public init(
+        runtime_view_version: Int = 1,
+        server_time: String = "",
+        deleted_count: Int = 0,
+        remaining_count: Int = 0
+    ) {
+        self.runtime_view_version = runtime_view_version
+        self.server_time = server_time
+        self.deleted_count = deleted_count
+        self.remaining_count = remaining_count
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case runtime_view_version, server_time, deleted_count, remaining_count
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        runtime_view_version = try c.decodeIfPresent(Int.self, forKey: .runtime_view_version) ?? 1
+        server_time = try c.decodeIfPresent(String.self, forKey: .server_time) ?? ""
+        deleted_count = try c.decodeIfPresent(Int.self, forKey: .deleted_count) ?? 0
+        remaining_count = try c.decodeIfPresent(Int.self, forKey: .remaining_count) ?? 0
+    }
+}
+
 public struct RuntimeToolCallsFilter: Equatable, Sendable {
     public var toolName: String?
     public var status: String?
     public var callerClass: String?
     public var principalID: String?
+    public var clientName: String?
     public var query: String?
     public var skipStats: Bool
     public var ifChangedAfterID: Int?
@@ -484,6 +520,7 @@ public struct RuntimeToolCallsFilter: Equatable, Sendable {
         status: String? = nil,
         callerClass: String? = nil,
         principalID: String? = nil,
+        clientName: String? = nil,
         query: String? = nil,
         skipStats: Bool = false,
         ifChangedAfterID: Int? = nil
@@ -492,6 +529,7 @@ public struct RuntimeToolCallsFilter: Equatable, Sendable {
         self.status = status
         self.callerClass = callerClass
         self.principalID = principalID
+        self.clientName = clientName
         self.query = query
         self.skipStats = skipStats
         self.ifChangedAfterID = ifChangedAfterID
@@ -510,6 +548,10 @@ public extension RuntimeReadClient {
 
         var args = baseArgs
         var hasOptionalHints = false
+        if let clientName = filter.clientName, !clientName.isEmpty {
+            args["client_name"] = .string(clientName)
+            hasOptionalHints = true
+        }
         if filter.skipStats {
             args["skip_stats"] = .bool(true)
             hasOptionalHints = true
@@ -538,6 +580,36 @@ public extension RuntimeReadClient {
         let detail: RuntimeToolCallDetailResponse = try readToolCommand("tool_call_detail", args: ["call_id": .string(callID)])
         try detail.validate(callID: callID)
         return detail
+    }
+
+    func deleteToolCalls(
+        callIDs: [String] = [],
+        beforeID: Int? = nil,
+        callerClass: String? = nil,
+        principalID: String? = nil,
+        clientName: String? = nil,
+        deleteAll: Bool = false
+    ) throws -> RuntimeToolCallsDeleteResponse {
+        var args: [String: JSONValue] = [:]
+        if !callIDs.isEmpty {
+            args["call_ids"] = .array(callIDs.map { .string($0) })
+        }
+        if let beforeID, beforeID > 0 {
+            args["before_id"] = .int(beforeID)
+        }
+        if let callerClass, !callerClass.isEmpty {
+            args["caller_class"] = .string(callerClass)
+        }
+        if let principalID, !principalID.isEmpty {
+            args["principal_id"] = .string(principalID)
+        }
+        if let clientName, !clientName.isEmpty {
+            args["client_name"] = .string(clientName)
+        }
+        if deleteAll {
+            args["delete_all"] = .bool(true)
+        }
+        return try readToolCommand("tool_calls_delete", args: args)
     }
 
     private func readToolCommand<T: Decodable>(_ command: String, args: [String: JSONValue]) throws -> T {

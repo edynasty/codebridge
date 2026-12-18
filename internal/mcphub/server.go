@@ -81,10 +81,13 @@ type trackedSession struct {
 	srv        *sessionMCPServer
 }
 
-// ConnectedClientInfo is a secret-free snapshot of one live MCP client session
-// connected to the Hub over Streamable HTTP or Legacy SSE.
+// ConnectedClientInfo is a secret-free snapshot of one live MCP client app
+// connected to the Hub over Streamable HTTP or Legacy SSE. Multiple sessions
+// opened by the same app/transport/identity are aggregated into one entry with
+// SessionCount > 1.
 type ConnectedClientInfo struct {
 	SessionID     string       `json:"session_id"`
+	SessionCount  int          `json:"session_count,omitempty"`
 	ClientName    string       `json:"client_name"`
 	ClientVersion string       `json:"client_version,omitempty"`
 	Transport     string       `json:"transport"`
@@ -92,6 +95,7 @@ type ConnectedClientInfo struct {
 	AuthKind      string       `json:"auth_kind"`
 	TokenID       string       `json:"token_id,omitempty"`
 	TokenLabel    string       `json:"token_label,omitempty"`
+	OAuthClientID string       `json:"oauth_client_id,omitempty"`
 	Subject       string       `json:"subject,omitempty"`
 	FixedHostID   string       `json:"fixed_host_id,omitempty"`
 	ConnectedAt   time.Time    `json:"connected_at"`
@@ -180,8 +184,9 @@ func (s *Server) ActiveSessions() int {
 }
 
 // ConnectedClients returns secret-free snapshots of currently connected stateful
-// MCP clients (Streamable HTTP and Legacy SSE), ordered by most recently active.
-// Session IDs are hashed fingerprints so live Mcp-Session-Id tokens are never leaked.
+// MCP clients (Streamable HTTP and Legacy SSE), deduplicated per logical app
+// and ordered by most recently active. Session IDs are hashed fingerprints so
+// live Mcp-Session-Id tokens are never leaked.
 func (s *Server) ConnectedClients() []ConnectedClientInfo {
 	s.mu.Lock()
 	s.pruneExpiredLocked(time.Now())
@@ -191,9 +196,59 @@ func (s *Server) ConnectedClients() []ConnectedClientInfo {
 	}
 	s.mu.Unlock()
 
-	out := make([]ConnectedClientInfo, 0, len(servers))
+	type appKey struct {
+		clientName    string
+		transport     string
+		authKind      string
+		tokenID       string
+		oauthClientID string
+		subject       string
+		scopeChannel  ScopeChannel
+		fixedHostID   string
+	}
+	grouped := make(map[appKey]ConnectedClientInfo, len(servers))
 	for _, srv := range servers {
-		out = append(out, srv.snapshot())
+		snap := srv.snapshot()
+		key := appKey{
+			clientName:    strings.ToLower(strings.TrimSpace(snap.ClientName)),
+			transport:     snap.Transport,
+			authKind:      snap.AuthKind,
+			tokenID:       snap.TokenID,
+			oauthClientID: snap.OAuthClientID,
+			subject:       snap.Subject,
+			scopeChannel:  snap.ScopeChannel,
+			fixedHostID:   snap.FixedHostID,
+		}
+		if existing, ok := grouped[key]; ok {
+			existing.SessionCount += max(1, snap.SessionCount)
+			existing.RequestCount += snap.RequestCount
+			if snap.ConnectedAt.Before(existing.ConnectedAt) {
+				existing.ConnectedAt = snap.ConnectedAt
+			}
+			if snap.LastActiveAt.After(existing.LastActiveAt) {
+				existing.LastActiveAt = snap.LastActiveAt
+				existing.SessionID = snap.SessionID
+				if snap.ClientVersion != "" {
+					existing.ClientVersion = snap.ClientVersion
+				}
+			} else if existing.ClientVersion == "" && snap.ClientVersion != "" {
+				existing.ClientVersion = snap.ClientVersion
+			}
+			if existing.TokenLabel == "" && snap.TokenLabel != "" {
+				existing.TokenLabel = snap.TokenLabel
+			}
+			grouped[key] = existing
+		} else {
+			if snap.SessionCount <= 0 {
+				snap.SessionCount = 1
+			}
+			grouped[key] = snap
+		}
+	}
+
+	out := make([]ConnectedClientInfo, 0, len(grouped))
+	for _, item := range grouped {
+		out = append(out, item)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if !out[i].LastActiveAt.Equal(out[j].LastActiveAt) {
@@ -276,6 +331,16 @@ func (s *Server) buildHandler() http.Handler {
 	}
 	guard := HostAndOriginGuardWithDynamic(allowedHosts, s.cfg.AllowedOrigins, dynamicHosts)
 
+	rootMCP := guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.handleStreamable(w, r, "", "/")
+	}))
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		rootMCP.ServeHTTP(w, r)
+	})
 	mux.Handle("/mcp", guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.handleStreamable(w, r, "", "/mcp")
 	})))
@@ -702,24 +767,81 @@ func (ms *sessionMCPServer) recordActivity(method string, req mcp.Request) {
 	ms.mu.Unlock()
 }
 
+func isGenericMCPClientName(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	switch lower {
+	case "", "mcp", "mcp-client", "mcp client", "client", "python-sdk", "fastmcp",
+		"python-httpx", "python-urllib", "http-client", "curl", "node", "undici",
+		"dcr client", "oauth client", "unknown":
+		return true
+	default:
+		return false
+	}
+}
+
+func (ms *sessionMCPServer) resolvedClientIdentityLocked() (name string, version string) {
+	mcpName := SanitizeClientName(ms.clientName)
+	mcpVer := SanitizeClientName(ms.clientVersion)
+	oauthName := SanitizeClientName(ms.id.ClientName)
+	tokenLabel := SanitizeClientName(ms.id.TokenLabel)
+	ua := SanitizeClientName(ms.userAgent)
+
+	if oauthName != "" && !isGenericMCPClientName(oauthName) {
+		switch {
+		case mcpName == "" || isGenericMCPClientName(mcpName):
+			return oauthName, mcpVer
+		case strings.Contains(strings.ToLower(mcpName), strings.ToLower(oauthName)):
+			return mcpName, mcpVer
+		case strings.Contains(strings.ToLower(oauthName), strings.ToLower(mcpName)):
+			return oauthName, mcpVer
+		default:
+			return SanitizeClientName(oauthName + " (" + mcpName + ")"), mcpVer
+		}
+	}
+
+	if mcpName != "" && !isGenericMCPClientName(mcpName) {
+		return mcpName, mcpVer
+	}
+	if tokenLabel != "" {
+		return tokenLabel, mcpVer
+	}
+	if mcpName != "" {
+		return mcpName, mcpVer
+	}
+	if ua != "" {
+		return ua, ""
+	}
+	return "MCP Client", ""
+}
+
+func (ms *sessionMCPServer) resolvedAuditClientName() string {
+	ms.mu.Lock()
+	name, ver := ms.resolvedClientIdentityLocked()
+	ms.mu.Unlock()
+	if name == "" || name == "MCP Client" {
+		return name
+	}
+	if ver != "" && !strings.Contains(name, ver) {
+		return SanitizeClientName(name + " " + ver)
+	}
+	return name
+}
+
 func (ms *sessionMCPServer) snapshot() ConnectedClientInfo {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
-	name := ms.clientName
-	if name == "" {
-		name = ms.userAgent
-	}
-	if name == "" {
-		name = "MCP Client"
-	}
+	name, ver := ms.resolvedClientIdentityLocked()
 	return ConnectedClientInfo{
 		SessionID:     ms.sessionFP,
+		SessionCount:  1,
 		ClientName:    name,
-		ClientVersion: ms.clientVersion,
+		ClientVersion: ver,
 		Transport:     ms.transport,
 		ScopeChannel:  ms.id.ScopeChannel,
 		AuthKind:      ms.id.Kind,
 		TokenID:       ms.id.TokenID,
+		TokenLabel:    ms.id.TokenLabel,
+		OAuthClientID: ms.id.ClientID,
 		Subject:       ms.id.Subject,
 		FixedHostID:   ms.fixedHostID,
 		ConnectedAt:   ms.connectedAt,
@@ -774,6 +896,9 @@ func (ms *sessionMCPServer) makeToolHandler(toolName string) mcp.ToolHandler {
 			var invalid mcp.CallToolResult
 			invalid.SetError(err)
 			return &invalid, nil
+		}
+		if callerName := ms.resolvedAuditClientName(); callerName != "" {
+			ctx = WithCallerClientName(ctx, callerName)
 		}
 		res, err := ms.provider.CallTool(ctx, ms.id, ms.fixedHostID, toolName, args)
 		durMS := time.Since(started).Milliseconds()

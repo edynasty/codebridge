@@ -360,4 +360,20 @@ func TestDCRConfidentialClientFlow(t *testing.T) {
 	if reg.ClientID == "" || !strings.HasPrefix(reg.ClientSecret, "cbs_") || reg.AuthMethod != "client_secret_post" {
 		t.Fatalf("unexpected confidential DCR response: %+v", reg)
 	}
+	if got := s.ClientDisplayName(reg.ClientID); got != "Gemini DCR" {
+		t.Fatalf("ClientDisplayName(DCR) = %q, want Gemini DCR", got)
+	}
+	staticRec, _, err := s.CreateStaticClient("Gemini Web", []string{"https://gemini.google.com/callback"})
+	if err != nil {
+		t.Fatalf("CreateStaticClient: %v", err)
+	}
+	if got := s.ClientDisplayName(staticRec.ClientID); got != "Gemini Web" {
+		t.Fatalf("ClientDisplayName(static) = %q, want Gemini Web", got)
+	}
+	if got := s.ClientDisplayName("https://chatgpt.com/oauth/client.json"); got != "ChatGPT" {
+		t.Fatalf("ClientDisplayName(builtin CIMD) = %q, want ChatGPT", got)
+	}
+	if got := s.ClientDisplayName("cb-nonexistent"); got != "" {
+		t.Fatalf("ClientDisplayName(unknown) = %q, want empty", got)
+	}
 }
