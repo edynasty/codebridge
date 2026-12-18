@@ -1916,4 +1916,97 @@ final class DesktopWorkspaceTests: XCTestCase {
         XCTAssertEqual(box.last?.transport_protocol, "http2")
         XCTAssertEqual(box.last?.edge_ip_version, "4")
     }
+
+    @MainActor
+    func testCloudflareLatencyProbeLifecycleAndValidation() {
+        final class Capture: @unchecked Sendable {
+            var params: [CloudflareLatencyProbeParams] = []
+        }
+        let capture = Capture()
+        let probeExp = expectation(description: "probe completes")
+
+        let vm = DesktopWorkspaceViewModel(
+            preferences: DesktopPreferences(defaults: UserDefaults(suiteName: "codebridge.test.cflatency.\(UUID().uuidString)")!),
+            loadCloudflareTunnelStatus: {
+                DaemonClient.CloudflareTunnelOutcome(
+                    status: CloudflareTunnelStatusResult(
+                        enabled: true,
+                        mode: "named",
+                        state: "running",
+                        public_url: "https://cb.example.com",
+                        effective_url: "https://cb.example.com",
+                        proxy_url: "http://127.0.0.1:7897"
+                    ),
+                    error: nil
+                )
+            },
+            probeCloudflareLatencyAction: { params in
+                capture.params.append(params)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    probeExp.fulfill()
+                }
+                return DaemonClient.CloudflareLatencyProbeOutcome(
+                    result: CloudflareLatencyProbeResult(
+                        ok: true,
+                        checked_at: "2026-12-18T14:10:00Z",
+                        local_url: "http://127.0.0.1:8090",
+                        local_ok: true,
+                        local_status: 200,
+                        local_ms: 2,
+                        public_url: params.public_url,
+                        public_ok: true,
+                        public_status: 200,
+                        public_cold_ms: 360,
+                        public_warm_ms: 140,
+                        public_min_ms: 135,
+                        public_max_ms: 360,
+                        public_samples_ms: [360, 145, 135],
+                        cf_ray: "8f1234-LAX",
+                        cf_pop: "LAX",
+                        tunnel_protocol: "http2",
+                        edge_locations: ["LAX07"],
+                        used_proxy: true,
+                        proxy_url: params.proxy_url
+                    ),
+                    error: nil
+                )
+            }
+        )
+
+        vm.cfTunnelStatus = CloudflareTunnelStatusResult(
+            enabled: true,
+            mode: "named",
+            state: "running",
+            public_url: "https://cb.example.com",
+            effective_url: "https://cb.example.com",
+            proxy_url: "http://127.0.0.1:7897"
+        )
+        XCTAssertEqual(vm.probeableCloudflarePublicURL, "https://cb.example.com")
+
+        // Invalid proxy input should fail validation locally without calling IPC.
+        vm.cfProxyURLInput = "ftp://127.0.0.1:7897"
+        vm.probeCloudflareLatency()
+        XCTAssertTrue(capture.params.isEmpty)
+        XCTAssertNotNil(vm.cfLatencyError)
+        XCTAssertFalse(vm.cfLatencyProbing)
+
+        // Valid input forwards active URL + proxy and populates result.
+        vm.cfProxyURLInput = ""
+        vm.probeCloudflareLatency()
+        XCTAssertTrue(vm.cfLatencyProbing)
+        wait(for: [probeExp], timeout: 2.0)
+
+        let settle = expectation(description: "main queue settle")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { settle.fulfill() }
+        wait(for: [settle], timeout: 2.0)
+
+        XCTAssertFalse(vm.cfLatencyProbing)
+        XCTAssertNil(vm.cfLatencyError)
+        XCTAssertEqual(capture.params.count, 1)
+        XCTAssertEqual(capture.params[0].public_url, "https://cb.example.com")
+        XCTAssertEqual(capture.params[0].proxy_url, "http://127.0.0.1:7897")
+        XCTAssertEqual(capture.params[0].samples, 3)
+        XCTAssertEqual(vm.cfLatencyResult?.public_warm_ms, 140)
+        XCTAssertEqual(vm.cfLatencyResult?.cf_pop, "LAX")
+    }
 }

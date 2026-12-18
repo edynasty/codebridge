@@ -116,6 +116,217 @@ struct CBStatusBadge: View {
     }
 }
 
+// MARK: - Responsive Flow Layout (macOS 13+ Wrapping HStack)
+
+/// Horizontal wrapping layout that keeps items on a single row when space allows
+/// and gracefully flows trailing badges, chips, or action buttons onto the next
+/// line when the window narrows.
+struct CBWrapLayout: Layout {
+    var spacing: CGFloat = 8
+    var lineSpacing: CGFloat = 8
+
+    struct Row {
+        var range: Range<Int>
+        var sizes: [CGSize]
+        var width: CGFloat
+        var height: CGFloat
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        let maxWidth = proposal.width ?? .infinity
+        let rows = computeRows(maxWidth: maxWidth, subviews: subviews)
+        let totalHeight = rows.reduce(CGFloat(0)) { $0 + $1.height }
+            + CGFloat(max(rows.count - 1, 0)) * lineSpacing
+        let measuredWidth = rows.map(\.width).max() ?? 0
+        let finalWidth = maxWidth.isFinite ? maxWidth : measuredWidth
+        return CGSize(width: finalWidth, height: totalHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        let rows = computeRows(maxWidth: bounds.width, subviews: subviews)
+        var y = bounds.minY
+        for row in rows {
+            var x = bounds.minX
+            for (offset, index) in row.range.enumerated() {
+                let size = row.sizes[offset]
+                let itemY = y + (row.height - size.height) / 2
+                subviews[index].place(
+                    at: CGPoint(x: x, y: itemY),
+                    proposal: ProposedViewSize(width: size.width, height: size.height)
+                )
+                x += size.width + spacing
+            }
+            y += row.height + lineSpacing
+        }
+    }
+
+    private func computeRows(maxWidth: CGFloat, subviews: Subviews) -> [Row] {
+        var rows: [Row] = []
+        var rowStart = 0
+        var rowSizes: [CGSize] = []
+        var rowWidth: CGFloat = 0
+        var rowHeight: CGFloat = 0
+
+        for idx in subviews.indices {
+            let proposed = ProposedViewSize(width: maxWidth.isFinite ? maxWidth : nil, height: nil)
+            let size = subviews[idx].sizeThatFits(proposed)
+            let nextWidth = rowSizes.isEmpty ? size.width : rowWidth + spacing + size.width
+            if !rowSizes.isEmpty && nextWidth > maxWidth {
+                rows.append(Row(range: rowStart..<idx, sizes: rowSizes, width: rowWidth, height: rowHeight))
+                rowStart = idx
+                rowSizes = [size]
+                rowWidth = size.width
+                rowHeight = size.height
+            } else {
+                rowSizes.append(size)
+                rowWidth = nextWidth
+                rowHeight = max(rowHeight, size.height)
+            }
+        }
+        if !rowSizes.isEmpty {
+            rows.append(Row(range: rowStart..<subviews.count, sizes: rowSizes, width: rowWidth, height: rowHeight))
+        }
+        return rows
+    }
+}
+
+// MARK: - Responsive Split Row Layout (Side-by-Side when Space Fits, Stacked when Narrow)
+
+/// Places two subviews (leading info + trailing controls) side-by-side whenever
+/// `availableWidth - spacing - trailingIdealWidth >= minLeadingWidth`, wrapping
+/// multi-line text inside the leading column rather than falsely stacking on long
+/// subtitles. Automatically stacks vertically when the container becomes narrow.
+struct CBAdaptiveSplitRow: Layout {
+    var minLeadingWidth: CGFloat = 220
+    var spacing: CGFloat = 12
+    var verticalSpacing: CGFloat = 8
+    var verticalAlignment: VerticalAlignment = .center
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count >= 2 else {
+            return subviews.first?.sizeThatFits(proposal) ?? .zero
+        }
+        let totalWidth = proposal.width ?? .infinity
+        let trailingIdeal = subviews[1].sizeThatFits(.unspecified)
+
+        if !totalWidth.isFinite {
+            let leadingIdeal = subviews[0].sizeThatFits(.unspecified)
+            return CGSize(
+                width: leadingIdeal.width + spacing + trailingIdeal.width,
+                height: max(leadingIdeal.height, trailingIdeal.height)
+            )
+        }
+
+        let remainingLeading = totalWidth - spacing - trailingIdeal.width
+        if remainingLeading >= minLeadingWidth {
+            let leadingSize = subviews[0].sizeThatFits(ProposedViewSize(width: remainingLeading, height: nil))
+            return CGSize(width: totalWidth, height: max(leadingSize.height, trailingIdeal.height))
+        }
+
+        let leadingSize = subviews[0].sizeThatFits(ProposedViewSize(width: totalWidth, height: nil))
+        let trailingSize = subviews[1].sizeThatFits(ProposedViewSize(width: totalWidth, height: nil))
+        return CGSize(width: totalWidth, height: leadingSize.height + verticalSpacing + trailingSize.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count >= 2 else {
+            subviews.first?.place(at: bounds.origin, proposal: proposal)
+            return
+        }
+        let totalWidth = bounds.width
+        let trailingIdeal = subviews[1].sizeThatFits(.unspecified)
+        let remainingLeading = totalWidth - spacing - trailingIdeal.width
+
+        if remainingLeading >= minLeadingWidth {
+            let leadingSize = subviews[0].sizeThatFits(ProposedViewSize(width: remainingLeading, height: nil))
+            let rowHeight = max(leadingSize.height, trailingIdeal.height)
+
+            let leadingY: CGFloat
+            let trailingY: CGFloat
+            switch verticalAlignment {
+            case .top:
+                leadingY = bounds.minY
+                trailingY = bounds.minY
+            case .bottom:
+                leadingY = bounds.maxY - leadingSize.height
+                trailingY = bounds.maxY - trailingIdeal.height
+            default:
+                leadingY = bounds.minY + (rowHeight - leadingSize.height) / 2
+                trailingY = bounds.minY + (rowHeight - trailingIdeal.height) / 2
+            }
+
+            subviews[0].place(
+                at: CGPoint(x: bounds.minX, y: leadingY),
+                proposal: ProposedViewSize(width: remainingLeading, height: leadingSize.height)
+            )
+            subviews[1].place(
+                at: CGPoint(x: bounds.maxX - trailingIdeal.width, y: trailingY),
+                proposal: ProposedViewSize(width: trailingIdeal.width, height: trailingIdeal.height)
+            )
+        } else {
+            let leadingSize = subviews[0].sizeThatFits(ProposedViewSize(width: totalWidth, height: nil))
+            let trailingSize = subviews[1].sizeThatFits(ProposedViewSize(width: totalWidth, height: nil))
+            subviews[0].place(
+                at: CGPoint(x: bounds.minX, y: bounds.minY),
+                proposal: ProposedViewSize(width: totalWidth, height: leadingSize.height)
+            )
+            subviews[1].place(
+                at: CGPoint(x: bounds.minX, y: bounds.minY + leadingSize.height + verticalSpacing),
+                proposal: ProposedViewSize(width: totalWidth, height: trailingSize.height)
+            )
+        }
+    }
+}
+
+// MARK: - Responsive Adaptive Container Width
+
+/// Centers readable page content inside wide windows while keeping the ScrollView
+/// full-width (so the macOS scrollbar always stays flush with the trailing window edge).
+struct CBAdaptiveCanvas<Content: View>: View {
+    var maxWidth: CGFloat = 1360
+    var horizontalPadding: CGFloat = 28
+    var verticalPadding: CGFloat = 20
+    let content: Content
+
+    init(
+        maxWidth: CGFloat = 1360,
+        horizontalPadding: CGFloat = 28,
+        verticalPadding: CGFloat = 20,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.maxWidth = maxWidth
+        self.horizontalPadding = horizontalPadding
+        self.verticalPadding = verticalPadding
+        self.content = content()
+    }
+
+    var body: some View {
+        content
+            .frame(maxWidth: maxWidth, alignment: .leading)
+            .padding(.horizontal, horizontalPadding)
+            .padding(.vertical, verticalPadding)
+            .frame(maxWidth: .infinity, alignment: .top)
+    }
+}
+
+struct CBAdaptiveCanvasModifier: ViewModifier {
+    var maxWidth: CGFloat = 1360
+    var horizontalPadding: CGFloat = 28
+    var verticalPadding: CGFloat = 20
+
+    func body(content: Content) -> some View {
+        CBAdaptiveCanvas(
+            maxWidth: maxWidth,
+            horizontalPadding: horizontalPadding,
+            verticalPadding: verticalPadding
+        ) {
+            content
+        }
+    }
+}
+
 // MARK: - Top-Level Surface Card (Never Nested)
 
 struct CBCard<HeaderTrailing: View, Content: View>: View {
@@ -151,24 +362,14 @@ struct CBCard<HeaderTrailing: View, Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if title != nil || icon != nil {
-                HStack(alignment: (subtitle?.isEmpty == false) ? .top : .center, spacing: 10) {
-                    if let icon {
-                        CBIconBadge(systemName: icon, tint: iconTint, size: 28, symbolSize: 13)
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        if let title {
-                            Text(title)
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundStyle(.primary)
-                        }
-                        if let subtitle, !subtitle.isEmpty {
-                            Text(subtitle)
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    Spacer(minLength: 8)
+                CBAdaptiveSplitRow(
+                    minLeadingWidth: 200,
+                    spacing: 12,
+                    verticalSpacing: 10,
+                    verticalAlignment: (subtitle?.isEmpty == false) ? .top : .center
+                ) {
+                    cardHeaderLeading
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     headerTrailing
                 }
             }
@@ -185,6 +386,29 @@ struct CBCard<HeaderTrailing: View, Content: View>: View {
                 .strokeBorder(CBColor.hairline, lineWidth: 0.75)
         )
         .shadow(color: Color.black.opacity(0.03), radius: 3, x: 0, y: 1)
+    }
+
+    @ViewBuilder
+    private var cardHeaderLeading: some View {
+        HStack(alignment: (subtitle?.isEmpty == false) ? .top : .center, spacing: 10) {
+            if let icon {
+                CBIconBadge(systemName: icon, tint: iconTint, size: 28, symbolSize: 13)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                if let title {
+                    Text(title)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
     }
 }
 
@@ -278,24 +502,34 @@ struct CBFormRow<Control: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 16) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(.primary)
-                    if let subtitle, !subtitle.isEmpty {
-                        Text(subtitle)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                Spacer(minLength: 12)
+            CBAdaptiveSplitRow(
+                minLeadingWidth: 180,
+                spacing: 16,
+                verticalSpacing: 8,
+                verticalAlignment: .center
+            ) {
+                rowLabel
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 control
             }
             .padding(.vertical, 8)
             if showDivider {
                 Divider().opacity(0.6)
+            }
+        }
+    }
+
+    private var rowLabel: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let subtitle, !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -455,11 +689,23 @@ struct CBSegmentedTabBar<ID: Hashable>: View {
     @Binding var selection: ID
 
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            tabStrip(fillWidth: true)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                tabStrip(fillWidth: false)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+    }
+
+    private func tabStrip(fillWidth: Bool) -> some View {
         HStack(spacing: 4) {
             ForEach(items) { item in
                 CBSegmentedTabButton(
                     item: item,
                     isSelected: selection == item.id,
+                    fillWidth: fillWidth,
                     action: {
                         withAnimation(.easeOut(duration: 0.14)) {
                             selection = item.id
@@ -483,6 +729,7 @@ struct CBSegmentedTabBar<ID: Hashable>: View {
 private struct CBSegmentedTabButton<ID: Hashable>: View {
     let item: CBTabItem<ID>
     let isSelected: Bool
+    var fillWidth: Bool = true
     let action: () -> Void
     @State private var isHovered = false
 
@@ -512,9 +759,10 @@ private struct CBSegmentedTabButton<ID: Hashable>: View {
                         )
                 }
             }
+            .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 11)
             .padding(.vertical, 6.5)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: fillWidth ? .infinity : nil)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(isSelected ? CBColor.surfaceElevated : (isHovered ? CBColor.hoverFill : Color.clear))

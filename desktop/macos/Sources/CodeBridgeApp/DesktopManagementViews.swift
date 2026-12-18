@@ -473,11 +473,9 @@ struct DesktopPermissionsPane: View {
                 // 5. Browser Grants & Pending Approvals Bar
                 approvalsAndBrowserCard
             }
-            .padding(.horizontal, 28)
-            .padding(.vertical, 22)
-            .frame(maxWidth: 1080, alignment: .leading)
+            .modifier(CBAdaptiveCanvasModifier(maxWidth: 1360, horizontalPadding: 28, verticalPadding: 22))
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private var sharedAllRemoteQuickCard: some View {
@@ -1096,50 +1094,49 @@ struct DesktopConnectionsPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Sticky Header + Segmented Channel Switcher
-            VStack(alignment: .leading, spacing: 14) {
-                CBPaneHeader(
-                    title: L10n.text("desktop.nav.connections", fallback: "Connections"),
-                    subtitle: L10n.text(
-                        "desktop.connections.subtitle",
-                        fallback: "Configure how Muse, Gemini, ChatGPT, Claude, Cursor, or peer machines connect to this Mac."
+            // Sticky Header + Segmented Channel Switcher (full-width band with centered readable column)
+            CBAdaptiveCanvas(maxWidth: 1360, horizontalPadding: 28, verticalPadding: 0) {
+                VStack(alignment: .leading, spacing: 14) {
+                    CBPaneHeader(
+                        title: L10n.text("desktop.nav.connections", fallback: "Connections"),
+                        subtitle: L10n.text(
+                            "desktop.connections.subtitle",
+                            fallback: "Configure how Muse, Gemini, ChatGPT, Claude, Cursor, or peer machines connect to this Mac."
+                        )
                     )
-                )
 
-                CBSegmentedTabBar(items: channelTabs, selection: $viewModel.selectedConnectionsTab)
+                    CBSegmentedTabBar(items: channelTabs, selection: $viewModel.selectedConnectionsTab)
+                }
+                .padding(.top, 20)
+                .padding(.bottom, 14)
             }
-            .padding(.horizontal, 28)
-            .padding(.top, 20)
-            .padding(.bottom, 14)
-            .frame(maxWidth: 1080, alignment: .leading)
 
             Divider().opacity(0.6)
 
-            // Active Channel Detail Scroll Canvas
+            // Active Channel Detail Scroll Canvas — ScrollView spans full width so scrollbar hugs right edge
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    switch viewModel.selectedConnectionsTab {
-                    case .embeddedHTTP:
-                        embeddedHTTPTabContent
-                    case .connectedApps:
-                        connectedAppsTabContent
-                    case .remoteHub:
-                        remoteHubTabContent
-                    case .openaiTunnel:
-                        openaiTunnelTabContent
-                    case .localService:
-                        localServiceTabContent
-                    case .pluginsSkills:
-                        pluginsSkillsTabContent
+                CBAdaptiveCanvas(maxWidth: 1360, horizontalPadding: 28, verticalPadding: 20) {
+                    VStack(alignment: .leading, spacing: 18) {
+                        switch viewModel.selectedConnectionsTab {
+                        case .embeddedHTTP:
+                            embeddedHTTPTabContent
+                        case .connectedApps:
+                            connectedAppsTabContent
+                        case .remoteHub:
+                            remoteHubTabContent
+                        case .openaiTunnel:
+                            openaiTunnelTabContent
+                        case .localService:
+                            localServiceTabContent
+                        case .pluginsSkills:
+                            pluginsSkillsTabContent
+                        }
                     }
                 }
-                .padding(.horizontal, 28)
-                .padding(.vertical, 20)
-                .frame(maxWidth: 1080, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .task(id: shouldPollEmbeddedClients) {
             guard shouldPollEmbeddedClients else { return }
             while !Task.isCancelled {
@@ -1200,14 +1197,16 @@ struct DesktopConnectionsPane: View {
         } content: {
             if let status = viewModel.embeddedHubStatus, status.running {
                 VStack(alignment: .leading, spacing: 14) {
-                    // Endpoint chips
-                    HStack(spacing: 8) {
-                        CBCopyableChip(L10n.text("desktop.hub.embedded.mcp_endpoint", fallback: "MCP"), value: viewModel.embeddedMCPURL)
-                        CBCopyableChip(L10n.text("desktop.hub.embedded.sse_endpoint", fallback: "SSE"), value: viewModel.embeddedSSEURL)
-                        if let pid = status.principal_id, !pid.isEmpty {
-                            CBCopyableChip(L10n.text("desktop.perm.principal_id", fallback: "ID"), value: pid)
+                    // Endpoint chips (wrap smoothly on narrower windows)
+                    HStack(alignment: .top, spacing: 8) {
+                        CBWrapLayout(spacing: 8, lineSpacing: 6) {
+                            CBCopyableChip(L10n.text("desktop.hub.embedded.mcp_endpoint", fallback: "MCP"), value: viewModel.embeddedMCPURL)
+                            CBCopyableChip(L10n.text("desktop.hub.embedded.sse_endpoint", fallback: "SSE"), value: viewModel.embeddedSSEURL)
+                            if let pid = status.principal_id, !pid.isEmpty {
+                                CBCopyableChip(L10n.text("desktop.perm.principal_id", fallback: "ID"), value: pid)
+                            }
                         }
-                        Spacer(minLength: 0)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         if let healthURL = viewModel.embeddedHealthzURL {
                             Button {
                                 viewModel.openURLInBrowser(healthURL)
@@ -1485,43 +1484,21 @@ struct DesktopConnectionsPane: View {
 
                 Divider().opacity(0.55)
 
-                HStack(spacing: 10) {
-                    Image(systemName: "shippingbox.fill")
-                        .font(.system(size: 13))
-                        .foregroundStyle(CBColor.info)
-                    Text(L10n.text(
-                        "desktop.export.quick_bar_hint",
-                        fallback: "Need Gemini / Muse Skills ZIP or ChatGPT / Codex Plugin archives?"
-                    ))
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-                    Spacer(minLength: 8)
-                    Button {
-                        viewModel.exportClientPackageWithSavePanel(kind: .geminiSkillsDir)
-                    } label: {
-                        if viewModel.pluginExportBusyKind == .geminiSkillsDir {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Label(
-                                L10n.text("desktop.export.gemini.export_dir_short_btn", fallback: "Export Gemini Skill Folder"),
-                                systemImage: "folder.badge.plus"
-                            )
-                        }
+                CBAdaptiveSplitRow(minLeadingWidth: 200, spacing: 10, verticalSpacing: 8, verticalAlignment: .center) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "shippingbox.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(CBColor.info)
+                        Text(L10n.text(
+                            "desktop.export.quick_bar_hint",
+                            fallback: "Need Gemini / Muse Skills ZIP or ChatGPT / Codex Plugin archives?"
+                        ))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(viewModel.pluginExportBusyKind != nil || !viewModel.overview.connected)
-
-                    Button {
-                        viewModel.selectedConnectionsTab = .pluginsSkills
-                    } label: {
-                        Label(
-                            L10n.text("desktop.export.open_tab_btn", fallback: "Plugins & Skills…"),
-                            systemImage: "chevron.right"
-                        )
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    exportQuickBarButtons
                 }
             }
         }
@@ -1590,7 +1567,7 @@ struct DesktopConnectionsPane: View {
         } content: {
             if let status = viewModel.hubLinkStatus, status.configured {
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 8) {
+                    CBWrapLayout(spacing: 8, lineSpacing: 6) {
                         if let hubID = status.hub_id, !hubID.isEmpty {
                             CBCopyableChip(L10n.text("desktop.hub.link.hub_id", fallback: "Hub"), value: hubID)
                         }
@@ -1600,7 +1577,6 @@ struct DesktopConnectionsPane: View {
                         if let pid = status.principal_id, !pid.isEmpty {
                             CBCopyableChip(L10n.text("desktop.perm.principal_id", fallback: "ID"), value: pid)
                         }
-                        Spacer(minLength: 0)
                     }
 
                     if let lastErr = status.last_error, !lastErr.isEmpty, !status.connected {
@@ -1868,7 +1844,7 @@ struct DesktopConnectionsPane: View {
             icon: "puzzlepiece.extension",
             iconTint: CBColor.purple
         ) {
-            HStack(spacing: 10) {
+            CBWrapLayout(spacing: 10, lineSpacing: 8) {
                 Button {
                     viewModel.selectedConnectionsTab = .pluginsSkills
                 } label: {
@@ -1978,33 +1954,65 @@ struct DesktopConnectionsPane: View {
 
                 Divider().opacity(0.55)
 
-                HStack(spacing: 10) {
-                    Button {
-                        viewModel.revealInFinder(HostIPCPaths.applicationSupportDirectory + "/logs")
-                    } label: {
-                        Label(L10n.text("desktop.connections.open_logs", fallback: "Open Logs Folder"), systemImage: "folder")
-                    }
-                    .buttonStyle(.bordered)
-
-                    Spacer()
-
-                    Button(L10n.text("desktop.connections.uninstall_service", fallback: "Uninstall"), role: .destructive) {
-                        viewModel.uninstallBackgroundService()
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(viewModel.serviceActionBusy)
-
-                    Button {
-                        viewModel.installOrUpdateBackgroundService()
-                    } label: {
-                        if viewModel.serviceActionBusy {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Text(L10n.text("menu.daemon_update", fallback: "Background Service: Install / Update…"))
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        Button {
+                            viewModel.revealInFinder(HostIPCPaths.applicationSupportDirectory + "/logs")
+                        } label: {
+                            Label(L10n.text("desktop.connections.open_logs", fallback: "Open Logs Folder"), systemImage: "folder")
                         }
+                        .buttonStyle(.bordered)
+                        .fixedSize(horizontal: true, vertical: false)
+
+                        Spacer(minLength: 8)
+
+                        Button(L10n.text("desktop.connections.uninstall_service", fallback: "Uninstall"), role: .destructive) {
+                            viewModel.uninstallBackgroundService()
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(viewModel.serviceActionBusy)
+                        .fixedSize(horizontal: true, vertical: false)
+
+                        Button {
+                            viewModel.installOrUpdateBackgroundService()
+                        } label: {
+                            if viewModel.serviceActionBusy {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Text(L10n.text("menu.daemon_update", fallback: "Background Service: Install / Update…"))
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(viewModel.serviceActionBusy)
+                        .fixedSize(horizontal: true, vertical: false)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(viewModel.serviceActionBusy)
+
+                    CBWrapLayout(spacing: 8, lineSpacing: 8) {
+                        Button {
+                            viewModel.revealInFinder(HostIPCPaths.applicationSupportDirectory + "/logs")
+                        } label: {
+                            Label(L10n.text("desktop.connections.open_logs", fallback: "Open Logs Folder"), systemImage: "folder")
+                        }
+                        .buttonStyle(.bordered)
+
+                        Button(L10n.text("desktop.connections.uninstall_service", fallback: "Uninstall"), role: .destructive) {
+                            viewModel.uninstallBackgroundService()
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(viewModel.serviceActionBusy)
+
+                        Button {
+                            viewModel.installOrUpdateBackgroundService()
+                        } label: {
+                            if viewModel.serviceActionBusy {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Text(L10n.text("menu.daemon_update", fallback: "Background Service: Install / Update…"))
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(viewModel.serviceActionBusy)
+                    }
                 }
             }
         }
@@ -2082,7 +2090,7 @@ struct DesktopConnectionsPane: View {
             icon: "sparkles",
             iconTint: CBColor.info
         ) {
-            HStack(spacing: 8) {
+            CBWrapLayout(spacing: 8, lineSpacing: 6) {
                 Button {
                     viewModel.exportClientPackageWithSavePanel(kind: .geminiSkillsDir)
                 } label: {
@@ -2205,7 +2213,7 @@ struct DesktopConnectionsPane: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, 12)
 
-                HStack(spacing: 10) {
+                CBWrapLayout(spacing: 10, lineSpacing: 8) {
                     Button {
                         viewModel.exportClientPackageWithSavePanel(kind: .chatgptUnified)
                     } label: {
@@ -2235,8 +2243,6 @@ struct DesktopConnectionsPane: View {
                     }
                     .buttonStyle(.bordered)
                     .disabled(viewModel.pluginExportBusyKind != nil || !viewModel.overview.connected)
-
-                    Spacer()
                 }
             }
         }
@@ -2274,11 +2280,32 @@ struct DesktopConnectionsPane: View {
             icon: "cloud.bolt.fill",
             iconTint: CBColor.teal
         ) {
-            HStack(spacing: 8) {
+            CBWrapLayout(spacing: 8, lineSpacing: 6) {
                 CBStatusBadge(
                     text: localizedCloudflareState(cfState),
                     tint: cloudflareStateTint(cfState)
                 )
+                Button {
+                    viewModel.probeCloudflareLatency()
+                } label: {
+                    if viewModel.cfLatencyProbing {
+                        HStack(spacing: 5) {
+                            ProgressView().controlSize(.small)
+                            Text(L10n.text("desktop.cf.latency.testing", fallback: "Testing…"))
+                                .font(.system(size: 11.5))
+                        }
+                    } else {
+                        Label(
+                            L10n.text("desktop.cf.latency.button", fallback: "Test Latency"),
+                            systemImage: "gauge.with.needle"
+                        )
+                        .font(.system(size: 11.5))
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(viewModel.cfLatencyProbing || viewModel.cfTunnelApplying || viewModel.probeableCloudflarePublicURL == nil)
+                .help(L10n.text("desktop.cf.latency.help", fallback: "Measure local origin and public Cloudflare HTTPS /healthz round-trip latency (cold TLS + warm keep-alive)"))
                 if cfEnabled {
                     Button {
                         viewModel.reconnectChannels(targets: ["cloudflare"], reason: "manual")
@@ -2446,10 +2473,12 @@ struct DesktopConnectionsPane: View {
                 if let pubURL = viewModel.activeCloudflarePublicURL,
                    let mcpURL = viewModel.activeCloudflareMCPURL {
                     VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 8) {
-                            CBCopyableChip(L10n.text("desktop.cf.https_chip", fallback: "HTTPS"), value: pubURL, maxWidth: 320)
-                            CBCopyableChip(L10n.text("desktop.hub.embedded.mcp_endpoint", fallback: "MCP"), value: mcpURL, maxWidth: 340)
-                            Spacer(minLength: 0)
+                        HStack(alignment: .top, spacing: 8) {
+                            CBWrapLayout(spacing: 8, lineSpacing: 6) {
+                                CBCopyableChip(L10n.text("desktop.cf.https_chip", fallback: "HTTPS"), value: pubURL, maxWidth: 340)
+                                CBCopyableChip(L10n.text("desktop.hub.embedded.mcp_endpoint", fallback: "MCP"), value: mcpURL, maxWidth: 360)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             if let checkURL = DesktopWorkspaceViewModel.healthzURL(fromBase: pubURL) {
                                 Button {
                                     viewModel.openURLInBrowser(checkURL)
@@ -2467,7 +2496,7 @@ struct DesktopConnectionsPane: View {
                         }
 
                         if let cfStatus {
-                            HStack(spacing: 10) {
+                            CBWrapLayout(spacing: 10, lineSpacing: 4) {
                                 if let pid = cfStatus.pid, pid > 0 {
                                     Text(verbatim: "PID \(pid)")
                                 }
@@ -2491,7 +2520,6 @@ struct DesktopConnectionsPane: View {
                                 if cfStatus.restarts > 0 {
                                     Text(verbatim: "restarts: \(cfStatus.restarts)")
                                 }
-                                Spacer(minLength: 0)
                             }
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(.secondary)
@@ -2524,6 +2552,16 @@ struct DesktopConnectionsPane: View {
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .fill(CBColor.positive.opacity(0.08))
                     )
+                }
+
+                // Latency probe result / error panel
+                if let latencyErr = viewModel.cfLatencyError {
+                    InlineStatusBanner(text: latencyErr, isError: true) {
+                        viewModel.cfLatencyError = nil
+                    }
+                }
+                if let latency = viewModel.cfLatencyResult {
+                    cloudflareLatencyResultBanner(latency)
                 }
 
                 // Important remote_ai Bearer token reminder when Cloudflare Tunnel is enabled
@@ -2928,18 +2966,17 @@ struct DesktopConnectionsPane: View {
 
                 if oauthActive {
                     if let issuer {
-                        HStack(spacing: 8) {
+                        CBWrapLayout(spacing: 8, lineSpacing: 6) {
                             CBCopyableChip(
                                 L10n.text("desktop.oauth.issuer_chip", fallback: "Issuer"),
                                 value: issuer,
-                                maxWidth: 340
+                                maxWidth: 360
                             )
                             CBCopyableChip(
                                 L10n.text("desktop.hub.embedded.mcp_endpoint", fallback: "MCP"),
                                 value: "\(issuer)/mcp",
-                                maxWidth: 340
+                                maxWidth: 380
                             )
-                            Spacer(minLength: 0)
                         }
                     } else {
                         CBBanner(
@@ -3101,47 +3138,265 @@ struct DesktopConnectionsPane: View {
     }
 
     private var oauthStaticClientCreateForm: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
-                TextField(
-                    text: $viewModel.oauthClientNameInput,
-                    prompt: Text(verbatim: "Gemini Web")
-                ) { EmptyView() }
-                .labelsHidden()
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12))
-                .frame(width: 120)
+                oauthClientNameField.frame(width: 120)
+                oauthClientNoteField.frame(width: 165)
+                oauthRedirectURIField.frame(minWidth: 220)
+                oauthGenerateClientButton.fixedSize(horizontal: true, vertical: false)
+            }
 
-                TextField(
-                    text: $viewModel.oauthClientNoteInput,
-                    prompt: Text(L10n.text("desktop.oauth.note_placeholder", fallback: "Account note (optional, e.g. Work)"))
-                ) { EmptyView() }
-                .labelsHidden()
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12))
-                .frame(width: 165)
-
-                TextField(
-                    text: $viewModel.oauthRedirectURIInput,
-                    prompt: Text(L10n.text("desktop.oauth.redirect_placeholder", fallback: "Paste Redirect URI from Gemini (https://…)"))
-                ) { EmptyView() }
-                .labelsHidden()
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12, design: .monospaced))
-
-                Button {
-                    viewModel.createOAuthStaticClient()
-                } label: {
-                    if viewModel.oauthBusy {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Text(L10n.text("desktop.oauth.generate_client", fallback: "Generate Client"))
-                    }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    oauthClientNameField
+                    oauthClientNoteField
                 }
-                .buttonStyle(.bordered)
-                .disabled(viewModel.oauthBusy)
+                HStack(spacing: 8) {
+                    oauthRedirectURIField
+                    oauthGenerateClientButton.fixedSize(horizontal: true, vertical: false)
+                }
             }
         }
+    }
+
+    private var oauthClientNameField: some View {
+        TextField(
+            text: $viewModel.oauthClientNameInput,
+            prompt: Text(verbatim: "Gemini Web")
+        ) { EmptyView() }
+        .labelsHidden()
+        .textFieldStyle(.roundedBorder)
+        .font(.system(size: 12))
+    }
+
+    private var oauthClientNoteField: some View {
+        TextField(
+            text: $viewModel.oauthClientNoteInput,
+            prompt: Text(L10n.text("desktop.oauth.note_placeholder", fallback: "Account note (optional, e.g. Work)"))
+        ) { EmptyView() }
+        .labelsHidden()
+        .textFieldStyle(.roundedBorder)
+        .font(.system(size: 12))
+    }
+
+    private var oauthRedirectURIField: some View {
+        TextField(
+            text: $viewModel.oauthRedirectURIInput,
+            prompt: Text(L10n.text("desktop.oauth.redirect_placeholder", fallback: "Paste Redirect URI from Gemini (https://…)"))
+        ) { EmptyView() }
+        .labelsHidden()
+        .textFieldStyle(.roundedBorder)
+        .font(.system(size: 12, design: .monospaced))
+    }
+
+    private var oauthGenerateClientButton: some View {
+        Button {
+            viewModel.createOAuthStaticClient()
+        } label: {
+            if viewModel.oauthBusy {
+                ProgressView().controlSize(.small)
+            } else {
+                Text(L10n.text("desktop.oauth.generate_client", fallback: "Generate Client"))
+            }
+        }
+        .buttonStyle(.bordered)
+        .disabled(viewModel.oauthBusy)
+    }
+
+    private var exportQuickBarButtons: some View {
+        HStack(spacing: 8) {
+            Button {
+                viewModel.exportClientPackageWithSavePanel(kind: .geminiSkillsDir)
+            } label: {
+                if viewModel.pluginExportBusyKind == .geminiSkillsDir {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Label(
+                        L10n.text("desktop.export.gemini.export_dir_short_btn", fallback: "Export Gemini Skill Folder"),
+                        systemImage: "folder.badge.plus"
+                    )
+                }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(viewModel.pluginExportBusyKind != nil || !viewModel.overview.connected)
+
+            Button {
+                viewModel.selectedConnectionsTab = .pluginsSkills
+            } label: {
+                Label(
+                    L10n.text("desktop.export.open_tab_btn", fallback: "Plugins & Skills…"),
+                    systemImage: "chevron.right"
+                )
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+    }
+
+    @ViewBuilder
+    private func cloudflareLatencyResultBanner(_ latency: CloudflareLatencyProbeResult) -> some View {
+        let tint = cloudflareLatencyTint(latency)
+        let qualityText = cloudflareLatencyQualityLabel(latency)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: latency.public_ok ? "gauge.with.needle.fill" : "exclamationmark.triangle.fill")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(tint)
+                Text(L10n.text("desktop.cf.latency.result_title", fallback: "Latency Test Result"))
+                    .font(.system(size: 12, weight: .semibold))
+                CBStatusBadge(text: qualityText, tint: tint, compact: true)
+                Spacer(minLength: 8)
+                Button {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        viewModel.cfLatencyResult = nil
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(L10n.text("desktop.onboarding.dismiss", fallback: "Hide"))
+            }
+
+            if latency.public_ok {
+                CBWrapLayout(spacing: 8, lineSpacing: 6) {
+                    if let warm = latency.public_warm_ms {
+                        latencyMetricPill(
+                            label: L10n.text("desktop.cf.latency.warm", fallback: "Warm RTT"),
+                            value: "\(warm) ms",
+                            tint: tint
+                        )
+                    }
+                    if let cold = latency.public_cold_ms {
+                        latencyMetricPill(
+                            label: L10n.text("desktop.cf.latency.cold", fallback: "Cold TLS"),
+                            value: "\(cold) ms",
+                            tint: .secondary
+                        )
+                    }
+                    if let localMS = latency.local_ms, latency.local_ok {
+                        latencyMetricPill(
+                            label: L10n.text("desktop.cf.latency.local", fallback: "Local Origin"),
+                            value: "\(localMS) ms",
+                            tint: CBColor.positive
+                        )
+                    }
+                    if let pop = latency.cf_pop, !pop.isEmpty {
+                        latencyMetricPill(
+                            label: L10n.text("desktop.cf.latency.pop", fallback: "Edge POP"),
+                            value: pop,
+                            tint: CBColor.info
+                        )
+                    }
+                    latencyMetricPill(
+                        label: L10n.text("desktop.cf.latency.route", fallback: "Route"),
+                        value: latency.used_proxy
+                            ? L10n.text("desktop.cf.latency.route_proxy", fallback: "Proxy")
+                            : L10n.text("desktop.cf.latency.route_direct", fallback: "Direct"),
+                        tint: latency.used_proxy ? CBColor.teal : .secondary
+                    )
+                }
+
+                CBWrapLayout(spacing: 10, lineSpacing: 4) {
+                    if let samples = latency.public_samples_ms, !samples.isEmpty {
+                        let sampleStr = samples.map { "\($0)ms" }.joined(separator: " / ")
+                        Text(L10n.format("desktop.cf.latency.samples", fallback: "Samples: %@", sampleStr))
+                    }
+                    if let proto = latency.tunnel_protocol, !proto.isEmpty {
+                        Text(verbatim: "Tunnel \(proto.uppercased())")
+                    }
+                    if let locs = latency.edge_locations, !locs.isEmpty {
+                        Text(verbatim: "CF \(locs.joined(separator: ", "))")
+                    }
+                    if let proxy = latency.proxy_url, !proxy.isEmpty {
+                        Text(verbatim: "via \(proxy)")
+                    }
+                    if let status = latency.public_status, status > 0 {
+                        Text(verbatim: "HTTP \(status)")
+                    }
+                }
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(.secondary)
+            } else {
+                Text(latency.public_error ?? L10n.text("desktop.cf.latency.failed", fallback: "Latency test failed."))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                if latency.local_ok, let localMS = latency.local_ms {
+                    Text(L10n.format(
+                        "desktop.cf.latency.local_ok_detail",
+                        fallback: "Local origin /healthz responded in %d ms (HTTP %d).",
+                        localMS,
+                        latency.local_status ?? 200
+                    ))
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                } else if let localErr = latency.local_error, !localErr.isEmpty {
+                    Text(L10n.format(
+                        "desktop.cf.latency.local_err_detail",
+                        fallback: "Local origin check failed: %@",
+                        localErr
+                    ))
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(11)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(tint.opacity(0.08))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(tint.opacity(0.24), lineWidth: 0.75)
+        )
+    }
+
+    private func latencyMetricPill(label: String, value: String, tint: Color) -> some View {
+        HStack(spacing: 5) {
+            Text(label)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.system(size: 11.5, weight: .semibold, design: .monospaced).monospacedDigit())
+                .foregroundStyle(tint == .secondary ? .primary : tint)
+        }
+        .padding(.horizontal, 8.5)
+        .padding(.vertical, 4)
+        .background(
+            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                .fill(CBColor.surfaceElevated.opacity(0.85))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                .strokeBorder(CBColor.hairline, lineWidth: 0.75)
+        )
+    }
+
+    private func cloudflareLatencyTint(_ latency: CloudflareLatencyProbeResult) -> Color {
+        guard latency.public_ok else { return CBColor.danger }
+        let ms = latency.public_warm_ms ?? latency.public_cold_ms ?? 0
+        if ms <= 250 { return CBColor.positive }
+        if ms <= 600 { return CBColor.warning }
+        return CBColor.danger
+    }
+
+    private func cloudflareLatencyQualityLabel(_ latency: CloudflareLatencyProbeResult) -> String {
+        guard latency.public_ok else {
+            return L10n.text("desktop.cf.latency.quality.unreachable", fallback: "Unreachable")
+        }
+        let ms = latency.public_warm_ms ?? latency.public_cold_ms ?? 0
+        if ms <= 250 {
+            return L10n.format("desktop.cf.latency.quality.fast", fallback: "%d ms · Fast", ms)
+        }
+        if ms <= 600 {
+            return L10n.format("desktop.cf.latency.quality.moderate", fallback: "%d ms · Moderate", ms)
+        }
+        return L10n.format("desktop.cf.latency.quality.slow", fallback: "%d ms · Slow", ms)
     }
 
     private func oauthOneTimeCredentialsBanner(clientID: String, clientSecret: String) -> some View {
@@ -3164,7 +3419,7 @@ struct DesktopConnectionsPane: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
             }
-            HStack(spacing: 8) {
+            CBWrapLayout(spacing: 8, lineSpacing: 6) {
                 CBCopyableChip(
                     L10n.text("desktop.oauth.client_id", fallback: "Client ID"),
                     value: clientID,
@@ -3175,7 +3430,6 @@ struct DesktopConnectionsPane: View {
                     value: clientSecret,
                     maxWidth: 300
                 )
-                Spacer(minLength: 0)
             }
         }
         .padding(10)
@@ -3416,7 +3670,21 @@ private struct UnifiedConnectedAppRow: View {
     let onOpenTunnel: () -> Void
 
     var body: some View {
-        HStack(alignment: .center, spacing: 10) {
+        CBAdaptiveSplitRow(minLeadingWidth: 260, spacing: 10, verticalSpacing: 8, verticalAlignment: .center) {
+            appInfoBlock
+                .frame(maxWidth: .infinity, alignment: .leading)
+            appActionButtons
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(CBColor.surfaceRecessed)
+        )
+    }
+
+    private var appInfoBlock: some View {
+        HStack(alignment: .top, spacing: 10) {
             CBIconBadge(
                 systemName: app.appearance.symbolName,
                 tint: app.appearance.tintColor,
@@ -3425,7 +3693,7 @@ private struct UnifiedConnectedAppRow: View {
             )
 
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
+                CBWrapLayout(spacing: 6, lineSpacing: 4) {
                     Text(app.displayName)
                         .font(.system(size: 12.5, weight: .semibold))
                         .lineLimit(1)
@@ -3516,7 +3784,7 @@ private struct UnifiedConnectedAppRow: View {
                     }
                 }
 
-                HStack(spacing: 8) {
+                CBWrapLayout(spacing: 8, lineSpacing: 4) {
                     if app.isOpenAITunnel {
                         Text(L10n.text("desktop.overview.channel_tunnel_hint", fallback: "Direct ChatGPT cloud bridge"))
                             .font(.system(size: 11))
@@ -3544,63 +3812,57 @@ private struct UnifiedConnectedAppRow: View {
                     }
                 }
             }
+        }
+    }
 
-            Spacer(minLength: 6)
+    private var appActionButtons: some View {
+        HStack(spacing: 6) {
+            Button(action: onEditNote) {
+                Label(
+                    app.accountNote?.isEmpty == false
+                        ? L10n.text("desktop.connected_apps.note.edit_btn", fallback: "Note")
+                        : L10n.text("desktop.connected_apps.note.add_btn", fallback: "Add Note"),
+                    systemImage: "tag"
+                )
+                .font(.system(size: 11))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(actionDisabled)
+            .help(L10n.text("desktop.connected_apps.note.edit_help", fallback: "Edit account note"))
 
-            HStack(spacing: 6) {
-                Button(action: onEditNote) {
-                    Label(
-                        app.accountNote?.isEmpty == false
-                            ? L10n.text("desktop.connected_apps.note.edit_btn", fallback: "Note")
-                            : L10n.text("desktop.connected_apps.note.add_btn", fallback: "Add Note"),
-                        systemImage: "tag"
-                    )
-                    .font(.system(size: 11))
+            Button {
+                onViewLogs()
+            } label: {
+                Label(
+                    L10n.text("desktop.hub.embedded.view_logs_btn", fallback: "Logs"),
+                    systemImage: "text.alignleft"
+                )
+                .font(.system(size: 11))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            if let oauth = app.oauthClient {
+                Button(L10n.text("desktop.oauth.revoke", fallback: "Revoke"), role: .destructive) {
+                    onRevokeOAuth(oauth.client_id)
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(actionDisabled)
-                .help(L10n.text("desktop.connected_apps.note.edit_help", fallback: "Edit account note"))
-
-                Button {
-                    onViewLogs()
-                } label: {
-                    Label(
-                        L10n.text("desktop.hub.embedded.view_logs_btn", fallback: "Logs"),
-                        systemImage: "text.alignleft"
-                    )
-                    .font(.system(size: 11))
+            } else if app.isOpenAITunnel {
+                Button(L10n.text("desktop.hub.embedded.open_tunnel_btn", fallback: "Manage")) {
+                    onOpenTunnel()
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-
-                if let oauth = app.oauthClient {
-                    Button(L10n.text("desktop.oauth.revoke", fallback: "Revoke"), role: .destructive) {
-                        onRevokeOAuth(oauth.client_id)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(actionDisabled)
-                } else if app.isOpenAITunnel {
-                    Button(L10n.text("desktop.hub.embedded.open_tunnel_btn", fallback: "Manage")) {
-                        onOpenTunnel()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                } else if let live = app.liveClient {
-                    Text(live.session_id)
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(.tertiary)
-                        .textSelection(.enabled)
-                }
+            } else if let live = app.liveClient {
+                Text(live.session_id)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+                    .textSelection(.enabled)
             }
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(CBColor.surfaceRecessed)
-        )
     }
 
     private var stateBadgeTitle: String {

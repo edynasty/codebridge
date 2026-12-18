@@ -43,6 +43,7 @@ func TestHubMethodTableContract(t *testing.T) {
 		hostipc.MethodHubTokenRotate,
 		hostipc.MethodHubCloudflareStatus,
 		hostipc.MethodHubCloudflareConfigure,
+		hostipc.MethodHubCloudflareProbe,
 		hostipc.MethodHubOAuthClientCreate,
 		hostipc.MethodHubOAuthClientUpdate,
 		hostipc.MethodHubOAuthClientDelete,

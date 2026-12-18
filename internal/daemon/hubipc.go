@@ -279,6 +279,24 @@ func (d *Daemon) handleHubCloudflareConfigure(ctx context.Context, c *hostipc.Co
 	return st, nil
 }
 
+func (d *Daemon) handleHubCloudflareProbe(ctx context.Context, c *hostipc.Conn, params json.RawMessage) (any, *hostipc.Error) {
+	if gateErr := d.hubOperatorGate(c); gateErr != nil {
+		return nil, gateErr
+	}
+	var req CloudflareLatencyProbeRequest
+	if len(params) > 0 {
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, hostipc.NewError(hostipc.CodeInvalidParams, "invalid_params",
+				"hub.cloudflare_probe params must be a JSON object")
+		}
+	}
+	res, err := d.ProbeCloudflareLatency(ctx, req)
+	if err != nil {
+		return nil, hostipc.NewError(hostipc.CodeInvalidParams, "hub_cloudflare_probe_failed", err.Error())
+	}
+	return res, nil
+}
+
 func (d *Daemon) handleHubReconnect(ctx context.Context, c *hostipc.Conn, params json.RawMessage) (any, *hostipc.Error) {
 	if gateErr := d.hubOperatorGate(c); gateErr != nil {
 		return nil, gateErr

@@ -363,11 +363,9 @@ struct DesktopOverviewPane: View {
 
                 telemetrySummarySection
             }
-            .padding(.horizontal, 28)
-            .padding(.vertical, 22)
-            .frame(maxWidth: 1120, alignment: .leading)
+            .modifier(CBAdaptiveCanvasModifier(maxWidth: 1360, horizontalPadding: 28, verticalPadding: 22))
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private var headerBanner: some View {

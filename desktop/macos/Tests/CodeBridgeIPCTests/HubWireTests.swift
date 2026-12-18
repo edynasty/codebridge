@@ -13,6 +13,7 @@ final class HubWireTests: XCTestCase {
         XCTAssertEqual(HostIPCMethod.hubTokenRotate, "hub.token_rotate")
         XCTAssertEqual(HostIPCMethod.hubCloudflareStatus, "hub.cloudflare_status")
         XCTAssertEqual(HostIPCMethod.hubCloudflareConfigure, "hub.cloudflare_configure")
+        XCTAssertEqual(HostIPCMethod.hubCloudflareProbe, "hub.cloudflare_probe")
         XCTAssertEqual(HostIPCMethod.hubOAuthClientCreate, "hub.oauth_client_create")
         XCTAssertEqual(HostIPCMethod.hubOAuthClientUpdate, "hub.oauth_client_update")
         XCTAssertEqual(HostIPCMethod.hubOAuthClientDelete, "hub.oauth_client_delete")
@@ -550,5 +551,58 @@ final class HubWireTests: XCTestCase {
         XCTAssertEqual(delRuns.deleted_count, 2)
         XCTAssertEqual(delRuns.skipped_active_count, 1)
         XCTAssertEqual(delRuns.remaining_count, 1)
+
+        // CloudflareLatencyProbeParams + CloudflareLatencyProbeResult wire round-trips.
+        let probeParams = CloudflareLatencyProbeParams(
+            publicURL: "https://cb.example.com",
+            proxyURL: "http://127.0.0.1:7897",
+            samples: 3
+        )
+        let decodedProbeParams = try JSONDecoder().decode(
+            CloudflareLatencyProbeParams.self,
+            from: try JSONEncoder().encode(probeParams)
+        )
+        XCTAssertEqual(decodedProbeParams, probeParams)
+
+        let probeResJSON = Data("""
+        {
+          "ok": true,
+          "checked_at": "2026-12-18T14:05:00Z",
+          "local_url": "http://127.0.0.1:8090",
+          "local_ok": true,
+          "local_status": 200,
+          "local_ms": 2,
+          "public_url": "https://cb.example.com",
+          "public_ok": true,
+          "public_status": 200,
+          "public_cold_ms": 385,
+          "public_warm_ms": 142,
+          "public_min_ms": 138,
+          "public_max_ms": 385,
+          "public_samples_ms": [385, 146, 138],
+          "cf_ray": "8f1234567890abcd-LAX",
+          "cf_pop": "LAX",
+          "tunnel_protocol": "quic",
+          "edge_locations": ["LAX07", "LAX12"],
+          "used_proxy": false
+        }
+        """.utf8)
+        let probeRes = try JSONDecoder().decode(CloudflareLatencyProbeResult.self, from: probeResJSON)
+        XCTAssertTrue(probeRes.ok)
+        XCTAssertTrue(probeRes.local_ok)
+        XCTAssertEqual(probeRes.local_ms, 2)
+        XCTAssertTrue(probeRes.public_ok)
+        XCTAssertEqual(probeRes.public_cold_ms, 385)
+        XCTAssertEqual(probeRes.public_warm_ms, 142)
+        XCTAssertEqual(probeRes.public_samples_ms, [385, 146, 138])
+        XCTAssertEqual(probeRes.cf_pop, "LAX")
+        XCTAssertEqual(probeRes.edge_locations, ["LAX07", "LAX12"])
+        XCTAssertFalse(probeRes.used_proxy)
+
+        let minimalProbeRes = try JSONDecoder().decode(CloudflareLatencyProbeResult.self, from: Data("{}".utf8))
+        XCTAssertFalse(minimalProbeRes.ok)
+        XCTAssertFalse(minimalProbeRes.local_ok)
+        XCTAssertFalse(minimalProbeRes.public_ok)
+        XCTAssertFalse(minimalProbeRes.used_proxy)
     }
 }

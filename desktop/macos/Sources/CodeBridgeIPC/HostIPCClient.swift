@@ -35,6 +35,7 @@ public enum HostIPCMethod {
     public static let hubTokenRotate = "hub.token_rotate"
     public static let hubCloudflareStatus = "hub.cloudflare_status"
     public static let hubCloudflareConfigure = "hub.cloudflare_configure"
+    public static let hubCloudflareProbe = "hub.cloudflare_probe"
     public static let hubOAuthClientCreate = "hub.oauth_client_create"
     public static let hubOAuthClientUpdate = "hub.oauth_client_update"
     public static let hubOAuthClientDelete = "hub.oauth_client_delete"
@@ -562,6 +563,11 @@ public final class HostIPCClient {
     public func hubCloudflareConfigure(_ params: CloudflareTunnelConfigureParams) throws -> CloudflareTunnelStatusResult {
         let value = try call(method: HostIPCMethod.hubCloudflareConfigure, params: try JSONValue.from(params), timeout: max(configuration.timeout, 15))
         return try value.decoded(as: CloudflareTunnelStatusResult.self)
+    }
+
+    public func hubCloudflareProbe(_ params: CloudflareLatencyProbeParams = CloudflareLatencyProbeParams()) throws -> CloudflareLatencyProbeResult {
+        let value = try call(method: HostIPCMethod.hubCloudflareProbe, params: try JSONValue.from(params), timeout: max(configuration.timeout, 25))
+        return try value.decoded(as: CloudflareLatencyProbeResult.self)
     }
 
     public func hubOAuthClientCreate(_ params: HubOAuthClientCreateParams) throws -> HubOAuthClientCreateResult {

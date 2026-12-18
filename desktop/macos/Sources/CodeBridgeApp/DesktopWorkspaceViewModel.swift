@@ -158,6 +158,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     typealias HubTokenRotateAction = @Sendable (_ params: HubTokenRotateParams) -> DaemonClient.HubTokenRotateOutcome
     typealias CloudflareTunnelStatusLoader = @Sendable () -> DaemonClient.CloudflareTunnelOutcome
     typealias CloudflareTunnelConfigureAction = @Sendable (_ params: CloudflareTunnelConfigureParams) -> DaemonClient.CloudflareTunnelOutcome
+    typealias CloudflareLatencyProbeAction = @Sendable (_ params: CloudflareLatencyProbeParams) -> DaemonClient.CloudflareLatencyProbeOutcome
     typealias HubOAuthClientCreateAction = @Sendable (_ params: HubOAuthClientCreateParams) -> DaemonClient.HubOAuthClientCreateOutcome
     typealias HubOAuthClientUpdateAction = @Sendable (_ params: HubOAuthClientUpdateParams) -> DaemonClient.HubOAuthClientUpdateOutcome
     typealias HubOAuthClientDeleteAction = @Sendable (_ clientID: String) -> DaemonClient.HubOAuthClientDeleteOutcome
@@ -286,6 +287,9 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     @Published var cfFeedback: String?
     @Published var cfFeedbackIsError = false
     @Published var copiedCFInstallCommand = false
+    @Published var cfLatencyProbing = false
+    @Published var cfLatencyResult: CloudflareLatencyProbeResult?
+    @Published var cfLatencyError: String?
 
     // MARK: - Universal Remote MCP Hub Link State
 
@@ -360,6 +364,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     private let rotateHubTokenAction: HubTokenRotateAction
     private let loadCloudflareTunnelStatus: CloudflareTunnelStatusLoader
     private let configureCloudflareTunnelAction: CloudflareTunnelConfigureAction
+    private let probeCloudflareLatencyAction: CloudflareLatencyProbeAction
     private let createOAuthClientAction: HubOAuthClientCreateAction
     private let updateOAuthClientAction: HubOAuthClientUpdateAction
     private let deleteOAuthClientAction: HubOAuthClientDeleteAction
@@ -433,6 +438,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         rotateHubTokenAction: @escaping HubTokenRotateAction = { DaemonClient.hubTokenRotate($0) },
         loadCloudflareTunnelStatus: @escaping CloudflareTunnelStatusLoader = { DaemonClient.hubCloudflareStatus() },
         configureCloudflareTunnelAction: @escaping CloudflareTunnelConfigureAction = { DaemonClient.hubCloudflareConfigure($0) },
+        probeCloudflareLatencyAction: @escaping CloudflareLatencyProbeAction = { DaemonClient.hubCloudflareProbe($0) },
         createOAuthClientAction: @escaping HubOAuthClientCreateAction = { DaemonClient.hubOAuthClientCreate($0) },
         updateOAuthClientAction: @escaping HubOAuthClientUpdateAction = { DaemonClient.hubOAuthClientUpdate($0) },
         deleteOAuthClientAction: @escaping HubOAuthClientDeleteAction = { DaemonClient.hubOAuthClientDelete(clientID: $0) },
@@ -525,6 +531,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         self.rotateHubTokenAction = rotateHubTokenAction
         self.loadCloudflareTunnelStatus = loadCloudflareTunnelStatus
         self.configureCloudflareTunnelAction = configureCloudflareTunnelAction
+        self.probeCloudflareLatencyAction = probeCloudflareLatencyAction
         self.createOAuthClientAction = createOAuthClientAction
         self.updateOAuthClientAction = updateOAuthClientAction
         self.deleteOAuthClientAction = deleteOAuthClientAction
@@ -2801,6 +2808,8 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                         self.cfTunnelError = nil
                         self.cfTokenInput = ""
                         self.cfEnabledInput = status.enabled
+                        self.cfLatencyResult = nil
+                        self.cfLatencyError = nil
                         self.cfProtocolInput = status.configured_protocol ?? normalizedProto
                         self.cfEdgeIPVersionInput = status.edge_ip_version ?? normalizedEdgeIP
                         self.cfProxyURLInput = status.proxy_url ?? ""
@@ -2942,6 +2951,72 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             )
             cfFeedbackIsError = false
             cfFeedbackClearsOnRunning = false
+        }
+    }
+
+    /// Public HTTPS target available for latency probing (live tunnel URL first,
+    /// falling back to the typed Named Tunnel Public Hostname or Embedded Public URL).
+    var probeableCloudflarePublicURL: String? {
+        if let active = activeCloudflarePublicURL, !active.isEmpty {
+            return active
+        }
+        let typed = Self.normalizePublicURLInput(cfPublicURLInput)
+        if typed.hasPrefix("https://") {
+            return typed
+        }
+        if let pub = embeddedHubStatus?.public_url?.trimmingCharacters(in: .whitespacesAndNewlines),
+           pub.hasPrefix("https://") {
+            return pub.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        }
+        return nil
+    }
+
+    func probeCloudflareLatency() {
+        guard !cfLatencyProbing else { return }
+        let targetURL = probeableCloudflarePublicURL
+        let normalizedProxy = Self.normalizeCloudflareProxyURLInput(cfProxyURLInput)
+        if !normalizedProxy.isEmpty && !Self.isValidCloudflareProxyURL(normalizedProxy) {
+            cfLatencyError = L10n.text(
+                "desktop.cf.error.proxy_url_invalid",
+                fallback: "Proxy URL must be http://host:port or socks5://host:port (e.g. http://127.0.0.1:7897)."
+            )
+            cfLatencyResult = nil
+            return
+        }
+        let effectiveProxy: String? = {
+            if !normalizedProxy.isEmpty {
+                return normalizedProxy
+            }
+            if let activeProxy = cfTunnelStatus?.proxy_url, !activeProxy.isEmpty {
+                return activeProxy
+            }
+            return nil
+        }()
+
+        cfLatencyProbing = true
+        cfLatencyError = nil
+        let params = CloudflareLatencyProbeParams(
+            publicURL: targetURL,
+            proxyURL: effectiveProxy,
+            samples: 3
+        )
+        let action = probeCloudflareLatencyAction
+        worker.async { [weak self] in
+            let outcome = action(params)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.cfLatencyProbing = false
+                if let res = outcome.result {
+                    self.cfLatencyResult = res
+                    self.cfLatencyError = nil
+                } else {
+                    self.cfLatencyResult = nil
+                    self.cfLatencyError = outcome.error ?? L10n.text(
+                        "desktop.cf.latency.failed",
+                        fallback: "Latency test failed."
+                    )
+                }
+            }
         }
     }
 

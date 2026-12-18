@@ -147,6 +147,7 @@ type cloudflareTunnelRuntime struct {
 	publicProbeInterval time.Duration
 	disablePublicProbe  bool
 	publicHealthProbeFn func(ctx context.Context, publicURL, localTargetURL string) cfPublicProbeOutcome
+	latencyProbeClient  *http.Client
 }
 
 func cloudflareConfigPath(dataDir string) string {

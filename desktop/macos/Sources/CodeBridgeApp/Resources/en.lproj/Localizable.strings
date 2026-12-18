@@ -1075,3 +1075,24 @@
 "records.runs.delete_btn" = "Delete";
 "records.runs.delete_btn_help" = "Delete this run";
 "records.runs.delete_menu" = "Delete Run…";
+
+/* Cloudflare Tunnel Latency Probe */
+"desktop.cf.latency.button" = "Test Latency";
+"desktop.cf.latency.testing" = "Testing…";
+"desktop.cf.latency.help" = "Measure local origin and public Cloudflare HTTPS /healthz round-trip latency (cold TLS + warm keep-alive)";
+"desktop.cf.latency.result_title" = "Latency Test Result";
+"desktop.cf.latency.failed" = "Latency test failed.";
+"desktop.cf.latency.warm" = "Warm RTT";
+"desktop.cf.latency.cold" = "Cold TLS";
+"desktop.cf.latency.local" = "Local Origin";
+"desktop.cf.latency.pop" = "Edge POP";
+"desktop.cf.latency.route" = "Route";
+"desktop.cf.latency.route_direct" = "Direct";
+"desktop.cf.latency.route_proxy" = "Proxy";
+"desktop.cf.latency.samples" = "Samples: %@";
+"desktop.cf.latency.quality.fast" = "%d ms · Fast";
+"desktop.cf.latency.quality.moderate" = "%d ms · Moderate";
+"desktop.cf.latency.quality.slow" = "%d ms · Slow";
+"desktop.cf.latency.quality.unreachable" = "Unreachable";
+"desktop.cf.latency.local_ok_detail" = "Local origin /healthz responded in %d ms (HTTP %d).";
+"desktop.cf.latency.local_err_detail" = "Local origin check failed: %@";

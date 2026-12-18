@@ -249,6 +249,12 @@ enum DaemonClient {
         var ok: Bool { error == nil }
     }
 
+    struct CloudflareLatencyProbeOutcome {
+        var result: CloudflareLatencyProbeResult?
+        var error: String?
+        var ok: Bool { error == nil }
+    }
+
     struct HubOAuthClientCreateOutcome {
         var result: HubOAuthClientCreateResult?
         var error: String?
@@ -364,6 +370,17 @@ enum DaemonClient {
             return CloudflareTunnelOutcome(status: try client.hubCloudflareConfigure(params), error: nil)
         } catch {
             return CloudflareTunnelOutcome(status: nil, error: describe(error))
+        }
+    }
+
+    static func hubCloudflareProbe(_ params: CloudflareLatencyProbeParams = CloudflareLatencyProbeParams()) -> CloudflareLatencyProbeOutcome {
+        let client = hubClient()
+        defer { client.close() }
+        do {
+            _ = try client.connect()
+            return CloudflareLatencyProbeOutcome(result: try client.hubCloudflareProbe(params), error: nil)
+        } catch {
+            return CloudflareLatencyProbeOutcome(result: nil, error: describe(error))
         }
     }
 

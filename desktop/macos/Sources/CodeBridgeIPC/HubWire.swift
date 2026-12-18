@@ -727,6 +727,131 @@ public struct CloudflareTunnelConfigureParams: Codable, Equatable, Sendable {
     }
 }
 
+/// Request payload for `hub.cloudflare_probe`.
+public struct CloudflareLatencyProbeParams: Codable, Equatable, Sendable {
+    public var public_url: String?
+    public var proxy_url: String?
+    public var samples: Int?
+
+    public init(
+        publicURL: String? = nil,
+        proxyURL: String? = nil,
+        samples: Int? = 3
+    ) {
+        self.public_url = publicURL
+        self.proxy_url = proxyURL
+        self.samples = samples
+    }
+}
+
+/// Response payload for `hub.cloudflare_probe` measuring local origin and public Cloudflare latency.
+public struct CloudflareLatencyProbeResult: Codable, Equatable, Sendable {
+    public var ok: Bool
+    public var checked_at: String
+    public var local_url: String?
+    public var local_ok: Bool
+    public var local_status: Int?
+    public var local_ms: Int?
+    public var local_error: String?
+    public var public_url: String?
+    public var public_ok: Bool
+    public var public_status: Int?
+    public var public_cold_ms: Int?
+    public var public_warm_ms: Int?
+    public var public_min_ms: Int?
+    public var public_max_ms: Int?
+    public var public_samples_ms: [Int]?
+    public var public_error: String?
+    public var cf_ray: String?
+    public var cf_pop: String?
+    public var tunnel_protocol: String?
+    public var edge_locations: [String]?
+    public var used_proxy: Bool
+    public var proxy_url: String?
+
+    public init(
+        ok: Bool = false,
+        checked_at: String = "",
+        local_url: String? = nil,
+        local_ok: Bool = false,
+        local_status: Int? = nil,
+        local_ms: Int? = nil,
+        local_error: String? = nil,
+        public_url: String? = nil,
+        public_ok: Bool = false,
+        public_status: Int? = nil,
+        public_cold_ms: Int? = nil,
+        public_warm_ms: Int? = nil,
+        public_min_ms: Int? = nil,
+        public_max_ms: Int? = nil,
+        public_samples_ms: [Int]? = nil,
+        public_error: String? = nil,
+        cf_ray: String? = nil,
+        cf_pop: String? = nil,
+        tunnel_protocol: String? = nil,
+        edge_locations: [String]? = nil,
+        used_proxy: Bool = false,
+        proxy_url: String? = nil
+    ) {
+        self.ok = ok
+        self.checked_at = checked_at
+        self.local_url = local_url
+        self.local_ok = local_ok
+        self.local_status = local_status
+        self.local_ms = local_ms
+        self.local_error = local_error
+        self.public_url = public_url
+        self.public_ok = public_ok
+        self.public_status = public_status
+        self.public_cold_ms = public_cold_ms
+        self.public_warm_ms = public_warm_ms
+        self.public_min_ms = public_min_ms
+        self.public_max_ms = public_max_ms
+        self.public_samples_ms = public_samples_ms
+        self.public_error = public_error
+        self.cf_ray = cf_ray
+        self.cf_pop = cf_pop
+        self.tunnel_protocol = tunnel_protocol
+        self.edge_locations = edge_locations
+        self.used_proxy = used_proxy
+        self.proxy_url = proxy_url
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case ok, checked_at
+        case local_url, local_ok, local_status, local_ms, local_error
+        case public_url, public_ok, public_status
+        case public_cold_ms, public_warm_ms, public_min_ms, public_max_ms, public_samples_ms, public_error
+        case cf_ray, cf_pop, tunnel_protocol, edge_locations, used_proxy, proxy_url
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? false
+        self.checked_at = try c.decodeIfPresent(String.self, forKey: .checked_at) ?? ""
+        self.local_url = try c.decodeIfPresent(String.self, forKey: .local_url)
+        self.local_ok = try c.decodeIfPresent(Bool.self, forKey: .local_ok) ?? false
+        self.local_status = try c.decodeIfPresent(Int.self, forKey: .local_status)
+        self.local_ms = try c.decodeIfPresent(Int.self, forKey: .local_ms)
+        self.local_error = try c.decodeIfPresent(String.self, forKey: .local_error)
+        self.public_url = try c.decodeIfPresent(String.self, forKey: .public_url)
+        self.public_ok = try c.decodeIfPresent(Bool.self, forKey: .public_ok) ?? false
+        self.public_status = try c.decodeIfPresent(Int.self, forKey: .public_status)
+        self.public_cold_ms = try c.decodeIfPresent(Int.self, forKey: .public_cold_ms)
+        self.public_warm_ms = try c.decodeIfPresent(Int.self, forKey: .public_warm_ms)
+        self.public_min_ms = try c.decodeIfPresent(Int.self, forKey: .public_min_ms)
+        self.public_max_ms = try c.decodeIfPresent(Int.self, forKey: .public_max_ms)
+        self.public_samples_ms = try c.decodeIfPresent([Int].self, forKey: .public_samples_ms)
+        self.public_error = try c.decodeIfPresent(String.self, forKey: .public_error)
+        self.cf_ray = try c.decodeIfPresent(String.self, forKey: .cf_ray)
+        self.cf_pop = try c.decodeIfPresent(String.self, forKey: .cf_pop)
+        self.tunnel_protocol = try c.decodeIfPresent(String.self, forKey: .tunnel_protocol)
+        self.edge_locations = try c.decodeIfPresent([String].self, forKey: .edge_locations)
+        self.used_proxy = try c.decodeIfPresent(Bool.self, forKey: .used_proxy) ?? false
+        self.proxy_url = try c.decodeIfPresent(String.self, forKey: .proxy_url)
+    }
+}
+
 /// Request payload for `hub.reconnect`.
 public struct HubReconnectParams: Codable, Equatable, Sendable {
     public var targets: [String]?

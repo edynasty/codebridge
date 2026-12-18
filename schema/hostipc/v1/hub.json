@@ -223,6 +223,44 @@
         "source": { "type": "string", "enum": ["override", "none"] }
       }
     },
+    "cloudflareProbeParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "public_url": { "type": "string", "maxLength": 512 },
+        "proxy_url": { "type": "string", "maxLength": 512 },
+        "samples": { "type": "integer", "minimum": 1, "maximum": 5 }
+      }
+    },
+    "cloudflareProbeResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "checked_at", "local_ok", "public_ok", "used_proxy"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "checked_at": { "type": "string" },
+        "local_url": { "type": "string" },
+        "local_ok": { "type": "boolean" },
+        "local_status": { "type": "integer" },
+        "local_ms": { "type": "integer", "minimum": 0 },
+        "local_error": { "type": "string" },
+        "public_url": { "type": "string" },
+        "public_ok": { "type": "boolean" },
+        "public_status": { "type": "integer" },
+        "public_cold_ms": { "type": "integer", "minimum": 0 },
+        "public_warm_ms": { "type": "integer", "minimum": 0 },
+        "public_min_ms": { "type": "integer", "minimum": 0 },
+        "public_max_ms": { "type": "integer", "minimum": 0 },
+        "public_samples_ms": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
+        "public_error": { "type": "string" },
+        "cf_ray": { "type": "string" },
+        "cf_pop": { "type": "string" },
+        "tunnel_protocol": { "type": "string" },
+        "edge_locations": { "type": "array", "items": { "type": "string" } },
+        "used_proxy": { "type": "boolean" },
+        "proxy_url": { "type": "string" }
+      }
+    },
     "reconnectParams": {
       "type": "object",
       "additionalProperties": false,

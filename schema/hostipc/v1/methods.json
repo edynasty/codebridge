@@ -345,6 +345,18 @@
       "note": "Persists cloudflare-tunnel.json (non-secret references only) and starts, restarts, or stops the supervised cloudflared child targeting the local Embedded HTTP MCP server loopback listener. Named-tunnel tokens stay in a 0600 file and are injected only via child environment."
     },
     {
+      "name": "hub.cloudflare_probe",
+      "direction": "app_to_daemon",
+      "roles": [
+        "app"
+      ],
+      "request": "hub.json#/$defs/cloudflareProbeParams",
+      "result": "hub.json#/$defs/cloudflareProbeResult",
+      "phase0": "unsupported",
+      "phase1": "implemented",
+      "note": "Measures local origin and public Cloudflare Tunnel end-to-end latency (/healthz cold handshake + warm keep-alive samples, status code, Cloudflare edge POP from Cf-Ray, and whether the probe used an upstream proxy). App-only, CapHub required, live signature re-verified."
+    },
+    {
       "name": "hub.oauth_client_create",
       "direction": "app_to_daemon",
       "roles": [

@@ -1075,3 +1075,24 @@
 "records.runs.delete_btn" = "删除";
 "records.runs.delete_btn_help" = "删除这条历史任务";
 "records.runs.delete_menu" = "删除历史任务…";
+
+/* Cloudflare Tunnel 延迟测试 */
+"desktop.cf.latency.button" = "测试延迟";
+"desktop.cf.latency.testing" = "测速中…";
+"desktop.cf.latency.help" = "测试本机服务与公网 Cloudflare HTTPS /healthz 往返延迟（首次握手 + 复用连接采样）";
+"desktop.cf.latency.result_title" = "延迟测试结果";
+"desktop.cf.latency.failed" = "延迟测试失败。";
+"desktop.cf.latency.warm" = "复用延迟";
+"desktop.cf.latency.cold" = "首次握手";
+"desktop.cf.latency.local" = "本机响应";
+"desktop.cf.latency.pop" = "边缘节点";
+"desktop.cf.latency.route" = "通道";
+"desktop.cf.latency.route_direct" = "直连";
+"desktop.cf.latency.route_proxy" = "代理";
+"desktop.cf.latency.samples" = "采样：%@";
+"desktop.cf.latency.quality.fast" = "%d ms · 流畅";
+"desktop.cf.latency.quality.moderate" = "%d ms · 一般";
+"desktop.cf.latency.quality.slow" = "%d ms · 较慢";
+"desktop.cf.latency.quality.unreachable" = "不可达";
+"desktop.cf.latency.local_ok_detail" = "本机 /healthz 正常响应（%d ms，HTTP %d）。";
+"desktop.cf.latency.local_err_detail" = "本机 /healthz 检测失败：%@";
