@@ -1539,5 +1539,22 @@ final class DesktopWorkspaceTests: XCTestCase {
         XCTAssertEqual(afterRestart.count, 3)
         let museStandby = try XCTUnwrap(afterRestart.first(where: { $0.oauthClient?.client_id == "cb-muse-oauth" }))
         XCTAssertEqual(museStandby.state, .authorized)
+
+        // Connected apps mirror automatically into Session Logs filter seeds, and one-click Logs jump filters Activity.
+        let seedKeys = Set(vm.recordsViewModel.connectedAppSeeds.map(\.appearance.key))
+        XCTAssertEqual(seedKeys, Set(["muse", "gemini_web", "chatgpt"]))
+        XCTAssertEqual(
+            vm.recordsViewModel.connectedAppSeeds.first(where: { $0.appearance.key == "chatgpt" })?.isLive,
+            true
+        )
+        XCTAssertEqual(
+            vm.recordsViewModel.connectedAppSeeds.first(where: { $0.appearance.key == "muse" })?.isLive,
+            false
+        )
+
+        vm.openActivityFilteredByApp("muse")
+        XCTAssertEqual(vm.selectedSection, .activity)
+        XCTAssertEqual(vm.recordsViewModel.sidebarSelection, .allCalls)
+        XCTAssertEqual(vm.recordsViewModel.selectedAppFilterKey, "muse")
     }
 }

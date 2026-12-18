@@ -354,6 +354,9 @@
 "records.filter.all" = "全部";
 "records.showing_count" = "当前显示 %d 条";
 "records.empty.filtered" = "没有符合筛选条件的调用记录";
+"records.empty.for_app" = "暂无 %@ 的工具调用记录";
+"records.empty.for_app_hint" = "后续来自 %@ 的新工具调用会自动归类到这里；升级前的历史调用仍保留在「HTTP MCP」中。";
+"records.empty.view_legacy_http" = "查看历史 HTTP MCP";
 "records.empty.calls" = "暂无 LLM 工具调用记录";
 "records.empty.calls.hint" = "来自 ChatGPT 或本地客户端的 MCP 工具调用将在此展示请求参数、返回摘要与耗时。";
 "records.load_more" = "加载更多";
@@ -735,6 +738,7 @@
 "desktop.hub.embedded.state_standby" = "已连接 · 待机";
 "desktop.hub.embedded.state_registered" = "已注册 · 待授权";
 "desktop.hub.embedded.open_tunnel_btn" = "查看隧道";
+"desktop.hub.embedded.view_logs_btn" = "日志";
 "desktop.hub.embedded.connected_empty_hint" = "通过 /mcp、/sse 或 OAuth 2.1 接入的应用（Muse、Gemini、ChatGPT、Claude、Cursor 等）会自动显示在这里。";
 "desktop.hub.embedded.view_connected_apps" = "查看已连接应用";
 "desktop.hub.embedded.enable_http_btn" = "前往开启 HTTP MCP";

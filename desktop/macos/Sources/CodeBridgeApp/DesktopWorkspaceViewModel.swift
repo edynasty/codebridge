@@ -166,7 +166,13 @@ final class DesktopWorkspaceViewModel: ObservableObject {
 
     // MARK: - Overview & Service State
 
-    @Published var overview = DaemonOverviewSnapshot()
+    @Published var overview = DaemonOverviewSnapshot() {
+        didSet {
+            if overview.tunnelState != oldValue.tunnelState {
+                syncConnectedAppsToRecords()
+            }
+        }
+    }
     @Published var overviewLoading = false
     @Published var networkOffline = false
     @Published var reconnectingTargets: Set<String> = []
@@ -204,7 +210,9 @@ final class DesktopWorkspaceViewModel: ObservableObject {
 
     // MARK: - Connections & Tunnel State
 
-    @Published var tunnelStatus: TunnelStatusResult?
+    @Published var tunnelStatus: TunnelStatusResult? {
+        didSet { syncConnectedAppsToRecords() }
+    }
     @Published var tunnelError: String?
     @Published var tunnelLoading = false
     @Published var tunnelApplying = false
@@ -217,7 +225,9 @@ final class DesktopWorkspaceViewModel: ObservableObject {
 
     // MARK: - Embedded HTTP MCP Hub State
 
-    @Published var embeddedHubStatus: EmbeddedHubStatusResult?
+    @Published var embeddedHubStatus: EmbeddedHubStatusResult? {
+        didSet { syncConnectedAppsToRecords() }
+    }
     @Published var embeddedHubError: String?
     @Published var embeddedHubLoading = false
     @Published var embeddedHubApplying = false
@@ -515,9 +525,38 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                 self?.objectWillChange.send()
             }
             .store(in: &cancellables)
+        syncConnectedAppsToRecords()
     }
 
-    // MARK: - Derived Onboarding & Status Properties
+    /// Mirrors connected & paired apps (Muse, Gemini Web, ChatGPT, etc.) into
+    /// Session Logs so they always appear in the one-click App Icon filter bar.
+    func syncConnectedAppsToRecords() {
+        var seedsByKey: [String: ConnectedAppFilterSeed] = [:]
+        var orderedKeys: [String] = []
+        for app in unifiedConnectedApps {
+            let key = app.appearance.key
+            let isLive = app.state == .live
+            if let existing = seedsByKey[key] {
+                if isLive && !existing.isLive {
+                    seedsByKey[key] = ConnectedAppFilterSeed(appearance: existing.appearance, isLive: true)
+                }
+            } else {
+                orderedKeys.append(key)
+                seedsByKey[key] = ConnectedAppFilterSeed(appearance: app.appearance, isLive: isLive)
+            }
+        }
+        let next = orderedKeys.compactMap { seedsByKey[$0] }
+        if recordsViewModel.connectedAppSeeds != next {
+            recordsViewModel.connectedAppSeeds = next
+        }
+    }
+
+    func openActivityFilteredByApp(_ appKey: String) {
+        syncConnectedAppsToRecords()
+        selectedSection = .activity
+        recordsViewModel.applyConnectedAppFilter(appKey)
+        refresh(section: .activity)
+    }
 
     static let sharedAllRemotePrincipalID = "remote:all"
 
@@ -1034,6 +1073,9 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             if recordsViewModel.sidebarSelection == .dotMessages {
                 recordsViewModel.sidebarSelection = .allCalls
             }
+            refreshEmbeddedHub(silent: true)
+            refreshTunnel(silent: true)
+            syncConnectedAppsToRecords()
             recordsViewModel.refreshActiveTab()
         case .messages:
             syncHookBaseURLToMessages()

@@ -354,6 +354,9 @@
 "records.filter.all" = "All";
 "records.showing_count" = "Showing %d";
 "records.empty.filtered" = "No tool calls match the current filters";
+"records.empty.for_app" = "No tool calls recorded for %@ yet";
+"records.empty.for_app_hint" = "New tool calls from %@ will appear here automatically. Earlier calls recorded before the upgrade remain under HTTP MCP.";
+"records.empty.view_legacy_http" = "View Historical HTTP MCP";
 "records.empty.calls" = "No LLM tool calls recorded yet";
 "records.empty.calls.hint" = "MCP tool calls from ChatGPT or local clients will appear here with parameters, output, and latency.";
 "records.load_more" = "Load More";
@@ -735,6 +738,7 @@
 "desktop.hub.embedded.state_standby" = "Connected · Standby";
 "desktop.hub.embedded.state_registered" = "Registered · Pending Auth";
 "desktop.hub.embedded.open_tunnel_btn" = "Manage";
+"desktop.hub.embedded.view_logs_btn" = "Logs";
 "desktop.hub.embedded.connected_empty_hint" = "Apps that connect over /mcp, /sse, or OAuth 2.1 (Muse, Gemini, ChatGPT, Claude, Cursor, etc.) will appear here automatically.";
 "desktop.hub.embedded.view_connected_apps" = "Open Connected Apps";
 "desktop.hub.embedded.enable_http_btn" = "Configure HTTP MCP";

@@ -25,11 +25,18 @@ struct CallerDisplayInfo: Equatable {
     let tintColor: Color
 }
 
+struct ConnectedAppFilterSeed: Equatable {
+    let appearance: CallerDisplayInfo
+    let isLive: Bool
+}
+
 struct AppFilterOption: Identifiable, Equatable {
     var id: String { info.key }
     let info: CallerDisplayInfo
     let count: Int
     let matchingRawClients: [String]
+    let isConnectedApp: Bool
+    let isLiveApp: Bool
 }
 
 struct AgentSessionGroup: Identifiable, Equatable {
@@ -249,6 +256,7 @@ final class RecordsViewModel: ObservableObject {
             }
         }
     }
+    @Published var connectedAppSeeds: [ConnectedAppFilterSeed] = []
     @Published var autoRefreshEnabled: Bool = false
 
     @Published private(set) var calls: [RuntimeToolCallSummary] = []
@@ -369,20 +377,53 @@ final class RecordsViewModel: ObservableObject {
             || !selectedAppFilterKey.isEmpty
     }
 
-    /// Distinct MCP apps observed across loaded calls and server-wide `distinct_clients`,
-    /// ready to render as one-click icon filter pills in Session Logs.
+    var hasNonAppCallFilters: Bool {
+        !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !selectedToolFilter.isEmpty
+            || !selectedStatusFilter.isEmpty
+            || !selectedCallerFilter.isEmpty
+            || !selectedPrincipalFilter.isEmpty
+            || (!selectedClientFilter.isEmpty && selectedClientFilter != appFilterBackedByClientFilter)
+    }
+
+    private static func isInternalProbeClientName(_ raw: String) -> Bool {
+        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lower.hasPrefix("codebridged-probe") || lower.hasPrefix("codebridge-probe")
+    }
+
+    /// Distinct MCP apps observed across currently connected/paired apps, loaded calls,
+    /// and server-wide `distinct_clients`, ready to render as one-click icon filter pills.
+    /// Connected apps appear first so Muse, Gemini Web, ChatGPT, etc. are always filterable.
     var availableAppFilters: [AppFilterOption] {
         var infoByKey: [String: CallerDisplayInfo] = [:]
         var countByKey: [String: Int] = [:]
         var rawClientsByKey: [String: Set<String>] = [:]
+        var connectedKeys = Set<String>()
+        var liveKeys = Set<String>()
+
+        for seed in connectedAppSeeds {
+            let key = seed.appearance.key
+            infoByKey[key] = seed.appearance
+            connectedKeys.insert(key)
+            if seed.isLive {
+                liveKeys.insert(key)
+            }
+        }
 
         for call in calls {
+            if let raw = call.client_name?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !raw.isEmpty,
+               Self.isInternalProbeClientName(raw) {
+                continue
+            }
             let info = Self.resolveCallerDisplay(
                 callerClass: call.caller_class,
                 clientName: call.client_name,
                 principalID: call.principal_id
             )
-            infoByKey[info.key] = info
+            if infoByKey[info.key] == nil {
+                infoByKey[info.key] = info
+            }
             countByKey[info.key, default: 0] += 1
             if let raw = call.client_name?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
                 rawClientsByKey[info.key, default: []].insert(raw)
@@ -393,7 +434,11 @@ final class RecordsViewModel: ObservableObject {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { continue }
             let lower = trimmed.lowercased()
-            if lower.hasPrefix("codebridge-embedded-hub") || lower.hasPrefix("codebridged-hub-link") {
+            // Skip internal proxies and self-test probes from the primary app icon bar
+            // (they remain accessible via the full Filter → MCP Client menu if needed).
+            if lower.hasPrefix("codebridge-embedded-hub")
+                || lower.hasPrefix("codebridged-hub-link")
+                || Self.isInternalProbeClientName(trimmed) {
                 continue
             }
             let info = Self.resolveCallerDisplay(
@@ -411,12 +456,29 @@ final class RecordsViewModel: ObservableObject {
             AppFilterOption(
                 info: info,
                 count: countByKey[info.key] ?? 0,
-                matchingRawClients: Array(rawClientsByKey[info.key] ?? []).sorted()
+                matchingRawClients: Array(rawClientsByKey[info.key] ?? []).sorted(),
+                isConnectedApp: connectedKeys.contains(info.key),
+                isLiveApp: liveKeys.contains(info.key)
             )
         }.sorted { lhs, rhs in
+            if lhs.isConnectedApp != rhs.isConnectedApp {
+                return lhs.isConnectedApp && !rhs.isConnectedApp
+            }
             if lhs.count != rhs.count { return lhs.count > rhs.count }
+            if lhs.isLiveApp != rhs.isLiveApp {
+                return lhs.isLiveApp && !rhs.isLiveApp
+            }
             return lhs.info.label.localizedCaseInsensitiveCompare(rhs.info.label) == .orderedAscending
         }
+    }
+
+    var activeAppFilterOption: AppFilterOption? {
+        guard !selectedAppFilterKey.isEmpty else { return nil }
+        return availableAppFilters.first(where: { $0.info.key == selectedAppFilterKey })
+    }
+
+    var hasHistoricalHTTPMCPCalls: Bool {
+        availableAppFilters.contains(where: { $0.info.key == "http_mcp" && $0.count > 0 })
     }
 
     var activeAppFilterInfo: CallerDisplayInfo? {
@@ -473,6 +535,19 @@ final class RecordsViewModel: ObservableObject {
                 selectedClientFilter = ""
                 refreshToolCalls(preserveSelection: false)
             }
+        }
+    }
+
+    /// Selects a specific connected app without toggling it off if already selected,
+    /// and clears any conflicting manual dropdown client filter.
+    func applyConnectedAppFilter(_ key: String) {
+        sidebarSelection = .allCalls
+        activeTab = .toolCalls
+        if !selectedClientFilter.isEmpty && selectedClientFilter != appFilterBackedByClientFilter {
+            selectedClientFilter = ""
+        }
+        if selectedAppFilterKey != key {
+            selectAppFilter(key)
         }
     }
 

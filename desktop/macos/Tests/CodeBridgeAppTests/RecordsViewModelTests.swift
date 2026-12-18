@@ -1009,4 +1009,110 @@ final class RecordsViewModelTests: XCTestCase {
         XCTAssertEqual(capture.filters.last?.clientName, "Claude Desktop")
         XCTAssertEqual(vm.visibleTurns.flatMap(\.calls).map(\.call_id), ["call-claude-old"])
     }
+
+    func testConnectedAppSeedsPinConnectedAppsFirstAndExcludeInternalProbes() {
+        let chatgptCall = RuntimeToolCallSummary(
+            id: 20,
+            call_id: "call-chatgpt-1",
+            at: "2026-12-18T13:20:00Z",
+            caller_class: "remote_ai",
+            principal_id: "tunnel:openai",
+            client_name: "openai-mcp 1.0.0",
+            tool_name: "read_batch",
+            status: "ok",
+            duration_ms: 12
+        )
+        let legacyHTTPCall = RuntimeToolCallSummary(
+            id: 21,
+            call_id: "call-http-legacy-1",
+            at: "2026-12-18T12:50:00Z",
+            caller_class: "remote_ai",
+            principal_id: "hub:embedded:emb_1",
+            client_name: "codebridge-embedded-hub 0.2.0-71f4dfb",
+            tool_name: "batch_search",
+            status: "ok",
+            duration_ms: 18
+        )
+
+        final class FetchCount: @unchecked Sendable { var count = 0 }
+        let fetchCount = FetchCount()
+        let initialExp = expectation(description: "initial calls loaded")
+
+        let vm = RecordsViewModel(
+            fetchToolCalls: { _, _ in
+                fetchCount.count += 1
+                if fetchCount.count == 1 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { initialExp.fulfill() }
+                }
+                return RuntimeToolCallsPage(
+                    server_time: "2026-12-18T13:21:00Z",
+                    calls: [chatgptCall, legacyHTTPCall],
+                    stats: RuntimeToolCallStats(
+                        total_count: 2,
+                        ok_count: 2,
+                        distinct_tools: ["batch_search", "read_batch"],
+                        distinct_clients: [
+                            "openai-mcp 1.0.0",
+                            "codebridge-embedded-hub 0.2.0-71f4dfb",
+                            "codebridged-probe 0.1.0-phase0",
+                            "openai-mcp (Codex) 1.0.0",
+                        ]
+                    )
+                )
+            },
+            fetchToolCallDetail: { _ in
+                RuntimeToolCallDetailResponse(
+                    server_time: "2026-12-18T13:21:00Z",
+                    call: Self.makeDetail(from: chatgptCall)
+                )
+            },
+            worker: DispatchQueue(label: "test.records.vm.connectedseeds")
+        )
+
+        vm.connectedAppSeeds = [
+            ConnectedAppFilterSeed(
+                appearance: RecordsViewModel.resolveCallerDisplay(callerClass: "remote_ai", clientName: "ChatGPT", principalID: "tunnel:openai"),
+                isLive: true
+            ),
+            ConnectedAppFilterSeed(
+                appearance: RecordsViewModel.resolveCallerDisplay(callerClass: "remote_ai", clientName: "Muse", principalID: ""),
+                isLive: false
+            ),
+            ConnectedAppFilterSeed(
+                appearance: RecordsViewModel.resolveCallerDisplay(callerClass: "remote_ai", clientName: "Gemini Web", principalID: ""),
+                isLive: false
+            ),
+        ]
+
+        vm.refreshToolCalls(preserveSelection: false)
+        wait(for: [initialExp], timeout: 3.0)
+
+        let filters = vm.availableAppFilters
+        let keys = filters.map(\.info.key)
+        // Connected apps (ChatGPT, Gemini Web, Muse) are pinned first; internal probe is excluded.
+        XCTAssertEqual(keys.prefix(3), ["chatgpt", "gemini_web", "muse"])
+        XCTAssertTrue(filters.prefix(3).allSatisfy(\.isConnectedApp))
+        XCTAssertTrue(filters[0].isLiveApp)
+        XCTAssertFalse(filters[1].isLiveApp)
+        XCTAssertTrue(keys.contains("http_mcp"))
+        XCTAssertTrue(keys.contains("codex"))
+        XCTAssertFalse(keys.contains(where: { $0.contains("probe") }))
+        XCTAssertTrue(vm.hasHistoricalHTTPMCPCalls)
+
+        // Filtering by a connected app with 0 recorded calls shows clean app empty state without extra fetch.
+        vm.selectAppFilter("muse")
+        XCTAssertEqual(vm.activeAppFilterOption?.info.key, "muse")
+        XCTAssertEqual(vm.activeAppFilterOption?.isConnectedApp, true)
+        XCTAssertFalse(vm.hasNonAppCallFilters)
+        XCTAssertTrue(vm.visibleTurns.isEmpty)
+        XCTAssertEqual(fetchCount.count, 1)
+
+        // Direct jump helper clears stale manual client filter and stays selected across repeat calls.
+        vm.selectedClientFilter = "openai-mcp (Codex) 1.0.0"
+        vm.applyConnectedAppFilter("gemini_web")
+        XCTAssertEqual(vm.selectedAppFilterKey, "gemini_web")
+        XCTAssertEqual(vm.selectedClientFilter, "")
+        vm.applyConnectedAppFilter("gemini_web")
+        XCTAssertEqual(vm.selectedAppFilterKey, "gemini_web")
+    }
 }

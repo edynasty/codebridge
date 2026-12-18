@@ -2955,6 +2955,9 @@ struct DesktopConnectionsPane: View {
                             UnifiedConnectedAppRow(
                                 app: app,
                                 revokeDisabled: viewModel.oauthBusy,
+                                onViewLogs: {
+                                    viewModel.openActivityFilteredByApp(app.appearance.key)
+                                },
                                 onRevokeOAuth: { clientID in
                                     viewModel.deleteOAuthClient(clientID)
                                 },
@@ -3007,6 +3010,7 @@ struct DesktopConnectionsPane: View {
 private struct UnifiedConnectedAppRow: View {
     let app: UnifiedConnectedApp
     let revokeDisabled: Bool
+    let onViewLogs: () -> Void
     let onRevokeOAuth: (String) -> Void
     let onOpenTunnel: () -> Void
 
@@ -3120,24 +3124,38 @@ private struct UnifiedConnectedAppRow: View {
 
             Spacer(minLength: 6)
 
-            if let oauth = app.oauthClient {
-                Button(L10n.text("desktop.oauth.revoke", fallback: "Revoke"), role: .destructive) {
-                    onRevokeOAuth(oauth.client_id)
+            HStack(spacing: 6) {
+                Button {
+                    onViewLogs()
+                } label: {
+                    Label(
+                        L10n.text("desktop.hub.embedded.view_logs_btn", fallback: "Logs"),
+                        systemImage: "text.alignleft"
+                    )
+                    .font(.system(size: 11))
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .disabled(revokeDisabled)
-            } else if app.isOpenAITunnel {
-                Button(L10n.text("desktop.hub.embedded.open_tunnel_btn", fallback: "Manage")) {
-                    onOpenTunnel()
+
+                if let oauth = app.oauthClient {
+                    Button(L10n.text("desktop.oauth.revoke", fallback: "Revoke"), role: .destructive) {
+                        onRevokeOAuth(oauth.client_id)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(revokeDisabled)
+                } else if app.isOpenAITunnel {
+                    Button(L10n.text("desktop.hub.embedded.open_tunnel_btn", fallback: "Manage")) {
+                        onOpenTunnel()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                } else if let live = app.liveClient {
+                    Text(live.session_id)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                        .textSelection(.enabled)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            } else if let live = app.liveClient {
-                Text(live.session_id)
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(.tertiary)
-                    .textSelection(.enabled)
             }
         }
         .padding(.horizontal, 11)

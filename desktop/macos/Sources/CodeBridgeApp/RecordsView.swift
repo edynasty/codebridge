@@ -359,6 +359,8 @@ private struct AppIconFilterPill: View {
     let tintColor: Color
     let count: Int
     let selected: Bool
+    var isConnectedApp: Bool = false
+    var isLiveApp: Bool = false
     let helpText: String
     let action: () -> Void
     @State private var isHovered = false
@@ -366,6 +368,11 @@ private struct AppIconFilterPill: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
+                if isConnectedApp {
+                    Circle()
+                        .fill(isLiveApp ? Color(red: 0.16, green: 0.72, blue: 0.44) : tintColor.opacity(0.65))
+                        .frame(width: 5.5, height: 5.5)
+                }
                 Image(systemName: symbolName)
                     .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
                     .foregroundColor(selected ? tintColor : tintColor.opacity(0.85))
@@ -1374,6 +1381,8 @@ private struct AgentTranscriptPane: View {
                                 tintColor: option.info.tintColor,
                                 count: option.count,
                                 selected: viewModel.selectedAppFilterKey == option.info.key,
+                                isConnectedApp: option.isConnectedApp,
+                                isLiveApp: option.isLiveApp,
                                 helpText: L10n.format("records.filter.by_app_help", fallback: "Filter logs by %@", option.info.label)
                             ) {
                                 withAnimation(.easeOut(duration: 0.14)) {
@@ -1547,27 +1556,73 @@ private struct AgentTranscriptPane: View {
             } else if turns.isEmpty && !viewModel.callsLoading {
                 VStack(spacing: 10) {
                     Spacer()
-                    Image(systemName: viewModel.hasActiveCallFilters ? "line.3.horizontal.decrease.circle" : "text.bubble")
-                        .font(.system(size: 30, weight: .light))
-                        .foregroundColor(.secondary.opacity(0.65))
-                    Text(
-                        viewModel.hasActiveCallFilters
-                            ? L10n.text("records.empty.filtered", fallback: "No tool calls match the current filters")
-                            : L10n.text("records.empty.calls", fallback: "No LLM tool calls recorded yet")
-                    )
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(.primary.opacity(0.8))
-                    if viewModel.hasActiveCallFilters {
-                        Button(L10n.text("records.filter.reset", fallback: "Reset Filters")) {
-                            viewModel.resetCallFilters()
-                        }
-                        .controlSize(.small)
-                    } else {
-                        Text(L10n.text("records.empty.calls.hint", fallback: "MCP tool calls from ChatGPT or local clients will appear here with parameters, output, and latency."))
+                    if let activeOpt = viewModel.activeAppFilterOption, !viewModel.hasNonAppCallFilters {
+                        Image(systemName: activeOpt.info.symbolName)
+                            .font(.system(size: 30, weight: .light))
+                            .foregroundColor(activeOpt.info.tintColor.opacity(0.85))
+                        Text(
+                            L10n.format(
+                                "records.empty.for_app",
+                                fallback: "No tool calls recorded for %@ yet",
+                                activeOpt.info.label
+                            )
+                        )
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(.primary.opacity(0.85))
+                        if activeOpt.isConnectedApp {
+                            Text(
+                                L10n.format(
+                                    "records.empty.for_app_hint",
+                                    fallback: "New tool calls from %@ will appear here automatically. Earlier calls recorded before the upgrade remain under HTTP MCP.",
+                                    activeOpt.info.label
+                                )
+                            )
                             .font(.system(size: 11.5))
                             .foregroundColor(.secondary)
                             .multilineTextAlignment(.center)
-                            .frame(maxWidth: 340)
+                            .frame(maxWidth: 380)
+                        }
+                        HStack(spacing: 8) {
+                            if viewModel.hasHistoricalHTTPMCPCalls && activeOpt.info.key != "http_mcp" {
+                                Button(L10n.text("records.empty.view_legacy_http", fallback: "View Historical HTTP MCP")) {
+                                    withAnimation(.easeOut(duration: 0.14)) {
+                                        viewModel.selectAppFilter("http_mcp")
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                            Button(L10n.text("records.filter.show_all", fallback: "Show All")) {
+                                withAnimation(.easeOut(duration: 0.14)) {
+                                    viewModel.selectAppFilter("")
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    } else {
+                        Image(systemName: viewModel.hasActiveCallFilters ? "line.3.horizontal.decrease.circle" : "text.bubble")
+                            .font(.system(size: 30, weight: .light))
+                            .foregroundColor(.secondary.opacity(0.65))
+                        Text(
+                            viewModel.hasActiveCallFilters
+                                ? L10n.text("records.empty.filtered", fallback: "No tool calls match the current filters")
+                                : L10n.text("records.empty.calls", fallback: "No LLM tool calls recorded yet")
+                        )
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(.primary.opacity(0.8))
+                        if viewModel.hasActiveCallFilters {
+                            Button(L10n.text("records.filter.reset", fallback: "Reset Filters")) {
+                                viewModel.resetCallFilters()
+                            }
+                            .controlSize(.small)
+                        } else {
+                            Text(L10n.text("records.empty.calls.hint", fallback: "MCP tool calls from ChatGPT or local clients will appear here with parameters, output, and latency."))
+                                .font(.system(size: 11.5))
+                                .foregroundColor(.secondary)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: 340)
+                        }
                     }
                     Spacer()
                 }
