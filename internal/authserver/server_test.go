@@ -232,6 +232,9 @@ func TestDynamicIssuerAndStaticConfidentialClients(t *testing.T) {
 	if strings.Contains(string(rawStore), clientSecret) {
 		t.Fatal("plaintext client_secret leaked into store file!")
 	}
+	if initial := s.ListClients(); len(initial) != 1 || initial[0].Authorized {
+		t.Fatalf("client should not be marked authorized before token exchange: %+v", initial)
+	}
 
 	// Authorize without PKCE (confidential connector flow) and verify code issuance.
 	authForm := url.Values{
@@ -309,8 +312,8 @@ func TestDynamicIssuerAndStaticConfidentialClients(t *testing.T) {
 		t.Fatalf("reload New: %v", err)
 	}
 	clients := sReloaded.ListClients()
-	if len(clients) != 1 || clients[0].ClientID != clientRec.ClientID || clients[0].Kind != "static" || !clients[0].HasSecret {
-		t.Fatalf("unexpected reloaded clients: %+v", clients)
+	if len(clients) != 1 || clients[0].ClientID != clientRec.ClientID || clients[0].Kind != "static" || !clients[0].HasSecret || !clients[0].Authorized {
+		t.Fatalf("unexpected reloaded clients (want authorized=true): %+v", clients)
 	}
 	if !sReloaded.DeleteClient(clientRec.ClientID) {
 		t.Fatal("DeleteClient returned false")

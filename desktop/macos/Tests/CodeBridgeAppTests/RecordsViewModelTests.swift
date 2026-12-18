@@ -897,4 +897,116 @@ final class RecordsViewModelTests: XCTestCase {
         XCTAssertTrue(vm.sessions.isEmpty)
         XCTAssertEqual(recorder.calls.last?.1, true)
     }
+
+    func testAppIconFilterFiltersSessionsTranscriptAndBackfillsOlderPageApps() {
+        let museCall = RuntimeToolCallSummary(
+            id: 10,
+            call_id: "call-muse-1",
+            at: "2026-12-18T12:00:00Z",
+            caller_class: "remote_ai",
+            principal_id: "hub:embedded:emb_1",
+            client_name: "Muse 1.0",
+            tool_name: "read",
+            status: "ok",
+            duration_ms: 15
+        )
+        let geminiCall = RuntimeToolCallSummary(
+            id: 11,
+            call_id: "call-gemini-1",
+            at: "2026-12-18T12:00:10Z",
+            caller_class: "remote_ai",
+            principal_id: "hub:embedded:emb_1",
+            client_name: "Gemini Web",
+            tool_name: "ls",
+            status: "ok",
+            duration_ms: 25
+        )
+        let olderClaudeCall = RuntimeToolCallSummary(
+            id: 2,
+            call_id: "call-claude-old",
+            at: "2026-12-18T08:00:00Z",
+            caller_class: "remote_ai",
+            principal_id: "hub:embedded:emb_1",
+            client_name: "Claude Desktop",
+            tool_name: "bash",
+            status: "ok",
+            duration_ms: 40
+        )
+
+        final class FetchCapture: @unchecked Sendable {
+            var filters: [RuntimeToolCallsFilter] = []
+        }
+        let capture = FetchCapture()
+        let initialExp = expectation(description: "initial page loaded")
+        var didInitial = false
+        var backfillExp: XCTestExpectation?
+
+        let vm = RecordsViewModel(
+            fetchToolCalls: { filter, _ in
+                capture.filters.append(filter)
+                let rows: [RuntimeToolCallSummary]
+                if filter.clientName == "Claude Desktop" {
+                    rows = [olderClaudeCall]
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { backfillExp?.fulfill() }
+                } else {
+                    rows = [geminiCall, museCall]
+                    if !didInitial {
+                        didInitial = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { initialExp.fulfill() }
+                    }
+                }
+                return RuntimeToolCallsPage(
+                    server_time: "2026-12-18T12:01:00Z",
+                    calls: rows,
+                    stats: RuntimeToolCallStats(
+                        total_count: 3,
+                        ok_count: 3,
+                        distinct_tools: ["bash", "ls", "read"],
+                        distinct_clients: ["Claude Desktop", "Gemini Web", "Muse 1.0"]
+                    )
+                )
+            },
+            fetchToolCallDetail: { _ in
+                RuntimeToolCallDetailResponse(
+                    server_time: "2026-12-18T12:01:00Z",
+                    call: Self.makeDetail(from: museCall)
+                )
+            },
+            worker: DispatchQueue(label: "test.records.vm.appfilter")
+        )
+
+        vm.refreshToolCalls(preserveSelection: false)
+        wait(for: [initialExp], timeout: 3.0)
+
+        // All 3 apps appear in availableAppFilters (Muse & Gemini from page 1 + Claude from distinct_clients).
+        XCTAssertEqual(Set(vm.availableAppFilters.map(\.info.key)), Set(["muse", "gemini_web", "claude"]))
+        XCTAssertEqual(vm.filteredSessions.count, 2)
+        XCTAssertEqual(vm.cachedVisibleStats.total, 2)
+
+        // Select Gemini session, then filter by Muse icon -> switches to .allCalls & shows only Muse.
+        let geminiSession = try! XCTUnwrap(vm.sessions.first(where: { $0.callerDisplay.key == "gemini_web" }))
+        vm.selectSidebar(.session(geminiSession.id))
+        vm.selectAppFilter("muse")
+        XCTAssertEqual(vm.selectedAppFilterKey, "muse")
+        XCTAssertEqual(vm.sidebarSelection, .allCalls)
+        XCTAssertEqual(vm.filteredSessions.count, 1)
+        XCTAssertEqual(vm.filteredSessions.first?.callerDisplay.key, "muse")
+        XCTAssertEqual(vm.filteredCallsCount, 1)
+        XCTAssertEqual(vm.visibleTurns.flatMap(\.calls).map(\.call_id), ["call-muse-1"])
+        XCTAssertEqual(vm.cachedVisibleStats.total, 1)
+        XCTAssertTrue(vm.hasActiveCallFilters)
+
+        // Clicking active Muse icon again clears the filter back to all.
+        vm.selectAppFilter("muse")
+        XCTAssertEqual(vm.selectedAppFilterKey, "")
+        XCTAssertEqual(vm.filteredSessions.count, 2)
+        XCTAssertEqual(vm.cachedVisibleStats.total, 2)
+
+        // Clicking an app with 0 calls on page 1 (Claude Desktop) fetches from backend automatically.
+        backfillExp = expectation(description: "claude backfill fetched")
+        vm.selectAppFilter("claude")
+        wait(for: [backfillExp!], timeout: 3.0)
+        XCTAssertEqual(capture.filters.last?.clientName, "Claude Desktop")
+        XCTAssertEqual(vm.visibleTurns.flatMap(\.calls).map(\.call_id), ["call-claude-old"])
+    }
 }

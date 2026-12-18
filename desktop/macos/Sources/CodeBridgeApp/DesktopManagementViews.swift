@@ -884,7 +884,8 @@ struct DesktopConnectionsPane: View {
 
     private var channelTabs: [CBTabItem<ConnectionsChannelTab>] {
         let embeddedRunning = viewModel.embeddedHubStatus?.running == true
-        let embeddedClients = viewModel.deduplicatedConnectedClients.count
+        let allApps = viewModel.unifiedConnectedApps
+        let liveApps = allApps.filter { $0.state == .live }.count
         let hubConnected = viewModel.hubLinkStatus?.connected == true
         let hubConfigured = viewModel.hubLinkStatus?.configured == true
         let tunnelRunning = (viewModel.tunnelStatus?.state ?? viewModel.overview.tunnelState) == "running"
@@ -900,8 +901,8 @@ struct DesktopConnectionsPane: View {
                 id: .connectedApps,
                 title: L10n.text("desktop.connections.tab.connected_apps", fallback: "Connected Apps"),
                 icon: "app.connected.to.app.below.fill",
-                statusColor: embeddedRunning && embeddedClients > 0 ? CBColor.positive : nil,
-                badgeCount: embeddedRunning ? embeddedClients : 0
+                statusColor: liveApps > 0 ? CBColor.positive : (!allApps.isEmpty ? CBColor.info : nil),
+                badgeCount: allApps.count
             ),
             CBTabItem(
                 id: .remoteHub,
@@ -1067,17 +1068,20 @@ struct DesktopConnectionsPane: View {
                     Divider().opacity(0.55)
 
                     HStack(spacing: 10) {
-                        let count = viewModel.deduplicatedConnectedClients.count
+                        let allApps = viewModel.unifiedConnectedApps
+                        let liveApps = allApps.filter { $0.state == .live }.count
                         Image(systemName: "app.connected.to.app.below.fill")
                             .font(.system(size: 12.5))
-                            .foregroundStyle(count > 0 ? CBColor.positive : .secondary)
+                            .foregroundStyle(liveApps > 0 ? CBColor.positive : (!allApps.isEmpty ? CBColor.info : .secondary))
                         Text(L10n.text("desktop.hub.embedded.connected_apps", fallback: "Connected Apps"))
                             .font(.system(size: 12.5, weight: .semibold))
                         CBStatusBadge(
-                            text: count > 0
-                                ? L10n.format("desktop.hub.embedded.connected_count", fallback: "%d connected", count)
-                                : L10n.text("desktop.hub.embedded.connected_none", fallback: "No active apps"),
-                            tint: count > 0 ? CBColor.positive : CBColor.neutral,
+                            text: liveApps > 0
+                                ? L10n.format("desktop.hub.embedded.connected_count", fallback: "%d live", liveApps)
+                                : (!allApps.isEmpty
+                                    ? L10n.format("desktop.hub.embedded.paired_count", fallback: "%d paired", allApps.count)
+                                    : L10n.text("desktop.hub.embedded.connected_none", fallback: "No connected apps")),
+                            tint: liveApps > 0 ? CBColor.positive : (!allApps.isEmpty ? CBColor.info : CBColor.neutral),
                             compact: true
                         )
                         Spacer()
@@ -2806,48 +2810,49 @@ struct DesktopConnectionsPane: View {
                         }
 
                         if !clients.isEmpty {
-                            VStack(spacing: 6) {
-                                ForEach(clients) { client in
-                                    HStack(spacing: 10) {
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            HStack(spacing: 6) {
-                                                Text(client.name)
-                                                    .font(.system(size: 12, weight: .semibold))
-                                                    .lineLimit(1)
-                                                CBStatusBadge(
-                                                    text: client.kind == "static"
-                                                        ? L10n.text("desktop.oauth.kind_static", fallback: "Static")
-                                                        : "DCR",
-                                                    tint: client.kind == "static" ? CBColor.info : CBColor.purple,
-                                                    showDot: false,
-                                                    compact: true
-                                                )
-                                                CBCopyableChip(value: client.client_id, maxWidth: 200)
-                                            }
-                                            if let firstURI = client.redirect_uris.first {
-                                                Text(firstURI)
-                                                    .font(.system(size: 10.5, design: .monospaced))
-                                                    .foregroundStyle(.secondary)
-                                                    .lineLimit(1)
-                                                    .truncationMode(.middle)
-                                            }
-                                        }
-                                        Spacer(minLength: 6)
-                                        Button(L10n.text("desktop.oauth.revoke", fallback: "Revoke"), role: .destructive) {
-                                            viewModel.deleteOAuthClient(client.client_id)
-                                        }
-                                        .buttonStyle(.bordered)
-                                        .controlSize(.small)
-                                        .disabled(viewModel.oauthBusy)
-                                    }
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 8)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .fill(CBColor.surfaceRecessed)
-                                    )
+                            let names = clients.prefix(4).map(\.name).joined(separator: ", ")
+                            let suffix = clients.count > 4 ? " +\(clients.count - 4)" : ""
+                            HStack(spacing: 10) {
+                                Image(systemName: "app.connected.to.app.below.fill")
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(CBColor.info)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(L10n.format(
+                                        "desktop.oauth.managed_in_connected_apps",
+                                        fallback: "%d OAuth app(s) registered (%@)",
+                                        clients.count,
+                                        names + suffix
+                                    ))
+                                    .font(.system(size: 12, weight: .medium))
+                                    .lineLimit(1)
+                                    Text(L10n.text(
+                                        "desktop.oauth.managed_in_connected_apps_hint",
+                                        fallback: "View live status, copy Client IDs, or revoke access in the Connected Apps tab."
+                                    ))
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
                                 }
+                                Spacer(minLength: 8)
+                                Button {
+                                    withAnimation(.easeOut(duration: 0.14)) {
+                                        viewModel.selectedConnectionsTab = .connectedApps
+                                    }
+                                } label: {
+                                    Label(
+                                        L10n.text("desktop.hub.embedded.view_connected_apps", fallback: "Open Connected Apps"),
+                                        systemImage: "arrow.right.circle"
+                                    )
+                                    .font(.system(size: 11.5))
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
                             }
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 9)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(CBColor.surfaceRecessed)
+                            )
                         }
                     }
                 }
@@ -2855,34 +2860,44 @@ struct DesktopConnectionsPane: View {
         }
     }
 
-    // MARK: Tab 2 — Connected Apps (Dedicated Deduplicated Live View)
+    // MARK: Tab 2 — Connected Apps (Unified Deduplicated Live + OAuth + Tunnel View)
 
     @ViewBuilder
     private var connectedAppsTabContent: some View {
         let running = viewModel.embeddedHubStatus?.running == true
-        let clients = viewModel.deduplicatedConnectedClients
+        let apps = viewModel.unifiedConnectedApps
+        let liveCount = apps.filter { $0.state == .live }.count
+
+        if let fb = viewModel.oauthFeedback {
+            InlineStatusBanner(text: fb, isError: viewModel.oauthFeedbackIsError) {
+                viewModel.oauthFeedback = nil
+            }
+        }
 
         CBCard(
             title: L10n.text("desktop.hub.embedded.connected_apps", fallback: "Connected Apps"),
             subtitle: L10n.text(
                 "desktop.hub.embedded.connected_subtitle",
-                fallback: "Live AI apps currently connected to this Mac over HTTP MCP or Legacy SSE. Repeated sessions from the same app are automatically merged."
+                fallback: "All AI apps connected or paired with this Mac (live HTTP/SSE sessions, authorized OAuth 2.1 apps like Muse & Gemini Web, and active OpenAI Tunnel). Duplicate sessions are merged automatically."
             ),
             icon: "app.connected.to.app.below.fill",
-            iconTint: running && !clients.isEmpty ? CBColor.positive : CBColor.info
+            iconTint: liveCount > 0 ? CBColor.positive : CBColor.info
         ) {
             HStack(spacing: 8) {
                 CBStatusBadge(
-                    text: !running
-                        ? L10n.text("desktop.hub.embedded.stopped", fallback: "Stopped")
-                        : (clients.isEmpty
-                            ? L10n.text("desktop.hub.embedded.connected_none", fallback: "No active apps")
-                            : L10n.format("desktop.hub.embedded.connected_count", fallback: "%d connected", clients.count)),
-                    tint: !running ? CBColor.neutral : (clients.isEmpty ? CBColor.neutral : CBColor.positive),
+                    text: liveCount > 0
+                        ? L10n.format("desktop.hub.embedded.connected_count", fallback: "%d live", liveCount)
+                        : (!apps.isEmpty
+                            ? L10n.format("desktop.hub.embedded.paired_count", fallback: "%d paired", apps.count)
+                            : (!running
+                                ? L10n.text("desktop.hub.embedded.stopped", fallback: "Stopped")
+                                : L10n.text("desktop.hub.embedded.connected_none", fallback: "No connected apps"))),
+                    tint: liveCount > 0 ? CBColor.positive : (!apps.isEmpty ? CBColor.info : CBColor.neutral),
                     compact: true
                 )
                 Button {
                     viewModel.refreshEmbeddedHub()
+                    viewModel.refreshOverview()
                 } label: {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 11.5))
@@ -2893,48 +2908,63 @@ struct DesktopConnectionsPane: View {
                 .help(L10n.text("common.refresh", fallback: "Refresh"))
             }
         } content: {
-            if !running {
-                HStack(spacing: 10) {
-                    Image(systemName: "server.rack")
-                        .font(.system(size: 14))
+            VStack(alignment: .leading, spacing: 10) {
+                if !running {
+                    HStack(spacing: 10) {
+                        Image(systemName: "server.rack")
+                            .font(.system(size: 14))
+                            .foregroundStyle(.secondary)
+                        Text(L10n.text(
+                            "desktop.connections.embedded_stopped_hint",
+                            fallback: "Disabled by default so no local HTTP listener is exposed until you enable it below."
+                        ))
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
-                    Text(L10n.text(
-                        "desktop.connections.embedded_stopped_hint",
-                        fallback: "Disabled by default so no local HTTP listener is exposed until you enable it below."
-                    ))
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    Spacer(minLength: 8)
-                    Button(L10n.text("desktop.hub.embedded.enable_http_btn", fallback: "Configure HTTP MCP")) {
-                        withAnimation(.easeOut(duration: 0.14)) {
-                            viewModel.selectedConnectionsTab = .embeddedHTTP
+                        Spacer(minLength: 8)
+                        Button(L10n.text("desktop.hub.embedded.enable_http_btn", fallback: "Configure HTTP MCP")) {
+                            withAnimation(.easeOut(duration: 0.14)) {
+                                viewModel.selectedConnectionsTab = .embeddedHTTP
+                            }
                         }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(CBColor.surfaceRecessed))
                 }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(CBColor.surfaceRecessed))
-            } else if clients.isEmpty {
-                HStack(spacing: 9) {
-                    Image(systemName: "sparkle.magnifyingglass")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.tertiary)
-                    Text(L10n.text(
-                        "desktop.hub.embedded.connected_empty_hint",
-                        fallback: "Apps that connect over /mcp or /sse (Muse, Gemini, Claude, Cursor, etc.) will appear here automatically."
-                    ))
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-                }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(CBColor.surfaceRecessed))
-            } else {
-                VStack(spacing: 8) {
-                    ForEach(clients) { client in
-                        ConnectedMCPClientRow(client: client)
+
+                if apps.isEmpty && running {
+                    HStack(spacing: 9) {
+                        Image(systemName: "sparkle.magnifyingglass")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.tertiary)
+                        Text(L10n.text(
+                            "desktop.hub.embedded.connected_empty_hint",
+                            fallback: "Apps that connect over /mcp, /sse, or OAuth 2.1 (Muse, Gemini, ChatGPT, Claude, Cursor, etc.) will appear here automatically."
+                        ))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(CBColor.surfaceRecessed))
+                } else if !apps.isEmpty {
+                    VStack(spacing: 8) {
+                        ForEach(apps) { app in
+                            UnifiedConnectedAppRow(
+                                app: app,
+                                revokeDisabled: viewModel.oauthBusy,
+                                onRevokeOAuth: { clientID in
+                                    viewModel.deleteOAuthClient(clientID)
+                                },
+                                onOpenTunnel: {
+                                    withAnimation(.easeOut(duration: 0.14)) {
+                                        viewModel.selectedConnectionsTab = .openaiTunnel
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -2974,117 +3004,174 @@ struct DesktopConnectionsPane: View {
     }
 }
 
-private struct ConnectedMCPClientRow: View {
-    let client: ConnectedMCPClient
-
-    private var appAppearance: CallerDisplayInfo {
-        RecordsViewModel.resolveCallerDisplay(
-            callerClass: client.scope_channel,
-            clientName: client.client_name,
-            principalID: ""
-        )
-    }
+private struct UnifiedConnectedAppRow: View {
+    let app: UnifiedConnectedApp
+    let revokeDisabled: Bool
+    let onRevokeOAuth: (String) -> Void
+    let onOpenTunnel: () -> Void
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
             CBIconBadge(
-                systemName: appAppearance.symbolName,
-                tint: appAppearance.tintColor,
-                size: 26,
-                symbolSize: 11.5
+                systemName: app.appearance.symbolName,
+                tint: app.appearance.tintColor,
+                size: 28,
+                symbolSize: 12.5
             )
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text(client.client_name)
+                    Text(app.displayName)
                         .font(.system(size: 12.5, weight: .semibold))
                         .lineLimit(1)
-                    if let ver = client.client_version, !ver.isEmpty {
+
+                    if let ver = app.liveClient?.client_version, !ver.isEmpty {
                         Text("v\(ver)")
                             .font(.system(size: 10.5, design: .monospaced))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
+
                     CBStatusBadge(
-                        text: transportBadgeTitle,
-                        tint: client.transport == "sse" ? CBColor.warning : CBColor.info,
-                        showDot: false,
+                        text: stateBadgeTitle,
+                        tint: stateBadgeTint,
                         compact: true
                     )
-                    if !client.auth_kind.isEmpty {
-                        Text(client.auth_kind == "oauth" ? "OAuth" : "Token")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(client.auth_kind == "oauth" ? CBColor.purple : .secondary)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1.5)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill((client.auth_kind == "oauth" ? CBColor.purple : Color.primary).opacity(0.08))
+
+                    if app.isOpenAITunnel {
+                        CBStatusBadge(
+                            text: L10n.text("desktop.connections.tab.tunnel", fallback: "OpenAI Tunnel"),
+                            tint: CBColor.positive,
+                            showDot: false,
+                            compact: true
+                        )
+                    } else {
+                        if let live = app.liveClient {
+                            CBStatusBadge(
+                                text: live.transport == "sse" ? "SSE" : "HTTP",
+                                tint: live.transport == "sse" ? CBColor.warning : CBColor.info,
+                                showDot: false,
+                                compact: true
                             )
+                        }
+                        if let oauth = app.oauthClient {
+                            CBStatusBadge(
+                                text: oauth.kind == "static"
+                                    ? L10n.text("desktop.oauth.kind_static", fallback: "Static")
+                                    : "DCR",
+                                tint: oauth.kind == "static" ? CBColor.info : CBColor.purple,
+                                showDot: false,
+                                compact: true
+                            )
+                        } else if let live = app.liveClient, !live.auth_kind.isEmpty {
+                            Text(live.auth_kind == "oauth" ? "OAuth" : "Token")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(live.auth_kind == "oauth" ? CBColor.purple : .secondary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill((live.auth_kind == "oauth" ? CBColor.purple : Color.primary).opacity(0.08))
+                                )
+                        }
+                        if let live = app.liveClient, live.session_count > 1 {
+                            Text(L10n.format("desktop.hub.embedded.sessions_count", fallback: "%d sessions", live.session_count))
+                                .font(.system(size: 10, weight: .medium).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.06)))
+                        }
                     }
-                    if client.session_count > 1 {
-                        Text(L10n.format("desktop.hub.embedded.sessions_count", fallback: "%d sessions", client.session_count))
-                            .font(.system(size: 10, weight: .medium).monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1.5)
-                            .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.06)))
-                    }
-                    if !client.scope_channel.isEmpty {
-                        Text(client.scope_channel)
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1.5)
-                            .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.06)))
+
+                    if let oauth = app.oauthClient {
+                        CBCopyableChip(value: oauth.client_id, maxWidth: 185)
                     }
                 }
 
                 HStack(spacing: 8) {
-                    if let label = client.token_label, !label.isEmpty {
-                        Text(label)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                    }
-                    Text(L10n.format("desktop.hub.embedded.requests_count", fallback: "%d reqs", client.request_count))
-                        .font(.system(size: 11).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                    if let activeText = lastActiveDisplay {
-                        Text("· \(activeText)")
+                    if app.isOpenAITunnel {
+                        Text(L10n.text("desktop.overview.channel_tunnel_hint", fallback: "Direct ChatGPT cloud bridge"))
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
+                    } else if let live = app.liveClient {
+                        if let label = live.token_label, !label.isEmpty {
+                            Text(label)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(L10n.format("desktop.hub.embedded.requests_count", fallback: "%d reqs", live.request_count))
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        if let activeText = lastActiveDisplay(live.last_active_at) {
+                            Text("· \(activeText)")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                    } else if let firstURI = app.oauthClient?.redirect_uris.first, !firstURI.isEmpty {
+                        Text(firstURI)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                     }
                 }
             }
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 6)
 
-            Text(client.session_id)
-                .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(.tertiary)
-                .textSelection(.enabled)
+            if let oauth = app.oauthClient {
+                Button(L10n.text("desktop.oauth.revoke", fallback: "Revoke"), role: .destructive) {
+                    onRevokeOAuth(oauth.client_id)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(revokeDisabled)
+            } else if app.isOpenAITunnel {
+                Button(L10n.text("desktop.hub.embedded.open_tunnel_btn", fallback: "Manage")) {
+                    onOpenTunnel()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            } else if let live = app.liveClient {
+                Text(live.session_id)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+                    .textSelection(.enabled)
+            }
         }
         .padding(.horizontal, 11)
-        .padding(.vertical, 8)
+        .padding(.vertical, 9)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(CBColor.surfaceRecessed)
         )
     }
 
-    private var transportBadgeTitle: String {
-        switch client.transport {
-        case "sse":
-            return "SSE"
-        case "streamable_http":
-            return "HTTP"
-        default:
-            return client.transport.uppercased()
+    private var stateBadgeTitle: String {
+        switch app.state {
+        case .live:
+            return L10n.text("desktop.hub.embedded.state_live", fallback: "Live")
+        case .authorized:
+            return L10n.text("desktop.hub.embedded.state_standby", fallback: "Connected · Standby")
+        case .registered:
+            return L10n.text("desktop.hub.embedded.state_registered", fallback: "Registered · Pending Auth")
         }
     }
 
-    private var lastActiveDisplay: String? {
-        guard let raw = client.last_active_at, let date = ApprovalDisplay.date(raw) else {
+    private var stateBadgeTint: Color {
+        switch app.state {
+        case .live:
+            return CBColor.positive
+        case .authorized:
+            return CBColor.info
+        case .registered:
+            return CBColor.neutral
+        }
+    }
+
+    private func lastActiveDisplay(_ raw: String?) -> String? {
+        guard let raw, let date = ApprovalDisplay.date(raw) else {
             return nil
         }
         let now = Date()

@@ -119,7 +119,7 @@ private struct DesktopSidebarView: View {
     }
 
     private var connectedMCPClientCount: Int {
-        viewModel.deduplicatedConnectedClients.count
+        viewModel.unifiedConnectedApps.count
     }
 
     var body: some View {
@@ -592,7 +592,7 @@ struct DesktopOverviewPane: View {
         let cfEnabled = viewModel.cfTunnelStatus?.enabled == true
         let cfState = viewModel.cfTunnelStatus?.state ?? "stopped"
         let cfDegraded = cfEnabled && cfState != "running" && cfState != "waiting_for_hub"
-        let connectedApps = viewModel.deduplicatedConnectedClients.count
+        let connectedApps = viewModel.unifiedConnectedApps.count
         let hubConnected = viewModel.hubLinkStatus?.connected == true
         let hubConfigured = viewModel.hubLinkStatus?.configured == true
         let tunnelState = viewModel.tunnelStatus?.state ?? viewModel.overview.tunnelState

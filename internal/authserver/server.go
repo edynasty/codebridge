@@ -67,6 +67,7 @@ type PublicClientRecord struct {
 	Kind         string    `json:"kind"` // "static" or "dcr"
 	RedirectURIs []string  `json:"redirect_uris"`
 	HasSecret    bool      `json:"has_secret"`
+	Authorized   bool      `json:"authorized,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
 }
 
@@ -291,7 +292,14 @@ func (s *Server) CreateStaticClient(name string, redirectURIs []string) (PublicC
 // ListClients returns secret-free metadata for all static and DCR OAuth clients
 // sorted newest-first.
 func (s *Server) ListClients() []PublicClientRecord {
+	now := s.now().UTC()
 	s.mu.Lock()
+	authorizedIDs := make(map[string]bool, len(s.refresh))
+	for _, grant := range s.refresh {
+		if grant.ClientID != "" && grant.ExpiresAt.After(now) {
+			authorizedIDs[grant.ClientID] = true
+		}
+	}
 	out := make([]PublicClientRecord, 0, len(s.staticClients)+len(s.dcrClients))
 	for _, sc := range s.staticClients {
 		out = append(out, PublicClientRecord{
@@ -300,6 +308,7 @@ func (s *Server) ListClients() []PublicClientRecord {
 			Kind:         "static",
 			RedirectURIs: append([]string(nil), sc.RedirectURIs...),
 			HasSecret:    sc.SecretHash != "",
+			Authorized:   authorizedIDs[sc.ID],
 			CreatedAt:    sc.CreatedAt,
 		})
 	}
@@ -314,6 +323,7 @@ func (s *Server) ListClients() []PublicClientRecord {
 			Kind:         "dcr",
 			RedirectURIs: append([]string(nil), dc.RedirectURIs...),
 			HasSecret:    dc.SecretHash != "",
+			Authorized:   authorizedIDs[dc.ID],
 			CreatedAt:    dc.CreatedAt,
 		})
 	}

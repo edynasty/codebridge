@@ -208,6 +208,7 @@ public struct OAuthPublicClient: Codable, Equatable, Identifiable, Sendable {
     public var kind: String
     public var redirect_uris: [String]
     public var has_secret: Bool
+    public var authorized: Bool
     public var created_at: String?
 
     public init(
@@ -216,6 +217,7 @@ public struct OAuthPublicClient: Codable, Equatable, Identifiable, Sendable {
         kind: String = "static",
         redirectURIs: [String] = [],
         hasSecret: Bool = true,
+        authorized: Bool = false,
         createdAt: String? = nil
     ) {
         self.client_id = clientID
@@ -223,11 +225,12 @@ public struct OAuthPublicClient: Codable, Equatable, Identifiable, Sendable {
         self.kind = kind
         self.redirect_uris = redirectURIs
         self.has_secret = hasSecret
+        self.authorized = authorized
         self.created_at = createdAt
     }
 
     private enum CodingKeys: String, CodingKey {
-        case client_id, name, kind, redirect_uris, has_secret, created_at
+        case client_id, name, kind, redirect_uris, has_secret, authorized, created_at
     }
 
     public init(from decoder: Decoder) throws {
@@ -237,6 +240,7 @@ public struct OAuthPublicClient: Codable, Equatable, Identifiable, Sendable {
         self.kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "static"
         self.redirect_uris = try c.decodeIfPresent([String].self, forKey: .redirect_uris) ?? []
         self.has_secret = try c.decodeIfPresent(Bool.self, forKey: .has_secret) ?? false
+        self.authorized = try c.decodeIfPresent(Bool.self, forKey: .authorized) ?? false
         self.created_at = try c.decodeIfPresent(String.self, forKey: .created_at)
     }
 }

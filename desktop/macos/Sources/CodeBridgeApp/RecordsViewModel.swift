@@ -25,6 +25,13 @@ struct CallerDisplayInfo: Equatable {
     let tintColor: Color
 }
 
+struct AppFilterOption: Identifiable, Equatable {
+    var id: String { info.key }
+    let info: CallerDisplayInfo
+    let count: Int
+    let matchingRawClients: [String]
+}
+
 struct AgentSessionGroup: Identifiable, Equatable {
     let id: String
     let title: String
@@ -235,6 +242,13 @@ final class RecordsViewModel: ObservableObject {
     @Published var selectedCallerFilter: String = ""
     @Published var selectedPrincipalFilter: String = ""
     @Published var selectedClientFilter: String = ""
+    @Published var selectedAppFilterKey: String = "" {
+        didSet {
+            if oldValue != selectedAppFilterKey {
+                recomputeVisibleTranscript()
+            }
+        }
+    }
     @Published var autoRefreshEnabled: Bool = false
 
     @Published private(set) var calls: [RuntimeToolCallSummary] = []
@@ -296,6 +310,7 @@ final class RecordsViewModel: ObservableObject {
     private var autoRefreshTimer: Timer?
     private var lastObservedLatestID: Int = 0
     private var lastLoadedFilter: RuntimeToolCallsFilter?
+    private var appFilterBackedByClientFilter: String?
     private var detailCacheOrder: [String] = []
 
     var openBrowseGrantsHandler: (() -> Void)?
@@ -351,6 +366,114 @@ final class RecordsViewModel: ObservableObject {
             || !selectedCallerFilter.isEmpty
             || !selectedPrincipalFilter.isEmpty
             || !selectedClientFilter.isEmpty
+            || !selectedAppFilterKey.isEmpty
+    }
+
+    /// Distinct MCP apps observed across loaded calls and server-wide `distinct_clients`,
+    /// ready to render as one-click icon filter pills in Session Logs.
+    var availableAppFilters: [AppFilterOption] {
+        var infoByKey: [String: CallerDisplayInfo] = [:]
+        var countByKey: [String: Int] = [:]
+        var rawClientsByKey: [String: Set<String>] = [:]
+
+        for call in calls {
+            let info = Self.resolveCallerDisplay(
+                callerClass: call.caller_class,
+                clientName: call.client_name,
+                principalID: call.principal_id
+            )
+            infoByKey[info.key] = info
+            countByKey[info.key, default: 0] += 1
+            if let raw = call.client_name?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+                rawClientsByKey[info.key, default: []].insert(raw)
+            }
+        }
+
+        for raw in stats.distinct_clients {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let lower = trimmed.lowercased()
+            if lower.hasPrefix("codebridge-embedded-hub") || lower.hasPrefix("codebridged-hub-link") {
+                continue
+            }
+            let info = Self.resolveCallerDisplay(
+                callerClass: "remote_ai",
+                clientName: trimmed,
+                principalID: nil
+            )
+            if infoByKey[info.key] == nil {
+                infoByKey[info.key] = info
+            }
+            rawClientsByKey[info.key, default: []].insert(trimmed)
+        }
+
+        return infoByKey.values.map { info in
+            AppFilterOption(
+                info: info,
+                count: countByKey[info.key] ?? 0,
+                matchingRawClients: Array(rawClientsByKey[info.key] ?? []).sorted()
+            )
+        }.sorted { lhs, rhs in
+            if lhs.count != rhs.count { return lhs.count > rhs.count }
+            return lhs.info.label.localizedCaseInsensitiveCompare(rhs.info.label) == .orderedAscending
+        }
+    }
+
+    var activeAppFilterInfo: CallerDisplayInfo? {
+        guard !selectedAppFilterKey.isEmpty else { return nil }
+        return availableAppFilters.first(where: { $0.info.key == selectedAppFilterKey })?.info
+    }
+
+    /// Sessions matching the active app icon filter (or all sessions when unfiltered).
+    var filteredSessions: [AgentSessionGroup] {
+        guard !selectedAppFilterKey.isEmpty else { return sessions }
+        return sessions.filter { $0.callerDisplay.key == selectedAppFilterKey }
+    }
+
+    /// Loaded calls matching the active app icon filter (used for All Activity count).
+    var filteredCallsCount: Int {
+        guard !selectedAppFilterKey.isEmpty else { return calls.count }
+        return calls.reduce(0) { acc, call in
+            let key = Self.resolveCallerDisplay(
+                callerClass: call.caller_class,
+                clientName: call.client_name,
+                principalID: call.principal_id
+            ).key
+            return acc + (key == selectedAppFilterKey ? 1 : 0)
+        }
+    }
+
+    func selectAppFilter(_ key: String) {
+        let next = (!key.isEmpty && key == selectedAppFilterKey) ? "" : key
+        selectedAppFilterKey = next
+
+        if !next.isEmpty, case .session(let sid) = sidebarSelection {
+            if let current = sessions.first(where: { $0.id == sid }),
+               current.callerDisplay.key != next {
+                sidebarSelection = .allCalls
+            }
+        }
+
+        if !next.isEmpty {
+            let option = availableAppFilters.first(where: { $0.info.key == next })
+            if let option, option.count == 0, option.matchingRawClients.count == 1 {
+                let rawClient = option.matchingRawClients[0]
+                if selectedClientFilter != rawClient {
+                    selectedClientFilter = rawClient
+                    appFilterBackedByClientFilter = rawClient
+                    refreshToolCalls(preserveSelection: false)
+                }
+                return
+            }
+        }
+
+        if let prev = appFilterBackedByClientFilter {
+            appFilterBackedByClientFilter = nil
+            if selectedClientFilter == prev {
+                selectedClientFilter = ""
+                refreshToolCalls(preserveSelection: false)
+            }
+        }
     }
 
     var currentFilter: RuntimeToolCallsFilter {
@@ -382,10 +505,20 @@ final class RecordsViewModel: ObservableObject {
 
     private func recomputeVisibleTranscript() {
         let base: [RuntimeToolCallSummary]
-        if let session = activeSession {
+        if let session = activeSession,
+           selectedAppFilterKey.isEmpty || session.callerDisplay.key == selectedAppFilterKey {
             base = session.calls
         } else {
-            base = calls.sorted { lhs, rhs in
+            let matching = selectedAppFilterKey.isEmpty
+                ? calls
+                : calls.filter { call in
+                    Self.resolveCallerDisplay(
+                        callerClass: call.caller_class,
+                        clientName: call.client_name,
+                        principalID: call.principal_id
+                    ).key == selectedAppFilterKey
+                }
+            base = matching.sorted { lhs, rhs in
                 if lhs.id != rhs.id { return lhs.id < rhs.id }
                 return lhs.at < rhs.at
             }
@@ -500,6 +633,8 @@ final class RecordsViewModel: ObservableObject {
         selectedCallerFilter = ""
         selectedPrincipalFilter = ""
         selectedClientFilter = ""
+        selectedAppFilterKey = ""
+        appFilterBackedByClientFilter = nil
         refreshToolCalls(preserveSelection: true)
     }
 

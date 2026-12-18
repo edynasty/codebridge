@@ -441,5 +441,31 @@ final class HubWireTests: XCTestCase {
         let minimalDelResp = try JSONDecoder().decode(RuntimeToolCallsDeleteResponse.self, from: Data("{\"deleted_count\": 2}".utf8))
         XCTAssertEqual(minimalDelResp.deleted_count, 2)
         XCTAssertEqual(minimalDelResp.remaining_count, 0)
+
+        // OAuthPublicClient authorized flag decoding (modern + legacy omission).
+        let authClientJSON = Data("""
+        {
+          "client_id": "cb-muse-1",
+          "name": "Muse",
+          "kind": "dcr",
+          "redirect_uris": ["https://agent.meta.ai/api/hatch/oauth/callback"],
+          "has_secret": false,
+          "authorized": true
+        }
+        """.utf8)
+        let authClient = try JSONDecoder().decode(OAuthPublicClient.self, from: authClientJSON)
+        XCTAssertTrue(authClient.authorized)
+
+        let legacyClientJSON = Data("""
+        {
+          "client_id": "cb-gemini-1",
+          "name": "Gemini Web",
+          "kind": "static",
+          "redirect_uris": ["https://oauth-redirect.googleusercontent.com/r/test"],
+          "has_secret": true
+        }
+        """.utf8)
+        let legacyClient = try JSONDecoder().decode(OAuthPublicClient.self, from: legacyClientJSON)
+        XCTAssertFalse(legacyClient.authorized)
     }
 }

@@ -61,6 +61,26 @@ enum ConnectionsChannelTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+/// Unified view model item for the Connections → Connected Apps tab.
+/// Merges ephemeral live HTTP/SSE MCP sessions with persisted OAuth 2.1 paired
+/// apps and active OpenAI Tunnel so apps like Muse & Gemini Web remain visible
+/// across idle gaps and daemon restarts without duplication.
+struct UnifiedConnectedApp: Identifiable, Equatable {
+    enum ConnectionState: Equatable {
+        case live        // Active MCP session or running OpenAI Tunnel right now
+        case authorized  // OAuth 2.1 app with active grant, currently idle/standby
+        case registered  // Registered static/DCR OAuth client awaiting first authorization
+    }
+
+    let id: String
+    let displayName: String
+    let appearance: CallerDisplayInfo
+    let state: ConnectionState
+    let liveClient: ConnectedMCPClient?
+    let oauthClient: OAuthPublicClient?
+    let isOpenAITunnel: Bool
+}
+
 /// Exportable archive / folder kinds served by `hub.export_package`.
 enum ClientPackageExportKind: String, CaseIterable, Identifiable {
     case geminiSkills = "gemini_skills"
@@ -774,6 +794,111 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             let r = rhs.last_active_at ?? ""
             if l != r { return l > r }
             return lhs.client_name.localizedCaseInsensitiveCompare(rhs.client_name) == .orderedAscending
+        }
+    }
+
+    /// Unified, deduplicated list of connected & authorized AI apps shown in the
+    /// Connected Apps tab. Live HTTP/SSE sessions are merged with their matching
+    /// OAuth 2.1 client record so an app never appears twice; idle OAuth apps
+    /// (such as Muse and Gemini Web after daemon restart or between prompts)
+    /// remain visible with standby state and one-click revoke.
+    var unifiedConnectedApps: [UnifiedConnectedApp] {
+        let liveClients = deduplicatedConnectedClients
+        let oauthClients = embeddedHubStatus?.oauth_clients ?? []
+        var oauthByID: [String: OAuthPublicClient] = [:]
+        for oc in oauthClients {
+            oauthByID[oc.client_id] = oc
+        }
+        var matchedOAuthIDs = Set<String>()
+        var result: [UnifiedConnectedApp] = []
+
+        for live in liveClients {
+            var matchedOAuth: OAuthPublicClient?
+            if let cid = live.oauth_client_id, !cid.isEmpty, let oc = oauthByID[cid] {
+                matchedOAuth = oc
+            } else if live.auth_kind == "oauth" {
+                let liveLower = live.client_name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                matchedOAuth = oauthClients.first(where: { oc in
+                    !matchedOAuthIDs.contains(oc.client_id)
+                        && !oc.name.isEmpty
+                        && (oc.name.lowercased() == liveLower
+                            || liveLower.hasPrefix(oc.name.lowercased() + " (")
+                            || liveLower.contains(oc.name.lowercased()))
+                })
+            }
+            if let matchedOAuth {
+                matchedOAuthIDs.insert(matchedOAuth.client_id)
+            }
+            let displayName = live.client_name.isEmpty ? (matchedOAuth?.name ?? "MCP Client") : live.client_name
+            let appearance = RecordsViewModel.resolveCallerDisplay(
+                callerClass: live.scope_channel,
+                clientName: displayName,
+                principalID: ""
+            )
+            let rowID = matchedOAuth.map { "oauth:\($0.client_id)" } ?? "live:\(live.id)"
+            result.append(UnifiedConnectedApp(
+                id: rowID,
+                displayName: displayName,
+                appearance: appearance,
+                state: .live,
+                liveClient: live,
+                oauthClient: matchedOAuth,
+                isOpenAITunnel: false
+            ))
+        }
+
+        for oc in oauthClients where !matchedOAuthIDs.contains(oc.client_id) {
+            let name = oc.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let displayName = name.isEmpty ? "OAuth Client" : name
+            let appearance = RecordsViewModel.resolveCallerDisplay(
+                callerClass: "remote_ai",
+                clientName: displayName,
+                principalID: ""
+            )
+            result.append(UnifiedConnectedApp(
+                id: "oauth:\(oc.client_id)",
+                displayName: displayName,
+                appearance: appearance,
+                state: oc.authorized ? .authorized : .registered,
+                liveClient: nil,
+                oauthClient: oc,
+                isOpenAITunnel: false
+            ))
+        }
+
+        let tunnelState = tunnelStatus?.state ?? overview.tunnelState
+        if tunnelState == "running" {
+            let appearance = RecordsViewModel.resolveCallerDisplay(
+                callerClass: "remote_ai",
+                clientName: "ChatGPT",
+                principalID: "tunnel:openai"
+            )
+            result.append(UnifiedConnectedApp(
+                id: "channel:openai_tunnel",
+                displayName: "ChatGPT",
+                appearance: appearance,
+                state: .live,
+                liveClient: nil,
+                oauthClient: nil,
+                isOpenAITunnel: true
+            ))
+        }
+
+        func rank(_ state: UnifiedConnectedApp.ConnectionState) -> Int {
+            switch state {
+            case .live: return 0
+            case .authorized: return 1
+            case .registered: return 2
+            }
+        }
+        return result.sorted { lhs, rhs in
+            let lr = rank(lhs.state)
+            let rr = rank(rhs.state)
+            if lr != rr { return lr < rr }
+            let lt = lhs.liveClient?.last_active_at ?? lhs.oauthClient?.created_at ?? ""
+            let rt = rhs.liveClient?.last_active_at ?? rhs.oauthClient?.created_at ?? ""
+            if lt != rt { return lt > rt }
+            return lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName) == .orderedAscending
         }
     }
 

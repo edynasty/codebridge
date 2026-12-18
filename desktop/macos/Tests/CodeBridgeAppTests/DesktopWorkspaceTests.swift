@@ -1454,4 +1454,90 @@ final class DesktopWorkspaceTests: XCTestCase {
         vm.dismissLatestEmbeddedToken()
         XCTAssertNil(vm.latestEmbeddedToken)
     }
+
+    @MainActor
+    func testUnifiedConnectedAppsMergesLiveOAuthAndShowsIdlePairedApps() throws {
+        let suiteName = "com.codebridge.tests.unifiedapps.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let prefs = DesktopPreferences(defaults: defaults)
+
+        let vm = DesktopWorkspaceViewModel(
+            preferences: prefs,
+            loadOverview: { DaemonOverviewSnapshot(connected: true, tunnelState: "running", daemonBinaryInstalled: true) }
+        )
+        vm.overview = DaemonOverviewSnapshot(connected: true, tunnelState: "running", daemonBinaryInstalled: true)
+
+        let museOAuth = OAuthPublicClient(
+            clientID: "cb-muse-oauth",
+            name: "Muse",
+            kind: "dcr",
+            redirectURIs: ["https://agent.meta.ai/api/hatch/oauth/callback"],
+            hasSecret: false,
+            authorized: true,
+            createdAt: "2026-12-18T08:00:00Z"
+        )
+        let geminiOAuth = OAuthPublicClient(
+            clientID: "cb-gemini-oauth",
+            name: "Gemini Web",
+            kind: "static",
+            redirectURIs: ["https://oauth-redirect.googleusercontent.com/r/test"],
+            hasSecret: true,
+            authorized: false,
+            createdAt: "2026-12-18T09:00:00Z"
+        )
+        let museLive = ConnectedMCPClient(
+            sessionID: "sess_live_muse",
+            sessionCount: 2,
+            clientName: "Muse",
+            transport: "streamable_http",
+            scopeChannel: "remote_ai",
+            authKind: "oauth",
+            oauthClientID: "cb-muse-oauth",
+            lastActiveAt: "2026-12-18T12:00:00Z",
+            requestCount: 11
+        )
+
+        // Live Muse session MUST merge with its OAuth client (never duplicated),
+        // idle Gemini Web MUST remain visible as registered, and active OpenAI Tunnel shows ChatGPT.
+        vm.embeddedHubStatus = EmbeddedHubStatusResult(
+            enabled: true,
+            running: true,
+            listenAddr: "127.0.0.1:8090",
+            connectedClients: [museLive],
+            oauthEnabled: true,
+            oauthClients: [museOAuth, geminiOAuth],
+            source: "override"
+        )
+
+        let unified = vm.unifiedConnectedApps
+        XCTAssertEqual(unified.count, 3)
+        let museRow = try XCTUnwrap(unified.first(where: { $0.oauthClient?.client_id == "cb-muse-oauth" }))
+        XCTAssertEqual(museRow.state, .live)
+        XCTAssertEqual(museRow.liveClient?.request_count, 11)
+        XCTAssertEqual(museRow.oauthClient?.kind, "dcr")
+
+        let geminiRow = try XCTUnwrap(unified.first(where: { $0.oauthClient?.client_id == "cb-gemini-oauth" }))
+        XCTAssertEqual(geminiRow.state, .registered)
+        XCTAssertNil(geminiRow.liveClient)
+
+        let chatgptRow = try XCTUnwrap(unified.first(where: { $0.isOpenAITunnel }))
+        XCTAssertEqual(chatgptRow.displayName, "ChatGPT")
+        XCTAssertEqual(chatgptRow.state, .live)
+
+        // Even after daemon restart (0 live HTTP sessions), authorized Muse stays visible as standby (.authorized).
+        vm.embeddedHubStatus = EmbeddedHubStatusResult(
+            enabled: true,
+            running: true,
+            listenAddr: "127.0.0.1:8090",
+            connectedClients: [],
+            oauthEnabled: true,
+            oauthClients: [museOAuth, geminiOAuth],
+            source: "override"
+        )
+        let afterRestart = vm.unifiedConnectedApps
+        XCTAssertEqual(afterRestart.count, 3)
+        let museStandby = try XCTUnwrap(afterRestart.first(where: { $0.oauthClient?.client_id == "cb-muse-oauth" }))
+        XCTAssertEqual(museStandby.state, .authorized)
+    }
 }

@@ -121,6 +121,32 @@ private struct RecordsSidebarView: View {
                 Text(L10n.text("records.sidebar.sessions", fallback: "Agent Sessions"))
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundColor(.secondary)
+                if let activeApp = viewModel.activeAppFilterInfo {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            viewModel.selectAppFilter("")
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: activeApp.symbolName)
+                                .font(.system(size: 8.5, weight: .semibold))
+                            Text(activeApp.label)
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .lineLimit(1)
+                            Image(systemName: "xmark")
+                                .font(.system(size: 7.5, weight: .bold))
+                        }
+                        .foregroundColor(activeApp.tintColor)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(activeApp.tintColor.opacity(0.14))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.text("records.filter.clear_app", fallback: "Clear app filter"))
+                }
                 Spacer()
                 if viewModel.stats.total_count > 0 {
                     Text("\(viewModel.stats.total_count)")
@@ -152,7 +178,7 @@ private struct RecordsSidebarView: View {
                                     .fill(RecordsViewModel.statusColor("error"))
                                     .frame(width: 6, height: 6)
                             }
-                            Text("\(viewModel.calls.count)")
+                            Text("\(viewModel.filteredCallsCount)")
                                 .font(.system(size: 10.5, design: .monospaced))
                                 .foregroundColor(.secondary)
                         }
@@ -166,15 +192,34 @@ private struct RecordsSidebarView: View {
                 }
             }
 
-            ForEach(viewModel.sessions) { session in
-                let isSelected = viewModel.sidebarSelection == .session(session.id)
-                AgentSessionSidebarRow(
-                    session: session,
-                    selected: isSelected,
-                    disabled: viewModel.deletingCalls,
-                    onSelect: { viewModel.selectSidebar(.session(session.id)) },
-                    onRequestDelete: { pendingDeleteSession = session }
-                )
+            if viewModel.filteredSessions.isEmpty && !viewModel.selectedAppFilterKey.isEmpty {
+                HStack(spacing: 6) {
+                    Text(L10n.text("records.filter.no_sessions_for_app", fallback: "No sessions for this app"))
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Button(L10n.text("records.filter.show_all", fallback: "Show All")) {
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            viewModel.selectAppFilter("")
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(.accentColor)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+            } else {
+                ForEach(viewModel.filteredSessions) { session in
+                    let isSelected = viewModel.sidebarSelection == .session(session.id)
+                    AgentSessionSidebarRow(
+                        session: session,
+                        selected: isSelected,
+                        disabled: viewModel.deletingCalls,
+                        onSelect: { viewModel.selectSidebar(.session(session.id)) },
+                        onRequestDelete: { pendingDeleteSession = session }
+                    )
+                }
             }
         }
     }
@@ -305,6 +350,62 @@ private struct RecordsSidebarView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+private struct AppIconFilterPill: View {
+    let symbolName: String
+    let label: String
+    let tintColor: Color
+    let count: Int
+    let selected: Bool
+    let helpText: String
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: symbolName)
+                    .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
+                    .foregroundColor(selected ? tintColor : tintColor.opacity(0.85))
+                Text(label)
+                    .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                    .foregroundColor(selected ? tintColor : .primary)
+                    .lineLimit(1)
+                if count > 0 {
+                    Text("\(count)")
+                        .font(.system(size: 9.5, weight: .medium).monospacedDigit())
+                        .foregroundColor(selected ? tintColor.opacity(0.9) : .secondary)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 0.5)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(selected ? tintColor.opacity(0.16) : Color.primary.opacity(0.06))
+                        )
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(
+                        selected
+                            ? tintColor.opacity(0.14)
+                            : (isHovered ? Color.primary.opacity(0.06) : Color(nsColor: .controlBackgroundColor).opacity(0.75))
+                    )
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(
+                        selected ? tintColor.opacity(0.45) : Color(nsColor: .separatorColor).opacity(0.55),
+                        lineWidth: selected ? 1.0 : 0.75
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help(helpText)
     }
 }
 
@@ -1248,6 +1349,43 @@ private struct AgentTranscriptPane: View {
                 .help(L10n.text("records.delete_logs.help", fallback: "Delete session or clear all logs"))
             }
 
+            // App Icon Quick Filter Bar (one-click filtering by Muse / Gemini / ChatGPT / etc.)
+            let appFilters = viewModel.availableAppFilters
+            if !appFilters.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        AppIconFilterPill(
+                            symbolName: "square.grid.2x2",
+                            label: L10n.text("records.filter.all_apps_short", fallback: "All"),
+                            tintColor: .accentColor,
+                            count: viewModel.calls.count,
+                            selected: viewModel.selectedAppFilterKey.isEmpty,
+                            helpText: L10n.text("records.filter.all_clients", fallback: "All MCP Clients")
+                        ) {
+                            withAnimation(.easeOut(duration: 0.14)) {
+                                viewModel.selectAppFilter("")
+                            }
+                        }
+
+                        ForEach(appFilters) { option in
+                            AppIconFilterPill(
+                                symbolName: option.info.symbolName,
+                                label: option.info.label,
+                                tintColor: option.info.tintColor,
+                                count: option.count,
+                                selected: viewModel.selectedAppFilterKey == option.info.key,
+                                helpText: L10n.format("records.filter.by_app_help", fallback: "Filter logs by %@", option.info.label)
+                            ) {
+                                withAnimation(.easeOut(duration: 0.14)) {
+                                    viewModel.selectAppFilter(option.info.key)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 1)
+                }
+            }
+
             // Row 2: Full-width quiet single-line telemetry summary (never wraps vertically)
             HStack(spacing: 6) {
                 Text(L10n.format("records.steps_count", fallback: "%d steps", summary.total))
@@ -1320,7 +1458,14 @@ private struct AgentTranscriptPane: View {
                             viewModel.refreshToolCalls(preserveSelection: false)
                         }
                     }
-                    if !viewModel.selectedClientFilter.isEmpty {
+                    if let activeApp = viewModel.activeAppFilterInfo {
+                        activeAppFilterBadge(activeApp) {
+                            withAnimation(.easeOut(duration: 0.14)) {
+                                viewModel.selectAppFilter("")
+                            }
+                        }
+                    }
+                    if !viewModel.selectedClientFilter.isEmpty && viewModel.selectedAppFilterKey.isEmpty {
                         activeFilterBadge(RecordsViewModel.clientFilterLabel(viewModel.selectedClientFilter)) {
                             viewModel.selectedClientFilter = ""
                             viewModel.refreshToolCalls(preserveSelection: false)
@@ -1349,6 +1494,24 @@ private struct AgentTranscriptPane: View {
                 Text(title)
             }
         }
+    }
+
+    private func activeAppFilterBadge(_ info: CallerDisplayInfo, onRemove: @escaping () -> Void) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: info.symbolName)
+                .font(.system(size: 9.5, weight: .semibold))
+            Text(info.label)
+                .font(.system(size: 10.5, weight: .semibold))
+            Button(action: onRemove) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8.5, weight: .bold))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2.5)
+        .foregroundColor(info.tintColor)
+        .background(Capsule(style: .continuous).fill(info.tintColor.opacity(0.14)))
     }
 
     private func activeFilterBadge(_ label: String, onRemove: @escaping () -> Void) -> some View {
