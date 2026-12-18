@@ -135,4 +135,194 @@ final class NetworkReconnectTests: XCTestCase {
         }
         wait(for: [exp], timeout: 2.0)
     }
+
+    @MainActor
+    func testViewModelAutoPollsCloudflareRecoveryWhileWindowVisible() {
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func next() -> Int {
+                lock.lock()
+                defer { lock.unlock() }
+                value += 1
+                return value
+            }
+            func current() -> Int {
+                lock.lock()
+                defer { lock.unlock() }
+                return value
+            }
+        }
+        let counter = Counter()
+
+        let vm = DesktopWorkspaceViewModel(
+            loadOverview: {
+                DaemonOverviewSnapshot(connected: true, tunnelState: "running", tunnelConfigured: true)
+            },
+            loadTunnelStatus: {
+                DaemonClient.TunnelOutcome(
+                    status: TunnelStatusResult(configured: true, supervised: true, state: "running", pid: 1001, restarts: 0, lastError: nil, tunnelID: "tun_demo", apiKeyFile: nil, binary: nil, source: "override"),
+                    error: nil
+                )
+            },
+            loadHubStatus: {
+                DaemonClient.HubLinkOutcome(
+                    status: HubLinkStatusResult(configured: false, connected: false, state: "not_configured"),
+                    error: nil
+                )
+            },
+            loadCloudflareTunnelStatus: {
+                let count = counter.next()
+                if count <= 1 {
+                    return DaemonClient.CloudflareTunnelOutcome(
+                        status: CloudflareTunnelStatusResult(
+                            enabled: true,
+                            mode: "named",
+                            state: "backoff",
+                            pid: 2001,
+                            restarts: 1,
+                            binary: "/opt/homebrew/bin/cloudflared",
+                            binary_found: true,
+                            target_url: "http://127.0.0.1:8090",
+                            public_url: "https://cb.example.com",
+                            has_token: true,
+                            ready_connections: 0,
+                            last_error: "cloudflare QUIC connection dropped; reconnecting",
+                            source: "override"
+                        ),
+                        error: nil
+                    )
+                }
+                return DaemonClient.CloudflareTunnelOutcome(
+                    status: CloudflareTunnelStatusResult(
+                        enabled: true,
+                        mode: "named",
+                        state: "running",
+                        pid: 2002,
+                        restarts: 1,
+                        binary: "/opt/homebrew/bin/cloudflared",
+                        binary_found: true,
+                        target_url: "http://127.0.0.1:8090",
+                        public_url: "https://cb.example.com",
+                        effective_url: "https://cb.example.com",
+                        has_token: true,
+                        ready_connections: 4,
+                        transport_protocol: "http2",
+                        source: "override"
+                    ),
+                    error: nil
+                )
+            }
+        )
+        vm.channelDegradedPollInterval = 0.08
+        vm.channelIdlePollInterval = 60.0
+        vm.windowDidAppear()
+        defer { vm.windowDidClose() }
+
+        let recovered = expectation(description: "cloudflare auto-recovery polled into UI")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+            XCTAssertEqual(vm.cfTunnelStatus?.state, "running")
+            XCTAssertEqual(vm.cfTunnelStatus?.ready_connections, 4)
+            XCTAssertEqual(vm.cfTunnelStatus?.transport_protocol, "http2")
+            XCTAssertNil(vm.degradedRemoteChannelSummary)
+            recovered.fulfill()
+        }
+        wait(for: [recovered], timeout: 2.0)
+
+        vm.windowDidClose()
+        let countAtClose = counter.current()
+        let stopped = expectation(description: "polling stops after window closes")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            XCTAssertEqual(counter.current(), countAtClose)
+            stopped.fulfill()
+        }
+        wait(for: [stopped], timeout: 2.0)
+    }
+
+    @MainActor
+    func testReconnectFeedbackClearsAutomaticallyAfterRecoveryRefresh() {
+        let vm = DesktopWorkspaceViewModel(
+            loadOverview: {
+                DaemonOverviewSnapshot(connected: true, tunnelState: "running", tunnelConfigured: true)
+            },
+            loadCloudflareTunnelStatus: {
+                DaemonClient.CloudflareTunnelOutcome(
+                    status: CloudflareTunnelStatusResult(
+                        enabled: true,
+                        mode: "named",
+                        state: "running",
+                        pid: 3100,
+                        restarts: 1,
+                        binary_found: true,
+                        public_url: "https://cb.example.com",
+                        effective_url: "https://cb.example.com",
+                        has_token: true,
+                        ready_connections: 4,
+                        transport_protocol: "http2",
+                        source: "override"
+                    ),
+                    error: nil
+                )
+            },
+            reconnectChannelsAction: { targets, reason in
+                DaemonClient.HubReconnectOutcome(
+                    result: HubReconnectResult(
+                        reason: reason,
+                        reconnected: targets == ["cloudflare"] ? ["cloudflare"] : ["cloudflare"],
+                        skipped: [],
+                        cloudflare: CloudflareTunnelStatusResult(
+                            enabled: true,
+                            mode: "named",
+                            state: "restarting",
+                            pid: 3099,
+                            restarts: 1,
+                            binary_found: true,
+                            public_url: "https://cb.example.com",
+                            has_token: true,
+                            source: "override"
+                        )
+                    ),
+                    error: nil
+                )
+            }
+        )
+
+        // Single-target Cloudflare reconnect shows feedback immediately, then clears once running is polled.
+        vm.reconnectChannels(targets: ["cloudflare"], reason: "manual")
+        let afterTrigger = expectation(description: "cf reconnect feedback set")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            XCTAssertNotNil(vm.cfFeedback)
+            XCTAssertFalse(vm.cfFeedbackIsError)
+            afterTrigger.fulfill()
+        }
+        wait(for: [afterTrigger], timeout: 2.0)
+
+        vm.refreshCloudflareTunnel(silent: true)
+        let afterCFRecovery = expectation(description: "cf reconnect feedback cleared on running")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            XCTAssertEqual(vm.cfTunnelStatus?.state, "running")
+            XCTAssertNil(vm.cfFeedback)
+            afterCFRecovery.fulfill()
+        }
+        wait(for: [afterCFRecovery], timeout: 2.0)
+
+        // All-channel reconnect notice clears once overview + CF confirm no degraded channels remain.
+        vm.reconnectChannels(targets: ["all"], reason: "manual")
+        let afterAllTrigger = expectation(description: "all reconnect feedback set")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            XCTAssertNotNil(vm.serviceActionMessage)
+            XCTAssertFalse(vm.serviceActionIsError)
+            afterAllTrigger.fulfill()
+        }
+        wait(for: [afterAllTrigger], timeout: 2.0)
+
+        vm.refreshCloudflareTunnel(silent: true)
+        let afterAllRecovery = expectation(description: "serviceActionMessage cleared on recovery")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            XCTAssertNil(vm.degradedRemoteChannelSummary)
+            XCTAssertNil(vm.serviceActionMessage)
+            afterAllRecovery.fulfill()
+        }
+        wait(for: [afterAllRecovery], timeout: 2.0)
+    }
 }

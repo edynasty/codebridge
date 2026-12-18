@@ -329,6 +329,8 @@ final class HubWireTests: XCTestCase {
           "detected_url": "https://quick-demo-123.trycloudflare.com",
           "effective_url": "https://quick-demo-123.trycloudflare.com",
           "has_token": false,
+          "ready_connections": 4,
+          "protocol": "quic",
           "source": "override"
         }
         """.utf8)
@@ -337,12 +339,16 @@ final class HubWireTests: XCTestCase {
         XCTAssertEqual(cf.mode, "quick")
         XCTAssertEqual(cf.state, "running")
         XCTAssertEqual(cf.effective_url, "https://quick-demo-123.trycloudflare.com")
+        XCTAssertEqual(cf.ready_connections, 4)
+        XCTAssertEqual(cf.transport_protocol, "quic")
         XCTAssertTrue(cf.binary_found)
 
         let minimalCF = try JSONDecoder().decode(CloudflareTunnelStatusResult.self, from: Data("{}".utf8))
         XCTAssertFalse(minimalCF.enabled)
         XCTAssertEqual(minimalCF.mode, "quick")
         XCTAssertEqual(minimalCF.state, "stopped")
+        XCTAssertNil(minimalCF.ready_connections)
+        XCTAssertNil(minimalCF.transport_protocol)
     }
 
     func testToolCallSummaryAndStatsDecodePrincipalID() throws {

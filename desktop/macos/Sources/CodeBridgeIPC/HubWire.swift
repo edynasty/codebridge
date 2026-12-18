@@ -599,6 +599,8 @@ public struct CloudflareTunnelStatusResult: Codable, Equatable, Sendable {
     public var effective_url: String?
     public var token_file: String?
     public var has_token: Bool
+    public var ready_connections: Int?
+    public var transport_protocol: String?
     public var last_error: String?
     public var source: String
 
@@ -616,6 +618,8 @@ public struct CloudflareTunnelStatusResult: Codable, Equatable, Sendable {
         effective_url: String? = nil,
         token_file: String? = nil,
         has_token: Bool = false,
+        ready_connections: Int? = nil,
+        transport_protocol: String? = nil,
         last_error: String? = nil,
         source: String = "none"
     ) {
@@ -632,6 +636,8 @@ public struct CloudflareTunnelStatusResult: Codable, Equatable, Sendable {
         self.effective_url = effective_url
         self.token_file = token_file
         self.has_token = has_token
+        self.ready_connections = ready_connections
+        self.transport_protocol = transport_protocol
         self.last_error = last_error
         self.source = source
     }
@@ -639,7 +645,9 @@ public struct CloudflareTunnelStatusResult: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case enabled, mode, state, pid, restarts, binary, binary_found
         case target_url, public_url, detected_url, effective_url
-        case token_file, has_token, last_error, source
+        case token_file, has_token, ready_connections
+        case transport_protocol = "protocol"
+        case last_error, source
     }
 
     public init(from decoder: Decoder) throws {
@@ -657,6 +665,8 @@ public struct CloudflareTunnelStatusResult: Codable, Equatable, Sendable {
         self.effective_url = try c.decodeIfPresent(String.self, forKey: .effective_url)
         self.token_file = try c.decodeIfPresent(String.self, forKey: .token_file)
         self.has_token = try c.decodeIfPresent(Bool.self, forKey: .has_token) ?? false
+        self.ready_connections = try c.decodeIfPresent(Int.self, forKey: .ready_connections)
+        self.transport_protocol = try c.decodeIfPresent(String.self, forKey: .transport_protocol)
         self.last_error = try c.decodeIfPresent(String.self, forKey: .last_error)
         self.source = try c.decodeIfPresent(String.self, forKey: .source) ?? "none"
     }

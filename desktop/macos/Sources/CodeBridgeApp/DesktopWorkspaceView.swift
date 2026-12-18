@@ -1097,6 +1097,7 @@ struct StatusPill: View {
 struct InlineStatusBanner: View {
     let text: String
     let isError: Bool
+    var autoDismissAfter: TimeInterval? = 4.0
     let onDismiss: () -> Void
 
     var body: some View {
@@ -1110,7 +1111,9 @@ struct InlineStatusBanner: View {
                 .textSelection(.enabled)
             Spacer(minLength: 8)
             Button {
-                onDismiss()
+                withAnimation(.easeOut(duration: 0.16)) {
+                    onDismiss()
+                }
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 11, weight: .medium))
@@ -1128,6 +1131,15 @@ struct InlineStatusBanner: View {
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .strokeBorder(tint.opacity(0.24), lineWidth: 0.75)
         )
+        .task(id: "\(isError)|\(text)") {
+            guard !isError, let delay = autoDismissAfter, delay > 0 else { return }
+            let nanos = UInt64((delay * 1_000_000_000).rounded())
+            try? await Task.sleep(nanoseconds: nanos)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.2)) {
+                onDismiss()
+            }
+        }
     }
 }
 

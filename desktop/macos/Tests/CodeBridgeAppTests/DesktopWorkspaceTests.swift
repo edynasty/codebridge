@@ -1754,4 +1754,104 @@ final class DesktopWorkspaceTests: XCTestCase {
         XCTAssertEqual(vm.recordsViewModel.selectedAppFilterKey, "oauth:cb-client-work")
         XCTAssertEqual(vm.recordsViewModel.activeAppFilterOption?.accountNote, "Work")
     }
+
+    @MainActor
+    func testCompletedSetupTipsHideAutomatically() throws {
+        let suiteName = "com.codebridge.tests.tips.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let prefs = DesktopPreferences(defaults: defaults)
+
+        let vm = DesktopWorkspaceViewModel(
+            preferences: prefs,
+            loadOverview: { DaemonOverviewSnapshot(connected: true, daemonBinaryInstalled: true) }
+        )
+
+        // 1. Cloudflare BIC 1010 tip shows before any remote client has connected.
+        vm.embeddedHubStatus = EmbeddedHubStatusResult(
+            enabled: true,
+            running: true,
+            listenAddr: "127.0.0.1:8090",
+            oauthEnabled: true,
+            oauthClients: [
+                OAuthPublicClient(clientID: "cb-pending", name: "Muse", kind: "dcr", authorized: false),
+            ],
+            source: "override"
+        )
+        XCTAssertTrue(vm.shouldShowCloudflareBICTip)
+
+        // Once an OAuth client authorizes (e.g. Muse or Gemini Web), tip hides automatically.
+        vm.embeddedHubStatus = EmbeddedHubStatusResult(
+            enabled: true,
+            running: true,
+            listenAddr: "127.0.0.1:8090",
+            oauthEnabled: true,
+            oauthClients: [
+                OAuthPublicClient(clientID: "cb-muse", name: "Muse", kind: "dcr", authorized: true),
+            ],
+            source: "override"
+        )
+        XCTAssertFalse(vm.shouldShowCloudflareBICTip)
+
+        // A live remote_ai Bearer client also hides the tip automatically.
+        let remoteClient = ConnectedMCPClient(
+            sessionID: "sess_remote_1",
+            clientName: "Muse",
+            transport: "streamable_http",
+            scopeChannel: "remote_ai",
+            authKind: "bearer",
+            requestCount: 3
+        )
+        vm.embeddedHubStatus = EmbeddedHubStatusResult(
+            enabled: true,
+            running: true,
+            listenAddr: "127.0.0.1:8090",
+            connectedClients: [remoteClient],
+            source: "override"
+        )
+        XCTAssertFalse(vm.shouldShowCloudflareBICTip)
+
+        // Resetting back to no remote clients shows tip again until explicitly dismissed.
+        vm.embeddedHubStatus = EmbeddedHubStatusResult(
+            enabled: true,
+            running: true,
+            listenAddr: "127.0.0.1:8090",
+            source: "override"
+        )
+        XCTAssertTrue(vm.shouldShowCloudflareBICTip)
+        vm.preferences.cfBIC1010TipDismissed = true
+        XCTAssertFalse(vm.shouldShowCloudflareBICTip)
+        XCTAssertTrue(DesktopPreferences(defaults: defaults).cfBIC1010TipDismissed)
+
+        // 2. Onboarding hides automatically once daemon, connection, and any live grant are done
+        // even when selectedPrincipalID does not match the granted principal.
+        vm.overview = DaemonOverviewSnapshot(connected: true, daemonTCCSafe: true, daemonBinaryInstalled: true)
+        vm.cfTunnelStatus = CloudflareTunnelStatusResult(enabled: true, mode: "named", state: "running", binary_found: true)
+        XCTAssertTrue(vm.daemonStepDone)
+        XCTAssertTrue(vm.connectionStepDone)
+        XCTAssertFalse(vm.workspaceStepDone)
+        XCTAssertTrue(vm.shouldShowOnboarding)
+
+        let remoteGrantJSON = Data("""
+        {
+          "principal_id": "remote:all",
+          "principal_label": "All Remote AI Endpoints",
+          "grants": [
+            {
+              "grant_id": "nfg_remote_all",
+              "caller_class": "remote_ai",
+              "principal_id": "remote:all",
+              "principal_label": "All Remote AI Endpoints",
+              "roots": [],
+              "actions": ["read", "list", "write", "edit"],
+              "broad": true,
+              "created_at": "2026-12-18T10:00:00Z"
+            }
+          ]
+        }
+        """.utf8)
+        vm.filesStatus = try JSONDecoder().decode(NativeFileTrustStatus.self, from: remoteGrantJSON)
+        XCTAssertTrue(vm.workspaceStepDone)
+        XCTAssertFalse(vm.shouldShowOnboarding)
+    }
 }

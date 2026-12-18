@@ -246,6 +246,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApplication.shared.terminate(nil)
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        guard mode.hasComputerHost else { return }
+        MainActor.assumeIsolated {
+            guard let vm = desktopWindowController?.viewModel else { return }
+            vm.refreshNotificationStatus()
+            if vm.selectedSection == .permissions {
+                vm.refreshPermissions(silent: true)
+            }
+        }
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if mode.hasComputerHost {
             MainActor.assumeIsolated {

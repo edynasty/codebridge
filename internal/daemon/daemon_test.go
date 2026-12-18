@@ -52,6 +52,9 @@ func testDaemon(t *testing.T, mutate func(*Config)) *Daemon {
 	if err != nil {
 		t.Fatalf("daemon.New: %v", err)
 	}
+	if d.cfTunnel != nil {
+		d.cfTunnel.disablePublicProbe = true
+	}
 	return d
 }
 

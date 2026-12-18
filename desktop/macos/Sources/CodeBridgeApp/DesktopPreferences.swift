@@ -79,6 +79,7 @@ final class DesktopPreferences: ObservableObject {
         static let notifyMessages = "CodeBridge.Desktop.NotifyMessages"
         static let notifySound = "CodeBridge.Desktop.NotifySound"
         static let notificationPromptDismissed = "CodeBridge.Desktop.NotificationPromptDismissed"
+        static let cfBIC1010TipDismissed = "CodeBridge.Desktop.CFBIC1010TipDismissed"
         static let embeddedTokenScope = "CodeBridge.Desktop.EmbeddedTokenScope"
         static let connectedAppNotes = "CodeBridge.Desktop.ConnectedAppNotes"
     }
@@ -134,6 +135,12 @@ final class DesktopPreferences: ObservableObject {
         }
     }
 
+    @Published var cfBIC1010TipDismissed: Bool {
+        didSet {
+            defaults.set(cfBIC1010TipDismissed, forKey: Keys.cfBIC1010TipDismissed)
+        }
+    }
+
     /// Explicitly chosen Embedded HTTP MCP Bearer token scope ("local_mcp" or "remote_ai"),
     /// or nil when the user has not chosen one yet so the UI can auto-default to "remote_ai"
     /// when Cloudflare Tunnel or remote tokens are active.
@@ -183,6 +190,7 @@ final class DesktopPreferences: ObservableObject {
             Keys.notifyMessages: true,
             Keys.notifySound: true,
             Keys.notificationPromptDismissed: false,
+            Keys.cfBIC1010TipDismissed: false,
         ])
         self.showDockIcon = defaults.bool(forKey: Keys.showDockIcon)
         self.openMainWindowOnLaunch = defaults.bool(forKey: Keys.openMainWindowOnLaunch)
@@ -192,6 +200,7 @@ final class DesktopPreferences: ObservableObject {
         self.notifyMessages = defaults.bool(forKey: Keys.notifyMessages)
         self.notifySound = defaults.bool(forKey: Keys.notifySound)
         self.notificationPromptDismissed = defaults.bool(forKey: Keys.notificationPromptDismissed)
+        self.cfBIC1010TipDismissed = defaults.bool(forKey: Keys.cfBIC1010TipDismissed)
         let storedScope = defaults.string(forKey: Keys.embeddedTokenScope)
         if storedScope == "local_mcp" || storedScope == "remote_ai" {
             self.embeddedTokenScope = storedScope

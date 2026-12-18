@@ -540,6 +540,7 @@ struct CBBanner: View {
     let message: String
     let tint: Color
     let icon: String
+    var onDismiss: (() -> Void)? = nil
 
     var body: some View {
         HStack(alignment: .center, spacing: 9) {
@@ -552,6 +553,19 @@ struct CBBanner: View {
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
+            if let onDismiss {
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        onDismiss()
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(L10n.text("desktop.onboarding.dismiss", fallback: "Hide"))
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)

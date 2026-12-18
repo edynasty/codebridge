@@ -240,6 +240,16 @@ private struct DesktopSettingsView: View {
                         .font(.system(size: 11.5))
                         .foregroundStyle(viewModel.notificationFeedbackIsError ? CBColor.danger : CBColor.positive)
                         .fixedSize(horizontal: false, vertical: true)
+                        .task(id: "\(viewModel.notificationFeedbackIsError)|\(fb)") {
+                            guard !viewModel.notificationFeedbackIsError else { return }
+                            try? await Task.sleep(nanoseconds: 4_000_000_000)
+                            guard !Task.isCancelled else { return }
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                if viewModel.notificationFeedback == fb && !viewModel.notificationFeedbackIsError {
+                                    viewModel.notificationFeedback = nil
+                                }
+                            }
+                        }
                 }
             }
 

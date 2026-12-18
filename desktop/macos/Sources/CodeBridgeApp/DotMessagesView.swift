@@ -562,6 +562,16 @@ private struct DotSubscriptionsDrawer: View {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill((viewModel.webhookFeedbackIsError ? Color(red: 0.90, green: 0.30, blue: 0.28) : Color(red: 0.16, green: 0.72, blue: 0.44)).opacity(0.10))
                 )
+                .task(id: "\(viewModel.webhookFeedbackIsError)|\(feedback)") {
+                    guard !viewModel.webhookFeedbackIsError else { return }
+                    try? await Task.sleep(nanoseconds: 4_000_000_000)
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        if viewModel.webhookFeedback == feedback && !viewModel.webhookFeedbackIsError {
+                            viewModel.webhookFeedback = nil
+                        }
+                    }
+                }
             }
 
             if showAddWebhookForm {
@@ -1615,5 +1625,13 @@ private struct DotSendNoticeBanner: View {
                         .stroke(color.opacity(0.32), lineWidth: 0.8)
                 )
         )
+        .task(id: notice) {
+            guard notice.kind == .delivered else { return }
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.2)) {
+                onDismiss()
+            }
+        }
     }
 }

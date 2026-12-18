@@ -1603,7 +1603,7 @@ struct DesktopConnectionsPane: View {
                         Spacer(minLength: 0)
                     }
 
-                    if let lastErr = status.last_error, !lastErr.isEmpty {
+                    if let lastErr = status.last_error, !lastErr.isEmpty, !status.connected {
                         CBBanner(message: lastErr, tint: CBColor.warning, icon: "exclamationmark.triangle.fill")
                     }
                 }
@@ -1771,7 +1771,9 @@ struct DesktopConnectionsPane: View {
             }
         } content: {
             VStack(alignment: .leading, spacing: 10) {
-                if let lastErr = viewModel.tunnelStatus?.last_error, !lastErr.isEmpty {
+                if let lastErr = viewModel.tunnelStatus?.last_error,
+                   !lastErr.isEmpty,
+                   viewModel.tunnelStatus?.state != "running" {
                     CBBanner(message: lastErr, tint: CBColor.warning, icon: "exclamationmark.triangle.fill")
                 }
                 if let status = viewModel.tunnelStatus, (status.pid ?? 0) > 0 || !(status.binary ?? "").isEmpty || !(status.api_key_file ?? "").isEmpty {
@@ -2024,16 +2026,30 @@ struct DesktopConnectionsPane: View {
                 icon: "checkmark.seal.fill",
                 iconTint: CBColor.positive
             ) {
-                Button {
-                    viewModel.revealInFinder(
-                        exported.output_path,
-                        selectFolderItself: exported.kind == ClientPackageExportKind.geminiSkillsDir.rawValue
-                    )
-                } label: {
-                    Label(L10n.text("desktop.projects.reveal", fallback: "Reveal"), systemImage: "folder")
+                HStack(spacing: 8) {
+                    Button {
+                        viewModel.revealInFinder(
+                            exported.output_path,
+                            selectFolderItself: exported.kind == ClientPackageExportKind.geminiSkillsDir.rawValue
+                        )
+                    } label: {
+                        Label(L10n.text("desktop.projects.reveal", fallback: "Reveal"), systemImage: "folder")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            viewModel.lastExportedPackage = nil
+                        }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.text("desktop.onboarding.dismiss", fallback: "Hide"))
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             } content: {
                 VStack(alignment: .leading, spacing: 6) {
                     CBKeyValueRow(L10n.text("desktop.export.field.file", fallback: "File")) {
@@ -2317,7 +2333,10 @@ struct DesktopConnectionsPane: View {
                         viewModel.cfFeedback = nil
                     }
                 }
-                if let lastErr = cfStatus?.last_error, !lastErr.isEmpty, lastErr != viewModel.cfFeedback {
+                if let lastErr = cfStatus?.last_error,
+                   !lastErr.isEmpty,
+                   lastErr != viewModel.cfFeedback,
+                   cfState != "running" {
                     CBBanner(message: lastErr, tint: CBColor.warning, icon: "exclamationmark.triangle.fill")
                 }
 
@@ -2411,6 +2430,18 @@ struct DesktopConnectionsPane: View {
                     )
                 }
 
+                // Automatic reconnect in progress
+                if cfEnabled && (cfState == "backoff" || cfState == "restarting" || cfState == "reconnecting") {
+                    CBBanner(
+                        message: L10n.text(
+                            "desktop.cf.auto_reconnecting_banner",
+                            fallback: "CodeBridge is automatically monitoring and reconnecting Cloudflare Tunnel (and switches to HTTP/2 automatically if QUIC UDP is blocked)."
+                        ),
+                        tint: CBColor.info,
+                        icon: "arrow.triangle.2.circlepath.circle.fill"
+                    )
+                }
+
                 // Live public HTTPS endpoint box
                 if let pubURL = viewModel.activeCloudflarePublicURL,
                    let mcpURL = viewModel.activeCloudflareMCPURL {
@@ -2439,6 +2470,12 @@ struct DesktopConnectionsPane: View {
                             HStack(spacing: 10) {
                                 if let pid = cfStatus.pid, pid > 0 {
                                     Text(verbatim: "PID \(pid)")
+                                }
+                                if let ready = cfStatus.ready_connections, ready > 0 {
+                                    Text(L10n.format("desktop.cf.ready_conns", fallback: "%d conns", ready))
+                                }
+                                if let proto = cfStatus.transport_protocol, !proto.isEmpty {
+                                    Text(verbatim: proto.uppercased())
                                 }
                                 if let target = cfStatus.target_url, !target.isEmpty {
                                     Text(verbatim: "→ \(target)")
@@ -2633,15 +2670,20 @@ struct DesktopConnectionsPane: View {
                             }
                         }
 
-                        CBBanner(
-                            message: L10n.text(
-                                "desktop.cf.bic_1010_hint",
-                                fallback: "Tip: If Muse or another headless MCP client fails with Cloudflare 403 (error code: 1010), disable \"Browser Integrity Check\" for this hostname under Cloudflare Dashboard → Rules → Configuration Rules."
-                            ),
-                            tint: CBColor.info,
-                            icon: "info.circle.fill"
-                        )
-                        .padding(.top, 8)
+                        if viewModel.shouldShowCloudflareBICTip {
+                            CBBanner(
+                                message: L10n.text(
+                                    "desktop.cf.bic_1010_hint",
+                                    fallback: "Tip: If Muse or another headless MCP client fails with Cloudflare 403 (error code: 1010), disable \"Browser Integrity Check\" for this hostname under Cloudflare Dashboard → Rules → Configuration Rules."
+                                ),
+                                tint: CBColor.info,
+                                icon: "info.circle.fill",
+                                onDismiss: {
+                                    viewModel.preferences.cfBIC1010TipDismissed = true
+                                }
+                            )
+                            .padding(.top, 8)
+                        }
                     }
 
                     CBFormRow(
@@ -3230,7 +3272,7 @@ struct DesktopConnectionsPane: View {
         case "starting":
             return L10n.text("desktop.cf.state.starting", fallback: "Starting…")
         case "restarting", "backoff", "reconnecting":
-            return L10n.text("desktop.cf.state.restarting", fallback: "Retrying…")
+            return L10n.text("desktop.cf.state.restarting", fallback: "Auto-reconnecting…")
         case "waiting_for_hub":
             return L10n.text("desktop.cf.state.waiting_for_hub", fallback: "Waiting for HTTP MCP")
         case "binary_missing":

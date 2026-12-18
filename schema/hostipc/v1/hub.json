@@ -210,6 +210,8 @@
         "effective_url": { "type": "string" },
         "token_file": { "type": "string" },
         "has_token": { "type": "boolean" },
+        "ready_connections": { "type": "integer", "minimum": 0 },
+        "protocol": { "type": "string" },
         "last_error": { "type": "string" },
         "source": { "type": "string", "enum": ["override", "none"] }
       }

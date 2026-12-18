@@ -835,7 +835,9 @@
 "desktop.cf.stop" = "Stop Tunnel";
 "desktop.cf.state.running" = "Live";
 "desktop.cf.state.starting" = "Starting…";
-"desktop.cf.state.restarting" = "Retrying…";
+"desktop.cf.state.restarting" = "Auto-reconnecting…";
+"desktop.cf.auto_reconnecting_banner" = "CodeBridge is automatically monitoring and reconnecting Cloudflare Tunnel (and switches to HTTP/2 automatically if QUIC UDP is blocked).";
+"desktop.cf.ready_conns" = "%d conns";
 "desktop.cf.state.waiting_for_hub" = "Waiting for HTTP MCP";
 "desktop.cf.state.binary_missing" = "cloudflared Missing";
 "desktop.cf.state.failed" = "Failed";
@@ -962,7 +964,7 @@
 "desktop.reconnect.help" = "Reconnect active tunnels and remote links without restarting CodeBridge";
 "desktop.cf.reconnect_help" = "Restart cloudflared to establish a fresh tunnel after a Wi-Fi switch";
 "desktop.reconnect.network_offline" = "Mac network is offline. Remote tunnels will reconnect automatically when Wi-Fi or Ethernet returns.";
-"desktop.reconnect.degraded_summary" = "Remote channel disconnected or reconnecting: %@. Click Reconnect if you recently switched Wi-Fi.";
+"desktop.reconnect.degraded_summary" = "Remote channel reconnecting automatically: %@. It usually recovers within seconds, or click Reconnect Now to retry immediately.";
 "desktop.reconnect.channel.cloudflare" = "Cloudflare Tunnel";
 "desktop.reconnect.channel.hub_link" = "Multi-PC Hub";
 "desktop.reconnect.channel.tunnel" = "OpenAI Tunnel";

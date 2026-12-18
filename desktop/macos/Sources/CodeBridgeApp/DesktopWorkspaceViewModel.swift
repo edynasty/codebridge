@@ -376,6 +376,21 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     private var permissionsInFlight = false
     private var projectsInFlight = false
 
+    // Adaptive channel health polling while the main window is visible so
+    // automatic Cloudflare / Tunnel / Hub reconnect transitions clear live.
+    private var windowVisible = false
+    private var channelStatusPollWork: DispatchWorkItem?
+    private var channelStatusPollInterval: TimeInterval?
+    var channelDegradedPollInterval: TimeInterval = 2.5
+    var channelIdlePollInterval: TimeInterval = 15.0
+
+    // Tracks transient "reconnecting / starting" feedback banners so they
+    // disappear immediately as soon as a subsequent status refresh confirms recovery.
+    private var serviceActionClearsOnHealthy = false
+    private var cfFeedbackClearsOnRunning = false
+    private var tunnelFeedbackClearsOnRunning = false
+    private var hubFeedbackClearsOnConnected = false
+
     init(
         recordsViewModel: RecordsViewModel = RecordsViewModel(),
         preferences: DesktopPreferences = .shared,
@@ -714,11 +729,19 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         overview.tunnelState == "running"
             || hubLinkStatus?.connected == true
             || embeddedHubStatus?.running == true
+            || cfTunnelStatus?.state == "running"
+            || (embeddedHubStatus?.oauth_clients.contains(where: \.authorized) == true)
             || recordsViewModel.stats.total_count > 0
     }
 
     var workspaceStepDone: Bool {
-        effectiveFilesGrant != nil || effectiveShellGrant != nil || !projects.isEmpty
+        effectiveFilesGrant != nil
+            || effectiveShellGrant != nil
+            || effectiveComputerGrant != nil
+            || (filesStatus?.grants.contains(where: \.live) == true)
+            || (shellStatus?.grants.contains(where: \.live) == true)
+            || (computerStatus?.grants.contains(where: \.live) == true)
+            || !projects.isEmpty
     }
 
     var shouldShowOnboarding: Bool {
@@ -1085,6 +1108,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         onActiveSectionChanged?(section)
         syncPaneVisibility()
         refresh(section: section)
+        reconcileChannelStatusPolling()
     }
 
     func openConnections(tab: ConnectionsChannelTab) {
@@ -1093,12 +1117,14 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     }
 
     func windowDidAppear() {
+        windowVisible = true
         syncPaneVisibility()
         refreshNotificationStatus()
         refresh(section: selectedSection)
         if selectedSection != .overview {
             refreshOverview()
         }
+        reconcileChannelStatusPolling(forceReschedule: true)
     }
 
     func refreshNotificationStatus() {
@@ -1133,8 +1159,53 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     }
 
     func windowDidClose() {
+        windowVisible = false
+        stopChannelStatusPolling()
         recordsViewModel.stopAutoRefresh()
         recordsViewModel.dotViewModel.setPaneVisible(false)
+    }
+
+    private var desiredChannelStatusPollInterval: TimeInterval? {
+        guard windowVisible else { return nil }
+        if degradedRemoteChannelSummary != nil || isReconnectingAnyChannel {
+            return channelDegradedPollInterval
+        }
+        if selectedSection == .overview || selectedSection == .connections {
+            return channelIdlePollInterval
+        }
+        return nil
+    }
+
+    private func stopChannelStatusPolling() {
+        channelStatusPollWork?.cancel()
+        channelStatusPollWork = nil
+        channelStatusPollInterval = nil
+    }
+
+    func reconcileChannelStatusPolling(forceReschedule: Bool = false) {
+        guard let targetInterval = desiredChannelStatusPollInterval else {
+            stopChannelStatusPolling()
+            return
+        }
+        if !forceReschedule, channelStatusPollWork != nil, channelStatusPollInterval == targetInterval {
+            return
+        }
+        channelStatusPollWork?.cancel()
+        channelStatusPollInterval = targetInterval
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.windowVisible else { return }
+            self.channelStatusPollWork = nil
+            self.channelStatusPollInterval = nil
+            self.refreshCloudflareTunnel(silent: true)
+            self.refreshTunnel(silent: true)
+            self.refreshHubLink(silent: true)
+            if self.selectedSection == .overview || self.degradedRemoteChannelSummary != nil {
+                self.refreshOverview(silent: true)
+            }
+            self.reconcileChannelStatusPolling()
+        }
+        channelStatusPollWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + targetInterval, execute: work)
     }
 
     private func syncPaneVisibility() {
@@ -1211,6 +1282,8 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                 if !silent || !self.overview.isEffectivelyEqual(to: snapshot) {
                     self.overview = snapshot
                 }
+                self.clearRecoveredTransientFeedbacks()
+                self.reconcileChannelStatusPolling()
                 self.refreshComputerSessionsFromEngine()
             }
         }
@@ -1231,11 +1304,13 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                 case .success(let summary):
                     self.serviceActionMessage = summary
                     self.serviceActionIsError = false
+                    self.serviceActionClearsOnHealthy = false
                     self.refreshOverview()
                     self.refreshTunnel()
                 case .failure(let error):
                     self.serviceActionMessage = String(describing: error)
                     self.serviceActionIsError = true
+                    self.serviceActionClearsOnHealthy = false
                 }
             }
         }
@@ -1256,10 +1331,12 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                 case .success(let summary):
                     self.serviceActionMessage = summary
                     self.serviceActionIsError = false
+                    self.serviceActionClearsOnHealthy = false
                     self.refreshOverview()
                 case .failure(let error):
                     self.serviceActionMessage = String(describing: error)
                     self.serviceActionIsError = true
+                    self.serviceActionClearsOnHealthy = false
                 }
             }
         }
@@ -1312,6 +1389,22 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         case "remote_ai": return "remote_ai"
         default: return nil
         }
+    }
+
+    /// Hides the Cloudflare 403 (1010) Browser Integrity Check setup tip once
+    /// manually dismissed or once at least one remote OAuth / HTTP client has
+    /// already connected or authorized successfully through the public endpoint.
+    var shouldShowCloudflareBICTip: Bool {
+        guard !preferences.cfBIC1010TipDismissed else { return false }
+        if let embedded = embeddedHubStatus {
+            if embedded.oauth_clients.contains(where: \.authorized) {
+                return false
+            }
+            if embedded.connected_clients.contains(where: { $0.scope_channel == "remote_ai" || $0.auth_kind == "oauth" }) {
+                return false
+            }
+        }
+        return true
     }
 
     /// Shows the Cloudflare remote_ai warning only when Cloudflare Tunnel is enabled,
@@ -2557,6 +2650,8 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                     }
                     self.syncDefaultEmbeddedTokenScopeIfNeeded(cfEnabled: status.enabled)
                     self.syncHookBaseURLToMessages()
+                    self.clearRecoveredTransientFeedbacks()
+                    self.reconcileChannelStatusPolling()
                     if self.cfTunnelError != nil {
                         self.cfTunnelError = nil
                     }
@@ -2654,29 +2749,35 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                         self.cfFormDirty = false
                         if !status.enabled {
                             self.cfFeedback = L10n.text("desktop.cf.applied_stopped", fallback: "Cloudflare Tunnel stopped.")
+                            self.cfFeedbackClearsOnRunning = false
                         } else if status.state == "waiting_for_hub" {
                             self.cfFeedback = L10n.text(
                                 "desktop.cf.applied_waiting_hub",
                                 fallback: "Cloudflare Tunnel enabled — turn on Embedded HTTP MCP Server above to start exposing it."
                             )
+                            self.cfFeedbackClearsOnRunning = true
                         } else if status.state == "running", let url = status.effective_url, !url.isEmpty {
                             self.cfFeedback = L10n.format(
                                 "desktop.cf.applied_running",
                                 fallback: "Cloudflare Tunnel is live at %@.",
                                 url
                             )
+                            self.cfFeedbackClearsOnRunning = false
                         } else if status.mode == "quick" {
                             self.cfFeedback = L10n.text(
                                 "desktop.cf.applied_starting_quick",
                                 fallback: "Cloudflare Quick Tunnel is starting — detecting trycloudflare.com URL…"
                             )
+                            self.cfFeedbackClearsOnRunning = true
                         } else {
                             self.cfFeedback = L10n.text(
                                 "desktop.cf.applied_starting_named",
                                 fallback: "Cloudflare Named Tunnel is starting…"
                             )
+                            self.cfFeedbackClearsOnRunning = true
                         }
                         self.cfFeedbackIsError = false
+                        self.reconcileChannelStatusPolling()
                         if status.enabled && (status.state == "starting" || status.state == "restarting") {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
                                 self?.refreshCloudflareTunnel(silent: true)
@@ -2748,7 +2849,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         let sep = L10n.text("desktop.reconnect.list_sep", fallback: ", ")
         return L10n.format(
             "desktop.reconnect.degraded_summary",
-            fallback: "Remote channel disconnected or reconnecting: %@. Click Reconnect if you recently switched Wi-Fi.",
+            fallback: "Remote channel reconnecting automatically: %@. It usually recovers within seconds, or click Reconnect Now to retry immediately.",
             issues.joined(separator: sep)
         )
     }
@@ -2763,6 +2864,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             refreshHubLink(silent: true)
             refreshTunnel(silent: true)
         }
+        reconcileChannelStatusPolling()
     }
 
     func reconnectChannels(targets: [String] = ["all"], reason: String = "manual") {
@@ -2814,18 +2916,23 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             case "cloudflare":
                 cfFeedback = message
                 cfFeedbackIsError = isErr
+                cfFeedbackClearsOnRunning = !isErr
             case "hub_link":
                 hubFeedback = message
                 hubFeedbackIsError = isErr
+                hubFeedbackClearsOnConnected = !isErr
             case "tunnel":
                 tunnelFeedback = message
                 tunnelFeedbackIsError = isErr
+                tunnelFeedbackClearsOnRunning = !isErr
             default:
                 if reason == "manual" || !res.reconnected.isEmpty || isErr {
                     serviceActionMessage = message
                     serviceActionIsError = isErr
+                    serviceActionClearsOnHealthy = !isErr
                 }
             }
+            reconcileChannelStatusPolling()
             schedulePostReconnectRefreshes()
         } else {
             let errText = outcome.error ?? L10n.text("desktop.reconnect.failed", fallback: "Reconnect failed.")
@@ -2833,18 +2940,47 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             case "cloudflare":
                 cfFeedback = errText
                 cfFeedbackIsError = true
+                cfFeedbackClearsOnRunning = false
             case "hub_link":
                 hubFeedback = errText
                 hubFeedbackIsError = true
+                hubFeedbackClearsOnConnected = false
             case "tunnel":
                 tunnelFeedback = errText
                 tunnelFeedbackIsError = true
+                tunnelFeedbackClearsOnRunning = false
             default:
                 if reason == "manual" {
                     serviceActionMessage = errText
                     serviceActionIsError = true
+                    serviceActionClearsOnHealthy = false
                 }
             }
+        }
+    }
+
+    private func clearRecoveredTransientFeedbacks() {
+        if cfFeedbackClearsOnRunning && !cfFeedbackIsError {
+            if let cf = cfTunnelStatus, !cf.enabled || cf.state == "running" {
+                cfFeedback = nil
+                cfFeedbackClearsOnRunning = false
+            }
+        }
+        if tunnelFeedbackClearsOnRunning && !tunnelFeedbackIsError {
+            if let tunnel = tunnelStatus, !tunnel.configured || tunnel.state == "running" {
+                tunnelFeedback = nil
+                tunnelFeedbackClearsOnRunning = false
+            }
+        }
+        if hubFeedbackClearsOnConnected && !hubFeedbackIsError {
+            if let hub = hubLinkStatus, !hub.configured || hub.connected {
+                hubFeedback = nil
+                hubFeedbackClearsOnConnected = false
+            }
+        }
+        if serviceActionClearsOnHealthy && !serviceActionIsError && !isReconnectingAnyChannel && degradedRemoteChannelSummary == nil {
+            serviceActionMessage = nil
+            serviceActionClearsOnHealthy = false
         }
     }
 
@@ -2914,6 +3050,8 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                     if self.hubLinkError != nil {
                         self.hubLinkError = nil
                     }
+                    self.clearRecoveredTransientFeedbacks()
+                    self.reconcileChannelStatusPolling()
                     if !self.hubFormDirty {
                         let nextURL = status.hub_url ?? ""
                         if self.hubURLInput != nextURL {
@@ -3037,6 +3175,8 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                     if self.tunnelError != nil {
                         self.tunnelError = nil
                     }
+                    self.clearRecoveredTransientFeedbacks()
+                    self.reconcileChannelStatusPolling()
                     if !self.tunnelIDDirty {
                         let nextID = status.tunnel_id ?? ""
                         if self.tunnelIDInput != nextID {
@@ -3093,6 +3233,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                             trimmedID
                         )
                         self.tunnelFeedbackIsError = false
+                        self.tunnelFeedbackClearsOnRunning = true
                         DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
                             self?.refreshTunnel()
                             self?.refreshOverview()

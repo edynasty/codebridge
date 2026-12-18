@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -34,13 +36,32 @@ const (
 	CFStateBackoff       = "backoff"
 	CFStateFailed        = "failed"
 
-	cfInitialBackoff  = 1 * time.Second
-	cfMaxBackoff      = 30 * time.Second
-	cfStableRunWindow = 60 * time.Second
-	cfNamedReadyDelay = 1500 * time.Millisecond
+	cfInitialBackoff           = 1 * time.Second
+	cfMaxBackoff               = 30 * time.Second
+	cfStableRunWindow          = 60 * time.Second
+	cfNamedReadyDelay          = 1500 * time.Millisecond
+	cfHealthCheckInterval      = 5 * time.Second
+	cfStartupTimeout           = 30 * time.Second
+	cfBackoffRecycleDelay      = 15 * time.Second
+	cfPublicProbeWarmup        = 20 * time.Second
+	cfPublicProbeInterval      = 45 * time.Second
+	cfPublicProbeFailThreshold = 2
 )
 
-var tryCloudflareURLPattern = regexp.MustCompile(`https://[a-z0-9][a-z0-9-]*\.trycloudflare\.com`)
+var (
+	tryCloudflareURLPattern = regexp.MustCompile(`https://[a-z0-9][a-z0-9-]*\.trycloudflare\.com`)
+	cfMetricsServerPattern  = regexp.MustCompile(`Starting metrics server on ((?:127\.0\.0\.1|localhost|\[::1\]):\d+)/metrics`)
+	cfConnIndexPattern      = regexp.MustCompile(`\bconnIndex=(\d+)\b`)
+	cfProtocolPattern       = regexp.MustCompile(`\b(?:protocol=|Initial protocol )(quic|http2)\b`)
+)
+
+type cfPublicProbeOutcome int
+
+const (
+	cfPublicProbeHealthy cfPublicProbeOutcome = iota
+	cfPublicProbeInconclusive
+	cfPublicProbeEdgeDown
+)
 
 // CloudflareTunnelConfig is the durable non-secret operator configuration
 // stored at <data-dir>/cloudflare-tunnel.json (mode 0600).
@@ -58,34 +79,38 @@ type CloudflareTunnelConfig struct {
 // CloudflareTunnelStatus is the secret-free status snapshot returned by
 // Host IPC hub.cloudflare_status / hub.cloudflare_configure.
 type CloudflareTunnelStatus struct {
-	Enabled      bool   `json:"enabled"`
-	Mode         string `json:"mode"`
-	State        string `json:"state"`
-	PID          int    `json:"pid,omitempty"`
-	Restarts     int    `json:"restarts"`
-	Binary       string `json:"binary,omitempty"`
-	BinaryFound  bool   `json:"binary_found"`
-	TargetURL    string `json:"target_url,omitempty"`
-	PublicURL    string `json:"public_url,omitempty"`
-	DetectedURL  string `json:"detected_url,omitempty"`
-	EffectiveURL string `json:"effective_url,omitempty"`
-	TokenFile    string `json:"token_file,omitempty"`
-	HasToken     bool   `json:"has_token"`
-	LastError    string `json:"last_error,omitempty"`
-	Source       string `json:"source"`
+	Enabled          bool   `json:"enabled"`
+	Mode             string `json:"mode"`
+	State            string `json:"state"`
+	PID              int    `json:"pid,omitempty"`
+	Restarts         int    `json:"restarts"`
+	Binary           string `json:"binary,omitempty"`
+	BinaryFound      bool   `json:"binary_found"`
+	TargetURL        string `json:"target_url,omitempty"`
+	PublicURL        string `json:"public_url,omitempty"`
+	DetectedURL      string `json:"detected_url,omitempty"`
+	EffectiveURL     string `json:"effective_url,omitempty"`
+	TokenFile        string `json:"token_file,omitempty"`
+	HasToken         bool   `json:"has_token"`
+	ReadyConnections int    `json:"ready_connections,omitempty"`
+	Protocol         string `json:"protocol,omitempty"`
+	LastError        string `json:"last_error,omitempty"`
+	Source           string `json:"source"`
 }
 
 type cloudflareTunnelRuntime struct {
 	mu       sync.Mutex
 	switchMu sync.Mutex
 
-	cfg         CloudflareTunnelConfig
-	source      string
-	state       string
-	restarts    int
-	lastError   string
-	targetURL   string
-	detectedURL string
+	cfg              CloudflareTunnelConfig
+	source           string
+	state            string
+	restarts         int
+	lastError        string
+	targetURL        string
+	detectedURL      string
+	readyConnections int
+	protocol         string
 
 	cmd       *exec.Cmd
 	runCancel context.CancelFunc
@@ -93,9 +118,17 @@ type cloudflareTunnelRuntime struct {
 	baseCtx   context.Context
 
 	// Testability knobs (default to production constants when zero).
-	stableRunWindow time.Duration
-	namedReadyDelay time.Duration
-	initialBackoff  time.Duration
+	stableRunWindow     time.Duration
+	namedReadyDelay     time.Duration
+	initialBackoff      time.Duration
+	maxBackoff          time.Duration
+	healthCheckInterval time.Duration
+	startupTimeout      time.Duration
+	backoffRecycleDelay time.Duration
+	publicProbeWarmup   time.Duration
+	publicProbeInterval time.Duration
+	disablePublicProbe  bool
+	publicHealthProbeFn func(ctx context.Context, publicURL, localTargetURL string) cfPublicProbeOutcome
 }
 
 func cloudflareConfigPath(dataDir string) string {
@@ -293,12 +326,18 @@ func (d *Daemon) initCloudflareTunnelConfig() {
 		source = "override"
 	}
 	d.cfTunnel = &cloudflareTunnelRuntime{
-		cfg:             cfg,
-		source:          source,
-		state:           CFStateStopped,
-		stableRunWindow: cfStableRunWindow,
-		namedReadyDelay: cfNamedReadyDelay,
-		initialBackoff:  cfInitialBackoff,
+		cfg:                 cfg,
+		source:              source,
+		state:               CFStateStopped,
+		stableRunWindow:     cfStableRunWindow,
+		namedReadyDelay:     cfNamedReadyDelay,
+		initialBackoff:      cfInitialBackoff,
+		maxBackoff:          cfMaxBackoff,
+		healthCheckInterval: cfHealthCheckInterval,
+		startupTimeout:      cfStartupTimeout,
+		backoffRecycleDelay: cfBackoffRecycleDelay,
+		publicProbeWarmup:   cfPublicProbeWarmup,
+		publicProbeInterval: cfPublicProbeInterval,
 	}
 }
 
@@ -363,19 +402,21 @@ func (d *Daemon) CloudflareTunnelStatus() CloudflareTunnelStatus {
 	hasToken := tokenFile != "" && validateTunnelAPIKeyFile(tokenFile) == nil
 
 	st := CloudflareTunnelStatus{
-		Enabled:     cfg.Enabled,
-		Mode:        mode,
-		State:       d.cfTunnel.state,
-		Restarts:    d.cfTunnel.restarts,
-		Binary:      bin,
-		BinaryFound: found,
-		TargetURL:   d.cfTunnel.targetURL,
-		PublicURL:   cfg.PublicURL,
-		DetectedURL: d.cfTunnel.detectedURL,
-		TokenFile:   tokenFile,
-		HasToken:    hasToken,
-		LastError:   d.cfTunnel.lastError,
-		Source:      d.cfTunnel.source,
+		Enabled:          cfg.Enabled,
+		Mode:             mode,
+		State:            d.cfTunnel.state,
+		Restarts:         d.cfTunnel.restarts,
+		Binary:           bin,
+		BinaryFound:      found,
+		TargetURL:        d.cfTunnel.targetURL,
+		PublicURL:        cfg.PublicURL,
+		DetectedURL:      d.cfTunnel.detectedURL,
+		TokenFile:        tokenFile,
+		HasToken:         hasToken,
+		ReadyConnections: d.cfTunnel.readyConnections,
+		Protocol:         d.cfTunnel.protocol,
+		LastError:        d.cfTunnel.lastError,
+		Source:           d.cfTunnel.source,
 	}
 	if d.cfTunnel.cmd != nil && d.cfTunnel.cmd.Process != nil {
 		st.PID = d.cfTunnel.cmd.Process.Pid
@@ -490,6 +531,8 @@ func (d *Daemon) ConfigureCloudflareTunnel(_ context.Context, req CloudflareTunn
 	d.cfTunnel.restarts = 0
 	d.cfTunnel.lastError = ""
 	d.cfTunnel.detectedURL = ""
+	d.cfTunnel.readyConnections = 0
+	d.cfTunnel.protocol = ""
 	d.cfTunnel.mu.Unlock()
 
 	d.reconcileCloudflareTunnelLocked()
@@ -547,6 +590,8 @@ func (d *Daemon) reconcileCloudflareTunnelLocked() {
 	d.cfTunnel.mu.Lock()
 	d.cfTunnel.targetURL = target
 	d.cfTunnel.detectedURL = ""
+	d.cfTunnel.readyConnections = 0
+	d.cfTunnel.protocol = ""
 	d.cfTunnel.state = CFStateStarting
 	d.cfTunnel.lastError = ""
 	d.cfTunnel.runCancel = cancel
@@ -596,6 +641,8 @@ func (d *Daemon) stopCloudflareTunnelChildLocked(finalState, lastErr string) {
 	d.cfTunnel.cmd = nil
 	d.cfTunnel.state = finalState
 	d.cfTunnel.detectedURL = ""
+	d.cfTunnel.readyConnections = 0
+	d.cfTunnel.protocol = ""
 	d.cfTunnel.lastError = lastErr
 	if finalState == CFStateStopped || finalState == CFStateWaitingForHub {
 		d.cfTunnel.targetURL = ""
@@ -608,6 +655,25 @@ func (d *Daemon) cloudflareLogPath() string {
 		return filepath.Join(filepath.Dir(logFile), "cloudflare-tunnel.log")
 	}
 	return ""
+}
+
+type cfChildRunState struct {
+	mu                  sync.Mutex
+	started             time.Time
+	sawCloudflaredLogs  bool
+	sawDisconnect       bool
+	sawQUICFailure      bool
+	everReady           bool
+	becameRunningAt     time.Time
+	unhealthySince      time.Time
+	metricsAddr         string
+	protocol            string
+	registeredConns     map[int]bool
+	probedReadyConns    int
+	hasProbedReady      bool
+	publicProbeFailures int
+	lastPublicProbeAt   time.Time
+	recycleReason       string
 }
 
 func (d *Daemon) cloudflareLoop(ctx context.Context, done chan struct{}, binary string, cfg CloudflareTunnelConfig, targetURL string) {
@@ -626,9 +692,13 @@ func (d *Daemon) cloudflareLoop(ctx context.Context, done chan struct{}, binary 
 
 	mode := normalizeCFMode(cfg.Mode)
 	d.cfTunnel.mu.Lock()
-	backoff := d.cfTunnel.initialBackoff
-	if backoff <= 0 {
-		backoff = cfInitialBackoff
+	initialBackoff := d.cfTunnel.initialBackoff
+	if initialBackoff <= 0 {
+		initialBackoff = cfInitialBackoff
+	}
+	maxBackoff := d.cfTunnel.maxBackoff
+	if maxBackoff <= 0 {
+		maxBackoff = cfMaxBackoff
 	}
 	stableWindow := d.cfTunnel.stableRunWindow
 	if stableWindow <= 0 {
@@ -638,7 +708,37 @@ func (d *Daemon) cloudflareLoop(ctx context.Context, done chan struct{}, binary 
 	if namedDelay <= 0 {
 		namedDelay = cfNamedReadyDelay
 	}
+	healthCheckInterval := d.cfTunnel.healthCheckInterval
+	if healthCheckInterval <= 0 {
+		healthCheckInterval = cfHealthCheckInterval
+	}
+	startupTimeout := d.cfTunnel.startupTimeout
+	if startupTimeout <= 0 {
+		startupTimeout = cfStartupTimeout
+	}
+	backoffRecycleDelay := d.cfTunnel.backoffRecycleDelay
+	if backoffRecycleDelay <= 0 {
+		backoffRecycleDelay = cfBackoffRecycleDelay
+	}
+	publicProbeWarmup := d.cfTunnel.publicProbeWarmup
+	if publicProbeWarmup <= 0 {
+		publicProbeWarmup = cfPublicProbeWarmup
+	}
+	publicProbeInterval := d.cfTunnel.publicProbeInterval
+	if publicProbeInterval <= 0 {
+		publicProbeInterval = cfPublicProbeInterval
+	}
+	disablePublicProbe := d.cfTunnel.disablePublicProbe
+	publicProbeFn := d.cfTunnel.publicHealthProbeFn
 	d.cfTunnel.mu.Unlock()
+
+	if publicProbeFn == nil && !disablePublicProbe {
+		publicProbeFn = defaultCloudflarePublicHealthProbe
+	}
+
+	backoff := initialBackoff
+	consecutiveFailures := 0
+	useHTTP2Fallback := false
 
 	for {
 		if ctx.Err() != nil {
@@ -647,13 +747,18 @@ func (d *Daemon) cloudflareLoop(ctx context.Context, done chan struct{}, binary 
 
 		var (
 			args []string
-			env  = os.Environ()
+			env  = filterEnvKey(os.Environ(), "TUNNEL_TRANSPORT_PROTOCOL")
 		)
+		if useHTTP2Fallback {
+			env = append(env, "TUNNEL_TRANSPORT_PROTOCOL=http2")
+		}
 		if mode == CFModeNamed {
 			token, err := readCloudflareTokenFromFile(cfg.TokenFile)
 			if err != nil {
 				d.cfTunnel.mu.Lock()
 				d.cfTunnel.state = CFStateFailed
+				d.cfTunnel.readyConnections = 0
+				d.cfTunnel.protocol = ""
 				d.cfTunnel.lastError = err.Error()
 				d.cfTunnel.mu.Unlock()
 				d.log.Error("cloudflare named tunnel token invalid", "error", err.Error())
@@ -670,12 +775,13 @@ func (d *Daemon) cloudflareLoop(ctx context.Context, done chan struct{}, binary 
 		if pipeErr != nil {
 			d.cfTunnel.mu.Lock()
 			d.cfTunnel.state = CFStateBackoff
+			d.cfTunnel.readyConnections = 0
 			d.cfTunnel.lastError = pipeErr.Error()
 			d.cfTunnel.mu.Unlock()
 			if !sleepCtx(ctx, backoff) {
 				return
 			}
-			backoff = growBackoff(backoff, cfMaxBackoff)
+			backoff = growBackoff(backoff, maxBackoff)
 			continue
 		}
 
@@ -690,52 +796,274 @@ func (d *Daemon) cloudflareLoop(ctx context.Context, done chan struct{}, binary 
 		}
 		cmd.WaitDelay = 1500 * time.Millisecond
 
-		d.log.Info("cloudflare tunnel starting", "mode", mode, "binary", binary, "target_url", targetURL)
+		transportLabel := "auto"
+		if useHTTP2Fallback {
+			transportLabel = "http2"
+		}
+		d.log.Info("cloudflare tunnel starting",
+			"mode", mode,
+			"binary", binary,
+			"target_url", targetURL,
+			"transport", transportLabel)
 		if err := cmd.Start(); err != nil {
 			_ = pw.Close()
 			_ = pr.Close()
 			d.cfTunnel.mu.Lock()
 			d.cfTunnel.restarts++
 			d.cfTunnel.state = CFStateBackoff
+			d.cfTunnel.readyConnections = 0
+			d.cfTunnel.protocol = ""
 			d.cfTunnel.lastError = err.Error()
 			d.cfTunnel.mu.Unlock()
 			d.log.Warn("cloudflare tunnel start failed", "mode", mode, "error", err.Error())
 			if !sleepCtx(ctx, backoff) {
 				return
 			}
-			backoff = growBackoff(backoff, cfMaxBackoff)
+			backoff = growBackoff(backoff, maxBackoff)
 			continue
 		}
 		// Close parent's write end immediately so pr receives EOF as soon as the child exits.
 		_ = pw.Close()
 
+		started := time.Now()
+		runState := &cfChildRunState{
+			started:         started,
+			registeredConns: make(map[int]bool, 4),
+		}
+		if useHTTP2Fallback {
+			runState.protocol = "http2"
+		}
+
 		d.cfTunnel.mu.Lock()
 		d.cfTunnel.cmd = cmd
 		d.cfTunnel.state = CFStateStarting
 		d.cfTunnel.detectedURL = ""
+		d.cfTunnel.readyConnections = 0
+		d.cfTunnel.protocol = runState.protocol
 		d.cfTunnel.lastError = ""
 		d.cfTunnel.mu.Unlock()
 
 		runCtx, runCancel := context.WithCancel(ctx)
+		var auxWG sync.WaitGroup
+		var recycleOnce sync.Once
+
+		triggerRecycle := func(myCmd *exec.Cmd, reason string, clearDetectedURL bool) {
+			recycleOnce.Do(func() {
+				runState.mu.Lock()
+				runState.recycleReason = reason
+				runState.mu.Unlock()
+
+				d.cfTunnel.mu.Lock()
+				if d.cfTunnel.cmd == myCmd {
+					d.cfTunnel.state = CFStateBackoff
+					d.cfTunnel.readyConnections = 0
+					if clearDetectedURL {
+						d.cfTunnel.detectedURL = ""
+					}
+					d.cfTunnel.lastError = reason
+				}
+				d.cfTunnel.mu.Unlock()
+
+				d.log.Warn("cloudflare tunnel recycling child for automatic reconnect",
+					"mode", mode,
+					"reason", reason,
+					"target_url", targetURL)
+
+				auxWG.Add(1)
+				go func(proc *os.Process) {
+					defer auxWG.Done()
+					if proc == nil {
+						return
+					}
+					terminateProcessGroupGracefully(proc)
+					if !sleepCtx(runCtx, 2500*time.Millisecond) {
+						return
+					}
+					killProcessGroup(proc)
+				}(myCmd.Process)
+			})
+		}
+
 		if mode == CFModeNamed {
-			// Promote named tunnel to running once it stays alive past the initial connect window
-			// (or earlier if cloudflared logs "Registered tunnel connection").
+			// Fallback promotion ONLY for minimal/silent binaries that do not emit
+			// real cloudflared startup logs; real cloudflared waits for an actual
+			// "Registered tunnel connection" or /ready readyConnections > 0 so we
+			// never falsely report Live while offline.
+			auxWG.Add(1)
 			go func(myCmd *exec.Cmd) {
+				defer auxWG.Done()
 				if !sleepCtx(runCtx, namedDelay) {
 					return
 				}
+				runState.mu.Lock()
+				hasRealLogs := runState.sawCloudflaredLogs || runState.sawDisconnect || runState.metricsAddr != ""
+				runState.mu.Unlock()
+				if hasRealLogs {
+					return
+				}
+				promoted := false
 				d.cfTunnel.mu.Lock()
 				if d.cfTunnel.cmd == myCmd && d.cfTunnel.state == CFStateStarting {
 					d.cfTunnel.state = CFStateRunning
+					promoted = true
 				}
 				d.cfTunnel.mu.Unlock()
+				if promoted {
+					now := time.Now()
+					runState.mu.Lock()
+					runState.everReady = true
+					if runState.becameRunningAt.IsZero() {
+						runState.becameRunningAt = now
+					}
+					runState.unhealthySince = time.Time{}
+					runState.mu.Unlock()
+				}
 			}(cmd)
 		}
+
+		// Active watchdog: polls cloudflared's local /ready endpoint, detects
+		// stuck startup or prolonged disconnect, and optionally catches silent
+		// Cloudflare edge 530/502 zombie tunnels while local hub is healthy.
+		auxWG.Add(1)
+		go func(myCmd *exec.Cmd) {
+			defer auxWG.Done()
+			ticker := time.NewTicker(healthCheckInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-runCtx.Done():
+					return
+				case <-ticker.C:
+					now := time.Now()
+
+					runState.mu.Lock()
+					metricsAddr := runState.metricsAddr
+					everReady := runState.everReady
+					runState.mu.Unlock()
+
+					if metricsAddr != "" {
+						readyConns, ok, reachable := probeCloudflareReadyEndpoint(runCtx, metricsAddr)
+						if reachable {
+							if ok && readyConns > 0 {
+								runState.mu.Lock()
+								runState.hasProbedReady = true
+								runState.probedReadyConns = readyConns
+								runState.everReady = true
+								if runState.becameRunningAt.IsZero() {
+									runState.becameRunningAt = now
+								}
+								runState.unhealthySince = time.Time{}
+								runState.mu.Unlock()
+
+								d.cfTunnel.mu.Lock()
+								if d.cfTunnel.cmd == myCmd {
+									d.cfTunnel.state = CFStateRunning
+									d.cfTunnel.readyConnections = readyConns
+									d.cfTunnel.lastError = ""
+								}
+								d.cfTunnel.mu.Unlock()
+							} else {
+								runState.mu.Lock()
+								runState.hasProbedReady = true
+								runState.probedReadyConns = 0
+								clear(runState.registeredConns)
+								wasEverReady := runState.everReady
+								if wasEverReady && runState.unhealthySince.IsZero() {
+									runState.unhealthySince = now
+								}
+								runState.mu.Unlock()
+
+								if wasEverReady {
+									d.cfTunnel.mu.Lock()
+									if d.cfTunnel.cmd == myCmd && (d.cfTunnel.state == CFStateRunning || d.cfTunnel.state == CFStateBackoff) {
+										d.cfTunnel.state = CFStateBackoff
+										d.cfTunnel.readyConnections = 0
+										if d.cfTunnel.lastError == "" {
+											d.cfTunnel.lastError = "cloudflare tunnel lost all edge connections; auto-reconnecting"
+										}
+									}
+									d.cfTunnel.mu.Unlock()
+								}
+							}
+						}
+					}
+
+					runState.mu.Lock()
+					everReady = runState.everReady
+					becameRunningAt := runState.becameRunningAt
+					unhealthySince := runState.unhealthySince
+					lastPublicProbeAt := runState.lastPublicProbeAt
+					runState.mu.Unlock()
+
+					d.cfTunnel.mu.Lock()
+					isCurrent := d.cfTunnel.cmd == myCmd
+					cfState := d.cfTunnel.state
+					effectiveURL := ""
+					if cfState == CFStateRunning {
+						if mode == CFModeQuick {
+							effectiveURL = d.cfTunnel.detectedURL
+						} else {
+							effectiveURL = cfg.PublicURL
+						}
+					}
+					d.cfTunnel.mu.Unlock()
+					if !isCurrent {
+						return
+					}
+
+					// 1. Stuck startup without ever registering an edge connection.
+					if !everReady && startupTimeout > 0 && now.Sub(started) >= startupTimeout {
+						triggerRecycle(myCmd, "cloudflare tunnel failed to connect within startup window; auto-reconnecting", mode == CFModeQuick)
+						return
+					}
+
+					// 2. Prolonged disconnect / zero ready connections in backoff.
+					if cfState == CFStateBackoff && !unhealthySince.IsZero() && backoffRecycleDelay > 0 && now.Sub(unhealthySince) >= backoffRecycleDelay {
+						triggerRecycle(myCmd, "cloudflare tunnel remained disconnected; restarting cloudflared to reconnect", mode == CFModeQuick)
+						return
+					}
+
+					// 3. Optional end-to-end Cloudflare edge zombie check (530 / 502 with Cloudflare header
+					// while local origin /healthz is 200). Local client timeouts are ignored so proxy/GFW
+					// never trigger false-positive restarts.
+					if publicProbeFn != nil &&
+						cfState == CFStateRunning &&
+						everReady &&
+						strings.HasPrefix(effectiveURL, "https://") &&
+						!becameRunningAt.IsZero() &&
+						now.Sub(becameRunningAt) >= publicProbeWarmup &&
+						(lastPublicProbeAt.IsZero() || now.Sub(lastPublicProbeAt) >= publicProbeInterval) {
+						runState.mu.Lock()
+						runState.lastPublicProbeAt = now
+						runState.mu.Unlock()
+
+						outcome := publicProbeFn(runCtx, effectiveURL, targetURL)
+						switch outcome {
+						case cfPublicProbeHealthy:
+							runState.mu.Lock()
+							runState.publicProbeFailures = 0
+							runState.mu.Unlock()
+						case cfPublicProbeEdgeDown:
+							runState.mu.Lock()
+							runState.publicProbeFailures++
+							fails := runState.publicProbeFailures
+							runState.mu.Unlock()
+							d.log.Warn("cloudflare public health probe detected edge error while local origin is healthy",
+								"url", effectiveURL,
+								"consecutive_failures", fails)
+							if fails >= cfPublicProbeFailThreshold {
+								triggerRecycle(myCmd, "cloudflare edge returned tunnel error while local hub is healthy; auto-reconnecting", mode == CFModeQuick)
+								return
+							}
+						}
+					}
+				}
+			}
+		}(cmd)
 
 		scanDone := make(chan struct{})
 		var lastOutputLine string
 		var lineMu sync.Mutex
-		var recycleOnce sync.Once
 		go func(myCmd *exec.Cmd) {
 			defer close(scanDone)
 			defer func() { _ = pr.Close() }()
@@ -752,8 +1080,46 @@ func (d *Daemon) cloudflareLoop(ctx context.Context, done chan struct{}, binary 
 					lastOutputLine = trimmed
 					lineMu.Unlock()
 				}
+
+				if isRealCloudflaredLogLine(line) {
+					runState.mu.Lock()
+					runState.sawCloudflaredLogs = true
+					runState.mu.Unlock()
+				}
+				if m := cfMetricsServerPattern.FindStringSubmatch(line); len(m) == 2 {
+					runState.mu.Lock()
+					runState.sawCloudflaredLogs = true
+					runState.metricsAddr = m[1]
+					runState.mu.Unlock()
+				}
+				if m := cfProtocolPattern.FindStringSubmatch(line); len(m) == 2 {
+					proto := m[1]
+					runState.mu.Lock()
+					runState.protocol = proto
+					runState.mu.Unlock()
+					d.cfTunnel.mu.Lock()
+					if d.cfTunnel.cmd == myCmd {
+						d.cfTunnel.protocol = proto
+					}
+					d.cfTunnel.mu.Unlock()
+				}
+				if isCloudflareQUICFailureLine(line) {
+					runState.mu.Lock()
+					runState.sawQUICFailure = true
+					runState.mu.Unlock()
+				}
+
 				if mode == CFModeQuick {
 					if m := tryCloudflareURLPattern.FindString(line); m != "" {
+						now := time.Now()
+						runState.mu.Lock()
+						runState.everReady = true
+						if runState.becameRunningAt.IsZero() {
+							runState.becameRunningAt = now
+						}
+						runState.unhealthySince = time.Time{}
+						runState.mu.Unlock()
+
 						d.cfTunnel.mu.Lock()
 						if d.cfTunnel.cmd == myCmd {
 							changed := d.cfTunnel.detectedURL != m
@@ -771,34 +1137,82 @@ func (d *Daemon) cloudflareLoop(ctx context.Context, done chan struct{}, binary 
 					}
 				}
 				if strings.Contains(line, "Registered tunnel connection") {
+					now := time.Now()
+					idx, hasIdx := parseCloudflareConnIndex(line)
+					runState.mu.Lock()
+					if hasIdx {
+						runState.registeredConns[idx] = true
+					}
+					readyCount := len(runState.registeredConns)
+					if runState.probedReadyConns > readyCount {
+						readyCount = runState.probedReadyConns
+					}
+					if readyCount == 0 {
+						readyCount = 1
+					}
+					runState.everReady = true
+					if runState.becameRunningAt.IsZero() {
+						runState.becameRunningAt = now
+					}
+					runState.unhealthySince = time.Time{}
+					runState.publicProbeFailures = 0
+					proto := runState.protocol
+					runState.mu.Unlock()
+
 					d.cfTunnel.mu.Lock()
 					if d.cfTunnel.cmd == myCmd {
 						d.cfTunnel.state = CFStateRunning
+						d.cfTunnel.readyConnections = readyCount
+						if proto != "" {
+							d.cfTunnel.protocol = proto
+						}
 						d.cfTunnel.lastError = ""
 					}
 					d.cfTunnel.mu.Unlock()
 					continue
 				}
 				if mode == CFModeQuick && isCloudflareQuickTunnelExpiredLine(line) {
-					d.cfTunnel.mu.Lock()
-					if d.cfTunnel.cmd == myCmd {
-						d.cfTunnel.state = CFStateBackoff
-						d.cfTunnel.detectedURL = ""
-						d.cfTunnel.lastError = "quick tunnel expired after network change; requesting a fresh tunnel"
-					}
-					d.cfTunnel.mu.Unlock()
-					recycleOnce.Do(func() {
-						d.log.Warn("cloudflare quick tunnel expired; recycling child for fresh tunnel", "target_url", targetURL)
-						if myCmd.Process != nil {
-							terminateProcessGroupGracefully(myCmd.Process)
-						}
-					})
+					triggerRecycle(myCmd, "quick tunnel expired after network change; requesting a fresh tunnel", true)
 					continue
 				}
 				if disconnectMsg, disconnected := classifyCloudflareDisconnectLine(line); disconnected {
+					now := time.Now()
+					isGlobalFatal := strings.Contains(strings.ToLower(line), "no more connections active")
+					idx, hasIdx := parseCloudflareConnIndex(line)
+
+					partialChurn := false
+					remainingConns := 0
+					runState.mu.Lock()
+					runState.sawDisconnect = true
+					if hasIdx && !isGlobalFatal && len(runState.registeredConns) > 0 {
+						delete(runState.registeredConns, idx)
+						if len(runState.registeredConns) > 0 {
+							partialChurn = true
+							remainingConns = len(runState.registeredConns)
+						}
+					}
+					if !partialChurn {
+						clear(runState.registeredConns)
+						runState.probedReadyConns = 0
+						if runState.unhealthySince.IsZero() {
+							runState.unhealthySince = now
+						}
+					}
+					runState.mu.Unlock()
+
+					if partialChurn {
+						d.cfTunnel.mu.Lock()
+						if d.cfTunnel.cmd == myCmd && d.cfTunnel.state == CFStateRunning {
+							d.cfTunnel.readyConnections = remainingConns
+						}
+						d.cfTunnel.mu.Unlock()
+						continue
+					}
+
 					d.cfTunnel.mu.Lock()
 					if d.cfTunnel.cmd == myCmd && (d.cfTunnel.state == CFStateRunning || d.cfTunnel.state == CFStateStarting || d.cfTunnel.state == CFStateBackoff) {
 						d.cfTunnel.state = CFStateBackoff
+						d.cfTunnel.readyConnections = 0
 						d.cfTunnel.lastError = disconnectMsg
 					}
 					d.cfTunnel.mu.Unlock()
@@ -806,22 +1220,59 @@ func (d *Daemon) cloudflareLoop(ctx context.Context, done chan struct{}, binary 
 			}
 		}(cmd)
 
-		started := time.Now()
 		waitErr := cmd.Wait()
 		runCancel()
 		if cmd.Process != nil {
 			killProcessGroup(cmd.Process)
 		}
 		<-scanDone
-		ranFor := time.Since(started)
+		auxWG.Wait()
+
+		endTime := time.Now()
+		runState.mu.Lock()
+		everReady := runState.everReady
+		becameRunningAt := runState.becameRunningAt
+		unhealthySince := runState.unhealthySince
+		sawQUICFailure := runState.sawQUICFailure
+		recycleReason := runState.recycleReason
+		runState.mu.Unlock()
+
+		var healthyFor time.Duration
+		if everReady && !becameRunningAt.IsZero() {
+			healthyEnd := endTime
+			if !unhealthySince.IsZero() && unhealthySince.After(becameRunningAt) {
+				healthyEnd = unhealthySince
+			}
+			healthyFor = healthyEnd.Sub(becameRunningAt)
+		}
 
 		d.cfTunnel.mu.Lock()
 		if d.cfTunnel.cmd == cmd {
 			d.cfTunnel.cmd = nil
 		}
-		if ranFor >= stableWindow {
+		d.cfTunnel.readyConnections = 0
+		if healthyFor >= stableWindow {
 			d.cfTunnel.restarts = 0
-			backoff = cfInitialBackoff
+			backoff = initialBackoff
+			consecutiveFailures = 0
+			useHTTP2Fallback = false
+		} else if everReady && consecutiveFailures == 0 {
+			// First disconnect after a healthy connection recovers quickly.
+			backoff = initialBackoff
+			consecutiveFailures = 1
+		} else {
+			consecutiveFailures++
+			if sawQUICFailure && !useHTTP2Fallback {
+				useHTTP2Fallback = true
+				d.log.Info("cloudflare tunnel enabling HTTP/2 transport fallback after QUIC failure",
+					"mode", mode,
+					"consecutive_failures", consecutiveFailures)
+			} else if useHTTP2Fallback && consecutiveFailures%2 == 0 {
+				useHTTP2Fallback = false
+				d.log.Info("cloudflare tunnel resetting transport protocol to auto for next retry",
+					"mode", mode,
+					"consecutive_failures", consecutiveFailures)
+			}
 		}
 		d.cfTunnel.mu.Unlock()
 
@@ -832,15 +1283,18 @@ func (d *Daemon) cloudflareLoop(ctx context.Context, done chan struct{}, binary 
 		lineMu.Lock()
 		hint := lastOutputLine
 		lineMu.Unlock()
-		errMsg := "cloudflared exited unexpectedly"
-		if waitErr != nil {
-			errMsg = waitErr.Error()
-		}
-		if hint != "" && !strings.Contains(strings.ToLower(hint), "token") {
-			if len(hint) > 220 {
-				hint = hint[:220]
+		errMsg := recycleReason
+		if errMsg == "" {
+			errMsg = "cloudflared exited unexpectedly"
+			if waitErr != nil {
+				errMsg = waitErr.Error()
 			}
-			errMsg = errMsg + ": " + hint
+			if hint != "" && !strings.Contains(strings.ToLower(hint), "token") {
+				if len(hint) > 220 {
+					hint = hint[:220]
+				}
+				errMsg = errMsg + ": " + hint
+			}
 		}
 
 		d.cfTunnel.mu.Lock()
@@ -848,14 +1302,20 @@ func (d *Daemon) cloudflareLoop(ctx context.Context, done chan struct{}, binary 
 		restarts := d.cfTunnel.restarts
 		d.cfTunnel.state = CFStateBackoff
 		d.cfTunnel.detectedURL = ""
+		d.cfTunnel.readyConnections = 0
+		d.cfTunnel.protocol = ""
 		d.cfTunnel.lastError = errMsg
 		d.cfTunnel.mu.Unlock()
-		d.log.Warn("cloudflare tunnel exited; restarting", "mode", mode, "restarts", restarts, "error", errMsg)
+		d.log.Warn("cloudflare tunnel exited; auto-reconnecting",
+			"mode", mode,
+			"restarts", restarts,
+			"retry_in", backoff.String(),
+			"error", errMsg)
 
 		if !sleepCtx(ctx, backoff) {
 			return
 		}
-		backoff = growBackoff(backoff, cfMaxBackoff)
+		backoff = growBackoff(backoff, maxBackoff)
 	}
 }
 
@@ -882,12 +1342,54 @@ func (d *Daemon) ReconnectCloudflareTunnel(_ context.Context, reason string) (Cl
 	d.cfTunnel.restarts = 0
 	d.cfTunnel.lastError = ""
 	d.cfTunnel.detectedURL = ""
+	d.cfTunnel.readyConnections = 0
+	d.cfTunnel.protocol = ""
 	d.cfTunnel.mu.Unlock()
 	d.reconcileCloudflareTunnelLocked()
 	d.log.Info("cloudflare tunnel reconnected",
 		"reason", normalizeReconnectReason(reason),
 		"mode", mode)
 	return d.CloudflareTunnelStatus(), true, nil
+}
+
+func filterEnvKey(env []string, key string) []string {
+	prefix := key + "="
+	out := make([]string, 0, len(env))
+	for _, entry := range env {
+		if strings.HasPrefix(entry, prefix) {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
+func parseCloudflareConnIndex(line string) (int, bool) {
+	m := cfConnIndexPattern.FindStringSubmatch(line)
+	if len(m) != 2 {
+		return 0, false
+	}
+	n, err := strconv.Atoi(m[1])
+	if err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
+func isRealCloudflaredLogLine(line string) bool {
+	return strings.Contains(line, "Starting tunnel") ||
+		strings.Contains(line, "Starting metrics server on ") ||
+		strings.Contains(line, "Generated Connector ID:") ||
+		strings.Contains(line, "Initial protocol ")
+}
+
+func isCloudflareQUICFailureLine(line string) bool {
+	lower := strings.ToLower(line)
+	return strings.Contains(lower, "failed to dial a quic connection") ||
+		strings.Contains(lower, "failed to serve quic connection") ||
+		strings.Contains(lower, "failed to create new quic connection") ||
+		strings.Contains(lower, "failed to dial to edge with quic") ||
+		strings.Contains(lower, "quic connection failed")
 }
 
 func isCloudflareQuickTunnelExpiredLine(line string) bool {
@@ -905,6 +1407,7 @@ func classifyCloudflareDisconnectLine(line string) (string, bool) {
 	if strings.Contains(lower, "precheck") ||
 		strings.Contains(lower, "udp connectivity") ||
 		strings.Contains(lower, "canceled by remote") ||
+		strings.Contains(lower, "incoming request ended abruptly") ||
 		strings.Contains(lower, "request failed") {
 		return "", false
 	}
@@ -915,13 +1418,139 @@ func classifyCloudflareDisconnectLine(line string) (string, bool) {
 		return "cloudflare tunnel connection unregistered; reconnecting", true
 	case strings.Contains(lower, "failed to serve quic connection"):
 		return "cloudflare QUIC connection dropped; reconnecting", true
-	case strings.Contains(lower, "failed to dial a quic connection") || strings.Contains(lower, "failed to dial"):
+	case strings.Contains(lower, "failed to dial a quic connection") ||
+		strings.Contains(lower, "failed to create new quic connection") ||
+		strings.Contains(lower, "failed to dial to edge") ||
+		strings.Contains(lower, "failed to dial"):
 		return "cloudflare edge dial failed; reconnecting", true
 	case strings.Contains(lower, "connection terminated") || strings.Contains(lower, "no more connections active"):
 		return "cloudflare tunnel connection terminated; reconnecting", true
+	case strings.Contains(lower, "unable to establish connection") || strings.Contains(lower, "serve tunnel error"):
+		return "cloudflare tunnel unable to reach edge; reconnecting", true
+	case strings.Contains(lower, "failed to fetch tunnel configuration") || strings.Contains(lower, "failed to get tunnel"):
+		return "cloudflare tunnel configuration fetch failed; reconnecting", true
 	case strings.Contains(lower, "retrying connection in up to"):
 		return "cloudflare tunnel reconnecting to edge", true
+	case (strings.Contains(lower, "quic") || strings.Contains(lower, "edge")) &&
+		(strings.Contains(lower, "handshake timeout") || strings.Contains(lower, "no recent network activity")):
+		return "cloudflare edge connection timed out; reconnecting", true
+	case strings.Contains(lower, "argotunnel.com") &&
+		(strings.Contains(lower, "no such host") || strings.Contains(lower, "i/o timeout") || strings.Contains(lower, "server misbehaving")):
+		return "cloudflare DNS resolution failed; reconnecting", true
 	default:
 		return "", false
 	}
+}
+
+type cfReadyResponse struct {
+	Status           int `json:"status"`
+	ReadyConnections int `json:"readyConnections"`
+}
+
+// probeCloudflareReadyEndpoint queries cloudflared's local loopback /ready
+// endpoint without using any HTTP proxy. Returns (readyConnections, ok, reachable).
+func probeCloudflareReadyEndpoint(ctx context.Context, metricsAddr string) (int, bool, bool) {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(metricsAddr))
+	if err != nil {
+		return 0, false, false
+	}
+	if host != "127.0.0.1" && host != "localhost" && host != "::1" {
+		return 0, false, false
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, "http://"+metricsAddr+"/ready", nil)
+	if err != nil {
+		return 0, false, false
+	}
+	client := &http.Client{
+		Transport: &http.Transport{
+			Proxy:             nil,
+			DisableKeepAlives: true,
+		},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, false, false
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	var parsed cfReadyResponse
+	_ = json.Unmarshal(body, &parsed)
+	if resp.StatusCode == http.StatusOK && parsed.ReadyConnections > 0 {
+		return parsed.ReadyConnections, true, true
+	}
+	return parsed.ReadyConnections, false, true
+}
+
+// defaultCloudflarePublicHealthProbe verifies whether Cloudflare Edge is actively
+// reporting a tunnel origin error (HTTP 530, or 502/503 with Cloudflare headers)
+// while the local loopback hub origin responds HTTP 200. Local transport timeouts
+// or DNS failures return cfPublicProbeInconclusive so proxy/firewall setups never
+// trigger false-positive restarts.
+func defaultCloudflarePublicHealthProbe(ctx context.Context, publicURL, localTargetURL string) cfPublicProbeOutcome {
+	localURL := strings.TrimRight(strings.TrimSpace(localTargetURL), "/")
+	pubURL := strings.TrimRight(strings.TrimSpace(publicURL), "/")
+	if localURL == "" || !strings.HasPrefix(pubURL, "https://") {
+		return cfPublicProbeInconclusive
+	}
+
+	localCtx, localCancel := context.WithTimeout(ctx, 3*time.Second)
+	defer localCancel()
+	localReq, err := http.NewRequestWithContext(localCtx, http.MethodGet, localURL+"/healthz", nil)
+	if err != nil {
+		return cfPublicProbeInconclusive
+	}
+	localClient := &http.Client{
+		Transport: &http.Transport{
+			Proxy:             nil,
+			DisableKeepAlives: true,
+		},
+	}
+	localResp, err := localClient.Do(localReq)
+	if err != nil {
+		return cfPublicProbeInconclusive
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(localResp.Body, 4096))
+	_ = localResp.Body.Close()
+	if localResp.StatusCode != http.StatusOK {
+		return cfPublicProbeInconclusive
+	}
+
+	pubCtx, pubCancel := context.WithTimeout(ctx, 8*time.Second)
+	defer pubCancel()
+	pubReq, err := http.NewRequestWithContext(pubCtx, http.MethodGet, pubURL+"/healthz", nil)
+	if err != nil {
+		return cfPublicProbeInconclusive
+	}
+	pubReq.Header.Set("User-Agent", "CodeBridge-Tunnel-Watchdog/1.0")
+	pubClient := &http.Client{
+		Transport: &http.Transport{
+			Proxy:             http.ProxyFromEnvironment,
+			DisableKeepAlives: true,
+		},
+	}
+	pubResp, err := pubClient.Do(pubReq)
+	if err != nil {
+		return cfPublicProbeInconclusive
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(pubResp.Body, 4096))
+	_ = pubResp.Body.Close()
+
+	return classifyCloudflarePublicProbeResponse(pubResp.StatusCode, pubResp.Header)
+}
+
+func classifyCloudflarePublicProbeResponse(statusCode int, headers http.Header) cfPublicProbeOutcome {
+	if statusCode >= 200 && statusCode < 500 {
+		return cfPublicProbeHealthy
+	}
+	if statusCode == 530 {
+		return cfPublicProbeEdgeDown
+	}
+	if statusCode == http.StatusBadGateway || statusCode == http.StatusServiceUnavailable {
+		if headers.Get("Cf-Ray") != "" || strings.Contains(strings.ToLower(headers.Get("Server")), "cloudflare") {
+			return cfPublicProbeEdgeDown
+		}
+	}
+	return cfPublicProbeInconclusive
 }

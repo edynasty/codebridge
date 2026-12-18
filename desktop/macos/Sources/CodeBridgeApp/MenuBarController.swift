@@ -34,6 +34,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var remoteChannelDegraded = false
     private var networkOffline = false
     private var reconnectingChannels = false
+    private var degradedFollowupWork: DispatchWorkItem?
     private let checkConnection: (() throws -> Void)?
     private let checkRemoteDegraded: (() -> Bool)?
     private let reconnectChannelsAction: () -> DaemonClient.HubReconnectOutcome
@@ -277,6 +278,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     func shutdown() {
+        degradedFollowupWork?.cancel()
+        degradedFollowupWork = nil
         desktopAccess?.close()
         projectManager?.close()
         completionInbox?.close()
@@ -609,6 +612,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     func refreshConnection() {
         guard !connectionLoading else { return }
+        degradedFollowupWork?.cancel()
+        degradedFollowupWork = nil
         connectionLoading = true
         let customCheck = checkConnection
         let customDegraded = checkRemoteDegraded
@@ -632,6 +637,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 self.connected = outcome.connected
                 self.remoteChannelDegraded = outcome.degraded
                 self.refreshStatusItem()
+                if outcome.connected && outcome.degraded && !self.networkOffline {
+                    let followup = DispatchWorkItem { [weak self] in
+                        self?.refreshConnection()
+                    }
+                    self.degradedFollowupWork = followup
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 4.0, execute: followup)
+                }
             }
         }
     }
