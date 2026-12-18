@@ -1333,6 +1333,24 @@ struct DesktopConnectionsPane: View {
                     text: localizedHubLinkState(state),
                     tint: connected ? CBColor.positive : (viewModel.hubLinkStatus?.configured == true ? CBColor.warning : CBColor.neutral)
                 )
+                if viewModel.hubLinkStatus?.configured == true {
+                    Button {
+                        viewModel.reconnectChannels(targets: ["hub_link"], reason: "manual")
+                    } label: {
+                        if viewModel.isReconnectingTarget("hub_link") {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label(
+                                L10n.text("desktop.reconnect.button", fallback: "Reconnect"),
+                                systemImage: "arrow.triangle.2.circlepath"
+                            )
+                            .font(.system(size: 11.5))
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(viewModel.hubLinkApplying || viewModel.isReconnectingTarget("hub_link"))
+                }
                 Button {
                     viewModel.refreshHubLink(silent: false)
                 } label: {
@@ -1497,6 +1515,24 @@ struct DesktopConnectionsPane: View {
                     text: localizedTunnelState(state),
                     tint: state == "running" ? CBColor.positive : (viewModel.overview.tunnelConfigured ? CBColor.warning : CBColor.neutral)
                 )
+                if viewModel.overview.tunnelConfigured || viewModel.tunnelStatus?.configured == true {
+                    Button {
+                        viewModel.reconnectChannels(targets: ["tunnel"], reason: "manual")
+                    } label: {
+                        if viewModel.isReconnectingTarget("tunnel") {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label(
+                                L10n.text("desktop.reconnect.button", fallback: "Reconnect"),
+                                systemImage: "arrow.triangle.2.circlepath"
+                            )
+                            .font(.system(size: 11.5))
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(viewModel.tunnelApplying || viewModel.isReconnectingTarget("tunnel"))
+                }
                 Button {
                     viewModel.refreshTunnel(silent: false)
                 } label: {
@@ -1508,30 +1544,35 @@ struct DesktopConnectionsPane: View {
                 .disabled(viewModel.tunnelLoading || viewModel.tunnelApplying)
             }
         } content: {
-            if let status = viewModel.tunnelStatus, (status.pid ?? 0) > 0 || !(status.binary ?? "").isEmpty || !(status.api_key_file ?? "").isEmpty {
-                VStack(spacing: 4) {
-                    if let pid = status.pid, pid > 0 {
-                        CBKeyValueRow("PID") {
-                            Text(verbatim: "\(pid) · restarts: \(status.restarts) · source: \(status.source)")
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    if let bin = status.binary, !bin.isEmpty {
-                        CBKeyValueRow(L10n.text("desktop.connections.tunnel_bin", fallback: "Tunnel Binary")) {
-                            CBCopyableChip(value: abbreviateHomePath(bin))
-                        }
-                    }
-                    if let keyFile = status.api_key_file, !keyFile.isEmpty {
-                        CBKeyValueRow(L10n.text("desktop.connections.key_file", fallback: "Key File (0600)")) {
-                            CBCopyableChip(value: abbreviateHomePath(keyFile))
-                        }
-                    }
+            VStack(alignment: .leading, spacing: 10) {
+                if let lastErr = viewModel.tunnelStatus?.last_error, !lastErr.isEmpty {
+                    CBBanner(message: lastErr, tint: CBColor.warning, icon: "exclamationmark.triangle.fill")
                 }
-            } else {
-                Text(L10n.text("desktop.overview.channel_tunnel_hint", fallback: "Direct ChatGPT cloud bridge"))
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                if let status = viewModel.tunnelStatus, (status.pid ?? 0) > 0 || !(status.binary ?? "").isEmpty || !(status.api_key_file ?? "").isEmpty {
+                    VStack(spacing: 4) {
+                        if let pid = status.pid, pid > 0 {
+                            CBKeyValueRow("PID") {
+                                Text(verbatim: "\(pid) · restarts: \(status.restarts) · source: \(status.source)")
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        if let bin = status.binary, !bin.isEmpty {
+                            CBKeyValueRow(L10n.text("desktop.connections.tunnel_bin", fallback: "Tunnel Binary")) {
+                                CBCopyableChip(value: abbreviateHomePath(bin))
+                            }
+                        }
+                        if let keyFile = status.api_key_file, !keyFile.isEmpty {
+                            CBKeyValueRow(L10n.text("desktop.connections.key_file", fallback: "Key File (0600)")) {
+                                CBCopyableChip(value: abbreviateHomePath(keyFile))
+                            }
+                        }
+                    }
+                } else {
+                    Text(L10n.text("desktop.overview.channel_tunnel_hint", fallback: "Direct ChatGPT cloud bridge"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
             }
         }
 
@@ -1740,6 +1781,25 @@ struct DesktopConnectionsPane: View {
                     text: localizedCloudflareState(cfState),
                     tint: cloudflareStateTint(cfState)
                 )
+                if cfEnabled {
+                    Button {
+                        viewModel.reconnectChannels(targets: ["cloudflare"], reason: "manual")
+                    } label: {
+                        if viewModel.isReconnectingTarget("cloudflare") {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label(
+                                L10n.text("desktop.reconnect.button", fallback: "Reconnect"),
+                                systemImage: "arrow.triangle.2.circlepath"
+                            )
+                            .font(.system(size: 11.5))
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(viewModel.cfTunnelApplying || viewModel.isReconnectingTarget("cloudflare"))
+                    .help(L10n.text("desktop.cf.reconnect_help", fallback: "Restart cloudflared to establish a fresh tunnel after Wi-Fi switch"))
+                }
                 Button {
                     viewModel.openCloudflareDashboard()
                 } label: {
@@ -2431,7 +2491,7 @@ struct DesktopConnectionsPane: View {
             return L10n.text("desktop.cf.state.running", fallback: "Live")
         case "starting":
             return L10n.text("desktop.cf.state.starting", fallback: "Starting…")
-        case "restarting":
+        case "restarting", "backoff", "reconnecting":
             return L10n.text("desktop.cf.state.restarting", fallback: "Retrying…")
         case "waiting_for_hub":
             return L10n.text("desktop.cf.state.waiting_for_hub", fallback: "Waiting for HTTP MCP")
@@ -2448,7 +2508,7 @@ struct DesktopConnectionsPane: View {
         switch state {
         case "running":
             return CBColor.positive
-        case "starting", "restarting", "waiting_for_hub", "binary_missing":
+        case "starting", "restarting", "backoff", "reconnecting", "waiting_for_hub", "binary_missing":
             return CBColor.warning
         case "failed":
             return CBColor.danger

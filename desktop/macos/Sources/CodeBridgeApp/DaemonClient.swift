@@ -261,6 +261,12 @@ enum DaemonClient {
         var ok: Bool { error == nil }
     }
 
+    struct HubReconnectOutcome {
+        var result: HubReconnectResult?
+        var error: String?
+        var ok: Bool { error == nil }
+    }
+
     static func hubStatus() -> HubLinkOutcome {
         let client = hubClient()
         defer { client.close() }
@@ -368,6 +374,18 @@ enum DaemonClient {
             return HubOAuthClientDeleteOutcome(result: try client.hubOAuthClientDelete(HubOAuthClientDeleteParams(clientID: clientID)), error: nil)
         } catch {
             return HubOAuthClientDeleteOutcome(result: nil, error: describe(error))
+        }
+    }
+
+    static func hubReconnect(targets: [String] = ["all"], reason: String = "manual") -> HubReconnectOutcome {
+        let client = hubClient()
+        defer { client.close() }
+        do {
+            _ = try client.connect()
+            let params = HubReconnectParams(targets: targets, reason: reason)
+            return HubReconnectOutcome(result: try client.hubReconnect(params), error: nil)
+        } catch {
+            return HubReconnectOutcome(result: nil, error: describe(error))
         }
     }
 

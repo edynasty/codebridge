@@ -735,6 +735,7 @@ func (d *Daemon) cloudflareLoop(ctx context.Context, done chan struct{}, binary 
 		scanDone := make(chan struct{})
 		var lastOutputLine string
 		var lineMu sync.Mutex
+		var recycleOnce sync.Once
 		go func(myCmd *exec.Cmd) {
 			defer close(scanDone)
 			defer func() { _ = pr.Close() }()
@@ -766,12 +767,39 @@ func (d *Daemon) cloudflareLoop(ctx context.Context, done chan struct{}, binary 
 						} else {
 							d.cfTunnel.mu.Unlock()
 						}
+						continue
 					}
-				} else if strings.Contains(line, "Registered tunnel connection") {
+				}
+				if strings.Contains(line, "Registered tunnel connection") {
 					d.cfTunnel.mu.Lock()
 					if d.cfTunnel.cmd == myCmd {
 						d.cfTunnel.state = CFStateRunning
 						d.cfTunnel.lastError = ""
+					}
+					d.cfTunnel.mu.Unlock()
+					continue
+				}
+				if mode == CFModeQuick && isCloudflareQuickTunnelExpiredLine(line) {
+					d.cfTunnel.mu.Lock()
+					if d.cfTunnel.cmd == myCmd {
+						d.cfTunnel.state = CFStateBackoff
+						d.cfTunnel.detectedURL = ""
+						d.cfTunnel.lastError = "quick tunnel expired after network change; requesting a fresh tunnel"
+					}
+					d.cfTunnel.mu.Unlock()
+					recycleOnce.Do(func() {
+						d.log.Warn("cloudflare quick tunnel expired; recycling child for fresh tunnel", "target_url", targetURL)
+						if myCmd.Process != nil {
+							terminateProcessGroupGracefully(myCmd.Process)
+						}
+					})
+					continue
+				}
+				if disconnectMsg, disconnected := classifyCloudflareDisconnectLine(line); disconnected {
+					d.cfTunnel.mu.Lock()
+					if d.cfTunnel.cmd == myCmd && (d.cfTunnel.state == CFStateRunning || d.cfTunnel.state == CFStateStarting || d.cfTunnel.state == CFStateBackoff) {
+						d.cfTunnel.state = CFStateBackoff
+						d.cfTunnel.lastError = disconnectMsg
 					}
 					d.cfTunnel.mu.Unlock()
 				}
@@ -828,5 +856,72 @@ func (d *Daemon) cloudflareLoop(ctx context.Context, done chan struct{}, binary 
 			return
 		}
 		backoff = growBackoff(backoff, cfMaxBackoff)
+	}
+}
+
+// ReconnectCloudflareTunnel restarts only the supervised cloudflared child so
+// stale QUIC/HTTP2 sockets or expired quick tunnels are replaced immediately
+// (e.g. after switching Wi-Fi or waking from sleep).
+func (d *Daemon) ReconnectCloudflareTunnel(_ context.Context, reason string) (CloudflareTunnelStatus, bool, error) {
+	if d.cfTunnel == nil {
+		return CloudflareTunnelStatus{Mode: CFModeQuick, State: CFStateStopped, Source: "none"}, false, nil
+	}
+	d.cfTunnel.switchMu.Lock()
+	defer d.cfTunnel.switchMu.Unlock()
+
+	d.cfTunnel.mu.Lock()
+	enabled := d.cfTunnel.cfg.Enabled
+	mode := normalizeCFMode(d.cfTunnel.cfg.Mode)
+	d.cfTunnel.mu.Unlock()
+	if !enabled {
+		return d.CloudflareTunnelStatus(), false, nil
+	}
+
+	d.stopCloudflareTunnelChildLocked(CFStateStarting, "")
+	d.cfTunnel.mu.Lock()
+	d.cfTunnel.restarts = 0
+	d.cfTunnel.lastError = ""
+	d.cfTunnel.detectedURL = ""
+	d.cfTunnel.mu.Unlock()
+	d.reconcileCloudflareTunnelLocked()
+	d.log.Info("cloudflare tunnel reconnected",
+		"reason", normalizeReconnectReason(reason),
+		"mode", mode)
+	return d.CloudflareTunnelStatus(), true, nil
+}
+
+func isCloudflareQuickTunnelExpiredLine(line string) bool {
+	lower := strings.ToLower(line)
+	return strings.Contains(lower, "unauthorized: tunnel not found") ||
+		(strings.Contains(lower, "register tunnel error") && strings.Contains(lower, "tunnel not found"))
+}
+
+func classifyCloudflareDisconnectLine(line string) (string, bool) {
+	lower := strings.ToLower(strings.TrimSpace(line))
+	if lower == "" {
+		return "", false
+	}
+	// Ignore harmless UDP prechecks and single proxied HTTP request cancellations.
+	if strings.Contains(lower, "precheck") ||
+		strings.Contains(lower, "udp connectivity") ||
+		strings.Contains(lower, "canceled by remote") ||
+		strings.Contains(lower, "request failed") {
+		return "", false
+	}
+	switch {
+	case strings.Contains(lower, "register tunnel error"):
+		return "cloudflare edge rejected tunnel registration; reconnecting", true
+	case strings.Contains(lower, "unregistered tunnel connection"):
+		return "cloudflare tunnel connection unregistered; reconnecting", true
+	case strings.Contains(lower, "failed to serve quic connection"):
+		return "cloudflare QUIC connection dropped; reconnecting", true
+	case strings.Contains(lower, "failed to dial a quic connection") || strings.Contains(lower, "failed to dial"):
+		return "cloudflare edge dial failed; reconnecting", true
+	case strings.Contains(lower, "connection terminated") || strings.Contains(lower, "no more connections active"):
+		return "cloudflare tunnel connection terminated; reconnecting", true
+	case strings.Contains(lower, "retrying connection in up to"):
+		return "cloudflare tunnel reconnecting to edge", true
+	default:
+		return "", false
 	}
 }

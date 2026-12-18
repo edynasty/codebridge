@@ -119,6 +119,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     typealias CloudflareTunnelConfigureAction = @Sendable (_ params: CloudflareTunnelConfigureParams) -> DaemonClient.CloudflareTunnelOutcome
     typealias HubOAuthClientCreateAction = @Sendable (_ params: HubOAuthClientCreateParams) -> DaemonClient.HubOAuthClientCreateOutcome
     typealias HubOAuthClientDeleteAction = @Sendable (_ clientID: String) -> DaemonClient.HubOAuthClientDeleteOutcome
+    typealias ChannelsReconnectAction = @Sendable (_ targets: [String], _ reason: String) -> DaemonClient.HubReconnectOutcome
     typealias DaemonInstallAction = @Sendable () throws -> String
     typealias DaemonUninstallAction = @Sendable () throws -> String
 
@@ -134,6 +135,8 @@ final class DesktopWorkspaceViewModel: ObservableObject {
 
     @Published var overview = DaemonOverviewSnapshot()
     @Published var overviewLoading = false
+    @Published var networkOffline = false
+    @Published var reconnectingTargets: Set<String> = []
     @Published var serviceActionBusy = false
     @Published var serviceActionMessage: String?
     @Published var serviceActionIsError = false
@@ -290,6 +293,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     private let configureCloudflareTunnelAction: CloudflareTunnelConfigureAction
     private let createOAuthClientAction: HubOAuthClientCreateAction
     private let deleteOAuthClientAction: HubOAuthClientDeleteAction
+    private let reconnectChannelsAction: ChannelsReconnectAction
     private let installDaemonAction: DaemonInstallAction
     private let uninstallDaemonAction: DaemonUninstallAction
 
@@ -345,6 +349,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         configureCloudflareTunnelAction: @escaping CloudflareTunnelConfigureAction = { DaemonClient.hubCloudflareConfigure($0) },
         createOAuthClientAction: @escaping HubOAuthClientCreateAction = { DaemonClient.hubOAuthClientCreate($0) },
         deleteOAuthClientAction: @escaping HubOAuthClientDeleteAction = { DaemonClient.hubOAuthClientDelete(clientID: $0) },
+        reconnectChannelsAction: @escaping ChannelsReconnectAction = { DaemonClient.hubReconnect(targets: $0, reason: $1) },
         installDaemonAction: @escaping DaemonInstallAction = { try DesktopWorkspaceViewModel.defaultInstallDaemon() },
         uninstallDaemonAction: @escaping DaemonUninstallAction = { try DesktopWorkspaceViewModel.defaultUninstallDaemon() }
     ) {
@@ -431,6 +436,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         self.configureCloudflareTunnelAction = configureCloudflareTunnelAction
         self.createOAuthClientAction = createOAuthClientAction
         self.deleteOAuthClientAction = deleteOAuthClientAction
+        self.reconnectChannelsAction = reconnectChannelsAction
         self.installDaemonAction = installDaemonAction
         self.uninstallDaemonAction = uninstallDaemonAction
 
@@ -812,6 +818,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             refreshEmbeddedHub(silent: true)
             refreshCloudflareTunnel(silent: true)
             refreshHubLink(silent: true)
+            refreshTunnel(silent: true)
             refreshPermissions(silent: true)
             refreshProjects(silent: true)
             recordsViewModel.refreshToolCalls(preserveSelection: true, onlyIfChanged: !recordsViewModel.calls.isEmpty)
@@ -1958,6 +1965,190 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         cfEnabledInput = false
         cfFormDirty = true
         applyCloudflareTunnelConfiguration(overrideEnabled: false)
+    }
+
+    // MARK: - Remote Channel Health & Reconnect
+
+    var hasAnyRemoteChannelConfigured: Bool {
+        overview.tunnelConfigured
+            || (tunnelStatus?.configured == true)
+            || (cfTunnelStatus?.enabled == true)
+            || (hubLinkStatus?.configured == true)
+    }
+
+    var isReconnectingAnyChannel: Bool {
+        !reconnectingTargets.isEmpty
+    }
+
+    func isReconnectingTarget(_ target: String) -> Bool {
+        reconnectingTargets.contains("all") || reconnectingTargets.contains(target)
+    }
+
+    var degradedRemoteChannelSummary: String? {
+        if networkOffline {
+            return L10n.text(
+                "desktop.reconnect.network_offline",
+                fallback: "Mac network is offline. Remote tunnels will reconnect automatically when Wi-Fi or Ethernet returns."
+            )
+        }
+        var issues: [String] = []
+        if let cf = cfTunnelStatus, cf.enabled, cf.state != "running", cf.state != "waiting_for_hub" {
+            issues.append(L10n.text("desktop.reconnect.channel.cloudflare", fallback: "Cloudflare Tunnel"))
+        }
+        if let hub = hubLinkStatus, hub.configured, !hub.connected {
+            issues.append(L10n.text("desktop.reconnect.channel.hub_link", fallback: "Multi-PC Hub"))
+        }
+        let tState = tunnelStatus?.state ?? overview.tunnelState
+        if (overview.tunnelConfigured || tunnelStatus?.configured == true),
+           tState != "running", tState != "disabled", tState != "not_configured" {
+            issues.append(L10n.text("desktop.reconnect.channel.tunnel", fallback: "OpenAI Tunnel"))
+        }
+        guard !issues.isEmpty else { return nil }
+        let sep = L10n.text("desktop.reconnect.list_sep", fallback: ", ")
+        return L10n.format(
+            "desktop.reconnect.degraded_summary",
+            fallback: "Remote channel disconnected or reconnecting: %@. Click Reconnect if you recently switched Wi-Fi.",
+            issues.joined(separator: sep)
+        )
+    }
+
+    func setNetworkOffline(_ offline: Bool) {
+        if networkOffline != offline {
+            networkOffline = offline
+        }
+        if !offline {
+            refreshOverview(silent: true)
+            refreshCloudflareTunnel(silent: true)
+            refreshHubLink(silent: true)
+            refreshTunnel(silent: true)
+        }
+    }
+
+    func reconnectChannels(targets: [String] = ["all"], reason: String = "manual") {
+        let normalized = targets.isEmpty ? ["all"] : targets
+        guard !normalized.contains(where: { reconnectingTargets.contains($0) }) else { return }
+        for target in normalized {
+            reconnectingTargets.insert(target)
+        }
+        let action = reconnectChannelsAction
+        worker.async { [weak self] in
+            let outcome = action(normalized, reason)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                for target in normalized {
+                    self.reconnectingTargets.remove(target)
+                }
+                self.handleReconnectOutcome(outcome, targets: normalized, reason: reason)
+            }
+        }
+    }
+
+    func applyExternalReconnectResult(_ outcome: DaemonClient.HubReconnectOutcome, reason: String) {
+        handleReconnectOutcome(outcome, targets: ["all"], reason: reason)
+    }
+
+    private func handleReconnectOutcome(_ outcome: DaemonClient.HubReconnectOutcome, targets: [String], reason: String) {
+        let singleTarget = targets.count == 1 && targets[0] != "all" ? targets[0] : nil
+        if let res = outcome.result {
+            if let tunnel = res.tunnel {
+                tunnelStatus = tunnel
+                tunnelError = nil
+                var nextOverview = overview
+                nextOverview.tunnelState = tunnel.state
+                nextOverview.tunnelConfigured = tunnel.configured
+                overview = nextOverview
+            }
+            if let cf = res.cloudflare {
+                cfTunnelStatus = cf
+                cfTunnelError = nil
+                syncHookBaseURLToMessages()
+            }
+            if let hub = res.hub_link {
+                hubLinkStatus = hub
+                hubLinkError = nil
+            }
+            let message = formatReconnectFeedback(res, reason: reason)
+            let isErr = !res.errors.isEmpty
+            switch singleTarget {
+            case "cloudflare":
+                cfFeedback = message
+                cfFeedbackIsError = isErr
+            case "hub_link":
+                hubFeedback = message
+                hubFeedbackIsError = isErr
+            case "tunnel":
+                tunnelFeedback = message
+                tunnelFeedbackIsError = isErr
+            default:
+                if reason == "manual" || !res.reconnected.isEmpty || isErr {
+                    serviceActionMessage = message
+                    serviceActionIsError = isErr
+                }
+            }
+            schedulePostReconnectRefreshes()
+        } else {
+            let errText = outcome.error ?? L10n.text("desktop.reconnect.failed", fallback: "Reconnect failed.")
+            switch singleTarget {
+            case "cloudflare":
+                cfFeedback = errText
+                cfFeedbackIsError = true
+            case "hub_link":
+                hubFeedback = errText
+                hubFeedbackIsError = true
+            case "tunnel":
+                tunnelFeedback = errText
+                tunnelFeedbackIsError = true
+            default:
+                if reason == "manual" {
+                    serviceActionMessage = errText
+                    serviceActionIsError = true
+                }
+            }
+        }
+    }
+
+    private func formatReconnectFeedback(_ result: HubReconnectResult, reason: String) -> String {
+        if !result.errors.isEmpty {
+            let detail = result.errors.map { "\($0.key): \($0.value)" }.sorted().joined(separator: "; ")
+            return L10n.format("desktop.reconnect.partial_error", fallback: "Reconnect finished with errors: %@", detail)
+        }
+        if result.reconnected.isEmpty {
+            return L10n.text("desktop.reconnect.none_active", fallback: "No active remote channels needed reconnecting.")
+        }
+        let names = result.reconnected.map { localizedChannelName($0) }
+        let joined = names.joined(separator: L10n.text("desktop.reconnect.list_sep", fallback: ", "))
+        if reason == "network_change" {
+            return L10n.format("desktop.reconnect.auto_network", fallback: "Network switch detected — reconnecting %@…", joined)
+        }
+        if reason == "wake" {
+            return L10n.format("desktop.reconnect.auto_wake", fallback: "Wake from sleep detected — reconnecting %@…", joined)
+        }
+        return L10n.format("desktop.reconnect.triggered", fallback: "Reconnecting %@…", joined)
+    }
+
+    private func localizedChannelName(_ key: String) -> String {
+        switch key {
+        case "cloudflare":
+            return L10n.text("desktop.reconnect.channel.cloudflare", fallback: "Cloudflare Tunnel")
+        case "hub_link":
+            return L10n.text("desktop.reconnect.channel.hub_link", fallback: "Multi-PC Hub")
+        case "tunnel":
+            return L10n.text("desktop.reconnect.channel.tunnel", fallback: "OpenAI Tunnel")
+        default:
+            return key
+        }
+    }
+
+    private func schedulePostReconnectRefreshes() {
+        for delay in [2.0, 4.5, 8.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self else { return }
+                self.refreshOverview(silent: true)
+                self.refreshCloudflareTunnel(silent: true)
+                self.refreshHubLink(silent: true)
+                self.refreshTunnel(silent: true)
+            }
+        }
     }
 
     func refreshHubLink(silent: Bool = false) {

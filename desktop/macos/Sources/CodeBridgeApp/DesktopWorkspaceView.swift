@@ -337,6 +337,10 @@ struct DesktopOverviewPane: View {
                     notificationPromptBanner
                 }
 
+                if let degraded = viewModel.degradedRemoteChannelSummary {
+                    remoteChannelDegradedBanner(message: degraded)
+                }
+
                 if viewModel.shouldShowOnboarding {
                     onboardingSection
                 }
@@ -375,10 +379,8 @@ struct DesktopOverviewPane: View {
                         .foregroundStyle(.primary)
 
                     CBStatusBadge(
-                        text: viewModel.overview.connected
-                            ? L10n.text("menu.connection.connected", fallback: "Connected")
-                            : L10n.text("menu.connection.disconnected", fallback: "Not connected"),
-                        tint: viewModel.overview.connected ? CBColor.positive : CBColor.warning
+                        text: overviewStatusBadgeText,
+                        tint: overviewStatusBadgeTint
                     )
                 }
 
@@ -407,6 +409,24 @@ struct DesktopOverviewPane: View {
                 .disabled(viewModel.serviceActionBusy)
             } else {
                 HStack(spacing: 8) {
+                    if viewModel.hasAnyRemoteChannelConfigured {
+                        Button {
+                            viewModel.reconnectChannels(targets: ["all"], reason: "manual")
+                        } label: {
+                            if viewModel.isReconnectingAnyChannel {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Label(
+                                    L10n.text("desktop.reconnect.button", fallback: "Reconnect"),
+                                    systemImage: "arrow.triangle.2.circlepath"
+                                )
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(viewModel.isReconnectingAnyChannel)
+                        .help(L10n.text("desktop.reconnect.help", fallback: "Reconnect active tunnels and remote links without restarting CodeBridge"))
+                    }
+
                     Button {
                         viewModel.openConnections(tab: .embeddedHTTP)
                     } label: {
@@ -423,6 +443,70 @@ struct DesktopOverviewPane: View {
                 }
             }
         }
+    }
+
+    private var overviewStatusBadgeText: String {
+        if !viewModel.overview.connected {
+            return L10n.text("menu.connection.disconnected", fallback: "Not connected")
+        }
+        if viewModel.networkOffline {
+            return L10n.text("menu.connection.network_offline", fallback: "Network Offline")
+        }
+        if viewModel.degradedRemoteChannelSummary != nil {
+            return L10n.text("menu.connection.reconnecting", fallback: "Reconnecting…")
+        }
+        return L10n.text("menu.connection.connected", fallback: "Connected")
+    }
+
+    private var overviewStatusBadgeTint: Color {
+        if !viewModel.overview.connected || viewModel.networkOffline || viewModel.degradedRemoteChannelSummary != nil {
+            return CBColor.warning
+        }
+        return CBColor.positive
+    }
+
+    private func remoteChannelDegradedBanner(message: String) -> some View {
+        let tint = viewModel.networkOffline ? CBColor.danger : CBColor.warning
+        return HStack(spacing: 12) {
+            CBIconBadge(
+                systemName: viewModel.networkOffline ? "wifi.slash" : "arrow.triangle.2.circlepath.circle.fill",
+                tint: tint,
+                size: 28,
+                symbolSize: 13
+            )
+            Text(message)
+                .font(.system(size: 12.5))
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            if viewModel.overview.connected && !viewModel.networkOffline {
+                Button {
+                    viewModel.reconnectChannels(targets: ["all"], reason: "manual")
+                } label: {
+                    if viewModel.isReconnectingAnyChannel {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Label(
+                            L10n.text("desktop.reconnect.now", fallback: "Reconnect Now"),
+                            systemImage: "arrow.triangle.2.circlepath"
+                        )
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(viewModel.isReconnectingAnyChannel)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(tint.opacity(0.09))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(tint.opacity(0.24), lineWidth: 0.75)
+        )
     }
 
     private var overviewSubtitle: String {
@@ -505,10 +589,14 @@ struct DesktopOverviewPane: View {
 
     private var channelsStrip: some View {
         let embeddedRunning = viewModel.embeddedHubStatus?.running == true
+        let cfEnabled = viewModel.cfTunnelStatus?.enabled == true
+        let cfState = viewModel.cfTunnelStatus?.state ?? "stopped"
+        let cfDegraded = cfEnabled && cfState != "running" && cfState != "waiting_for_hub"
         let connectedApps = viewModel.embeddedHubStatus?.connected_clients.count ?? 0
         let hubConnected = viewModel.hubLinkStatus?.connected == true
         let hubConfigured = viewModel.hubLinkStatus?.configured == true
-        let tunnelRunning = viewModel.overview.tunnelState == "running"
+        let tunnelState = viewModel.tunnelStatus?.state ?? viewModel.overview.tunnelState
+        let tunnelRunning = tunnelState == "running"
 
         return HStack(alignment: .top, spacing: 14) {
             // 1. Embedded HTTP MCP Server
@@ -520,10 +608,12 @@ struct DesktopOverviewPane: View {
                         CBIconBadge(systemName: "server.rack", tint: CBColor.info, size: 28, symbolSize: 13)
                         Spacer()
                         CBStatusBadge(
-                            text: embeddedRunning
-                                ? L10n.text("desktop.hub.embedded.running", fallback: "Running")
-                                : L10n.text("desktop.hub.embedded.stopped", fallback: "Stopped"),
-                            tint: embeddedRunning ? CBColor.positive : CBColor.neutral,
+                            text: cfDegraded
+                                ? L10n.text("desktop.cf.state.restarting", fallback: "Retrying…")
+                                : (embeddedRunning
+                                    ? L10n.text("desktop.hub.embedded.running", fallback: "Running")
+                                    : L10n.text("desktop.hub.embedded.stopped", fallback: "Stopped")),
+                            tint: cfDegraded ? CBColor.warning : (embeddedRunning ? CBColor.positive : CBColor.neutral),
                             compact: true
                         )
                     }
@@ -538,7 +628,15 @@ struct DesktopOverviewPane: View {
                             .truncationMode(.middle)
                     }
                     HStack {
-                        if embeddedRunning {
+                        if cfDegraded {
+                            Label(
+                                L10n.text("desktop.overview.cf_reconnecting_short", fallback: "Cloudflare tunnel reconnecting"),
+                                systemImage: "exclamationmark.triangle.fill"
+                            )
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(CBColor.warning)
+                            .lineLimit(1)
+                        } else if embeddedRunning {
                             Label(
                                 L10n.format("desktop.overview.apps_connected_short", fallback: "%d app(s) live", connectedApps),
                                 systemImage: "app.connected.to.app.below.fill"
@@ -608,7 +706,7 @@ struct DesktopOverviewPane: View {
                         CBIconBadge(systemName: "bolt.shield", tint: CBColor.teal, size: 28, symbolSize: 13)
                         Spacer()
                         CBStatusBadge(
-                            text: localizedTunnelState(viewModel.overview.tunnelState),
+                            text: localizedTunnelState(tunnelState),
                             tint: tunnelRunning ? CBColor.positive : (viewModel.overview.tunnelConfigured ? CBColor.warning : CBColor.neutral),
                             compact: true
                         )
@@ -1040,8 +1138,12 @@ func localizedTunnelState(_ raw: String) -> String {
         text = L10n.text("tunnel.state.running", fallback: "Running")
     case "starting":
         text = L10n.text("tunnel.state.starting", fallback: "Starting")
-    case "backing_off":
-        text = L10n.text("tunnel.state.backing_off", fallback: "Retrying")
+    case "restarting", "reconnecting", "backing_off", "backoff":
+        text = L10n.text("tunnel.state.restarting", fallback: "Reconnecting…")
+    case "failed":
+        text = L10n.text("tunnel.state.failed", fallback: "Failed")
+    case "stopped":
+        text = L10n.text("tunnel.state.stopped", fallback: "Stopped")
     case "disabled":
         text = L10n.text("tunnel.state.disabled", fallback: "Disabled")
     case "not_configured":

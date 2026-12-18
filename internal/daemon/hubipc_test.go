@@ -45,6 +45,7 @@ func TestHubMethodTableContract(t *testing.T) {
 		hostipc.MethodHubCloudflareConfigure,
 		hostipc.MethodHubOAuthClientCreate,
 		hostipc.MethodHubOAuthClientDelete,
+		hostipc.MethodHubReconnect,
 	}
 	for _, name := range methods {
 		t.Run(name, func(t *testing.T) {

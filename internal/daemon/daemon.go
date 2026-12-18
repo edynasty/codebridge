@@ -124,6 +124,15 @@ type Daemon struct {
 	// transition and before the headless relaunch. Production leaves it nil.
 	loginResumeGateForTests func()
 
+	// reconnectMu / lastAutoReconnectAt coalesce duplicate automatic reconnect
+	// notifications (e.g., when macOS NWPathMonitor and Go netwatch both notice
+	// the same Wi-Fi switch). Manual operator reconnects always run immediately.
+	reconnectMu         sync.Mutex
+	lastAutoReconnectAt time.Time
+	// disableNetWatchForTests disables the background OS interface poller in
+	// unit tests where synthetic reconnects are driven directly.
+	disableNetWatchForTests bool
+
 	errCh    chan error
 	errOnce  sync.Once
 	stopOnce sync.Once
@@ -392,6 +401,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	current.Start(ctx)
 	d.startCloudflareTunnel(ctx)
 	d.startHubLink(ctx)
+	d.startNetworkWatcher(ctx)
 	d.log.Info("codebridged ready",
 		"version", d.cfg.Version,
 		"pid", os.Getpid(),

@@ -37,6 +37,7 @@ public enum HostIPCMethod {
     public static let hubCloudflareConfigure = "hub.cloudflare_configure"
     public static let hubOAuthClientCreate = "hub.oauth_client_create"
     public static let hubOAuthClientDelete = "hub.oauth_client_delete"
+    public static let hubReconnect = "hub.reconnect"
 }
 
 /// Capability names advertised in `host.hello` (frozen with `codebridged`).
@@ -569,6 +570,11 @@ public final class HostIPCClient {
     public func hubOAuthClientDelete(_ params: HubOAuthClientDeleteParams) throws -> HubOAuthClientDeleteResult {
         let value = try call(method: HostIPCMethod.hubOAuthClientDelete, params: try JSONValue.from(params), timeout: configuration.timeout)
         return try value.decoded(as: HubOAuthClientDeleteResult.self)
+    }
+
+    public func hubReconnect(_ params: HubReconnectParams = HubReconnectParams()) throws -> HubReconnectResult {
+        let value = try call(method: HostIPCMethod.hubReconnect, params: try JSONValue.from(params), timeout: max(configuration.timeout, 15))
+        return try value.decoded(as: HubReconnectResult.self)
     }
 
     public func credentialList(_ params: CredentialListParams = CredentialListParams()) throws -> CredentialListResult {

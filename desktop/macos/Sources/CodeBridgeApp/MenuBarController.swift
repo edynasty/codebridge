@@ -29,8 +29,14 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 	private var approvalMonitor: ApprovalMonitor?
 	private var approvalsItem: NSMenuItem?
 	private var connectionItem: NSMenuItem?
+    private var reconnectChannelsItem: NSMenuItem?
 	private var connected: Bool?
-    private let checkConnection: () throws -> Void
+    private var remoteChannelDegraded = false
+    private var networkOffline = false
+    private var reconnectingChannels = false
+    private let checkConnection: (() throws -> Void)?
+    private let checkRemoteDegraded: (() -> Bool)?
+    private let reconnectChannelsAction: () -> DaemonClient.HubReconnectOutcome
     private let fetchToolStats: () throws -> RuntimeToolCallStats
 	private var connectionLoading = false
     private let tokenStatsModel = MenuBarTokenStatsModel()
@@ -161,16 +167,21 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         self.engine = engine
     }
 
-    init(mode: AppLaunchMode, checkConnection: @escaping () throws -> Void = {
-        let client = HostIPCClient(configuration: .init(role: HostIPCRole.app, capabilities: ["host"]))
-        defer { client.close() }
-        _ = try client.connect()
-        _ = try client.health()
-    }, fetchToolStats: @escaping () throws -> RuntimeToolCallStats = {
-        try RuntimeReadClient(socketPath: HostIPCPaths.socketPath).toolCalls(limit: 1).stats
-    }) {
+    init(
+        mode: AppLaunchMode,
+        checkConnection: (() throws -> Void)? = nil,
+        checkRemoteDegraded: (() -> Bool)? = nil,
+        reconnectChannelsAction: @escaping () -> DaemonClient.HubReconnectOutcome = {
+            DaemonClient.hubReconnect(targets: ["all"], reason: "manual")
+        },
+        fetchToolStats: @escaping () throws -> RuntimeToolCallStats = {
+            try RuntimeReadClient(socketPath: HostIPCPaths.socketPath).toolCalls(limit: 1).stats
+        }
+    ) {
         self.mode = mode
         self.checkConnection = checkConnection
+        self.checkRemoteDegraded = checkRemoteDegraded
+        self.reconnectChannelsAction = reconnectChannelsAction
         self.fetchToolStats = fetchToolStats
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
@@ -400,6 +411,15 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             openMain.identifier = NSUserInterfaceItemIdentifier("desktop.openMain")
             openMain.target = self
             menu.addItem(openMain)
+            let reconnect = NSMenuItem(
+                title: L10n.text("menu.channels.reconnect", fallback: "Reconnect Channels"),
+                action: #selector(reconnectRemoteChannels),
+                keyEquivalent: ""
+            )
+            reconnect.identifier = NSUserInterfaceItemIdentifier("channels.reconnect")
+            reconnect.target = self
+            menu.addItem(reconnect)
+            reconnectChannelsItem = reconnect
             menu.addItem(NSMenuItem.separator())
         }
         if mode.hasRuntimeViews {
@@ -554,21 +574,95 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
     }
 
+    func setNetworkOffline(_ offline: Bool) {
+        if networkOffline != offline {
+            networkOffline = offline
+            refreshStatusItem()
+        }
+        if !offline {
+            refreshConnection()
+        }
+    }
+
+    @objc func reconnectRemoteChannels() {
+        guard mode.hasRuntimeViews, !reconnectingChannels else { return }
+        reconnectingChannels = true
+        refreshStatusItem()
+        let action = reconnectChannelsAction
+        worker.async { [weak self] in
+            let outcome = action()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.reconnectingChannels = false
+                if let desktopWindow = self.desktopWindow {
+                    MainActor.assumeIsolated {
+                        desktopWindow.viewModel.applyExternalReconnectResult(outcome, reason: "manual")
+                    }
+                }
+                self.refreshConnection()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                    self?.refreshConnection()
+                }
+            }
+        }
+    }
+
     func refreshConnection() {
         guard !connectionLoading else { return }
         connectionLoading = true
+        let customCheck = checkConnection
+        let customDegraded = checkRemoteDegraded
+        let inspectChannels = mode.hasRuntimeViews
         worker.async { [weak self] in
             guard let self else { return }
-            let result = Result { try self.checkConnection() }
+            let outcome: (connected: Bool, degraded: Bool)
+            if let customCheck {
+                do {
+                    try customCheck()
+                    outcome = (true, customDegraded?() ?? false)
+                } catch {
+                    outcome = (false, false)
+                }
+            } else {
+                outcome = Self.probeDaemonAndRemoteChannels(inspectChannels: inspectChannels)
+            }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.connectionLoading = false
-                switch result {
-                case .success: self.connected = true
-                case .failure: self.connected = false
-                }
+                self.connected = outcome.connected
+                self.remoteChannelDegraded = outcome.degraded
                 self.refreshStatusItem()
             }
+        }
+    }
+
+    private static func probeDaemonAndRemoteChannels(inspectChannels: Bool) -> (connected: Bool, degraded: Bool) {
+        let caps = inspectChannels ? ["host", HostIPCCapability.hub] : ["host"]
+        let client = HostIPCClient(configuration: .init(role: HostIPCRole.app, capabilities: caps))
+        defer { client.close() }
+        do {
+            _ = try client.connect()
+            let health = try client.health()
+            guard inspectChannels else { return (true, false) }
+            var degraded = false
+            if let tunnel = health["tunnel"]?.objectValue,
+               tunnel["configured"]?.boolValue == true {
+                let state = tunnel["state"]?.stringValue ?? ""
+                if state != "running" && state != "disabled" && state != "not_configured" {
+                    degraded = true
+                }
+            }
+            if !degraded, let cf = try? client.hubCloudflareStatus(),
+               cf.enabled, cf.state != "running", cf.state != "waiting_for_hub" {
+                degraded = true
+            }
+            if !degraded, let hub = try? client.hubStatus(),
+               hub.configured, !hub.connected {
+                degraded = true
+            }
+            return (true, degraded)
+        } catch {
+            return (false, false)
         }
     }
 
@@ -971,12 +1065,30 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let key: String
         let fallback: String
         switch connected {
-        case true?: key = "menu.connection.connected"; fallback = "Connected"
-        case false?: key = "menu.connection.disconnected"; fallback = "Not connected"
-        case nil: key = "menu.connection.connecting"; fallback = "Connecting…"
+        case true?:
+            if networkOffline {
+                key = "menu.connection.network_offline"
+                fallback = "Network Offline"
+            } else if reconnectingChannels || remoteChannelDegraded {
+                key = "menu.connection.reconnecting"
+                fallback = "Reconnecting…"
+            } else {
+                key = "menu.connection.connected"
+                fallback = "Connected"
+            }
+        case false?:
+            key = "menu.connection.disconnected"
+            fallback = "Not connected"
+        case nil:
+            key = "menu.connection.connecting"
+            fallback = "Connecting…"
         }
         let title = L10n.text(key, fallback: fallback)
         connectionItem?.title = title
+        reconnectChannelsItem?.title = reconnectingChannels
+            ? L10n.text("menu.channels.reconnecting", fallback: "Reconnecting Channels…")
+            : L10n.text("menu.channels.reconnect", fallback: "Reconnect Channels")
+        reconnectChannelsItem?.isEnabled = (connected == true) && !reconnectingChannels && !networkOffline
         statusItem.button?.toolTip = "CodeBridge\n\(title)"
 	}
 

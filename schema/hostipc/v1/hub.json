@@ -189,6 +189,31 @@
         "last_error": { "type": "string" },
         "source": { "type": "string", "enum": ["override", "none"] }
       }
+    },
+    "reconnectParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "targets": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["all", "tunnel", "cloudflare", "hub_link"] }
+        },
+        "reason": { "type": "string" }
+      }
+    },
+    "reconnectResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reason", "reconnected", "skipped", "tunnel", "cloudflare", "hub_link"],
+      "properties": {
+        "reason": { "type": "string" },
+        "reconnected": { "type": "array", "items": { "type": "string" } },
+        "skipped": { "type": "array", "items": { "type": "string" } },
+        "errors": { "type": "object", "additionalProperties": { "type": "string" } },
+        "tunnel": { "type": "object" },
+        "cloudflare": { "$ref": "#/$defs/cloudflareStatusResult" },
+        "hub_link": { "$ref": "#/$defs/linkStatusResult" }
+      }
     }
   }
 }

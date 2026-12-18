@@ -15,6 +15,54 @@ final class HubWireTests: XCTestCase {
         XCTAssertEqual(HostIPCMethod.hubCloudflareConfigure, "hub.cloudflare_configure")
         XCTAssertEqual(HostIPCMethod.hubOAuthClientCreate, "hub.oauth_client_create")
         XCTAssertEqual(HostIPCMethod.hubOAuthClientDelete, "hub.oauth_client_delete")
+        XCTAssertEqual(HostIPCMethod.hubReconnect, "hub.reconnect")
+    }
+
+    func testHubReconnectWireDecoding() throws {
+        let params = HubReconnectParams(targets: ["cloudflare", "tunnel"], reason: "network_change")
+        let encoded = try JSONEncoder().encode(params)
+        let decodedParams = try JSONDecoder().decode(HubReconnectParams.self, from: encoded)
+        XCTAssertEqual(decodedParams, params)
+
+        let resJSON = Data("""
+        {
+          "reason": "network_change",
+          "reconnected": ["cloudflare", "tunnel"],
+          "skipped": ["hub_link"],
+          "tunnel": {
+            "configured": true,
+            "supervised": true,
+            "state": "restarting",
+            "restarts": 0,
+            "source": "override"
+          },
+          "cloudflare": {
+            "enabled": true,
+            "mode": "quick",
+            "state": "starting",
+            "restarts": 0,
+            "binary_found": true,
+            "has_token": false,
+            "source": "override"
+          },
+          "hub_link": {
+            "configured": false,
+            "connected": false,
+            "state": "not_configured",
+            "restarts": 0,
+            "allow_computer": false,
+            "source": "none"
+          }
+        }
+        """.utf8)
+        let decoded = try JSONDecoder().decode(HubReconnectResult.self, from: resJSON)
+        XCTAssertEqual(decoded.reason, "network_change")
+        XCTAssertEqual(decoded.reconnected, ["cloudflare", "tunnel"])
+        XCTAssertEqual(decoded.skipped, ["hub_link"])
+        XCTAssertTrue(decoded.errors.isEmpty)
+        XCTAssertEqual(decoded.tunnel?.state, "restarting")
+        XCTAssertEqual(decoded.cloudflare?.state, "starting")
+        XCTAssertEqual(decoded.hub_link?.state, "not_configured")
     }
 
     func testHubWireCodableRoundTrips() throws {

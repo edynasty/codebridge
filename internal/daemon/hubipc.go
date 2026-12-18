@@ -245,3 +245,21 @@ func (d *Daemon) handleHubCloudflareConfigure(ctx context.Context, c *hostipc.Co
 	}
 	return st, nil
 }
+
+func (d *Daemon) handleHubReconnect(ctx context.Context, c *hostipc.Conn, params json.RawMessage) (any, *hostipc.Error) {
+	if gateErr := d.hubOperatorGate(c); gateErr != nil {
+		return nil, gateErr
+	}
+	var req ChannelsReconnectRequest
+	if len(params) > 0 {
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, hostipc.NewError(hostipc.CodeInvalidParams, "invalid_params",
+				"hub.reconnect params must be a JSON object")
+		}
+	}
+	res, err := d.ReconnectChannels(ctx, req)
+	if err != nil {
+		return nil, hostipc.NewError(hostipc.CodeInvalidParams, "hub_reconnect_failed", err.Error())
+	}
+	return res, nil
+}

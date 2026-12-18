@@ -629,6 +629,61 @@ public struct CloudflareTunnelConfigureParams: Codable, Equatable, Sendable {
     }
 }
 
+/// Request payload for `hub.reconnect`.
+public struct HubReconnectParams: Codable, Equatable, Sendable {
+    public var targets: [String]?
+    public var reason: String?
+
+    public init(targets: [String]? = ["all"], reason: String? = "manual") {
+        self.targets = targets
+        self.reason = reason
+    }
+}
+
+/// Response payload for `hub.reconnect` carrying fresh status snapshots for all remote channels.
+public struct HubReconnectResult: Codable, Equatable, Sendable {
+    public var reason: String
+    public var reconnected: [String]
+    public var skipped: [String]
+    public var errors: [String: String]
+    public var tunnel: TunnelStatusResult?
+    public var cloudflare: CloudflareTunnelStatusResult?
+    public var hub_link: HubLinkStatusResult?
+
+    public init(
+        reason: String = "manual",
+        reconnected: [String] = [],
+        skipped: [String] = [],
+        errors: [String: String] = [:],
+        tunnel: TunnelStatusResult? = nil,
+        cloudflare: CloudflareTunnelStatusResult? = nil,
+        hub_link: HubLinkStatusResult? = nil
+    ) {
+        self.reason = reason
+        self.reconnected = reconnected
+        self.skipped = skipped
+        self.errors = errors
+        self.tunnel = tunnel
+        self.cloudflare = cloudflare
+        self.hub_link = hub_link
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case reason, reconnected, skipped, errors, tunnel, cloudflare, hub_link
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.reason = try c.decodeIfPresent(String.self, forKey: .reason) ?? "manual"
+        self.reconnected = try c.decodeIfPresent([String].self, forKey: .reconnected) ?? []
+        self.skipped = try c.decodeIfPresent([String].self, forKey: .skipped) ?? []
+        self.errors = try c.decodeIfPresent([String: String].self, forKey: .errors) ?? [:]
+        self.tunnel = try c.decodeIfPresent(TunnelStatusResult.self, forKey: .tunnel)
+        self.cloudflare = try c.decodeIfPresent(CloudflareTunnelStatusResult.self, forKey: .cloudflare)
+        self.hub_link = try c.decodeIfPresent(HubLinkStatusResult.self, forKey: .hub_link)
+    }
+}
+
 /// Configured caller principal returned by `runtime.command("principals_list")`.
 public struct PrincipalInfo: Codable, Equatable, Identifiable, Sendable {
     public var id: String { principal_id }

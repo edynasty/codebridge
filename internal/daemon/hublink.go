@@ -26,8 +26,8 @@ const (
 	hubLinkBackoffInit      = 2 * time.Second
 	hubLinkBackoffMax       = 60 * time.Second
 	hubLinkStableResetAfter = 5 * time.Minute
-	hubLinkPingInterval     = 20 * time.Second
-	hubLinkDeadTimeout      = 45 * time.Second
+	hubLinkPingInterval     = 10 * time.Second
+	hubLinkDeadTimeout      = 25 * time.Second
 )
 
 // HubLinkConfig configures outbound connection from this PC's codebridged to
@@ -186,6 +186,40 @@ func (d *Daemon) startHubLink(ctx context.Context) {
 		return
 	}
 	d.launchHubLinkSupervisorLocked(ctx, cfg)
+}
+
+// ReconnectHubLink immediately closes any stale outbound WebSocket session,
+// resets backoff counters, and dials the configured remote Hub again without
+// clearing persisted hub-link.json or hub-link-cred.json.
+func (d *Daemon) ReconnectHubLink(_ context.Context, reason string) (HubLinkStatus, bool, error) {
+	if d.hubLink == nil {
+		return HubLinkStatus{State: HubLinkNotConfigured, Source: "none"}, false, nil
+	}
+	d.hubLink.switchMu.Lock()
+	defer d.hubLink.switchMu.Unlock()
+
+	d.hubLink.mu.Lock()
+	configured := d.hubLink.configured
+	cfg := d.hubLink.cfg
+	d.hubLink.mu.Unlock()
+	if !configured {
+		return d.HubLinkStatus(), false, nil
+	}
+
+	d.stopHubLinkLocked()
+	d.hubLink.mu.Lock()
+	d.hubLink.reconnects = 0
+	d.hubLink.lastError = ""
+	d.hubLink.mu.Unlock()
+
+	d.tunnelMu.RLock()
+	runCtx := d.runCtx
+	d.tunnelMu.RUnlock()
+	d.launchHubLinkSupervisorLocked(runCtx, cfg)
+	d.log.Info("hub link reconnected",
+		"reason", normalizeReconnectReason(reason),
+		"hub_url", cfg.HubURL)
+	return d.HubLinkStatus(), true, nil
 }
 
 func (d *Daemon) stopHubLink() {

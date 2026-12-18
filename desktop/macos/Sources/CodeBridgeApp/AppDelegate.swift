@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let completionMonitor = CompletionMonitor()
 	private let approvalMonitor = ApprovalMonitor()
     private let dotMessageMonitor = DotMessageMonitor()
+    private let networkReconnectMonitor = NetworkReconnectMonitor()
 
     init(mode: AppLaunchMode = .normal) {
         // One engine per App process: the volatile controller authority.
@@ -86,6 +87,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         approvalMonitor.start()
         if mode.hasRuntimeViews {
             dotMessageMonitor.start()
+            networkReconnectMonitor.onOfflineChanged = { [weak self] offline in
+                MainActor.assumeIsolated {
+                    self?.desktopWindowController?.viewModel.setNetworkOffline(offline)
+                }
+                self?.menuBarController?.setNetworkOffline(offline)
+            }
+            networkReconnectMonitor.onReconnectCompleted = { [weak self] outcome, reason in
+                MainActor.assumeIsolated {
+                    self?.desktopWindowController?.viewModel.applyExternalReconnectResult(outcome, reason: reason)
+                }
+                self?.menuBarController?.refreshConnection()
+            }
+            networkReconnectMonitor.start()
         }
 
         // Phase 1 LOCAL engine handlers live on the authenticated reporting
@@ -179,6 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         UnattendedPowerManager.shared.stop()
+        networkReconnectMonitor.stop()
         approvalMonitor.stop()
         completionMonitor.stop()
         dotMessageMonitor.stop()

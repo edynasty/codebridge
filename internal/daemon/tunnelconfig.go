@@ -254,3 +254,48 @@ func (d *Daemon) switchTunnel(tunnelID, apiKeyFile string) (tunnelStatusResult, 
 		"source", tunnelSourceOverride)
 	return d.tunnelStatus(), nil
 }
+
+// ReconnectTunnel cleanly restarts only the tunnel-client child process using
+// its current effective configuration (without modifying tunnel.json or
+// disturbing the daemon, MCP ingress socket, running tasks, or App IPC).
+// Returns (status, true, nil) when a reconnect was triggered, or (status, false, nil)
+// when the tunnel is disabled or unconfigured.
+func (d *Daemon) ReconnectTunnel(reason string) (tunnelStatusResult, bool, error) {
+	d.tunnelSwitchMu.Lock()
+	defer d.tunnelSwitchMu.Unlock()
+
+	d.tunnelMu.RLock()
+	previous := d.tunnel
+	runCtx := d.runCtx
+	d.tunnelMu.RUnlock()
+
+	if !d.cfg.Tunnel.Enabled || strings.TrimSpace(d.cfg.Tunnel.Binary) == "" {
+		return d.tunnelStatus(), false, nil
+	}
+
+	cfg := d.cfg
+	if previous != nil {
+		if id := previous.ControlPlaneTunnelID(); id != "" {
+			cfg.Tunnel.ControlPlaneTunnelID = id
+		}
+		if keyFile := previous.APIKeyFilePath(); keyFile != "" {
+			cfg.Tunnel.ControlPlaneAPIKeyFile = keyFile
+		}
+	}
+
+	next := NewTunnelSupervisor(cfg, d.token, d.log)
+	d.tunnelMu.Lock()
+	d.tunnel = next
+	d.tunnelMu.Unlock()
+
+	if previous != nil {
+		previous.Stop()
+	}
+	if runCtx != nil {
+		next.Start(runCtx)
+	}
+	d.log.Info("tunnel reconnected",
+		"reason", normalizeReconnectReason(reason),
+		"tunnel_id", cfg.Tunnel.ControlPlaneTunnelID)
+	return d.tunnelStatus(), true, nil
+}

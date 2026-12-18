@@ -910,3 +910,26 @@
 "dot.webhooks.deleted" = "Static webhook removed.";
 "dot.hooks.section_title" = "Task Completion / Message Hook API";
 "dot.hooks.copy_curl" = "Copy curl Hook";
+
+/* Network switch & remote channel reconnect */
+"menu.connection.reconnecting" = "Connected · Reconnecting…";
+"menu.connection.network_offline" = "Network Offline";
+"menu.channels.reconnect" = "Reconnect Channels";
+"menu.channels.reconnecting" = "Reconnecting Channels…";
+"desktop.reconnect.button" = "Reconnect";
+"desktop.reconnect.now" = "Reconnect Now";
+"desktop.reconnect.help" = "Reconnect active tunnels and remote links without restarting CodeBridge";
+"desktop.cf.reconnect_help" = "Restart cloudflared to establish a fresh tunnel after a Wi-Fi switch";
+"desktop.reconnect.network_offline" = "Mac network is offline. Remote tunnels will reconnect automatically when Wi-Fi or Ethernet returns.";
+"desktop.reconnect.degraded_summary" = "Remote channel disconnected or reconnecting: %@. Click Reconnect if you recently switched Wi-Fi.";
+"desktop.reconnect.channel.cloudflare" = "Cloudflare Tunnel";
+"desktop.reconnect.channel.hub_link" = "Multi-PC Hub";
+"desktop.reconnect.channel.tunnel" = "OpenAI Tunnel";
+"desktop.reconnect.list_sep" = ", ";
+"desktop.reconnect.triggered" = "Reconnecting %@…";
+"desktop.reconnect.auto_network" = "Network switch detected — reconnecting %@…";
+"desktop.reconnect.auto_wake" = "Wake from sleep detected — reconnecting %@…";
+"desktop.reconnect.none_active" = "No active remote channels needed reconnecting.";
+"desktop.reconnect.partial_error" = "Reconnect finished with errors: %@";
+"desktop.reconnect.failed" = "Reconnect failed.";
+"desktop.overview.cf_reconnecting_short" = "Cloudflare tunnel reconnecting";

@@ -910,3 +910,26 @@
 "dot.webhooks.deleted" = "已移除该静态 Webhook。";
 "dot.hooks.section_title" = "任务完成 / 消息回调钩子接口 (Hook API)";
 "dot.hooks.copy_curl" = "复制 curl 示例";
+
+/* Network switch & remote channel reconnect */
+"menu.connection.reconnecting" = "已连接 · 通道重连中…";
+"menu.connection.network_offline" = "网络已断开";
+"menu.channels.reconnect" = "重新连接通道";
+"menu.channels.reconnecting" = "正在重新连接通道…";
+"desktop.reconnect.button" = "重新连接";
+"desktop.reconnect.now" = "立即重连";
+"desktop.reconnect.help" = "不重启 CodeBridge 与运行中的任务，立即重连当前开启的远程隧道与通道";
+"desktop.cf.reconnect_help" = "重启 cloudflared 以在切换 Wi-Fi 后建立新的公网隧道";
+"desktop.reconnect.network_offline" = "本机网络已断开，Wi-Fi 或有线网络恢复后将自动重连远程通道。";
+"desktop.reconnect.degraded_summary" = "检测到远程通道断开或重连中：%@。如刚切换过 Wi-Fi，可点击立即重连。";
+"desktop.reconnect.channel.cloudflare" = "Cloudflare 隧道";
+"desktop.reconnect.channel.hub_link" = "多机远程 Hub";
+"desktop.reconnect.channel.tunnel" = "OpenAI 隧道";
+"desktop.reconnect.list_sep" = "、";
+"desktop.reconnect.triggered" = "正在重新连接 %@…";
+"desktop.reconnect.auto_network" = "检测到网络切换，正在自动重连 %@…";
+"desktop.reconnect.auto_wake" = "检测到系统唤醒，正在自动重连 %@…";
+"desktop.reconnect.none_active" = "当前没有需要重连的已开启远程通道。";
+"desktop.reconnect.partial_error" = "重连完成但存在错误：%@";
+"desktop.reconnect.failed" = "重新连接失败。";
+"desktop.overview.cf_reconnecting_short" = "Cloudflare 公网隧道重连中";

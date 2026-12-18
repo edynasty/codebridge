@@ -369,6 +369,18 @@
       "note": "Deletes a static or DCR OAuth 2.1 client and revokes its active refresh tokens and authorization codes."
     },
     {
+      "name": "hub.reconnect",
+      "direction": "app_to_daemon",
+      "roles": [
+        "app"
+      ],
+      "request": "hub.json#/$defs/reconnectParams",
+      "result": "hub.json#/$defs/reconnectResult",
+      "phase0": "unsupported",
+      "phase1": "implemented",
+      "note": "Reconnects one or more active outbound remote channels (tunnel, cloudflare, hub_link) without restarting codebridged or disturbing running tasks. App-only, CapHub required, live signature re-verified."
+    },
+    {
       "name": "computer.describe",
       "direction": "daemon_to_app",
       "roles": [

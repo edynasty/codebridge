@@ -172,6 +172,7 @@ func (d *Daemon) registerHostServices(s *hostipc.Server) {
 	s.Handle(hostipc.MethodHubCloudflareConfigure, d.handleHubCloudflareConfigure)
 	s.Handle(hostipc.MethodHubOAuthClientCreate, d.handleHubOAuthClientCreate)
 	s.Handle(hostipc.MethodHubOAuthClientDelete, d.handleHubOAuthClientDelete)
+	s.Handle(hostipc.MethodHubReconnect, d.handleHubReconnect)
 	if d.ProbeEnabled() {
 		s.Handle(hostipc.MethodPhase0Probe, d.handlePhase0Probe)
 	}

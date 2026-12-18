@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bufio"
 	"context"
 	"io"
 	"log/slog"
@@ -183,17 +184,32 @@ func (t *TunnelSupervisor) loop(ctx context.Context) {
 			return
 		}
 		args := t.BuildArgs()
+		pr, pw, pipeErr := os.Pipe()
 		cmd := exec.CommandContext(ctx, t.cfg.Tunnel.Binary, args...)
 		cmd.Env = t.BuildEnv()
-		cmd.Stdout = childOutput
-		cmd.Stderr = childOutput
+		if pipeErr == nil {
+			cmd.Stdout = pw
+			cmd.Stderr = pw
+		} else {
+			cmd.Stdout = childOutput
+			cmd.Stderr = childOutput
+		}
 		configureIsolatedProcess(cmd)
+		cmd.Cancel = func() error {
+			terminateProcessGroupGracefully(cmd.Process)
+			return nil
+		}
+		cmd.WaitDelay = 1500 * time.Millisecond
 		// The bearer secret is passed through the environment; arguments and
 		// log lines never contain it.
 		t.log.Info("tunnel starting", "binary", t.cfg.Tunnel.Binary,
 			"subcommand", t.cfg.Tunnel.Subcommand, "server_url", t.ServerURL(),
 			"health_socket", t.cfg.Tunnel.HealthSocket, "token_env", t.cfg.Tunnel.TokenEnv)
 		if err := cmd.Start(); err != nil {
+			if pipeErr == nil {
+				_ = pw.Close()
+				_ = pr.Close()
+			}
 			t.mu.Lock()
 			t.restarts++
 			t.lastErr = err.Error()
@@ -212,6 +228,9 @@ func (t *TunnelSupervisor) loop(ctx context.Context) {
 			backoff = growBackoff(backoff, maxBackoff)
 			continue
 		}
+		if pipeErr == nil {
+			_ = pw.Close()
+		}
 		t.mu.Lock()
 		t.cmd = cmd
 		t.state = TunnelRunning
@@ -221,7 +240,31 @@ func (t *TunnelSupervisor) loop(ctx context.Context) {
 		t.log.Info("tunnel running", "pid", pid)
 		started := time.Now()
 
+		var scanDone chan struct{}
+		if pipeErr == nil {
+			scanDone = make(chan struct{})
+			go func(myCmd *exec.Cmd, reader *os.File) {
+				defer close(scanDone)
+				defer func() { _ = reader.Close() }()
+				scanner := bufio.NewScanner(reader)
+				scanner.Buffer(make([]byte, 0, 16*1024), 256*1024)
+				for scanner.Scan() {
+					line := scanner.Text()
+					if childOutput != nil {
+						_, _ = io.WriteString(childOutput, line+"\n")
+					}
+					t.observeChildLogLine(myCmd, line)
+				}
+			}(cmd, pr)
+		}
+
 		err := cmd.Wait()
+		if cmd.Process != nil {
+			killProcessGroup(cmd.Process)
+		}
+		if scanDone != nil {
+			<-scanDone
+		}
 		ranFor := time.Since(started)
 		t.mu.Lock()
 		t.cmd = nil
@@ -273,7 +316,7 @@ func (t *TunnelSupervisor) Stop() {
 			cancel()
 		}
 		if cmd != nil && cmd.Process != nil {
-			terminateProcessGracefully(cmd.Process)
+			terminateProcessGroupGracefully(cmd.Process)
 			deadline := time.Now().Add(t.cfg.ShutdownGrace)
 			for time.Now().Before(deadline) {
 				t.mu.Lock()
@@ -288,7 +331,7 @@ func (t *TunnelSupervisor) Stop() {
 			stillRunning := t.cmd != nil
 			t.mu.Unlock()
 			if stillRunning {
-				_ = cmd.Process.Kill()
+				killProcessGroup(cmd.Process)
 			}
 		}
 		if !enabled {
@@ -357,6 +400,52 @@ func (t *TunnelSupervisor) APIKeyFilePath() string {
 // Binary reports the configured tunnel-client executable (empty when the
 // prerequisite is absent).
 func (t *TunnelSupervisor) Binary() string { return t.cfg.Tunnel.Binary }
+
+func (t *TunnelSupervisor) observeChildLogLine(myCmd *exec.Cmd, line string) {
+	lower := strings.ToLower(strings.TrimSpace(line))
+	if lower == "" {
+		return
+	}
+	if strings.Contains(lower, "poller recovered") ||
+		strings.Contains(lower, "polling operational") ||
+		strings.Contains(lower, "tunnel metadata fetched") ||
+		strings.Contains(lower, "dispatcher forwarded command") {
+		t.mu.Lock()
+		if t.cmd == myCmd && t.state == TunnelRestarting {
+			t.state = TunnelRunning
+			t.lastErr = ""
+		}
+		t.mu.Unlock()
+		return
+	}
+	if strings.Contains(lower, "poll failed; backing off") ||
+		strings.Contains(lower, "poll timed out; backing off") ||
+		strings.Contains(lower, "poll transport failed") ||
+		strings.Contains(lower, "control-plane proxy closed long poll") {
+		reason := classifyTunnelDisconnectReason(lower)
+		t.mu.Lock()
+		if t.cmd == myCmd && (t.state == TunnelRunning || t.state == TunnelRestarting) {
+			t.state = TunnelRestarting
+			t.lastErr = reason
+		}
+		t.mu.Unlock()
+	}
+}
+
+func classifyTunnelDisconnectReason(lower string) string {
+	switch {
+	case strings.Contains(lower, "network_error"):
+		return "control-plane connection lost (network_error); reconnecting"
+	case strings.Contains(lower, "timeout") || strings.Contains(lower, "timed out"):
+		return "control-plane poll timed out; reconnecting"
+	case strings.Contains(lower, "unexpected status 503") || strings.Contains(lower, "503"):
+		return "control-plane temporarily unavailable (503); reconnecting"
+	case strings.Contains(lower, "proxy closed long poll"):
+		return "control-plane proxy closed connection; reconnecting"
+	default:
+		return "control-plane poll failed; reconnecting"
+	}
+}
 
 func sleepCtx(ctx context.Context, d time.Duration) bool {
 	timer := time.NewTimer(d)
