@@ -330,7 +330,11 @@ final class HubWireTests: XCTestCase {
           "effective_url": "https://quick-demo-123.trycloudflare.com",
           "has_token": false,
           "ready_connections": 4,
-          "protocol": "quic",
+          "protocol": "http2",
+          "configured_protocol": "http2",
+          "edge_ip_version": "4",
+          "proxy_url": "http://127.0.0.1:7897",
+          "edge_locations": ["NRT05", "NRT07"],
           "source": "override"
         }
         """.utf8)
@@ -340,8 +344,26 @@ final class HubWireTests: XCTestCase {
         XCTAssertEqual(cf.state, "running")
         XCTAssertEqual(cf.effective_url, "https://quick-demo-123.trycloudflare.com")
         XCTAssertEqual(cf.ready_connections, 4)
-        XCTAssertEqual(cf.transport_protocol, "quic")
+        XCTAssertEqual(cf.transport_protocol, "http2")
+        XCTAssertEqual(cf.configured_protocol, "http2")
+        XCTAssertEqual(cf.edge_ip_version, "4")
+        XCTAssertEqual(cf.proxy_url, "http://127.0.0.1:7897")
+        XCTAssertEqual(cf.edge_locations, ["NRT05", "NRT07"])
         XCTAssertTrue(cf.binary_found)
+
+        let cfgParams = CloudflareTunnelConfigureParams(
+            enabled: true,
+            mode: "named",
+            publicURL: "https://cb.example.com",
+            transportProtocol: "http2",
+            edgeIPVersion: "4",
+            proxyURL: "socks5://127.0.0.1:7897"
+        )
+        let encoded = try JSONEncoder().encode(cfgParams)
+        let encodedObj = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
+        XCTAssertEqual(encodedObj?["protocol"] as? String, "http2")
+        XCTAssertEqual(encodedObj?["edge_ip_version"] as? String, "4")
+        XCTAssertEqual(encodedObj?["proxy_url"] as? String, "socks5://127.0.0.1:7897")
 
         let minimalCF = try JSONDecoder().decode(CloudflareTunnelStatusResult.self, from: Data("{}".utf8))
         XCTAssertFalse(minimalCF.enabled)
@@ -349,6 +371,8 @@ final class HubWireTests: XCTestCase {
         XCTAssertEqual(minimalCF.state, "stopped")
         XCTAssertNil(minimalCF.ready_connections)
         XCTAssertNil(minimalCF.transport_protocol)
+        XCTAssertNil(minimalCF.proxy_url)
+        XCTAssertNil(minimalCF.edge_locations)
     }
 
     func testToolCallSummaryAndStatsDecodePrincipalID() throws {

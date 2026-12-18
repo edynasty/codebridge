@@ -56,11 +56,12 @@ type ServerConfig struct {
 // host-scoped routes (/hosts/{host_id}/mcp and /hosts/{host_id}/sse), OAuth
 // discovery/AS endpoints, and /healthz on a single HTTP handler.
 type Server struct {
-	cfg        ServerConfig
-	handler    http.Handler
-	streamable *mcp.StreamableHTTPHandler
-	sse        *mcp.SSEHandler
-	unsub      func()
+	cfg         ServerConfig
+	handler     http.Handler
+	streamable  *mcp.StreamableHTTPHandler
+	sse         *mcp.SSEHandler
+	protoServer *mcp.Server
+	unsub       func()
 
 	mu               sync.Mutex
 	streamSessions   map[string]*trackedSession
@@ -108,6 +109,8 @@ type requestTarget struct {
 	FixedHostID string
 	Transport   string
 	UserAgent   string
+	SessionID   string
+	Slot        **sessionMCPServer
 	CaptureSrv  func(*sessionMCPServer)
 }
 
@@ -142,12 +145,14 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		streamSessions:   make(map[string]*trackedSession),
 		sseSessionOwners: make(map[string]sessionOwner),
 		liveServers:      make(map[*sessionMCPServer]struct{}),
+		protoServer:      mcp.NewServer(&mcp.Implementation{Name: "CodeBridge", Version: cfg.Version}, nil),
 	}
 
 	s.streamable = mcp.NewStreamableHTTPHandler(s.serverForRequest, &mcp.StreamableHTTPOptions{
 		Stateless:                  cfg.Stateless,
 		SessionTimeout:             cfg.SessionTimeout,
 		Logger:                     cfg.Logger,
+		JSONResponse:               true,
 		DisableLocalhostProtection: true, // enforced uniformly by HostAndOriginGuard (supports reverse proxy)
 		MaxRequestBodyBytes:        cfg.MaxRequestBodyBytes,
 	})
@@ -355,7 +360,7 @@ func (s *Server) buildHandler() http.Handler {
 	if s.cfg.ExtraRoutes != nil {
 		s.cfg.ExtraRoutes(mux)
 	}
-	return mux
+	return gzipMiddleware(mux)
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
@@ -455,6 +460,8 @@ func (s *Server) handleStreamable(w http.ResponseWriter, r *http.Request, fixedH
 		FixedHostID: fixedHostID,
 		Transport:   "streamable_http",
 		UserAgent:   r.UserAgent(),
+		SessionID:   reqSessionID,
+		Slot:        &createdSrv,
 		CaptureSrv: func(ms *sessionMCPServer) {
 			createdSrv = ms
 		},
@@ -653,6 +660,7 @@ func (s *Server) notifyCatalogChanged() {
 	s.mu.Unlock()
 
 	for _, srv := range targets {
+		srv.invalidateToolSync()
 		go func(ms *sessionMCPServer) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
@@ -665,6 +673,21 @@ func (s *Server) serverForRequest(r *http.Request) *mcp.Server {
 	target, ok := r.Context().Value(requestTargetCtxKey{}).(requestTarget)
 	if !ok || target.Identity.AccountID == "" {
 		return nil
+	}
+	if target.Slot != nil && *target.Slot != nil {
+		return (*target.Slot).server
+	}
+	if !s.cfg.Stateless && target.Transport == "streamable_http" && target.SessionID != "" {
+		s.mu.Lock()
+		existing, exists := s.streamSessions[target.SessionID]
+		s.mu.Unlock()
+		if exists && existing.srv != nil {
+			return existing.srv.server
+		}
+		// Unknown or expired stateful session ID: return lightweight server
+		// with default protocolVersions so StreamableHTTPHandler emits 404
+		// without paying a throwaway syncTools round-trip.
+		return s.protoServer
 	}
 	ms := newSessionMCPServer(
 		s.cfg.Provider,
@@ -680,6 +703,9 @@ func (s *Server) serverForRequest(r *http.Request) *mcp.Server {
 	initCtx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	_ = ms.syncTools(initCtx)
 	cancel()
+	if target.Slot != nil {
+		*target.Slot = ms
+	}
 	if target.CaptureSrv != nil {
 		target.CaptureSrv(ms)
 	}
@@ -701,6 +727,7 @@ type sessionMCPServer struct {
 
 	mu            sync.Mutex
 	registered    map[string]string // toolName -> schema digest
+	lastSyncedAt  time.Time
 	sessionFP     string
 	clientName    string
 	clientVersion string
@@ -738,7 +765,7 @@ func newSessionMCPServer(provider ToolProvider, auth *Authenticator, version str
 	ms.server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			ms.recordActivity(method, req)
-			if method == "tools/list" {
+			if method == "tools/list" && ms.needsToolSync(5*time.Second) {
 				if err := ms.syncTools(ctx); err != nil {
 					ms.logger.Warn("mcphub tools/list sync failed",
 						"account_id", ms.id.AccountID,
@@ -973,6 +1000,7 @@ func (ms *sessionMCPServer) syncTools(ctx context.Context) error {
 		}
 	}
 	ms.registered = nextDigests
+	ms.lastSyncedAt = time.Now()
 	ms.mu.Unlock()
 
 	for _, t := range toAdd {
@@ -982,6 +1010,21 @@ func (ms *sessionMCPServer) syncTools(ctx context.Context) error {
 		ms.server.RemoveTools(stale...)
 	}
 	return nil
+}
+
+func (ms *sessionMCPServer) invalidateToolSync() {
+	ms.mu.Lock()
+	ms.lastSyncedAt = time.Time{}
+	ms.mu.Unlock()
+}
+
+func (ms *sessionMCPServer) needsToolSync(maxAge time.Duration) bool {
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	if ms.lastSyncedAt.IsZero() || len(ms.registered) == 0 {
+		return true
+	}
+	return time.Since(ms.lastSyncedAt) >= maxAge
 }
 
 func (ms *sessionMCPServer) makeToolHandler(toolName string) mcp.ToolHandler {

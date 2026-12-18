@@ -1854,4 +1854,66 @@ final class DesktopWorkspaceTests: XCTestCase {
         XCTAssertTrue(vm.workspaceStepDone)
         XCTAssertFalse(vm.shouldShowOnboarding)
     }
+
+    @MainActor
+    func testCloudflareProxyAndTransportConfigurationValidationAndSubmission() {
+        XCTAssertEqual(
+            DesktopWorkspaceViewModel.normalizeCloudflareProxyURLInput("127.0.0.1:7897"),
+            "http://127.0.0.1:7897"
+        )
+        XCTAssertTrue(DesktopWorkspaceViewModel.isValidCloudflareProxyURL("http://127.0.0.1:7897"))
+        XCTAssertTrue(DesktopWorkspaceViewModel.isValidCloudflareProxyURL("socks5://127.0.0.1:7897"))
+        XCTAssertFalse(DesktopWorkspaceViewModel.isValidCloudflareProxyURL("https://127.0.0.1:7897"))
+        XCTAssertFalse(DesktopWorkspaceViewModel.isValidCloudflareProxyURL("http://127.0.0.1:7897/bad"))
+
+        final class Box: @unchecked Sendable {
+            var last: CloudflareTunnelConfigureParams?
+        }
+        let box = Box()
+        let exp = expectation(description: "cloudflare configure")
+
+        let vm = DesktopWorkspaceViewModel(
+            configureCloudflareTunnelAction: { params in
+                box.last = params
+                exp.fulfill()
+                return DaemonClient.CloudflareTunnelOutcome(
+                    status: CloudflareTunnelStatusResult(
+                        enabled: true,
+                        mode: params.mode,
+                        state: "running",
+                        binary_found: true,
+                        public_url: params.public_url,
+                        effective_url: params.public_url,
+                        ready_connections: 4,
+                        transport_protocol: "http2",
+                        configured_protocol: params.transport_protocol,
+                        edge_ip_version: params.edge_ip_version,
+                        proxy_url: params.proxy_url,
+                        edge_locations: ["NRT05", "NRT07"],
+                        source: "override"
+                    ),
+                    error: nil
+                )
+            }
+        )
+
+        // Invalid proxy URL is rejected locally without calling daemon.
+        vm.cfEnabledInput = true
+        vm.cfModeInput = "quick"
+        vm.cfProxyURLInput = "ftp://127.0.0.1:21"
+        vm.applyCloudflareTunnelConfiguration()
+        XCTAssertTrue(vm.cfFeedbackIsError)
+        XCTAssertNil(box.last)
+
+        // Bare host:port normalizes to http:// and passes protocol/edge_ip_version/proxy_url.
+        vm.cfProxyURLInput = "127.0.0.1:7897"
+        vm.cfProtocolInput = "http2"
+        vm.cfEdgeIPVersionInput = "4"
+        vm.applyCloudflareTunnelConfiguration()
+
+        wait(for: [exp], timeout: 2.0)
+        XCTAssertEqual(box.last?.proxy_url, "http://127.0.0.1:7897")
+        XCTAssertEqual(box.last?.transport_protocol, "http2")
+        XCTAssertEqual(box.last?.edge_ip_version, "4")
+    }
 }

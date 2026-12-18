@@ -2477,6 +2477,14 @@ struct DesktopConnectionsPane: View {
                                 if let proto = cfStatus.transport_protocol, !proto.isEmpty {
                                     Text(verbatim: proto.uppercased())
                                 }
+                                if let locs = cfStatus.edge_locations, !locs.isEmpty {
+                                    Text(verbatim: locs.joined(separator: ", "))
+                                }
+                                if let proxy = cfStatus.proxy_url, !proxy.isEmpty {
+                                    Text(verbatim: "via \(proxy)")
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                }
                                 if let target = cfStatus.target_url, !target.isEmpty {
                                     Text(verbatim: "→ \(target)")
                                 }
@@ -2684,6 +2692,107 @@ struct DesktopConnectionsPane: View {
                             )
                             .padding(.top, 8)
                         }
+                    }
+
+                    let hasProxyInput = !viewModel.cfProxyURLInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+                    CBFormRow(
+                        L10n.text("desktop.cf.proxy_url", fallback: "Upstream Proxy (Optional, No TUN)"),
+                        subtitle: L10n.text(
+                            "desktop.cf.proxy_url_hint",
+                            fallback: "Route cloudflared over HTTP/2 through a local HTTP or SOCKS5 proxy (e.g. Clash http://127.0.0.1:7897) without enabling TUN mode."
+                        )
+                    ) {
+                        HStack(spacing: 8) {
+                            TextField(
+                                text: Binding(
+                                    get: { viewModel.cfProxyURLInput },
+                                    set: {
+                                        viewModel.cfProxyURLInput = $0
+                                        viewModel.cfFormDirty = true
+                                    }
+                                ),
+                                prompt: Text(verbatim: "http://127.0.0.1:7897")
+                            ) { EmptyView() }
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12, design: .monospaced))
+                            .frame(width: 240)
+
+                            Button(L10n.text("desktop.cf.proxy_detect", fallback: "Detect")) {
+                                viewModel.detectCloudflareProxyFromSystem()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .help(L10n.text("desktop.cf.proxy_detect_help", fallback: "Auto-fill from macOS System Proxy settings"))
+
+                            if hasProxyInput {
+                                Button(L10n.text("common.clear", fallback: "Clear")) {
+                                    viewModel.cfProxyURLInput = ""
+                                    viewModel.cfFormDirty = true
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                        }
+                    }
+
+                    CBFormRow(
+                        L10n.text("desktop.cf.protocol", fallback: "Transport Protocol"),
+                        subtitle: hasProxyInput
+                            ? L10n.text(
+                                "desktop.cf.protocol_proxy_hint",
+                                fallback: "HTTP/2 is automatically forced when Upstream Proxy is set."
+                            )
+                            : L10n.text(
+                                "desktop.cf.protocol_hint",
+                                fallback: "Choose HTTP/2 in direct mode if your ISP throttles UDP/QUIC."
+                            )
+                    ) {
+                        Picker("", selection: Binding(
+                            get: { hasProxyInput ? "http2" : viewModel.cfProtocolInput },
+                            set: {
+                                viewModel.cfProtocolInput = $0
+                                viewModel.cfFormDirty = true
+                            }
+                        )) {
+                            Text(L10n.text("desktop.cf.option.auto", fallback: "Auto")).tag("auto")
+                            Text(verbatim: "HTTP/2").tag("http2")
+                            Text(verbatim: "QUIC").tag("quic")
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .frame(width: 240)
+                        .disabled(hasProxyInput)
+                    }
+
+                    CBFormRow(
+                        L10n.text("desktop.cf.edge_ip_version", fallback: "Edge IP Version"),
+                        subtitle: hasProxyInput
+                            ? L10n.text(
+                                "desktop.cf.edge_ip_proxy_hint",
+                                fallback: "Resolved by your upstream proxy when Upstream Proxy is set."
+                            )
+                            : L10n.text(
+                                "desktop.cf.edge_ip_hint",
+                                fallback: "Choose IPv4 in direct mode if ISP IPv6 routing has high packet loss."
+                            )
+                    ) {
+                        Picker("", selection: Binding(
+                            get: { viewModel.cfEdgeIPVersionInput },
+                            set: {
+                                viewModel.cfEdgeIPVersionInput = $0
+                                viewModel.cfFormDirty = true
+                            }
+                        )) {
+                            Text(L10n.text("desktop.cf.option.auto", fallback: "Auto")).tag("auto")
+                            Text(verbatim: "IPv4").tag("4")
+                            Text(verbatim: "IPv6").tag("6")
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .frame(width: 240)
+                        .disabled(hasProxyInput)
                     }
 
                     CBFormRow(

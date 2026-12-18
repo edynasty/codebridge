@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import CFNetwork
 import CodeBridgeIPC
 import Combine
 import CoreGraphics
@@ -278,6 +279,9 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     @Published var cfPublicURLInput: String = ""
     @Published var cfTokenInput: String = ""
     @Published var cfBinaryPathInput: String = ""
+    @Published var cfProtocolInput: String = "auto"
+    @Published var cfEdgeIPVersionInput: String = "auto"
+    @Published var cfProxyURLInput: String = ""
     @Published var cfFormDirty = false
     @Published var cfFeedback: String?
     @Published var cfFeedbackIsError = false
@@ -2671,6 +2675,28 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                         if self.cfBinaryPathInput != nextBin {
                             self.cfBinaryPathInput = nextBin
                         }
+                        let nextProto: String
+                        switch (status.configured_protocol ?? "").lowercased() {
+                        case "http2": nextProto = "http2"
+                        case "quic": nextProto = "quic"
+                        default: nextProto = "auto"
+                        }
+                        if self.cfProtocolInput != nextProto {
+                            self.cfProtocolInput = nextProto
+                        }
+                        let nextEdgeIP: String
+                        switch (status.edge_ip_version ?? "").lowercased() {
+                        case "4", "ipv4": nextEdgeIP = "4"
+                        case "6", "ipv6": nextEdgeIP = "6"
+                        default: nextEdgeIP = "auto"
+                        }
+                        if self.cfEdgeIPVersionInput != nextEdgeIP {
+                            self.cfEdgeIPVersionInput = nextEdgeIP
+                        }
+                        let nextProxy = status.proxy_url ?? ""
+                        if self.cfProxyURLInput != nextProxy {
+                            self.cfProxyURLInput = nextProxy
+                        }
                     }
                 } else if !silent {
                     self.cfTunnelError = outcome.error
@@ -2689,6 +2715,32 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         }
         let pastedToken = Self.extractCloudflareTunnelToken(cfTokenInput)
         let trimmedBin = cfBinaryPathInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedProto: String = {
+            switch cfProtocolInput.lowercased() {
+            case "http2": return "http2"
+            case "quic": return "quic"
+            default: return "auto"
+            }
+        }()
+        let normalizedEdgeIP: String = {
+            switch cfEdgeIPVersionInput.lowercased() {
+            case "4", "ipv4": return "4"
+            case "6", "ipv6": return "6"
+            default: return "auto"
+            }
+        }()
+        let normalizedProxy = Self.normalizeCloudflareProxyURLInput(cfProxyURLInput)
+        if normalizedProxy != cfProxyURLInput {
+            cfProxyURLInput = normalizedProxy
+        }
+        if !normalizedProxy.isEmpty && !Self.isValidCloudflareProxyURL(normalizedProxy) {
+            cfFeedback = L10n.text(
+                "desktop.cf.error.proxy_url_invalid",
+                fallback: "Proxy URL must be http://host:port or socks5://host:port (e.g. http://127.0.0.1:7897)."
+            )
+            cfFeedbackIsError = true
+            return
+        }
         let existingTokenFile = cfTunnelStatus?.token_file ?? ""
         let alreadyHasToken = cfTunnelStatus?.has_token == true
 
@@ -2728,7 +2780,10 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                     mode: mode,
                     publicURL: trimmedPub.isEmpty ? nil : trimmedPub,
                     tokenFile: tokenFile,
-                    binaryPath: trimmedBin.isEmpty ? nil : trimmedBin
+                    binaryPath: trimmedBin.isEmpty ? nil : trimmedBin,
+                    transportProtocol: normalizedProto,
+                    edgeIPVersion: normalizedEdgeIP,
+                    proxyURL: normalizedProxy.isEmpty ? nil : normalizedProxy
                 )
                 let outcome = action(params)
                 DispatchQueue.main.async {
@@ -2746,6 +2801,9 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                         self.cfTunnelError = nil
                         self.cfTokenInput = ""
                         self.cfEnabledInput = status.enabled
+                        self.cfProtocolInput = status.configured_protocol ?? normalizedProto
+                        self.cfEdgeIPVersionInput = status.edge_ip_version ?? normalizedEdgeIP
+                        self.cfProxyURLInput = status.proxy_url ?? ""
                         self.cfFormDirty = false
                         if !status.enabled {
                             self.cfFeedback = L10n.text("desktop.cf.applied_stopped", fallback: "Cloudflare Tunnel stopped.")
@@ -2807,6 +2865,84 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         cfEnabledInput = false
         cfFormDirty = true
         applyCloudflareTunnelConfiguration(overrideEnabled: false)
+    }
+
+    static func normalizeCloudflareProxyURLInput(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let withScheme = trimmed.contains("://") ? trimmed : "http://" + trimmed
+        return withScheme.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    }
+
+    static func isValidCloudflareProxyURL(_ normalized: String) -> Bool {
+        if normalized.isEmpty { return true }
+        if normalized.count > 512 || normalized.rangeOfCharacter(from: .whitespacesAndNewlines) != nil {
+            return false
+        }
+        guard let comps = URLComponents(string: normalized),
+              let scheme = comps.scheme?.lowercased(),
+              ["http", "socks5", "socks5h"].contains(scheme),
+              let host = comps.host, !host.isEmpty,
+              let port = comps.port, (1...65535).contains(port)
+        else {
+            return false
+        }
+        if !comps.path.isEmpty && comps.path != "/" {
+            return false
+        }
+        if comps.query != nil || comps.fragment != nil {
+            return false
+        }
+        return true
+    }
+
+    static func detectSystemProxyURL() -> String? {
+        guard let settings = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any] else {
+            return nil
+        }
+        if (settings[kCFNetworkProxiesHTTPEnable as String] as? NSNumber)?.intValue == 1,
+           let host = settings[kCFNetworkProxiesHTTPProxy as String] as? String,
+           !host.isEmpty,
+           let port = (settings[kCFNetworkProxiesHTTPPort as String] as? NSNumber)?.intValue,
+           (1...65535).contains(port) {
+            return "http://\(host):\(port)"
+        }
+        if (settings[kCFNetworkProxiesHTTPSEnable as String] as? NSNumber)?.intValue == 1,
+           let host = settings[kCFNetworkProxiesHTTPSProxy as String] as? String,
+           !host.isEmpty,
+           let port = (settings[kCFNetworkProxiesHTTPSPort as String] as? NSNumber)?.intValue,
+           (1...65535).contains(port) {
+            return "http://\(host):\(port)"
+        }
+        if (settings[kCFNetworkProxiesSOCKSEnable as String] as? NSNumber)?.intValue == 1,
+           let host = settings[kCFNetworkProxiesSOCKSProxy as String] as? String,
+           !host.isEmpty,
+           let port = (settings[kCFNetworkProxiesSOCKSPort as String] as? NSNumber)?.intValue,
+           (1...65535).contains(port) {
+            return "socks5://\(host):\(port)"
+        }
+        return nil
+    }
+
+    func detectCloudflareProxyFromSystem() {
+        if let detected = Self.detectSystemProxyURL() {
+            cfProxyURLInput = detected
+            cfFormDirty = true
+            cfFeedback = L10n.format(
+                "desktop.cf.proxy_detected",
+                fallback: "Detected macOS system proxy %@. Click Apply to route Cloudflare Tunnel through it without TUN.",
+                detected
+            )
+            cfFeedbackIsError = false
+            cfFeedbackClearsOnRunning = false
+        } else {
+            cfFeedback = L10n.text(
+                "desktop.cf.proxy_not_detected",
+                fallback: "No active macOS system proxy found. Enter your local HTTP or SOCKS5 proxy address manually (e.g. http://127.0.0.1:7897)."
+            )
+            cfFeedbackIsError = false
+            cfFeedbackClearsOnRunning = false
+        }
     }
 
     // MARK: - Remote Channel Health & Reconnect

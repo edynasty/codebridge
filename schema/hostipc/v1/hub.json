@@ -189,7 +189,10 @@
         "mode": { "type": "string", "enum": ["quick", "named"] },
         "public_url": { "type": "string" },
         "token_file": { "type": "string" },
-        "binary_path": { "type": "string" }
+        "binary_path": { "type": "string" },
+        "protocol": { "type": "string", "enum": ["auto", "http2", "quic"] },
+        "edge_ip_version": { "type": "string", "enum": ["auto", "4", "6"] },
+        "proxy_url": { "type": "string" }
       }
     },
     "cloudflareStatusResult": {
@@ -212,6 +215,10 @@
         "has_token": { "type": "boolean" },
         "ready_connections": { "type": "integer", "minimum": 0 },
         "protocol": { "type": "string" },
+        "configured_protocol": { "type": "string", "enum": ["auto", "http2", "quic"] },
+        "edge_ip_version": { "type": "string", "enum": ["auto", "4", "6"] },
+        "proxy_url": { "type": "string" },
+        "edge_locations": { "type": "array", "items": { "type": "string" } },
         "last_error": { "type": "string" },
         "source": { "type": "string", "enum": ["override", "none"] }
       }

@@ -20,8 +20,9 @@ import (
 )
 
 const (
-	defaultLocalConnectTimeout = 10 * time.Second
-	defaultLocalCallTimeout    = 2 * time.Minute
+	defaultLocalConnectTimeout  = 10 * time.Second
+	defaultLocalCallTimeout     = 2 * time.Minute
+	defaultLocalCatalogCacheTTL = 10 * time.Second
 )
 
 // LocalProviderConfig configures the in-process Embedded Hub provider that
@@ -36,7 +37,13 @@ type LocalProviderConfig struct {
 	SchemaProfile    compat.SchemaProfile
 	ConnectTimeout   time.Duration
 	CallTimeout      time.Duration
+	CatalogCacheTTL  time.Duration // 0 uses defaultLocalCatalogCacheTTL; <0 disables caching
 	Logger           *slog.Logger
+}
+
+type cachedToolCatalog struct {
+	tools     []*mcp.Tool
+	fetchedAt time.Time
 }
 
 // LocalProvider implements ToolProvider by forwarding to a local codebridged
@@ -52,6 +59,8 @@ type LocalProvider struct {
 	mu            sync.Mutex
 	localSession  *mcp.ClientSession
 	remoteSession *mcp.ClientSession
+	localCatalog  cachedToolCatalog
+	remoteCatalog cachedToolCatalog
 }
 
 // NewLocalProvider validates cfg and returns a LocalProvider.
@@ -65,6 +74,9 @@ func NewLocalProvider(cfg LocalProviderConfig) (*LocalProvider, error) {
 	}
 	if cfg.CallTimeout <= 0 {
 		cfg.CallTimeout = defaultLocalCallTimeout
+	}
+	if cfg.CatalogCacheTTL == 0 {
+		cfg.CatalogCacheTTL = defaultLocalCatalogCacheTTL
 	}
 	profile, err := compat.ParseSchemaProfile(string(cfg.SchemaProfile))
 	if err != nil {
@@ -211,6 +223,8 @@ func (p *LocalProvider) Close() error {
 	rs := p.remoteSession
 	p.localSession = nil
 	p.remoteSession = nil
+	p.localCatalog = cachedToolCatalog{}
+	p.remoteCatalog = cachedToolCatalog{}
 	p.mu.Unlock()
 	if ls != nil {
 		_ = ls.Close()
@@ -238,21 +252,51 @@ func (p *LocalProvider) checkAccess(id AuthIdentity, fixedHostID string) error {
 }
 
 func (p *LocalProvider) listUpstream(ctx context.Context, ch ScopeChannel) ([]*mcp.Tool, error) {
+	if ttl := p.cfg.CatalogCacheTTL; ttl > 0 {
+		p.mu.Lock()
+		var cached cachedToolCatalog
+		if ch == ScopeChannelLocalMCP {
+			cached = p.localCatalog
+		} else {
+			cached = p.remoteCatalog
+		}
+		p.mu.Unlock()
+		if !cached.fetchedAt.IsZero() && len(cached.tools) > 0 && time.Since(cached.fetchedAt) < ttl {
+			return cached.tools, nil
+		}
+	}
+
 	sess, err := p.getSession(ctx, ch)
 	if err != nil {
 		return nil, err
 	}
 	tools, err := collectAllTools(ctx, sess)
-	if err == nil || ctx.Err() != nil {
-		return tools, err
+	if err != nil && ctx.Err() == nil {
+		// Read-only ListTools reconnects once across daemon restarts.
+		p.resetSession(ch, sess)
+		sess, err = p.getSession(ctx, ch)
+		if err != nil {
+			return nil, err
+		}
+		tools, err = collectAllTools(ctx, sess)
 	}
-	// Read-only ListTools reconnects once across daemon restarts.
-	p.resetSession(ch, sess)
-	sess, err = p.getSession(ctx, ch)
 	if err != nil {
 		return nil, err
 	}
-	return collectAllTools(ctx, sess)
+	if p.cfg.CatalogCacheTTL > 0 && len(tools) > 0 {
+		entry := cachedToolCatalog{
+			tools:     tools,
+			fetchedAt: time.Now(),
+		}
+		p.mu.Lock()
+		if ch == ScopeChannelLocalMCP {
+			p.localCatalog = entry
+		} else {
+			p.remoteCatalog = entry
+		}
+		p.mu.Unlock()
+	}
+	return tools, nil
 }
 
 func (p *LocalProvider) getSession(ctx context.Context, ch ScopeChannel) (*mcp.ClientSession, error) {
@@ -333,10 +377,12 @@ func (p *LocalProvider) resetSession(ch ScopeChannel, failed *mcp.ClientSession)
 		if p.localSession == failed {
 			p.localSession = nil
 		}
+		p.localCatalog = cachedToolCatalog{}
 	} else {
 		if p.remoteSession == failed {
 			p.remoteSession = nil
 		}
+		p.remoteCatalog = cachedToolCatalog{}
 	}
 	p.mu.Unlock()
 	_ = failed.Close()

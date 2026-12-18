@@ -61,7 +61,15 @@ func TestEmbeddedHubDualChannelLocalAndRemotePrincipalsAndSSE(t *testing.T) {
 		cfg.EmbeddedHub.AuthMode = "bearer"
 	})
 
-	st := d.EmbeddedHubStatus()
+	var st EmbeddedHubStatus
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		st = d.EmbeddedHubStatus()
+		if st.Running || st.LastError != "" || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
 	if !st.Enabled || !st.Running || st.EffectiveAddr == "" || st.LocalHubID == "" {
 		t.Fatalf("embedded hub not running as expected: %+v", st)
 	}

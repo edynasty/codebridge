@@ -601,6 +601,10 @@ public struct CloudflareTunnelStatusResult: Codable, Equatable, Sendable {
     public var has_token: Bool
     public var ready_connections: Int?
     public var transport_protocol: String?
+    public var configured_protocol: String?
+    public var edge_ip_version: String?
+    public var proxy_url: String?
+    public var edge_locations: [String]?
     public var last_error: String?
     public var source: String
 
@@ -620,6 +624,10 @@ public struct CloudflareTunnelStatusResult: Codable, Equatable, Sendable {
         has_token: Bool = false,
         ready_connections: Int? = nil,
         transport_protocol: String? = nil,
+        configured_protocol: String? = nil,
+        edge_ip_version: String? = nil,
+        proxy_url: String? = nil,
+        edge_locations: [String]? = nil,
         last_error: String? = nil,
         source: String = "none"
     ) {
@@ -638,6 +646,10 @@ public struct CloudflareTunnelStatusResult: Codable, Equatable, Sendable {
         self.has_token = has_token
         self.ready_connections = ready_connections
         self.transport_protocol = transport_protocol
+        self.configured_protocol = configured_protocol
+        self.edge_ip_version = edge_ip_version
+        self.proxy_url = proxy_url
+        self.edge_locations = edge_locations
         self.last_error = last_error
         self.source = source
     }
@@ -647,6 +659,7 @@ public struct CloudflareTunnelStatusResult: Codable, Equatable, Sendable {
         case target_url, public_url, detected_url, effective_url
         case token_file, has_token, ready_connections
         case transport_protocol = "protocol"
+        case configured_protocol, edge_ip_version, proxy_url, edge_locations
         case last_error, source
     }
 
@@ -667,6 +680,10 @@ public struct CloudflareTunnelStatusResult: Codable, Equatable, Sendable {
         self.has_token = try c.decodeIfPresent(Bool.self, forKey: .has_token) ?? false
         self.ready_connections = try c.decodeIfPresent(Int.self, forKey: .ready_connections)
         self.transport_protocol = try c.decodeIfPresent(String.self, forKey: .transport_protocol)
+        self.configured_protocol = try c.decodeIfPresent(String.self, forKey: .configured_protocol)
+        self.edge_ip_version = try c.decodeIfPresent(String.self, forKey: .edge_ip_version)
+        self.proxy_url = try c.decodeIfPresent(String.self, forKey: .proxy_url)
+        self.edge_locations = try c.decodeIfPresent([String].self, forKey: .edge_locations)
         self.last_error = try c.decodeIfPresent(String.self, forKey: .last_error)
         self.source = try c.decodeIfPresent(String.self, forKey: .source) ?? "none"
     }
@@ -679,19 +696,34 @@ public struct CloudflareTunnelConfigureParams: Codable, Equatable, Sendable {
     public var public_url: String?
     public var token_file: String?
     public var binary_path: String?
+    public var transport_protocol: String?
+    public var edge_ip_version: String?
+    public var proxy_url: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled, mode, public_url, token_file, binary_path
+        case transport_protocol = "protocol"
+        case edge_ip_version, proxy_url
+    }
 
     public init(
         enabled: Bool,
         mode: String = "quick",
         publicURL: String? = nil,
         tokenFile: String? = nil,
-        binaryPath: String? = nil
+        binaryPath: String? = nil,
+        transportProtocol: String? = nil,
+        edgeIPVersion: String? = nil,
+        proxyURL: String? = nil
     ) {
         self.enabled = enabled
         self.mode = mode
         self.public_url = publicURL
         self.token_file = tokenFile
         self.binary_path = binaryPath
+        self.transport_protocol = transportProtocol
+        self.edge_ip_version = edgeIPVersion
+        self.proxy_url = proxyURL
     }
 }
 
