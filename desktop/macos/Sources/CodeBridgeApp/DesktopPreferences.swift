@@ -79,6 +79,7 @@ final class DesktopPreferences: ObservableObject {
         static let notifyMessages = "CodeBridge.Desktop.NotifyMessages"
         static let notifySound = "CodeBridge.Desktop.NotifySound"
         static let notificationPromptDismissed = "CodeBridge.Desktop.NotificationPromptDismissed"
+        static let embeddedTokenScope = "CodeBridge.Desktop.EmbeddedTokenScope"
     }
 
     private let defaults: UserDefaults
@@ -132,6 +133,19 @@ final class DesktopPreferences: ObservableObject {
         }
     }
 
+    /// Explicitly chosen Embedded HTTP MCP Bearer token scope ("local_mcp" or "remote_ai"),
+    /// or nil when the user has not chosen one yet so the UI can auto-default to "remote_ai"
+    /// when Cloudflare Tunnel or remote tokens are active.
+    @Published var embeddedTokenScope: String? {
+        didSet {
+            if let scope = embeddedTokenScope, scope == "local_mcp" || scope == "remote_ai" {
+                defaults.set(scope, forKey: Keys.embeddedTokenScope)
+            } else {
+                defaults.removeObject(forKey: Keys.embeddedTokenScope)
+            }
+        }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         defaults.register(defaults: [
@@ -152,6 +166,12 @@ final class DesktopPreferences: ObservableObject {
         self.notifyMessages = defaults.bool(forKey: Keys.notifyMessages)
         self.notifySound = defaults.bool(forKey: Keys.notifySound)
         self.notificationPromptDismissed = defaults.bool(forKey: Keys.notificationPromptDismissed)
+        let storedScope = defaults.string(forKey: Keys.embeddedTokenScope)
+        if storedScope == "local_mcp" || storedScope == "remote_ai" {
+            self.embeddedTokenScope = storedScope
+        } else {
+            self.embeddedTokenScope = nil
+        }
     }
 
     /// Applies `.regular` (Dock icon + Cmd+Tab + full menu bar) or `.accessory` (menu bar only).

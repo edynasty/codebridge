@@ -378,23 +378,33 @@ func TestGeminiSkillsZipContainsCleanSkillsWithoutOpenAIMetadata(t *testing.T) {
 		t.Fatalf("buildFiles gemini-skills: %v", err)
 	}
 	for _, want := range []string{
+		"SKILL.md",
 		"README.md",
-		"assets/logo.png",
-		"codebridge-setup/SKILL.md",
-		"codebridge-code/SKILL.md",
-		"codebridge-messaging/SKILL.md",
-		"codebridge-projects/SKILL.md",
-		"codebridge-desktop/SKILL.md",
-		"codebridge-browser/SKILL.md",
-		"codebridge-agent/SKILL.md",
+		"references/codebridge-setup.md",
+		"references/codebridge-code.md",
+		"references/codebridge-messaging.md",
+		"references/codebridge-projects.md",
+		"references/codebridge-desktop.md",
+		"references/codebridge-browser.md",
+		"references/codebridge-agent.md",
 	} {
 		if _, ok := files[want]; !ok {
 			t.Fatalf("gemini skills missing %s", want)
 		}
 	}
-	for name := range files {
+	rootSkill := string(files["SKILL.md"])
+	if !strings.HasPrefix(rootSkill, "---\nname: codebridge\ndescription: ") {
+		t.Fatalf("root SKILL.md must start with kebab-case YAML frontmatter, got:\n%s", rootSkill[:min(len(rootSkill), 160)])
+	}
+	for name, content := range files {
 		if strings.Contains(name, "openai.yaml") || strings.Contains(name, ".codex-plugin") || name == ".app.json" || name == "mcp.json" {
 			t.Fatalf("gemini skills zip must not contain OpenAI-only file %s", name)
+		}
+		if !strings.HasSuffix(name, ".md") {
+			t.Fatalf("gemini skills must only contain Gemini-allowed .md files, found %s", name)
+		}
+		if strings.HasPrefix(name, "references/") && strings.HasPrefix(string(content), "---\n") {
+			t.Fatalf("reference file %s must strip sub-skill YAML frontmatter", name)
 		}
 	}
 
@@ -409,5 +419,8 @@ func TestGeminiSkillsZipContainsCleanSkillsWithoutOpenAIMetadata(t *testing.T) {
 	defer zr.Close()
 	if len(zr.File) != len(files) {
 		t.Fatalf("zip entries = %d, want %d", len(zr.File), len(files))
+	}
+	if zr.File[0].Name != "SKILL.md" {
+		t.Fatalf("first zip entry = %q, want SKILL.md", zr.File[0].Name)
 	}
 }

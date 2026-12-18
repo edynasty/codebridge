@@ -103,6 +103,8 @@ type EmbeddedHubStatus struct {
 	ConnectedClients []mcphub.ConnectedClientInfo    `json:"connected_clients,omitempty"`
 	HasLocalToken    bool                            `json:"has_local_token"`
 	LocalTokenID     string                          `json:"local_token_id,omitempty"`
+	HasRemoteToken   bool                            `json:"has_remote_token"`
+	RemoteTokenCount int                             `json:"remote_token_count"`
 	ActiveTokenCount int                             `json:"active_token_count"`
 	OAuthEnabled     bool                            `json:"oauth_enabled"`
 	OAuthIssuer      string                          `json:"oauth_issuer,omitempty"`
@@ -803,6 +805,8 @@ func (d *Daemon) EmbeddedHubStatus() EmbeddedHubStatus {
 			st.HasLocalToken = true
 			st.LocalTokenID = rec.TokenID
 		}
+		st.RemoteTokenCount = tokens.ActiveRemoteTokenCount()
+		st.HasRemoteToken = st.RemoteTokenCount > 0
 		st.ActiveTokenCount = tokens.ActiveCount()
 	}
 	if u, ok, err := loadEmbeddedOAuthUser(d.cfg.DataDir); err == nil && ok {

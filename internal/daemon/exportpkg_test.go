@@ -92,14 +92,21 @@ func TestHostIPCHubExportPackage(t *testing.T) {
 		t.Fatalf("open skills zip: %v", err)
 	}
 	defer zr.Close()
-	hasSetupSkill := false
+	hasRootSkill := false
+	hasSetupRef := false
 	readmeBody := ""
 	for _, f := range zr.File {
 		if strings.Contains(f.Name, "openai.yaml") || strings.Contains(f.Name, ".codex-plugin") || f.Name == ".app.json" {
 			t.Fatalf("gemini_skills zip must not contain OpenAI-only file %q", f.Name)
 		}
-		if f.Name == "codebridge-setup/SKILL.md" {
-			hasSetupSkill = true
+		if !strings.HasSuffix(f.Name, ".md") {
+			t.Fatalf("gemini_skills zip must only contain .md files, found %q", f.Name)
+		}
+		if f.Name == "SKILL.md" {
+			hasRootSkill = true
+		}
+		if f.Name == "references/codebridge-setup.md" {
+			hasSetupRef = true
 		}
 		if f.Name == "README.md" {
 			rc, err := f.Open()
@@ -111,11 +118,36 @@ func TestHostIPCHubExportPackage(t *testing.T) {
 			readmeBody = string(b)
 		}
 	}
-	if !hasSetupSkill {
-		t.Fatal("gemini_skills zip missing codebridge-setup/SKILL.md")
+	if !hasRootSkill {
+		t.Fatal("gemini_skills zip missing top-level SKILL.md")
+	}
+	if !hasSetupRef {
+		t.Fatal("gemini_skills zip missing references/codebridge-setup.md")
+	}
+	if len(skillsRes.Skills) != 7 {
+		t.Fatalf("gemini_skills reported skills = %v, want 7 reference modules", skillsRes.Skills)
 	}
 	if !strings.Contains(readmeBody, "https://cb.example.test/mcp") {
 		t.Fatalf("gemini_skills README did not embed active endpoint URL:\n%s", readmeBody)
+	}
+
+	// 1b. Export Gemini/Muse skill directly to a folder ready for Gemini Web drag-and-drop.
+	skillDir := filepath.Join(outDir, "codebridge")
+	var dirRes ExportPackageResult
+	if herr := app.Call(ctx, hostipc.MethodHubExportPackage, ExportPackageRequest{
+		Kind:       ExportKindGeminiSkillsDir,
+		OutputPath: skillDir,
+	}, &dirRes); herr != nil {
+		t.Fatalf("hub.export_package gemini_skills_dir: %v", herr)
+	}
+	if dirRes.SizeBytes <= 0 || dirRes.FileCount != 9 || len(dirRes.SHA256) != 64 || len(dirRes.Skills) != 7 {
+		t.Fatalf("unexpected gemini_skills_dir result: %+v", dirRes)
+	}
+	if rawRoot, err := os.ReadFile(filepath.Join(skillDir, "SKILL.md")); err != nil || !strings.HasPrefix(string(rawRoot), "---\nname: codebridge\n") {
+		t.Fatalf("exported folder missing valid root SKILL.md: err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(skillDir, "references", "codebridge-code.md")); err != nil {
+		t.Fatalf("exported folder missing references/codebridge-code.md: %v", err)
 	}
 
 	// 2. Export ChatGPT unified .tar.gz with custom plugin_asdk_app_ ID normalization.

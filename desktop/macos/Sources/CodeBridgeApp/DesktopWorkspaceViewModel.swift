@@ -60,9 +60,10 @@ enum ConnectionsChannelTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-/// Exportable archive kinds served by `hub.export_package`.
+/// Exportable archive / folder kinds served by `hub.export_package`.
 enum ClientPackageExportKind: String, CaseIterable, Identifiable {
     case geminiSkills = "gemini_skills"
+    case geminiSkillsDir = "gemini_skills_dir"
     case chatgptUnified = "chatgpt_unified"
     case chatgptPlugin = "chatgpt_plugin"
 
@@ -380,6 +381,9 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     ) {
         self.recordsViewModel = recordsViewModel
         self.preferences = preferences
+        if let savedScope = Self.normalizedEmbeddedTokenScope(preferences.embeddedTokenScope) {
+            self.embeddedTokenScopeInput = savedScope
+        }
         self.engine = engine
         self.loadOverview = loadOverview
         self.loadPrincipalsAction = loadPrincipalsAction
@@ -986,8 +990,55 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         }
     }
 
+    static func normalizedEmbeddedTokenScope(_ raw: String?) -> String? {
+        switch raw?.trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "local_mcp": return "local_mcp"
+        case "remote_ai": return "remote_ai"
+        default: return nil
+        }
+    }
+
+    /// Shows the Cloudflare remote_ai warning only when Cloudflare Tunnel is enabled,
+    /// the Bearer token scope picker is still on `local_mcp`, and neither an active
+    /// `remote_ai` Bearer token nor OAuth 2.1 is configured on the daemon.
+    var shouldShowCloudflareRemoteScopeWarning: Bool {
+        guard cfTunnelStatus?.enabled == true else { return false }
+        guard embeddedTokenScopeInput != "remote_ai" else { return false }
+        if embeddedHubStatus?.has_remote_token == true {
+            return false
+        }
+        if embeddedHubStatus?.oauth_enabled == true {
+            return false
+        }
+        return true
+    }
+
+    func setEmbeddedTokenScope(_ scope: String) {
+        let normalized = scope == "remote_ai" ? "remote_ai" : "local_mcp"
+        if embeddedTokenScopeInput != normalized {
+            embeddedTokenScopeInput = normalized
+        }
+        if preferences.embeddedTokenScope != normalized {
+            preferences.embeddedTokenScope = normalized
+        }
+    }
+
     func switchEmbeddedTokenScopeToRemote() {
-        embeddedTokenScopeInput = "remote_ai"
+        setEmbeddedTokenScope("remote_ai")
+    }
+
+    private func syncDefaultEmbeddedTokenScopeIfNeeded(
+        cfEnabled: Bool? = nil,
+        hasRemoteToken: Bool? = nil
+    ) {
+        guard Self.normalizedEmbeddedTokenScope(preferences.embeddedTokenScope) == nil else {
+            return
+        }
+        let needsRemote = (cfEnabled ?? (cfTunnelStatus?.enabled == true))
+            || (hasRemoteToken ?? (embeddedHubStatus?.has_remote_token == true))
+        if needsRemote && embeddedTokenScopeInput != "remote_ai" {
+            embeddedTokenScopeInput = "remote_ai"
+        }
     }
 
     func openCloudflareDashboard() {
@@ -1563,10 +1614,10 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         }
     }
 
-    func revealInFinder(_ path: String) {
+    func revealInFinder(_ path: String, selectFolderItself: Bool = false) {
         let fm = FileManager.default
         var isDir: ObjCBool = false
-        if fm.fileExists(atPath: path, isDirectory: &isDir), !isDir.boolValue {
+        if selectFolderItself || (fm.fileExists(atPath: path, isDirectory: &isDir) && !isDir.boolValue) {
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
         } else {
             NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path)
@@ -1623,12 +1674,29 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         return nil
     }
 
+    /// Resolves the target `codebridge` skill folder inside a user-selected directory.
+    /// Selecting an existing `codebridge` folder updates it in place rather than nesting `codebridge/codebridge`.
+    static func resolvedGeminiSkillFolderPath(selectedDir: String) -> String {
+        var cleaned = selectedDir.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return "" }
+        while cleaned.count > 1 && cleaned.hasSuffix("/") {
+            cleaned.removeLast()
+        }
+        let url = URL(fileURLWithPath: cleaned)
+        if url.lastPathComponent.lowercased() == "codebridge" {
+            return cleaned
+        }
+        return url.appendingPathComponent("codebridge").path
+    }
+
     func suggestedExportFilename(for kind: ClientPackageExportKind) -> String {
         let ver = pluginExportVersionInput.trimmingCharacters(in: .whitespacesAndNewlines)
         let suffix = ver.isEmpty ? "1.0.23" : ver
         switch kind {
         case .geminiSkills:
             return "codebridge-gemini-skills-\(suffix).zip"
+        case .geminiSkillsDir:
+            return "codebridge"
         case .chatgptUnified:
             let ext = pluginExportFormatUnifiedZip ? "zip" : "tar.gz"
             return "codebridge-unified-\(suffix).\(ext)"
@@ -1648,6 +1716,26 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             return
         }
 
+        if kind == .geminiSkillsDir {
+            let panel = NSOpenPanel()
+            panel.canChooseDirectories = true
+            panel.canChooseFiles = false
+            panel.allowsMultipleSelection = false
+            panel.canCreateDirectories = true
+            panel.title = L10n.text(
+                "desktop.export.panel.gemini_dir_title",
+                fallback: "Choose Destination Folder for Gemini Skill (codebridge/)"
+            )
+            panel.prompt = L10n.text("desktop.export.panel.export_folder_button", fallback: "Export Folder")
+            if let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first {
+                panel.directoryURL = downloads
+            }
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            let targetDir = Self.resolvedGeminiSkillFolderPath(selectedDir: url.path)
+            exportClientPackage(kind: kind, outputPath: targetDir, revealOnSuccess: true)
+            return
+        }
+
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
@@ -1656,6 +1744,8 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         case .geminiSkills:
             panel.title = L10n.text("desktop.export.panel.gemini_title", fallback: "Save Gemini / Muse Skills ZIP")
             panel.prompt = L10n.text("desktop.export.panel.save_button", fallback: "Export")
+        case .geminiSkillsDir:
+            break
         case .chatgptUnified:
             panel.title = L10n.text("desktop.export.panel.unified_title", fallback: "Save ChatGPT Unified Plugin")
             panel.prompt = L10n.text("desktop.export.panel.save_button", fallback: "Export")
@@ -1688,13 +1778,14 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         let appIDTrimmed = pluginExportAppIDInput.trimmingCharacters(in: .whitespacesAndNewlines)
         let nameTrimmed = pluginExportPluginNameInput.trimmingCharacters(in: .whitespacesAndNewlines)
         let versionTrimmed = pluginExportVersionInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isGeminiKind = (kind == .geminiSkills || kind == .geminiSkillsDir)
 
         let params = HubExportPackageParams(
             kind: kind.rawValue,
             outputPath: trimmedOut,
             mcpURL: mcpURL,
-            appID: kind == .geminiSkills ? nil : (appIDTrimmed.isEmpty ? nil : appIDTrimmed),
-            pluginName: kind == .geminiSkills ? nil : (nameTrimmed.isEmpty ? nil : nameTrimmed),
+            appID: isGeminiKind ? nil : (appIDTrimmed.isEmpty ? nil : appIDTrimmed),
+            pluginName: isGeminiKind ? nil : (nameTrimmed.isEmpty ? nil : nameTrimmed),
             version: versionTrimmed.isEmpty ? nil : versionTrimmed
         )
 
@@ -1711,16 +1802,26 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                     self.lastExportedPackage = res
                     let fileName = URL(fileURLWithPath: res.output_path).lastPathComponent
                     let sizeKB = max(1, Int((Double(res.size_bytes) / 1024.0).rounded()))
-                    self.pluginExportFeedback = L10n.format(
-                        "desktop.export.success",
-                        fallback: "Exported %@ (%d KB, %d skills).",
-                        fileName,
-                        sizeKB,
-                        res.skills.count
-                    )
+                    if kind == .geminiSkillsDir {
+                        self.pluginExportFeedback = L10n.format(
+                            "desktop.export.success_folder",
+                            fallback: "Exported \"%@/\" folder (%d Markdown files, %d KB). Drag it directly into Gemini Web → Customize → Skills → Upload Skill.",
+                            fileName,
+                            res.file_count,
+                            sizeKB
+                        )
+                    } else {
+                        self.pluginExportFeedback = L10n.format(
+                            "desktop.export.success",
+                            fallback: "Exported %@ (%d KB, %d skills).",
+                            fileName,
+                            sizeKB,
+                            res.skills.count
+                        )
+                    }
                     self.pluginExportFeedbackIsError = false
                     if revealOnSuccess {
-                        self.revealInFinder(res.output_path)
+                        self.revealInFinder(res.output_path, selectFolderItself: kind == .geminiSkillsDir)
                     }
                 } else {
                     self.pluginExportFeedback = outcome.error ?? L10n.text(
@@ -1754,6 +1855,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                     if self.embeddedHubStatus != status {
                         self.embeddedHubStatus = status
                     }
+                    self.syncDefaultEmbeddedTokenScopeIfNeeded(hasRemoteToken: status.has_remote_token)
                     self.syncHookBaseURLToMessages()
                     if self.embeddedHubError != nil {
                         self.embeddedHubError = nil
@@ -1972,6 +2074,9 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         embeddedFeedback = nil
         embeddedFeedbackIsError = false
         let scope = embeddedTokenScopeInput == "remote_ai" ? "remote_ai" : "local_mcp"
+        if preferences.embeddedTokenScope != scope {
+            preferences.embeddedTokenScope = scope
+        }
         let params = HubTokenRotateParams(
             scopeChannel: scope,
             label: scope == "remote_ai" ? "macOS Desktop (Remote AI)" : "macOS Desktop (Local)",
@@ -2021,6 +2126,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                     if self.cfTunnelStatus != status {
                         self.cfTunnelStatus = status
                     }
+                    self.syncDefaultEmbeddedTokenScopeIfNeeded(cfEnabled: status.enabled)
                     self.syncHookBaseURLToMessages()
                     if self.cfTunnelError != nil {
                         self.cfTunnelError = nil
@@ -2076,6 +2182,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             }
         }
 
+        let wasCFEnabled = cfTunnelStatus?.enabled == true
         cfTunnelApplying = true
         cfFeedback = nil
         cfFeedbackIsError = false
@@ -2105,6 +2212,13 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                     self.cfTunnelApplying = false
                     if let status = outcome.status {
                         self.cfTunnelStatus = status
+                        if status.enabled {
+                            if !wasCFEnabled {
+                                self.setEmbeddedTokenScope("remote_ai")
+                            } else {
+                                self.syncDefaultEmbeddedTokenScopeIfNeeded(cfEnabled: true)
+                            }
+                        }
                         self.cfTunnelError = nil
                         self.cfTokenInput = ""
                         self.cfEnabledInput = status.enabled

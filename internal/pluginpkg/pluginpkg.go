@@ -420,10 +420,15 @@ func buildUnifiedPluginFiles(opts Options) (map[string][]byte, error) {
 	return files, nil
 }
 
-// buildGeminiSkillsFiles assembles a clean standalone skills.zip for Google
-// Gemini / Muse / Antigravity (Gemini Web Custom Skills upload & Gemini CLI
-// ~/.gemini/skills/). OpenAI-specific metadata (.app.json, .codex-plugin,
-// agents/openai.yaml) is excluded.
+// buildGeminiSkillsFiles assembles a Gemini Web / Gemini CLI / Muse / Antigravity
+// compliant Agent Skill package:
+//   - Top-level SKILL.md (kebab-case `name: codebridge`) required at level 1 by
+//     Gemini Web Custom Skills ("上传技能") and standard Agent Skill loaders.
+//   - Supporting domain guides in references/codebridge-*.md (pure Markdown with
+//     sub-skill YAML frontmatter stripped so only the root SKILL.md declares a skill).
+//   - README.md setup guide with optional active HTTPS MCP endpoint.
+//   - Strictly .md files only (no .png, .json, .yaml, or OpenAI-specific manifests)
+//     to satisfy Gemini Web's allowed file extensions (PDF, CSV, PY, TXT, MD).
 func buildGeminiSkillsFiles(opts Options) (map[string][]byte, error) {
 	srcFS, srcLabel := resolveSourceFS(opts, DefaultV2PackageDir, true)
 	version := strings.TrimSpace(opts.Version)
@@ -447,7 +452,7 @@ func buildGeminiSkillsFiles(opts Options) (map[string][]byte, error) {
 		if err != nil {
 			continue
 		}
-		files[entry.Name()+"/SKILL.md"] = data
+		files["references/"+entry.Name()+".md"] = stripYAMLFrontmatter(data)
 		skillNames = append(skillNames, entry.Name())
 	}
 	if len(skillNames) == 0 {
@@ -455,11 +460,80 @@ func buildGeminiSkillsFiles(opts Options) (map[string][]byte, error) {
 	}
 	sort.Strings(skillNames)
 
-	if logo, err := fs.ReadFile(srcFS, "assets/logo.png"); err == nil && len(logo) > 0 {
-		files["assets/logo.png"] = logo
-	}
+	files["SKILL.md"] = []byte(buildGeminiRootSkillMD(skillNames))
 	files["README.md"] = []byte(buildGeminiSkillsReadme(version, skillNames, opts.MCPURL))
 	return files, nil
+}
+
+// stripYAMLFrontmatter removes a leading YAML frontmatter block (`---\n...\n---`)
+// so sub-skill guides placed under references/ are clean Markdown documents.
+func stripYAMLFrontmatter(raw []byte) []byte {
+	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	if !strings.HasPrefix(text, "---\n") {
+		return raw
+	}
+	rest := text[4:]
+	idx := strings.Index(rest, "\n---\n")
+	if idx < 0 {
+		if strings.HasSuffix(rest, "\n---") {
+			return []byte{}
+		}
+		return raw
+	}
+	body := strings.TrimLeft(rest[idx+5:], "\n")
+	if body != "" && !strings.HasSuffix(body, "\n") {
+		body += "\n"
+	}
+	return []byte(body)
+}
+
+func buildGeminiRootSkillMD(skills []string) string {
+	var b strings.Builder
+	b.WriteString(`---
+name: codebridge
+description: Operate your connected Mac through CodeBridge MCP for setup checks, project management, native batched code inspection and editing, managed shell jobs, host messaging hooks, browser automation, and desktop sessions.
+---
+
+# CodeBridge MCP Operator Guide
+
+Use this skill whenever the user asks you to connect to, inspect, edit, test, message, browse, or observe their Mac through a connected CodeBridge MCP server.
+
+## Reference Guides
+
+Read the matching reference file under ` + "`references/`" + ` for full workflow rules before executing specialized operations:
+
+`)
+	descriptions := map[string]string{
+		"codebridge-setup":     "Connectivity diagnostics (`health`, `ping`), project visibility, and resolving Files/Shell/Desktop grants (`remote:all`).",
+		"codebridge-projects":  "Discovering, registering, renaming, and removing CodeBridge projects and owned `ses_...` sessions.",
+		"codebridge-code":      "Native batched code search (`batch_search`), outlines (`quick_outline`), reads (`read_batch`), edits (`apply_edits`), checks (`run_checks`), and managed background `bash` + `shell_wait` jobs.",
+		"codebridge-messaging": "Bidirectional host messaging (`message_post`, `message_get`), task-completion hooks (`POST /hooks/task-complete`), and static HTTP webhooks.",
+		"codebridge-browser":   "Managed CodeBridge browser navigation, observation, actions, and auth-required handoff (`browser_*`).",
+		"codebridge-desktop":   "Mac display observation, live preview, and authorized Computer input controls (`computer_*`, `preview_view`).",
+		"codebridge-agent":     "Policy notice explaining that local coding-agent delegation (`agent_*`, `omp`, `opencode`, `codex`) is disabled by default.",
+	}
+	for _, s := range skills {
+		desc := descriptions[s]
+		if desc == "" {
+			desc = "CodeBridge workflow reference."
+		}
+		fmt.Fprintf(&b, "- `references/%s.md`: %s\n", s, desc)
+	}
+	b.WriteString(`
+## Core Operating Rules
+
+1. **Verify before claiming**: Start connectivity checks with ` + "`health`" + ` and ` + "`project_list`" + `. Never claim success from tool discovery alone.
+2. **Permission denials**: Files, Shell, Browser, and Desktop grants are independent. If a tool returns ` + "`native_files_grant_required`" + ` or ` + "`native_shell_grant_required`" + `, guide the user to **CodeBridge.app → Permissions & Security (权限与安全)** and click **Authorize All Remote Endpoints (` + "`remote:all`" + `)** (or grant the specific Embedded HTTP MCP principal). Never bypass denials or expose secrets.
+3. **Prefer native batched tools over shell**:
+   - Multi-query search, read-only Git, or 2+ directory listings → ` + "`batch_search`" + `
+   - Large file structure → ` + "`quick_outline`" + `, then targeted ` + "`read_batch`" + `
+   - Multi-file or multi-hunk edits → ` + "`apply_edits`" + `
+   - Independent short checks (<45s total) → ` + "`run_checks`" + `
+   - Slow commands (>30s) → ` + "`bash`" + ` (` + "`async: true`" + ` when known slow) + ` + "`shell_wait`" + `; never emulate backgrounding with ` + "`nohup`" + `, ` + "`&`" + `, or sleep loops.
+4. **Host messaging**: Use ` + "`message_post`" + ` (with ` + "`summary`" + `, ` + "`sender`" + `, ` + "`status`" + `, and a stable ` + "`idempotency_key`" + `) to notify the Mac or report completed work, and ` + "`message_get`" + ` to read history or full truncated payloads. Never put secrets in messages and never loop inbound replies.
+5. **Local coding agents disabled by default**: Do NOT call ` + "`agent_*`" + ` tools or outsource your own coding work to ` + "`omp`" + `, ` + "`opencode`" + `, or ` + "`codex`" + `. Perform code reading, editing, and verification directly with CodeBridge native tools (unless the user explicitly asks to build/test an agent binary or container as the subject under test).
+`)
+	return b.String()
 }
 
 func normalizeWebsiteURL(rawWebsite, rawMCPURL string) string {
@@ -578,11 +652,12 @@ printf '\n== %%s passed, %%s failed ==\n' "$PASS" "$FAIL"
 
 func buildGeminiSkillsReadme(version string, skills []string, mcpURL string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# CodeBridge Skills for Gemini (%s)\n\n", version)
-	b.WriteString("Standalone Agent Skills package for **Google Gemini** (Gemini Web Custom Skills / Gemini CLI / Antigravity / Muse), stripped of OpenAI-specific plugin manifests.\n\n")
-	b.WriteString("## Included Skills\n\n")
+	fmt.Fprintf(&b, "# CodeBridge Skill for Gemini & Muse (%s)\n\n", version)
+	b.WriteString("Gemini Web Custom Skills / Gemini CLI / Muse / Antigravity compatible Agent Skill package (`SKILL.md` at top level + pure Markdown references, no OpenAI-only manifests or unsupported binary assets).\n\n")
+	b.WriteString("## Included Files\n\n")
+	b.WriteString("- `SKILL.md` — Top-level `codebridge` skill manifest (kebab-case) with core rules & routing table\n")
 	for _, s := range skills {
-		fmt.Fprintf(&b, "- `%s/SKILL.md`\n", s)
+		fmt.Fprintf(&b, "- `references/%s.md`\n", s)
 	}
 	endpoint := "https://<your-domain>/mcp"
 	hookBase := "https://<your-domain>"
@@ -604,10 +679,10 @@ func buildGeminiSkillsReadme(version string, skills []string, mcpURL string) str
    - Open **CodeBridge.app → 权限与安全** and click **「一键授权全部远程端点（文件 / + Shell + 桌面）」** (` + "`remote:all`" + `), or grant your Embedded HTTP MCP principal individually.
    - This prevents ` + "`permission_denied: native_files_grant_required`" + ` when Gemini calls ` + "`project_list`" + `, file tools, or ` + "`bash`" + `.
 
-3. **Install These Skills**
-   - **Gemini Web**: Go to **自定义 → Skill** and upload this ` + "`codebridge-gemini-skills-*.zip`" + ` (or import individual ` + "`codebridge-*/SKILL.md`" + ` folders).
-   - **Gemini CLI / Local Agents**: Unzip directly into ` + "`~/.gemini/skills/`" + ` (or ` + "`~/.agents/skills/`" + `):
-     ` + "```bash\n     unzip -o codebridge-gemini-skills-*.zip 'codebridge-*/*' -d ~/.gemini/skills/\n     ```" + `
+3. **Install This Skill**
+   - **Gemini Web**: Go to **自定义 → Skill → 创建 → 上传技能**, then drag or select the exported ` + "`codebridge`" + ` folder (or unzip ` + "`codebridge-gemini-skills-*.zip`" + ` first and select the unzipped folder). ` + "`SKILL.md`" + ` is already in the first-level directory and every file is ` + "`.md`" + `.
+   - **Gemini CLI / Muse / Antigravity**: Copy the folder to ` + "`~/.gemini/skills/codebridge/`" + ` (or ` + "`~/.agents/skills/codebridge/`" + `), or unzip directly:
+     ` + "```bash\n     unzip -o codebridge-gemini-skills-*.zip -d ~/.gemini/skills/codebridge/\n     ```" + `
 
 4. **Task Completion Hooks & Static Webhooks**
    - Scripts or local agents can notify both macOS and any external Dot/bot in one call:
@@ -872,7 +947,7 @@ func atomicWriteFile(outPath string, data []byte, perm fs.FileMode) error {
 // zipOrder keeps the manifest files first so the archive lists the same way the
 // package directory does.
 func zipOrder(name string) string {
-	if manifests[name] {
+	if name == "SKILL.md" || manifests[name] {
 		return "0" + name
 	}
 	return "1" + name

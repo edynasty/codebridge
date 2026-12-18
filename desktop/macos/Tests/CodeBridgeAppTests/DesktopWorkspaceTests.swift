@@ -870,10 +870,17 @@ final class DesktopWorkspaceTests: XCTestCase {
         )
         XCTAssertTrue(vm.embeddedHTTPConfigJSON.contains("https://cool-bridge-42.trycloudflare.com/mcp"))
 
-        // Switch scope helper updates embeddedTokenScopeInput cleanly.
+        // When Cloudflare Tunnel is enabled and no explicit token scope preference is saved,
+        // embeddedTokenScopeInput auto-defaults to remote_ai so the warning banner does not nag.
+        XCTAssertEqual(vm.embeddedTokenScopeInput, "remote_ai")
+        XCTAssertFalse(vm.shouldShowCloudflareRemoteScopeWarning)
+        vm.setEmbeddedTokenScope("local_mcp")
         XCTAssertEqual(vm.embeddedTokenScopeInput, "local_mcp")
+        XCTAssertTrue(vm.shouldShowCloudflareRemoteScopeWarning)
         vm.switchEmbeddedTokenScopeToRemote()
         XCTAssertEqual(vm.embeddedTokenScopeInput, "remote_ai")
+        XCTAssertFalse(vm.shouldShowCloudflareRemoteScopeWarning)
+        XCTAssertEqual(prefs.embeddedTokenScope, "remote_ai")
 
         // Stopping CF tunnel falls back to local HTTP URL immediately.
         let stopExp = expectation(description: "cf stopped")
@@ -1225,5 +1232,139 @@ final class DesktopWorkspaceTests: XCTestCase {
         XCTAssertTrue(vm.isFilesCoveredBySharedRemote)
         XCTAssertTrue(vm.isShellCoveredBySharedRemote)
         XCTAssertTrue(vm.isComputerCoveredBySharedRemote)
+    }
+
+    @MainActor
+    func testEmbeddedTokenScopePersistenceAutoDefaultAndCloudflareWarning() throws {
+        let suiteName = "com.codebridge.tests.tokenscope.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let cfEnabledStatus = CloudflareTunnelStatusResult(
+            enabled: true,
+            mode: "named",
+            state: "running",
+            pid: 1234,
+            binary_found: true,
+            public_url: "https://cb.example.com",
+            effective_url: "https://cb.example.com",
+            has_token: true,
+            source: "override"
+        )
+        let cfDisabledStatus = CloudflareTunnelStatusResult(
+            enabled: false,
+            mode: "quick",
+            state: "stopped",
+            binary_found: true,
+            source: "override"
+        )
+        let embeddedNoRemote = EmbeddedHubStatusResult(
+            enabled: true,
+            running: true,
+            listenAddr: "127.0.0.1:8090",
+            hasLocalToken: true,
+            hasRemoteToken: false,
+            remoteTokenCount: 0,
+            activeTokenCount: 1,
+            oauthEnabled: false,
+            source: "override"
+        )
+        let embeddedWithRemote = EmbeddedHubStatusResult(
+            enabled: true,
+            running: true,
+            listenAddr: "127.0.0.1:8090",
+            hasLocalToken: true,
+            hasRemoteToken: true,
+            remoteTokenCount: 1,
+            activeTokenCount: 2,
+            oauthEnabled: false,
+            source: "override"
+        )
+        let embeddedWithOAuth = EmbeddedHubStatusResult(
+            enabled: true,
+            running: true,
+            listenAddr: "127.0.0.1:8090",
+            hasLocalToken: true,
+            hasRemoteToken: false,
+            remoteTokenCount: 0,
+            activeTokenCount: 1,
+            oauthEnabled: true,
+            source: "override"
+        )
+
+        // 1. First launch with Cloudflare enabled & no saved preference -> auto-defaults to remote_ai.
+        let prefs1 = DesktopPreferences(defaults: defaults)
+        XCTAssertNil(prefs1.embeddedTokenScope)
+        let vm1 = DesktopWorkspaceViewModel(
+            preferences: prefs1,
+            loadOverview: { DaemonOverviewSnapshot(connected: true, daemonBinaryInstalled: true) },
+            loadEmbeddedHubStatus: { DaemonClient.EmbeddedHubOutcome(status: embeddedNoRemote, error: nil) },
+            loadCloudflareTunnelStatus: { DaemonClient.CloudflareTunnelOutcome(status: cfEnabledStatus, error: nil) }
+        )
+        XCTAssertEqual(vm1.embeddedTokenScopeInput, "local_mcp")
+        vm1.refreshEmbeddedHub(silent: false)
+        vm1.refreshCloudflareTunnel(silent: false)
+        let exp1 = expectation(description: "cf enabled auto-defaults scope")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { exp1.fulfill() }
+        wait(for: [exp1], timeout: 2.0)
+
+        XCTAssertEqual(vm1.embeddedTokenScopeInput, "remote_ai")
+        XCTAssertFalse(vm1.shouldShowCloudflareRemoteScopeWarning)
+
+        // 2. Explicit local_mcp choice persists across refreshes; warning hides when remote token or OAuth exists.
+        vm1.setEmbeddedTokenScope("local_mcp")
+        XCTAssertEqual(prefs1.embeddedTokenScope, "local_mcp")
+        XCTAssertTrue(vm1.shouldShowCloudflareRemoteScopeWarning)
+
+        vm1.refreshCloudflareTunnel(silent: true)
+        let exp2 = expectation(description: "silent refresh keeps explicit local_mcp")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { exp2.fulfill() }
+        wait(for: [exp2], timeout: 2.0)
+        XCTAssertEqual(vm1.embeddedTokenScopeInput, "local_mcp")
+
+        vm1.embeddedHubStatus = embeddedWithRemote
+        XCTAssertFalse(vm1.shouldShowCloudflareRemoteScopeWarning)
+        vm1.embeddedHubStatus = embeddedWithOAuth
+        XCTAssertFalse(vm1.shouldShowCloudflareRemoteScopeWarning)
+        vm1.embeddedHubStatus = embeddedNoRemote
+        XCTAssertTrue(vm1.shouldShowCloudflareRemoteScopeWarning)
+
+        // 3. Clicking switchEmbeddedTokenScopeToRemote persists across app relaunches.
+        vm1.switchEmbeddedTokenScopeToRemote()
+        XCTAssertEqual(vm1.embeddedTokenScopeInput, "remote_ai")
+        XCTAssertEqual(prefs1.embeddedTokenScope, "remote_ai")
+
+        let prefs2 = DesktopPreferences(defaults: defaults)
+        XCTAssertEqual(prefs2.embeddedTokenScope, "remote_ai")
+        let vm2 = DesktopWorkspaceViewModel(
+            preferences: prefs2,
+            loadOverview: { DaemonOverviewSnapshot(connected: true, daemonBinaryInstalled: true) },
+            loadEmbeddedHubStatus: { DaemonClient.EmbeddedHubOutcome(status: embeddedNoRemote, error: nil) },
+            loadCloudflareTunnelStatus: { DaemonClient.CloudflareTunnelOutcome(status: cfDisabledStatus, error: nil) }
+        )
+        XCTAssertEqual(vm2.embeddedTokenScopeInput, "remote_ai")
+
+        // 4. Enabling Cloudflare Tunnel from disabled -> enabled automatically switches and persists remote_ai.
+        vm2.setEmbeddedTokenScope("local_mcp")
+        let vm3 = DesktopWorkspaceViewModel(
+            preferences: prefs2,
+            loadOverview: { DaemonOverviewSnapshot(connected: true, daemonBinaryInstalled: true) },
+            loadEmbeddedHubStatus: { DaemonClient.EmbeddedHubOutcome(status: embeddedNoRemote, error: nil) },
+            loadCloudflareTunnelStatus: { DaemonClient.CloudflareTunnelOutcome(status: cfDisabledStatus, error: nil) },
+            configureCloudflareTunnelAction: { params in
+                DaemonClient.CloudflareTunnelOutcome(status: params.enabled ? cfEnabledStatus : cfDisabledStatus, error: nil)
+            }
+        )
+        XCTAssertEqual(vm3.embeddedTokenScopeInput, "local_mcp")
+        vm3.cfEnabledInput = true
+        vm3.cfModeInput = "quick"
+        vm3.applyCloudflareTunnelConfiguration(overrideEnabled: true)
+        let exp3 = expectation(description: "enabling cf switches scope to remote_ai")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { exp3.fulfill() }
+        wait(for: [exp3], timeout: 2.0)
+
+        XCTAssertEqual(vm3.embeddedTokenScopeInput, "remote_ai")
+        XCTAssertEqual(prefs2.embeddedTokenScope, "remote_ai")
+        XCTAssertFalse(vm3.shouldShowCloudflareRemoteScopeWarning)
     }
 }

@@ -161,6 +161,9 @@ func TestHubIPCAuthGatesAndEndToEndLifecycle(t *testing.T) {
 	if !embSt.Running || embSt.LocalHubID == "" || !embSt.HasLocalToken {
 		t.Fatalf("expected embedded hub running with local token: %+v", embSt)
 	}
+	if embSt.HasRemoteToken || embSt.RemoteTokenCount != 0 {
+		t.Fatalf("expected zero remote tokens initially: %+v", embSt)
+	}
 
 	// Rotate local token over Host IPC (returns plaintext once).
 	var rot hubTokenRotateResult
@@ -169,6 +172,24 @@ func TestHubIPCAuthGatesAndEndToEndLifecycle(t *testing.T) {
 	}
 	if !strings.HasPrefix(rot.Token, "cbk_") || rot.Record.ScopeChannel != mcphub.ScopeChannelLocalMCP {
 		t.Fatalf("unexpected token_rotate result: %+v", rot)
+	}
+	if rot.EmbeddedStatus.HasRemoteToken || rot.EmbeddedStatus.RemoteTokenCount != 0 {
+		t.Fatalf("local rotation must not mark remote token active: %+v", rot.EmbeddedStatus)
+	}
+
+	// Create a remote_ai token over Host IPC and verify EmbeddedHubStatus reflects it.
+	var remoteRot hubTokenRotateResult
+	if herr := app.Call(ctx, hostipc.MethodHubTokenRotate, map[string]any{
+		"scope_channel": "remote_ai",
+		"label":         "Remote AI Test",
+	}, &remoteRot); herr != nil {
+		t.Fatalf("hub.token_rotate remote_ai: %v", herr)
+	}
+	if !strings.HasPrefix(remoteRot.Token, "cbk_") || remoteRot.Record.ScopeChannel != mcphub.ScopeChannelRemoteAI {
+		t.Fatalf("unexpected remote token_rotate result: %+v", remoteRot)
+	}
+	if !remoteRot.EmbeddedStatus.HasRemoteToken || remoteRot.EmbeddedStatus.RemoteTokenCount != 1 {
+		t.Fatalf("expected has_remote_token=true remote_token_count=1 after remote token creation: %+v", remoteRot.EmbeddedStatus)
 	}
 
 	// Pair to a real Split Hub over Host IPC (hub.configure / hub.status / hub.disconnect).

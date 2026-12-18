@@ -154,7 +154,9 @@ final class HubWireTests: XCTestCase {
           ],
           "has_local_token": true,
           "local_token_id": "tok_1",
-          "active_token_count": 1,
+          "has_remote_token": true,
+          "remote_token_count": 2,
+          "active_token_count": 3,
           "oauth_enabled": true,
           "oauth_issuer": "https://quick-demo-123.trycloudflare.com",
           "oauth_username": "admin",
@@ -184,6 +186,8 @@ final class HubWireTests: XCTestCase {
         XCTAssertEqual(emb.connected_clients[0].token_label, "embedded-local")
         XCTAssertEqual(emb.connected_clients[0].request_count, 7)
         XCTAssertTrue(emb.oauth_enabled)
+        XCTAssertTrue(emb.has_remote_token)
+        XCTAssertEqual(emb.remote_token_count, 2)
         XCTAssertEqual(emb.oauth_issuer, "https://quick-demo-123.trycloudflare.com")
         XCTAssertEqual(emb.oauth_username, "admin")
         XCTAssertTrue(emb.oauth_has_password)
@@ -202,6 +206,8 @@ final class HubWireTests: XCTestCase {
         """.utf8)
         let legacyEmb = try JSONDecoder().decode(EmbeddedHubStatusResult.self, from: legacyEmbJSON)
         XCTAssertTrue(legacyEmb.connected_clients.isEmpty)
+        XCTAssertFalse(legacyEmb.has_remote_token)
+        XCTAssertEqual(legacyEmb.remote_token_count, 0)
         XCTAssertFalse(legacyEmb.oauth_enabled)
         XCTAssertFalse(legacyEmb.oauth_has_password)
         XCTAssertTrue(legacyEmb.oauth_clients.isEmpty)

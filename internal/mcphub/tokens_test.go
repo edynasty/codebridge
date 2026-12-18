@@ -53,6 +53,9 @@ func TestTokenStoreCreateVerifyRevokeAndNoPlaintextOnDisk(t *testing.T) {
 	if !rec.AllowsHost("macbook-pro") || rec.AllowsHost("win-box") {
 		t.Fatalf("AllowedHosts enforcement failed for %+v", rec)
 	}
+	if got := reloaded.ActiveRemoteTokenCount(); got != 1 {
+		t.Fatalf("ActiveRemoteTokenCount before revoke = %d, want 1", got)
+	}
 
 	// Revocation immediately invalidates the token.
 	if err := reloaded.RevokeToken(pub.TokenID); err != nil {
@@ -60,6 +63,9 @@ func TestTokenStoreCreateVerifyRevokeAndNoPlaintextOnDisk(t *testing.T) {
 	}
 	if _, ok := reloaded.VerifyToken(plain); ok {
 		t.Fatal("revoked token must fail verification")
+	}
+	if got := reloaded.ActiveRemoteTokenCount(); got != 0 {
+		t.Fatalf("ActiveRemoteTokenCount after revoke = %d, want 0", got)
 	}
 
 	// Expired tokens must fail verification.
@@ -75,6 +81,9 @@ func TestTokenStoreCreateVerifyRevokeAndNoPlaintextOnDisk(t *testing.T) {
 	}
 	if _, ok := reloaded.VerifyToken(expPlain); ok {
 		t.Fatal("expired token must fail verification")
+	}
+	if got := reloaded.ActiveRemoteTokenCount(); got != 0 {
+		t.Fatalf("ActiveRemoteTokenCount with only expired remote token = %d, want 0", got)
 	}
 }
 
@@ -96,6 +105,9 @@ func TestTokenStoreLocalMCPForbiddenInSplitMode(t *testing.T) {
 	}
 	if _, ok := emb.VerifyToken(localPlain); !ok {
 		t.Fatal("embedded mode should verify local_mcp token")
+	}
+	if got := emb.ActiveRemoteTokenCount(); got != 0 {
+		t.Fatalf("ActiveRemoteTokenCount with only local_mcp token = %d, want 0", got)
 	}
 
 	// Split mode refuses creating AND refuses verifying local_mcp tokens.

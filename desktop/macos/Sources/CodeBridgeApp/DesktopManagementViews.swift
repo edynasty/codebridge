@@ -1256,10 +1256,14 @@ struct DesktopConnectionsPane: View {
             VStack(alignment: .leading, spacing: 12) {
                 CBFormRow(
                     L10n.text("desktop.hub.embedded.token_scope", fallback: "Token Scope"),
+                    subtitle: embeddedTokenScopeSubtitle,
                     showDivider: false
                 ) {
                     HStack(spacing: 10) {
-                        Picker("", selection: $viewModel.embeddedTokenScopeInput) {
+                        Picker("", selection: Binding(
+                            get: { viewModel.embeddedTokenScopeInput },
+                            set: { viewModel.setEmbeddedTokenScope($0) }
+                        )) {
                             Text(L10n.text("desktop.hub.embedded.scope_local", fallback: "Local Machine (local_mcp)"))
                                 .tag("local_mcp")
                             Text(L10n.text("desktop.hub.embedded.scope_remote", fallback: "Remote / Multi-PC (remote_ai)"))
@@ -1319,14 +1323,14 @@ struct DesktopConnectionsPane: View {
                     .foregroundStyle(.secondary)
                     Spacer(minLength: 8)
                     Button {
-                        viewModel.exportClientPackageWithSavePanel(kind: .geminiSkills)
+                        viewModel.exportClientPackageWithSavePanel(kind: .geminiSkillsDir)
                     } label: {
-                        if viewModel.pluginExportBusyKind == .geminiSkills {
+                        if viewModel.pluginExportBusyKind == .geminiSkillsDir {
                             ProgressView().controlSize(.small)
                         } else {
                             Label(
-                                L10n.text("desktop.export.gemini.download_btn", fallback: "Download Skills ZIP"),
-                                systemImage: "arrow.down.doc"
+                                L10n.text("desktop.export.gemini.export_dir_short_btn", fallback: "Export Gemini Skill Folder"),
+                                systemImage: "folder.badge.plus"
                             )
                         }
                     }
@@ -1338,7 +1342,7 @@ struct DesktopConnectionsPane: View {
                         viewModel.selectedConnectionsTab = .pluginsSkills
                     } label: {
                         Label(
-                            L10n.text("desktop.export.open_tab_btn", fallback: "ChatGPT Plugins…"),
+                            L10n.text("desktop.export.open_tab_btn", fallback: "Plugins & Skills…"),
                             systemImage: "chevron.right"
                         )
                     }
@@ -1847,7 +1851,10 @@ struct DesktopConnectionsPane: View {
                 iconTint: CBColor.positive
             ) {
                 Button {
-                    viewModel.revealInFinder(exported.output_path)
+                    viewModel.revealInFinder(
+                        exported.output_path,
+                        selectFolderItself: exported.kind == ClientPackageExportKind.geminiSkillsDir.rawValue
+                    )
                 } label: {
                     Label(L10n.text("desktop.projects.reveal", fallback: "Reveal"), systemImage: "folder")
                 }
@@ -1875,30 +1882,47 @@ struct DesktopConnectionsPane: View {
             }
         }
 
-        // Card 1: Gemini / Muse / Antigravity Standalone Skills ZIP
+        // Card 1: Gemini Web / Muse / Antigravity Standalone Skill Folder & ZIP
         CBCard(
-            title: L10n.text("desktop.export.gemini.title", fallback: "Gemini / Muse Skills Package (.zip)"),
+            title: L10n.text("desktop.export.gemini.title", fallback: "Gemini / Muse Skill Package"),
             subtitle: L10n.text(
                 "desktop.export.gemini.subtitle",
-                fallback: "Clean standalone V2 Skills bundle (codebridge-*/SKILL.md + setup README, no OpenAI-only manifests). Upload in Gemini Web Custom Skills or unzip into ~/.gemini/skills/."
+                fallback: "Standard Agent Skill layout (root SKILL.md + references/codebridge-*.md, pure Markdown with zero PNG or OpenAI manifests). Drag the exported codebridge folder directly into Gemini Web → Customize → Skills → Upload Skill."
             ),
             icon: "sparkles",
             iconTint: CBColor.info
         ) {
-            Button {
-                viewModel.exportClientPackageWithSavePanel(kind: .geminiSkills)
-            } label: {
-                if viewModel.pluginExportBusyKind == .geminiSkills {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Label(
-                        L10n.text("desktop.export.gemini.download_btn", fallback: "Download Skills ZIP"),
-                        systemImage: "arrow.down.doc.fill"
-                    )
+            HStack(spacing: 8) {
+                Button {
+                    viewModel.exportClientPackageWithSavePanel(kind: .geminiSkillsDir)
+                } label: {
+                    if viewModel.pluginExportBusyKind == .geminiSkillsDir {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Label(
+                            L10n.text("desktop.export.gemini.export_dir_btn", fallback: "Export Skill Folder (Gemini Web)"),
+                            systemImage: "folder.badge.plus"
+                        )
+                    }
                 }
+                .buttonStyle(.borderedProminent)
+                .disabled(viewModel.pluginExportBusyKind != nil || !viewModel.overview.connected)
+
+                Button {
+                    viewModel.exportClientPackageWithSavePanel(kind: .geminiSkills)
+                } label: {
+                    if viewModel.pluginExportBusyKind == .geminiSkills {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Label(
+                            L10n.text("desktop.export.gemini.download_btn", fallback: "Download ZIP"),
+                            systemImage: "arrow.down.doc"
+                        )
+                    }
+                }
+                .buttonStyle(.bordered)
+                .disabled(viewModel.pluginExportBusyKind != nil || !viewModel.overview.connected)
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(viewModel.pluginExportBusyKind != nil || !viewModel.overview.connected)
         } content: {
             VStack(alignment: .leading, spacing: 10) {
                 if let resolved = viewModel.resolvedExportMCPURL {
@@ -1908,7 +1932,7 @@ struct DesktopConnectionsPane: View {
                 }
                 Text(L10n.text(
                     "desktop.export.gemini.skills_list",
-                    fallback: "Includes 7 V2 skills: codebridge-setup, codebridge-projects, codebridge-code, codebridge-agent, codebridge-browser, codebridge-desktop, codebridge-messaging."
+                    fallback: "Outputs codebridge/SKILL.md (kebab-case \"codebridge\" master skill), README.md, and 7 reference guides under references/ (setup, projects, code, agent, browser, desktop, messaging) — 100% .md files accepted by Gemini Web."
                 ))
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
@@ -2284,7 +2308,7 @@ struct DesktopConnectionsPane: View {
                 }
 
                 // Important remote_ai Bearer token reminder when Cloudflare Tunnel is enabled
-                if cfEnabled && viewModel.embeddedTokenScopeInput != "remote_ai" {
+                if viewModel.shouldShowCloudflareRemoteScopeWarning {
                     HStack(spacing: 10) {
                         Image(systemName: "shield.lefthalf.filled")
                             .font(.system(size: 13, weight: .semibold))
@@ -2490,6 +2514,35 @@ struct DesktopConnectionsPane: View {
                 }
             }
         }
+    }
+
+    private var embeddedTokenScopeSubtitle: String {
+        let cfEnabled = viewModel.cfTunnelStatus?.enabled == true
+        let remoteCount = viewModel.embeddedHubStatus?.remote_token_count ?? 0
+        let hasRemote = viewModel.embeddedHubStatus?.has_remote_token == true || remoteCount > 0
+        if hasRemote {
+            if cfEnabled && viewModel.embeddedTokenScopeInput == "local_mcp" {
+                return L10n.text(
+                    "desktop.hub.embedded.token_scope_hint_local_with_cf",
+                    fallback: "Only affects the next rotated token; local_mcp only works on local 127.0.0.1 (your existing remote_ai token remains active)."
+                )
+            }
+            return L10n.format(
+                "desktop.hub.embedded.token_scope_hint_remote_active",
+                fallback: "Only affects the next rotated token (%d active remote_ai token(s) already saved across restarts).",
+                max(remoteCount, 1)
+            )
+        }
+        if cfEnabled && viewModel.embeddedTokenScopeInput == "local_mcp" {
+            return L10n.text(
+                "desktop.hub.embedded.token_scope_hint_local_cf_warn",
+                fallback: "Only affects the next rotated token; local_mcp is blocked over Cloudflare — choose remote_ai for Muse / Gemini."
+            )
+        }
+        return L10n.text(
+            "desktop.hub.embedded.token_scope_hint_default",
+            fallback: "Only affects the next rotated token; previously generated tokens stay active across restarts."
+        )
     }
 
     private var oauthAuthorizationCard: some View {

@@ -372,6 +372,28 @@ func (s *TokenStore) ListTokens() []PublicTokenRecord {
 	return out
 }
 
+// ActiveRemoteTokenCount reports how many non-revoked, non-expired remote_ai
+// tokens currently exist.
+func (s *TokenStore) ActiveRemoteTokenCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	n := 0
+	for _, rec := range s.state.Tokens {
+		if rec.ScopeChannel != ScopeChannelRemoteAI {
+			continue
+		}
+		if rec.RevokedAt != nil {
+			continue
+		}
+		if rec.ExpiresAt != nil && now.After(*rec.ExpiresAt) {
+			continue
+		}
+		n++
+	}
+	return n
+}
+
 // ActiveCount reports how many non-revoked, non-expired tokens exist.
 func (s *TokenStore) ActiveCount() int {
 	s.mu.Lock()

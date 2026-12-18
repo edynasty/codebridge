@@ -693,6 +693,10 @@
 "desktop.hub.embedded.accept_peers" = "Accept Peer PCs over /hub/v1/connect (Embedded Hub)";
 "desktop.hub.embedded.allow_computer" = "Allow Desktop tools when authorized";
 "desktop.hub.embedded.token_scope" = "Token Scope";
+"desktop.hub.embedded.token_scope_hint_default" = "Only affects the next rotated token; previously generated tokens stay active across restarts.";
+"desktop.hub.embedded.token_scope_hint_remote_active" = "Only affects the next rotated token (%d active remote_ai token(s) already saved across restarts).";
+"desktop.hub.embedded.token_scope_hint_local_with_cf" = "Only affects the next rotated token; local_mcp only works on local 127.0.0.1 (your existing remote_ai token remains active).";
+"desktop.hub.embedded.token_scope_hint_local_cf_warn" = "Only affects the next rotated token; local_mcp is blocked over Cloudflare — choose remote_ai for Muse / Gemini.";
 "desktop.hub.embedded.scope_local" = "Local Machine (local_mcp)";
 "desktop.hub.embedded.scope_remote" = "Remote / Multi-PC (remote_ai)";
 "desktop.hub.embedded.one_time_token" = "Bearer Token (Shown Once)";
@@ -936,12 +940,12 @@
 
 /* Plugins & Skills export */
 "desktop.connections.tab.plugins_skills" = "Plugins & Skills";
-"desktop.export.quick_bar_hint" = "Need Gemini / Muse Skills ZIP or ChatGPT / Codex Plugin archives?";
-"desktop.export.open_tab_btn" = "ChatGPT Plugins…";
+"desktop.export.quick_bar_hint" = "Export a ready-to-upload Gemini Web Skill folder or generate ChatGPT / Codex plugins:";
+"desktop.export.open_tab_btn" = "Plugins & Skills…";
 "desktop.export.open_generator_btn" = "Open Plugin & Skills Export";
 "desktop.export.tunnel_shortcut_subtitle" = "Package CodeBridge V2 Skills and App binding (.app.json) into a ready-to-upload ChatGPT / Codex plugin archive.";
-"desktop.export.last_result_title" = "Latest Exported Archive";
-"desktop.export.field.file" = "File";
+"desktop.export.last_result_title" = "Latest Export";
+"desktop.export.field.file" = "Output";
 "desktop.export.field.mcp_url" = "MCP Endpoint";
 "desktop.export.field.app_id" = "ChatGPT App ID";
 "desktop.export.field.mcp_url_optional" = "MCP HTTPS Endpoint (Full ZIP)";
@@ -951,10 +955,12 @@
 "desktop.export.field.version_placeholder" = "Default: 1.0.23";
 "desktop.export.field.unified_format" = "Unified Archive Format";
 "desktop.export.detected_endpoint" = "Active HTTPS Endpoint";
-"desktop.export.gemini.title" = "Gemini / Muse Skills Package (.zip)";
-"desktop.export.gemini.subtitle" = "Clean standalone V2 Skills bundle (codebridge-*/SKILL.md + setup README, no OpenAI-only manifests). Upload in Gemini Web Custom Skills or unzip into ~/.gemini/skills/.";
-"desktop.export.gemini.download_btn" = "Download Skills ZIP";
-"desktop.export.gemini.skills_list" = "Includes 7 V2 skills: codebridge-setup, codebridge-projects, codebridge-code, codebridge-agent, codebridge-browser, codebridge-desktop, codebridge-messaging.";
+"desktop.export.gemini.title" = "Gemini / Muse Skill Package";
+"desktop.export.gemini.subtitle" = "Standard Agent Skill layout (root SKILL.md + references/codebridge-*.md, pure Markdown with zero PNG or OpenAI manifests). Drag the exported codebridge folder directly into Gemini Web → Customize → Skills → Upload Skill.";
+"desktop.export.gemini.export_dir_btn" = "Export Skill Folder (Gemini Web)";
+"desktop.export.gemini.export_dir_short_btn" = "Export Gemini Skill Folder";
+"desktop.export.gemini.download_btn" = "Download ZIP";
+"desktop.export.gemini.skills_list" = "Outputs codebridge/SKILL.md (kebab-case \"codebridge\" master skill), README.md, and 7 reference guides under references/ (setup, projects, code, agent, browser, desktop, messaging) — 100% .md files accepted by Gemini Web.";
 "desktop.export.chatgpt.title" = "ChatGPT / Codex Plugin Generator";
 "desktop.export.chatgpt_unified.title" = "ChatGPT / Codex Plugin Generator";
 "desktop.export.chatgpt.subtitle" = "Generate installable ChatGPT & Codex plugin packages directly from the bundled V2 source without running CLI commands.";
@@ -963,9 +969,12 @@
 "desktop.export.unified.quick_btn" = "Generate Unified Plugin";
 "desktop.export.full_plugin.btn" = "Generate Full V2 Plugin (.zip)";
 "desktop.export.panel.gemini_title" = "Save Gemini / Muse Skills ZIP";
+"desktop.export.panel.gemini_dir_title" = "Choose Destination Folder for Gemini Skill (codebridge/)";
+"desktop.export.panel.export_folder_button" = "Export Folder";
 "desktop.export.panel.unified_title" = "Save ChatGPT Unified Plugin";
 "desktop.export.panel.plugin_title" = "Save ChatGPT / Codex Full Plugin ZIP";
 "desktop.export.panel.save_button" = "Export";
 "desktop.export.success" = "Exported %@ (%d KB, %d skills).";
+"desktop.export.success_folder" = "Exported \"%@/\" folder (%d Markdown files, %d KB). Drag it directly into Gemini Web → Customize → Skills → Upload Skill.";
 "desktop.export.failed" = "Failed to export package.";
 "desktop.export.error.mcp_url_required" = "Enter an https://.../mcp endpoint URL (or start Cloudflare Tunnel) before generating a full ChatGPT/Codex plugin ZIP.";

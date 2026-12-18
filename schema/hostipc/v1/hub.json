@@ -77,6 +77,8 @@
         "connected_clients": { "type": "array", "items": { "type": "object" } },
         "has_local_token": { "type": "boolean" },
         "local_token_id": { "type": "string" },
+        "has_remote_token": { "type": "boolean" },
+        "remote_token_count": { "type": "integer" },
         "active_token_count": { "type": "integer" },
         "oauth_enabled": { "type": "boolean" },
         "oauth_issuer": { "type": "string" },
@@ -220,7 +222,7 @@
       "additionalProperties": false,
       "required": ["kind", "output_path"],
       "properties": {
-        "kind": { "type": "string", "enum": ["gemini_skills", "chatgpt_unified", "chatgpt_plugin"] },
+        "kind": { "type": "string", "enum": ["gemini_skills", "gemini_skills_dir", "chatgpt_unified", "chatgpt_plugin"] },
         "output_path": { "type": "string", "minLength": 1 },
         "mcp_url": { "type": "string" },
         "app_id": { "type": "string" },

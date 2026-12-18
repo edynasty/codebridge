@@ -296,6 +296,8 @@ public struct EmbeddedHubStatusResult: Codable, Equatable, Sendable {
     public var connected_clients: [ConnectedMCPClient]
     public var has_local_token: Bool
     public var local_token_id: String?
+    public var has_remote_token: Bool
+    public var remote_token_count: Int
     public var active_token_count: Int
     public var oauth_enabled: Bool
     public var oauth_issuer: String?
@@ -322,6 +324,8 @@ public struct EmbeddedHubStatusResult: Codable, Equatable, Sendable {
         connectedClients: [ConnectedMCPClient] = [],
         hasLocalToken: Bool = false,
         localTokenID: String? = nil,
+        hasRemoteToken: Bool = false,
+        remoteTokenCount: Int = 0,
         activeTokenCount: Int = 0,
         oauthEnabled: Bool = false,
         oauthIssuer: String? = nil,
@@ -347,6 +351,8 @@ public struct EmbeddedHubStatusResult: Codable, Equatable, Sendable {
         self.connected_clients = connectedClients
         self.has_local_token = hasLocalToken
         self.local_token_id = localTokenID
+        self.has_remote_token = hasRemoteToken
+        self.remote_token_count = remoteTokenCount
         self.active_token_count = activeTokenCount
         self.oauth_enabled = oauthEnabled
         self.oauth_issuer = oauthIssuer
@@ -361,7 +367,7 @@ public struct EmbeddedHubStatusResult: Codable, Equatable, Sendable {
         case enabled, running, listen_addr, effective_addr, public_url, auth_mode
         case accept_peers, stateless, allow_computer
         case local_hub_id, principal_id, host_id
-        case active_sessions, connected_clients, has_local_token, local_token_id, active_token_count
+        case active_sessions, connected_clients, has_local_token, local_token_id, has_remote_token, remote_token_count, active_token_count
         case oauth_enabled, oauth_issuer, oauth_username, oauth_has_password, oauth_clients
         case source, last_error
     }
@@ -384,6 +390,8 @@ public struct EmbeddedHubStatusResult: Codable, Equatable, Sendable {
         self.connected_clients = try c.decodeIfPresent([ConnectedMCPClient].self, forKey: .connected_clients) ?? []
         self.has_local_token = try c.decodeIfPresent(Bool.self, forKey: .has_local_token) ?? false
         self.local_token_id = try c.decodeIfPresent(String.self, forKey: .local_token_id)
+        self.has_remote_token = try c.decodeIfPresent(Bool.self, forKey: .has_remote_token) ?? false
+        self.remote_token_count = try c.decodeIfPresent(Int.self, forKey: .remote_token_count) ?? 0
         self.active_token_count = try c.decodeIfPresent(Int.self, forKey: .active_token_count) ?? 0
         self.oauth_enabled = try c.decodeIfPresent(Bool.self, forKey: .oauth_enabled) ?? false
         self.oauth_issuer = try c.decodeIfPresent(String.self, forKey: .oauth_issuer)

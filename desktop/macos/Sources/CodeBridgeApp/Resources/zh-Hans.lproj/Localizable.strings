@@ -693,6 +693,10 @@
 "desktop.hub.embedded.accept_peers" = "允许其他 PC 通过 /hub/v1/connect 接入（自带 Hub 模式）";
 "desktop.hub.embedded.allow_computer" = "在已授权时允许桌面工具";
 "desktop.hub.embedded.token_scope" = "令牌作用域";
+"desktop.hub.embedded.token_scope_hint_default" = "仅决定下次生成令牌的类型，已生成的令牌在重启后会持续生效。";
+"desktop.hub.embedded.token_scope_hint_remote_active" = "仅决定下次生成令牌的类型（已有 %d 个活跃 remote_ai 令牌，重启后持续有效）。";
+"desktop.hub.embedded.token_scope_hint_local_with_cf" = "仅影响下次生成的令牌；local_mcp 仅限本机 127.0.0.1（已有 remote_ai 令牌继续生效）。";
+"desktop.hub.embedded.token_scope_hint_local_cf_warn" = "仅决定下次生成令牌的类型；local_mcp 经 Cloudflare 会被拦截，远程 Muse / Gemini 请选 remote_ai。";
 "desktop.hub.embedded.scope_local" = "仅本机 (local_mcp)";
 "desktop.hub.embedded.scope_remote" = "远程 / 多机 (remote_ai)";
 "desktop.hub.embedded.one_time_token" = "Bearer 令牌（仅显示一次）";
@@ -936,12 +940,12 @@
 
 /* 插件与 Skills 导出 */
 "desktop.connections.tab.plugins_skills" = "插件与 Skills";
-"desktop.export.quick_bar_hint" = "需要下载 Gemini / Muse Skills 压缩包，或生成 ChatGPT / Codex 插件包？";
-"desktop.export.open_tab_btn" = "生成 ChatGPT 插件…";
+"desktop.export.quick_bar_hint" = "需要导出可直接上传 Gemini Web 的技能文件夹，或生成 ChatGPT / Codex 插件包？";
+"desktop.export.open_tab_btn" = "插件与 Skills…";
 "desktop.export.open_generator_btn" = "打开插件与 Skills 导出";
 "desktop.export.tunnel_shortcut_subtitle" = "一键打包 CodeBridge V2 全套 Skills 与 App 绑定（.app.json），直接生成可上传的 ChatGPT / Codex 插件包。";
 "desktop.export.last_result_title" = "最近导出结果";
-"desktop.export.field.file" = "导出文件";
+"desktop.export.field.file" = "导出路径";
 "desktop.export.field.mcp_url" = "MCP 端点地址";
 "desktop.export.field.app_id" = "ChatGPT App ID";
 "desktop.export.field.mcp_url_optional" = "MCP HTTPS 地址（完整 ZIP 用）";
@@ -951,10 +955,12 @@
 "desktop.export.field.version_placeholder" = "默认：1.0.23";
 "desktop.export.field.unified_format" = "Unified 打包格式";
 "desktop.export.detected_endpoint" = "当前公网 HTTPS 端点";
-"desktop.export.gemini.title" = "下载 Gemini / Muse Skills 技能包 (.zip)";
-"desktop.export.gemini.subtitle" = "纯净版 V2 Skills 集合（仅含 codebridge-*/SKILL.md 与接入指南，已剔除 OpenAI 专属清单）。可直接上传至 Gemini Web 自定义 Skill 或解压到 ~/.gemini/skills/。";
-"desktop.export.gemini.download_btn" = "下载 Skills ZIP";
-"desktop.export.gemini.skills_list" = "内置 7 套 V2 技能：codebridge-setup、codebridge-projects、codebridge-code、codebridge-agent、codebridge-browser、codebridge-desktop、codebridge-messaging。";
+"desktop.export.gemini.title" = "导出 Gemini / Muse Skill 技能包";
+"desktop.export.gemini.subtitle" = "符合 Gemini Web 规范的标准单技能目录（一级目录含 SKILL.md + references/codebridge-*.md，纯 Markdown 无 PNG/OpenAI 清单）。导出的 codebridge 文件夹可直接拖入 Gemini Web「自定义 → Skill → 上传技能」。";
+"desktop.export.gemini.export_dir_btn" = "导出技能文件夹 (Gemini Web)";
+"desktop.export.gemini.export_dir_short_btn" = "导出 Gemini 技能文件夹";
+"desktop.export.gemini.download_btn" = "下载 ZIP";
+"desktop.export.gemini.skills_list" = "生成 codebridge/SKILL.md（kebab-case 主技能入口）、README.md 与 references/ 下 7 份模块参考文档（setup、projects、code、agent、browser、desktop、messaging），全部为 Gemini 允许的 .md 文件。";
 "desktop.export.chatgpt.title" = "生成 ChatGPT / Codex 插件包";
 "desktop.export.chatgpt_unified.title" = "生成 ChatGPT / Codex 插件包";
 "desktop.export.chatgpt.subtitle" = "无需命令行，直接基于内置 V2 源码生成可上传的 ChatGPT / Codex 插件包。";
@@ -963,9 +969,12 @@
 "desktop.export.unified.quick_btn" = "一键生成 Unified 插件";
 "desktop.export.full_plugin.btn" = "生成完整 V2 插件 (.zip)";
 "desktop.export.panel.gemini_title" = "保存 Gemini / Muse Skills ZIP";
+"desktop.export.panel.gemini_dir_title" = "选择 Gemini 技能文件夹（codebridge/）保存位置";
+"desktop.export.panel.export_folder_button" = "导出文件夹";
 "desktop.export.panel.unified_title" = "保存 ChatGPT Unified 插件包";
 "desktop.export.panel.plugin_title" = "保存 ChatGPT / Codex 完整插件 ZIP";
 "desktop.export.panel.save_button" = "导出";
 "desktop.export.success" = "已导出 %@（%d KB，含 %d 个 Skills）。";
+"desktop.export.success_folder" = "已导出「%@/」文件夹（%d 个 Markdown 文件，%d KB），可直接拖入 Gemini Web「自定义 → Skill → 上传技能」。";
 "desktop.export.failed" = "导出包失败。";
 "desktop.export.error.mcp_url_required" = "生成完整 V2 插件 ZIP 前，请先填写 https://.../mcp 公网地址或开启 Cloudflare 隧道。";

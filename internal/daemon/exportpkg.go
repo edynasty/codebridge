@@ -16,6 +16,7 @@ import (
 
 const (
 	ExportKindGeminiSkills      = "gemini_skills"
+	ExportKindGeminiSkillsDir   = "gemini_skills_dir"
 	ExportKindChatGPTUnified    = "chatgpt_unified"
 	ExportKindChatGPTFullPlugin = "chatgpt_plugin"
 )
@@ -24,7 +25,8 @@ const (
 // signed local desktop app over Host IPC (hub.export_package).
 type ExportPackageRequest struct {
 	// Kind selects what to generate:
-	//   - "gemini_skills": standalone skills.zip for Gemini / Muse / Antigravity
+	//   - "gemini_skills": standalone Gemini/Muse skill .zip (root SKILL.md + references/*.md)
+	//   - "gemini_skills_dir": ready-to-upload folder (root SKILL.md + references/*.md) for Gemini Web
 	//   - "chatgpt_unified": ChatGPT / Codex unified .tar.gz or .zip (app binding, no mcp.json)
 	//   - "chatgpt_plugin": ChatGPT / Codex full V2 .zip (includes mcp.json + .mcp.json + optional .app.json)
 	Kind string `json:"kind"`
@@ -67,7 +69,7 @@ type ExportPackageResult struct {
 func (d *Daemon) ExportClientPackage(_ context.Context, req ExportPackageRequest) (ExportPackageResult, error) {
 	kind := strings.ToLower(strings.TrimSpace(req.Kind))
 	if kind == "" {
-		return ExportPackageResult{}, errors.New("kind is required (gemini_skills, chatgpt_unified, or chatgpt_plugin)")
+		return ExportPackageResult{}, errors.New("kind is required (gemini_skills, gemini_skills_dir, chatgpt_unified, or chatgpt_plugin)")
 	}
 	outPath := strings.TrimSpace(req.OutputPath)
 	if outPath == "" {
@@ -76,11 +78,25 @@ func (d *Daemon) ExportClientPackage(_ context.Context, req ExportPackageRequest
 	if !filepath.IsAbs(outPath) {
 		return ExportPackageResult{}, errors.New("output_path must be an absolute path")
 	}
+	outPath = filepath.Clean(outPath)
 	lowerOut := strings.ToLower(outPath)
-	if !strings.HasSuffix(lowerOut, ".zip") && !strings.HasSuffix(lowerOut, ".tar.gz") && !strings.HasSuffix(lowerOut, ".tgz") {
+	isDirExport := kind == ExportKindGeminiSkillsDir
+	if isDirExport {
+		if outPath == string(filepath.Separator) {
+			return ExportPackageResult{}, errors.New("output_path cannot be the filesystem root")
+		}
+		if home, err := os.UserHomeDir(); err == nil && filepath.Clean(home) == outPath {
+			return ExportPackageResult{}, errors.New("output_path cannot be the home directory itself; use a subfolder such as codebridge")
+		}
+		if strings.HasSuffix(lowerOut, ".zip") || strings.HasSuffix(lowerOut, ".tar.gz") || strings.HasSuffix(lowerOut, ".tgz") {
+			return ExportPackageResult{}, errors.New("gemini_skills_dir output_path must be a folder path, not an archive filename")
+		}
+		if info, err := os.Stat(outPath); err == nil && !info.IsDir() {
+			return ExportPackageResult{}, errors.New("output_path already exists as a file")
+		}
+	} else if !strings.HasSuffix(lowerOut, ".zip") && !strings.HasSuffix(lowerOut, ".tar.gz") && !strings.HasSuffix(lowerOut, ".tgz") {
 		return ExportPackageResult{}, errors.New("output_path must end with .zip, .tar.gz, or .tgz")
 	}
-	outPath = filepath.Clean(outPath)
 
 	// Resolve effective public HTTPS MCP URL from explicit input or live daemon state.
 	resolvedMCPURL := normalizeExportMCPURL(req.MCPURL)
@@ -108,7 +124,7 @@ func (d *Daemon) ExportClientPackage(_ context.Context, req ExportPackageRequest
 	var effectiveAppID string
 	var effectiveVersion string
 	switch kind {
-	case ExportKindGeminiSkills:
+	case ExportKindGeminiSkills, ExportKindGeminiSkillsDir:
 		opts.Mode = pluginpkg.ModeGeminiSkills
 		if opts.Version == "" {
 			opts.Version = pluginpkg.DefaultUnifiedVersion
@@ -143,7 +159,7 @@ func (d *Daemon) ExportClientPackage(_ context.Context, req ExportPackageRequest
 		}
 		effectiveVersion = opts.Version
 	default:
-		return ExportPackageResult{}, fmt.Errorf("unsupported export kind %q (expected gemini_skills, chatgpt_unified, or chatgpt_plugin)", req.Kind)
+		return ExportPackageResult{}, fmt.Errorf("unsupported export kind %q (expected gemini_skills, gemini_skills_dir, chatgpt_unified, or chatgpt_plugin)", req.Kind)
 	}
 
 	files, err := pluginpkg.BuildFiles(opts)
@@ -154,11 +170,27 @@ func (d *Daemon) ExportClientPackage(_ context.Context, req ExportPackageRequest
 		return ExportPackageResult{}, fmt.Errorf("write export archive: %w", err)
 	}
 
-	raw, err := os.ReadFile(outPath)
-	if err != nil {
-		return ExportPackageResult{}, fmt.Errorf("stat exported archive: %w", err)
+	var sizeBytes int64
+	var shaHex string
+	if isDirExport {
+		h := sha256.New()
+		for _, name := range pluginpkg.SortedArchiveNames(files) {
+			data := files[name]
+			sizeBytes += int64(len(data))
+			_, _ = h.Write([]byte(name))
+			_, _ = h.Write([]byte{0})
+			_, _ = h.Write(data)
+		}
+		shaHex = hex.EncodeToString(h.Sum(nil))
+	} else {
+		raw, err := os.ReadFile(outPath)
+		if err != nil {
+			return ExportPackageResult{}, fmt.Errorf("stat exported archive: %w", err)
+		}
+		sum := sha256.Sum256(raw)
+		sizeBytes = int64(len(raw))
+		shaHex = hex.EncodeToString(sum[:])
 	}
-	sum := sha256.Sum256(raw)
 
 	skillsSet := map[string]struct{}{}
 	for name := range files {
@@ -172,6 +204,16 @@ func (d *Daemon) ExportClientPackage(_ context.Context, req ExportPackageRequest
 			if len(parts) == 2 {
 				skillsSet[parts[0]] = struct{}{}
 			}
+		} else if strings.HasPrefix(name, "references/") && strings.HasSuffix(name, ".md") {
+			refName := strings.TrimSuffix(strings.TrimPrefix(name, "references/"), ".md")
+			if refName != "" && !strings.Contains(refName, "/") {
+				skillsSet[refName] = struct{}{}
+			}
+		}
+	}
+	if len(skillsSet) == 0 {
+		if _, ok := files["SKILL.md"]; ok {
+			skillsSet["codebridge"] = struct{}{}
 		}
 	}
 	skills := make([]string, 0, len(skillsSet))
@@ -187,15 +229,15 @@ func (d *Daemon) ExportClientPackage(_ context.Context, req ExportPackageRequest
 	d.log.Info("client package exported",
 		"kind", kind,
 		"output_path", outPath,
-		"size_bytes", len(raw),
+		"size_bytes", sizeBytes,
 		"file_count", len(files),
 		"skills", len(skills))
 
 	return ExportPackageResult{
 		Kind:       kind,
 		OutputPath: outPath,
-		SizeBytes:  int64(len(raw)),
-		SHA256:     hex.EncodeToString(sum[:]),
+		SizeBytes:  sizeBytes,
+		SHA256:     shaHex,
 		FileCount:  len(files),
 		Skills:     skills,
 		Version:    effectiveVersion,
