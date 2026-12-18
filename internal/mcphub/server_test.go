@@ -708,3 +708,56 @@ func TestServerConnectedClientsDeduplicatesRepeatedSessionsAndPropagatesCallerNa
 		t.Fatalf("call[3].ClientName = %q, want Gemini Web 2.0", calls[3].ClientName)
 	}
 }
+
+func TestResolvedClientIdentityFallbacksAndGenericSDKNames(t *testing.T) {
+	t.Run("oauth client overrides generic typescript-sdk name", func(t *testing.T) {
+		ms := &sessionMCPServer{
+			id:            AuthIdentity{Kind: "oauth", ClientID: "cb-1", ClientName: "Gemini Web"},
+			clientName:    "mcp-typescript-sdk",
+			clientVersion: "1.2.3",
+		}
+		name, ver := ms.resolvedClientIdentityLocked()
+		if name != "Gemini Web" || ver != "1.2.3" {
+			t.Fatalf("got (%q, %q), want (Gemini Web, 1.2.3)", name, ver)
+		}
+	})
+
+	t.Run("non-generic User-Agent beats generic desktop token label", func(t *testing.T) {
+		ms := &sessionMCPServer{
+			id:            AuthIdentity{Kind: "bearer", TokenLabel: "macOS Desktop (Remote AI)"},
+			clientName:    "mcp-client",
+			clientVersion: "1.0",
+			userAgent:     "Muse/2.1",
+		}
+		name, ver := ms.resolvedClientIdentityLocked()
+		if name != "Muse/2.1" || ver != "1.0" {
+			t.Fatalf("got (%q, %q), want (Muse/2.1, 1.0)", name, ver)
+		}
+	})
+
+	t.Run("generic HTTP User-Agent falls back to token label", func(t *testing.T) {
+		ms := &sessionMCPServer{
+			id:            AuthIdentity{Kind: "bearer", TokenLabel: "macOS Desktop (Remote AI)"},
+			clientName:    "python-sdk",
+			clientVersion: "0.9",
+			userAgent:     "python-httpx/0.28",
+		}
+		name, ver := ms.resolvedClientIdentityLocked()
+		if name != "macOS Desktop (Remote AI)" || ver != "0.9" {
+			t.Fatalf("got (%q, %q), want (macOS Desktop (Remote AI), 0.9)", name, ver)
+		}
+	})
+
+	t.Run("custom non-generic token label still beats User-Agent", func(t *testing.T) {
+		ms := &sessionMCPServer{
+			id:            AuthIdentity{Kind: "bearer", TokenLabel: "Muse"},
+			clientName:    "mcp-client",
+			clientVersion: "1.0",
+			userAgent:     "CustomProxy/1.0",
+		}
+		name, ver := ms.resolvedClientIdentityLocked()
+		if name != "Muse" || ver != "1.0" {
+			t.Fatalf("got (%q, %q), want (Muse, 1.0)", name, ver)
+		}
+	})
+}

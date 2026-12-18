@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/edynasty/codebridge/internal/mcphub"
 	"github.com/edynasty/codebridge/internal/runtime"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -133,6 +134,11 @@ func extractMCPClientName(ctx context.Context, req *mcp.CallToolRequest) string 
 	}
 	if req == nil {
 		return ""
+	}
+	if req.Extra != nil && req.Extra.Header != nil {
+		if forwarded := mcphub.SanitizeClientName(req.Extra.Header.Get(mcphub.HeaderClientName)); forwarded != "" {
+			return forwarded
+		}
 	}
 	ss, ok := req.GetSession().(*mcp.ServerSession)
 	if !ok || ss == nil {

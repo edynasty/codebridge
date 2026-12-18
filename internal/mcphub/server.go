@@ -401,6 +401,14 @@ func (s *Server) handleHostScoped(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleStreamable(w http.ResponseWriter, r *http.Request, fixedHostID, resourcePath string) {
 	id, ok := s.cfg.Authenticator.AuthenticateRequest(w, r, resourcePath)
 	if !ok {
+		s.cfg.Logger.Warn("mcphub auth rejected",
+			"transport", "streamable_http",
+			"method", r.Method,
+			"path", r.URL.Path,
+			"has_auth", strings.TrimSpace(r.Header.Get("Authorization")) != "" || strings.TrimSpace(r.Header.Get("X-API-Key")) != "",
+			"has_session_id", strings.TrimSpace(r.Header.Get("Mcp-Session-Id")) != "",
+			"user_agent", sanitizeUserAgentName(r.UserAgent()),
+		)
 		return
 	}
 	if fixedHostID != "" && !id.AllowsHost(fixedHostID) {
@@ -478,6 +486,20 @@ func (s *Server) handleStreamable(w http.ResponseWriter, r *http.Request, fixedH
 
 	cw := &headerCaptureWriter{ResponseWriter: w}
 	streamHandler.ServeHTTP(cw, r)
+	if cw.statusCode >= 400 {
+		s.cfg.Logger.Warn("mcphub http error",
+			"transport", "streamable_http",
+			"method", r.Method,
+			"path", r.URL.Path,
+			"status", cw.statusCode,
+			"auth_kind", id.Kind,
+			"oauth_client_id", id.ClientID,
+			"oauth_client_name", id.ClientName,
+			"token_label", id.TokenLabel,
+			"has_session_id", reqSessionID != "",
+			"user_agent", sanitizeUserAgentName(r.UserAgent()),
+		)
+	}
 
 	if reqSessionID == "" {
 		if newID := strings.TrimSpace(cw.Header().Get("Mcp-Session-Id")); newID != "" {
@@ -501,6 +523,14 @@ func (s *Server) handleStreamable(w http.ResponseWriter, r *http.Request, fixedH
 func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request, fixedHostID, resourcePath string) {
 	id, ok := s.cfg.Authenticator.AuthenticateRequest(w, r, resourcePath)
 	if !ok {
+		s.cfg.Logger.Warn("mcphub auth rejected",
+			"transport", "sse",
+			"method", r.Method,
+			"path", r.URL.Path,
+			"has_auth", strings.TrimSpace(r.Header.Get("Authorization")) != "" || strings.TrimSpace(r.Header.Get("X-API-Key")) != "",
+			"has_session_id", strings.TrimSpace(r.URL.Query().Get("sessionid")) != "",
+			"user_agent", sanitizeUserAgentName(r.UserAgent()),
+		)
 		return
 	}
 	if fixedHostID != "" && !id.AllowsHost(fixedHostID) {
@@ -764,19 +794,71 @@ func (ms *sessionMCPServer) recordActivity(method string, req mcp.Request) {
 			ms.clientVersion = ver
 		}
 	}
+	var (
+		resolvedName string
+		resolvedVer  string
+		mcpName      string
+	)
+	if method == "initialize" {
+		resolvedName, resolvedVer = ms.resolvedClientIdentityLocked()
+		mcpName = ms.clientName
+	}
 	ms.mu.Unlock()
+	if method == "initialize" {
+		ms.logger.Info("mcphub session initialized",
+			"client_name", resolvedName,
+			"client_version", resolvedVer,
+			"mcp_client_name", mcpName,
+			"oauth_client_name", ms.id.ClientName,
+			"oauth_client_id", ms.id.ClientID,
+			"auth_kind", ms.id.Kind,
+			"token_label", ms.id.TokenLabel,
+			"user_agent", ms.userAgent,
+			"transport", ms.transport,
+			"scope_channel", string(ms.id.ScopeChannel),
+		)
+	}
 }
 
 func isGenericMCPClientName(name string) bool {
 	lower := strings.ToLower(strings.TrimSpace(name))
 	switch lower {
 	case "", "mcp", "mcp-client", "mcp client", "client", "python-sdk", "fastmcp",
+		"mcp-python", "mcp-sdk", "mcp-typescript-sdk", "typescript-sdk", "ts-sdk",
+		"mcp-go", "go-sdk", "java-sdk", "modelcontextprotocol", "streamable-http",
 		"python-httpx", "python-urllib", "http-client", "curl", "node", "undici",
-		"dcr client", "oauth client", "unknown":
+		"dcr client", "oauth client", "default", "agent", "browser", "unknown":
 		return true
 	default:
 		return false
 	}
+}
+
+func isGenericTokenLabel(label string) bool {
+	lower := strings.ToLower(strings.TrimSpace(label))
+	switch lower {
+	case "", "embedded-local", "macos desktop (remote ai)", "remote ai", "remote_ai", "local_mcp", "default":
+		return true
+	default:
+		return false
+	}
+}
+
+func isGenericUserAgent(ua string) bool {
+	lower := strings.ToLower(strings.TrimSpace(ua))
+	if lower == "" {
+		return true
+	}
+	for _, prefix := range []string{
+		"go-http-client", "python-httpx", "python-urllib", "python-requests",
+		"aiohttp", "curl", "wget", "undici", "node", "okhttp",
+		"apache-httpclient", "axios", "mozilla", "safari", "chrome",
+	} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func (ms *sessionMCPServer) resolvedClientIdentityLocked() (name string, version string) {
@@ -801,6 +883,12 @@ func (ms *sessionMCPServer) resolvedClientIdentityLocked() (name string, version
 
 	if mcpName != "" && !isGenericMCPClientName(mcpName) {
 		return mcpName, mcpVer
+	}
+	if tokenLabel != "" && !isGenericTokenLabel(tokenLabel) {
+		return tokenLabel, mcpVer
+	}
+	if ua != "" && !isGenericUserAgent(ua) {
+		return ua, mcpVer
 	}
 	if tokenLabel != "" {
 		return tokenLabel, mcpVer
@@ -897,7 +985,8 @@ func (ms *sessionMCPServer) makeToolHandler(toolName string) mcp.ToolHandler {
 			invalid.SetError(err)
 			return &invalid, nil
 		}
-		if callerName := ms.resolvedAuditClientName(); callerName != "" {
+		callerName := ms.resolvedAuditClientName()
+		if callerName != "" {
 			ctx = WithCallerClientName(ctx, callerName)
 		}
 		res, err := ms.provider.CallTool(ctx, ms.id, ms.fixedHostID, toolName, args)
@@ -906,6 +995,9 @@ func (ms *sessionMCPServer) makeToolHandler(toolName string) mcp.ToolHandler {
 			// Metadata-only audit log (never log arguments, source, or secrets).
 			ms.logger.Warn("mcphub tool call failed",
 				"tool", toolName,
+				"client_name", callerName,
+				"auth_kind", ms.id.Kind,
+				"oauth_client_id", ms.id.ClientID,
 				"account_id", ms.id.AccountID,
 				"scope_channel", string(ms.id.ScopeChannel),
 				"fixed_host_id", ms.fixedHostID,
@@ -919,6 +1011,9 @@ func (ms *sessionMCPServer) makeToolHandler(toolName string) mcp.ToolHandler {
 		clean := compat.SanitizeResult(res)
 		ms.logger.Info("mcphub tool call",
 			"tool", toolName,
+			"client_name", callerName,
+			"auth_kind", ms.id.Kind,
+			"oauth_client_id", ms.id.ClientID,
 			"account_id", ms.id.AccountID,
 			"scope_channel", string(ms.id.ScopeChannel),
 			"fixed_host_id", ms.fixedHostID,
@@ -949,6 +1044,21 @@ func toolDigest(t *mcp.Tool) string {
 
 type headerCaptureWriter struct {
 	http.ResponseWriter
+	statusCode int
+}
+
+func (w *headerCaptureWriter) WriteHeader(code int) {
+	if w.statusCode == 0 {
+		w.statusCode = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *headerCaptureWriter) Write(p []byte) (int, error) {
+	if w.statusCode == 0 {
+		w.statusCode = http.StatusOK
+	}
+	return w.ResponseWriter.Write(p)
 }
 
 func (w *headerCaptureWriter) Flush() {

@@ -1577,7 +1577,11 @@ final class RecordsViewModel: ObservableObject {
         let lower = raw.lowercased()
         let pid = (principalID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
 
-        if lower.contains("muse") {
+        if lower.contains("muse")
+            || lower.contains("meta-ai")
+            || lower.contains("meta ai")
+            || lower.contains("meta.ai")
+            || hasWordToken(lower, token: "hatch") {
             return CallerDisplayInfo(
                 key: "muse",
                 label: "Muse",
@@ -1588,12 +1592,12 @@ final class RecordsViewModel: ObservableObject {
         if lower.contains("gemini") {
             let key: String
             let label: String
-            if lower.contains("cli") {
-                key = "gemini_cli"
-                label = "Gemini CLI"
-            } else if lower.contains("web") {
+            if hasWordToken(lower, token: "web") || lower.contains("geminiweb") {
                 key = "gemini_web"
                 label = "Gemini Web"
+            } else if hasWordToken(lower, token: "cli") || lower.contains("geminicli") {
+                key = "gemini_cli"
+                label = "Gemini CLI"
             } else {
                 key = "gemini"
                 label = "Gemini"
@@ -1700,6 +1704,10 @@ final class RecordsViewModel: ObservableObject {
             symbolName: callerClass == "local_mcp" ? "terminal" : "app.connected.to.app.below.fill",
             tintColor: callerClass == "local_mcp" ? Color.secondary : Color(red: 0.30, green: 0.58, blue: 0.96)
         )
+    }
+
+    private static func hasWordToken(_ lower: String, token: String) -> Bool {
+        lower.components(separatedBy: CharacterSet.alphanumerics.inverted).contains(token)
     }
 
     static func shortClientBadgeName(_ raw: String) -> String {

@@ -707,13 +707,42 @@ final class RecordsViewModelTests: XCTestCase {
         XCTAssertEqual(muse.key, "muse")
         XCTAssertEqual(muse.label, "Muse")
 
+        let museHatch = RecordsViewModel.resolveCallerDisplay(callerClass: "remote_ai", clientName: "hatch 1.0", principalID: "hub:embedded:abc")
+        XCTAssertEqual(museHatch.key, "muse")
+        XCTAssertEqual(museHatch.label, "Muse")
+
+        let museMetaAI = RecordsViewModel.resolveCallerDisplay(callerClass: "remote_ai", clientName: "meta-ai-mcp 1.0", principalID: "hub:embedded:abc")
+        XCTAssertEqual(museMetaAI.key, "muse")
+        XCTAssertEqual(museMetaAI.label, "Muse")
+
         let geminiWeb = RecordsViewModel.resolveCallerDisplay(callerClass: "remote_ai", clientName: "Gemini Web", principalID: "hub:embedded:abc")
         XCTAssertEqual(geminiWeb.key, "gemini_web")
         XCTAssertEqual(geminiWeb.label, "Gemini Web")
 
+        // Regression: "client" contains substring "cli" and must NEVER misclassify Gemini Web as Gemini CLI.
+        let geminiWebWithClientSuffix = RecordsViewModel.resolveCallerDisplay(
+            callerClass: "remote_ai",
+            clientName: "Gemini Web (google-mcp-client) 1.0",
+            principalID: "hub:embedded:abc"
+        )
+        XCTAssertEqual(geminiWebWithClientSuffix.key, "gemini_web")
+        XCTAssertEqual(geminiWebWithClientSuffix.label, "Gemini Web")
+
+        let geminiGenericClient = RecordsViewModel.resolveCallerDisplay(
+            callerClass: "remote_ai",
+            clientName: "google-gemini-client 1.0",
+            principalID: "hub:embedded:abc"
+        )
+        XCTAssertEqual(geminiGenericClient.key, "gemini")
+        XCTAssertEqual(geminiGenericClient.label, "Gemini")
+
         let geminiCLI = RecordsViewModel.resolveCallerDisplay(callerClass: "remote_ai", clientName: "gemini-cli 0.4.2", principalID: "hub:embedded:abc")
         XCTAssertEqual(geminiCLI.key, "gemini_cli")
         XCTAssertEqual(geminiCLI.label, "Gemini CLI")
+
+        let geminiCLICompact = RecordsViewModel.resolveCallerDisplay(callerClass: "remote_ai", clientName: "GeminiCLI/0.5", principalID: "hub:embedded:abc")
+        XCTAssertEqual(geminiCLICompact.key, "gemini_cli")
+        XCTAssertEqual(geminiCLICompact.label, "Gemini CLI")
 
         let chatgpt = RecordsViewModel.resolveCallerDisplay(callerClass: "remote_ai", clientName: "openai-mcp 1.0.0", principalID: "tunnel:tok_1")
         XCTAssertEqual(chatgpt.key, "chatgpt")
