@@ -246,6 +246,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     @Published var embeddedListenInput: String = "127.0.0.1:8090"
     @Published var embeddedPublicURLInput: String = ""
     @Published var embeddedAcceptPeersInput = false
+    @Published var embeddedStatelessInput = false
     @Published var embeddedAllowComputerInput = false
     @Published var embeddedTokenScopeInput: String = "local_mcp"
     @Published var embeddedFormDirty = false
@@ -2336,6 +2337,9 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                         if self.embeddedAcceptPeersInput != status.accept_peers {
                             self.embeddedAcceptPeersInput = status.accept_peers
                         }
+                        if self.embeddedStatelessInput != status.stateless {
+                            self.embeddedStatelessInput = status.stateless
+                        }
                         if self.embeddedAllowComputerInput != status.allow_computer {
                             self.embeddedAllowComputerInput = status.allow_computer
                         }
@@ -2399,7 +2403,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             publicURL: pubURL.isEmpty ? nil : pubURL,
             authMode: oauthEnabled ? "both" : "bearer",
             acceptPeers: embeddedAcceptPeersInput,
-            stateless: false,
+            stateless: embeddedStatelessInput,
             behindReverseProxy: false,
             insecureLAN: false,
             allowComputer: embeddedAllowComputerInput,
@@ -2417,6 +2421,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                     self.embeddedHubStatus = status
                     self.embeddedHubError = nil
                     self.embeddedEnabledInput = status.enabled
+                    self.embeddedStatelessInput = status.stateless
                     self.embeddedOAuthPasswordInput = ""
                     self.embeddedFormDirty = false
                     if fromOAuthCard {

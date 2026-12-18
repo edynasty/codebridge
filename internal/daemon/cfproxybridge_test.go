@@ -299,7 +299,7 @@ func TestCloudflareTunnelDirectTransportEdgeIPAndProxyBridgeArgs(t *testing.T) {
 
 	recordPath := filepath.Join(t.TempDir(), "record.txt")
 	fakeBin := writeFakeCloudflared(t, t.TempDir(), `
-printf "ARGS=%s\nPROTO=%s\nIPVER=%s\nHTTP_PROXY=%s\nNO_PROXY=%s\n" "$*" "$TUNNEL_TRANSPORT_PROTOCOL" "$TUNNEL_EDGE_IP_VERSION" "$HTTP_PROXY" "$NO_PROXY" > "`+recordPath+`"
+printf "ARGS=%s\nPROTO=%s\nIPVER=%s\nNO_PRECHECKS=%s\nHTTP_PROXY=%s\nNO_PROXY=%s\n" "$*" "$TUNNEL_TRANSPORT_PROTOCOL" "$TUNNEL_EDGE_IP_VERSION" "$TUNNEL_NO_PRECHECKS" "$HTTP_PROXY" "$NO_PROXY" > "`+recordPath+`"
 echo "2026-12-18T00:00:00Z INF Initial protocol http2" >&2
 echo "2026-12-18T00:00:00Z INF Registered tunnel connection connIndex=0 location=nrt07 protocol=http2" >&2
 echo "2026-12-18T00:00:00Z INF Registered tunnel connection connIndex=1 location=nrt05 protocol=http2" >&2
@@ -368,7 +368,7 @@ wait $!
 	if strings.Count(s2, "--edge 127.0.0.1:") != 4 {
 		t.Fatalf("expected 4 --edge loopback flags in proxy mode, got:\n%s", s2)
 	}
-	if !strings.Contains(s2, "--protocol http2") || !strings.Contains(s2, "HTTP_PROXY=http://127.0.0.1:7897") || !strings.Contains(s2, "NO_PROXY=127.0.0.1,localhost,::1") {
+	if !strings.Contains(s2, "--protocol http2") || !strings.Contains(s2, "NO_PRECHECKS=true") || !strings.Contains(s2, "HTTP_PROXY=http://127.0.0.1:7897") || !strings.Contains(s2, "NO_PROXY=127.0.0.1,localhost,::1") {
 		t.Fatalf("proxy record missing expected flags/env:\n%s", s2)
 	}
 

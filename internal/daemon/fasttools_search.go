@@ -77,6 +77,13 @@ func (d *Daemon) callBatchSearch(ctx context.Context, class CallerClass, in batc
 			perQueryBudget = 16384
 		}
 
+		// Isolate per-query timeout so one slow regex/scan does not stall or
+		// cancel sibling queries in the same batch.
+		perQueryTimeout := 15 * time.Second
+		if n > 1 {
+			perQueryTimeout = 10 * time.Second
+		}
+
 		sections := make([]batchSearchSection, n)
 		sem := make(chan struct{}, 6)
 		var wg sync.WaitGroup
@@ -86,7 +93,9 @@ func (d *Daemon) callBatchSearch(ctx context.Context, class CallerClass, in batc
 				defer wg.Done()
 				sem <- struct{}{}
 				defer func() { <-sem }()
-				sections[idx] = d.executeSingleSearchQuery(searchCtx, grant, in.Cwd, idx, query, perQueryBudget)
+				qCtx, qCancel := context.WithTimeout(searchCtx, perQueryTimeout)
+				defer qCancel()
+				sections[idx] = d.executeSingleSearchQuery(qCtx, grant, in.Cwd, idx, query, perQueryBudget)
 			}(i, q)
 		}
 		wg.Wait()
@@ -514,6 +523,16 @@ func runRipgrepSearch(
 			"--glob=!Cargo.lock",
 			"--glob=!go.sum",
 		)
+		if strings.TrimSpace(globFilter) == "" {
+			args = append(args,
+				"--glob=!.build/**",
+				"--glob=!dist/**",
+				"--glob=!target/**",
+				"--glob=!.next/**",
+				"--glob=!__pycache__/**",
+				"--glob=!.venv/**",
+			)
+		}
 	} else {
 		args = append(args, "--with-filename")
 	}
@@ -546,31 +565,79 @@ func runRipgrepSearch(
 	}
 	args = append(args, "--", pattern, targetArg)
 
-	cmd := exec.CommandContext(ctx, rgBin, args...)
+	rgCtx, rgCancel := context.WithCancel(ctx)
+	defer rgCancel()
+
+	cmd := exec.CommandContext(rgCtx, rgBin, args...)
 	cmd.Dir = cmdDir
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err := cmd.Run()
+	configureIsolatedProcess(cmd)
+	cmd.Cancel = func() error {
+		terminateProcessGroupGracefully(cmd.Process)
+		return nil
+	}
+	cmd.WaitDelay = 500 * time.Millisecond
+
+	stdoutPipe, err := cmd.StdoutPipe()
 	if err != nil {
+		return "", 0, false, fmt.Errorf("search_failed: %s", compactOneLine(err.Error(), 200))
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+
+	if err := cmd.Start(); err != nil {
+		return "", 0, false, fmt.Errorf("search_failed: %s", compactOneLine(err.Error(), 200))
+	}
+
+	// Stream rg stdout and terminate early once maxResults (or 2x byte budget)
+	// is reached so broad queries on large repositories finish in milliseconds
+	// instead of buffering megabytes until timeout.
+	lineCap := maxResults
+	if outputMode == "content" && contextLines > 0 {
+		lineCap = maxResults * (2*contextLines + 2)
+	}
+	byteCap := max(maxBytes*2, 16384)
+
+	rawLines := make([]string, 0, min(lineCap, 256))
+	truncated := false
+	earlyStopped := false
+	bytesRead := 0
+
+	scanner := bufio.NewScanner(stdoutPipe)
+	scanner.Buffer(make([]byte, 0, 32*1024), 512*1024)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if len(rawLines) >= lineCap || (len(rawLines) > 0 && bytesRead >= byteCap) {
+			truncated = true
+			earlyStopped = true
+			rgCancel()
+			break
+		}
+		rawLines = append(rawLines, line)
+		bytesRead += len(line) + 1
+	}
+	_ = stdoutPipe.Close()
+	waitErr := cmd.Wait()
+	if waitErr != nil && !earlyStopped {
 		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		if errors.As(waitErr, &exitErr) && exitErr.ExitCode() == 1 {
 			// rg exit code 1 means zero matches (not an error).
 			return "", 0, false, nil
 		}
 		if ctx.Err() != nil {
-			return "", 0, false, fmt.Errorf("timeout: search timed out")
+			if len(rawLines) > 0 {
+				truncated = true
+			} else {
+				return "", 0, false, fmt.Errorf("timeout: search timed out (narrow path or glob filter)")
+			}
+		} else {
+			msg := strings.TrimSpace(stderr.String())
+			if msg == "" {
+				msg = waitErr.Error()
+			}
+			return "", 0, false, fmt.Errorf("search_failed: %s", compactOneLine(msg, 200))
 		}
-		msg := strings.TrimSpace(stderr.String())
-		if msg == "" {
-			msg = err.Error()
-		}
-		return "", 0, false, fmt.Errorf("search_failed: %s", compactOneLine(msg, 200))
 	}
-
-	rawLines := splitLinesPreserveEmpty(stdout.String())
-	truncated := false
-	if len(rawLines) > maxResults {
+	if len(rawLines) > maxResults && (outputMode != "content" || contextLines == 0) {
 		rawLines = rawLines[:maxResults]
 		truncated = true
 	}

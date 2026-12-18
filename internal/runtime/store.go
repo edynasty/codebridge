@@ -230,6 +230,7 @@ func dsn(path string) string {
 	for _, pragma := range []string{
 		"busy_timeout(5000)",
 		"foreign_keys(1)",
+		"auto_vacuum(2)",
 		"journal_mode(WAL)",
 		"journal_size_limit(8388608)",
 		"synchronous(FULL)",

@@ -24,8 +24,10 @@ import (
 )
 
 const (
-	// DefaultSessionTimeout is the idle timeout for stateful Streamable HTTP sessions.
-	DefaultSessionTimeout = 30 * time.Minute
+	// DefaultSessionTimeout is the idle timeout for stateful Streamable HTTP sessions
+	// and cached stateless client entries. Two hours prevents unnecessary mid-conversation
+	// 404 reconnect cycles for long cloud agent sessions while staying strictly bounded.
+	DefaultSessionTimeout = 2 * time.Hour
 	// DefaultMaxSessions caps concurrent stateful MCP sessions (Streamable HTTP + SSE).
 	DefaultMaxSessions = 256
 	// DefaultMaxRequestBodyBytes caps inbound HTTP MCP JSON-RPC request bodies (4 MiB).
@@ -65,9 +67,21 @@ type Server struct {
 
 	mu               sync.Mutex
 	streamSessions   map[string]*trackedSession
+	statelessServers map[statelessClientKey]*trackedSession
 	sseSessionOwners map[string]sessionOwner
 	liveServers      map[*sessionMCPServer]struct{}
 	activeSSECount   int
+}
+
+type statelessClientKey struct {
+	AccountID     string
+	ScopeChannel  ScopeChannel
+	FixedHostID   string
+	AuthKind      string
+	TokenID       string
+	OAuthClientID string
+	Subject       string
+	UserAgent     string
 }
 
 type sessionOwner struct {
@@ -143,6 +157,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	s := &Server{
 		cfg:              cfg,
 		streamSessions:   make(map[string]*trackedSession),
+		statelessServers: make(map[statelessClientKey]*trackedSession),
 		sseSessionOwners: make(map[string]sessionOwner),
 		liveServers:      make(map[*sessionMCPServer]struct{}),
 		protoServer:      mcp.NewServer(&mcp.Implementation{Name: "CodeBridge", Version: cfg.Version}, nil),
@@ -185,7 +200,7 @@ func (s *Server) ActiveSessions() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pruneExpiredLocked(time.Now())
-	return len(s.streamSessions) + s.activeSSECount
+	return len(s.streamSessions) + len(s.statelessServers) + s.activeSSECount
 }
 
 // ConnectedClients returns secret-free snapshots of currently connected stateful
@@ -406,12 +421,21 @@ func (s *Server) handleHostScoped(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleStreamable(w http.ResponseWriter, r *http.Request, fixedHostID, resourcePath string) {
 	id, ok := s.cfg.Authenticator.AuthenticateRequest(w, r, resourcePath)
 	if !ok {
-		s.cfg.Logger.Warn("mcphub auth rejected",
+		hasAuth := strings.TrimSpace(r.Header.Get("Authorization")) != "" || strings.TrimSpace(r.Header.Get("X-API-Key")) != ""
+		hasSessionID := strings.TrimSpace(r.Header.Get("Mcp-Session-Id")) != ""
+		// Cloud MCP clients (e.g. Gemini Web) routinely send unauthenticated
+		// DELETE /mcp teardown probes with only Mcp-Session-Id; still reject
+		// fail-closed with 401, but log at Debug to avoid noisy warnings.
+		logFn := s.cfg.Logger.Warn
+		if r.Method == http.MethodDelete && !hasAuth && hasSessionID {
+			logFn = s.cfg.Logger.Debug
+		}
+		logFn("mcphub auth rejected",
 			"transport", "streamable_http",
 			"method", r.Method,
 			"path", r.URL.Path,
-			"has_auth", strings.TrimSpace(r.Header.Get("Authorization")) != "" || strings.TrimSpace(r.Header.Get("X-API-Key")) != "",
-			"has_session_id", strings.TrimSpace(r.Header.Get("Mcp-Session-Id")) != "",
+			"has_auth", hasAuth,
+			"has_session_id", hasSessionID,
 			"user_agent", sanitizeUserAgentName(r.UserAgent()),
 		)
 		return
@@ -649,6 +673,14 @@ func (s *Server) pruneExpiredLocked(now time.Time) {
 			}
 		}
 	}
+	for key, ts := range s.statelessServers {
+		if ts.lastActive.Before(cutoff) {
+			delete(s.statelessServers, key)
+			if ts.srv != nil {
+				delete(s.liveServers, ts.srv)
+			}
+		}
+	}
 }
 
 func (s *Server) notifyCatalogChanged() {
@@ -676,6 +708,76 @@ func (s *Server) serverForRequest(r *http.Request) *mcp.Server {
 	}
 	if target.Slot != nil && *target.Slot != nil {
 		return (*target.Slot).server
+	}
+	if s.cfg.Stateless && target.Transport == "streamable_http" {
+		key := statelessClientKey{
+			AccountID:     target.Identity.AccountID,
+			ScopeChannel:  target.Identity.ScopeChannel,
+			FixedHostID:   target.FixedHostID,
+			AuthKind:      target.Identity.Kind,
+			TokenID:       target.Identity.TokenID,
+			OAuthClientID: target.Identity.ClientID,
+			Subject:       target.Identity.Subject,
+			UserAgent:     sanitizeUserAgentName(target.UserAgent),
+		}
+		now := time.Now()
+		s.mu.Lock()
+		s.pruneExpiredLocked(now)
+		if existing, exists := s.statelessServers[key]; exists && existing.srv != nil {
+			existing.lastActive = now
+			s.mu.Unlock()
+			return existing.srv.server
+		}
+		s.mu.Unlock()
+
+		ms := newSessionMCPServer(
+			s.cfg.Provider,
+			s.cfg.Authenticator,
+			s.cfg.Version,
+			target.Identity,
+			target.FixedHostID,
+			target.Transport,
+			target.UserAgent,
+			s.cfg.Logger,
+		)
+		initCtx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		_ = ms.syncTools(initCtx)
+		cancel()
+
+		s.mu.Lock()
+		if existing, exists := s.statelessServers[key]; exists && existing.srv != nil {
+			existing.lastActive = time.Now()
+			s.mu.Unlock()
+			return existing.srv.server
+		}
+		if len(s.statelessServers) >= s.cfg.MaxSessions {
+			var oldestKey statelessClientKey
+			var oldestAt time.Time
+			for k, v := range s.statelessServers {
+				if oldestAt.IsZero() || v.lastActive.Before(oldestAt) {
+					oldestKey = k
+					oldestAt = v.lastActive
+				}
+			}
+			if old, exists := s.statelessServers[oldestKey]; exists {
+				delete(s.statelessServers, oldestKey)
+				if old.srv != nil {
+					delete(s.liveServers, old.srv)
+				}
+			}
+		}
+		s.statelessServers[key] = &trackedSession{
+			owner: sessionOwner{
+				AccountID:    target.Identity.AccountID,
+				ScopeChannel: target.Identity.ScopeChannel,
+				FixedHostID:  target.FixedHostID,
+			},
+			lastActive: time.Now(),
+			srv:        ms,
+		}
+		s.liveServers[ms] = struct{}{}
+		s.mu.Unlock()
+		return ms.server
 	}
 	if !s.cfg.Stateless && target.Transport == "streamable_http" && target.SessionID != "" {
 		s.mu.Lock()

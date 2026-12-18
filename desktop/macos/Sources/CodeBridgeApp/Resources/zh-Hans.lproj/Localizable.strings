@@ -1096,3 +1096,5 @@
 "desktop.cf.latency.quality.unreachable" = "不可达";
 "desktop.cf.latency.local_ok_detail" = "本机 /healthz 正常响应（%d ms，HTTP %d）。";
 "desktop.cf.latency.local_err_detail" = "本机 /healthz 检测失败：%@";
+"desktop.hub.embedded.stateless" = "无状态 HTTP 模式（推荐 Gemini Web）";
+"desktop.hub.embedded.stateless_hint" = "避免守护进程重启或云端节点切换后出现 404 会话失效重连。";

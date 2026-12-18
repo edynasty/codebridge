@@ -1096,3 +1096,5 @@
 "desktop.cf.latency.quality.unreachable" = "Unreachable";
 "desktop.cf.latency.local_ok_detail" = "Local origin /healthz responded in %d ms (HTTP %d).";
 "desktop.cf.latency.local_err_detail" = "Local origin check failed: %@";
+"desktop.hub.embedded.stateless" = "Stateless HTTP Mode (Recommended for Gemini Web)";
+"desktop.hub.embedded.stateless_hint" = "Eliminates 404 session-expiration reconnects across daemon restarts or cloud agent edge switches.";

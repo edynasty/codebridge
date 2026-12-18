@@ -761,3 +761,83 @@ func TestResolvedClientIdentityFallbacksAndGenericSDKNames(t *testing.T) {
 		}
 	})
 }
+
+func TestServerStatelessModeCachesClientAndTracksConnectedClients(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenTokenStore(filepath.Join(dir, "tokens.json"), true)
+	if err != nil {
+		t.Fatalf("OpenTokenStore: %v", err)
+	}
+	tok, _, err := store.CreateToken(CreateTokenRequest{
+		Label:        "Gemini Stateless",
+		AccountID:    "alice",
+		ScopeChannel: ScopeChannelRemoteAI,
+	})
+	if err != nil {
+		t.Fatalf("CreateToken: %v", err)
+	}
+	auth, err := NewAuthenticator(AuthConfig{
+		Mode:         AuthModeBearer,
+		EmbeddedMode: true,
+		Tokens:       store,
+		AccountMode:  AccountModeSingleUser,
+	})
+	if err != nil {
+		t.Fatalf("NewAuthenticator: %v", err)
+	}
+	prov := &fakeProvider{
+		tools: []*mcp.Tool{
+			{
+				Name:        "echo_tool",
+				Description: "Echoes msg",
+				InputSchema: map[string]any{"type": "object"},
+			},
+		},
+	}
+	srv, err := NewServer(ServerConfig{
+		Version:       "test",
+		HubID:         "hub-stateless",
+		Authenticator: auth,
+		Provider:      prov,
+		Stateless:     true,
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	defer srv.Close()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	httpClient := &http.Client{Transport: bearerRoundTripper{base: ts.Client().Transport, token: tok}}
+	client := mcp.NewClient(&mcp.Implementation{Name: "Gemini Web", Version: "1.0"}, nil)
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint:   ts.URL + "/mcp",
+		HTTPClient: httpClient,
+	}, nil)
+	if err != nil {
+		t.Fatalf("stateless connect: %v", err)
+	}
+	defer session.Close()
+
+	for range 2 {
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{
+			Name:      "echo_tool",
+			Arguments: map[string]any{"msg": "hi"},
+		})
+		if err != nil || res.IsError {
+			t.Fatalf("stateless CallTool: err=%v res=%+v", err, res)
+		}
+	}
+
+	if got := srv.ActiveSessions(); got != 1 {
+		t.Fatalf("ActiveSessions() = %d, want 1 cached stateless client", got)
+	}
+	clients := srv.ConnectedClients()
+	if len(clients) != 1 {
+		t.Fatalf("ConnectedClients() = %+v, want 1 entry", clients)
+	}
+}

@@ -132,21 +132,60 @@ func SanitizeResult(res *mcp.CallToolResult) *mcp.CallToolResult {
 		}
 	}
 
-	if cp.StructuredContent != nil && !hasNonEmptyTextContent(cp.Content) {
-		if encoded, err := json.Marshal(cp.StructuredContent); err == nil {
-			cp.Content = append(cp.Content, &mcp.TextContent{Text: string(encoded)})
+	textBytes := totalNonEmptyTextBytes(cp.Content)
+	if cp.StructuredContent != nil {
+		if textBytes == 0 {
+			if encoded, err := json.Marshal(cp.StructuredContent); err == nil {
+				cp.Content = append(cp.Content, &mcp.TextContent{Text: string(encoded)})
+			}
+		} else if textBytes >= redundantTextContentMinBytes && !isJSONTextContent(cp.Content) {
+			// Universal MCP tools strip OutputSchema; when a tool already returns
+			// substantial non-JSON formatted TextContent (e.g. read_batch,
+			// batch_search, quick_outline, run_checks), drop large redundant
+			// StructuredContent copies to avoid 2x HTTP payload & double token ingestion.
+			// Pure-JSON structured tools (e.g. health, host_list) keep StructuredContent intact.
+			if encoded, err := json.Marshal(cp.StructuredContent); err == nil && len(encoded) >= redundantStructuredMinBytes {
+				cp.StructuredContent = nil
+			}
 		}
 	}
 	return &cp
 }
 
-func hasNonEmptyTextContent(items []mcp.Content) bool {
+const (
+	redundantTextContentMinBytes = 512
+	redundantStructuredMinBytes  = 1024
+)
+
+func totalNonEmptyTextBytes(items []mcp.Content) int {
+	total := 0
 	for _, item := range items {
-		if tc, ok := item.(*mcp.TextContent); ok && strings.TrimSpace(tc.Text) != "" {
-			return true
+		if tc, ok := item.(*mcp.TextContent); ok {
+			if trimmed := strings.TrimSpace(tc.Text); trimmed != "" {
+				total += len(trimmed)
+			}
 		}
 	}
-	return false
+	return total
+}
+
+func isJSONTextContent(items []mcp.Content) bool {
+	sawText := false
+	for _, item := range items {
+		tc, ok := item.(*mcp.TextContent)
+		if !ok {
+			continue
+		}
+		trimmed := strings.TrimSpace(tc.Text)
+		if trimmed == "" {
+			continue
+		}
+		sawText = true
+		if (trimmed[0] != '{' && trimmed[0] != '[') || !json.Valid([]byte(trimmed)) {
+			return false
+		}
+	}
+	return sawText
 }
 
 // UniversalInstructions returns client-neutral and OS-neutral MCP server

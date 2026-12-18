@@ -823,7 +823,7 @@ func (d *Daemon) cloudflareLoop(ctx context.Context, done chan struct{}, binary 
 
 		var (
 			args           []string
-			env            = filterEnvKeys(os.Environ(), "TUNNEL_TRANSPORT_PROTOCOL", "TUNNEL_EDGE_IP_VERSION", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy")
+			env            = filterEnvKeys(os.Environ(), "TUNNEL_TRANSPORT_PROTOCOL", "TUNNEL_EDGE_IP_VERSION", "TUNNEL_NO_PRECHECKS", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy")
 			bridge         *cfEdgeProxyBridge
 			effectiveProto string
 		)
@@ -848,9 +848,22 @@ func (d *Daemon) cloudflareLoop(ctx context.Context, done chan struct{}, binary 
 				backoff = growBackoff(backoff, maxBackoff)
 				continue
 			}
+			redactedProxy := redactCFProxyURL(configuredProxy)
+			bridge.onDialError = func(dialErr error) {
+				d.cfTunnel.mu.Lock()
+				if d.cfTunnel.readyConnections == 0 && d.cfTunnel.state != CFStateStopped {
+					d.cfTunnel.lastError = fmt.Sprintf("upstream proxy %s unreachable: %s", redactedProxy, dialErr.Error())
+				}
+				d.cfTunnel.mu.Unlock()
+			}
 			effectiveProto = CFProtocolHTTP2
+			// Skip cloudflared's startup UDP/QUIC prechecks in proxy mode: the local
+			// TCP bridge strictly tunnels HTTP/2, so UDP prechecks always fail and
+			// otherwise add ~6-9s startup delay and warning spam. Passing via env
+			// keeps backward compatibility with older cloudflared releases.
 			env = append(env,
 				"TUNNEL_TRANSPORT_PROTOCOL=http2",
+				"TUNNEL_NO_PRECHECKS=true",
 				"HTTP_PROXY="+configuredProxy,
 				"HTTPS_PROXY="+configuredProxy,
 				"ALL_PROXY="+configuredProxy,

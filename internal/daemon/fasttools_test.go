@@ -1354,3 +1354,45 @@ func TestBatchSearchReadOnlyGitBranchListPatternsAndGuardrails(t *testing.T) {
 		}
 	}
 }
+
+func TestReadBatchDeduplicatesIdenticalRangesAndCachesFileReads(t *testing.T) {
+	_, _, session, root := setupFastToolsTestEnv(t, true, false)
+	ctx := context.Background()
+
+	filePath := filepath.Join(root, "sample.txt")
+	var content strings.Builder
+	for i := 1; i <= 20; i++ {
+		fmt.Fprintf(&content, "line-%02d payload\n", i)
+	}
+	if err := os.WriteFile(filePath, []byte(content.String()), 0o600); err != nil {
+		t.Fatalf("write sample: %v", err)
+	}
+
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "read_batch",
+		Arguments: map[string]any{
+			"cwd": root,
+			"items": []map[string]any{
+				{"path": "sample.txt", "start_line": 1, "end_line": 5},
+				{"path": "sample.txt", "start_line": 1, "end_line": 5},
+				{"path": "sample.txt", "start_line": 10, "end_line": 12},
+			},
+		},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("read_batch: err=%v res=%+v", err, res)
+	}
+	out := decodeStructured[readBatchOutput](t, res)
+	if len(out.Items) != 3 {
+		t.Fatalf("expected 3 items, got %d", len(out.Items))
+	}
+	if !strings.Contains(out.Items[0].Content, "line-01 payload") {
+		t.Fatalf("item 0 missing content: %+v", out.Items[0])
+	}
+	if !strings.Contains(out.Items[1].Content, "duplicate of item #1") {
+		t.Fatalf("item 1 should reference duplicate of item #1, got: %+v", out.Items[1])
+	}
+	if !strings.Contains(out.Items[2].Content, "line-10 payload") || !strings.Contains(out.Items[2].Content, "line-12 payload") {
+		t.Fatalf("item 2 missing second slice from cached file: %+v", out.Items[2])
+	}
+}

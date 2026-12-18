@@ -75,8 +75,8 @@ type completionNotifyParams struct {
 
 const (
 	completionPollInterval        = 500 * time.Millisecond
-	completionMaxTransientErrors  = 10
-	completionMaxTransientBackoff = 2 * time.Second
+	completionMaxTransientErrors  = 20
+	completionMaxTransientBackoff = 3 * time.Second
 )
 
 var completionTransientBackoffStep = 500 * time.Millisecond
@@ -90,6 +90,7 @@ func isTransientCompletionError(err error) bool {
 	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "database is locked") ||
+		strings.Contains(msg, "database is busy") ||
 		strings.Contains(msg, "sqlite_busy") ||
 		strings.Contains(msg, "database table is locked")
 }

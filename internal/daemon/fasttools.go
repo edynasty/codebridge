@@ -368,6 +368,14 @@ func (d *Daemon) callReadBatch(ctx context.Context, class CallerClass, in readBa
 			return nativeFileGrantPermits(grant, "read", canonicalPath)
 		})
 
+		type readRangeKey struct {
+			path  string
+			start int
+			end   int
+		}
+		fileLinesCache := make(map[string][]string, len(in.Items))
+		seenRanges := make(map[readRangeKey]int, len(in.Items))
+
 		results := make([]readBatchResultItem, 0, len(in.Items))
 		var textOut strings.Builder
 		remaining := budget
@@ -402,16 +410,19 @@ func (d *Daemon) callReadBatch(ctx context.Context, class CallerClass, in readBa
 				continue
 			}
 
-			rawContent, _, err := d.readFullNativeFileMasked(ctx, files, resolved)
-			if err != nil {
-				fe := nativeFileFailure(err)
-				errStr := fe.Category + ": " + fe.Reason
-				results = append(results, readBatchResultItem{Path: d.redactFast(resolved), Error: errStr})
-				fmt.Fprintf(&textOut, "## %s\nERROR: %s\n\n", d.redactFast(resolved), errStr)
-				continue
+			lines, cached := fileLinesCache[resolved]
+			if !cached {
+				rawContent, _, err := d.readFullNativeFileMasked(ctx, files, resolved)
+				if err != nil {
+					fe := nativeFileFailure(err)
+					errStr := fe.Category + ": " + fe.Reason
+					results = append(results, readBatchResultItem{Path: d.redactFast(resolved), Error: errStr})
+					fmt.Fprintf(&textOut, "## %s\nERROR: %s\n\n", d.redactFast(resolved), errStr)
+					continue
+				}
+				lines = splitLinesPreserveEmpty(rawContent)
+				fileLinesCache[resolved] = lines
 			}
-
-			lines := splitLinesPreserveEmpty(rawContent)
 			totalLines := len(lines)
 			var start, end int
 			tailCount := item.TailLines
@@ -451,8 +462,25 @@ func (d *Daemon) callReadBatch(ctx context.Context, class CallerClass, in readBa
 				end = totalLines
 			}
 
+			rangeKey := readRangeKey{path: resolved, start: start, end: end}
+			if prevIdx, dup := seenRanges[rangeKey]; dup {
+				redactedPath := d.redactFast(resolved)
+				note := fmt.Sprintf("[duplicate of item #%d above]", prevIdx)
+				results = append(results, readBatchResultItem{
+					Path:       redactedPath,
+					StartLine:  start,
+					EndLine:    end,
+					TotalLines: totalLines,
+					Content:    note,
+				})
+				okCount++
+				fmt.Fprintf(&textOut, "## %s (L%d-L%d of %d)\n%s\n\n", redactedPath, start, end, totalLines, note)
+				continue
+			}
+
 			var sliceBuf strings.Builder
 			itemTrunc := end < totalLines
+			budgetTrunc := false
 			actualEnd := start - 1
 			if totalLines > 0 && start <= end {
 				for lineNo := start; lineNo <= end; lineNo++ {
@@ -460,6 +488,7 @@ func (d *Daemon) callReadBatch(ctx context.Context, class CallerClass, in readBa
 					formatted := fmt.Sprintf("%4d: %s\n", lineNo, lineText)
 					if sliceBuf.Len()+len(formatted) > remaining-64 {
 						itemTrunc = true
+						budgetTrunc = true
 						anyTruncated = true
 						break
 					}
@@ -485,6 +514,9 @@ func (d *Daemon) callReadBatch(ctx context.Context, class CallerClass, in readBa
 				Truncated:  itemTrunc,
 				Content:    body,
 			})
+			if !budgetTrunc {
+				seenRanges[rangeKey] = idx + 1
+			}
 			okCount++
 			fmt.Fprintf(&textOut, "## %s (L%d-L%d of %d)\n", redactedPath, start, actualEnd, totalLines)
 			if body != "" {

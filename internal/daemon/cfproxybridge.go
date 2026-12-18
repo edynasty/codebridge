@@ -100,9 +100,10 @@ func redactCFProxyURL(raw string) string {
 // cloudflared still performs full end-to-end TLS verification against Cloudflare
 // certificates over the forwarded TCP stream.
 type cfEdgeProxyBridge struct {
-	proxyURL  *url.URL
-	listeners []net.Listener
-	addrs     []string
+	proxyURL    *url.URL
+	listeners   []net.Listener
+	addrs       []string
+	onDialError func(error)
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -225,6 +226,9 @@ func (b *cfEdgeProxyBridge) handleConn(cli net.Conn, targetAddr string) {
 	up, err := dialViaCFProxy(dialCtx, b.proxyURL, targetAddr)
 	cancel()
 	if err != nil {
+		if b.onDialError != nil && b.ctx.Err() == nil {
+			b.onDialError(err)
+		}
 		return
 	}
 	if !b.trackConn(up) {

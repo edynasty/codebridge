@@ -450,14 +450,19 @@ const defaultMigrationBackupKeep = 2
 // removes older snapshots so upgrades never grow disk usage without bound.
 // Directories and symlinks are never removed.
 func (s *Store) pruneMigrationBackups(keep int) error {
+	_, err := s.pruneMigrationBackupsCount(keep)
+	return err
+}
+
+func (s *Store) pruneMigrationBackupsCount(keep int) (int, error) {
 	if keep < 1 || s.path == "" || s.path == ":memory:" {
-		return nil
+		return 0, nil
 	}
 	dir := filepath.Dir(s.path)
 	prefix := filepath.Base(s.path) + ".backup-v"
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	type candidate struct {
 		path      string
@@ -492,7 +497,7 @@ func (s *Store) pruneMigrationBackups(keep int) error {
 		})
 	}
 	if len(backups) <= keep {
-		return nil
+		return 0, nil
 	}
 	// Newest first: timestamp (RFC3339-like UTC sortable string), then version,
 	// then modTime, then name for complete determinism.
@@ -508,13 +513,20 @@ func (s *Store) pruneMigrationBackups(keep int) error {
 		}
 		return backups[i].name > backups[j].name
 	})
-	var firstErr error
+	var (
+		removed  int
+		firstErr error
+	)
 	for _, stale := range backups[keep:] {
-		if err := os.Remove(stale.path); err != nil && !os.IsNotExist(err) && firstErr == nil {
-			firstErr = err
+		if err := os.Remove(stale.path); err != nil {
+			if !os.IsNotExist(err) && firstErr == nil {
+				firstErr = err
+			}
+			continue
 		}
+		removed++
 	}
-	return firstErr
+	return removed, firstErr
 }
 
 // migrate applies every migration above from in one transaction, so a failed

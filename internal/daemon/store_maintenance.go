@@ -8,7 +8,7 @@ import (
 var (
 	storeMaintenanceInitialDelay = 30 * time.Second
 	storeMaintenanceInterval     = 15 * time.Minute
-	storeMaintenanceTimeout      = 15 * time.Second
+	storeMaintenanceTimeout      = 30 * time.Second
 )
 
 func (d *Daemon) startStoreMaintenance(parent context.Context) {
@@ -36,10 +36,13 @@ func (d *Daemon) startStoreMaintenance(parent context.Context) {
 				}
 				return
 			}
-			if rep.PrunedSystemEvents > 0 || rep.PrunedHostEvents > 0 || rep.WAL.Checkpointed > 0 {
+			if rep.PrunedSystemEvents > 0 || rep.PrunedHostEvents > 0 || rep.CompactedToolCalls > 0 || rep.ReclaimedPages > 0 || rep.PrunedBackups > 0 || rep.WAL.Checkpointed > 0 {
 				d.log.Info("runtime store maintenance completed",
 					"pruned_system_events", rep.PrunedSystemEvents,
 					"pruned_host_events", rep.PrunedHostEvents,
+					"compacted_tool_calls", rep.CompactedToolCalls,
+					"reclaimed_pages", rep.ReclaimedPages,
+					"pruned_backups", rep.PrunedBackups,
 					"wal_busy", rep.WAL.Busy,
 					"wal_frames", rep.WAL.LogFrames,
 					"wal_checkpointed", rep.WAL.Checkpointed,

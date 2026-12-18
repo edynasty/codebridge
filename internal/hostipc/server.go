@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -249,7 +250,11 @@ func (s *Server) serveConn(nc *net.UnixConn) {
 	remote := nc.RemoteAddr().String()
 	cred, err := PeerCredentials(nc)
 	if err != nil {
-		s.log.Error("hostipc peer credential read failed", "remote", remote, "error", err.Error())
+		if errors.Is(err, syscall.ENOTCONN) || errors.Is(err, net.ErrClosed) {
+			s.log.Debug("hostipc peer closed before credential read", "remote", remote, "error", err.Error())
+		} else {
+			s.log.Error("hostipc peer credential read failed", "remote", remote, "error", err.Error())
+		}
 		_ = nc.Close()
 		return
 	}
@@ -289,6 +294,8 @@ func (s *Server) serveConn(nc *net.UnixConn) {
 			if errors.As(err, &perr) {
 				s.log.Warn("hostipc frame rejected", "peer_pid", cred.PID, "error", perr.Error())
 				c.respondError(nil, NewError(perr.Code, perr.Reason, perr.Detail))
+			} else if errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
+				s.log.Debug("hostipc peer read ended", "peer_pid", cred.PID, "error", err.Error())
 			} else {
 				s.log.Warn("hostipc read failed", "peer_pid", cred.PID, "error", err.Error())
 			}
@@ -363,7 +370,11 @@ func (s *Server) handleRequest(c *Conn, msg *Message) (closeAfter bool) {
 		return false
 	}
 	if err := c.respond(msg.ID, result); err != nil {
-		s.log.Warn("hostipc response write failed", "method", msg.Method, "error", err.Error())
+		if errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, net.ErrClosed) {
+			s.log.Debug("hostipc peer disconnected before response write", "method", msg.Method, "error", err.Error())
+		} else {
+			s.log.Warn("hostipc response write failed", "method", msg.Method, "error", err.Error())
+		}
 		return true
 	}
 	if after := c.takeAfterResponse(); after != nil {

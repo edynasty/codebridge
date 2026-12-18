@@ -2009,4 +2009,76 @@ final class DesktopWorkspaceTests: XCTestCase {
         XCTAssertEqual(vm.cfLatencyResult?.public_warm_ms, 140)
         XCTAssertEqual(vm.cfLatencyResult?.cf_pop, "LAX")
     }
+
+    func testScreenCapturePrefersCompactJPEG() throws {
+        let width = 128
+        let height = 96
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            XCTFail("failed to allocate CGContext")
+            return
+        }
+        ctx.setFillColor(CGColor(red: 0.12, green: 0.34, blue: 0.68, alpha: 1.0))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        guard let cgImage = ctx.makeImage() else {
+            XCTFail("failed to create CGImage")
+            return
+        }
+        let encoded = try XCTUnwrap(ScreenCapture.encodeImage(cgImage))
+        XCTAssertEqual(encoded.mimeType, "image/jpeg")
+        XCTAssertGreaterThan(encoded.data.count, 100)
+        XCTAssertLessThan(encoded.data.count, ScreenCapture.maxImageBytes)
+    }
+
+    @MainActor
+    func testEmbeddedHubStatelessModeToggleForwardsToConfigureParams() {
+        final class Box: @unchecked Sendable {
+            var last: EmbeddedHubConfigureParams?
+        }
+        let box = Box()
+        let exp = expectation(description: "embedded hub configure")
+
+        let vm = DesktopWorkspaceViewModel(
+            preferences: DesktopPreferences(defaults: UserDefaults(suiteName: "codebridge.test.stateless.\(UUID().uuidString)")!),
+            configureEmbeddedHubAction: { params in
+                box.last = params
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { exp.fulfill() }
+                return DaemonClient.EmbeddedHubOutcome(
+                    status: EmbeddedHubStatusResult(
+                        enabled: params.enabled,
+                        running: params.enabled,
+                        listenAddr: params.listen_addr,
+                        effectiveAddr: params.listen_addr,
+                        publicURL: params.public_url,
+                        authMode: params.auth_mode ?? "bearer",
+                        acceptPeers: params.accept_peers,
+                        stateless: params.stateless,
+                        allowComputer: params.allow_computer
+                    ),
+                    error: nil
+                )
+            }
+        )
+        vm.embeddedEnabledInput = true
+        vm.embeddedStatelessInput = true
+        vm.embeddedOAuthEnabledInput = false
+        vm.applyEmbeddedHubConfiguration()
+        wait(for: [exp], timeout: 2.0)
+
+        let settle = expectation(description: "main queue settle")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { settle.fulfill() }
+        wait(for: [settle], timeout: 2.0)
+
+        XCTAssertEqual(box.last?.stateless, true)
+        XCTAssertEqual(vm.embeddedHubStatus?.stateless, true)
+        XCTAssertTrue(vm.embeddedStatelessInput)
+    }
 }

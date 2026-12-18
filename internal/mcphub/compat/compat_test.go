@@ -215,6 +215,49 @@ func TestSanitizeResultTextFallbackAndImagePreservation(t *testing.T) {
 	}
 }
 
+func TestSanitizeResultStripsLargeRedundantStructuredContent(t *testing.T) {
+	largeBody := strings.Repeat("func exampleLine() { return 42 }\n", 40) // > 1200 bytes
+	res := &mcp.CallToolResult{
+		Content: []mcp.Content{
+			&mcp.TextContent{Text: largeBody},
+		},
+		StructuredContent: map[string]any{
+			"items": []map[string]any{
+				{"path": "/tmp/a.go", "content": largeBody},
+			},
+		},
+	}
+	out := SanitizeResult(res)
+	if out.StructuredContent != nil {
+		t.Fatalf("expected large redundant StructuredContent to be stripped when TextContent is already substantial")
+	}
+	if len(out.Content) != 1 {
+		t.Fatalf("expected TextContent preserved, got %d items", len(out.Content))
+	}
+
+	// Small structured payloads with short text must remain intact.
+	small := &mcp.CallToolResult{
+		Content:           []mcp.Content{&mcp.TextContent{Text: "ok"}},
+		StructuredContent: map[string]any{"status": "ok", "count": 1},
+	}
+	outSmall := SanitizeResult(small)
+	if outSmall.StructuredContent == nil {
+		t.Fatalf("expected small StructuredContent to be preserved")
+	}
+
+	// Pure-JSON structured tools (like health) must preserve StructuredContent even when large.
+	jsonStruct := map[string]any{"status": "ok", "details": strings.Repeat("a", 1500)}
+	jsonBytes, _ := json.Marshal(jsonStruct)
+	jsonToolRes := &mcp.CallToolResult{
+		Content:           []mcp.Content{&mcp.TextContent{Text: string(jsonBytes)}},
+		StructuredContent: jsonStruct,
+	}
+	outJSON := SanitizeResult(jsonToolRes)
+	if outJSON.StructuredContent == nil {
+		t.Fatalf("expected pure-JSON structured tool response to preserve StructuredContent")
+	}
+}
+
 func TestUniversalInstructionsNeutral(t *testing.T) {
 	single := UniversalInstructions(false)
 	multi := UniversalInstructions(true)
