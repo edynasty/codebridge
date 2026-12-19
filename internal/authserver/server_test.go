@@ -1,7 +1,9 @@
 package authserver
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -9,8 +11,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -459,5 +463,271 @@ func TestClientAccountNotesAndMultipleAccounts(t *testing.T) {
 	}
 	if cleared.Note != "" || s2.ClientDisplayName(reg.ClientID) != "Muse" {
 		t.Fatalf("expected cleared note, got %+v display=%q", cleared, s2.ClientDisplayName(reg.ClientID))
+	}
+}
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func TestRefreshTokenNonRotatingValidationAndLogging(t *testing.T) {
+	hash, err := bcrypt.GenerateFromPassword([]byte("pw-gemini-secret"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	keyPath := filepath.Join(dir, "k.pem")
+	storePath := filepath.Join(dir, "s.json")
+
+	var logBuf lockedBuffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	var nowUnix atomic.Int64
+	baseTime := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	nowUnix.Store(baseTime.Unix())
+
+	newServer := func() *Server {
+		t.Helper()
+		srv, err := New(Config{
+			Issuer:    "https://cb.example.com",
+			Resource:  "https://cb.example.com/mcp",
+			Users:     map[string]string{"admin": string(hash)},
+			KeyPath:   keyPath,
+			StorePath: storePath,
+			Logger:    logger,
+		})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		srv.now = func() time.Time { return time.Unix(nowUnix.Load(), 0).UTC() }
+		return srv
+	}
+
+	s := newServer()
+	gemini, geminiSecret, err := s.CreateStaticClient("Gemini Web", []string{"https://oauth-redirect.googleusercontent.com/r/test"})
+	if err != nil {
+		t.Fatalf("CreateStaticClient gemini: %v", err)
+	}
+	other, otherSecret, err := s.CreateStaticClient("Other App", []string{"https://other.example.com/cb"})
+	if err != nil {
+		t.Fatalf("CreateStaticClient other: %v", err)
+	}
+
+	verifier := "verifier-refresh-non-rotating-12345"
+	authForm := url.Values{
+		"response_type":         {"code"},
+		"client_id":             {gemini.ClientID},
+		"redirect_uri":          {"https://oauth-redirect.googleusercontent.com/r/test"},
+		"code_challenge":        {pkceS256(verifier)},
+		"code_challenge_method": {"S256"},
+		"username":              {"admin"},
+		"password":              {"pw-gemini-secret"},
+	}
+	authReq := httptest.NewRequest(http.MethodPost, "/authorize", strings.NewReader(authForm.Encode()))
+	authReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	authRec := httptest.NewRecorder()
+	s.Authorize()(authRec, authReq)
+	if authRec.Code != http.StatusFound {
+		t.Fatalf("POST /authorize status = %d: %s", authRec.Code, authRec.Body.String())
+	}
+	loc, _ := url.Parse(authRec.Header().Get("Location"))
+	code := loc.Query().Get("code")
+
+	tokForm := url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {code},
+		"code_verifier": {verifier},
+		"redirect_uri":  {"https://oauth-redirect.googleusercontent.com/r/test"},
+	}
+	tokReq := httptest.NewRequest(http.MethodPost, "/token", strings.NewReader(tokForm.Encode()))
+	tokReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	tokReq.SetBasicAuth(gemini.ClientID, geminiSecret)
+	tokRec := httptest.NewRecorder()
+	s.Token()(tokRec, tokReq)
+	if tokRec.Code != http.StatusOK {
+		t.Fatalf("initial /token status = %d: %s", tokRec.Code, tokRec.Body.String())
+	}
+	var tok1 struct {
+		AccessToken  string `json:"access_token"`
+		RefreshToken string `json:"refresh_token"`
+		ExpiresIn    int    `json:"expires_in"`
+	}
+	if err := json.Unmarshal(tokRec.Body.Bytes(), &tok1); err != nil {
+		t.Fatal(err)
+	}
+	if tok1.AccessToken == "" || tok1.RefreshToken == "" {
+		t.Fatalf("expected access and refresh tokens, got %+v", tok1)
+	}
+
+	callRefresh := func(srv *Server, clientID, secret, rt string, useBasic bool) *httptest.ResponseRecorder {
+		form := url.Values{"grant_type": {"refresh_token"}}
+		if rt != "" {
+			form.Set("refresh_token", rt)
+		}
+		if !useBasic {
+			form.Set("client_id", clientID)
+			form.Set("client_secret", secret)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/token", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if useBasic {
+			req.SetBasicAuth(clientID, secret)
+		}
+		rec := httptest.NewRecorder()
+		srv.Token()(rec, req)
+		return rec
+	}
+
+	// 1. Missing refresh_token returns 400 invalid_request without affecting stored grant.
+	if rec := callRefresh(s, gemini.ClientID, geminiSecret, "", true); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_request") {
+		t.Fatalf("missing refresh_token = %d %s, want 400 invalid_request", rec.Code, rec.Body.String())
+	}
+
+	// 2. Wrong client_secret returns 401 invalid_client and preserves the refresh grant.
+	if rec := callRefresh(s, gemini.ClientID, "cbs_wrong_secret", tok1.RefreshToken, false); rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "invalid_client") {
+		t.Fatalf("wrong secret = %d %s, want 401 invalid_client", rec.Code, rec.Body.String())
+	}
+
+	// 3. Mismatched client_id returns 400 invalid_grant and MUST NOT delete the owner's refresh token.
+	if rec := callRefresh(s, other.ClientID, otherSecret, tok1.RefreshToken, true); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_grant") {
+		t.Fatalf("client_id mismatch = %d %s, want 400 invalid_grant", rec.Code, rec.Body.String())
+	}
+
+	// 4. First refresh (Basic Auth) returns the exact same refresh_token and a valid access_token.
+	nowUnix.Store(baseTime.Add(2 * time.Hour).Unix())
+	ref1Rec := callRefresh(s, gemini.ClientID, geminiSecret, tok1.RefreshToken, true)
+	if ref1Rec.Code != http.StatusOK {
+		t.Fatalf("first refresh status = %d: %s", ref1Rec.Code, ref1Rec.Body.String())
+	}
+	var ref1 struct {
+		AccessToken  string `json:"access_token"`
+		RefreshToken string `json:"refresh_token"`
+	}
+	_ = json.Unmarshal(ref1Rec.Body.Bytes(), &ref1)
+	if ref1.RefreshToken != tok1.RefreshToken {
+		t.Fatalf("refresh_token rotated on first refresh: got %q, want %q", ref1.RefreshToken, tok1.RefreshToken)
+	}
+	if _, err := s.VerifyAccessToken(ref1.AccessToken, "https://cb.example.com/mcp"); err != nil {
+		t.Fatalf("VerifyAccessToken(ref1): %v", err)
+	}
+
+	// 5. Refresh at +25d extends expiry in place; token remains valid at +35d (past original 30d window).
+	nowUnix.Store(baseTime.Add(25 * 24 * time.Hour).Unix())
+	ref2Rec := callRefresh(s, gemini.ClientID, geminiSecret, tok1.RefreshToken, false)
+	if ref2Rec.Code != http.StatusOK {
+		t.Fatalf("refresh at +25d status = %d: %s", ref2Rec.Code, ref2Rec.Body.String())
+	}
+	var ref2 struct {
+		AccessToken  string `json:"access_token"`
+		RefreshToken string `json:"refresh_token"`
+	}
+	_ = json.Unmarshal(ref2Rec.Body.Bytes(), &ref2)
+	if ref2.RefreshToken != tok1.RefreshToken {
+		t.Fatalf("refresh_token rotated at +25d")
+	}
+
+	// Reload from disk and verify the extended expiry survived persistence.
+	sReloaded := newServer()
+	nowUnix.Store(baseTime.Add(35 * 24 * time.Hour).Unix())
+	ref3Rec := callRefresh(sReloaded, gemini.ClientID, geminiSecret, tok1.RefreshToken, true)
+	if ref3Rec.Code != http.StatusOK {
+		t.Fatalf("refresh at +35d after reload status = %d: %s", ref3Rec.Code, ref3Rec.Body.String())
+	}
+	var ref3 struct {
+		RefreshToken string `json:"refresh_token"`
+	}
+	_ = json.Unmarshal(ref3Rec.Body.Bytes(), &ref3)
+	if ref3.RefreshToken != tok1.RefreshToken {
+		t.Fatalf("refresh_token rotated at +35d")
+	}
+
+	// 6. Concurrent refreshes with the same token all succeed and return the same token.
+	const workers = 6
+	var wg sync.WaitGroup
+	errs := make(chan string, workers)
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rec := callRefresh(sReloaded, gemini.ClientID, geminiSecret, tok1.RefreshToken, true)
+			if rec.Code != http.StatusOK {
+				errs <- rec.Body.String()
+				return
+			}
+			var out struct {
+				RefreshToken string `json:"refresh_token"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || out.RefreshToken != tok1.RefreshToken {
+				errs <- "unexpected refresh_token in concurrent response"
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for msg := range errs {
+		t.Fatalf("concurrent refresh failed: %s", msg)
+	}
+
+	// 7. After expiry (+30d+1m from last refresh), the token is rejected and removed.
+	nowUnix.Store(baseTime.Add(35*24*time.Hour + refreshTokenTTL + time.Minute).Unix())
+	expRec := callRefresh(sReloaded, gemini.ClientID, geminiSecret, tok1.RefreshToken, true)
+	if expRec.Code != http.StatusBadRequest || !strings.Contains(expRec.Body.String(), "invalid_grant") {
+		t.Fatalf("expired refresh = %d %s, want 400 invalid_grant", expRec.Code, expRec.Body.String())
+	}
+	sAfterExp := newServer()
+	sAfterExp.mu.Lock()
+	_, stillPresent := sAfterExp.refresh[tok1.RefreshToken]
+	sAfterExp.mu.Unlock()
+	if stillPresent {
+		t.Fatal("expired refresh_token should have been pruned from persisted store")
+	}
+
+	// 8. Verify structured logs contain diagnostic metadata and zero secret material.
+	logs := logBuf.String()
+	for _, want := range []string{
+		"oauth token request",
+		"grant_type=authorization_code",
+		"grant_type=refresh_token",
+		"client_id=" + gemini.ClientID,
+		`client_name="Gemini Web"`,
+		"auth_method=client_secret_basic",
+		"auth_method=client_secret_post",
+		"refresh_rotated=false",
+		"reason=missing_refresh_token",
+		"reason=client_authentication_failed",
+		"reason=client_id_mismatch",
+		"reason=refresh_token_expired",
+	} {
+		if !strings.Contains(logs, want) {
+			t.Fatalf("logs missing %q;\nlogs:\n%s", want, logs)
+		}
+	}
+	for _, forbidden := range []string{
+		code,
+		verifier,
+		"pw-gemini-secret",
+		geminiSecret,
+		otherSecret,
+		"cbs_wrong_secret",
+		tok1.AccessToken,
+		tok1.RefreshToken,
+		ref1.AccessToken,
+		ref2.AccessToken,
+	} {
+		if forbidden != "" && strings.Contains(logs, forbidden) {
+			t.Fatalf("secret leaked into logs: matched forbidden value of length %d", len(forbidden))
+		}
 	}
 }

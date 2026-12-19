@@ -963,6 +963,7 @@ func buildSplitOAuth(stateDir string, cfg ServeConfig, mode AuthMode) (*authserv
 			Users:     users,
 			KeyPath:   filepath.Join(stateDir, "as-key.pem"),
 			StorePath: filepath.Join(stateDir, "as-store.json"),
+			Logger:    cfg.Logger,
 		})
 		if err != nil {
 			return nil, nil, err

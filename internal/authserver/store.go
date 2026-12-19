@@ -93,6 +93,10 @@ func (s *Server) persist() {
 	if strings.TrimSpace(s.cfg.StorePath) == "" {
 		return
 	}
+	// Serialize snapshot + write + rename so concurrent refreshes never
+	// collide on the temporary file or overwrite newer state with older state.
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
 	s.mu.Lock()
 	p := persisted{
 		DCRClients:    make(map[string]dcrClient, len(s.dcrClients)),

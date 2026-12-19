@@ -90,19 +90,23 @@ func (s *Server) Token() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)
+			s.logTokenOutcome("", "", "", http.StatusMethodNotAllowed, "", "method_not_allowed")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
 		if err := r.ParseForm(); err != nil {
+			s.logTokenOutcome("", "", "", http.StatusBadRequest, "invalid_request", "bad_form")
 			tokenError(w, "invalid_request", "bad form")
 			return
 		}
-		switch r.PostFormValue("grant_type") {
+		grantType := r.PostFormValue("grant_type")
+		switch grantType {
 		case "authorization_code":
 			s.tokenCode(w, r)
 		case "refresh_token":
 			s.tokenRefresh(w, r)
 		default:
+			s.logTokenOutcome(grantType, "", "", http.StatusBadRequest, "unsupported_grant_type", "unsupported_grant_type")
 			tokenError(w, "unsupported_grant_type", "grant_type must be authorization_code or refresh_token")
 		}
 	}
@@ -112,12 +116,18 @@ func (s *Server) tokenCode(w http.ResponseWriter, r *http.Request) {
 	code := strings.TrimSpace(r.PostFormValue("code"))
 	verifier := strings.TrimSpace(r.PostFormValue("code_verifier"))
 	redirectURI := strings.TrimSpace(r.PostFormValue("redirect_uri"))
-	clientID, clientSecret, credOK := extractClientCredentials(r)
+	clientID, clientSecret, authMethod, credOK := extractClientCredentials(r)
 	if !credOK || clientID == "" {
+		logID := ""
+		if credOK {
+			logID = clientID
+		}
+		s.logTokenOutcome("authorization_code", logID, authMethod, http.StatusBadRequest, "invalid_request", "missing_or_conflicting_client_credentials")
 		tokenError(w, "invalid_request", "missing or conflicting client credentials")
 		return
 	}
 	if !s.verifyClientSecret(clientID, clientSecret) {
+		s.logTokenOutcome("authorization_code", clientID, authMethod, http.StatusUnauthorized, "invalid_client", "client_authentication_failed")
 		tokenClientError(w, "client authentication failed")
 		return
 	}
@@ -129,62 +139,124 @@ func (s *Server) tokenCode(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 	if !ok {
+		s.logTokenOutcome("authorization_code", clientID, authMethod, http.StatusBadRequest, "invalid_grant", "authorization_code_not_found")
 		tokenError(w, "invalid_grant", "authorization code is invalid or expired")
 		return
 	}
 	if gr.ExpiresAt.Before(s.now()) {
+		s.logTokenOutcome("authorization_code", clientID, authMethod, http.StatusBadRequest, "invalid_grant", "authorization_code_expired")
 		tokenError(w, "invalid_grant", "authorization code is expired")
 		return
 	}
 	if clientID != gr.ClientID || redirectURI != gr.RedirectURI {
+		s.logTokenOutcome("authorization_code", clientID, authMethod, http.StatusBadRequest, "invalid_grant", "client_or_redirect_mismatch")
 		tokenError(w, "invalid_grant", "client_id or redirect_uri does not match the authorization request")
 		return
 	}
 	if gr.CodeChallenge != "" {
 		if verifier == "" || subtle.ConstantTimeCompare([]byte(pkceS256(verifier)), []byte(gr.CodeChallenge)) != 1 {
+			s.logTokenOutcome("authorization_code", clientID, authMethod, http.StatusBadRequest, "invalid_grant", "pkce_verification_failed")
 			tokenError(w, "invalid_grant", "PKCE verification failed")
 			return
 		}
 	} else if s.clientSecretHash(gr.ClientID) == "" {
+		s.logTokenOutcome("authorization_code", clientID, authMethod, http.StatusBadRequest, "invalid_grant", "pkce_verification_failed")
 		tokenError(w, "invalid_grant", "PKCE verification failed")
 		return
 	}
-	s.issueTokens(w, gr.ClientID, gr.Subject, gr.Resource, gr.Scopes)
+	s.issueTokens(w, gr.ClientID, authMethod, gr.Subject, gr.Resource, gr.Scopes)
 }
 
 func (s *Server) tokenRefresh(w http.ResponseWriter, r *http.Request) {
 	raw := strings.TrimSpace(r.PostFormValue("refresh_token"))
-	clientID, clientSecret, credOK := extractClientCredentials(r)
+	clientID, clientSecret, authMethod, credOK := extractClientCredentials(r)
 	if !credOK || clientID == "" {
+		logID := ""
+		if credOK {
+			logID = clientID
+		}
+		s.logTokenOutcome("refresh_token", logID, authMethod, http.StatusBadRequest, "invalid_request", "missing_or_conflicting_client_credentials")
 		tokenError(w, "invalid_request", "missing or conflicting client credentials")
 		return
 	}
 	if !s.verifyClientSecret(clientID, clientSecret) {
+		s.logTokenOutcome("refresh_token", clientID, authMethod, http.StatusUnauthorized, "invalid_client", "client_authentication_failed")
 		tokenClientError(w, "client authentication failed")
 		return
 	}
+	if raw == "" {
+		s.logTokenOutcome("refresh_token", clientID, authMethod, http.StatusBadRequest, "invalid_request", "missing_refresh_token")
+		tokenError(w, "invalid_request", "refresh_token is required")
+		return
+	}
 
+	now := s.now()
 	s.mu.Lock()
 	gr, ok := s.refresh[raw]
-	if ok {
-		delete(s.refresh, raw) // rotation: single use
+	if !ok {
+		s.mu.Unlock()
+		s.logTokenOutcome("refresh_token", clientID, authMethod, http.StatusBadRequest, "invalid_grant", "refresh_token_not_found")
+		tokenError(w, "invalid_grant", "refresh token is invalid or expired")
+		return
 	}
-	s.mu.Unlock()
-	if !ok || gr.ExpiresAt.Before(s.now()) {
+	if gr.ExpiresAt.Before(now) {
+		delete(s.refresh, raw)
+		s.mu.Unlock()
+		s.persist()
+		s.logTokenOutcome("refresh_token", clientID, authMethod, http.StatusBadRequest, "invalid_grant", "refresh_token_expired")
 		tokenError(w, "invalid_grant", "refresh token is invalid or expired")
 		return
 	}
 	if gr.ClientID != clientID {
+		// Validate client ownership before any mutation so a mismatched request
+		// never invalidates another client's valid refresh token.
+		s.mu.Unlock()
+		s.logTokenOutcome("refresh_token", clientID, authMethod, http.StatusBadRequest, "invalid_grant", "client_id_mismatch")
 		tokenError(w, "invalid_grant", "refresh token belongs to a different client")
 		return
 	}
-	s.issueTokens(w, gr.ClientID, gr.Subject, gr.Resource, gr.Scopes)
+	grant := refreshGrant{
+		ClientID:  gr.ClientID,
+		Resource:  gr.Resource,
+		Scopes:    append([]string(nil), gr.Scopes...),
+		Subject:   gr.Subject,
+		ExpiresAt: gr.ExpiresAt,
+	}
+	s.mu.Unlock()
+
+	access, err := s.signAccessToken(now, grant.ClientID, grant.Subject, grant.Resource, grant.Scopes)
+	if err != nil {
+		s.logTokenOutcome("refresh_token", clientID, authMethod, http.StatusBadRequest, "server_error", "signing_failed")
+		tokenError(w, "server_error", "signing failed")
+		return
+	}
+
+	// Re-check under lock so concurrent revocation (e.g. DeleteClient) is never
+	// overwritten, then extend expiry in place without rotating the token value.
+	s.mu.Lock()
+	cur, stillOK := s.refresh[raw]
+	if !stillOK || cur.ExpiresAt.Before(now) || cur.ClientID != clientID {
+		s.mu.Unlock()
+		s.logTokenOutcome("refresh_token", clientID, authMethod, http.StatusBadRequest, "invalid_grant", "refresh_token_revoked_during_refresh")
+		tokenError(w, "invalid_grant", "refresh token is invalid or expired")
+		return
+	}
+	if newExp := now.Add(refreshTokenTTL); newExp.After(cur.ExpiresAt) {
+		cur.ExpiresAt = newExp
+		s.refresh[raw] = cur
+	}
+	s.prune()
+	s.mu.Unlock()
+	s.persist()
+
+	s.logTokenOutcome("refresh_token", clientID, authMethod, http.StatusOK, "", "")
+	writeTokenResponse(w, access, raw, grant.Scopes)
 }
 
 // extractClientCredentials reads client_id and optional client_secret from
 // either HTTP Basic authentication (RFC 6749 §2.3.1 client_secret_basic) or
 // form parameters (client_secret_post). Conflicting values are rejected.
-func extractClientCredentials(r *http.Request) (clientID, clientSecret string, ok bool) {
+func extractClientCredentials(r *http.Request) (clientID, clientSecret, authMethod string, ok bool) {
 	formID := strings.TrimSpace(r.PostFormValue("client_id"))
 	formSecret := r.PostFormValue("client_secret")
 	if basicID, basicSecret, hasBasic := r.BasicAuth(); hasBasic {
@@ -196,33 +268,43 @@ func extractClientCredentials(r *http.Request) (clientID, clientSecret string, o
 		}
 		basicID = strings.TrimSpace(basicID)
 		if formID != "" && formID != basicID {
-			return "", "", false
+			return "", "", "client_secret_basic", false
 		}
 		if formSecret != "" && formSecret != basicSecret {
-			return "", "", false
+			return "", "", "client_secret_basic", false
 		}
-		return basicID, basicSecret, true
+		return basicID, basicSecret, "client_secret_basic", true
 	}
-	return formID, formSecret, true
+	method := "none"
+	if formSecret != "" {
+		method = "client_secret_post"
+	}
+	return formID, formSecret, method, true
 }
 
-func (s *Server) issueTokens(w http.ResponseWriter, clientID, subject, resource string, scopes []string) {
+func (s *Server) issueTokens(w http.ResponseWriter, clientID, authMethod, subject, resource string, scopes []string) {
 	now := s.now()
 	access, err := s.signAccessToken(now, clientID, subject, resource, scopes)
 	if err != nil {
+		s.logTokenOutcome("authorization_code", clientID, authMethod, http.StatusBadRequest, "server_error", "signing_failed")
 		tokenError(w, "server_error", "signing failed")
 		return
 	}
 	refresh := randomToken(32)
 	s.mu.Lock()
 	s.refresh[refresh] = refreshGrant{
-		ClientID: clientID, Resource: resource, Scopes: scopes,
+		ClientID: clientID, Resource: resource, Scopes: append([]string(nil), scopes...),
 		Subject: subject, ExpiresAt: now.Add(refreshTokenTTL),
 	}
 	s.prune()
 	s.mu.Unlock()
 	s.persist()
 
+	s.logTokenOutcome("authorization_code", clientID, authMethod, http.StatusOK, "", "")
+	writeTokenResponse(w, access, refresh, scopes)
+}
+
+func writeTokenResponse(w http.ResponseWriter, access, refresh string, scopes []string) {
 	writeJSON(w, map[string]any{
 		"access_token":  access,
 		"token_type":    "Bearer",
@@ -230,6 +312,45 @@ func (s *Server) issueTokens(w http.ResponseWriter, clientID, subject, resource 
 		"refresh_token": refresh,
 		"scope":         strings.Join(scopes, " "),
 	})
+}
+
+// logTokenOutcome emits a redacted structured log record for /token requests.
+// Secret values (code, code_verifier, client_secret, access_token, refresh_token)
+// are never included.
+func (s *Server) logTokenOutcome(grantType, clientID, authMethod string, status int, errCode, reason string) {
+	safeGrant := sanitizeClientLabel(grantType, 64)
+	safeClientID := sanitizeClientLabel(clientID, 128)
+	attrs := []any{
+		"grant_type", safeGrant,
+		"client_id", safeClientID,
+	}
+	if safeClientID != "" {
+		if name := s.ClientDisplayName(safeClientID); name != "" {
+			attrs = append(attrs, "client_name", name)
+		}
+	}
+	if authMethod != "" {
+		attrs = append(attrs, "auth_method", authMethod)
+	}
+	attrs = append(attrs, "status", status)
+	if errCode != "" {
+		attrs = append(attrs, "error", errCode)
+	}
+	if reason != "" {
+		attrs = append(attrs, "reason", reason)
+	}
+	switch {
+	case status >= 500:
+		s.logger().Error("oauth token request", attrs...)
+	case status >= 400:
+		s.logger().Warn("oauth token request", attrs...)
+	default:
+		attrs = append(attrs, "expires_in", int(accessTokenTTL.Seconds()))
+		if safeGrant == "refresh_token" {
+			attrs = append(attrs, "refresh_rotated", false)
+		}
+		s.logger().Info("oauth token request", attrs...)
+	}
 }
 
 func (s *Server) signAccessToken(now time.Time, clientID, subject, resource string, scopes []string) (string, error) {

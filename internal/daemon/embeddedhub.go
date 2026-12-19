@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -492,7 +493,7 @@ func (d *Daemon) startEmbeddedHubLocked(cfg EmbeddedHubConfig) error {
 		}
 	}
 
-	embeddedAS, externalVerifier, err := buildEmbeddedOAuth(d.cfg.DataDir, cfg, authMode, d.effectiveEmbeddedPublicURL)
+	embeddedAS, externalVerifier, err := buildEmbeddedOAuth(d.cfg.DataDir, cfg, authMode, d.effectiveEmbeddedPublicURL, d.log)
 	if err != nil {
 		d.setEmbeddedHubErr(err)
 		return err
@@ -1049,7 +1050,7 @@ func (d *Daemon) ensureEmbeddedTokenStore() (*mcphub.TokenStore, bool, error) {
 	return d.embeddedHub.tokens, d.embeddedHub.effective.AllowComputer, nil
 }
 
-func buildEmbeddedOAuth(dataDir string, cfg EmbeddedHubConfig, mode mcphub.AuthMode, dynamicPublicURL func() string) (*authserver.Server, *oauthresource.Verifier, error) {
+func buildEmbeddedOAuth(dataDir string, cfg EmbeddedHubConfig, mode mcphub.AuthMode, dynamicPublicURL func() string, logger *slog.Logger) (*authserver.Server, *oauthresource.Verifier, error) {
 	if mode != mcphub.AuthModeOAuth && mode != mcphub.AuthModeBoth {
 		return nil, nil, nil
 	}
@@ -1098,6 +1099,7 @@ func buildEmbeddedOAuth(dataDir string, cfg EmbeddedHubConfig, mode mcphub.AuthM
 			Users:      users,
 			KeyPath:    filepath.Join(dataDir, "embedded-as-key.pem"),
 			StorePath:  filepath.Join(dataDir, "embedded-as-store.json"),
+			Logger:     logger,
 		})
 		if err != nil {
 			return nil, nil, err

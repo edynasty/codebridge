@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -57,6 +58,9 @@ type Config struct {
 	ScopesSupported []string
 	// BrandName is shown on the authorization login page (default "CodeBridge").
 	BrandName string
+	// Logger receives redacted structured logs for OAuth /token events.
+	// Defaults to slog.Default() when nil.
+	Logger *slog.Logger
 }
 
 // PublicClientRecord is a secret-free summary of a registered OAuth client
@@ -76,6 +80,9 @@ type Server struct {
 	cfg  Config
 	keys *rsa.PrivateKey
 	kid  string
+	log  *slog.Logger
+
+	persistMu sync.Mutex
 
 	mu            sync.Mutex
 	users         map[string]string
@@ -167,8 +174,13 @@ func New(cfg Config) (*Server, error) {
 	if strings.TrimSpace(cfg.BrandName) == "" {
 		cfg.BrandName = "CodeBridge"
 	}
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
 	s := &Server{
 		cfg:           cfg,
+		log:           logger,
 		users:         usersCopy,
 		codes:         map[string]authCode{},
 		sessions:      map[string]session{},
@@ -188,6 +200,13 @@ func New(cfg Config) (*Server, error) {
 
 // Kid returns the signing key identifier advertised in JWKS and JWT headers.
 func (s *Server) Kid() string { return s.kid }
+
+func (s *Server) logger() *slog.Logger {
+	if s != nil && s.log != nil {
+		return s.log
+	}
+	return slog.Default()
+}
 
 // Issuer returns the normalized active https:// public issuer URL (empty if dynamic issuer is not yet ready).
 func (s *Server) Issuer() string { return s.currentIssuer() }
