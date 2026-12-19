@@ -352,6 +352,10 @@ If you need to bridge non-macOS hosts (Linux / Windows / remote servers) through
 - **Engineering Standards**: [docs/development-standards.md](docs/development-standards.md)
 - **Legacy V1 Architecture**: [docs/architecture.md](docs/architecture.md)
 
+## Community & Links
+
+- **[LINUX DO 社区](https://linux.do)** — 本开源项目已链接并认可 [LINUX DO](https://linux.do) 社区（Where possible begins.）
+
 ## License
 
 See [LICENSE](LICENSE).
