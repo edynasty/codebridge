@@ -83,9 +83,9 @@ const (
 	// app-only, requires CapHub and live signature re-verification in every
 	// handler. Status responses never carry secrets; hub.token_rotate returns
 	// a newly minted Bearer token once for the local operator to copy.
-	MethodHubStatus            = "hub.status"
-	MethodHubConfigure         = "hub.configure"
-	MethodHubDisconnect        = "hub.disconnect"
+	MethodHubStatus              = "hub.status"
+	MethodHubConfigure           = "hub.configure"
+	MethodHubDisconnect          = "hub.disconnect"
 	MethodHubEmbeddedStatus      = "hub.embedded_status"
 	MethodHubEmbeddedConfigure   = "hub.embedded_configure"
 	MethodHubTokenRotate         = "hub.token_rotate"

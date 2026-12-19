@@ -109,9 +109,9 @@ type cfEdgeProxyBridge struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
-	mu      sync.Mutex
-	closed  bool
-	conns   map[net.Conn]struct{}
+	mu     sync.Mutex
+	closed bool
+	conns  map[net.Conn]struct{}
 }
 
 func startCFEdgeProxyBridge(parent context.Context, rawProxyURL string, targets []string) (*cfEdgeProxyBridge, error) {

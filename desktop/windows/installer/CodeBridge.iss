@@ -1,13 +1,13 @@
 ; CodeBridge Windows V2 Installer (Inno Setup 6)
 ; Built in CI via:
-;   ISCC.exe /DMyAppVersion=0.3.0 /DMyAppVersionNumeric=0.3.0.0 /DStageDir=... /DOutputDir=... /DOutputBaseName=CodeBridge_v0.3.0_windows_amd64_setup desktop\windows\installer\CodeBridge.iss
+;   ISCC.exe /DMyAppVersion=0.4.0 /DMyAppVersionNumeric=0.4.0.0 /DStageDir=... /DOutputDir=... /DOutputBaseName=CodeBridge_v0.4.0_windows_amd64_setup desktop\windows\installer\CodeBridge.iss
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.3.0"
+  #define MyAppVersion "0.4.0"
 #endif
 
 #ifndef MyAppVersionNumeric
-  #define MyAppVersionNumeric "0.3.0.0"
+  #define MyAppVersionNumeric "0.4.0.0"
 #endif
 
 #ifndef StageDir
