@@ -33,7 +33,7 @@ resolve_real_home() {
 }
 
 USER_HOME="$(resolve_real_home)"
-APP_VERSION="${CODEBRIDGE_APP_VERSION:-0.4.0}"
+APP_VERSION="${CODEBRIDGE_APP_VERSION:-0.4.1}"
 BUILD_REV=""
 TEAM_ID="${CODEBRIDGE_TEAM_ID:-}"
 SIGN_IDENTITY="${CODEBRIDGE_SIGNING_IDENTITY:-}"
@@ -47,7 +47,7 @@ usage() {
   cat <<'EOF'
 usage: deploy-local.sh [options]
 
-  --version <v>          CFBundleShortVersionString / daemon prefix (default 0.4.0)
+  --version <v>          CFBundleShortVersionString / daemon prefix (default 0.4.1)
   --build-number <n>     CFBundleVersion / daemon rev suffix (default git short HEAD)
   --team-id <TEAMID>     optional expected Apple Team ID
   --sign-identity <id>   optional Apple Development / Developer ID identity
