@@ -253,7 +253,16 @@ func (d *Daemon) registerNativeFileTools(s *mcp.Server, class CallerClass) {
 		return
 	}
 	tool := func(name, description string, readOnly bool) *mcp.Tool {
-		return &mcp.Tool{Name: name, Description: description, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly, DestructiveHint: new(!readOnly), OpenWorldHint: new(true)}}
+		return &mcp.Tool{
+			Name:        name,
+			Description: description,
+			Annotations: &mcp.ToolAnnotations{
+				ReadOnlyHint:    readOnly,
+				DestructiveHint: new(!readOnly),
+				IdempotentHint:  readOnly,
+				OpenWorldHint:   new(false),
+			},
+		}
 	}
 	mcp.AddTool(s, tool("read", toolDescRead, true), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeReadInput) (*mcp.CallToolResult, any, error) {
 		return d.nativeFileCall(ctx, class, "read", in.Path, func(files *projectops.NativeFiles) (nativeFileOutput, error) {

@@ -273,7 +273,8 @@ func (d *Daemon) registerFastTools(s *mcp.Server, class CallerClass) {
 			Annotations: &mcp.ToolAnnotations{
 				ReadOnlyHint:    readOnly,
 				DestructiveHint: new(!readOnly),
-				OpenWorldHint:   new(true),
+				IdempotentHint:  readOnly,
+				OpenWorldHint:   new(!readOnly),
 			},
 		}
 	}

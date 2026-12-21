@@ -356,7 +356,7 @@ func (d *Daemon) registerProjectManagementTools(server *mcp.Server, class Caller
 	if _, err := d.projectRegistry(); err != nil {
 		return
 	}
-	mcp.AddTool(server, &mcp.Tool{Name: "project_list", Description: "List registered Projects visible within this authenticated principal's Native Files scope.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in projectListInput) (*mcp.CallToolResult, projectManagementOutput, error) {
+	mcp.AddTool(server, &mcp.Tool{Name: "project_list", Description: "List registered Projects visible within this authenticated principal's Native Files scope.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in projectListInput) (*mcp.CallToolResult, projectManagementOutput, error) {
 		projects, err := d.listManagedProjectsCtx(ctx, class, in.IncludeArchived)
 		if err != nil {
 			category, reason := managementReason(err)
@@ -364,7 +364,7 @@ func (d *Daemon) registerProjectManagementTools(server *mcp.Server, class Caller
 		}
 		return nil, projectManagementOutput{Projects: projects}, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "project_get", Description: "Read one registered Project root and availability state. Internal IDs are for tool correlation, not user display.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in projectGetInput) (*mcp.CallToolResult, projectManagementOutput, error) {
+	mcp.AddTool(server, &mcp.Tool{Name: "project_get", Description: "Read one registered Project root and availability state. Internal IDs are for tool correlation, not user display.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in projectGetInput) (*mcp.CallToolResult, projectManagementOutput, error) {
 		project, err := d.getManagedProjectCtx(ctx, class, in.ProjectID)
 		if err != nil {
 			category, reason := managementReason(err)
@@ -396,7 +396,7 @@ func (d *Daemon) registerProjectManagementTools(server *mcp.Server, class Caller
 		}
 		return nil, projectManagementOutput{Project: &project}, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "session_list", Description: "List this caller's Sessions, optionally within one Project. Select an open session_id and pass it to agent_start to continue work; other caller classes are never returned.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in sessionListInput) (*mcp.CallToolResult, projectManagementOutput, error) {
+	mcp.AddTool(server, &mcp.Tool{Name: "session_list", Description: "List this caller's Sessions, optionally within one Project. Select an open session_id and pass it to agent_start to continue work; other caller classes are never returned.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in sessionListInput) (*mcp.CallToolResult, projectManagementOutput, error) {
 		sessions, err := d.listManagedSessionsCtx(ctx, class, in)
 		if err != nil {
 			category, reason := managementReason(err)

@@ -147,22 +147,23 @@ func TestMCPInitializeAndToolsListRoutingContract(t *testing.T) {
 		required    []string
 		readOnly    bool
 		destructive bool
+		idempotent  bool
 		openWorld   bool
 	}
 	wantTools := map[string]toolExpectation{
-		"batch_search":  {desc: toolDescBatchSearch, required: []string{"queries"}, readOnly: true, destructive: false, openWorld: true},
-		"quick_outline": {desc: toolDescQuickOutline, required: []string{"paths"}, readOnly: true, destructive: false, openWorld: true},
-		"read_batch":    {desc: toolDescReadBatch, required: []string{"items"}, readOnly: true, destructive: false, openWorld: true},
-		"apply_edits":   {desc: toolDescApplyEdits, required: []string{"edits"}, readOnly: false, destructive: true, openWorld: true},
-		"run_checks":    {desc: toolDescRunChecks, required: []string{"commands"}, readOnly: false, destructive: true, openWorld: true},
-		"read":          {desc: toolDescRead, required: []string{"path"}, readOnly: true, destructive: false, openWorld: true},
-		"write":         {desc: toolDescWrite, required: []string{"path", "content"}, readOnly: false, destructive: true, openWorld: true},
-		"edit":          {desc: toolDescEdit, required: []string{"path", "edits"}, readOnly: false, destructive: true, openWorld: true},
-		"ls":            {desc: toolDescList, required: []string{"path"}, readOnly: true, destructive: false, openWorld: true},
-		"find":          {desc: toolDescFind, required: []string{"pattern", "path"}, readOnly: true, destructive: false, openWorld: true},
-		"grep":          {desc: toolDescGrep, required: []string{"pattern", "path"}, readOnly: true, destructive: false, openWorld: true},
-		"bash":          {desc: toolDescBash, required: []string{"command", "cwd"}, readOnly: false, destructive: true, openWorld: true},
-		"shell_wait":    {desc: toolDescShellWait, required: []string{}, readOnly: false, destructive: false, openWorld: true},
+		"batch_search":  {desc: toolDescBatchSearch, required: []string{"queries"}, readOnly: true, destructive: false, idempotent: true, openWorld: false},
+		"quick_outline": {desc: toolDescQuickOutline, required: []string{"paths"}, readOnly: true, destructive: false, idempotent: true, openWorld: false},
+		"read_batch":    {desc: toolDescReadBatch, required: []string{"items"}, readOnly: true, destructive: false, idempotent: true, openWorld: false},
+		"apply_edits":   {desc: toolDescApplyEdits, required: []string{"edits"}, readOnly: false, destructive: true, idempotent: false, openWorld: true},
+		"run_checks":    {desc: toolDescRunChecks, required: []string{"commands"}, readOnly: false, destructive: true, idempotent: false, openWorld: true},
+		"read":          {desc: toolDescRead, required: []string{"path"}, readOnly: true, destructive: false, idempotent: true, openWorld: false},
+		"write":         {desc: toolDescWrite, required: []string{"path", "content"}, readOnly: false, destructive: true, idempotent: false, openWorld: false},
+		"edit":          {desc: toolDescEdit, required: []string{"path", "edits"}, readOnly: false, destructive: true, idempotent: false, openWorld: false},
+		"ls":            {desc: toolDescList, required: []string{"path"}, readOnly: true, destructive: false, idempotent: true, openWorld: false},
+		"find":          {desc: toolDescFind, required: []string{"pattern", "path"}, readOnly: true, destructive: false, idempotent: true, openWorld: false},
+		"grep":          {desc: toolDescGrep, required: []string{"pattern", "path"}, readOnly: true, destructive: false, idempotent: true, openWorld: false},
+		"bash":          {desc: toolDescBash, required: []string{"command", "cwd"}, readOnly: false, destructive: true, idempotent: false, openWorld: true},
+		"shell_wait":    {desc: toolDescShellWait, required: []string{}, readOnly: false, destructive: false, idempotent: false, openWorld: true},
 	}
 
 	for name, want := range wantTools {
@@ -179,12 +180,30 @@ func TestMCPInitializeAndToolsListRoutingContract(t *testing.T) {
 		}
 		if tool.Annotations == nil ||
 			tool.Annotations.ReadOnlyHint != want.readOnly ||
+			tool.Annotations.IdempotentHint != want.idempotent ||
 			tool.Annotations.DestructiveHint == nil || *tool.Annotations.DestructiveHint != want.destructive ||
 			tool.Annotations.OpenWorldHint == nil || *tool.Annotations.OpenWorldHint != want.openWorld {
-			t.Fatalf("tool %q annotations = %+v, want readOnly=%v destructive=%v openWorld=%v",
-				name, tool.Annotations, want.readOnly, want.destructive, want.openWorld)
+			t.Fatalf("tool %q annotations = %+v, want readOnly=%v destructive=%v idempotent=%v openWorld=%v",
+				name, tool.Annotations, want.readOnly, want.destructive, want.idempotent, want.openWorld)
 		}
 		t.Logf("verified tool=%s required=%v readOnly=%v desc_len=%d", name, gotReq, want.readOnly, len(tool.Description))
+	}
+
+	// Guard against regressions: every advertised read-only tool must explicitly
+	// declare destructiveHint=false and openWorldHint=false so strict MCP hosts
+	// (such as Gemini Connected Apps) never fall back to open-world/destructive defaults.
+	for name, tool := range tools {
+		if tool.Annotations == nil {
+			t.Fatalf("tool %q missing annotations", name)
+		}
+		if tool.Annotations.ReadOnlyHint {
+			if tool.Annotations.DestructiveHint == nil || *tool.Annotations.DestructiveHint {
+				t.Fatalf("read-only tool %q must explicitly set destructiveHint=false, got %+v", name, tool.Annotations)
+			}
+			if tool.Annotations.OpenWorldHint == nil || *tool.Annotations.OpenWorldHint {
+				t.Fatalf("read-only tool %q must explicitly set openWorldHint=false, got %+v", name, tool.Annotations)
+			}
+		}
 	}
 
 	for _, disabled := range []string{"agent_start", "agent_status", "agent_result", "agent_cancel", "runs_list", "events_wait"} {

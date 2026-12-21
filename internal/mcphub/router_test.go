@@ -97,14 +97,25 @@ func TestMultiHostRouterRoutingIsolationAndFailClosedAmbiguity(t *testing.T) {
 	}
 	var names []string
 	var readTool *mcp.Tool
+	var hostListTool *mcp.Tool
 	for _, tool := range tools {
 		names = append(names, tool.Name)
-		if tool.Name == "read" {
+		switch tool.Name {
+		case "read":
 			readTool = tool
+		case "host_list":
+			hostListTool = tool
 		}
 	}
 	if !slices.Contains(names, "host_list") || !slices.Contains(names, "read") || !slices.Contains(names, "computer_observe") {
 		t.Fatalf("unexpected union tools: %v", names)
+	}
+	if hostListTool == nil || hostListTool.Annotations == nil ||
+		!hostListTool.Annotations.ReadOnlyHint ||
+		!hostListTool.Annotations.IdempotentHint ||
+		hostListTool.Annotations.DestructiveHint == nil || *hostListTool.Annotations.DestructiveHint ||
+		hostListTool.Annotations.OpenWorldHint == nil || *hostListTool.Annotations.OpenWorldHint {
+		t.Fatalf("host_list annotations = %+v, want explicit closed-world read-only annotations", hostListTool)
 	}
 	schemaBytes, _ := json.Marshal(readTool.InputSchema)
 	if !strings.Contains(string(schemaBytes), `"host"`) {

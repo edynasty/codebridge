@@ -94,6 +94,7 @@ func (d *Daemon) registerDotTools(s *mcp.Server, class CallerClass) {
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    true,
 			DestructiveHint: new(false),
+			IdempotentHint:  true,
 			OpenWorldHint:   new(false),
 		},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in dotMessageGetInput) (*mcp.CallToolResult, any, error) {
@@ -156,6 +157,7 @@ func (d *Daemon) registerDotTools(s *mcp.Server, class CallerClass) {
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    true,
 			DestructiveHint: new(false),
+			IdempotentHint:  true,
 			OpenWorldHint:   new(false),
 		},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in dotInboxInput) (*mcp.CallToolResult, any, error) {
@@ -187,6 +189,7 @@ func (d *Daemon) registerDotTools(s *mcp.Server, class CallerClass) {
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    true,
 			DestructiveHint: new(false),
+			IdempotentHint:  true,
 			OpenWorldHint:   new(false),
 		},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in dotWaitInput) (*mcp.CallToolResult, any, error) {
@@ -203,6 +206,7 @@ func (d *Daemon) registerDotTools(s *mcp.Server, class CallerClass) {
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    true,
 			DestructiveHint: new(false),
+			IdempotentHint:  true,
 			OpenWorldHint:   new(false),
 		},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in dotSubscriptionsInput) (*mcp.CallToolResult, any, error) {

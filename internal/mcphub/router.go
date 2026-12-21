@@ -415,6 +415,12 @@ func hostListToolDefinition() *mcp.Tool {
 			"type":       "object",
 			"properties": map[string]any{},
 		},
+		Annotations: &mcp.ToolAnnotations{
+			ReadOnlyHint:    true,
+			DestructiveHint: new(false),
+			IdempotentHint:  true,
+			OpenWorldHint:   new(false),
+		},
 	}
 }
 

@@ -241,6 +241,7 @@ func (d *Daemon) registerPing(s *mcp.Server, class CallerClass) {
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    true,
 			DestructiveHint: new(false),
+			IdempotentHint:  true,
 			OpenWorldHint:   new(false),
 		},
 	}
@@ -272,6 +273,7 @@ func (d *Daemon) registerHealth(s *mcp.Server, class CallerClass) {
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    true,
 			DestructiveHint: new(false),
+			IdempotentHint:  true,
 			OpenWorldHint:   new(false),
 		},
 	}
