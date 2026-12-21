@@ -500,6 +500,27 @@ func formatClientDisplayName(name, note string) string {
 	return name + " · " + note
 }
 
+// IsClientActive reports whether clientID is still an active OAuth client
+// (CIMD https:// URL client, or currently registered static / DCR client).
+// Returns false after DeleteClient revokes a static or DCR client.
+func (s *Server) IsClientActive(clientID string) bool {
+	if s == nil {
+		return false
+	}
+	clientID = strings.TrimSpace(clientID)
+	if clientID == "" {
+		return false
+	}
+	if strings.HasPrefix(clientID, "https://") {
+		return true
+	}
+	s.mu.Lock()
+	_, okStatic := s.staticClients[clientID]
+	_, okDCR := s.dcrClients[clientID]
+	s.mu.Unlock()
+	return okStatic || okDCR
+}
+
 // DeleteClient deletes a static or DCR OAuth client and revokes any pending
 // authorization codes and refresh tokens issued to it.
 func (s *Server) DeleteClient(clientID string) bool {

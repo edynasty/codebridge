@@ -975,18 +975,24 @@ func (d *Daemon) UpdateEmbeddedOAuthClient(clientID string, name *string, note *
 	return as.UpdateClient(clientID, name, note)
 }
 
-// DeleteEmbeddedOAuthClient revokes and removes a static or DCR OAuth 2.1 client.
+// DeleteEmbeddedOAuthClient revokes and removes a static or DCR OAuth 2.1 client
+// and immediately evicts any live/cached MCP sessions belonging to it.
 func (d *Daemon) DeleteEmbeddedOAuthClient(clientID string) (bool, error) {
 	if d.embeddedHub == nil {
 		return false, errors.New("embedded hub not initialized")
 	}
 	d.embeddedHub.mu.Lock()
 	as := d.embeddedHub.embeddedAS
+	hubSrv := d.embeddedHub.hubSrv
 	d.embeddedHub.mu.Unlock()
 	if as == nil {
 		return false, errors.New("embedded OAuth 2.1 server is not enabled")
 	}
-	return as.DeleteClient(clientID), nil
+	deleted := as.DeleteClient(clientID)
+	if deleted && hubSrv != nil {
+		hubSrv.EvictOAuthClient(clientID)
+	}
+	return deleted, nil
 }
 
 // RotateEmbeddedLocalToken revokes previous local_mcp tokens and mints a fresh

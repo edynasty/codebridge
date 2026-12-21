@@ -1756,6 +1756,95 @@ final class DesktopWorkspaceTests: XCTestCase {
     }
 
     @MainActor
+    func testUnifiedConnectedAppsSkipsRevokedOAuthGhostSession() throws {
+        let suiteName = "com.codebridge.tests.revokedghost.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let prefs = DesktopPreferences(defaults: defaults)
+
+        let vm = DesktopWorkspaceViewModel(
+            preferences: prefs,
+            loadOverview: { DaemonOverviewSnapshot(connected: true, tunnelState: "stopped", daemonBinaryInstalled: true) }
+        )
+        vm.overview = DaemonOverviewSnapshot(connected: true, tunnelState: "stopped", daemonBinaryInstalled: true)
+
+        let newGeminiOAuth = OAuthPublicClient(
+            clientID: "cb-client-new",
+            name: "Gemini Web",
+            kind: "static",
+            redirectURIs: ["https://oauth-redirect.googleusercontent.com/r/new"],
+            hasSecret: true,
+            authorized: true
+        )
+        let staleRevokedGeminiLive = ConnectedMCPClient(
+            sessionID: "sess_old",
+            sessionCount: 1,
+            clientName: "Gemini Web",
+            clientVersion: "1.0.0",
+            transport: "streamable_http",
+            scopeChannel: "remote_ai",
+            authKind: "oauth",
+            oauthClientID: "cb-client-revoked-old",
+            lastActiveAt: "2026-12-21T06:40:49Z",
+            requestCount: 40
+        )
+        let newGeminiLive = ConnectedMCPClient(
+            sessionID: "sess_new",
+            sessionCount: 1,
+            clientName: "Gemini Web",
+            transport: "streamable_http",
+            scopeChannel: "remote_ai",
+            authKind: "oauth",
+            oauthClientID: "cb-client-new",
+            lastActiveAt: "2026-12-21T07:27:52Z",
+            requestCount: 5
+        )
+
+        // Case 1: Revoked old live session + active new live session -> only 1 Gemini Web (new).
+        vm.embeddedHubStatus = EmbeddedHubStatusResult(
+            enabled: true,
+            running: true,
+            listenAddr: "127.0.0.1:8090",
+            connectedClients: [newGeminiLive, staleRevokedGeminiLive],
+            oauthEnabled: true,
+            oauthIssuer: "https://cb.edynasty.asia",
+            oauthClients: [newGeminiOAuth],
+            source: "override"
+        )
+        let unifiedBoth = vm.unifiedConnectedApps
+        XCTAssertEqual(unifiedBoth.count, 1)
+        XCTAssertEqual(unifiedBoth[0].oauthClient?.client_id, "cb-client-new")
+        XCTAssertEqual(unifiedBoth[0].state, .live)
+        XCTAssertEqual(unifiedBoth[0].liveClient?.request_count, 5)
+
+        // Case 2: Revoked old live session + brand-new registered Gemini (not live yet) ->
+        // revoked session must NOT fuzzy-match onto the new client or appear as a ghost row.
+        let registeredGemini = OAuthPublicClient(
+            clientID: "cb-client-new",
+            name: "Gemini Web",
+            kind: "static",
+            redirectURIs: ["https://oauth-redirect.googleusercontent.com/r/new"],
+            hasSecret: true,
+            authorized: false
+        )
+        vm.embeddedHubStatus = EmbeddedHubStatusResult(
+            enabled: true,
+            running: true,
+            listenAddr: "127.0.0.1:8090",
+            connectedClients: [staleRevokedGeminiLive],
+            oauthEnabled: true,
+            oauthIssuer: "https://cb.edynasty.asia",
+            oauthClients: [registeredGemini],
+            source: "override"
+        )
+        let unifiedRegistered = vm.unifiedConnectedApps
+        XCTAssertEqual(unifiedRegistered.count, 1)
+        XCTAssertEqual(unifiedRegistered[0].oauthClient?.client_id, "cb-client-new")
+        XCTAssertEqual(unifiedRegistered[0].state, .registered)
+        XCTAssertNil(unifiedRegistered[0].liveClient)
+    }
+
+    @MainActor
     func testCompletedSetupTipsHideAutomatically() throws {
         let suiteName = "com.codebridge.tests.tips.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))

@@ -945,10 +945,19 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         var liveIndexByRowID: [String: Int] = [:]
         var result: [UnifiedConnectedApp] = []
 
+        let embeddedASActive = !(embeddedHubStatus?.oauth_issuer?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "").isEmpty || !oauthClients.isEmpty
+
         for live in liveClients {
             var matchedOAuth: OAuthPublicClient?
-            if let cid = live.oauth_client_id, !cid.isEmpty, let oc = oauthByID[cid] {
-                matchedOAuth = oc
+            if let cid = live.oauth_client_id?.trimmingCharacters(in: .whitespacesAndNewlines), !cid.isEmpty {
+                if let oc = oauthByID[cid] {
+                    matchedOAuth = oc
+                } else if embeddedASActive && !cid.lowercased().hasPrefix("https://") {
+                    // Revoked static/DCR OAuth client with a stale cached session:
+                    // never show as a duplicate ghost app or fuzzy-match onto another client.
+                    continue
+                }
             } else if live.auth_kind == "oauth" {
                 let liveLower = live.client_name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                 matchedOAuth = oauthClients.first(where: { oc in

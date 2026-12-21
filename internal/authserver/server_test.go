@@ -319,8 +319,20 @@ func TestDynamicIssuerAndStaticConfidentialClients(t *testing.T) {
 	if len(clients) != 1 || clients[0].ClientID != clientRec.ClientID || clients[0].Kind != "static" || !clients[0].HasSecret || !clients[0].Authorized {
 		t.Fatalf("unexpected reloaded clients (want authorized=true): %+v", clients)
 	}
+	if !sReloaded.IsClientActive(clientRec.ClientID) {
+		t.Fatal("IsClientActive = false before DeleteClient, want true")
+	}
+	if !sReloaded.IsClientActive("https://chatgpt.com/connector_platform_oauth_redirect") {
+		t.Fatal("IsClientActive(CIMD https URL) = false, want true")
+	}
 	if !sReloaded.DeleteClient(clientRec.ClientID) {
 		t.Fatal("DeleteClient returned false")
+	}
+	if sReloaded.IsClientActive(clientRec.ClientID) {
+		t.Fatal("IsClientActive = true after DeleteClient, want false")
+	}
+	if _, err := sReloaded.VerifyAccessToken(tokResp.AccessToken, "https://alpha-bravo.trycloudflare.com"); err == nil {
+		t.Fatal("VerifyAccessToken must reject previously issued access token after DeleteClient")
 	}
 	refreshForm := url.Values{
 		"grant_type":    {"refresh_token"},

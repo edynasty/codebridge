@@ -70,13 +70,17 @@ func (s *Server) VerifyAccessToken(tokenString, expectedAudience string) (*Acces
 		return nil, errors.New("missing token subject")
 	}
 	clientID, _ := claims["client_id"].(string)
+	clientID = strings.TrimSpace(clientID)
+	if clientID != "" && !s.IsClientActive(clientID) {
+		return nil, errors.New("oauth client has been revoked")
+	}
 	var scopes []string
 	if rawScope, ok := claims["scope"].(string); ok {
 		scopes = strings.Fields(rawScope)
 	}
 	return &AccessTokenInfo{
 		Subject:    strings.TrimSpace(sub),
-		ClientID:   strings.TrimSpace(clientID),
+		ClientID:   clientID,
 		Issuer:     issuer,
 		Audience:   aud,
 		Scopes:     scopes,

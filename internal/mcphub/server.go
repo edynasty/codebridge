@@ -663,10 +663,93 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request, fixedHostID, 
 	http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 }
 
+// EvictOAuthClient immediately removes all tracked stateful, stateless, and
+// live MCP sessions authenticated by the given revoked OAuth client_id so it
+// never lingers in ActiveSessions() or ConnectedClients().
+func (s *Server) EvictOAuthClient(clientID string) int {
+	clientID = strings.TrimSpace(clientID)
+	if s == nil || clientID == "" {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	evicted := 0
+	for id, ts := range s.streamSessions {
+		if ts != nil && ts.srv != nil && ts.srv.id.Kind == "oauth" && strings.TrimSpace(ts.srv.id.ClientID) == clientID {
+			delete(s.streamSessions, id)
+			delete(s.liveServers, ts.srv)
+			evicted++
+		}
+	}
+	for key, ts := range s.statelessServers {
+		if key.AuthKind == "oauth" && strings.TrimSpace(key.OAuthClientID) == clientID {
+			delete(s.statelessServers, key)
+			if ts != nil && ts.srv != nil {
+				delete(s.liveServers, ts.srv)
+			}
+			evicted++
+		}
+	}
+	for srv := range s.liveServers {
+		if srv != nil && srv.id.Kind == "oauth" && strings.TrimSpace(srv.id.ClientID) == clientID {
+			delete(s.liveServers, srv)
+			evicted++
+		}
+	}
+	return evicted
+}
+
+// EvictToken immediately removes all tracked sessions authenticated by a
+// revoked Bearer tokenID.
+func (s *Server) EvictToken(tokenID string) int {
+	tokenID = strings.TrimSpace(tokenID)
+	if s == nil || tokenID == "" {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	evicted := 0
+	for id, ts := range s.streamSessions {
+		if ts != nil && ts.srv != nil && ts.srv.id.Kind == "bearer" && strings.TrimSpace(ts.srv.id.TokenID) == tokenID {
+			delete(s.streamSessions, id)
+			delete(s.liveServers, ts.srv)
+			evicted++
+		}
+	}
+	for key, ts := range s.statelessServers {
+		if key.AuthKind == "bearer" && strings.TrimSpace(key.TokenID) == tokenID {
+			delete(s.statelessServers, key)
+			if ts != nil && ts.srv != nil {
+				delete(s.liveServers, ts.srv)
+			}
+			evicted++
+		}
+	}
+	for srv := range s.liveServers {
+		if srv != nil && srv.id.Kind == "bearer" && strings.TrimSpace(srv.id.TokenID) == tokenID {
+			delete(s.liveServers, srv)
+			evicted++
+		}
+	}
+	return evicted
+}
+
+func (s *Server) isRevokedOAuthSession(kind, clientID string) bool {
+	if s.cfg.EmbeddedAS == nil || kind != "oauth" {
+		return false
+	}
+	clientID = strings.TrimSpace(clientID)
+	if clientID == "" {
+		return false
+	}
+	return !s.cfg.EmbeddedAS.IsClientActive(clientID)
+}
+
 func (s *Server) pruneExpiredLocked(now time.Time) {
 	cutoff := now.Add(-s.cfg.SessionTimeout)
 	for id, ts := range s.streamSessions {
-		if ts.lastActive.Before(cutoff) {
+		revoked := ts != nil && ts.srv != nil && s.isRevokedOAuthSession(ts.srv.id.Kind, ts.srv.id.ClientID)
+		if ts.lastActive.Before(cutoff) || revoked {
 			delete(s.streamSessions, id)
 			if ts.srv != nil {
 				delete(s.liveServers, ts.srv)
@@ -674,10 +757,18 @@ func (s *Server) pruneExpiredLocked(now time.Time) {
 		}
 	}
 	for key, ts := range s.statelessServers {
-		if ts.lastActive.Before(cutoff) {
+		revoked := s.isRevokedOAuthSession(key.AuthKind, key.OAuthClientID)
+		if ts.lastActive.Before(cutoff) || revoked {
 			delete(s.statelessServers, key)
 			if ts.srv != nil {
 				delete(s.liveServers, ts.srv)
+			}
+		}
+	}
+	if s.cfg.EmbeddedAS != nil {
+		for srv := range s.liveServers {
+			if srv != nil && s.isRevokedOAuthSession(srv.id.Kind, srv.id.ClientID) {
+				delete(s.liveServers, srv)
 			}
 		}
 	}

@@ -2,9 +2,12 @@ package mcphub
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -839,5 +842,206 @@ func TestServerStatelessModeCachesClientAndTracksConnectedClients(t *testing.T) 
 	clients := srv.ConnectedClients()
 	if len(clients) != 1 {
 		t.Fatalf("ConnectedClients() = %+v, want 1 entry", clients)
+	}
+}
+
+func mintEmbeddedOAuthAccessToken(t *testing.T, as *authserver.Server, clientID, clientSecret, redirectURI, resource string) string {
+	t.Helper()
+	verifier := "test-pkce-verifier-0123456789abcdef0123456789abcdef"
+	sum := sha256.Sum256([]byte(verifier))
+	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
+
+	authForm := url.Values{
+		"client_id":             {clientID},
+		"redirect_uri":          {redirectURI},
+		"response_type":         {"code"},
+		"scope":                 {"codebridge.mcp"},
+		"state":                 {"st-revoke"},
+		"code_challenge":        {challenge},
+		"code_challenge_method": {"S256"},
+		"resource":              {resource},
+		"username":              {"admin"},
+		"password":              {"pw-test"},
+		"decision":              {"approve"},
+	}
+	authReq := httptest.NewRequest(http.MethodPost, "/authorize", strings.NewReader(authForm.Encode()))
+	authReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	authRec := httptest.NewRecorder()
+	as.Authorize()(authRec, authReq)
+	if authRec.Code != http.StatusFound {
+		t.Fatalf("authorize status = %d, body = %s", authRec.Code, authRec.Body.String())
+	}
+	loc, err := url.Parse(authRec.Header().Get("Location"))
+	if err != nil {
+		t.Fatalf("parse redirect: %v", err)
+	}
+	code := loc.Query().Get("code")
+	if code == "" {
+		t.Fatalf("missing authorization code in redirect: %s", loc.String())
+	}
+
+	tokForm := url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {code},
+		"redirect_uri":  {redirectURI},
+		"client_id":     {clientID},
+		"client_secret": {clientSecret},
+		"code_verifier": {verifier},
+		"resource":      {resource},
+	}
+	tokReq := httptest.NewRequest(http.MethodPost, "/token", strings.NewReader(tokForm.Encode()))
+	tokReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	tokRec := httptest.NewRecorder()
+	as.Token()(tokRec, tokReq)
+	if tokRec.Code != http.StatusOK {
+		t.Fatalf("token status = %d, body = %s", tokRec.Code, tokRec.Body.String())
+	}
+	var out struct {
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.Unmarshal(tokRec.Body.Bytes(), &out); err != nil || out.AccessToken == "" {
+		t.Fatalf("decode token response: err=%v body=%s", err, tokRec.Body.String())
+	}
+	return out.AccessToken
+}
+
+func TestServerRevokedOAuthClientEvictedImmediately(t *testing.T) {
+	for _, stateless := range []bool{true, false} {
+		name := "stateful"
+		if stateless {
+			name = "stateless"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			hash, err := bcrypt.GenerateFromPassword([]byte("pw-test"), bcrypt.MinCost)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const issuer = "https://hub.example.com"
+			const redirectURI = "https://oauth-redirect.googleusercontent.com/r/test"
+			as, err := authserver.New(authserver.Config{
+				Issuer:    issuer,
+				Resource:  issuer,
+				Users:     map[string]string{"admin": string(hash)},
+				KeyPath:   filepath.Join(dir, "as-key.pem"),
+				StorePath: filepath.Join(dir, "as-store.json"),
+			})
+			if err != nil {
+				t.Fatalf("authserver.New: %v", err)
+			}
+			auth, err := NewAuthenticator(AuthConfig{
+				Mode:            AuthModeOAuth,
+				PublicURL:       issuer,
+				EmbeddedMode:    true,
+				EmbeddedAS:      as,
+				AccountMode:     AccountModeSingleUser,
+				AllowedSubjects: []string{"admin"},
+			})
+			if err != nil {
+				t.Fatalf("NewAuthenticator: %v", err)
+			}
+			prov := &fakeProvider{
+				tools: []*mcp.Tool{{
+					Name:        "echo_tool",
+					Description: "Echoes msg",
+					InputSchema: map[string]any{"type": "object"},
+				}},
+			}
+			srv, err := NewServer(ServerConfig{
+				Version:       "test",
+				HubID:         "hub-revoke",
+				PublicURL:     issuer,
+				Authenticator: auth,
+				EmbeddedAS:    as,
+				Provider:      prov,
+				Stateless:     stateless,
+			})
+			if err != nil {
+				t.Fatalf("NewServer: %v", err)
+			}
+			defer srv.Close()
+
+			ts := httptest.NewServer(srv.Handler())
+			defer ts.Close()
+
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+
+			// 1. Create and connect old Gemini Web client.
+			oldClient, oldSecret, err := as.CreateStaticClient("Gemini Web", []string{redirectURI})
+			if err != nil {
+				t.Fatalf("CreateStaticClient old: %v", err)
+			}
+			oldTok := mintEmbeddedOAuthAccessToken(t, as, oldClient.ClientID, oldSecret, redirectURI, issuer+"/mcp")
+			oldHTTP := &http.Client{Transport: bearerRoundTripper{base: ts.Client().Transport, token: oldTok}}
+			c1 := mcp.NewClient(&mcp.Implementation{Name: "Gemini", Version: "1.0.0"}, nil)
+			s1, err := c1.Connect(ctx, &mcp.StreamableClientTransport{
+				Endpoint:   ts.URL + "/mcp",
+				HTTPClient: oldHTTP,
+			}, nil)
+			if err != nil {
+				t.Fatalf("old client connect: %v", err)
+			}
+			defer s1.Close()
+			if res, err := s1.CallTool(ctx, &mcp.CallToolParams{Name: "echo_tool"}); err != nil || res.IsError {
+				t.Fatalf("old client CallTool: err=%v res=%+v", err, res)
+			}
+			if clients := srv.ConnectedClients(); len(clients) != 1 || clients[0].OAuthClientID != oldClient.ClientID {
+				t.Fatalf("ConnectedClients before revoke = %+v, want 1 old client", clients)
+			}
+
+			// 2. Revoke old Gemini Web client and evict sessions.
+			if !as.DeleteClient(oldClient.ClientID) {
+				t.Fatal("DeleteClient(old) returned false")
+			}
+			srv.EvictOAuthClient(oldClient.ClientID)
+			if got := srv.ActiveSessions(); got != 0 {
+				t.Fatalf("ActiveSessions after revoke = %d, want 0", got)
+			}
+			if clients := srv.ConnectedClients(); len(clients) != 0 {
+				t.Fatalf("ConnectedClients after revoke = %+v, want empty", clients)
+			}
+
+			// 3. Old unexpired access token must immediately fail with 401 and must NOT resurrect a ghost session.
+			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, ts.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":9,"method":"tools/list","params":{}}`))
+			req.Header.Set("Authorization", "Bearer "+oldTok)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "application/json, text/event-stream")
+			resp, err := ts.Client().Do(req)
+			if err != nil {
+				t.Fatalf("revoked token request: %v", err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("revoked client token status = %d, want 401", resp.StatusCode)
+			}
+			if clients := srv.ConnectedClients(); len(clients) != 0 {
+				t.Fatalf("revoked client resurrected ghost session: %+v", clients)
+			}
+
+			// 4. Add and connect new Gemini Web client -> ConnectedClients must show ONLY 1 Gemini Web.
+			newClient, newSecret, err := as.CreateStaticClient("Gemini Web", []string{redirectURI})
+			if err != nil {
+				t.Fatalf("CreateStaticClient new: %v", err)
+			}
+			newTok := mintEmbeddedOAuthAccessToken(t, as, newClient.ClientID, newSecret, redirectURI, issuer+"/mcp")
+			newHTTP := &http.Client{Transport: bearerRoundTripper{base: ts.Client().Transport, token: newTok}}
+			c2 := mcp.NewClient(&mcp.Implementation{Name: "Gemini", Version: "1.0.0"}, nil)
+			s2, err := c2.Connect(ctx, &mcp.StreamableClientTransport{
+				Endpoint:   ts.URL + "/mcp",
+				HTTPClient: newHTTP,
+			}, nil)
+			if err != nil {
+				t.Fatalf("new client connect: %v", err)
+			}
+			defer s2.Close()
+			if res, err := s2.CallTool(ctx, &mcp.CallToolParams{Name: "echo_tool"}); err != nil || res.IsError {
+				t.Fatalf("new client CallTool: err=%v res=%+v", err, res)
+			}
+			clients := srv.ConnectedClients()
+			if len(clients) != 1 || clients[0].OAuthClientID != newClient.ClientID {
+				t.Fatalf("ConnectedClients after re-add = %+v, want ONLY 1 new Gemini Web", clients)
+			}
+		})
 	}
 }
