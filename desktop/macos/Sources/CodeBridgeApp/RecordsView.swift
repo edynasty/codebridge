@@ -1847,25 +1847,40 @@ private struct AgentTranscriptPane: View {
                     Spacer()
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if turns.isEmpty && viewModel.callsLoading {
+                VStack(spacing: 10) {
+                    Spacer()
+                    ProgressView()
+                        .controlSize(.regular)
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 20) {
+                        // Use a deterministic non-lazy VStack so macOS NSScrollView always has
+                        // exact document height across expand/collapse, filter switches, and
+                        // scrollTo-bottom jumps (LazyVStack height estimation drifts wildly on
+                        // multi-step turns and leaves large blank voids at the bottom).
+                        VStack(alignment: .leading, spacing: 0) {
                             Color.clear
                                 .frame(height: 1)
                                 .id("transcript-top")
 
-                            if viewModel.callsHasMore && viewModel.chronologicalOrder {
-                                loadOlderButton
-                            }
+                            VStack(alignment: .leading, spacing: 20) {
+                                if viewModel.callsHasMore && viewModel.chronologicalOrder {
+                                    loadOlderButton
+                                }
 
-                            ForEach(turns) { turn in
-                                AgentTurnSection(turn: turn, viewModel: viewModel)
-                            }
+                                ForEach(turns) { turn in
+                                    AgentTurnSection(turn: turn, viewModel: viewModel)
+                                }
 
-                            if viewModel.callsHasMore && !viewModel.chronologicalOrder {
-                                loadOlderButton
+                                if viewModel.callsHasMore && !viewModel.chronologicalOrder {
+                                    loadOlderButton
+                                }
                             }
+                            .padding(.vertical, 18)
 
                             Color.clear
                                 .frame(height: 1)
@@ -1873,13 +1888,15 @@ private struct AgentTranscriptPane: View {
                         }
                         .frame(maxWidth: 920, alignment: .leading)
                         .padding(.horizontal, 24)
-                        .padding(.vertical, 18)
                         .frame(maxWidth: .infinity, alignment: .center)
                     }
                     .onAppear {
                         scrollToLatest(proxy: proxy, animated: false)
                     }
                     .onChange(of: viewModel.sidebarSelection) { _ in
+                        scrollToLatest(proxy: proxy, animated: false)
+                    }
+                    .onChange(of: viewModel.selectedAppFilterKey) { _ in
                         scrollToLatest(proxy: proxy, animated: false)
                     }
                     .onChange(of: viewModel.chronologicalOrder) { _ in

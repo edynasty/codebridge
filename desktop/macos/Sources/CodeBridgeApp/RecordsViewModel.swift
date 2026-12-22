@@ -1697,7 +1697,7 @@ final class RecordsViewModel: ObservableObject {
             guard let first = bucket.first, let last = bucket.last else { return nil }
             let orderedCalls = chronological ? bucket : Array(bucket.reversed())
             return AgentTurnGroup(
-                id: "turn-\(first.id)-\(last.id)",
+                id: "turn-\(first.id)",
                 startedAt: first.at,
                 endedAt: last.at,
                 callerClass: first.caller_class,
