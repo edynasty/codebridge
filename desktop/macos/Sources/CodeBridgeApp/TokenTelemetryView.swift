@@ -62,6 +62,7 @@ struct TelemetryTrendChartView: View {
     let showHeader: Bool
     let showLatestFooter: Bool
     let embedded: Bool
+    @State private var hoveredIndex: Int?
 
     init(
         series: [RuntimeToolCallTrendPoint],
@@ -79,7 +80,7 @@ struct TelemetryTrendChartView: View {
 
     private static let tokenColor = CBColor.info
     private static let latencyColor = CBColor.positive
-    private static let pillTint = Color.purple
+    private static let pillTint = CBColor.purple
 
     private var recentAverageTokens: Int {
         guard !series.isEmpty else { return 0 }
@@ -87,14 +88,45 @@ struct TelemetryTrendChartView: View {
         return (sum + series.count / 2) / series.count
     }
 
+    private var maxTokens: Int {
+        series.map(\.total_tokens).max() ?? 0
+    }
+
+    private var maxDurationMS: Int {
+        series.map(\.duration_ms).max() ?? 0
+    }
+
+    private var activePoint: RuntimeToolCallTrendPoint? {
+        if let idx = hoveredIndex, series.indices.contains(idx) {
+            return series[idx]
+        }
+        return series.last
+    }
+
+    private var accessibilityChartSummary: String {
+        guard let latest = series.last else {
+            return L10n.text("telemetry.chart.empty", fallback: "No recent MCP calls")
+        }
+        return L10n.format(
+            "telemetry.chart.a11y",
+            fallback: "Recent MCP load chart: %d calls, average %@ tokens, peak %@ tokens, peak latency %@. Latest tool %@ took %@.",
+            series.count,
+            TokenFormat.tokens(recentAverageTokens),
+            TokenFormat.tokens(maxTokens),
+            RecordsViewModel.formatDuration(maxDurationMS),
+            latest.tool_name,
+            RecordsViewModel.formatDuration(latest.duration_ms)
+        )
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: CBSpacing.md) {
             if showHeader {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: CBSpacing.sm) {
                     Text(L10n.text("telemetry.chart.title", fallback: "Recent MCP Load"))
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 11.5, weight: .medium))
                         .foregroundColor(.secondary)
-                    Spacer(minLength: 4)
+                    Spacer(minLength: CBSpacing.xs)
                     if !series.isEmpty {
                         Text(
                             L10n.format(
@@ -104,7 +136,7 @@ struct TelemetryTrendChartView: View {
                                 TokenFormat.tokens(recentAverageTokens)
                             )
                         )
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundColor(.secondary)
                         .monospacedDigit()
                     }
@@ -112,92 +144,134 @@ struct TelemetryTrendChartView: View {
             }
 
             if series.isEmpty {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: CBRadius.sm, style: .continuous)
                     .fill(Color.primary.opacity(0.03))
                     .frame(height: chartHeight)
                     .overlay(
                         Text(L10n.text("telemetry.chart.empty", fallback: "No recent MCP calls"))
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 11))
                             .foregroundColor(.secondary.opacity(0.8))
                     )
             } else {
-                Canvas { context, size in
-                    drawChart(in: &context, size: size)
-                }
-                .frame(height: chartHeight)
+                chartCanvasWithOptionalHover
+                    .frame(height: chartHeight)
             }
 
-            // Legend row
-            HStack(spacing: 12) {
+            // Legend row with honest per-axis max scale labels (two independent normalized scales)
+            HStack(spacing: CBSpacing.lg) {
                 HStack(spacing: 5) {
                     Capsule()
                         .fill(Self.tokenColor)
                         .frame(width: 10, height: 2.5)
-                    Text(L10n.text("telemetry.legend.tokens", fallback: "Tokens (est.)"))
-                        .font(.system(size: 10.5))
-                        .foregroundColor(.secondary)
+                    Text(
+                        series.isEmpty
+                            ? L10n.text("telemetry.legend.tokens", fallback: "Tokens (est.)")
+                            : "\(L10n.text("telemetry.legend.tokens", fallback: "Tokens (est.)")) · max \(TokenFormat.tokens(maxTokens))"
+                    )
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: CBSpacing.md)
                 HStack(spacing: 5) {
                     Capsule()
                         .fill(Self.latencyColor)
                         .frame(width: 10, height: 2.5)
-                    Text(L10n.text("telemetry.legend.latency", fallback: "Latency (ms)"))
-                        .font(.system(size: 10.5))
-                        .foregroundColor(.secondary)
+                    Text(
+                        series.isEmpty
+                            ? L10n.text("telemetry.legend.latency", fallback: "Latency (ms)")
+                            : "\(L10n.text("telemetry.legend.latency", fallback: "Latency (ms)")) · max \(RecordsViewModel.formatDuration(maxDurationMS))"
+                    )
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
                 }
             }
 
-            if showLatestFooter, let latest = series.last {
-                HStack(spacing: 6) {
+            if showLatestFooter, let point = activePoint {
+                HStack(spacing: CBSpacing.sm) {
                     Text(
                         L10n.format(
                             "telemetry.latest.summary",
                             fallback: "Out %@ · %@",
-                            TokenFormat.tokens(latest.result_tokens),
-                            RecordsViewModel.formatDuration(latest.duration_ms)
+                            TokenFormat.tokens(point.result_tokens),
+                            RecordsViewModel.formatDuration(point.duration_ms)
                         )
                     )
-                    .font(.system(size: 10.5))
-                    .foregroundColor(.secondary)
+                    .font(.system(size: 11))
+                    .foregroundColor(hoveredIndex != nil ? .primary : .secondary)
                     .monospacedDigit()
                     .lineLimit(1)
 
-                    Spacer(minLength: 4)
+                    Spacer(minLength: CBSpacing.xs)
 
-                    Text(latest.tool_name)
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    Text(point.tool_name)
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                         .foregroundStyle(Self.pillTint)
-                        .padding(.horizontal, 6)
+                        .padding(.horizontal, CBSpacing.sm)
                         .padding(.vertical, 2)
                         .background(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            RoundedRectangle(cornerRadius: CBRadius.xs, style: .continuous)
                                 .fill(Self.pillTint.opacity(0.14))
                         )
                         .lineLimit(1)
 
-                    Text(RecordsViewModel.statusLabel(latest.status))
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(latest.status == "ok" ? .secondary : RecordsViewModel.statusColor(latest.status))
+                    Text(RecordsViewModel.statusLabel(point.status))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(point.status == "ok" ? .secondary : RecordsViewModel.statusColor(point.status))
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
                         .background(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            RoundedRectangle(cornerRadius: CBRadius.xs, style: .continuous)
                                 .fill(Color.primary.opacity(0.06))
                         )
                 }
             }
         }
-        .padding(.horizontal, embedded ? 12 : 10)
+        .padding(.horizontal, embedded ? CBSpacing.lg : 10)
         .padding(.vertical, embedded ? 10 : 9)
         .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(CBColor.surfaceRecessed)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(embedded ? Color.clear : CBColor.hairline, lineWidth: 0.75)
         )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(accessibilityChartSummary)
+    }
+
+    @ViewBuilder
+    private var chartCanvasWithOptionalHover: some View {
+        let baseCanvas = Canvas { context, size in
+            drawChart(in: &context, size: size)
+        }
+        if #available(macOS 14.0, *) {
+            GeometryReader { geo in
+                baseCanvas
+                    .contentShape(Rectangle())
+                    .onContinuousHover { phase in
+                        switch phase {
+                        case .active(let location):
+                            guard series.count > 1, geo.size.width > 12 else {
+                                hoveredIndex = series.isEmpty ? nil : 0
+                                return
+                            }
+                            let insetX: CGFloat = 5
+                            let plotW = max(1, geo.size.width - insetX * 2)
+                            let fraction = min(1, max(0, (location.x - insetX) / plotW))
+                            hoveredIndex = Int((fraction * CGFloat(series.count - 1)).rounded())
+                        case .ended:
+                            hoveredIndex = nil
+                        }
+                    }
+            }
+        } else {
+            baseCanvas
+        }
     }
 
     private func drawChart(in context: inout GraphicsContext, size: CGSize) {
@@ -284,12 +358,22 @@ struct TelemetryTrendChartView: View {
             style: StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round)
         )
 
-        // End dots with soft halo
-        if let lastTok = tokenPoints.last {
-            drawEndDot(in: &context, at: lastTok, color: Self.tokenColor)
-        }
-        if let lastLat = latencyPoints.last {
-            drawEndDot(in: &context, at: lastLat, color: Self.latencyColor)
+        // Hovered crosshair + focus dots, otherwise latest-point end dots
+        if let idx = hoveredIndex, series.indices.contains(idx), tokenPoints.indices.contains(idx), latencyPoints.indices.contains(idx) {
+            let hx = tokenPoints[idx].x
+            var guide = Path()
+            guide.move(to: CGPoint(x: hx, y: topPad))
+            guide.addLine(to: CGPoint(x: hx, y: topPad + plotH))
+            context.stroke(guide, with: .color(Color.primary.opacity(0.28)), style: StrokeStyle(lineWidth: 1))
+            drawEndDot(in: &context, at: tokenPoints[idx], color: Self.tokenColor)
+            drawEndDot(in: &context, at: latencyPoints[idx], color: Self.latencyColor)
+        } else {
+            if let lastTok = tokenPoints.last {
+                drawEndDot(in: &context, at: lastTok, color: Self.tokenColor)
+            }
+            if let lastLat = latencyPoints.last {
+                drawEndDot(in: &context, at: lastLat, color: Self.latencyColor)
+            }
         }
     }
 
@@ -337,7 +421,7 @@ struct MenuBarTokenStatsView: View {
     @ObservedObject var model: MenuBarTokenStatsModel
     let onOpenMoreStats: () -> Void
 
-    private static let badgeTint = Color(red: 0.45, green: 0.34, blue: 0.88)
+    private static let badgeTint = CBColor.purple
 
     var body: some View {
         let stats = model.stats
@@ -434,12 +518,12 @@ struct MenuBarTokenStatsView: View {
                     if issueCount > 0 {
                         Text(L10n.format("telemetry.menu.errors", fallback: "Errors %d", issueCount))
                             .font(.system(size: 11.5, weight: .medium))
-                            .foregroundColor(Color(red: 0.90, green: 0.44, blue: 0.40))
+                            .foregroundColor(CBColor.danger)
                             .monospacedDigit()
                     } else if stats.total_count > 0 {
                         Text(L10n.text("telemetry.menu.healthy", fallback: "All OK"))
                             .font(.system(size: 11))
-                            .foregroundColor(Color(red: 0.24, green: 0.72, blue: 0.46))
+                            .foregroundColor(CBColor.positive)
                     }
                 }
             }
@@ -475,30 +559,27 @@ struct RecordsTelemetryDrawerView: View {
     let selectedToolFilter: String
     let onSelectTool: (String) -> Void
 
-    private static let resultBarColor = Color(red: 0.25, green: 0.56, blue: 0.99)
-    private static let argsBarColor = Color(red: 0.54, green: 0.42, blue: 0.94)
+    private static let resultBarColor = CBColor.info
+    private static let argsBarColor = CBColor.purple
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             // Header disclaimer line
-            HStack(spacing: 8) {
+            CBWrapLayout(spacing: CBSpacing.md, lineSpacing: CBSpacing.xs) {
                 HStack(spacing: 5) {
                     Image(systemName: "chart.xyaxis.line")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 11.5, weight: .semibold))
                         .foregroundColor(.accentColor)
                     Text(L10n.text("telemetry.panel.title", fallback: "MCP Payload Token Telemetry"))
                         .font(.system(size: 12, weight: .semibold))
                         .lineLimit(1)
                 }
-                .fixedSize(horizontal: true, vertical: false)
 
                 Text(L10n.text("telemetry.panel.disclaimer", fallback: "Estimated from untruncated MCP payloads (not OpenAI cloud billing)"))
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundColor(.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
-
-                Spacer(minLength: 6)
 
                 if stats.truncated_result_count > 0 {
                     Text(
@@ -508,114 +589,180 @@ struct RecordsTelemetryDrawerView: View {
                             stats.truncated_result_count
                         )
                     )
-                    .font(.system(size: 10))
+                    .font(.system(size: 10.5))
                     .foregroundColor(.secondary)
                     .lineLimit(1)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        RoundedRectangle(cornerRadius: CBRadius.xs, style: .continuous)
                             .fill(Color.secondary.opacity(0.10))
                     )
-                    .fixedSize(horizontal: true, vertical: false)
                 }
             }
 
-            // Full-width 4-column KPI strip so every card stays wide and legible
-            HStack(spacing: 8) {
-                compactKPI(
-                    title: L10n.text("telemetry.metric.total_tokens", fallback: "Cumulative Token"),
-                    value: TokenFormat.tokens(stats.total_tokens),
-                    sub: L10n.format(
-                        "telemetry.kpi.args_result_sub",
-                        fallback: "In %@ · Out %@",
-                        TokenFormat.tokens(stats.total_args_tokens),
-                        TokenFormat.tokens(stats.total_result_tokens)
-                    )
-                )
-                compactKPI(
-                    title: L10n.text("telemetry.kpi.avg_peak", fallback: "Avg / Peak"),
-                    value: TokenFormat.tokens(stats.avg_tokens_per_call),
-                    sub: L10n.format(
-                        "telemetry.kpi.peak_sub",
-                        fallback: "Peak %@",
-                        TokenFormat.tokens(stats.peak_call_tokens)
-                    )
-                )
-                compactKPI(
-                    title: L10n.text("telemetry.kpi.payload_bytes", fallback: "Payload Volume"),
-                    value: TokenFormat.bytes(stats.total_args_bytes + stats.total_result_bytes),
-                    sub: L10n.format(
-                        "telemetry.kpi.result_share",
-                        fallback: "Out %@",
-                        TokenFormat.sharePercent(stats.total_result_bytes, of: stats.total_args_bytes + stats.total_result_bytes)
-                    )
-                )
-                compactKPI(
-                    title: L10n.text("telemetry.kpi.health", fallback: "Latency / OK"),
-                    value: RecordsViewModel.formatDuration(stats.avg_duration_ms),
-                    sub: TokenFormat.successRate(stats)
-                )
-            }
-
-            HStack(alignment: .top, spacing: 14) {
-                // Left: Dual-curve trend chart
-                TelemetryTrendChartView(
-                    series: stats.recent_series,
-                    chartHeight: 98,
-                    showHeader: true,
-                    showLatestFooter: true,
-                    embedded: true
-                )
-                .frame(maxWidth: .infinity)
-
-                // Right: Top Tools Token Breakdown
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text(L10n.text("telemetry.breakdown.title", fallback: "Top Tools by Est. Tokens"))
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(.secondary)
-                            .lineLimit(1)
-                        Spacer()
-                        HStack(spacing: 8) {
-                            legendDot(color: Self.argsBarColor, label: L10n.text("telemetry.legend.args", fallback: "Args"))
-                            legendDot(color: Self.resultBarColor, label: L10n.text("telemetry.legend.result", fallback: "Result"))
-                        }
-                        .fixedSize(horizontal: true, vertical: false)
+            // Responsive KPI strip (4-col → 2×2 on narrow panes)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: CBSpacing.md) {
+                    drawerKPIs
+                }
+                VStack(spacing: CBSpacing.md) {
+                    HStack(spacing: CBSpacing.md) {
+                        compactKPI(
+                            title: L10n.text("telemetry.metric.total_tokens", fallback: "Cumulative Token"),
+                            value: TokenFormat.tokens(stats.total_tokens),
+                            sub: L10n.format(
+                                "telemetry.kpi.args_result_sub",
+                                fallback: "In %@ · Out %@",
+                                TokenFormat.tokens(stats.total_args_tokens),
+                                TokenFormat.tokens(stats.total_result_tokens)
+                            )
+                        )
+                        compactKPI(
+                            title: L10n.text("telemetry.kpi.avg_peak", fallback: "Avg / Peak"),
+                            value: TokenFormat.tokens(stats.avg_tokens_per_call),
+                            sub: L10n.format(
+                                "telemetry.kpi.peak_sub",
+                                fallback: "Peak %@",
+                                TokenFormat.tokens(stats.peak_call_tokens)
+                            )
+                        )
                     }
-
-                    if stats.tool_breakdown.isEmpty {
-                        Text(L10n.text("telemetry.breakdown.empty", fallback: "No tool data yet"))
-                            .font(.system(size: 11))
-                            .foregroundColor(.secondary)
-                            .padding(.vertical, 12)
-                    } else {
-                        let topItems = Array(stats.tool_breakdown.prefix(6))
-                        let maxToolTokens = max(1, topItems.map(\.total_tokens).max() ?? 1)
-                        VStack(spacing: 5) {
-                            ForEach(topItems) { item in
-                                toolBreakdownRow(
-                                    item: item,
-                                    maxToolTokens: maxToolTokens,
-                                    grandTotal: max(1, stats.total_tokens),
-                                    isActive: selectedToolFilter == item.tool_name
-                                )
-                            }
-                        }
+                    HStack(spacing: CBSpacing.md) {
+                        compactKPI(
+                            title: L10n.text("telemetry.kpi.payload_bytes", fallback: "Payload Volume"),
+                            value: TokenFormat.bytes(stats.total_args_bytes + stats.total_result_bytes),
+                            sub: L10n.format(
+                                "telemetry.kpi.result_share",
+                                fallback: "Out %@",
+                                TokenFormat.sharePercent(stats.total_result_bytes, of: stats.total_args_bytes + stats.total_result_bytes)
+                            )
+                        )
+                        compactKPI(
+                            title: L10n.text("telemetry.kpi.health", fallback: "Latency / OK"),
+                            value: RecordsViewModel.formatDuration(stats.avg_duration_ms),
+                            sub: TokenFormat.successRate(stats)
+                        )
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .frame(width: 288, alignment: .topLeading)
-                .background(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(CBColor.surfaceRecessed)
-                )
+            }
+
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: CBSpacing.lg + 2) {
+                    TelemetryTrendChartView(
+                        series: stats.recent_series,
+                        chartHeight: 98,
+                        showHeader: true,
+                        showLatestFooter: true,
+                        embedded: true
+                    )
+                    .frame(minWidth: 340, maxWidth: .infinity)
+
+                    topToolsBreakdownBox
+                        .frame(width: 288, alignment: .topLeading)
+                }
+
+                VStack(alignment: .leading, spacing: CBSpacing.lg) {
+                    TelemetryTrendChartView(
+                        series: stats.recent_series,
+                        chartHeight: 92,
+                        showHeader: true,
+                        showLatestFooter: true,
+                        embedded: true
+                    )
+                    topToolsBreakdownBox
+                }
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
+        .padding(.horizontal, CBSpacing.xxl)
+        .padding(.vertical, CBSpacing.lg)
         .background(CBColor.surface.opacity(0.65))
+    }
+
+    @ViewBuilder
+    private var drawerKPIs: some View {
+        compactKPI(
+            title: L10n.text("telemetry.metric.total_tokens", fallback: "Cumulative Token"),
+            value: TokenFormat.tokens(stats.total_tokens),
+            sub: L10n.format(
+                "telemetry.kpi.args_result_sub",
+                fallback: "In %@ · Out %@",
+                TokenFormat.tokens(stats.total_args_tokens),
+                TokenFormat.tokens(stats.total_result_tokens)
+            )
+        )
+        compactKPI(
+            title: L10n.text("telemetry.kpi.avg_peak", fallback: "Avg / Peak"),
+            value: TokenFormat.tokens(stats.avg_tokens_per_call),
+            sub: L10n.format(
+                "telemetry.kpi.peak_sub",
+                fallback: "Peak %@",
+                TokenFormat.tokens(stats.peak_call_tokens)
+            )
+        )
+        compactKPI(
+            title: L10n.text("telemetry.kpi.payload_bytes", fallback: "Payload Volume"),
+            value: TokenFormat.bytes(stats.total_args_bytes + stats.total_result_bytes),
+            sub: L10n.format(
+                "telemetry.kpi.result_share",
+                fallback: "Out %@",
+                TokenFormat.sharePercent(stats.total_result_bytes, of: stats.total_args_bytes + stats.total_result_bytes)
+            )
+        )
+        compactKPI(
+            title: L10n.text("telemetry.kpi.health", fallback: "Latency / OK"),
+            value: RecordsViewModel.formatDuration(stats.avg_duration_ms),
+            sub: TokenFormat.successRate(stats)
+        )
+    }
+
+    private var topToolsBreakdownBox: some View {
+        VStack(alignment: .leading, spacing: CBSpacing.sm) {
+            HStack {
+                Text(L10n.text("telemetry.breakdown.title", fallback: "Top Tools by Est. Tokens"))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                Spacer()
+                HStack(spacing: CBSpacing.md) {
+                    legendDot(color: Self.argsBarColor, label: L10n.text("telemetry.legend.args", fallback: "Args"))
+                    legendDot(color: Self.resultBarColor, label: L10n.text("telemetry.legend.result", fallback: "Result"))
+                }
+                .fixedSize(horizontal: true, vertical: false)
+            }
+
+            if stats.tool_breakdown.isEmpty {
+                Text(L10n.text("telemetry.breakdown.empty", fallback: "No tool data yet"))
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+                    .padding(.vertical, CBSpacing.lg)
+            } else {
+                let topItems = Array(stats.tool_breakdown.prefix(6))
+                let maxToolTokens = max(1, topItems.map(\.total_tokens).max() ?? 1)
+                VStack(spacing: 5) {
+                    ForEach(topItems) { item in
+                        TelemetryToolBreakdownRow(
+                            item: item,
+                            maxToolTokens: maxToolTokens,
+                            grandTotal: max(1, stats.total_tokens),
+                            isActive: selectedToolFilter == item.tool_name,
+                            argsColor: Self.argsBarColor,
+                            resultColor: Self.resultBarColor,
+                            onSelect: {
+                                onSelectTool(selectedToolFilter == item.tool_name ? "" : item.tool_name)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, CBSpacing.lg)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: CBRadius.md, style: .continuous)
+                .fill(CBColor.surfaceRecessed)
+        )
     }
 
     private func compactKPI(title: String, value: String, sub: String) -> some View {
@@ -653,36 +800,41 @@ struct RecordsTelemetryDrawerView: View {
         }
     }
 
-    private func toolBreakdownRow(
-        item: RuntimeToolTokenBreakdown,
-        maxToolTokens: Int,
-        grandTotal: Int,
-        isActive: Bool
-    ) -> some View {
+}
+
+private struct TelemetryToolBreakdownRow: View {
+    let item: RuntimeToolTokenBreakdown
+    let maxToolTokens: Int
+    let grandTotal: Int
+    let isActive: Bool
+    let argsColor: Color
+    let resultColor: Color
+    let onSelect: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
         let totalFrac = min(1.0, max(0.02, Double(item.total_tokens) / Double(maxToolTokens)))
         let argsRatio = item.total_tokens > 0 ? Double(item.args_tokens) / Double(item.total_tokens) : 0.0
 
-        return Button {
-            onSelectTool(isActive ? "" : item.tool_name)
-        } label: {
+        Button(action: onSelect) {
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
+                HStack(spacing: CBSpacing.sm) {
                     Text(item.tool_name)
-                        .font(.system(size: 10.5, weight: isActive ? .semibold : .medium, design: .monospaced))
+                        .font(.system(size: 11, weight: isActive ? .semibold : .medium, design: .monospaced))
                         .foregroundColor(isActive ? .accentColor : .primary)
                         .lineLimit(1)
                     Text("\(item.call_count)×")
-                        .font(.system(size: 9.5, design: .monospaced))
+                        .font(.system(size: 10, design: .monospaced))
                         .foregroundColor(.secondary)
-                    Spacer(minLength: 4)
+                    Spacer(minLength: CBSpacing.xs)
                     Text(TokenFormat.tokens(item.total_tokens))
-                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
                         .foregroundColor(.primary)
                         .monospacedDigit()
                     Text(TokenFormat.sharePercent(item.total_tokens, of: grandTotal))
-                        .font(.system(size: 9.5, design: .monospaced))
+                        .font(.system(size: 10, design: .monospaced))
                         .foregroundColor(.secondary)
-                        .frame(width: 30, alignment: .trailing)
+                        .frame(width: 32, alignment: .trailing)
                 }
 
                 GeometryReader { geo in
@@ -696,12 +848,12 @@ struct RecordsTelemetryDrawerView: View {
                         HStack(spacing: 0) {
                             if argsW > 0.5 {
                                 Rectangle()
-                                    .fill(Self.argsBarColor.opacity(0.85))
+                                    .fill(argsColor.opacity(0.85))
                                     .frame(width: argsW)
                             }
                             if resW > 0.5 {
                                 Rectangle()
-                                    .fill(Self.resultBarColor.opacity(0.88))
+                                    .fill(resultColor.opacity(0.88))
                                     .frame(width: resW)
                             }
                         }
@@ -710,14 +862,16 @@ struct RecordsTelemetryDrawerView: View {
                 }
                 .frame(height: 5)
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, CBSpacing.sm)
             .padding(.vertical, 3.5)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isActive ? Color.accentColor.opacity(0.12) : Color.clear)
+                RoundedRectangle(cornerRadius: CBRadius.sm, style: .continuous)
+                    .fill(isActive ? CBColor.selectedFill : (isHovered ? CBColor.hoverFill : Color.clear))
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .cbHover($isHovered)
+        .accessibilityLabel("\(item.tool_name), \(item.call_count) calls, \(TokenFormat.tokens(item.total_tokens)) tokens, \(TokenFormat.sharePercent(item.total_tokens, of: grandTotal))")
     }
 }

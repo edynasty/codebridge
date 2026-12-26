@@ -34,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller = MenuBarController(mode: mode, engine: engine)
         controller.attachApprovalMonitor(approvalMonitor)
         if mode.hasComputerHost {
+            DesktopPreferences.applyAppearance(DesktopPreferences.shared.appearanceMode)
             MainActor.assumeIsolated {
                 let workspaceVM = DesktopWorkspaceViewModel(engine: engine)
                 let mainWindow = DesktopMainWindowController(viewModel: workspaceVM)
@@ -191,6 +192,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         desktopWindowController?.present(section: section)
     }
 
+    @MainActor
+    @objc func openQuickCommandPalette(_ sender: Any?) {
+        desktopWindowController?.present(section: nil)
+        desktopWindowController?.openCommandPalette()
+    }
+
+    @MainActor
+    @objc func focusWorkspaceSearch(_ sender: Any?) {
+        desktopWindowController?.focusSearch()
+    }
+
+    @MainActor
+    @objc func refreshActiveWorkspace(_ sender: Any?) {
+        desktopWindowController?.refreshActiveSection()
+    }
+
+    @MainActor
+    @objc func toggleWorkspaceSidebar(_ sender: Any?) {
+        desktopWindowController?.toggleSidebar()
+    }
+
+    @MainActor
+    @objc func openDataDirectory(_ sender: Any?) {
+        desktopWindowController?.viewModel.revealInFinder(HostIPCPaths.applicationSupportDirectory)
+    }
+
+    @MainActor
+    @objc func openLogsDirectory(_ sender: Any?) {
+        desktopWindowController?.viewModel.revealInFinder(HostIPCPaths.applicationSupportDirectory + "/logs")
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         UnattendedPowerManager.shared.stop()
         networkReconnectMonitor.stop()
@@ -259,6 +291,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if mode.hasComputerHost {
+            DesktopPreferences.applyAppearance(DesktopPreferences.shared.appearanceMode)
             MainActor.assumeIsolated {
                 desktopWindowController?.present(section: nil)
             }

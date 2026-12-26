@@ -361,9 +361,23 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         editItem.submenu = edit
         mainMenu.addItem(editItem)
 
-        // 4. View Menu (Cmd+1 .. Cmd+6 section navigation)
+        // 4. View Menu (Quick Jump, Find, Refresh, Toggle Sidebar, Cmd+1 .. Cmd+6)
         let viewItem = NSMenuItem()
         let viewMenu = NSMenu(title: L10n.text("menu.view", fallback: "View"))
+        viewMenu.addItem(withTitle: L10n.text("menu.view.quick_jump", fallback: "Quick Jump…"),
+                         action: #selector(AppDelegate.openQuickCommandPalette(_:)), keyEquivalent: "k")
+        viewMenu.addItem(withTitle: L10n.text("menu.view.find", fallback: "Find…"),
+                         action: #selector(AppDelegate.focusWorkspaceSearch(_:)), keyEquivalent: "f")
+        viewMenu.addItem(withTitle: L10n.text("common.refresh", fallback: "Refresh"),
+                         action: #selector(AppDelegate.refreshActiveWorkspace(_:)), keyEquivalent: "r")
+        viewMenu.addItem(NSMenuItem.separator())
+        let toggleSidebar = viewMenu.addItem(
+            withTitle: L10n.text("menu.view.toggle_sidebar", fallback: "Toggle Sidebar"),
+            action: #selector(AppDelegate.toggleWorkspaceSidebar(_:)),
+            keyEquivalent: "s"
+        )
+        toggleSidebar.keyEquivalentModifierMask = [.command, .control]
+        viewMenu.addItem(NSMenuItem.separator())
         for section in DesktopSection.allCases {
             let item = viewMenu.addItem(
                 withTitle: section.title,
@@ -388,8 +402,19 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         windowItem.submenu = windowMenu
         mainMenu.addItem(windowItem)
 
+        // 6. Help Menu (macOS HIG Rule 1.1)
+        let helpItem = NSMenuItem()
+        let helpMenu = NSMenu(title: L10n.text("menu.help", fallback: "Help"))
+        helpMenu.addItem(withTitle: L10n.text("menu.help.open_data_dir", fallback: "Open Data Directory"),
+                         action: #selector(AppDelegate.openDataDirectory(_:)), keyEquivalent: "")
+        helpMenu.addItem(withTitle: L10n.text("menu.help.open_logs_dir", fallback: "Open Logs Folder"),
+                         action: #selector(AppDelegate.openLogsDirectory(_:)), keyEquivalent: "")
+        helpItem.submenu = helpMenu
+        mainMenu.addItem(helpItem)
+
         app.mainMenu = mainMenu
         app.windowsMenu = windowMenu
+        app.helpMenu = helpMenu
     }
 
     private static func menuContainsAction(_ menu: NSMenu, action: Selector) -> Bool {

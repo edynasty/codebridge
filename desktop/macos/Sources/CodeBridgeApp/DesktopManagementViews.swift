@@ -6,24 +6,29 @@ import SwiftUI
 
 struct DesktopProjectsPane: View {
     @ObservedObject var viewModel: DesktopWorkspaceViewModel
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         HSplitView {
             projectListColumn
-                .frame(minWidth: 256, idealWidth: 296, maxWidth: 360)
+                .frame(minWidth: 248, idealWidth: 288, maxWidth: 360)
             projectDetailColumn
-                .frame(minWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
+                .frame(minWidth: 440, maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .onChange(of: viewModel.searchFocusToken) { _ in
+            searchFocused = true
         }
     }
 
     private var projectListColumn: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: CBSpacing.md) {
                 Text(L10n.text("projects.window.title", fallback: "My Projects"))
                     .font(.system(size: 13, weight: .semibold))
                 if !viewModel.projects.isEmpty {
                     Text("\(viewModel.projects.count)")
-                        .font(.system(size: 10.5, weight: .semibold, design: .rounded).monospacedDigit())
+                        .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1.5)
@@ -35,94 +40,164 @@ struct DesktopProjectsPane: View {
                 } label: {
                     Label(L10n.text("projects.add", fallback: "Add Project…"), systemImage: "plus")
                         .labelStyle(.iconOnly)
+                        .frame(width: 16, height: 16)
                 }
-                .buttonStyle(.bordered)
+                .cbIconGlassButton()
                 .controlSize(.small)
                 .help(L10n.text("projects.add", fallback: "Add Project…"))
+                .accessibilityLabel(L10n.text("projects.add", fallback: "Add Project…"))
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
+            .padding(.horizontal, CBSpacing.lg + 2)
+            .padding(.vertical, 10)
+
+            if !viewModel.projects.isEmpty {
+                HStack(spacing: CBSpacing.sm) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    TextField(
+                        L10n.text("desktop.projects.search_placeholder", fallback: "Filter projects…"),
+                        text: $viewModel.projectsSearchQuery
+                    )
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                    .focused($searchFocused)
+                    .onExitCommand {
+                        if !viewModel.projectsSearchQuery.isEmpty {
+                            viewModel.projectsSearchQuery = ""
+                        } else {
+                            searchFocused = false
+                        }
+                    }
+                    if !viewModel.projectsSearchQuery.isEmpty {
+                        Button {
+                            viewModel.projectsSearchQuery = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(L10n.text("common.clear", fallback: "Clear"))
+                    }
+                }
+                .padding(.horizontal, CBSpacing.md + 2)
+                .padding(.vertical, 6)
+                .cbGlassSurface(in: Capsule(), interactive: true)
+                .padding(.horizontal, CBSpacing.lg)
+                .padding(.bottom, CBSpacing.md + 2)
+            }
 
             Divider().opacity(0.6)
 
             if viewModel.projects.isEmpty {
-                VStack(spacing: 12) {
+                VStack(spacing: CBSpacing.lg) {
                     Spacer()
                     CBIconBadge(systemName: "folder.badge.plus", tint: CBColor.info, size: 42, symbolSize: 19)
                     Text(L10n.text("projects.empty", fallback: "No projects registered. Add a folder to begin."))
                         .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
-                        .padding(.horizontal, 24)
+                        .padding(.horizontal, CBSpacing.xxxl)
                     Button(L10n.text("projects.add", fallback: "Add Project…")) {
                         viewModel.promptAndAddProject()
                     }
-                    .buttonStyle(.borderedProminent)
+                    .cbPrimaryButton()
                     .controlSize(.small)
                     Spacer()
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
+                let avail = viewModel.filteredAvailableProjects
+                let unavail = viewModel.filteredUnavailableProjects
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 4) {
-                        ForEach(viewModel.availableProjects, id: \.project_id) { project in
-                            ProjectSidebarRow(
-                                project: project,
-                                isAvailable: true,
-                                isSelected: viewModel.selectedProject?.project_id == project.project_id,
-                                onSelect: { viewModel.selectProject(project.project_id) },
-                                onRemove: { viewModel.confirmAndArchiveProject(project) }
-                            )
-                        }
-
-                        if !viewModel.unavailableProjects.isEmpty {
-                            if !viewModel.availableProjects.isEmpty {
-                                Divider()
-                                    .opacity(0.6)
-                                    .padding(.vertical, 6)
-                            }
-                            HStack(spacing: 6) {
-                                Image(systemName: "folder.badge.questionmark")
-                                    .font(.system(size: 10.5, weight: .medium))
-                                    .foregroundStyle(.secondary)
-                                Text(L10n.format(
-                                    "desktop.projects.unavailable_section",
-                                    fallback: "Path Unavailable (%d)",
-                                    viewModel.unavailableProjects.count
-                                ))
-                                .font(.system(size: 11, weight: .semibold))
+                    if avail.isEmpty && unavail.isEmpty {
+                        VStack(spacing: CBSpacing.md) {
+                            Text(L10n.text("desktop.projects.no_matches", fallback: "No projects match your filter."))
+                                .font(.system(size: 12))
                                 .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                Spacer(minLength: 4)
-                                Button(role: .destructive) {
-                                    viewModel.confirmAndCleanUnavailableProjects()
-                                } label: {
-                                    Text(L10n.text("desktop.projects.clean_unavailable", fallback: "Clean All"))
-                                        .font(.system(size: 10.5, weight: .medium))
-                                }
-                                .buttonStyle(.borderless)
-                                .disabled(viewModel.projectsLoading)
-                                .help(L10n.text("desktop.projects.clean_unavailable_help", fallback: "Remove all projects whose folders no longer exist"))
+                            Button(L10n.text("records.filter.reset", fallback: "Reset")) {
+                                viewModel.projectsSearchQuery = ""
                             }
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 4)
-
-                            ForEach(viewModel.unavailableProjects, id: \.project_id) { project in
+                            .cbSecondaryButton()
+                            .controlSize(.small)
+                        }
+                        .padding(.vertical, 28)
+                        .frame(maxWidth: .infinity)
+                    } else {
+                        LazyVStack(alignment: .leading, spacing: CBSpacing.xs) {
+                            ForEach(avail, id: \.project_id) { project in
                                 ProjectSidebarRow(
                                     project: project,
-                                    isAvailable: false,
+                                    isAvailable: true,
                                     isSelected: viewModel.selectedProject?.project_id == project.project_id,
                                     onSelect: { viewModel.selectProject(project.project_id) },
+                                    onRename: { viewModel.promptAndRenameProject(project) },
+                                    onReveal: {
+                                        if let p = project.roots.first?.path {
+                                            viewModel.revealInFinder(p)
+                                        }
+                                    },
                                     onRemove: { viewModel.confirmAndArchiveProject(project) }
                                 )
                             }
+
+                            if !unavail.isEmpty {
+                                if !avail.isEmpty {
+                                    Divider()
+                                        .opacity(0.6)
+                                        .padding(.vertical, CBSpacing.sm)
+                                }
+                                HStack(spacing: CBSpacing.sm) {
+                                    Image(systemName: "folder.badge.questionmark")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                    Text(L10n.format(
+                                        "desktop.projects.unavailable_section",
+                                        fallback: "Path Unavailable (%d)",
+                                        unavail.count
+                                    ))
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    Spacer(minLength: CBSpacing.xs)
+                                    Button(role: .destructive) {
+                                        viewModel.confirmAndCleanUnavailableProjects()
+                                    } label: {
+                                        Text(L10n.text("desktop.projects.clean_unavailable", fallback: "Clean All"))
+                                            .font(.system(size: 11, weight: .medium))
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .disabled(viewModel.projectsLoading)
+                                    .help(L10n.text("desktop.projects.clean_unavailable_help", fallback: "Remove all projects whose folders no longer exist"))
+                                }
+                                .padding(.horizontal, CBSpacing.sm)
+                                .padding(.vertical, CBSpacing.xs)
+
+                                ForEach(unavail, id: \.project_id) { project in
+                                    ProjectSidebarRow(
+                                        project: project,
+                                        isAvailable: false,
+                                        isSelected: viewModel.selectedProject?.project_id == project.project_id,
+                                        onSelect: { viewModel.selectProject(project.project_id) },
+                                        onRename: { viewModel.promptAndRenameProject(project) },
+                                        onReveal: {
+                                            if let p = project.roots.first?.path {
+                                                viewModel.revealInFinder(p)
+                                            }
+                                        },
+                                        onRemove: { viewModel.confirmAndArchiveProject(project) }
+                                    )
+                                }
+                            }
                         }
+                        .padding(CBSpacing.md + 2)
                     }
-                    .padding(10)
                 }
+                .cbScrollEdgeSoft()
             }
         }
-        .background(Color(nsColor: .underPageBackgroundColor).opacity(0.45))
+        .background(CBPaneUnderlay())
     }
 
     @ViewBuilder
@@ -137,41 +212,46 @@ struct DesktopProjectsPane: View {
 
                 if let project = viewModel.selectedProject {
                     let isAvailable = DesktopWorkspaceViewModel.isProjectAvailable(project)
-                    HStack(alignment: .center, spacing: 14) {
-                        CBIconBadge(
-                            systemName: isAvailable ? "folder.fill" : "folder.badge.questionmark",
-                            tint: isAvailable ? CBColor.info : CBColor.neutral,
-                            size: 38,
-                            symbolSize: 17
-                        )
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 8) {
-                                Text(project.name)
-                                    .font(.system(size: 20, weight: .semibold))
-                                    .foregroundStyle(isAvailable ? .primary : .secondary)
-                                if !isAvailable {
-                                    CBStatusBadge(
-                                        text: L10n.text("desktop.projects.path_unavailable", fallback: "Path Unavailable"),
-                                        tint: CBColor.neutral,
-                                        showDot: false,
-                                        compact: true
-                                    )
+                    CBAdaptiveSplitRow(minLeadingWidth: 240, spacing: CBSpacing.lg, verticalSpacing: CBSpacing.md, verticalAlignment: .center) {
+                        HStack(alignment: .center, spacing: CBSpacing.lg + 2) {
+                            CBIconBadge(
+                                systemName: isAvailable ? "folder.fill" : "folder.badge.questionmark",
+                                tint: isAvailable ? CBColor.info : CBColor.neutral,
+                                size: 38,
+                                symbolSize: 17
+                            )
+                            VStack(alignment: .leading, spacing: CBSpacing.xs) {
+                                HStack(spacing: CBSpacing.md) {
+                                    Text(project.name)
+                                        .font(.system(size: 20, weight: .semibold))
+                                        .foregroundStyle(isAvailable ? .primary : .secondary)
+                                    if !isAvailable {
+                                        CBStatusBadge(
+                                            text: L10n.text("desktop.projects.path_unavailable", fallback: "Path Unavailable"),
+                                            tint: CBColor.neutral,
+                                            showDot: false,
+                                            compact: true
+                                        )
+                                    }
                                 }
+                                CBCopyableChip(value: project.project_id)
                             }
-                            CBCopyableChip(value: project.project_id)
                         }
-                        Spacer(minLength: 8)
-                        Button(L10n.text("projects.rename", fallback: "Rename…")) {
-                            viewModel.promptAndRenameProject(project)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                        .frame(maxWidth: .infinity, alignment: .leading)
 
-                        Button(L10n.text("projects.archive", fallback: "Remove Registration…"), role: .destructive) {
-                            viewModel.confirmAndArchiveProject(project)
+                        HStack(spacing: CBSpacing.md) {
+                            Button(L10n.text("projects.rename", fallback: "Rename…")) {
+                                viewModel.promptAndRenameProject(project)
+                            }
+                            .cbSecondaryButton()
+                            .controlSize(.small)
+
+                            Button(L10n.text("projects.archive", fallback: "Remove Registration…"), role: .destructive) {
+                                viewModel.confirmAndArchiveProject(project)
+                            }
+                            .cbDestructiveButton()
+                            .controlSize(.small)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
                     }
 
                     if !isAvailable {
@@ -203,7 +283,7 @@ struct DesktopProjectsPane: View {
                                 )
                                 .font(.system(size: 11.5, weight: .medium))
                             }
-                            .buttonStyle(.bordered)
+                            .cbSecondaryButton()
                             .controlSize(.small)
                             .disabled(viewModel.projectsLoading)
                         }
@@ -253,7 +333,7 @@ struct DesktopProjectsPane: View {
                                         Label(L10n.text("desktop.projects.reveal", fallback: "Reveal"), systemImage: "arrow.up.forward.square")
                                             .font(.system(size: 11.5))
                                     }
-                                    .buttonStyle(.bordered)
+                                    .cbSecondaryButton()
                                     .controlSize(.small)
                                     .disabled(!root.available)
                                 }
@@ -273,7 +353,7 @@ struct DesktopProjectsPane: View {
                             Label(L10n.text("sessions.new", fallback: "New Session…"), systemImage: "plus")
                                 .font(.system(size: 11.5))
                         }
-                        .buttonStyle(.bordered)
+                        .cbSecondaryButton()
                         .controlSize(.small)
                     } content: {
                         if viewModel.projectSessions.isEmpty {
@@ -305,7 +385,7 @@ struct DesktopProjectsPane: View {
                                             Button(L10n.text("sessions.archive", fallback: "Archive Session…")) {
                                                 viewModel.archiveProjectSession(session)
                                             }
-                                            .buttonStyle(.bordered)
+                                            .cbSecondaryButton()
                                             .controlSize(.small)
                                         }
                                     }
@@ -332,17 +412,21 @@ struct DesktopProjectsPane: View {
 }
 
 private struct ProjectSidebarRow: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
     let project: ProjectRecord
     let isAvailable: Bool
     let isSelected: Bool
     let onSelect: () -> Void
+    let onRename: () -> Void
+    let onReveal: () -> Void
     let onRemove: () -> Void
     @State private var isHovered = false
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: CBSpacing.sm) {
             Button(action: onSelect) {
-                HStack(spacing: 10) {
+                HStack(spacing: CBSpacing.md + 2) {
                     CBIconBadge(
                         systemName: isAvailable ? "folder.fill" : "folder.badge.questionmark",
                         tint: isAvailable ? CBColor.info : CBColor.neutral,
@@ -352,7 +436,7 @@ private struct ProjectSidebarRow: View {
                     )
                     .opacity(isAvailable ? 1.0 : 0.72)
 
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: CBSpacing.xxs) {
                         Text(project.name)
                             .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
                             .foregroundStyle(isAvailable ? .primary : .secondary)
@@ -361,7 +445,7 @@ private struct ProjectSidebarRow: View {
                         if isAvailable {
                             if let root = project.roots.first?.path {
                                 Text(abbreviateHomePath(root))
-                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .font(.system(size: 11, design: .monospaced))
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
@@ -369,19 +453,19 @@ private struct ProjectSidebarRow: View {
                         } else {
                             if let root = project.roots.first?.path {
                                 Text(abbreviateHomePath(root))
-                                    .font(.system(size: 10, design: .monospaced))
+                                    .font(.system(size: 10.5, design: .monospaced))
                                     .foregroundStyle(.tertiary)
                                     .strikethrough(true, color: .secondary.opacity(0.45))
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                             }
                             Text(L10n.text("desktop.projects.unavailable_delete_hint", fallback: "Folder missing · Recommend removing"))
-                                .font(.system(size: 10, weight: .medium))
+                                .font(.system(size: 10.5, weight: .medium))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
                     }
-                    Spacer(minLength: 2)
+                    Spacer(minLength: CBSpacing.xxs)
                 }
                 .contentShape(Rectangle())
             }
@@ -392,32 +476,52 @@ private struct ProjectSidebarRow: View {
                     Image(systemName: "trash")
                         .font(.system(size: 11))
                         .foregroundStyle(!isAvailable ? CBColor.danger.opacity(isHovered ? 0.95 : 0.72) : .secondary)
-                        .frame(width: 22, height: 22)
+                        .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(L10n.text("projects.archive", fallback: "Remove Registration…"))
                 .help(L10n.text("projects.archive", fallback: "Remove Registration…"))
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
+        .padding(.horizontal, CBSpacing.md + 2)
+        .padding(.vertical, CBSpacing.sm + 1)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .fill(
                     isSelected
-                        ? CBColor.selectedFill
+                        ? Color.accentColor.opacity(colorScheme == .dark ? 0.22 : 0.14)
                         : (isHovered
                             ? CBColor.hoverFill
                             : (isAvailable ? Color.clear : Color.primary.opacity(0.025)))
                 )
         )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(
+                    isSelected ? Color.accentColor.opacity(contrast == .increased ? 0.78 : 0.36) : Color.clear,
+                    lineWidth: 0.75
+                )
+        )
         .opacity(isAvailable ? 1.0 : (isSelected || isHovered ? 0.95 : 0.78))
-        .onHover { hovering in
-            withAnimation(.easeOut(duration: 0.1)) {
-                isHovered = hovering
-            }
-        }
+        .cbHover($isHovered)
         .contextMenu {
+            Button(action: onRename) {
+                Label(L10n.text("projects.rename", fallback: "Rename…"), systemImage: "pencil")
+            }
+            if isAvailable {
+                Button(action: onReveal) {
+                    Label(L10n.text("desktop.projects.reveal", fallback: "Reveal"), systemImage: "arrow.up.forward.square")
+                }
+            }
+            Button {
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.setString(project.project_id, forType: .string)
+            } label: {
+                Label(L10n.text("desktop.projects.copy_id", fallback: "Copy Project ID"), systemImage: "doc.on.doc")
+            }
+            Divider()
             Button(role: .destructive, action: onRemove) {
                 Label(L10n.text("projects.archive", fallback: "Remove Registration…"), systemImage: "trash")
             }
@@ -432,7 +536,7 @@ struct DesktopPermissionsPane: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: CBSpacing.xxl) {
                 CBPaneHeader(
                     title: L10n.text("desktop.nav.permissions", fallback: "Permissions"),
                     subtitle: L10n.text(
@@ -447,25 +551,17 @@ struct DesktopPermissionsPane: View {
                     }
                 }
 
-                // 0. Quick Shared Remote AI Authorization (`remote:all`)
-                sharedAllRemoteQuickCard
+                // 1. Unified Scope Selector & Shared Remote AI Posture Card
+                unifiedScopeAndRemoteCard
 
-                // 1. Target Endpoint / Principal Selector
-                if !viewModel.principals.isEmpty {
-                    endpointSelectorCard
-                }
-
-                // 2. macOS Privacy (TCC) 3-Column Strip
+                // 2. macOS Privacy (TCC) Responsive Strip
                 tccPrivacyStrip
 
-                // 3. Files & Shell 2-Column Capability Grid
-                HStack(alignment: .top, spacing: 16) {
+                // 3. Files & Shell Responsive 2-Column Capability Grid
+                CBAdaptiveColumns(minColumnWidth: 340, spacing: CBSpacing.xl, maxColumns: 2) {
                     filesCapabilityCard
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     shellCapabilityCard
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .fixedSize(horizontal: false, vertical: true)
 
                 // 4. Desktop Access & Active Control Sessions
                 desktopCapabilityCard
@@ -473,73 +569,114 @@ struct DesktopPermissionsPane: View {
                 // 5. Browser Grants & Pending Approvals Bar
                 approvalsAndBrowserCard
             }
-            .modifier(CBAdaptiveCanvasModifier(maxWidth: 1360, horizontalPadding: 28, verticalPadding: 22))
+            .modifier(CBAdaptiveCanvasModifier(maxWidth: 1360, horizontalPadding: CBSpacing.page, verticalPadding: CBSpacing.xxl + 2))
         }
+        .cbScrollEdgeSoft()
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
-    private var sharedAllRemoteQuickCard: some View {
+    private var unifiedScopeAndRemoteCard: some View {
         let hasFiles = viewModel.sharedRemoteFilesGrant != nil
         let hasShell = viewModel.sharedRemoteShellGrant != nil
         let hasDesktop = viewModel.sharedRemoteComputerGrant != nil
         let allReady = hasFiles && hasShell && hasDesktop
+        let isSharedSelected = viewModel.selectedPrincipal?.principal_id == DesktopWorkspaceViewModel.sharedAllRemotePrincipalID
+
         return CBCard(
-            title: L10n.text("desktop.perm.remote_all.title", fallback: "Unified Remote AI Authorization (ChatGPT / Gemini / Muse / HTTP MCP)"),
+            title: L10n.text("desktop.perm.principal_section", fallback: "Authorized Endpoint"),
             subtitle: L10n.text(
-                "desktop.perm.remote_all.subtitle",
-                fallback: "Authorize once on the shared remote:all principal so Gemini, Muse, ChatGPT, and Hub endpoints all work without hitting native_files_grant_required."
+                "desktop.perm.principal_footer",
+                fallback: "Files, Shell, and Desktop authorizations are isolated per endpoint (Tunnel, Universal Hub, Embedded HTTP, or Local MCP)."
             ),
-            icon: "checkmark.shield.fill",
-            iconTint: allReady ? CBColor.positive : CBColor.info,
-            padding: 15
+            icon: allReady ? "checkmark.shield.fill" : "person.badge.key",
+            iconTint: allReady ? CBColor.positive : CBColor.purple,
+            padding: CBSpacing.xl
         ) {
             CBStatusBadge(
-                text: allReady
-                    ? L10n.text("desktop.perm.remote_all.ready", fallback: "All Remote Ready")
-                    : L10n.text("desktop.perm.remote_all.partial", fallback: "Quick Setup"),
-                tint: allReady ? CBColor.positive : CBColor.info,
+                text: isSharedSelected
+                    ? L10n.text("desktop.perm.scope_shared_badge", fallback: "Shared Remote Policy")
+                    : (allReady
+                        ? L10n.text("desktop.perm.remote_all.ready", fallback: "All Remote Ready")
+                        : L10n.text("desktop.perm.scope_override_badge", fallback: "Endpoint Override")),
+                tint: allReady ? CBColor.positive : (isSharedSelected ? CBColor.info : CBColor.purple),
                 compact: true
             )
         } content: {
-            HStack(spacing: 10) {
-                sharedCapabilityPill(
-                    icon: "folder",
-                    label: L10n.text("files.title", fallback: "Files Access"),
-                    active: hasFiles
-                )
-                sharedCapabilityPill(
-                    icon: "terminal",
-                    label: L10n.text("shell.title", fallback: "Shell Access"),
-                    active: hasShell
-                )
-                sharedCapabilityPill(
-                    icon: "display",
-                    label: L10n.text("desktop.window.title", fallback: "Desktop Access"),
-                    active: hasDesktop
-                )
+            VStack(alignment: .leading, spacing: CBSpacing.lg) {
+                if !viewModel.principals.isEmpty {
+                    CBAdaptiveSplitRow(minLeadingWidth: 220, spacing: CBSpacing.lg, verticalSpacing: CBSpacing.md, verticalAlignment: .center) {
+                        CBGlassPicker(
+                            selection: Binding(
+                                get: { viewModel.selectedPrincipal?.principal_id ?? "" },
+                                set: { viewModel.selectPrincipal($0) }
+                            ),
+                            options: viewModel.principals.map { principal in
+                                CBGlassPickerOption(
+                                    id: principal.principal_id,
+                                    title: principalPickerLabel(principal)
+                                )
+                            },
+                            icon: "person.badge.key",
+                            placeholder: L10n.text("desktop.perm.principal", fallback: "Endpoint"),
+                            fillWidth: true
+                        )
+                        .frame(maxWidth: 380, alignment: .leading)
 
-                Spacer(minLength: 8)
-
-                if viewModel.selectedPrincipal?.principal_id != DesktopWorkspaceViewModel.sharedAllRemotePrincipalID {
-                    Button(L10n.text("desktop.perm.remote_all.manage", fallback: "Manage Shared")) {
-                        viewModel.selectSharedAllRemotePrincipal()
+                        if let selected = viewModel.selectedPrincipal {
+                            CBCopyableChip(
+                                L10n.text("desktop.perm.principal_id", fallback: "ID"),
+                                value: selected.principal_id
+                            )
+                        }
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
                 }
 
-                if !allReady {
-                    Button {
-                        viewModel.confirmAndGrantAllRemoteFullAccess()
-                    } label: {
-                        Label(
-                            L10n.text("desktop.perm.remote_all.grant_all", fallback: "Authorize All Remote (Files + Shell + Desktop)"),
-                            systemImage: "bolt.shield.fill"
+                Divider().opacity(0.55)
+
+                CBAdaptiveSplitRow(minLeadingWidth: 240, spacing: CBSpacing.lg, verticalSpacing: CBSpacing.md, verticalAlignment: .center) {
+                    CBWrapLayout(spacing: CBSpacing.md, lineSpacing: CBSpacing.sm) {
+                        sharedCapabilityPill(
+                            icon: "folder",
+                            label: L10n.text("files.title", fallback: "Files Access"),
+                            active: hasFiles
+                        )
+                        sharedCapabilityPill(
+                            icon: "terminal",
+                            label: L10n.text("shell.title", fallback: "Shell Access"),
+                            active: hasShell
+                        )
+                        sharedCapabilityPill(
+                            icon: "display",
+                            label: L10n.text("desktop.window.title", fallback: "Desktop Access"),
+                            active: hasDesktop
                         )
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .disabled(viewModel.permissionsLoading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    CBGlassContainer(spacing: CBSpacing.md) {
+                        HStack(spacing: CBSpacing.md) {
+                            if !isSharedSelected {
+                                Button(L10n.text("desktop.perm.remote_all.manage", fallback: "Manage Shared")) {
+                                    viewModel.selectSharedAllRemotePrincipal()
+                                }
+                                .cbSecondaryButton()
+                                .controlSize(.small)
+                            }
+                            if !allReady {
+                                Button {
+                                    viewModel.confirmAndGrantAllRemoteFullAccess()
+                                } label: {
+                                    Label(
+                                        L10n.text("desktop.perm.remote_all.grant_all", fallback: "Authorize All Remote (Files + Shell + Desktop)"),
+                                        systemImage: "bolt.shield.fill"
+                                    )
+                                }
+                                .cbPrimaryButton()
+                                .controlSize(.small)
+                                .disabled(viewModel.permissionsLoading)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -548,101 +685,64 @@ struct DesktopPermissionsPane: View {
     private func sharedCapabilityPill(icon: String, label: String, active: Bool) -> some View {
         HStack(spacing: 5) {
             Image(systemName: active ? "checkmark.circle.fill" : icon)
-                .font(.system(size: 11))
+                .font(.system(size: 11.5))
                 .foregroundStyle(active ? CBColor.positive : .secondary)
             Text(label)
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(active ? .primary : .secondary)
         }
-        .padding(.horizontal, 9)
+        .padding(.horizontal, 10)
         .padding(.vertical, 4.5)
         .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(active ? CBColor.positive.opacity(0.11) : CBColor.surfaceRecessed)
+            Capsule()
+                .fill(active ? CBColor.positive.opacity(0.14) : CBColor.surfaceRecessed)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(active ? CBColor.positive.opacity(0.28) : Color.clear, lineWidth: 0.7)
+            Capsule()
+                .strokeBorder(active ? CBColor.positive.opacity(0.32) : CBColor.hairline, lineWidth: 0.7)
         )
-    }
-
-    private var endpointSelectorCard: some View {
-        CBCard(
-            title: L10n.text("desktop.perm.principal_section", fallback: "Authorized Endpoint"),
-            subtitle: L10n.text(
-                "desktop.perm.principal_footer",
-                fallback: "Files, Shell, and Desktop authorizations are isolated per endpoint (Tunnel, Universal Hub, Embedded HTTP, or Local MCP)."
-            ),
-            icon: "person.badge.key",
-            iconTint: CBColor.purple,
-            padding: 15
-        ) {
-            HStack(spacing: 12) {
-                Picker(
-                    L10n.text("desktop.perm.principal", fallback: "Endpoint"),
-                    selection: Binding(
-                        get: { viewModel.selectedPrincipal?.principal_id ?? "" },
-                        set: { viewModel.selectPrincipal($0) }
-                    )
-                ) {
-                    ForEach(viewModel.principals) { principal in
-                        Text(principalPickerLabel(principal))
-                            .tag(principal.principal_id)
-                    }
-                }
-                .labelsHidden()
-                .frame(maxWidth: 340)
-
-                Spacer(minLength: 8)
-
-                if let selected = viewModel.selectedPrincipal {
-                    CBCopyableChip(
-                        L10n.text("desktop.perm.principal_id", fallback: "ID"),
-                        value: selected.principal_id
-                    )
-                }
-            }
-        }
     }
 
     private var tccPrivacyStrip: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: CBSpacing.md + 2) {
+            CBAdaptiveSplitRow(minLeadingWidth: 200, spacing: CBSpacing.md, verticalSpacing: CBSpacing.xs, verticalAlignment: .center) {
                 Text(L10n.text("desktop.permissions.tcc_section", fallback: "macOS Privacy & Security (TCC)"))
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(.secondary)
-                Spacer()
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Text(L10n.text("desktop.permissions.tcc_hint", fallback: "Belongs to CodeBridge.app only — never codebridged"))
-                    .font(.system(size: 11))
+                    .font(.system(size: 11.5))
                     .foregroundStyle(.tertiary)
             }
 
-            HStack(spacing: 12) {
-                tccTile(
-                    icon: "rectangle.dashed.badge.record",
-                    title: L10n.text("desktop.tcc.screen", fallback: "Screen Recording"),
-                    granted: viewModel.privacy.screenRecording,
-                    anchor: "Privacy_ScreenCapture"
-                )
-                tccTile(
-                    icon: "figure.stand",
-                    title: L10n.text("desktop.tcc.accessibility", fallback: "Accessibility"),
-                    granted: viewModel.privacy.accessibility,
-                    anchor: "Privacy_Accessibility"
-                )
-                tccTile(
-                    icon: "keyboard",
-                    title: L10n.text("desktop.tcc.input", fallback: "Input Monitoring"),
-                    granted: viewModel.privacy.inputMonitoring,
-                    anchor: "Privacy_ListenEvent"
-                )
+            CBGlassContainer(spacing: CBSpacing.lg) {
+                CBAdaptiveColumns(minColumnWidth: 200, spacing: CBSpacing.lg, maxColumns: 3) {
+                    tccTile(
+                        icon: "rectangle.dashed.badge.record",
+                        title: L10n.text("desktop.tcc.screen", fallback: "Screen Recording"),
+                        granted: viewModel.privacy.screenRecording,
+                        anchor: "Privacy_ScreenCapture"
+                    )
+                    tccTile(
+                        icon: "figure.stand",
+                        title: L10n.text("desktop.tcc.accessibility", fallback: "Accessibility"),
+                        granted: viewModel.privacy.accessibility,
+                        anchor: "Privacy_Accessibility"
+                    )
+                    tccTile(
+                        icon: "keyboard",
+                        title: L10n.text("desktop.tcc.input", fallback: "Input Monitoring"),
+                        granted: viewModel.privacy.inputMonitoring,
+                        anchor: "Privacy_ListenEvent"
+                    )
+                }
             }
         }
     }
 
     private func tccTile(icon: String, title: String, granted: Bool, anchor: String) -> some View {
         let tint = granted ? CBColor.positive : CBColor.warning
-        return CBInteractiveTile(accentTint: tint) {
+        return CBInteractiveTile(accentTint: tint, isActive: granted) {
             viewModel.openSystemPrivacyPane(anchor)
         } content: {
             VStack(alignment: .leading, spacing: 10) {
@@ -753,7 +853,7 @@ struct DesktopPermissionsPane: View {
                     }
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(CBColor.surfaceRecessed))
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(CBColor.surfaceRecessed))
                 }
 
                 Spacer(minLength: 0)
@@ -764,13 +864,13 @@ struct DesktopPermissionsPane: View {
                         Button(L10n.text("files.revoke", fallback: "Revoke Files Access"), role: .destructive) {
                             viewModel.confirmAndRevokeFilesAccess()
                         }
-                        .buttonStyle(.bordered)
+                        .cbDestructiveButton()
                         .disabled(viewModel.permissionsLoading)
                     } else {
                         Button(L10n.text("desktop.perm.grant_files", fallback: "Grant Folder Access…")) {
                             viewModel.promptAndGrantFilesAccess()
                         }
-                        .buttonStyle(.borderedProminent)
+                        .cbPrimaryButton()
                         .disabled(viewModel.permissionsLoading)
                     }
                 }
@@ -812,7 +912,7 @@ struct DesktopPermissionsPane: View {
                         CBCopyableChip(value: live.grant_id)
                     }
                     .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(CBColor.surfaceRecessed))
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(CBColor.surfaceRecessed))
                 }
 
                 Spacer(minLength: 0)
@@ -823,13 +923,13 @@ struct DesktopPermissionsPane: View {
                         Button(L10n.text("shell.revoke.active", fallback: "Revoke and Stop Active Commands"), role: .destructive) {
                             viewModel.confirmAndRevokeShellAccess()
                         }
-                        .buttonStyle(.bordered)
+                        .cbDestructiveButton()
                         .disabled(viewModel.permissionsLoading)
                     } else {
                         Button(L10n.text("shell.enable", fallback: "Allow Full User Shell")) {
                             viewModel.confirmAndGrantShellAccess()
                         }
-                        .buttonStyle(.borderedProminent)
+                        .cbPrimaryButton()
                         .disabled(viewModel.permissionsLoading)
                     }
                 }
@@ -885,7 +985,7 @@ struct DesktopPermissionsPane: View {
                         }
                     }
                     .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(CBColor.surfaceRecessed))
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(CBColor.surfaceRecessed))
                 }
 
                 if !viewModel.computerSessionSnapshots.isEmpty {
@@ -911,43 +1011,45 @@ struct DesktopPermissionsPane: View {
                                     Button(L10n.text("desktop.resume", fallback: "Resume Agent After Fresh View")) {
                                         viewModel.resumeComputerSession(entry.id)
                                     }
-                                    .buttonStyle(.bordered)
+                                    .cbSecondaryButton()
                                     .controlSize(.small)
                                 }
                             }
                             .padding(.horizontal, 11)
                             .padding(.vertical, 8)
-                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(CBColor.surfaceRecessed))
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(CBColor.surfaceRecessed))
                         }
                     }
                 }
 
-                HStack(spacing: 8) {
-                    if !viewModel.computerSessionSnapshots.isEmpty {
-                        Button(L10n.text("desktop.stop", fallback: "Stop Agent Control"), role: .destructive) {
-                            viewModel.emergencyStopComputer()
+                CBGlassContainer(spacing: 8) {
+                    HStack(spacing: 8) {
+                        if !viewModel.computerSessionSnapshots.isEmpty {
+                            Button(L10n.text("desktop.stop", fallback: "Stop Agent Control"), role: .destructive) {
+                                viewModel.emergencyStopComputer()
+                            }
+                            .cbDestructiveButton()
                         }
-                        .buttonStyle(.bordered)
-                    }
-                    Spacer()
-                    if viewModel.liveComputerGrant != nil {
-                        Button(L10n.text("desktop.revoke", fallback: "Revoke Desktop Access"), role: .destructive) {
-                            viewModel.revokeComputerAccess()
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(viewModel.permissionsLoading)
-                    } else {
-                        Button(L10n.text("desktop.allow.observe", fallback: "Allow Screen Viewing")) {
-                            viewModel.confirmAndGrantComputerAccess(input: false)
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(viewModel.permissionsLoading)
+                        Spacer()
+                        if viewModel.liveComputerGrant != nil {
+                            Button(L10n.text("desktop.revoke", fallback: "Revoke Desktop Access"), role: .destructive) {
+                                viewModel.revokeComputerAccess()
+                            }
+                            .cbDestructiveButton()
+                            .disabled(viewModel.permissionsLoading)
+                        } else {
+                            Button(L10n.text("desktop.allow.observe", fallback: "Allow Screen Viewing")) {
+                                viewModel.confirmAndGrantComputerAccess(input: false)
+                            }
+                            .cbSecondaryButton()
+                            .disabled(viewModel.permissionsLoading)
 
-                        Button(L10n.text("desktop.allow.control", fallback: "Allow Viewing & Control")) {
-                            viewModel.confirmAndGrantComputerAccess(input: true)
+                            Button(L10n.text("desktop.allow.control", fallback: "Allow Viewing & Control")) {
+                                viewModel.confirmAndGrantComputerAccess(input: true)
+                            }
+                            .cbPrimaryButton()
+                            .disabled(viewModel.permissionsLoading)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(viewModel.permissionsLoading)
                     }
                 }
             }
@@ -974,14 +1076,14 @@ struct DesktopPermissionsPane: View {
                 } label: {
                     Label(L10n.text("records.action.browse_grants", fallback: "Manage Browser Grants…"), systemImage: "safari")
                 }
-                .buttonStyle(.bordered)
+                .cbSecondaryButton()
 
                 Button {
                     viewModel.onOpenCompletionInbox?()
                 } label: {
                     Label(L10n.text("desktop.perm.completed_inbox", fallback: "Completed Tasks Inbox…"), systemImage: "tray.full")
                 }
-                .buttonStyle(.bordered)
+                .cbSecondaryButton()
 
                 Spacer()
             }
@@ -1038,6 +1140,8 @@ struct DesktopPermissionsPane: View {
 struct DesktopConnectionsPane: View {
     @ObservedObject var viewModel: DesktopWorkspaceViewModel
     @State private var showAddAccountForm = false
+    @State private var showAdvancedServerOptions = false
+    @State private var showOAuthCredentialsForm = false
 
     private var channelTabs: [CBTabItem<ConnectionsChannelTab>] {
         let embeddedRunning = viewModel.embeddedHubStatus?.running == true
@@ -1103,7 +1207,19 @@ struct DesktopConnectionsPane: View {
                             "desktop.connections.subtitle",
                             fallback: "Configure how Muse, Gemini, ChatGPT, Claude, Cursor, or peer machines connect to this Mac."
                         )
-                    )
+                    ) {
+                        let activeChannels = [
+                            viewModel.embeddedHubStatus?.running == true,
+                            viewModel.hubLinkStatus?.connected == true,
+                            (viewModel.tunnelStatus?.state ?? viewModel.overview.tunnelState) == "running",
+                        ].filter { $0 }.count
+                        CBStatusBadge(
+                            text: activeChannels > 0
+                                ? L10n.format("desktop.overview.active_channels", fallback: "%d active channel(s)", activeChannels)
+                                : L10n.text("desktop.status.local_ready", fallback: "Local MCP Ready"),
+                            tint: activeChannels > 0 ? CBColor.positive : CBColor.neutral
+                        )
+                    }
 
                     CBSegmentedTabBar(items: channelTabs, selection: $viewModel.selectedConnectionsTab)
                 }
@@ -1134,6 +1250,7 @@ struct DesktopConnectionsPane: View {
                     }
                 }
             }
+            .cbScrollEdgeSoft()
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -1189,9 +1306,10 @@ struct DesktopConnectionsPane: View {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 11.5))
                 }
-                .buttonStyle(.bordered)
+                .cbIconGlassButton()
                 .controlSize(.small)
                 .disabled(viewModel.embeddedHubLoading || viewModel.embeddedHubApplying)
+                .accessibilityLabel(L10n.text("common.refresh", fallback: "Refresh"))
                 .help(L10n.text("common.refresh", fallback: "Refresh"))
             }
         } content: {
@@ -1217,7 +1335,7 @@ struct DesktopConnectionsPane: View {
                                 )
                                 .font(.system(size: 11))
                             }
-                            .buttonStyle(.bordered)
+                            .cbSecondaryButton()
                             .controlSize(.small)
                             .help(healthURL.absoluteString)
                         }
@@ -1254,7 +1372,7 @@ struct DesktopConnectionsPane: View {
                             )
                             .font(.system(size: 11.5))
                         }
-                        .buttonStyle(.bordered)
+                        .cbSecondaryButton()
                         .controlSize(.small)
                     }
                 }
@@ -1290,7 +1408,7 @@ struct DesktopConnectionsPane: View {
                 Button(L10n.text("desktop.hub.embedded.grant_remote_all_btn", fallback: "Authorize Now")) {
                     viewModel.confirmAndGrantAllRemoteFullAccess()
                 }
-                .buttonStyle(.borderedProminent)
+                .cbPrimaryButton()
                 .controlSize(.small)
             }
             .padding(12)
@@ -1304,12 +1422,26 @@ struct DesktopConnectionsPane: View {
             )
         }
 
-        // Card 2: Server Configuration
+        // Card 2: Server Configuration (Primary fields visible; advanced options in disclosure)
+        let advancedSummary: String = {
+            var parts: [String] = []
+            if viewModel.embeddedAcceptPeersInput {
+                parts.append(L10n.text("desktop.connections.adv.peer_hub", fallback: "Peer Hub"))
+            }
+            if viewModel.embeddedAllowComputerInput {
+                parts.append(L10n.text("desktop.window.title", fallback: "Desktop"))
+            }
+            return parts.isEmpty ? L10n.text("desktop.connections.adv.default", fallback: "Default") : parts.joined(separator: " · ")
+        }()
         CBCard(
             title: L10n.text("desktop.connections.config_title", fallback: "Server Configuration"),
             icon: "slider.horizontal.3",
             iconTint: CBColor.info
         ) {
+            if viewModel.embeddedFormDirty {
+                CBUnsavedDotBadge()
+            }
+        } content: {
             VStack(spacing: 0) {
                 CBFormRow(L10n.text("desktop.hub.embedded.enable", fallback: "Enable Embedded HTTP MCP Server")) {
                     Toggle("", isOn: Binding(
@@ -1357,24 +1489,13 @@ struct DesktopConnectionsPane: View {
                     .frame(width: 280)
                 }
 
-                CBFormRow(L10n.text("desktop.hub.embedded.accept_peers", fallback: "Accept Peer PCs over /hub/v1/connect (Embedded Hub)")) {
-                    Toggle("", isOn: Binding(
-                        get: { viewModel.embeddedAcceptPeersInput },
-                        set: {
-                            viewModel.embeddedAcceptPeersInput = $0
-                            viewModel.embeddedFormDirty = true
-                        }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-
                 CBFormRow(
                     L10n.text("desktop.hub.embedded.stateless", fallback: "Stateless HTTP Mode (Recommended for Gemini Web)"),
                     subtitle: L10n.text(
                         "desktop.hub.embedded.stateless_hint",
                         fallback: "Eliminates 404 session-expiration reconnects across daemon restarts or cloud agent edge switches."
-                    )
+                    ),
+                    showDivider: false
                 ) {
                     Toggle("", isOn: Binding(
                         get: { viewModel.embeddedStatelessInput },
@@ -1387,22 +1508,43 @@ struct DesktopConnectionsPane: View {
                     .toggleStyle(.switch)
                 }
 
-                CBFormRow(
-                    L10n.text("desktop.hub.embedded.allow_computer", fallback: "Allow Desktop tools when authorized"),
-                    showDivider: false
+                CBDisclosureSection(
+                    L10n.text("desktop.connections.advanced_server_options", fallback: "Advanced Server Options"),
+                    summaryBadge: advancedSummary,
+                    isExpanded: $showAdvancedServerOptions
                 ) {
-                    Toggle("", isOn: Binding(
-                        get: { viewModel.embeddedAllowComputerInput },
-                        set: {
-                            viewModel.embeddedAllowComputerInput = $0
-                            viewModel.embeddedFormDirty = true
+                    VStack(spacing: 0) {
+                        CBFormRow(L10n.text("desktop.hub.embedded.accept_peers", fallback: "Accept Peer PCs over /hub/v1/connect (Embedded Hub)")) {
+                            Toggle("", isOn: Binding(
+                                get: { viewModel.embeddedAcceptPeersInput },
+                                set: {
+                                    viewModel.embeddedAcceptPeersInput = $0
+                                    viewModel.embeddedFormDirty = true
+                                }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
                         }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
 
-                Divider().opacity(0.6).padding(.vertical, 8)
+                        CBFormRow(
+                            L10n.text("desktop.hub.embedded.allow_computer", fallback: "Allow Desktop tools when authorized"),
+                            showDivider: false
+                        ) {
+                            Toggle("", isOn: Binding(
+                                get: { viewModel.embeddedAllowComputerInput },
+                                set: {
+                                    viewModel.embeddedAllowComputerInput = $0
+                                    viewModel.embeddedFormDirty = true
+                                }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                        }
+                    }
+                }
+                .padding(.top, CBSpacing.md)
+
+                Divider().opacity(0.6).padding(.vertical, CBSpacing.md)
 
                 HStack {
                     Spacer()
@@ -1415,7 +1557,7 @@ struct DesktopConnectionsPane: View {
                             Text(L10n.text("tunnel.apply", fallback: "Apply"))
                         }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .cbPrimaryButton()
                     .disabled(viewModel.embeddedHubApplying)
                 }
             }
@@ -1440,22 +1582,30 @@ struct DesktopConnectionsPane: View {
                     showDivider: false
                 ) {
                     HStack(spacing: 10) {
-                        Picker("", selection: Binding(
-                            get: { viewModel.embeddedTokenScopeInput },
-                            set: { viewModel.setEmbeddedTokenScope($0) }
-                        )) {
-                            Text(L10n.text("desktop.hub.embedded.scope_local", fallback: "Local Machine (local_mcp)"))
-                                .tag("local_mcp")
-                            Text(L10n.text("desktop.hub.embedded.scope_remote", fallback: "Remote / Multi-PC (remote_ai)"))
-                                .tag("remote_ai")
-                        }
-                        .labelsHidden()
-                        .frame(width: 220)
+                        CBGlassPicker(
+                            selection: Binding(
+                                get: { viewModel.embeddedTokenScopeInput },
+                                set: { viewModel.setEmbeddedTokenScope($0) }
+                            ),
+                            options: [
+                                CBGlassPickerOption(
+                                    id: "local_mcp",
+                                    title: L10n.text("desktop.hub.embedded.scope_local", fallback: "Local Machine (local_mcp)")
+                                ),
+                                CBGlassPickerOption(
+                                    id: "remote_ai",
+                                    title: L10n.text("desktop.hub.embedded.scope_remote", fallback: "Remote / Multi-PC (remote_ai)")
+                                ),
+                            ],
+                            icon: "key.horizontal",
+                            fillWidth: true
+                        )
+                        .frame(width: 240)
 
                         Button(L10n.text("desktop.hub.embedded.rotate_token", fallback: "Rotate Bearer Token")) {
                             viewModel.rotateEmbeddedLocalToken()
                         }
-                        .buttonStyle(.bordered)
+                        .cbSecondaryButton()
                         .disabled(viewModel.embeddedHubApplying)
                     }
                 }
@@ -1477,7 +1627,7 @@ struct DesktopConnectionsPane: View {
                             )
                             .font(.system(size: 11, weight: .medium))
                         }
-                        .buttonStyle(.bordered)
+                        .cbSecondaryButton()
                         .controlSize(.small)
                     }
                     .padding(10)
@@ -1568,7 +1718,7 @@ struct DesktopConnectionsPane: View {
                             .font(.system(size: 11.5))
                         }
                     }
-                    .buttonStyle(.bordered)
+                    .cbSecondaryButton()
                     .controlSize(.small)
                     .disabled(viewModel.hubLinkApplying || viewModel.isReconnectingTarget("hub_link"))
                 }
@@ -1578,9 +1728,11 @@ struct DesktopConnectionsPane: View {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 11.5))
                 }
-                .buttonStyle(.bordered)
+                .cbIconGlassButton()
                 .controlSize(.small)
                 .disabled(viewModel.hubLinkLoading || viewModel.hubLinkApplying)
+                .accessibilityLabel(L10n.text("common.refresh", fallback: "Refresh"))
+                .help(L10n.text("common.refresh", fallback: "Refresh"))
             }
         } content: {
             if let status = viewModel.hubLinkStatus, status.configured {
@@ -1616,6 +1768,10 @@ struct DesktopConnectionsPane: View {
             icon: "link",
             iconTint: CBColor.purple
         ) {
+            if viewModel.hubFormDirty || !viewModel.hubEnrollmentCodeInput.isEmpty {
+                CBUnsavedDotBadge()
+            }
+        } content: {
             VStack(spacing: 0) {
                 CBFormRow(L10n.text("desktop.hub.link.url", fallback: "Hub URL")) {
                     TextField(
@@ -1684,7 +1840,7 @@ struct DesktopConnectionsPane: View {
                         Button(L10n.text("desktop.hub.link.disconnect", fallback: "Disconnect"), role: .destructive) {
                             viewModel.disconnectUniversalHub()
                         }
-                        .buttonStyle(.bordered)
+                        .cbDestructiveButton()
                         .disabled(viewModel.hubLinkApplying)
                     }
                     Spacer()
@@ -1697,7 +1853,7 @@ struct DesktopConnectionsPane: View {
                             Text(L10n.text("desktop.hub.link.pair", fallback: "Pair & Connect"))
                         }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .cbPrimaryButton()
                     .disabled(viewModel.hubLinkApplying)
                 }
             }
@@ -1749,7 +1905,7 @@ struct DesktopConnectionsPane: View {
                             .font(.system(size: 11.5))
                         }
                     }
-                    .buttonStyle(.bordered)
+                    .cbSecondaryButton()
                     .controlSize(.small)
                     .disabled(viewModel.tunnelApplying || viewModel.isReconnectingTarget("tunnel"))
                 }
@@ -1759,9 +1915,11 @@ struct DesktopConnectionsPane: View {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 11.5))
                 }
-                .buttonStyle(.bordered)
+                .cbIconGlassButton()
                 .controlSize(.small)
                 .disabled(viewModel.tunnelLoading || viewModel.tunnelApplying)
+                .accessibilityLabel(L10n.text("common.refresh", fallback: "Refresh"))
+                .help(L10n.text("common.refresh", fallback: "Refresh"))
             }
         } content: {
             VStack(alignment: .leading, spacing: 10) {
@@ -1803,6 +1961,10 @@ struct DesktopConnectionsPane: View {
             icon: "key",
             iconTint: CBColor.teal
         ) {
+            if viewModel.tunnelIDDirty || !viewModel.tunnelKeyInput.isEmpty {
+                CBUnsavedDotBadge()
+            }
+        } content: {
             VStack(spacing: 0) {
                 CBFormRow(L10n.text("tunnel.field.id", fallback: "Tunnel ID")) {
                     TextField(
@@ -1846,7 +2008,7 @@ struct DesktopConnectionsPane: View {
                             Text(L10n.text("tunnel.apply", fallback: "Apply"))
                         }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .cbPrimaryButton()
                     .disabled(viewModel.tunnelApplying)
                 }
             }
@@ -1871,7 +2033,7 @@ struct DesktopConnectionsPane: View {
                         systemImage: "shippingbox"
                     )
                 }
-                .buttonStyle(.borderedProminent)
+                .cbPrimaryButton()
 
                 Button {
                     viewModel.exportClientPackageWithSavePanel(kind: .chatgptUnified)
@@ -1885,7 +2047,7 @@ struct DesktopConnectionsPane: View {
                         )
                     }
                 }
-                .buttonStyle(.bordered)
+                .cbSecondaryButton()
                 .disabled(viewModel.pluginExportBusyKind != nil || !viewModel.overview.connected)
             }
         }
@@ -1979,7 +2141,7 @@ struct DesktopConnectionsPane: View {
                         } label: {
                             Label(L10n.text("desktop.connections.open_logs", fallback: "Open Logs Folder"), systemImage: "folder")
                         }
-                        .buttonStyle(.bordered)
+                        .cbSecondaryButton()
                         .fixedSize(horizontal: true, vertical: false)
 
                         Spacer(minLength: 8)
@@ -1987,7 +2149,7 @@ struct DesktopConnectionsPane: View {
                         Button(L10n.text("desktop.connections.uninstall_service", fallback: "Uninstall"), role: .destructive) {
                             viewModel.uninstallBackgroundService()
                         }
-                        .buttonStyle(.bordered)
+                        .cbDestructiveButton()
                         .disabled(viewModel.serviceActionBusy)
                         .fixedSize(horizontal: true, vertical: false)
 
@@ -2000,7 +2162,7 @@ struct DesktopConnectionsPane: View {
                                 Text(L10n.text("menu.daemon_update", fallback: "Background Service: Install / Update…"))
                             }
                         }
-                        .buttonStyle(.borderedProminent)
+                        .cbPrimaryButton()
                         .disabled(viewModel.serviceActionBusy)
                         .fixedSize(horizontal: true, vertical: false)
                     }
@@ -2011,12 +2173,12 @@ struct DesktopConnectionsPane: View {
                         } label: {
                             Label(L10n.text("desktop.connections.open_logs", fallback: "Open Logs Folder"), systemImage: "folder")
                         }
-                        .buttonStyle(.bordered)
+                        .cbSecondaryButton()
 
                         Button(L10n.text("desktop.connections.uninstall_service", fallback: "Uninstall"), role: .destructive) {
                             viewModel.uninstallBackgroundService()
                         }
-                        .buttonStyle(.bordered)
+                        .cbDestructiveButton()
                         .disabled(viewModel.serviceActionBusy)
 
                         Button {
@@ -2028,7 +2190,7 @@ struct DesktopConnectionsPane: View {
                                 Text(L10n.text("menu.daemon_update", fallback: "Background Service: Install / Update…"))
                             }
                         }
-                        .buttonStyle(.borderedProminent)
+                        .cbPrimaryButton()
                         .disabled(viewModel.serviceActionBusy)
                     }
                 }
@@ -2061,7 +2223,7 @@ struct DesktopConnectionsPane: View {
                     } label: {
                         Label(L10n.text("desktop.projects.reveal", fallback: "Reveal"), systemImage: "folder")
                     }
-                    .buttonStyle(.bordered)
+                    .cbSecondaryButton()
                     .controlSize(.small)
 
                     Button {
@@ -2121,7 +2283,7 @@ struct DesktopConnectionsPane: View {
                         )
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .cbPrimaryButton()
                 .disabled(viewModel.pluginExportBusyKind != nil || !viewModel.overview.connected)
 
                 Button {
@@ -2136,7 +2298,7 @@ struct DesktopConnectionsPane: View {
                         )
                     }
                 }
-                .buttonStyle(.bordered)
+                .cbSecondaryButton()
                 .disabled(viewModel.pluginExportBusyKind != nil || !viewModel.overview.connected)
             }
         } content: {
@@ -2231,36 +2393,38 @@ struct DesktopConnectionsPane: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, 12)
 
-                CBWrapLayout(spacing: 10, lineSpacing: 8) {
-                    Button {
-                        viewModel.exportClientPackageWithSavePanel(kind: .chatgptUnified)
-                    } label: {
-                        if viewModel.pluginExportBusyKind == .chatgptUnified {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Label(
-                                L10n.text("desktop.export.unified.btn", fallback: "Generate Unified Plugin"),
-                                systemImage: "shippingbox.fill"
-                            )
+                CBGlassContainer(spacing: 10) {
+                    CBWrapLayout(spacing: 10, lineSpacing: 8) {
+                        Button {
+                            viewModel.exportClientPackageWithSavePanel(kind: .chatgptUnified)
+                        } label: {
+                            if viewModel.pluginExportBusyKind == .chatgptUnified {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Label(
+                                    L10n.text("desktop.export.unified.btn", fallback: "Generate Unified Plugin"),
+                                    systemImage: "shippingbox.fill"
+                                )
+                            }
                         }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(viewModel.pluginExportBusyKind != nil || !viewModel.overview.connected)
+                        .cbPrimaryButton()
+                        .disabled(viewModel.pluginExportBusyKind != nil || !viewModel.overview.connected)
 
-                    Button {
-                        viewModel.exportClientPackageWithSavePanel(kind: .chatgptPlugin)
-                    } label: {
-                        if viewModel.pluginExportBusyKind == .chatgptPlugin {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Label(
-                                L10n.text("desktop.export.full_plugin.btn", fallback: "Generate Full V2 Plugin (.zip)"),
-                                systemImage: "doc.zipper"
-                            )
+                        Button {
+                            viewModel.exportClientPackageWithSavePanel(kind: .chatgptPlugin)
+                        } label: {
+                            if viewModel.pluginExportBusyKind == .chatgptPlugin {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Label(
+                                    L10n.text("desktop.export.full_plugin.btn", fallback: "Generate Full V2 Plugin (.zip)"),
+                                    systemImage: "doc.zipper"
+                                )
+                            }
                         }
+                        .cbSecondaryButton()
+                        .disabled(viewModel.pluginExportBusyKind != nil || !viewModel.overview.connected)
                     }
-                    .buttonStyle(.bordered)
-                    .disabled(viewModel.pluginExportBusyKind != nil || !viewModel.overview.connected)
                 }
             }
         }
@@ -2339,7 +2503,7 @@ struct DesktopConnectionsPane: View {
                         )
                         .font(.system(size: 11))
                     }
-                    .buttonStyle(.bordered)
+                    .cbSecondaryButton()
                     .controlSize(.small)
                     .help(discoveryURL.absoluteString)
                 }
@@ -2401,45 +2565,20 @@ struct DesktopConnectionsPane: View {
                     }
 
                     if viewModel.embeddedOAuthEnabledInput {
-                        CBFormRow(
-                            L10n.text("desktop.oauth.username", fallback: "Login Username"),
-                            subtitle: L10n.text("desktop.oauth.username_hint", fallback: "Entered on the browser authorization page when connecting Gemini or ChatGPT.")
-                        ) {
-                            TextField(
-                                text: Binding(
-                                    get: { viewModel.embeddedOAuthUsernameInput },
-                                    set: {
-                                        viewModel.embeddedOAuthUsernameInput = $0
-                                        viewModel.embeddedFormDirty = true
-                                    }
-                                ),
-                                prompt: Text(verbatim: "admin")
-                            ) { EmptyView() }
-                            .labelsHidden()
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12, design: .monospaced))
-                            .frame(width: 240)
-                        }
-
-                        CBFormRow(
-                            L10n.text("desktop.oauth.password", fallback: "Login Password"),
-                            subtitle: hasPassword
-                                ? L10n.text("desktop.oauth.password_saved_hint", fallback: "Password bcrypt hash is saved in local 0600 file. Leave blank to keep it, or enter a new password to change.")
-                                : L10n.text("desktop.oauth.password_empty_hint", fallback: "Only the bcrypt hash is persisted locally (0600); never stored in plaintext."),
-                            showDivider: false
-                        ) {
-                            SecureField(
-                                text: $viewModel.embeddedOAuthPasswordInput,
-                                prompt: Text(
-                                    hasPassword
-                                        ? L10n.text("desktop.oauth.password_placeholder_saved", fallback: "Saved (type to change)")
-                                        : L10n.text("desktop.oauth.password_placeholder", fallback: "At least 4 characters")
+                        if hasPassword && oauthActive {
+                            CBDisclosureSection(
+                                L10n.text("desktop.oauth.login_credentials", fallback: "Login Credentials"),
+                                summaryBadge: L10n.text("desktop.oauth.configured_badge", fallback: "Configured"),
+                                isExpanded: Binding(
+                                    get: { showOAuthCredentialsForm || !viewModel.embeddedOAuthPasswordInput.isEmpty },
+                                    set: { showOAuthCredentialsForm = $0 }
                                 )
-                            ) { EmptyView() }
-                            .labelsHidden()
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12, design: .monospaced))
-                            .frame(width: 240)
+                            ) {
+                                oauthCredentialsRows(hasPassword: hasPassword)
+                            }
+                            .padding(.top, CBSpacing.md)
+                        } else {
+                            oauthCredentialsRows(hasPassword: hasPassword)
                         }
                     }
 
@@ -2456,7 +2595,7 @@ struct DesktopConnectionsPane: View {
                                 Text(L10n.text("desktop.oauth.save_settings", fallback: "Save OAuth Settings"))
                             }
                         }
-                        .buttonStyle(.borderedProminent)
+                        .cbPrimaryButton()
                         .disabled(viewModel.embeddedHubApplying)
                     }
                 }
@@ -2515,7 +2654,7 @@ struct DesktopConnectionsPane: View {
                                     )
                                     .font(.system(size: 11.5))
                                 }
-                                .buttonStyle(.bordered)
+                                .cbSecondaryButton()
                                 .controlSize(.small)
                             }
                             .padding(.horizontal, 11)
@@ -2593,7 +2732,7 @@ struct DesktopConnectionsPane: View {
                 Text(L10n.text("desktop.oauth.generate_client", fallback: "Generate Client"))
             }
         }
-        .buttonStyle(.bordered)
+        .cbSecondaryButton()
         .disabled(viewModel.oauthBusy)
     }
 
@@ -2611,7 +2750,7 @@ struct DesktopConnectionsPane: View {
                     )
                 }
             }
-            .buttonStyle(.bordered)
+            .cbSecondaryButton()
             .controlSize(.small)
             .disabled(viewModel.pluginExportBusyKind != nil || !viewModel.overview.connected)
 
@@ -2623,7 +2762,7 @@ struct DesktopConnectionsPane: View {
                     systemImage: "chevron.right"
                 )
             }
-            .buttonStyle(.bordered)
+            .cbSecondaryButton()
             .controlSize(.small)
         }
     }
@@ -2645,7 +2784,7 @@ struct DesktopConnectionsPane: View {
                     )
                     .font(.system(size: 11, weight: .medium))
                 }
-                .buttonStyle(.borderedProminent)
+                .cbPrimaryButton()
                 .controlSize(.small)
             }
             CBWrapLayout(spacing: 8, lineSpacing: 6) {
@@ -2725,7 +2864,7 @@ struct DesktopConnectionsPane: View {
                     )
                     .font(.system(size: 11.5, weight: .medium))
                 }
-                .buttonStyle(.bordered)
+                .cbSecondaryButton()
                 .controlSize(.small)
                 .help(L10n.text("desktop.connected_apps.add_account_help", fallback: "Connect another account (e.g. a second Gemini Web or Muse account)"))
 
@@ -2736,9 +2875,10 @@ struct DesktopConnectionsPane: View {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 11.5))
                 }
-                .buttonStyle(.bordered)
+                .cbIconGlassButton()
                 .controlSize(.small)
                 .disabled(viewModel.embeddedHubLoading)
+                .accessibilityLabel(L10n.text("common.refresh", fallback: "Refresh"))
                 .help(L10n.text("common.refresh", fallback: "Refresh"))
             }
         } content: {
@@ -2806,12 +2946,12 @@ struct DesktopConnectionsPane: View {
                                 viewModel.selectedConnectionsTab = .embeddedHTTP
                             }
                         }
-                        .buttonStyle(.borderedProminent)
+                        .cbPrimaryButton()
                         .controlSize(.small)
                     }
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(CBColor.surfaceRecessed))
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(CBColor.surfaceRecessed))
                 }
 
                 if apps.isEmpty && running {
@@ -2828,7 +2968,7 @@ struct DesktopConnectionsPane: View {
                     }
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(CBColor.surfaceRecessed))
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(CBColor.surfaceRecessed))
                 } else if !apps.isEmpty {
                     VStack(spacing: 8) {
                         ForEach(apps) { app in
@@ -2857,56 +2997,139 @@ struct DesktopConnectionsPane: View {
         }
     }
 
+    @ViewBuilder
+    private func oauthCredentialsRows(hasPassword: Bool) -> some View {
+        CBFormRow(
+            L10n.text("desktop.oauth.username", fallback: "Login Username"),
+            subtitle: L10n.text("desktop.oauth.username_hint", fallback: "Entered on the browser authorization page when connecting Gemini or ChatGPT.")
+        ) {
+            TextField(
+                text: Binding(
+                    get: { viewModel.embeddedOAuthUsernameInput },
+                    set: {
+                        viewModel.embeddedOAuthUsernameInput = $0
+                        viewModel.embeddedFormDirty = true
+                    }
+                ),
+                prompt: Text(verbatim: "admin")
+            ) { EmptyView() }
+            .labelsHidden()
+            .textFieldStyle(.roundedBorder)
+            .font(.system(size: 12, design: .monospaced))
+            .frame(width: 240)
+        }
+
+        CBFormRow(
+            L10n.text("desktop.oauth.password", fallback: "Login Password"),
+            subtitle: hasPassword
+                ? L10n.text("desktop.oauth.password_saved_hint", fallback: "Password bcrypt hash is saved in local 0600 file. Leave blank to keep it, or enter a new password to change.")
+                : L10n.text("desktop.oauth.password_empty_hint", fallback: "Only the bcrypt hash is persisted locally (0600); never stored in plaintext."),
+            showDivider: false
+        ) {
+            SecureField(
+                text: $viewModel.embeddedOAuthPasswordInput,
+                prompt: Text(
+                    hasPassword
+                        ? L10n.text("desktop.oauth.password_placeholder_saved", fallback: "Saved (type to change)")
+                        : L10n.text("desktop.oauth.password_placeholder", fallback: "At least 4 characters")
+                )
+            ) { EmptyView() }
+            .labelsHidden()
+            .textFieldStyle(.roundedBorder)
+            .font(.system(size: 12, design: .monospaced))
+            .frame(width: 240)
+        }
+    }
+
 }
 
 private struct UnifiedConnectedAppRow: View {
+    @Environment(\.colorSchemeContrast) private var contrast
     let app: UnifiedConnectedApp
     let actionDisabled: Bool
     let onEditNote: () -> Void
     let onViewLogs: () -> Void
     let onRevokeOAuth: (String) -> Void
     let onOpenTunnel: () -> Void
+    @State private var isHovered = false
 
     var body: some View {
-        CBAdaptiveSplitRow(minLeadingWidth: 260, spacing: 10, verticalSpacing: 8, verticalAlignment: .center) {
+        CBAdaptiveSplitRow(minLeadingWidth: 260, spacing: CBSpacing.md + 2, verticalSpacing: CBSpacing.md, verticalAlignment: .center) {
             appInfoBlock
                 .frame(maxWidth: .infinity, alignment: .leading)
             appActionButtons
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
+        .padding(.horizontal, CBSpacing.lg)
+        .padding(.vertical, 10)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(CBColor.surfaceRecessed)
+            RoundedRectangle(cornerRadius: CBRadius.md, style: .continuous)
+                .fill(isHovered ? CBColor.hoverFill : CBColor.surfaceRecessed)
         )
+        .overlay(
+            RoundedRectangle(cornerRadius: CBRadius.md, style: .continuous)
+                .strokeBorder(
+                    isHovered ? CBColor.strongBorder(contrast: contrast) : CBColor.hairline(contrast: contrast),
+                    lineWidth: contrast == .increased ? 1 : 0.65
+                )
+        )
+        .cbHover($isHovered)
+        .contextMenu {
+            Button(action: onEditNote) {
+                Label(
+                    app.accountNote?.isEmpty == false
+                        ? L10n.text("desktop.connected_apps.note.edit_help", fallback: "Edit Account Note…")
+                        : L10n.text("desktop.connected_apps.note.add_btn", fallback: "Add Note"),
+                    systemImage: "tag"
+                )
+            }
+            Button(action: onViewLogs) {
+                Label(L10n.text("desktop.hub.embedded.view_logs_btn", fallback: "Logs"), systemImage: "text.alignleft")
+            }
+            if let oauth = app.oauthClient {
+                Button {
+                    let pb = NSPasteboard.general
+                    pb.clearContents()
+                    pb.setString(oauth.client_id, forType: .string)
+                } label: {
+                    Label(L10n.text("desktop.oauth.copy_client_id", fallback: "Copy Client ID"), systemImage: "doc.on.doc")
+                }
+                Divider()
+                Button(role: .destructive) {
+                    onRevokeOAuth(oauth.client_id)
+                } label: {
+                    Label(L10n.text("desktop.oauth.revoke", fallback: "Revoke"), systemImage: "trash")
+                }
+            }
+        }
     }
 
     private var appInfoBlock: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: CBSpacing.md + 2) {
             CBIconBadge(
                 systemName: app.appearance.symbolName,
                 tint: app.appearance.tintColor,
-                size: 28,
-                symbolSize: 12.5
+                size: 30,
+                symbolSize: 13
             )
 
-            VStack(alignment: .leading, spacing: 4) {
-                CBWrapLayout(spacing: 6, lineSpacing: 4) {
+            VStack(alignment: .leading, spacing: CBSpacing.xs + 1) {
+                // Row 1: Identity + account note + version + primary state badge
+                CBWrapLayout(spacing: CBSpacing.sm, lineSpacing: CBSpacing.xs) {
                     Text(app.displayName)
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .lineLimit(1)
 
                     if let note = app.accountNote, !note.isEmpty {
                         Button(action: onEditNote) {
                             HStack(spacing: 3.5) {
                                 Image(systemName: "tag.fill")
-                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .font(.system(size: 9, weight: .semibold))
                                 Text(note)
-                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .font(.system(size: 11, weight: .semibold))
                                     .lineLimit(1)
                             }
                             .foregroundStyle(app.appearance.tintColor)
-                            .padding(.horizontal, 6.5)
+                            .padding(.horizontal, 7)
                             .padding(.vertical, 2)
                             .background(
                                 Capsule(style: .continuous)
@@ -2920,7 +3143,7 @@ private struct UnifiedConnectedAppRow: View {
 
                     if let ver = app.liveClient?.client_version, !ver.isEmpty {
                         Text("v\(ver)")
-                            .font(.system(size: 10.5, design: .monospaced))
+                            .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -2930,83 +3153,60 @@ private struct UnifiedConnectedAppRow: View {
                         tint: stateBadgeTint,
                         compact: true
                     )
-
-                    if app.isOpenAITunnel {
-                        CBStatusBadge(
-                            text: L10n.text("desktop.connections.tab.tunnel", fallback: "OpenAI Tunnel"),
-                            tint: CBColor.positive,
-                            showDot: false,
-                            compact: true
-                        )
-                    } else {
-                        if let live = app.liveClient {
-                            CBStatusBadge(
-                                text: live.transport == "sse" ? "SSE" : "HTTP",
-                                tint: live.transport == "sse" ? CBColor.warning : CBColor.info,
-                                showDot: false,
-                                compact: true
-                            )
-                        }
-                        if let oauth = app.oauthClient {
-                            CBStatusBadge(
-                                text: oauth.kind == "static"
-                                    ? L10n.text("desktop.oauth.kind_static", fallback: "Static")
-                                    : "DCR",
-                                tint: oauth.kind == "static" ? CBColor.info : CBColor.purple,
-                                showDot: false,
-                                compact: true
-                            )
-                        } else if let live = app.liveClient, !live.auth_kind.isEmpty {
-                            Text(live.auth_kind == "oauth" ? "OAuth" : "Token")
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(live.auth_kind == "oauth" ? CBColor.purple : .secondary)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1.5)
-                                .background(
-                                    Capsule(style: .continuous)
-                                        .fill((live.auth_kind == "oauth" ? CBColor.purple : Color.primary).opacity(0.08))
-                                )
-                        }
-                        if let live = app.liveClient, live.session_count > 1 {
-                            Text(L10n.format("desktop.hub.embedded.sessions_count", fallback: "%d sessions", live.session_count))
-                                .font(.system(size: 10, weight: .medium).monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1.5)
-                                .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.06)))
-                        }
-                    }
-
-                    if let oauth = app.oauthClient {
-                        CBCopyableChip(value: oauth.client_id, maxWidth: 185)
-                    }
                 }
 
-                CBWrapLayout(spacing: 8, lineSpacing: 4) {
+                // Row 2: Transport / Auth metadata + activity stats + copyable ID
+                CBWrapLayout(spacing: CBSpacing.sm + 2, lineSpacing: CBSpacing.xs) {
                     if app.isOpenAITunnel {
+                        Text(L10n.text("desktop.connections.tab.tunnel", fallback: "OpenAI Tunnel"))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(CBColor.positive)
+                        Text("·")
+                            .foregroundStyle(.tertiary)
                         Text(L10n.text("desktop.overview.channel_tunnel_hint", fallback: "Direct ChatGPT cloud bridge"))
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
-                    } else if let live = app.liveClient {
-                        if let label = live.token_label, !label.isEmpty {
-                            Text(label)
+                    } else {
+                        if let live = app.liveClient {
+                            Text(live.transport == "sse" ? "SSE" : "HTTP")
+                                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                .foregroundStyle(live.transport == "sse" ? CBColor.warning : CBColor.info)
+                        }
+                        if let oauth = app.oauthClient {
+                            Text(oauth.kind == "static"
+                                ? L10n.text("desktop.oauth.kind_static", fallback: "Static")
+                                : "DCR")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(oauth.kind == "static" ? CBColor.info : CBColor.purple)
+                        } else if let live = app.liveClient, !live.auth_kind.isEmpty {
+                            Text(live.auth_kind == "oauth" ? "OAuth" : "Token")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(live.auth_kind == "oauth" ? CBColor.purple : .secondary)
+                        }
+                        if let live = app.liveClient {
+                            if live.session_count > 1 {
+                                Text(L10n.format("desktop.hub.embedded.sessions_count", fallback: "%d sessions", live.session_count))
+                                    .font(.system(size: 11).monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text(L10n.format("desktop.hub.embedded.requests_count", fallback: "%d reqs", live.request_count))
+                                .font(.system(size: 11).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            if let activeText = lastActiveDisplay(live.last_active_at) {
+                                Text("· \(activeText)")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                            }
+                        } else if let firstURI = app.oauthClient?.redirect_uris.first, !firstURI.isEmpty {
+                            Text(firstURI)
                                 .font(.system(size: 11, design: .monospaced))
                                 .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
                         }
-                        Text(L10n.format("desktop.hub.embedded.requests_count", fallback: "%d reqs", live.request_count))
-                            .font(.system(size: 11).monospacedDigit())
-                            .foregroundStyle(.secondary)
-                        if let activeText = lastActiveDisplay(live.last_active_at) {
-                            Text("· \(activeText)")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
+                        if let oauth = app.oauthClient {
+                            CBCopyableChip(value: oauth.client_id, maxWidth: 185)
                         }
-                    } else if let firstURI = app.oauthClient?.redirect_uris.first, !firstURI.isEmpty {
-                        Text(firstURI)
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
                     }
                 }
             }
@@ -3024,7 +3224,7 @@ private struct UnifiedConnectedAppRow: View {
                 )
                 .font(.system(size: 11))
             }
-            .buttonStyle(.bordered)
+            .cbSecondaryButton()
             .controlSize(.small)
             .disabled(actionDisabled)
             .help(L10n.text("desktop.connected_apps.note.edit_help", fallback: "Edit account note"))
@@ -3038,21 +3238,21 @@ private struct UnifiedConnectedAppRow: View {
                 )
                 .font(.system(size: 11))
             }
-            .buttonStyle(.bordered)
+            .cbSecondaryButton()
             .controlSize(.small)
 
             if let oauth = app.oauthClient {
                 Button(L10n.text("desktop.oauth.revoke", fallback: "Revoke"), role: .destructive) {
                     onRevokeOAuth(oauth.client_id)
                 }
-                .buttonStyle(.bordered)
+                .cbDestructiveButton()
                 .controlSize(.small)
                 .disabled(actionDisabled)
             } else if app.isOpenAITunnel {
                 Button(L10n.text("desktop.hub.embedded.open_tunnel_btn", fallback: "Manage")) {
                     onOpenTunnel()
                 }
-                .buttonStyle(.bordered)
+                .cbSecondaryButton()
                 .controlSize(.small)
             } else if let live = app.liveClient {
                 Text(live.session_id)
@@ -3098,7 +3298,7 @@ private struct UnifiedConnectedAppRow: View {
     }
 }
 
-private func abbreviateHomePath(_ path: String) -> String {
+func abbreviateHomePath(_ path: String) -> String {
     let home = HostIPCPaths.homeDirectory
     if path == home { return "~" }
     if path.hasPrefix(home + "/") {

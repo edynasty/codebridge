@@ -50,6 +50,7 @@
       "permissions.subtitle": "显式授权的本机文件与 Shell 执行边界，随时可一键撤销。",
       "permissions.files_title": "本机文件访问 (Native Files)",
       "permissions.roots_label": "授权目录路径（每行一个绝对路径，或填写 / 授权全主机）",
+      "permissions.roots_required": "请至少填写一个目录路径（例如 C:\\Users\\you\\Projects 或 /）。",
       "permissions.grant_files": "授予文件访问",
       "permissions.shell_title": "本机 Shell 执行 (bash / run_checks)",
       "permissions.shell_desc": "通过 Git Bash 或 PowerShell 在 Windows Job Object 隔离中执行非交互命令，超时或取消自动回收整个子进程树。",
@@ -57,6 +58,10 @@
       "permissions.platform_note": "本机文件读写与批量搜索、Shell 执行、隧道守护及双向 Host Messages 在 Windows 上完整原生运行。依赖 macOS TCC 与钥匙串的桌面视觉控制及专用浏览器委托保持仅 macOS 可用（在 Windows 上默认 fail-closed）。",
       "connections.title": "连接与隧道",
       "connections.subtitle": "管理本地 codebridged.exe 守护进程、内置 HTTP MCP、通用多机 Hub、OpenAI 隧道及本地 stdio 接入。",
+      "connections.tab.http": "内置 HTTP MCP",
+      "connections.tab.hub": "多机 Hub",
+      "connections.tab.tunnel": "OpenAI 隧道",
+      "connections.tab.local": "本地配置与日志",
       "connections.embedded_title": "内置 HTTP MCP 服务",
       "connections.embedded_desc": "提供带鉴权的 Streamable HTTP (/mcp) 与 Legacy SSE (/sse) 通用协议入口，支持 Muse、Gemini、Claude、Cursor 与 Antigravity。默认关闭。",
       "connections.embedded_enable": "启用内置 HTTP MCP 服务",
@@ -80,13 +85,34 @@
       "settings.language": "界面语言",
       "settings.language_desc": "立即切换中文或英文界面。",
       "settings.theme": "外观主题",
-      "settings.theme_desc": "深色或浅色桌面主题。",
+      "settings.theme_desc": "跟随系统、深色或浅色桌面主题。",
+      "settings.system": "跟随系统",
       "settings.dark": "深色",
       "settings.light": "浅色",
       "settings.autostart": "开机自动启动",
       "settings.autostart_desc": "写入当前用户的 Windows 启动项 (HKCU\\...\\Run)。",
       "settings.open_data": "打开数据目录",
       "settings.open_logs": "打开日志目录",
+      "sidebar.toggle": "切换侧边栏",
+      "palette.trigger": "快速跳转…",
+      "palette.title": "快速跳转与命令",
+      "palette.placeholder": "搜索页面、通道、项目或操作…",
+      "palette.empty": "没有匹配的命令",
+      "palette.cat.nav": "导航",
+      "palette.cat.channels": "连接通道",
+      "palette.cat.projects": "项目",
+      "palette.cat.actions": "操作",
+      "palette.action.refresh": "刷新当前视图",
+      "palette.action.settings": "打开设置",
+      "palette.action.sidebar": "折叠或展开侧边栏",
+      "palette.action.theme": "切换深浅外观",
+      "palette.action.restart": "重启后台服务",
+      "channel.running": "运行中",
+      "channel.connected": "已连接",
+      "channel.stopped": "未启用",
+      "channel.not_configured": "未配置",
+      "channel.error": "异常",
+      "channel.click_configure": "点击配置",
     },
     en: {
       "nav.workspace": "Workspace",
@@ -135,6 +161,7 @@
       "permissions.subtitle": "Explicit owner-approved Native Files and Shell Execution grants.",
       "permissions.files_title": "Native Files Access",
       "permissions.roots_label": "Authorized Folder Paths (one per line, or / for full host)",
+      "permissions.roots_required": "Enter at least one folder path (e.g. C:\\Users\\you\\Projects or /).",
       "permissions.grant_files": "Grant Native Files",
       "permissions.shell_title": "Shell Execution (bash / run_checks)",
       "permissions.shell_desc": "Executes non-interactive commands via Git Bash or PowerShell inside a Windows Job Object with automatic process-tree cleanup.",
@@ -142,6 +169,10 @@
       "permissions.platform_note": "Native Files, fast batch tools, Shell Execution, Tunnel supervision, and bidirectional Host Messages run natively on Windows. macOS TCC Computer Control and Keychain Browser Delegation remain macOS-only and fail closed on Windows.",
       "connections.title": "Connections & Tunnel",
       "connections.subtitle": "Manage codebridged.exe, Embedded HTTP MCP, Universal Multi-PC Hub, OpenAI Tunnel, and local stdio clients.",
+      "connections.tab.http": "Embedded HTTP",
+      "connections.tab.hub": "Multi-PC Hub",
+      "connections.tab.tunnel": "OpenAI Tunnel",
+      "connections.tab.local": "Local & Logs",
       "connections.embedded_title": "Embedded HTTP MCP Server",
       "connections.embedded_desc": "Authenticated Streamable HTTP (/mcp) & Legacy SSE (/sse) for Muse, Gemini, Claude, Cursor, and Antigravity. Disabled by default.",
       "connections.embedded_enable": "Enable Embedded HTTP MCP Server",
@@ -165,21 +196,48 @@
       "settings.language": "Language",
       "settings.language_desc": "Switch interface language immediately.",
       "settings.theme": "Appearance",
-      "settings.theme_desc": "Dark or Light desktop workspace theme.",
+      "settings.theme_desc": "Follow system, Dark, or Light desktop theme.",
+      "settings.system": "System",
       "settings.dark": "Dark",
       "settings.light": "Light",
       "settings.autostart": "Launch at Windows Sign-in",
       "settings.autostart_desc": "Registers CodeBridge under HKCU\\...\\Run.",
       "settings.open_data": "Open Data Folder",
       "settings.open_logs": "Open Logs Folder",
+      "sidebar.toggle": "Toggle Sidebar",
+      "palette.trigger": "Quick Jump…",
+      "palette.title": "Quick Jump & Commands",
+      "palette.placeholder": "Jump to section, channel, project, or action…",
+      "palette.empty": "No matching commands",
+      "palette.cat.nav": "Navigate",
+      "palette.cat.channels": "Channels",
+      "palette.cat.projects": "Projects",
+      "palette.cat.actions": "Actions",
+      "palette.action.refresh": "Refresh current view",
+      "palette.action.settings": "Open Settings",
+      "palette.action.sidebar": "Toggle sidebar",
+      "palette.action.theme": "Cycle theme appearance",
+      "palette.action.restart": "Restart daemon",
+      "channel.running": "Running",
+      "channel.connected": "Connected",
+      "channel.stopped": "Stopped",
+      "channel.not_configured": "Not configured",
+      "channel.error": "Error",
+      "channel.click_configure": "Click to configure",
     },
   };
 
+  let savedSidebarCollapsed = false;
+  try { savedSidebarCollapsed = localStorage.getItem("cb_sidebar_collapsed") === "1"; } catch {}
+
   let state = {
     lang: localStorage.getItem("cb_lang") || ((navigator.language || "").startsWith("zh") ? "zh" : "en"),
-    theme: localStorage.getItem("cb_theme") || "dark",
+    theme: localStorage.getItem("cb_theme") || "system",
     tab: "overview",
+    connTab: "http",
+    sidebarCollapsed: savedSidebarCollapsed,
     overview: null,
+    projects: [],
     selectedChannel: "",
     customChannels: JSON.parse(localStorage.getItem("cb_channels") || '["default","core","cognitive"]'),
     msgDir: "",
@@ -192,10 +250,13 @@
     embeddedStatus: null,
     principals: [],
     selectedPrincipalKey: "remote_ai|",
+    paletteItems: [],
+    paletteIndex: 0,
   };
 
   const t = (k) => (I18N[state.lang] && I18N[state.lang][k]) || I18N.en[k] || k;
   const $ = (id) => document.getElementById(id);
+  const colorSchemeMQ = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
 
   function esc(s) {
     return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -223,6 +284,16 @@
     showToast._t = setTimeout(() => el.classList.add("hidden"), 2800);
   }
 
+  function confirmCopyInPlace(btn, label) {
+    if (!btn) return;
+    if (!btn.dataset.origLabel) btn.dataset.origLabel = btn.textContent;
+    btn.textContent = `${label || t("common.copied")} ✓`;
+    clearTimeout(btn._copyTimer);
+    btn._copyTimer = setTimeout(() => {
+      btn.textContent = btn.dataset.origLabel || t("common.copy");
+    }, 1600);
+  }
+
   async function api(path, opts = {}) {
     const headers = Object.assign({ "X-CodeBridge-Token": token }, opts.headers || {});
     if (opts.body && typeof opts.body !== "string") {
@@ -237,15 +308,47 @@
     return data;
   }
 
-  function applyI18nAndTheme() {
-    document.documentElement.dataset.theme = state.theme;
+  function resolveEffectiveTheme(mode) {
+    if (mode === "light" || mode === "dark") return mode;
+    return colorSchemeMQ && colorSchemeMQ.matches ? "light" : "dark";
+  }
+
+  function applyTheme(mode, suppressTransitions = false) {
+    const root = document.documentElement;
+    if (suppressTransitions) {
+      root.setAttribute("data-theme-switching", "");
+      void root.offsetHeight;
+    }
+    const meta = document.querySelector('meta[name="color-scheme"]');
+    if (meta) {
+      meta.setAttribute("content", mode === "system" ? "light dark" : mode);
+    }
+    root.dataset.theme = resolveEffectiveTheme(mode);
+    if (suppressTransitions) {
+      requestAnimationFrame(() => root.removeAttribute("data-theme-switching"));
+    }
+  }
+
+  function setSidebarCollapsed(collapsed) {
+    state.sidebarCollapsed = Boolean(collapsed);
+    $("sidebar").classList.toggle("collapsed", state.sidebarCollapsed);
+    $("btn-toggle-sidebar").setAttribute("aria-expanded", String(!state.sidebarCollapsed));
+    try { localStorage.setItem("cb_sidebar_collapsed", state.sidebarCollapsed ? "1" : "0"); } catch {}
+  }
+
+  function applyI18nAndTheme(suppressTransitions = false) {
+    applyTheme(state.theme, suppressTransitions);
     document.documentElement.lang = state.lang === "zh" ? "zh-CN" : "en";
     document.querySelectorAll("[data-i18n]").forEach((el) => {
       el.textContent = t(el.dataset.i18n);
     });
     $("set-lang").value = state.lang;
     $("set-theme").value = state.theme;
+    $("btn-toggle-sidebar").title = t("sidebar.toggle");
+    $("btn-toggle-sidebar").setAttribute("aria-label", t("sidebar.toggle"));
+    $("cmd-palette-input").placeholder = t("palette.placeholder");
     if (appVersion) $("brand-version").textContent = appVersion;
+    setSidebarCollapsed(state.sidebarCollapsed);
   }
 
   function switchTab(tab) {
@@ -253,6 +356,95 @@
     document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
     document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${tab}`));
     refreshCurrentTab(true);
+  }
+
+  function switchConnectionsTab(tab) {
+    state.connTab = tab;
+    document.querySelectorAll("#conn-tabs .seg-tab").forEach((btn) => {
+      const active = btn.dataset.connTab === tab;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", String(active));
+      btn.setAttribute("tabindex", active ? "0" : "-1");
+    });
+    document.querySelectorAll(".conn-panel").forEach((panel) => {
+      const active = panel.dataset.connPanel === tab;
+      panel.classList.toggle("active", active);
+      panel.hidden = !active;
+    });
+  }
+
+  function setDotClass(id, cls) {
+    const el = $(id);
+    if (el) el.className = "tab-dot" + (cls ? ` ${cls}` : "");
+  }
+
+  function formatChannelState(raw) {
+    if (raw === "running") return t("channel.running");
+    if (raw === "connected") return t("channel.connected");
+    if (raw === "not_configured" || !raw) return t("channel.not_configured");
+    if (raw === "stopped") return t("channel.stopped");
+    if (raw === "error" || raw === "failed") return t("channel.error");
+    return raw;
+  }
+
+  function renderOverviewChannels(ov) {
+    const embRunning = Boolean(ov?.embedded_hub?.running);
+    const hubConnected = Boolean(ov?.hub_link?.connected);
+    const hubState = ov?.hub_link?.state || "not_configured";
+    const tunState = ov?.tunnel?.state || (ov?.tunnel?.configured ? "stopped" : "not_configured");
+    const tunRunning = tunState === "running";
+
+    setDotClass("conn-dot-http", embRunning ? "ok" : "warn");
+    setDotClass("conn-dot-hub", hubConnected ? "ok" : hubState === "error" ? "err" : "warn");
+    setDotClass("conn-dot-tunnel", tunRunning ? "ok" : tunState === "failed" ? "err" : "warn");
+
+    const cards = [
+      {
+        tab: "http",
+        title: t("connections.tab.http"),
+        dot: embRunning ? "ok" : "",
+        active: embRunning,
+        meta: embRunning
+          ? `${t("channel.running")} · ${ov.embedded_hub?.effective_addr || ov.embedded_hub?.listen_addr || ""}`
+          : `${t("channel.stopped")} · ${t("channel.click_configure")}`,
+      },
+      {
+        tab: "hub",
+        title: t("connections.tab.hub"),
+        dot: hubConnected ? "ok" : (hubState === "error" ? "err" : ""),
+        active: hubConnected,
+        meta: hubConnected
+          ? `${t("channel.connected")} · ${ov.hub_link?.hub_id || ov.hub_link?.host_id || "Hub"}`
+          : `${formatChannelState(hubState)} · ${t("channel.click_configure")}`,
+      },
+      {
+        tab: "tunnel",
+        title: t("connections.tab.tunnel"),
+        dot: tunRunning ? "ok" : (tunState === "failed" ? "err" : ""),
+        active: tunRunning,
+        meta: tunRunning
+          ? `${t("channel.running")} · ${ov.tunnel?.tunnel_id || ""}`
+          : `${formatChannelState(tunState)} · ${t("channel.click_configure")}`,
+      },
+    ];
+
+    const strip = $("ov-channels-strip");
+    strip.innerHTML = cards.map((c) => `
+      <button type="button" class="channel-card${c.active ? "" : " inactive"}" data-open-conn="${esc(c.tab)}">
+        <div class="channel-card-head">
+          <span class="status-dot ${esc(c.dot)}" aria-hidden="true"></span>
+          <span class="channel-card-title">${esc(c.title)}</span>
+        </div>
+        <div class="channel-card-meta">${esc(c.meta)}</div>
+      </button>
+    `).join("");
+
+    strip.querySelectorAll("[data-open-conn]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        switchConnectionsTab(btn.dataset.openConn);
+        switchTab("connections");
+      });
+    });
   }
 
   async function refreshOverview() {
@@ -266,12 +458,13 @@
       $("sidebar-dot").className = "status-dot " + (connected ? "ok" : "err");
       $("sidebar-daemon-title").textContent = connected ? t("daemon.running") : t("daemon.stopped");
       $("sidebar-tunnel-sub").textContent = ov.hub_link?.connected
-        ? `Hub: connected`
-        : (embRunning ? `HTTP MCP: running` : `Tunnel: ${tunnelState}`);
+        ? "Hub: connected"
+        : (embRunning ? "HTTP MCP: running" : `Tunnel: ${tunnelState}`);
       $("set-autostart").checked = Boolean(ov.autostart);
 
       const isLiveGrant = (g) => !g.revoked_at || g.revoked_at === "0001-01-01T00:00:00Z";
       const projects = Array.isArray(ov.projects) ? ov.projects : (ov.projects?.projects || []);
+      state.projects = projects;
       const filesGrants = (ov.files_trust?.grants || []).filter(isLiveGrant);
       const shellGrants = (ov.shell_trust?.grants || []).filter(isLiveGrant);
       const stats = ov.activity_summary?.stats || {};
@@ -286,6 +479,8 @@
         { label: state.lang === "zh" ? "活跃授权" : "Active Grants", val: filesGrants.length + shellGrants.length, sub: `Files ${filesGrants.length} · Shell ${shellGrants.length}` },
         { label: state.lang === "zh" ? "通用 Hub / 隧道" : "Hub / Tunnel", val: ov.hub_link?.connected ? "Hub" : (embRunning ? "HTTP" : tunnelState), sub: `Subs ${subs.length} · Hub ${hubState}` },
       ].map((k) => `<div class="kpi-card"><div class="kpi-label">${esc(k.label)}</div><div class="kpi-val">${esc(k.val)}</div><div class="kpi-sub">${esc(k.sub)}</div></div>`).join("");
+
+      renderOverviewChannels(ov);
 
       $("ov-host-kv").innerHTML = [
         ["Daemon PID", ov.health?.pid || ov.daemon?.pid || "—"],
@@ -324,10 +519,11 @@
   function renderCallRowHTML(c, selectable = true) {
     const ok = c.status === "ok";
     const tok = Number(c.est_args_tokens || 0) + Number(c.est_result_tokens || 0);
-    const dot = ok ? '<span class="status-dot ok"></span>' : '<span class="status-dot err"></span>';
+    const dot = ok ? '<span class="status-dot ok" aria-hidden="true"></span>' : '<span class="status-dot err" aria-hidden="true"></span>';
     const sel = selectable && state.selectedCallID === c.call_id ? " selected" : "";
-    const pBadge = c.principal_id ? `<span class="pill" style="font-size:10px;padding:1px 6px">${esc(formatPrincipalLabel(c.principal_id))}</span>` : "";
-    return `<div class="call-row${sel}" data-call-id="${esc(c.call_id)}">
+    const pBadge = c.principal_id ? `<span class="pill call-principal">${esc(formatPrincipalLabel(c.principal_id))}</span>` : "";
+    const interactive = selectable ? ' tabindex="0" role="button"' : "";
+    return `<div class="call-row${sel}" data-call-id="${esc(c.call_id)}"${interactive}>
       ${dot}
       <span class="call-tool">${esc(c.tool_name)}</span>
       ${pBadge}
@@ -349,7 +545,7 @@
       if (st) q.set("status", st);
       if (principalFilter) q.set("principal_id", principalFilter);
       const data = await api(`/api/activity?${q.toString()}`);
-      const items = (data.items || []).slice().reverse(); // chronological: newest at bottom
+      const items = (data.items || []).slice().reverse();
       const s = data.stats || {};
       const distinctPrincipals = Array.isArray(s.distinct_principals) ? s.distinct_principals : [];
       const pSel = $("activity-principal-filter");
@@ -362,7 +558,7 @@
       pSel.innerHTML = opts.join("");
       pSel.value = prevVal;
       $("activity-stats-bar").textContent = `${s.total_count || items.length} calls · ${s.ok_count || 0} OK · ${s.error_count || 0} err · avg ${s.avg_duration_ms || 0} ms · ${fmtTok(s.total_tokens || 0)}`;
-      const sig = JSON.stringify([principalFilter, items.map((x) => [x.id, x.status, x.duration_ms])]);
+      const sig = JSON.stringify([principalFilter, items.map((x) => [x.id, x.call_id, x.status, x.duration_ms])]);
       if (sig === state.lastActivitySignature && !force) return;
       state.lastActivitySignature = sig;
       const list = $("activity-list");
@@ -372,6 +568,12 @@
         : `<div class="empty-state">${state.lang === "zh" ? "暂无匹配的工具调用记录" : "No matching tool calls."}</div>`;
       list.querySelectorAll(".call-row").forEach((row) => {
         row.addEventListener("click", () => openActivityDetail(row.dataset.callId));
+        row.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            openActivityDetail(row.dataset.callId);
+          }
+        });
       });
       if (force || nearBottom) list.scrollTop = list.scrollHeight;
     } catch (e) {
@@ -428,7 +630,7 @@
     return `<div class="msg-bubble ${dir}">
       <div class="msg-meta">${metaBits.map((b) => `<span>${esc(b)}</span>`).join("<span>·</span>")}</div>
       <pre class="msg-text">${esc(body)}</pre>
-      ${isLong ? `<button class="link-btn msg-toggle" data-mid="${esc(m.message_id)}">${expanded ? (state.lang === "zh" ? "收起" : "Collapse") : (state.lang === "zh" ? `展开全部 (${fullText.length} 字符)` : `Show full (${fullText.length} chars)`)}</button>` : ""}
+      ${isLong ? `<button type="button" class="link-btn msg-toggle" data-mid="${esc(m.message_id)}">${expanded ? (state.lang === "zh" ? "收起" : "Collapse") : (state.lang === "zh" ? `展开全部 (${fullText.length} 字符)` : `Show full (${fullText.length} chars)`)}</button>` : ""}
     </div>`;
   }
 
@@ -442,7 +644,6 @@
       const msgs = (data.inbox?.messages || []).slice().reverse();
       const subs = (data.subscriptions?.subscriptions || []).filter((s) => !s.expired);
 
-      // Update channel list cleanly
       const counts = {};
       for (const ch of state.customChannels) counts[ch] = 0;
       for (const m of msgs) {
@@ -451,8 +652,8 @@
       }
       const chNames = Array.from(new Set([...state.customChannels, ...Object.keys(counts)]));
       $("channel-list").innerHTML =
-        `<button class="channel-btn${state.selectedChannel === "" ? " active" : ""}" data-ch=""><span>★ ${esc(t("common.all"))}</span><span>${msgs.length}</span></button>` +
-        chNames.map((ch) => `<button class="channel-btn${state.selectedChannel === ch ? " active" : ""}" data-ch="${esc(ch)}"><span># ${esc(ch)}</span><span>${counts[ch] || ""}</span></button>`).join("");
+        `<button type="button" class="channel-btn${state.selectedChannel === "" ? " active" : ""}" data-ch=""><span>★ ${esc(t("common.all"))}</span><span>${msgs.length}</span></button>` +
+        chNames.map((ch) => `<button type="button" class="channel-btn${state.selectedChannel === ch ? " active" : ""}" data-ch="${esc(ch)}"><span># ${esc(ch)}</span><span>${counts[ch] || ""}</span></button>`).join("");
       $("channel-list").querySelectorAll(".channel-btn").forEach((b) => {
         b.addEventListener("click", () => {
           state.selectedChannel = b.dataset.ch;
@@ -469,7 +670,7 @@
       $("subs-panel").innerHTML = subs.length
         ? subs.map((s) => `<div class="sub-item">
             <div><strong>${esc(s.event_name)}</strong> · ${esc(JSON.stringify(s.arguments || {}))} · <span class="muted">${esc(s.id)}</span></div>
-            <button class="btn danger sm sub-del" data-sub-id="${esc(s.id)}">✕</button>
+            <button type="button" class="btn danger sm sub-del" data-sub-id="${esc(s.id)}" aria-label="Remove subscription">✕</button>
           </div>`).join("")
         : `<div class="muted">${state.lang === "zh" ? "暂无活跃 MCP Events 订阅" : "No active MCP Events subscriptions."}</div>`;
       $("subs-panel").querySelectorAll(".sub-del").forEach((b) => {
@@ -504,13 +705,14 @@
     try {
       const data = await api("/api/projects");
       const list = Array.isArray(data) ? data : (data.projects || []);
+      state.projects = list;
       $("projects-list").innerHTML = list.length
         ? list.map((p) => `<div class="card">
             <div class="card-head">
               <div><strong>${esc(p.name)}</strong> <span class="muted">${esc(p.project_id)}</span></div>
               <div class="header-actions">
-                <button class="btn secondary sm proj-rename" data-pid="${esc(p.project_id)}" data-name="${esc(p.name)}">${state.lang === "zh" ? "重命名" : "Rename"}</button>
-                <button class="btn danger sm proj-arch" data-pid="${esc(p.project_id)}">${state.lang === "zh" ? "移除" : "Remove"}</button>
+                <button type="button" class="btn secondary sm proj-rename" data-pid="${esc(p.project_id)}" data-name="${esc(p.name)}">${state.lang === "zh" ? "重命名" : "Rename"}</button>
+                <button type="button" class="btn danger sm proj-arch" data-pid="${esc(p.project_id)}">${state.lang === "zh" ? "移除" : "Remove"}</button>
               </div>
             </div>
             <div class="kv-list">
@@ -552,6 +754,20 @@
     return { caller_class: raw.slice(0, idx) || "remote_ai", principal_id: raw.slice(idx + 1) };
   }
 
+  function setPermFeedback(msg) {
+    const el = $("perm-feedback");
+    const roots = $("perm-files-roots");
+    if (!msg) {
+      el.textContent = "";
+      el.classList.add("hidden");
+      roots.removeAttribute("aria-invalid");
+      return;
+    }
+    el.textContent = msg;
+    el.classList.remove("hidden");
+    roots.setAttribute("aria-invalid", "true");
+  }
+
   async function refreshPermissions() {
     const sel = selectedPrincipalParts();
     const q = new URLSearchParams({ caller_class: sel.caller_class });
@@ -591,7 +807,7 @@
       $("perm-files-body").innerHTML = liveFiles.length
         ? liveFiles.map((g) => `<div class="sub-item">
             <div><strong>${esc((g.roots || []).join(", "))}</strong> · ${esc((g.actions || []).join(", "))} <span class="muted">${esc(g.principal_id || "")}</span></div>
-            <button class="btn danger sm rev-file" data-gid="${esc(g.grant_id)}">${state.lang === "zh" ? "撤销" : "Revoke"}</button>
+            <button type="button" class="btn danger sm rev-file" data-gid="${esc(g.grant_id)}">${state.lang === "zh" ? "撤销" : "Revoke"}</button>
           </div>`).join("")
         : `<div class="muted">${esc(data.files_error || (state.lang === "zh" ? "当前端点无有效文件授权" : "No active Native Files grant for this endpoint."))}</div>`;
       $("perm-files-body").querySelectorAll(".rev-file").forEach((b) => {
@@ -610,9 +826,9 @@
       $("perm-shell-body").innerHTML = liveShell.length
         ? liveShell.map((g) => `<div class="sub-item">
             <div><strong>Shell Access</strong> · scope: ${esc(g.scope || "full")} · ${esc(g.grant_id)}</div>
-            <button class="btn danger sm rev-shell" data-gid="${esc(g.grant_id)}">${state.lang === "zh" ? "撤销" : "Revoke"}</button>
+            <button type="button" class="btn danger sm rev-shell" data-gid="${esc(g.grant_id)}">${state.lang === "zh" ? "撤销" : "Revoke"}</button>
           </div>`).join("")
-        : `<button class="btn primary" id="btn-grant-shell">${state.lang === "zh" ? "授予 Shell 执行权限" : "Grant Shell Access"}</button>`;
+        : `<button type="button" class="btn primary" id="btn-grant-shell">${state.lang === "zh" ? "授予 Shell 执行权限" : "Grant Shell Access"}</button>`;
       $("perm-shell-body").querySelectorAll(".rev-shell").forEach((b) => {
         b.addEventListener("click", async () => {
           try {
@@ -686,10 +902,10 @@
         api("/api/logs").catch(() => ({ text: "" })),
       ]);
 
-      // Embedded HTTP MCP Server
       const emb = hubData.embedded || {};
       state.embeddedStatus = emb;
       const embRunning = Boolean(emb.running);
+      setDotClass("conn-dot-http", embRunning ? "ok" : "warn");
       $("conn-embedded-pill").textContent = embRunning ? (state.lang === "zh" ? "运行中" : "Running") : (state.lang === "zh" ? "已停止" : "Stopped");
       $("conn-embedded-pill").className = "pill " + (embRunning ? "ok" : "warn");
       const mcpURL = buildEmbeddedMCPURL(emb);
@@ -708,9 +924,9 @@
       $("emb-accept-peers").checked = Boolean(emb.accept_peers);
       updateEmbeddedHTTPSnippet(emb);
 
-      // Universal Remote MCP Hub Link
       const link = hubData.link || {};
       const linkState = link.state || "not_configured";
+      setDotClass("conn-dot-hub", link.connected ? "ok" : linkState === "error" ? "err" : "warn");
       $("conn-hub-pill").textContent = linkState;
       $("conn-hub-pill").className = "pill " + (link.connected ? "ok" : linkState === "error" ? "err" : "warn");
       $("conn-hub-kv").innerHTML = [
@@ -724,7 +940,7 @@
       if (link.hub_url && !$("hub-url").value) $("hub-url").value = link.hub_url;
       if (link.host_name && !$("hub-host-name").value) $("hub-host-name").value = link.host_name;
 
-      // OpenAI Tunnel
+      setDotClass("conn-dot-tunnel", tun.state === "running" ? "ok" : tun.state === "failed" ? "err" : "warn");
       $("conn-tunnel-pill").textContent = tun.state || "—";
       $("conn-tunnel-pill").className = "pill " + (tun.state === "running" ? "ok" : tun.state === "failed" ? "err" : "warn");
       $("conn-tunnel-kv").innerHTML = [
@@ -754,9 +970,135 @@
     else if (state.tab === "connections") refreshConnections();
   }
 
+  // Dialog light-dismiss fallback when closedby="any" is unavailable
+  function attachDialogFallback(dialog) {
+    if (!dialog || "closedBy" in HTMLDialogElement.prototype) return;
+    let startedOutside = false;
+    const isOutside = (e) => {
+      const r = dialog.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    dialog.addEventListener("pointerdown", (e) => { startedOutside = isOutside(e); });
+    dialog.addEventListener("pointerup", (e) => {
+      if (startedOutside && isOutside(e) && dialog.open) dialog.close();
+      startedOutside = false;
+    });
+  }
+
+  // Command Palette
+  function buildPaletteCatalog() {
+    const items = [
+      { cat: t("palette.cat.nav"), title: t("nav.overview"), sub: "Ctrl+1", run: () => switchTab("overview") },
+      { cat: t("palette.cat.nav"), title: t("nav.activity"), sub: "Ctrl+2", run: () => switchTab("activity") },
+      { cat: t("palette.cat.nav"), title: t("nav.messages"), sub: "Ctrl+3", run: () => switchTab("messages") },
+      { cat: t("palette.cat.nav"), title: t("nav.projects"), sub: "Ctrl+4", run: () => switchTab("projects") },
+      { cat: t("palette.cat.nav"), title: t("nav.permissions"), sub: "Ctrl+5", run: () => switchTab("permissions") },
+      { cat: t("palette.cat.nav"), title: t("nav.connections"), sub: "Ctrl+6", run: () => switchTab("connections") },
+      { cat: t("palette.cat.channels"), title: t("connections.tab.http"), sub: t("nav.connections"), run: () => { switchConnectionsTab("http"); switchTab("connections"); } },
+      { cat: t("palette.cat.channels"), title: t("connections.tab.hub"), sub: t("nav.connections"), run: () => { switchConnectionsTab("hub"); switchTab("connections"); } },
+      { cat: t("palette.cat.channels"), title: t("connections.tab.tunnel"), sub: t("nav.connections"), run: () => { switchConnectionsTab("tunnel"); switchTab("connections"); } },
+      { cat: t("palette.cat.channels"), title: t("connections.tab.local"), sub: t("nav.connections"), run: () => { switchConnectionsTab("local"); switchTab("connections"); } },
+    ];
+    for (const p of state.projects || []) {
+      items.push({
+        cat: t("palette.cat.projects"),
+        title: p.name || p.project_id,
+        sub: p.project_id || "",
+        run: () => switchTab("projects"),
+      });
+    }
+    items.push(
+      { cat: t("palette.cat.actions"), title: t("palette.action.refresh"), sub: "Ctrl+R", run: () => refreshCurrentTab(true) },
+      { cat: t("palette.cat.actions"), title: t("palette.action.settings"), sub: "Ctrl+,", run: () => openSettingsDialog() },
+      { cat: t("palette.cat.actions"), title: t("palette.action.sidebar"), sub: "", run: () => setSidebarCollapsed(!state.sidebarCollapsed) },
+      {
+        cat: t("palette.cat.actions"),
+        title: t("palette.action.theme"),
+        sub: t(`settings.${state.theme}`),
+        run: () => {
+          const order = ["system", "dark", "light"];
+          state.theme = order[(order.indexOf(state.theme) + 1) % order.length];
+          localStorage.setItem("cb_theme", state.theme);
+          applyI18nAndTheme(true);
+        },
+      },
+      {
+        cat: t("palette.cat.actions"),
+        title: t("palette.action.restart"),
+        sub: "codebridged",
+        run: async () => {
+          try { await api("/api/daemon/restart", { method: "POST" }); showToast("Daemon restarted"); setTimeout(refreshOverview, 900); }
+          catch (e) { showToast(e.message); }
+        },
+      }
+    );
+    return items;
+  }
+
+  function renderPaletteList() {
+    const query = $("cmd-palette-input").value.trim().toLowerCase();
+    const all = buildPaletteCatalog();
+    const filtered = query
+      ? all.filter((it) => it.title.toLowerCase().includes(query) || it.sub.toLowerCase().includes(query) || it.cat.toLowerCase().includes(query))
+      : all;
+    state.paletteItems = filtered;
+    if (state.paletteIndex >= filtered.length) state.paletteIndex = 0;
+    if (state.paletteIndex < 0) state.paletteIndex = Math.max(0, filtered.length - 1);
+
+    const listEl = $("cmd-palette-list");
+    if (!filtered.length) {
+      listEl.innerHTML = `<div class="palette-empty">${esc(t("palette.empty"))}</div>`;
+      return;
+    }
+    let lastCat = "";
+    listEl.innerHTML = filtered.map((it, idx) => {
+      const header = it.cat !== lastCat ? `<div class="palette-group-label">${esc(it.cat)}</div>` : "";
+      lastCat = it.cat;
+      const active = idx === state.paletteIndex;
+      return `${header}<button type="button" role="option" aria-selected="${active}" class="palette-item${active ? " active" : ""}" data-pidx="${idx}">
+        <span class="palette-item-title">${esc(it.title)}</span>
+        <span class="palette-item-sub">${esc(it.sub)}</span>
+      </button>`;
+    }).join("");
+
+    listEl.querySelectorAll(".palette-item").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = Number(btn.dataset.pidx);
+        const item = state.paletteItems[idx];
+        $("cmd-palette").close();
+        if (item) item.run();
+      });
+    });
+    const activeEl = listEl.querySelector(".palette-item.active");
+    if (activeEl) activeEl.scrollIntoView({ block: "nearest" });
+  }
+
+  function openPaletteDialog() {
+    const dlg = $("cmd-palette");
+    if (dlg.open) {
+      dlg.close();
+      return;
+    }
+    $("cmd-palette-input").value = "";
+    state.paletteIndex = 0;
+    renderPaletteList();
+    dlg.showModal();
+    $("cmd-palette-input").focus();
+  }
+
+  function openSettingsDialog() {
+    const dlg = $("settings-modal");
+    if (!dlg.open) dlg.showModal();
+  }
+
   // Event wiring
   document.querySelectorAll(".nav-item").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
   document.querySelectorAll("[data-jump]").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.jump)));
+  document.querySelectorAll("#conn-tabs .seg-tab").forEach((b) => {
+    b.addEventListener("click", () => switchConnectionsTab(b.dataset.connTab));
+  });
+  $("btn-toggle-sidebar").addEventListener("click", () => setSidebarCollapsed(!state.sidebarCollapsed));
+  $("btn-open-palette").addEventListener("click", openPaletteDialog);
 
   $("btn-ov-refresh").addEventListener("click", () => refreshOverview());
   $("btn-ov-restart").addEventListener("click", async () => {
@@ -864,10 +1206,16 @@
     refreshPermissions();
   });
   $("btn-perm-refresh").addEventListener("click", refreshPermissions);
+  $("perm-files-roots").addEventListener("input", () => setPermFeedback(""));
   $("btn-perm-files-grant").addEventListener("click", async () => {
     const roots = $("perm-files-roots").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
     const actions = Array.from(document.querySelectorAll(".perm-act:checked")).map((c) => c.value);
-    if (!roots.length) return showToast("Enter at least one folder path");
+    if (!roots.length) {
+      setPermFeedback(t("permissions.roots_required"));
+      $("perm-files-roots").focus();
+      return;
+    }
+    setPermFeedback("");
     const activeSel = selectedPrincipalParts();
     const payload = {
       caller_class: activeSel.caller_class,
@@ -883,7 +1231,10 @@
       });
       showToast("Native Files grant activated");
       refreshPermissions();
-    } catch (e) { showToast(e.message); }
+    } catch (e) {
+      setPermFeedback(e.message);
+      showToast(e.message);
+    }
   });
 
   $("btn-emb-save").addEventListener("click", async () => {
@@ -926,16 +1277,18 @@
     } catch (e) { showToast(e.message); }
   });
 
-  $("btn-copy-emb-token").addEventListener("click", async () => {
+  $("btn-copy-emb-token").addEventListener("click", async (e) => {
     try {
       await navigator.clipboard.writeText($("emb-token-value").value);
+      confirmCopyInPlace(e.currentTarget, t("common.copied"));
       showToast(t("common.copied"));
     } catch { showToast("Copy failed"); }
   });
 
-  $("btn-copy-emb-json").addEventListener("click", async () => {
+  $("btn-copy-emb-json").addEventListener("click", async (e) => {
     try {
       await navigator.clipboard.writeText($("emb-http-snippet").textContent);
+      confirmCopyInPlace(e.currentTarget, t("common.copied"));
       showToast(t("common.copied"));
     } catch { showToast("Copy failed"); }
   });
@@ -986,9 +1339,10 @@
     } catch (e) { showToast(e.message); }
   });
 
-  $("btn-copy-mcp").addEventListener("click", async () => {
+  $("btn-copy-mcp").addEventListener("click", async (e) => {
     try {
       await navigator.clipboard.writeText($("mcp-snippet").textContent);
+      confirmCopyInPlace(e.currentTarget, t("common.copied"));
       showToast(t("common.copied"));
     } catch { showToast("Copy failed"); }
   });
@@ -996,20 +1350,53 @@
   $("btn-open-logs").addEventListener("click", () => api("/api/settings/open-folder", { method: "POST", body: { target: "logs" } }).catch((e) => showToast(e.message)));
   $("btn-logs-refresh").addEventListener("click", refreshConnections);
 
-  // Settings modal
-  $("btn-open-settings").addEventListener("click", () => $("settings-modal").classList.remove("hidden"));
-  $("btn-close-settings").addEventListener("click", () => $("settings-modal").classList.add("hidden"));
-  $("settings-modal").addEventListener("click", (e) => { if (e.target === $("settings-modal")) $("settings-modal").classList.add("hidden"); });
+  // Settings & Command Palette native dialogs
+  const settingsDialog = $("settings-modal");
+  const paletteDialog = $("cmd-palette");
+  attachDialogFallback(settingsDialog);
+  attachDialogFallback(paletteDialog);
+
+  $("btn-open-settings").addEventListener("click", openSettingsDialog);
+  $("btn-close-settings").addEventListener("click", () => settingsDialog.close());
+
+  $("cmd-palette-input").addEventListener("input", () => {
+    state.paletteIndex = 0;
+    renderPaletteList();
+  });
+  $("cmd-palette-input").addEventListener("keydown", (e) => {
+    if (e.isComposing) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (state.paletteItems.length) {
+        state.paletteIndex = (state.paletteIndex + 1) % state.paletteItems.length;
+        renderPaletteList();
+      }
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (state.paletteItems.length) {
+        state.paletteIndex = (state.paletteIndex - 1 + state.paletteItems.length) % state.paletteItems.length;
+        renderPaletteList();
+      }
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const item = state.paletteItems[state.paletteIndex];
+      if (item) {
+        paletteDialog.close();
+        item.run();
+      }
+    }
+  });
+
   $("set-lang").addEventListener("change", (e) => {
     state.lang = e.target.value;
     localStorage.setItem("cb_lang", state.lang);
-    applyI18nAndTheme();
+    applyI18nAndTheme(false);
     refreshCurrentTab(true);
   });
   $("set-theme").addEventListener("change", (e) => {
     state.theme = e.target.value;
     localStorage.setItem("cb_theme", state.theme);
-    applyI18nAndTheme();
+    applyI18nAndTheme(true);
   });
   $("set-autostart").addEventListener("change", async (e) => {
     try {
@@ -1021,7 +1408,54 @@
     }
   });
 
-  applyI18nAndTheme();
+  if (colorSchemeMQ) {
+    colorSchemeMQ.addEventListener("change", () => {
+      if (state.theme === "system") applyTheme("system", true);
+    });
+  }
+
+  // Global desktop keyboard shortcuts
+  const TAB_ORDER = ["overview", "activity", "messages", "projects", "permissions", "connections"];
+  document.addEventListener("keydown", (e) => {
+    if (e.isComposing || state.isComposing) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      openPaletteDialog();
+      return;
+    }
+    if (mod && e.key === ",") {
+      e.preventDefault();
+      openSettingsDialog();
+      return;
+    }
+    if (mod && e.key >= "1" && e.key <= "6") {
+      e.preventDefault();
+      if (paletteDialog.open) paletteDialog.close();
+      switchTab(TAB_ORDER[Number(e.key) - 1]);
+      return;
+    }
+    if (mod && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      if (state.tab !== "activity") switchTab("activity");
+      setTimeout(() => $("activity-search").focus(), 0);
+      return;
+    }
+    if (mod && e.key.toLowerCase() === "r") {
+      e.preventDefault();
+      refreshCurrentTab(true);
+      return;
+    }
+    if (e.key === "Escape" && !settingsDialog.open && !paletteDialog.open) {
+      const drawer = $("activity-drawer");
+      if (drawer && !drawer.classList.contains("hidden")) {
+        drawer.classList.add("hidden");
+      }
+    }
+  });
+
+  applyI18nAndTheme(false);
+  switchConnectionsTab(state.connTab);
   refreshCurrentTab(true);
   setInterval(() => {
     if (state.tab === "overview") refreshOverview();

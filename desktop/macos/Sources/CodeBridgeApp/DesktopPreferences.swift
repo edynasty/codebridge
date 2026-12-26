@@ -66,6 +66,15 @@ enum DesktopSection: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
+/// User-selectable macOS appearance mode for CodeBridge.
+enum DesktopAppearanceMode: String, CaseIterable, Identifiable {
+    case system
+    case light
+    case dark
+
+    var id: String { rawValue }
+}
+
 /// Persistent desktop presentation preferences for CodeBridge.app.
 final class DesktopPreferences: ObservableObject {
     static let shared = DesktopPreferences()
@@ -74,6 +83,7 @@ final class DesktopPreferences: ObservableObject {
         static let showDockIcon = "CodeBridge.Desktop.ShowDockIcon"
         static let openMainWindowOnLaunch = "CodeBridge.Desktop.OpenMainWindowOnLaunch"
         static let onboardingDismissed = "CodeBridge.Desktop.OnboardingDismissed"
+        static let appearanceMode = "CodeBridge.Desktop.AppearanceMode"
         static let mcpAllowComputer = "CodeBridge.Desktop.MCPAllowComputer"
         static let notifyTaskCompletions = "CodeBridge.Desktop.NotifyTaskCompletions"
         static let notifyMessages = "CodeBridge.Desktop.NotifyMessages"
@@ -90,6 +100,13 @@ final class DesktopPreferences: ObservableObject {
         didSet {
             defaults.set(showDockIcon, forKey: Keys.showDockIcon)
             Self.applyActivationPolicy(showDockIcon: showDockIcon)
+        }
+    }
+
+    @Published var appearanceMode: DesktopAppearanceMode {
+        didSet {
+            defaults.set(appearanceMode.rawValue, forKey: Keys.appearanceMode)
+            Self.applyAppearance(appearanceMode)
         }
     }
 
@@ -185,6 +202,7 @@ final class DesktopPreferences: ObservableObject {
             Keys.showDockIcon: true,
             Keys.openMainWindowOnLaunch: true,
             Keys.onboardingDismissed: false,
+            Keys.appearanceMode: DesktopAppearanceMode.system.rawValue,
             Keys.mcpAllowComputer: false,
             Keys.notifyTaskCompletions: true,
             Keys.notifyMessages: true,
@@ -193,6 +211,7 @@ final class DesktopPreferences: ObservableObject {
             Keys.cfBIC1010TipDismissed: false,
         ])
         self.showDockIcon = defaults.bool(forKey: Keys.showDockIcon)
+        self.appearanceMode = DesktopAppearanceMode(rawValue: defaults.string(forKey: Keys.appearanceMode) ?? "") ?? .system
         self.openMainWindowOnLaunch = defaults.bool(forKey: Keys.openMainWindowOnLaunch)
         self.onboardingDismissed = defaults.bool(forKey: Keys.onboardingDismissed)
         self.mcpAllowComputer = defaults.bool(forKey: Keys.mcpAllowComputer)
@@ -239,6 +258,18 @@ final class DesktopPreferences: ObservableObject {
             if target == .regular {
                 app.activate(ignoringOtherApps: true)
             }
+        }
+    }
+
+    static func applyAppearance(_ mode: DesktopAppearanceMode) {
+        guard let app = NSApp else { return }
+        switch mode {
+        case .system:
+            app.appearance = nil
+        case .light:
+            app.appearance = NSAppearance(named: .aqua)
+        case .dark:
+            app.appearance = NSAppearance(named: .darkAqua)
         }
     }
 }

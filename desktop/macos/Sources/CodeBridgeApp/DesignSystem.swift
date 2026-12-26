@@ -1,19 +1,103 @@
 import AppKit
 import SwiftUI
 
-// MARK: - Semantic Design Tokens (Adaptive Light / Dark macOS)
+// MARK: - Spatial & Radius Tokens (4/8pt Grid)
+
+enum CBSpacing {
+    static let xxs: CGFloat = 2
+    static let xs: CGFloat = 4
+    static let sm: CGFloat = 6
+    static let md: CGFloat = 8
+    static let lg: CGFloat = 12
+    static let xl: CGFloat = 16
+    static let xxl: CGFloat = 20
+    static let xxxl: CGFloat = 24
+    static let page: CGFloat = 28
+}
+
+enum CBRadius {
+    static let xs: CGFloat = 4
+    static let sm: CGFloat = 6
+    static let md: CGFloat = 8
+    static let lg: CGFloat = 12
+    static let xl: CGFloat = 16
+}
+
+// MARK: - Motion Helpers (Reduce Motion & Asymmetric Hover)
+
+enum CBMotion {
+    static let hoverExit: Animation = .easeOut(duration: 0.12)
+    static let standard: Animation = .easeOut(duration: 0.16)
+    static let emphasis: Animation = .easeOut(duration: 0.20)
+
+    static func perform(reduceMotion: Bool, _ animation: Animation = standard, _ body: () -> Void) {
+        if reduceMotion {
+            body()
+        } else {
+            withAnimation(animation, body)
+        }
+    }
+
+    static func setHover(reduceMotion: Bool, hovering: Bool, assign: (Bool) -> Void) {
+        if hovering || reduceMotion {
+            // Instant 0ms hover-in on desktop pointers, or immediate when Reduce Motion is active.
+            assign(hovering)
+        } else {
+            withAnimation(hoverExit) {
+                assign(false)
+            }
+        }
+    }
+}
+
+private struct CBHoverTrackingModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Binding var isHovered: Bool
+
+    func body(content: Content) -> some View {
+        content.onHover { hovering in
+            CBMotion.setHover(reduceMotion: reduceMotion, hovering: hovering) {
+                isHovered = $0
+            }
+        }
+    }
+}
+
+extension View {
+    func cbHover(_ isHovered: Binding<Bool>) -> some View {
+        modifier(CBHoverTrackingModifier(isHovered: isHovered))
+    }
+}
+
+// MARK: - Semantic Design Tokens (Adaptive Light / Dark macOS Liquid Glass)
 
 enum CBColor {
-    static let canvas = Color(nsColor: .windowBackgroundColor)
-    static let surface = Color(nsColor: .controlBackgroundColor)
-    static let surfaceElevated = Color(nsColor: .textBackgroundColor)
-    static let surfaceRecessed = Color.primary.opacity(0.032)
-    static let surfaceCode = Color(nsColor: .textBackgroundColor).opacity(0.75)
+    private static func dynamicColor(
+        dark: (CGFloat, CGFloat, CGFloat),
+        light: (CGFloat, CGFloat, CGFloat),
+        darkAlpha: CGFloat,
+        lightAlpha: CGFloat
+    ) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let rgb = isDark ? dark : light
+            let alpha = isDark ? darkAlpha : lightAlpha
+            return NSColor(red: rgb.0, green: rgb.1, blue: rgb.2, alpha: alpha)
+        })
+    }
 
-    static let hairline = Color.primary.opacity(0.085)
-    static let hairlineStrong = Color.primary.opacity(0.15)
-    static let hoverFill = Color.primary.opacity(0.045)
-    static let selectedFill = Color.accentColor.opacity(0.13)
+    static let canvas = Color(nsColor: .windowBackgroundColor)
+    static let surface = dynamicColor(dark: (1.0, 1.0, 1.0), light: (1.0, 1.0, 1.0), darkAlpha: 0.075, lightAlpha: 0.72)
+    static let surfaceElevated = dynamicColor(dark: (1.0, 1.0, 1.0), light: (1.0, 1.0, 1.0), darkAlpha: 0.12, lightAlpha: 0.86)
+    static let surfaceRecessed = dynamicColor(dark: (1.0, 1.0, 1.0), light: (0.0, 0.0, 0.0), darkAlpha: 0.048, lightAlpha: 0.036)
+    static let surfaceCode = dynamicColor(dark: (0.0, 0.0, 0.0), light: (0.0, 0.0, 0.0), darkAlpha: 0.28, lightAlpha: 0.035)
+    static let sidebarSurface = Color.clear
+    static let underlay = dynamicColor(dark: (1.0, 1.0, 1.0), light: (0.0, 0.0, 0.0), darkAlpha: 0.03, lightAlpha: 0.02)
+
+    static let hairline = Color.primary.opacity(0.095)
+    static let hairlineStrong = Color.primary.opacity(0.18)
+    static let hoverFill = Color.primary.opacity(0.065)
+    static let selectedFill = Color.accentColor.opacity(0.18)
 
     static let positive = Color(nsColor: .systemGreen)
     static let warning = Color(nsColor: .systemOrange)
@@ -21,7 +105,635 @@ enum CBColor {
     static let info = Color(nsColor: .systemBlue)
     static let purple = Color(nsColor: .systemPurple)
     static let teal = Color(nsColor: .systemTeal)
+    static let indigo = Color(nsColor: .systemIndigo)
+    static let pink = Color(nsColor: .systemPink)
+    static let amber = Color(nsColor: .systemYellow)
     static let neutral = Color.secondary
+
+    static func hairline(contrast: ColorSchemeContrast) -> Color {
+        contrast == .increased ? Color.primary.opacity(0.34) : Color.primary.opacity(0.10)
+    }
+
+    static func strongBorder(contrast: ColorSchemeContrast) -> Color {
+        contrast == .increased ? Color.primary.opacity(0.52) : Color.primary.opacity(0.20)
+    }
+
+    static func topRimGradient(contrast: ColorSchemeContrast, colorScheme: ColorScheme) -> LinearGradient {
+        if contrast == .increased {
+            let solid = Color.primary.opacity(0.38)
+            return LinearGradient(colors: [solid, solid], startPoint: .top, endPoint: .bottom)
+        }
+        if colorScheme == .dark {
+            return LinearGradient(
+                colors: [
+                    Color.white.opacity(0.24),
+                    Color.white.opacity(0.06),
+                    Color.white.opacity(0.11),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        return LinearGradient(
+            colors: [
+                Color.white.opacity(0.92),
+                Color.black.opacity(0.05),
+                Color.black.opacity(0.09),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+    }
+
+    static func paneUnderlay(reduceTransparency: Bool) -> Color {
+        reduceTransparency ? canvas : underlay
+    }
+
+    static func headerBarFill(reduceTransparency: Bool) -> Color {
+        reduceTransparency ? canvas : surface.opacity(0.6)
+    }
+
+    static func cardShadow(contrast: ColorSchemeContrast) -> Color {
+        contrast == .increased ? .clear : Color.black.opacity(0.14)
+    }
+
+    static func cardShadow(contrast: ColorSchemeContrast, colorScheme: ColorScheme) -> Color {
+        contrast == .increased ? .clear : Color.black.opacity(colorScheme == .dark ? 0.26 : 0.075)
+    }
+}
+
+// MARK: - Native Behind-Window Vibrancy & Liquid Glass Primitives
+
+struct CBVisualEffectBackground: NSViewRepresentable {
+    var material: NSVisualEffectView.Material = .underWindowBackground
+    var blendingMode: NSVisualEffectView.BlendingMode = .behindWindow
+    var state: NSVisualEffectView.State = .followsWindowActiveState
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = material
+        view.blendingMode = blendingMode
+        view.state = state
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        nsView.material = material
+        nsView.blendingMode = blendingMode
+        nsView.state = state
+    }
+}
+
+struct CBWindowBackdrop: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        if reduceTransparency || contrast == .increased {
+            Color(nsColor: .windowBackgroundColor)
+                .ignoresSafeArea()
+        } else {
+            ZStack {
+                CBVisualEffectBackground(
+                    material: .underWindowBackground,
+                    blendingMode: .behindWindow,
+                    state: .followsWindowActiveState
+                )
+                if colorScheme == .dark {
+                    Color(red: 0.085, green: 0.095, blue: 0.125).opacity(0.42)
+                    RadialGradient(
+                        colors: [CBColor.info.opacity(0.11), Color.clear],
+                        center: .topLeading,
+                        startRadius: 20,
+                        endRadius: 520
+                    )
+                    RadialGradient(
+                        colors: [CBColor.teal.opacity(0.08), Color.clear],
+                        center: .bottomTrailing,
+                        startRadius: 20,
+                        endRadius: 480
+                    )
+                } else {
+                    Color(nsColor: .windowBackgroundColor).opacity(0.58)
+                    RadialGradient(
+                        colors: [CBColor.info.opacity(0.075), Color.clear],
+                        center: .topLeading,
+                        startRadius: 20,
+                        endRadius: 520
+                    )
+                    RadialGradient(
+                        colors: [CBColor.indigo.opacity(0.055), Color.clear],
+                        center: .bottomTrailing,
+                        startRadius: 20,
+                        endRadius: 480
+                    )
+                }
+            }
+            .ignoresSafeArea()
+        }
+    }
+}
+
+struct CBPaneUnderlay: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        if reduceTransparency {
+            CBColor.canvas
+        } else {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .overlay(alignment: .trailing) {
+                    Rectangle()
+                        .fill(CBColor.hairline)
+                        .frame(width: 0.5)
+                }
+        }
+    }
+}
+
+struct CBHeaderBarBackground: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        if reduceTransparency {
+            CBColor.canvas
+        } else {
+            Rectangle()
+                .fill(.bar)
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(CBColor.hairline)
+                        .frame(height: 0.5)
+                }
+        }
+    }
+}
+
+struct CBGlassContainer<Content: View>: View {
+    var spacing: CGFloat? = nil
+    let content: Content
+
+    init(spacing: CGFloat? = nil, @ViewBuilder content: () -> Content) {
+        self.spacing = spacing
+        self.content = content()
+    }
+
+    var body: some View {
+        if #available(macOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing) {
+                content
+            }
+        } else {
+            content
+        }
+    }
+}
+
+private struct CBGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var colorScheme
+    let shape: S
+    let tint: Color?
+    let interactive: Bool
+    let clear: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            if !reduceTransparency && contrast != .increased {
+                content.glassEffect(resolvedGlass, in: shape)
+            } else {
+                fallbackView(content: content)
+            }
+        } else {
+            fallbackView(content: content)
+        }
+    }
+
+    @available(macOS 26.0, *)
+    private var resolvedGlass: Glass {
+        let base: Glass = clear ? .clear : .regular
+        let tinted: Glass = tint.map { base.tint($0) } ?? base
+        return interactive ? tinted.interactive() : tinted
+    }
+
+    @ViewBuilder
+    private func fallbackView(content: Content) -> some View {
+        content
+            .background {
+                ZStack {
+                    if reduceTransparency {
+                        shape.fill(CBColor.canvas)
+                    } else {
+                        shape.fill(.regularMaterial)
+                    }
+                    if let tint {
+                        shape.fill(tint.opacity(0.35))
+                    }
+                }
+                .clipShape(shape)
+            }
+            .overlay(
+                shape.strokeBorder(
+                    CBColor.topRimGradient(contrast: contrast, colorScheme: colorScheme),
+                    lineWidth: contrast == .increased ? 1.2 : 0.9
+                )
+            )
+    }
+}
+
+private struct CBGlassEffectIDModifier<ID: Hashable & Sendable>: ViewModifier {
+    let id: ID
+    let namespace: Namespace.ID
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.glassEffectID(id, in: namespace)
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func cbScrollEdgeSoft() -> some View {
+        if #available(macOS 26.0, *) {
+            self.scrollEdgeEffectStyle(.soft, for: .all)
+        } else {
+            self
+        }
+    }
+
+    func cbGlassSurface<S: InsettableShape>(
+        in shape: S,
+        tint: Color? = nil,
+        interactive: Bool = false,
+        clear: Bool = false
+    ) -> some View {
+        modifier(CBGlassSurfaceModifier(shape: shape, tint: tint, interactive: interactive, clear: clear))
+    }
+
+    fileprivate func cbGlassEffectID<ID: Hashable & Sendable>(_ id: ID, in namespace: Namespace.ID) -> some View {
+        modifier(CBGlassEffectIDModifier(id: id, namespace: namespace))
+    }
+
+    func cbPrimaryButton(tint: Color? = nil) -> some View {
+        self.buttonStyle(CBGlassPrimaryButtonStyle(tint: tint))
+    }
+
+    func cbSecondaryButton(tint: Color? = nil) -> some View {
+        self.buttonStyle(CBGlassSecondaryButtonStyle(tint: tint))
+    }
+
+    func cbDestructiveButton(prominent: Bool = false) -> some View {
+        self.buttonStyle(CBGlassDestructiveButtonStyle(prominent: prominent))
+    }
+
+    func cbIconGlassButton(tint: Color? = nil) -> some View {
+        self.buttonStyle(CBGlassIconButtonStyle(tint: tint))
+    }
+}
+
+// MARK: - High-Contrast Native Liquid Glass Button Styles
+
+private struct CBGlassPrimaryButtonStyle: ButtonStyle {
+    var tint: Color? = nil
+
+    func makeBody(configuration: Configuration) -> some View {
+        CBGlassPrimaryButtonBody(label: configuration.label, isPressed: configuration.isPressed, tint: tint)
+    }
+}
+
+private struct CBGlassPrimaryButtonBody<Label: View>: View {
+    @Environment(\.controlSize) private var controlSize
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovered = false
+    let label: Label
+    let isPressed: Bool
+    let tint: Color?
+
+    private var metrics: (h: CGFloat, v: CGFloat, minH: CGFloat, fontSize: CGFloat) {
+        switch controlSize {
+        case .mini: return (9, 3, 22, 11)
+        case .small: return (12, 4.5, 26, 11.5)
+        default: return (14, 6.5, 30, 12.5)
+        }
+    }
+
+    var body: some View {
+        let accent = tint ?? CBColor.info
+        let m = metrics
+        label
+            .font(.system(size: m.fontSize, weight: .semibold))
+            .foregroundStyle(Color.white.opacity(isEnabled ? 0.98 : 0.45))
+            .padding(.horizontal, m.h)
+            .padding(.vertical, m.v)
+            .frame(minHeight: m.minH)
+            .contentShape(Capsule())
+            .background(Capsule().fill(accent.opacity(isEnabled ? (isPressed ? 0.36 : 0.24) : 0.08)))
+            .cbGlassSurface(
+                in: Capsule(),
+                tint: accent.opacity(isEnabled ? (isPressed ? 0.88 : (isHovered ? 0.82 : 0.72)) : 0.25),
+                interactive: isEnabled
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(Color.white.opacity(isEnabled ? 0.28 : 0.08), lineWidth: 0.75)
+            )
+            .scaleEffect(isPressed ? 0.975 : 1.0)
+            .cbHover($isHovered)
+    }
+}
+
+private struct CBGlassSecondaryButtonStyle: ButtonStyle {
+    var tint: Color? = nil
+
+    func makeBody(configuration: Configuration) -> some View {
+        CBGlassSecondaryButtonBody(label: configuration.label, isPressed: configuration.isPressed, tint: tint)
+    }
+}
+
+private struct CBGlassSecondaryButtonBody<Label: View>: View {
+    @Environment(\.controlSize) private var controlSize
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var isHovered = false
+    let label: Label
+    let isPressed: Bool
+    let tint: Color?
+
+    private var metrics: (h: CGFloat, v: CGFloat, minH: CGFloat, fontSize: CGFloat) {
+        switch controlSize {
+        case .mini: return (8, 3, 22, 11)
+        case .small: return (11, 4.5, 26, 11.5)
+        default: return (13, 6, 30, 12.5)
+        }
+    }
+
+    var body: some View {
+        let m = metrics
+        let glassTint: Color? = tint.map { $0.opacity(isHovered ? 0.30 : 0.20) }
+            ?? (isHovered ? Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06) : nil)
+        label
+            .font(.system(size: m.fontSize, weight: .medium))
+            .foregroundStyle(Color.primary.opacity(isEnabled ? 0.92 : 0.38))
+            .padding(.horizontal, m.h)
+            .padding(.vertical, m.v)
+            .frame(minHeight: m.minH)
+            .contentShape(Capsule())
+            .cbGlassSurface(in: Capsule(), tint: glassTint, interactive: isEnabled)
+            .overlay(
+                Capsule()
+                    .strokeBorder(
+                        CBColor.topRimGradient(contrast: contrast, colorScheme: colorScheme),
+                        lineWidth: contrast == .increased ? 1.1 : 0.75
+                    )
+            )
+            .scaleEffect(isPressed ? 0.975 : 1.0)
+            .cbHover($isHovered)
+    }
+}
+
+private struct CBGlassDestructiveButtonStyle: ButtonStyle {
+    var prominent: Bool = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        CBGlassDestructiveButtonBody(label: configuration.label, isPressed: configuration.isPressed, prominent: prominent)
+    }
+}
+
+private struct CBGlassDestructiveButtonBody<Label: View>: View {
+    @Environment(\.controlSize) private var controlSize
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false
+    let label: Label
+    let isPressed: Bool
+    let prominent: Bool
+
+    private var metrics: (h: CGFloat, v: CGFloat, minH: CGFloat, fontSize: CGFloat) {
+        switch controlSize {
+        case .mini: return (9, 3, 22, 11)
+        case .small: return (11, 4.5, 26, 11.5)
+        default: return (13, 6, 30, 12.5)
+        }
+    }
+
+    var body: some View {
+        let m = metrics
+        if prominent {
+            label
+                .font(.system(size: m.fontSize, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(isEnabled ? 0.98 : 0.45))
+                .padding(.horizontal, m.h)
+                .padding(.vertical, m.v)
+                .frame(minHeight: m.minH)
+                .contentShape(Capsule())
+                .cbGlassSurface(
+                    in: Capsule(),
+                    tint: CBColor.danger.opacity(isEnabled ? (isPressed ? 0.88 : 0.76) : 0.25),
+                    interactive: isEnabled
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(Color.white.opacity(0.26), lineWidth: 0.75)
+                )
+                .scaleEffect(isPressed ? 0.975 : 1.0)
+                .cbHover($isHovered)
+        } else {
+            let fgColor = colorScheme == .dark
+                ? Color(red: 1.0, green: 0.46, blue: 0.44)
+                : CBColor.danger
+            let tintAlpha: CGFloat = colorScheme == .dark
+                ? (isHovered ? 0.34 : 0.24)
+                : (isHovered ? 0.22 : 0.14)
+            label
+                .font(.system(size: m.fontSize, weight: .medium))
+                .foregroundStyle(fgColor.opacity(isEnabled ? 0.98 : 0.42))
+                .padding(.horizontal, m.h)
+                .padding(.vertical, m.v)
+                .frame(minHeight: m.minH)
+                .contentShape(Capsule())
+                .cbGlassSurface(
+                    in: Capsule(),
+                    tint: CBColor.danger.opacity(tintAlpha),
+                    interactive: isEnabled
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(CBColor.danger.opacity(isEnabled ? 0.46 : 0.18), lineWidth: 0.85)
+                )
+                .scaleEffect(isPressed ? 0.975 : 1.0)
+                .cbHover($isHovered)
+        }
+    }
+}
+
+private struct CBGlassIconButtonStyle: ButtonStyle {
+    var tint: Color? = nil
+
+    func makeBody(configuration: Configuration) -> some View {
+        CBGlassIconButtonBody(label: configuration.label, isPressed: configuration.isPressed, tint: tint)
+    }
+}
+
+private struct CBGlassIconButtonBody<Label: View>: View {
+    @Environment(\.controlSize) private var controlSize
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var isHovered = false
+    let label: Label
+    let isPressed: Bool
+    let tint: Color?
+
+    private var dimension: CGFloat {
+        switch controlSize {
+        case .mini: return 22
+        case .small: return 26
+        default: return 30
+        }
+    }
+
+    var body: some View {
+        let dim = dimension
+        let glassTint: Color? = tint?.opacity(0.22)
+            ?? (isHovered ? Color.primary.opacity(0.08) : nil)
+        label
+            .foregroundStyle(Color.primary.opacity(isEnabled ? 0.88 : 0.36))
+            .frame(width: dim, height: dim)
+            .contentShape(Circle())
+            .cbGlassSurface(in: Circle(), tint: glassTint, interactive: isEnabled)
+            .overlay(
+                Circle()
+                    .strokeBorder(
+                        CBColor.topRimGradient(contrast: contrast, colorScheme: colorScheme),
+                        lineWidth: 0.75
+                    )
+            )
+            .scaleEffect(isPressed ? 0.96 : 1.0)
+            .cbHover($isHovered)
+    }
+}
+
+// MARK: - Unified Liquid Glass Dropdown Controls
+
+struct CBGlassMenu<Label: View, Content: View>: View {
+    var active: Bool = false
+    var tint: Color = .accentColor
+    var showChevron: Bool = true
+    var circular: Bool = false
+    var compact: Bool = false
+    let content: Content
+    let label: Label
+
+    init(
+        active: Bool = false,
+        tint: Color = .accentColor,
+        showChevron: Bool = true,
+        circular: Bool = false,
+        compact: Bool = false,
+        @ViewBuilder content: () -> Content,
+        @ViewBuilder label: () -> Label
+    ) {
+        self.active = active
+        self.tint = tint
+        self.showChevron = showChevron
+        self.circular = circular
+        self.compact = compact
+        self.content = content()
+        self.label = label()
+    }
+
+    var body: some View {
+        Menu {
+            content
+        } label: {
+            if circular {
+                label
+                    .frame(width: compact ? 26 : 30, height: compact ? 26 : 30)
+                    .contentShape(Circle())
+                    .cbGlassSurface(in: Circle(), tint: active ? tint.opacity(0.22) : nil, interactive: true)
+            } else {
+                HStack(spacing: 5) {
+                    label
+                    if showChevron {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, compact ? 10 : 12)
+                .padding(.vertical, compact ? 4.5 : 6)
+                .frame(minHeight: compact ? 26 : 30)
+                .contentShape(Capsule())
+                .cbGlassSurface(in: Capsule(), tint: active ? tint.opacity(0.22) : nil, interactive: true)
+            }
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+    }
+}
+
+struct CBGlassPickerOption<ID: Hashable>: Identifiable {
+    let id: ID
+    let title: String
+}
+
+struct CBGlassPicker<SelectionValue: Hashable>: View {
+    @Binding var selection: SelectionValue
+    let options: [CBGlassPickerOption<SelectionValue>]
+    var icon: String? = nil
+    var placeholder: String = "Select"
+    var fillWidth: Bool = false
+
+    private var selectedTitle: String {
+        options.first(where: { $0.id == selection })?.title ?? placeholder
+    }
+
+    var body: some View {
+        Menu {
+            Picker("", selection: $selection) {
+                ForEach(options) { opt in
+                    Text(opt.title).tag(opt.id)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            HStack(spacing: 7) {
+                if let icon {
+                    Image(systemName: icon)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                Text(selectedTitle)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 6)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .frame(maxWidth: fillWidth ? .infinity : nil, minHeight: 30, alignment: .leading)
+            .contentShape(Capsule())
+            .cbGlassSurface(in: Capsule(), interactive: true)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+    }
 }
 
 // MARK: - Squircle Icon Badge (macOS System Settings / OrbStack style)
@@ -86,20 +798,21 @@ struct CBIconBadge: View {
 // MARK: - Status Pill
 
 struct CBStatusBadge: View {
+    @Environment(\.colorSchemeContrast) private var contrast
     let text: String
     let tint: Color
     var showDot: Bool = true
     var compact: Bool = false
 
     var body: some View {
-        HStack(spacing: compact ? 4 : 5) {
+        HStack(spacing: compact ? CBSpacing.xs : CBSpacing.sm - 1) {
             if showDot {
                 Circle()
                     .fill(tint)
-                    .frame(width: compact ? 5.5 : 6.5, height: compact ? 5.5 : 6.5)
+                    .frame(width: compact ? 6 : 6.5, height: compact ? 6 : 6.5)
             }
             Text(text)
-                .font(.system(size: compact ? 10.5 : 11, weight: .semibold))
+                .font(.system(size: compact ? 11 : 11.5, weight: .semibold))
                 .foregroundStyle(tint)
                 .lineLimit(1)
         }
@@ -107,12 +820,13 @@ struct CBStatusBadge: View {
         .padding(.vertical, compact ? 2.5 : 3.5)
         .background(
             Capsule()
-                .fill(tint.opacity(0.12))
+                .fill(tint.opacity(contrast == .increased ? 0.18 : 0.12))
         )
         .overlay(
             Capsule()
-                .strokeBorder(tint.opacity(0.22), lineWidth: 0.5)
+                .strokeBorder(tint.opacity(contrast == .increased ? 0.55 : 0.22), lineWidth: contrast == .increased ? 1 : 0.5)
         )
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -280,6 +994,70 @@ struct CBAdaptiveSplitRow: Layout {
     }
 }
 
+// MARK: - Deterministic Adaptive Multi-Column Grid Layout (macOS 13+)
+
+/// Computes column count purely from `proposal.width` so wide monospace chips
+/// never trigger `ViewThatFits` false-stacking, and equalizes item heights per row.
+struct CBAdaptiveColumns: Layout {
+    var minColumnWidth: CGFloat = 310
+    var spacing: CGFloat = 14
+    var maxColumns: Int = 2
+
+    private func resolvedColumns(totalWidth: CGFloat, count: Int) -> Int {
+        guard count > 1, totalWidth.isFinite, totalWidth > 0 else { return 1 }
+        let raw = Int(floor((totalWidth + spacing) / (minColumnWidth + spacing)))
+        return max(1, min(maxColumns, min(count, raw)))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        let totalWidth = proposal.width ?? (CGFloat(min(maxColumns, subviews.count)) * minColumnWidth + CGFloat(max(min(maxColumns, subviews.count) - 1, 0)) * spacing)
+        let columns = resolvedColumns(totalWidth: totalWidth, count: subviews.count)
+        let colWidth = max(1, (totalWidth - CGFloat(columns - 1) * spacing) / CGFloat(columns))
+
+        var totalHeight: CGFloat = 0
+        var rowStart = 0
+        while rowStart < subviews.count {
+            let rowEnd = min(rowStart + columns, subviews.count)
+            var rowHeight: CGFloat = 0
+            for idx in rowStart..<rowEnd {
+                let sz = subviews[idx].sizeThatFits(ProposedViewSize(width: colWidth, height: nil))
+                rowHeight = max(rowHeight, sz.height)
+            }
+            if rowStart > 0 { totalHeight += spacing }
+            totalHeight += rowHeight
+            rowStart = rowEnd
+        }
+        return CGSize(width: totalWidth, height: totalHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        let columns = resolvedColumns(totalWidth: bounds.width, count: subviews.count)
+        let colWidth = max(1, (bounds.width - CGFloat(columns - 1) * spacing) / CGFloat(columns))
+
+        var y = bounds.minY
+        var rowStart = 0
+        while rowStart < subviews.count {
+            let rowEnd = min(rowStart + columns, subviews.count)
+            var rowHeight: CGFloat = 0
+            for idx in rowStart..<rowEnd {
+                let sz = subviews[idx].sizeThatFits(ProposedViewSize(width: colWidth, height: nil))
+                rowHeight = max(rowHeight, sz.height)
+            }
+            for offset in 0..<(rowEnd - rowStart) {
+                let x = bounds.minX + CGFloat(offset) * (colWidth + spacing)
+                subviews[rowStart + offset].place(
+                    at: CGPoint(x: x, y: y),
+                    proposal: ProposedViewSize(width: colWidth, height: rowHeight)
+                )
+            }
+            y += rowHeight + spacing
+            rowStart = rowEnd
+        }
+    }
+}
+
 // MARK: - Responsive Adaptive Container Width
 
 /// Centers readable page content inside wide windows while keeping the ScrollView
@@ -330,10 +1108,14 @@ struct CBAdaptiveCanvasModifier: ViewModifier {
 // MARK: - Top-Level Surface Card (Never Nested)
 
 struct CBCard<HeaderTrailing: View, Content: View>: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var colorScheme
     let title: String?
     let subtitle: String?
     let icon: String?
     let iconTint: Color
+    let accentGlow: Color?
     let padding: CGFloat
     let fillHeight: Bool
     let headerTrailing: HeaderTrailing
@@ -344,7 +1126,8 @@ struct CBCard<HeaderTrailing: View, Content: View>: View {
         subtitle: String? = nil,
         icon: String? = nil,
         iconTint: Color = CBColor.info,
-        padding: CGFloat = 16,
+        accentGlow: Color? = nil,
+        padding: CGFloat = CBSpacing.xl,
         fillHeight: Bool = false,
         @ViewBuilder headerTrailing: () -> HeaderTrailing,
         @ViewBuilder content: () -> Content
@@ -353,6 +1136,7 @@ struct CBCard<HeaderTrailing: View, Content: View>: View {
         self.subtitle = subtitle
         self.icon = icon
         self.iconTint = iconTint
+        self.accentGlow = accentGlow
         self.padding = padding
         self.fillHeight = fillHeight
         self.headerTrailing = headerTrailing()
@@ -360,12 +1144,13 @@ struct CBCard<HeaderTrailing: View, Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        VStack(alignment: .leading, spacing: CBSpacing.lg + 2) {
             if title != nil || icon != nil {
                 CBAdaptiveSplitRow(
                     minLeadingWidth: 200,
-                    spacing: 12,
-                    verticalSpacing: 10,
+                    spacing: CBSpacing.lg,
+                    verticalSpacing: CBSpacing.md,
                     verticalAlignment: (subtitle?.isEmpty == false) ? .top : .center
                 ) {
                     cardHeaderLeading
@@ -377,24 +1162,45 @@ struct CBCard<HeaderTrailing: View, Content: View>: View {
         }
         .padding(padding)
         .frame(maxWidth: .infinity, maxHeight: fillHeight ? .infinity : nil, alignment: .topLeading)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(CBColor.surface)
-        )
+        .background {
+            ZStack {
+                if reduceTransparency {
+                    shape.fill(CBColor.canvas)
+                } else {
+                    shape.fill(.regularMaterial)
+                    shape.fill(colorScheme == .dark ? Color.white.opacity(0.035) : Color.white.opacity(0.45))
+                }
+                if let glow = accentGlow {
+                    shape.fill(
+                        LinearGradient(
+                            colors: [
+                                glow.opacity(colorScheme == .dark ? 0.14 : 0.08),
+                                Color.clear,
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                }
+            }
+            .clipShape(shape)
+        }
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(CBColor.hairline, lineWidth: 0.75)
+            shape.strokeBorder(
+                CBColor.topRimGradient(contrast: contrast, colorScheme: colorScheme),
+                lineWidth: contrast == .increased ? 1.25 : 1.0
+            )
         )
-        .shadow(color: Color.black.opacity(0.03), radius: 3, x: 0, y: 1)
+        .shadow(color: CBColor.cardShadow(contrast: contrast, colorScheme: colorScheme), radius: 14, x: 0, y: 4)
     }
 
     @ViewBuilder
     private var cardHeaderLeading: some View {
-        HStack(alignment: (subtitle?.isEmpty == false) ? .top : .center, spacing: 10) {
+        HStack(alignment: (subtitle?.isEmpty == false) ? .top : .center, spacing: CBSpacing.md + 2) {
             if let icon {
                 CBIconBadge(systemName: icon, tint: iconTint, size: 28, symbolSize: 13)
             }
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: CBSpacing.xxs) {
                 if let title {
                     Text(title)
                         .font(.system(size: 13.5, weight: .semibold))
@@ -403,7 +1209,7 @@ struct CBCard<HeaderTrailing: View, Content: View>: View {
                 }
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -418,6 +1224,7 @@ extension CBCard where HeaderTrailing == EmptyView {
         subtitle: String? = nil,
         icon: String? = nil,
         iconTint: Color = CBColor.info,
+        accentGlow: Color? = nil,
         padding: CGFloat = 16,
         fillHeight: Bool = false,
         @ViewBuilder content: () -> Content
@@ -427,6 +1234,7 @@ extension CBCard where HeaderTrailing == EmptyView {
             subtitle: subtitle,
             icon: icon,
             iconTint: iconTint,
+            accentGlow: accentGlow,
             padding: padding,
             fillHeight: fillHeight,
             headerTrailing: { EmptyView() },
@@ -438,45 +1246,61 @@ extension CBCard where HeaderTrailing == EmptyView {
 // MARK: - Hover-Responsive Interactive Tile
 
 struct CBInteractiveTile<Content: View>: View {
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var colorScheme
     let accentTint: Color
+    var isActive: Bool = false
     let action: () -> Void
     let content: Content
     @State private var isHovered = false
 
     init(
         accentTint: Color = .accentColor,
+        isActive: Bool = false,
         action: @escaping () -> Void,
         @ViewBuilder content: () -> Content
     ) {
         self.accentTint = accentTint
+        self.isActive = isActive
         self.action = action
         self.content = content()
     }
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        let glassTint: Color? = isActive
+            ? accentTint.opacity(colorScheme == .dark ? 0.24 : 0.14)
+            : (isHovered ? accentTint.opacity(0.08) : nil)
         Button(action: action) {
             content
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(isHovered ? CBColor.surfaceElevated : CBColor.surface)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(
-                            isHovered ? accentTint.opacity(0.42) : CBColor.hairline,
-                            lineWidth: isHovered ? 1 : 0.75
+                .padding(CBSpacing.lg + 2)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background {
+                    if isActive {
+                        LinearGradient(
+                            colors: [
+                                accentTint.opacity(colorScheme == .dark ? 0.20 : 0.11),
+                                Color.clear,
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
                         )
+                        .clipShape(shape)
+                    }
+                }
+                .contentShape(shape)
+                .cbGlassSurface(in: shape, tint: glassTint, interactive: true)
+                .overlay(
+                    shape.strokeBorder(
+                        isActive || isHovered
+                            ? accentTint.opacity(isHovered ? 0.68 : 0.42)
+                            : CBColor.hairline(contrast: contrast),
+                        lineWidth: isActive || isHovered ? 1.0 : 0.75
+                    )
                 )
-                .shadow(color: Color.black.opacity(isHovered ? 0.06 : 0.025), radius: isHovered ? 5 : 2, x: 0, y: 1)
         }
         .buttonStyle(.plain)
-        .onHover { hovering in
-            withAnimation(.easeOut(duration: 0.12)) {
-                isHovered = hovering
-            }
-        }
+        .cbHover($isHovered)
     }
 }
 
@@ -504,15 +1328,15 @@ struct CBFormRow<Control: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             CBAdaptiveSplitRow(
                 minLeadingWidth: 180,
-                spacing: 16,
-                verticalSpacing: 8,
+                spacing: CBSpacing.xl,
+                verticalSpacing: CBSpacing.md,
                 verticalAlignment: .center
             ) {
                 rowLabel
                     .frame(maxWidth: .infinity, alignment: .leading)
                 control
             }
-            .padding(.vertical, 8)
+            .padding(.vertical, CBSpacing.md)
             if showDivider {
                 Divider().opacity(0.6)
             }
@@ -520,14 +1344,14 @@ struct CBFormRow<Control: View>: View {
     }
 
     private var rowLabel: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: CBSpacing.xxs) {
             Text(title)
-                .font(.system(size: 12.5, weight: .medium))
+                .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
             if let subtitle, !subtitle.isEmpty {
                 Text(subtitle)
-                    .font(.system(size: 11))
+                    .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -562,6 +1386,7 @@ struct CBKeyValueRow<Value: View>: View {
 // MARK: - Copyable Monospace Chip
 
 struct CBCopyableChip: View {
+    @Environment(\.colorSchemeContrast) private var contrast
     let label: String?
     let value: String
     var maxWidth: CGFloat? = nil
@@ -584,10 +1409,10 @@ struct CBCopyableChip: View {
                 copied = false
             }
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: CBSpacing.sm) {
                 if let label, !label.isEmpty {
                     Text(label)
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.secondary)
                 }
                 Text(value)
@@ -595,29 +1420,40 @@ struct CBCopyableChip: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .layoutPriority(-1)
                 Image(systemName: copied ? "checkmark" : "doc.on.doc")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(copied ? CBColor.positive : .secondary)
             }
-            .padding(.horizontal, 9)
+            .padding(.horizontal, 11)
             .padding(.vertical, 5)
-            .frame(maxWidth: maxWidth, alignment: .leading)
+            .frame(maxWidth: maxWidth, minHeight: 26, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                Capsule()
                     .fill(isHovered ? CBColor.hoverFill : CBColor.surfaceRecessed)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(copied ? CBColor.positive.opacity(0.45) : CBColor.hairline, lineWidth: 0.75)
+                Capsule()
+                    .strokeBorder(
+                        copied ? CBColor.positive.opacity(0.55) : CBColor.hairline(contrast: contrast),
+                        lineWidth: contrast == .increased ? 1 : 0.75
+                    )
             )
         }
         .buttonStyle(.plain)
         .help(L10n.text("common.copy", fallback: "Copy"))
-        .onHover { hovering in
-            withAnimation(.easeOut(duration: 0.1)) {
-                isHovered = hovering
-            }
+        .accessibilityLabel(accessibilityCopyDescription)
+        .cbHover($isHovered)
+    }
+
+    private var accessibilityCopyDescription: String {
+        let action = copied
+            ? L10n.text("desktop.copied", fallback: "Copied")
+            : L10n.text("common.copy", fallback: "Copy")
+        if let label, !label.isEmpty {
+            return "\(action) \(label): \(value)"
         }
+        return "\(action) \(value)"
     }
 }
 
@@ -646,8 +1482,8 @@ struct CBCodeSnippetBox: View {
                     Label(copied ? copiedLabel : copyLabel, systemImage: copied ? "checkmark" : "doc.on.doc")
                         .font(.system(size: 11, weight: .medium))
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
+                .cbSecondaryButton()
+                .controlSize(.small)
             }
             .padding(.horizontal, 11)
             .padding(.vertical, 7)
@@ -666,15 +1502,15 @@ struct CBCodeSnippetBox: View {
             .frame(maxHeight: maxHeight)
             .background(CBColor.surfaceCode)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
                 .strokeBorder(CBColor.hairline, lineWidth: 0.75)
         )
     }
 }
 
-// MARK: - Segmented Pill Tab Bar for Channels
+// MARK: - Segmented Liquid Glass Pill Tab Bar for Channels
 
 struct CBTabItem<ID: Hashable>: Identifiable {
     let id: ID
@@ -685,6 +1521,9 @@ struct CBTabItem<ID: Hashable>: Identifiable {
 }
 
 struct CBSegmentedTabBar<ID: Hashable>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var colorScheme
     let items: [CBTabItem<ID>]
     @Binding var selection: ID
 
@@ -695,102 +1534,130 @@ struct CBSegmentedTabBar<ID: Hashable>: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 tabStrip(fillWidth: false)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .clipShape(Capsule())
         }
     }
 
     private func tabStrip(fillWidth: Bool) -> some View {
-        HStack(spacing: 4) {
-            ForEach(items) { item in
-                CBSegmentedTabButton(
-                    item: item,
-                    isSelected: selection == item.id,
-                    fillWidth: fillWidth,
-                    action: {
-                        withAnimation(.easeOut(duration: 0.14)) {
-                            selection = item.id
+        CBGlassContainer(spacing: 4) {
+            HStack(spacing: CBSpacing.xs) {
+                ForEach(items) { item in
+                    CBSegmentedTabButton(
+                        item: item,
+                        isSelected: selection == item.id,
+                        fillWidth: fillWidth,
+                        action: {
+                            CBMotion.perform(reduceMotion: reduceMotion, CBMotion.standard) {
+                                selection = item.id
+                            }
                         }
-                    }
-                )
+                    )
+                }
             }
         }
         .padding(4)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(CBColor.surfaceRecessed)
-        )
+        .background {
+            Capsule()
+                .fill(.ultraThinMaterial)
+                .overlay(Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.05 : 0.03)))
+        }
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(CBColor.hairline, lineWidth: 0.75)
+            Capsule()
+                .strokeBorder(
+                    CBColor.topRimGradient(contrast: contrast, colorScheme: colorScheme),
+                    lineWidth: contrast == .increased ? 1.1 : 0.85
+                )
         )
     }
 }
 
 private struct CBSegmentedTabButton<ID: Hashable>: View {
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var colorScheme
     let item: CBTabItem<ID>
     let isSelected: Bool
     var fillWidth: Bool = true
     let action: () -> Void
     @State private var isHovered = false
 
+    @ViewBuilder
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: item.icon)
-                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(isSelected ? Color.accentColor : .secondary)
-                Text(item.title)
-                    .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(isSelected ? .primary : .secondary)
-                    .lineLimit(1)
-                if let dot = item.statusColor {
-                    Circle()
-                        .fill(dot)
-                        .frame(width: 6, height: 6)
-                }
-                if item.badgeCount > 0 {
-                    Text("\(item.badgeCount)")
-                        .font(.system(size: 10, weight: .bold).monospacedDigit())
-                        .foregroundStyle(isSelected ? .white : .secondary)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(
-                            Capsule().fill(isSelected ? Color.accentColor : Color.primary.opacity(0.1))
-                        )
-                }
+        let labelContent = HStack(spacing: CBSpacing.sm) {
+            Image(systemName: item.icon)
+                .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? (colorScheme == .dark ? .white : CBColor.info) : .secondary)
+            Text(item.title)
+                .font(.system(size: 12, weight: isSelected ? .bold : .medium))
+                .foregroundStyle(isSelected ? (colorScheme == .dark ? .white : .primary) : .secondary)
+                .lineLimit(1)
+            if let dot = item.statusColor {
+                Circle()
+                    .fill(dot)
+                    .frame(width: 6, height: 6)
             }
-            .fixedSize(horizontal: true, vertical: false)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 6.5)
-            .frame(maxWidth: fillWidth ? .infinity : nil)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(isSelected ? CBColor.surfaceElevated : (isHovered ? CBColor.hoverFill : Color.clear))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(isSelected ? CBColor.hairline : Color.clear, lineWidth: 0.75)
-            )
-            .shadow(color: isSelected ? Color.black.opacity(0.05) : .clear, radius: 2, x: 0, y: 1)
+            if item.badgeCount > 0 {
+                Text("\(item.badgeCount)")
+                    .font(.system(size: 10.5, weight: .bold).monospacedDigit())
+                    .foregroundStyle(isSelected ? .white : .secondary)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(
+                        Capsule().fill(isSelected ? Color.white.opacity(colorScheme == .dark ? 0.25 : 0.85) : Color.primary.opacity(0.1))
+                    )
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .frame(maxWidth: fillWidth ? .infinity : nil, minHeight: 28)
+        .contentShape(Capsule())
+
+        Button(action: action) {
+            if isSelected {
+                labelContent
+                    .background(Capsule().fill(CBColor.info.opacity(colorScheme == .dark ? 0.26 : 0.14)))
+                    .cbGlassSurface(
+                        in: Capsule(),
+                        tint: CBColor.info.opacity(colorScheme == .dark ? 0.56 : 0.24),
+                        interactive: true
+                    )
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(
+                                CBColor.info.opacity(contrast == .increased ? 0.90 : (colorScheme == .dark ? 0.65 : 0.45)),
+                                lineWidth: contrast == .increased ? 1.2 : 0.85
+                            )
+                    )
+            } else {
+                labelContent
+                    .background {
+                        if isHovered {
+                            Capsule()
+                                .fill(Color.primary.opacity(0.06))
+                        }
+                    }
+            }
         }
         .buttonStyle(.plain)
-        .onHover { hovering in
-            withAnimation(.easeOut(duration: 0.1)) {
-                isHovered = hovering
-            }
-        }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .cbHover($isHovered)
     }
 }
 
 // MARK: - Inline Feedback Banner
 
 struct CBBanner: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var colorScheme
     let message: String
     let tint: Color
     let icon: String
     var onDismiss: (() -> Void)? = nil
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         HStack(alignment: .center, spacing: 9) {
             Image(systemName: icon)
                 .font(.system(size: 13, weight: .semibold))
@@ -800,30 +1667,46 @@ struct CBBanner: View {
                 .foregroundStyle(.primary)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 4)
+            Spacer(minLength: CBSpacing.xs)
             if let onDismiss {
                 Button {
-                    withAnimation(.easeOut(duration: 0.16)) {
+                    CBMotion.perform(reduceMotion: reduceMotion, CBMotion.standard) {
                         onDismiss()
                     }
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(L10n.text("common.close", fallback: "Close"))
                 .help(L10n.text("desktop.onboarding.dismiss", fallback: "Hide"))
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, CBSpacing.lg)
         .padding(.vertical, 9)
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(tint.opacity(0.09))
+        .background {
+            ZStack {
+                if !reduceTransparency {
+                    shape.fill(.thinMaterial)
+                }
+                shape.fill(tint.opacity(contrast == .increased ? 0.16 : 0.10))
+            }
+            .clipShape(shape)
+        }
+        .overlay(
+            shape.strokeBorder(
+                contrast == .increased ? tint.opacity(0.55) : Color.clear,
+                lineWidth: contrast == .increased ? 1 : 0
+            )
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(tint.opacity(0.24), lineWidth: 0.75)
+            shape.strokeBorder(
+                CBColor.topRimGradient(contrast: contrast, colorScheme: colorScheme),
+                lineWidth: 0.75
+            )
         )
     }
 }
@@ -873,34 +1756,384 @@ extension CBPaneHeader where Trailing == EmptyView {
 // MARK: - Compact Metric Cell (Recessed, No Nested Card Border)
 
 struct CBMetricCell: View {
+    @Environment(\.colorSchemeContrast) private var contrast
     let label: String
     let value: String
     var detail: String? = nil
     var tint: Color = .primary
+    var icon: String? = nil
+    var accentTint: Color? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(label)
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                if let icon {
+                    Image(systemName: icon)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(accentTint ?? .secondary)
+                        .accessibilityHidden(true)
+                }
+                Text(label)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
             Text(value)
-                .font(.system(size: 20, weight: .semibold, design: .rounded).monospacedDigit())
+                .font(.system(size: 22, weight: .semibold, design: .rounded).monospacedDigit())
                 .foregroundStyle(tint)
                 .lineLimit(1)
             if let detail, !detail.isEmpty {
                 Text(detail)
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, CBSpacing.lg)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(CBColor.surfaceRecessed)
         )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(CBColor.hairline(contrast: contrast), lineWidth: contrast == .increased ? 1 : 0.7)
+        )
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: - Unsaved Draft Indicator Badge
+
+struct CBUnsavedDotBadge: View {
+    var body: some View {
+        CBStatusBadge(
+            text: L10n.text("desktop.badge.unsaved", fallback: "Unsaved"),
+            tint: CBColor.warning,
+            showDot: true,
+            compact: true
+        )
+    }
+}
+
+// MARK: - Progressive Disclosure Section (macOS HIG)
+
+struct CBDisclosureSection<Content: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    let title: String
+    var summaryBadge: String? = nil
+    @Binding var isExpanded: Bool
+    let content: Content
+    @State private var isHovered = false
+
+    init(
+        _ title: String,
+        summaryBadge: String? = nil,
+        isExpanded: Binding<Bool>,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.title = title
+        self.summaryBadge = summaryBadge
+        self._isExpanded = isExpanded
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                CBMotion.perform(reduceMotion: reduceMotion, CBMotion.standard) {
+                    isExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: CBSpacing.md) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .frame(width: 12)
+                    Text(title)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Spacer(minLength: CBSpacing.md)
+                    if let summaryBadge, !summaryBadge.isEmpty {
+                        Text(summaryBadge)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color.primary.opacity(0.08)))
+                            .overlay(Capsule().strokeBorder(CBColor.hairline, lineWidth: 0.5))
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, CBSpacing.lg)
+                .padding(.vertical, CBSpacing.sm + 2)
+                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                .background(isHovered ? CBColor.hoverFill : Color.clear)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .cbHover($isHovered)
+            .accessibilityAddTraits(.isHeader)
+
+            if isExpanded {
+                Divider().opacity(0.55)
+                content
+                    .padding(.horizontal, CBSpacing.lg)
+                    .padding(.vertical, CBSpacing.sm)
+            }
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .fill(CBColor.surfaceRecessed)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .strokeBorder(CBColor.hairline(contrast: contrast), lineWidth: contrast == .increased ? 1 : 0.75)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+    }
+}
+
+// MARK: - Quick Jump Command Palette (⌘K)
+
+struct CBCommandItem: Identifiable {
+    let id: String
+    let title: String
+    let subtitle: String?
+    let category: String
+    let symbolName: String
+    let tint: Color
+    var shortcutHint: String? = nil
+    let action: () -> Void
+}
+
+struct CBCommandPaletteOverlay: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Binding var isPresented: Bool
+    let items: [CBCommandItem]
+
+    @State private var query: String = ""
+    @State private var selectedIndex: Int = 0
+    @FocusState private var searchFocused: Bool
+
+    private var filteredItems: [CBCommandItem] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return items }
+        return items.filter { item in
+            if item.title.lowercased().contains(trimmed) { return true }
+            if item.category.lowercased().contains(trimmed) { return true }
+            if let sub = item.subtitle?.lowercased(), sub.contains(trimmed) { return true }
+            return false
+        }
+    }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Color.black.opacity(reduceTransparency ? 0.45 : 0.28)
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    dismiss()
+                }
+
+            VStack(spacing: 0) {
+                HStack(spacing: CBSpacing.md + 2) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    TextField(
+                        L10n.text("desktop.palette.placeholder", fallback: "Search sections, apps, projects, or actions…"),
+                        text: $query
+                    )
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 14))
+                    .focused($searchFocused)
+                    .onSubmit {
+                        runSelected()
+                    }
+                    .onChange(of: query) { _ in
+                        selectedIndex = 0
+                    }
+
+                    if !query.isEmpty {
+                        Button {
+                            query = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 24, height: 24)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(L10n.text("common.clear", fallback: "Clear"))
+                    }
+
+                    Text("Esc")
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(RoundedRectangle(cornerRadius: CBRadius.xs).fill(Color.primary.opacity(0.08)))
+                }
+                .padding(.horizontal, CBSpacing.xl)
+                .padding(.vertical, CBSpacing.lg)
+
+                Divider().opacity(0.6)
+
+                let matches = filteredItems
+                if matches.isEmpty {
+                    VStack(spacing: CBSpacing.md) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 20, weight: .light))
+                            .foregroundStyle(.tertiary)
+                        Text(L10n.text("desktop.palette.empty", fallback: "No matching commands"))
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 36)
+                } else {
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: CBSpacing.xxs) {
+                                ForEach(Array(matches.enumerated()), id: \.element.id) { index, item in
+                                    CBCommandPaletteRow(
+                                        item: item,
+                                        isSelected: index == clampedIndex(in: matches),
+                                        onSelect: {
+                                            execute(item)
+                                        }
+                                    )
+                                    .id(item.id)
+                                }
+                            }
+                            .padding(CBSpacing.md)
+                        }
+                        .frame(maxHeight: 340)
+                        .onChange(of: selectedIndex) { _ in
+                            let idx = clampedIndex(in: matches)
+                            guard matches.indices.contains(idx) else { return }
+                            proxy.scrollTo(matches[idx].id, anchor: .center)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: 560)
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .cbGlassSurface(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .shadow(color: Color.black.opacity(0.28), radius: 32, x: 0, y: 16)
+            .padding(.top, 78)
+            .padding(.horizontal, CBSpacing.xxl)
+        }
+        // Hidden macOS 13-compatible keyboard navigation buttons.
+        .background {
+            HStack(spacing: 0) {
+                Button("") { moveSelection(-1) }
+                    .keyboardShortcut(.upArrow, modifiers: [])
+                Button("") { moveSelection(1) }
+                    .keyboardShortcut(.downArrow, modifiers: [])
+                Button("") { runSelected() }
+                    .keyboardShortcut(.return, modifiers: [])
+                Button("") { dismiss() }
+                    .keyboardShortcut(.escape, modifiers: [])
+            }
+            .opacity(0)
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+        }
+        .onAppear {
+            query = ""
+            selectedIndex = 0
+            DispatchQueue.main.async {
+                searchFocused = true
+            }
+        }
+    }
+
+    private func clampedIndex(in matches: [CBCommandItem]) -> Int {
+        guard !matches.isEmpty else { return 0 }
+        return min(max(selectedIndex, 0), matches.count - 1)
+    }
+
+    private func moveSelection(_ delta: Int) {
+        let matches = filteredItems
+        guard !matches.isEmpty else { return }
+        let next = (clampedIndex(in: matches) + delta + matches.count) % matches.count
+        selectedIndex = next
+    }
+
+    private func runSelected() {
+        let matches = filteredItems
+        guard !matches.isEmpty else { return }
+        execute(matches[clampedIndex(in: matches)])
+    }
+
+    private func execute(_ item: CBCommandItem) {
+        dismiss()
+        item.action()
+    }
+
+    private func dismiss() {
+        CBMotion.perform(reduceMotion: reduceMotion, CBMotion.standard) {
+            isPresented = false
+        }
+    }
+}
+
+private struct CBCommandPaletteRow: View {
+    let item: CBCommandItem
+    let isSelected: Bool
+    let onSelect: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: onSelect) {
+            HStack(spacing: CBSpacing.md + 2) {
+                CBIconBadge(systemName: item.symbolName, tint: item.tint, size: 26, symbolSize: 12, style: isSelected ? .solid : .tinted)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(item.title)
+                        .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if let subtitle = item.subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: CBSpacing.md)
+                Text(item.category)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                if let hint = item.shortcutHint, !hint.isEmpty {
+                    Text(hint)
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(RoundedRectangle(cornerRadius: CBRadius.xs).fill(Color.primary.opacity(0.07)))
+                }
+            }
+            .padding(.horizontal, CBSpacing.md + 2)
+            .padding(.vertical, CBSpacing.sm + 1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(isSelected ? CBColor.selectedFill : (isHovered ? CBColor.hoverFill : Color.clear))
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .cbHover($isHovered)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

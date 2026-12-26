@@ -171,6 +171,10 @@ final class DesktopWorkspaceViewModel: ObservableObject {
 
     @Published var selectedSection: DesktopSection = .overview
     @Published var selectedConnectionsTab: ConnectionsChannelTab = .embeddedHTTP
+    @Published var showCommandPalette: Bool = false
+    @Published var sidebarToggleToken: Int = 0
+    @Published var searchFocusToken: Int = 0
+    @Published var projectsSearchQuery: String = ""
     let recordsViewModel: RecordsViewModel
     let preferences: DesktopPreferences
     private weak var engine: ComputerEngine?
@@ -724,6 +728,24 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         projects.filter { !Self.isProjectAvailable($0) }
     }
 
+    var filteredAvailableProjects: [ProjectRecord] {
+        filterProjectsByQuery(availableProjects)
+    }
+
+    var filteredUnavailableProjects: [ProjectRecord] {
+        filterProjectsByQuery(unavailableProjects)
+    }
+
+    private func filterProjectsByQuery(_ list: [ProjectRecord]) -> [ProjectRecord] {
+        let q = projectsSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return list }
+        return list.filter { proj in
+            if proj.name.lowercased().contains(q) { return true }
+            if proj.project_id.lowercased().contains(q) { return true }
+            return proj.roots.contains { $0.path.lowercased().contains(q) }
+        }
+    }
+
     var selectedProject: ProjectRecord? {
         guard let id = selectedProjectID else { return availableProjects.first ?? projects.first }
         return projects.first(where: { $0.project_id == id }) ?? availableProjects.first ?? projects.first
@@ -1135,6 +1157,25 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     func openConnections(tab: ConnectionsChannelTab) {
         selectedConnectionsTab = tab
         selectSection(.connections)
+    }
+
+    func toggleCommandPalette() {
+        showCommandPalette.toggle()
+    }
+
+    func requestSidebarToggle() {
+        sidebarToggleToken += 1
+    }
+
+    func triggerFind() {
+        switch selectedSection {
+        case .activity:
+            recordsViewModel.searchFocusToken += 1
+        case .projects:
+            searchFocusToken += 1
+        default:
+            showCommandPalette = true
+        }
     }
 
     func windowDidAppear() {

@@ -6,6 +6,35 @@ import SwiftUI
 /// the Connections & Tunnels surface modular.
 struct CloudflareTunnelCardView: View {
     @ObservedObject var viewModel: DesktopWorkspaceViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showNetworkTuning = false
+
+    private var hasNonDefaultNetworkTuning: Bool {
+        !viewModel.cfProxyURLInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || viewModel.cfProtocolInput != "auto"
+            || viewModel.cfEdgeIPVersionInput != "auto"
+            || !viewModel.cfBinaryPathInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var networkTuningSummary: String {
+        let hasProxy = !viewModel.cfProxyURLInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        var parts: [String] = []
+        if hasProxy {
+            parts.append(L10n.text("desktop.cf.latency.route_proxy", fallback: "Proxy"))
+        }
+        if hasProxy {
+            parts.append("HTTP/2")
+        } else if viewModel.cfProtocolInput != "auto" {
+            parts.append(viewModel.cfProtocolInput.uppercased())
+        }
+        if !hasProxy && viewModel.cfEdgeIPVersionInput != "auto" {
+            parts.append("IPv\(viewModel.cfEdgeIPVersionInput)")
+        }
+        if parts.isEmpty {
+            return L10n.text("desktop.cf.option.auto", fallback: "Auto")
+        }
+        return parts.joined(separator: " · ")
+    }
 
     var body: some View {
         let cfStatus = viewModel.cfTunnelStatus
@@ -21,73 +50,77 @@ struct CloudflareTunnelCardView: View {
             icon: "cloud.bolt.fill",
             iconTint: CBColor.teal
         ) {
-            CBWrapLayout(spacing: 8, lineSpacing: 6) {
+            HStack(spacing: CBSpacing.md) {
+                if viewModel.cfFormDirty {
+                    CBUnsavedDotBadge()
+                }
                 CBStatusBadge(
                     text: localizedCloudflareState(cfState),
                     tint: cloudflareStateTint(cfState)
                 )
-                Button {
-                    viewModel.probeCloudflareLatency()
-                } label: {
-                    if viewModel.cfLatencyProbing {
-                        HStack(spacing: 5) {
-                            ProgressView().controlSize(.small)
-                            Text(L10n.text("desktop.cf.latency.testing", fallback: "Testing…"))
-                                .font(.system(size: 11.5))
-                        }
-                    } else {
-                        Label(
-                            L10n.text("desktop.cf.latency.button", fallback: "Test Latency"),
-                            systemImage: "gauge.with.needle"
-                        )
-                        .font(.system(size: 11.5))
-                    }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(viewModel.cfLatencyProbing || viewModel.cfTunnelApplying || viewModel.probeableCloudflarePublicURL == nil)
-                .help(L10n.text("desktop.cf.latency.help", fallback: "Measure local origin and public Cloudflare HTTPS /healthz round-trip latency (cold TLS + warm keep-alive)"))
-                if cfEnabled {
+            CBGlassContainer(spacing: 8) {
+                HStack(spacing: 8) {
                     Button {
-                        viewModel.reconnectChannels(targets: ["cloudflare"], reason: "manual")
+                        viewModel.probeCloudflareLatency()
                     } label: {
-                        if viewModel.isReconnectingTarget("cloudflare") {
-                            ProgressView().controlSize(.small)
+                        if viewModel.cfLatencyProbing {
+                            HStack(spacing: 5) {
+                                ProgressView().controlSize(.small)
+                                Text(L10n.text("desktop.cf.latency.testing", fallback: "Testing…"))
+                                    .font(.system(size: 11.5))
+                            }
                         } else {
                             Label(
-                                L10n.text("desktop.reconnect.button", fallback: "Reconnect"),
-                                systemImage: "arrow.triangle.2.circlepath"
+                                L10n.text("desktop.cf.latency.button", fallback: "Test Latency"),
+                                systemImage: "gauge.with.needle"
                             )
                             .font(.system(size: 11.5))
                         }
                     }
-                    .buttonStyle(.bordered)
+                    .cbSecondaryButton()
                     .controlSize(.small)
-                    .disabled(viewModel.cfTunnelApplying || viewModel.isReconnectingTarget("cloudflare"))
-                    .help(L10n.text("desktop.cf.reconnect_help", fallback: "Restart cloudflared to establish a fresh tunnel after Wi-Fi switch"))
+                    .disabled(viewModel.cfLatencyProbing || viewModel.cfTunnelApplying || viewModel.probeableCloudflarePublicURL == nil)
+                    .help(L10n.text("desktop.cf.latency.help", fallback: "Measure local origin and public Cloudflare HTTPS /healthz round-trip latency (cold TLS + warm keep-alive)"))
+
+                    CBGlassMenu(showChevron: false, circular: true, compact: true) {
+                        if cfEnabled {
+                            Button {
+                                viewModel.reconnectChannels(targets: ["cloudflare"], reason: "manual")
+                            } label: {
+                                Label(
+                                    L10n.text("desktop.reconnect.button", fallback: "Reconnect"),
+                                    systemImage: "arrow.triangle.2.circlepath"
+                                )
+                            }
+                            .disabled(viewModel.cfTunnelApplying || viewModel.isReconnectingTarget("cloudflare"))
+                        }
+                        Button {
+                            viewModel.openCloudflareDashboard()
+                        } label: {
+                            Label(
+                                L10n.text("desktop.cf.open_dashboard", fallback: "Cloudflare Console"),
+                                systemImage: "arrow.up.forward.square"
+                            )
+                        }
+                        Divider()
+                        Button {
+                            viewModel.refreshCloudflareTunnel(silent: false)
+                        } label: {
+                            Label(L10n.text("common.refresh", fallback: "Refresh"), systemImage: "arrow.clockwise")
+                        }
+                        .disabled(viewModel.cfTunnelLoading || viewModel.cfTunnelApplying)
+                    } label: {
+                        if viewModel.isReconnectingTarget("cloudflare") {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 12.5, weight: .semibold))
+                        }
+                    }
+                    .accessibilityLabel(L10n.text("desktop.cf.more_actions", fallback: "More Cloudflare actions"))
+                    .help(L10n.text("desktop.cf.more_actions", fallback: "More Cloudflare actions"))
                 }
-                Button {
-                    viewModel.openCloudflareDashboard()
-                } label: {
-                    Label(
-                        L10n.text("desktop.cf.open_dashboard", fallback: "Cloudflare Console"),
-                        systemImage: "arrow.up.forward.square"
-                    )
-                    .font(.system(size: 11.5))
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .help(L10n.text("desktop.cf.open_dashboard_help", fallback: "Open Cloudflare Zero Trust Tunnels in browser"))
-                Button {
-                    viewModel.refreshCloudflareTunnel(silent: false)
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11.5))
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(viewModel.cfTunnelLoading || viewModel.cfTunnelApplying)
-                .help(L10n.text("common.refresh", fallback: "Refresh"))
+            }
             }
         } content: {
             VStack(alignment: .leading, spacing: 12) {
@@ -156,19 +189,19 @@ struct CloudflareTunnelCardView: View {
                                 )
                                 .font(.system(size: 11))
                             }
-                            .buttonStyle(.bordered)
+                            .cbSecondaryButton()
                             .controlSize(.small)
 
                             Button(L10n.text("desktop.cf.choose_binary", fallback: "Choose Binary…")) {
                                 viewModel.chooseCloudflaredBinary()
                             }
-                            .buttonStyle(.bordered)
+                            .cbSecondaryButton()
                             .controlSize(.small)
 
                             Button(L10n.text("desktop.cf.recheck", fallback: "Re-check")) {
                                 viewModel.refreshCloudflareTunnel(silent: false)
                             }
-                            .buttonStyle(.bordered)
+                            .cbSecondaryButton()
                             .controlSize(.small)
                             .disabled(viewModel.cfTunnelLoading)
                         }
@@ -228,7 +261,7 @@ struct CloudflareTunnelCardView: View {
                                     )
                                     .font(.system(size: 11))
                                 }
-                                .buttonStyle(.bordered)
+                                .cbSecondaryButton()
                                 .controlSize(.small)
                                 .help(checkURL.absoluteString)
                             }
@@ -320,7 +353,7 @@ struct CloudflareTunnelCardView: View {
                         Button(L10n.text("desktop.cf.switch_remote_scope", fallback: "Select remote_ai")) {
                             viewModel.switchEmbeddedTokenScopeToRemote()
                         }
-                        .buttonStyle(.bordered)
+                        .cbSecondaryButton()
                         .controlSize(.small)
                     }
                     .padding(10)
@@ -407,7 +440,7 @@ struct CloudflareTunnelCardView: View {
                                     )
                                     .font(.system(size: 11.5))
                                 }
-                                .buttonStyle(.bordered)
+                                .cbSecondaryButton()
                                 .controlSize(.small)
                                 .help(L10n.text("desktop.cf.open_dashboard_help", fallback: "Open Cloudflare Zero Trust Tunnels in browser"))
                             }
@@ -448,7 +481,7 @@ struct CloudflareTunnelCardView: View {
                                     )
                                     .font(.system(size: 11.5))
                                 }
-                                .buttonStyle(.bordered)
+                                .cbSecondaryButton()
                                 .controlSize(.small)
                                 .disabled(hostCheckURL == nil)
                                 .help(hostCheckURL?.absoluteString ?? L10n.text("desktop.cf.error.public_url_https", fallback: "Public Hostname must start with https:// (e.g. https://mcp.example.com)."))
@@ -473,159 +506,180 @@ struct CloudflareTunnelCardView: View {
 
                     let hasProxyInput = !viewModel.cfProxyURLInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
-                    CBFormRow(
-                        L10n.text("desktop.cf.proxy_url", fallback: "Upstream Proxy (Optional, No TUN)"),
-                        subtitle: L10n.text(
-                            "desktop.cf.proxy_url_hint",
-                            fallback: "Route cloudflared over HTTP/2 through a local HTTP or SOCKS5 proxy (e.g. Clash http://127.0.0.1:7897) without enabling TUN mode."
-                        )
+                    CBDisclosureSection(
+                        L10n.text("desktop.cf.network_tuning", fallback: "Network & Transport Tuning"),
+                        summaryBadge: networkTuningSummary,
+                        isExpanded: $showNetworkTuning
                     ) {
-                        HStack(spacing: 8) {
-                            TextField(
-                                text: Binding(
-                                    get: { viewModel.cfProxyURLInput },
-                                    set: {
-                                        viewModel.cfProxyURLInput = $0
-                                        viewModel.cfFormDirty = true
+                        VStack(spacing: 0) {
+                            CBFormRow(
+                                L10n.text("desktop.cf.proxy_url", fallback: "Upstream Proxy (Optional, No TUN)"),
+                                subtitle: L10n.text(
+                                    "desktop.cf.proxy_url_hint",
+                                    fallback: "Route cloudflared over HTTP/2 through a local HTTP or SOCKS5 proxy (e.g. Clash http://127.0.0.1:7897) without enabling TUN mode."
+                                )
+                            ) {
+                                HStack(spacing: 8) {
+                                    TextField(
+                                        text: Binding(
+                                            get: { viewModel.cfProxyURLInput },
+                                            set: {
+                                                viewModel.cfProxyURLInput = $0
+                                                viewModel.cfFormDirty = true
+                                            }
+                                        ),
+                                        prompt: Text(verbatim: "http://127.0.0.1:7897")
+                                    ) { EmptyView() }
+                                    .labelsHidden()
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.system(size: 12, design: .monospaced))
+                                    .frame(width: 240)
+
+                                    Button(L10n.text("desktop.cf.proxy_detect", fallback: "Detect")) {
+                                        viewModel.detectCloudflareProxyFromSystem()
                                     }
-                                ),
-                                prompt: Text(verbatim: "http://127.0.0.1:7897")
-                            ) { EmptyView() }
-                            .labelsHidden()
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12, design: .monospaced))
-                            .frame(width: 240)
+                                    .cbSecondaryButton()
+                                    .controlSize(.small)
+                                    .help(L10n.text("desktop.cf.proxy_detect_help", fallback: "Auto-fill from macOS System Proxy settings"))
 
-                            Button(L10n.text("desktop.cf.proxy_detect", fallback: "Detect")) {
-                                viewModel.detectCloudflareProxyFromSystem()
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .help(L10n.text("desktop.cf.proxy_detect_help", fallback: "Auto-fill from macOS System Proxy settings"))
-
-                            if hasProxyInput {
-                                Button(L10n.text("common.clear", fallback: "Clear")) {
-                                    viewModel.cfProxyURLInput = ""
-                                    viewModel.cfFormDirty = true
+                                    if hasProxyInput {
+                                        Button(L10n.text("common.clear", fallback: "Clear")) {
+                                            viewModel.cfProxyURLInput = ""
+                                            viewModel.cfFormDirty = true
+                                        }
+                                        .cbSecondaryButton()
+                                        .controlSize(.small)
+                                    }
                                 }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
                             }
-                        }
-                    }
 
-                    CBFormRow(
-                        L10n.text("desktop.cf.protocol", fallback: "Transport Protocol"),
-                        subtitle: hasProxyInput
-                            ? L10n.text(
-                                "desktop.cf.protocol_proxy_hint",
-                                fallback: "HTTP/2 is automatically forced when Upstream Proxy is set."
-                            )
-                            : L10n.text(
-                                "desktop.cf.protocol_hint",
-                                fallback: "Choose HTTP/2 in direct mode if your ISP throttles UDP/QUIC."
-                            )
-                    ) {
-                        Picker("", selection: Binding(
-                            get: { hasProxyInput ? "http2" : viewModel.cfProtocolInput },
-                            set: {
-                                viewModel.cfProtocolInput = $0
-                                viewModel.cfFormDirty = true
-                            }
-                        )) {
-                            Text(L10n.text("desktop.cf.option.auto", fallback: "Auto")).tag("auto")
-                            Text(verbatim: "HTTP/2").tag("http2")
-                            Text(verbatim: "QUIC").tag("quic")
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(width: 240)
-                        .disabled(hasProxyInput)
-                        .opacity(hasProxyInput ? 0.55 : 1)
-                    }
-
-                    CBFormRow(
-                        L10n.text("desktop.cf.edge_ip_version", fallback: "Edge IP Version"),
-                        subtitle: hasProxyInput
-                            ? L10n.text(
-                                "desktop.cf.edge_ip_proxy_hint",
-                                fallback: "Resolved by your upstream proxy when Upstream Proxy is set."
-                            )
-                            : L10n.text(
-                                "desktop.cf.edge_ip_hint",
-                                fallback: "Choose IPv4 in direct mode if ISP IPv6 routing has high packet loss."
-                            )
-                    ) {
-                        Picker("", selection: Binding(
-                            get: { viewModel.cfEdgeIPVersionInput },
-                            set: {
-                                viewModel.cfEdgeIPVersionInput = $0
-                                viewModel.cfFormDirty = true
-                            }
-                        )) {
-                            Text(L10n.text("desktop.cf.option.auto", fallback: "Auto")).tag("auto")
-                            Text(verbatim: "IPv4").tag("4")
-                            Text(verbatim: "IPv6").tag("6")
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(width: 240)
-                        .disabled(hasProxyInput)
-                        .opacity(hasProxyInput ? 0.55 : 1)
-                    }
-
-                    CBFormRow(
-                        L10n.text("desktop.cf.binary_path", fallback: "cloudflared Binary (Optional)"),
-                        showDivider: false
-                    ) {
-                        HStack(spacing: 8) {
-                            TextField(
-                                text: Binding(
-                                    get: { viewModel.cfBinaryPathInput },
+                            CBFormRow(
+                                L10n.text("desktop.cf.protocol", fallback: "Transport Protocol"),
+                                subtitle: hasProxyInput
+                                    ? L10n.text(
+                                        "desktop.cf.protocol_proxy_hint",
+                                        fallback: "HTTP/2 is automatically forced when Upstream Proxy is set."
+                                    )
+                                    : L10n.text(
+                                        "desktop.cf.protocol_hint",
+                                        fallback: "Choose HTTP/2 in direct mode if your ISP throttles UDP/QUIC."
+                                    )
+                            ) {
+                                Picker("", selection: Binding(
+                                    get: { hasProxyInput ? "http2" : viewModel.cfProtocolInput },
                                     set: {
-                                        viewModel.cfBinaryPathInput = $0
+                                        viewModel.cfProtocolInput = $0
                                         viewModel.cfFormDirty = true
                                     }
-                                ),
-                                prompt: Text(L10n.text("desktop.cf.binary_placeholder", fallback: "Auto-detect cloudflared"))
-                            ) { EmptyView() }
-                            .labelsHidden()
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12, design: .monospaced))
-                            .frame(width: 240)
-
-                            Button(L10n.text("projects.choose", fallback: "Choose")) {
-                                viewModel.chooseCloudflaredBinary()
+                                )) {
+                                    Text(L10n.text("desktop.cf.option.auto", fallback: "Auto")).tag("auto")
+                                    Text(verbatim: "HTTP/2").tag("http2")
+                                    Text(verbatim: "QUIC").tag("quic")
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.segmented)
+                                .frame(width: 240)
+                                .disabled(hasProxyInput)
+                                .opacity(hasProxyInput ? 0.55 : 1)
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+
+                            CBFormRow(
+                                L10n.text("desktop.cf.edge_ip_version", fallback: "Edge IP Version"),
+                                subtitle: hasProxyInput
+                                    ? L10n.text(
+                                        "desktop.cf.edge_ip_proxy_hint",
+                                        fallback: "Resolved by your upstream proxy when Upstream Proxy is set."
+                                    )
+                                    : L10n.text(
+                                        "desktop.cf.edge_ip_hint",
+                                        fallback: "Choose IPv4 in direct mode if ISP IPv6 routing has high packet loss."
+                                    )
+                            ) {
+                                Picker("", selection: Binding(
+                                    get: { viewModel.cfEdgeIPVersionInput },
+                                    set: {
+                                        viewModel.cfEdgeIPVersionInput = $0
+                                        viewModel.cfFormDirty = true
+                                    }
+                                )) {
+                                    Text(L10n.text("desktop.cf.option.auto", fallback: "Auto")).tag("auto")
+                                    Text(verbatim: "IPv4").tag("4")
+                                    Text(verbatim: "IPv6").tag("6")
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.segmented)
+                                .frame(width: 240)
+                                .disabled(hasProxyInput)
+                                .opacity(hasProxyInput ? 0.55 : 1)
+                            }
+
+                            CBFormRow(
+                                L10n.text("desktop.cf.binary_path", fallback: "cloudflared Binary (Optional)"),
+                                showDivider: false
+                            ) {
+                                HStack(spacing: 8) {
+                                    TextField(
+                                        text: Binding(
+                                            get: { viewModel.cfBinaryPathInput },
+                                            set: {
+                                                viewModel.cfBinaryPathInput = $0
+                                                viewModel.cfFormDirty = true
+                                            }
+                                        ),
+                                        prompt: Text(L10n.text("desktop.cf.binary_placeholder", fallback: "Auto-detect cloudflared"))
+                                    ) { EmptyView() }
+                                    .labelsHidden()
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.system(size: 12, design: .monospaced))
+                                    .frame(width: 240)
+
+                                    Button(L10n.text("projects.choose", fallback: "Choose")) {
+                                        viewModel.chooseCloudflaredBinary()
+                                    }
+                                    .cbSecondaryButton()
+                                    .controlSize(.small)
+                                }
+                            }
                         }
                     }
+                    .padding(.top, CBSpacing.md)
 
                     Divider().opacity(0.6).padding(.vertical, 8)
 
-                    HStack {
-                        if cfEnabled {
-                            Button(L10n.text("desktop.cf.stop", fallback: "Stop Tunnel"), role: .destructive) {
-                                viewModel.stopCloudflareTunnel()
+                    CBGlassContainer(spacing: 10) {
+                        HStack {
+                            if cfEnabled {
+                                Button(L10n.text("desktop.cf.stop", fallback: "Stop Tunnel"), role: .destructive) {
+                                    viewModel.stopCloudflareTunnel()
+                                }
+                                .cbDestructiveButton()
+                                .disabled(viewModel.cfTunnelApplying)
                             }
-                            .buttonStyle(.bordered)
+                            Spacer()
+                            Button {
+                                viewModel.applyCloudflareTunnelConfiguration()
+                            } label: {
+                                if viewModel.cfTunnelApplying {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Text(L10n.text("tunnel.apply", fallback: "Apply"))
+                                }
+                            }
+                            .cbPrimaryButton()
                             .disabled(viewModel.cfTunnelApplying)
                         }
-                        Spacer()
-                        Button {
-                            viewModel.applyCloudflareTunnelConfiguration()
-                        } label: {
-                            if viewModel.cfTunnelApplying {
-                                ProgressView().controlSize(.small)
-                            } else {
-                                Text(L10n.text("tunnel.apply", fallback: "Apply"))
-                            }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(viewModel.cfTunnelApplying)
                     }
                 }
+            }
+        }
+        .onAppear {
+            if hasNonDefaultNetworkTuning || viewModel.cfTunnelError != nil || cfState == "failed" {
+                showNetworkTuning = true
+            }
+        }
+        .onChange(of: cfState) { next in
+            if next == "failed" {
+                showNetworkTuning = true
             }
         }
     }
@@ -644,15 +698,18 @@ struct CloudflareTunnelCardView: View {
                 CBStatusBadge(text: qualityText, tint: tint, compact: true)
                 Spacer(minLength: 8)
                 Button {
-                    withAnimation(.easeOut(duration: 0.14)) {
+                    CBMotion.perform(reduceMotion: reduceMotion, CBMotion.standard) {
                         viewModel.cfLatencyResult = nil
                     }
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(L10n.text("common.close", fallback: "Close"))
                 .help(L10n.text("desktop.onboarding.dismiss", fallback: "Hide"))
             }
 

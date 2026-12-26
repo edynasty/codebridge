@@ -595,6 +595,7 @@ final class DesktopWorkspaceTests: XCTestCase {
             source: "override"
         )
 
+        let sharedAllRemoteID = DesktopWorkspaceViewModel.sharedAllRemotePrincipalID
         let vm = DesktopWorkspaceViewModel(
             recordsViewModel: recordsVM,
             preferences: prefs,
@@ -619,6 +620,24 @@ final class DesktopWorkspaceTests: XCTestCase {
                     daemonBinaryInstalled: true,
                     updatedAt: Date()
                 )
+            },
+            loadPrincipalsAction: {
+                [
+                    PrincipalInfo(
+                        callerClass: "remote_ai",
+                        principalID: "remote_ai:chatgpt",
+                        label: "ChatGPT",
+                        kind: "tunnel",
+                        active: true
+                    ),
+                    PrincipalInfo(
+                        callerClass: "remote_ai",
+                        principalID: sharedAllRemoteID,
+                        label: "All Remote AI",
+                        kind: "shared",
+                        active: true
+                    ),
+                ]
             },
             loadFilesStatus: { filesStatus },
             loadShellStatus: { shellStatus },
@@ -665,6 +684,9 @@ final class DesktopWorkspaceTests: XCTestCase {
 
         for (section, filename) in captures {
             vm.selectSection(section)
+            if section == .permissions {
+                vm.refreshPermissions()
+            }
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
             spinRunLoop(seconds: 0.9)
@@ -2169,5 +2191,105 @@ final class DesktopWorkspaceTests: XCTestCase {
         XCTAssertEqual(box.last?.stateless, true)
         XCTAssertEqual(vm.embeddedHubStatus?.stateless, true)
         XCTAssertTrue(vm.embeddedStatelessInput)
+    }
+
+    @MainActor
+    func testAppearanceModeDefaultsToSystemAndPersists() throws {
+        let suiteName = "com.codebridge.tests.appearance.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let prefs1 = DesktopPreferences(defaults: defaults)
+        XCTAssertEqual(prefs1.appearanceMode, .system)
+
+        prefs1.appearanceMode = .dark
+        XCTAssertEqual(defaults.string(forKey: "CodeBridge.Desktop.AppearanceMode"), DesktopAppearanceMode.dark.rawValue)
+
+        let prefs2 = DesktopPreferences(defaults: defaults)
+        XCTAssertEqual(prefs2.appearanceMode, .dark)
+
+        prefs2.appearanceMode = .light
+        XCTAssertEqual(DesktopPreferences(defaults: defaults).appearanceMode, .light)
+
+        prefs2.appearanceMode = .system
+        XCTAssertEqual(DesktopPreferences(defaults: defaults).appearanceMode, .system)
+    }
+
+    @MainActor
+    func testCommandPaletteAndProjectSearchFiltering() throws {
+        let p1JSON = Data(#"{"project_id":"prj_alpha","name":"Alpha Web","status":"active","roots":[{"path":"/Users/test/alpha","writable":true,"available":true}],"updated_at":"2026-01-01T00:00:00Z"}"#.utf8)
+        let p2JSON = Data(#"{"project_id":"prj_beta","name":"Beta API","status":"active","roots":[{"path":"/Users/test/beta-svc","writable":true,"available":true}],"updated_at":"2026-01-01T00:00:00Z"}"#.utf8)
+        let p3JSON = Data(#"{"project_id":"prj_stale","name":"Old Snapshot","status":"active","roots":[{"path":"/Users/test/deleted-snap","writable":false,"available":false}],"updated_at":"2026-01-01T00:00:00Z"}"#.utf8)
+        let decoder = JSONDecoder()
+        let projects = try [
+            decoder.decode(ProjectRecord.self, from: p1JSON),
+            decoder.decode(ProjectRecord.self, from: p2JSON),
+            decoder.decode(ProjectRecord.self, from: p3JSON),
+        ]
+
+        let vm = DesktopWorkspaceViewModel(loadOverview: { DaemonOverviewSnapshot() })
+        vm.projects = projects
+
+        XCTAssertFalse(vm.showCommandPalette)
+        vm.toggleCommandPalette()
+        XCTAssertTrue(vm.showCommandPalette)
+        vm.toggleCommandPalette()
+        XCTAssertFalse(vm.showCommandPalette)
+
+        XCTAssertEqual(vm.filteredAvailableProjects.count, 2)
+        XCTAssertEqual(vm.filteredUnavailableProjects.count, 1)
+
+        vm.projectsSearchQuery = "beta-svc"
+        XCTAssertEqual(vm.filteredAvailableProjects.map(\.project_id), ["prj_beta"])
+        XCTAssertTrue(vm.filteredUnavailableProjects.isEmpty)
+
+        vm.projectsSearchQuery = "PRJ_STALE"
+        XCTAssertTrue(vm.filteredAvailableProjects.isEmpty)
+        XCTAssertEqual(vm.filteredUnavailableProjects.map(\.project_id), ["prj_stale"])
+
+        vm.projectsSearchQuery = "alpha"
+        XCTAssertEqual(vm.filteredAvailableProjects.map(\.project_id), ["prj_alpha"])
+
+        vm.projectsSearchQuery = "   "
+        XCTAssertEqual(vm.filteredAvailableProjects.count, 2)
+        XCTAssertEqual(vm.filteredUnavailableProjects.count, 1)
+    }
+
+    @MainActor
+    func testMenuBarInstallIncludesHelpAndViewShortcuts() {
+        let app = NSApplication.shared
+        let savedMain = app.mainMenu
+        let savedHelp = app.helpMenu
+        app.mainMenu = nil
+        app.helpMenu = nil
+        defer {
+            app.mainMenu = savedMain
+            app.helpMenu = savedHelp
+        }
+
+        MenuBarController.installEditingMenuIfNeeded()
+
+        let mainMenu = app.mainMenu
+        XCTAssertNotNil(mainMenu)
+        XCTAssertNotNil(app.helpMenu)
+
+        let viewItems = mainMenu?.items
+            .compactMap(\.submenu)
+            .first(where: { $0.items.contains(where: { $0.action == #selector(AppDelegate.openQuickCommandPalette(_:)) }) })?
+            .items ?? []
+
+        let quickJump = viewItems.first(where: { $0.action == #selector(AppDelegate.openQuickCommandPalette(_:)) })
+        XCTAssertEqual(quickJump?.keyEquivalent, "k")
+
+        let findItem = viewItems.first(where: { $0.action == #selector(AppDelegate.focusWorkspaceSearch(_:)) })
+        XCTAssertEqual(findItem?.keyEquivalent, "f")
+
+        let toggleSidebar = viewItems.first(where: { $0.action == #selector(AppDelegate.toggleWorkspaceSidebar(_:)) })
+        XCTAssertEqual(toggleSidebar?.keyEquivalent, "s")
+        XCTAssertEqual(toggleSidebar?.keyEquivalentModifierMask, [.command, .control])
+
+        let helpItems = app.helpMenu?.items ?? []
+        XCTAssertTrue(helpItems.contains(where: { $0.action == #selector(AppDelegate.openDataDirectory(_:)) }))
+        XCTAssertTrue(helpItems.contains(where: { $0.action == #selector(AppDelegate.openLogsDirectory(_:)) }))
     }
 }

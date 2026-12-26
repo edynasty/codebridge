@@ -940,13 +940,13 @@ final class DotMessagesViewModel: ObservableObject {
     static func inboundStatusColor(_ status: String) -> Color {
         switch status.lowercased() {
         case "completed":
-            return Color(red: 0.16, green: 0.72, blue: 0.44)
+            return CBColor.positive
         case "progress":
-            return Color(red: 0.24, green: 0.56, blue: 0.94)
+            return CBColor.info
         case "failed":
-            return Color(red: 0.90, green: 0.30, blue: 0.28)
+            return CBColor.danger
         case "blocked":
-            return Color(red: 0.90, green: 0.54, blue: 0.14)
+            return CBColor.warning
         default:
             return .secondary
         }

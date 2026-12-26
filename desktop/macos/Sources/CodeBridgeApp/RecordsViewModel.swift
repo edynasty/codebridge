@@ -186,15 +186,15 @@ enum ToolCategory: String, Sendable {
 
     var tintColor: Color {
         switch self {
-        case .read: return Color(red: 0.24, green: 0.56, blue: 0.94)
-        case .search: return Color(red: 0.14, green: 0.68, blue: 0.64)
-        case .edit: return Color(red: 0.62, green: 0.42, blue: 0.92)
-        case .shell: return Color(red: 0.91, green: 0.52, blue: 0.20)
-        case .browser: return Color(red: 0.38, green: 0.44, blue: 0.88)
-        case .desktop: return Color(red: 0.86, green: 0.34, blue: 0.58)
-        case .project: return Color(red: 0.26, green: 0.64, blue: 0.46)
-        case .agent: return Color(red: 0.78, green: 0.48, blue: 0.20)
-        case .system: return Color.secondary
+        case .read: return CBColor.info
+        case .search: return CBColor.teal
+        case .edit: return CBColor.purple
+        case .shell: return CBColor.warning
+        case .browser: return CBColor.indigo
+        case .desktop: return CBColor.pink
+        case .project: return CBColor.positive
+        case .agent: return CBColor.warning
+        case .system: return CBColor.neutral
         }
     }
 
@@ -276,6 +276,7 @@ final class RecordsViewModel: ObservableObject {
         }
     }
     @Published var showTelemetryPanel: Bool = false
+    @Published var searchFocusToken: Int = 0
 
     // MARK: - Tool Calls State
     @Published var searchQuery: String = ""
@@ -1876,15 +1877,15 @@ final class RecordsViewModel: ObservableObject {
     static func statusColor(_ status: String) -> Color {
         switch status {
         case "ok", "completed":
-            return Color(red: 0.16, green: 0.72, blue: 0.44)
+            return CBColor.positive
         case "error", "failed":
-            return Color(red: 0.90, green: 0.30, blue: 0.28)
+            return CBColor.danger
         case "denied", "cancelled":
-            return Color(red: 0.90, green: 0.54, blue: 0.14)
+            return CBColor.warning
         case "approval_required":
-            return Color(red: 0.84, green: 0.62, blue: 0.14)
+            return CBColor.amber
         case "running", "queued":
-            return Color(red: 0.24, green: 0.56, blue: 0.94)
+            return CBColor.info
         default:
             return .secondary
         }
@@ -1923,7 +1924,7 @@ final class RecordsViewModel: ObservableObject {
                 key: "muse",
                 label: "Muse",
                 symbolName: "wand.and.stars",
-                tintColor: Color(red: 0.58, green: 0.36, blue: 0.92)
+                tintColor: CBColor.purple
             )
         }
         if lower.contains("gemini") {
@@ -1943,7 +1944,7 @@ final class RecordsViewModel: ObservableObject {
                 key: key,
                 label: label,
                 symbolName: "sparkle",
-                tintColor: Color(red: 0.24, green: 0.56, blue: 0.96)
+                tintColor: CBColor.info
             )
         }
         if lower.contains("codex") {
@@ -1951,7 +1952,7 @@ final class RecordsViewModel: ObservableObject {
                 key: "codex",
                 label: "Codex",
                 symbolName: "chevron.left.forwardslash.chevron.right",
-                tintColor: Color(red: 0.14, green: 0.68, blue: 0.56)
+                tintColor: CBColor.teal
             )
         }
         if lower.contains("openai-mcp") || lower.contains("chatgpt") {
@@ -1959,7 +1960,7 @@ final class RecordsViewModel: ObservableObject {
                 key: "chatgpt",
                 label: "ChatGPT",
                 symbolName: "bubble.left.and.text.bubble.right.fill",
-                tintColor: Color(red: 0.12, green: 0.68, blue: 0.46)
+                tintColor: CBColor.positive
             )
         }
         if lower.contains("claude") {
@@ -1967,7 +1968,7 @@ final class RecordsViewModel: ObservableObject {
                 key: "claude",
                 label: "Claude",
                 symbolName: "sparkles",
-                tintColor: Color(red: 0.86, green: 0.48, blue: 0.24)
+                tintColor: CBColor.warning
             )
         }
         if lower.contains("cursor") {
@@ -1975,7 +1976,7 @@ final class RecordsViewModel: ObservableObject {
                 key: "cursor",
                 label: "Cursor",
                 symbolName: "cursorarrow.rays",
-                tintColor: Color(red: 0.36, green: 0.52, blue: 0.94)
+                tintColor: CBColor.indigo
             )
         }
         if lower.contains("antigravity") {
@@ -1983,7 +1984,7 @@ final class RecordsViewModel: ObservableObject {
                 key: "antigravity",
                 label: "Antigravity",
                 symbolName: "atom",
-                tintColor: Color(red: 0.34, green: 0.46, blue: 0.92)
+                tintColor: CBColor.indigo
             )
         }
 
@@ -1998,7 +1999,7 @@ final class RecordsViewModel: ObservableObject {
                     key: "chatgpt",
                     label: "ChatGPT",
                     symbolName: "bubble.left.and.text.bubble.right.fill",
-                    tintColor: Color(red: 0.12, green: 0.68, blue: 0.46)
+                    tintColor: CBColor.positive
                 )
             }
             if pid.hasPrefix("hub:embedded:") {
@@ -2006,7 +2007,7 @@ final class RecordsViewModel: ObservableObject {
                     key: "http_mcp",
                     label: L10n.text("records.caller.http_mcp", fallback: "HTTP MCP"),
                     symbolName: "server.rack",
-                    tintColor: Color(red: 0.24, green: 0.56, blue: 0.96)
+                    tintColor: CBColor.info
                 )
             }
             if pid.hasPrefix("hub:") {
@@ -2014,7 +2015,7 @@ final class RecordsViewModel: ObservableObject {
                     key: "remote_hub",
                     label: L10n.text("records.caller.remote_hub", fallback: "Remote Hub"),
                     symbolName: "point.3.connected.trianglepath.dotted",
-                    tintColor: Color(red: 0.58, green: 0.36, blue: 0.92)
+                    tintColor: CBColor.purple
                 )
             }
             if callerClass == "local_mcp" {
@@ -2039,7 +2040,7 @@ final class RecordsViewModel: ObservableObject {
             key: "client:\(cleanLabel.lowercased())",
             label: cleanLabel,
             symbolName: callerClass == "local_mcp" ? "terminal" : "app.connected.to.app.below.fill",
-            tintColor: callerClass == "local_mcp" ? Color.secondary : Color(red: 0.30, green: 0.58, blue: 0.96)
+            tintColor: callerClass == "local_mcp" ? Color.secondary : CBColor.info
         )
     }
 
@@ -2070,8 +2071,8 @@ final class RecordsViewModel: ObservableObject {
 
     static func latencyColor(_ ms: Int) -> Color {
         if ms < 250 { return Color.secondary }
-        if ms < 2000 { return Color(red: 0.88, green: 0.56, blue: 0.14) }
-        return Color(red: 0.90, green: 0.30, blue: 0.28)
+        if ms < 2000 { return CBColor.warning }
+        return CBColor.danger
     }
 
     static func formatDuration(_ ms: Int) -> String {

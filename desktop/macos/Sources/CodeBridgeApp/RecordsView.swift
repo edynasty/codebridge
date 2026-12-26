@@ -4,10 +4,15 @@ import SwiftUI
 struct RecordsRootView: View {
     @ObservedObject var viewModel: RecordsViewModel
     var includeMessagingSection: Bool = true
+    var bindRefreshShortcut: Bool = true
 
     var body: some View {
         HSplitView {
-            RecordsSidebarView(viewModel: viewModel, includeMessagingSection: includeMessagingSection)
+            RecordsSidebarView(
+                viewModel: viewModel,
+                includeMessagingSection: includeMessagingSection,
+                bindRefreshShortcut: bindRefreshShortcut
+            )
                 .frame(minWidth: 224, idealWidth: 256, maxWidth: 320)
 
             Group {
@@ -22,15 +27,18 @@ struct RecordsRootView: View {
             }
             .frame(minWidth: 640, maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(CBWindowBackdrop())
     }
 }
 
 // MARK: - Left Sidebar (Sessions & Historical Runs)
 
 private struct RecordsSidebarView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @ObservedObject var viewModel: RecordsViewModel
     var includeMessagingSection: Bool = true
+    var bindRefreshShortcut: Bool = true
     @State private var showTimeSessions = false
     @State private var pendingDeleteSession: AgentSessionGroup?
     @State private var pendingDeleteRun: RuntimeRun?
@@ -57,7 +65,7 @@ private struct RecordsSidebarView: View {
             Divider()
             sidebarFooter
         }
-        .background(Color(nsColor: .underPageBackgroundColor).opacity(0.6))
+        .background(CBPaneUnderlay())
         .alert(
             L10n.text("records.delete_session.confirm_title", fallback: "Delete Session Logs?"),
             isPresented: Binding(
@@ -148,7 +156,7 @@ private struct RecordsSidebarView: View {
             )) {
                 HStack(spacing: 4) {
                     Circle()
-                        .fill(viewModel.autoRefreshEnabled ? Color(red: 0.16, green: 0.72, blue: 0.44) : Color.secondary.opacity(0.4))
+                        .fill(viewModel.autoRefreshEnabled ? CBColor.positive : Color.secondary.opacity(0.4))
                         .frame(width: 6, height: 6)
                     Text(L10n.text("records.auto_refresh", fallback: "Live"))
                         .font(.system(size: 11, weight: .medium))
@@ -157,7 +165,11 @@ private struct RecordsSidebarView: View {
             .toggleStyle(.button)
             .controlSize(.small)
 
-            SidebarRefreshButton(viewModel: viewModel, dotViewModel: viewModel.dotViewModel)
+            SidebarRefreshButton(
+                viewModel: viewModel,
+                dotViewModel: viewModel.dotViewModel,
+                bindRefreshShortcut: bindRefreshShortcut
+            )
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 11)
@@ -225,7 +237,7 @@ private struct RecordsSidebarView: View {
                     option: option,
                     selected: isSelected,
                     onSelect: {
-                        withAnimation(.easeOut(duration: 0.14)) {
+                        CBMotion.perform(reduceMotion: reduceMotion, CBMotion.standard) {
                             viewModel.applyConnectedAppFilter(option.id)
                         }
                     },
@@ -276,7 +288,7 @@ private struct RecordsSidebarView: View {
         let filtered = viewModel.filteredSessions
         return VStack(alignment: .leading, spacing: 4) {
             Button {
-                withAnimation(.easeOut(duration: 0.15)) {
+                CBMotion.perform(reduceMotion: reduceMotion, CBMotion.standard) {
                     showTimeSessions.toggle()
                 }
             } label: {
@@ -344,21 +356,27 @@ private struct RecordsSidebarView: View {
                         confirmClearAllRuns = true
                     } label: {
                         Image(systemName: "trash")
-                            .font(.system(size: 10))
+                            .font(.system(size: 10.5))
                             .foregroundColor(.secondary)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .help(L10n.text("records.runs.clear_all_help", fallback: "Clear all finished agent runs"))
+                    .accessibilityLabel(L10n.text("records.runs.clear_all_help", fallback: "Clear all finished agent runs"))
                 }
                 Button {
                     viewModel.refreshRuns(preserveSelection: true)
                 } label: {
                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 10))
+                        .font(.system(size: 10.5))
                         .foregroundColor(.secondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(L10n.text("common.refresh", fallback: "Refresh"))
+                .accessibilityLabel(L10n.text("common.refresh", fallback: "Refresh"))
             }
             .padding(.horizontal, 8)
             .padding(.bottom, 2)
@@ -488,11 +506,11 @@ private struct ConnectedAppSidebarRow: View {
                             Circle()
                                 .fill(
                                     option.isLiveApp
-                                        ? Color(red: 0.16, green: 0.72, blue: 0.44)
-                                        : (option.isStandbyApp ? Color(red: 0.24, green: 0.56, blue: 0.96) : Color.secondary.opacity(0.5))
+                                        ? CBColor.positive
+                                        : (option.isStandbyApp ? CBColor.info : Color.secondary.opacity(0.5))
                                 )
                                 .frame(width: 6, height: 6)
-                                .overlay(Circle().stroke(Color(nsColor: .underPageBackgroundColor), lineWidth: 1))
+                                .overlay(Circle().stroke(CBColor.underlay, lineWidth: 1))
                                 .offset(x: 2, y: 1)
                         }
                     }
@@ -543,11 +561,12 @@ private struct ConnectedAppSidebarRow: View {
                     Image(systemName: "tag")
                         .font(.system(size: 10))
                         .foregroundColor(.secondary)
-                        .frame(width: 18, height: 18)
+                        .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(L10n.text("desktop.connected_apps.note.edit_help", fallback: "Edit account note"))
+                .accessibilityLabel(L10n.text("desktop.connected_apps.note.edit_help", fallback: "Edit account note"))
             }
         }
         .padding(.horizontal, 8)
@@ -565,9 +584,7 @@ private struct ConnectedAppSidebarRow: View {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .strokeBorder(selected ? option.info.tintColor.opacity(0.28) : Color.clear, lineWidth: 0.75)
         )
-        .onHover { hovering in
-            isHovering = hovering
-        }
+        .cbHover($isHovering)
         .contextMenu {
             if let onEditNote {
                 Button(action: onEditNote) {
@@ -618,11 +635,12 @@ private struct HistoricalRunSidebarRow: View {
                     Image(systemName: "trash")
                         .font(.system(size: 10.5))
                         .foregroundColor(.secondary)
-                        .frame(width: 20, height: 20)
+                        .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(L10n.text("records.runs.delete_btn_help", fallback: "Delete this run"))
+                .accessibilityLabel(L10n.text("records.runs.delete_btn_help", fallback: "Delete this run"))
             }
         }
         .padding(.horizontal, 8)
@@ -632,9 +650,7 @@ private struct HistoricalRunSidebarRow: View {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(selected ? Color.accentColor.opacity(0.14) : (isHovering ? Color.primary.opacity(0.045) : Color.clear))
         )
-        .onHover { hovering in
-            isHovering = hovering
-        }
+        .cbHover($isHovering)
         .contextMenu {
             if !isActive {
                 Button(role: .destructive, action: onRequestDelete) {
@@ -705,7 +721,7 @@ private struct AgentSessionSidebarRow: View {
                             HStack(spacing: 3) {
                                 if session.totalTokens > 0 {
                                     Text("~\(TokenFormat.tokens(session.totalTokens))")
-                                        .foregroundColor(Color(red: 0.32, green: 0.60, blue: 0.96))
+                                        .foregroundColor(CBColor.info)
                                     Text("·")
                                         .foregroundColor(.secondary.opacity(0.6))
                                 }
@@ -728,11 +744,12 @@ private struct AgentSessionSidebarRow: View {
                     Image(systemName: "trash")
                         .font(.system(size: 10.5))
                         .foregroundColor(.secondary)
-                        .frame(width: 20, height: 20)
+                        .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(L10n.text("records.delete_session.menu", fallback: "Delete Session Logs…"))
+                .accessibilityLabel(L10n.text("records.delete_session.menu", fallback: "Delete Session Logs…"))
             }
         }
         .padding(.horizontal, 8)
@@ -742,9 +759,7 @@ private struct AgentSessionSidebarRow: View {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(selected ? Color.accentColor.opacity(0.14) : (isHovering ? Color.primary.opacity(0.05) : Color.clear))
         )
-        .onHover { hovering in
-            isHovering = hovering
-        }
+        .cbHover($isHovering)
         .contextMenu {
             Button(role: .destructive, action: onRequestDelete) {
                 Label(
@@ -781,9 +796,10 @@ private enum PendingChannelAction: Equatable {
 private struct SidebarRefreshButton: View {
     @ObservedObject var viewModel: RecordsViewModel
     @ObservedObject var dotViewModel: DotMessagesViewModel
+    var bindRefreshShortcut: Bool = true
 
     var body: some View {
-        Button {
+        let button = Button {
             viewModel.refreshActiveTab()
         } label: {
             if viewModel.callsLoading || viewModel.runsLoading || dotViewModel.loading {
@@ -797,12 +813,21 @@ private struct SidebarRefreshButton: View {
             }
         }
         .buttonStyle(.borderless)
+        .frame(width: 24, height: 24)
+        .contentShape(Rectangle())
         .help(L10n.text("common.refresh", fallback: "Refresh"))
-        .keyboardShortcut("r", modifiers: .command)
+        .accessibilityLabel(L10n.text("common.refresh", fallback: "Refresh"))
+
+        if bindRefreshShortcut {
+            button.keyboardShortcut("r", modifiers: .command)
+        } else {
+            button
+        }
     }
 }
 
 struct MessagingSidebarSection: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var viewModel: RecordsViewModel
     @ObservedObject var dotViewModel: DotMessagesViewModel
     @State private var showingNewChannelInput = false
@@ -825,7 +850,7 @@ struct MessagingSidebarSection: View {
                     .foregroundColor(.secondary)
                 Spacer(minLength: 4)
                 Circle()
-                    .fill(activeSubs > 0 ? Color(red: 0.16, green: 0.72, blue: 0.44) : Color.secondary.opacity(0.35))
+                    .fill(activeSubs > 0 ? CBColor.positive : Color.secondary.opacity(0.35))
                     .frame(width: 6, height: 6)
                     .help(
                         activeSubs > 0
@@ -839,15 +864,16 @@ struct MessagingSidebarSection: View {
                     Image(systemName: showingNewChannelInput ? "xmark" : "plus")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundColor(showingNewChannelInput ? .accentColor : .secondary)
-                        .frame(width: 18, height: 18)
+                        .frame(width: 24, height: 24)
                         .background(
-                            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
                                 .fill(showingNewChannelInput ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.10))
                         )
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(L10n.text("dot.channel.new_help", fallback: "Create Channel"))
+                .accessibilityLabel(L10n.text("dot.channel.new_help", fallback: "Create Channel"))
             }
             .padding(.horizontal, 8)
             .padding(.bottom, 2)
@@ -1025,16 +1051,17 @@ struct MessagingSidebarSection: View {
                     submitNewChannel()
                 } label: {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: 10.5, weight: .bold))
                         .foregroundColor(.accentColor)
-                        .frame(width: 18, height: 18)
+                        .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(L10n.text("dot.channel.create_confirm", fallback: "Create"))
+                .accessibilityLabel(L10n.text("dot.channel.create_confirm", fallback: "Create"))
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, 5.5)
+            .padding(.vertical, 4)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(Color(nsColor: .textBackgroundColor))
@@ -1042,7 +1069,7 @@ struct MessagingSidebarSection: View {
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
                             .stroke(
                                 newChannelError != nil
-                                    ? Color(red: 0.90, green: 0.30, blue: 0.28).opacity(0.75)
+                                    ? CBColor.danger.opacity(0.75)
                                     : Color.accentColor.opacity(0.55),
                                 lineWidth: 1
                             )
@@ -1051,8 +1078,8 @@ struct MessagingSidebarSection: View {
 
             if let error = newChannelError {
                 Text(error)
-                    .font(.system(size: 10))
-                    .foregroundColor(Color(red: 0.90, green: 0.30, blue: 0.28))
+                    .font(.system(size: 10.5))
+                    .foregroundColor(CBColor.danger)
                     .padding(.horizontal, 6)
             }
         }
@@ -1068,7 +1095,7 @@ struct MessagingSidebarSection: View {
 
     private func openNewChannelInput() {
         newChannelError = nil
-        withAnimation(.easeOut(duration: 0.14)) {
+        CBMotion.perform(reduceMotion: reduceMotion, CBMotion.standard) {
             showingNewChannelInput = true
         }
         DispatchQueue.main.async {
@@ -1080,7 +1107,7 @@ struct MessagingSidebarSection: View {
         newChannelDraft = ""
         newChannelError = nil
         newChannelFieldFocused = false
-        withAnimation(.easeOut(duration: 0.14)) {
+        CBMotion.perform(reduceMotion: reduceMotion, CBMotion.standard) {
             showingNewChannelInput = false
         }
     }
@@ -1127,7 +1154,7 @@ private struct MessagingChannelSidebarRow: View {
 
                     if hasDedicatedSubscription {
                         Circle()
-                            .fill(Color(red: 0.16, green: 0.72, blue: 0.44))
+                            .fill(CBColor.positive)
                             .frame(width: 5.5, height: 5.5)
                             .help(L10n.text("dot.channel.dedicated_sub_help", fallback: "Dedicated webhook subscription active for this channel"))
                     }
@@ -1142,7 +1169,7 @@ private struct MessagingChannelSidebarRow: View {
                 ProgressView()
                     .controlSize(.small)
                     .scaleEffect(0.62)
-                    .frame(width: 16, height: 16)
+                    .frame(width: 24, height: 24)
             } else if isHovered && canDelete {
                 Button(action: onDelete) {
                     Image(systemName: "xmark")
@@ -1153,10 +1180,12 @@ private struct MessagingChannelSidebarRow: View {
                             Circle()
                                 .fill(Color.secondary.opacity(0.14))
                         )
+                        .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(L10n.text("dot.channel.remove", fallback: "Delete Channel"))
+                .accessibilityLabel(L10n.text("dot.channel.remove", fallback: "Delete Channel"))
             } else if unreadCount > 0 {
                 Text("\(unreadCount)")
                     .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
@@ -1182,9 +1211,7 @@ private struct MessagingChannelSidebarRow: View {
                         : (isHovered ? Color.secondary.opacity(0.08) : Color.clear)
                 )
         )
-        .onHover { hovering in
-            isHovered = hovering
-        }
+        .cbHover($isHovered)
         .contextMenu {
             Button(L10n.format("dot.channel.copy_name", fallback: "Copy #%@", channel)) {
                 NSPasteboard.general.clearContents()
@@ -1222,8 +1249,13 @@ private enum PendingLogClearAction: Equatable {
 }
 
 private struct AgentTranscriptPane: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @ObservedObject var viewModel: RecordsViewModel
     @State private var pendingClearAction: PendingLogClearAction?
+    @State private var scrollToLatestPending = false
+    @State private var transcriptContentHeight: CGFloat = 0
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1242,7 +1274,10 @@ private struct AgentTranscriptPane: View {
             }
             transcriptStream
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(Color.clear)
+        .onChange(of: viewModel.searchFocusToken) { _ in
+            searchFocused = true
+        }
         .alert(
             pendingClearTitle,
             isPresented: Binding(
@@ -1405,8 +1440,17 @@ private struct AgentTranscriptPane: View {
                     )
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
+                    .focused($searchFocused)
                     .onSubmit {
                         viewModel.refreshToolCalls(preserveSelection: false)
+                    }
+                    .onExitCommand {
+                        if !viewModel.searchQuery.isEmpty {
+                            viewModel.searchQuery = ""
+                            viewModel.refreshToolCalls(preserveSelection: false)
+                        } else {
+                            searchFocused = false
+                        }
                     }
                     if !viewModel.searchQuery.isEmpty {
                         Button {
@@ -1415,229 +1459,246 @@ private struct AgentTranscriptPane: View {
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundColor(.secondary)
-                                .font(.system(size: 11))
+                                .font(.system(size: 11.5))
+                                .frame(width: 24, height: 24)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel(L10n.text("common.clear", fallback: "Clear"))
                     }
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .frame(minWidth: 136, idealWidth: 176, maxWidth: 210)
-                .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(Color(nsColor: .textBackgroundColor))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .stroke(Color(nsColor: .separatorColor).opacity(0.8), lineWidth: 0.8)
-                        )
-                )
+                .padding(.horizontal, 11)
+                .padding(.vertical, 2)
+                .frame(minWidth: 142, idealWidth: 184, maxWidth: 218, minHeight: 28)
+                .cbGlassSurface(in: Capsule(), interactive: true)
 
-                // Status & Tool compact filter menu
-                Menu {
-                    Menu(L10n.text("records.filter.status", fallback: "Status")) {
-                        filterMenuItem(L10n.text("records.filter.all", fallback: "All"), active: viewModel.selectedStatusFilter.isEmpty) {
-                            viewModel.selectedStatusFilter = ""
-                            viewModel.refreshToolCalls(preserveSelection: false)
-                        }
-                        filterMenuItem(L10n.text("records.status.ok", fallback: "Success"), active: viewModel.selectedStatusFilter == "ok") {
-                            viewModel.selectedStatusFilter = "ok"
-                            viewModel.refreshToolCalls(preserveSelection: false)
-                        }
-                        filterMenuItem(L10n.text("records.status.error", fallback: "Error"), active: viewModel.selectedStatusFilter == "error") {
-                            viewModel.selectedStatusFilter = "error"
-                            viewModel.refreshToolCalls(preserveSelection: false)
-                        }
-                        filterMenuItem(L10n.text("records.status.denied", fallback: "Denied"), active: viewModel.selectedStatusFilter == "denied") {
-                            viewModel.selectedStatusFilter = "denied"
-                            viewModel.refreshToolCalls(preserveSelection: false)
-                        }
-                        filterMenuItem(L10n.text("records.status.approval", fallback: "Approval"), active: viewModel.selectedStatusFilter == "approval_required") {
-                            viewModel.selectedStatusFilter = "approval_required"
-                            viewModel.refreshToolCalls(preserveSelection: false)
-                        }
-                    }
-
-                    if !viewModel.stats.distinct_tools.isEmpty {
-                        Menu(L10n.text("records.filter.tool", fallback: "Tool")) {
-                            filterMenuItem(L10n.text("records.filter.all_tools", fallback: "All Tools"), active: viewModel.selectedToolFilter.isEmpty) {
-                                viewModel.selectedToolFilter = ""
-                                viewModel.refreshToolCalls(preserveSelection: false)
-                            }
-                            ForEach(viewModel.stats.distinct_tools, id: \.self) { tool in
-                                filterMenuItem(tool, active: viewModel.selectedToolFilter == tool) {
-                                    viewModel.selectedToolFilter = tool
+                CBGlassContainer(spacing: 6) {
+                    HStack(spacing: 6) {
+                        // Status & Tool compact Liquid Glass filter menu
+                        CBGlassMenu(active: viewModel.hasActiveCallFilters, compact: true) {
+                            Menu(L10n.text("records.filter.status", fallback: "Status")) {
+                                filterMenuItem(L10n.text("records.filter.all", fallback: "All"), active: viewModel.selectedStatusFilter.isEmpty) {
+                                    viewModel.selectedStatusFilter = ""
+                                    viewModel.refreshToolCalls(preserveSelection: false)
+                                }
+                                filterMenuItem(L10n.text("records.status.ok", fallback: "Success"), active: viewModel.selectedStatusFilter == "ok") {
+                                    viewModel.selectedStatusFilter = "ok"
+                                    viewModel.refreshToolCalls(preserveSelection: false)
+                                }
+                                filterMenuItem(L10n.text("records.status.error", fallback: "Error"), active: viewModel.selectedStatusFilter == "error") {
+                                    viewModel.selectedStatusFilter = "error"
+                                    viewModel.refreshToolCalls(preserveSelection: false)
+                                }
+                                filterMenuItem(L10n.text("records.status.denied", fallback: "Denied"), active: viewModel.selectedStatusFilter == "denied") {
+                                    viewModel.selectedStatusFilter = "denied"
+                                    viewModel.refreshToolCalls(preserveSelection: false)
+                                }
+                                filterMenuItem(L10n.text("records.status.approval", fallback: "Approval"), active: viewModel.selectedStatusFilter == "approval_required") {
+                                    viewModel.selectedStatusFilter = "approval_required"
                                     viewModel.refreshToolCalls(preserveSelection: false)
                                 }
                             }
-                        }
-                    }
 
-                    Menu(L10n.text("records.filter.caller", fallback: "Channel")) {
-                        filterMenuItem(L10n.text("records.filter.all_callers", fallback: "All Channels"), active: viewModel.selectedCallerFilter.isEmpty) {
-                            viewModel.selectedCallerFilter = ""
-                            viewModel.refreshToolCalls(preserveSelection: false)
-                        }
-                        filterMenuItem(L10n.text("records.caller.remote", fallback: "Remote MCP"), active: viewModel.selectedCallerFilter == "remote_ai") {
-                            viewModel.selectedCallerFilter = "remote_ai"
-                            viewModel.refreshToolCalls(preserveSelection: false)
-                        }
-                        filterMenuItem(L10n.text("records.caller.local", fallback: "Local MCP"), active: viewModel.selectedCallerFilter == "local_mcp") {
-                            viewModel.selectedCallerFilter = "local_mcp"
-                            viewModel.refreshToolCalls(preserveSelection: false)
-                        }
-                    }
-
-                    if !viewModel.stats.distinct_clients.isEmpty {
-                        Menu(L10n.text("records.filter.client", fallback: "MCP Client")) {
-                            filterMenuItem(L10n.text("records.filter.all_clients", fallback: "All MCP Clients"), active: viewModel.selectedClientFilter.isEmpty) {
-                                viewModel.selectedClientFilter = ""
-                                viewModel.refreshToolCalls(preserveSelection: false)
+                            if !viewModel.stats.distinct_tools.isEmpty {
+                                Menu(L10n.text("records.filter.tool", fallback: "Tool")) {
+                                    filterMenuItem(L10n.text("records.filter.all_tools", fallback: "All Tools"), active: viewModel.selectedToolFilter.isEmpty) {
+                                        viewModel.selectedToolFilter = ""
+                                        viewModel.refreshToolCalls(preserveSelection: false)
+                                    }
+                                    ForEach(viewModel.stats.distinct_tools, id: \.self) { tool in
+                                        filterMenuItem(tool, active: viewModel.selectedToolFilter == tool) {
+                                            viewModel.selectedToolFilter = tool
+                                            viewModel.refreshToolCalls(preserveSelection: false)
+                                        }
+                                    }
+                                }
                             }
-                            ForEach(viewModel.stats.distinct_clients, id: \.self) { client in
-                                filterMenuItem(RecordsViewModel.clientFilterLabel(client), active: viewModel.selectedClientFilter == client) {
-                                    viewModel.selectedClientFilter = client
+
+                            Menu(L10n.text("records.filter.caller", fallback: "Channel")) {
+                                filterMenuItem(L10n.text("records.filter.all_callers", fallback: "All Channels"), active: viewModel.selectedCallerFilter.isEmpty) {
+                                    viewModel.selectedCallerFilter = ""
+                                    viewModel.refreshToolCalls(preserveSelection: false)
+                                }
+                                filterMenuItem(L10n.text("records.caller.remote", fallback: "Remote MCP"), active: viewModel.selectedCallerFilter == "remote_ai") {
+                                    viewModel.selectedCallerFilter = "remote_ai"
+                                    viewModel.refreshToolCalls(preserveSelection: false)
+                                }
+                                filterMenuItem(L10n.text("records.caller.local", fallback: "Local MCP"), active: viewModel.selectedCallerFilter == "local_mcp") {
+                                    viewModel.selectedCallerFilter = "local_mcp"
                                     viewModel.refreshToolCalls(preserveSelection: false)
                                 }
                             }
-                        }
-                    }
 
-                    if !viewModel.stats.distinct_principals.isEmpty {
-                        Menu(L10n.text("records.filter.principal", fallback: "Endpoint")) {
-                            filterMenuItem(L10n.text("records.filter.all_principals", fallback: "All Endpoints"), active: viewModel.selectedPrincipalFilter.isEmpty) {
-                                viewModel.selectedPrincipalFilter = ""
-                                viewModel.refreshToolCalls(preserveSelection: false)
-                            }
-                            ForEach(viewModel.stats.distinct_principals, id: \.self) { pid in
-                                filterMenuItem(RecordsViewModel.principalLabel(pid), active: viewModel.selectedPrincipalFilter == pid) {
-                                    viewModel.selectedPrincipalFilter = pid
-                                    viewModel.refreshToolCalls(preserveSelection: false)
+                            if !viewModel.stats.distinct_clients.isEmpty {
+                                Menu(L10n.text("records.filter.client", fallback: "MCP Client")) {
+                                    filterMenuItem(L10n.text("records.filter.all_clients", fallback: "All MCP Clients"), active: viewModel.selectedClientFilter.isEmpty) {
+                                        viewModel.selectedClientFilter = ""
+                                        viewModel.refreshToolCalls(preserveSelection: false)
+                                    }
+                                    ForEach(viewModel.stats.distinct_clients, id: \.self) { client in
+                                        filterMenuItem(RecordsViewModel.clientFilterLabel(client), active: viewModel.selectedClientFilter == client) {
+                                            viewModel.selectedClientFilter = client
+                                            viewModel.refreshToolCalls(preserveSelection: false)
+                                        }
+                                    }
                                 }
                             }
-                        }
-                    }
 
-                    if viewModel.hasActiveCallFilters {
-                        Divider()
-                        Button(L10n.text("records.filter.reset", fallback: "Reset")) {
-                            viewModel.resetCallFilters()
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: viewModel.hasActiveCallFilters ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-                            .font(.system(size: 12))
-                        Text(L10n.text("records.filter.button", fallback: "Filter"))
-                            .font(.system(size: 11.5, weight: .medium))
-                    }
-                    .foregroundColor(viewModel.hasActiveCallFilters ? .accentColor : .primary)
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
+                            if !viewModel.stats.distinct_principals.isEmpty {
+                                Menu(L10n.text("records.filter.principal", fallback: "Endpoint")) {
+                                    filterMenuItem(L10n.text("records.filter.all_principals", fallback: "All Endpoints"), active: viewModel.selectedPrincipalFilter.isEmpty) {
+                                        viewModel.selectedPrincipalFilter = ""
+                                        viewModel.refreshToolCalls(preserveSelection: false)
+                                    }
+                                    ForEach(viewModel.stats.distinct_principals, id: \.self) { pid in
+                                        filterMenuItem(RecordsViewModel.principalLabel(pid), active: viewModel.selectedPrincipalFilter == pid) {
+                                            viewModel.selectedPrincipalFilter = pid
+                                            viewModel.refreshToolCalls(preserveSelection: false)
+                                        }
+                                    }
+                                }
+                            }
 
-                // Telemetry panel toggle button
-                Button {
-                    withAnimation(.easeOut(duration: 0.16)) {
-                        viewModel.showTelemetryPanel.toggle()
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: viewModel.showTelemetryPanel ? "chart.xyaxis.line" : "chart.line.uptrend.xyaxis")
-                            .font(.system(size: 11.5, weight: .medium))
-                        Text(L10n.text("records.telemetry.button", fallback: "Stats"))
-                            .font(.system(size: 11.5, weight: .medium))
-                            .lineLimit(1)
-                    }
-                    .foregroundColor(viewModel.showTelemetryPanel ? .accentColor : .primary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(viewModel.showTelemetryPanel ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.09))
-                    )
-                }
-                .buttonStyle(.plain)
-                .fixedSize()
-                .help(L10n.text("records.telemetry.toggle_help", fallback: "Toggle MCP token & latency telemetry"))
-
-                // Chronological order toggle
-                Button {
-                    withAnimation(.easeOut(duration: 0.16)) {
-                        viewModel.chronologicalOrder.toggle()
-                    }
-                } label: {
-                    Image(systemName: viewModel.chronologicalOrder ? "arrow.down.to.line" : "arrow.up.to.line")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundColor(.secondary)
-                }
-                .buttonStyle(.borderless)
-                .fixedSize()
-                .help(
-                    viewModel.chronologicalOrder
-                        ? L10n.text("records.order.asc", fallback: "Chronological (oldest first)")
-                        : L10n.text("records.order.desc", fallback: "Newest first")
-                )
-
-                // Expand / Collapse all toggle
-                Button {
-                    withAnimation(.easeOut(duration: 0.16)) {
-                        if viewModel.expandedCallIDs.isEmpty {
-                            viewModel.expandAllVisible()
-                        } else {
-                            viewModel.collapseAll()
-                        }
-                    }
-                } label: {
-                    Image(systemName: viewModel.expandedCallIDs.isEmpty ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundColor(.secondary)
-                }
-                .buttonStyle(.borderless)
-                .fixedSize()
-                .help(
-                    viewModel.expandedCallIDs.isEmpty
-                        ? L10n.text("records.expand_all", fallback: "Expand all steps")
-                        : L10n.text("records.collapse_all", fallback: "Collapse all steps")
-                )
-
-                // Delete current session / clear all logs menu
-                let totalLogCount = max(viewModel.stats.total_count, viewModel.calls.count)
-                Menu {
-                    if let activeSession = viewModel.activeSession {
-                        Button(role: .destructive) {
-                            pendingClearAction = .session(activeSession)
+                            if viewModel.hasActiveCallFilters {
+                                Divider()
+                                Button(L10n.text("records.filter.reset", fallback: "Reset")) {
+                                    viewModel.resetCallFilters()
+                                }
+                            }
                         } label: {
-                            Label(
-                                L10n.text("records.delete_session.menu", fallback: "Delete Session Logs…"),
-                                systemImage: "trash"
+                            HStack(spacing: 4) {
+                                Image(systemName: viewModel.hasActiveCallFilters ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                                    .font(.system(size: 12))
+                                Text(L10n.text("records.filter.button", fallback: "Filter"))
+                                    .font(.system(size: 11.5, weight: .medium))
+                            }
+                            .foregroundColor(viewModel.hasActiveCallFilters ? .accentColor : .primary)
+                        }
+                        .fixedSize()
+
+                        // Telemetry panel toggle button
+                        Button {
+                            CBMotion.perform(reduceMotion: reduceMotion, CBMotion.standard) {
+                                viewModel.showTelemetryPanel.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: viewModel.showTelemetryPanel ? "chart.xyaxis.line" : "chart.line.uptrend.xyaxis")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                Text(L10n.text("records.telemetry.button", fallback: "Stats"))
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .lineLimit(1)
+                            }
+                            .foregroundColor(viewModel.showTelemetryPanel ? .accentColor : .primary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4.5)
+                            .frame(minHeight: 26)
+                            .contentShape(Capsule())
+                            .cbGlassSurface(
+                                in: Capsule(),
+                                tint: viewModel.showTelemetryPanel ? Color.accentColor.opacity(0.24) : nil,
+                                interactive: true
                             )
                         }
-                        Divider()
-                    }
-                    Button(role: .destructive) {
-                        pendingClearAction = .all(totalLogCount)
-                    } label: {
-                        Label(
-                            L10n.text("records.clear_all.menu", fallback: "Clear All Session Logs…"),
-                            systemImage: "trash.slash"
+                        .buttonStyle(.plain)
+                        .fixedSize()
+                        .help(L10n.text("records.telemetry.toggle_help", fallback: "Toggle MCP token & latency telemetry"))
+
+                        // Chronological order toggle
+                        Button {
+                            CBMotion.perform(reduceMotion: reduceMotion, CBMotion.standard) {
+                                viewModel.chronologicalOrder.toggle()
+                            }
+                        } label: {
+                            Image(systemName: viewModel.chronologicalOrder ? "arrow.down.to.line" : "arrow.up.to.line")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundColor(.secondary)
+                                .frame(width: 26, height: 26)
+                                .contentShape(Circle())
+                                .cbGlassSurface(in: Circle(), interactive: true)
+                        }
+                        .buttonStyle(.plain)
+                        .fixedSize()
+                        .help(
+                            viewModel.chronologicalOrder
+                                ? L10n.text("records.order.asc", fallback: "Chronological (oldest first)")
+                                : L10n.text("records.order.desc", fallback: "Newest first")
                         )
-                    }
-                } label: {
-                    if viewModel.deletingCalls {
-                        ProgressView()
-                            .controlSize(.small)
-                            .scaleEffect(0.7)
-                            .frame(width: 14, height: 14)
-                    } else {
-                        Image(systemName: "trash")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundColor(totalLogCount > 0 ? .secondary : .secondary.opacity(0.4))
+                        .accessibilityLabel(
+                            viewModel.chronologicalOrder
+                                ? L10n.text("records.order.asc", fallback: "Chronological (oldest first)")
+                                : L10n.text("records.order.desc", fallback: "Newest first")
+                        )
+
+                        // Expand / Collapse all toggle
+                        Button {
+                            CBMotion.perform(reduceMotion: reduceMotion, CBMotion.standard) {
+                                if viewModel.expandedCallIDs.isEmpty {
+                                    viewModel.expandAllVisible()
+                                } else {
+                                    viewModel.collapseAll()
+                                }
+                            }
+                        } label: {
+                            Image(systemName: viewModel.expandedCallIDs.isEmpty ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundColor(.secondary)
+                                .frame(width: 26, height: 26)
+                                .contentShape(Circle())
+                                .cbGlassSurface(in: Circle(), interactive: true)
+                        }
+                        .buttonStyle(.plain)
+                        .fixedSize()
+                        .help(
+                            viewModel.expandedCallIDs.isEmpty
+                                ? L10n.text("records.expand_all", fallback: "Expand all steps")
+                                : L10n.text("records.collapse_all", fallback: "Collapse all steps")
+                        )
+                        .accessibilityLabel(
+                            viewModel.expandedCallIDs.isEmpty
+                                ? L10n.text("records.expand_all", fallback: "Expand all steps")
+                                : L10n.text("records.collapse_all", fallback: "Collapse all steps")
+                        )
+
+                        // Delete current session / clear all logs menu
+                        let totalLogCount = max(viewModel.stats.total_count, viewModel.calls.count)
+                        CBGlassMenu(showChevron: false, circular: true, compact: true) {
+                            if let activeSession = viewModel.activeSession {
+                                Button(role: .destructive) {
+                                    pendingClearAction = .session(activeSession)
+                                } label: {
+                                    Label(
+                                        L10n.text("records.delete_session.menu", fallback: "Delete Session Logs…"),
+                                        systemImage: "trash"
+                                    )
+                                }
+                                Divider()
+                            }
+                            Button(role: .destructive) {
+                                pendingClearAction = .all(totalLogCount)
+                            } label: {
+                                Label(
+                                    L10n.text("records.clear_all.menu", fallback: "Clear All Session Logs…"),
+                                    systemImage: "trash.slash"
+                                )
+                            }
+                        } label: {
+                            if viewModel.deletingCalls {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .scaleEffect(0.7)
+                            } else {
+                                Image(systemName: "trash")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundColor(totalLogCount > 0 ? .secondary : .secondary.opacity(0.4))
+                            }
+                        }
+                        .fixedSize()
+                        .disabled(totalLogCount == 0 || viewModel.deletingCalls)
+                        .help(L10n.text("records.delete_logs.help", fallback: "Delete session or clear all logs"))
+                        .accessibilityLabel(L10n.text("records.delete_logs.help", fallback: "Delete session or clear all logs"))
                     }
                 }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .disabled(totalLogCount == 0 || viewModel.deletingCalls)
-                .help(L10n.text("records.delete_logs.help", fallback: "Delete session or clear all logs"))
             }
 
             // Row 2: Full-width quiet single-line telemetry summary (never wraps vertically)
@@ -1662,7 +1723,7 @@ private struct AgentTranscriptPane: View {
                 if visibleTokens > 0 {
                     Text("·")
                     Text(TokenFormat.compactTokens(visibleTokens))
-                        .foregroundColor(Color(red: 0.30, green: 0.58, blue: 0.96))
+                        .foregroundColor(CBColor.info)
                         .monospacedDigit()
                 }
                 if showingGrandTotal {
@@ -1730,7 +1791,7 @@ private struct AgentTranscriptPane: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 10)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.45))
+        .background(CBHeaderBarBackground())
     }
 
     private func filterMenuItem(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
@@ -1750,8 +1811,11 @@ private struct AgentTranscriptPane: View {
             Button(action: onRemove) {
                 Image(systemName: "xmark")
                     .font(.system(size: 8.5, weight: .bold))
+                    .frame(width: 16, height: 16)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(L10n.text("common.clear", fallback: "Clear"))
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 2.5)
@@ -1805,19 +1869,19 @@ private struct AgentTranscriptPane: View {
                         HStack(spacing: 8) {
                             if viewModel.hasHistoricalHTTPMCPCalls && activeOpt.info.key != "http_mcp" {
                                 Button(L10n.text("records.empty.view_legacy_http", fallback: "View Historical HTTP MCP")) {
-                                    withAnimation(.easeOut(duration: 0.14)) {
+                                    CBMotion.perform(reduceMotion: reduceMotion, CBMotion.standard) {
                                         viewModel.selectAppFilter("http_mcp")
                                     }
                                 }
-                                .buttonStyle(.bordered)
+                                .cbSecondaryButton()
                                 .controlSize(.small)
                             }
                             Button(L10n.text("records.filter.show_all", fallback: "Show All")) {
-                                withAnimation(.easeOut(duration: 0.14)) {
+                                CBMotion.perform(reduceMotion: reduceMotion, CBMotion.standard) {
                                     viewModel.selectAppFilter("")
                                 }
                             }
-                            .buttonStyle(.bordered)
+                            .cbSecondaryButton()
                             .controlSize(.small)
                         }
                     } else {
@@ -1889,6 +1953,17 @@ private struct AgentTranscriptPane: View {
                         .frame(maxWidth: 920, alignment: .leading)
                         .padding(.horizontal, 24)
                         .frame(maxWidth: .infinity, alignment: .center)
+                        .background(
+                            GeometryReader { geo in
+                                Color.clear
+                                    .onAppear {
+                                        transcriptContentHeight = geo.size.height
+                                    }
+                                    .onChange(of: geo.size.height) { newHeight in
+                                        transcriptContentHeight = newHeight
+                                    }
+                            }
+                        )
                     }
                     .onAppear {
                         scrollToLatest(proxy: proxy, animated: false)
@@ -1902,6 +1977,11 @@ private struct AgentTranscriptPane: View {
                     .onChange(of: viewModel.chronologicalOrder) { _ in
                         scrollToLatest(proxy: proxy, animated: false)
                     }
+                    .onChange(of: transcriptContentHeight) { _ in
+                        guard scrollToLatestPending else { return }
+                        let chronological = viewModel.chronologicalOrder
+                        proxy.scrollTo(chronological ? "transcript-bottom" : "transcript-top", anchor: chronological ? .bottom : .top)
+                    }
                     .onChange(of: viewModel.calls.first?.call_id) { _ in
                         if viewModel.autoRefreshEnabled {
                             scrollToLatest(proxy: proxy, animated: true)
@@ -1914,11 +1994,16 @@ private struct AgentTranscriptPane: View {
 
     private func scrollToLatest(proxy: ScrollViewProxy, animated: Bool) {
         let chronological = viewModel.chronologicalOrder
+        let expectedFilter = viewModel.selectedAppFilterKey
+        let expectedSidebar = viewModel.sidebarSelection
         let targetID = chronological ? "transcript-bottom" : "transcript-top"
         let anchor: UnitPoint = chronological ? .bottom : .top
+        if !animated {
+            scrollToLatestPending = true
+        }
         let jump = {
             if animated {
-                withAnimation(.easeOut(duration: 0.2)) {
+                CBMotion.perform(reduceMotion: reduceMotion, CBMotion.emphasis) {
                     proxy.scrollTo(targetID, anchor: anchor)
                 }
             } else {
@@ -1928,6 +2013,20 @@ private struct AgentTranscriptPane: View {
         DispatchQueue.main.async {
             guard viewModel.chronologicalOrder == chronological else { return }
             jump()
+        }
+        if !animated {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+                guard viewModel.chronologicalOrder == chronological,
+                      viewModel.selectedAppFilterKey == expectedFilter,
+                      viewModel.sidebarSelection == expectedSidebar else { return }
+                jump()
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                guard viewModel.chronologicalOrder == chronological,
+                      viewModel.selectedAppFilterKey == expectedFilter,
+                      viewModel.sidebarSelection == expectedSidebar else { return }
+                scrollToLatestPending = false
+            }
         }
     }
 
@@ -1947,7 +2046,7 @@ private struct AgentTranscriptPane: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 5)
             }
-            .buttonStyle(.bordered)
+            .cbSecondaryButton()
             .controlSize(.small)
             .disabled(viewModel.callsLoading)
             Spacer()
@@ -1958,6 +2057,10 @@ private struct AgentTranscriptPane: View {
 // MARK: - Agent Turn Section & Inline Tool Step Rows
 
 private struct AgentTurnSection: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var colorScheme
     let turn: AgentTurnGroup
     @ObservedObject var viewModel: RecordsViewModel
 
@@ -2035,7 +2138,7 @@ private struct AgentTurnSection: View {
                         Text("·")
                         Text(TokenFormat.compactTokens(turn.totalTokens))
                             .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundColor(Color(red: 0.30, green: 0.58, blue: 0.96))
+                            .foregroundColor(CBColor.info)
                     }
                     Text("·")
                     Text(RecordsViewModel.formatDuration(turn.totalDurationMS))
@@ -2064,7 +2167,7 @@ private struct AgentTurnSection: View {
                         isLoadingDetail: viewModel.loadingDetailIDs.contains(item.call_id),
                         detailError: viewModel.detailErrorsByID[item.call_id],
                         onToggle: {
-                            withAnimation(.easeOut(duration: 0.16)) {
+                            CBMotion.perform(reduceMotion: reduceMotion, CBMotion.standard) {
                                 viewModel.toggleCallExpanded(item.call_id)
                             }
                         },
@@ -2079,6 +2182,28 @@ private struct AgentTurnSection: View {
             }
             .padding(.leading, 10)
         }
+        .padding(14)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+            if reduceTransparency {
+                shape.fill(CBColor.canvas)
+            } else {
+                shape.fill(colorScheme == .dark ? Color.white.opacity(0.068) : Color.white.opacity(0.76))
+            }
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(
+                    CBColor.topRimGradient(contrast: contrast, colorScheme: colorScheme),
+                    lineWidth: contrast == .increased ? 1.2 : 0.9
+                )
+        )
+        .shadow(
+            color: CBColor.cardShadow(contrast: contrast, colorScheme: colorScheme),
+            radius: 10,
+            x: 0,
+            y: 3
+        )
     }
 }
 
@@ -2146,7 +2271,7 @@ private struct AgentToolStepRow: View {
                             if item.est_total_tokens > 0 {
                                 Text(TokenFormat.compactTokens(item.est_total_tokens))
                                     .font(.system(size: 10, design: .monospaced))
-                                    .foregroundColor(Color(red: 0.30, green: 0.58, blue: 0.96).opacity(0.9))
+                                    .foregroundColor(CBColor.info.opacity(0.9))
                                     .monospacedDigit()
                                     .lineLimit(1)
                                     .frame(minWidth: 68, alignment: .trailing)
@@ -2172,13 +2297,14 @@ private struct AgentToolStepRow: View {
                             if isHovering {
                                 Button(role: .destructive, action: onDelete) {
                                     Image(systemName: "trash")
-                                        .font(.system(size: 10))
+                                        .font(.system(size: 10.5))
                                         .foregroundColor(.secondary)
-                                        .frame(width: 18, height: 18)
+                                        .frame(width: 24, height: 24)
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .help(L10n.text("records.delete_entry.menu", fallback: "Delete Log Entry"))
+                                .accessibilityLabel(L10n.text("records.delete_entry.menu", fallback: "Delete Log Entry"))
                             }
 
                             Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
@@ -2203,16 +2329,14 @@ private struct AgentToolStepRow: View {
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
                             .fill(
                                 isExpanded
-                                    ? Color(nsColor: .controlBackgroundColor).opacity(0.75)
-                                    : (isHovering ? Color(nsColor: .controlBackgroundColor).opacity(0.55) : Color.clear)
+                                    ? CBColor.surface.opacity(0.75)
+                                    : (isHovering ? CBColor.surface.opacity(0.55) : Color.clear)
                             )
                     )
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .onHover { hovering in
-                    isHovering = hovering
-                }
+                .cbHover($isHovering)
                 .contextMenu {
                     Button {
                         RecordsViewModel.copyToPasteboard(item.tool_name)
@@ -2425,9 +2549,12 @@ private struct AgentToolStepRow: View {
                         Image(systemName: wrapLines ? "text.alignleft" : "arrow.left.and.right.text.vertical")
                             .font(.system(size: 10.5))
                             .foregroundColor(.secondary)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
                     .help(L10n.text("records.toggle_wrap", fallback: "Toggle line wrap"))
+                    .accessibilityLabel(L10n.text("records.toggle_wrap", fallback: "Toggle line wrap"))
 
                     Button {
                         RecordsViewModel.copyToPasteboard(activePayload)
@@ -2645,10 +2772,10 @@ private struct TranscriptCodeBlock: View {
 
     private func lineStyle(_ line: String) -> (Color, Color, Font.Weight) {
         if line.hasPrefix("[PASS]") {
-            return (Color(red: 0.16, green: 0.72, blue: 0.44), Color(red: 0.16, green: 0.72, blue: 0.44).opacity(0.08), .medium)
+            return (CBColor.positive, CBColor.positive.opacity(0.08), .medium)
         }
         if line.hasPrefix("[FAIL") || line.hasPrefix("[TIMEOUT]") || line.hasPrefix("ERROR:") {
-            return (Color(red: 0.90, green: 0.30, blue: 0.28), Color(red: 0.90, green: 0.30, blue: 0.28).opacity(0.10), .medium)
+            return (CBColor.danger, CBColor.danger.opacity(0.10), .medium)
         }
         if line.hasPrefix("@@") {
             return (Color.accentColor, Color.accentColor.opacity(0.07), .medium)
@@ -2657,10 +2784,10 @@ private struct TranscriptCodeBlock: View {
             return (.primary, Color.clear, .semibold)
         }
         if line.hasPrefix("+") && !line.hasPrefix("+++") {
-            return (Color(red: 0.16, green: 0.72, blue: 0.44), Color(red: 0.16, green: 0.72, blue: 0.44).opacity(0.09), .regular)
+            return (CBColor.positive, CBColor.positive.opacity(0.09), .regular)
         }
         if line.hasPrefix("-") && !line.hasPrefix("---") {
-            return (Color(red: 0.90, green: 0.30, blue: 0.28), Color(red: 0.90, green: 0.30, blue: 0.28).opacity(0.09), .regular)
+            return (CBColor.danger, CBColor.danger.opacity(0.09), .regular)
         }
         return (.primary, .clear, .regular)
     }
@@ -2669,6 +2796,7 @@ private struct TranscriptCodeBlock: View {
 // MARK: - Historical Agent Run Transcript View
 
 private struct HistoricalRunTranscriptPane: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @ObservedObject var viewModel: RecordsViewModel
     @State private var showEvents = false
     @State private var showArtifacts = false
@@ -2723,7 +2851,7 @@ private struct HistoricalRunTranscriptPane: View {
                                 .font(.system(size: 11.5, weight: .medium))
                             }
                         }
-                        .buttonStyle(.bordered)
+                        .cbDestructiveButton()
                         .controlSize(.small)
                         .disabled(isActive || viewModel.deletingRuns)
                         .help(
@@ -2734,7 +2862,7 @@ private struct HistoricalRunTranscriptPane: View {
                     }
                     .padding(.horizontal, 20)
                     .padding(.vertical, 12)
-                    .background(Color(nsColor: .controlBackgroundColor).opacity(0.45))
+                    .background(CBHeaderBarBackground())
                     .alert(
                         L10n.text("records.runs.delete_confirm_title", fallback: "Delete Agent Run?"),
                         isPresented: $confirmDeleteRun
@@ -2843,7 +2971,7 @@ private struct HistoricalRunTranscriptPane: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(Color.clear)
     }
 
     private func transcriptMessageBlock(roleIcon: String, roleTitle: String, accent: Color, content: String) -> some View {

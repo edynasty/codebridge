@@ -18,17 +18,19 @@ private extension DesktopSection {
 /// Root view of the formal Apple-style CodeBridge macOS desktop application.
 struct DesktopWorkspaceView: View {
     @ObservedObject var viewModel: DesktopWorkspaceViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             DesktopSidebarView(viewModel: viewModel)
-                .navigationSplitViewColumnWidth(min: 212, ideal: 230, max: 268)
+                .navigationSplitViewColumnWidth(min: 208, ideal: 228, max: 268)
         } detail: {
             detailContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(CBColor.canvas)
+                .background(CBWindowBackdrop())
                 .navigationTitle("CodeBridge")
+                .navigationSubtitle(viewModel.selectedSection.title)
                 .toolbar {
                     ToolbarItemGroup(placement: .primaryAction) {
                         if viewModel.hasActiveComputerSessions {
@@ -42,7 +44,22 @@ struct DesktopWorkspaceView: View {
                             }
                             .tint(CBColor.danger)
                             .help(L10n.text("menu.emergency_stop", fallback: "Stop Agent Control Immediately"))
+                            .accessibilityLabel(L10n.text("menu.emergency_stop", fallback: "Stop Agent Control Immediately"))
                         }
+
+                        Button {
+                            CBMotion.perform(reduceMotion: reduceMotion, CBMotion.standard) {
+                                viewModel.toggleCommandPalette()
+                            }
+                        } label: {
+                            Label(
+                                L10n.text("desktop.toolbar.quick_jump", fallback: "Quick Jump"),
+                                systemImage: "magnifyingglass"
+                            )
+                        }
+                        .keyboardShortcut("k", modifiers: .command)
+                        .help(L10n.text("desktop.toolbar.quick_jump_help", fallback: "Quick Jump & Commands (⌘K)"))
+                        .accessibilityLabel(L10n.text("desktop.toolbar.quick_jump", fallback: "Quick Jump"))
 
                         Button {
                             viewModel.refreshActiveSection()
@@ -51,6 +68,7 @@ struct DesktopWorkspaceView: View {
                         }
                         .keyboardShortcut("r", modifiers: .command)
                         .help(L10n.text("common.refresh", fallback: "Refresh"))
+                        .accessibilityLabel(L10n.text("common.refresh", fallback: "Refresh"))
 
                         Button {
                             viewModel.onOpenSettings?()
@@ -58,10 +76,25 @@ struct DesktopWorkspaceView: View {
                             Label(L10n.text("desktop.toolbar.settings", fallback: "Settings"), systemImage: "gearshape")
                         }
                         .help(L10n.text("desktop.settings.title", fallback: "Settings"))
+                        .accessibilityLabel(L10n.text("desktop.settings.title", fallback: "Settings"))
                     }
                 }
         }
         .navigationSplitViewStyle(.balanced)
+        .onChange(of: viewModel.sidebarToggleToken) { _ in
+            CBMotion.perform(reduceMotion: reduceMotion, CBMotion.standard) {
+                columnVisibility = (columnVisibility == .detailOnly) ? .all : .detailOnly
+            }
+        }
+        .overlay {
+            if viewModel.showCommandPalette {
+                CBCommandPaletteOverlay(
+                    isPresented: $viewModel.showCommandPalette,
+                    items: buildCommandPaletteItems()
+                )
+                .transition(.opacity)
+            }
+        }
         .background {
             // Native ⌘1 – ⌘6 section switching shortcuts without cluttering the UI.
             HStack(spacing: 0) {
@@ -74,8 +107,136 @@ struct DesktopWorkspaceView: View {
                     .frame(width: 0, height: 0)
                     .accessibilityHidden(true)
                 }
+                Button("") {
+                    viewModel.triggerFind()
+                }
+                .keyboardShortcut("f", modifiers: .command)
+                .opacity(0)
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
             }
         }
+    }
+
+    private func buildCommandPaletteItems() -> [CBCommandItem] {
+        var items: [CBCommandItem] = []
+        let navCategory = L10n.text("desktop.palette.cat.navigation", fallback: "Navigate")
+        for section in DesktopSection.allCases {
+            items.append(CBCommandItem(
+                id: "nav.\(section.rawValue)",
+                title: section.title,
+                subtitle: nil,
+                category: navCategory,
+                symbolName: section.symbolName,
+                tint: section.iconTint,
+                shortcutHint: "⌘\(section.shortcutKey)",
+                action: { viewModel.selectSection(section) }
+            ))
+        }
+
+        let channelCategory = L10n.text("desktop.nav.connections", fallback: "Connections")
+        let channelSpecs: [(ConnectionsChannelTab, String, String, Color)] = [
+            (.embeddedHTTP, L10n.text("desktop.connections.tab.http", fallback: "HTTP MCP"), "server.rack", CBColor.info),
+            (.connectedApps, L10n.text("desktop.connections.tab.connected_apps", fallback: "Connected Apps"), "app.connected.to.app.below.fill", CBColor.positive),
+            (.remoteHub, L10n.text("desktop.connections.tab.hub", fallback: "Remote Hub"), "point.3.connected.trianglepath.dotted", CBColor.purple),
+            (.openaiTunnel, L10n.text("desktop.connections.tab.tunnel", fallback: "OpenAI Tunnel"), "bolt.shield", CBColor.teal),
+            (.localService, L10n.text("desktop.connections.tab.local", fallback: "Stdio & Service"), "terminal", CBColor.info),
+            (.pluginsSkills, L10n.text("desktop.connections.tab.plugins_skills", fallback: "Plugins & Skills"), "shippingbox", CBColor.warning),
+        ]
+        for (tab, title, icon, tint) in channelSpecs {
+            items.append(CBCommandItem(
+                id: "conn.\(tab.rawValue)",
+                title: title,
+                subtitle: channelCategory,
+                category: channelCategory,
+                symbolName: icon,
+                tint: tint,
+                action: { viewModel.openConnections(tab: tab) }
+            ))
+        }
+
+        let appCategory = L10n.text("records.sidebar.connected_apps", fallback: "Connected Apps")
+        for app in viewModel.unifiedConnectedApps.prefix(10) {
+            let filterKey = viewModel.filterKey(for: app)
+            items.append(CBCommandItem(
+                id: "app.\(app.id)",
+                title: app.displayTitleWithNote,
+                subtitle: L10n.text("desktop.hub.embedded.view_logs_btn", fallback: "Logs"),
+                category: appCategory,
+                symbolName: app.appearance.symbolName,
+                tint: app.appearance.tintColor,
+                action: { viewModel.openActivityFilteredByApp(filterKey) }
+            ))
+        }
+
+        let projectCategory = L10n.text("desktop.nav.projects", fallback: "Projects")
+        for project in viewModel.availableProjects.prefix(10) {
+            items.append(CBCommandItem(
+                id: "proj.\(project.project_id)",
+                title: project.name,
+                subtitle: project.roots.first.map { abbreviateHomePath($0.path) },
+                category: projectCategory,
+                symbolName: "folder.fill",
+                tint: CBColor.info,
+                action: {
+                    viewModel.selectProject(project.project_id)
+                    viewModel.selectSection(.projects)
+                }
+            ))
+        }
+
+        let actionCategory = L10n.text("desktop.palette.cat.actions", fallback: "Actions")
+        items.append(CBCommandItem(
+            id: "act.refresh",
+            title: L10n.text("common.refresh", fallback: "Refresh"),
+            subtitle: viewModel.selectedSection.title,
+            category: actionCategory,
+            symbolName: "arrow.clockwise",
+            tint: CBColor.info,
+            shortcutHint: "⌘R",
+            action: { viewModel.refreshActiveSection() }
+        ))
+        if viewModel.hasAnyRemoteChannelConfigured {
+            items.append(CBCommandItem(
+                id: "act.reconnect",
+                title: L10n.text("desktop.reconnect.button", fallback: "Reconnect"),
+                subtitle: L10n.text("desktop.reconnect.help", fallback: "Reconnect active tunnels and remote links without restarting CodeBridge"),
+                category: actionCategory,
+                symbolName: "arrow.triangle.2.circlepath",
+                tint: CBColor.teal,
+                action: { viewModel.reconnectChannels(targets: ["all"], reason: "manual") }
+            ))
+        }
+        items.append(CBCommandItem(
+            id: "act.copy_mcp",
+            title: L10n.text("desktop.connections.copy_json", fallback: "Copy MCP JSON"),
+            subtitle: L10n.text("desktop.overview.local_mcp_title", fallback: "Local MCP Stdio Bridge"),
+            category: actionCategory,
+            symbolName: "doc.on.doc",
+            tint: CBColor.purple,
+            action: { viewModel.copyMCPConfigToClipboard() }
+        ))
+        items.append(CBCommandItem(
+            id: "act.toggle_sidebar",
+            title: L10n.text("menu.view.toggle_sidebar", fallback: "Toggle Sidebar"),
+            subtitle: nil,
+            category: actionCategory,
+            symbolName: "sidebar.left",
+            tint: CBColor.neutral,
+            shortcutHint: "⌘⌃S",
+            action: { viewModel.requestSidebarToggle() }
+        ))
+        items.append(CBCommandItem(
+            id: "act.settings",
+            title: L10n.text("desktop.settings.title", fallback: "Settings"),
+            subtitle: nil,
+            category: actionCategory,
+            symbolName: "gearshape",
+            tint: CBColor.neutral,
+            shortcutHint: "⌘,",
+            action: { viewModel.onOpenSettings?() }
+        ))
+        return items
     }
 
     @ViewBuilder
@@ -84,7 +245,11 @@ struct DesktopWorkspaceView: View {
         case .overview:
             DesktopOverviewPane(viewModel: viewModel)
         case .activity:
-            RecordsRootView(viewModel: viewModel.recordsViewModel, includeMessagingSection: false)
+            RecordsRootView(
+                viewModel: viewModel.recordsViewModel,
+                includeMessagingSection: false,
+                bindRefreshShortcut: false
+            )
         case .messages:
             DesktopMessagesPane(
                 recordsViewModel: viewModel.recordsViewModel,
@@ -104,7 +269,11 @@ struct DesktopWorkspaceView: View {
 
 private struct DesktopSidebarView: View {
     @ObservedObject var viewModel: DesktopWorkspaceViewModel
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var footerHovered = false
+    @State private var quickJumpHovered = false
 
     private var appVersionText: String {
         if let override = viewModel.appVersionOverride, !override.isEmpty {
@@ -124,13 +293,15 @@ private struct DesktopSidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // Brand header
             HStack(spacing: 10) {
                 if let icon = NSApp?.applicationIconImage {
                     Image(nsImage: icon)
                         .resizable()
                         .interpolation(.high)
                         .frame(width: 30, height: 30)
-                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+                        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.35 : 0.12), radius: 4, x: 0, y: 2)
                 } else {
                     CBIconBadge(
                         systemName: "point.3.connected.trianglepath.dotted",
@@ -141,139 +312,160 @@ private struct DesktopSidebarView: View {
                     )
                 }
 
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text("CodeBridge")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: 14.5, weight: .bold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     Text(appVersionText)
-                        .font(.system(size: 10.5, design: .monospaced))
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
                         .foregroundStyle(.secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(Color.primary.opacity(0.065)))
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
             }
             .padding(.horizontal, 14)
-            .padding(.top, 8)
+            .padding(.top, 10)
             .padding(.bottom, 10)
 
-            List(selection: Binding(
-                get: { viewModel.selectedSection },
-                set: { next in
-                    viewModel.selectSection(next)
-                }
-            )) {
-                Section(L10n.text("desktop.sidebar.workspace", fallback: "Workspace")) {
-                    ForEach(DesktopSection.workspaceSections) { section in
-                        sidebarRow(for: section)
-                    }
-                }
-
-                Section(L10n.text("desktop.sidebar.system", fallback: "System")) {
-                    ForEach(DesktopSection.systemSections) { section in
-                        sidebarRow(for: section)
-                    }
-                }
-            }
-            .listStyle(.sidebar)
-
-            Divider().opacity(0.6)
-
-            // Clickable live daemon posture footer
-            HStack(spacing: 8) {
-                Button {
-                    viewModel.openConnections(tab: .localService)
-                } label: {
-                    HStack(spacing: 9) {
-                        ZStack {
-                            Circle()
-                                .fill(statusDotColor.opacity(0.22))
-                                .frame(width: 14, height: 14)
-                            Circle()
-                                .fill(statusDotColor)
-                                .frame(width: 7, height: 7)
-                        }
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(statusHeadline)
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            Text(statusSubline)
-                                .font(.system(size: 10))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 4)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(footerHovered ? CBColor.hoverFill : Color.clear)
-                    )
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .onHover { hovering in
-                    withAnimation(.easeOut(duration: 0.12)) {
-                        footerHovered = hovering
-                    }
-                }
-
-                Button {
-                    viewModel.onOpenSettings?()
-                } label: {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 12.5))
+            // Visible Liquid Glass Quick Jump (⌘K) capsule
+            Button {
+                viewModel.toggleCommandPalette()
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(.secondary)
-                        .frame(width: 26, height: 26)
-                        .contentShape(Rectangle())
+                    Text(L10n.text("desktop.toolbar.quick_jump", fallback: "Quick Jump"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text("⌘K")
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 1.5)
+                        .background(
+                            Capsule()
+                                .fill(Color.primary.opacity(0.075))
+                        )
                 }
-                .buttonStyle(.plain)
-                .help(L10n.text("desktop.settings.title", fallback: "Settings"))
+                .padding(.horizontal, 12)
+                .frame(height: 32)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Capsule())
+                .cbGlassSurface(in: Capsule(), tint: quickJumpHovered ? Color.primary.opacity(0.06) : nil, interactive: true)
+            }
+            .buttonStyle(.plain)
+            .cbHover($quickJumpHovered)
+            .help(L10n.text("desktop.toolbar.quick_jump_help", fallback: "Quick Jump & Commands (⌘K)"))
+            .accessibilityLabel(L10n.text("desktop.toolbar.quick_jump", fallback: "Quick Jump"))
+            .padding(.horizontal, 12)
+            .padding(.bottom, 12)
+
+            // High-craft custom nav list
+            ScrollView {
+                VStack(alignment: .leading, spacing: CBSpacing.lg) {
+                    sidebarSection(
+                        title: L10n.text("desktop.sidebar.workspace", fallback: "Workspace"),
+                        sections: DesktopSection.workspaceSections
+                    )
+                    sidebarSection(
+                        title: L10n.text("desktop.sidebar.system", fallback: "System"),
+                        sections: DesktopSection.systemSections
+                    )
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+            }
+
+            // Floating Liquid Glass bottom daemon status dock
+            CBGlassContainer(spacing: 6) {
+                HStack(spacing: 6) {
+                    Button {
+                        viewModel.openConnections(tab: .localService)
+                    } label: {
+                        HStack(spacing: 9) {
+                            ZStack {
+                                Circle()
+                                    .fill(statusDotColor.opacity(0.24))
+                                    .frame(width: 14, height: 14)
+                                Circle()
+                                    .fill(statusDotColor)
+                                    .frame(width: 7, height: 7)
+                            }
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(statusHeadline)
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Text(statusSubline)
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 4)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .fill(footerHovered ? CBColor.hoverFill : Color.clear)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .cbHover($footerHovered)
+                    .accessibilityLabel("\(statusHeadline), \(statusSubline)")
+
+                    Button {
+                        viewModel.onOpenSettings?()
+                    } label: {
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 12.5))
+                            .frame(width: 16, height: 16)
+                    }
+                    .cbIconGlassButton()
+                    .controlSize(.small)
+                    .help(L10n.text("desktop.settings.title", fallback: "Settings"))
+                    .accessibilityLabel(L10n.text("desktop.settings.title", fallback: "Settings"))
+                }
+                .padding(6)
+                .cbGlassSurface(
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous),
+                    tint: statusDotColor.opacity(0.09),
+                    interactive: true
+                )
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .padding(.vertical, 10)
         }
+        .background(reduceTransparency ? CBColor.canvas : Color.clear)
     }
 
-    @ViewBuilder
-    private func sidebarRow(for section: DesktopSection) -> some View {
-        let isSelected = viewModel.selectedSection == section
-        HStack(spacing: 9) {
-            CBIconBadge(
-                systemName: section.symbolName,
-                tint: section.iconTint,
-                size: 21,
-                symbolSize: 10.5,
-                style: isSelected ? .solid : .tinted
-            )
-            Text(section.title)
-                .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-            Spacer(minLength: 4)
-            if let badge = badgeCount(for: section), badge > 0 {
-                Text("\(badge)")
-                    .font(.system(size: 10, weight: .bold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1.5)
-                    .background(Capsule().fill(section == .permissions ? CBColor.warning : Color.accentColor))
-            } else if section == .connections, connectedMCPClientCount > 0 {
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(CBColor.positive)
-                        .frame(width: 5.5, height: 5.5)
-                    Text("\(connectedMCPClientCount)")
-                        .font(.system(size: 10.5, weight: .semibold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(CBColor.positive)
-                }
+    private func sidebarSection(title: String, sections: [DesktopSection]) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 2)
+
+            ForEach(sections) { section in
+                DesktopSidebarNavRow(
+                    section: section,
+                    isSelected: viewModel.selectedSection == section,
+                    badge: badgeCount(for: section),
+                    connectedCount: section == .connections ? connectedMCPClientCount : 0,
+                    action: { viewModel.selectSection(section) }
+                )
             }
         }
-        .padding(.vertical, 2)
-        .tag(section)
-        .accessibilityIdentifier(section.accessibilityID)
     }
 
     private func badgeCount(for section: DesktopSection) -> Int? {
@@ -327,18 +519,20 @@ private struct DesktopSidebarView: View {
 
 struct DesktopOverviewPane: View {
     @ObservedObject var viewModel: DesktopWorkspaceViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var onboardingExpanded = false
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                headerBanner
-
-                if viewModel.shouldShowNotificationBanner {
-                    notificationPromptBanner
-                }
+            VStack(alignment: .leading, spacing: CBSpacing.xl) {
+                heroCommandDeck
 
                 if let degraded = viewModel.degradedRemoteChannelSummary {
                     remoteChannelDegradedBanner(message: degraded)
+                }
+
+                if viewModel.shouldShowNotificationBanner {
+                    notificationPromptBanner
                 }
 
                 if viewModel.shouldShowOnboarding {
@@ -353,43 +547,102 @@ struct DesktopOverviewPane: View {
 
                 channelsStrip
 
-                HStack(alignment: .top, spacing: 16) {
+                CBAdaptiveColumns(minColumnWidth: 320, spacing: CBSpacing.xl, maxColumns: 2) {
                     authorizationsSummarySection
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     hostAndBridgeSection
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .fixedSize(horizontal: false, vertical: true)
 
                 telemetrySummarySection
             }
-            .modifier(CBAdaptiveCanvasModifier(maxWidth: 1360, horizontalPadding: 28, verticalPadding: 22))
+            .modifier(CBAdaptiveCanvasModifier(maxWidth: 1360, horizontalPadding: CBSpacing.page, verticalPadding: CBSpacing.xl))
         }
+        .cbScrollEdgeSoft()
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .onAppear {
+            if !viewModel.daemonStepDone {
+                onboardingExpanded = true
+            }
+        }
     }
 
-    private var headerBanner: some View {
-        HStack(alignment: .center, spacing: 16) {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 10) {
-                    Text(L10n.text("desktop.overview.heading", fallback: "CodeBridge on This Mac"))
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(.primary)
+    private var heroCommandDeck: some View {
+        let stats = viewModel.recordsViewModel.stats
+        return CBCard(accentGlow: overviewStatusBadgeTint, padding: CBSpacing.xl) {
+            VStack(alignment: .leading, spacing: CBSpacing.lg) {
+                CBAdaptiveSplitRow(
+                    minLeadingWidth: 260,
+                    spacing: CBSpacing.xl,
+                    verticalSpacing: CBSpacing.md,
+                    verticalAlignment: .center
+                ) {
+                    HStack(alignment: .center, spacing: CBSpacing.lg) {
+                        CBIconBadge(
+                            systemName: "bolt.horizontal.circle.fill",
+                            tint: overviewStatusBadgeTint,
+                            size: 38,
+                            symbolSize: 17,
+                            style: .solid
+                        )
 
-                    CBStatusBadge(
-                        text: overviewStatusBadgeText,
-                        tint: overviewStatusBadgeTint
-                    )
+                        VStack(alignment: .leading, spacing: 4) {
+                            CBWrapLayout(spacing: CBSpacing.md, lineSpacing: CBSpacing.xs) {
+                                Text(L10n.text("desktop.overview.heading", fallback: "CodeBridge on This Mac"))
+                                    .font(.system(size: 20, weight: .bold))
+                                    .foregroundStyle(.primary)
+
+                                CBStatusBadge(
+                                    text: overviewStatusBadgeText,
+                                    tint: overviewStatusBadgeTint
+                                )
+                            }
+
+                            Text(overviewSubtitle)
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    headerBannerActions
                 }
 
-                Text(overviewSubtitle)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
+                Divider().opacity(0.5)
+
+                CBAdaptiveColumns(minColumnWidth: 145, spacing: 10, maxColumns: 4) {
+                    CBMetricCell(
+                        label: L10n.text("records.kpi.total", fallback: "Total Calls"),
+                        value: "\(stats.total_count)",
+                        icon: "waveform.path",
+                        accentTint: CBColor.info
+                    )
+                    CBMetricCell(
+                        label: L10n.text("desktop.overview.success_rate", fallback: "Success Rate"),
+                        value: TokenFormat.successRate(stats),
+                        tint: stats.total_count > 0 && (stats.error_count + stats.denied_count) == 0 ? CBColor.positive : .primary,
+                        icon: "checkmark.circle",
+                        accentTint: stats.total_count > 0 && (stats.error_count + stats.denied_count) == 0 ? CBColor.positive : CBColor.warning
+                    )
+                    CBMetricCell(
+                        label: L10n.text("desktop.overview.est_tokens", fallback: "Est. Tokens"),
+                        value: stats.total_tokens > 0 ? "~\(TokenFormat.tokens(stats.total_tokens))" : "—",
+                        icon: "sparkles",
+                        accentTint: CBColor.purple
+                    )
+                    CBMetricCell(
+                        label: L10n.text("records.kpi.latency", fallback: "Avg Latency"),
+                        value: stats.total_count > 0 ? RecordsViewModel.formatDuration(stats.avg_duration_ms) : "—",
+                        icon: "gauge.with.dots.needle.33percent",
+                        accentTint: CBColor.teal
+                    )
+                }
             }
+        }
+    }
 
-            Spacer(minLength: 12)
-
+    @ViewBuilder
+    private var headerBannerActions: some View {
+        CBGlassContainer(spacing: CBSpacing.md) {
             if !viewModel.overview.connected || !viewModel.overview.daemonBinaryInstalled {
                 Button {
                     viewModel.installOrUpdateBackgroundService()
@@ -403,10 +656,10 @@ struct DesktopOverviewPane: View {
                         )
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .cbPrimaryButton()
                 .disabled(viewModel.serviceActionBusy)
             } else {
-                HStack(spacing: 8) {
+                HStack(spacing: CBSpacing.md) {
                     if viewModel.hasAnyRemoteChannelConfigured {
                         Button {
                             viewModel.reconnectChannels(targets: ["all"], reason: "manual")
@@ -420,7 +673,7 @@ struct DesktopOverviewPane: View {
                                 )
                             }
                         }
-                        .buttonStyle(.bordered)
+                        .cbSecondaryButton()
                         .disabled(viewModel.isReconnectingAnyChannel)
                         .help(L10n.text("desktop.reconnect.help", fallback: "Reconnect active tunnels and remote links without restarting CodeBridge"))
                     }
@@ -430,14 +683,14 @@ struct DesktopOverviewPane: View {
                     } label: {
                         Label(L10n.text("desktop.overview.manage_channels", fallback: "Channels"), systemImage: "network")
                     }
-                    .buttonStyle(.bordered)
+                    .cbSecondaryButton()
 
                     Button {
                         viewModel.selectSection(.activity)
                     } label: {
                         Label(L10n.text("desktop.overview.open_activity", fallback: "Open Activity"), systemImage: "waveform.path.ecg")
                     }
-                    .buttonStyle(.borderedProminent)
+                    .cbPrimaryButton()
                 }
             }
         }
@@ -465,6 +718,7 @@ struct DesktopOverviewPane: View {
 
     private func remoteChannelDegradedBanner(message: String) -> some View {
         let tint = viewModel.networkOffline ? CBColor.danger : CBColor.warning
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         return HStack(spacing: 12) {
             CBIconBadge(
                 systemName: viewModel.networkOffline ? "wifi.slash" : "arrow.triangle.2.circlepath.circle.fill",
@@ -490,20 +744,22 @@ struct DesktopOverviewPane: View {
                         )
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .cbPrimaryButton()
                 .controlSize(.small)
                 .disabled(viewModel.isReconnectingAnyChannel)
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
-        .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(tint.opacity(0.09))
-        )
+        .background {
+            ZStack {
+                shape.fill(.thinMaterial)
+                shape.fill(tint.opacity(0.10))
+            }
+            .clipShape(shape)
+        }
         .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(tint.opacity(0.24), lineWidth: 0.75)
+            shape.strokeBorder(tint.opacity(0.26), lineWidth: 0.75)
         )
     }
 
@@ -529,6 +785,7 @@ struct DesktopOverviewPane: View {
     private var notificationPromptBanner: some View {
         let denied = viewModel.notificationAuthState == .denied
         let tint = denied ? CBColor.warning : CBColor.info
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         return HStack(spacing: 12) {
             CBIconBadge(systemName: "bell.badge.fill", tint: tint, size: 28, symbolSize: 13)
             VStack(alignment: .leading, spacing: 2) {
@@ -552,13 +809,13 @@ struct DesktopOverviewPane: View {
                 Button(L10n.text("desktop.tcc.open_settings", fallback: "System Settings")) {
                     viewModel.openSystemNotificationSettings()
                 }
-                .buttonStyle(.borderedProminent)
+                .cbPrimaryButton()
                 .controlSize(.small)
             } else {
                 Button(L10n.text("desktop.settings.notifications.enable_btn", fallback: "Enable Notifications")) {
                     viewModel.requestNotificationPermission()
                 }
-                .buttonStyle(.borderedProminent)
+                .cbPrimaryButton()
                 .controlSize(.small)
             }
             Button {
@@ -567,19 +824,24 @@ struct DesktopOverviewPane: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(.secondary)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(L10n.text("common.close", fallback: "Close"))
             .help(L10n.text("desktop.onboarding.dismiss", fallback: "Hide"))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
-        .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(tint.opacity(0.09))
-        )
+        .background {
+            ZStack {
+                shape.fill(.thinMaterial)
+                shape.fill(tint.opacity(0.10))
+            }
+            .clipShape(shape)
+        }
         .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(tint.opacity(0.24), lineWidth: 0.75)
+            shape.strokeBorder(tint.opacity(0.26), lineWidth: 0.75)
         )
     }
 
@@ -596,196 +858,265 @@ struct DesktopOverviewPane: View {
         let tunnelState = viewModel.tunnelStatus?.state ?? viewModel.overview.tunnelState
         let tunnelRunning = tunnelState == "running"
 
-        return HStack(alignment: .top, spacing: 14) {
-            // 1. Embedded HTTP MCP Server
-            CBInteractiveTile(accentTint: CBColor.info) {
-                viewModel.openConnections(tab: .embeddedHTTP)
-            } content: {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 8) {
-                        CBIconBadge(systemName: "server.rack", tint: CBColor.info, size: 28, symbolSize: 13)
-                        Spacer()
-                        CBStatusBadge(
-                            text: cfDegraded
-                                ? L10n.text("desktop.cf.state.restarting", fallback: "Retrying…")
-                                : (embeddedRunning
-                                    ? L10n.text("desktop.hub.embedded.running", fallback: "Running")
-                                    : L10n.text("desktop.hub.embedded.stopped", fallback: "Stopped")),
-                            tint: cfDegraded ? CBColor.warning : (embeddedRunning ? CBColor.positive : CBColor.neutral),
-                            compact: true
-                        )
-                    }
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(L10n.text("desktop.overview.channel_http", fallback: "Built-in HTTP MCP"))
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.primary)
-                        Text(embeddedRunning ? viewModel.embeddedMCPURL : L10n.text("desktop.overview.channel_http_hint", fallback: "For Muse, Gemini, Cursor & Claude"))
-                            .font(.system(size: 11, design: embeddedRunning ? .monospaced : .default))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    HStack {
-                        if cfDegraded {
-                            Label(
-                                L10n.text("desktop.overview.cf_reconnecting_short", fallback: "Cloudflare tunnel reconnecting"),
-                                systemImage: "exclamationmark.triangle.fill"
-                            )
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(CBColor.warning)
-                            .lineLimit(1)
-                        } else if embeddedRunning {
-                            Label(
-                                L10n.format("desktop.overview.apps_connected_short", fallback: "%d app(s) live", connectedApps),
-                                systemImage: "app.connected.to.app.below.fill"
-                            )
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(connectedApps > 0 ? CBColor.positive : .secondary)
-                        } else {
-                            Text(L10n.text("desktop.overview.configure", fallback: "Configure"))
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(Color.accentColor)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-            }
-
-            // 2. Multi-PC Remote MCP Hub
-            CBInteractiveTile(accentTint: CBColor.purple) {
-                viewModel.openConnections(tab: .remoteHub)
-            } content: {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 8) {
-                        CBIconBadge(systemName: "point.3.connected.trianglepath.dotted", tint: CBColor.purple, size: 28, symbolSize: 13)
-                        Spacer()
-                        CBStatusBadge(
-                            text: hubConnected
-                                ? L10n.text("desktop.hub.state.connected", fallback: "Connected")
-                                : (hubConfigured
-                                    ? L10n.text("desktop.hub.state.connecting", fallback: "Connecting…")
-                                    : L10n.text("desktop.hub.state.not_configured", fallback: "Not Configured")),
-                            tint: hubConnected ? CBColor.positive : (hubConfigured ? CBColor.warning : CBColor.neutral),
-                            compact: true
-                        )
-                    }
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(L10n.text("desktop.overview.channel_hub", fallback: "Multi-PC Remote Hub"))
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.primary)
-                        Text(viewModel.hubLinkStatus?.hub_url ?? L10n.text("desktop.overview.channel_hub_hint", fallback: "Manage multiple Macs & servers"))
-                            .font(.system(size: 11, design: viewModel.hubLinkStatus?.hub_url != nil ? .monospaced : .default))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    HStack {
-                        Text(viewModel.hubLinkStatus?.host_name ?? L10n.text("desktop.overview.pair_hub_hint", fallback: "Pair remote Hub"))
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(hubConnected ? .secondary : Color.accentColor)
-                            .lineLimit(1)
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-            }
-
-            // 3. OpenAI Secure MCP Tunnel
-            CBInteractiveTile(accentTint: CBColor.teal) {
-                viewModel.openConnections(tab: .openaiTunnel)
-            } content: {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 8) {
-                        CBIconBadge(systemName: "bolt.shield", tint: CBColor.teal, size: 28, symbolSize: 13)
-                        Spacer()
-                        CBStatusBadge(
-                            text: localizedTunnelState(tunnelState),
-                            tint: tunnelRunning ? CBColor.positive : (viewModel.overview.tunnelConfigured ? CBColor.warning : CBColor.neutral),
-                            compact: true
-                        )
-                    }
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(L10n.text("desktop.overview.tunnel_label", fallback: "OpenAI Secure Tunnel"))
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.primary)
-                        Text(viewModel.tunnelStatus?.tunnel_id ?? L10n.text("desktop.overview.channel_tunnel_hint", fallback: "Direct ChatGPT cloud bridge"))
-                            .font(.system(size: 11, design: viewModel.tunnelStatus?.tunnel_id != nil ? .monospaced : .default))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    HStack {
-                        Text(tunnelRunning
-                             ? L10n.text("desktop.status.tunnel_live", fallback: "Tunnel Connected")
-                             : L10n.text("desktop.overview.configure", fallback: "Configure"))
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(tunnelRunning ? CBColor.positive : Color.accentColor)
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.tertiary)
-                    }
-                }
+        return CBGlassContainer(spacing: CBSpacing.lg) {
+            CBAdaptiveColumns(minColumnWidth: 210, spacing: CBSpacing.lg, maxColumns: 3) {
+                overviewHTTPTile(embeddedRunning: embeddedRunning, cfDegraded: cfDegraded, connectedApps: connectedApps)
+                overviewHubTile(hubConnected: hubConnected, hubConfigured: hubConfigured)
+                overviewTunnelTile(tunnelState: tunnelState, tunnelRunning: tunnelRunning)
             }
         }
     }
 
-    // MARK: - Onboarding Checklist
+    private func overviewHTTPTile(embeddedRunning: Bool, cfDegraded: Bool, connectedApps: Int) -> some View {
+        let active = embeddedRunning || cfDegraded
+        return CBInteractiveTile(accentTint: cfDegraded ? CBColor.warning : CBColor.info, isActive: active) {
+            viewModel.openConnections(tab: .embeddedHTTP)
+        } content: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: CBSpacing.md) {
+                    CBIconBadge(
+                        systemName: "server.rack",
+                        tint: active ? (cfDegraded ? CBColor.warning : CBColor.info) : CBColor.neutral,
+                        size: 28,
+                        symbolSize: 13
+                    )
+                    Spacer()
+                    CBStatusBadge(
+                        text: cfDegraded
+                            ? L10n.text("desktop.cf.state.restarting", fallback: "Retrying…")
+                            : (embeddedRunning
+                                ? L10n.text("desktop.hub.embedded.running", fallback: "Running")
+                                : L10n.text("desktop.hub.embedded.stopped", fallback: "Stopped")),
+                        tint: cfDegraded ? CBColor.warning : (embeddedRunning ? CBColor.positive : CBColor.neutral),
+                        compact: true
+                    )
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(L10n.text("desktop.overview.channel_http", fallback: "Built-in HTTP MCP"))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(active ? .primary : .secondary)
+                    Text(embeddedRunning ? viewModel.embeddedMCPURL : L10n.text("desktop.overview.channel_http_hint", fallback: "For Muse, Gemini, Cursor & Claude"))
+                        .font(.system(size: 11.5, design: embeddedRunning ? .monospaced : .default))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                HStack {
+                    if cfDegraded {
+                        Label(
+                            L10n.text("desktop.overview.cf_reconnecting_short", fallback: "Cloudflare tunnel reconnecting"),
+                            systemImage: "exclamationmark.triangle.fill"
+                        )
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(CBColor.warning)
+                        .lineLimit(1)
+                    } else if embeddedRunning {
+                        Label(
+                            L10n.format("desktop.overview.apps_connected_short", fallback: "%d app(s) live", connectedApps),
+                            systemImage: "app.connected.to.app.below.fill"
+                        )
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(connectedApps > 0 ? CBColor.positive : .secondary)
+                    } else {
+                        Text(L10n.text("desktop.overview.configure", fallback: "Configure"))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .frame(minWidth: 200, alignment: .leading)
+        }
+    }
+
+    private func overviewHubTile(hubConnected: Bool, hubConfigured: Bool) -> some View {
+        let active = hubConnected || hubConfigured
+        return CBInteractiveTile(accentTint: CBColor.purple, isActive: hubConnected) {
+            viewModel.openConnections(tab: .remoteHub)
+        } content: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: CBSpacing.md) {
+                    CBIconBadge(
+                        systemName: "point.3.connected.trianglepath.dotted",
+                        tint: active ? CBColor.purple : CBColor.neutral,
+                        size: 28,
+                        symbolSize: 13
+                    )
+                    Spacer()
+                    CBStatusBadge(
+                        text: hubConnected
+                            ? L10n.text("desktop.hub.state.connected", fallback: "Connected")
+                            : (hubConfigured
+                                ? L10n.text("desktop.hub.state.connecting", fallback: "Connecting…")
+                                : L10n.text("desktop.hub.state.not_configured", fallback: "Not Configured")),
+                        tint: hubConnected ? CBColor.positive : (hubConfigured ? CBColor.warning : CBColor.neutral),
+                        compact: true
+                    )
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(L10n.text("desktop.overview.channel_hub", fallback: "Multi-PC Remote Hub"))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(active ? .primary : .secondary)
+                    Text(viewModel.hubLinkStatus?.hub_url ?? L10n.text("desktop.overview.channel_hub_hint", fallback: "Manage multiple Macs & servers"))
+                        .font(.system(size: 11.5, design: viewModel.hubLinkStatus?.hub_url != nil ? .monospaced : .default))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                HStack {
+                    Text(viewModel.hubLinkStatus?.host_name ?? L10n.text("desktop.overview.pair_hub_hint", fallback: "Pair remote Hub"))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(hubConnected ? .secondary : Color.accentColor)
+                        .lineLimit(1)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .frame(minWidth: 200, alignment: .leading)
+        }
+    }
+
+    private func overviewTunnelTile(tunnelState: String, tunnelRunning: Bool) -> some View {
+        let active = tunnelRunning || viewModel.overview.tunnelConfigured
+        return CBInteractiveTile(accentTint: CBColor.teal, isActive: tunnelRunning) {
+            viewModel.openConnections(tab: .openaiTunnel)
+        } content: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: CBSpacing.md) {
+                    CBIconBadge(
+                        systemName: "bolt.shield",
+                        tint: active ? CBColor.teal : CBColor.neutral,
+                        size: 28,
+                        symbolSize: 13
+                    )
+                    Spacer()
+                    CBStatusBadge(
+                        text: localizedTunnelState(tunnelState),
+                        tint: tunnelRunning ? CBColor.positive : (viewModel.overview.tunnelConfigured ? CBColor.warning : CBColor.neutral),
+                        compact: true
+                    )
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(L10n.text("desktop.overview.tunnel_label", fallback: "OpenAI Secure Tunnel"))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(active ? .primary : .secondary)
+                    Text(viewModel.tunnelStatus?.tunnel_id ?? L10n.text("desktop.overview.channel_tunnel_hint", fallback: "Direct ChatGPT cloud bridge"))
+                        .font(.system(size: 11.5, design: viewModel.tunnelStatus?.tunnel_id != nil ? .monospaced : .default))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                HStack {
+                    Text(tunnelRunning
+                         ? L10n.text("desktop.status.tunnel_live", fallback: "Tunnel Connected")
+                         : L10n.text("desktop.overview.configure", fallback: "Configure"))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(tunnelRunning ? CBColor.positive : Color.accentColor)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .frame(minWidth: 200, alignment: .leading)
+        }
+    }
+
+    // MARK: - Onboarding Progress Strip (Compact Collapsible)
+
+    private var onboardingDoneCount: Int {
+        [viewModel.daemonStepDone, viewModel.connectionStepDone, viewModel.workspaceStepDone].filter { $0 }.count
+    }
 
     private var onboardingSection: some View {
-        CBCard(
+        let done = onboardingDoneCount
+        return CBCard(
             title: L10n.text("desktop.onboarding.title", fallback: "Get Started"),
+            subtitle: L10n.format("desktop.onboarding.progress", fallback: "%d of 3 steps complete", done),
             icon: "checklist",
-            iconTint: CBColor.info
+            iconTint: CBColor.info,
+            padding: CBSpacing.lg + 2
         ) {
-            Button(L10n.text("desktop.onboarding.dismiss", fallback: "Hide")) {
-                viewModel.preferences.onboardingDismissed = true
+            HStack(spacing: CBSpacing.md) {
+                Button {
+                    CBMotion.perform(reduceMotion: reduceMotion, CBMotion.standard) {
+                        onboardingExpanded.toggle()
+                    }
+                } label: {
+                    Label(
+                        onboardingExpanded
+                            ? L10n.text("desktop.onboarding.collapse", fallback: "Collapse")
+                            : L10n.text("desktop.onboarding.expand", fallback: "Show Steps"),
+                        systemImage: onboardingExpanded ? "chevron.up" : "chevron.down"
+                    )
+                    .font(.system(size: 11.5, weight: .medium))
+                }
+                .cbSecondaryButton()
+                .controlSize(.small)
+
+                Button(L10n.text("desktop.onboarding.dismiss", fallback: "Hide")) {
+                    viewModel.preferences.onboardingDismissed = true
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
             }
-            .buttonStyle(.plain)
-            .font(.system(size: 12))
-            .foregroundStyle(.secondary)
         } content: {
-            VStack(spacing: 0) {
-                onboardingRow(
-                    done: viewModel.daemonStepDone,
-                    title: L10n.text("desktop.onboarding.step1.title", fallback: "Install & verify background service"),
-                    detail: L10n.text("desktop.onboarding.step1.detail", fallback: "Installs the signed codebridged LaunchAgent outside the app bundle for TCC isolation."),
-                    actionTitle: viewModel.daemonStepDone
-                        ? L10n.text("common.done", fallback: "Ready")
-                        : L10n.text("desktop.onboarding.step1.action", fallback: "Install Service"),
-                    disabled: viewModel.daemonStepDone || viewModel.serviceActionBusy
-                ) {
-                    viewModel.installOrUpdateBackgroundService()
+            if onboardingExpanded {
+                VStack(spacing: 0) {
+                    onboardingRow(
+                        done: viewModel.daemonStepDone,
+                        title: L10n.text("desktop.onboarding.step1.title", fallback: "Install & verify background service"),
+                        detail: L10n.text("desktop.onboarding.step1.detail", fallback: "Installs the signed codebridged LaunchAgent outside the app bundle for TCC isolation."),
+                        actionTitle: viewModel.daemonStepDone
+                            ? L10n.text("common.done", fallback: "Ready")
+                            : L10n.text("desktop.onboarding.step1.action", fallback: "Install Service"),
+                        disabled: viewModel.daemonStepDone || viewModel.serviceActionBusy
+                    ) {
+                        viewModel.installOrUpdateBackgroundService()
+                    }
+
+                    Divider().opacity(0.6).padding(.leading, 32)
+
+                    onboardingRow(
+                        done: viewModel.connectionStepDone,
+                        title: L10n.text("desktop.onboarding.step2.title", fallback: "Connect a local MCP client or ChatGPT Tunnel"),
+                        detail: L10n.text("desktop.onboarding.step2.detail", fallback: "Copy the mcp-stdio JSON for Claude / Cursor / Codex, or configure your OpenAI Secure MCP Tunnel."),
+                        actionTitle: L10n.text("desktop.onboarding.step2.action", fallback: "Configure"),
+                        disabled: false
+                    ) {
+                        viewModel.selectSection(.connections)
+                    }
+
+                    Divider().opacity(0.6).padding(.leading, 32)
+
+                    onboardingRow(
+                        done: viewModel.workspaceStepDone,
+                        title: L10n.text("desktop.onboarding.step3.title", fallback: "Grant explicit workspace permissions"),
+                        detail: L10n.text("desktop.onboarding.step3.detail", fallback: "Choose which folders, shell tools, or desktop screens this Mac explicitly authorizes."),
+                        actionTitle: L10n.text("desktop.onboarding.step3.action", fallback: "Review Permissions"),
+                        disabled: false
+                    ) {
+                        viewModel.selectSection(.permissions)
+                    }
                 }
-
-                Divider().opacity(0.6).padding(.leading, 32)
-
-                onboardingRow(
-                    done: viewModel.connectionStepDone,
-                    title: L10n.text("desktop.onboarding.step2.title", fallback: "Connect a local MCP client or ChatGPT Tunnel"),
-                    detail: L10n.text("desktop.onboarding.step2.detail", fallback: "Copy the mcp-stdio JSON for Claude / Cursor / Codex, or configure your OpenAI Secure MCP Tunnel."),
-                    actionTitle: L10n.text("desktop.onboarding.step2.action", fallback: "Configure"),
-                    disabled: false
-                ) {
-                    viewModel.selectSection(.connections)
+            } else {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.primary.opacity(0.08))
+                        Capsule()
+                            .fill(CBColor.info)
+                            .frame(width: geo.size.width * CGFloat(done) / 3.0)
+                    }
                 }
-
-                Divider().opacity(0.6).padding(.leading, 32)
-
-                onboardingRow(
-                    done: viewModel.workspaceStepDone,
-                    title: L10n.text("desktop.onboarding.step3.title", fallback: "Grant explicit workspace permissions"),
-                    detail: L10n.text("desktop.onboarding.step3.detail", fallback: "Choose which folders, shell tools, or desktop screens this Mac explicitly authorizes."),
-                    actionTitle: L10n.text("desktop.onboarding.step3.action", fallback: "Review Permissions"),
-                    disabled: false
-                ) {
-                    viewModel.selectSection(.permissions)
-                }
+                .frame(height: 5)
+                .accessibilityLabel(L10n.format("desktop.onboarding.progress", fallback: "%d of 3 steps complete", done))
             }
         }
     }
@@ -817,7 +1148,7 @@ struct DesktopOverviewPane: View {
             Spacer(minLength: 12)
 
             Button(actionTitle, action: action)
-                .buttonStyle(.bordered)
+                .cbSecondaryButton()
                 .controlSize(.small)
                 .disabled(disabled)
         }
@@ -836,9 +1167,9 @@ struct DesktopOverviewPane: View {
             Button(L10n.text("desktop.overview.configure", fallback: "Configure")) {
                 viewModel.selectSection(.permissions)
             }
-            .buttonStyle(.plain)
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(Color.accentColor)
+            .cbSecondaryButton()
+            .controlSize(.small)
+            .font(.system(size: 11.5, weight: .medium))
         } content: {
             VStack(spacing: 0) {
                 postureRow(
@@ -849,7 +1180,8 @@ struct DesktopOverviewPane: View {
                             ? L10n.text("desktop.perm.broad", fallback: "Broad Access")
                             : L10n.format("desktop.perm.folders_count", fallback: "%d folder(s)", viewModel.effectiveFilesGrant?.roots.count ?? 0))
                         : L10n.text("desktop.perm.off", fallback: "Off"),
-                    tint: viewModel.effectiveFilesGrant != nil ? CBColor.positive : CBColor.neutral
+                    tint: viewModel.effectiveFilesGrant != nil ? CBColor.positive : CBColor.neutral,
+                    onTap: { viewModel.selectSection(.permissions) }
                 )
                 Divider().opacity(0.55)
                 postureRow(
@@ -858,7 +1190,8 @@ struct DesktopOverviewPane: View {
                     value: viewModel.effectiveShellGrant != nil
                         ? L10n.text("desktop.perm.enabled", fallback: "Enabled")
                         : L10n.text("desktop.perm.off", fallback: "Off"),
-                    tint: viewModel.effectiveShellGrant != nil ? CBColor.positive : CBColor.neutral
+                    tint: viewModel.effectiveShellGrant != nil ? CBColor.positive : CBColor.neutral,
+                    onTap: { viewModel.selectSection(.permissions) }
                 )
                 Divider().opacity(0.55)
                 postureRow(
@@ -869,14 +1202,16 @@ struct DesktopOverviewPane: View {
                             ? L10n.text("desktop.perm.control", fallback: "Viewing & Control")
                             : L10n.text("desktop.perm.observe", fallback: "Screen Viewing")
                     } ?? L10n.text("desktop.perm.off", fallback: "Off"),
-                    tint: viewModel.effectiveComputerGrant != nil ? CBColor.positive : CBColor.neutral
+                    tint: viewModel.effectiveComputerGrant != nil ? CBColor.positive : CBColor.neutral,
+                    onTap: { viewModel.selectSection(.permissions) }
                 )
                 Divider().opacity(0.55)
                 postureRow(
                     icon: "checkmark.seal",
                     label: L10n.text("desktop.overview.pending_approvals", fallback: "Pending Approvals"),
                     value: "\(viewModel.overview.approvalsPending)",
-                    tint: viewModel.overview.approvalsPending > 0 ? CBColor.warning : CBColor.neutral
+                    tint: viewModel.overview.approvalsPending > 0 ? CBColor.warning : CBColor.neutral,
+                    onTap: { viewModel.selectSection(.permissions) }
                 )
                 Spacer(minLength: 0)
             }
@@ -893,9 +1228,9 @@ struct DesktopOverviewPane: View {
             Button(L10n.text("desktop.overview.manage", fallback: "Manage")) {
                 viewModel.openConnections(tab: .localService)
             }
-            .buttonStyle(.plain)
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(Color.accentColor)
+            .cbSecondaryButton()
+            .controlSize(.small)
+            .font(.system(size: 11.5, weight: .medium))
         } content: {
             VStack(alignment: .leading, spacing: 0) {
                 postureRow(
@@ -929,6 +1264,7 @@ struct DesktopOverviewPane: View {
 
                 HStack(spacing: 8) {
                     CBCopyableChip(value: "\(viewModel.daemonBinaryPath) mcp-stdio")
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     Button {
                         viewModel.copyMCPConfigToClipboard()
                     } label: {
@@ -940,7 +1276,7 @@ struct DesktopOverviewPane: View {
                         )
                         .font(.system(size: 11, weight: .medium))
                     }
-                    .buttonStyle(.bordered)
+                    .cbSecondaryButton()
                     .controlSize(.small)
                     .fixedSize()
                 }
@@ -948,8 +1284,15 @@ struct DesktopOverviewPane: View {
         }
     }
 
-    private func postureRow(icon: String, label: String, value: String, tint: Color) -> some View {
-        HStack(spacing: 9) {
+    @ViewBuilder
+    private func postureRow(
+        icon: String,
+        label: String,
+        value: String,
+        tint: Color,
+        onTap: (() -> Void)? = nil
+    ) -> some View {
+        let rowContent = HStack(spacing: 9) {
             Image(systemName: icon)
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
@@ -963,8 +1306,23 @@ struct DesktopOverviewPane: View {
                 .foregroundStyle(tint)
                 .monospacedDigit()
                 .lineLimit(1)
+            if onTap != nil {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
         }
         .padding(.vertical, 7.5)
+        .padding(.horizontal, onTap != nil ? 4 : 0)
+        .contentShape(Rectangle())
+
+        if let onTap {
+            CBOverviewClickableRow(action: onTap) {
+                rowContent
+            }
+        } else {
+            rowContent
+        }
     }
 
     // MARK: - Telemetry Card (Single Card Surface, Embedded Chart)
@@ -979,40 +1337,123 @@ struct DesktopOverviewPane: View {
             Button(L10n.text("desktop.overview.view_logs", fallback: "View All Logs")) {
                 viewModel.selectSection(.activity)
             }
-            .buttonStyle(.plain)
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(Color.accentColor)
+            .cbSecondaryButton()
+            .controlSize(.small)
+            .font(.system(size: 11.5, weight: .medium))
         } content: {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 10) {
-                    CBMetricCell(
-                        label: L10n.text("records.kpi.total", fallback: "Total Calls"),
-                        value: "\(stats.total_count)"
-                    )
-                    CBMetricCell(
-                        label: L10n.text("desktop.overview.success_rate", fallback: "Success Rate"),
-                        value: TokenFormat.successRate(stats),
-                        tint: stats.total_count > 0 && (stats.error_count + stats.denied_count) == 0 ? CBColor.positive : .primary
-                    )
-                    CBMetricCell(
-                        label: L10n.text("desktop.overview.est_tokens", fallback: "Est. Tokens"),
-                        value: stats.total_tokens > 0 ? "~\(TokenFormat.tokens(stats.total_tokens))" : "—"
-                    )
-                    CBMetricCell(
-                        label: L10n.text("records.kpi.latency", fallback: "Avg Latency"),
-                        value: stats.total_count > 0 ? RecordsViewModel.formatDuration(stats.avg_duration_ms) : "—"
-                    )
-                }
+            TelemetryTrendChartView(
+                series: stats.recent_series,
+                chartHeight: 110,
+                showHeader: true,
+                showLatestFooter: true,
+                embedded: true
+            )
+        }
+    }
+}
 
-                TelemetryTrendChartView(
-                    series: stats.recent_series,
-                    chartHeight: 90,
-                    showHeader: true,
-                    showLatestFooter: true,
-                    embedded: true
-                )
+private struct DesktopSidebarNavRow: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    let section: DesktopSection
+    let isSelected: Bool
+    let badge: Int?
+    let connectedCount: Int
+    let action: () -> Void
+    @State private var isHovered = false
+
+    @ViewBuilder
+    var body: some View {
+        let rowContent = HStack(spacing: 9) {
+            CBIconBadge(
+                systemName: section.symbolName,
+                tint: section.iconTint,
+                size: 22,
+                symbolSize: 11,
+                style: isSelected ? .solid : .tinted
+            )
+            Text(section.title)
+                .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.86))
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            if let badge, badge > 0 {
+                Text("\(badge)")
+                    .font(.system(size: 10, weight: .bold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule().fill(section == .permissions ? CBColor.warning : Color.accentColor))
+            } else if connectedCount > 0 {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(CBColor.positive)
+                        .frame(width: 5.5, height: 5.5)
+                    Text("\(connectedCount)")
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(CBColor.positive)
+                }
             }
         }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6.5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Capsule())
+
+        Button(action: action) {
+            if isSelected {
+                rowContent
+                    .cbGlassSurface(
+                        in: Capsule(),
+                        tint: section.iconTint.opacity(colorScheme == .dark ? 0.36 : 0.20),
+                        interactive: true
+                    )
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(
+                                section.iconTint.opacity(
+                                    contrast == .increased ? 0.85 : (colorScheme == .dark ? 0.52 : 0.34)
+                                ),
+                                lineWidth: contrast == .increased ? 1.15 : 0.85
+                            )
+                    )
+            } else {
+                rowContent
+                    .background {
+                        if isHovered {
+                            Capsule()
+                                .fill(Color.primary.opacity(0.065))
+                        }
+                    }
+            }
+        }
+        .buttonStyle(.plain)
+        .cbHover($isHovered)
+        .accessibilityIdentifier(section.accessibilityID)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+private struct CBOverviewClickableRow<Content: View>: View {
+    let action: () -> Void
+    let content: Content
+    @State private var isHovered = false
+
+    init(action: @escaping () -> Void, @ViewBuilder content: () -> Content) {
+        self.action = action
+        self.content = content()
+    }
+
+    var body: some View {
+        Button(action: action) {
+            content
+                .background(
+                    RoundedRectangle(cornerRadius: CBRadius.sm, style: .continuous)
+                        .fill(isHovered ? CBColor.hoverFill : Color.clear)
+                )
+        }
+        .buttonStyle(.plain)
+        .cbHover($isHovered)
     }
 }
 
@@ -1021,18 +1462,19 @@ struct DesktopOverviewPane: View {
 struct DesktopMessagesPane: View {
     @ObservedObject var recordsViewModel: RecordsViewModel
     @ObservedObject var dotViewModel: DotMessagesViewModel
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         HSplitView {
             VStack(spacing: 0) {
                 ScrollView {
                     MessagingSidebarSection(viewModel: recordsViewModel, dotViewModel: dotViewModel)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 12)
+                        .padding(.horizontal, CBSpacing.md + 2)
+                        .padding(.vertical, CBSpacing.lg)
                 }
             }
             .frame(minWidth: 204, idealWidth: 232, maxWidth: 280)
-            .background(Color(nsColor: .underPageBackgroundColor).opacity(0.45))
+            .background(CBPaneUnderlay())
 
             DotMessagesPane(viewModel: dotViewModel)
                 .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
@@ -1093,6 +1535,9 @@ struct StatusPill: View {
 }
 
 struct InlineStatusBanner: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
     let text: String
     let isError: Bool
     var autoDismissAfter: TimeInterval? = 4.0
@@ -1100,41 +1545,49 @@ struct InlineStatusBanner: View {
 
     var body: some View {
         let tint = isError ? CBColor.danger : CBColor.positive
-        HStack(spacing: 10) {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        HStack(spacing: CBSpacing.md + 2) {
             Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                 .foregroundStyle(tint)
             Text(text)
                 .font(.system(size: 12.5))
                 .foregroundStyle(.primary)
                 .textSelection(.enabled)
-            Spacer(minLength: 8)
+            Spacer(minLength: CBSpacing.md)
             Button {
-                withAnimation(.easeOut(duration: 0.16)) {
+                CBMotion.perform(reduceMotion: reduceMotion, CBMotion.standard) {
                     onDismiss()
                 }
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(L10n.text("common.close", fallback: "Close"))
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, CBSpacing.lg)
         .padding(.vertical, 9)
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(tint.opacity(0.10))
-        )
+        .background {
+            ZStack {
+                if !reduceTransparency {
+                    shape.fill(.thinMaterial)
+                }
+                shape.fill(tint.opacity(contrast == .increased ? 0.16 : 0.10))
+            }
+            .clipShape(shape)
+        }
         .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(tint.opacity(0.24), lineWidth: 0.75)
+            shape.strokeBorder(tint.opacity(contrast == .increased ? 0.55 : 0.26), lineWidth: contrast == .increased ? 1 : 0.75)
         )
         .task(id: "\(isError)|\(text)") {
             guard !isError, let delay = autoDismissAfter, delay > 0 else { return }
             let nanos = UInt64((delay * 1_000_000_000).rounded())
             try? await Task.sleep(nanoseconds: nanos)
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.2)) {
+            CBMotion.perform(reduceMotion: reduceMotion, CBMotion.emphasis) {
                 onDismiss()
             }
         }
