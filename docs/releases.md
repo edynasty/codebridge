@@ -69,6 +69,6 @@ When these secrets are not set, the release workflow still builds and verifies t
 After verifying `make ci` and `swift test --package-path desktop/macos` pass:
 
 ```bash
-git tag -a v0.4.3 -m "CodeBridge v0.4.3"
-git push origin v0.4.3
+git tag -a v0.4.4 -m "CodeBridge v0.4.4"
+git push origin v0.4.4
 ```
