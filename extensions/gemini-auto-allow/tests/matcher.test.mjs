@@ -261,6 +261,42 @@ test('backgroundMode matches paused enter-animation cards (opacity:0 / 0x0 rect)
   assert.equal(matcher.findPermissionCards(inertRoot, config.DEFAULT_SETTINGS, pausedAnimWin, { backgroundMode: true }).length, 0);
 });
 
+test('matches long-payload 2-button confirmation card ("Let Gemini use ... from CodeBridge" with 拒绝/允许)', () => {
+  const denyBtn = FakeNode.el('button', {}, '拒绝');
+  const allowBtn = FakeNode.el('button', {}, '允许');
+  const hugePayload = `commands: [{"name":"read_stats","command":"python3 -c '${'x'.repeat(5000)}'"}]`;
+
+  // Simulate deeply nested Angular wrapper around the footer buttons + 5KB+ tool args body
+  const card = FakeNode.el('div', { class: 'tool-confirmation-card' },
+    FakeNode.el('div', { class: 'header' }, 'Let Gemini use "run checks" from CodeBridge'),
+    FakeNode.el('div', { class: 'body' },
+      FakeNode.el('div', {}, 'Tool: run checks'),
+      FakeNode.el('ul', {},
+        FakeNode.el('li', {}, 'output_mode: full'),
+        FakeNode.el('li', {}, 'host: macbook-pro'),
+        FakeNode.el('li', {}, hugePayload),
+        FakeNode.el('li', {}, 'cwd: /Users/example/project')
+      )
+    ),
+    FakeNode.el('div', {}, FakeNode.el('div', {}, FakeNode.el('div', {}, denyBtn, allowBtn)))
+  );
+  const root = FakeNode.el('div', {}, card);
+
+  const cards = matcher.findPermissionCards(root, config.DEFAULT_SETTINGS, fakeWin);
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].appName, 'CodeBridge');
+  assert.equal(cards[0].toolName, 'run checks');
+  assert.equal(cards[0].alwaysButton, null);
+  assert.equal(cards[0].onceButton, allowBtn);
+  assert.equal(cards[0].denyButton, denyBtn);
+  assert.equal(matcher.selectActionButton(cards[0], 'always_with_fallback', 0).button, allowBtn);
+
+  // Blocking "run_checks" (with underscore) must also block "run checks" (with space).
+  const blocked = matcher.findPermissionCards(root, config.normalizeSettings({ blockedTools: ['run_checks'] }), fakeWin);
+  assert.equal(blocked.length, 1);
+  assert.equal(blocked[0].blocked, true);
+});
+
 test('MV3 manifest references existing files and exact PNG icon dimensions', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(EXT_ROOT, 'manifest.json'), 'utf8'));
   assert.equal(manifest.manifest_version, 3);

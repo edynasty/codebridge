@@ -9,12 +9,17 @@
   const ALLOW_ONCE_RE = /^(允许一次|允許一次|仅允许一次|僅允許一次|allow\s+once|just\s+once|allow|允许|允許)$/i;
   const DENY_RE = /^(不允许|不允許|don['’]t\s+allow|do\s+not\s+allow|deny|拒绝|拒絕|cancel|取消)$/i;
 
-  const PROMPT_CUE_RE = /(要允许\s*gemini|要允許\s*gemini|allow\s+gemini\s+to|let\s+gemini\s+(?:use|run|access)|查看权限|查看權限|view\s+permissions|无需再询问|無需再詢問|without\s+asking)/i;
+  const PROMPT_CUE_RE = /(要允许\s*gemini|要允許\s*gemini|允许\s*gemini\s*(?:使用|运行|访问|调用)|允許\s*gemini\s*(?:使用|運行|訪問|調用)|让\s*gemini\s*(?:使用|运行|访问|调用)|讓\s*gemini\s*(?:使用|運行|訪問|調用)|allow\s+gemini\s+to|let\s+gemini\s+(?:use|run|access|call|execute)|查看权限|查看權限|view\s+permissions|无需再询问|無需再詢問|without\s+asking|\btool\s*:)/i;
 
   const TOOL_PATTERNS = [
     /(?:使用|运行|運行|调用|調用)\s*[“"'`「『]([^”"'`」』\n]{1,80})[”"'`」』]/i,
-    /\b(?:use|run|call|execute)\s+[“"'`]?([a-zA-Z0-9_.:/-]{1,80})[”"'`]?\s*\??/i
+    /\b(?:use|run|call|execute)\s+[“"'`]([^”"'`\n]{1,80})[”"'`]/i,
+    /\btool\s*:\s*([^\n•·]{1,80})/i,
+    /\b(?:use|run|call|execute)\s+([a-zA-Z0-9_.:/-]{1,80})\s*(?:from|\?|$)/i
   ];
+
+  const MAX_CARD_TEXT_LENGTH = 150000;
+  const MAX_ANCESTOR_DEPTH = 16;
 
   function normalizeSpace(text) {
     return String(text || '').replace(/\s+/g, ' ').trim();
@@ -32,10 +37,21 @@
 
   function classifyButton(el) {
     const label = getButtonLabel(el);
-    if (!label || label.length > 40) return null;
-    if (ALWAYS_ALLOW_RE.test(label)) return { kind: 'always', label };
-    if (DENY_RE.test(label)) return { kind: 'deny', label };
-    if (ALLOW_ONCE_RE.test(label)) return { kind: 'once', label };
+    const matchLabel = (candidate) => {
+      if (!candidate || candidate.length > 40) return null;
+      if (ALWAYS_ALLOW_RE.test(candidate)) return { kind: 'always', label: candidate };
+      if (DENY_RE.test(candidate)) return { kind: 'deny', label: candidate };
+      if (ALLOW_ONCE_RE.test(candidate)) return { kind: 'once', label: candidate };
+      return null;
+    };
+    const fromText = matchLabel(label);
+    if (fromText) return fromText;
+    if (el && typeof el.getAttribute === 'function') {
+      const ariaLabel = normalizeSpace(el.getAttribute('aria-label') || '');
+      if (ariaLabel && ariaLabel !== label) {
+        return matchLabel(ariaLabel);
+      }
+    }
     return null;
   }
 
@@ -211,11 +227,22 @@
   function looksLikeWholeConversation(el) {
     if (!el || el.nodeType !== 1) return true;
     const tag = String(el.tagName || '').toUpperCase();
-    if (tag === 'BODY' || tag === 'HTML' || tag === 'MAIN') return true;
+    if (
+      tag === 'BODY'
+      || tag === 'HTML'
+      || tag === 'MAIN'
+      || tag === 'CHAT-WINDOW'
+      || tag === 'INFINITE-SCROLLER'
+    ) {
+      return true;
+    }
     if (typeof el.querySelectorAll === 'function') {
       try {
         // Avoid climbing across multiple chat turns.
         if (el.querySelectorAll('user-query, [data-test-id="user-query"]').length > 0) {
+          return true;
+        }
+        if (el.querySelectorAll('model-response, [data-test-id="model-response"]').length > 1) {
           return true;
         }
       } catch (_) {
@@ -223,6 +250,10 @@
       }
     }
     return false;
+  }
+
+  function normalizeToolKey(name) {
+    return String(name || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
   }
 
   function getDeepText(root) {
@@ -285,43 +316,50 @@
       let ancestor = getComposedParent(allowBtn.element);
       let depth = 0;
 
-      while (ancestor && depth < 10) {
+      while (ancestor && depth < MAX_ANCESTOR_DEPTH) {
         if (looksLikeWholeConversation(ancestor)) break;
 
-        const text = getDeepText(ancestor);
-        if (text.length > 2400) break;
-
         const cardDenies = denyButtons.filter((d) => containsComposed(ancestor, d.element));
-        if (cardDenies.length > 0 && text.length >= 16) {
-          const cardAlways = allowButtons.find((b) => b.kind === 'always' && containsComposed(ancestor, b.element)) || null;
-          const cardOnce = allowButtons.find((b) => b.kind === 'once' && containsComposed(ancestor, b.element)) || null;
+        if (cardDenies.length > 0) {
+          const text = getDeepText(ancestor);
+          if (text.length > MAX_CARD_TEXT_LENGTH) break;
 
-          const hasPromptCue = PROMPT_CUE_RE.test(text) || hasConnectorPermissionLink(ancestor);
-          const hasAllThreeButtons = Boolean(cardAlways && cardOnce && cardDenies.length > 0);
-          const appCheck = matchesAllowedApp(text, settings);
+          if (text.length >= 16) {
+            // Inspect header + footer slices so huge tool payloads (e.g. bash / run_checks /
+            // apply_edits with multi-kilobyte args) are matched reliably and fast.
+            const inspectText = text.length > 1600
+              ? `${text.slice(0, 900)} ${text.slice(-500)}`
+              : text;
+            const cardAlways = allowButtons.find((b) => b.kind === 'always' && containsComposed(ancestor, b.element)) || null;
+            const cardOnce = allowButtons.find((b) => b.kind === 'once' && containsComposed(ancestor, b.element)) || null;
 
-          if ((hasPromptCue || hasAllThreeButtons) && appCheck.matched) {
-            if (!foundCards.has(ancestor)) {
-              const toolName = extractToolName(text);
-              const blockedSet = new Set(
-                (settings.blockedTools || []).map((t) => String(t).trim().toLowerCase()).filter(Boolean)
-              );
-              const blocked = toolName !== '' && blockedSet.has(toolName.toLowerCase());
-              const fingerprint = `${appCheck.appName}|${toolName}|${text.slice(0, 140)}`;
-              foundCards.set(ancestor, {
-                card: ancestor,
-                appName: appCheck.appName,
-                toolName: toolName || 'unknown',
-                blocked,
-                alwaysButton: cardAlways ? cardAlways.element : null,
-                onceButton: cardOnce ? cardOnce.element : null,
-                denyButton: cardDenies[0].element,
-                alwaysLabel: cardAlways ? cardAlways.label : '',
-                onceLabel: cardOnce ? cardOnce.label : '',
-                fingerprint
-              });
+            const hasPromptCue = PROMPT_CUE_RE.test(inspectText) || hasConnectorPermissionLink(ancestor);
+            const hasAllThreeButtons = Boolean(cardAlways && cardOnce && cardDenies.length > 0);
+            const appCheck = matchesAllowedApp(inspectText, settings);
+
+            if ((hasPromptCue || hasAllThreeButtons) && appCheck.matched) {
+              if (!foundCards.has(ancestor)) {
+                const toolName = extractToolName(inspectText);
+                const blockedSet = new Set(
+                  (settings.blockedTools || []).map(normalizeToolKey).filter(Boolean)
+                );
+                const blocked = toolName !== '' && blockedSet.has(normalizeToolKey(toolName));
+                const fingerprint = `${appCheck.appName}|${toolName}|${text.length}|${text.slice(0, 120)}|${text.slice(-80)}`;
+                foundCards.set(ancestor, {
+                  card: ancestor,
+                  appName: appCheck.appName,
+                  toolName: toolName || 'unknown',
+                  blocked,
+                  alwaysButton: cardAlways ? cardAlways.element : null,
+                  onceButton: cardOnce ? cardOnce.element : null,
+                  denyButton: cardDenies[0].element,
+                  alwaysLabel: cardAlways ? cardAlways.label : '',
+                  onceLabel: cardOnce ? cardOnce.label : '',
+                  fingerprint
+                });
+              }
+              break;
             }
-            break;
           }
         }
 
