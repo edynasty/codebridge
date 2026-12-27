@@ -75,8 +75,8 @@ Report your findings concisely and ask only what is not yet known:
 From the repo root:
 ```bash
 REV="$(git rev-parse --short HEAD)"
-make build-daemon VERSION="0.5.0-${REV}"
-bash desktop/macos/Building/build-app.sh --version 0.5.0 --build-number "${REV}" --daemon bin/codebridged
+make build-daemon VERSION="0.5.1-${REV}"
+bash desktop/macos/Building/build-app.sh --version 0.5.1 --build-number "${REV}" --daemon bin/codebridged
 ```
 After strict signature verification passes:
 ```bash
