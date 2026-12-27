@@ -3163,10 +3163,16 @@ final class DesktopWorkspaceTests: XCTestCase {
             try captureWindow(to: scrolledDest, label: "scrolled main window png")
         }
 
+        var nextEventNumber = 1
         func doubleClick(_ target: NSWindow, x: CGFloat, dy: CGFloat) throws {
+            target.layoutIfNeeded()
             let pt = NSPoint(x: x, y: target.frame.height - dy)
             let t0 = ProcessInfo.processInfo.systemUptime
             for (clickCount, offset) in [(1, 0.0), (2, 0.05)] {
+                let downNumber = nextEventNumber
+                nextEventNumber += 1
+                let upNumber = nextEventNumber
+                nextEventNumber += 1
                 let down = try XCTUnwrap(NSEvent.mouseEvent(
                     with: .leftMouseDown,
                     location: pt,
@@ -3174,7 +3180,7 @@ final class DesktopWorkspaceTests: XCTestCase {
                     timestamp: t0 + offset,
                     windowNumber: target.windowNumber,
                     context: nil,
-                    eventNumber: clickCount * 2 - 1,
+                    eventNumber: downNumber,
                     clickCount: clickCount,
                     pressure: 1
                 ))
@@ -3185,7 +3191,7 @@ final class DesktopWorkspaceTests: XCTestCase {
                     timestamp: t0 + offset + 0.02,
                     windowNumber: target.windowNumber,
                     context: nil,
-                    eventNumber: clickCount * 2,
+                    eventNumber: upNumber,
                     clickCount: clickCount,
                     pressure: 0
                 ))
@@ -3193,6 +3199,44 @@ final class DesktopWorkspaceTests: XCTestCase {
                 target.sendEvent(up)
             }
             RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+            target.layoutIfNeeded()
+        }
+
+        func emptySidebarTopBarX(in target: NSWindow, dy: CGFloat) -> CGFloat {
+            target.layoutIfNeeded()
+            let trafficMaxX = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
+                .compactMap { target.standardWindowButton($0) }
+                .map { $0.convert($0.bounds, to: nil).maxX }
+                .max() ?? 84
+            let interactiveRects: [NSRect] = (target.toolbar?.items ?? []).compactMap { item in
+                guard let view = item.view else { return nil }
+                return view.convert(view.bounds, to: nil).insetBy(dx: -6, dy: -4)
+            }
+            let y = target.frame.height - dy
+            let preferredCandidates: [CGFloat] = [120] + stride(from: ceil(trafficMaxX + 12), through: 212, by: 6).map { $0 }
+            for x in preferredCandidates where x > trafficMaxX + 8 && x < target.frame.width - 120 {
+                let pt = NSPoint(x: x, y: y)
+                if interactiveRects.contains(where: { $0.contains(pt) }) {
+                    continue
+                }
+                if let themeFrame = target.contentView?.superview,
+                   let hit = themeFrame.hitTest(pt) {
+                    var cur: NSView? = hit
+                    var isButtonOrHosted = false
+                    while let v = cur, v !== themeFrame {
+                        let name = String(describing: type(of: v))
+                        if v is NSControl || name.contains("ToolbarItemHosting") || name.contains("Button") {
+                            isButtonOrHosted = true
+                            break
+                        }
+                        cur = v.superview
+                    }
+                    if !isButtonOrHosted {
+                        return x
+                    }
+                }
+            }
+            return 120
         }
 
         let before = window.frame
@@ -3209,14 +3253,16 @@ final class DesktopWorkspaceTests: XCTestCase {
         XCTAssertLessThanOrEqual(abs(window.frame.height - before.height), 2, "Double-clicking lower toolbar should restore height (before=\(before), after=\(window.frame))")
 
         // 3. Sidebar top bar expands and shrinks back cleanly.
-        try doubleClick(window, x: 120, dy: 20)
+        let sidebarX1 = emptySidebarTopBarX(in: window, dy: 20)
+        try doubleClick(window, x: sidebarX1, dy: 20)
         XCTAssertTrue(
             window.frame.width > before.width || window.isZoomed,
-            "Double-clicking sidebar top bar should expand window (before=\(before), after=\(window.frame))"
+            "Double-clicking sidebar top bar at x=\(sidebarX1) should expand window (before=\(before), after=\(window.frame), isZoomed=\(window.isZoomed))"
         )
-        try doubleClick(window, x: 120, dy: 20)
-        XCTAssertLessThanOrEqual(abs(window.frame.width - before.width), 2, "Second double-click on sidebar top bar should restore width (before=\(before), after=\(window.frame))")
-        XCTAssertLessThanOrEqual(abs(window.frame.height - before.height), 2, "Second double-click on sidebar top bar should restore height (before=\(before), after=\(window.frame))")
+        let sidebarX2 = emptySidebarTopBarX(in: window, dy: 20)
+        try doubleClick(window, x: sidebarX2, dy: 20)
+        XCTAssertLessThanOrEqual(abs(window.frame.width - before.width), 2, "Second double-click on sidebar top bar at x=\(sidebarX2) should restore width (before=\(before), after=\(window.frame))")
+        XCTAssertLessThanOrEqual(abs(window.frame.height - before.height), 2, "Second double-click on sidebar top bar at x=\(sidebarX2) should restore height (before=\(before), after=\(window.frame))")
 
         // 4. Window restored from an already-maximized autosaved frame still shrinks on double-click.
         if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {

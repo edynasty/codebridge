@@ -46,6 +46,22 @@ private final class DesktopMainWindow: NSWindow {
         }
     }
 
+    private func containsInteractiveDescendant(_ view: NSView) -> Bool {
+        for sub in view.subviews {
+            if sub is NSControl || sub is NSTextView {
+                return true
+            }
+            let name = String(describing: type(of: sub))
+            if name.contains("Hosting") || name.contains("Button") || name.contains("PopUp") || name.contains("Menu") {
+                return true
+            }
+            if containsInteractiveDescendant(sub) {
+                return true
+            }
+        }
+        return false
+    }
+
     private func isInteractiveToolbarHit(_ view: NSView) -> Bool {
         var cursor: NSView? = view
         let boundary = contentView?.superview
@@ -57,7 +73,10 @@ private final class DesktopMainWindow: NSWindow {
                 return true
             }
             let name = String(describing: type(of: v))
-            if name.contains("ToolbarItem") || name.contains("PopUp") || name.contains("Button") || name.contains("Menu") {
+            if name.contains("ToolbarItemHosting") || name.contains("PopUp") || name.contains("Button") || name.contains("Menu") {
+                return true
+            }
+            if name.contains("ToolbarItem") && containsInteractiveDescendant(v) {
                 return true
             }
             cursor = v.superview
@@ -66,7 +85,7 @@ private final class DesktopMainWindow: NSWindow {
     }
 
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .leftMouseDown, event.clickCount == 2 {
+        if event.type == .leftMouseDown, event.clickCount <= 2 {
             zoomedDuringCurrentDoubleClick = false
         }
         if event.type == .leftMouseUp,
@@ -87,7 +106,7 @@ private final class DesktopMainWindow: NSWindow {
                     performMiniaturize(nil)
                     return
                 } else {
-                    performZoom(nil)
+                    zoom(nil)
                     return
                 }
             }
