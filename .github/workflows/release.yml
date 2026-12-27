@@ -98,6 +98,12 @@ jobs:
             tar -C work -czf "dist/${name}.tar.gz" "${name}"
           done
 
+          # Test and package the Gemini Web auto-allow Chrome extension (MV3)
+          if command -v node >/dev/null 2>&1; then
+            node --test extensions/gemini-auto-allow/tests/matcher.test.mjs
+          fi
+          bash deploy/install-chrome-extension.sh --skip-tests --pack "dist/codebridge-gemini-guardian_${VERSION}.zip"
+
       - name: Upload V1 release assets
         uses: actions/upload-artifact@v4
         with:

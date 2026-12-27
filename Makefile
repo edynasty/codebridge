@@ -9,7 +9,7 @@ PLUGIN_UNIFIED_OUT ?= dist/codebridge-unified-$(UNIFIED_VERSION).tar.gz
 GEMINI_SKILLS_OUT ?= dist/codebridge-gemini-skills-$(UNIFIED_VERSION).zip
 GITLEAKS ?= gitleaks
 
-.PHONY: fmt fmt-check test test-race ci vulncheck staticcheck secrets build build-hub build-daemon build-daemon-linux-amd64 build-daemon-linux-arm64 build-hub-all run-manager run-client run-doctor run-codebridged plugin plugin-web plugin-v1 plugin-v2 plugin-unified gemini-skills release-packages verify-plugin-v1 verify-plugin-v2 apps-status apps-cleanup deploy-macos prune-macos-history
+.PHONY: fmt fmt-check test test-race ci vulncheck staticcheck secrets build build-hub build-daemon build-daemon-linux-amd64 build-daemon-linux-arm64 build-hub-all run-manager run-client run-doctor run-codebridged plugin plugin-web plugin-v1 plugin-v2 plugin-unified gemini-skills release-packages verify-plugin-v1 verify-plugin-v2 apps-status apps-cleanup deploy-macos prune-macos-history test-chrome-ext pack-chrome-ext deploy-chrome-ext
 
 fmt:
 	gofmt -w ./cmd ./internal
@@ -166,3 +166,18 @@ prune-macos-history:
 	else \
 		bash desktop/macos/Building/deploy-local.sh --prune-only --dry-run; \
 	fi
+
+# Test, package, and one-click deploy the Gemini Web auto-allow Chrome extension.
+test-chrome-ext:
+	node --check extensions/gemini-auto-allow/shared/config.js
+	node --check extensions/gemini-auto-allow/shared/matcher.js
+	node --check extensions/gemini-auto-allow/background/service-worker.js
+	node --check extensions/gemini-auto-allow/content/guardian.js
+	node --check extensions/gemini-auto-allow/popup/popup.js
+	node --test extensions/gemini-auto-allow/tests/matcher.test.mjs
+
+pack-chrome-ext:
+	bash deploy/install-chrome-extension.sh --pack "dist/codebridge-gemini-guardian_$(VERSION).zip"
+
+deploy-chrome-ext:
+	bash deploy/install-chrome-extension.sh

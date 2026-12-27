@@ -12,16 +12,38 @@
 - **可选黑名单与审计记录**：支持填写不自动放行的工具名（留空则全部放行），并在弹窗内查看最近 30 条自动放行记录与今日/累计统计。
 - **最小权限、零外联**：仅申请 `storage`、`alarms`、`tabs` 与 `https://gemini.google.com/*` 主机权限，不发起任何外部网络请求。
 
-## 安装步骤（30 秒加载）
+## 一键部署与更新（推荐）
 
-1. 在 Chrome 地址栏打开 `chrome://extensions/`。
-2. 打开右上角 **开发者模式（Developer mode）**。
-3. 点击左上角 **加载已解压的扩展程序（Load unpacked）**。
-4. 选择本仓库目录：
-   ```text
-   extensions/gemini-auto-allow
-   ```
-5. 建议在工具栏固定 **CodeBridge Gemini Guardian** 图标，打开或刷新 `https://gemini.google.com/` 即可生效（图标徽章显示 `ON` 或今日自动放行次数）。
+脚本会自动跑单测校验、将纯净运行文件原子部署到**固定系统目录**（避免移动或清理代码仓库导致 Chrome 扩展丢失，重跑即可热更新并保留扩展 ID 与设置），同时自动复制安装路径到剪贴板并打开对应目录：
+
+- **在本地仓库内一键部署（macOS / Linux）**：
+  ```bash
+  make deploy-chrome-ext
+  # 或直接运行：
+  bash deploy/install-chrome-extension.sh
+  ```
+- **无需克隆仓库，远程一键拉取部署（macOS / Linux）**：
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/edynasty/codebridge/main/deploy/install-chrome-extension.sh | bash
+  ```
+- **Windows PowerShell 一键部署**：
+  ```powershell
+  # 本地仓库内：
+  powershell -ExecutionPolicy Bypass -File deploy\install-chrome-extension.ps1
+  # 或远程一键部署：
+  irm https://raw.githubusercontent.com/edynasty/codebridge/main/deploy/install-chrome-extension.ps1 | iex
+  ```
+- **常用参数**：
+  - `--pack [out.zip]`：仅打包干净的分发 zip（自动剔除 `tests/`）
+  - `--dir <自定义目录>`：指定安装目录
+  - `--uninstall`：移除已部署的扩展目录
+
+### 加载到 Chrome（仅首次需选目录，后续更新直接重跑脚本后在扩展页点刷新即可）
+
+1. 在 Chrome 地址栏打开 `chrome://extensions/`，开启右上角 **开发者模式（Developer mode）**。
+2. 点击左上角 **加载已解压的扩展程序（Load unpacked）**。
+3. 直接粘贴脚本已复制好的固定目录路径（macOS 默认 `~/Library/Application Support/CodeBridge/extensions/gemini-auto-allow`，Linux 默认 `~/.local/share/codebridge/extensions/gemini-auto-allow`，Windows 默认 `%LOCALAPPDATA%\CodeBridge\extensions\gemini-auto-allow`）。
+4. 建议固定 **CodeBridge Gemini Guardian** 工具栏图标，刷新 `https://gemini.google.com/` 即可生效（徽章显示 `ON` 或今日自动放行次数）。
 
 ## 本地自动化测试
 
