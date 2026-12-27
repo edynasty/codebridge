@@ -159,7 +159,7 @@ struct DesktopWorkspaceView: View {
             title: L10n.text("desktop.export.chrome_ext.title", fallback: "Gemini Web Auto-Allow Chrome Extension"),
             subtitle: L10n.text("desktop.connections.tab.plugins_skills", fallback: "Plugins & Skills"),
             category: channelCategory,
-            symbolName: "shield.checkmark.fill",
+            symbolName: "checkmark.shield.fill",
             tint: CBColor.positive,
             action: { viewModel.openConnections(tab: .pluginsSkills) }
         ))

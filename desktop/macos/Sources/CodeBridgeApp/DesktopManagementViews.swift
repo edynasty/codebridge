@@ -2876,7 +2876,7 @@ struct DesktopConnectionsPane: View {
                 "desktop.export.chrome_ext.subtitle",
                 fallback: "Automatically clicks CodeBridge MCP approval prompts on gemini.google.com (\"Always allow\" first, smart fallback to \"Allow once\") with tool blacklist, pause, and live toast."
             ),
-            icon: "shield.checkmark.fill",
+            icon: "checkmark.shield.fill",
             iconTint: CBColor.positive
         ) {
             CBStatusBadge(
@@ -2897,7 +2897,7 @@ struct DesktopConnectionsPane: View {
 
                 CBWrapLayout(spacing: 8, lineSpacing: 6) {
                     Button {
-                        viewModel.deployGeminiChromeExtensionLocally(revealOnSuccess: true)
+                        viewModel.deployGeminiChromeExtensionLocally(revealOnSuccess: installedExtVersion == nil)
                     } label: {
                         if viewModel.pluginExportBusyKind == .geminiChromeExtDir {
                             ProgressView().controlSize(.small)

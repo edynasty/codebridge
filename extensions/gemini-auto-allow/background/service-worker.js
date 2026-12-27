@@ -3,6 +3,7 @@ importScripts('../shared/config.js');
 
 const { DEFAULT_SETTINGS, STORAGE_KEYS, MAX_LOG_ENTRIES, normalizeSettings } = CBGuardianConfig;
 const WATCHDOG_ALARM = 'cb-guardian-watchdog';
+const CONTENT_SCRIPT_FILES = ['shared/config.js', 'shared/matcher.js', 'content/guardian.js'];
 
 function todayKey() {
   const now = new Date();
@@ -56,20 +57,69 @@ async function syncWatchdogAlarm(settingsOverride) {
   }
 }
 
-async function pingGeminiTabs() {
+async function syncTabDiscardProtection(settingsOverride) {
+  const settings = settingsOverride || (await getSettings());
+  const shouldProtect = Boolean(settings.enabled && settings.backgroundWatchdog);
+  try {
+    const tabs = await chrome.tabs.query({ url: 'https://gemini.google.com/*' });
+    for (const tab of tabs) {
+      if (!tab.id || tab.discarded) continue;
+      // Keep Chrome Memory Saver from discarding active Gemini tabs while Guardian watches them.
+      if (tab.autoDiscardable === shouldProtect) {
+        try {
+          await chrome.tabs.update(tab.id, { autoDiscardable: !shouldProtect });
+        } catch (_) {
+          // Tab may have closed mid-iteration.
+        }
+      }
+    }
+  } catch (_) {
+    // Ignore safely.
+  }
+}
+
+async function scanTabWithAutoInject(tabId, source, immediate = true) {
+  if (!tabId) return false;
+  try {
+    await chrome.tabs.sendMessage(tabId, {
+      type: 'GUARDIAN_SCAN_NOW',
+      source,
+      immediate: Boolean(immediate)
+    });
+    return true;
+  } catch (_) {
+    // Tab may have been open before extension install/reload — inject content scripts automatically.
+    if (!chrome.scripting || typeof chrome.scripting.executeScript !== 'function') {
+      return false;
+    }
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        files: CONTENT_SCRIPT_FILES
+      });
+      await chrome.tabs.sendMessage(tabId, {
+        type: 'GUARDIAN_SCAN_NOW',
+        source: `${source}_injected`,
+        immediate: Boolean(immediate)
+      });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+}
+
+async function pingGeminiTabs(source = 'watchdog') {
   const settings = await getSettings();
+  await syncTabDiscardProtection(settings);
   if (!settings.enabled) return { pinged: 0 };
 
   const tabs = await chrome.tabs.query({ url: 'https://gemini.google.com/*' });
   let pinged = 0;
   for (const tab of tabs) {
-    if (!tab.id) continue;
-    try {
-      await chrome.tabs.sendMessage(tab.id, { type: 'GUARDIAN_SCAN_NOW', source: 'watchdog' });
-      pinged++;
-    } catch (_) {
-      // Tab may still be loading or discarded; ignore safely.
-    }
+    if (!tab.id || tab.discarded) continue;
+    const ok = await scanTabWithAutoInject(tab.id, source, !tab.active);
+    if (ok) pinged++;
   }
   return { pinged };
 }
@@ -120,12 +170,14 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   }
   await syncWatchdogAlarm(settings);
   await updateBadge(settings);
+  await pingGeminiTabs('installed');
 });
 
 chrome.runtime.onStartup.addListener(async () => {
   const settings = await getSettings();
   await syncWatchdogAlarm(settings);
   await updateBadge(settings);
+  await pingGeminiTabs('startup');
 });
 
 chrome.storage.onChanged.addListener(async (changes, areaName) => {
@@ -133,6 +185,7 @@ chrome.storage.onChanged.addListener(async (changes, areaName) => {
   if (changes[STORAGE_KEYS.SETTINGS]) {
     const next = normalizeSettings(changes[STORAGE_KEYS.SETTINGS].newValue);
     await syncWatchdogAlarm(next);
+    await syncTabDiscardProtection(next);
     await updateBadge(next);
   }
 });
@@ -140,7 +193,7 @@ chrome.storage.onChanged.addListener(async (changes, areaName) => {
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name !== WATCHDOG_ALARM) return;
   await updateBadge();
-  await pingGeminiTabs();
+  await pingGeminiTabs('watchdog');
 });
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
@@ -148,11 +201,21 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   if (!tab?.url || !tab.url.startsWith('https://gemini.google.com/')) return;
   const settings = await getSettings();
   if (!settings.enabled) return;
-  try {
-    await chrome.tabs.sendMessage(tabId, { type: 'GUARDIAN_SCAN_NOW', source: 'tab_complete' });
-  } catch (_) {
-    // Content script not ready yet; it scans on load anyway.
+  if (settings.backgroundWatchdog && tab.autoDiscardable !== false) {
+    try {
+      await chrome.tabs.update(tabId, { autoDiscardable: false });
+    } catch (_) {
+      // ignore
+    }
   }
+  await scanTabWithAutoInject(tabId, 'tab_complete', !tab.active);
+});
+
+chrome.tabs.onActivated.addListener(async () => {
+  const settings = await getSettings();
+  if (!settings.enabled || !settings.backgroundWatchdog) return;
+  // When the user switches tabs, protect and ping any background Gemini tabs.
+  await pingGeminiTabs('tab_switched');
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -191,8 +254,47 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ ok: true });
         return;
       }
+      case 'GUARDIAN_TAB_HIDDEN': {
+        const tabId = sender?.tab?.id;
+        const current = await getSettings();
+        await syncTabDiscardProtection(current);
+        if (tabId && current.enabled && current.backgroundWatchdog) {
+          // Run a short unthrottled pulse right after the user leaves the tab so any
+          // tool call arriving in the next ~22s is guaranteed to be caught promptly.
+          for (const delay of [2000, 5000, 9000, 15000, 22000]) {
+            setTimeout(async () => {
+              const latest = await getSettings();
+              if (!latest.enabled || !latest.backgroundWatchdog) return;
+              try {
+                const tab = await chrome.tabs.get(tabId);
+                if (!tab || tab.discarded || tab.active) return;
+                await scanTabWithAutoInject(tabId, 'sw_hidden_pulse', true);
+              } catch (_) {
+                // Tab closed; ignore.
+              }
+            }, delay);
+          }
+        }
+        sendResponse({ ok: true });
+        return;
+      }
+      case 'GUARDIAN_SCHEDULE_VERIFY': {
+        const tabId = sender?.tab?.id;
+        const delayMs = Math.min(10000, Math.max(250, Number(message.delayMs) || 1280));
+        if (tabId) {
+          // Run follow-up verification timer inside the Service Worker (unaffected by
+          // Chrome's background-tab timer clamping) so hidden tabs retry/fallback promptly.
+          setTimeout(async () => {
+            const current = await getSettings();
+            if (!current.enabled) return;
+            await scanTabWithAutoInject(tabId, message.reason || 'sw_verify', true);
+          }, delayMs);
+        }
+        sendResponse({ ok: true });
+        return;
+      }
       case 'GUARDIAN_SCAN_ALL': {
-        const res = await pingGeminiTabs();
+        const res = await pingGeminiTabs('manual');
         sendResponse({ ok: true, ...res });
         return;
       }

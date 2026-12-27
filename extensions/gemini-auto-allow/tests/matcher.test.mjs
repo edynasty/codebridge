@@ -220,6 +220,47 @@ test('respects blockedTools and smart fallback state machine', () => {
   assert.equal(matcher.selectActionButton(okCards[0], 'allow_once', 2), null);
 });
 
+test('backgroundMode matches paused enter-animation cards (opacity:0 / 0x0 rect) while rejecting truly hidden ancestors', () => {
+  const denyBtn = FakeNode.el('button', {}, '不允许');
+  const onceBtn = FakeNode.el('button', {}, '允许一次');
+  const alwaysBtn = FakeNode.el('button', {}, '始终允许');
+  for (const b of [denyBtn, onceBtn, alwaysBtn]) {
+    b.getBoundingClientRect = () => ({ width: 0, height: 0, left: 0, top: 0 });
+  }
+  const card = FakeNode.el('div', {},
+    FakeNode.el('div', {}, 'CodeBridge'),
+    FakeNode.el('div', {}, '要允许 Gemini 使用 "read" 吗？'),
+    FakeNode.el('div', {}, denyBtn, onceBtn, alwaysBtn)
+  );
+  const root = FakeNode.el('div', {}, card);
+
+  const pausedAnimWin = {
+    getComputedStyle: () => ({
+      display: 'block',
+      visibility: 'visible',
+      pointerEvents: 'auto',
+      opacity: '0'
+    })
+  };
+
+  // Foreground rejects opacity:0 / 0x0 rect to avoid premature clicks during active animation.
+  assert.equal(matcher.findPermissionCards(root, config.DEFAULT_SETTINGS, pausedAnimWin, { backgroundMode: false }).length, 0);
+  // Background tab matches paused enter-animation cards immediately.
+  const bgCards = matcher.findPermissionCards(root, config.DEFAULT_SETTINGS, pausedAnimWin, { backgroundMode: true });
+  assert.equal(bgCards.length, 1);
+  assert.equal(bgCards[0].toolName, 'read');
+
+  // Truly hidden ancestor (display:none or aria-hidden="true" or inert) must STILL be rejected in backgroundMode.
+  const hiddenWrap = FakeNode.el('div', { 'aria-hidden': 'true' }, card);
+  const hiddenRoot = FakeNode.el('div', {}, hiddenWrap);
+  assert.equal(matcher.findPermissionCards(hiddenRoot, config.DEFAULT_SETTINGS, pausedAnimWin, { backgroundMode: true }).length, 0);
+
+  const inertWrap = FakeNode.el('div', {}, card);
+  inertWrap.inert = true;
+  const inertRoot = FakeNode.el('div', {}, inertWrap);
+  assert.equal(matcher.findPermissionCards(inertRoot, config.DEFAULT_SETTINGS, pausedAnimWin, { backgroundMode: true }).length, 0);
+});
+
 test('MV3 manifest references existing files and exact PNG icon dimensions', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(EXT_ROOT, 'manifest.json'), 'utf8'));
   assert.equal(manifest.manifest_version, 3);

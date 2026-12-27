@@ -10,9 +10,112 @@
   let pollTimer = null;
   let debounceTimer = null;
   let rootObserver = null;
+  let bgScanQueued = false;
+  let bgChannel = null;
+  let unfreezeLockRelease = null;
+  let tornDown = false;
+  let pendingSwVerifyUntil = 0;
   const observedRoots = new WeakSet();
   const cardStates = new WeakMap();
   const recentFingerprints = new Map(); // fingerprint -> lastClickTimestamp
+
+  function isContextValid() {
+    try {
+      return !tornDown && Boolean(chrome && chrome.runtime && chrome.runtime.id);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function isTabHidden() {
+    return Boolean(document.hidden || (typeof document.visibilityState === 'string' && document.visibilityState !== 'visible'));
+  }
+
+  function syncUnfreezeLock() {
+    const shouldHold = Boolean(isContextValid() && settings.enabled && settings.backgroundWatchdog);
+    if (!shouldHold) {
+      if (unfreezeLockRelease) {
+        const rel = unfreezeLockRelease;
+        unfreezeLockRelease = null;
+        try { rel(); } catch (_) { /* ignore */ }
+      }
+      return;
+    }
+    if (unfreezeLockRelease) return;
+    if (!navigator.locks || typeof navigator.locks.request !== 'function') return;
+    try {
+      // Holding a zero-CPU Web Lock keeps Chromium Energy Saver from freezing
+      // an open Gemini tab's event loop while MCP tool calls are running in background.
+      navigator.locks.request('cb-gemini-guardian-unfreeze', { ifAvailable: true }, (lock) => {
+        if (!lock) return;
+        return new Promise((resolve) => {
+          unfreezeLockRelease = resolve;
+          if (!isContextValid() || !settings.enabled || !settings.backgroundWatchdog) {
+            unfreezeLockRelease = null;
+            resolve();
+          }
+        });
+      }).catch(() => {
+        // Ignore if lock API is unavailable in this frame.
+      });
+    } catch (_) {
+      // Ignore safely.
+    }
+  }
+
+  function teardown() {
+    if (tornDown) return;
+    tornDown = true;
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    if (debounceTimer) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
+    if (rootObserver) {
+      try { rootObserver.disconnect(); } catch (_) { /* ignore */ }
+      rootObserver = null;
+    }
+    if (bgChannel) {
+      try {
+        bgChannel.port1.onmessage = null;
+        bgChannel.port1.close();
+        bgChannel.port2.close();
+      } catch (_) { /* ignore */ }
+      bgChannel = null;
+    }
+    syncUnfreezeLock();
+    globalThis.__CB_GEMINI_GUARDIAN_ACTIVE__ = false;
+  }
+
+  function scheduleVerifyCheck(delayMs, reason) {
+    if (!isContextValid()) {
+      teardown();
+      return;
+    }
+    const clampedDelay = Math.max(250, Math.round(delayMs));
+    const targetAt = Date.now() + clampedDelay;
+    if (isTabHidden()) {
+      // Deduplicate SW verify timers during rapid mutations so we never spam messages.
+      if (targetAt > pendingSwVerifyUntil + 120 || Date.now() >= pendingSwVerifyUntil) {
+        pendingSwVerifyUntil = targetAt;
+        // Delegate follow-up verification to the MV3 Service Worker so Chrome's
+        // background-tab timer clamping (up to 60s) never delays retries or fallbacks.
+        try {
+          chrome.runtime.sendMessage({
+            type: 'GUARDIAN_SCHEDULE_VERIFY',
+            delayMs: clampedDelay,
+            reason
+          }).catch(() => {});
+        } catch (_) {
+          // Fallback below if messaging fails.
+        }
+      }
+    }
+    setTimeout(() => scanNow(reason, { immediate: isTabHidden() }), clampedDelay);
+  }
 
   // ---------------------------------------------------------------------------
   // Non-intrusive accessible toast rendered inside isolated Shadow DOM
@@ -261,6 +364,9 @@
     };
 
     try {
+      if (typeof button.focus === 'function') {
+        button.focus({ preventScroll: true });
+      }
       if (typeof PointerEvent === 'function') {
         button.dispatchEvent(new PointerEvent('pointerdown', { ...commonMouse, isPrimary: true, pointerId: 1 }));
       }
@@ -294,7 +400,7 @@
             childList: true,
             subtree: true,
             attributes: true,
-            attributeFilter: ['disabled', 'aria-disabled', 'hidden', 'class']
+            attributeFilter: ['disabled', 'aria-disabled', 'hidden', 'inert', 'aria-hidden', 'class']
           });
         } catch (_) {
           // ignore
@@ -326,8 +432,10 @@
     }
   }
 
-  function processCard(cardInfo) {
+  function processCard(cardInfo, opts = {}) {
     const now = Date.now();
+    const hidden = isTabHidden();
+    const immediate = Boolean(opts.immediate || hidden);
     pruneRecentFingerprints(now);
 
     let state = cardStates.get(cardInfo.card);
@@ -360,12 +468,17 @@
 
     if (state.exhausted) return false;
 
-    // Wait settle delay on first sight so Angular finishes attaching listeners.
+    // On foreground tabs, wait settle delay on first sight so Angular finishes attaching
+    // listeners and the card is briefly visible. On hidden/background tabs, MessageChannel
+    // already yielded a macrotask after Angular's render tick, so skip throttled setTimeout
+    // gating and click right away.
     if (state.attempts === 0) {
-      const waitMs = settings.clickDelayMs - (now - state.firstSeenAt);
-      if (waitMs > 0) {
-        setTimeout(() => scanNow('settle'), waitMs + 20);
-        return false;
+      if (!immediate) {
+        const waitMs = settings.clickDelayMs - (now - state.firstSeenAt);
+        if (waitMs > 0) {
+          scheduleVerifyCheck(waitMs + 20, 'settle');
+          return false;
+        }
       }
       // Guard against Angular replacing DOM node with identical card right after click.
       const lastFpClick = recentFingerprints.get(cardInfo.fingerprint) || 0;
@@ -376,7 +489,7 @@
       const cooldown = state.attempts === 1 ? settings.fallbackDelayMs : Math.max(settings.fallbackDelayMs + 600, 1800);
       const waitMs = cooldown - (now - state.lastClickAt);
       if (waitMs > 0) {
-        setTimeout(() => scanNow('retry_check'), waitMs + 40);
+        scheduleVerifyCheck(waitMs + 40, 'retry_check');
         return false;
       }
     }
@@ -409,29 +522,74 @@
       attempt: state.attempts
     });
 
-    // Schedule a verification check: if the card did not dismiss, fallback/retry kicks in.
-    setTimeout(() => scanNow('post_click_verify'), settings.fallbackDelayMs + 80);
+    // Schedule an unthrottled verification check: if the card stayed open, fallback/retry kicks in.
+    scheduleVerifyCheck(settings.fallbackDelayMs + 80, 'post_click_verify');
     return true;
   }
 
-  function scanNow() {
+  function scanNow(_source = 'scan', opts = {}) {
+    if (!isContextValid()) {
+      teardown();
+      return { found: 0, clicked: 0 };
+    }
     if (!settings.enabled) return { found: 0, clicked: 0 };
     const root = document.body || document.documentElement;
     if (!root) return { found: 0, clicked: 0 };
 
+    const hidden = isTabHidden();
     observeShadowRoots(root);
-    const cards = findPermissionCards(root, settings, window);
+    const cards = findPermissionCards(root, settings, window, { backgroundMode: hidden });
     let clicked = 0;
     for (const cardInfo of cards) {
-      if (processCard(cardInfo)) {
+      if (processCard(cardInfo, opts)) {
         clicked++;
       }
     }
     return { found: cards.length, clicked };
   }
 
+  function ensureBgChannel() {
+    if (bgChannel) return bgChannel;
+    if (typeof MessageChannel !== 'function') return null;
+    bgChannel = new MessageChannel();
+    bgChannel.port1.onmessage = () => {
+      bgScanQueued = false;
+      if (!isContextValid()) {
+        teardown();
+        return;
+      }
+      if (settings.enabled) {
+        scanNow('mutation_bg', { immediate: true });
+      }
+    };
+    return bgChannel;
+  }
+
   function scheduleScan() {
+    if (!isContextValid()) {
+      teardown();
+      return;
+    }
     if (!settings.enabled) return;
+    if (isTabHidden()) {
+      // Avoid setTimeout in background tabs (Chrome clamps timers to 1s–60s).
+      // MessageChannel yields one macrotask without timer clamping so Angular
+      // finishes attaching click listeners and we click immediately.
+      const ch = ensureBgChannel();
+      if (ch) {
+        if (!bgScanQueued) {
+          bgScanQueued = true;
+          ch.port2.postMessage(null);
+        }
+        return;
+      }
+      Promise.resolve().then(() => {
+        if (settings.enabled && isContextValid()) {
+          scanNow('mutation_bg', { immediate: true });
+        }
+      });
+      return;
+    }
     if (debounceTimer) return;
     debounceTimer = setTimeout(() => {
       debounceTimer = null;
@@ -444,7 +602,7 @@
       clearInterval(pollTimer);
       pollTimer = null;
     }
-    if (settings.enabled) {
+    if (settings.enabled && isContextValid()) {
       pollTimer = setInterval(() => scanNow('poll'), settings.pollIntervalMs);
     }
   }
@@ -459,48 +617,73 @@
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['disabled', 'aria-disabled', 'hidden', 'class']
+      attributeFilter: ['disabled', 'aria-disabled', 'hidden', 'inert', 'aria-hidden', 'class']
     });
   }
 
   async function init() {
+    if (!isContextValid()) return;
     const data = await chrome.storage.local.get(STORAGE_KEYS.SETTINGS);
     settings = normalizeSettings(data[STORAGE_KEYS.SETTINGS]);
     startObserver();
     restartPolling();
-    scanNow('init');
+    syncUnfreezeLock();
+    scanNow('init', { immediate: isTabHidden() });
   }
 
   chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (!isContextValid()) {
+      teardown();
+      return;
+    }
     if (areaName !== 'local' || !changes[STORAGE_KEYS.SETTINGS]) return;
     settings = normalizeSettings(changes[STORAGE_KEYS.SETTINGS].newValue);
     restartPolling();
+    syncUnfreezeLock();
     if (settings.enabled) {
-      scanNow('settings_changed');
+      scanNow('settings_changed', { immediate: isTabHidden() });
     }
   });
 
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && settings.enabled) {
-      scanNow('visibility');
+    if (!isContextValid()) {
+      teardown();
+      return;
+    }
+    if (!settings.enabled) return;
+    if (isTabHidden()) {
+      // Catch any card rendered right as the user switched away, and notify the SW
+      // to protect this tab & run a short unthrottled background pulse.
+      scanNow('visibility_hidden', { immediate: true });
+      try {
+        chrome.runtime.sendMessage({ type: 'GUARDIAN_TAB_HIDDEN' }).catch(() => {});
+      } catch (_) {
+        // ignore
+      }
+    } else {
+      scanNow('visibility_visible');
     }
   });
 
   window.addEventListener('focus', () => {
-    if (settings.enabled) {
+    if (settings.enabled && isContextValid()) {
       scanNow('focus');
     }
   });
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (!isContextValid()) {
+      teardown();
+      return;
+    }
     if (!message || typeof message.type !== 'string') return;
     if (message.type === 'GUARDIAN_SCAN_NOW') {
-      const res = scanNow(message.source || 'message');
+      const res = scanNow(message.source || 'message', { immediate: Boolean(message.immediate) });
       sendResponse({ ok: true, enabled: settings.enabled, ...res });
       return;
     }
     if (message.type === 'GUARDIAN_PING') {
-      sendResponse({ ok: true, enabled: settings.enabled, url: location.href });
+      sendResponse({ ok: true, enabled: settings.enabled, url: location.href, hidden: isTabHidden() });
     }
   });
 

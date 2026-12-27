@@ -55,26 +55,49 @@
     return true;
   }
 
-  function isElementVisible(el, win) {
+  function isElementVisible(el, win, options) {
     if (!el || el.isConnected === false) return false;
     if (el.hidden === true) return false;
+    const backgroundMode = Boolean(options && options.backgroundMode);
     const g = win || (typeof window !== 'undefined' ? window : null);
-    if (g && typeof g.getComputedStyle === 'function') {
-      try {
-        const style = g.getComputedStyle(el);
-        if (style) {
-          if (style.display === 'none' || style.visibility === 'hidden' || style.pointerEvents === 'none') {
-            return false;
-          }
-          if (Number.parseFloat(style.opacity) === 0) {
-            return false;
+
+    // Walk composed ancestors so genuinely hidden/collapsed containers are always rejected
+    // (both in foreground and in background tabs).
+    let cur = el;
+    let depth = 0;
+    while (cur && depth < 30) {
+      if (cur.nodeType === 1) {
+        if (cur.hidden === true || cur.inert === true) return false;
+        if (typeof cur.getAttribute === 'function' && cur.getAttribute('aria-hidden') === 'true') {
+          return false;
+        }
+        if (g && typeof g.getComputedStyle === 'function') {
+          try {
+            const style = g.getComputedStyle(cur);
+            if (style) {
+              if (style.display === 'none' || style.visibility === 'hidden') {
+                return false;
+              }
+              if (cur === el && style.pointerEvents === 'none') {
+                return false;
+              }
+              // In hidden/background tabs Chrome pauses CSS/Angular enter animations at opacity:0
+              // until the user switches back. Only enforce opacity check when the tab is visible.
+              if (!backgroundMode && Number.parseFloat(style.opacity) === 0) {
+                return false;
+              }
+            }
+          } catch (_) {
+            // Ignore cross-realm style access errors in test harnesses.
           }
         }
-      } catch (_) {
-        // Ignore cross-realm style access errors in test harnesses.
       }
+      cur = getComposedParent(cur);
+      depth++;
     }
-    if (typeof el.getBoundingClientRect === 'function') {
+
+    // In hidden/background tabs Chrome may defer layout paint (0x0 rect) until tab becomes visible.
+    if (!backgroundMode && typeof el.getBoundingClientRect === 'function') {
       const rect = el.getBoundingClientRect();
       if (rect && rect.width === 0 && rect.height === 0) {
         return false;
@@ -90,7 +113,7 @@
     return null;
   }
 
-  function collectDeepButtons(root, win) {
+  function collectDeepButtons(root, win, options) {
     const results = [];
     if (!root) return results;
     const stack = [root];
@@ -105,7 +128,7 @@
         if (node.id === GUARDIAN_HOST_ID) continue;
         if (SKIP_TAGS.has(String(node.tagName || '').toUpperCase())) continue;
 
-        if (isInteractiveButton(node) && isElementVisible(node, win)) {
+        if (isInteractiveButton(node) && isElementVisible(node, win, options)) {
           const classified = classifyButton(node);
           if (classified) {
             results.push({ element: node, kind: classified.kind, label: classified.label });
@@ -247,8 +270,8 @@
    *   fingerprint: string
    * }]
    */
-  function findPermissionCards(root, settings, win) {
-    const allButtons = collectDeepButtons(root, win);
+  function findPermissionCards(root, settings, win, options) {
+    const allButtons = collectDeepButtons(root, win, options);
     const denyButtons = allButtons.filter((b) => b.kind === 'deny');
     const allowButtons = allButtons.filter((b) => b.kind === 'always' || b.kind === 'once');
 

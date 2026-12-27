@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/edynasty/codebridge/internal/hostipc"
+	"github.com/edynasty/codebridge/internal/pluginpkg"
 )
 
 func TestNormalizeEmbeddedPublicURL(t *testing.T) {
@@ -159,8 +160,9 @@ func TestHostIPCHubExportPackage(t *testing.T) {
 	}, &extZipRes); herr != nil {
 		t.Fatalf("hub.export_package gemini_chrome_ext: %v", herr)
 	}
-	if extZipRes.SizeBytes <= 0 || extZipRes.FileCount < 10 || len(extZipRes.SHA256) != 64 || extZipRes.Version != "0.1.0" {
-		t.Fatalf("unexpected gemini_chrome_ext result: %+v", extZipRes)
+	wantExtVer := pluginpkg.EmbeddedChromeExtVersion()
+	if extZipRes.SizeBytes <= 0 || extZipRes.FileCount < 10 || len(extZipRes.SHA256) != 64 || extZipRes.Version != wantExtVer {
+		t.Fatalf("unexpected gemini_chrome_ext result: %+v (want version %q)", extZipRes, wantExtVer)
 	}
 	if extZipRes.MCPURL != "" {
 		t.Fatalf("gemini_chrome_ext should not report MCPURL, got %q", extZipRes.MCPURL)
@@ -195,8 +197,8 @@ func TestHostIPCHubExportPackage(t *testing.T) {
 	}, &extDirRes); herr != nil {
 		t.Fatalf("hub.export_package gemini_chrome_ext_dir: %v", herr)
 	}
-	if extDirRes.SizeBytes <= 0 || extDirRes.FileCount < 10 || len(extDirRes.SHA256) != 64 || extDirRes.Version != "0.1.0" {
-		t.Fatalf("unexpected gemini_chrome_ext_dir result: %+v", extDirRes)
+	if extDirRes.SizeBytes <= 0 || extDirRes.FileCount < 10 || len(extDirRes.SHA256) != 64 || extDirRes.Version != wantExtVer {
+		t.Fatalf("unexpected gemini_chrome_ext_dir result: %+v (want version %q)", extDirRes, wantExtVer)
 	}
 	if _, err := os.Stat(filepath.Join(extDir, "manifest.json")); err != nil {
 		t.Fatalf("exported extension dir missing manifest.json: %v", err)

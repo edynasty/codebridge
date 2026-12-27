@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "CodeBridge Gemini Guardian",
-  "version": "0.1.0",
-  "description": "自动守护 Gemini 网页版中的 CodeBridge MCP 工具授权确认弹窗，智能点击允许并记录审计数。",
+  "version": "0.1.1",
+  "description": "自动守护 Gemini 网页版中的 CodeBridge MCP 工具授权确认弹窗，支持前后台自动点击允许并记录审计数。",
   "icons": {
     "16": "icons/icon-16.png",
     "48": "icons/icon-48.png",
@@ -20,7 +20,8 @@
   "permissions": [
     "storage",
     "alarms",
-    "tabs"
+    "tabs",
+    "scripting"
   ],
   "host_permissions": [
     "https://gemini.google.com/*"
