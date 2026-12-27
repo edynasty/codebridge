@@ -626,7 +626,10 @@
     customChannels: JSON.parse(localStorage.getItem("cb_channels") || '["default","core","cognitive"]'),
     msgDir: "",
     expandedMessages: new Set(),
-    selectedCallID: "",
+    expandedCallIDs: new Set(),
+    callDetails: new Map(),
+    detailAborts: new Map(),
+    pendingScrollCallID: "",
     selectedHostFilter: "",
     selectedClientFilter: "",
     selectedAppFilterKey: "",
@@ -654,7 +657,6 @@
     activityNextCursor: 0,
     activityAbort: null,
     activitySearchTimer: null,
-    detailAbort: null,
     latestEmbeddedToken: "",
     tokenScopeTouched: false,
     embeddedStatus: null,
@@ -1508,12 +1510,15 @@
       const recent = (ov.activity_summary?.calls || ov.activity_summary?.items || []).slice(0, 8);
       const recentEl = $("ov-recent-list");
       recentEl.innerHTML = recent.length
-        ? recent.map((c) => renderCallRowHTML(c, true)).join("")
+        ? recent.map((c) => renderCallRowHTML(c, { inline: false })).join("")
         : `<div class="empty-state">${state.lang === "zh" ? "暂无 MCP 工具调用记录" : "No MCP tool calls recorded yet."}</div>`;
       recentEl.querySelectorAll(".call-row").forEach((row) => {
         row.addEventListener("click", () => {
+          const cid = row.dataset.callId;
+          if (!cid) return;
+          state.pendingScrollCallID = cid;
           switchTab("activity");
-          openActivityDetail(row.dataset.callId);
+          toggleActivityDetail(cid, { forceOpen: true, scrollIntoView: true });
         });
       });
 
@@ -1687,16 +1692,22 @@
     return pid;
   }
 
-  function renderCallRowHTML(c, selectable = true) {
+  const TRASH_SVG = `<svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.2h10M6.2 4.2V2.8a.8.8 0 0 1 .8-.8h2a.8.8 0 0 1 .8.8v1.4M4.3 4.2l.6 8.9a1 1 0 0 0 1 .9h4.2a1 1 0 0 0 1-.9l.6-8.9"/><line x1="6.7" y1="6.8" x2="6.9" y2="11.4"/><line x1="9.3" y1="6.8" x2="9.1" y2="11.4"/></svg>`;
+  const CHEVRON_SVG = `<svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><polyline points="6,3.8 10.5,8 6,12.2"/></svg>`;
+
+  function renderCallRowHTML(c, opts = {}) {
+    const inline = Boolean(opts === true || opts.inline);
     const ok = c.status === "ok";
     const tok = Number(c.est_args_tokens || 0) + Number(c.est_result_tokens || 0);
     const dot = ok ? '<span class="status-dot ok" aria-hidden="true"></span>' : '<span class="status-dot err" aria-hidden="true"></span>';
-    const sel = selectable && state.selectedCallID === c.call_id ? " selected" : "";
+    const isExpanded = inline && state.expandedCallIDs.has(c.call_id);
+    const sel = isExpanded ? " selected" : "";
     const hostBadge = c.host_id ? `<span class="pill call-host" title="${esc(c.host_id)}">${esc(hostDisplayLabel(c.host_id))}</span>` : "";
     const normClient = formatNormalizedClientBadge(c);
     const clientBadge = normClient ? `<span class="pill call-client" title="${esc(c.client_name || normClient)}">${esc(normClient)}</span>` : "";
-    const interactive = selectable ? ' tabindex="0" role="button"' : "";
-    return `<div class="call-row${sel}" data-call-id="${esc(c.call_id)}"${interactive}>
+    const delLabel = state.lang === "zh" ? "删除此条日志" : "Delete log entry";
+
+    const rowInner = `
       ${dot}
       <span class="call-tool">${esc(c.tool_name)}</span>
       ${hostBadge}
@@ -1705,6 +1716,16 @@
       <span class="call-tok">${esc(fmtTok(tok))}</span>
       <span class="call-dur">${esc(fmtDur(c.duration_ms || 0))}</span>
       <span class="call-time">${esc(fmtTime(c.at))}</span>
+      ${inline ? `<button type="button" class="call-del-btn" data-del-call-id="${esc(c.call_id)}" title="${esc(delLabel)}" aria-label="${esc(delLabel)}">${TRASH_SVG}</button><span class="call-chevron" aria-hidden="true">${CHEVRON_SVG}</span>` : ""}
+    `;
+
+    if (!inline) {
+      return `<div class="call-row" data-call-id="${esc(c.call_id)}" tabindex="0" role="button">${rowInner}</div>`;
+    }
+
+    return `<div class="call-item${isExpanded ? " expanded" : ""}" data-call-id="${esc(c.call_id)}">
+      <div class="call-row${sel}" data-call-id="${esc(c.call_id)}" tabindex="0" role="button" aria-expanded="${isExpanded ? "true" : "false"}">${rowInner}</div>
+      ${isExpanded ? `<div class="call-detail-panel" data-detail-for="${esc(c.call_id)}">${renderCallDetailInnerHTML(c.call_id)}</div>` : ""}
     </div>`;
   }
 
@@ -2206,7 +2227,7 @@
       state.selectedAppFilterKey,
       state.selectedToolFilter,
       state.selectedSessionID,
-      state.selectedCallID,
+      Array.from(state.expandedCallIDs),
       visible.map((x) => [x.id, x.call_id, x.status, x.duration_ms]),
     ]);
     if (sig === state.lastActivitySignature && !force) return;
@@ -2223,14 +2244,23 @@
     const prevScrollTop = scroller ? scroller.scrollTop : 0;
 
     list.innerHTML = visible.length
-      ? visible.map((c) => renderCallRowHTML(c, true)).join("")
+      ? visible.map((c) => renderCallRowHTML(c, { inline: true })).join("")
       : `<div class="empty-state">${state.lang === "zh" ? "暂无匹配的工具调用记录" : "No matching tool calls."}</div>`;
+
+    if (state.pendingScrollCallID) {
+      const targetItem = findCallItemEl(state.pendingScrollCallID);
+      if (targetItem) {
+        state.pendingScrollCallID = "";
+        requestAnimationFrame(() => targetItem.scrollIntoView({ block: "center", behavior: "smooth" }));
+        return;
+      }
+    }
 
     if (scroller) {
       if (opts.preservePrepend && state.chronologicalOrder) {
         const delta = scroller.scrollHeight - prevScrollHeight;
         scroller.scrollTop = Math.max(0, prevScrollTop + delta);
-      } else if (opts.scrollToLatest || wasNearLatest) {
+      } else if (!opts.preserveScroll && (opts.scrollToLatest || wasNearLatest)) {
         scrollActivityToLatest();
       }
     }
@@ -2397,77 +2427,185 @@
 
   const DETAIL_PREVIEW_CHARS = 12000;
 
-  async function openActivityDetail(callID) {
-    if (state.detailAbort) {
-      state.detailAbort.abort();
-      state.detailAbort = null;
+  function findCallItemEl(callID) {
+    const list = $("activity-list");
+    if (!list || !callID) return null;
+    for (const el of list.children) {
+      if (el.dataset && el.dataset.callId === callID) return el;
+    }
+    return null;
+  }
+
+  function renderCallDetailInnerHTML(callID) {
+    const entry = state.callDetails.get(callID);
+    if (!entry || (entry.loading && !entry.data)) {
+      return `<div class="call-detail-loading">${state.lang === "zh" ? "正在加载调用详情…" : "Loading call details…"}</div>`;
+    }
+    if (entry.error && !entry.data) {
+      return `<div class="inline-feedback call-detail-err" role="alert">
+        <span>${esc(entry.error)}</span>
+        <button type="button" class="btn secondary sm" data-retry-call-id="${esc(callID)}">${esc(t("common.refresh"))}</button>
+      </div>`;
+    }
+    const c = entry.data;
+    const prettyArgs = entry.prettyArgs ?? prettyJSON(c.args_json || "{}");
+    const resultText = entry.resultText ?? (c.result_summary || "");
+    const argsTrunc = !entry.showFullArgs && prettyArgs.length > DETAIL_PREVIEW_CHARS;
+    const resTrunc = !entry.showFullResult && resultText.length > DETAIL_PREVIEW_CHARS;
+    const argsDisplay = argsTrunc ? prettyArgs.slice(0, DETAIL_PREVIEW_CHARS) + "\n…" : prettyArgs;
+    const resDisplay = resTrunc ? resultText.slice(0, DETAIL_PREVIEW_CHARS) + "\n…" : (resultText || "(empty)");
+
+    const metaItems = [
+      ["Call ID", c.call_id || callID],
+      c.host_id ? [state.lang === "zh" ? "主机" : "Host", `${hostDisplayLabel(c.host_id)} (${c.host_id})`] : null,
+      [state.lang === "zh" ? "来源" : "Caller", `${c.caller_class || "—"}${c.client_name ? ` · ${c.client_name}` : ""}`],
+      c.principal_id ? [state.lang === "zh" ? "端点" : "Endpoint", c.principal_id] : null,
+      [state.lang === "zh" ? "时间" : "Time", fmtTime(c.at)],
+      [state.lang === "zh" ? "耗时" : "Duration", `${c.duration_ms ?? 0} ms`],
+      ["Tokens", `in ${c.est_args_tokens || 0} · out ${c.est_result_tokens || 0}`],
+    ].filter(Boolean);
+
+    return `
+      <div class="call-detail-meta">
+        ${metaItems.map(([k, v]) => `<span class="call-detail-meta-item"><span class="call-detail-meta-k">${esc(k)}</span><span class="call-detail-meta-v">${esc(v)}</span></span>`).join("")}
+      </div>
+      ${c.error_message ? `<div class="inline-feedback" role="alert">${esc(c.error_message)}</div>` : ""}
+      <div class="call-detail-section">
+        <div class="card-head compact-head">
+          <span class="field-label">${state.lang === "zh" ? "请求参数 (Arguments)" : "Arguments"}</span>
+          <div class="header-actions">
+            ${argsTrunc ? `<button type="button" class="link-btn" data-expand-field="args" data-detail-call-id="${esc(callID)}">${esc(t("activity.show_full"))} (${prettyArgs.length})</button>` : ""}
+            <button type="button" class="btn secondary sm" data-copy-field="args" data-detail-call-id="${esc(callID)}">${esc(t("common.copy"))}</button>
+          </div>
+        </div>
+        <pre class="code-box">${esc(argsDisplay)}</pre>
+      </div>
+      <div class="call-detail-section">
+        <div class="card-head compact-head">
+          <span class="field-label">${state.lang === "zh" ? "返回结果 (Result)" : "Result"}</span>
+          <div class="header-actions">
+            ${resTrunc ? `<button type="button" class="link-btn" data-expand-field="result" data-detail-call-id="${esc(callID)}">${esc(t("activity.show_full"))} (${resultText.length})</button>` : ""}
+            <button type="button" class="btn secondary sm" data-copy-field="result" data-detail-call-id="${esc(callID)}">${esc(t("common.copy"))}</button>
+          </div>
+        </div>
+        <pre class="code-box call-detail-result-box">${esc(resDisplay)}</pre>
+      </div>
+    `;
+  }
+
+  function updateCallItemDOM(callID) {
+    const itemEl = findCallItemEl(callID);
+    if (!itemEl) return;
+    const expanded = state.expandedCallIDs.has(callID);
+    itemEl.classList.toggle("expanded", expanded);
+    const rowEl = itemEl.querySelector(":scope > .call-row");
+    if (rowEl) {
+      rowEl.classList.toggle("selected", expanded);
+      rowEl.setAttribute("aria-expanded", expanded ? "true" : "false");
+    }
+    let panel = itemEl.querySelector(":scope > .call-detail-panel");
+    if (expanded) {
+      if (!panel) {
+        panel = document.createElement("div");
+        panel.className = "call-detail-panel";
+        panel.dataset.detailFor = callID;
+        itemEl.appendChild(panel);
+      }
+      panel.innerHTML = renderCallDetailInnerHTML(callID);
+    } else if (panel) {
+      panel.remove();
+    }
+  }
+
+  async function loadCallDetail(callID, force = false) {
+    if (!callID) return;
+    const prev = state.callDetails.get(callID);
+    if (!force && prev && (prev.data || prev.loading)) {
+      updateCallItemDOM(callID);
+      return;
+    }
+    if (state.detailAborts.has(callID)) {
+      state.detailAborts.get(callID).abort();
+      state.detailAborts.delete(callID);
     }
     const ctrl = new AbortController();
-    state.detailAbort = ctrl;
+    state.detailAborts.set(callID, ctrl);
+    state.callDetails.set(callID, { loading: true, data: prev?.data || null, error: "" });
+    updateCallItemDOM(callID);
 
-    state.selectedCallID = callID;
-    document.querySelectorAll(".call-row").forEach((r) => r.classList.toggle("selected", r.dataset.callId === callID));
-    const drawer = $("activity-drawer");
-    drawer.classList.remove("hidden");
-    $("drawer-title").textContent = callID;
-    $("btn-drawer-delete").classList.add("hidden");
-    $("drawer-body").innerHTML = `<div class="muted">Loading…</div>`;
     try {
       const d = await api(`/api/activity/detail?id=${encodeURIComponent(callID)}`, { signal: ctrl.signal });
       // CRITICAL FIX: tool_call_detail wraps record under `call`.
       const c = d.call || d;
-      const prettyArgs = prettyJSON(c.args_json || "{}");
-      const resultText = c.result_summary || "";
-      const argsTrunc = prettyArgs.length > DETAIL_PREVIEW_CHARS;
-      const resTrunc = resultText.length > DETAIL_PREVIEW_CHARS;
-      const argsDisplay = argsTrunc ? prettyArgs.slice(0, DETAIL_PREVIEW_CHARS) + "\n…" : prettyArgs;
-      const resDisplay = resTrunc ? resultText.slice(0, DETAIL_PREVIEW_CHARS) + "\n…" : (resultText || "(empty)");
-      $("drawer-title").textContent = `${c.tool_name || callID} (${c.status || "—"})`;
-      $("btn-drawer-delete").classList.remove("hidden");
-      $("btn-drawer-delete").dataset.callId = c.call_id || callID;
-      $("drawer-body").innerHTML = `
-        <div class="kv-list">
-          <div class="kv-row"><span class="kv-k">Call ID</span><span class="kv-v">${esc(c.call_id || callID)}</span></div>
-          ${c.host_id ? `<div class="kv-row"><span class="kv-k">Host</span><span class="kv-v">${esc(hostDisplayLabel(c.host_id))} (${esc(c.host_id)})</span></div>` : ""}
-          <div class="kv-row"><span class="kv-k">Caller</span><span class="kv-v">${esc(c.caller_class || "—")}${c.client_name ? ` · ${esc(c.client_name)}` : ""}</span></div>
-          ${c.principal_id ? `<div class="kv-row"><span class="kv-k">Endpoint</span><span class="kv-v">${esc(c.principal_id)}</span></div>` : ""}
-          <div class="kv-row"><span class="kv-k">Time</span><span class="kv-v">${esc(fmtTime(c.at))}</span></div>
-          <div class="kv-row"><span class="kv-k">Duration</span><span class="kv-v">${esc(c.duration_ms ?? 0)} ms</span></div>
-          <div class="kv-row"><span class="kv-k">Tokens</span><span class="kv-v">in ${esc(c.est_args_tokens || 0)} · out ${esc(c.est_result_tokens || 0)}</span></div>
-        </div>
-        ${c.error_message ? `<div class="inline-feedback" role="alert">${esc(c.error_message)}</div>` : ""}
-        <div class="card-head compact-head" style="margin:6px 0 0;">
-          <span class="field-label">Arguments</span>
-          <div class="header-actions">
-            ${argsTrunc ? `<button type="button" class="link-btn" id="btn-expand-call-args">${esc(t("activity.show_full"))} (${prettyArgs.length})</button>` : ""}
-            <button type="button" class="btn secondary sm" id="btn-copy-call-args">${esc(t("common.copy"))}</button>
-          </div>
-        </div>
-        <pre class="code-box" id="drawer-call-args">${esc(argsDisplay)}</pre>
-        <div class="card-head compact-head" style="margin:6px 0 0;">
-          <span class="field-label">Result</span>
-          <div class="header-actions">
-            ${resTrunc ? `<button type="button" class="link-btn" id="btn-expand-call-result">${esc(t("activity.show_full"))} (${resultText.length})</button>` : ""}
-            <button type="button" class="btn secondary sm" id="btn-copy-call-result">${esc(t("common.copy"))}</button>
-          </div>
-        </div>
-        <pre class="code-box" id="drawer-call-result">${esc(resDisplay)}</pre>
-      `;
-      $("btn-expand-call-args")?.addEventListener("click", (e) => {
-        $("drawer-call-args").textContent = prettyArgs;
-        e.currentTarget.remove();
+      state.callDetails.set(callID, {
+        loading: false,
+        data: c,
+        error: "",
+        prettyArgs: prettyJSON(c.args_json || "{}"),
+        resultText: c.result_summary || "",
+        showFullArgs: false,
+        showFullResult: false,
       });
-      $("btn-expand-call-result")?.addEventListener("click", (e) => {
-        $("drawer-call-result").textContent = resultText;
-        e.currentTarget.remove();
-      });
-      $("btn-copy-call-args")?.addEventListener("click", (e) => copyText(prettyArgs, e.currentTarget));
-      $("btn-copy-call-result")?.addEventListener("click", (e) => copyText(resultText, e.currentTarget));
+      if (state.expandedCallIDs.has(callID)) {
+        updateCallItemDOM(callID);
+      }
     } catch (e) {
       if (e && e.name === "AbortError") return;
-      $("drawer-body").innerHTML = `<div class="inline-feedback" role="alert">${esc(e.message)}</div>`;
+      state.callDetails.set(callID, { loading: false, data: null, error: e.message || "Failed to load detail" });
+      if (state.expandedCallIDs.has(callID)) {
+        updateCallItemDOM(callID);
+      }
     } finally {
-      if (state.detailAbort === ctrl) state.detailAbort = null;
+      if (state.detailAborts.get(callID) === ctrl) {
+        state.detailAborts.delete(callID);
+      }
+    }
+  }
+
+  function toggleActivityDetail(callID, opts = {}) {
+    if (!callID) return;
+    const wasOpen = state.expandedCallIDs.has(callID);
+    if (wasOpen && !opts.forceOpen) {
+      state.expandedCallIDs.delete(callID);
+      if (state.detailAborts.has(callID)) {
+        state.detailAborts.get(callID).abort();
+        state.detailAborts.delete(callID);
+      }
+      updateCallItemDOM(callID);
+      return;
+    }
+    state.expandedCallIDs.add(callID);
+    updateCallItemDOM(callID);
+    loadCallDetail(callID, Boolean(opts.forceReload));
+    const itemEl = findCallItemEl(callID);
+    if (itemEl) {
+      requestAnimationFrame(() => {
+        itemEl.scrollIntoView({ block: opts.scrollIntoView ? "center" : "nearest" });
+      });
+    }
+  }
+
+  async function deleteSingleActivityCall(callID) {
+    if (!callID) return;
+    const ok = await confirmAction(t("activity.delete_one_title"), `${t("activity.delete_one_body")} (${callID})`, t("common.delete"));
+    if (!ok) return;
+    try {
+      await api("/api/activity/delete", { method: "POST", body: { call_ids: [callID] } });
+      if (state.detailAborts.has(callID)) {
+        state.detailAborts.get(callID).abort();
+        state.detailAborts.delete(callID);
+      }
+      state.expandedCallIDs.delete(callID);
+      state.callDetails.delete(callID);
+      state.activityCalls = state.activityCalls.filter((c) => c.call_id !== callID);
+      state.lastSidebarSig = "";
+      state.lastActivitySignature = "";
+      state.activityLatestID = 0;
+      renderActivityVisibleList(true, { preserveScroll: true });
+      showToast(state.lang === "zh" ? "已删除记录" : "Deleted");
+      refreshActivity(true);
+    } catch (err) {
+      showToast(err.message);
     }
   }
 
@@ -3647,15 +3785,52 @@
 
   // Activity events (delegated listeners registered once)
   $("activity-list").addEventListener("click", (e) => {
+    const delBtn = e.target.closest("[data-del-call-id]");
+    if (delBtn) {
+      e.stopPropagation();
+      deleteSingleActivityCall(delBtn.dataset.delCallId);
+      return;
+    }
+    const retryBtn = e.target.closest("[data-retry-call-id]");
+    if (retryBtn) {
+      e.stopPropagation();
+      loadCallDetail(retryBtn.dataset.retryCallId, true);
+      return;
+    }
+    const expandFieldBtn = e.target.closest("[data-expand-field]");
+    if (expandFieldBtn) {
+      e.stopPropagation();
+      const cid = expandFieldBtn.dataset.detailCallId;
+      const entry = state.callDetails.get(cid);
+      if (entry) {
+        if (expandFieldBtn.dataset.expandField === "args") entry.showFullArgs = true;
+        else entry.showFullResult = true;
+        updateCallItemDOM(cid);
+      }
+      return;
+    }
+    const copyFieldBtn = e.target.closest("[data-copy-field]");
+    if (copyFieldBtn) {
+      e.stopPropagation();
+      const cid = copyFieldBtn.dataset.detailCallId;
+      const entry = state.callDetails.get(cid);
+      if (entry) {
+        const text = copyFieldBtn.dataset.copyField === "args" ? (entry.prettyArgs || "") : (entry.resultText || "");
+        copyText(text, copyFieldBtn);
+      }
+      return;
+    }
+    if (e.target.closest(".call-detail-panel")) return;
     const row = e.target.closest(".call-row");
-    if (row?.dataset.callId) openActivityDetail(row.dataset.callId);
+    if (row?.dataset.callId) toggleActivityDetail(row.dataset.callId);
   });
   $("activity-list").addEventListener("keydown", (e) => {
     if (e.key !== "Enter" && e.key !== " ") return;
+    if (e.target.closest("button, a, input, select, textarea, .call-detail-panel")) return;
     const row = e.target.closest(".call-row");
     if (!row?.dataset.callId) return;
     e.preventDefault();
-    openActivityDetail(row.dataset.callId);
+    toggleActivityDetail(row.dataset.callId);
   });
   $("activity-sidebar-body")?.addEventListener("click", (e) => {
     const hostBtn = e.target.closest("[data-act-host]");
@@ -3783,21 +3958,6 @@
     state.activityLatestID = 0;
     refreshActivity(true);
   });
-  $("btn-close-drawer").addEventListener("click", () => $("activity-drawer").classList.add("hidden"));
-  $("btn-drawer-delete").addEventListener("click", async (e) => {
-    const cid = e.currentTarget.dataset.callId;
-    if (!cid) return;
-    const ok = await confirmAction(t("activity.delete_one_title"), `${t("activity.delete_one_body")} (${cid})`, t("common.delete"));
-    if (!ok) return;
-    try {
-      await api("/api/activity/delete", { method: "POST", body: { call_ids: [cid] } });
-      $("activity-drawer").classList.add("hidden");
-      showToast(state.lang === "zh" ? "已删除记录" : "Deleted");
-      state.lastActivitySignature = "";
-      state.activityLatestID = 0;
-      refreshActivity(true);
-    } catch (err) { showToast(err.message); }
-  });
   $("btn-activity-clear").addEventListener("click", async () => {
     const body = {};
     if (state.selectedHostFilter) body.host_id = state.selectedHostFilter;
@@ -3807,7 +3967,10 @@
     if (!ok) return;
     try {
       await api("/api/activity/delete", { method: "POST", body });
-      $("activity-drawer").classList.add("hidden");
+      for (const ctrl of state.detailAborts.values()) ctrl.abort();
+      state.detailAborts.clear();
+      state.expandedCallIDs.clear();
+      state.callDetails.clear();
       state.lastActivitySignature = "";
       state.activityLatestID = 0;
       showToast(state.lang === "zh" ? "日志已清空" : "Logs cleared");
@@ -4357,7 +4520,11 @@
     if (mod && e.key.toLowerCase() === "f") { e.preventDefault(); if (state.tab !== "activity") switchTab("activity"); setTimeout(() => $("activity-search").focus(), 0); return; }
     if (mod && e.key.toLowerCase() === "r") { e.preventDefault(); refreshCurrentTab(true); return; }
     if (e.key === "Escape" && !settingsDialog.open && !paletteDialog.open && !hostMetaDialog.open && !oauthDialog.open && !dirDialog.open && !confirmDialog.open) {
-      $("activity-drawer")?.classList.add("hidden");
+      if (state.tab === "activity" && state.expandedCallIDs.size > 0) {
+        const openIDs = Array.from(state.expandedCallIDs);
+        state.expandedCallIDs.clear();
+        for (const cid of openIDs) updateCallItemDOM(cid);
+      }
       closeMobileNav();
     }
   });

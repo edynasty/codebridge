@@ -2148,9 +2148,35 @@ select.input { cursor: pointer; }
   gap: 4px;
 }
 
+.call-item {
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  contain: layout style;
+}
+
+@supports (content-visibility: auto) {
+  .activity-list .call-item:not(.expanded):nth-child(n+30) {
+    content-visibility: auto;
+    contain-intrinsic-size: auto none auto 38px;
+  }
+}
+
+.call-item.expanded {
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--hairline));
+  margin: 2px 0 6px;
+}
+
+[data-theme="light"] .call-item.expanded {
+  background: #ffffff;
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--hairline));
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+}
+
 .call-row {
-  display: grid;
-  grid-template-columns: 10px auto auto auto minmax(100px, 1fr) auto auto auto;
+  display: flex;
   align-items: center;
   gap: 9px;
   padding: 8px 11px;
@@ -2158,15 +2184,10 @@ select.input { cursor: pointer; }
   border: 1px solid transparent;
   font-size: 12.5px;
   cursor: pointer;
-  contain: layout style;
+  min-width: 0;
 }
 
-@supports (content-visibility: auto) {
-  .activity-list .call-row:nth-child(n+25) {
-    content-visibility: auto;
-    contain-intrinsic-size: auto none auto 38px;
-  }
-}
+.call-row > * { flex-shrink: 0; }
 
 .call-row:hover {
   background: var(--control-bg);
@@ -2178,38 +2199,154 @@ select.input { cursor: pointer; }
   border-color: color-mix(in srgb, var(--accent) 42%, transparent);
 }
 
+.call-item.expanded > .call-row {
+  background: var(--accent-soft);
+  border-color: transparent;
+  border-radius: 9px 9px 0 0;
+}
+
 .call-tool { font-family: var(--mono); font-weight: 600; color: var(--text); white-space: nowrap; }
-.call-target { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); font-size: 11.5px; }
+.call-target {
+  flex: 1 1 80px;
+  min-width: 0;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
 .call-tok, .call-dur, .call-time { font-family: var(--mono); font-size: 11.5px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .call-client { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 28%, transparent); background: var(--accent-soft); }
 
-.detail-drawer {
-  width: min(440px, 46%);
-  flex-shrink: 0;
-  border-left: 1px solid var(--hairline);
-  background: var(--drawer-bg);
-  contain: layout style paint;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
+.call-del-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0.42;
+  transition: opacity 140ms var(--ease-out), color 140ms var(--ease-out), background 140ms var(--ease-out);
 }
 
-.drawer-head {
+.call-row:hover .call-del-btn,
+.call-row:focus-within .call-del-btn,
+.call-item.expanded > .call-row .call-del-btn {
+  opacity: 0.85;
+}
+
+.call-del-btn:hover,
+.call-del-btn:focus-visible {
+  opacity: 1;
+  color: var(--err);
+  background: color-mix(in srgb, var(--err) 15%, transparent);
+}
+
+.call-del-btn .ui-icon {
+  width: 13.5px;
+  height: 13.5px;
+}
+
+.call-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+
+.call-chevron .ui-icon {
+  width: 12px;
+  height: 12px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .call-chevron .ui-icon {
+    transition: transform 160ms var(--ease-out);
+  }
+}
+
+.call-item.expanded > .call-row .call-chevron .ui-icon {
+  transform: rotate(90deg);
+}
+
+.call-detail-panel {
+  padding: 12px 14px 14px 28px;
+  border-top: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.call-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--inset-bg);
+  border: 1px solid var(--hairline);
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+
+.call-detail-meta-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+}
+
+.call-detail-meta-k {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.call-detail-meta-v {
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  word-break: break-all;
+}
+
+.call-detail-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.call-detail-panel .code-box {
+  max-height: 240px;
+}
+
+.call-detail-panel .call-detail-result-box {
+  max-height: 300px;
+}
+
+.call-detail-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 4px 0;
+}
+
+.call-detail-err {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 13px 16px;
-  border-bottom: 1px solid var(--hairline);
-}
-
-.drawer-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 /* Messages */
@@ -2753,19 +2890,19 @@ select.input { cursor: pointer; }
   .seg-track-wrap { width: 100%; }
   .segmented-tabs { flex-wrap: wrap; width: 100%; }
   .call-row {
-    grid-template-columns: 10px auto 1fr auto;
     gap: 6px;
+    padding: 8px 9px;
   }
-  .call-row .call-principal,
-  .call-row .call-tok,
-  .call-row .call-target { display: none; }
-  .activity-layout { position: relative; }
-  .detail-drawer {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    border-left: 0;
-    z-index: 10;
+  .call-row .call-host,
+  .call-row .call-client,
+  .call-row .call-tok { display: none; }
+  .call-del-btn {
+    opacity: 0.75;
+    width: 32px;
+    height: 32px;
+  }
+  .call-detail-panel {
+    padding: 10px 10px 12px 12px;
   }
   .messages-layout { flex-direction: column; }
   .channel-pane { width: 100%; border-right: 0; border-bottom: 1px solid var(--hairline); max-height: 150px; }
