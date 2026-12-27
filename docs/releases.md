@@ -15,6 +15,13 @@ GitHub Releases are built and published automatically when a version tag matchin
 | `codebridged_vX.Y.Z_darwin_amd64.tar.gz` | Native CGO `codebridged` daemon binary for macOS Intel |
 | `codebridge-plugin-v2-source_vX.Y.Z.zip` | Checked-in V2 ChatGPT / Codex plugin skills and templates (bundle with `go run ./tools/pluginpack`) |
 
+### CodeBridge V2 (Linux Headless Node & Web Management Console)
+
+| Asset | Contents & Usage |
+| --- | --- |
+| `codebridged_vX.Y.Z_linux_amd64.tar.gz` | Static pure-Go (`CGO_ENABLED=0`) `codebridged` daemon with built-in Web Management Console + `install-linux-node.sh` systemd installer for Linux x86_64 |
+| `codebridged_vX.Y.Z_linux_arm64.tar.gz` | Static pure-Go (`CGO_ENABLED=0`) `codebridged` daemon with built-in Web Management Console + `install-linux-node.sh` systemd installer for Linux ARM64 |
+
 ### CodeBridge V2 (Windows Desktop App, Daemon & Setup Installer)
 
 | Asset | Contents & Usage |
@@ -22,9 +29,9 @@ GitHub Releases are built and published automatically when a version tag matchin
 | `CodeBridge_vX.Y.Z_windows_amd64_setup.exe` | Standard Windows 10/11 (x64) Setup Wizard (Inno Setup) installing `CodeBridge.exe` (native WebView2 desktop app), `codebridged.exe`, and V1 CLI tools (`codebridge-client.exe`, `codebridge-manager.exe`, `codebridge-doctor.exe`) with Start Menu / Desktop shortcuts, optional autostart, optional user `PATH` registration, and Add/Remove Programs uninstaller. Supports per-user install without admin privileges or system-wide install |
 | `codebridged_vX.Y.Z_windows_amd64.zip` | Portable Windows x64 archive containing `CodeBridge.exe` and `codebridged.exe` (no installation required) |
 
-### Legacy V1 (Cross-Platform Self-Hosted Manager + Client)
+### Cross-Platform CLI & Standalone Hub (`codebridge-hub` + Legacy V1)
 
-Each V1 archive contains `codebridge-client`, `codebridge-manager`, and `codebridge-doctor`:
+Each archive contains `codebridge-hub`, `codebridge-client`, `codebridge-manager`, and `codebridge-doctor`:
 
 | Platform | Asset |
 | --- | --- |
@@ -69,6 +76,6 @@ When these secrets are not set, the release workflow still builds and verifies t
 After verifying `make ci` and `swift test --package-path desktop/macos` pass:
 
 ```bash
-git tag -a v0.4.4 -m "CodeBridge v0.4.4"
-git push origin v0.4.4
+git tag -a v0.5.0 -m "CodeBridge v0.5.0"
+git push origin v0.5.0
 ```
