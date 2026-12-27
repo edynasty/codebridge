@@ -26,8 +26,8 @@ const (
 	hubLinkBackoffInit      = 2 * time.Second
 	hubLinkBackoffMax       = 60 * time.Second
 	hubLinkStableResetAfter = 5 * time.Minute
-	hubLinkPingInterval     = 10 * time.Second
-	hubLinkDeadTimeout      = 25 * time.Second
+	hubLinkPingInterval     = 30 * time.Second
+	hubLinkDeadTimeout      = 75 * time.Second
 )
 
 // HubLinkConfig configures outbound connection from this PC's codebridged to
@@ -354,49 +354,10 @@ func (d *Daemon) ConfigureHubLink(ctx context.Context, req HubLinkConfigureReque
 
 	var nextCfg persistedHubLink
 	if code != "" {
-		// Perform immediate enrollment handshake before switching live link so
-		// invalid URLs or expired codes leave previous state untouched.
-		enrollCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		defer cancel()
-		conn, err := mcphub.DialWebSocket(enrollCtx, connectURL, mcphub.WSDialOptions{
-			AllowInsecureLAN: req.InsecureLAN,
-		})
+		okResp, err := performHubLinkEnrollment(ctx, connectURL, hostID, hostName, d.cfg.Version, code, req.InsecureLAN)
 		if err != nil {
-			return d.HubLinkStatus(), fmt.Errorf("connect hub %s: %w", connectURL, err)
+			return d.HubLinkStatus(), err
 		}
-		if err := conn.WriteJSON(mcphub.LinkMessage{
-			Type: mcphub.MsgTypeRegister,
-			Register: &mcphub.RegisterRequest{
-				HostID:         hostID,
-				Name:           hostName,
-				OS:             runtime.GOOS,
-				Arch:           runtime.GOARCH,
-				DaemonVersion:  d.cfg.Version,
-				EnrollmentCode: code,
-			},
-		}); err != nil {
-			_ = conn.Close()
-			return d.HubLinkStatus(), fmt.Errorf("send hub enrollment: %w", err)
-		}
-		_ = conn.SetReadDeadline(time.Now().Add(15 * time.Second))
-		var ack mcphub.LinkMessage
-		if err := conn.ReadJSON(&ack); err != nil {
-			_ = conn.Close()
-			return d.HubLinkStatus(), fmt.Errorf("read hub enrollment response: %w", err)
-		}
-		_ = conn.Close()
-		if ack.Type != mcphub.MsgTypeRegisterOK || ack.RegisterOK == nil {
-			errMsg := ack.Error
-			if errMsg == "" {
-				errMsg = "hub rejected enrollment"
-			}
-			return d.HubLinkStatus(), errors.New(errMsg)
-		}
-		okResp := ack.RegisterOK
-		if strings.TrimSpace(okResp.HubID) == "" || strings.TrimSpace(okResp.DeviceCredential) == "" {
-			return d.HubLinkStatus(), errors.New("hub enrollment response missing hub_id or device_credential")
-		}
-
 		if err := savePersistedHubCred(credPath, persistedHubCred{
 			HostID:           okResp.HostID,
 			HubID:            okResp.HubID,
@@ -486,6 +447,167 @@ func (d *Daemon) DisconnectHubLink(_ context.Context) error {
 		_ = os.Remove(filepath.Join(d.cfg.DataDir, hubLinkCredFile))
 	}
 	return nil
+}
+
+func performHubLinkEnrollment(ctx context.Context, connectURL, hostID, hostName, daemonVersion, code string, insecureLAN bool) (*mcphub.RegisterOKResponse, error) {
+	enrollCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	conn, err := mcphub.DialWebSocket(enrollCtx, connectURL, mcphub.WSDialOptions{
+		AllowInsecureLAN: insecureLAN,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("connect hub %s: %w", connectURL, err)
+	}
+	defer conn.Close()
+
+	if err := conn.WriteJSON(mcphub.LinkMessage{
+		Type: mcphub.MsgTypeRegister,
+		Register: &mcphub.RegisterRequest{
+			HostID:         hostID,
+			Name:           hostName,
+			OS:             runtime.GOOS,
+			Arch:           runtime.GOARCH,
+			DaemonVersion:  daemonVersion,
+			EnrollmentCode: code,
+		},
+	}); err != nil {
+		return nil, fmt.Errorf("send hub enrollment: %w", err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(15 * time.Second))
+	var ack mcphub.LinkMessage
+	if err := conn.ReadJSON(&ack); err != nil {
+		return nil, fmt.Errorf("read hub enrollment response: %w", err)
+	}
+	if ack.Type != mcphub.MsgTypeRegisterOK || ack.RegisterOK == nil {
+		errMsg := ack.Error
+		if errMsg == "" {
+			errMsg = "hub rejected enrollment"
+		}
+		return nil, errors.New(errMsg)
+	}
+	okResp := ack.RegisterOK
+	if strings.TrimSpace(okResp.HubID) == "" || strings.TrimSpace(okResp.DeviceCredential) == "" {
+		return nil, errors.New("hub enrollment response missing hub_id or device_credential")
+	}
+	return okResp, nil
+}
+
+// EnrollHubLinkOffline performs a one-time enrollment handshake for headless
+// nodes (e.g., Linux ARM servers) and writes hub-link.json + 0600
+// hub-link-cred.json into dataDir without requiring Host IPC. Never returns or
+// logs the device_credential secret.
+func EnrollHubLinkOffline(ctx context.Context, dataDir, daemonVersion string, req HubLinkConfigureRequest) (HubLinkStatus, error) {
+	dataDir = strings.TrimSpace(dataDir)
+	if dataDir == "" {
+		return HubLinkStatus{}, errors.New("data_dir is required")
+	}
+	rawURL := strings.TrimSpace(req.HubURL)
+	if rawURL == "" {
+		return HubLinkStatus{}, errors.New("hub_url is required")
+	}
+	code := strings.TrimSpace(req.EnrollmentCode)
+	if code == "" {
+		return HubLinkStatus{}, errors.New("enrollment_code is required")
+	}
+	connectURL := normalizeHubConnectURL(rawURL)
+
+	hostName := strings.TrimSpace(req.HostName)
+	if hostName == "" {
+		if hn, err := os.Hostname(); err == nil && strings.TrimSpace(hn) != "" {
+			hostName = strings.TrimSpace(hn)
+		} else {
+			hostName = "codebridge-host"
+		}
+	}
+	hostID := strings.TrimSpace(req.HostID)
+	if hostID == "" {
+		hostID = mcphub.NormalizeHostID(hostName)
+	} else {
+		hostID = mcphub.NormalizeHostID(hostID)
+	}
+
+	okResp, err := performHubLinkEnrollment(ctx, connectURL, hostID, hostName, daemonVersion, code, req.InsecureLAN)
+	if err != nil {
+		return HubLinkStatus{}, err
+	}
+
+	credPath := filepath.Join(dataDir, hubLinkCredFile)
+	if err := savePersistedHubCred(credPath, persistedHubCred{
+		HostID:           okResp.HostID,
+		HubID:            okResp.HubID,
+		DeviceCredential: okResp.DeviceCredential,
+	}); err != nil {
+		return HubLinkStatus{}, fmt.Errorf("persist hub credential: %w", err)
+	}
+	cfg := persistedHubLink{
+		HubURL:        connectURL,
+		HubID:         okResp.HubID,
+		HubName:       okResp.HubName,
+		HostID:        okResp.HostID,
+		HostName:      hostName,
+		AccountID:     okResp.AccountID,
+		CredFile:      credPath,
+		AllowComputer: req.AllowComputer,
+		InsecureLAN:   req.InsecureLAN,
+	}
+	if err := savePersistedHubLink(dataDir, cfg); err != nil {
+		return HubLinkStatus{}, fmt.Errorf("persist hub-link.json: %w", err)
+	}
+	return statusFromPersistedHubLink(cfg), nil
+}
+
+// ReadHubLinkOfflineStatus reads persisted hub-link.json metadata from dataDir
+// without exposing any credentials.
+func ReadHubLinkOfflineStatus(dataDir string) (HubLinkStatus, error) {
+	cfg, ok, err := loadPersistedHubLink(strings.TrimSpace(dataDir))
+	if err != nil {
+		return HubLinkStatus{}, err
+	}
+	if !ok {
+		return HubLinkStatus{State: HubLinkNotConfigured, Source: "none"}, nil
+	}
+	return statusFromPersistedHubLink(cfg), nil
+}
+
+// DisconnectHubLinkOffline removes persisted hub-link.json and
+// hub-link-cred.json from dataDir for headless nodes.
+func DisconnectHubLinkOffline(dataDir string) error {
+	dataDir = strings.TrimSpace(dataDir)
+	if dataDir == "" {
+		return errors.New("data_dir is required")
+	}
+	credPath := filepath.Join(dataDir, hubLinkCredFile)
+	if cfg, ok, err := loadPersistedHubLink(dataDir); err == nil && ok && strings.TrimSpace(cfg.CredFile) != "" {
+		credPath = cfg.CredFile
+	}
+	if err := os.Remove(filepath.Join(dataDir, hubLinkConfigFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.Remove(credPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func statusFromPersistedHubLink(cfg persistedHubLink) HubLinkStatus {
+	st := HubLinkStatus{
+		Configured:    true,
+		Connected:     false,
+		State:         HubLinkDisabled,
+		HubURL:        cfg.HubURL,
+		HubID:         cfg.HubID,
+		HubName:       cfg.HubName,
+		HostID:        cfg.HostID,
+		HostName:      cfg.HostName,
+		AccountID:     cfg.AccountID,
+		AllowComputer: cfg.AllowComputer,
+		InsecureLAN:   cfg.InsecureLAN,
+		Source:        "override",
+	}
+	if st.HubID != "" {
+		st.PrincipalID = "hub:" + st.HubID
+	}
+	return st
 }
 
 func (d *Daemon) runHubLinkLoop(ctx context.Context, cfg persistedHubLink) {

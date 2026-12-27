@@ -432,19 +432,19 @@ func TestToolCallsPrincipalPersistenceFilterAndMigrationV14ToV15(t *testing.T) {
 		t.Fatalf("Close v14: %v", err)
 	}
 
-	// Open with current binary -> must migrate v14 -> v15 with backup.
+	// Open with current binary -> must migrate v14 -> latest (>= v15) with backup.
 	store, err := Open(path)
 	if err != nil {
-		t.Fatalf("Open (v14->v15): %v", err)
+		t.Fatalf("Open (v14->v%d): %v", SchemaVersion, err)
 	}
 	defer store.Close()
 
 	ver, err := store.readVersion()
-	if err != nil || ver != 15 || SchemaVersion != 15 {
-		t.Fatalf("schema version = %d (SchemaVersion=%d, err=%v), want 15", ver, SchemaVersion, err)
+	if err != nil || ver != SchemaVersion || SchemaVersion < 15 {
+		t.Fatalf("schema version = %d (SchemaVersion=%d, err=%v), want %d (>=15)", ver, SchemaVersion, err, SchemaVersion)
 	}
 	if backups := backupsOf(path); len(backups) != 1 {
-		t.Fatalf("expected 1 backup on v14->v15 migration, got %v", backups)
+		t.Fatalf("expected 1 backup on v14->v%d migration, got %v", SchemaVersion, backups)
 	}
 
 	ctx := context.Background()
@@ -454,6 +454,9 @@ func TestToolCallsPrincipalPersistenceFilterAndMigrationV14ToV15(t *testing.T) {
 	}
 	if legacy.Call.PrincipalID != "" {
 		t.Fatalf("legacy principal_id = %q, want empty", legacy.Call.PrincipalID)
+	}
+	if legacy.Call.HostID != "" {
+		t.Fatalf("legacy host_id = %q, want empty", legacy.Call.HostID)
 	}
 
 	base := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)

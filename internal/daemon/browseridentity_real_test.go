@@ -8,7 +8,12 @@ import "testing"
 // TCC grant, Keychain access, or signature-verification seam is involved.
 func TestFixtureQualifiedBrowserSignature(t *testing.T) {
 	binary := fixtureBinary(t)
-	q := (&Daemon{cfg: DefaultConfig()}).qualifiedBrowserIdentity()
+	cfg := DefaultConfig()
+	cfg.ApplyEnv()
+	if cfg.BrowserTeamID == "" {
+		cfg.BrowserTeamID = "HXAV5ALQQG"
+	}
+	q := (&Daemon{cfg: cfg}).qualifiedBrowserIdentity()
 	if err := verifyBrowserCodeSigning(binary, q); err != nil {
 		t.Fatal(err)
 	}
@@ -16,7 +21,7 @@ func TestFixtureQualifiedBrowserSignature(t *testing.T) {
 	if err := verifyBrowserCodeSigning(binary, q); err == nil {
 		t.Fatal("a different signing team satisfied the qualified requirement")
 	}
-	q = (&Daemon{cfg: DefaultConfig()}).qualifiedBrowserIdentity()
+	q = (&Daemon{cfg: cfg}).qualifiedBrowserIdentity()
 	q.Identifier = "com.codebridge.unrelated"
 	if err := verifyBrowserCodeSigning(binary, q); err == nil {
 		t.Fatal("a different bundle identifier satisfied the qualified requirement")

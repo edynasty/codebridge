@@ -70,6 +70,10 @@ jobs:
               go build -trimpath -ldflags="${LDFLAGS}" \
               -o "${dir}/codebridge-doctor${ext}" ./cmd/doctor
 
+            CGO_ENABLED=0 GOOS="${GOOS}" GOARCH="${GOARCH}" \
+              go build -trimpath -ldflags="${LDFLAGS}" \
+              -o "${dir}/codebridge-hub${ext}" ./cmd/hub
+
             cp README.md LICENSE "${dir}/"
 
             if [[ "${GOOS}" == "windows" ]]; then
@@ -80,6 +84,18 @@ jobs:
             else
               tar -C work -czf "dist/${name}.tar.gz" "${name}"
             fi
+          done
+
+          # Build headless Linux V2 daemon archives (amd64 + arm64, static CGO_ENABLED=0)
+          for arch in amd64 arm64; do
+            name="codebridged_${VERSION}_linux_${arch}"
+            dir="work/${name}"
+            mkdir -p "${dir}"
+            CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" \
+              go build -trimpath -ldflags="${LDFLAGS}" \
+              -o "${dir}/codebridged" ./cmd/codebridged
+            cp README.md LICENSE deploy/install-linux-node.sh "${dir}/"
+            tar -C work -czf "dist/${name}.tar.gz" "${name}"
           done
 
       - name: Upload V1 release assets
@@ -222,20 +238,20 @@ jobs:
               'CodeBridge (macOS Unsigned Development Build)' \
               '=============================================' \
               '' \
-              'This DMG was packaged without a paid Apple Developer ID certificate.' \
+              'IMPORTANT: This DMG was packaged without a paid Apple Developer ID certificate.' \
+              'Because macOS CodeBridge.app verifies signed Host IPC using an Apple Team ID,' \
+              'an unsigned bundle CANNOT install or authenticate to the LaunchAgent daemon.' \
               '' \
-              'Quick local install:' \
-              '1. Drag CodeBridge.app into the Applications folder.' \
-              '2. Remove the macOS quarantine attribute in Terminal before first launch:' \
-              '     xattr -dr com.apple.quarantine /Applications/CodeBridge.app' \
-              '3. Open /Applications/CodeBridge.app.' \
-              '' \
-              'Recommended for full macOS TCC & LaunchAgent support (free Apple ID):' \
+              'Option A — Recommended (full native macOS app, free Apple ID):' \
               'Build and sign locally with a free Apple Development certificate in Xcode:' \
               '  git clone https://github.com/edynasty/codebridge.git' \
               '  cd codebridge' \
-              '  make build-daemon' \
-              '  bash desktop/macos/Building/build-app.sh --daemon bin/codebridged' \
+              '  make deploy-macos' \
+              '' \
+              'Option B — Zero-signing CLI + Web Management Console (no Xcode needed):' \
+              'Download codebridged_<version>_darwin_<arch>.tar.gz from GitHub Releases and run:' \
+              '  ./codebridged run -disable-tunnel -web-addr 127.0.0.1:8091' \
+              'Then open http://127.0.0.1:8091 in your browser.' \
               '' \
               'Documentation: https://github.com/edynasty/codebridge' \
               > "${DMG_STAGE}/INSTALL-README.txt"

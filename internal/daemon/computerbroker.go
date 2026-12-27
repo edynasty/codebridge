@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/edynasty/codebridge/internal/hostipc"
+	"github.com/edynasty/codebridge/internal/runtime"
 )
 
 // Computer broker: the daemon-side Phase 1 LOCAL engine coordinator.
@@ -182,6 +183,10 @@ func (d *Daemon) computerEngineReady() *computerError {
 	return nil
 }
 
+type principalDesktopSessionStore interface {
+	ResolvePrincipalDesktopSession(ctx context.Context, class runtime.CallerClass, principalID, title string) (*runtime.Session, error)
+}
+
 // newComputerSessionID mints a cmp_ id.
 func newComputerSessionID() string {
 	var b [12]byte
@@ -189,6 +194,14 @@ func newComputerSessionID() string {
 		return fmt.Sprintf("cmp_%d", time.Now().UnixNano())
 	}
 	return "cmp_" + hex.EncodeToString(b[:])
+}
+
+func newComputerStartIdempotencyKey() string {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("cmp_start_%d", time.Now().UnixNano())
+	}
+	return "cmp_start_" + hex.EncodeToString(b[:])
 }
 
 func effectiveComputerSelectors(requested []string, grant *NativeComputerGrant) ([]string, error) {
@@ -217,17 +230,27 @@ func (d *Daemon) startComputerSession(
 	appSelectors []string,
 	idempotencyKey string,
 ) (hostipc.ComputerSessionStateResult, *computerError) {
-	if strings.TrimSpace(sessionID) == "" {
-		return hostipc.ComputerSessionStateResult{}, computerErr("invalid_state", "invalid_params", "session_id is required")
+	result, _, cerr := d.startComputerSessionWithParent(ctx, callerClass, sessionID, targetDisplayID, input, appSelectors, idempotencyKey)
+	return result, cerr
+}
+
+func (d *Daemon) startComputerSessionWithParent(
+	ctx context.Context,
+	callerClass string,
+	sessionID string,
+	targetDisplayID string,
+	input bool,
+	appSelectors []string,
+	idempotencyKey string,
+) (hostipc.ComputerSessionStateResult, string, *computerError) {
+	sessionID = strings.TrimSpace(sessionID)
+	targetDisplayID = strings.TrimSpace(targetDisplayID)
+	idempotencyKey = strings.TrimSpace(idempotencyKey)
+	if idempotencyKey == "" {
+		return hostipc.ComputerSessionStateResult{}, "", computerErr("invalid_state", "invalid_params", "idempotency_key is required")
 	}
-	if strings.TrimSpace(idempotencyKey) == "" {
-		return hostipc.ComputerSessionStateResult{}, computerErr("invalid_state", "invalid_params", "idempotency_key is required")
-	}
-	if err := d.computerStoreReady(); err != nil {
-		return hostipc.ComputerSessionStateResult{}, err
-	}
-	if cerr := d.computerEngineReady(); cerr != nil {
-		return hostipc.ComputerSessionStateResult{}, cerr
+	if cerr := d.computerPreflight(); cerr != nil {
+		return hostipc.ComputerSessionStateResult{}, "", cerr
 	}
 	store := computerBrokerStore(d.cfg.Store)
 
@@ -239,8 +262,10 @@ func (d *Daemon) startComputerSession(
 		verbs = append(verbs, "computer.input")
 	}
 
-	if _, err := d.ownedPrincipalSessionCtx(ctx, CallerClass(callerClass), sessionID, true); err != nil {
-		return hostipc.ComputerSessionStateResult{}, computerErr("permission_denied", "session_not_owned", "computer_start requires an open parent session owned by this principal")
+	if sessionID != "" {
+		if _, err := d.ownedPrincipalSessionCtx(ctx, CallerClass(callerClass), sessionID, true); err != nil {
+			return hostipc.ComputerSessionStateResult{}, "", computerErr("permission_denied", "session_not_owned", "session_id must be an open ses_... session owned by this caller; omit session_id to automatically reuse or create a standalone desktop session, or call session_list / session_open")
+		}
 	}
 	authorityVerb := verbComputerObserve
 	if input {
@@ -248,12 +273,27 @@ func (d *Daemon) startComputerSession(
 	}
 	grant, release, cerr := d.computerAuthorizationCtx(ctx, CallerClass(callerClass), authorityVerb, targetDisplayID)
 	if cerr != nil {
-		return hostipc.ComputerSessionStateResult{}, cerr
+		return hostipc.ComputerSessionStateResult{}, "", cerr
 	}
 	defer release()
 	effectiveSelectors, scopeErr := effectiveComputerSelectors(appSelectors, grant)
 	if scopeErr != nil {
-		return hostipc.ComputerSessionStateResult{}, computerErr("permission_denied", "native_computer_scope_denied", scopeErr.Error())
+		return hostipc.ComputerSessionStateResult{}, "", computerErr("permission_denied", "native_computer_scope_denied", scopeErr.Error())
+	}
+	if sessionID == "" {
+		principalID, _, err := d.resolvePrincipal(ctx, CallerClass(callerClass))
+		if err != nil {
+			return hostipc.ComputerSessionStateResult{}, "", computerErr("permission_denied", "trusted_principal_required", err.Error())
+		}
+		desktopStore, ok := d.cfg.Store.(principalDesktopSessionStore)
+		if !ok || desktopStore == nil {
+			return hostipc.ComputerSessionStateResult{}, "", computerErr("unavailable", "store_unavailable", "the durable Computer store does not support standalone desktop sessions")
+		}
+		parent, err := desktopStore.ResolvePrincipalDesktopSession(ctx, runtime.CallerClass(callerClass), principalID, "Desktop Session")
+		if err != nil {
+			return hostipc.ComputerSessionStateResult{}, "", computerErr("unavailable", "store_failure", err.Error())
+		}
+		sessionID = parent.ID
 	}
 
 	var lease *hostipc.ComputerLease
@@ -274,13 +314,13 @@ func (d *Daemon) startComputerSession(
 	}
 	created, err := store.CreateComputerSession(spec)
 	if err != nil {
-		return hostipc.ComputerSessionStateResult{}, computerErr("unavailable", "store_failure", err.Error())
+		return hostipc.ComputerSessionStateResult{}, "", computerErr("unavailable", "store_failure", err.Error())
 	}
 
 	conn := d.engineConn()
 	if conn == nil {
 		_, _ = store.CloseComputerSession(created.ID)
-		return hostipc.ComputerSessionStateResult{}, computerErr("unavailable", "engine_unavailable", "the engine connection disappeared")
+		return hostipc.ComputerSessionStateResult{}, "", computerErr("unavailable", "engine_unavailable", "the engine connection disappeared")
 	}
 	params := hostipc.ComputerOpenSessionParams{
 		ComputerSessionID: created.ID,
@@ -301,9 +341,9 @@ func (d *Daemon) startComputerSession(
 		_ = d.engineRequest(cleanupCtx, conn, hostipc.MethodComputerCloseSession, hostipc.ComputerCloseSessionParams{ComputerSessionID: created.ID}, nil)
 		cancel()
 		_, _ = store.CloseComputerSession(created.ID)
-		return hostipc.ComputerSessionStateResult{}, rerr
+		return hostipc.ComputerSessionStateResult{}, "", rerr
 	}
-	return result, nil
+	return result, sessionID, nil
 }
 
 // waitForObservedSessionState fences every image against its reporting connection

@@ -41,6 +41,10 @@ func (f *fakeIPC) Call(_ context.Context, method string, params any, out any) er
 		payload = map[string]any{"configured": false, "connected": false, "state": "not_configured"}
 	case hostipc.MethodHubEmbeddedStatus:
 		payload = map[string]any{"enabled": true, "running": true, "listen_addr": "127.0.0.1:8090", "effective_addr": "127.0.0.1:8090", "principal_id": "hub:embedded-1", "active_token_count": 1}
+	case hostipc.MethodHubCloudflareStatus:
+		payload = map[string]any{"enabled": false, "mode": "named", "state": "stopped"}
+	case hostipc.MethodHubCloudflareConfigure:
+		payload = map[string]any{"enabled": true, "mode": "named", "state": "running", "public_url": "https://cb.example.com"}
 	case hostipc.MethodHubEmbeddedConfigure:
 		b, _ := json.Marshal(params)
 		var m map[string]any
@@ -80,7 +84,7 @@ func (f *fakeIPC) Call(_ context.Context, method string, params any, out any) er
 		case "project_list":
 			payload = map[string]any{"command": cmd, "ok": true, "detail": []any{map[string]any{"project_id": "prj_1", "name": "demo"}}}
 		case "tool_calls_list":
-			payload = map[string]any{"command": cmd, "ok": true, "detail": map[string]any{"items": []any{}, "stats": map[string]any{"total_count": 3, "distinct_principals": []string{"hub:hub_test"}}}}
+			payload = map[string]any{"command": cmd, "ok": true, "detail": map[string]any{"calls": []any{}, "stats": map[string]any{"total_count": 3, "distinct_principals": []string{"hub:hub_test"}}}}
 		case "message_list":
 			payload = map[string]any{"command": cmd, "ok": true, "detail": map[string]any{"messages": []any{}, "latest_seq": 0}}
 		case "message_subscriptions":
@@ -291,22 +295,84 @@ func TestBridgeHubAndMultiPrincipalEndpoints(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("POST /api/permissions/shell/grant = %d", code)
 	}
-	code, _ = doReq(http.MethodGet, "/api/activity?principal_id=hub:hub_test", "")
+	code, _ = doReq(http.MethodGet, "/api/activity?principal_id=hub:hub_test&host_id=arm-free-1", "")
 	if code != http.StatusOK {
 		t.Fatalf("GET /api/activity = %d", code)
 	}
+	if code, _ = doReq(http.MethodPost, "/api/hub/embedded/peer/enroll", `{}`); code != http.StatusOK {
+		t.Fatalf("POST /api/hub/embedded/peer/enroll = %d", code)
+	}
+	if code, _ = doReq(http.MethodPost, "/api/hub/embedded/host/update", `{"host_id":"arm-free-1","name":"ARM","note":"node"}`); code != http.StatusOK {
+		t.Fatalf("POST /api/hub/embedded/host/update = %d", code)
+	}
+	if code, _ = doReq(http.MethodPost, "/api/hub/embedded/peer/revoke", `{"host_id":"arm-free-1"}`); code != http.StatusOK {
+		t.Fatalf("POST /api/hub/embedded/peer/revoke = %d", code)
+	}
+	if code, _ = doReq(http.MethodPost, "/api/hub/reconnect", `{}`); code != http.StatusOK {
+		t.Fatalf("POST /api/hub/reconnect = %d", code)
+	}
 
 	seen := map[string]string{}
+	gotHost := ""
 	for _, rc := range ipc.runtimeCalls {
 		cmd := rc["command"].(string)
 		args, _ := rc["args"].(map[string]any)
 		if pid, ok := args["principal_id"].(string); ok {
 			seen[cmd] = pid
 		}
+		if cmd == "tool_calls_list" {
+			if hid, ok := args["host_id"].(string); ok {
+				gotHost = hid
+			}
+		}
+	}
+	if gotHost != "arm-free-1" {
+		t.Fatalf("expected host_id=arm-free-1 forwarded to tool_calls_list, got %q", gotHost)
 	}
 	for _, wantCmd := range []string{"native_files_trust_status", "native_shell_trust_status", "native_files_trust_grant", "native_shell_trust_grant", "tool_calls_list"} {
 		if seen[wantCmd] != "hub:hub_test" {
 			t.Fatalf("expected principal_id=hub:hub_test forwarded to %s, got %q (seen=%+v)", wantCmd, seen[wantCmd], seen)
 		}
+	}
+
+	// Multi-host projects forwarding.
+	ipc.runtimeCalls = nil
+	req, _ := http.NewRequest(http.MethodGet, srv.BaseURL()+"/api/projects?host_id=arm-free-1", nil)
+	req.Header.Set("X-CodeBridge-Token", srv.Token())
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET /api/projects?host_id=arm-free-1: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/projects?host_id=arm-free-1 = %d", resp.StatusCode)
+	}
+	if code, _ = doReq(http.MethodPost, "/api/projects/register", `{"host_id":"arm-free-1","name":"arm","path":"/data/projects/arm","writable":true}`); code != http.StatusOK {
+		t.Fatalf("POST /api/projects/register = %d", code)
+	}
+	projHosts := map[string]string{}
+	for _, rc := range ipc.runtimeCalls {
+		args, _ := rc["args"].(map[string]any)
+		if hid, ok := args["host_id"].(string); ok {
+			projHosts[rc["command"].(string)] = hid
+		}
+	}
+	if projHosts["project_list"] != "arm-free-1" || projHosts["project_register"] != "arm-free-1" {
+		t.Fatalf("expected host_id=arm-free-1 forwarded to project_list & project_register, got %+v", projHosts)
+	}
+	// Directory browser forwarding.
+	ipc.runtimeCalls = nil
+	req, _ = http.NewRequest(http.MethodGet, srv.BaseURL()+"/api/fs/browse?host_id=arm-free-1&path=%2Fdata", nil)
+	req.Header.Set("X-CodeBridge-Token", srv.Token())
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET /api/fs/browse: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/fs/browse = %d", resp.StatusCode)
+	}
+	if len(ipc.runtimeCalls) != 1 || ipc.runtimeCalls[0]["command"] != "fs_browse" {
+		t.Fatalf("expected fs_browse command, got %+v", ipc.runtimeCalls)
 	}
 }

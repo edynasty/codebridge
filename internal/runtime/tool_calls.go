@@ -18,6 +18,7 @@ const (
 
 	maxToolCallClientBytes    = 256
 	maxToolCallPrincipalBytes = 300
+	maxToolCallHostBytes      = 128
 	maxToolCallNameBytes      = 128
 	maxToolCallTargetBytes    = 1024
 	maxToolCallArgsBytes      = 16384
@@ -74,6 +75,7 @@ type ToolCallRecord struct {
 	At              time.Time
 	CallerClass     string
 	PrincipalID     string
+	HostID          string
 	ClientName      string
 	ToolName        string
 	TargetSummary   string
@@ -97,6 +99,8 @@ type ToolCallsListArgs struct {
 	Status           string `json:"status,omitempty"`
 	CallerClass      string `json:"caller_class,omitempty"`
 	PrincipalID      string `json:"principal_id,omitempty"`
+	HostID           string `json:"host_id,omitempty"`
+	IncludeEmptyHost bool   `json:"-"`
 	ClientName       string `json:"client_name,omitempty"`
 	Query            string `json:"query,omitempty"`
 	BeforeID         int64  `json:"before_id,omitempty"`
@@ -118,6 +122,7 @@ type ToolCallsDeleteArgs struct {
 	BeforeID    int64    `json:"before_id,omitempty"`
 	CallerClass string   `json:"caller_class,omitempty"`
 	PrincipalID string   `json:"principal_id,omitempty"`
+	HostID      string   `json:"host_id,omitempty"`
 	ClientName  string   `json:"client_name,omitempty"`
 	DeleteAll   bool     `json:"delete_all,omitempty"`
 }
@@ -137,6 +142,7 @@ type ToolCallSummary struct {
 	At              time.Time `json:"at"`
 	CallerClass     string    `json:"caller_class"`
 	PrincipalID     string    `json:"principal_id,omitempty"`
+	HostID          string    `json:"host_id,omitempty"`
 	ClientName      string    `json:"client_name,omitempty"`
 	ToolName        string    `json:"tool_name"`
 	TargetSummary   string    `json:"target_summary,omitempty"`
@@ -194,6 +200,7 @@ type ToolCallStats struct {
 	AvgDurationMS        int64                `json:"avg_duration_ms"`
 	DistinctTools        []string             `json:"distinct_tools"`
 	DistinctPrincipals   []string             `json:"distinct_principals,omitempty"`
+	DistinctHosts        []string             `json:"distinct_hosts,omitempty"`
 	DistinctClients      []string             `json:"distinct_clients,omitempty"`
 	TotalArgsBytes       int64                `json:"total_args_bytes,omitempty"`
 	TotalResultBytes     int64                `json:"total_result_bytes,omitempty"`
@@ -309,6 +316,7 @@ func (s *Store) RecordToolCall(ctx context.Context, rec ToolCallRecord) (string,
 		durationMS = 0
 	}
 	principalID, _ := boundUTF8Bytes(strings.TrimSpace(rec.PrincipalID), maxToolCallPrincipalBytes)
+	hostID, _ := boundUTF8Bytes(strings.TrimSpace(rec.HostID), maxToolCallHostBytes)
 	clientName, _ := boundUTF8Bytes(strings.TrimSpace(rec.ClientName), maxToolCallClientBytes)
 	targetSummary, _ := boundUTF8Bytes(strings.TrimSpace(rec.TargetSummary), maxToolCallTargetBytes)
 	argsJSON, argsCut := boundUTF8Bytes(rec.ArgsJSON, maxToolCallArgsBytes)
@@ -350,12 +358,12 @@ func (s *Store) RecordToolCall(ctx context.Context, rec ToolCallRecord) (string,
 	err := s.UpdateContext(ctx, func(tx *Tx) error {
 		res, err := tx.tx.ExecContext(ctx, `
 			INSERT INTO mcp_tool_calls (
-				call_id, at_ms, caller_class, principal_id, client_name, tool_name, target_summary,
+				call_id, at_ms, caller_class, principal_id, host_id, client_name, tool_name, target_summary,
 				args_json, args_truncated, result_summary, result_truncated,
 				status, error_category, error_message, duration_ms,
 				args_bytes, result_bytes, est_args_tokens, est_result_tokens
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			callID, ms(at), caller, principalID, clientName, toolName, targetSummary,
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			callID, ms(at), caller, principalID, hostID, clientName, toolName, targetSummary,
 			argsJSON, boolInt(argsTruncated), resultSummary, boolInt(resultTruncated),
 			string(status), errorCategory, errorMessage, durationMS,
 			argsBytes, resultBytes, estArgsTokens, estResultTokens,
@@ -397,7 +405,7 @@ func (s *Store) ListToolCalls(ctx context.Context, in ToolCallsListArgs, redact 
 	if err != nil {
 		return out, err
 	}
-	if in.BeforeID < 0 || in.IfChangedAfterID < 0 || len(in.ToolName) > maxToolCallNameBytes || len(in.PrincipalID) > maxToolCallPrincipalBytes || len(in.Query) > 512 {
+	if in.BeforeID < 0 || in.IfChangedAfterID < 0 || len(in.ToolName) > maxToolCallNameBytes || len(in.PrincipalID) > maxToolCallPrincipalBytes || len(in.HostID) > maxToolCallHostBytes || len(in.Query) > 512 {
 		return out, ErrInspectorCursor
 	}
 	if in.Status != "" && !validToolCallStatus(ToolCallStatus(in.Status)) {
@@ -574,6 +582,24 @@ func (s *Store) ListToolCalls(ctx context.Context, in ToolCallsListArgs, redact 
 		}
 		principalRows.Close()
 
+		hostRows, err := tx.QueryContext(ctx, `SELECT DISTINCT host_id FROM mcp_tool_calls WHERE host_id <> '' ORDER BY host_id ASC LIMIT 100`)
+		if err != nil {
+			return out, fmt.Errorf("runtime: distinct hosts: %w", err)
+		}
+		for hostRows.Next() {
+			var hid string
+			if err := hostRows.Scan(&hid); err != nil {
+				hostRows.Close()
+				return out, err
+			}
+			out.Stats.DistinctHosts = append(out.Stats.DistinctHosts, inspectorText(hid, maxToolCallHostBytes, redact))
+		}
+		if err := hostRows.Err(); err != nil {
+			hostRows.Close()
+			return out, err
+		}
+		hostRows.Close()
+
 		clientRows, err := tx.QueryContext(ctx, `SELECT DISTINCT client_name FROM mcp_tool_calls WHERE client_name <> '' ORDER BY client_name ASC LIMIT 100`)
 		if err != nil {
 			return out, fmt.Errorf("runtime: distinct clients: %w", err)
@@ -616,6 +642,14 @@ func (s *Store) ListToolCalls(ctx context.Context, in ToolCallsListArgs, redact 
 		clauses = append(clauses, "principal_id = ?")
 		args = append(args, pid)
 	}
+	if hid := strings.TrimSpace(in.HostID); hid != "" {
+		if in.IncludeEmptyHost {
+			clauses = append(clauses, "(host_id = ? OR host_id = '')")
+		} else {
+			clauses = append(clauses, "host_id = ?")
+		}
+		args = append(args, hid)
+	}
 	if cname := strings.TrimSpace(in.ClientName); cname != "" {
 		clauses = append(clauses, "client_name = ?")
 		args = append(args, cname)
@@ -628,13 +662,14 @@ func (s *Store) ListToolCalls(ctx context.Context, in ToolCallsListArgs, redact 
 			LOWER(args_json) LIKE ? ESCAPE '\' OR
 			LOWER(error_message) LIKE ? ESCAPE '\' OR
 			LOWER(client_name) LIKE ? ESCAPE '\' OR
-			LOWER(principal_id) LIKE ? ESCAPE '\'
+			LOWER(principal_id) LIKE ? ESCAPE '\' OR
+			LOWER(host_id) LIKE ? ESCAPE '\'
 		)`)
-		args = append(args, like, like, like, like, like, like)
+		args = append(args, like, like, like, like, like, like, like)
 	}
 
-	query := `SELECT id, call_id, at_ms, caller_class, principal_id, client_name, tool_name, target_summary,
-		status, error_category, duration_ms, args_json, result_summary,
+	query := `SELECT id, call_id, at_ms, caller_class, principal_id, host_id, client_name, tool_name, target_summary,
+		status, error_category, duration_ms, SUBSTR(args_json, 1, 2048), SUBSTR(result_summary, 1, 2048),
 		args_bytes, result_bytes, est_args_tokens, est_result_tokens
 		FROM mcp_tool_calls`
 	if len(clauses) > 0 {
@@ -654,7 +689,7 @@ func (s *Store) ListToolCalls(ctx context.Context, in ToolCallsListArgs, redact 
 		var atMS int64
 		var argsJSON, resultSummary string
 		if err := rows.Scan(
-			&row.ID, &row.CallID, &atMS, &row.CallerClass, &row.PrincipalID, &row.ClientName,
+			&row.ID, &row.CallID, &atMS, &row.CallerClass, &row.PrincipalID, &row.HostID, &row.ClientName,
 			&row.ToolName, &row.TargetSummary, &row.Status, &row.ErrorCategory,
 			&row.DurationMS, &argsJSON, &resultSummary,
 			&row.ArgsBytes, &row.ResultBytes, &row.EstArgsTokens, &row.EstResultTokens,
@@ -667,6 +702,7 @@ func (s *Store) ListToolCalls(ctx context.Context, in ToolCallsListArgs, redact 
 		}
 		row.At = timeFromMS(atMS).UTC()
 		row.PrincipalID = inspectorText(row.PrincipalID, maxToolCallPrincipalBytes, redact)
+		row.HostID = inspectorText(row.HostID, maxToolCallHostBytes, redact)
 		row.ClientName = inspectorText(row.ClientName, maxToolCallClientBytes, redact)
 		row.ToolName = inspectorText(row.ToolName, maxToolCallNameBytes, redact)
 		row.TargetSummary = inspectorText(row.TargetSummary, maxToolCallTargetBytes, redact)
@@ -704,14 +740,14 @@ func (s *Store) GetToolCall(ctx context.Context, callID string, redact func(stri
 	var atMS int64
 	var argsTrunc, resultTrunc int
 	err = tx.QueryRowContext(ctx, `
-		SELECT id, call_id, at_ms, caller_class, principal_id, client_name, tool_name, target_summary,
+		SELECT id, call_id, at_ms, caller_class, principal_id, host_id, client_name, tool_name, target_summary,
 			status, error_category, duration_ms,
 			args_json, args_truncated, result_summary, result_truncated, error_message,
 			args_bytes, result_bytes, est_args_tokens, est_result_tokens
 		FROM mcp_tool_calls
 		WHERE call_id = ?`, callID,
 	).Scan(
-		&d.ID, &d.CallID, &atMS, &d.CallerClass, &d.PrincipalID, &d.ClientName,
+		&d.ID, &d.CallID, &atMS, &d.CallerClass, &d.PrincipalID, &d.HostID, &d.ClientName,
 		&d.ToolName, &d.TargetSummary, &d.Status, &d.ErrorCategory, &d.DurationMS,
 		&d.ArgsJSON, &argsTrunc, &d.ResultSummary, &resultTrunc, &d.ErrorMessage,
 		&d.ArgsBytes, &d.ResultBytes, &d.EstArgsTokens, &d.EstResultTokens,
@@ -724,6 +760,7 @@ func (s *Store) GetToolCall(ctx context.Context, callID string, redact func(stri
 	}
 	d.At = timeFromMS(atMS).UTC()
 	d.PrincipalID = inspectorText(d.PrincipalID, maxToolCallPrincipalBytes, redact)
+	d.HostID = inspectorText(d.HostID, maxToolCallHostBytes, redact)
 	d.ClientName = inspectorText(d.ClientName, maxToolCallClientBytes, redact)
 	d.ToolName = inspectorText(d.ToolName, maxToolCallNameBytes, redact)
 	d.TargetSummary = inspectorText(d.TargetSummary, maxToolCallTargetBytes, redact)
@@ -755,6 +792,7 @@ func (s *Store) DeleteToolCalls(ctx context.Context, in ToolCallsDeleteArgs) (To
 		return out, ErrInspectorCursor
 	}
 	principalID := strings.TrimSpace(in.PrincipalID)
+	hostID := strings.TrimSpace(in.HostID)
 	clientName := strings.TrimSpace(in.ClientName)
 
 	if len(in.CallIDs) > 500 {
@@ -776,7 +814,7 @@ func (s *Store) DeleteToolCalls(ctx context.Context, in ToolCallsDeleteArgs) (To
 		}
 	}
 
-	hasFilter := len(callIDs) > 0 || in.BeforeID > 0 || callerClass != "" || principalID != "" || clientName != ""
+	hasFilter := len(callIDs) > 0 || in.BeforeID > 0 || callerClass != "" || principalID != "" || hostID != "" || clientName != ""
 	if !in.DeleteAll && !hasFilter {
 		return out, ErrInspectorCursor
 	}
@@ -810,6 +848,10 @@ func (s *Store) DeleteToolCalls(ctx context.Context, in ToolCallsDeleteArgs) (To
 			if principalID != "" {
 				clauses = append(clauses, "principal_id = ?")
 				args = append(args, principalID)
+			}
+			if hostID != "" {
+				clauses = append(clauses, "host_id = ?")
+				args = append(args, hostID)
 			}
 			if clientName != "" {
 				clauses = append(clauses, "client_name = ?")

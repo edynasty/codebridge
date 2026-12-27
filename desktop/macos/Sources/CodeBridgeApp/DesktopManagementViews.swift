@@ -19,6 +19,9 @@ struct DesktopProjectsPane: View {
         .onChange(of: viewModel.searchFocusToken) { _ in
             searchFocused = true
         }
+        .sheet(isPresented: $viewModel.showAddProjectSheet) {
+            AddProjectSheet(viewModel: viewModel)
+        }
     }
 
     private var projectListColumn: some View {
@@ -26,7 +29,40 @@ struct DesktopProjectsPane: View {
             HStack(spacing: CBSpacing.md) {
                 Text(L10n.text("projects.window.title", fallback: "My Projects"))
                     .font(.system(size: 13, weight: .semibold))
-                if !viewModel.projects.isEmpty {
+                if viewModel.hasMultipleProjectHosts {
+                HStack(spacing: CBSpacing.sm) {
+                    Image(systemName: "server.rack")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    Picker(
+                        L10n.text("desktop.projects.host_filter", fallback: "Host"),
+                        selection: Binding(
+                            get: { viewModel.selectedProjectHostFilter },
+                            set: { viewModel.selectProjectHostFilter($0) }
+                        )
+                    ) {
+                        Text(L10n.text("records.filter.all_hosts", fallback: "All Hosts"))
+                            .tag("*")
+                        Divider()
+                        ForEach(viewModel.hubManagedHosts, id: \.host_id) { host in
+                            let label = host.name.isEmpty ? (host.reported_name ?? host.host_id) : host.name
+                            let suffix = host.is_local
+                                ? " · " + L10n.text("hub.host.local_badge", fallback: "This Mac")
+                                : (host.online ? "" : " · " + L10n.text("hub.host.offline_tag", fallback: "Offline"))
+                            Text(label + suffix)
+                                .tag(host.host_id)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, CBSpacing.lg)
+                .padding(.bottom, CBSpacing.sm)
+            }
+
+            if !viewModel.projects.isEmpty {
                     Text("\(viewModel.projects.count)")
                         .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
                         .foregroundStyle(.secondary)
@@ -49,6 +85,39 @@ struct DesktopProjectsPane: View {
             }
             .padding(.horizontal, CBSpacing.lg + 2)
             .padding(.vertical, 10)
+
+            if viewModel.hasMultipleProjectHosts {
+                HStack(spacing: CBSpacing.sm) {
+                    Image(systemName: "server.rack")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    Picker(
+                        L10n.text("desktop.projects.host_filter", fallback: "Host"),
+                        selection: Binding(
+                            get: { viewModel.selectedProjectHostFilter },
+                            set: { viewModel.selectProjectHostFilter($0) }
+                        )
+                    ) {
+                        Text(L10n.text("records.filter.all_hosts", fallback: "All Hosts"))
+                            .tag("*")
+                        Divider()
+                        ForEach(viewModel.hubManagedHosts, id: \.host_id) { host in
+                            let label = host.name.isEmpty ? (host.reported_name ?? host.host_id) : host.name
+                            let suffix = host.is_local
+                                ? " · " + L10n.text("hub.host.local_badge", fallback: "This Mac")
+                                : (host.online ? "" : " · " + L10n.text("hub.host.offline_tag", fallback: "Offline"))
+                            Text(label + suffix)
+                                .tag(host.host_id)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, CBSpacing.lg)
+                .padding(.bottom, CBSpacing.sm)
+            }
 
             if !viewModel.projects.isEmpty {
                 HStack(spacing: CBSpacing.sm) {
@@ -91,19 +160,37 @@ struct DesktopProjectsPane: View {
             Divider().opacity(0.6)
 
             if viewModel.projects.isEmpty {
+                let filteredHost = viewModel.selectedProjectHostFilter
+                let isRemoteFilter = filteredHost != "*" && !viewModel.isHostLocal(filteredHost)
+                let remoteInfo = viewModel.hostDisplayInfo(for: filteredHost)
                 VStack(spacing: CBSpacing.lg) {
                     Spacer()
-                    CBIconBadge(systemName: "folder.badge.plus", tint: CBColor.info, size: 42, symbolSize: 19)
-                    Text(L10n.text("projects.empty", fallback: "No projects registered. Add a folder to begin."))
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, CBSpacing.xxxl)
-                    Button(L10n.text("projects.add", fallback: "Add Project…")) {
-                        viewModel.promptAndAddProject()
+                    CBIconBadge(
+                        systemName: isRemoteFilter && !remoteInfo.online ? "wifi.slash" : "folder.badge.plus",
+                        tint: isRemoteFilter && !remoteInfo.online ? CBColor.warning : CBColor.info,
+                        size: 42,
+                        symbolSize: 19
+                    )
+                    Text(
+                        isRemoteFilter && !remoteInfo.online
+                            ? L10n.format("desktop.projects.host_offline_empty", fallback: "%@ is offline. Reconnect it to view or manage its projects.", remoteInfo.label)
+                            : L10n.text("projects.empty", fallback: "No projects registered. Add a folder to begin.")
+                    )
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, CBSpacing.xxxl)
+                    if !(isRemoteFilter && !remoteInfo.online) {
+                        Button(
+                            isRemoteFilter
+                                ? L10n.format("desktop.projects.add_on_host", fallback: "Add Project on %@…", remoteInfo.label)
+                                : L10n.text("projects.add", fallback: "Add Project…")
+                        ) {
+                            viewModel.promptAndAddProject()
+                        }
+                        .cbPrimaryButton()
+                        .controlSize(.small)
                     }
-                    .cbPrimaryButton()
-                    .controlSize(.small)
                     Spacer()
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -126,16 +213,25 @@ struct DesktopProjectsPane: View {
                         .frame(maxWidth: .infinity)
                     } else {
                         LazyVStack(alignment: .leading, spacing: CBSpacing.xs) {
-                            ForEach(avail, id: \.project_id) { project in
+                            ForEach(avail, id: \.stableKey) { project in
+                                let isLocal = viewModel.isLocalProject(project)
+                                let hostInfo = viewModel.hostDisplayInfo(for: project.host_id)
                                 ProjectSidebarRow(
                                     project: project,
                                     isAvailable: true,
-                                    isSelected: viewModel.selectedProject?.project_id == project.project_id,
-                                    onSelect: { viewModel.selectProject(project.project_id) },
+                                    isSelected: viewModel.selectedProject?.stableKey == project.stableKey,
+                                    isLocal: isLocal,
+                                    hostBadgeText: (viewModel.hasMultipleProjectHosts || !isLocal) ? hostInfo.label : nil,
+                                    onSelect: { viewModel.selectProject(project) },
                                     onRename: { viewModel.promptAndRenameProject(project) },
                                     onReveal: {
                                         if let p = project.roots.first?.path {
                                             viewModel.revealInFinder(p)
+                                        }
+                                    },
+                                    onCopyPath: {
+                                        if let p = project.roots.first?.path {
+                                            viewModel.copyPathToPasteboard(p)
                                         }
                                     },
                                     onRemove: { viewModel.confirmAndArchiveProject(project) }
@@ -174,16 +270,25 @@ struct DesktopProjectsPane: View {
                                 .padding(.horizontal, CBSpacing.sm)
                                 .padding(.vertical, CBSpacing.xs)
 
-                                ForEach(unavail, id: \.project_id) { project in
+                                ForEach(unavail, id: \.stableKey) { project in
+                                    let isLocal = viewModel.isLocalProject(project)
+                                    let hostInfo = viewModel.hostDisplayInfo(for: project.host_id)
                                     ProjectSidebarRow(
                                         project: project,
                                         isAvailable: false,
-                                        isSelected: viewModel.selectedProject?.project_id == project.project_id,
-                                        onSelect: { viewModel.selectProject(project.project_id) },
+                                        isSelected: viewModel.selectedProject?.stableKey == project.stableKey,
+                                        isLocal: isLocal,
+                                        hostBadgeText: (viewModel.hasMultipleProjectHosts || !isLocal) ? hostInfo.label : nil,
+                                        onSelect: { viewModel.selectProject(project) },
                                         onRename: { viewModel.promptAndRenameProject(project) },
                                         onReveal: {
                                             if let p = project.roots.first?.path {
                                                 viewModel.revealInFinder(p)
+                                            }
+                                        },
+                                        onCopyPath: {
+                                            if let p = project.roots.first?.path {
+                                                viewModel.copyPathToPasteboard(p)
                                             }
                                         },
                                         onRemove: { viewModel.confirmAndArchiveProject(project) }
@@ -212,6 +317,8 @@ struct DesktopProjectsPane: View {
 
                 if let project = viewModel.selectedProject {
                     let isAvailable = DesktopWorkspaceViewModel.isProjectAvailable(project)
+                    let isLocal = viewModel.isLocalProject(project)
+                    let hostInfo = viewModel.hostDisplayInfo(for: project.host_id)
                     CBAdaptiveSplitRow(minLeadingWidth: 240, spacing: CBSpacing.lg, verticalSpacing: CBSpacing.md, verticalAlignment: .center) {
                         HStack(alignment: .center, spacing: CBSpacing.lg + 2) {
                             CBIconBadge(
@@ -225,6 +332,14 @@ struct DesktopProjectsPane: View {
                                     Text(project.name)
                                         .font(.system(size: 20, weight: .semibold))
                                         .foregroundStyle(isAvailable ? .primary : .secondary)
+                                    if viewModel.hasMultipleProjectHosts || !isLocal {
+                                        CBStatusBadge(
+                                            text: isLocal ? L10n.text("hub.host.local_badge", fallback: "This Mac") : hostInfo.label,
+                                            tint: isLocal ? CBColor.info : (hostInfo.online ? CBColor.positive : CBColor.warning),
+                                            showDot: !isLocal,
+                                            compact: true
+                                        )
+                                    }
                                     if !isAvailable {
                                         CBStatusBadge(
                                             text: L10n.text("desktop.projects.path_unavailable", fallback: "Path Unavailable"),
@@ -245,12 +360,15 @@ struct DesktopProjectsPane: View {
                             }
                             .cbSecondaryButton()
                             .controlSize(.small)
+                            .fixedSize(horizontal: true, vertical: false)
 
                             Button(L10n.text("projects.archive", fallback: "Remove Registration…"), role: .destructive) {
                                 viewModel.confirmAndArchiveProject(project)
                             }
                             .cbDestructiveButton()
                             .controlSize(.small)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .disabled(viewModel.projectsLoading)
                         }
                     }
 
@@ -285,6 +403,7 @@ struct DesktopProjectsPane: View {
                             }
                             .cbSecondaryButton()
                             .controlSize(.small)
+                            .fixedSize(horizontal: true, vertical: false)
                             .disabled(viewModel.projectsLoading)
                         }
                         .padding(.horizontal, 14)
@@ -327,15 +446,30 @@ struct DesktopProjectsPane: View {
                                         )
                                     }
                                     Spacer(minLength: 8)
-                                    Button {
-                                        viewModel.revealInFinder(root.path)
-                                    } label: {
-                                        Label(L10n.text("desktop.projects.reveal", fallback: "Reveal"), systemImage: "arrow.up.forward.square")
-                                            .font(.system(size: 11.5))
+                                    if isLocal {
+                                        Button {
+                                            viewModel.revealInFinder(root.path)
+                                        } label: {
+                                            Label(L10n.text("desktop.projects.reveal", fallback: "Reveal"), systemImage: "arrow.up.forward.square")
+                                                .font(.system(size: 11.5))
+                                                .lineLimit(1)
+                                        }
+                                        .cbSecondaryButton()
+                                        .controlSize(.small)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                        .disabled(!root.available)
+                                    } else {
+                                        Button {
+                                            viewModel.copyPathToPasteboard(root.path)
+                                        } label: {
+                                            Label(L10n.text("desktop.projects.copy_path", fallback: "Copy Path"), systemImage: "doc.on.doc")
+                                                .font(.system(size: 11.5))
+                                                .lineLimit(1)
+                                        }
+                                        .cbSecondaryButton()
+                                        .controlSize(.small)
+                                        .fixedSize(horizontal: true, vertical: false)
                                     }
-                                    .cbSecondaryButton()
-                                    .controlSize(.small)
-                                    .disabled(!root.available)
                                 }
                                 .padding(.vertical, 7)
                             }
@@ -355,6 +489,7 @@ struct DesktopProjectsPane: View {
                         }
                         .cbSecondaryButton()
                         .controlSize(.small)
+                        .fixedSize(horizontal: true, vertical: false)
                     } content: {
                         if viewModel.projectSessions.isEmpty {
                             Text(L10n.text("desktop.projects.no_sessions", fallback: "No sessions recorded for this project yet."))
@@ -387,6 +522,7 @@ struct DesktopProjectsPane: View {
                                             }
                                             .cbSecondaryButton()
                                             .controlSize(.small)
+                                            .fixedSize(horizontal: true, vertical: false)
                                         }
                                     }
                                     .padding(.vertical, 8)
@@ -408,6 +544,436 @@ struct DesktopProjectsPane: View {
             .padding(.vertical, 24)
             .frame(maxWidth: 880, alignment: .leading)
         }
+        .cbScrollEdgeSoft()
+    }
+}
+
+private struct AddProjectSheet: View {
+    @ObservedObject var viewModel: DesktopWorkspaceViewModel
+    @Environment(\.dismiss) private var dismiss
+
+    private var selectedHost: EmbeddedHubPeerHost? {
+        viewModel.hubManagedHosts.first { $0.host_id == viewModel.addProjectTargetHostID }
+    }
+
+    private var isTargetLocal: Bool {
+        viewModel.isHostLocal(viewModel.addProjectTargetHostID)
+    }
+
+    private var isTargetWindows: Bool {
+        let os = (selectedHost?.os ?? "").lowercased()
+        return os.contains("windows") || os == "win32"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: CBSpacing.xl) {
+            VStack(alignment: .leading, spacing: CBSpacing.xs) {
+                Text(L10n.text("desktop.projects.add_sheet.title", fallback: "Register Project Folder"))
+                    .font(.system(size: 17, weight: .semibold))
+                Text(L10n.text("desktop.projects.add_sheet.subtitle", fallback: "Choose which Hub host owns the folder and enter or select its directory path."))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+
+            if let err = viewModel.addProjectSheetError, !err.isEmpty {
+                InlineStatusBanner(text: err, isError: true) {
+                    viewModel.addProjectSheetError = nil
+                }
+            }
+
+            VStack(alignment: .leading, spacing: CBSpacing.lg) {
+                VStack(alignment: .leading, spacing: CBSpacing.xs) {
+                    Text(L10n.text("desktop.projects.add_sheet.host_label", fallback: "Target Host"))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Picker(
+                        L10n.text("desktop.projects.add_sheet.host_label", fallback: "Target Host"),
+                        selection: $viewModel.addProjectTargetHostID
+                    ) {
+                        ForEach(viewModel.hubManagedHosts, id: \.host_id) { host in
+                            let label = host.name.isEmpty ? (host.reported_name ?? host.host_id) : host.name
+                            let suffix = host.is_local
+                                ? " · " + L10n.text("hub.host.local_badge", fallback: "This Mac")
+                                : (host.online ? "" : " · " + L10n.text("hub.host.offline_tag", fallback: "Offline"))
+                            Text(label + suffix).tag(host.host_id)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                }
+
+                VStack(alignment: .leading, spacing: CBSpacing.xs) {
+                    Text(L10n.text("desktop.projects.add_sheet.path_label", fallback: "Folder Path"))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: CBSpacing.sm) {
+                        TextField(
+                            isTargetWindows ? "C:\\Users\\you\\Projects\\my-app" : "/data/projects/my-app",
+                            text: $viewModel.addProjectPath
+                        )
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12.5, design: .monospaced))
+                        if isTargetLocal {
+                            Button(L10n.text("desktop.projects.add_sheet.choose_folder", fallback: "Choose…")) {
+                                viewModel.pickLocalFolderForAddProjectSheet()
+                            }
+                            .cbSecondaryButton()
+                            .controlSize(.small)
+                        } else {
+                            Button(L10n.text("desktop.projects.add_sheet.browse_remote", fallback: "Browse…")) {
+                                viewModel.openRemoteDirBrowser()
+                            }
+                            .cbSecondaryButton()
+                            .controlSize(.small)
+                            .disabled(selectedHost?.online == false)
+                        }
+                    }
+                    if !isTargetLocal {
+                        Text(L10n.text("desktop.projects.add_sheet.remote_hint", fallback: "Path must exist on the remote host and lie inside its authorized Native Files roots."))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: CBSpacing.xs) {
+                    Text(L10n.text("projects.add.prompt", fallback: "Project name"))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    TextField(
+                        L10n.text("desktop.projects.add_sheet.name_placeholder", fallback: "Optional (defaults to folder name)"),
+                        text: $viewModel.addProjectName
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12.5))
+                }
+
+                Toggle(
+                    L10n.text("desktop.projects.add_sheet.writable", fallback: "Allow write operations"),
+                    isOn: $viewModel.addProjectWritable
+                )
+                .font(.system(size: 12.5))
+            }
+
+            HStack {
+                Spacer()
+                Button(L10n.text("common.cancel", fallback: "Cancel")) {
+                    dismiss()
+                }
+                .cbSecondaryButton()
+                .keyboardShortcut(.cancelAction)
+                .disabled(viewModel.addProjectSubmitting)
+
+                Button {
+                    viewModel.submitAddProjectSheet()
+                } label: {
+                    HStack(spacing: CBSpacing.xs) {
+                        if viewModel.addProjectSubmitting {
+                            ProgressView().controlSize(.small)
+                        }
+                        Text(L10n.text("desktop.projects.add_sheet.submit", fallback: "Register Project"))
+                    }
+                }
+                .cbPrimaryButton()
+                .keyboardShortcut(.defaultAction)
+                .disabled(viewModel.addProjectSubmitting)
+            }
+        }
+        .padding(24)
+        .frame(width: 470)
+        .sheet(isPresented: $viewModel.showRemoteDirBrowser) {
+            RemoteDirectoryBrowserSheet(viewModel: viewModel)
+        }
+    }
+}
+
+private struct RemoteDirectoryBrowserSheet: View {
+    @ObservedObject var viewModel: DesktopWorkspaceViewModel
+    @Environment(\.dismiss) private var dismiss
+
+    private var selectedHost: EmbeddedHubPeerHost? {
+        viewModel.hubManagedHosts.first { $0.host_id == viewModel.addProjectTargetHostID }
+    }
+
+    private var hostDisplayName: String {
+        guard let host = selectedHost else { return viewModel.addProjectTargetHostID }
+        return host.name.isEmpty ? (host.reported_name ?? host.host_id) : host.name
+    }
+
+    private var filteredEntries: [DirectoryBrowseEntry] {
+        let q = viewModel.remoteDirBrowserSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return viewModel.remoteDirBrowserEntries }
+        return viewModel.remoteDirBrowserEntries.filter { $0.name.lowercased().contains(q) }
+    }
+
+    private var breadcrumbs: [(label: String, path: String)] {
+        let raw = viewModel.remoteDirBrowserPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return [] }
+        if raw.contains("\\") {
+            let parts = raw.split(separator: "\\", omittingEmptySubsequences: true).map(String.init)
+            guard !parts.isEmpty else { return [] }
+            var crumbs: [(String, String)] = []
+            var acc = parts[0]
+            if acc.hasSuffix(":") {
+                crumbs.append((acc + "\\", acc + "\\"))
+            } else {
+                crumbs.append((acc, acc))
+            }
+            for part in parts.dropFirst() {
+                acc = acc.hasSuffix("\\") ? (acc + part) : (acc + "\\" + part)
+                crumbs.append((part, acc))
+            }
+            return crumbs
+        }
+        var crumbs: [(String, String)] = [("/", "/")]
+        let parts = raw.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        var acc = ""
+        for part in parts {
+            acc += "/" + part
+            crumbs.append((part, acc))
+        }
+        return crumbs
+    }
+
+    private var activeSelectionPath: String {
+        let selected = (viewModel.remoteDirBrowserSelectedPath ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !selected.isEmpty { return selected }
+        return viewModel.remoteDirBrowserPath.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: CBSpacing.md) {
+            HStack(alignment: .center, spacing: CBSpacing.sm) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.text("desktop.projects.dir_browser.title", fallback: "Browse Remote Folders"))
+                        .font(.system(size: 16, weight: .semibold))
+                    Text(L10n.text("desktop.projects.dir_browser.subtitle", fallback: "Double-click a folder to open it, or select one and confirm."))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(selectedHost?.online == true ? Color.green : Color.orange)
+                        .frame(width: 7, height: 7)
+                    Text(hostDisplayName)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .lineLimit(1)
+                    if let os = selectedHost?.os, !os.isEmpty {
+                        Text(os)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(Color.secondary.opacity(0.12), in: Capsule())
+            }
+
+            if !viewModel.remoteDirBrowserRoots.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(viewModel.remoteDirBrowserRoots) { root in
+                            let isCurrent = viewModel.remoteDirBrowserPath == root.path
+                            Button {
+                                viewModel.loadRemoteDirectories(path: root.path)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: root.kind == "home" ? "house" : (root.kind == "grant" ? "lock.open" : "internaldrive"))
+                                        .font(.system(size: 10.5))
+                                    Text(root.label)
+                                        .font(.system(size: 11.5, weight: .medium))
+                                }
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(
+                                    isCurrent ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.10),
+                                    in: Capsule()
+                                )
+                                .foregroundStyle(isCurrent ? Color.accentColor : Color.primary)
+                            }
+                            .buttonStyle(.plain)
+                            .help(root.path)
+                        }
+                    }
+                }
+            }
+
+            HStack(spacing: CBSpacing.xs) {
+                Button {
+                    if let parent = viewModel.remoteDirBrowserParent {
+                        viewModel.loadRemoteDirectories(path: parent)
+                    }
+                } label: {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .cbSecondaryButton()
+                .controlSize(.small)
+                .disabled(viewModel.remoteDirBrowserParent == nil || viewModel.remoteDirBrowserLoading)
+                .help(L10n.text("desktop.projects.dir_browser.parent", fallback: "Parent Folder"))
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 2) {
+                        ForEach(Array(breadcrumbs.enumerated()), id: \.offset) { idx, crumb in
+                            if idx > 0 {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            Button(crumb.label) {
+                                viewModel.loadRemoteDirectories(path: crumb.path)
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11.5, weight: idx == breadcrumbs.count - 1 ? .semibold : .regular, design: .monospaced))
+                            .foregroundStyle(idx == breadcrumbs.count - 1 ? Color.primary : Color.secondary)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 2)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+                Button {
+                    viewModel.loadRemoteDirectories(path: viewModel.remoteDirBrowserPath.isEmpty ? nil : viewModel.remoteDirBrowserPath)
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11.5))
+                }
+                .cbSecondaryButton()
+                .controlSize(.small)
+                .disabled(viewModel.remoteDirBrowserLoading)
+                .help(L10n.text("desktop.projects.dir_browser.refresh", fallback: "Refresh"))
+            }
+
+            HStack(spacing: CBSpacing.sm) {
+                TextField(
+                    L10n.text("desktop.projects.dir_browser.filter", fallback: "Filter folders…"),
+                    text: $viewModel.remoteDirBrowserSearch
+                )
+                .textFieldStyle(.roundedBorder)
+                .controlSize(.small)
+
+                Toggle(
+                    L10n.text("desktop.projects.dir_browser.show_hidden", fallback: "Show hidden"),
+                    isOn: $viewModel.remoteDirBrowserShowHidden
+                )
+                .font(.system(size: 11.5))
+                .toggleStyle(.checkbox)
+                .onChange(of: viewModel.remoteDirBrowserShowHidden) { _ in
+                    viewModel.loadRemoteDirectories(path: viewModel.remoteDirBrowserPath.isEmpty ? nil : viewModel.remoteDirBrowserPath)
+                }
+            }
+
+            if let err = viewModel.remoteDirBrowserError, !err.isEmpty {
+                HStack(spacing: CBSpacing.sm) {
+                    InlineStatusBanner(text: err, isError: true) {
+                        viewModel.remoteDirBrowserError = nil
+                    }
+                    Button(L10n.text("desktop.projects.dir_browser.retry", fallback: "Retry")) {
+                        viewModel.loadRemoteDirectories(path: viewModel.remoteDirBrowserPath.isEmpty ? nil : viewModel.remoteDirBrowserPath)
+                    }
+                    .cbSecondaryButton()
+                    .controlSize(.small)
+                }
+            }
+
+            Group {
+                if viewModel.remoteDirBrowserLoading && viewModel.remoteDirBrowserEntries.isEmpty {
+                    VStack(spacing: 8) {
+                        ProgressView().controlSize(.regular)
+                        Text(L10n.text("desktop.projects.dir_browser.loading", fallback: "Loading folders…"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if filteredEntries.isEmpty {
+                    VStack(spacing: 6) {
+                        Image(systemName: "folder")
+                            .font(.system(size: 24))
+                            .foregroundStyle(.tertiary)
+                        Text(L10n.text("desktop.projects.dir_browser.empty", fallback: "No subfolders in this directory."))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 2) {
+                            ForEach(filteredEntries) { entry in
+                                let isSelected = viewModel.remoteDirBrowserSelectedPath == entry.path
+                                HStack(spacing: 8) {
+                                    Image(systemName: isSelected ? "folder.fill" : "folder")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                                    Text(entry.name)
+                                        .font(.system(size: 12.5))
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(.tertiary)
+                                        .opacity(isSelected ? 0.9 : 0.35)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(
+                                    isSelected ? Color.accentColor.opacity(0.16) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                )
+                                .contentShape(Rectangle())
+                                .onTapGesture(count: 2) {
+                                    viewModel.loadRemoteDirectories(path: entry.path)
+                                }
+                                .onTapGesture(count: 1) {
+                                    viewModel.remoteDirBrowserSelectedPath = entry.path
+                                }
+                            }
+                        }
+                        .padding(6)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.secondary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(Color.secondary.opacity(0.18), lineWidth: 1)
+            )
+
+            if viewModel.remoteDirBrowserTruncated {
+                Text(L10n.text("desktop.projects.dir_browser.truncated", fallback: "Showing first 300 folders. Use a deeper root or filter to narrow results."))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: CBSpacing.sm) {
+                Text(activeSelectionPath.isEmpty ? "—" : activeSelectionPath)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                Button(L10n.text("common.cancel", fallback: "Cancel")) {
+                    dismiss()
+                }
+                .cbSecondaryButton()
+                .keyboardShortcut(.cancelAction)
+
+                Button(L10n.text("desktop.projects.dir_browser.use_folder", fallback: "Use This Folder")) {
+                    viewModel.selectRemoteDirectory(activeSelectionPath)
+                }
+                .cbPrimaryButton()
+                .keyboardShortcut(.defaultAction)
+                .disabled(activeSelectionPath.isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 560, height: 480)
     }
 }
 
@@ -417,9 +983,12 @@ private struct ProjectSidebarRow: View {
     let project: ProjectRecord
     let isAvailable: Bool
     let isSelected: Bool
+    let isLocal: Bool
+    let hostBadgeText: String?
     let onSelect: () -> Void
     let onRename: () -> Void
     let onReveal: () -> Void
+    let onCopyPath: () -> Void
     let onRemove: () -> Void
     @State private var isHovered = false
 
@@ -437,10 +1006,23 @@ private struct ProjectSidebarRow: View {
                     .opacity(isAvailable ? 1.0 : 0.72)
 
                     VStack(alignment: .leading, spacing: CBSpacing.xxs) {
-                        Text(project.name)
-                            .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
-                            .foregroundStyle(isAvailable ? .primary : .secondary)
-                            .lineLimit(1)
+                        HStack(spacing: CBSpacing.xs) {
+                            Text(project.name)
+                                .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                                .foregroundStyle(isAvailable ? .primary : .secondary)
+                                .lineLimit(1)
+                            if let hostBadgeText, !hostBadgeText.isEmpty {
+                                Text(hostBadgeText)
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(isLocal ? Color.secondary : CBColor.info)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(
+                                        Capsule().fill(isLocal ? Color.primary.opacity(0.06) : CBColor.info.opacity(0.14))
+                                    )
+                                    .lineLimit(1)
+                            }
+                        }
 
                         if isAvailable {
                             if let root = project.roots.first?.path {
@@ -509,9 +1091,15 @@ private struct ProjectSidebarRow: View {
             Button(action: onRename) {
                 Label(L10n.text("projects.rename", fallback: "Rename…"), systemImage: "pencil")
             }
-            if isAvailable {
-                Button(action: onReveal) {
-                    Label(L10n.text("desktop.projects.reveal", fallback: "Reveal"), systemImage: "arrow.up.forward.square")
+            if isLocal {
+                if isAvailable {
+                    Button(action: onReveal) {
+                        Label(L10n.text("desktop.projects.reveal", fallback: "Reveal"), systemImage: "arrow.up.forward.square")
+                    }
+                }
+            } else {
+                Button(action: onCopyPath) {
+                    Label(L10n.text("desktop.projects.copy_path", fallback: "Copy Path"), systemImage: "doc.on.doc")
                 }
             }
             Button {
@@ -715,27 +1303,25 @@ struct DesktopPermissionsPane: View {
                     .foregroundStyle(.tertiary)
             }
 
-            CBGlassContainer(spacing: CBSpacing.lg) {
-                CBAdaptiveColumns(minColumnWidth: 200, spacing: CBSpacing.lg, maxColumns: 3) {
-                    tccTile(
-                        icon: "rectangle.dashed.badge.record",
-                        title: L10n.text("desktop.tcc.screen", fallback: "Screen Recording"),
-                        granted: viewModel.privacy.screenRecording,
-                        anchor: "Privacy_ScreenCapture"
-                    )
-                    tccTile(
-                        icon: "figure.stand",
-                        title: L10n.text("desktop.tcc.accessibility", fallback: "Accessibility"),
-                        granted: viewModel.privacy.accessibility,
-                        anchor: "Privacy_Accessibility"
-                    )
-                    tccTile(
-                        icon: "keyboard",
-                        title: L10n.text("desktop.tcc.input", fallback: "Input Monitoring"),
-                        granted: viewModel.privacy.inputMonitoring,
-                        anchor: "Privacy_ListenEvent"
-                    )
-                }
+            CBAdaptiveColumns(minColumnWidth: 200, spacing: CBSpacing.lg, maxColumns: 3) {
+                tccTile(
+                    icon: "rectangle.dashed.badge.record",
+                    title: L10n.text("desktop.tcc.screen", fallback: "Screen Recording"),
+                    granted: viewModel.privacy.screenRecording,
+                    anchor: "Privacy_ScreenCapture"
+                )
+                tccTile(
+                    icon: "figure.stand",
+                    title: L10n.text("desktop.tcc.accessibility", fallback: "Accessibility"),
+                    granted: viewModel.privacy.accessibility,
+                    anchor: "Privacy_Accessibility"
+                )
+                tccTile(
+                    icon: "keyboard",
+                    title: L10n.text("desktop.tcc.input", fallback: "Input Monitoring"),
+                    granted: viewModel.privacy.inputMonitoring,
+                    anchor: "Privacy_ListenEvent"
+                )
             }
         }
     }
@@ -1560,6 +2146,27 @@ struct DesktopConnectionsPane: View {
                     .cbPrimaryButton()
                     .disabled(viewModel.embeddedHubApplying)
                 }
+            }
+        }
+
+        if let emb = viewModel.embeddedHubStatus, emb.running, emb.accept_peers {
+            CBCard(
+                title: L10n.text("desktop.hub.manage.title", fallback: "Hub Management"),
+                subtitle: L10n.format(
+                    "desktop.hub.manage.connections_link_subtitle",
+                    fallback: "%d online host(s). Manage host names, remarks, pairing codes, and host logs in Hub Management.",
+                    viewModel.hubOnlineHostCount
+                ),
+                icon: "point.3.connected.trianglepath.dotted",
+                iconTint: CBColor.purple
+            ) {
+                Button(L10n.text("desktop.hub.manage.open_hub", fallback: "Open Hub Management")) {
+                    viewModel.selectSection(.hub)
+                }
+                .cbSecondaryButton()
+                .controlSize(.small)
+            } content: {
+                EmptyView()
             }
         }
 

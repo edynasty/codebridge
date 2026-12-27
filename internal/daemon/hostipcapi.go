@@ -167,6 +167,9 @@ func (d *Daemon) registerHostServices(s *hostipc.Server) {
 	s.Handle(hostipc.MethodHubDisconnect, d.handleHubDisconnect)
 	s.Handle(hostipc.MethodHubEmbeddedStatus, d.handleHubEmbeddedStatus)
 	s.Handle(hostipc.MethodHubEmbeddedConfigure, d.handleHubEmbeddedConfigure)
+	s.Handle(hostipc.MethodHubEmbeddedPeerEnroll, d.handleHubEmbeddedPeerEnroll)
+	s.Handle(hostipc.MethodHubEmbeddedPeerRevoke, d.handleHubEmbeddedPeerRevoke)
+	s.Handle(hostipc.MethodHubEmbeddedHostUpdate, d.handleHubEmbeddedHostUpdate)
 	s.Handle(hostipc.MethodHubTokenRotate, d.handleHubTokenRotate)
 	s.Handle(hostipc.MethodHubCloudflareStatus, d.handleHubCloudflareStatus)
 	s.Handle(hostipc.MethodHubCloudflareConfigure, d.handleHubCloudflareConfigure)
@@ -219,7 +222,7 @@ func (d *Daemon) callerOf(c *hostipc.Conn) hostCaller {
 	}
 }
 
-func (d *Daemon) handleHostHealth(_ context.Context, c *hostipc.Conn, _ json.RawMessage) (any, *hostipc.Error) {
+func (d *Daemon) hostHealthSnapshot(caller hostCaller) hostHealthResult {
 	mode := ""
 	if fi, err := os.Stat(d.cfg.MCPSocket); err == nil {
 		mode = fi.Mode().Perm().String()
@@ -241,7 +244,10 @@ func (d *Daemon) handleHostHealth(_ context.Context, c *hostipc.Conn, _ json.Raw
 	}
 	tcpListeners := 0
 	if d.EmbeddedHubStatus().Running {
-		tcpListeners = 1
+		tcpListeners++
+	}
+	if d.WebUIAddr() != "" {
+		tcpListeners++
 	}
 	return hostHealthResult{
 		Status:        status,
@@ -249,7 +255,7 @@ func (d *Daemon) handleHostHealth(_ context.Context, c *hostipc.Conn, _ json.Raw
 		Protocol:      hostipc.Protocol{Major: hostipc.ProtocolMajor, Minor: d.cfg.ProtocolMinor},
 		UptimeMS:      time.Since(d.started).Milliseconds(),
 		PID:           os.Getpid(),
-		Caller:        d.callerOf(c),
+		Caller:        caller,
 		Store:         store,
 		Computer:      computer,
 		Tunnel:        d.tunnelHealth(),
@@ -266,7 +272,11 @@ func (d *Daemon) handleHostHealth(_ context.Context, c *hostipc.Conn, _ json.Raw
 		},
 		ProbeEnabled: d.ProbeEnabled(),
 		ComputerTCC:  d.ComputerTCCBoundaryCheck(),
-	}, nil
+	}
+}
+
+func (d *Daemon) handleHostHealth(_ context.Context, c *hostipc.Conn, _ json.RawMessage) (any, *hostipc.Error) {
+	return d.hostHealthSnapshot(d.callerOf(c)), nil
 }
 
 func (d *Daemon) handleNativeHostSmoke(ctx context.Context, _ *hostipc.Conn, params json.RawMessage) (any, *hostipc.Error) {

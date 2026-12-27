@@ -31,6 +31,8 @@ type HostCapabilities struct {
 type HostInfo struct {
 	HostID        string           `json:"host_id"`
 	Name          string           `json:"name"`
+	ReportedName  string           `json:"reported_name,omitempty"`
+	Note          string           `json:"note,omitempty"`
 	OS            string           `json:"os"`
 	Arch          string           `json:"arch"`
 	DaemonVersion string           `json:"daemon_version,omitempty"`

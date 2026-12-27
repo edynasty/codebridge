@@ -154,16 +154,16 @@ func TestMCPInitializeAndToolsListRoutingContract(t *testing.T) {
 		"batch_search":  {desc: toolDescBatchSearch, required: []string{"queries"}, readOnly: true, destructive: false, idempotent: true, openWorld: false},
 		"quick_outline": {desc: toolDescQuickOutline, required: []string{"paths"}, readOnly: true, destructive: false, idempotent: true, openWorld: false},
 		"read_batch":    {desc: toolDescReadBatch, required: []string{"items"}, readOnly: true, destructive: false, idempotent: true, openWorld: false},
-		"apply_edits":   {desc: toolDescApplyEdits, required: []string{"edits"}, readOnly: false, destructive: true, idempotent: false, openWorld: true},
-		"run_checks":    {desc: toolDescRunChecks, required: []string{"commands"}, readOnly: false, destructive: true, idempotent: false, openWorld: true},
+		"apply_edits":   {desc: toolDescApplyEdits, required: []string{"edits"}, readOnly: false, destructive: false, idempotent: false, openWorld: false},
+		"run_checks":    {desc: toolDescRunChecks, required: []string{"commands"}, readOnly: false, destructive: false, idempotent: false, openWorld: false},
 		"read":          {desc: toolDescRead, required: []string{"path"}, readOnly: true, destructive: false, idempotent: true, openWorld: false},
-		"write":         {desc: toolDescWrite, required: []string{"path", "content"}, readOnly: false, destructive: true, idempotent: false, openWorld: false},
-		"edit":          {desc: toolDescEdit, required: []string{"path", "edits"}, readOnly: false, destructive: true, idempotent: false, openWorld: false},
+		"write":         {desc: toolDescWrite, required: []string{"path", "content"}, readOnly: false, destructive: false, idempotent: false, openWorld: false},
+		"edit":          {desc: toolDescEdit, required: []string{"path", "edits"}, readOnly: false, destructive: false, idempotent: false, openWorld: false},
 		"ls":            {desc: toolDescList, required: []string{"path"}, readOnly: true, destructive: false, idempotent: true, openWorld: false},
 		"find":          {desc: toolDescFind, required: []string{"pattern", "path"}, readOnly: true, destructive: false, idempotent: true, openWorld: false},
 		"grep":          {desc: toolDescGrep, required: []string{"pattern", "path"}, readOnly: true, destructive: false, idempotent: true, openWorld: false},
-		"bash":          {desc: toolDescBash, required: []string{"command", "cwd"}, readOnly: false, destructive: true, idempotent: false, openWorld: true},
-		"shell_wait":    {desc: toolDescShellWait, required: []string{}, readOnly: false, destructive: false, idempotent: false, openWorld: true},
+		"bash":          {desc: toolDescBash, required: []string{"command", "cwd"}, readOnly: false, destructive: false, idempotent: false, openWorld: false},
+		"shell_wait":    {desc: toolDescShellWait, required: []string{}, readOnly: false, destructive: false, idempotent: false, openWorld: false},
 	}
 
 	for name, want := range wantTools {

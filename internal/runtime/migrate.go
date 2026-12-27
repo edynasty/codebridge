@@ -20,6 +20,7 @@ import (
 	storev13 "github.com/edynasty/codebridge/schema/store/v13"
 	storev14 "github.com/edynasty/codebridge/schema/store/v14"
 	storev15 "github.com/edynasty/codebridge/schema/store/v15"
+	storev16 "github.com/edynasty/codebridge/schema/store/v16"
 	storev2 "github.com/edynasty/codebridge/schema/store/v2"
 	storev3 "github.com/edynasty/codebridge/schema/store/v3"
 	storev4 "github.com/edynasty/codebridge/schema/store/v4"
@@ -59,6 +60,7 @@ var migrations = []migration{
 	{version: 13, apply: schemaV13},
 	{version: 14, apply: schemaV14},
 	{version: 15, apply: schemaV15},
+	{version: 16, apply: schemaV16},
 }
 
 func schemaV1(tx *sql.Tx) error {
@@ -295,6 +297,13 @@ func schemaV14(tx *sql.Tx) error {
 // HTTP hub, Split remote hub, or local stdio).
 func schemaV15(tx *sql.Tx) error {
 	_, err := tx.Exec(storev15.SQL)
+	return err
+}
+
+// schemaV16 adds host_id to mcp_tool_calls so multi-host Embedded Hub logs can
+// attribute and filter calls by target host.
+func schemaV16(tx *sql.Tx) error {
+	_, err := tx.Exec(storev16.SQL)
 	return err
 }
 

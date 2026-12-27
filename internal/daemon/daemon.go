@@ -16,6 +16,7 @@ import (
 	"github.com/edynasty/codebridge/internal/agentport"
 	"github.com/edynasty/codebridge/internal/hostipc"
 	"github.com/edynasty/codebridge/internal/mcphub"
+	"github.com/edynasty/codebridge/internal/webui"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -50,6 +51,8 @@ type Daemon struct {
 	embeddedHub    *embeddedHubRuntime
 	cfTunnel       *cloudflareTunnelRuntime
 	hubLink        *hubLinkRuntime
+	webUIMu        sync.RWMutex
+	webUI          *webui.Server
 	// embeddedHubProviderHook lets Slice 3 wrap LocalProvider with a multi-host
 	// peer router + /hub/v1/connect WSS listener when AcceptPeers is true.
 	embeddedHubProviderHook func(cfg EmbeddedHubConfig, localHubID string, local *mcphub.LocalProvider) (mcphub.ToolProvider, func(*http.ServeMux), error)
@@ -386,9 +389,16 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.shutdown(context.Background())
 		return err
 	}
+	if err := d.startWebUI(); err != nil {
+		d.shutdown(context.Background())
+		return err
+	}
 	tcpListeners := 0
 	if st := d.EmbeddedHubStatus(); st.Running {
-		tcpListeners = 1
+		tcpListeners++
+	}
+	if d.WebUIAddr() != "" {
+		tcpListeners++
 	}
 
 	// The Run context is also what a replacement supervisor starts with; it is
@@ -445,6 +455,7 @@ func (d *Daemon) shutdown(parent context.Context) {
 		}
 		d.stopHubLink()
 		d.stopCloudflareTunnel()
+		d.stopWebUI(ctx)
 		d.stopEmbeddedHub(ctx)
 		d.stopMCPIngress(ctx)
 		if d.cfg.Agents != nil {

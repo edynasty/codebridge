@@ -1,0 +1,1397 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="codebridge-token" content="__CODEBRIDGE_TOKEN__" />
+  <meta name="codebridge-version" content="__CODEBRIDGE_VERSION__" />
+  <meta name="codebridge-platform" content="__CODEBRIDGE_PLATFORM__" />
+  <meta name="codebridge-auth-mode" content="__CODEBRIDGE_AUTH_MODE__" />
+  <meta name="color-scheme" content="light dark" />
+  <script nonce="__CODEBRIDGE_NONCE__">
+    (function () {
+      try {
+        var mode = localStorage.getItem("cb_theme") || "system";
+        var meta = document.querySelector('meta[name="color-scheme"]');
+        var isLight = mode === "light" || (mode === "system" && window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches);
+        if (meta) meta.setAttribute("content", mode === "system" ? "light dark" : mode);
+        document.documentElement.dataset.theme = isLight ? "light" : "dark";
+      } catch (e) {}
+    })();
+  </script>
+  <title>CodeBridge</title>
+  <link rel="icon" type="image/png" href="/assets/app-icon.png" />
+  <link rel="stylesheet" href="/assets/app.css" />
+</head>
+<body>
+  <!-- SIGN-IN SCREEN (session auth mode only) -->
+  <main class="auth-screen hidden" id="auth-screen">
+    <section class="auth-card glass-surface" aria-labelledby="auth-title">
+      <div class="auth-brand">
+        <img class="brand-icon lg" src="/assets/app-icon.png" alt="CodeBridge" />
+        <div>
+          <h1 id="auth-title">CodeBridge</h1>
+          <p class="subtitle" id="auth-subtitle" data-i18n="auth.subtitle">Sign in to manage this node.</p>
+        </div>
+      </div>
+      <form id="login-form" class="form-stack" autocomplete="on">
+        <input type="text" name="username" value="admin" autocomplete="username" tabindex="-1" class="sr-only" readonly />
+        <label class="field-label" for="login-password" data-i18n="auth.password_label">Admin Password</label>
+        <div class="pw-input-wrap">
+          <input
+            type="password"
+            class="input flex-1"
+            id="login-password"
+            name="password"
+            autocomplete="current-password"
+            required
+            enterkeyhint="done"
+            placeholder="Enter admin password"
+          />
+          <button type="button" class="btn secondary sm" id="btn-toggle-login-pw" aria-pressed="false" data-i18n="auth.show_pw">Show</button>
+        </div>
+        <div class="inline-feedback hidden" id="login-error" role="alert"></div>
+        <button type="submit" class="btn primary auth-submit" id="btn-login-submit" data-i18n="auth.sign_in">Sign In</button>
+      </form>
+      <p class="auth-help muted" id="auth-help" data-i18n="auth.help">First run writes a random password to web-admin-initial.txt (mode 0600) in your CodeBridge data directory. You can change it with codebridged web set-password or inside Settings.</p>
+    </section>
+  </main>
+
+  <div class="sidebar-backdrop hidden" id="sidebar-backdrop" aria-hidden="true"></div>
+
+  <div class="app-shell" id="app-shell">
+    <aside class="sidebar" id="sidebar" aria-label="Primary navigation">
+      <div class="brand">
+        <img class="brand-icon" src="/assets/app-icon.png" alt="CodeBridge" />
+        <div class="brand-meta">
+          <div class="brand-name">CodeBridge</div>
+          <div class="brand-version" id="brand-version">__CODEBRIDGE_VERSION__</div>
+        </div>
+        <button type="button" class="icon-btn sidebar-toggle" id="btn-toggle-sidebar" title="Toggle Sidebar" aria-label="Toggle Sidebar" aria-expanded="true" aria-controls="sidebar">
+          <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><line x1="6" y1="2.5" x2="6" y2="13.5"/></svg>
+        </button>
+      </div>
+
+      <button type="button" class="palette-trigger" id="btn-open-palette" title="Quick Jump (Ctrl+K)" aria-label="Quick Jump and Commands">
+        <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.25"/><line x1="10.2" y1="10.2" x2="13.5" y2="13.5"/></svg>
+        <span class="palette-trigger-label" data-i18n="palette.trigger">Quick Jump…</span>
+        <kbd class="kbd-hint" id="palette-kbd">⌘K</kbd>
+      </button>
+
+      <nav class="nav-scroll" aria-label="Sections">
+        <div class="nav-group">
+          <div class="nav-label" data-i18n="nav.workspace">Workspace</div>
+          <button type="button" class="nav-item active" data-tab="overview" data-accent="blue" title="Overview">
+            <span class="nav-icon-badge" aria-hidden="true">
+              <svg class="ui-icon" viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1.2"/><rect x="9" y="2" width="5" height="5" rx="1.2"/><rect x="2" y="9" width="5" height="5" rx="1.2"/><rect x="9" y="9" width="5" height="5" rx="1.2"/></svg>
+            </span>
+            <span class="nav-text" data-i18n="nav.overview">Overview</span>
+          </button>
+          <button type="button" class="nav-item" data-tab="activity" data-accent="teal" title="Activity">
+            <span class="nav-icon-badge" aria-hidden="true">
+              <svg class="ui-icon" viewBox="0 0 16 16"><polyline points="1.5,8.5 4.2,8.5 6.2,3.5 9.4,12.5 11.4,8.5 14.5,8.5"/></svg>
+            </span>
+            <span class="nav-text" data-i18n="nav.activity">Activity</span>
+          </button>
+          <button type="button" class="nav-item" data-tab="messages" data-accent="purple" title="Messages">
+            <span class="nav-icon-badge" aria-hidden="true">
+              <svg class="ui-icon" viewBox="0 0 16 16"><path d="M2.5 4.25h11a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-6.5a1 1 0 0 1 1-1z"/><polyline points="2.2,4.8 8,9 13.8,4.8"/></svg>
+            </span>
+            <span class="nav-text" data-i18n="nav.messages">Messages</span>
+            <span class="nav-badge hidden" id="nav-msg-badge">0</span>
+          </button>
+          <button type="button" class="nav-item" data-tab="projects" data-accent="indigo" title="Projects">
+            <span class="nav-icon-badge" aria-hidden="true">
+              <svg class="ui-icon" viewBox="0 0 16 16"><path d="M1.75 4.5a1 1 0 0 1 1-1h3.2l1.4 1.6h5.9a1 1 0 0 1 1 1v5.9a1 1 0 0 1-1 1H2.75a1 1 0 0 1-1-1z"/></svg>
+            </span>
+            <span class="nav-text" data-i18n="nav.projects">Projects</span>
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-label" data-i18n="nav.system">System</div>
+          <button type="button" class="nav-item" data-tab="hub" data-accent="cyan" title="Hub Management">
+            <span class="nav-icon-badge" aria-hidden="true">
+              <svg class="ui-icon" viewBox="0 0 16 16"><rect x="2" y="2.2" width="12" height="4.2" rx="1"/><rect x="2" y="9.6" width="12" height="4.2" rx="1"/><circle cx="4.8" cy="4.3" r="0.6" fill="currentColor" stroke="none"/><circle cx="4.8" cy="11.7" r="0.6" fill="currentColor" stroke="none"/><line x1="8" y1="6.4" x2="8" y2="9.6"/></svg>
+            </span>
+            <span class="nav-text" data-i18n="nav.hub">Hub Management</span>
+            <span class="nav-badge hidden" id="nav-hub-badge">0</span>
+          </button>
+          <button type="button" class="nav-item" data-tab="permissions" data-accent="emerald" title="Permissions">
+            <span class="nav-icon-badge" aria-hidden="true">
+              <svg class="ui-icon" viewBox="0 0 16 16"><path d="M8 1.8l5 2v4.1c0 3.2-2.1 5.4-5 6.3-2.9-.9-5-3.1-5-6.3V3.8z"/><polyline points="5.7,8 7.3,9.6 10.4,6.4"/></svg>
+            </span>
+            <span class="nav-text" data-i18n="nav.permissions">Permissions</span>
+          </button>
+          <button type="button" class="nav-item" data-tab="connections" data-accent="amber" title="Connections &amp; Tunnel">
+            <span class="nav-icon-badge" aria-hidden="true">
+              <svg class="ui-icon" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M2.6 8h10.8M8 2.5c1.8 1.7 2.5 3.5 2.5 5.5S9.8 11.8 8 13.5M8 2.5C6.2 4.2 5.5 6 5.5 8S6.2 11.8 8 13.5"/></svg>
+            </span>
+            <span class="nav-text" data-i18n="nav.connections">Connections &amp; Tunnel</span>
+            <span class="nav-badge ok hidden" id="nav-conn-badge">0</span>
+          </button>
+        </div>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="daemon-pill" id="sidebar-daemon-pill">
+          <span class="status-dot" id="sidebar-dot" aria-hidden="true"></span>
+          <div class="daemon-pill-text">
+            <div class="daemon-pill-title" id="sidebar-daemon-title">Connecting…</div>
+            <div class="daemon-pill-sub" id="sidebar-tunnel-sub">—</div>
+          </div>
+          <button type="button" class="icon-btn hidden" id="btn-sign-out" title="Sign Out" aria-label="Sign Out">
+            <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 2.5H3.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h2.7"/><polyline points="10.2,5.2 13,8 10.2,10.8"/><line x1="6.2" y1="8" x2="12.8" y2="8"/></svg>
+          </button>
+          <button type="button" class="icon-btn" id="btn-open-settings" title="Settings" aria-label="Settings">
+            <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.9v1.5M8 12.6v1.5M1.9 8h1.5M12.6 8h1.5M3.7 3.7l1.1 1.1M11.2 11.2l1.1 1.1M12.3 3.7l-1.1 1.1M4.8 11.2l-1.1 1.1"/></svg>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main-stage">
+      <!-- OVERVIEW -->
+      <section class="view active" id="view-overview">
+        <header class="view-header">
+          <div class="view-header-left">
+            <button type="button" class="icon-btn mobile-nav-btn" data-open-mobile-nav aria-label="Open navigation">
+              <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><line x1="2.5" y1="4.2" x2="13.5" y2="4.2"/><line x1="2.5" y1="8" x2="13.5" y2="8"/><line x1="2.5" y1="11.8" x2="13.5" y2="11.8"/></svg>
+            </button>
+            <div>
+              <h1 data-i18n="overview.title">Overview</h1>
+              <p class="subtitle" id="overview-subtitle" data-i18n="overview.subtitle">Local host authority, hub link, and real-time MCP activity.</p>
+            </div>
+          </div>
+          <div class="header-actions">
+            <span class="live-channel-pill" id="ov-channels-pill"><span class="status-dot" aria-hidden="true"></span><span>—</span></span>
+            <button type="button" class="btn secondary" id="btn-ov-refresh" data-i18n="common.refresh">Refresh</button>
+            <button type="button" class="btn primary" id="btn-ov-restart" data-i18n="daemon.restart">Restart Daemon</button>
+          </div>
+        </header>
+        <div class="view-scroll">
+          <div class="metric-strip glass-surface" id="overview-kpis"></div>
+          <div class="channel-strip" id="ov-channels-strip" aria-label="Connection channels"></div>
+          <div class="two-col">
+            <div class="card glass-surface">
+              <div class="card-head">
+                <div class="card-title-group">
+                  <span class="card-icon-badge" data-tint="blue" aria-hidden="true">
+                    <svg class="ui-icon" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><polyline points="5.5,8.5 7.2,10.2 10.6,6.2"/></svg>
+                  </span>
+                  <div>
+                    <h2 data-i18n="overview.host_status">Host Status</h2>
+                    <p class="card-sub" data-i18n="overview.host_status_sub">Runtime identity and socket bindings</p>
+                  </div>
+                </div>
+                <span class="pill" id="ov-status-pill">—</span>
+              </div>
+              <div class="kv-list" id="ov-host-kv"></div>
+            </div>
+            <div class="card glass-surface">
+              <div class="card-head">
+                <div class="card-title-group">
+                  <span class="card-icon-badge" data-tint="amber" aria-hidden="true">
+                    <svg class="ui-icon" viewBox="0 0 16 16"><polygon points="8,1.8 9.8,6 14.2,6.4 10.8,9.3 11.9,13.8 8,11.4 4.1,13.8 5.2,9.3 1.8,6.4 6.2,6"/></svg>
+                  </span>
+                  <div>
+                    <h2 data-i18n="overview.quick_actions">Quick Actions</h2>
+                    <p class="card-sub" data-i18n="overview.quick_actions_sub">Jump directly to common tasks</p>
+                  </div>
+                </div>
+              </div>
+              <div class="action-grid">
+                <button type="button" class="action-tile" data-jump="hub">
+                  <strong data-i18n="nav.hub">Hub Management</strong>
+                  <span data-i18n="overview.qa_hub">Manage hosts, nicknames, notes &amp; pairing</span>
+                </button>
+                <button type="button" class="action-tile" data-jump="permissions">
+                  <strong data-i18n="nav.permissions">Permissions</strong>
+                  <span data-i18n="overview.qa_permissions">Manage Native Files &amp; Shell grants</span>
+                </button>
+                <button type="button" class="action-tile" data-jump="projects">
+                  <strong data-i18n="nav.projects">Projects</strong>
+                  <span data-i18n="overview.qa_projects">Register local and paired host folders</span>
+                </button>
+                <button type="button" class="action-tile" data-jump="connections">
+                  <strong data-i18n="nav.connections">Connections &amp; Tunnel</strong>
+                  <span data-i18n="overview.qa_connections">HTTP MCP, Cloudflare, Connected Apps &amp; exports</span>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="card glass-surface">
+            <div class="card-head">
+              <div class="card-title-group">
+                <span class="card-icon-badge" data-tint="teal" aria-hidden="true">
+                  <svg class="ui-icon" viewBox="0 0 16 16"><polyline points="1.5,8.5 4.2,8.5 6.2,3.5 9.4,12.5 11.4,8.5 14.5,8.5"/></svg>
+                </span>
+                <div>
+                  <h2 data-i18n="overview.recent_calls">Recent MCP Tool Calls</h2>
+                  <p class="card-sub" data-i18n="overview.recent_calls_sub">Latest invocations recorded in this node ledger</p>
+                </div>
+              </div>
+              <button type="button" class="link-btn" data-jump="activity" data-i18n="overview.view_all">View all →</button>
+            </div>
+            <div id="ov-recent-list" class="compact-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ACTIVITY -->
+      <section class="view" id="view-activity">
+        <div class="activity-split" id="activity-split">
+          <aside class="activity-sidebar" id="activity-sidebar" aria-label="Activity filters">
+            <div class="activity-sidebar-head">
+              <div class="activity-sidebar-title">
+                <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><line x1="2.5" y1="4.2" x2="13.5" y2="4.2"/><line x1="2.5" y1="8" x2="10.5" y2="8"/><line x1="2.5" y1="11.8" x2="12.5" y2="11.8"/></svg>
+                <strong data-i18n="activity.title">Activity</strong>
+              </div>
+              <button type="button" class="icon-btn" id="btn-activity-side-refresh" title="Refresh" aria-label="Refresh activity">
+                <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.4-3.5"/><polyline points="13,2.5 13,5.5 10,5.5"/></svg>
+              </button>
+            </div>
+            <div class="activity-sidebar-body" id="activity-sidebar-body"></div>
+          </aside>
+
+          <div class="activity-main-pane" id="activity-main-pane">
+            <header class="activity-stream-head">
+              <div class="activity-stream-top">
+                <div class="view-header-left">
+                  <button type="button" class="icon-btn mobile-nav-btn" data-open-mobile-nav aria-label="Open navigation">
+                    <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><line x1="2.5" y1="4.2" x2="13.5" y2="4.2"/><line x1="2.5" y1="8" x2="13.5" y2="8"/><line x1="2.5" y1="11.8" x2="13.5" y2="11.8"/></svg>
+                  </button>
+                  <button type="button" class="icon-btn act-sidebar-toggle" id="btn-toggle-activity-sidebar" title="Toggle filters" aria-label="Toggle activity sidebar" aria-expanded="false" aria-controls="activity-sidebar">
+                    <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><line x1="6" y1="2.5" x2="6" y2="13.5"/></svg>
+                  </button>
+                  <div class="activity-title-wrap">
+                    <h1 id="activity-stream-title" data-i18n="activity.stream_all">All Session Stream</h1>
+                    <p class="subtitle activity-summary-line" id="activity-stats-bar">—</p>
+                  </div>
+                </div>
+                <div class="header-actions wrap">
+                  <label class="switch-inline" for="activity-live">
+                    <span data-i18n="activity.live">Live</span>
+                    <span class="cb-switch sm">
+                      <input type="checkbox" role="switch" id="activity-live" checked />
+                      <span class="cb-switch-track"></span>
+                    </span>
+                  </label>
+                  <button type="button" class="btn danger sm" id="btn-activity-clear" data-i18n="activity.clear_all">Clear Logs</button>
+                  <button type="button" class="btn secondary sm" id="btn-activity-refresh" data-i18n="common.refresh">Refresh</button>
+                </div>
+              </div>
+              <div class="activity-controls-row">
+                <input type="search" class="input sm search-input" id="activity-search" placeholder="Filter tool, path, client…" aria-label="Filter tool calls" />
+                <select class="input sm select-sm" id="activity-status-filter" aria-label="Filter by status">
+                  <option value="" data-i18n="activity.all_status">All Status</option>
+                  <option value="ok">OK</option>
+                  <option value="error">Error</option>
+                  <option value="denied">Denied</option>
+                </select>
+                <select class="input sm select-sm" id="activity-principal-filter" aria-label="Filter by endpoint">
+                  <option value="" data-i18n="activity.all_principals">All Endpoints</option>
+                </select>
+                <button type="button" class="btn secondary sm btn-telemetry" id="btn-activity-telemetry" aria-expanded="false" aria-controls="activity-telemetry-panel">
+                  <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><polyline points="2,12 5.5,7.2 8.8,9.8 14,3.8"/><line x1="2" y1="13.5" x2="14" y2="13.5"/></svg>
+                  <span data-i18n="activity.token_stats">Token Stats</span>
+                </button>
+                <button type="button" class="icon-btn" id="btn-activity-order" title="Chronological (newest at bottom)" aria-label="Toggle chronological order" aria-pressed="true">
+                  <svg class="ui-icon" id="activity-order-icon" viewBox="0 0 16 16" aria-hidden="true"><line x1="8" y1="2.5" x2="8" y2="11"/><polyline points="4.8,8.2 8,11.4 11.2,8.2"/><line x1="3.5" y1="13.5" x2="12.5" y2="13.5"/></svg>
+                </button>
+              </div>
+              <div class="filter-chip-bar hidden" id="activity-active-filters"></div>
+            </header>
+
+            <div class="activity-layout">
+              <div class="activity-stream-scroll" id="activity-stream-scroll">
+                <section class="telemetry-panel hidden" id="activity-telemetry-panel" aria-label="MCP Payload Token Telemetry"></section>
+                <div class="activity-list" id="activity-list"></div>
+                <div class="activity-more-bar hidden" id="activity-more-bar">
+                  <button type="button" class="btn secondary sm" id="btn-activity-more" data-i18n="activity.load_more">Load More</button>
+                </div>
+              </div>
+              <aside class="detail-drawer hidden" id="activity-drawer" aria-label="Tool call details">
+                <div class="drawer-head">
+                  <strong id="drawer-title">Tool Call</strong>
+                  <div class="header-actions">
+                    <button type="button" class="btn danger sm hidden" id="btn-drawer-delete" data-i18n="common.delete">Delete</button>
+                    <button type="button" class="icon-btn" id="btn-close-drawer" aria-label="Close detail drawer">✕</button>
+                  </div>
+                </div>
+                <div class="drawer-body" id="drawer-body"></div>
+              </aside>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- MESSAGES -->
+      <section class="view" id="view-messages">
+        <div class="messages-layout">
+          <div class="channel-pane">
+            <div class="pane-head">
+              <button type="button" class="icon-btn mobile-nav-btn" data-open-mobile-nav aria-label="Open navigation">
+                <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><line x1="2.5" y1="4.2" x2="13.5" y2="4.2"/><line x1="2.5" y1="8" x2="13.5" y2="8"/><line x1="2.5" y1="11.8" x2="13.5" y2="11.8"/></svg>
+              </button>
+              <strong data-i18n="messages.channels">Channels</strong>
+              <button type="button" class="icon-btn" id="btn-new-channel" title="New channel" aria-label="Create new channel">＋</button>
+            </div>
+            <div class="channel-list" id="channel-list"></div>
+          </div>
+
+          <div class="message-main">
+            <header class="msg-header">
+              <div class="msg-title-row">
+                <h2 id="msg-channel-heading"># all</h2>
+                <button type="button" class="pill clickable" id="btn-subs-popover">0 subscriptions</button>
+              </div>
+              <div class="header-actions wrap">
+                <div class="segmented" id="msg-dir-filter">
+                  <button type="button" class="seg active" data-dir="" data-i18n="common.all">All</button>
+                  <button type="button" class="seg" data-dir="outbound" data-i18n="messages.sent">Sent</button>
+                  <button type="button" class="seg" data-dir="inbound" data-i18n="messages.received">Received</button>
+                </div>
+                <button type="button" class="btn secondary sm" id="btn-clear-channel" data-i18n="messages.clear">Clear</button>
+                <button type="button" class="btn secondary sm" id="btn-msg-refresh" data-i18n="common.refresh">Refresh</button>
+              </div>
+            </header>
+
+            <div class="subs-panel hidden" id="subs-panel"></div>
+
+            <div class="msg-stream" id="msg-stream"></div>
+
+            <div class="composer">
+              <div class="composer-meta">
+                <input class="input sm" id="msg-send-channel" value="default" placeholder="channel" aria-label="Channel" />
+                <input class="input sm" id="msg-send-target" placeholder="target (optional)" aria-label="Target" />
+                <input class="input sm" id="msg-send-task" placeholder="task_id (optional)" aria-label="Task ID" />
+              </div>
+              <div class="composer-row">
+                <textarea class="input composer-input" id="msg-input" rows="3" placeholder="Send a message or task to ChatGPT / Dot / Subagent (Ctrl+Enter)…" aria-label="Message body"></textarea>
+                <button type="button" class="btn primary send-btn" id="btn-msg-send" data-i18n="messages.send">Send</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PROJECTS -->
+      <section class="view" id="view-projects">
+        <header class="view-header">
+          <div class="view-header-left">
+            <button type="button" class="icon-btn mobile-nav-btn" data-open-mobile-nav aria-label="Open navigation">
+              <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><line x1="2.5" y1="4.2" x2="13.5" y2="4.2"/><line x1="2.5" y1="8" x2="13.5" y2="8"/><line x1="2.5" y1="11.8" x2="13.5" y2="11.8"/></svg>
+            </button>
+            <div>
+              <h1 data-i18n="projects.title">Projects</h1>
+              <p class="subtitle" data-i18n="projects.subtitle">Registered project folders and owned sessions across local and paired Hub hosts.</p>
+            </div>
+          </div>
+          <div class="header-actions wrap">
+            <select class="input sm select-sm hidden" id="proj-host-filter" aria-label="Filter projects by host"></select>
+            <button type="button" class="btn secondary" id="btn-proj-refresh" data-i18n="common.refresh">Refresh</button>
+          </div>
+        </header>
+        <div class="view-scroll">
+          <div class="card glass-surface">
+            <div class="card-head">
+              <div class="card-title-group">
+                <span class="card-icon-badge" data-tint="indigo" aria-hidden="true">
+                  <svg class="ui-icon" viewBox="0 0 16 16"><path d="M1.75 4.5a1 1 0 0 1 1-1h3.2l1.4 1.6h5.9a1 1 0 0 1 1 1v5.9a1 1 0 0 1-1 1H2.75a1 1 0 0 1-1-1z"/><line x1="8" y1="7" x2="8" y2="10.4"/><line x1="6.3" y1="8.7" x2="9.7" y2="8.7"/></svg>
+                </span>
+                <div>
+                  <h2 data-i18n="projects.add_title">Register Project Folder</h2>
+                  <p class="card-sub" data-i18n="projects.add_hint">Browse authorized folders or enter an absolute path directly.</p>
+                </div>
+              </div>
+            </div>
+            <div class="form-stack">
+              <div class="form-row">
+                <select class="input sm select-sm hidden" id="proj-target-host" aria-label="Target host"></select>
+                <div class="path-picker-group flex-1">
+                  <input class="input flex-1 mono-input" id="proj-path" placeholder="Absolute path (e.g. /data/projects/my-app)" aria-label="Project path" />
+                  <button type="button" class="btn secondary" id="btn-proj-browse">
+                    <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.75 4.5a1 1 0 0 1 1-1h3.2l1.4 1.6h5.9a1 1 0 0 1 1 1v5.9a1 1 0 0 1-1 1H2.75a1 1 0 0 1-1-1z"/></svg>
+                    <span data-i18n="projects.browse">Browse…</span>
+                  </button>
+                </div>
+              </div>
+              <div class="form-row">
+                <input class="input flex-1" id="proj-name" placeholder="Project name (defaults to folder name)" aria-label="Project name" />
+                <label class="switch-inline" for="proj-writable">
+                  <span data-i18n="projects.writable">Writable</span>
+                  <span class="cb-switch sm">
+                    <input type="checkbox" role="switch" id="proj-writable" checked />
+                    <span class="cb-switch-track"></span>
+                  </span>
+                </label>
+                <button type="button" class="btn primary" id="btn-proj-add" data-i18n="projects.add">Register</button>
+              </div>
+              <div class="inline-feedback hidden" id="proj-form-feedback" role="alert"></div>
+            </div>
+          </div>
+          <div id="projects-list" class="stack"></div>
+        </div>
+      </section>
+
+      <!-- HUB MANAGEMENT -->
+      <section class="view" id="view-hub">
+        <header class="view-header">
+          <div class="view-header-left">
+            <button type="button" class="icon-btn mobile-nav-btn" data-open-mobile-nav aria-label="Open navigation">
+              <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><line x1="2.5" y1="4.2" x2="13.5" y2="4.2"/><line x1="2.5" y1="8" x2="13.5" y2="8"/><line x1="2.5" y1="11.8" x2="13.5" y2="11.8"/></svg>
+            </button>
+            <div>
+              <h1 data-i18n="hub.title">Hub Management</h1>
+              <p class="subtitle" data-i18n="hub.subtitle">Manage local and paired hosts, custom host names, remarks, pairing codes, and logs.</p>
+            </div>
+          </div>
+          <div class="header-actions wrap">
+            <span class="pill" id="hub-mgmt-pill">—</span>
+            <button type="button" class="btn primary" id="btn-hub-enroll" data-i18n="hub.generate_code">Generate Pairing Code</button>
+            <button type="button" class="btn secondary" id="btn-hub-refresh" data-i18n="common.refresh">Refresh</button>
+          </div>
+        </header>
+        <div class="view-scroll">
+          <div class="card glass-surface enroll-banner hidden" id="hub-enroll-banner" role="region" aria-label="One-time pairing code">
+            <div class="card-head">
+              <h2 data-i18n="hub.enroll_banner_title">One-Time Pairing Code (shown once)</h2>
+              <button type="button" class="icon-btn" id="btn-close-enroll-banner" aria-label="Close pairing banner">✕</button>
+            </div>
+            <p class="muted" id="hub-enroll-expiry"></p>
+            <div class="form-stack">
+              <label class="field-label" for="hub-enroll-code-out" data-i18n="hub.enroll_code_label">Enrollment Code</label>
+              <div class="form-row">
+                <input class="input flex-1 mono-input" id="hub-enroll-code-out" readonly />
+                <button type="button" class="btn secondary sm" id="btn-copy-enroll-code" data-i18n="common.copy">Copy</button>
+              </div>
+              <label class="field-label" for="hub-enroll-cmd-out" data-i18n="hub.enroll_cmd_label">Linux Pair Command</label>
+              <div class="form-row">
+                <input class="input flex-1 mono-input" id="hub-enroll-cmd-out" readonly />
+                <button type="button" class="btn secondary sm" id="btn-copy-enroll-cmd" data-i18n="common.copy">Copy</button>
+              </div>
+              <div class="inline-feedback hidden" id="hub-enroll-warn" role="status"></div>
+            </div>
+          </div>
+
+          <div class="card glass-surface muted-card hidden" id="hub-setup-notice">
+            <div class="card-head">
+              <h2 data-i18n="hub.setup_notice_title">Embedded Hub Not Accepting Peers</h2>
+              <button type="button" class="btn secondary sm" id="btn-hub-open-embedded" data-i18n="hub.configure_embedded">Configure Embedded HTTP</button>
+            </div>
+            <p class="muted" id="hub-setup-notice-body" data-i18n="hub.setup_notice_body">Enable the Embedded HTTP MCP Server and turn on "Accept Peer PCs" in Connections to pair additional nodes with this host.</p>
+          </div>
+
+          <div class="card glass-surface">
+            <div class="card-head">
+              <div class="card-title-group">
+                <span class="card-icon-badge" data-tint="cyan" aria-hidden="true">
+                  <svg class="ui-icon" viewBox="0 0 16 16"><rect x="2" y="2.2" width="12" height="4.2" rx="1"/><rect x="2" y="9.6" width="12" height="4.2" rx="1"/><line x1="8" y1="6.4" x2="8" y2="9.6"/></svg>
+                </span>
+                <div>
+                  <h2 data-i18n="hub.managed_hosts">Managed Hosts</h2>
+                  <p class="card-sub" data-i18n="hub.managed_hosts_sub">Rename hosts, add notes, inspect capabilities, or revoke peer pairing</p>
+                </div>
+              </div>
+              <span class="pill" id="hub-id-chip" hidden></span>
+            </div>
+            <div id="hub-hosts-list" class="stack"></div>
+          </div>
+
+          <div class="card glass-surface" id="hub-outbound-card">
+            <div class="card-head">
+              <div class="card-title-group">
+                <span class="card-icon-badge" data-tint="blue" aria-hidden="true">
+                  <svg class="ui-icon" viewBox="0 0 16 16"><circle cx="4" cy="4.2" r="1.8"/><circle cx="12" cy="11.8" r="1.8"/><path d="M5.8 4.2h3.4a2.8 2.8 0 0 1 0 5.6H6.8a2.8 2.8 0 0 0 0 2h3.4"/></svg>
+                </span>
+                <div>
+                  <h2 data-i18n="hub.outbound_title">Outbound Hub Link</h2>
+                  <p class="card-sub" data-i18n="hub.outbound_sub">Status when this node links outward to another Hub</p>
+                </div>
+              </div>
+              <div class="header-actions wrap">
+                <span class="pill" id="hub-outbound-pill">—</span>
+                <button type="button" class="btn secondary sm" id="btn-hub-reconnect" data-i18n="common.reconnect">Reconnect</button>
+                <button type="button" class="btn secondary sm" id="btn-hub-open-link" data-i18n="common.configure">Configure</button>
+              </div>
+            </div>
+            <div class="kv-list" id="hub-outbound-kv"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PERMISSIONS -->
+      <section class="view" id="view-permissions">
+        <header class="view-header">
+          <div class="view-header-left">
+            <button type="button" class="icon-btn mobile-nav-btn" data-open-mobile-nav aria-label="Open navigation">
+              <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><line x1="2.5" y1="4.2" x2="13.5" y2="4.2"/><line x1="2.5" y1="8" x2="13.5" y2="8"/><line x1="2.5" y1="11.8" x2="13.5" y2="11.8"/></svg>
+            </button>
+            <div>
+              <h1 data-i18n="permissions.title">Permissions &amp; Security</h1>
+              <p class="subtitle" data-i18n="permissions.subtitle">Explicit owner-approved Native Files and Shell Execution grants.</p>
+            </div>
+          </div>
+          <div class="header-actions wrap">
+            <select class="input sm select-sm perm-select" id="perm-principal" aria-label="Permission endpoint">
+              <option value="remote_ai|remote:all">All Remote Channels (remote:all)</option>
+              <option value="local_mcp|">Local MCP (Claude / Cursor / IDE)</option>
+            </select>
+            <button type="button" class="btn secondary" id="btn-perm-refresh" data-i18n="common.refresh">Refresh</button>
+          </div>
+        </header>
+        <div class="view-scroll">
+          <div class="info-banner hidden" id="perm-covered-banner" role="status">
+            <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8l5 2v4.1c0 3.2-2.1 5.4-5 6.3-2.9-.9-5-3.1-5-6.3V3.8z"/><polyline points="5.7,8 7.3,9.6 10.4,6.4"/></svg>
+            <span id="perm-covered-text"></span>
+          </div>
+
+          <div class="card glass-surface" id="perm-files-card">
+            <div class="card-head">
+              <div class="card-title-group">
+                <span class="card-icon-badge" data-tint="emerald" aria-hidden="true">
+                  <svg class="ui-icon" viewBox="0 0 16 16"><path d="M1.75 4.5a1 1 0 0 1 1-1h3.2l1.4 1.6h5.9a1 1 0 0 1 1 1v5.9a1 1 0 0 1-1 1H2.75a1 1 0 0 1-1-1z"/></svg>
+                </span>
+                <div>
+                  <h2 data-i18n="permissions.files_title">Native Files Access</h2>
+                  <p class="card-sub" data-i18n="permissions.files_sub">Allowed directories and read/write actions</p>
+                </div>
+              </div>
+              <span class="pill" id="perm-files-pill">—</span>
+            </div>
+            <div id="perm-files-body" class="stack" style="gap:8px;"></div>
+            <div class="divider"></div>
+            <div class="form-stack">
+              <div class="field-label-row">
+                <label class="field-label" for="perm-files-roots" data-i18n="permissions.roots_label">Authorized Folder Paths (one per line, or "/" for full host)</label>
+                <button type="button" class="btn secondary sm" id="btn-perm-browse-root">
+                  <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.75 4.5a1 1 0 0 1 1-1h3.2l1.4 1.6h5.9a1 1 0 0 1 1 1v5.9a1 1 0 0 1-1 1H2.75a1 1 0 0 1-1-1z"/></svg>
+                  <span data-i18n="projects.browse">Browse…</span>
+                </button>
+              </div>
+              <textarea class="input mono-input" id="perm-files-roots" rows="2" placeholder="/data/projects&#10;/" aria-describedby="perm-feedback"></textarea>
+              <div class="inline-feedback hidden" id="perm-feedback" role="alert"></div>
+              <div class="form-row wrap">
+                <label class="check-pill"><input type="checkbox" class="perm-act" value="read" checked /><span>read</span></label>
+                <label class="check-pill"><input type="checkbox" class="perm-act" value="list" checked /><span>list</span></label>
+                <label class="check-pill"><input type="checkbox" class="perm-act" value="edit" checked /><span>edit</span></label>
+                <label class="check-pill"><input type="checkbox" class="perm-act" value="write" checked /><span>write</span></label>
+                <span class="spacer"></span>
+                <button type="button" class="btn primary" id="btn-perm-files-grant" data-i18n="permissions.grant_files">Grant Native Files</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card glass-surface" id="perm-shell-card">
+            <div class="card-head">
+              <div class="card-title-group">
+                <span class="card-icon-badge" data-tint="amber" aria-hidden="true">
+                  <svg class="ui-icon" viewBox="0 0 16 16"><polyline points="3.5,5 6.8,8 3.5,11"/><line x1="8" y1="11" x2="12.5" y2="11"/></svg>
+                </span>
+                <div>
+                  <h2 data-i18n="permissions.shell_title">Shell Execution (bash / run_checks)</h2>
+                  <p class="card-sub" id="perm-shell-desc" data-i18n="permissions.shell_desc">Executes non-interactive commands inside isolated process groups with automatic cleanup.</p>
+                </div>
+              </div>
+              <span class="pill" id="perm-shell-pill">—</span>
+            </div>
+            <div id="perm-shell-body" class="stack" style="gap:8px;"></div>
+          </div>
+
+          <details class="card glass-surface muted-card disclosure-card">
+            <summary class="disclosure-summary" id="perm-platform-note-title" data-i18n="permissions.platform_note_title">Platform Capability Scope</summary>
+            <div class="disclosure-body">
+              <p class="muted" id="perm-platform-note" data-i18n="permissions.platform_note">Native Files, fast batch tools, Shell Execution, and bidirectional Host Messages run natively. Dedicated macOS TCC Computer Control and Keychain Browser Delegation remain macOS-only and fail closed.</p>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <!-- CONNECTIONS & TUNNEL -->
+      <section class="view" id="view-connections">
+        <header class="view-header">
+          <div class="view-header-left">
+            <button type="button" class="icon-btn mobile-nav-btn" data-open-mobile-nav aria-label="Open navigation">
+              <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><line x1="2.5" y1="4.2" x2="13.5" y2="4.2"/><line x1="2.5" y1="8" x2="13.5" y2="8"/><line x1="2.5" y1="11.8" x2="13.5" y2="11.8"/></svg>
+            </button>
+            <div>
+              <h1 data-i18n="connections.title">Connections &amp; Tunnel</h1>
+              <p class="subtitle" id="connections-subtitle" data-i18n="connections.subtitle">Configure Muse, Gemini, ChatGPT, Claude, Cursor, Cloudflare Tunnel, or paired devices.</p>
+            </div>
+          </div>
+          <div class="header-actions wrap">
+            <span class="live-channel-pill" id="conn-online-pill"><span class="status-dot" aria-hidden="true"></span><span>—</span></span>
+            <button type="button" class="btn secondary sm" id="btn-daemon-start" data-i18n="daemon.start">Start</button>
+            <button type="button" class="btn secondary sm" id="btn-daemon-stop" data-i18n="daemon.stop">Stop</button>
+            <button type="button" class="btn primary sm" id="btn-daemon-restart" data-i18n="daemon.restart">Restart</button>
+          </div>
+        </header>
+
+        <div class="view-scroll">
+          <div class="seg-track-wrap">
+            <div class="segmented-tabs" id="conn-tabs" role="tablist" aria-label="Connection channels">
+              <button type="button" role="tab" class="seg-tab active" data-conn-tab="http" aria-selected="true" aria-controls="conn-panel-http" id="conn-tab-http">
+                <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.8"/><line x1="2" y1="6.5" x2="14" y2="6.5"/><line x1="5" y1="9.5" x2="9" y2="9.5"/></svg>
+                <span data-i18n="connections.tab.http">Embedded HTTP</span>
+                <span class="tab-dot" id="conn-dot-http" aria-hidden="true"></span>
+              </button>
+              <button type="button" role="tab" class="seg-tab" data-conn-tab="apps" aria-selected="false" aria-controls="conn-panel-apps" id="conn-tab-apps">
+                <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 2.5v3M10.5 2.5v3M4 5.5h8v2a4 4 0 0 1-8 0zM8 11.5v2.5"/></svg>
+                <span data-i18n="connections.tab.apps">Connected Apps</span>
+                <span class="tab-dot" id="conn-dot-apps" aria-hidden="true"></span>
+                <span class="tab-count hidden" id="conn-count-apps">0</span>
+              </button>
+              <button type="button" role="tab" class="seg-tab" data-conn-tab="cloudflare" aria-selected="false" aria-controls="conn-panel-cloudflare" id="conn-tab-cloudflare">
+                <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 12h7.9a2.4 2.4 0 0 0 .3-4.8A3.8 3.8 0 0 0 5.3 6 2.8 2.8 0 0 0 4.2 12z"/></svg>
+                <span data-i18n="connections.tab.cloudflare">Cloudflare</span>
+                <span class="tab-dot" id="conn-dot-cf" aria-hidden="true"></span>
+              </button>
+              <button type="button" role="tab" class="seg-tab" data-conn-tab="hub" aria-selected="false" aria-controls="conn-panel-hub" id="conn-tab-hub">
+                <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="4" cy="4.2" r="1.8"/><circle cx="12" cy="11.8" r="1.8"/><path d="M5.8 4.2h3.4a2.8 2.8 0 0 1 0 5.6H6.8a2.8 2.8 0 0 0 0 2h3.4"/></svg>
+                <span data-i18n="connections.tab.hub">Hub / Tunnel</span>
+                <span class="tab-dot" id="conn-dot-hub" aria-hidden="true"></span>
+              </button>
+              <button type="button" role="tab" class="seg-tab" data-conn-tab="export" aria-selected="false" aria-controls="conn-panel-export" id="conn-tab-export">
+                <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7.5M5.2 7.2L8 10l2.8-2.8M3 11.5v1.3a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-1.3"/></svg>
+                <span data-i18n="connections.tab.export">Export &amp; Local</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- TAB 1: EMBEDDED HTTP MCP -->
+          <div class="conn-panel active" id="conn-panel-http" data-conn-panel="http" role="tabpanel" aria-labelledby="conn-tab-http">
+            <div class="card glass-surface hero-card">
+              <div class="card-head">
+                <div class="card-title-group">
+                  <span class="card-icon-badge" data-tint="blue" aria-hidden="true">
+                    <svg class="ui-icon" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.8"/><line x1="2" y1="6.5" x2="14" y2="6.5"/><line x1="5" y1="9.5" x2="9" y2="9.5"/></svg>
+                  </span>
+                  <div>
+                    <h2 data-i18n="connections.embedded_title">Embedded HTTP MCP Server</h2>
+                    <p class="card-sub" data-i18n="connections.embedded_desc">Authenticated Streamable HTTP (/mcp) &amp; Legacy SSE (/sse) for Muse, Gemini, Claude, Cursor, and Antigravity. Disabled by default; never unauthenticated.</p>
+                  </div>
+                </div>
+                <div class="header-actions">
+                  <span class="pill" id="conn-embedded-pill">—</span>
+                  <button type="button" class="icon-btn round" id="btn-conn-refresh-top" title="Refresh" aria-label="Refresh status">
+                    <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 8a5.2 5.2 0 1 1-1.5-3.7"/><polyline points="13.4,2.5 13.4,5.4 10.5,5.4"/></svg>
+                  </button>
+                </div>
+              </div>
+
+              <div class="endpoint-hero-row">
+                <div class="endpoint-chips" id="emb-endpoint-chips"></div>
+                <a class="btn secondary sm hidden" id="btn-emb-open-page" href="#" target="_blank" rel="noopener noreferrer">
+                  <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5L7.5 8.5M12.5 9.5v3a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3"/></svg>
+                  <span data-i18n="connections.open_page">Open Page</span>
+                </a>
+              </div>
+
+              <div class="divider"></div>
+              <div class="connected-apps-bar">
+                <div class="connected-apps-bar-left">
+                  <svg class="ui-icon accent-emerald" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 2.5v3M10.5 2.5v3M4 5.5h8v2a4 4 0 0 1-8 0zM8 11.5v2.5"/></svg>
+                  <strong data-i18n="connections.tab.apps">Connected Apps</strong>
+                  <span class="pill" id="emb-apps-online-pill">0 online</span>
+                </div>
+                <button type="button" class="btn secondary sm" id="btn-jump-connected-apps">
+                  <span data-i18n="connections.view_connected_apps">View Connected Apps →</span>
+                </button>
+              </div>
+              <div class="inline-feedback hidden" id="emb-hero-error" role="alert"></div>
+            </div>
+
+            <div class="card glass-surface">
+              <div class="card-head">
+                <div class="card-title-group">
+                  <span class="card-icon-badge" data-tint="cyan" aria-hidden="true">
+                    <svg class="ui-icon" viewBox="0 0 16 16"><line x1="2.5" y1="4.5" x2="13.5" y2="4.5"/><circle cx="6" cy="4.5" r="1.5"/><line x1="2.5" y1="8" x2="13.5" y2="8"/><circle cx="10.5" cy="8" r="1.5"/><line x1="2.5" y1="11.5" x2="13.5" y2="11.5"/><circle cx="7" cy="11.5" r="1.5"/></svg>
+                  </span>
+                  <div>
+                    <h2 data-i18n="connections.params_title">Service Parameters</h2>
+                    <p class="card-sub" data-i18n="connections.params_sub">Listener, auth mode, peer hub hosting, and tool schema profile</p>
+                  </div>
+                </div>
+                <button type="button" class="btn primary sm" id="btn-emb-save" data-i18n="connections.save_embedded">Apply Embedded Hub</button>
+              </div>
+              <div class="cb-setting-list">
+                <div class="cb-setting-row">
+                  <div class="cb-setting-info">
+                    <label for="emb-enabled" data-i18n="connections.embedded_enable">Enable Embedded HTTP MCP Server</label>
+                    <span class="muted" data-i18n="connections.embedded_enable_desc">Starts local HTTP /mcp &amp; /sse endpoints</span>
+                  </div>
+                  <label class="cb-switch">
+                    <input type="checkbox" role="switch" id="emb-enabled" />
+                    <span class="cb-switch-track"></span>
+                  </label>
+                </div>
+                <div class="cb-setting-row">
+                  <div class="cb-setting-info">
+                    <label for="emb-listen" data-i18n="connections.listen_label">Listen Address</label>
+                    <span class="muted" data-i18n="connections.listen_desc">Loopback recommended when behind Cloudflare or nginx</span>
+                  </div>
+                  <input class="input sm mono-input setting-input" id="emb-listen" placeholder="127.0.0.1:8090" value="127.0.0.1:8090" />
+                </div>
+                <div class="cb-setting-row">
+                  <div class="cb-setting-info">
+                    <label for="emb-public-url" data-i18n="connections.public_url_label">Public HTTPS URL (Optional)</label>
+                    <span class="muted" data-i18n="connections.public_url_desc">Overrides OAuth issuer &amp; client endpoint snippets</span>
+                  </div>
+                  <input class="input sm mono-input setting-input" id="emb-public-url" placeholder="https://cb.example.com" />
+                </div>
+                <div class="cb-setting-row">
+                  <div class="cb-setting-info">
+                    <label for="emb-auth-mode" data-i18n="connections.auth_mode_label">Authentication Mode</label>
+                    <span class="muted" data-i18n="connections.auth_mode_desc">Bearer token, OAuth 2.1, or dual mode</span>
+                  </div>
+                  <select class="input sm setting-input" id="emb-auth-mode">
+                    <option value="bearer">Bearer Token</option>
+                    <option value="oauth">OAuth 2.1</option>
+                    <option value="both">Both (Bearer + OAuth 2.1)</option>
+                  </select>
+                </div>
+                <div class="cb-setting-row">
+                  <div class="cb-setting-info">
+                    <label for="emb-accept-peers" data-i18n="connections.embedded_peers">Accept Peer PCs (Embedded Hub)</label>
+                    <span class="muted" data-i18n="connections.embedded_peers_desc">Expose /hub/v1/connect so other hosts can pair into this node</span>
+                  </div>
+                  <label class="cb-switch">
+                    <input type="checkbox" role="switch" id="emb-accept-peers" />
+                    <span class="cb-switch-track"></span>
+                  </label>
+                </div>
+                <div class="cb-setting-row">
+                  <div class="cb-setting-info">
+                    <label for="emb-stateless" data-i18n="connections.stateless_label">Stateless HTTP Mode</label>
+                    <span class="muted" data-i18n="connections.stateless_desc">Allows serverless/reconnect-friendly MCP requests without pinned sessions</span>
+                  </div>
+                  <label class="cb-switch">
+                    <input type="checkbox" role="switch" id="emb-stateless" />
+                    <span class="cb-switch-track"></span>
+                  </label>
+                </div>
+                <div class="cb-setting-row">
+                  <div class="cb-setting-info">
+                    <label for="emb-allow-computer" data-i18n="connections.allow_computer_label">Allow Computer Control Tools</label>
+                    <span class="muted" data-i18n="connections.allow_computer_desc">Exposes macOS computer_* tools from paired Mac peers</span>
+                  </div>
+                  <label class="cb-switch">
+                    <input type="checkbox" role="switch" id="emb-allow-computer" />
+                    <span class="cb-switch-track"></span>
+                  </label>
+                </div>
+                <div class="cb-setting-row">
+                  <div class="cb-setting-info">
+                    <label for="emb-schema-profile" data-i18n="connections.schema_profile_label">Tool Schema Profile</label>
+                    <span class="muted" data-i18n="connections.schema_profile_desc">Controls JSON schema compatibility across AI clients</span>
+                  </div>
+                  <select class="input sm setting-input" id="emb-schema-profile">
+                    <option value="universal">universal</option>
+                    <option value="raw">raw</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div class="card glass-surface">
+              <div class="card-head">
+                <div class="card-title-group">
+                  <span class="card-icon-badge" data-tint="purple" aria-hidden="true">
+                    <svg class="ui-icon" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="6.5" rx="1.6"/><path d="M5.2 7V5a2.8 2.8 0 0 1 5.6 0v2"/></svg>
+                  </span>
+                  <div>
+                    <h2 data-i18n="connections.oauth_title">OAuth 2.1 Configuration</h2>
+                    <p class="card-sub" data-i18n="connections.oauth_sub">Admin sign-in credentials and static OAuth client registration for Gemini / ChatGPT</p>
+                  </div>
+                </div>
+                <span class="pill" id="conn-oauth-pill">—</span>
+              </div>
+              <div class="endpoint-chips" id="oauth-issuer-chips"></div>
+              <div class="divider"></div>
+              <form id="oauth-creds-form" class="cb-setting-list" autocomplete="off">
+                <div class="cb-setting-row">
+                  <div class="cb-setting-info">
+                    <label for="emb-oauth-user" data-i18n="connections.oauth_user_label">OAuth Admin Username</label>
+                    <span class="muted" data-i18n="connections.oauth_user_desc">Account entered on the OAuth consent page</span>
+                  </div>
+                  <input class="input sm setting-input" id="emb-oauth-user" placeholder="admin" autocomplete="username" />
+                </div>
+                <div class="cb-setting-row">
+                  <div class="cb-setting-info">
+                    <label for="emb-oauth-pass" data-i18n="connections.oauth_pass_label">New OAuth Password</label>
+                    <span class="muted" id="emb-oauth-pass-hint" data-i18n="connections.oauth_pass_desc">Leave blank to keep existing password</span>
+                  </div>
+                  <input class="input sm setting-input" id="emb-oauth-pass" type="password" placeholder="••••••" autocomplete="new-password" />
+                </div>
+              </form>
+              <div class="card-footer-row">
+                <button type="submit" form="oauth-creds-form" class="btn secondary sm" id="btn-oauth-save-creds" data-i18n="connections.oauth_save_creds">Save OAuth Credentials</button>
+              </div>
+
+              <div class="divider"></div>
+              <div class="field-label" style="margin-bottom:8px;" data-i18n="connections.oauth_create_title">Create Static OAuth Client</div>
+              <form id="oauth-create-form" class="form-stack">
+                <div class="form-row wrap">
+                  <input class="input sm flex-1" id="oauth-new-name" placeholder="Client name (e.g. Gemini Web)" required />
+                  <input class="input sm flex-1" id="oauth-new-note" placeholder="Account note (optional)" />
+                </div>
+                <textarea class="input sm mono-input" id="oauth-new-redirects" rows="2" placeholder="Redirect URIs (one per line, e.g. https://gemini.google.com/callback)" required></textarea>
+                <div class="form-row">
+                  <span class="spacer"></span>
+                  <button type="submit" class="btn primary sm" id="btn-oauth-create" data-i18n="connections.oauth_create_btn">Create OAuth Client</button>
+                </div>
+              </form>
+              <div class="secret-banner hidden" id="oauth-secret-banner" role="region" aria-label="One-time OAuth client secret">
+                <div class="card-head" style="margin-bottom:8px;">
+                  <strong data-i18n="connections.oauth_secret_once">OAuth Client Credentials (shown once)</strong>
+                  <button type="button" class="icon-btn" id="btn-close-oauth-secret" aria-label="Close">✕</button>
+                </div>
+                <div class="form-stack">
+                  <div class="form-row">
+                    <span class="field-label" style="min-width:96px;">Client ID</span>
+                    <input class="input sm flex-1 mono-input" id="oauth-created-id" readonly />
+                    <button type="button" class="btn secondary sm" id="btn-copy-oauth-id" data-i18n="common.copy">Copy</button>
+                  </div>
+                  <div class="form-row">
+                    <span class="field-label" style="min-width:96px;">Client Secret</span>
+                    <input class="input sm flex-1 mono-input" id="oauth-created-secret" readonly />
+                    <button type="button" class="btn secondary sm" id="btn-copy-oauth-secret" data-i18n="common.copy">Copy</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card glass-surface">
+              <div class="card-head">
+                <div class="card-title-group">
+                  <span class="card-icon-badge" data-tint="amber" aria-hidden="true">
+                    <svg class="ui-icon" viewBox="0 0 16 16"><circle cx="5.5" cy="8" r="2.8"/><line x1="8.3" y1="8" x2="14" y2="8"/><line x1="12" y1="8" x2="12" y2="10.2"/></svg>
+                  </span>
+                  <div>
+                    <h2 data-i18n="connections.bearer_title">Bearer Tokens &amp; Client Config</h2>
+                    <p class="card-sub" id="emb-token-count-sub" data-i18n="connections.bearer_sub">Generate scoped Bearer tokens and copy ready-to-use JSON</p>
+                  </div>
+                </div>
+                <div class="header-actions wrap">
+                  <select class="input sm select-sm" id="emb-token-scope" aria-label="Token scope">
+                    <option value="local_mcp" data-i18n="connections.scope_local">Local Machine (local_mcp)</option>
+                    <option value="remote_ai" data-i18n="connections.scope_remote">Remote / Multi-PC (remote_ai)</option>
+                  </select>
+                  <button type="button" class="btn secondary sm" id="btn-emb-rotate" data-i18n="connections.rotate_token">Rotate Token</button>
+                </div>
+              </div>
+              <div id="emb-scope-warn" class="inline-feedback hidden" role="status" style="margin-bottom:8px;"></div>
+              <div id="emb-token-wrap" class="secret-banner hidden">
+                <div class="field-label" style="margin-bottom:6px;" data-i18n="connections.one_time_token">Bearer Token (shown once — copy now)</div>
+                <div class="form-row">
+                  <input class="input sm flex-1 mono-input" id="emb-token-value" readonly aria-label="One-time bearer token" />
+                  <button type="button" class="btn secondary sm" id="btn-copy-emb-token" data-i18n="common.copy">Copy</button>
+                </div>
+              </div>
+              <div class="card-head compact-head" style="margin-top:10px;">
+                <span class="field-label" data-i18n="connections.http_json">HTTP MCP Client Config</span>
+                <button type="button" class="btn secondary sm" id="btn-copy-emb-json" data-i18n="common.copy">Copy</button>
+              </div>
+              <pre class="code-box" id="emb-http-snippet"></pre>
+            </div>
+          </div>
+
+          <!-- TAB 2: CONNECTED APPS -->
+          <div class="conn-panel" id="conn-panel-apps" data-conn-panel="apps" role="tabpanel" aria-labelledby="conn-tab-apps" hidden>
+            <div class="card glass-surface">
+              <div class="card-head">
+                <div class="card-title-group">
+                  <span class="card-icon-badge" data-tint="emerald" aria-hidden="true">
+                    <svg class="ui-icon" viewBox="0 0 16 16"><path d="M5.5 2.5v3M10.5 2.5v3M4 5.5h8v2a4 4 0 0 1-8 0zM8 11.5v2.5"/></svg>
+                  </span>
+                  <div>
+                    <h2 data-i18n="apps.title">Connected Apps &amp; OAuth Clients</h2>
+                    <p class="card-sub" data-i18n="apps.subtitle">Live MCP/SSE sessions and authorized OAuth apps paired with this Hub.</p>
+                  </div>
+                </div>
+                <div class="header-actions">
+                  <span class="pill" id="apps-summary-pill">0</span>
+                  <button type="button" class="icon-btn round" id="btn-apps-refresh" title="Refresh" aria-label="Refresh connected apps">
+                    <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 8a5.2 5.2 0 1 1-1.5-3.7"/><polyline points="13.4,2.5 13.4,5.4 10.5,5.4"/></svg>
+                  </button>
+                </div>
+              </div>
+              <div id="connected-apps-list" class="stack"></div>
+            </div>
+          </div>
+
+          <!-- TAB 3: CLOUDFLARE TUNNEL -->
+          <div class="conn-panel" id="conn-panel-cloudflare" data-conn-panel="cloudflare" role="tabpanel" aria-labelledby="conn-tab-cloudflare" hidden>
+            <div class="card glass-surface hero-card">
+              <div class="card-head">
+                <div class="card-title-group">
+                  <span class="card-icon-badge" data-tint="amber" aria-hidden="true">
+                    <svg class="ui-icon" viewBox="0 0 16 16"><path d="M4.2 12h7.9a2.4 2.4 0 0 0 .3-4.8A3.8 3.8 0 0 0 5.3 6 2.8 2.8 0 0 0 4.2 12z"/></svg>
+                  </span>
+                  <div>
+                    <h2 data-i18n="connections.cf_title">Cloudflare Tunnel</h2>
+                    <p class="card-sub" data-i18n="connections.cf_desc">Exposes Embedded HTTP MCP &amp; /hub/v1/connect over a permanent HTTPS domain via cloudflared.</p>
+                  </div>
+                </div>
+                <div class="header-actions wrap">
+                  <span class="pill" id="conn-cf-pill">—</span>
+                  <button type="button" class="btn secondary sm" id="btn-cf-probe" data-i18n="cf.probe">Latency Probe</button>
+                  <button type="button" class="btn secondary sm" id="btn-cf-reconnect" data-i18n="common.reconnect">Reconnect</button>
+                </div>
+              </div>
+              <div class="endpoint-chips" id="cf-endpoint-chips"></div>
+              <div class="kv-list" id="conn-cf-kv" style="margin-top:12px;"></div>
+              <div class="probe-result-card hidden" id="cf-probe-result" aria-live="polite"></div>
+            </div>
+
+            <div class="card glass-surface">
+              <div class="card-head">
+                <div class="card-title-group">
+                  <span class="card-icon-badge" data-tint="cyan" aria-hidden="true">
+                    <svg class="ui-icon" viewBox="0 0 16 16"><line x1="2.5" y1="4.5" x2="13.5" y2="4.5"/><circle cx="6" cy="4.5" r="1.5"/><line x1="2.5" y1="8" x2="13.5" y2="8"/><circle cx="10.5" cy="8" r="1.5"/><line x1="2.5" y1="11.5" x2="13.5" y2="11.5"/><circle cx="7" cy="11.5" r="1.5"/></svg>
+                  </span>
+                  <div>
+                    <h2 data-i18n="cf.config_title">Tunnel Parameters</h2>
+                    <p class="card-sub" data-i18n="cf.config_sub">Named tunnel token is saved atomically at mode 0600 and never echoed back.</p>
+                  </div>
+                </div>
+                <button type="submit" form="cf-config-form" class="btn primary sm" id="btn-cf-save" data-i18n="connections.cf_save">Apply Cloudflare Config</button>
+              </div>
+              <form id="cf-config-form" class="cb-setting-list" autocomplete="off">
+                <div class="cb-setting-row">
+                  <div class="cb-setting-info">
+                    <label for="cf-enabled" data-i18n="connections.cf_enable">Enable Cloudflare Tunnel</label>
+                    <span class="muted" data-i18n="cf.enable_desc">Supervises cloudflared alongside Embedded HTTP MCP</span>
+                  </div>
+                  <label class="cb-switch">
+                    <input type="checkbox" role="switch" id="cf-enabled" />
+                    <span class="cb-switch-track"></span>
+                  </label>
+                </div>
+                <div class="cb-setting-row">
+                  <div class="cb-setting-info">
+                    <label for="cf-mode" data-i18n="cf.mode_label">Tunnel Mode</label>
+                    <span class="muted" data-i18n="cf.mode_desc">Named permanent domain or temporary trycloudflare.com</span>
+                  </div>
+                  <select class="input sm setting-input" id="cf-mode">
+                    <option value="named">Named Tunnel</option>
+                    <option value="quick">Quick Tunnel</option>
+                  </select>
+                </div>
+                <div class="cb-setting-row">
+                  <div class="cb-setting-info">
+                    <label for="cf-public-url" data-i18n="cf.url_label">Public HTTPS Domain</label>
+                    <span class="muted" data-i18n="cf.url_desc">Permanent URL bound in Cloudflare Zero Trust</span>
+                  </div>
+                  <input class="input sm mono-input setting-input" id="cf-public-url" placeholder="https://cb.example.com" />
+                </div>
+                <div class="cb-setting-row">
+                  <div class="cb-setting-info">
+                    <label for="cf-token" data-i18n="cf.token_label">Tunnel Token</label>
+                    <span class="muted" id="cf-token-hint" data-i18n="cf.token_desc">Paste token or full cloudflared install command; blank keeps existing</span>
+                  </div>
+                  <div class="setting-input-group">
+                    <span class="pill ok hidden" id="cf-has-token-pill" data-i18n="cf.has_token">Configured</span>
+                    <input class="input sm mono-input flex-1" id="cf-token" type="password" placeholder="eyJh..." autocomplete="new-password" />
+                  </div>
+                </div>
+                <div class="cb-setting-row">
+                  <div class="cb-setting-info">
+                    <label for="cf-protocol" data-i18n="cf.protocol_label">Transport Protocol</label>
+                    <span class="muted" data-i18n="cf.protocol_desc">Force HTTP/2 if QUIC UDP is throttled by ISP</span>
+                  </div>
+                  <select class="input sm setting-input" id="cf-protocol">
+                    <option value="auto">Auto</option>
+                    <option value="http2">HTTP/2 (TCP)</option>
+                    <option value="quic">QUIC (UDP)</option>
+                  </select>
+                </div>
+                <div class="cb-setting-row">
+                  <div class="cb-setting-info">
+                    <label for="cf-edge-ip" data-i18n="cf.edge_ip_label">Edge IP Version</label>
+                    <span class="muted" data-i18n="cf.edge_ip_desc">Pin IPv4/IPv6 when connecting to Cloudflare edge</span>
+                  </div>
+                  <select class="input sm setting-input" id="cf-edge-ip">
+                    <option value="auto">Auto</option>
+                    <option value="4">IPv4 only</option>
+                    <option value="6">IPv6 only</option>
+                  </select>
+                </div>
+                <div class="cb-setting-row">
+                  <div class="cb-setting-info">
+                    <label for="cf-proxy-url" data-i18n="cf.proxy_label">Upstream Proxy URL (Optional)</label>
+                    <span class="muted" data-i18n="cf.proxy_desc">e.g. http://127.0.0.1:8080</span>
+                  </div>
+                  <input class="input sm mono-input setting-input" id="cf-proxy-url" placeholder="http://127.0.0.1:8080" />
+                </div>
+                <div class="cb-setting-row">
+                  <div class="cb-setting-info">
+                    <label for="cf-binary-path" data-i18n="cf.binary_label">cloudflared Path (Optional)</label>
+                    <span class="muted" id="cf-binary-detected" data-i18n="cf.binary_desc">Leave blank for automatic PATH lookup</span>
+                  </div>
+                  <input class="input sm mono-input setting-input" id="cf-binary-path" placeholder="/usr/local/bin/cloudflared" />
+                </div>
+              </form>
+            </div>
+          </div>
+
+          <!-- TAB 4: MULTI-PC HUB LINK & OPENAI TUNNEL -->
+          <div class="conn-panel" id="conn-panel-hub" data-conn-panel="hub" role="tabpanel" aria-labelledby="conn-tab-hub" hidden>
+            <div class="card glass-surface">
+              <div class="card-head">
+                <div class="card-title-group">
+                  <span class="card-icon-badge" data-tint="cyan" aria-hidden="true">
+                    <svg class="ui-icon" viewBox="0 0 16 16"><circle cx="4" cy="4.2" r="1.8"/><circle cx="12" cy="11.8" r="1.8"/><path d="M5.8 4.2h3.4a2.8 2.8 0 0 1 0 5.6H6.8a2.8 2.8 0 0 0 0 2h3.4"/></svg>
+                  </span>
+                  <div>
+                    <h2 data-i18n="connections.hub_title">Universal Remote MCP Hub (Outbound Link)</h2>
+                    <p class="card-sub" data-i18n="connections.hub_desc">Pair this host via outbound WebSocket to a Split codebridge-hub or another PC's Embedded Hub.</p>
+                  </div>
+                </div>
+                <span class="pill" id="conn-hub-pill">—</span>
+              </div>
+              <div class="kv-list" id="conn-hub-kv"></div>
+              <div class="divider"></div>
+              <form id="hub-pair-form" class="cb-setting-list" autocomplete="off">
+                <input type="text" name="username" value="codebridge-hub" autocomplete="username" tabindex="-1" class="sr-only" readonly />
+                <div class="cb-setting-row">
+                  <div class="cb-setting-info"><label for="hub-url">Hub URL</label></div>
+                  <input class="input sm mono-input setting-input" id="hub-url" placeholder="https://mcp.example.com" />
+                </div>
+                <div class="cb-setting-row">
+                  <div class="cb-setting-info"><label for="hub-enroll-code" data-i18n="hub.enroll_code_label">Enrollment Code</label></div>
+                  <input class="input sm mono-input setting-input" id="hub-enroll-code" type="password" autocomplete="one-time-code" placeholder="enr_…" />
+                </div>
+                <div class="cb-setting-row">
+                  <div class="cb-setting-info"><label for="hub-host-name" data-i18n="hub.custom_name_label">Display Host Name</label></div>
+                  <input class="input sm setting-input" id="hub-host-name" placeholder="Optional" />
+                </div>
+                <div class="cb-setting-row">
+                  <div class="cb-setting-info">
+                    <label for="hub-allow-computer" data-i18n="connections.allow_computer_label">Allow Computer Control Tools</label>
+                    <span class="muted" data-i18n="hub.allow_computer_desc">Advertise desktop control capabilities when pairing</span>
+                  </div>
+                  <label class="cb-switch">
+                    <input type="checkbox" role="switch" id="hub-allow-computer" />
+                    <span class="cb-switch-track"></span>
+                  </label>
+                </div>
+                <div class="card-footer-row">
+                  <button type="button" class="btn danger sm" id="btn-hub-disconnect" data-i18n="connections.hub_disconnect">Disconnect</button>
+                  <button type="submit" class="btn primary sm" id="btn-hub-pair" data-i18n="connections.hub_pair">Pair &amp; Connect</button>
+                </div>
+              </form>
+            </div>
+
+            <div class="card glass-surface">
+              <div class="card-head">
+                <div class="card-title-group">
+                  <span class="card-icon-badge" data-tint="indigo" aria-hidden="true">
+                    <svg class="ui-icon" viewBox="0 0 16 16"><polygon points="9,1.8 3.2,9 8,9 7,14.2 12.8,7 8,7"/></svg>
+                  </span>
+                  <div>
+                    <h2 data-i18n="connections.tunnel_title">OpenAI Remote Tunnel</h2>
+                    <p class="card-sub" data-i18n="connections.tunnel_sub">Legacy OpenAI Secure MCP Tunnel configuration</p>
+                  </div>
+                </div>
+                <span class="pill" id="conn-tunnel-pill">—</span>
+              </div>
+              <div class="kv-list" id="conn-tunnel-kv"></div>
+              <div class="divider"></div>
+              <form id="tunnel-config-form" class="cb-setting-list" autocomplete="off">
+                <input type="text" name="username" value="codebridge-tunnel" autocomplete="username" tabindex="-1" class="sr-only" readonly />
+                <div class="cb-setting-row">
+                  <div class="cb-setting-info"><label for="tun-id">Tunnel ID</label></div>
+                  <input class="input sm mono-input setting-input" id="tun-id" placeholder="tun_..." />
+                </div>
+                <div class="cb-setting-row">
+                  <div class="cb-setting-info"><label for="tun-keyfile">API Key File</label></div>
+                  <input class="input sm mono-input setting-input" id="tun-keyfile" placeholder="Optional if pasting key below" />
+                </div>
+                <div class="cb-setting-row">
+                  <div class="cb-setting-info"><label for="tun-keytext">API Key</label></div>
+                  <input class="input sm mono-input setting-input" id="tun-keytext" type="password" autocomplete="new-password" placeholder="Paste key (saved locally)" />
+                </div>
+                <div class="card-footer-row">
+                  <button type="submit" class="btn primary sm" id="btn-tun-save" data-i18n="connections.save_tunnel">Save &amp; Apply Tunnel</button>
+                </div>
+              </form>
+            </div>
+          </div>
+
+          <!-- TAB 5: CLIENT EXPORT & LOCAL LOGS -->
+          <div class="conn-panel" id="conn-panel-export" data-conn-panel="export" role="tabpanel" aria-labelledby="conn-tab-export" hidden>
+            <div class="card glass-surface">
+              <div class="card-head">
+                <div class="card-title-group">
+                  <span class="card-icon-badge" data-tint="indigo" aria-hidden="true">
+                    <svg class="ui-icon" viewBox="0 0 16 16"><path d="M8 2.5v7.5M5.2 7.2L8 10l2.8-2.8M3 11.5v1.3a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-1.3"/></svg>
+                  </span>
+                  <div>
+                    <h2 data-i18n="export.title">Client Package Export</h2>
+                    <p class="card-sub" data-i18n="export.subtitle">Generate and download ready-to-upload Skills ZIPs and ChatGPT plugin bundles directly from this Hub.</p>
+                  </div>
+                </div>
+              </div>
+              <div class="export-grid">
+                <div class="export-tile">
+                  <div class="export-tile-head">
+                    <strong>Gemini / Muse Skills ZIP</strong>
+                    <span class="pill ok">.zip</span>
+                  </div>
+                  <p class="muted" data-i18n="export.gemini_desc">Standalone SKILL.md + references/*.md package for Gemini Web &amp; Muse custom skills.</p>
+                  <button type="button" class="btn primary sm" id="btn-export-gemini" data-i18n="export.download">Download Package</button>
+                </div>
+                <div class="export-tile">
+                  <div class="export-tile-head">
+                    <strong>ChatGPT / Codex Unified</strong>
+                    <select class="input xs" id="export-unified-fmt" aria-label="Unified archive format">
+                      <option value="tar.gz">.tar.gz</option>
+                      <option value="zip">.zip</option>
+                    </select>
+                  </div>
+                  <p class="muted" data-i18n="export.unified_desc">App-binding unified bundle without hardcoded mcp.json.</p>
+                  <input class="input sm mono-input" id="export-unified-appid" placeholder="App ID (optional, asdk_app_…)" />
+                  <button type="button" class="btn primary sm" id="btn-export-unified" data-i18n="export.download">Download Package</button>
+                </div>
+                <div class="export-tile">
+                  <div class="export-tile-head">
+                    <strong>ChatGPT Full Plugin V2</strong>
+                    <span class="pill">.zip</span>
+                  </div>
+                  <p class="muted" data-i18n="export.plugin_desc">Includes mcp.json &amp; .mcp.json pre-bound to your live HTTPS /mcp endpoint.</p>
+                  <input class="input sm mono-input" id="export-plugin-url" placeholder="https://cb.example.com/mcp" />
+                  <button type="button" class="btn primary sm" id="btn-export-plugin" data-i18n="export.download">Download Package</button>
+                </div>
+              </div>
+              <div class="inline-feedback hidden" id="export-feedback" role="status"></div>
+            </div>
+
+            <div class="card glass-surface">
+              <div class="card-head">
+                <div class="card-title-group">
+                  <span class="card-icon-badge" data-tint="teal" aria-hidden="true">
+                    <svg class="ui-icon" viewBox="0 0 16 16"><polyline points="3.5,5 6.8,8 3.5,11"/><line x1="8" y1="11" x2="12.5" y2="11"/></svg>
+                  </span>
+                  <div>
+                    <h2 data-i18n="connections.local_mcp">Local MCP Client Config</h2>
+                    <p class="card-sub" id="local-mcp-desc" data-i18n="connections.local_mcp_desc">Use this stdio entry in Muse, Gemini, Claude Desktop, Cursor, Codex, or Antigravity.</p>
+                  </div>
+                </div>
+                <button type="button" class="btn secondary sm" id="btn-copy-mcp" data-i18n="common.copy">Copy</button>
+              </div>
+              <pre class="code-box" id="mcp-snippet"></pre>
+              <div class="form-row" id="local-folder-actions" style="margin-top:10px;">
+                <button type="button" class="btn secondary sm" id="btn-open-data" data-i18n="settings.open_data">Open Data Folder</button>
+                <button type="button" class="btn secondary sm" id="btn-open-logs" data-i18n="settings.open_logs">Open Logs Folder</button>
+              </div>
+            </div>
+
+            <div class="card glass-surface">
+              <div class="card-head">
+                <div class="card-title-group">
+                  <span class="card-icon-badge" data-tint="cyan" aria-hidden="true">
+                    <svg class="ui-icon" viewBox="0 0 16 16"><path d="M3 2.5h10a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1z"/><line x1="4.8" y1="6" x2="11.2" y2="6"/><line x1="4.8" y1="9" x2="9.5" y2="9"/></svg>
+                  </span>
+                  <div>
+                    <h2 data-i18n="connections.logs_title">Service Logs</h2>
+                    <p class="card-sub mono-text" id="log-file-path">—</p>
+                  </div>
+                </div>
+                <div class="header-actions wrap">
+                  <div class="segmented" id="log-source-toggle">
+                    <button type="button" class="seg active" data-log-src="daemon">codebridged.log</button>
+                    <button type="button" class="seg" data-log-src="cloudflare">cloudflare-tunnel.log</button>
+                  </div>
+                  <button type="button" class="btn secondary sm" id="btn-logs-refresh" data-i18n="common.refresh">Refresh</button>
+                </div>
+              </div>
+              <pre class="log-box" id="daemon-logs"></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- DIRECTORY BROWSER DIALOG -->
+  <dialog class="cb-dialog dir-browser-dialog" id="dir-browser-dialog" closedby="closerequest" aria-labelledby="dir-browser-title">
+    <div class="modal-head">
+      <div class="dir-head-title">
+        <h1 class="dialog-title" id="dir-browser-title" data-i18n="dir.title">Choose Project Folder</h1>
+        <span class="pill" id="dir-host-pill">—</span>
+      </div>
+      <button type="button" class="icon-btn" id="btn-close-dir-browser" aria-label="Close folder browser">✕</button>
+    </div>
+    <div class="dir-body">
+      <div class="dir-roots-bar" id="dir-roots-bar" role="group" aria-label="Quick access roots"></div>
+      <div class="dir-toolbar">
+        <button type="button" class="btn secondary sm" id="btn-dir-up" title="Parent folder" aria-label="Parent folder">↑</button>
+        <nav class="dir-breadcrumbs" id="dir-breadcrumbs" aria-label="Current path"></nav>
+      </div>
+      <div class="dir-filter-row">
+        <input type="search" class="input sm flex-1" id="dir-filter" placeholder="Filter folders…" aria-label="Filter folders" />
+        <label class="switch-inline" for="dir-show-hidden">
+          <span data-i18n="dir.show_hidden">Hidden</span>
+          <span class="cb-switch sm">
+            <input type="checkbox" role="switch" id="dir-show-hidden" />
+            <span class="cb-switch-track"></span>
+          </span>
+        </label>
+      </div>
+      <div class="inline-feedback hidden" id="dir-error" role="alert"></div>
+      <div class="dir-list" id="dir-list" role="listbox" aria-label="Subdirectories"></div>
+    </div>
+    <div class="dir-footer">
+      <div class="dir-selected-wrap">
+        <span class="field-label" data-i18n="dir.selected">Selected</span>
+        <span class="dir-selected-path" id="dir-selected-path">—</span>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn secondary" id="btn-dir-cancel" data-i18n="common.cancel">Cancel</button>
+        <button type="button" class="btn primary" id="btn-dir-select" data-i18n="dir.select_btn">Use This Folder</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- HOST META EDIT DIALOG -->
+  <dialog class="cb-dialog" id="host-meta-dialog" closedby="closerequest" aria-labelledby="host-meta-title">
+    <div class="modal-head">
+      <h1 class="dialog-title" id="host-meta-title" data-i18n="hub.edit_host_title">Edit Host Name &amp; Note</h1>
+      <button type="button" class="icon-btn" id="btn-close-host-meta" aria-label="Close edit dialog">✕</button>
+    </div>
+    <form id="host-meta-form" class="modal-body">
+      <div class="kv-list">
+        <div class="kv-row"><span class="kv-k">Host ID</span><span class="kv-v" id="host-meta-id">—</span></div>
+        <div class="kv-row"><span class="kv-k" data-i18n="hub.reported_name">Reported Name</span><span class="kv-v" id="host-meta-reported">—</span></div>
+      </div>
+      <div class="form-stack">
+        <label class="field-label" for="host-meta-name" data-i18n="hub.custom_name_label">Display Host Name</label>
+        <input class="input" id="host-meta-name" maxlength="80" autofocus placeholder="Leave blank to use reported hostname" />
+      </div>
+      <div class="form-stack">
+        <label class="field-label" for="host-meta-note" data-i18n="hub.note_label">Remark / Note</label>
+        <input class="input" id="host-meta-note" maxlength="200" placeholder="e.g. OCI ARM free node, production" />
+      </div>
+      <div class="inline-feedback hidden" id="host-meta-error" role="alert"></div>
+      <div class="dialog-actions">
+        <button type="button" class="btn secondary" id="btn-cancel-host-meta" data-i18n="common.cancel">Cancel</button>
+        <button type="submit" class="btn primary" id="btn-save-host-meta" data-i18n="common.save">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- OAUTH CLIENT EDIT DIALOG -->
+  <dialog class="cb-dialog" id="oauth-client-dialog" closedby="closerequest" aria-labelledby="oauth-client-dialog-title">
+    <div class="modal-head">
+      <h1 class="dialog-title" id="oauth-client-dialog-title" data-i18n="apps.edit_title">Edit App Name &amp; Note</h1>
+      <button type="button" class="icon-btn" id="btn-close-oauth-dialog" aria-label="Close">✕</button>
+    </div>
+    <form id="oauth-client-form" class="modal-body">
+      <div class="kv-list">
+        <div class="kv-row"><span class="kv-k">Client ID</span><span class="kv-v" id="oauth-edit-id">—</span></div>
+      </div>
+      <div class="form-stack">
+        <label class="field-label" for="oauth-edit-name" data-i18n="apps.name_label">Display Name</label>
+        <input class="input" id="oauth-edit-name" maxlength="80" required />
+      </div>
+      <div class="form-stack">
+        <label class="field-label" for="oauth-edit-note" data-i18n="apps.note_label">Account / Note</label>
+        <input class="input" id="oauth-edit-note" maxlength="200" placeholder="e.g. Personal Gemini Ultra" />
+      </div>
+      <div class="inline-feedback hidden" id="oauth-edit-error" role="alert"></div>
+      <div class="dialog-actions">
+        <button type="button" class="btn secondary" id="btn-cancel-oauth-dialog" data-i18n="common.cancel">Cancel</button>
+        <button type="submit" class="btn primary" id="btn-save-oauth-dialog" data-i18n="common.save">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- CONFIRMATION DIALOG -->
+  <dialog class="cb-dialog" id="confirm-dialog" aria-labelledby="confirm-title">
+    <div class="modal-head">
+      <h1 class="dialog-title" id="confirm-title">Confirm</h1>
+    </div>
+    <div class="modal-body">
+      <p class="muted dialog-message" id="confirm-message"></p>
+      <form method="dialog" class="dialog-actions">
+        <button type="submit" class="btn secondary" value="cancel" autofocus data-i18n="common.cancel">Cancel</button>
+        <button type="submit" class="btn danger" id="btn-confirm-ok" value="confirm" data-i18n="common.confirm">Confirm</button>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- SETTINGS DIALOG -->
+  <dialog class="cb-dialog" id="settings-modal" closedby="any" aria-labelledby="settings-modal-title">
+    <div class="modal-head">
+      <h1 class="dialog-title" id="settings-modal-title" data-i18n="settings.title">Settings</h1>
+      <button type="button" class="icon-btn" id="btn-close-settings" aria-label="Close settings">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="cb-setting-row">
+        <div class="cb-setting-info">
+          <div class="setting-title" data-i18n="settings.language">Language</div>
+          <div class="muted" data-i18n="settings.language_desc">Switch interface language immediately.</div>
+        </div>
+        <select class="input sm select-sm" id="set-lang" aria-label="Language">
+          <option value="zh">简体中文</option>
+          <option value="en">English</option>
+        </select>
+      </div>
+      <div class="cb-setting-row">
+        <div class="cb-setting-info">
+          <div class="setting-title" data-i18n="settings.theme">Appearance</div>
+          <div class="muted" data-i18n="settings.theme_desc">Follow system, Dark, or Light desktop theme.</div>
+        </div>
+        <select class="input sm select-sm" id="set-theme" aria-label="Appearance">
+          <option value="system" data-i18n="settings.system">System</option>
+          <option value="dark" data-i18n="settings.dark">Dark</option>
+          <option value="light" data-i18n="settings.light">Light</option>
+        </select>
+      </div>
+      <div class="cb-setting-row" id="setting-autostart-row">
+        <div class="cb-setting-info">
+          <div class="setting-title" data-i18n="settings.autostart">Launch at Windows Sign-in</div>
+          <div class="muted" data-i18n="settings.autostart_desc">Registers CodeBridge under HKCU\...\Run.</div>
+        </div>
+        <label class="cb-switch">
+          <input type="checkbox" role="switch" id="set-autostart" />
+          <span class="cb-switch-track"></span>
+        </label>
+      </div>
+      <div class="hidden" id="setting-password-section">
+        <div class="divider"></div>
+        <form id="change-pw-form" class="form-stack" autocomplete="on">
+          <input type="text" name="username" value="admin" autocomplete="username" tabindex="-1" class="sr-only" readonly />
+          <div class="setting-title" data-i18n="settings.password_title">Admin Password</div>
+          <p class="muted" data-i18n="settings.password_desc">Change the Web Console password. Other signed-in sessions will be revoked.</p>
+          <label class="field-label" for="pw-current" data-i18n="settings.pw_current">Current Password</label>
+          <input type="password" class="input" id="pw-current" name="current-password" autocomplete="current-password" required />
+          <label class="field-label" for="pw-new" data-i18n="settings.pw_new">New Password (min 8 chars)</label>
+          <input type="password" class="input" id="pw-new" name="new-password" autocomplete="new-password" minlength="8" required />
+          <div class="inline-feedback hidden" id="pw-feedback" role="alert"></div>
+          <div class="dialog-actions">
+            <button type="button" class="btn secondary" id="btn-settings-sign-out" data-i18n="settings.sign_out">Sign Out</button>
+            <button type="submit" class="btn primary" id="btn-pw-update" data-i18n="settings.pw_update">Update Password</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- COMMAND PALETTE DIALOG -->
+  <dialog class="cb-dialog palette-dialog" id="cmd-palette" closedby="any" aria-labelledby="cmd-palette-title">
+    <h1 id="cmd-palette-title" class="sr-only" data-i18n="palette.title">Quick Jump</h1>
+    <div class="palette-head">
+      <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.25"/><line x1="10.2" y1="10.2" x2="13.5" y2="13.5"/></svg>
+      <input type="search" class="palette-input" id="cmd-palette-input" autocomplete="off" placeholder="Jump to section, host, project, or action…" aria-label="Search commands" />
+      <kbd class="kbd-hint">Esc</kbd>
+    </div>
+    <div class="palette-list" id="cmd-palette-list" role="listbox" aria-label="Commands"></div>
+  </dialog>
+
+  <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
+  <script nonce="__CODEBRIDGE_NONCE__" src="/assets/app.js"></script>
+</body>
+</html>

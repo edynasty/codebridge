@@ -199,6 +199,9 @@ func verifyBrowserCodeSigning(binary string, q qualifiedBrowserIdentity) error {
 	if strings.TrimSpace(binary) == "" {
 		return fmt.Errorf("browser identity: no qualified browser binary configured")
 	}
+	if strings.TrimSpace(q.TeamID) == "" {
+		return fmt.Errorf("browser identity: no qualified browser team ID configured (set %s or sign CodeBridge.app)", EnvBrowserTeamID)
+	}
 	// Both checks run against the .app bundle ROOT, not merely the main
 	// executable: the 2026-10-06 spike (commit 81623a9) proved a partial
 	// re-sign crashes at first use and required every nested code item
@@ -286,8 +289,12 @@ func (d *Daemon) qualifyBrowserLaunch(ctx context.Context, binary string, engine
 // identity struct used for signing verification, version qualification and
 // profile recording.
 func (d *Daemon) qualifiedBrowserIdentity() qualifiedBrowserIdentity {
+	teamID := strings.TrimSpace(d.cfg.BrowserTeamID)
+	if teamID == "" {
+		teamID = strings.TrimSpace(d.cfg.AppTeamID)
+	}
 	return qualifiedBrowserIdentity{
-		TeamID:     d.cfg.BrowserTeamID,
+		TeamID:     teamID,
 		Identifier: d.cfg.BrowserIdentifier,
 		Product:    d.cfg.BrowserProduct,
 		MinBuild:   d.cfg.BrowserMinBuild,

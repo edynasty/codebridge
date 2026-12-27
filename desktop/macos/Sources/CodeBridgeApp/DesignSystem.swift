@@ -1269,31 +1269,18 @@ struct CBInteractiveTile<Content: View>: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
         let glassTint: Color? = isActive
-            ? accentTint.opacity(colorScheme == .dark ? 0.24 : 0.14)
-            : (isHovered ? accentTint.opacity(0.08) : nil)
+            ? accentTint.opacity(colorScheme == .dark ? 0.14 : 0.09)
+            : (isHovered ? accentTint.opacity(0.07) : nil)
         Button(action: action) {
             content
                 .padding(CBSpacing.lg + 2)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .background {
-                    if isActive {
-                        LinearGradient(
-                            colors: [
-                                accentTint.opacity(colorScheme == .dark ? 0.20 : 0.11),
-                                Color.clear,
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                        .clipShape(shape)
-                    }
-                }
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .contentShape(shape)
                 .cbGlassSurface(in: shape, tint: glassTint, interactive: true)
                 .overlay(
                     shape.strokeBorder(
                         isActive || isHovered
-                            ? accentTint.opacity(isHovered ? 0.68 : 0.42)
+                            ? accentTint.opacity(isHovered ? 0.62 : 0.36)
                             : CBColor.hairline(contrast: contrast),
                         lineWidth: isActive || isHovered ? 1.0 : 0.75
                     )

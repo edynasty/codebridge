@@ -84,7 +84,7 @@ For clients that only support Legacy SSE, replace `/mcp` with `/sse` (using the 
 ```bash
 CODEBRIDGE_MCP_HTTP_LISTEN=127.0.0.1:8090 \
 CODEBRIDGE_MCP_AUTH_MODE=bearer \
-codebridged
+codebridged run
 ```
 
 To let **other PCs** connect into this PC's Embedded Hub (Embedded Multi-PC mode):
@@ -127,7 +127,8 @@ codebridge-hub enroll create -state-dir /var/lib/codebridge-hub -ttl 10m
 ```
 
 On each managed PC:
-- **Desktop App (macOS `CodeBridge.app` or Windows `CodeBridge.exe`)**: Open **Connections & Tunnel → Universal Remote MCP Hub (Multi-PC)**, paste the **Hub URL** (`https://mcp.example.com`), the one-time **Enrollment Code** (`cbenroll_...`), and an optional **Host Name** (e.g., `MacBook Pro` or `Windows Dev`), then click **Pair & Connect**.
+- **Desktop App (macOS `CodeBridge.app` or Windows `CodeBridge.exe`)**: Open **Connections & Tunnel → Universal Remote MCP Hub (Multi-PC)**, paste the **Hub URL** (`https://mcp.example.com`), the one-time **Enrollment Code** (`enr_...`), and an optional **Host Name** (e.g., `MacBook Pro` or `Windows Dev`), then click **Pair & Connect**.
+- **Headless Linux Node**: Run `codebridged hub-link enroll -hub-url https://mcp.example.com -code enr_...` and restart `codebridged`.
 - Verify connected PCs on the Hub:
   ```bash
   codebridge-hub hosts list -state-dir /var/lib/codebridge-hub
@@ -189,7 +190,36 @@ Add `"-hub-host", "<host_id>"` to pin the stdio session to one specific PC.
 
 ---
 
-## 5. Multi-PC Tool Routing
+## 5. Headless Linux Node + Embedded Web Console
+
+Linux servers and ARM boards (`x86_64` / `arm64`) run `codebridged` as a single static pure-Go binary (`CGO_ENABLED=0`) with **zero extra runtime dependencies** (no Go, Docker, Tailscale, or `cloudflared` required to start) and a built-in password-protected Web Management Console (`-web-addr` / `CODEBRIDGE_WEB_ADDR`):
+
+```bash
+# Default (safest, zero extra software): binds 127.0.0.1:8091; access via `ssh -L 8091:127.0.0.1:8091 user@server`
+sudo ./deploy/install-linux-node.sh --binary ./codebridged
+
+# Home / office LAN direct access (zero extra software, no SSH tunnel or Tailscale needed):
+sudo ./deploy/install-linux-node.sh --binary ./codebridged --web-addr 0.0.0.0:8091 --web-allow-remote
+
+# Optional: also download cloudflared (for Cloudflare Quick/Named Tunnel in Web Console):
+sudo ./deploy/install-linux-node.sh --binary ./codebridged --install-cloudflared
+
+# Optional: bind to Tailscale IP (only if Tailscale is already installed):
+sudo ./deploy/install-linux-node.sh --binary ./codebridged --web-addr tailscale:8091
+```
+
+- **No `systemd` (Docker/WSL/minimal container):** run directly with `CODEBRIDGE_DISABLE_TUNNEL=1 CODEBRIDGE_WEB_ADDR=127.0.0.1:8091 ./codebridged run`.
+- **First sign-in:** `codebridged` generates a one-time admin password at `~/.config/CodeBridge/web-admin-initial.txt` (mode `0600`). Change it anytime in Settings or via `codebridged web set-password`.
+- **Granting Files / Shell scopes:** manage grants in the Web Console (**Permissions & Security**) or via CLI:
+  ```bash
+  codebridged trust grant-files -roots /data/projects
+  codebridged trust grant-shell -confirm-full-user-shell
+  ```
+- **Remote AI access without a domain/account or with your own reverse proxy:** enable **Embedded HTTP MCP Server** (+ **Accept Peer PCs** for Multi-PC Hub) in the Web Console, then expose it via Cloudflare Quick/Named Tunnel **or** your own Nginx/Caddy HTTPS reverse proxy.
+
+---
+
+## 6. Multi-PC Tool Routing
 
 When connected to a Multi-PC Hub at `/mcp` (or `/sse`):
 1. The AI calls **`host_list`** to discover all online PCs (`host_id`, `name`, `os`, `arch`, `online`, `capabilities`).
@@ -202,7 +232,7 @@ When connected to a Multi-PC Hub at `/mcp` (or `/sse`):
 
 ---
 
-## 6. Security Model Summary
+## 7. Security Model Summary
 
 - **Zero unauthenticated HTTP listeners**: Every HTTP MCP server refuses to start without authentication enabled; non-loopback binds require TLS (`-tls-cert`/`-tls-key`), `-behind-reverse-proxy`, or explicit `-insecure-lan`.
 - **Per-principal authorization isolation**: Grants for `tunnel:<id>`, `hub:<hub_id>`, `hub:embedded:<id>`, and `local_mcp` are strictly isolated and selectable in both macOS & Windows Permissions UIs and Activity filters.

@@ -142,12 +142,20 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     typealias ComputerGrantForPrincipalAction = @Sendable (_ callerClass: String, _ principalID: String?, _ input: Bool) throws -> NativeComputerGrantRecord
     typealias ComputerRevokeAction = @Sendable (_ grantID: String) throws -> NativeComputerGrantRecord
     typealias ProjectsLoader = @Sendable () throws -> [ProjectRecord]
+    typealias ProjectsForHostLoader = @Sendable (_ hostID: String?) throws -> [ProjectRecord]
     typealias ProjectAddAction = @Sendable (_ root: String, _ name: String) throws -> ProjectRecord
+    typealias ProjectAddForHostAction = @Sendable (_ root: String, _ name: String, _ writable: Bool, _ hostID: String?) throws -> ProjectRecord
     typealias ProjectRenameAction = @Sendable (_ id: String, _ name: String) throws -> ProjectRecord
+    typealias ProjectRenameForHostAction = @Sendable (_ id: String, _ name: String, _ hostID: String?) throws -> ProjectRecord
     typealias ProjectArchiveAction = @Sendable (_ id: String) throws -> ProjectRecord
+    typealias ProjectArchiveForHostAction = @Sendable (_ id: String, _ hostID: String?) throws -> ProjectRecord
     typealias ProjectSessionsLoader = @Sendable (_ projectID: String) throws -> [ProjectSessionRecord]
+    typealias ProjectSessionsForHostLoader = @Sendable (_ projectID: String, _ hostID: String?) throws -> [ProjectSessionRecord]
     typealias ProjectSessionOpenAction = @Sendable (_ projectID: String, _ title: String) throws -> ProjectSessionRecord
+    typealias ProjectSessionOpenForHostAction = @Sendable (_ projectID: String, _ title: String, _ hostID: String?) throws -> ProjectSessionRecord
     typealias ProjectSessionArchiveAction = @Sendable (_ sessionID: String) throws -> ProjectSessionRecord
+    typealias ProjectSessionArchiveForHostAction = @Sendable (_ sessionID: String, _ hostID: String?) throws -> ProjectSessionRecord
+    typealias DirectoryBrowserLoader = @Sendable (_ path: String?, _ hostID: String?, _ showHidden: Bool) throws -> DirectoryBrowseResult
     typealias TunnelStatusLoader = @Sendable () -> DaemonClient.TunnelOutcome
     typealias TunnelConfigureAction = @Sendable (_ tunnelID: String, _ apiKeyFile: String) -> DaemonClient.TunnelOutcome
     typealias HubStatusLoader = @Sendable () -> DaemonClient.HubLinkOutcome
@@ -155,6 +163,9 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     typealias HubDisconnectAction = @Sendable () -> DaemonClient.HubLinkOutcome
     typealias EmbeddedHubStatusLoader = @Sendable () -> DaemonClient.EmbeddedHubOutcome
     typealias EmbeddedHubConfigureAction = @Sendable (_ params: EmbeddedHubConfigureParams) -> DaemonClient.EmbeddedHubOutcome
+    typealias HubEmbeddedPeerEnrollAction = @Sendable (_ params: HubEmbeddedPeerEnrollParams) -> DaemonClient.HubEmbeddedPeerEnrollOutcome
+    typealias HubEmbeddedPeerRevokeAction = @Sendable (_ hostID: String) -> DaemonClient.HubEmbeddedPeerRevokeOutcome
+    typealias HubEmbeddedHostUpdateAction = @Sendable (_ params: HubEmbeddedHostUpdateParams) -> DaemonClient.HubEmbeddedHostUpdateOutcome
     typealias HubTokenRotateAction = @Sendable (_ params: HubTokenRotateParams) -> DaemonClient.HubTokenRotateOutcome
     typealias CloudflareTunnelStatusLoader = @Sendable () -> DaemonClient.CloudflareTunnelOutcome
     typealias CloudflareTunnelConfigureAction = @Sendable (_ params: CloudflareTunnelConfigureParams) -> DaemonClient.CloudflareTunnelOutcome
@@ -218,10 +229,30 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     // MARK: - Projects State
 
     @Published var projects: [ProjectRecord] = []
+    @Published var selectedProjectHostFilter: String = "*"
+    @Published var selectedProjectKey: String?
     @Published var selectedProjectID: String?
     @Published var projectSessions: [ProjectSessionRecord] = []
     @Published var projectsLoading = false
     @Published var projectsError: String?
+    @Published var showAddProjectSheet = false
+    @Published var addProjectTargetHostID = ""
+    @Published var addProjectPath = ""
+    @Published var addProjectName = ""
+    @Published var addProjectWritable = true
+    @Published var addProjectSheetError: String?
+    @Published var addProjectSubmitting = false
+    @Published var showRemoteDirBrowser = false
+    @Published var remoteDirBrowserPath = ""
+    @Published var remoteDirBrowserParent: String?
+    @Published var remoteDirBrowserRoots: [DirectoryBrowseRoot] = []
+    @Published var remoteDirBrowserEntries: [DirectoryBrowseEntry] = []
+    @Published var remoteDirBrowserTruncated = false
+    @Published var remoteDirBrowserLoading = false
+    @Published var remoteDirBrowserError: String?
+    @Published var remoteDirBrowserShowHidden = false
+    @Published var remoteDirBrowserSearch = ""
+    @Published var remoteDirBrowserSelectedPath: String?
 
     // MARK: - Connections & Tunnel State
 
@@ -241,7 +272,10 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     // MARK: - Embedded HTTP MCP Hub State
 
     @Published var embeddedHubStatus: EmbeddedHubStatusResult? {
-        didSet { syncConnectedAppsToRecords() }
+        didSet {
+            syncConnectedAppsToRecords()
+            syncHostsToRecords()
+        }
     }
     @Published var embeddedHubError: String?
     @Published var embeddedHubLoading = false
@@ -259,6 +293,12 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     @Published var latestEmbeddedToken: String?
     @Published var copiedEmbeddedToken = false
     @Published var copiedEmbeddedHTTPConfig = false
+    @Published var latestEmbeddedPeerEnrollCode: String?
+    @Published var latestEmbeddedPeerEnrollExpiresAt: String?
+    @Published var latestEmbeddedPeerEnrollHubURL: String?
+    @Published var embeddedPeerBusy = false
+    @Published var embeddedPeerFeedback: String?
+    @Published var embeddedPeerFeedbackIsError = false
 
     // MARK: - Embedded OAuth 2.1 State (Gemini / ChatGPT Web Connectors)
 
@@ -352,13 +392,14 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     private let loadComputerStatusForPrincipal: ComputerStatusForPrincipalLoader
     private let grantComputerForPrincipalAction: ComputerGrantForPrincipalAction
     private let revokeComputerAction: ComputerRevokeAction
-    private let loadProjectsAction: ProjectsLoader
-    private let addProjectAction: ProjectAddAction
-    private let renameProjectAction: ProjectRenameAction
-    private let archiveProjectAction: ProjectArchiveAction
-    private let loadProjectSessionsAction: ProjectSessionsLoader
-    private let openProjectSessionAction: ProjectSessionOpenAction
-    private let archiveProjectSessionAction: ProjectSessionArchiveAction
+    private let loadProjectsForHostAction: ProjectsForHostLoader
+    private let addProjectForHostAction: ProjectAddForHostAction
+    private let renameProjectForHostAction: ProjectRenameForHostAction
+    private let archiveProjectForHostAction: ProjectArchiveForHostAction
+    private let loadProjectSessionsForHostAction: ProjectSessionsForHostLoader
+    private let openProjectSessionForHostAction: ProjectSessionOpenForHostAction
+    private let archiveProjectSessionForHostAction: ProjectSessionArchiveForHostAction
+    private let browseDirectoriesAction: DirectoryBrowserLoader
     private let loadTunnelStatus: TunnelStatusLoader
     private let configureTunnelAction: TunnelConfigureAction
     private let loadHubStatus: HubStatusLoader
@@ -366,6 +407,9 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     private let disconnectHubAction: HubDisconnectAction
     private let loadEmbeddedHubStatus: EmbeddedHubStatusLoader
     private let configureEmbeddedHubAction: EmbeddedHubConfigureAction
+    private let createEmbeddedPeerEnrollmentAction: HubEmbeddedPeerEnrollAction
+    private let revokeEmbeddedPeerAction: HubEmbeddedPeerRevokeAction
+    private let updateEmbeddedHostMetaAction: HubEmbeddedHostUpdateAction
     private let rotateHubTokenAction: HubTokenRotateAction
     private let loadCloudflareTunnelStatus: CloudflareTunnelStatusLoader
     private let configureCloudflareTunnelAction: CloudflareTunnelConfigureAction
@@ -389,6 +433,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     private var tunnelInFlight = false
     private var permissionsInFlight = false
     private var projectsInFlight = false
+    private var remoteDirBrowserRequestID = 0
 
     // Adaptive channel health polling while the main window is visible so
     // automatic Cloudflare / Tunnel / Hub reconnect transitions clear live.
@@ -426,13 +471,21 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         grantComputerAction: ComputerGrantAction? = nil,
         grantComputerForPrincipalAction: ComputerGrantForPrincipalAction? = nil,
         revokeComputerAction: @escaping ComputerRevokeAction = { try NativeComputerTrustClient().revoke(grantID: $0) },
-        loadProjectsAction: @escaping ProjectsLoader = { try ProjectManagementClient().projects(includeArchived: false) },
-        addProjectAction: @escaping ProjectAddAction = { try ProjectManagementClient().add(root: $0, name: $1) },
-        renameProjectAction: @escaping ProjectRenameAction = { try ProjectManagementClient().rename(id: $0, name: $1) },
-        archiveProjectAction: @escaping ProjectArchiveAction = { try ProjectManagementClient().archiveProject(id: $0) },
-        loadProjectSessionsAction: @escaping ProjectSessionsLoader = { try ProjectManagementClient().sessions(projectID: $0, includeArchived: true) },
-        openProjectSessionAction: @escaping ProjectSessionOpenAction = { try ProjectManagementClient().openSession(projectID: $0, title: $1) },
-        archiveProjectSessionAction: @escaping ProjectSessionArchiveAction = { try ProjectManagementClient().archiveSession(id: $0) },
+        loadProjectsAction: ProjectsLoader? = nil,
+        loadProjectsForHostAction: ProjectsForHostLoader? = nil,
+        addProjectAction: ProjectAddAction? = nil,
+        addProjectForHostAction: ProjectAddForHostAction? = nil,
+        renameProjectAction: ProjectRenameAction? = nil,
+        renameProjectForHostAction: ProjectRenameForHostAction? = nil,
+        archiveProjectAction: ProjectArchiveAction? = nil,
+        archiveProjectForHostAction: ProjectArchiveForHostAction? = nil,
+        loadProjectSessionsAction: ProjectSessionsLoader? = nil,
+        loadProjectSessionsForHostAction: ProjectSessionsForHostLoader? = nil,
+        openProjectSessionAction: ProjectSessionOpenAction? = nil,
+        openProjectSessionForHostAction: ProjectSessionOpenForHostAction? = nil,
+        archiveProjectSessionAction: ProjectSessionArchiveAction? = nil,
+        archiveProjectSessionForHostAction: ProjectSessionArchiveForHostAction? = nil,
+        browseDirectoriesAction: DirectoryBrowserLoader? = nil,
         loadTunnelStatus: @escaping TunnelStatusLoader = { DaemonClient.tunnelStatus() },
         configureTunnelAction: @escaping TunnelConfigureAction = { DaemonClient.tunnelConfigure(tunnelID: $0, apiKeyFile: $1) },
         loadHubStatus: @escaping HubStatusLoader = { DaemonClient.hubStatus() },
@@ -440,6 +493,9 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         disconnectHubAction: @escaping HubDisconnectAction = { DaemonClient.hubDisconnect() },
         loadEmbeddedHubStatus: @escaping EmbeddedHubStatusLoader = { DaemonClient.hubEmbeddedStatus() },
         configureEmbeddedHubAction: @escaping EmbeddedHubConfigureAction = { DaemonClient.hubEmbeddedConfigure($0) },
+        createEmbeddedPeerEnrollmentAction: @escaping HubEmbeddedPeerEnrollAction = { DaemonClient.hubEmbeddedPeerEnroll($0) },
+        revokeEmbeddedPeerAction: @escaping HubEmbeddedPeerRevokeAction = { DaemonClient.hubEmbeddedPeerRevoke(hostID: $0) },
+        updateEmbeddedHostMetaAction: @escaping HubEmbeddedHostUpdateAction = { DaemonClient.hubEmbeddedHostUpdate($0) },
         rotateHubTokenAction: @escaping HubTokenRotateAction = { DaemonClient.hubTokenRotate($0) },
         loadCloudflareTunnelStatus: @escaping CloudflareTunnelStatusLoader = { DaemonClient.hubCloudflareStatus() },
         configureCloudflareTunnelAction: @escaping CloudflareTunnelConfigureAction = { DaemonClient.hubCloudflareConfigure($0) },
@@ -519,13 +575,74 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             }
         }
         self.revokeComputerAction = revokeComputerAction
-        self.loadProjectsAction = loadProjectsAction
-        self.addProjectAction = addProjectAction
-        self.renameProjectAction = renameProjectAction
-        self.archiveProjectAction = archiveProjectAction
-        self.loadProjectSessionsAction = loadProjectSessionsAction
-        self.openProjectSessionAction = openProjectSessionAction
-        self.archiveProjectSessionAction = archiveProjectSessionAction
+        if let loadProjectsForHostAction {
+            self.loadProjectsForHostAction = loadProjectsForHostAction
+        } else if let loadProjectsAction {
+            self.loadProjectsForHostAction = { _ in try loadProjectsAction() }
+        } else {
+            self.loadProjectsForHostAction = { hostID in try ProjectManagementClient().projects(includeArchived: false, hostID: hostID) }
+        }
+        if let addProjectForHostAction {
+            self.addProjectForHostAction = addProjectForHostAction
+        } else if let addProjectAction {
+            self.addProjectForHostAction = { root, name, _, _ in try addProjectAction(root, name) }
+        } else {
+            self.addProjectForHostAction = { root, name, writable, hostID in
+                try ProjectManagementClient().add(root: root, name: name, writable: writable, hostID: hostID)
+            }
+        }
+        if let renameProjectForHostAction {
+            self.renameProjectForHostAction = renameProjectForHostAction
+        } else if let renameProjectAction {
+            self.renameProjectForHostAction = { id, name, _ in try renameProjectAction(id, name) }
+        } else {
+            self.renameProjectForHostAction = { id, name, hostID in
+                try ProjectManagementClient().rename(id: id, name: name, hostID: hostID)
+            }
+        }
+        if let archiveProjectForHostAction {
+            self.archiveProjectForHostAction = archiveProjectForHostAction
+        } else if let archiveProjectAction {
+            self.archiveProjectForHostAction = { id, _ in try archiveProjectAction(id) }
+        } else {
+            self.archiveProjectForHostAction = { id, hostID in
+                try ProjectManagementClient().archiveProject(id: id, hostID: hostID)
+            }
+        }
+        if let loadProjectSessionsForHostAction {
+            self.loadProjectSessionsForHostAction = loadProjectSessionsForHostAction
+        } else if let loadProjectSessionsAction {
+            self.loadProjectSessionsForHostAction = { id, _ in try loadProjectSessionsAction(id) }
+        } else {
+            self.loadProjectSessionsForHostAction = { id, hostID in
+                try ProjectManagementClient().sessions(projectID: id, includeArchived: true, hostID: hostID)
+            }
+        }
+        if let openProjectSessionForHostAction {
+            self.openProjectSessionForHostAction = openProjectSessionForHostAction
+        } else if let openProjectSessionAction {
+            self.openProjectSessionForHostAction = { id, title, _ in try openProjectSessionAction(id, title) }
+        } else {
+            self.openProjectSessionForHostAction = { id, title, hostID in
+                try ProjectManagementClient().openSession(projectID: id, title: title, hostID: hostID)
+            }
+        }
+        if let archiveProjectSessionForHostAction {
+            self.archiveProjectSessionForHostAction = archiveProjectSessionForHostAction
+        } else if let archiveProjectSessionAction {
+            self.archiveProjectSessionForHostAction = { id, _ in try archiveProjectSessionAction(id) }
+        } else {
+            self.archiveProjectSessionForHostAction = { id, hostID in
+                try ProjectManagementClient().archiveSession(id: id, hostID: hostID)
+            }
+        }
+        if let browseDirectoriesAction {
+            self.browseDirectoriesAction = browseDirectoriesAction
+        } else {
+            self.browseDirectoriesAction = { path, hostID, showHidden in
+                try ProjectManagementClient().browseDirectories(path: path, hostID: hostID, showHidden: showHidden)
+            }
+        }
         self.loadTunnelStatus = loadTunnelStatus
         self.configureTunnelAction = configureTunnelAction
         self.loadHubStatus = loadHubStatus
@@ -533,6 +650,9 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         self.disconnectHubAction = disconnectHubAction
         self.loadEmbeddedHubStatus = loadEmbeddedHubStatus
         self.configureEmbeddedHubAction = configureEmbeddedHubAction
+        self.createEmbeddedPeerEnrollmentAction = createEmbeddedPeerEnrollmentAction
+        self.revokeEmbeddedPeerAction = revokeEmbeddedPeerAction
+        self.updateEmbeddedHostMetaAction = updateEmbeddedHostMetaAction
         self.rotateHubTokenAction = rotateHubTokenAction
         self.loadCloudflareTunnelStatus = loadCloudflareTunnelStatus
         self.configureCloudflareTunnelAction = configureCloudflareTunnelAction
@@ -608,6 +728,56 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     func filterKey(for app: UnifiedConnectedApp) -> String {
         let sameFamilyCount = unifiedConnectedApps.filter { $0.appearance.key == app.appearance.key }.count
         return sameFamilyCount > 1 ? app.id : app.appearance.key
+    }
+
+    var hubManagedHosts: [EmbeddedHubPeerHost] {
+        var list: [EmbeddedHubPeerHost] = []
+        if let local = embeddedHubStatus?.local_host {
+            list.append(local)
+        }
+        if let peers = embeddedHubStatus?.peers {
+            list.append(contentsOf: peers)
+        }
+        return list.sorted { lhs, rhs in
+            if lhs.is_local != rhs.is_local {
+                return lhs.is_local && !rhs.is_local
+            }
+            if lhs.online != rhs.online {
+                return lhs.online && !rhs.online
+            }
+            let cmp = lhs.name.localizedCaseInsensitiveCompare(rhs.name)
+            if cmp != .orderedSame { return cmp == .orderedAscending }
+            return lhs.host_id.localizedCaseInsensitiveCompare(rhs.host_id) == .orderedAscending
+        }
+    }
+
+    var hubOnlineHostCount: Int {
+        hubManagedHosts.filter(\.online).count
+    }
+
+    func syncHostsToRecords() {
+        let next = hubManagedHosts.map { host in
+            HostFilterSeed(
+                hostID: host.host_id,
+                displayName: host.name,
+                note: host.note,
+                isLocal: host.is_local,
+                online: host.online,
+                os: host.os,
+                arch: host.arch
+            )
+        }
+        if recordsViewModel.hostSeeds != next {
+            recordsViewModel.hostSeeds = next
+        }
+    }
+
+    func openActivityFilteredByHost(_ hostID: String) {
+        syncHostsToRecords()
+        syncConnectedAppsToRecords()
+        selectedSection = .activity
+        recordsViewModel.applyHostFilter(hostID)
+        refresh(section: .activity)
     }
 
     func openActivityFilteredByApp(_ appKey: String) {
@@ -746,9 +916,59 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         }
     }
 
+    var hasMultipleProjectHosts: Bool {
+        hubManagedHosts.count > 1
+    }
+
+    var localHubHostID: String? {
+        embeddedHubStatus?.local_host?.host_id ?? hubManagedHosts.first(where: \.is_local)?.host_id
+    }
+
+    func isHostLocal(_ hostID: String) -> Bool {
+        let trimmed = hostID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+        if let localID = localHubHostID, trimmed.caseInsensitiveCompare(localID) == .orderedSame {
+            return true
+        }
+        return hubManagedHosts.first(where: { $0.host_id.caseInsensitiveCompare(trimmed) == .orderedSame })?.is_local ?? false
+    }
+
+    func isHostOnline(_ hostID: String) -> Bool {
+        let trimmed = hostID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+        if isHostLocal(trimmed) { return true }
+        return hubManagedHosts.first(where: { $0.host_id.caseInsensitiveCompare(trimmed) == .orderedSame })?.online ?? false
+    }
+
+    func isLocalProject(_ project: ProjectRecord) -> Bool {
+        guard let hid = project.host_id, !hid.isEmpty else { return true }
+        return isHostLocal(hid)
+    }
+
+    func hostDisplayInfo(for hostID: String?) -> (label: String, isLocal: Bool, online: Bool) {
+        guard let hid = hostID?.trimmingCharacters(in: .whitespacesAndNewlines), !hid.isEmpty else {
+            return (L10n.text("hub.host.local_badge", fallback: "This Mac"), true, true)
+        }
+        if let match = hubManagedHosts.first(where: { $0.host_id.caseInsensitiveCompare(hid) == .orderedSame }) {
+            let label = match.name.isEmpty ? (match.reported_name ?? match.host_id) : match.name
+            return (label, match.is_local, match.online)
+        }
+        if isHostLocal(hid) {
+            return (L10n.text("hub.host.local_badge", fallback: "This Mac"), true, true)
+        }
+        return (hid, false, false)
+    }
+
     var selectedProject: ProjectRecord? {
-        guard let id = selectedProjectID else { return availableProjects.first ?? projects.first }
-        return projects.first(where: { $0.project_id == id }) ?? availableProjects.first ?? projects.first
+        if let key = selectedProjectKey,
+           let match = projects.first(where: { $0.stableKey == key }) {
+            return match
+        }
+        if let id = selectedProjectID,
+           let match = projects.first(where: { $0.project_id == id }) {
+            return match
+        }
+        return availableProjects.first ?? projects.first
     }
 
     var hasActiveComputerSessions: Bool {
@@ -1271,15 +1491,23 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     }
 
     private func syncPaneVisibility() {
-        if selectedSection == .messages {
+        switch selectedSection {
+        case .messages:
+            recordsViewModel.stopAutoRefresh()
             recordsViewModel.sidebarSelection = .dotMessages
             recordsViewModel.dotViewModel.setPaneVisible(true)
             recordsViewModel.dotViewModel.refresh(silent: !recordsViewModel.dotViewModel.messages.isEmpty)
-        } else {
+        case .activity:
             recordsViewModel.dotViewModel.setPaneVisible(false)
-            if selectedSection == .activity && recordsViewModel.sidebarSelection == .dotMessages {
+            if recordsViewModel.sidebarSelection == .dotMessages {
                 recordsViewModel.sidebarSelection = .allCalls
             }
+            if windowVisible && !recordsViewModel.autoRefreshEnabled {
+                recordsViewModel.setAutoRefresh(true)
+            }
+        default:
+            recordsViewModel.dotViewModel.setPaneVisible(false)
+            recordsViewModel.stopAutoRefresh()
         }
     }
 
@@ -1305,13 +1533,22 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             refreshEmbeddedHub(silent: true)
             refreshTunnel(silent: true)
             syncConnectedAppsToRecords()
+            syncHostsToRecords()
             recordsViewModel.refreshActiveTab()
         case .messages:
             syncHookBaseURLToMessages()
             recordsViewModel.sidebarSelection = .dotMessages
             recordsViewModel.dotViewModel.refresh(silent: false)
         case .projects:
+            if embeddedHubStatus == nil {
+                refreshEmbeddedHub(silent: true)
+            }
             refreshProjects(silent: false)
+        case .hub:
+            refreshOverview(silent: overview.updatedAt != nil)
+            refreshEmbeddedHub(silent: embeddedHubStatus != nil)
+            refreshHubLink(silent: hubLinkStatus != nil)
+            refreshCloudflareTunnel(silent: cfTunnelStatus != nil)
         case .permissions:
             refreshPermissions(silent: false)
         case .connections:
@@ -1901,16 +2138,26 @@ final class DesktopWorkspaceViewModel: ObservableObject {
 
     // MARK: - Projects & Sessions
 
-    func refreshProjects(silent: Bool = false, selectID: String? = nil) {
+    func selectProjectHostFilter(_ hostID: String) {
+        let next = hostID.trimmingCharacters(in: .whitespacesAndNewlines)
+        selectedProjectHostFilter = next.isEmpty ? "*" : next
+        projectsError = nil
+        refreshProjects(silent: false)
+    }
+
+    func refreshProjects(silent: Bool = false, selectID: String? = nil, selectKey: String? = nil, preserveError: Bool = false) {
         guard !projectsInFlight else { return }
         projectsInFlight = true
         if !silent {
             projectsLoading = true
-            projectsError = nil
+            if !preserveError {
+                projectsError = nil
+            }
         }
-        let loader = loadProjectsAction
+        let hostFilter = selectedProjectHostFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+        let loader = loadProjectsForHostAction
         worker.async { [weak self] in
-            let result = Result { try loader() }
+            let result = Result { try loader(hostFilter.isEmpty ? "*" : hostFilter) }
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.projectsInFlight = false
@@ -1923,48 +2170,119 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                     if changed {
                         self.projects = list
                     }
-                    if self.projectsError != nil {
+                    if !preserveError && self.projectsError != nil {
                         self.projectsError = nil
                     }
-                    let nextSelectedID: String?
-                    if let selectID, list.contains(where: { $0.project_id == selectID }) {
-                        nextSelectedID = selectID
-                    } else if let current = self.selectedProjectID, list.contains(where: { $0.project_id == current }) {
-                        nextSelectedID = current
+                    let nextSelected: ProjectRecord?
+                    if let selectKey, let match = list.first(where: { $0.stableKey == selectKey }) {
+                        nextSelected = match
+                    } else if let selectID, let match = list.first(where: { $0.project_id == selectID }) {
+                        nextSelected = match
+                    } else if let currentKey = self.selectedProjectKey, let match = list.first(where: { $0.stableKey == currentKey }) {
+                        nextSelected = match
+                    } else if let currentID = self.selectedProjectID, let match = list.first(where: { $0.project_id == currentID }) {
+                        nextSelected = match
                     } else {
-                        nextSelectedID = list.first(where: Self.isProjectAvailable)?.project_id ?? list.first?.project_id
+                        nextSelected = list.first(where: Self.isProjectAvailable) ?? list.first
                     }
-                    let selectionChanged = self.selectedProjectID != nextSelectedID
+                    let selectionChanged = self.selectedProjectKey != nextSelected?.stableKey || self.selectedProjectID != nextSelected?.project_id
                     if selectionChanged {
-                        self.selectedProjectID = nextSelectedID
+                        self.selectedProjectKey = nextSelected?.stableKey
+                        self.selectedProjectID = nextSelected?.project_id
                     }
                     if !silent || changed || selectionChanged {
                         self.loadSessionsForSelectedProject()
                     }
                 case .failure(let error):
                     if !silent {
-                        self.projectsError = String(describing: error)
+                        self.projectsError = Self.formatProjectMutationError(error)
                     }
                 }
             }
         }
     }
 
+    func selectProject(_ project: ProjectRecord) {
+        if selectedProjectKey != project.stableKey {
+            projectsError = nil
+        }
+        selectedProjectKey = project.stableKey
+        selectedProjectID = project.project_id
+        loadSessionsForSelectedProject()
+    }
+
     func selectProject(_ projectID: String) {
+        if let match = projects.first(where: { $0.project_id == projectID }) {
+            selectProject(match)
+            return
+        }
+        if selectedProjectID != projectID {
+            projectsError = nil
+        }
+        selectedProjectKey = nil
         selectedProjectID = projectID
         loadSessionsForSelectedProject()
     }
 
+    static func formatProjectMutationError(_ error: Error) -> String {
+        if let ipcError = error as? HostIPCError,
+           case .rpc(_, let name, let message) = ipcError {
+            switch name {
+            case "project_has_active_work":
+                return L10n.text(
+                    "projects.error.active_work",
+                    fallback: "This project still has active runs or desktop sessions. Stop them before removing the registration."
+                )
+            case "session_has_active_work":
+                return L10n.text(
+                    "sessions.error.active_work",
+                    fallback: "This session still has active runs or desktop sessions. Stop them before archiving."
+                )
+            case "project_or_session_not_found":
+                return L10n.text(
+                    "projects.error.not_found",
+                    fallback: "This project or session could not be found."
+                )
+            case "host_offline":
+                return L10n.text(
+                    "desktop.projects.error.host_offline",
+                    fallback: "That host is currently offline. Reconnect it and try again."
+                )
+            case "host_not_found":
+                return L10n.text(
+                    "desktop.projects.error.host_not_found",
+                    fallback: "That host is no longer paired with this Hub."
+                )
+            case "native_files_grant_required":
+                return L10n.text(
+                    "desktop.projects.error.grant_required",
+                    fallback: "Remote host has not authorized Native Files access for this Hub yet. Grant file access on that host first."
+                )
+            case "native_files_scope_denied":
+                return L10n.text(
+                    "desktop.projects.error.scope_denied",
+                    fallback: "That folder path is outside the authorized Native Files roots on the target host."
+                )
+            default:
+                return message.isEmpty ? name : message
+            }
+        }
+        return String(describing: error)
+    }
+
     func loadSessionsForSelectedProject() {
-        guard let projectID = selectedProject?.project_id else {
+        guard let project = selectedProject else {
             projectSessions = []
             return
         }
-        let loader = loadProjectSessionsAction
+        let targetKey = project.stableKey
+        let projectID = project.project_id
+        let hostID = project.host_id
+        let loader = loadProjectSessionsForHostAction
         worker.async { [weak self] in
-            let result = Result { try loader(projectID) }
+            let result = Result { try loader(projectID, hostID) }
             DispatchQueue.main.async {
-                guard let self, self.selectedProject?.project_id == projectID else { return }
+                guard let self, self.selectedProject?.stableKey == targetKey else { return }
                 if case .success(let list) = result, self.projectSessions != list {
                     self.projectSessions = list
                 }
@@ -1973,6 +2291,23 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     }
 
     func promptAndAddProject() {
+        if hasMultipleProjectHosts {
+            let preferredHost: String
+            if selectedProjectHostFilter != "*",
+               hubManagedHosts.contains(where: { $0.host_id == selectedProjectHostFilter }) {
+                preferredHost = selectedProjectHostFilter
+            } else {
+                preferredHost = localHubHostID ?? hubManagedHosts.first?.host_id ?? ""
+            }
+            addProjectTargetHostID = preferredHost
+            addProjectPath = ""
+            addProjectName = ""
+            addProjectWritable = true
+            addProjectSheetError = nil
+            addProjectSubmitting = false
+            showAddProjectSheet = true
+            return
+        }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -1987,19 +2322,138 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         ), !name.isEmpty else { return }
         let root = url.path
         projectsLoading = true
+        projectsError = nil
         worker.async { [weak self] in
             guard let self else { return }
-            let result = Result { try self.addProjectAction(root, name) }
+            let result = Result { try self.addProjectForHostAction(root, name, true, nil) }
             DispatchQueue.main.async {
                 self.projectsLoading = false
                 switch result {
                 case .success(let created):
-                    self.refreshProjects(silent: false, selectID: created.project_id)
+                    self.refreshProjects(silent: false, selectKey: created.stableKey)
                 case .failure(let error):
-                    self.projectsError = String(describing: error)
+                    self.projectsError = Self.formatProjectMutationError(error)
                 }
             }
         }
+    }
+
+    func pickLocalFolderForAddProjectSheet() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = false
+        panel.prompt = L10n.text("projects.choose", fallback: "Choose")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        addProjectPath = url.path
+        if addProjectName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            addProjectName = url.lastPathComponent
+        }
+        addProjectSheetError = nil
+    }
+
+    func openRemoteDirBrowser() {
+        let targetHost = addProjectTargetHostID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !targetHost.isEmpty, isHostOnline(targetHost) else {
+            addProjectSheetError = L10n.text("desktop.projects.error.host_offline", fallback: "That host is currently offline. Reconnect it and try again.")
+            return
+        }
+        remoteDirBrowserSearch = ""
+        remoteDirBrowserSelectedPath = nil
+        remoteDirBrowserError = nil
+        showRemoteDirBrowser = true
+        let initialPath = addProjectPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        loadRemoteDirectories(path: initialPath.isEmpty ? nil : initialPath)
+    }
+
+    func loadRemoteDirectories(path: String?) {
+        let targetHost = addProjectTargetHostID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hostParam: String? = targetHost.isEmpty ? nil : targetHost
+        let showHidden = remoteDirBrowserShowHidden
+        remoteDirBrowserRequestID += 1
+        let reqID = remoteDirBrowserRequestID
+        remoteDirBrowserLoading = true
+        remoteDirBrowserError = nil
+        worker.async { [weak self] in
+            guard let self else { return }
+            let result = Result { try self.browseDirectoriesAction(path, hostParam, showHidden) }
+            DispatchQueue.main.async {
+                guard reqID == self.remoteDirBrowserRequestID else { return }
+                self.remoteDirBrowserLoading = false
+                switch result {
+                case .success(let output):
+                    self.remoteDirBrowserPath = output.path
+                    self.remoteDirBrowserParent = (output.parent?.isEmpty == false) ? output.parent : nil
+                    self.remoteDirBrowserRoots = output.roots
+                    self.remoteDirBrowserEntries = output.entries
+                    self.remoteDirBrowserTruncated = output.truncated
+                    self.remoteDirBrowserSelectedPath = output.path.isEmpty ? nil : output.path
+                    self.remoteDirBrowserSearch = ""
+                    self.remoteDirBrowserError = nil
+                case .failure(let error):
+                    self.remoteDirBrowserError = Self.formatProjectMutationError(error)
+                }
+            }
+        }
+    }
+
+    func selectRemoteDirectory(_ path: String) {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        addProjectPath = trimmed
+        if addProjectName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let normalized = trimmed.replacingOccurrences(of: "\\", with: "/")
+            let base = (normalized as NSString).lastPathComponent
+            if !base.isEmpty && base != "/" {
+                addProjectName = base
+            }
+        }
+        addProjectSheetError = nil
+        showRemoteDirBrowser = false
+    }
+
+    func submitAddProjectSheet() {
+        let root = addProjectPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !root.isEmpty else {
+            addProjectSheetError = L10n.text("desktop.projects.add_sheet.path_required", fallback: "Enter or choose a folder path.")
+            return
+        }
+        let targetHost = addProjectTargetHostID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !targetHost.isEmpty && !isHostLocal(targetHost) && !isHostOnline(targetHost) {
+            addProjectSheetError = L10n.text("desktop.projects.error.host_offline", fallback: "That host is currently offline. Reconnect it and try again.")
+            return
+        }
+        var name = addProjectName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty {
+            let normalized = root.replacingOccurrences(of: "\\", with: "/")
+            name = (normalized as NSString).lastPathComponent
+            if name.isEmpty || name == "/" { name = "Project" }
+        }
+        let writable = addProjectWritable
+        let hostParam: String? = targetHost.isEmpty ? nil : targetHost
+        addProjectSubmitting = true
+        addProjectSheetError = nil
+        worker.async { [weak self] in
+            guard let self else { return }
+            let result = Result { try self.addProjectForHostAction(root, name, writable, hostParam) }
+            DispatchQueue.main.async {
+                self.addProjectSubmitting = false
+                switch result {
+                case .success(let created):
+                    self.showAddProjectSheet = false
+                    self.refreshProjects(silent: false, selectKey: created.stableKey)
+                case .failure(let error):
+                    self.addProjectSheetError = Self.formatProjectMutationError(error)
+                }
+            }
+        }
+    }
+
+    func copyPathToPasteboard(_ path: String) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(path, forType: .string)
     }
 
     func promptAndRenameProject(_ project: ProjectRecord) {
@@ -2008,17 +2462,20 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             initialValue: project.name
         ), !name.isEmpty else { return }
         let id = project.project_id
+        let hostID = project.host_id
+        let key = project.stableKey
         projectsLoading = true
+        projectsError = nil
         worker.async { [weak self] in
             guard let self else { return }
-            let result = Result { try self.renameProjectAction(id, name) }
+            let result = Result { try self.renameProjectForHostAction(id, name, hostID) }
             DispatchQueue.main.async {
                 self.projectsLoading = false
                 switch result {
                 case .success:
-                    self.refreshProjects(silent: false, selectID: id)
+                    self.refreshProjects(silent: false, selectKey: key)
                 case .failure(let error):
-                    self.projectsError = String(describing: error)
+                    self.projectsError = Self.formatProjectMutationError(error)
                 }
             }
         }
@@ -2035,11 +2492,12 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         alert.addButton(withTitle: L10n.text("common.cancel", fallback: "Cancel"))
         alert.addButton(withTitle: L10n.text("common.remove", fallback: "Remove"))
         guard alert.runModal() == .alertSecondButtonReturn else { return }
-        archiveProject(project.project_id)
+        archiveProjects([(id: project.project_id, hostID: project.host_id)])
     }
 
     func archiveProject(_ id: String) {
-        archiveProjects([id])
+        let hostID = projects.first(where: { $0.project_id == id })?.host_id
+        archiveProjects([(id: id, hostID: hostID)])
     }
 
     func confirmAndCleanUnavailableProjects() {
@@ -2062,22 +2520,28 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         alert.addButton(withTitle: L10n.text("common.cancel", fallback: "Cancel"))
         alert.addButton(withTitle: L10n.text("projects.clean_unavailable.btn", fallback: "Remove All"))
         guard alert.runModal() == .alertSecondButtonReturn else { return }
-        archiveProjects(stale.map(\.project_id))
+        archiveProjects(stale.map { ($0.project_id, $0.host_id) })
     }
 
     func archiveProjects(_ ids: [String]) {
-        let uniqueIDs = Array(NSOrderedSet(array: ids).compactMap { $0 as? String })
-        guard !uniqueIDs.isEmpty else { return }
+        let targets = ids.map { id in (id: id, hostID: projects.first(where: { $0.project_id == id })?.host_id) }
+        archiveProjects(targets)
+    }
+
+    func archiveProjects(_ targets: [(id: String, hostID: String?)]) {
+        var seen = Set<String>()
+        let uniqueTargets = targets.filter { seen.insert("\($0.hostID ?? "")|\($0.id)").inserted }
+        guard !uniqueTargets.isEmpty else { return }
         projectsLoading = true
         projectsError = nil
-        let archive = archiveProjectAction
+        let archive = archiveProjectForHostAction
         worker.async { [weak self] in
             var errors: [String] = []
-            for id in uniqueIDs {
+            for target in uniqueTargets {
                 do {
-                    _ = try archive(id)
+                    _ = try archive(target.id, target.hostID)
                 } catch {
-                    errors.append(String(describing: error))
+                    errors.append(Self.formatProjectMutationError(error))
                 }
             }
             DispatchQueue.main.async {
@@ -2086,7 +2550,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                 if !errors.isEmpty {
                     self.projectsError = errors.joined(separator: "\n")
                 }
-                self.refreshProjects(silent: false)
+                self.refreshProjects(silent: false, preserveError: !errors.isEmpty)
             }
         }
     }
@@ -2097,15 +2561,17 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             initialValue: ""
         ) else { return }
         let id = project.project_id
+        let hostID = project.host_id
+        projectsError = nil
         worker.async { [weak self] in
             guard let self else { return }
-            let result = Result { try self.openProjectSessionAction(id, title) }
+            let result = Result { try self.openProjectSessionForHostAction(id, title, hostID) }
             DispatchQueue.main.async {
                 switch result {
                 case .success:
                     self.loadSessionsForSelectedProject()
                 case .failure(let error):
-                    self.projectsError = String(describing: error)
+                    self.projectsError = Self.formatProjectMutationError(error)
                 }
             }
         }
@@ -2113,15 +2579,17 @@ final class DesktopWorkspaceViewModel: ObservableObject {
 
     func archiveProjectSession(_ session: ProjectSessionRecord) {
         let id = session.session_id
+        let hostID = session.host_id ?? selectedProject?.host_id
+        projectsError = nil
         worker.async { [weak self] in
             guard let self else { return }
-            let result = Result { try self.archiveProjectSessionAction(id) }
+            let result = Result { try self.archiveProjectSessionForHostAction(id, hostID) }
             DispatchQueue.main.async {
                 switch result {
                 case .success:
                     self.loadSessionsForSelectedProject()
                 case .failure(let error):
-                    self.projectsError = String(describing: error)
+                    self.projectsError = Self.formatProjectMutationError(error)
                 }
             }
         }
@@ -2507,6 +2975,120 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                         self.embeddedFeedback = errMsg
                         self.embeddedFeedbackIsError = true
                     }
+                }
+            }
+        }
+    }
+
+    func createEmbeddedPeerEnrollment(ttlSeconds: Int = 600) {
+        guard !embeddedPeerBusy else { return }
+        embeddedPeerBusy = true
+        embeddedPeerFeedback = nil
+        embeddedPeerFeedbackIsError = false
+        let action = createEmbeddedPeerEnrollmentAction
+        let params = HubEmbeddedPeerEnrollParams(ttlSeconds: ttlSeconds)
+        worker.async { [weak self] in
+            let outcome = action(params)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.embeddedPeerBusy = false
+                if let result = outcome.result {
+                    self.embeddedHubStatus = result.embedded_status
+                    self.latestEmbeddedPeerEnrollCode = result.enrollment_code
+                    self.latestEmbeddedPeerEnrollExpiresAt = result.expires_at
+                    self.latestEmbeddedPeerEnrollHubURL = result.hub_url
+                    self.embeddedPeerFeedback = L10n.text(
+                        "desktop.hub.embedded.peers.enrolled_code",
+                        fallback: "Generated a one-time pairing code (valid for 10 minutes)."
+                    )
+                    self.embeddedPeerFeedbackIsError = false
+                } else {
+                    self.embeddedPeerFeedback = outcome.error ?? L10n.text(
+                        "desktop.hub.embedded.peers.enroll_failed",
+                        fallback: "Failed to generate pairing code."
+                    )
+                    self.embeddedPeerFeedbackIsError = true
+                }
+            }
+        }
+    }
+
+    func dismissLatestEmbeddedPeerEnrollCode() {
+        latestEmbeddedPeerEnrollCode = nil
+        latestEmbeddedPeerEnrollExpiresAt = nil
+        latestEmbeddedPeerEnrollHubURL = nil
+    }
+
+    func updateEmbeddedHostMeta(
+        hostID: String,
+        name: String,
+        note: String,
+        completion: (@MainActor (Bool, String?) -> Void)? = nil
+    ) {
+        let trimmedID = hostID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedID.isEmpty, !embeddedPeerBusy else { return }
+        embeddedPeerBusy = true
+        embeddedPeerFeedback = nil
+        embeddedPeerFeedbackIsError = false
+        let action = updateEmbeddedHostMetaAction
+        let params = HubEmbeddedHostUpdateParams(
+            hostID: trimmedID,
+            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+            note: note.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+        worker.async { [weak self] in
+            let outcome = action(params)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.embeddedPeerBusy = false
+                if let result = outcome.result {
+                    self.embeddedHubStatus = result.embedded_status
+                    self.embeddedPeerFeedback = L10n.format(
+                        "desktop.hub.host.edit.saved",
+                        fallback: "Updated host \"%@\".",
+                        result.name
+                    )
+                    self.embeddedPeerFeedbackIsError = false
+                    completion?(true, nil)
+                } else {
+                    let msg = outcome.error ?? L10n.text(
+                        "desktop.hub.host.edit.failed",
+                        fallback: "Failed to save host name and remark."
+                    )
+                    self.embeddedPeerFeedback = msg
+                    self.embeddedPeerFeedbackIsError = true
+                    completion?(false, msg)
+                }
+            }
+        }
+    }
+
+    func revokeEmbeddedPeer(hostID: String) {
+        let trimmed = hostID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !embeddedPeerBusy else { return }
+        embeddedPeerBusy = true
+        embeddedPeerFeedback = nil
+        embeddedPeerFeedbackIsError = false
+        let action = revokeEmbeddedPeerAction
+        worker.async { [weak self] in
+            let outcome = action(trimmed)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.embeddedPeerBusy = false
+                if let result = outcome.result {
+                    self.embeddedHubStatus = result.embedded_status
+                    self.embeddedPeerFeedback = L10n.format(
+                        "desktop.hub.embedded.peers.revoked",
+                        fallback: "Revoked peer host %@.",
+                        result.host_id
+                    )
+                    self.embeddedPeerFeedbackIsError = false
+                } else {
+                    self.embeddedPeerFeedback = outcome.error ?? L10n.text(
+                        "desktop.hub.embedded.peers.revoke_failed",
+                        fallback: "Failed to revoke peer host."
+                    )
+                    self.embeddedPeerFeedbackIsError = true
                 }
             }
         }

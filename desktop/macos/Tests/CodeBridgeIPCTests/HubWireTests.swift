@@ -10,6 +10,9 @@ final class HubWireTests: XCTestCase {
         XCTAssertEqual(HostIPCMethod.hubDisconnect, "hub.disconnect")
         XCTAssertEqual(HostIPCMethod.hubEmbeddedStatus, "hub.embedded_status")
         XCTAssertEqual(HostIPCMethod.hubEmbeddedConfigure, "hub.embedded_configure")
+        XCTAssertEqual(HostIPCMethod.hubEmbeddedPeerEnroll, "hub.embedded_peer_enroll")
+        XCTAssertEqual(HostIPCMethod.hubEmbeddedPeerRevoke, "hub.embedded_peer_revoke")
+        XCTAssertEqual(HostIPCMethod.hubEmbeddedHostUpdate, "hub.embedded_host_update")
         XCTAssertEqual(HostIPCMethod.hubTokenRotate, "hub.token_rotate")
         XCTAssertEqual(HostIPCMethod.hubCloudflareStatus, "hub.cloudflare_status")
         XCTAssertEqual(HostIPCMethod.hubCloudflareConfigure, "hub.cloudflare_configure")
@@ -213,6 +216,102 @@ final class HubWireTests: XCTestCase {
         XCTAssertFalse(legacyEmb.oauth_enabled)
         XCTAssertFalse(legacyEmb.oauth_has_password)
         XCTAssertTrue(legacyEmb.oauth_clients.isEmpty)
+        XCTAssertTrue(legacyEmb.peers.isEmpty)
+
+        // Embedded peer host list & enroll/revoke round-trips.
+        let peerJSON = Data("""
+        {
+          "enrollment_code": "enr_abc123",
+          "expires_at": "2026-12-26T02:00:00Z",
+          "hub_id": "emb_xyz987",
+          "hub_url": "https://mcp.example.com",
+          "embedded_status": {
+            "enabled": true,
+            "running": true,
+            "accept_peers": true,
+            "local_host": {
+              "host_id": "mac-studio",
+              "name": "主力 Mac",
+              "reported_name": "Mac-Studio.local",
+              "note": "本地开发机",
+              "os": "darwin",
+              "arch": "arm64",
+              "online": true,
+              "is_local": true,
+              "is_default": true,
+              "tool_count": 24,
+              "capabilities": {
+                "files": true,
+                "shell": true,
+                "browser": true,
+                "computer": true
+              }
+            },
+            "peers": [
+              {
+                "host_id": "arm-free-1",
+                "name": "OCI ARM 节点",
+                "reported_name": "OCI ARM",
+                "note": "后端与 Docker",
+                "account_id": "default",
+                "os": "linux",
+                "arch": "arm64",
+                "daemon_version": "0.4.4-ffb0a23",
+                "online": true,
+                "is_local": false,
+                "is_default": false,
+                "connected_at": "2026-12-26T06:41:22Z",
+                "last_seen": "2026-12-26T06:41:25Z",
+                "tool_count": 18,
+                "capabilities": {
+                  "files": true,
+                  "shell": true,
+                  "browser": false,
+                  "computer": false
+                }
+              }
+            ]
+          }
+        }
+        """.utf8)
+        let enrollRes = try JSONDecoder().decode(HubEmbeddedPeerEnrollResult.self, from: peerJSON)
+        XCTAssertEqual(enrollRes.enrollment_code, "enr_abc123")
+        XCTAssertEqual(enrollRes.hub_url, "https://mcp.example.com")
+        XCTAssertEqual(enrollRes.embedded_status.local_host?.host_id, "mac-studio")
+        XCTAssertEqual(enrollRes.embedded_status.local_host?.name, "主力 Mac")
+        XCTAssertEqual(enrollRes.embedded_status.local_host?.reported_name, "Mac-Studio.local")
+        XCTAssertEqual(enrollRes.embedded_status.local_host?.note, "本地开发机")
+        XCTAssertEqual(enrollRes.embedded_status.local_host?.is_local, true)
+        XCTAssertEqual(enrollRes.embedded_status.peers.count, 1)
+        XCTAssertEqual(enrollRes.embedded_status.peers[0].host_id, "arm-free-1")
+        XCTAssertEqual(enrollRes.embedded_status.peers[0].name, "OCI ARM 节点")
+        XCTAssertEqual(enrollRes.embedded_status.peers[0].reported_name, "OCI ARM")
+        XCTAssertEqual(enrollRes.embedded_status.peers[0].note, "后端与 Docker")
+        XCTAssertTrue(enrollRes.embedded_status.peers[0].online)
+        XCTAssertFalse(enrollRes.embedded_status.peers[0].is_local)
+        XCTAssertFalse(enrollRes.embedded_status.peers[0].is_default)
+        XCTAssertEqual(enrollRes.embedded_status.peers[0].tool_count, 18)
+        XCTAssertEqual(
+            enrollRes.embedded_status.peers[0].capabilities,
+            EmbeddedHubPeerCapabilities(files: true, shell: true, browser: false, computer: false)
+        )
+
+        let hostUpdateJSON = Data("""
+        {
+          "host_id": "arm-free-1",
+          "name": "Oracle ARM",
+          "note": "CI Runner",
+          "embedded_status": {
+            "enabled": true,
+            "running": true,
+            "accept_peers": true
+          }
+        }
+        """.utf8)
+        let hostUpdateRes = try JSONDecoder().decode(HubEmbeddedHostUpdateResult.self, from: hostUpdateJSON)
+        XCTAssertEqual(hostUpdateRes.host_id, "arm-free-1")
+        XCTAssertEqual(hostUpdateRes.name, "Oracle ARM")
+        XCTAssertEqual(hostUpdateRes.note, "CI Runner")
 
         // OAuth static client create & delete wire round-trips.
         let createParams = HubOAuthClientCreateParams(

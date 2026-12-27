@@ -369,7 +369,7 @@ func (d *Daemon) registerNativeShellTool(s *mcp.Server, class CallerClass) {
 	if d.nativeShell == nil || d.nativeShell.audit == nil || d.nativeShell.trust == nil {
 		return
 	}
-	tool := &mcp.Tool{Name: "bash", Description: toolDescBash, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), OpenWorldHint: new(true)}}
+	tool := &mcp.Tool{Name: "bash", Description: toolDescBash, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(false)}}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in nativeBashInput) (*mcp.CallToolResult, any, error) {
 		return d.callNativeBash(ctx, class, in), nil, nil
 	})

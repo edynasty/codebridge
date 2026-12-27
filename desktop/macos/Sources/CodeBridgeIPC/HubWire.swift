@@ -326,6 +326,219 @@ public struct HubOAuthClientDeleteResult: Codable, Equatable, Sendable {
     }
 }
 
+/// Capability flags summarizing what a paired peer PC exposes.
+public struct EmbeddedHubPeerCapabilities: Codable, Equatable, Sendable {
+    public var files: Bool
+    public var shell: Bool
+    public var browser: Bool
+    public var computer: Bool
+
+    public init(
+        files: Bool = false,
+        shell: Bool = false,
+        browser: Bool = false,
+        computer: Bool = false
+    ) {
+        self.files = files
+        self.shell = shell
+        self.browser = browser
+        self.computer = computer
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case files, shell, browser, computer
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.files = try c.decodeIfPresent(Bool.self, forKey: .files) ?? false
+        self.shell = try c.decodeIfPresent(Bool.self, forKey: .shell) ?? false
+        self.browser = try c.decodeIfPresent(Bool.self, forKey: .browser) ?? false
+        self.computer = try c.decodeIfPresent(Bool.self, forKey: .computer) ?? false
+    }
+}
+
+/// Secret-free metadata for a paired peer PC connected to the Embedded Hub.
+public struct EmbeddedHubPeerHost: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { host_id }
+    public var host_id: String
+    public var name: String
+    public var reported_name: String?
+    public var note: String?
+    public var account_id: String?
+    public var os: String?
+    public var arch: String?
+    public var daemon_version: String?
+    public var online: Bool
+    public var is_local: Bool
+    public var is_default: Bool
+    public var connected_at: String?
+    public var last_seen: String?
+    public var tool_count: Int
+    public var capabilities: EmbeddedHubPeerCapabilities
+
+    public init(
+        hostID: String,
+        name: String,
+        reportedName: String? = nil,
+        note: String? = nil,
+        accountID: String? = nil,
+        os: String? = nil,
+        arch: String? = nil,
+        daemonVersion: String? = nil,
+        online: Bool = false,
+        isLocal: Bool = false,
+        isDefault: Bool = false,
+        connectedAt: String? = nil,
+        lastSeen: String? = nil,
+        toolCount: Int = 0,
+        capabilities: EmbeddedHubPeerCapabilities = .init()
+    ) {
+        self.host_id = hostID
+        self.name = name
+        self.reported_name = reportedName
+        self.note = note
+        self.account_id = accountID
+        self.os = os
+        self.arch = arch
+        self.daemon_version = daemonVersion
+        self.online = online
+        self.is_local = isLocal
+        self.is_default = isDefault
+        self.connected_at = connectedAt
+        self.last_seen = lastSeen
+        self.tool_count = toolCount
+        self.capabilities = capabilities
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case host_id, name, reported_name, note, account_id, os, arch, daemon_version
+        case online, is_local, is_default, connected_at, last_seen, tool_count, capabilities
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.host_id = try c.decode(String.self, forKey: .host_id)
+        self.name = try c.decodeIfPresent(String.self, forKey: .name) ?? host_id
+        self.reported_name = try c.decodeIfPresent(String.self, forKey: .reported_name)
+        self.note = try c.decodeIfPresent(String.self, forKey: .note)
+        self.account_id = try c.decodeIfPresent(String.self, forKey: .account_id)
+        self.os = try c.decodeIfPresent(String.self, forKey: .os)
+        self.arch = try c.decodeIfPresent(String.self, forKey: .arch)
+        self.daemon_version = try c.decodeIfPresent(String.self, forKey: .daemon_version)
+        self.online = try c.decodeIfPresent(Bool.self, forKey: .online) ?? false
+        self.is_local = try c.decodeIfPresent(Bool.self, forKey: .is_local) ?? false
+        self.is_default = try c.decodeIfPresent(Bool.self, forKey: .is_default) ?? false
+        self.connected_at = try c.decodeIfPresent(String.self, forKey: .connected_at)
+        self.last_seen = try c.decodeIfPresent(String.self, forKey: .last_seen)
+        self.tool_count = try c.decodeIfPresent(Int.self, forKey: .tool_count) ?? 0
+        do {
+            self.capabilities = try c.decodeIfPresent(EmbeddedHubPeerCapabilities.self, forKey: .capabilities) ?? .init()
+        } catch DecodingError.typeMismatch {
+            let list = try c.decodeIfPresent([String].self, forKey: .capabilities) ?? []
+            self.capabilities = EmbeddedHubPeerCapabilities(
+                files: list.contains("files"),
+                shell: list.contains("shell"),
+                browser: list.contains("browser"),
+                computer: list.contains("computer")
+            )
+        }
+    }
+}
+
+/// Request payload for `hub.embedded_peer_enroll`.
+public struct HubEmbeddedPeerEnrollParams: Codable, Equatable, Sendable {
+    public var ttl_seconds: Int?
+    public var account_id: String?
+
+    public init(ttlSeconds: Int? = 600, accountID: String? = nil) {
+        self.ttl_seconds = ttlSeconds
+        self.account_id = accountID
+    }
+}
+
+/// Response payload for `hub.embedded_peer_enroll`.
+public struct HubEmbeddedPeerEnrollResult: Codable, Equatable, Sendable {
+    public var enrollment_code: String
+    public var expires_at: String
+    public var hub_id: String
+    public var hub_url: String?
+    public var embedded_status: EmbeddedHubStatusResult
+
+    public init(
+        enrollmentCode: String,
+        expiresAt: String,
+        hubID: String,
+        hubURL: String? = nil,
+        embeddedStatus: EmbeddedHubStatusResult
+    ) {
+        self.enrollment_code = enrollmentCode
+        self.expires_at = expiresAt
+        self.hub_id = hubID
+        self.hub_url = hubURL
+        self.embedded_status = embeddedStatus
+    }
+}
+
+/// Request payload for `hub.embedded_peer_revoke`.
+public struct HubEmbeddedPeerRevokeParams: Codable, Equatable, Sendable {
+    public var host_id: String
+
+    public init(hostID: String) {
+        self.host_id = hostID
+    }
+}
+
+/// Response payload for `hub.embedded_peer_revoke`.
+public struct HubEmbeddedPeerRevokeResult: Codable, Equatable, Sendable {
+    public var revoked: Bool
+    public var host_id: String
+    public var embedded_status: EmbeddedHubStatusResult
+
+    public init(
+        revoked: Bool,
+        hostID: String,
+        embeddedStatus: EmbeddedHubStatusResult
+    ) {
+        self.revoked = revoked
+        self.host_id = hostID
+        self.embedded_status = embeddedStatus
+    }
+}
+
+/// Request payload for `hub.embedded_host_update`.
+public struct HubEmbeddedHostUpdateParams: Codable, Equatable, Sendable {
+    public var host_id: String
+    public var name: String
+    public var note: String
+
+    public init(hostID: String, name: String, note: String) {
+        self.host_id = hostID
+        self.name = name
+        self.note = note
+    }
+}
+
+/// Response payload for `hub.embedded_host_update`.
+public struct HubEmbeddedHostUpdateResult: Codable, Equatable, Sendable {
+    public var host_id: String
+    public var name: String
+    public var note: String
+    public var embedded_status: EmbeddedHubStatusResult
+
+    public init(
+        hostID: String,
+        name: String,
+        note: String,
+        embeddedStatus: EmbeddedHubStatusResult
+    ) {
+        self.host_id = hostID
+        self.name = name
+        self.note = note
+        self.embedded_status = embeddedStatus
+    }
+}
+
 /// Secret-free read model for the built-in Embedded HTTP MCP Hub (`hub.embedded_status`).
 public struct EmbeddedHubStatusResult: Codable, Equatable, Sendable {
     public var enabled: Bool
@@ -342,6 +555,8 @@ public struct EmbeddedHubStatusResult: Codable, Equatable, Sendable {
     public var host_id: String?
     public var active_sessions: Int
     public var connected_clients: [ConnectedMCPClient]
+    public var local_host: EmbeddedHubPeerHost?
+    public var peers: [EmbeddedHubPeerHost]
     public var has_local_token: Bool
     public var local_token_id: String?
     public var has_remote_token: Bool
@@ -370,6 +585,8 @@ public struct EmbeddedHubStatusResult: Codable, Equatable, Sendable {
         hostID: String? = nil,
         activeSessions: Int = 0,
         connectedClients: [ConnectedMCPClient] = [],
+        localHost: EmbeddedHubPeerHost? = nil,
+        peers: [EmbeddedHubPeerHost] = [],
         hasLocalToken: Bool = false,
         localTokenID: String? = nil,
         hasRemoteToken: Bool = false,
@@ -397,6 +614,8 @@ public struct EmbeddedHubStatusResult: Codable, Equatable, Sendable {
         self.host_id = hostID
         self.active_sessions = activeSessions
         self.connected_clients = connectedClients
+        self.local_host = localHost
+        self.peers = peers
         self.has_local_token = hasLocalToken
         self.local_token_id = localTokenID
         self.has_remote_token = hasRemoteToken
@@ -415,7 +634,7 @@ public struct EmbeddedHubStatusResult: Codable, Equatable, Sendable {
         case enabled, running, listen_addr, effective_addr, public_url, auth_mode
         case accept_peers, stateless, allow_computer
         case local_hub_id, principal_id, host_id
-        case active_sessions, connected_clients, has_local_token, local_token_id, has_remote_token, remote_token_count, active_token_count
+        case active_sessions, connected_clients, local_host, peers, has_local_token, local_token_id, has_remote_token, remote_token_count, active_token_count
         case oauth_enabled, oauth_issuer, oauth_username, oauth_has_password, oauth_clients
         case source, last_error
     }
@@ -436,6 +655,8 @@ public struct EmbeddedHubStatusResult: Codable, Equatable, Sendable {
         self.host_id = try c.decodeIfPresent(String.self, forKey: .host_id)
         self.active_sessions = try c.decodeIfPresent(Int.self, forKey: .active_sessions) ?? 0
         self.connected_clients = try c.decodeIfPresent([ConnectedMCPClient].self, forKey: .connected_clients) ?? []
+        self.local_host = try c.decodeIfPresent(EmbeddedHubPeerHost.self, forKey: .local_host)
+        self.peers = try c.decodeIfPresent([EmbeddedHubPeerHost].self, forKey: .peers) ?? []
         self.has_local_token = try c.decodeIfPresent(Bool.self, forKey: .has_local_token) ?? false
         self.local_token_id = try c.decodeIfPresent(String.self, forKey: .local_token_id)
         self.has_remote_token = try c.decodeIfPresent(Bool.self, forKey: .has_remote_token) ?? false

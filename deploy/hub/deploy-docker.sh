@@ -31,6 +31,7 @@ PUBLIC_URL=""
 DOMAIN=""
 HUB_NAME="CodeBridge Hub"
 AUTH_MODE="bearer"
+AS_ADMIN_PASSWORD=""
 HUB_PORT="8090"
 ALLOW_COMPUTER="false"
 NO_BUILD="false"
@@ -52,6 +53,7 @@ Options:
   --public-url <https://...>       Canonical public HTTPS URL (required for --cf-token)
   --hub-name <NAME>                Display name for this Hub (default: "CodeBridge Hub")
   --auth-mode <bearer|oauth|both>  Auth mode (default: bearer)
+  --as-admin-password <PASSWORD>   Embedded OAuth 2.1 admin password (required for oauth|both unless external OAuth is set)
   --port <PORT>                    Host loopback port for hub (default: 8090)
   --allow-computer                 Allow computer_* tools when authorized
   --no-build                       Skip docker image build (use existing/CODEBRIDGE_HUB_IMAGE)
@@ -69,6 +71,7 @@ while [[ $# -gt 0 ]]; do
     --public-url) PUBLIC_URL="${2:-}"; shift 2 ;;
     --hub-name) HUB_NAME="${2:-}"; shift 2 ;;
     --auth-mode) AUTH_MODE="${2:-}"; shift 2 ;;
+    --as-admin-password) AS_ADMIN_PASSWORD="${2:-}"; shift 2 ;;
     --port) HUB_PORT="${2:-}"; shift 2 ;;
     --allow-computer) ALLOW_COMPUTER="true"; shift ;;
     --no-build) NO_BUILD="true"; shift ;;
@@ -101,7 +104,11 @@ if [[ "${UNINSTALL}" == "true" ]]; then
       compose --profile cloudflare --profile cloudflare-quick --profile caddy down --remove-orphans
     fi
   else
-    docker compose -f "${COMPOSE_FILE}" --profile cloudflare --profile cloudflare-quick --profile caddy down --remove-orphans ${PURGE_DATA:+-v}
+    if [[ "${PURGE_DATA}" == "true" ]]; then
+      docker compose -f "${COMPOSE_FILE}" --profile cloudflare --profile cloudflare-quick --profile caddy down --remove-orphans -v
+    else
+      docker compose -f "${COMPOSE_FILE}" --profile cloudflare --profile cloudflare-quick --profile caddy down --remove-orphans
+    fi
   fi
   echo "Done. Persistent volume hub_data was $( [[ "${PURGE_DATA}" == "true" ]] && echo "DELETED" || echo "preserved" )."
   exit 0
@@ -114,8 +121,27 @@ if [[ -z "${MODE}" ]]; then
     # shellcheck disable=SC1090
     source "${ENV_FILE}"
     MODE="${CODEBRIDGE_DEPLOY_MODE:-local}"
+    CF_TOKEN="${CF_TOKEN:-${CF_TUNNEL_TOKEN:-}}"
+    PUBLIC_URL="${PUBLIC_URL:-${CODEBRIDGE_HUB_PUBLIC_URL:-}}"
+    DOMAIN="${DOMAIN:-${CODEBRIDGE_HUB_DOMAIN:-}}"
+    HUB_NAME="${CODEBRIDGE_HUB_NAME:-${HUB_NAME}}"
+    AUTH_MODE="${CODEBRIDGE_HUB_AUTH_MODE:-${AUTH_MODE}}"
+    AS_ADMIN_PASSWORD="${AS_ADMIN_PASSWORD:-${CODEBRIDGE_AS_ADMIN_PASSWORD:-}}"
+    HUB_PORT="${CODEBRIDGE_HUB_PORT:-${HUB_PORT}}"
+    ALLOW_COMPUTER="${CODEBRIDGE_HUB_ALLOW_COMPUTER:-${ALLOW_COMPUTER}}"
   else
     MODE="cf-quick"
+  fi
+fi
+
+if [[ "${AUTH_MODE}" == "oauth" || "${AUTH_MODE}" == "both" ]]; then
+  if [[ -z "${AS_ADMIN_PASSWORD}" && -z "${CODEBRIDGE_OAUTH_ISSUER:-}" ]]; then
+    echo "ERROR: --auth-mode ${AUTH_MODE} requires --as-admin-password <PASSWORD> (at least 4 chars) for the built-in OAuth 2.1 login page." >&2
+    exit 2
+  fi
+  if [[ -n "${AS_ADMIN_PASSWORD}" && ${#AS_ADMIN_PASSWORD} -lt 4 ]]; then
+    echo "ERROR: --as-admin-password must be at least 4 characters." >&2
+    exit 2
   fi
 fi
 
@@ -182,23 +208,28 @@ case "${MODE}" in
     ;;
 esac
 
-# Write 0600 .env atomically (never leaks CF_TUNNEL_TOKEN to world-readable file).
+# Write 0600 .env atomically (single-quoted so spaces/$ stay safe in both bash `source` and docker compose).
+env_quote() {
+  local v="${1//\'/\'\\\'\'}"
+  printf "'%s'" "${v}"
+}
 TMP_ENV="$(mktemp "${SCRIPT_DIR}/.env.tmp.XXXXXX")"
 chmod 600 "${TMP_ENV}"
-cat > "${TMP_ENV}" <<EOF
-CODEBRIDGE_DEPLOY_MODE=${MODE}
-CODEBRIDGE_HUB_VERSION=${VERSION}
-CODEBRIDGE_HUB_NAME=${HUB_NAME}
-CODEBRIDGE_HUB_LISTEN=${LISTEN_ADDR}
-CODEBRIDGE_HUB_PUBLIC_URL=${PUBLIC_URL}
-CODEBRIDGE_HUB_AUTH_MODE=${AUTH_MODE}
-CODEBRIDGE_HUB_BEHIND_REVERSE_PROXY=${BEHIND_PROXY}
-CODEBRIDGE_HUB_INSECURE_LAN=${INSECURE_LAN}
-CODEBRIDGE_HUB_ALLOW_COMPUTER=${ALLOW_COMPUTER}
-CODEBRIDGE_HUB_PORT=${HUB_PORT}
-CODEBRIDGE_HUB_DOMAIN=${DOMAIN}
-CF_TUNNEL_TOKEN=${CF_TOKEN}
-EOF
+{
+  printf 'CODEBRIDGE_DEPLOY_MODE=%s\n' "$(env_quote "${MODE}")"
+  printf 'CODEBRIDGE_HUB_VERSION=%s\n' "$(env_quote "${VERSION}")"
+  printf 'CODEBRIDGE_HUB_NAME=%s\n' "$(env_quote "${HUB_NAME}")"
+  printf 'CODEBRIDGE_HUB_LISTEN=%s\n' "$(env_quote "${LISTEN_ADDR}")"
+  printf 'CODEBRIDGE_HUB_PUBLIC_URL=%s\n' "$(env_quote "${PUBLIC_URL}")"
+  printf 'CODEBRIDGE_HUB_AUTH_MODE=%s\n' "$(env_quote "${AUTH_MODE}")"
+  printf 'CODEBRIDGE_AS_ADMIN_PASSWORD=%s\n' "$(env_quote "${AS_ADMIN_PASSWORD}")"
+  printf 'CODEBRIDGE_HUB_BEHIND_REVERSE_PROXY=%s\n' "$(env_quote "${BEHIND_PROXY}")"
+  printf 'CODEBRIDGE_HUB_INSECURE_LAN=%s\n' "$(env_quote "${INSECURE_LAN}")"
+  printf 'CODEBRIDGE_HUB_ALLOW_COMPUTER=%s\n' "$(env_quote "${ALLOW_COMPUTER}")"
+  printf 'CODEBRIDGE_HUB_PORT=%s\n' "$(env_quote "${HUB_PORT}")"
+  printf 'CODEBRIDGE_HUB_DOMAIN=%s\n' "$(env_quote "${DOMAIN}")"
+  printf 'CF_TUNNEL_TOKEN=%s\n' "$(env_quote "${CF_TOKEN}")"
+} > "${TMP_ENV}"
 mv -f "${TMP_ENV}" "${ENV_FILE}"
 
 echo "==> Deploying CodeBridge Hub (mode=${MODE}, version=${VERSION})..."

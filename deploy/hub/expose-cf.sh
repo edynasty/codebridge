@@ -71,7 +71,7 @@ if [[ -n "${CF_TOKEN}" ]]; then
   echo "                2) Use a 'remote_ai' Bearer token (NOT local_mcp)"
   echo "                3) Point CF Public Hostname service to ${LOCAL_URL}"
   echo "================================================================="
-  exec cloudflared tunnel --no-autoupdate run --token "${CF_TOKEN}"
+  TUNNEL_TOKEN="${CF_TOKEN}" exec cloudflared tunnel --no-autoupdate run
 else
   echo " Mode         : Cloudflare Quick Tunnel (zero account, temporary HTTPS URL)"
   echo " Host header  : localhost (auto-passes HostAndOriginGuard)"

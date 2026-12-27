@@ -16,14 +16,29 @@ import (
 
 const hostListToolName = "host_list"
 
+// RemoteCallAuditEvent reports the outcome of one tool call forwarded to a
+// remote peer PC through MultiHostRouter.
+type RemoteCallAuditEvent struct {
+	StartedAt  time.Time
+	DurationMS int64
+	Identity   AuthIdentity
+	ClientName string
+	HostID     string
+	ToolName   string
+	Arguments  map[string]any
+	Result     *mcp.CallToolResult
+	Err        error
+}
+
 // RouterConfig configures a MultiHostRouter spanning an optional local
 // embedded host and/or a remote HostRegistry.
 type RouterConfig struct {
-	Local         *LocalProvider
-	Registry      *HostRegistry
-	DefaultHostID string
-	SchemaProfile compat.SchemaProfile
-	CallTimeout   time.Duration
+	Local                *LocalProvider
+	Registry             *HostRegistry
+	DefaultHostID        string
+	SchemaProfile        compat.SchemaProfile
+	CallTimeout          time.Duration
+	OnRemoteCallComplete func(context.Context, RemoteCallAuditEvent)
 }
 
 // MultiHostRouter implements ToolProvider across multiple managed PCs (Split
@@ -237,8 +252,35 @@ func (r *MultiHostRouter) CallTool(ctx context.Context, id AuthIdentity, fixedHo
 		}
 	}
 
+	started := time.Now()
+	emitAudit := func(hostID string, callArgs map[string]any, res *mcp.CallToolResult, callErr error) {
+		if r.cfg.OnRemoteCallComplete == nil {
+			return
+		}
+		durMS := time.Since(started).Milliseconds()
+		if durMS < 0 {
+			durMS = 0
+		}
+		r.cfg.OnRemoteCallComplete(ctx, RemoteCallAuditEvent{
+			StartedAt:  started.UTC(),
+			DurationMS: durMS,
+			Identity:   id,
+			ClientName: CallerClientNameFromContext(ctx),
+			HostID:     hostID,
+			ToolName:   toolName,
+			Arguments:  callArgs,
+			Result:     res,
+			Err:        callErr,
+		})
+	}
+
 	target, err := r.resolveTargetHost(ctx, id, fixedHostID, requestedHost)
 	if err != nil {
+		auditHost := requestedHost
+		if auditHost == "" {
+			auditHost = fixedHostID
+		}
+		emitAudit(auditHost, stripHostArg(args), nil, err)
 		return nil, err
 	}
 
@@ -257,29 +299,38 @@ func (r *MultiHostRouter) CallTool(ctx context.Context, id AuthIdentity, fixedHo
 				}
 			}
 			if !supported {
-				return nil, fmt.Errorf("tool %q is not supported on host %q (%s)", toolName, target.HostID, target.OS)
+				unsupportedErr := fmt.Errorf("tool %q is not supported on host %q (%s)", toolName, target.HostID, target.OS)
+				emitAudit(target.HostID, cleanArgs, nil, unsupportedErr)
+				return nil, unsupportedErr
 			}
 		}
 		return r.cfg.Local.CallTool(ctx, id, target.HostID, toolName, cleanArgs)
 	}
 
 	if id.ScopeChannel == ScopeChannelLocalMCP {
+		emitAudit(target.HostID, cleanArgs, nil, ErrHostForbidden)
 		return nil, ErrHostForbidden
 	}
 	if r.cfg.Registry == nil {
+		emitAudit(target.HostID, cleanArgs, nil, ErrHostNotFound)
 		return nil, ErrHostNotFound
 	}
 
 	// Pre-forward capability check: fail fast if target PC does not advertise toolName.
 	supported, err := r.cfg.Registry.HostSupportsTool(id.AccountID, target.HostID, toolName)
 	if err != nil {
+		emitAudit(target.HostID, cleanArgs, nil, err)
 		return nil, err
 	}
 	if !supported {
-		return nil, fmt.Errorf("tool %q is not supported on host %q (%s)", toolName, target.HostID, target.OS)
+		unsupportedErr := fmt.Errorf("tool %q is not supported on host %q (%s)", toolName, target.HostID, target.OS)
+		emitAudit(target.HostID, cleanArgs, nil, unsupportedErr)
+		return nil, unsupportedErr
 	}
 
-	return r.cfg.Registry.CallTool(ctx, id.AccountID, target.HostID, toolName, cleanArgs, r.cfg.CallTimeout)
+	res, err := r.cfg.Registry.CallTool(ctx, id.AccountID, target.HostID, toolName, cleanArgs, r.cfg.CallTimeout)
+	emitAudit(target.HostID, cleanArgs, res, err)
+	return res, err
 }
 
 func (r *MultiHostRouter) handleHostList(ctx context.Context, id AuthIdentity) (*mcp.CallToolResult, error) {

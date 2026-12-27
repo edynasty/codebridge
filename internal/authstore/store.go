@@ -26,9 +26,16 @@ const DefaultAccount = "default"
 
 const maxAccountIDBytes = 128
 
+const (
+	maxDeviceCustomNameRunes = 80
+	maxDeviceNoteRunes       = 200
+)
+
 type Device struct {
 	ID             string    `json:"id"`
 	Name           string    `json:"name"`
+	CustomName     string    `json:"custom_name,omitempty"`
+	Note           string    `json:"note,omitempty"`
 	AccountID      string    `json:"account_id"`
 	CredentialHash string    `json:"credential_hash"`
 	CreatedAt      time.Time `json:"created_at"`
@@ -36,11 +43,13 @@ type Device struct {
 }
 
 type PublicDevice struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	AccountID string    `json:"account_id"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID         string    `json:"id"`
+	Name       string    `json:"name"`
+	CustomName string    `json:"custom_name,omitempty"`
+	Note       string    `json:"note,omitempty"`
+	AccountID  string    `json:"account_id"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 type Enrollment struct {
@@ -211,6 +220,69 @@ func (s *Store) UpdateDeviceName(deviceID, name string) error {
 	return s.persistLocked()
 }
 
+func (s *Store) UpdateDeviceMeta(deviceID, customName, note string) (PublicDevice, error) {
+	deviceID = strings.TrimSpace(deviceID)
+	customName = clampRunes(strings.TrimSpace(customName), maxDeviceCustomNameRunes)
+	note = clampRunes(strings.TrimSpace(note), maxDeviceNoteRunes)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, ok := s.state.Devices[deviceID]
+	if !ok {
+		return PublicDevice{}, errors.New("device not enrolled")
+	}
+	old := d
+	d.CustomName = customName
+	d.Note = note
+	d.UpdatedAt = time.Now().UTC()
+	s.state.Devices[deviceID] = d
+	if err := s.persistLocked(); err != nil {
+		s.state.Devices[deviceID] = old
+		return PublicDevice{}, err
+	}
+	return PublicDevice{
+		ID:         d.ID,
+		Name:       d.Name,
+		CustomName: d.CustomName,
+		Note:       d.Note,
+		AccountID:  d.AccountID,
+		CreatedAt:  d.CreatedAt,
+		UpdatedAt:  d.UpdatedAt,
+	}, nil
+}
+
+func (s *Store) GetDevice(deviceID string) (PublicDevice, bool) {
+	deviceID = strings.TrimSpace(deviceID)
+	if deviceID == "" {
+		return PublicDevice{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, ok := s.state.Devices[deviceID]
+	if !ok {
+		return PublicDevice{}, false
+	}
+	return PublicDevice{
+		ID:         d.ID,
+		Name:       d.Name,
+		CustomName: d.CustomName,
+		Note:       d.Note,
+		AccountID:  d.AccountID,
+		CreatedAt:  d.CreatedAt,
+		UpdatedAt:  d.UpdatedAt,
+	}, true
+}
+
+func clampRunes(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max])
+}
+
 func (s *Store) RotateDevice(deviceID string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -253,7 +325,15 @@ func (s *Store) ListDevices() []PublicDevice {
 	defer s.mu.Unlock()
 	out := make([]PublicDevice, 0, len(s.state.Devices))
 	for _, d := range s.state.Devices {
-		out = append(out, PublicDevice{ID: d.ID, Name: d.Name, AccountID: d.AccountID, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt})
+		out = append(out, PublicDevice{
+			ID:         d.ID,
+			Name:       d.Name,
+			CustomName: d.CustomName,
+			Note:       d.Note,
+			AccountID:  d.AccountID,
+			CreatedAt:  d.CreatedAt,
+			UpdatedAt:  d.UpdatedAt,
+		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out

@@ -13,7 +13,7 @@ struct RecordsRootView: View {
                 includeMessagingSection: includeMessagingSection,
                 bindRefreshShortcut: bindRefreshShortcut
             )
-                .frame(minWidth: 224, idealWidth: 256, maxWidth: 320)
+                .frame(minWidth: 204, idealWidth: 236, maxWidth: 300)
 
             Group {
                 switch viewModel.sidebarSelection {
@@ -25,7 +25,8 @@ struct RecordsRootView: View {
                     HistoricalRunTranscriptPane(viewModel: viewModel)
                 }
             }
-            .frame(minWidth: 640, maxWidth: .infinity, maxHeight: .infinity)
+            .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
         }
         .background(CBWindowBackdrop())
     }
@@ -53,6 +54,9 @@ private struct RecordsSidebarView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     if includeMessagingSection {
                         MessagingSidebarSection(viewModel: viewModel, dotViewModel: viewModel.dotViewModel)
+                    }
+                    if viewModel.availableHostFilters.count > 1 || !viewModel.selectedHostFilter.isEmpty {
+                        hostsSidebarSection
                     }
                     connectedAppsSidebarSection
                     sessionsSection
@@ -140,30 +144,16 @@ private struct RecordsSidebarView: View {
     }
 
     private var sidebarHeader: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Image(systemName: "text.alignleft")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(.primary)
             Text(L10n.text("records.sidebar.title", fallback: "Session Logs"))
                 .font(.system(size: 13, weight: .semibold))
                 .lineLimit(1)
+                .minimumScaleFactor(0.9)
 
             Spacer(minLength: 4)
-
-            Toggle(isOn: Binding(
-                get: { viewModel.autoRefreshEnabled },
-                set: { viewModel.setAutoRefresh($0) }
-            )) {
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(viewModel.autoRefreshEnabled ? CBColor.positive : Color.secondary.opacity(0.4))
-                        .frame(width: 6, height: 6)
-                    Text(L10n.text("records.auto_refresh", fallback: "Live"))
-                        .font(.system(size: 11, weight: .medium))
-                }
-            }
-            .toggleStyle(.button)
-            .controlSize(.small)
 
             SidebarRefreshButton(
                 viewModel: viewModel,
@@ -173,6 +163,96 @@ private struct RecordsSidebarView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 11)
+    }
+
+    private var hostsSidebarSection: some View {
+        let hostOptions = viewModel.availableHostFilters
+        let isAllHosts = viewModel.selectedHostFilter.isEmpty
+
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(L10n.text("records.sidebar.hosts", fallback: "Hosts"))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundColor(.secondary)
+                Spacer()
+                Text("\(hostOptions.count)")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundColor(.secondary)
+            }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 2)
+
+            sidebarRow(
+                selected: isAllHosts && viewModel.sidebarSelection != .dotMessages,
+                action: {
+                    CBMotion.perform(reduceMotion: reduceMotion, CBMotion.standard) {
+                        viewModel.applyHostFilter("")
+                    }
+                }
+            ) {
+                HStack(spacing: 8) {
+                    Image(systemName: "point.3.connected.trianglepath.dotted")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(isAllHosts ? .accentColor : .secondary)
+                        .frame(width: 18)
+                    Text(L10n.text("records.sidebar.all_hosts", fallback: "All Hosts"))
+                        .font(.system(size: 12, weight: isAllHosts ? .semibold : .medium))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text("\(viewModel.calls.count)")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            ForEach(hostOptions) { host in
+                let isSelected = !isAllHosts && viewModel.selectedHostFilter.caseInsensitiveCompare(host.hostID) == .orderedSame
+                sidebarRow(
+                    selected: isSelected,
+                    action: {
+                        CBMotion.perform(reduceMotion: reduceMotion, CBMotion.standard) {
+                            viewModel.applyHostFilter(host.hostID)
+                        }
+                    }
+                ) {
+                    HStack(spacing: 8) {
+                        ZStack(alignment: .bottomTrailing) {
+                            Image(systemName: host.isLocal ? "laptopcomputer" : "server.rack")
+                                .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                                .foregroundColor(host.isLocal ? CBColor.info : CBColor.purple)
+                                .frame(width: 18, height: 18)
+                            Circle()
+                                .fill(host.online ? CBColor.positive : Color.secondary.opacity(0.45))
+                                .frame(width: 6, height: 6)
+                                .overlay(Circle().stroke(CBColor.underlay, lineWidth: 1))
+                        }
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(host.displayName)
+                                .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                                .foregroundColor(.primary)
+                                .lineLimit(1)
+                            if let note = host.note, !note.isEmpty {
+                                Text(note)
+                                    .font(.system(size: 10))
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                            } else {
+                                Text(host.hostID)
+                                    .font(.system(size: 9.5, design: .monospaced))
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        Spacer(minLength: 4)
+                        if host.count > 0 {
+                            Text("\(host.count)")
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private var connectedAppsSidebarSection: some View {
@@ -323,6 +403,10 @@ private struct RecordsSidebarView: View {
                         let isSelected = viewModel.sidebarSelection == .session(session.id)
                         AgentSessionSidebarRow(
                             session: session,
+                            hostLabel: (viewModel.availableHostFilters.count > 1 || (session.hostID?.isEmpty == false && !viewModel.isLocalHost(session.hostID)))
+                                ? viewModel.hostDisplayLabel(for: session.hostID)
+                                : nil,
+                            hostIsLocal: viewModel.isLocalHost(session.hostID),
                             selected: isSelected,
                             disabled: viewModel.deletingCalls,
                             onSelect: { viewModel.selectSidebar(.session(session.id)) },
@@ -555,19 +639,6 @@ private struct ConnectedAppSidebarRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-
-            if isHovering, let onEditNote {
-                Button(action: onEditNote) {
-                    Image(systemName: "tag")
-                        .font(.system(size: 10))
-                        .foregroundColor(.secondary)
-                        .frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(L10n.text("desktop.connected_apps.note.edit_help", fallback: "Edit account note"))
-                .accessibilityLabel(L10n.text("desktop.connected_apps.note.edit_help", fallback: "Edit account note"))
-            }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6.5)
@@ -584,6 +655,25 @@ private struct ConnectedAppSidebarRow: View {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .strokeBorder(selected ? option.info.tintColor.opacity(0.28) : Color.clear, lineWidth: 0.75)
         )
+        .overlay(alignment: .trailing) {
+            if let onEditNote {
+                Button(action: onEditNote) {
+                    Image(systemName: "tag")
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondary)
+                        .frame(width: 22, height: 22)
+                        .background(Circle().fill(.thinMaterial))
+                        .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 6)
+                .opacity(isHovering ? 1 : 0)
+                .allowsHitTesting(isHovering)
+                .help(L10n.text("desktop.connected_apps.note.edit_help", fallback: "Edit account note"))
+                .accessibilityLabel(L10n.text("desktop.connected_apps.note.edit_help", fallback: "Edit account note"))
+            }
+        }
         .cbHover($isHovering)
         .contextMenu {
             if let onEditNote {
@@ -629,19 +719,6 @@ private struct HistoricalRunSidebarRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-
-            if isHovering && !isActive && !deleting {
-                Button(role: .destructive, action: onRequestDelete) {
-                    Image(systemName: "trash")
-                        .font(.system(size: 10.5))
-                        .foregroundColor(.secondary)
-                        .frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(L10n.text("records.runs.delete_btn_help", fallback: "Delete this run"))
-                .accessibilityLabel(L10n.text("records.runs.delete_btn_help", fallback: "Delete this run"))
-            }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6.5)
@@ -650,6 +727,25 @@ private struct HistoricalRunSidebarRow: View {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(selected ? Color.accentColor.opacity(0.14) : (isHovering ? Color.primary.opacity(0.045) : Color.clear))
         )
+        .overlay(alignment: .trailing) {
+            if !isActive && !deleting {
+                Button(role: .destructive, action: onRequestDelete) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondary)
+                        .frame(width: 22, height: 22)
+                        .background(Circle().fill(.thinMaterial))
+                        .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 6)
+                .opacity(isHovering ? 1 : 0)
+                .allowsHitTesting(isHovering)
+                .help(L10n.text("records.runs.delete_btn_help", fallback: "Delete this run"))
+                .accessibilityLabel(L10n.text("records.runs.delete_btn_help", fallback: "Delete this run"))
+            }
+        }
         .cbHover($isHovering)
         .contextMenu {
             if !isActive {
@@ -664,6 +760,8 @@ private struct HistoricalRunSidebarRow: View {
 
 private struct AgentSessionSidebarRow: View {
     let session: AgentSessionGroup
+    let hostLabel: String?
+    let hostIsLocal: Bool
     let selected: Bool
     let disabled: Bool
     let onSelect: () -> Void
@@ -700,6 +798,23 @@ private struct AgentSessionSidebarRow: View {
                                     )
                                     .lineLimit(1)
                                     .fixedSize(horizontal: true, vertical: false)
+                            }
+                            if let hostLabel, !hostLabel.isEmpty {
+                                HStack(spacing: 3) {
+                                    Image(systemName: hostIsLocal ? "laptopcomputer" : "server.rack")
+                                        .font(.system(size: 8.5, weight: .semibold))
+                                    Text(hostLabel)
+                                        .lineLimit(1)
+                                }
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundColor(hostIsLocal ? CBColor.info : CBColor.purple)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill((hostIsLocal ? CBColor.info : CBColor.purple).opacity(0.14))
+                                )
+                                .fixedSize(horizontal: true, vertical: false)
                             }
                             Spacer(minLength: 4)
                             if session.errorCount > 0 {
@@ -738,19 +853,6 @@ private struct AgentSessionSidebarRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-
-            if isHovering && !disabled {
-                Button(role: .destructive, action: onRequestDelete) {
-                    Image(systemName: "trash")
-                        .font(.system(size: 10.5))
-                        .foregroundColor(.secondary)
-                        .frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(L10n.text("records.delete_session.menu", fallback: "Delete Session Logs…"))
-                .accessibilityLabel(L10n.text("records.delete_session.menu", fallback: "Delete Session Logs…"))
-            }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 7)
@@ -759,6 +861,25 @@ private struct AgentSessionSidebarRow: View {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(selected ? Color.accentColor.opacity(0.14) : (isHovering ? Color.primary.opacity(0.05) : Color.clear))
         )
+        .overlay(alignment: .trailing) {
+            if !disabled {
+                Button(role: .destructive, action: onRequestDelete) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondary)
+                        .frame(width: 22, height: 22)
+                        .background(Circle().fill(.thinMaterial))
+                        .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 6)
+                .opacity(isHovering ? 1 : 0)
+                .allowsHitTesting(isHovering)
+                .help(L10n.text("records.delete_session.menu", fallback: "Delete Session Logs…"))
+                .accessibilityLabel(L10n.text("records.delete_session.menu", fallback: "Delete Session Logs…"))
+            }
+        }
         .cbHover($isHovering)
         .contextMenu {
             Button(role: .destructive, action: onRequestDelete) {
@@ -812,9 +933,10 @@ private struct SidebarRefreshButton: View {
                     .font(.system(size: 11.5, weight: .medium))
             }
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.plain)
         .frame(width: 24, height: 24)
-        .contentShape(Rectangle())
+        .contentShape(Circle())
+        .cbGlassSurface(in: Circle(), interactive: true)
         .help(L10n.text("common.refresh", fallback: "Refresh"))
         .accessibilityLabel(L10n.text("common.refresh", fallback: "Refresh"))
 
@@ -1165,39 +1287,41 @@ private struct MessagingChannelSidebarRow: View {
             }
             .buttonStyle(.plain)
 
-            if isClearing {
-                ProgressView()
-                    .controlSize(.small)
-                    .scaleEffect(0.62)
-                    .frame(width: 24, height: 24)
-            } else if isHovered && canDelete {
-                Button(action: onDelete) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 8.5, weight: .semibold))
+            Group {
+                if isClearing {
+                    ProgressView()
+                        .controlSize(.small)
+                        .scaleEffect(0.62)
+                } else if isHovered && canDelete {
+                    Button(action: onDelete) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundColor(.secondary)
+                            .frame(width: 16, height: 16)
+                            .background(
+                                Circle()
+                                    .fill(Color.secondary.opacity(0.14))
+                            )
+                            .frame(width: 22, height: 22)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.text("dot.channel.remove", fallback: "Delete Channel"))
+                    .accessibilityLabel(L10n.text("dot.channel.remove", fallback: "Delete Channel"))
+                } else if unreadCount > 0 {
+                    Text("\(unreadCount)")
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(Color.accentColor))
+                } else if messageCount > 0 {
+                    Text("\(messageCount)")
+                        .font(.system(size: 10, design: .monospaced))
                         .foregroundColor(.secondary)
-                        .frame(width: 16, height: 16)
-                        .background(
-                            Circle()
-                                .fill(Color.secondary.opacity(0.14))
-                        )
-                        .frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .help(L10n.text("dot.channel.remove", fallback: "Delete Channel"))
-                .accessibilityLabel(L10n.text("dot.channel.remove", fallback: "Delete Channel"))
-            } else if unreadCount > 0 {
-                Text("\(unreadCount)")
-                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1)
-                    .background(Capsule().fill(Color.accentColor))
-            } else if messageCount > 0 {
-                Text("\(messageCount)")
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundColor(.secondary)
             }
+            .frame(minWidth: 22, minHeight: 22, alignment: .trailing)
         }
         .padding(.leading, 14)
         .padding(.trailing, 8)
@@ -1248,6 +1372,13 @@ private enum PendingLogClearAction: Equatable {
     case all(Int)
 }
 
+enum AgentTranscriptLayout {
+    static func showsToolBadge(paneWidth: CGFloat) -> Bool { paneWidth >= 600 }
+    static func usesTwoLineTurnHeader(paneWidth: CGFloat) -> Bool { paneWidth < 560 }
+    static func usesStackedTopSummary(paneWidth: CGFloat) -> Bool { paneWidth < 540 }
+    static func showsGrandTotalInSummary(paneWidth: CGFloat) -> Bool { paneWidth >= 640 }
+}
+
 private struct AgentTranscriptPane: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -1255,25 +1386,29 @@ private struct AgentTranscriptPane: View {
     @State private var pendingClearAction: PendingLogClearAction?
     @State private var scrollToLatestPending = false
     @State private var transcriptContentHeight: CGFloat = 0
+    @State private var transcriptPaneWidth: CGFloat = 720
+    @State private var isNearLatestEdge = true
+    @State private var scrollObserverController = TranscriptScrollController()
     @FocusState private var searchFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
             transcriptTopBar
             Divider()
-            if viewModel.showTelemetryPanel {
-                RecordsTelemetryDrawerView(
-                    stats: viewModel.stats,
-                    selectedToolFilter: viewModel.selectedToolFilter,
-                    onSelectTool: { tool in
-                        viewModel.selectedToolFilter = tool
-                        viewModel.refreshToolCalls(preserveSelection: false)
-                    }
-                )
-                Divider()
-            }
             transcriptStream
         }
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear {
+                        transcriptPaneWidth = geo.size.width
+                    }
+                    .onChange(of: geo.size.width) { newWidth in
+                        transcriptPaneWidth = newWidth
+                    }
+            }
+        )
         .background(Color.clear)
         .onChange(of: viewModel.searchFocusToken) { _ in
             searchFocused = true
@@ -1347,9 +1482,45 @@ private struct AgentTranscriptPane: View {
             ?? activeAppOpt?.displayName
             ?? L10n.text("records.sidebar.all_timeline", fallback: "All Activity")
 
+        let includeGrandTotal = showingGrandTotal && AgentTranscriptLayout.showsGrandTotalInSummary(paneWidth: transcriptPaneWidth)
+        let summaryText: Text = {
+            var line = Text(L10n.format("records.steps_count", fallback: "%d steps", summary.total))
+            line = line + Text(" · ")
+            line = line + Text(L10n.format("records.summary.ok", fallback: "%d ok", okCount))
+                .foregroundColor(RecordsViewModel.statusColor("ok"))
+            if issueCount > 0 {
+                line = line + Text(" · ")
+                line = line + Text(L10n.format("records.summary.issues", fallback: "%d issues", issueCount))
+                    .foregroundColor(RecordsViewModel.statusColor("error"))
+            }
+            if summary.total > 0 {
+                line = line + Text(" · ")
+                line = line + Text(L10n.format("records.summary.avg", fallback: "avg %@", RecordsViewModel.formatDuration(avgMS)))
+            }
+            if visibleTokens > 0 {
+                line = line + Text(" · ")
+                line = line + Text(TokenFormat.compactTokens(visibleTokens))
+                    .foregroundColor(CBColor.info)
+            }
+            if includeGrandTotal {
+                line = line + Text(" · ")
+                line = line + Text(
+                    L10n.format(
+                        "records.summary.ledger_total",
+                        fallback: "Total %@ (%d calls)",
+                        TokenFormat.compactTokens(viewModel.stats.total_tokens),
+                        viewModel.stats.total_count
+                    )
+                )
+                .foregroundColor(.secondary.opacity(0.9))
+            }
+            return line
+        }()
+        let stackedSummary = AgentTranscriptLayout.usesStackedTopSummary(paneWidth: transcriptPaneWidth)
+
         return VStack(alignment: .leading, spacing: 7) {
-            // Row 1: Title + search & action controls (never squeezes summary metrics)
-            HStack(spacing: 10) {
+            // Row 1: Title + quiet telemetry summary (never clips or chops individual metrics)
+            HStack(spacing: 8) {
                 HStack(spacing: 7) {
                     if viewModel.activeSession == nil, let activeAppOpt {
                         Image(systemName: activeAppOpt.info.symbolName)
@@ -1360,6 +1531,7 @@ private struct AgentTranscriptPane: View {
                         .font(.system(size: 14, weight: .semibold))
                         .lineLimit(1)
                         .truncationMode(.tail)
+                        .layoutPriority(2)
                     if let activeSession = viewModel.activeSession {
                         let caller = activeSession.callerDisplay
                         HStack(spacing: 4) {
@@ -1367,6 +1539,8 @@ private struct AgentTranscriptPane: View {
                                 .font(.system(size: 9.5, weight: .semibold))
                             Text(caller.label)
                                 .font(.system(size: 10.5, weight: .semibold))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
                         }
                         .foregroundColor(caller.tintColor)
                         .padding(.horizontal, 6.5)
@@ -1375,7 +1549,6 @@ private struct AgentTranscriptPane: View {
                             Capsule(style: .continuous)
                                 .fill(caller.tintColor.opacity(0.14))
                         )
-                        .fixedSize(horizontal: true, vertical: false)
                     } else if let activeAppOpt {
                         if let note = activeAppOpt.accountNote, !note.isEmpty {
                             Button {
@@ -1388,6 +1561,8 @@ private struct AgentTranscriptPane: View {
                                         .font(.system(size: 8.5, weight: .semibold))
                                     Text(note)
                                         .font(.system(size: 10.5, weight: .semibold))
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
                                 }
                                 .foregroundColor(activeAppOpt.info.tintColor)
                                 .padding(.horizontal, 6.5)
@@ -1400,7 +1575,6 @@ private struct AgentTranscriptPane: View {
                             .buttonStyle(.plain)
                             .disabled(activeAppOpt.connectedAppID == nil || viewModel.onEditConnectedAppNote == nil)
                             .help(L10n.text("desktop.connected_apps.note.edit_help", fallback: "Edit account note"))
-                            .fixedSize(horizontal: true, vertical: false)
                         } else if let appID = activeAppOpt.connectedAppID, let onEdit = viewModel.onEditConnectedAppNote {
                             Button {
                                 onEdit(appID)
@@ -1425,11 +1599,33 @@ private struct AgentTranscriptPane: View {
                         }
                     }
                 }
-                .layoutPriority(1)
+                .frame(minWidth: 0, alignment: .leading)
 
-                Spacer(minLength: 8)
+                if stackedSummary {
+                    Spacer(minLength: 0)
+                } else {
+                    Spacer(minLength: 8)
+                    summaryText
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .layoutPriority(0)
+                }
+            }
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
-                // Compact flexible search field
+            if stackedSummary {
+                summaryText
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            }
+
+            // Row 2: Flexible search field + Liquid Glass action controls
+            HStack(spacing: 8) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
                         .foregroundColor(.secondary)
@@ -1469,7 +1665,7 @@ private struct AgentTranscriptPane: View {
                 }
                 .padding(.horizontal, 11)
                 .padding(.vertical, 2)
-                .frame(minWidth: 142, idealWidth: 184, maxWidth: 218, minHeight: 28)
+                .frame(minWidth: 96, idealWidth: 200, maxWidth: .infinity, minHeight: 28)
                 .cbGlassSurface(in: Capsule(), interactive: true)
 
                 CBGlassContainer(spacing: 6) {
@@ -1526,6 +1722,22 @@ private struct AgentTranscriptPane: View {
                                 filterMenuItem(L10n.text("records.caller.local", fallback: "Local MCP"), active: viewModel.selectedCallerFilter == "local_mcp") {
                                     viewModel.selectedCallerFilter = "local_mcp"
                                     viewModel.refreshToolCalls(preserveSelection: false)
+                                }
+                            }
+
+                            if !viewModel.availableHostFilters.isEmpty {
+                                Menu(L10n.text("records.filter.host", fallback: "Host")) {
+                                    filterMenuItem(L10n.text("records.filter.all_hosts", fallback: "All Hosts"), active: viewModel.selectedHostFilter.isEmpty) {
+                                        viewModel.applyHostFilter("")
+                                    }
+                                    ForEach(viewModel.availableHostFilters) { host in
+                                        filterMenuItem(
+                                            host.displayTitleWithNote,
+                                            active: viewModel.selectedHostFilter.caseInsensitiveCompare(host.hostID) == .orderedSame
+                                        ) {
+                                            viewModel.applyHostFilter(host.hostID)
+                                        }
+                                    }
                                 }
                             }
 
@@ -1700,51 +1912,7 @@ private struct AgentTranscriptPane: View {
                     }
                 }
             }
-
-            // Row 2: Full-width quiet single-line telemetry summary (never wraps vertically)
-            HStack(spacing: 6) {
-                Text(L10n.format("records.steps_count", fallback: "%d steps", summary.total))
-                    .monospacedDigit()
-                Text("·")
-                Text(L10n.format("records.summary.ok", fallback: "%d ok", okCount))
-                    .foregroundColor(RecordsViewModel.statusColor("ok"))
-                    .monospacedDigit()
-                if issueCount > 0 {
-                    Text("·")
-                    Text(L10n.format("records.summary.issues", fallback: "%d issues", issueCount))
-                        .foregroundColor(RecordsViewModel.statusColor("error"))
-                        .monospacedDigit()
-                }
-                if summary.total > 0 {
-                    Text("·")
-                    Text(L10n.format("records.summary.avg", fallback: "avg %@", RecordsViewModel.formatDuration(avgMS)))
-                        .monospacedDigit()
-                }
-                if visibleTokens > 0 {
-                    Text("·")
-                    Text(TokenFormat.compactTokens(visibleTokens))
-                        .foregroundColor(CBColor.info)
-                        .monospacedDigit()
-                }
-                if showingGrandTotal {
-                    Text("·")
-                    Text(
-                        L10n.format(
-                            "records.summary.ledger_total",
-                            fallback: "Total %@ (%d calls)",
-                            TokenFormat.compactTokens(viewModel.stats.total_tokens),
-                            viewModel.stats.total_count
-                        )
-                    )
-                    .foregroundColor(.secondary.opacity(0.9))
-                    .monospacedDigit()
-                }
-                Spacer(minLength: 0)
-            }
-            .font(.system(size: 11))
-            .foregroundColor(.secondary)
-            .lineLimit(1)
-            .fixedSize(horizontal: false, vertical: true)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
             // Active filter tags strip (only shown when non-sidebar filters are active)
             if viewModel.hasNonAppCallFilters {
@@ -1767,6 +1935,13 @@ private struct AgentTranscriptPane: View {
                             viewModel.refreshToolCalls(preserveSelection: false)
                         }
                     }
+                    if !viewModel.selectedHostFilter.isEmpty {
+                        activeFilterBadge(
+                            "\(L10n.text("records.filter.host", fallback: "Host")): \(viewModel.hostDisplayLabel(for: viewModel.selectedHostFilter) ?? viewModel.selectedHostFilter)"
+                        ) {
+                            viewModel.applyHostFilter("")
+                        }
+                    }
                     if !viewModel.selectedPrincipalFilter.isEmpty {
                         activeFilterBadge(RecordsViewModel.principalLabel(viewModel.selectedPrincipalFilter)) {
                             viewModel.selectedPrincipalFilter = ""
@@ -1787,10 +1962,12 @@ private struct AgentTranscriptPane: View {
                     .font(.system(size: 11))
                     .foregroundColor(.accentColor)
                 }
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 16)
         .padding(.vertical, 10)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .background(CBHeaderBarBackground())
     }
 
@@ -1826,97 +2003,135 @@ private struct AgentTranscriptPane: View {
         .foregroundColor(.accentColor)
     }
 
+    @ViewBuilder
+    private var telemetryPanelSection: some View {
+        RecordsTelemetryDrawerView(
+            stats: viewModel.stats,
+            selectedToolFilter: viewModel.selectedToolFilter,
+            onSelectTool: { tool in
+                viewModel.selectedToolFilter = tool
+                viewModel.refreshToolCalls(preserveSelection: false)
+            },
+            onClose: {
+                CBMotion.perform(reduceMotion: reduceMotion, CBMotion.standard) {
+                    viewModel.showTelemetryPanel = false
+                }
+            }
+        )
+        Divider()
+    }
+
     private var transcriptStream: some View {
         let turns = viewModel.cachedVisibleTurns
         return Group {
             if let error = viewModel.callsError {
-                VStack {
-                    inlineErrorBanner(error)
-                        .frame(maxWidth: 720)
-                        .padding(24)
-                    Spacer()
+                ScrollView {
+                    VStack(spacing: 0) {
+                        if viewModel.showTelemetryPanel {
+                            telemetryPanelSection
+                        }
+                        inlineErrorBanner(error)
+                            .frame(maxWidth: 720)
+                            .padding(24)
+                    }
+                    .frame(maxWidth: .infinity)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if turns.isEmpty && !viewModel.callsLoading {
-                VStack(spacing: 10) {
-                    Spacer()
-                    if let activeOpt = viewModel.activeAppFilterOption, !viewModel.hasNonAppCallFilters {
-                        Image(systemName: activeOpt.info.symbolName)
-                            .font(.system(size: 30, weight: .light))
-                            .foregroundColor(activeOpt.info.tintColor.opacity(0.85))
-                        Text(
-                            L10n.format(
-                                "records.empty.for_app",
-                                fallback: "No tool calls recorded for %@ yet",
-                                activeOpt.displayTitleWithNote
-                            )
-                        )
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(.primary.opacity(0.85))
-                        if activeOpt.isConnectedApp {
-                            Text(
-                                L10n.format(
-                                    "records.empty.for_app_hint",
-                                    fallback: "New tool calls from %@ will appear here automatically. Earlier calls recorded before the upgrade remain under HTTP MCP.",
-                                    activeOpt.displayTitleWithNote
+                ScrollView {
+                    VStack(spacing: 0) {
+                        if viewModel.showTelemetryPanel {
+                            telemetryPanelSection
+                        }
+                        VStack(spacing: 10) {
+                            if let activeOpt = viewModel.activeAppFilterOption, !viewModel.hasNonAppCallFilters {
+                                Image(systemName: activeOpt.info.symbolName)
+                                    .font(.system(size: 30, weight: .light))
+                                    .foregroundColor(activeOpt.info.tintColor.opacity(0.85))
+                                Text(
+                                    L10n.format(
+                                        "records.empty.for_app",
+                                        fallback: "No tool calls recorded for %@ yet",
+                                        activeOpt.displayTitleWithNote
+                                    )
                                 )
-                            )
-                            .font(.system(size: 11.5))
-                            .foregroundColor(.secondary)
-                            .multilineTextAlignment(.center)
-                            .frame(maxWidth: 380)
-                        }
-                        HStack(spacing: 8) {
-                            if viewModel.hasHistoricalHTTPMCPCalls && activeOpt.info.key != "http_mcp" {
-                                Button(L10n.text("records.empty.view_legacy_http", fallback: "View Historical HTTP MCP")) {
-                                    CBMotion.perform(reduceMotion: reduceMotion, CBMotion.standard) {
-                                        viewModel.selectAppFilter("http_mcp")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundColor(.primary.opacity(0.85))
+                                if activeOpt.isConnectedApp {
+                                    Text(
+                                        L10n.format(
+                                            "records.empty.for_app_hint",
+                                            fallback: "New tool calls from %@ will appear here automatically. Earlier calls recorded before the upgrade remain under HTTP MCP.",
+                                            activeOpt.displayTitleWithNote
+                                        )
+                                    )
+                                    .font(.system(size: 11.5))
+                                    .foregroundColor(.secondary)
+                                    .multilineTextAlignment(.center)
+                                    .frame(maxWidth: 380)
+                                }
+                                HStack(spacing: 8) {
+                                    if viewModel.hasHistoricalHTTPMCPCalls && activeOpt.info.key != "http_mcp" {
+                                        Button(L10n.text("records.empty.view_legacy_http", fallback: "View Historical HTTP MCP")) {
+                                            CBMotion.perform(reduceMotion: reduceMotion, CBMotion.standard) {
+                                                viewModel.selectAppFilter("http_mcp")
+                                            }
+                                        }
+                                        .cbSecondaryButton()
+                                        .controlSize(.small)
                                     }
+                                    Button(L10n.text("records.filter.show_all", fallback: "Show All")) {
+                                        CBMotion.perform(reduceMotion: reduceMotion, CBMotion.standard) {
+                                            viewModel.selectAppFilter("")
+                                        }
+                                    }
+                                    .cbSecondaryButton()
+                                    .controlSize(.small)
                                 }
-                                .cbSecondaryButton()
-                                .controlSize(.small)
-                            }
-                            Button(L10n.text("records.filter.show_all", fallback: "Show All")) {
-                                CBMotion.perform(reduceMotion: reduceMotion, CBMotion.standard) {
-                                    viewModel.selectAppFilter("")
+                            } else {
+                                Image(systemName: viewModel.hasActiveCallFilters ? "line.3.horizontal.decrease.circle" : "text.bubble")
+                                    .font(.system(size: 30, weight: .light))
+                                    .foregroundColor(.secondary.opacity(0.65))
+                                Text(
+                                    viewModel.hasActiveCallFilters
+                                        ? L10n.text("records.empty.filtered", fallback: "No tool calls match the current filters")
+                                        : L10n.text("records.empty.calls", fallback: "No LLM tool calls recorded yet")
+                                )
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundColor(.primary.opacity(0.8))
+                                if viewModel.hasActiveCallFilters {
+                                    Button(L10n.text("records.filter.reset", fallback: "Reset Filters")) {
+                                        viewModel.resetCallFilters()
+                                    }
+                                    .controlSize(.small)
+                                } else {
+                                    Text(L10n.text("records.empty.calls.hint", fallback: "MCP tool calls from ChatGPT or local clients will appear here with parameters, output, and latency."))
+                                        .font(.system(size: 11.5))
+                                        .foregroundColor(.secondary)
+                                        .multilineTextAlignment(.center)
+                                        .frame(maxWidth: 340)
                                 }
                             }
-                            .cbSecondaryButton()
-                            .controlSize(.small)
                         }
-                    } else {
-                        Image(systemName: viewModel.hasActiveCallFilters ? "line.3.horizontal.decrease.circle" : "text.bubble")
-                            .font(.system(size: 30, weight: .light))
-                            .foregroundColor(.secondary.opacity(0.65))
-                        Text(
-                            viewModel.hasActiveCallFilters
-                                ? L10n.text("records.empty.filtered", fallback: "No tool calls match the current filters")
-                                : L10n.text("records.empty.calls", fallback: "No LLM tool calls recorded yet")
-                        )
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(.primary.opacity(0.8))
-                        if viewModel.hasActiveCallFilters {
-                            Button(L10n.text("records.filter.reset", fallback: "Reset Filters")) {
-                                viewModel.resetCallFilters()
-                            }
-                            .controlSize(.small)
-                        } else {
-                            Text(L10n.text("records.empty.calls.hint", fallback: "MCP tool calls from ChatGPT or local clients will appear here with parameters, output, and latency."))
-                                .font(.system(size: 11.5))
-                                .foregroundColor(.secondary)
-                                .multilineTextAlignment(.center)
-                                .frame(maxWidth: 340)
-                        }
+                        .padding(.vertical, 48)
+                        .padding(.horizontal, 16)
+                        .frame(maxWidth: .infinity)
                     }
-                    Spacer()
+                    .frame(maxWidth: .infinity)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if turns.isEmpty && viewModel.callsLoading {
-                VStack(spacing: 10) {
-                    Spacer()
-                    ProgressView()
-                        .controlSize(.regular)
-                    Spacer()
+                VStack(spacing: 0) {
+                    if viewModel.showTelemetryPanel {
+                        telemetryPanelSection
+                    }
+                    VStack(spacing: 10) {
+                        Spacer()
+                        ProgressView()
+                            .controlSize(.regular)
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -1931,13 +2146,17 @@ private struct AgentTranscriptPane: View {
                                 .frame(height: 1)
                                 .id("transcript-top")
 
+                            if viewModel.showTelemetryPanel {
+                                telemetryPanelSection
+                            }
+
                             VStack(alignment: .leading, spacing: 20) {
                                 if viewModel.callsHasMore && viewModel.chronologicalOrder {
                                     loadOlderButton
                                 }
 
                                 ForEach(turns) { turn in
-                                    AgentTurnSection(turn: turn, viewModel: viewModel)
+                                    AgentTurnSection(turn: turn, viewModel: viewModel, paneWidth: transcriptPaneWidth)
                                 }
 
                                 if viewModel.callsHasMore && !viewModel.chronologicalOrder {
@@ -1945,14 +2164,15 @@ private struct AgentTranscriptPane: View {
                                 }
                             }
                             .padding(.vertical, 18)
+                            .frame(minWidth: 0, maxWidth: 920, alignment: .leading)
+                            .padding(.horizontal, 16)
+                            .frame(minWidth: 0, maxWidth: .infinity, alignment: .center)
 
                             Color.clear
                                 .frame(height: 1)
                                 .id("transcript-bottom")
                         }
-                        .frame(maxWidth: 920, alignment: .leading)
-                        .padding(.horizontal, 24)
-                        .frame(maxWidth: .infinity, alignment: .center)
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                         .background(
                             GeometryReader { geo in
                                 Color.clear
@@ -1964,32 +2184,89 @@ private struct AgentTranscriptPane: View {
                                     }
                             }
                         )
+                        .background(
+                            TranscriptScrollObserver(
+                                controller: scrollObserverController,
+                                isChronologicalOrder: { viewModel.chronologicalOrder },
+                                currentCallCount: { viewModel.calls.count },
+                                canAutoLoadOlder: {
+                                    !scrollToLatestPending
+                                        && viewModel.callsHasMore
+                                        && viewModel.callsNextCursor > 0
+                                        && !viewModel.callsLoading
+                                        && !viewModel.callsRefreshInFlight
+                                },
+                                onNearLatestChanged: { near in
+                                    if isNearLatestEdge != near {
+                                        isNearLatestEdge = near
+                                    }
+                                },
+                                onAutoLoadOlder: {
+                                    triggerLoadMore()
+                                }
+                            )
+                        )
                     }
                     .onAppear {
                         scrollToLatest(proxy: proxy, animated: false)
                     }
+                    .onChange(of: viewModel.showTelemetryPanel) { shown in
+                        if shown {
+                            DispatchQueue.main.async {
+                                CBMotion.perform(reduceMotion: reduceMotion, CBMotion.emphasis) {
+                                    proxy.scrollTo("transcript-top", anchor: .top)
+                                }
+                            }
+                        }
+                    }
                     .onChange(of: viewModel.sidebarSelection) { _ in
+                        scrollObserverController.clearPrependAnchor()
                         scrollToLatest(proxy: proxy, animated: false)
                     }
                     .onChange(of: viewModel.selectedAppFilterKey) { _ in
+                        scrollObserverController.clearPrependAnchor()
                         scrollToLatest(proxy: proxy, animated: false)
                     }
                     .onChange(of: viewModel.chronologicalOrder) { _ in
+                        scrollObserverController.clearPrependAnchor()
                         scrollToLatest(proxy: proxy, animated: false)
                     }
                     .onChange(of: transcriptContentHeight) { _ in
-                        guard scrollToLatestPending else { return }
-                        let chronological = viewModel.chronologicalOrder
-                        proxy.scrollTo(chronological ? "transcript-bottom" : "transcript-top", anchor: chronological ? .bottom : .top)
+                        if scrollToLatestPending {
+                            let chronological = viewModel.chronologicalOrder
+                            proxy.scrollTo(chronological ? "transcript-bottom" : "transcript-top", anchor: chronological ? .bottom : .top)
+                        } else {
+                            let count = viewModel.calls.count
+                            scrollObserverController.applyPrependCompensationIfNeeded(currentCallCount: count)
+                            DispatchQueue.main.async {
+                                scrollObserverController.applyPrependCompensationIfNeeded(currentCallCount: viewModel.calls.count)
+                            }
+                        }
+                    }
+                    .onChange(of: viewModel.callsLoading) { isLoading in
+                        if !isLoading {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                                scrollObserverController.clearPrependAnchor()
+                            }
+                        }
                     }
                     .onChange(of: viewModel.calls.first?.call_id) { _ in
-                        if viewModel.autoRefreshEnabled {
+                        if viewModel.autoRefreshEnabled && isNearLatestEdge {
                             scrollToLatest(proxy: proxy, animated: true)
                         }
                     }
                 }
             }
         }
+    }
+
+    private func triggerLoadMore() {
+        guard viewModel.callsHasMore, viewModel.callsNextCursor > 0, !viewModel.callsLoading else { return }
+        if viewModel.chronologicalOrder {
+            scrollObserverController.capturePrependAnchor(currentCallCount: viewModel.calls.count)
+        }
+        scrollObserverController.markAutoLoadTriggered()
+        viewModel.loadMoreToolCalls()
     }
 
     private func scrollToLatest(proxy: ScrollViewProxy, animated: Bool) {
@@ -2034,7 +2311,7 @@ private struct AgentTranscriptPane: View {
         HStack {
             Spacer()
             Button {
-                viewModel.loadMoreToolCalls()
+                triggerLoadMore()
             } label: {
                 HStack(spacing: 6) {
                     if viewModel.callsLoading {
@@ -2043,6 +2320,7 @@ private struct AgentTranscriptPane: View {
                     Text(L10n.text("records.load_more_history", fallback: "Load Earlier Activity"))
                         .font(.system(size: 11.5, weight: .medium))
                 }
+                .frame(minHeight: 16)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 5)
             }
@@ -2050,6 +2328,170 @@ private struct AgentTranscriptPane: View {
             .controlSize(.small)
             .disabled(viewModel.callsLoading)
             Spacer()
+        }
+    }
+}
+
+// MARK: - AppKit Scroll Observer (Auto-Load Older Logs & Prepend Compensation)
+
+private final class TranscriptScrollController: NSObject {
+    weak var scrollView: NSScrollView?
+    private weak var observedDocumentView: NSView?
+    private var pendingPrependAnchor: (oldDocHeight: CGFloat, oldClipY: CGFloat, oldCallCount: Int)?
+    private var lastAutoLoadAt: Date = .distantPast
+
+    var isChronologicalOrder: (() -> Bool)?
+    var currentCallCount: (() -> Int)?
+    var canAutoLoadOlder: (() -> Bool)?
+    var onNearLatestChanged: ((Bool) -> Void)?
+    var onAutoLoadOlder: (() -> Void)?
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    func attach(scrollView candidate: NSScrollView?) {
+        let candidateDoc = candidate?.documentView
+        guard scrollView !== candidate || observedDocumentView !== candidateDoc else { return }
+        NotificationCenter.default.removeObserver(self)
+        scrollView = candidate
+        observedDocumentView = candidateDoc
+        guard let sv = candidate else { return }
+        sv.contentView.postsBoundsChangedNotifications = true
+        let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(handleLiveScroll(_:)), name: NSScrollView.didLiveScrollNotification, object: sv)
+        nc.addObserver(self, selector: #selector(handleLiveScroll(_:)), name: NSScrollView.didEndLiveScrollNotification, object: sv)
+        nc.addObserver(self, selector: #selector(handleBoundsDidChange(_:)), name: NSView.boundsDidChangeNotification, object: sv.contentView)
+        if let doc = candidateDoc {
+            doc.postsFrameChangedNotifications = true
+            nc.addObserver(self, selector: #selector(handleDocumentFrameDidChange(_:)), name: NSView.frameDidChangeNotification, object: doc)
+        }
+    }
+
+    func capturePrependAnchor(currentCallCount: Int) {
+        guard let sv = scrollView, let doc = sv.documentView else { return }
+        pendingPrependAnchor = (oldDocHeight: doc.frame.height, oldClipY: sv.contentView.bounds.origin.y, oldCallCount: currentCallCount)
+    }
+
+    func clearPrependAnchor() {
+        pendingPrependAnchor = nil
+    }
+
+    func markAutoLoadTriggered() {
+        lastAutoLoadAt = Date()
+    }
+
+    func applyPrependCompensationIfNeeded(currentCallCount: Int) {
+        guard let anchor = pendingPrependAnchor,
+              currentCallCount > anchor.oldCallCount,
+              let sv = scrollView,
+              let doc = sv.documentView else { return }
+        let newDocH = doc.frame.height
+        let delta = newDocH - anchor.oldDocHeight
+        guard delta > 1 else { return }
+        let clipH = sv.contentView.bounds.height
+        let maxY = max(0, newDocH - clipH)
+        let targetY = min(max(0, anchor.oldClipY + delta), maxY)
+        pendingPrependAnchor = nil
+        sv.contentView.scroll(to: NSPoint(x: 0, y: targetY))
+        sv.reflectScrolledClipView(sv.contentView)
+        DispatchQueue.main.async { [weak self, weak sv] in
+            guard let self, let sv, self.pendingPrependAnchor == nil else { return }
+            if sv.contentView.bounds.origin.y < targetY - 2 {
+                let currentMaxY = max(0, (sv.documentView?.frame.height ?? targetY) - sv.contentView.bounds.height)
+                let clampedY = min(targetY, currentMaxY)
+                sv.contentView.scroll(to: NSPoint(x: 0, y: clampedY))
+                sv.reflectScrolledClipView(sv.contentView)
+            }
+        }
+    }
+
+    @objc private func handleDocumentFrameDidChange(_ notification: Notification) {
+        applyPrependCompensationIfNeeded(currentCallCount: currentCallCount?() ?? 0)
+    }
+
+    @objc private func handleLiveScroll(_ notification: Notification) {
+        evaluateScroll(isLiveNotification: true)
+    }
+
+    @objc private func handleBoundsDidChange(_ notification: Notification) {
+        evaluateScroll(isLiveNotification: false)
+    }
+
+    private func evaluateScroll(isLiveNotification: Bool) {
+        guard let sv = scrollView, let doc = sv.documentView else { return }
+        let docH = doc.frame.height
+        let clipH = sv.contentView.bounds.height
+        let clipY = sv.contentView.bounds.origin.y
+        let chronological = isChronologicalOrder?() ?? true
+
+        let nearLatest: Bool
+        if chronological {
+            nearLatest = (docH <= clipH) || ((docH - clipH - clipY) <= 120)
+        } else {
+            nearLatest = clipY <= 120
+        }
+        onNearLatestChanged?(nearLatest)
+
+        let isUserEvent: Bool
+        if let eventType = NSApp.currentEvent?.type {
+            switch eventType {
+            case .scrollWheel, .leftMouseDown, .leftMouseDragged, .leftMouseUp, .keyDown:
+                isUserEvent = true
+            default:
+                isUserEvent = false
+            }
+        } else {
+            isUserEvent = false
+        }
+
+        guard isLiveNotification || isUserEvent else { return }
+        guard canAutoLoadOlder?() == true else { return }
+        guard Date().timeIntervalSince(lastAutoLoadAt) >= 0.45 else { return }
+
+        let nearOlderEdge: Bool
+        if chronological {
+            nearOlderEdge = docH > clipH && clipY <= 72
+        } else {
+            nearOlderEdge = docH > clipH && (docH - clipH - clipY) <= 72
+        }
+        if nearOlderEdge {
+            onAutoLoadOlder?()
+        }
+    }
+}
+
+private struct TranscriptScrollObserver: NSViewRepresentable {
+    let controller: TranscriptScrollController
+    let isChronologicalOrder: () -> Bool
+    let currentCallCount: () -> Int
+    let canAutoLoadOlder: () -> Bool
+    let onNearLatestChanged: (Bool) -> Void
+    let onAutoLoadOlder: () -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        syncController(for: view)
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        syncController(for: nsView)
+    }
+
+    private func syncController(for view: NSView) {
+        controller.isChronologicalOrder = isChronologicalOrder
+        controller.currentCallCount = currentCallCount
+        controller.canAutoLoadOlder = canAutoLoadOlder
+        controller.onNearLatestChanged = onNearLatestChanged
+        controller.onAutoLoadOlder = onAutoLoadOlder
+        if let sv = view.enclosingScrollView {
+            controller.attach(scrollView: sv)
+        } else {
+            DispatchQueue.main.async { [weak view, weak controller] in
+                guard let view, let controller else { return }
+                controller.attach(scrollView: view.enclosingScrollView)
+            }
         }
     }
 }
@@ -2063,6 +2505,7 @@ private struct AgentTurnSection: View {
     @Environment(\.colorScheme) private var colorScheme
     let turn: AgentTurnGroup
     @ObservedObject var viewModel: RecordsViewModel
+    let paneWidth: CGFloat
 
     var body: some View {
         let caller = turn.callerDisplay
@@ -2073,85 +2516,129 @@ private struct AgentTurnSection: View {
             && rawClient.lowercased() != caller.label.lowercased()
             && !rawClient.lowercased().hasPrefix("codebridge-embedded-hub")
             && !rawClient.lowercased().hasPrefix("codebridged-hub-link")
+        let twoLineHeader = AgentTranscriptLayout.usesTwoLineTurnHeader(paneWidth: paneWidth)
+        let hasWorkspace = (turn.workspace?.isEmpty == false) && viewModel.activeSession == nil
+        let showHostBadge = (viewModel.availableHostFilters.count > 1) || (turn.hostID?.isEmpty == false && !viewModel.isLocalHost(turn.hostID))
+        let hostBadgeLabel = showHostBadge ? viewModel.hostDisplayLabel(for: turn.hostID) : nil
+        let hostBadgeIsLocal = viewModel.isLocalHost(turn.hostID)
+        let hasSecondaryMeta = (accountNote?.isEmpty == false) || showRawClient || hasWorkspace || (hostBadgeLabel?.isEmpty == false)
 
-        VStack(alignment: .leading, spacing: 0) {
-            // Turn author & timestamp header (like an Assistant message header)
-            HStack(spacing: 8) {
-                ZStack {
-                    Circle()
-                        .fill(caller.tintColor.opacity(0.15))
-                        .frame(width: 22, height: 22)
-                    Image(systemName: caller.symbolName)
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundColor(caller.tintColor)
+        let turnStats = HStack(spacing: 6) {
+            Text(L10n.format("records.steps_count", fallback: "%d steps", turn.calls.count))
+            if turn.totalTokens > 0 {
+                Text("·")
+                Text(TokenFormat.compactTokens(turn.totalTokens))
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundColor(CBColor.info)
+            }
+            Text("·")
+            Text(RecordsViewModel.formatDuration(turn.totalDurationMS))
+                .font(.system(size: 10.5, design: .monospaced))
+            Text("·")
+            Text(RecordsViewModel.compactDateTime(turn.startedAt))
+                .font(.system(size: 10.5, design: .monospaced))
+        }
+        .font(.system(size: 10.5))
+        .foregroundColor(.secondary)
+        .monospacedDigit()
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
+        .layoutPriority(1)
+
+        let metadataBadges = Group {
+            if let accountNote, !accountNote.isEmpty {
+                HStack(spacing: 3.5) {
+                    Image(systemName: "tag.fill")
+                        .font(.system(size: 8.5, weight: .semibold))
+                    Text(accountNote)
+                        .font(.system(size: 10, weight: .semibold))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
-
-                Text(caller.label)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundColor(.primary)
+                .foregroundColor(caller.tintColor)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1.5)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(caller.tintColor.opacity(0.14))
+                )
+            } else if showRawClient {
+                Text(rawClient)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundColor(.secondary)
                     .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
+                    .truncationMode(.tail)
+            }
 
-                if let accountNote, !accountNote.isEmpty {
-                    HStack(spacing: 3.5) {
-                        Image(systemName: "tag.fill")
-                            .font(.system(size: 8.5, weight: .semibold))
-                        Text(accountNote)
-                            .font(.system(size: 10, weight: .semibold))
-                            .lineLimit(1)
-                    }
-                    .foregroundColor(caller.tintColor)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1.5)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(caller.tintColor.opacity(0.14))
-                    )
-                    .fixedSize(horizontal: true, vertical: false)
-                } else if showRawClient {
-                    Text(rawClient)
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundColor(.secondary)
+            if let hostBadgeLabel, !hostBadgeLabel.isEmpty {
+                HStack(spacing: 3.5) {
+                    Image(systemName: hostBadgeIsLocal ? "laptopcomputer" : "server.rack")
+                        .font(.system(size: 8.5, weight: .semibold))
+                    Text(hostBadgeLabel)
+                        .font(.system(size: 10, weight: .semibold))
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
+                .foregroundColor(hostBadgeIsLocal ? CBColor.info : CBColor.purple)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1.5)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill((hostBadgeIsLocal ? CBColor.info : CBColor.purple).opacity(0.14))
+                )
+            }
 
-                if let ws = turn.workspace, !ws.isEmpty, viewModel.activeSession == nil {
-                    Text(ws)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill(Color.secondary.opacity(0.10))
-                        )
-                        .fixedSize(horizontal: true, vertical: false)
-                }
+            if let ws = turn.workspace, !ws.isEmpty, viewModel.activeSession == nil {
+                Text(ws)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(Color.secondary.opacity(0.10))
+                    )
+            }
+        }
 
-                Spacer(minLength: 8)
-
-                HStack(spacing: 6) {
-                    Text(L10n.format("records.steps_count", fallback: "%d steps", turn.calls.count))
-                    if turn.totalTokens > 0 {
-                        Text("·")
-                        Text(TokenFormat.compactTokens(turn.totalTokens))
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundColor(CBColor.info)
+        VStack(alignment: .leading, spacing: 0) {
+            // Turn author & timestamp header (switches to 2 lines in narrow panes so pills never collapse)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 8) {
+                    ZStack {
+                        Circle()
+                            .fill(caller.tintColor.opacity(0.15))
+                            .frame(width: 22, height: 22)
+                        Image(systemName: caller.symbolName)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(caller.tintColor)
                     }
-                    Text("·")
-                    Text(RecordsViewModel.formatDuration(turn.totalDurationMS))
-                        .font(.system(size: 10.5, design: .monospaced))
-                    Text("·")
-                    Text(RecordsViewModel.compactDateTime(turn.startedAt))
-                        .font(.system(size: 10.5, design: .monospaced))
+
+                    Text(caller.label)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundColor(.primary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+
+                    if !twoLineHeader {
+                        metadataBadges
+                        Spacer(minLength: 8)
+                    } else {
+                        Spacer(minLength: 6)
+                    }
+
+                    turnStats
                 }
-                .font(.system(size: 10.5))
-                .foregroundColor(.secondary)
-                .monospacedDigit()
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
+
+                if twoLineHeader && hasSecondaryMeta {
+                    HStack(spacing: 6) {
+                        metadataBadges
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.leading, 30)
+                }
             }
             .padding(.bottom, 10)
 
@@ -2166,6 +2653,7 @@ private struct AgentTurnSection: View {
                         detail: viewModel.detailsByID[item.call_id],
                         isLoadingDetail: viewModel.loadingDetailIDs.contains(item.call_id),
                         detailError: viewModel.detailErrorsByID[item.call_id],
+                        paneWidth: paneWidth,
                         onToggle: {
                             CBMotion.perform(reduceMotion: reduceMotion, CBMotion.standard) {
                                 viewModel.toggleCallExpanded(item.call_id)
@@ -2180,9 +2668,9 @@ private struct AgentTurnSection: View {
                     )
                 }
             }
-            .padding(.leading, 10)
+            .padding(.leading, 4)
         }
-        .padding(14)
+        .padding(12)
         .background {
             let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
             if reduceTransparency {
@@ -2215,11 +2703,13 @@ private struct AgentToolStepRow: View {
     let detail: RuntimeToolCallDetail?
     let isLoadingDetail: Bool
     let detailError: String?
+    let paneWidth: CGFloat
     let onToggle: () -> Void
     let onRetryDetail: () -> Void
     let onDelete: () -> Void
 
     @State private var isHovering = false
+    @State private var isDeleteHovering = false
     @State private var showArgsJSON = false
     @State private var wrapLines = true
     @State private var copiedKind: String?
@@ -2228,8 +2718,9 @@ private struct AgentToolStepRow: View {
         let statusColor = RecordsViewModel.statusColor(item.status)
         let verb = ToolCategory.actionVerb(for: item.tool_name)
         let targetText = displayTarget(for: item)
+        let showToolBadge = AgentTranscriptLayout.showsToolBadge(paneWidth: paneWidth)
 
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: 8) {
             // Timeline node; hairline connectors are rendered in the background so they
             // never expand row height inside the non-lazy transcript VStack.
             statusGlyph(status: item.status, color: statusColor)
@@ -2238,104 +2729,132 @@ private struct AgentToolStepRow: View {
 
             // Step row + optional expanded inline transcript drawer
             VStack(alignment: .leading, spacing: 6) {
-                Button(action: onToggle) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 7) {
-                            Text(verb)
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundColor(item.status == "ok" ? .primary : statusColor)
-                                .fixedSize()
+                HStack(alignment: .center, spacing: 6) {
+                    Button(action: onToggle) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text(verb)
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundColor(item.status == "ok" ? .primary : statusColor)
+                                    .fixedSize()
+                                    .layoutPriority(2)
 
-                            if !targetText.isEmpty {
-                                Text(targetText)
-                                    .font(.system(size: 12, design: item.tool_name == "bash" ? .monospaced : .default))
-                                    .foregroundColor(.primary.opacity(0.84))
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                            }
+                                if !targetText.isEmpty {
+                                    Text(targetText)
+                                        .font(.system(size: 12, design: item.tool_name == "bash" ? .monospaced : .default))
+                                        .foregroundColor(.primary.opacity(0.84))
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                                        .layoutPriority(0)
+                                } else {
+                                    Spacer(minLength: 4)
+                                }
 
-                            Spacer(minLength: 8)
+                                if showToolBadge {
+                                    Text(item.tool_name)
+                                        .font(.system(size: 10, design: .monospaced))
+                                        .foregroundColor(.secondary)
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1.5)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                                .fill(Color.secondary.opacity(0.10))
+                                        )
+                                        .fixedSize(horizontal: true, vertical: false)
+                                }
 
-                            Text(item.tool_name)
-                                .font(.system(size: 10, design: .monospaced))
-                                .foregroundColor(.secondary)
-                                .lineLimit(1)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1.5)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                        .fill(Color.secondary.opacity(0.10))
-                                )
-                                .fixedSize(horizontal: true, vertical: false)
+                                if item.est_total_tokens > 0 {
+                                    Text(TokenFormat.compactTokens(item.est_total_tokens))
+                                        .font(.system(size: 10, design: .monospaced))
+                                        .foregroundColor(CBColor.info.opacity(0.9))
+                                        .monospacedDigit()
+                                        .lineLimit(1)
+                                        .frame(minWidth: 52, alignment: .trailing)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                }
 
-                            if item.est_total_tokens > 0 {
-                                Text(TokenFormat.compactTokens(item.est_total_tokens))
-                                    .font(.system(size: 10, design: .monospaced))
-                                    .foregroundColor(CBColor.info.opacity(0.9))
+                                Text(RecordsViewModel.formatDuration(item.duration_ms))
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundColor(RecordsViewModel.latencyColor(item.duration_ms))
                                     .monospacedDigit()
                                     .lineLimit(1)
-                                    .frame(minWidth: 68, alignment: .trailing)
+                                    .frame(minWidth: 40, alignment: .trailing)
+                                    .fixedSize(horizontal: true, vertical: false)
+
+                                Text(RecordsViewModel.shortTime(item.at))
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundColor(.secondary.opacity(0.75))
+                                    .monospacedDigit()
+                                    .lineLimit(1)
+                                    .frame(minWidth: 48, alignment: .trailing)
                                     .fixedSize(horizontal: true, vertical: false)
                             }
+                            .frame(minHeight: 20)
 
-                            Text(RecordsViewModel.formatDuration(item.duration_ms))
-                                .font(.system(size: 10.5, design: .monospaced))
-                                .foregroundColor(RecordsViewModel.latencyColor(item.duration_ms))
-                                .monospacedDigit()
-                                .lineLimit(1)
-                                .frame(minWidth: 48, alignment: .trailing)
-                                .fixedSize(horizontal: true, vertical: false)
-
-                            Text(RecordsViewModel.shortTime(item.at))
-                                .font(.system(size: 10, design: .monospaced))
-                                .foregroundColor(.secondary.opacity(0.75))
-                                .monospacedDigit()
-                                .lineLimit(1)
-                                .frame(minWidth: 54, alignment: .trailing)
-                                .fixedSize(horizontal: true, vertical: false)
-
-                            if isHovering {
-                                Button(role: .destructive, action: onDelete) {
-                                    Image(systemName: "trash")
-                                        .font(.system(size: 10.5))
-                                        .foregroundColor(.secondary)
-                                        .frame(width: 24, height: 24)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .help(L10n.text("records.delete_entry.menu", fallback: "Delete Log Entry"))
-                                .accessibilityLabel(L10n.text("records.delete_entry.menu", fallback: "Delete Log Entry"))
+                            // Inline error preview even when collapsed so failures stand out immediately
+                            if !isExpanded && item.status != "ok", let preview = item.result_preview, !preview.isEmpty {
+                                Text(preview)
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundColor(statusColor.opacity(0.92))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
                             }
-
-                            Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundColor(.secondary.opacity(0.7))
-                                .frame(width: 11)
                         }
-
-                        // Inline error preview even when collapsed so failures stand out immediately
-                        if !isExpanded && item.status != "ok", let preview = item.result_preview, !preview.isEmpty {
-                            Text(preview)
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundColor(statusColor.opacity(0.92))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                        .clipped()
+                        .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(
-                                isExpanded
-                                    ? CBColor.surface.opacity(0.75)
-                                    : (isHovering ? CBColor.surface.opacity(0.55) : Color.clear)
+                    .buttonStyle(.plain)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    .clipped()
+
+                    // Fixed-size delete slot prevents horizontal & vertical jitter on hover
+                    Button(role: .destructive, action: onDelete) {
+                        Image(systemName: "trash")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(isDeleteHovering ? CBColor.danger : .secondary)
+                            .frame(width: 20, height: 20)
+                            .background(
+                                Circle()
+                                    .fill(isDeleteHovering ? CBColor.danger.opacity(0.14) : Color.clear)
                             )
-                    )
-                    .contentShape(Rectangle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .layoutPriority(2)
+                    .opacity(isHovering ? 1 : 0)
+                    .allowsHitTesting(isHovering)
+                    .cbHover($isDeleteHovering)
+                    .help(L10n.text("records.delete_entry.menu", fallback: "Delete Log Entry"))
+                    .accessibilityLabel(L10n.text("records.delete_entry.menu", fallback: "Delete Log Entry"))
+
+                    Button(action: onToggle) {
+                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundColor(.secondary.opacity(0.7))
+                            .frame(width: 14, height: 20)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .layoutPriority(2)
+                    .accessibilityHidden(true)
                 }
-                .buttonStyle(.plain)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(
+                            isExpanded
+                                ? CBColor.surface.opacity(0.75)
+                                : (isHovering ? CBColor.surface.opacity(0.55) : Color.clear)
+                        )
+                )
+                .contentShape(Rectangle())
                 .cbHover($isHovering)
                 .contextMenu {
                     Button {

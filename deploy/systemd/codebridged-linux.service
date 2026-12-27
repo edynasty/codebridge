@@ -1,0 +1,28 @@
+# Template systemd unit for a headless Linux CodeBridge node.
+# Recommended: run `sudo ./deploy/install-linux-node.sh` to generate and install
+# /etc/systemd/system/codebridged.service automatically for your user.
+#
+# If installing manually, replace __USER__ and __HOME__ with your Linux account.
+[Unit]
+Description=CodeBridge V2 Headless Node Daemon (Linux)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__USER__
+Group=__USER__
+Environment=HOME=__HOME__
+Environment=CODEBRIDGE_DISABLE_TUNNEL=1
+Environment=CODEBRIDGE_DATA_DIR=__HOME__/.config/CodeBridge
+# Optional embedded Web Management Console (password auth; initial password in web-admin-initial.txt):
+# Use 127.0.0.1:8091 for SSH port-forwarding or tailscale:8091 for Tailscale-only access.
+Environment=CODEBRIDGE_WEB_ADDR=127.0.0.1:8091
+ExecStart=/usr/local/bin/codebridged run
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

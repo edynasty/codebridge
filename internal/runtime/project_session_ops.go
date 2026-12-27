@@ -87,14 +87,122 @@ func activeWorkCount(tx *sql.Tx, column, id string) (int, error) {
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM runs WHERE `+column+` = ? AND status IN ('queued','running')`, id).Scan(&runs); err != nil {
 		return 0, err
 	}
-	computerQuery := `SELECT COUNT(*) FROM computer_sessions WHERE session_id = ? AND state IN ('starting','active','suspended')`
+	computerQuery := `SELECT COUNT(*) FROM computer_sessions WHERE session_id = ? AND state IN ('starting','active')`
 	if column == "project_id" {
-		computerQuery = `SELECT COUNT(*) FROM computer_sessions c JOIN sessions s ON s.id = c.session_id WHERE s.project_id = ? AND c.state IN ('starting','active','suspended')`
+		computerQuery = `SELECT COUNT(*) FROM computer_sessions c JOIN sessions s ON s.id = c.session_id WHERE s.project_id = ? AND c.state IN ('starting','active')`
 	}
 	if err := tx.QueryRow(computerQuery, id).Scan(&computers); err != nil {
 		return 0, err
 	}
 	return runs + computers, nil
+}
+
+func closeSuspendedComputerSessionsLocked(tx *Tx, column, id string, now time.Time) error {
+	if column != "project_id" && column != "session_id" {
+		return errors.New("runtime: invalid active work scope")
+	}
+	query := `SELECT id FROM computer_sessions WHERE session_id = ? AND state = 'suspended' ORDER BY id`
+	if column == "project_id" {
+		query = `SELECT c.id FROM computer_sessions c JOIN sessions s ON s.id = c.session_id WHERE s.project_id = ? AND c.state = 'suspended' ORDER BY c.id`
+	}
+	rows, err := tx.tx.Query(query, id)
+	if err != nil {
+		return err
+	}
+	var computerIDs []string
+	for rows.Next() {
+		var cid string
+		if err := rows.Scan(&cid); err != nil {
+			rows.Close()
+			return err
+		}
+		computerIDs = append(computerIDs, cid)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, cid := range computerIDs {
+		comp, err := tx.GetComputerSession(cid)
+		if err != nil {
+			return err
+		}
+		if comp.State != ComputerSuspended {
+			continue
+		}
+		updated := *comp
+		updated.State = ComputerClosed
+		updated.Controller = Controller{Kind: ControllerNone}
+		updated.ControllerEpoch++
+		updated.HumanHold = true
+		updated.UpdatedAt = now
+		clearComputerAuthority(&updated)
+		if err := tx.PutComputerSession(updated); err != nil {
+			return err
+		}
+		if _, err := tx.AppendEvent(Event{
+			Stream:    StreamComputer(cid),
+			At:        now,
+			SessionID: updated.SessionID,
+			Source:    SourceRuntime,
+			Kind:      "computer.session.closed",
+			Channel:   ExecutionInteractive,
+			Payload:   computerBrokerPayload(updated, "closed"),
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ListLiveSuspendedComputerSessions returns suspended computer sessions in scope
+// belonging to the currently reporting arbiter instance, or nil when archive
+// would be refused due to active work or no arbiter is actively reporting.
+func (s *Store) ListLiveSuspendedComputerSessions(column, id string) ([]string, error) {
+	if column != "project_id" && column != "session_id" {
+		return nil, errors.New("runtime: invalid active work scope")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	active, err := activeWorkCount(tx, column, id)
+	if err != nil {
+		return nil, err
+	}
+	if active != 0 {
+		return nil, nil
+	}
+	var arbiterInstance string
+	var reporting int
+	err = tx.QueryRow(`SELECT arbiter_instance, reporting FROM host_state WHERE id = 1`).Scan(&arbiterInstance, &reporting)
+	if errors.Is(err, sql.ErrNoRows) || reporting == 0 || arbiterInstance == "" {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	query := `SELECT id FROM computer_sessions WHERE session_id = ? AND state = 'suspended' AND arbiter_instance = ? ORDER BY id`
+	if column == "project_id" {
+		query = `SELECT c.id FROM computer_sessions c JOIN sessions s ON s.id = c.session_id WHERE s.project_id = ? AND c.state = 'suspended' AND c.arbiter_instance = ? ORDER BY c.id`
+	}
+	rows, err := tx.Query(query, id, arbiterInstance)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var cid string
+		if err := rows.Scan(&cid); err != nil {
+			return nil, err
+		}
+		ids = append(ids, cid)
+	}
+	return ids, rows.Err()
 }
 
 // RenameProject changes display metadata only; roots and authority stay fixed.
@@ -152,7 +260,11 @@ func (s *Store) ArchiveSession(ctx context.Context, id string, owner CallerClass
 		if active != 0 {
 			return fmt.Errorf("%w: session has active work", ErrRunConflict)
 		}
-		session.Status, session.UpdatedAt = SessionArchived, s.now().UTC()
+		now := s.now().UTC().Truncate(time.Millisecond)
+		if err := closeSuspendedComputerSessionsLocked(tx, "session_id", id, now); err != nil {
+			return err
+		}
+		session.Status, session.UpdatedAt = SessionArchived, now
 		if err := tx.PutSession(*session); err != nil {
 			return err
 		}
@@ -185,6 +297,10 @@ func (s *Store) ArchiveProject(ctx context.Context, id string) (Project, error) 
 		if active != 0 {
 			return fmt.Errorf("%w: project has active work", ErrRunConflict)
 		}
+		now := s.now().UTC().Truncate(time.Millisecond)
+		if err := closeSuspendedComputerSessionsLocked(tx, "project_id", id, now); err != nil {
+			return err
+		}
 		rows, err := tx.tx.Query(`SELECT id FROM sessions WHERE project_id = ? AND status = 'open' ORDER BY id`, id)
 		if err != nil {
 			return err
@@ -201,7 +317,6 @@ func (s *Store) ArchiveProject(ctx context.Context, id string) (Project, error) 
 		if err := rows.Close(); err != nil {
 			return err
 		}
-		now := s.now().UTC().Truncate(time.Millisecond)
 		for _, sessionID := range sessionIDs {
 			session, err := tx.GetSession(sessionID)
 			if err != nil {

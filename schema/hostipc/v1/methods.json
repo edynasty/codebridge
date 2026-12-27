@@ -310,6 +310,42 @@
       "note": "Persists embedded-hub.json and starts, restarts, or stops the built-in Embedded HTTP MCP Hub live without restarting codebridged. Enforces fail-closed listen transport policy."
     },
     {
+      "name": "hub.embedded_peer_enroll",
+      "direction": "app_to_daemon",
+      "roles": [
+        "app"
+      ],
+      "request": "hub.json#/$defs/embeddedPeerEnrollParams",
+      "result": "hub.json#/$defs/embeddedPeerEnrollResult",
+      "phase0": "unsupported",
+      "phase1": "implemented",
+      "note": "Mints a one-time enrollment code (enr_...) for another PC to attach to this daemon's Embedded Hub over /hub/v1/connect (requires accept_peers=true). App-only, CapHub required, live signature re-verified."
+    },
+    {
+      "name": "hub.embedded_peer_revoke",
+      "direction": "app_to_daemon",
+      "roles": [
+        "app"
+      ],
+      "request": "hub.json#/$defs/embeddedPeerRevokeParams",
+      "result": "hub.json#/$defs/embeddedPeerRevokeResult",
+      "phase0": "unsupported",
+      "phase1": "implemented",
+      "note": "Revokes a paired peer PC from this daemon's Embedded Hub and immediately disconnects its active reverse WebSocket session. App-only, CapHub required, live signature re-verified."
+    },
+    {
+      "name": "hub.embedded_host_update",
+      "direction": "app_to_daemon",
+      "roles": [
+        "app"
+      ],
+      "request": "hub.json#/$defs/embeddedHostUpdateParams",
+      "result": "hub.json#/$defs/embeddedHostUpdateResult",
+      "phase0": "unsupported",
+      "phase1": "implemented",
+      "note": "Updates operator-assigned display name and remark for the local Embedded Hub host or a paired peer PC. App-only, CapHub required, live signature re-verified."
+    },
+    {
       "name": "hub.token_rotate",
       "direction": "app_to_daemon",
       "roles": [

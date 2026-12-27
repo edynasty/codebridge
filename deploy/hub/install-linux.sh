@@ -2,7 +2,7 @@
 # CodeBridge Hub — One-Click Linux (systemd) Installer / Overwrite Updater + Cloudflare Tunnel
 #
 # Supports:
-#   - Building directly from a cloned repo (requires Go >= 1.24) OR installing a prebuilt binary (--binary)
+#   - Building directly from a cloned repo (requires Go >= 1.26.9) OR installing a prebuilt binary (--binary)
 #   - Idempotent atomic binary replacement without wiping /var/lib/codebridge-hub
 #   - Hardened systemd unit (codebridge-hub.service) running as dedicated unprivileged user
 #   - Optional Cloudflare Tunnel companion service (codebridge-hub-cf.service):
@@ -35,6 +35,7 @@ ADMIN_LISTEN="127.0.0.1:8091"
 HUB_NAME="CodeBridge Hub"
 PUBLIC_URL=""
 AUTH_MODE="bearer"
+AS_ADMIN_PASSWORD=""
 ALLOW_COMPUTER="false"
 BEHIND_PROXY="false"
 INSECURE_LAN="false"
@@ -54,6 +55,7 @@ Options:
   --public-url <https://...>       Canonical public HTTPS URL (required for --cf-token or reverse proxy)
   --hub-name <NAME>                Display name (default: "CodeBridge Hub")
   --auth-mode <bearer|oauth|both>  Auth mode (default: bearer)
+  --as-admin-password <PASSWORD>   Embedded OAuth 2.1 admin password (required for oauth|both)
   --allow-computer                 Allow computer_* tools when authorized
   --behind-reverse-proxy           Confirm TLS reverse proxy (Nginx/Caddy) in front of non-loopback listen
   --cf-token <TOKEN>               Install & start Named Cloudflare Tunnel (codebridge-hub-cf.service)
@@ -73,6 +75,7 @@ while [[ $# -gt 0 ]]; do
     --public-url) PUBLIC_URL="${2:-}"; shift 2 ;;
     --hub-name) HUB_NAME="${2:-}"; shift 2 ;;
     --auth-mode) AUTH_MODE="${2:-}"; shift 2 ;;
+    --as-admin-password) AS_ADMIN_PASSWORD="${2:-}"; shift 2 ;;
     --allow-computer) ALLOW_COMPUTER="true"; shift ;;
     --behind-reverse-proxy) BEHIND_PROXY="true"; shift ;;
     --cf-token) CF_MODE="named"; CF_TOKEN="${2:-}"; shift 2 ;;
@@ -126,6 +129,17 @@ if [[ "${CF_MODE}" == "named" ]]; then
   PUBLIC_URL="${PUBLIC_URL%/}"
 fi
 
+if [[ "${UPGRADE_ONLY}" != "true" && ( "${AUTH_MODE}" == "oauth" || "${AUTH_MODE}" == "both" ) ]]; then
+  if [[ -z "${AS_ADMIN_PASSWORD}" ]]; then
+    echo "ERROR: --auth-mode ${AUTH_MODE} requires --as-admin-password <PASSWORD> (at least 4 chars) for the built-in OAuth 2.1 login page." >&2
+    exit 2
+  fi
+  if [[ ${#AS_ADMIN_PASSWORD} -lt 4 ]]; then
+    echo "ERROR: --as-admin-password must be at least 4 characters." >&2
+    exit 2
+  fi
+fi
+
 # 1. Build or validate binary into a temp file for atomic install.
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "${TMP_DIR}"' EXIT
@@ -167,19 +181,26 @@ mv -f "${BIN_PATH}.new" "${BIN_PATH}"
 
 # 4. Write /etc/codebridge-hub/hub.env (unless --upgrade-only with existing env).
 if [[ "${UPGRADE_ONLY}" != "true" || ! -f "${ENV_FILE}" ]]; then
+  env_quote() {
+    local v="${1//\'/\'\\\'\'}"
+    printf "'%s'" "${v}"
+  }
   TMP_ENV="${TMP_DIR}/hub.env"
-  cat > "${TMP_ENV}" <<EOF
-CODEBRIDGE_HUB_STATE_DIR=${STATE_DIR}
-CODEBRIDGE_HUB_LISTEN=${LISTEN_ADDR}
-CODEBRIDGE_HUB_ADMIN_LISTEN=${ADMIN_LISTEN}
-CODEBRIDGE_HUB_NAME=${HUB_NAME}
-CODEBRIDGE_HUB_PUBLIC_URL=${PUBLIC_URL}
-CODEBRIDGE_HUB_AUTH_MODE=${AUTH_MODE}
-CODEBRIDGE_HUB_BEHIND_REVERSE_PROXY=${BEHIND_PROXY}
-CODEBRIDGE_HUB_INSECURE_LAN=${INSECURE_LAN}
-CODEBRIDGE_HUB_SCHEMA_PROFILE=universal
-CODEBRIDGE_HUB_ALLOW_COMPUTER=${ALLOW_COMPUTER}
-EOF
+  {
+    printf 'CODEBRIDGE_HUB_STATE_DIR=%s\n' "$(env_quote "${STATE_DIR}")"
+    printf 'CODEBRIDGE_HUB_LISTEN=%s\n' "$(env_quote "${LISTEN_ADDR}")"
+    printf 'CODEBRIDGE_HUB_ADMIN_LISTEN=%s\n' "$(env_quote "${ADMIN_LISTEN}")"
+    printf 'CODEBRIDGE_HUB_NAME=%s\n' "$(env_quote "${HUB_NAME}")"
+    printf 'CODEBRIDGE_HUB_PUBLIC_URL=%s\n' "$(env_quote "${PUBLIC_URL}")"
+    printf 'CODEBRIDGE_HUB_AUTH_MODE=%s\n' "$(env_quote "${AUTH_MODE}")"
+    if [[ -n "${AS_ADMIN_PASSWORD}" ]]; then
+      printf 'CODEBRIDGE_AS_ADMIN_PASSWORD=%s\n' "$(env_quote "${AS_ADMIN_PASSWORD}")"
+    fi
+    printf 'CODEBRIDGE_HUB_BEHIND_REVERSE_PROXY=%s\n' "$(env_quote "${BEHIND_PROXY}")"
+    printf 'CODEBRIDGE_HUB_INSECURE_LAN=%s\n' "$(env_quote "${INSECURE_LAN}")"
+    printf 'CODEBRIDGE_HUB_SCHEMA_PROFILE=%s\n' "$(env_quote "universal")"
+    printf 'CODEBRIDGE_HUB_ALLOW_COMPUTER=%s\n' "$(env_quote "${ALLOW_COMPUTER}")"
+  } > "${TMP_ENV}"
   install -m 0640 -o root -g "${SERVICE_USER}" "${TMP_ENV}" "${ENV_FILE}"
 fi
 

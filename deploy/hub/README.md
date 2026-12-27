@@ -30,7 +30,7 @@
 
 首次部署会自动输出：
 1. 一次性展示的 `remote_ai` Bearer Token（`cbk_...`）
-2. 30 分钟有效的 PC 一次性配对码（`cbenroll_...`）
+2. 30 分钟有效的 PC 一次性配对码（`enr_...`）
 3. 可直接粘贴进 Muse / Gemini 的 MCP JSON 配置。
 
 日常运维命令：
@@ -147,5 +147,5 @@ make build-hub-all
 ## 如何把多台 PC 接入 Hub
 
 1. 在 Hub 上生成一次性配对码（`enroll create`）。
-2. 在每台 Mac 的 `CodeBridge.app` → **连接与隧道** → **通用远程 MCP Hub（多机管理）** 填入 Hub URL（例如 `https://mcp.yourdomain.com`）与配对码 `cbenroll_...`，点击 **配对并连接**。
-3. 在 Muse / Gemini 中连接 `https://mcp.yourdomain.com/mcp` 后，AI 即可通过 `hosts_list` 列出全部在线 PC，并在所有工具中指定 `host_id` 跨机器操作。
+2. 在每台 Mac/Windows 的 `CodeBridge` → **连接与隧道** → **通用远程 MCP Hub（多机管理）** 填入 Hub URL（例如 `https://mcp.yourdomain.com`）与配对码 `enr_...`，点击 **配对并连接**（Linux 无头节点执行 `codebridged hub-link enroll -hub-url https://mcp.yourdomain.com -code enr_...` 后重启服务）。
+3. 在 Muse / Gemini 中连接 `https://mcp.yourdomain.com/mcp` 后，AI 即可通过 `host_list` 列出全部在线 PC，并在所有工具中指定 `host` 跨机器操作。

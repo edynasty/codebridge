@@ -24,8 +24,8 @@ import (
 const (
 	defaultMaxInflightPerHost = 16
 	defaultMaxInflightGlobal  = 64
-	defaultPingInterval       = 20 * time.Second
-	defaultDeadTimeout        = 45 * time.Second
+	defaultPingInterval       = 45 * time.Second
+	defaultDeadTimeout        = 100 * time.Second
 	defaultRegisterTimeout    = 15 * time.Second
 )
 
@@ -453,17 +453,22 @@ func (r *HostRegistry) ListHosts(accountID string) []HostInfo {
 		if accountID != "" && dev.AccountID != accountID {
 			continue
 		}
+		reported := dev.Name
 		info := HostInfo{
 			HostID:    dev.ID,
-			Name:      dev.Name,
+			Name:      reported,
 			AccountID: dev.AccountID,
+			Note:      dev.Note,
 			Online:    false,
 			IsLocal:   false,
 		}
 		if sess, ok := r.online[dev.ID]; ok {
 			sess.mu.Lock()
 			info.Online = true
-			info.Name = sess.name
+			if strings.TrimSpace(sess.name) != "" {
+				reported = sess.name
+			}
+			info.Name = reported
 			info.OS = sess.os
 			info.Arch = sess.arch
 			info.DaemonVersion = sess.daemonVersion
@@ -474,6 +479,10 @@ func (r *HostRegistry) ListHosts(accountID string) []HostInfo {
 			info.ToolCount = len(sess.tools)
 			info.Capabilities = SummarizeCapabilities(sess.tools)
 			sess.mu.Unlock()
+		}
+		info.ReportedName = reported
+		if custom := strings.TrimSpace(dev.CustomName); custom != "" {
+			info.Name = custom
 		}
 		out = append(out, info)
 	}
@@ -606,6 +615,22 @@ func (r *HostRegistry) CallTool(ctx context.Context, accountID, hostID, toolName
 		})
 		return nil, callCtx.Err()
 	}
+}
+
+// UpdateHostMeta updates operator-assigned custom display name and remark for
+// a registered peer host without overwriting the peer's reported hostname.
+func (r *HostRegistry) UpdateHostMeta(hostID, customName, note string) (HostInfo, error) {
+	hostID = strings.TrimSpace(hostID)
+	if _, err := r.cfg.AuthStore.UpdateDeviceMeta(hostID, customName, note); err != nil {
+		return HostInfo{}, err
+	}
+	r.notifyCatalogChanged()
+	for _, h := range r.ListHosts("") {
+		if h.HostID == hostID {
+			return h, nil
+		}
+	}
+	return HostInfo{}, ErrHostNotFound
 }
 
 // RevokeHost permanently revokes hostID in authstore and immediately disconnects

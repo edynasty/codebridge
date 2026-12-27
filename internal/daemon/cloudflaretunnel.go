@@ -283,9 +283,20 @@ func validateCFBinaryOverride(path string) error {
 	return nil
 }
 
+func cloudflaredInstallHint() string {
+	switch runtime.GOOS {
+	case "darwin":
+		return "brew install cloudflared"
+	case "windows":
+		return "winget install Cloudflare.cloudflared"
+	default:
+		return "https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/"
+	}
+}
+
 // resolveCloudflaredBinary discovers cloudflared across explicit override,
-// CodeBridge vendor directory, standard macOS/Linux package manager paths
-// (critical because LaunchAgents have minimal PATH without Homebrew), and PATH.
+// CodeBridge vendor directory, standard macOS/Linux/Windows package manager
+// paths (critical because LaunchAgents/services often have minimal PATH), and PATH.
 func resolveCloudflaredBinary(overridePath, dataDir string) (string, bool) {
 	if p := strings.TrimSpace(overridePath); p != "" {
 		if validateCFBinaryOverride(p) == nil {
@@ -294,7 +305,7 @@ func resolveCloudflaredBinary(overridePath, dataDir string) (string, bool) {
 		return p, false
 	}
 
-	candidates := make([]string, 0, 8)
+	candidates := make([]string, 0, 10)
 	if strings.TrimSpace(dataDir) != "" {
 		name := "cloudflared"
 		if runtime.GOOS == "windows" {
@@ -305,7 +316,20 @@ func resolveCloudflaredBinary(overridePath, dataDir string) (string, bool) {
 			filepath.Join(dataDir, "bin", name),
 		)
 	}
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS == "windows" {
+		for _, base := range []string{os.Getenv("ProgramFiles(x86)"), os.Getenv("ProgramFiles")} {
+			if strings.TrimSpace(base) != "" {
+				candidates = append(candidates, filepath.Join(base, "cloudflared", "cloudflared.exe"))
+			}
+		}
+		if localApp := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); localApp != "" {
+			candidates = append(candidates, filepath.Join(localApp, "Microsoft", "WinGet", "Links", "cloudflared.exe"))
+		}
+		candidates = append(candidates,
+			`C:\Program Files (x86)\cloudflared\cloudflared.exe`,
+			`C:\Program Files\cloudflared\cloudflared.exe`,
+		)
+	} else {
 		candidates = append(candidates,
 			"/opt/homebrew/bin/cloudflared",
 			"/usr/local/bin/cloudflared",
@@ -565,7 +589,7 @@ func (d *Daemon) ConfigureCloudflareTunnel(_ context.Context, req CloudflareTunn
 	}
 	if req.Enabled {
 		if _, found := resolveCloudflaredBinary(binOverride, d.cfg.DataDir); !found {
-			return d.CloudflareTunnelStatus(), errors.New("cloudflared binary not found; install with: brew install cloudflared")
+			return d.CloudflareTunnelStatus(), fmt.Errorf("cloudflared binary not found; install via: %s", cloudflaredInstallHint())
 		}
 		if mode == CFModeNamed {
 			if _, err := readCloudflareTokenFromFile(tokenFile); err != nil {
@@ -623,7 +647,7 @@ func (d *Daemon) reconcileCloudflareTunnelLocked() {
 
 	bin, found := resolveCloudflaredBinary(cfg.BinaryPath, d.cfg.DataDir)
 	if !found {
-		d.stopCloudflareTunnelChildLocked(CFStateBinaryMissing, "cloudflared binary not found (install via: brew install cloudflared)")
+		d.stopCloudflareTunnelChildLocked(CFStateBinaryMissing, fmt.Sprintf("cloudflared binary not found (install via: %s)", cloudflaredInstallHint()))
 		return
 	}
 

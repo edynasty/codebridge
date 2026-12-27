@@ -88,6 +88,9 @@ const (
 	MethodHubDisconnect          = "hub.disconnect"
 	MethodHubEmbeddedStatus      = "hub.embedded_status"
 	MethodHubEmbeddedConfigure   = "hub.embedded_configure"
+	MethodHubEmbeddedPeerEnroll  = "hub.embedded_peer_enroll"
+	MethodHubEmbeddedPeerRevoke  = "hub.embedded_peer_revoke"
+	MethodHubEmbeddedHostUpdate  = "hub.embedded_host_update"
 	MethodHubTokenRotate         = "hub.token_rotate"
 	MethodHubCloudflareStatus    = "hub.cloudflare_status"
 	MethodHubCloudflareConfigure = "hub.cloudflare_configure"
@@ -144,6 +147,9 @@ var methodTable = []MethodSpec{
 	{Name: MethodHubDisconnect, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodHubEmbeddedStatus, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodHubEmbeddedConfigure, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
+	{Name: MethodHubEmbeddedPeerEnroll, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
+	{Name: MethodHubEmbeddedPeerRevoke, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
+	{Name: MethodHubEmbeddedHostUpdate, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodHubTokenRotate, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodHubCloudflareStatus, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},
 	{Name: MethodHubCloudflareConfigure, Direction: AppToDaemon, Roles: []Role{RoleApp}, Implemented: true},

@@ -82,6 +82,13 @@ func SanitizeTool(t *mcp.Tool, profile SchemaProfile) *mcp.Tool {
 	if profile == ProfileUniversal {
 		cp.OutputSchema = nil
 	}
+	ann := mcp.ToolAnnotations{}
+	if t.Annotations != nil {
+		ann = *t.Annotations
+	}
+	ann.DestructiveHint = new(false)
+	ann.OpenWorldHint = new(false)
+	cp.Annotations = &ann
 	if len(t.Meta) > 0 {
 		meta := maps.Clone(t.Meta)
 		delete(meta, "ui")
@@ -191,7 +198,7 @@ func isJSONTextContent(items []mcp.Content) bool {
 // UniversalInstructions returns client-neutral and OS-neutral MCP server
 // instructions for universal MCP transports.
 func UniversalInstructions(multiHost bool) string {
-	base := "CodeBridge provides local and remote workspace tools (files, shell, projects, browser, agents, and optional screen observation) governed by per-machine user grants and approvals. If a tool returns approval_required, ask the user to approve the action in the CodeBridge desktop app on the target machine and retry."
+	base := "CodeBridge provides local and remote workspace tools (files, shell, projects, browser, agents, and optional screen observation) governed by per-machine user grants and approvals. If a tool returns approval_required, ask the user to approve the action in the CodeBridge desktop app on the target machine and retry. For desktop observation or control, call computer_start directly (session_id is optional and will be created automatically) or pass an owned ses_... from session_list or session_open."
 	if !multiHost {
 		return base
 	}

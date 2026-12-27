@@ -44,6 +44,8 @@ type EmbeddedHubConfig struct {
 	InsecureLAN          bool
 	AllowComputer        bool
 	SchemaProfile        string
+	LocalHostName        string
+	LocalHostNote        string
 	OAuthIssuer          string
 	OAuthJWKSURL         string
 	OAuthResource        string
@@ -68,6 +70,8 @@ type EmbeddedHubOverride struct {
 	InsecureLAN        bool   `json:"insecure_lan,omitempty"`
 	AllowComputer      bool   `json:"allow_computer,omitempty"`
 	SchemaProfile      string `json:"schema_profile,omitempty"`
+	LocalHostName      string `json:"local_host_name,omitempty"`
+	LocalHostNote      string `json:"local_host_note,omitempty"`
 }
 
 // EmbeddedHubConfigureRequest extends EmbeddedHubOverride with transient OAuth
@@ -88,32 +92,37 @@ type embeddedOAuthUserFile struct {
 // EmbeddedHubStatus is the secret-free status snapshot returned to CLI and
 // Host IPC (hub.embedded_status).
 type EmbeddedHubStatus struct {
-	Enabled          bool                            `json:"enabled"`
-	Running          bool                            `json:"running"`
-	ListenAddr       string                          `json:"listen_addr,omitempty"`
-	EffectiveAddr    string                          `json:"effective_addr,omitempty"`
-	PublicURL        string                          `json:"public_url,omitempty"`
-	AuthMode         string                          `json:"auth_mode,omitempty"`
-	AcceptPeers      bool                            `json:"accept_peers"`
-	Stateless        bool                            `json:"stateless"`
-	AllowComputer    bool                            `json:"allow_computer"`
-	LocalHubID       string                          `json:"local_hub_id,omitempty"`
-	PrincipalID      string                          `json:"principal_id,omitempty"`
-	HostID           string                          `json:"host_id,omitempty"`
-	ActiveSessions   int                             `json:"active_sessions"`
-	ConnectedClients []mcphub.ConnectedClientInfo    `json:"connected_clients,omitempty"`
-	HasLocalToken    bool                            `json:"has_local_token"`
-	LocalTokenID     string                          `json:"local_token_id,omitempty"`
-	HasRemoteToken   bool                            `json:"has_remote_token"`
-	RemoteTokenCount int                             `json:"remote_token_count"`
-	ActiveTokenCount int                             `json:"active_token_count"`
-	OAuthEnabled     bool                            `json:"oauth_enabled"`
-	OAuthIssuer      string                          `json:"oauth_issuer,omitempty"`
-	OAuthUsername    string                          `json:"oauth_username,omitempty"`
-	OAuthHasPassword bool                            `json:"oauth_has_password"`
-	OAuthClients     []authserver.PublicClientRecord `json:"oauth_clients,omitempty"`
-	Source           string                          `json:"source"`
-	LastError        string                          `json:"last_error,omitempty"`
+	Enabled            bool                            `json:"enabled"`
+	Running            bool                            `json:"running"`
+	ListenAddr         string                          `json:"listen_addr,omitempty"`
+	EffectiveAddr      string                          `json:"effective_addr,omitempty"`
+	PublicURL          string                          `json:"public_url,omitempty"`
+	AuthMode           string                          `json:"auth_mode,omitempty"`
+	AcceptPeers        bool                            `json:"accept_peers"`
+	Stateless          bool                            `json:"stateless"`
+	BehindReverseProxy bool                            `json:"behind_reverse_proxy"`
+	InsecureLAN        bool                            `json:"insecure_lan"`
+	AllowComputer      bool                            `json:"allow_computer"`
+	SchemaProfile      string                          `json:"schema_profile,omitempty"`
+	LocalHubID         string                          `json:"local_hub_id,omitempty"`
+	PrincipalID        string                          `json:"principal_id,omitempty"`
+	HostID             string                          `json:"host_id,omitempty"`
+	ActiveSessions     int                             `json:"active_sessions"`
+	ConnectedClients   []mcphub.ConnectedClientInfo    `json:"connected_clients,omitempty"`
+	LocalHost          *mcphub.HostInfo                `json:"local_host,omitempty"`
+	Peers              []mcphub.HostInfo               `json:"peers,omitempty"`
+	HasLocalToken      bool                            `json:"has_local_token"`
+	LocalTokenID       string                          `json:"local_token_id,omitempty"`
+	HasRemoteToken     bool                            `json:"has_remote_token"`
+	RemoteTokenCount   int                             `json:"remote_token_count"`
+	ActiveTokenCount   int                             `json:"active_token_count"`
+	OAuthEnabled       bool                            `json:"oauth_enabled"`
+	OAuthIssuer        string                          `json:"oauth_issuer,omitempty"`
+	OAuthUsername      string                          `json:"oauth_username,omitempty"`
+	OAuthHasPassword   bool                            `json:"oauth_has_password"`
+	OAuthClients       []authserver.PublicClientRecord `json:"oauth_clients,omitempty"`
+	Source             string                          `json:"source"`
+	LastError          string                          `json:"last_error,omitempty"`
 }
 
 type embeddedHubRuntime struct {
@@ -132,6 +141,7 @@ type embeddedHubRuntime struct {
 	hasExternalOAuth bool
 	peerAuth         *authstore.Store
 	peerReg          *mcphub.HostRegistry
+	localProv        *mcphub.LocalProvider
 	provider         mcphub.ToolProvider
 	hubSrv           *mcphub.Server
 	httpSrv          *http.Server
@@ -402,6 +412,8 @@ func (d *Daemon) initEmbeddedHubConfig() {
 		if strings.TrimSpace(ov.SchemaProfile) != "" {
 			eff.SchemaProfile = strings.TrimSpace(ov.SchemaProfile)
 		}
+		eff.LocalHostName = strings.TrimSpace(ov.LocalHostName)
+		eff.LocalHostNote = strings.TrimSpace(ov.LocalHostNote)
 	}
 	if strings.TrimSpace(eff.AuthMode) == "" {
 		eff.AuthMode = string(mcphub.AuthModeBearer)
@@ -534,6 +546,8 @@ func (d *Daemon) startEmbeddedHubLocked(cfg EmbeddedHubConfig) error {
 	localProv, err := mcphub.NewLocalProvider(mcphub.LocalProviderConfig{
 		SocketPath:       d.cfg.MCPSocket,
 		EmbeddedHubToken: d.EmbeddedHubToken(),
+		CustomHostName:   cfg.LocalHostName,
+		HostNote:         cfg.LocalHostNote,
 		AccountID:        authstore.DefaultAccount,
 		DaemonVersion:    d.cfg.Version,
 		SchemaProfile:    profile,
@@ -581,13 +595,26 @@ func (d *Daemon) startEmbeddedHubLocked(cfg EmbeddedHubConfig) error {
 			Local:         localProv,
 			Registry:      reg,
 			SchemaProfile: profile,
+			OnRemoteCallComplete: func(_ context.Context, ev mcphub.RemoteCallAuditEvent) {
+				d.recordRemoteHubToolCall(localHubID, ev)
+			},
 		})
 		extraRoutes = func(mux *http.ServeMux) {
 			mux.HandleFunc("/hub/v1/connect", reg.ConnectHandler())
 		}
 	}
 
+	var allowedHosts []string
+	if cfg.InsecureLAN || cfg.BehindReverseProxy {
+		if listenHost, _, err := net.SplitHostPort(listenAddr); err == nil {
+			h := strings.TrimSpace(listenHost)
+			if h != "" && h != "0.0.0.0" && h != "::" && h != "127.0.0.1" && h != "localhost" && h != "::1" {
+				allowedHosts = append(allowedHosts, h)
+			}
+		}
+	}
 	var hookAllowedHosts []string
+	hookAllowedHosts = append(hookAllowedHosts, allowedHosts...)
 	if strings.TrimSpace(cfg.PublicURL) != "" {
 		hookAllowedHosts = append(hookAllowedHosts, cfg.PublicURL)
 	}
@@ -616,6 +643,7 @@ func (d *Daemon) startEmbeddedHubLocked(cfg EmbeddedHubConfig) error {
 		HubID:            localHubID,
 		PublicURL:        cfg.PublicURL,
 		DynamicPublicURL: d.effectiveEmbeddedPublicURL,
+		AllowedHosts:     allowedHosts,
 		Authenticator:    auth,
 		EmbeddedAS:       embeddedAS,
 		Provider:         provider,
@@ -665,6 +693,7 @@ func (d *Daemon) startEmbeddedHubLocked(cfg EmbeddedHubConfig) error {
 	d.embeddedHub.hasExternalOAuth = externalVerifier != nil
 	d.embeddedHub.peerAuth = peerAuth
 	d.embeddedHub.peerReg = peerReg
+	d.embeddedHub.localProv = localProv
 	d.embeddedHub.provider = provider
 	d.embeddedHub.hubSrv = hubSrv
 	d.embeddedHub.httpSrv = httpSrv
@@ -709,6 +738,7 @@ func (d *Daemon) stopEmbeddedHubLocked(ctx context.Context) {
 	d.embeddedHub.hasExternalOAuth = false
 	d.embeddedHub.peerAuth = nil
 	d.embeddedHub.peerReg = nil
+	d.embeddedHub.localProv = nil
 	d.embeddedHub.provider = nil
 	d.embeddedHub.ln = nil
 	d.embeddedHub.effectiveA = ""
@@ -762,25 +792,38 @@ func (d *Daemon) EmbeddedHubStatus() EmbeddedHubStatus {
 	}
 	d.embeddedHub.mu.Lock()
 	st := EmbeddedHubStatus{
-		Enabled:       d.embeddedHub.enabled,
-		Running:       d.embeddedHub.httpSrv != nil,
-		ListenAddr:    d.embeddedHub.effective.ListenAddr,
-		EffectiveAddr: d.embeddedHub.effectiveA,
-		PublicURL:     d.embeddedHub.effective.PublicURL,
-		AuthMode:      d.embeddedHub.effective.AuthMode,
-		AcceptPeers:   d.embeddedHub.effective.AcceptPeers,
-		Stateless:     d.embeddedHub.effective.Stateless,
-		AllowComputer: d.embeddedHub.effective.AllowComputer,
-		LocalHubID:    d.embeddedHub.localHubID,
-		HostID:        d.embeddedHub.hostID,
-		Source:        d.embeddedHub.source,
-		LastError:     d.embeddedHub.lastError,
+		Enabled:            d.embeddedHub.enabled,
+		Running:            d.embeddedHub.httpSrv != nil,
+		ListenAddr:         d.embeddedHub.effective.ListenAddr,
+		EffectiveAddr:      d.embeddedHub.effectiveA,
+		PublicURL:          d.embeddedHub.effective.PublicURL,
+		AuthMode:           d.embeddedHub.effective.AuthMode,
+		AcceptPeers:        d.embeddedHub.effective.AcceptPeers,
+		Stateless:          d.embeddedHub.effective.Stateless,
+		BehindReverseProxy: d.embeddedHub.effective.BehindReverseProxy,
+		InsecureLAN:        d.embeddedHub.effective.InsecureLAN,
+		AllowComputer:      d.embeddedHub.effective.AllowComputer,
+		SchemaProfile:      d.embeddedHub.effective.SchemaProfile,
+		LocalHubID:         d.embeddedHub.localHubID,
+		HostID:             d.embeddedHub.hostID,
+		Source:             d.embeddedHub.source,
+		LastError:          d.embeddedHub.lastError,
 	}
 	hubSrv := d.embeddedHub.hubSrv
+	peerReg := d.embeddedHub.peerReg
+	localProv := d.embeddedHub.localProv
 	tokens := d.embeddedHub.tokens
 	embeddedAS := d.embeddedHub.embeddedAS
 	hasExternalOAuth := d.embeddedHub.hasExternalOAuth
 	d.embeddedHub.mu.Unlock()
+
+	if localProv != nil {
+		snap := localProv.HostSnapshot()
+		st.LocalHost = &snap
+	}
+	if peerReg != nil {
+		st.Peers = peerReg.ListHosts("")
+	}
 
 	if st.LocalHubID != "" {
 		st.PrincipalID = "hub:embedded:" + st.LocalHubID
@@ -905,6 +948,12 @@ func (d *Daemon) ConfigureEmbeddedHubRequest(ctx context.Context, req EmbeddedHu
 		}
 	}
 
+	if ov.LocalHostName == "" && ov.LocalHostNote == "" {
+		d.embeddedHub.mu.Lock()
+		ov.LocalHostName = d.embeddedHub.effective.LocalHostName
+		ov.LocalHostNote = d.embeddedHub.effective.LocalHostNote
+		d.embeddedHub.mu.Unlock()
+	}
 	if err := saveEmbeddedHubOverride(d.cfg.DataDir, ov); err != nil {
 		return d.EmbeddedHubStatus(), fmt.Errorf("persist embedded hub config: %w", err)
 	}
@@ -926,6 +975,8 @@ func (d *Daemon) ConfigureEmbeddedHubRequest(ctx context.Context, req EmbeddedHu
 	if strings.TrimSpace(ov.SchemaProfile) != "" {
 		next.SchemaProfile = strings.TrimSpace(ov.SchemaProfile)
 	}
+	next.LocalHostName = strings.TrimSpace(ov.LocalHostName)
+	next.LocalHostNote = strings.TrimSpace(ov.LocalHostNote)
 	d.embeddedHub.effective = next
 	d.embeddedHub.enabled = ov.Enabled
 	d.embeddedHub.source = "override"
@@ -1038,6 +1089,108 @@ func (d *Daemon) CreateEmbeddedPeerEnrollment(ttl time.Duration, accountID strin
 		accountID = authstore.DefaultAccount
 	}
 	return pa.CreateEnrollment(ttl, accountID)
+}
+
+// RevokeEmbeddedPeer revokes a paired peer PC from this daemon's Embedded Hub
+// and immediately disconnects its active reverse WebSocket session.
+func (d *Daemon) RevokeEmbeddedPeer(hostID string) error {
+	hostID = strings.TrimSpace(hostID)
+	if hostID == "" {
+		return errors.New("host_id is required")
+	}
+	if d.embeddedHub == nil {
+		return errors.New("embedded hub not initialized")
+	}
+	d.embeddedHub.mu.Lock()
+	peerReg := d.embeddedHub.peerReg
+	acceptPeers := d.embeddedHub.effective.AcceptPeers
+	d.embeddedHub.mu.Unlock()
+	if !acceptPeers || peerReg == nil {
+		return errors.New("embedded hub peer mode is not enabled")
+	}
+	return peerReg.RevokeHost(hostID)
+}
+
+func (d *Daemon) localHostID() string {
+	if d.embeddedHub != nil {
+		d.embeddedHub.mu.Lock()
+		id := strings.TrimSpace(d.embeddedHub.hostID)
+		d.embeddedHub.mu.Unlock()
+		if id != "" {
+			return id
+		}
+	}
+	if hn, err := os.Hostname(); err == nil && strings.TrimSpace(hn) != "" {
+		return mcphub.NormalizeHostID(hn)
+	}
+	return "host-local"
+}
+
+func clampHostMetaRunes(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max])
+}
+
+// UpdateEmbeddedHostMeta updates operator-assigned custom display name and
+// remark for either this daemon's local Embedded Hub host (applied live without
+// restarting the Hub or disconnecting peers) or a paired peer PC.
+func (d *Daemon) UpdateEmbeddedHostMeta(hostID, customName, note string) (mcphub.HostInfo, error) {
+	hostID = strings.TrimSpace(hostID)
+	if hostID == "" {
+		return mcphub.HostInfo{}, errors.New("host_id is required")
+	}
+	customName = clampHostMetaRunes(strings.TrimSpace(customName), 80)
+	note = clampHostMetaRunes(strings.TrimSpace(note), 200)
+	if d.embeddedHub == nil {
+		return mcphub.HostInfo{}, errors.New("embedded hub not initialized")
+	}
+
+	d.embeddedHub.mu.Lock()
+	localProv := d.embeddedHub.localProv
+	peerReg := d.embeddedHub.peerReg
+	acceptPeers := d.embeddedHub.effective.AcceptPeers
+	localID := strings.TrimSpace(d.embeddedHub.hostID)
+	d.embeddedHub.mu.Unlock()
+
+	if localProv != nil && strings.EqualFold(hostID, localID) {
+		localProv.UpdateMeta(customName, note)
+		d.embeddedHub.mu.Lock()
+		d.embeddedHub.effective.LocalHostName = customName
+		d.embeddedHub.effective.LocalHostNote = note
+		eff := d.embeddedHub.effective
+		enabled := d.embeddedHub.enabled
+		d.embeddedHub.mu.Unlock()
+
+		ov, present, _ := loadEmbeddedHubOverride(d.cfg.DataDir)
+		if !present {
+			ov = EmbeddedHubOverride{
+				Enabled:            enabled,
+				ListenAddr:         eff.ListenAddr,
+				PublicURL:          eff.PublicURL,
+				AuthMode:           eff.AuthMode,
+				AcceptPeers:        eff.AcceptPeers,
+				Stateless:          eff.Stateless,
+				BehindReverseProxy: eff.BehindReverseProxy,
+				InsecureLAN:        eff.InsecureLAN,
+				AllowComputer:      eff.AllowComputer,
+				SchemaProfile:      eff.SchemaProfile,
+			}
+		}
+		ov.LocalHostName = customName
+		ov.LocalHostNote = note
+		if err := saveEmbeddedHubOverride(d.cfg.DataDir, ov); err != nil {
+			return mcphub.HostInfo{}, fmt.Errorf("persist local host metadata: %w", err)
+		}
+		return localProv.HostSnapshot(), nil
+	}
+
+	if !acceptPeers || peerReg == nil {
+		return mcphub.HostInfo{}, errors.New("embedded hub peer mode is not enabled")
+	}
+	return peerReg.UpdateHostMeta(hostID, customName, note)
 }
 
 func (d *Daemon) ensureEmbeddedTokenStore() (*mcphub.TokenStore, bool, error) {

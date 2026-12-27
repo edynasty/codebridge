@@ -9,6 +9,7 @@ private extension DesktopSection {
         case .activity: return CBColor.teal
         case .messages: return CBColor.purple
         case .projects: return CBColor.info
+        case .hub: return CBColor.purple
         case .permissions: return CBColor.positive
         case .connections: return CBColor.warning
         }
@@ -24,13 +25,12 @@ struct DesktopWorkspaceView: View {
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             DesktopSidebarView(viewModel: viewModel)
-                .navigationSplitViewColumnWidth(min: 208, ideal: 228, max: 268)
+                .navigationSplitViewColumnWidth(min: 196, ideal: 220, max: 260)
         } detail: {
             detailContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(CBWindowBackdrop())
-                .navigationTitle("CodeBridge")
-                .navigationSubtitle(viewModel.selectedSection.title)
+                .navigationTitle(viewModel.selectedSection.title)
                 .toolbar {
                     ToolbarItemGroup(placement: .primaryAction) {
                         if viewModel.hasActiveComputerSessions {
@@ -155,6 +155,20 @@ struct DesktopWorkspaceView: View {
             ))
         }
 
+        let hostCategory = L10n.text("desktop.nav.hub", fallback: "Hub")
+        for host in viewModel.hubManagedHosts.prefix(10) {
+            let note = (host.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            items.append(CBCommandItem(
+                id: "host.\(host.host_id)",
+                title: host.name,
+                subtitle: note.isEmpty ? host.host_id : "\(host.host_id) · \(note)",
+                category: hostCategory,
+                symbolName: host.is_local ? "laptopcomputer" : "server.rack",
+                tint: host.is_local ? CBColor.info : CBColor.purple,
+                action: { viewModel.openActivityFilteredByHost(host.host_id) }
+            ))
+        }
+
         let appCategory = L10n.text("records.sidebar.connected_apps", fallback: "Connected Apps")
         for app in viewModel.unifiedConnectedApps.prefix(10) {
             let filterKey = viewModel.filterKey(for: app)
@@ -257,6 +271,8 @@ struct DesktopWorkspaceView: View {
             )
         case .projects:
             DesktopProjectsPane(viewModel: viewModel)
+        case .hub:
+            DesktopHubPane(viewModel: viewModel)
         case .permissions:
             DesktopPermissionsPane(viewModel: viewModel)
         case .connections:
@@ -461,7 +477,9 @@ private struct DesktopSidebarView: View {
                     section: section,
                     isSelected: viewModel.selectedSection == section,
                     badge: badgeCount(for: section),
-                    connectedCount: section == .connections ? connectedMCPClientCount : 0,
+                    connectedCount: section == .connections
+                        ? connectedMCPClientCount
+                        : (section == .hub && viewModel.embeddedHubStatus?.running == true ? viewModel.hubOnlineHostCount : 0),
                     action: { viewModel.selectSection(section) }
                 )
             }
@@ -570,8 +588,8 @@ struct DesktopOverviewPane: View {
         return CBCard(accentGlow: overviewStatusBadgeTint, padding: CBSpacing.xl) {
             VStack(alignment: .leading, spacing: CBSpacing.lg) {
                 CBAdaptiveSplitRow(
-                    minLeadingWidth: 260,
-                    spacing: CBSpacing.xl,
+                    minLeadingWidth: 295,
+                    spacing: CBSpacing.lg,
                     verticalSpacing: CBSpacing.md,
                     verticalAlignment: .center
                 ) {
@@ -642,7 +660,7 @@ struct DesktopOverviewPane: View {
 
     @ViewBuilder
     private var headerBannerActions: some View {
-        CBGlassContainer(spacing: CBSpacing.md) {
+        CBGlassContainer(spacing: 4) {
             if !viewModel.overview.connected || !viewModel.overview.daemonBinaryInstalled {
                 Button {
                     viewModel.installOrUpdateBackgroundService()
@@ -657,6 +675,8 @@ struct DesktopOverviewPane: View {
                     }
                 }
                 .cbPrimaryButton()
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
                 .disabled(viewModel.serviceActionBusy)
             } else {
                 HStack(spacing: CBSpacing.md) {
@@ -674,6 +694,8 @@ struct DesktopOverviewPane: View {
                             }
                         }
                         .cbSecondaryButton()
+                        .controlSize(.small)
+                        .fixedSize(horizontal: true, vertical: false)
                         .disabled(viewModel.isReconnectingAnyChannel)
                         .help(L10n.text("desktop.reconnect.help", fallback: "Reconnect active tunnels and remote links without restarting CodeBridge"))
                     }
@@ -684,6 +706,8 @@ struct DesktopOverviewPane: View {
                         Label(L10n.text("desktop.overview.manage_channels", fallback: "Channels"), systemImage: "network")
                     }
                     .cbSecondaryButton()
+                    .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
 
                     Button {
                         viewModel.selectSection(.activity)
@@ -691,6 +715,8 @@ struct DesktopOverviewPane: View {
                         Label(L10n.text("desktop.overview.open_activity", fallback: "Open Activity"), systemImage: "waveform.path.ecg")
                     }
                     .cbPrimaryButton()
+                    .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
                 }
             }
         }
@@ -858,12 +884,10 @@ struct DesktopOverviewPane: View {
         let tunnelState = viewModel.tunnelStatus?.state ?? viewModel.overview.tunnelState
         let tunnelRunning = tunnelState == "running"
 
-        return CBGlassContainer(spacing: CBSpacing.lg) {
-            CBAdaptiveColumns(minColumnWidth: 210, spacing: CBSpacing.lg, maxColumns: 3) {
-                overviewHTTPTile(embeddedRunning: embeddedRunning, cfDegraded: cfDegraded, connectedApps: connectedApps)
-                overviewHubTile(hubConnected: hubConnected, hubConfigured: hubConfigured)
-                overviewTunnelTile(tunnelState: tunnelState, tunnelRunning: tunnelRunning)
-            }
+        return CBAdaptiveColumns(minColumnWidth: 205, spacing: CBSpacing.lg, maxColumns: 3) {
+            overviewHTTPTile(embeddedRunning: embeddedRunning, cfDegraded: cfDegraded, connectedApps: connectedApps)
+            overviewHubTile(hubConnected: hubConnected, hubConfigured: hubConfigured)
+            overviewTunnelTile(tunnelState: tunnelState, tunnelRunning: tunnelRunning)
         }
     }
 
@@ -928,7 +952,7 @@ struct DesktopOverviewPane: View {
                         .foregroundStyle(.tertiary)
                 }
             }
-            .frame(minWidth: 200, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -977,7 +1001,7 @@ struct DesktopOverviewPane: View {
                         .foregroundStyle(.tertiary)
                 }
             }
-            .frame(minWidth: 200, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -1023,7 +1047,7 @@ struct DesktopOverviewPane: View {
                         .foregroundStyle(.tertiary)
                 }
             }
-            .frame(minWidth: 200, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

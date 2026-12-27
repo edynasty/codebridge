@@ -12,6 +12,7 @@ import (
 )
 
 type projectRegisterInput struct {
+	HostID         string             `json:"host_id,omitempty"`
 	ProjectID      string             `json:"project_id,omitempty"`
 	Name           string             `json:"name"`
 	Roots          []projectRootInput `json:"roots"`
@@ -22,6 +23,7 @@ type projectRootInput struct {
 	Writable bool   `json:"writable"`
 }
 type sessionOpenInput struct {
+	HostID      string `json:"host_id,omitempty"`
 	SessionID   string `json:"session_id,omitempty"`
 	ProjectID   string `json:"project_id"`
 	Title       string `json:"title,omitempty"`
@@ -64,8 +66,7 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 	if err := d.verifyAppPeer(c.Peer().PID); err != nil {
 		return nil, hostipc.NewError(hostipc.CodeUnauthorizedPeer, "runtime_command_signature_invalid", "the live peer no longer satisfies the designated requirement")
 	}
-	store, ok := d.cfg.Store.(runtimeSetupStore)
-	if !ok {
+	if _, ok := d.cfg.Store.(runtimeSetupStore); !ok {
 		return nil, hostipc.NewError(hostipc.CodeUnsupported, "runtime_setup_unwired", "the durable runtime store is not wired")
 	}
 	var in runtimeCommandInput
@@ -76,6 +77,22 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 		if c.Peer().UID != uint32(os.Getuid()) || d.cfg.NativeFilesOnly {
 			return nil, hostipc.NewError(hostipc.CodeRoleForbidden, "delegate_operator_required", "delegation control requires the signed same-user operator of the unified daemon")
 		}
+	}
+	if in.Command == "tool_calls_delete" || in.Command == "runs_delete" {
+		if c.Peer().UID != uint32(os.Getuid()) {
+			return nil, hostipc.NewError(hostipc.CodeRoleForbidden, "delegate_operator_required", "deleting runtime logs requires the signed same-user operator")
+		}
+	}
+	return d.executeRuntimeCommand(ctx, in)
+}
+
+func (d *Daemon) executeRuntimeCommand(ctx context.Context, in runtimeCommandInput) (any, *hostipc.Error) {
+	store, ok := d.cfg.Store.(runtimeSetupStore)
+	if !ok {
+		return nil, hostipc.NewError(hostipc.CodeUnsupported, "runtime_setup_unwired", "the durable runtime store is not wired")
+	}
+	if d.cfg.NativeFilesOnly {
+		return nil, hostipc.NewError(hostipc.CodeRoleForbidden, "delegate_operator_required", "runtime commands are disabled in files-only mode")
 	}
 	out := runtimeCommandOutput{Command: in.Command, OK: true}
 	var err error
@@ -155,6 +172,9 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 		if perr := hostipc.DecodeParams(in.Args, &args); perr != nil {
 			return nil, perr
 		}
+		if hid := strings.TrimSpace(args.HostID); hid != "" && strings.EqualFold(hid, d.localHostID()) {
+			args.IncludeEmptyHost = true
+		}
 		reader, wired := d.cfg.Store.(runtimeInspectorStore)
 		if !wired {
 			return nil, hostipc.NewError(hostipc.CodeUnsupported, "runtime_inspector_unwired", "the durable runtime inspector is not wired")
@@ -171,9 +191,6 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 		}
 		out.Detail, err = reader.RuntimeToolCallDetail(ctx, args, d.redactor.redact)
 	case "tool_calls_delete":
-		if c.Peer().UID != uint32(os.Getuid()) {
-			return nil, hostipc.NewError(hostipc.CodeRoleForbidden, "delegate_operator_required", "deleting tool call logs requires the signed same-user operator")
-		}
 		var args runtime.ToolCallsDeleteArgs
 		if perr := hostipc.DecodeParams(in.Args, &args); perr != nil {
 			return nil, perr
@@ -184,9 +201,6 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 		}
 		out.Detail, err = reader.RuntimeDeleteToolCalls(ctx, args)
 	case "runs_delete":
-		if c.Peer().UID != uint32(os.Getuid()) {
-			return nil, hostipc.NewError(hostipc.CodeRoleForbidden, "delegate_operator_required", "deleting historical runs requires the signed same-user operator")
-		}
 		var args runtime.RunsDeleteArgs
 		if perr := hostipc.DecodeParams(in.Args, &args); perr != nil {
 			return nil, perr
@@ -310,9 +324,26 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 	case "project_register":
 		var args projectRegisterInput
 		if err = json.Unmarshal(in.Args, &args); err == nil {
-			d.agentAdmission.Lock()
-			out.Detail, err = store.RegisterRuntimeProject(ctx, args)
-			d.agentAdmission.Unlock()
+			targetHost, mode := d.resolveProjectTargetHost(args.HostID)
+			switch mode {
+			case "all":
+				return nil, hostipc.NewError(hostipc.CodeInvalidParams, "host_id_required", "project_register must target a specific host")
+			case "remote":
+				var herr *hostipc.Error
+				out.Detail, herr = d.remoteRegisterProject(ctx, targetHost, args)
+				if herr != nil {
+					return nil, herr
+				}
+			default:
+				d.agentAdmission.Lock()
+				var detail map[string]any
+				detail, err = store.RegisterRuntimeProject(ctx, args)
+				d.agentAdmission.Unlock()
+				if err == nil && detail != nil {
+					detail["host_id"] = d.localHostID()
+				}
+				out.Detail = detail
+			}
 		}
 	case "session_open":
 		var args struct {
@@ -320,42 +351,191 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 			TargetPrincipalID string `json:"principal_id,omitempty"`
 		}
 		if err = json.Unmarshal(in.Args, &args); err == nil {
-			args.PrincipalID, _, err = d.sessionPrincipalFor(CallerClass(args.CallerClass), args.TargetPrincipalID)
-			if err == nil {
-				d.agentAdmission.Lock()
-				out.Detail, err = store.OpenRuntimeSession(ctx, args.sessionOpenInput)
-				d.agentAdmission.Unlock()
+			targetHost, mode := d.resolveProjectTargetHost(args.HostID)
+			switch mode {
+			case "all":
+				return nil, hostipc.NewError(hostipc.CodeInvalidParams, "host_id_required", "session_open must target a specific host")
+			case "remote":
+				var herr *hostipc.Error
+				out.Detail, herr = d.remoteOpenSession(ctx, targetHost, args.ProjectID, args.Title)
+				if herr != nil {
+					return nil, herr
+				}
+			default:
+				args.PrincipalID, _, err = d.sessionPrincipalFor(CallerClass(args.CallerClass), args.TargetPrincipalID)
+				if err == nil {
+					d.agentAdmission.Lock()
+					var detail map[string]any
+					detail, err = store.OpenRuntimeSession(ctx, args.sessionOpenInput)
+					d.agentAdmission.Unlock()
+					if err == nil && detail != nil {
+						detail["host_id"] = d.localHostID()
+					}
+					out.Detail = detail
+				}
 			}
 		}
 	case "project_list":
 		var args projectListInput
 		if err = json.Unmarshal(in.Args, &args); err == nil {
-			out.Detail, err = store.ListRuntimeProjects(args.IncludeArchived)
+			targetHost, mode := d.resolveProjectTargetHost(args.HostID)
+			switch mode {
+			case "all":
+				out.Detail, err = d.listAllHostProjects(ctx, store, args.IncludeArchived)
+			case "remote":
+				var projects []projectOutput
+				var herr *hostipc.Error
+				projects, herr = d.remoteListProjects(ctx, targetHost, args.IncludeArchived)
+				if herr != nil {
+					return nil, herr
+				}
+				out.Detail = projects
+			default:
+				var projects []projectOutput
+				projects, err = store.ListRuntimeProjects(args.IncludeArchived)
+				if err == nil {
+					out.Detail = stampLocalProjects(projects, d.localHostID())
+				}
+			}
 		}
 	case "project_get":
 		var args projectGetInput
 		if err = json.Unmarshal(in.Args, &args); err == nil {
-			out.Detail, err = store.GetRuntimeProject(args.ProjectID)
+			targetHost, mode := d.resolveProjectTargetHost(args.HostID)
+			switch mode {
+			case "all":
+				return nil, hostipc.NewError(hostipc.CodeInvalidParams, "host_id_required", "project_get must target a specific host")
+			case "remote":
+				var proj projectOutput
+				var herr *hostipc.Error
+				proj, herr = d.remoteGetProject(ctx, targetHost, args.ProjectID)
+				if herr != nil {
+					return nil, herr
+				}
+				out.Detail = proj
+			default:
+				var proj projectOutput
+				proj, err = store.GetRuntimeProject(args.ProjectID)
+				if err == nil {
+					out.Detail = stampLocalProject(proj, d.localHostID())
+				}
+			}
 		}
 	case "project_update":
 		var args projectManageInput
 		if err = json.Unmarshal(in.Args, &args); err == nil {
-			out.Detail, err = store.RenameRuntimeProject(ctx, args.ProjectID, args.Name)
+			targetHost, mode := d.resolveProjectTargetHost(args.HostID)
+			switch mode {
+			case "all":
+				return nil, hostipc.NewError(hostipc.CodeInvalidParams, "host_id_required", "project_update must target a specific host")
+			case "remote":
+				var proj projectOutput
+				var herr *hostipc.Error
+				proj, herr = d.remoteRenameProject(ctx, targetHost, args.ProjectID, args.Name)
+				if herr != nil {
+					return nil, herr
+				}
+				out.Detail = proj
+			default:
+				var proj projectOutput
+				proj, err = store.RenameRuntimeProject(ctx, args.ProjectID, args.Name)
+				if err == nil {
+					out.Detail = stampLocalProject(proj, d.localHostID())
+				}
+			}
 		}
 	case "project_archive":
 		var args projectManageInput
 		if err = json.Unmarshal(in.Args, &args); err == nil {
-			out.Detail, err = store.ArchiveRuntimeProject(ctx, args.ProjectID)
+			targetHost, mode := d.resolveProjectTargetHost(args.HostID)
+			switch mode {
+			case "all":
+				return nil, hostipc.NewError(hostipc.CodeInvalidParams, "host_id_required", "project_archive must target a specific host")
+			case "remote":
+				var proj projectOutput
+				var herr *hostipc.Error
+				proj, herr = d.remoteArchiveProject(ctx, targetHost, args.ProjectID)
+				if herr != nil {
+					return nil, herr
+				}
+				out.Detail = proj
+			default:
+				d.closeLiveSuspendedComputerSessions(ctx, "project_id", args.ProjectID)
+				var proj projectOutput
+				proj, err = store.ArchiveRuntimeProject(ctx, args.ProjectID)
+				if err == nil {
+					out.Detail = stampLocalProject(proj, d.localHostID())
+				}
+			}
 		}
 	case "session_list":
 		var args sessionListInput
 		if err = json.Unmarshal(in.Args, &args); err == nil {
-			out.Detail, err = store.ListRuntimeSessions(args.ProjectID, args.IncludeArchived)
+			targetHost, mode := d.resolveProjectTargetHost(args.HostID)
+			switch mode {
+			case "all":
+				return nil, hostipc.NewError(hostipc.CodeInvalidParams, "host_id_required", "session_list must target a specific host")
+			case "remote":
+				var sessions []projectSessionOutput
+				var herr *hostipc.Error
+				sessions, herr = d.remoteListSessions(ctx, targetHost, args.ProjectID, args.IncludeArchived)
+				if herr != nil {
+					return nil, herr
+				}
+				out.Detail = sessions
+			default:
+				var sessions []projectSessionOutput
+				sessions, err = store.ListRuntimeSessions(args.ProjectID, args.IncludeArchived)
+				if err == nil {
+					out.Detail = stampLocalSessions(sessions, d.localHostID())
+				}
+			}
 		}
 	case "session_archive":
 		var args sessionManageInput
 		if err = json.Unmarshal(in.Args, &args); err == nil {
-			out.Detail, err = store.ArchiveRuntimeSession(ctx, args.SessionID)
+			targetHost, mode := d.resolveProjectTargetHost(args.HostID)
+			switch mode {
+			case "all":
+				return nil, hostipc.NewError(hostipc.CodeInvalidParams, "host_id_required", "session_archive must target a specific host")
+			case "remote":
+				var sess projectSessionOutput
+				var herr *hostipc.Error
+				sess, herr = d.remoteArchiveSession(ctx, targetHost, args.SessionID)
+				if herr != nil {
+					return nil, herr
+				}
+				out.Detail = sess
+			default:
+				d.closeLiveSuspendedComputerSessions(ctx, "session_id", args.SessionID)
+				var sess projectSessionOutput
+				sess, err = store.ArchiveRuntimeSession(ctx, args.SessionID)
+				if err == nil {
+					out.Detail = stampLocalSession(sess, d.localHostID())
+				}
+			}
+		}
+	case "fs_browse":
+		var args fsBrowseInput
+		if len(in.Args) > 0 {
+			err = json.Unmarshal(in.Args, &args)
+		}
+		if err == nil {
+			targetHost, mode := d.resolveProjectTargetHost(args.HostID)
+			switch mode {
+			case "all":
+				return nil, hostipc.NewError(hostipc.CodeInvalidParams, "host_id_required", "fs_browse must target a specific host")
+			case "remote":
+				var browsed fsBrowseOutput
+				var herr *hostipc.Error
+				browsed, herr = d.remoteBrowseDirectories(ctx, targetHost, args)
+				if herr != nil {
+					return nil, herr
+				}
+				out.Detail = browsed
+			default:
+				out.Detail, err = d.localBrowseDirectories(ctx, args)
+			}
 		}
 	case "message_dispatch":
 		if d.mcpEvents == nil {
@@ -548,7 +728,36 @@ func (d *Daemon) handleRuntimeCommand(ctx context.Context, c *hostipc.Conn, para
 		if strings.HasPrefix(in.Command, "message_") {
 			return nil, hostipc.NewError(hostipc.CodeInvalidParams, "host_message_command_failed", err.Error())
 		}
+		if in.Command == "project_archive" || in.Command == "session_archive" {
+			if errors.Is(err, runtime.ErrRunConflict) {
+				if in.Command == "project_archive" {
+					return nil, hostipc.NewError(hostipc.CodeInvalidParams, "project_has_active_work", "active runs or computer sessions must be stopped before removing this project")
+				}
+				return nil, hostipc.NewError(hostipc.CodeInvalidParams, "session_has_active_work", "active runs or computer sessions must be stopped before archiving this session")
+			}
+			if errors.Is(err, runtime.ErrNotFound) {
+				return nil, hostipc.NewError(hostipc.CodeInvalidParams, "project_or_session_not_found", "the requested project or session could not be found")
+			}
+		}
 		return nil, hostipc.NewError(hostipc.CodeInvalidParams, "runtime_command_refused", "the typed runtime command could not be applied")
 	}
 	return out, nil
+}
+
+func (d *Daemon) closeLiveSuspendedComputerSessions(ctx context.Context, column, id string) {
+	rsa, ok := d.cfg.Store.(*runtimeStoreAdapter)
+	if !ok || rsa == nil || rsa.store == nil {
+		return
+	}
+	ids, err := rsa.store.ListLiveSuspendedComputerSessions(column, id)
+	if err != nil || len(ids) == 0 {
+		return
+	}
+	conn := d.engineConn()
+	if conn == nil {
+		return
+	}
+	for _, cid := range ids {
+		_ = d.engineRequest(ctx, conn, hostipc.MethodComputerCloseSession, hostipc.ComputerCloseSessionParams{ComputerSessionID: cid}, nil)
+	}
 }

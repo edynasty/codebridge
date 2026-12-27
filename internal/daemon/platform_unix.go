@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 
@@ -66,8 +67,12 @@ func defaultPlatformPaths() (dataDir, runDir, logFile string, pingCommand []stri
 		dataDir = filepath.Join(home, "Library", "Application Support", "CodeBridge")
 	}
 	runDir = filepath.Join(dataDir, "run")
-	if home, err := os.UserHomeDir(); err == nil {
-		logFile = filepath.Join(home, "Library", "Logs", "CodeBridge", "codebridged.log")
+	if runtime.GOOS == "darwin" {
+		if home, err := os.UserHomeDir(); err == nil {
+			logFile = filepath.Join(home, "Library", "Logs", "CodeBridge", "codebridged.log")
+		}
+	} else {
+		logFile = filepath.Join(dataDir, "logs", "codebridged.log")
 	}
 	pingCommand = []string{"/usr/bin/printf", "codebridge-native-host"}
 	return dataDir, runDir, logFile, pingCommand

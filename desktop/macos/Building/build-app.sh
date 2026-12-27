@@ -132,8 +132,19 @@ else
 fi
 echo
 rm -rf "${PACKAGE_DIR}/.build" && echo "== build =="
-swift build -c "${CONFIGURATION}" --package-path "${PACKAGE_DIR}"
-BIN_DIR="$(swift build -c "${CONFIGURATION}" --package-path "${PACKAGE_DIR}" --show-bin-path)"
+MACOS_SDK_VERSION="$(xcrun --show-sdk-version 2>/dev/null || true)"
+if [[ -z "${MACOS_SDK_VERSION}" ]]; then
+  echo "error: unable to resolve host macOS SDK version via xcrun --show-sdk-version" >&2
+  exit 2
+fi
+PLATFORM_VERSION_FLAGS=(
+  -Xlinker -platform_version
+  -Xlinker macos
+  -Xlinker 13.0
+  -Xlinker "${MACOS_SDK_VERSION}"
+)
+swift build -c "${CONFIGURATION}" --package-path "${PACKAGE_DIR}" "${PLATFORM_VERSION_FLAGS[@]}"
+BIN_DIR="$(swift build -c "${CONFIGURATION}" --package-path "${PACKAGE_DIR}" "${PLATFORM_VERSION_FLAGS[@]}" --show-bin-path)"
 
 APP_BUNDLE="${OUTPUT_DIR}/${APP_NAME}.app"
 rm -rf "${APP_BUNDLE}"
@@ -143,6 +154,12 @@ mkdir -p "${APP_BUNDLE}/Contents/Resources"
 cp "${BIN_DIR}/CodeBridge" "${APP_BUNDLE}/Contents/MacOS/CodeBridge"
 cp "${BIN_DIR}/codebridge-probe" "${APP_BUNDLE}/Contents/MacOS/codebridge-probe"
 chmod +x "${APP_BUNDLE}/Contents/MacOS/CodeBridge" "${APP_BUNDLE}/Contents/MacOS/codebridge-probe"
+LINKED_SDK="$(otool -l "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}" | awk '/LC_BUILD_VERSION/{f=1} f && $1=="sdk"{print $2; exit}')"
+echo "linked macOS SDK: ${LINKED_SDK:-<unknown>} (host SDK: ${MACOS_SDK_VERSION})"
+if [[ -z "${LINKED_SDK}" || ( "${LINKED_SDK}" == "13.0" && "${MACOS_SDK_VERSION}" != "13.0" ) ]]; then
+  echo "error: ${APP_NAME} was linked with stale SDK ${LINKED_SDK:-<unknown>} instead of ${MACOS_SDK_VERSION}" >&2
+  exit 2
+fi
 
 DAEMON_EMBEDDED="false"
 if [[ -n "${DAEMON_BINARY}" ]]; then

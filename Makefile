@@ -9,7 +9,7 @@ PLUGIN_UNIFIED_OUT ?= dist/codebridge-unified-$(UNIFIED_VERSION).tar.gz
 GEMINI_SKILLS_OUT ?= dist/codebridge-gemini-skills-$(UNIFIED_VERSION).zip
 GITLEAKS ?= gitleaks
 
-.PHONY: fmt fmt-check test test-race ci vulncheck staticcheck secrets build build-daemon build-hub-all run-manager run-client run-doctor run-codebridged plugin plugin-web plugin-v1 plugin-v2 plugin-unified gemini-skills release-packages verify-plugin-v1 verify-plugin-v2 apps-status apps-cleanup deploy-macos prune-macos-history
+.PHONY: fmt fmt-check test test-race ci vulncheck staticcheck secrets build build-hub build-daemon build-daemon-linux-amd64 build-daemon-linux-arm64 build-hub-all run-manager run-client run-doctor run-codebridged plugin plugin-web plugin-v1 plugin-v2 plugin-unified gemini-skills release-packages verify-plugin-v1 verify-plugin-v2 apps-status apps-cleanup deploy-macos prune-macos-history
 
 fmt:
 	gofmt -w ./cmd ./internal
@@ -66,11 +66,24 @@ build:
 	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o bin/codebridge-doctor ./cmd/doctor
 	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o bin/codebridge-hub ./cmd/hub
 
+build-hub:
+	mkdir -p bin
+	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o bin/codebridge-hub ./cmd/hub
+
 # codebridged needs cgo: the Host IPC app role is verified against the live
 # peer process with the Security framework (never a path or file-only check).
 build-daemon:
 	mkdir -p bin
 	CGO_ENABLED=1 go build -trimpath -ldflags="$(LDFLAGS)" -o bin/codebridged ./cmd/codebridged
+
+# Cross-compile static headless Linux daemons (no CGO required).
+build-daemon-linux-amd64:
+	mkdir -p dist
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="$(LDFLAGS)" -o dist/codebridged-linux-amd64 ./cmd/codebridged
+
+build-daemon-linux-arm64:
+	mkdir -p dist
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="$(LDFLAGS)" -o dist/codebridged-linux-arm64 ./cmd/codebridged
 
 # Cross-compile static standalone codebridge-hub binaries for Linux, Windows, and macOS.
 build-hub-all:
@@ -106,12 +119,12 @@ plugin-web:
 
 plugin-v1:
 	@if [ "$(APP_ID)" != "asdk_app_6ab63d167fbc819180d2386919fa3370" ] && [ "$(APP_ID)" != "plugin_asdk_app_6ab63d167fbc819180d2386919fa3370" ]; then echo "APP_ID must be the registered V1 app ID"; exit 2; fi
-	@if [ -z "$(MCP_URL)" ]; then echo "MCP_URL is required, e.g. https://cb.edynasty.asia/mcp"; exit 2; fi
+	@if [ -z "$(MCP_URL)" ]; then echo "MCP_URL is required, e.g. https://mcp.example.com/mcp"; exit 2; fi
 	go run ./tools/pluginpack --package-dir deploy/agent-plugin --mcp-url "$(MCP_URL)" --app-id "$(APP_ID)" --out "$(PLUGIN_V1_OUT)"
 
 plugin-v2:
 	@if [ "$(APP_ID)" != "asdk_app_6acecc3b5d488191912cbdf8414eacf2" ] && [ "$(APP_ID)" != "plugin_asdk_app_6acecc3b5d488191912cbdf8414eacf2" ]; then echo "APP_ID must be the registered V2 app ID"; exit 2; fi
-	@if [ -z "$(MCP_URL)" ]; then echo "MCP_URL is required, e.g. https://cb.edynasty.asia/mcp"; exit 2; fi
+	@if [ -z "$(MCP_URL)" ]; then echo "MCP_URL is required, e.g. https://mcp.example.com/mcp"; exit 2; fi
 	go run ./tools/pluginpack --package-dir deploy/agent-plugin-v2 --mcp-url "$(MCP_URL)" --app-id "$(APP_ID)" --out "$(PLUGIN_V2_OUT)"
 
 plugin-unified:

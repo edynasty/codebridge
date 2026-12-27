@@ -11,8 +11,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -91,7 +93,19 @@ const (
 	EnvHubCredFile          = "CODEBRIDGE_HUB_CRED_FILE"
 	EnvHubLinkAllowComputer = "CODEBRIDGE_HUB_LINK_ALLOW_COMPUTER"
 	EnvHubLinkInsecureLAN   = "CODEBRIDGE_HUB_LINK_INSECURE_LAN"
+
+	// Optional in-process Web Management Console (disabled by default).
+	EnvWebAddr        = "CODEBRIDGE_WEB_ADDR"
+	EnvWebAllowRemote = "CODEBRIDGE_WEB_ALLOW_REMOTE"
+	EnvWebTrustProxy  = "CODEBRIDGE_WEB_TRUST_PROXY"
 )
+
+// WebUIConfig configures the optional in-process Web Management Console.
+type WebUIConfig struct {
+	ListenAddr        string
+	AllowRemote       bool
+	TrustProxyHeaders bool
+}
 
 // Config is the daemon configuration. Zero values are not valid; start from
 // DefaultConfig and override.
@@ -121,6 +135,10 @@ type Config struct {
 	// HubLink configures the optional outbound reverse MCP WebSocket link to a
 	// Split Hub (or another PC's Embedded-with-Peers Hub).
 	HubLink HubLinkConfig
+
+	// WebUI configures the optional in-process Web Management Console.
+	// Disabled by default (ListenAddr == "").
+	WebUI WebUIConfig
 
 	// PingCommand is the fixed, non-caller-controlled command the MCP `ping`
 	// tool executes to prove real native host execution.
@@ -245,16 +263,12 @@ func DefaultConfig() Config {
 		ProtocolMinor: hostipc.DefaultProtocolMinor,
 		BrowserPolicy: BrowserPolicyAsk,
 		BrowserBinary: "",
-		// Qualified dedicated-browser identity defaults: the production-
-		// signed Chromium bundle contract resolved by the 2026-10-06 spike
-		// (commit 81623a9): Team HXAV5ALQQG, identifier com.codebridge.chromium,
-		// CDP protocol 1.3, real login-keychain OSCrypt (mock keychain is a
-		// documented non-production fallback only). The qualified build range
-		// starts at EXACTLY the one proven build — Chrome for Testing
-		// 154.0.8037.92 pinned and re-signed with the production identity —
-		// and widens only with new explicit evidence (each signed update
-		// requires requalification plus one new local Keychain approval).
-		BrowserTeamID:      "HXAV5ALQQG",
+		// Qualified dedicated-browser identity defaults: Team ID defaults to empty
+		// and inherits AppTeamID (the signed CodeBridge.app's Team ID) at runtime
+		// unless explicitly overridden via CODEBRIDGE_BROWSER_TEAM_ID / -browser-team-id.
+		// The qualified build range pins Chrome for Testing 154.0.8037.92 re-signed
+		// with the operator's signing identity and real login-keychain OSCrypt.
+		BrowserTeamID:      "",
 		BrowserIdentifier:  "com.codebridge.chromium",
 		BrowserProduct:     "Chrome",
 		BrowserMinBuild:    "154.0.8037.92",
@@ -362,6 +376,9 @@ func (c *Config) RegisterFlags(fs *flag.FlagSet) {
 	fs.StringVar(&c.HubLink.CredFile, "hub-cred-file", c.HubLink.CredFile, "0600 JSON file holding the Split Hub device credential")
 	fs.BoolVar(&c.HubLink.AllowComputer, "hub-link-allow-computer", c.HubLink.AllowComputer, "expose computer_* tools over the outbound Split Hub link (still gated by local grants)")
 	fs.BoolVar(&c.HubLink.InsecureLAN, "hub-link-insecure-lan", c.HubLink.InsecureLAN, "explicit opt-in allowing ws:// plaintext hub link on a private LAN for development")
+	fs.StringVar(&c.WebUI.ListenAddr, "web-addr", c.WebUI.ListenAddr, "optional in-process Web Management Console listen address (e.g. 127.0.0.1:8091, tailscale:8091, or Tailscale IP:8091; empty disables)")
+	fs.BoolVar(&c.WebUI.AllowRemote, "web-allow-remote", c.WebUI.AllowRemote, "explicit opt-in allowing -web-addr to bind wildcard or public IP addresses")
+	fs.BoolVar(&c.WebUI.TrustProxyHeaders, "web-trust-proxy", c.WebUI.TrustProxyHeaders, "trust X-Forwarded-Proto: https from a local TLS-terminating reverse proxy for Secure cookies")
 }
 
 // ApplyEnv overlays environment overrides onto the config.
@@ -433,6 +450,13 @@ func (c *Config) ApplyEnv() {
 	}
 	if v := os.Getenv(EnvHubLinkInsecureLAN); v == "1" || strings.EqualFold(v, "true") {
 		c.HubLink.InsecureLAN = true
+	}
+	setIf(&c.WebUI.ListenAddr, EnvWebAddr)
+	if v := os.Getenv(EnvWebAllowRemote); v == "1" || strings.EqualFold(v, "true") {
+		c.WebUI.AllowRemote = true
+	}
+	if v := os.Getenv(EnvWebTrustProxy); v == "1" || strings.EqualFold(v, "true") {
+		c.WebUI.TrustProxyHeaders = true
 	}
 	if v := os.Getenv(EnvDisableTunnel); v == "1" || strings.EqualFold(v, "true") {
 		c.Tunnel.Enabled = false
@@ -524,7 +548,6 @@ func (c *Config) Validate() error {
 		}
 	}
 	for label, v := range map[string]string{
-		"browser team id":    c.BrowserTeamID,
 		"browser identifier": c.BrowserIdentifier,
 		"browser product":    c.BrowserProduct,
 		"browser protocol":   c.BrowserProtocol,
@@ -532,6 +555,9 @@ func (c *Config) Validate() error {
 		if strings.TrimSpace(v) == "" {
 			return fmt.Errorf("daemon: %s must not be empty (the qualified dedicated-browser identity is mandatory)", label)
 		}
+	}
+	if strings.TrimSpace(c.BrowserBinary) != "" && strings.TrimSpace(c.BrowserTeamID) == "" && strings.TrimSpace(c.AppTeamID) == "" {
+		return errors.New("daemon: browser team id must not be empty when browser binary is configured (set CODEBRIDGE_BROWSER_TEAM_ID or CODEBRIDGE_APP_TEAM_ID)")
 	}
 	for label, v := range map[string]string{
 		"browser min build": c.BrowserMinBuild,
@@ -572,6 +598,11 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("daemon: embedded hub: %w", err)
 		}
 	}
+	if addr := strings.TrimSpace(c.WebUI.ListenAddr); addr != "" {
+		if err := validateWebUIListenAddr(addr, c.WebUI.AllowRemote); err != nil {
+			return fmt.Errorf("daemon: web ui: %w", err)
+		}
+	}
 	if c.Tunnel.Enabled && strings.TrimSpace(c.Tunnel.Binary) == "" {
 		// Enabled without a binary is a documented prerequisite gap, not a
 		// startup failure: the supervisor reports "not_configured" and the rest
@@ -582,6 +613,91 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("daemon: tunnel binary %q must be an absolute path", c.Tunnel.Binary)
 	}
 	return nil
+}
+
+var tailscaleCGNATNet = func() *net.IPNet {
+	_, n, _ := net.ParseCIDR("100.64.0.0/10")
+	return n
+}()
+
+var listInterfaceAddrs = net.InterfaceAddrs
+
+func resolveTailscaleIPv4() (string, error) {
+	addrs, err := listInterfaceAddrs()
+	if err != nil {
+		return "", fmt.Errorf("list network interfaces for tailscale bind: %w", err)
+	}
+	for _, addr := range addrs {
+		var ip net.IP
+		switch v := addr.(type) {
+		case *net.IPNet:
+			ip = v.IP
+		case *net.IPAddr:
+			ip = v.IP
+		}
+		if ip == nil {
+			continue
+		}
+		ip4 := ip.To4()
+		if ip4 == nil {
+			continue
+		}
+		if tailscaleCGNATNet != nil && tailscaleCGNATNet.Contains(ip4) {
+			return ip4.String(), nil
+		}
+	}
+	return "", errors.New("no Tailscale IPv4 address (100.64.0.0/10) found on local interfaces")
+}
+
+func resolveWebUIListenAddr(addr string) (string, error) {
+	addr = strings.TrimSpace(addr)
+	host, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "", fmt.Errorf("invalid -web-addr %q: %w", addr, err)
+	}
+	if strings.EqualFold(strings.TrimSpace(host), "tailscale") {
+		ip, err := resolveTailscaleIPv4()
+		if err != nil {
+			return "", err
+		}
+		return net.JoinHostPort(ip, portStr), nil
+	}
+	return addr, nil
+}
+
+func validateWebUIListenAddr(addr string, allowRemote bool) error {
+	host, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("invalid -web-addr %q: %w", addr, err)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 0 || port > 65535 {
+		return fmt.Errorf("invalid port in -web-addr %q", addr)
+	}
+	h := strings.TrimSpace(host)
+	if strings.EqualFold(h, "tailscale") {
+		return nil
+	}
+	if allowRemote {
+		return nil
+	}
+	if strings.EqualFold(h, "localhost") {
+		return nil
+	}
+	if h == "" {
+		return fmt.Errorf("refusing wildcard -web-addr %q without -web-allow-remote", addr)
+	}
+	ip := net.ParseIP(h)
+	if ip == nil {
+		return fmt.Errorf("refusing non-IP host %q in -web-addr without -web-allow-remote", h)
+	}
+	if ip.IsUnspecified() {
+		return fmt.Errorf("refusing unspecified -web-addr %q without -web-allow-remote", addr)
+	}
+	if ip.IsLoopback() || ip.IsPrivate() || (tailscaleCGNATNet != nil && tailscaleCGNATNet.Contains(ip)) {
+		return nil
+	}
+	return fmt.Errorf("refusing public -web-addr %q without -web-allow-remote", addr)
 }
 
 // AppSigningConfigured reports whether an app-role peer can ever be verified.

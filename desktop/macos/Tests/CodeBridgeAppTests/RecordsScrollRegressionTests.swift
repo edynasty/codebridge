@@ -363,4 +363,239 @@ final class RecordsScrollRegressionTests: XCTestCase {
             XCTAssertLessThanOrEqual(clipH - maxVisY, 60, "No blank space in bottom of viewport")
         }
     }
+
+    @MainActor
+    func testRecordsTranscriptFitsCompactWidthWithoutHorizontalOverflow() throws {
+        XCTAssertFalse(AgentTranscriptLayout.showsToolBadge(paneWidth: 430))
+        XCTAssertTrue(AgentTranscriptLayout.showsToolBadge(paneWidth: 640))
+        XCTAssertTrue(AgentTranscriptLayout.usesTwoLineTurnHeader(paneWidth: 430))
+        XCTAssertFalse(AgentTranscriptLayout.usesTwoLineTurnHeader(paneWidth: 640))
+        XCTAssertTrue(AgentTranscriptLayout.usesStackedTopSummary(paneWidth: 430))
+        XCTAssertFalse(AgentTranscriptLayout.usesStackedTopSummary(paneWidth: 640))
+
+        let captureDest = ProcessInfo.processInfo.environment["CODEBRIDGE_CAPTURE_COMPACT_ACTIVITY_PNG"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let shouldCapture = (captureDest?.isEmpty == false)
+
+        let app = NSApplication.shared
+        app.setActivationPolicy(shouldCapture ? .regular : .prohibited)
+
+        let iso = ISO8601DateFormatter()
+        let base = Date(timeIntervalSince1970: 1_797_950_000)
+        let sampleTools = ["batch_search", "read_batch", "bash", "read_batch", "batch_search", "bash"]
+        var calls: [RuntimeToolCallSummary] = []
+        for (idx, tool) in sampleTools.enumerated() {
+            let id = 2000 + idx
+            calls.append(RuntimeToolCallSummary(
+                id: id,
+                call_id: "compact-\(id)",
+                at: iso.string(from: base.addingTimeInterval(TimeInterval(idx * 17))),
+                caller_class: "remote_ai",
+                principal_id: "hub:embedded:gemini",
+                client_name: "Gemini Web · long.account.name.demo@example.com",
+                tool_name: tool,
+                target_summary: "export PATH=\"$HOME/go/bin:$PATH\" && go test ./internal/lsp/dap/runtime/dap_debugger_test.go",
+                status: "ok",
+                duration_ms: idx == 5 ? 6350 : (idx * 37 + 12),
+                args_preview: "{}",
+                result_preview: "ok",
+                args_bytes: 240,
+                result_bytes: 8200,
+                est_args_tokens: 60,
+                est_result_tokens: 1680 + idx * 420
+            ))
+        }
+        let serverTime = iso.string(from: base.addingTimeInterval(120))
+        let pageCalls = Array(calls.reversed())
+
+        let vm = RecordsViewModel(
+            fetchToolCalls: { _, _ in
+                RuntimeToolCallsPage(
+                    server_time: serverTime,
+                    calls: pageCalls,
+                    stats: RuntimeToolCallStats(
+                        total_count: 5040,
+                        ok_count: 4940,
+                        error_count: 100,
+                        approval_count: 0,
+                        denied_count: 0,
+                        avg_duration_ms: 538,
+                        distinct_tools: ["batch_search", "read_batch", "bash"],
+                        total_tokens: 223_400
+                    ),
+                    has_more: true,
+                    next_cursor: 2000,
+                    latest_id: 2005
+                )
+            }
+        )
+        vm.connectedAppSeeds = [
+            ConnectedAppFilterSeed(
+                id: "app:gemini:long",
+                displayName: "Gemini Web",
+                accountNote: "long.account.name.demo@example.com",
+                appearance: CallerDisplayInfo(
+                    key: "gemini_web",
+                    label: "Gemini Web",
+                    symbolName: "sparkles",
+                    tintColor: CBColor.info
+                ),
+                isLive: true
+            )
+        ]
+        vm.refreshToolCalls(preserveSelection: false)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        vm.applyConnectedAppFilter("app:gemini:long")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+
+        let hosting = NSHostingView(rootView: RecordsRootView(viewModel: vm, includeMessagingSection: false))
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 660, height: 640),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        win.title = "CodeBridge Compact Activity"
+        win.appearance = NSAppearance(named: .darkAqua)
+        win.contentView = hosting
+        if shouldCapture {
+            win.center()
+            NSApp.activate(ignoringOtherApps: true)
+            win.makeKeyAndOrderFront(nil)
+        } else {
+            win.orderBack(nil)
+        }
+        defer {
+            win.contentView = nil
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+
+        RunLoop.main.run(until: Date().addingTimeInterval(shouldCapture ? 0.8 : 0.35))
+        win.layoutIfNeeded()
+
+        guard let contentView = win.contentView,
+              let sv = Self.findAllScrollViews(in: hosting).max(by: { $0.frame.width < $1.frame.width }),
+              let doc = sv.documentView else {
+            XCTFail("Missing transcript NSScrollView")
+            return
+        }
+        XCTAssertLessThanOrEqual(sv.frame.width, contentView.bounds.width + 1, "Transcript scroll view must fit within compact window")
+        XCTAssertLessThanOrEqual(doc.frame.width, sv.contentView.bounds.width + 1, "Transcript document must not overflow horizontally (docW=\(doc.frame.width), clipW=\(sv.contentView.bounds.width))")
+
+        if let dest = captureDest, !dest.isEmpty {
+            win.displayIfNeeded()
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            proc.arguments = ["-x", "-l", "\(win.windowNumber)", dest]
+            try proc.run()
+            proc.waitUntilExit()
+            XCTAssertEqual(proc.terminationStatus, 0, "screencapture failed for compact activity png")
+            XCTAssertTrue(FileManager.default.fileExists(atPath: dest), "Missing captured file \(dest)")
+        }
+    }
+
+    @MainActor
+    func testAutoLoadMoreOnUpwardScrollLoadsOlderPageAndPreservesPosition() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+
+        let iso = ISO8601DateFormatter()
+        let base = Date(timeIntervalSince1970: 1_797_950_000)
+
+        func makePage(range: ClosedRange<Int>) -> [RuntimeToolCallSummary] {
+            var list: [RuntimeToolCallSummary] = []
+            for id in range.reversed() {
+                list.append(RuntimeToolCallSummary(
+                    id: id,
+                    call_id: "page-call-\(id)",
+                    at: iso.string(from: base.addingTimeInterval(TimeInterval(id * 60))),
+                    caller_class: "remote_ai",
+                    principal_id: "hub:embedded:gemini",
+                    client_name: "Gemini Web 0.1.0",
+                    tool_name: "read",
+                    target_summary: "/repo/file-\(id).swift",
+                    status: "ok",
+                    duration_ms: 15,
+                    args_bytes: 120,
+                    result_bytes: 800,
+                    est_args_tokens: 30,
+                    est_result_tokens: 200
+                ))
+            }
+            return list
+        }
+
+        let page1 = makePage(range: 201...220)
+        let page2 = makePage(range: 181...200)
+        let serverTime = iso.string(from: base.addingTimeInterval(20_000))
+        final class FetchLog: @unchecked Sendable { var cursors: [Int?] = [] }
+        let fetchLog = FetchLog()
+
+        let vm = RecordsViewModel(
+            fetchToolCalls: { _, cursor in
+                fetchLog.cursors.append(cursor)
+                if cursor == 200 {
+                    return RuntimeToolCallsPage(
+                        server_time: serverTime,
+                        calls: page2,
+                        stats: RuntimeToolCallStats(total_count: 40, ok_count: 40),
+                        has_more: false,
+                        next_cursor: 0,
+                        latest_id: 220
+                    )
+                }
+                return RuntimeToolCallsPage(
+                    server_time: serverTime,
+                    calls: page1,
+                    stats: RuntimeToolCallStats(total_count: 40, ok_count: 40),
+                    has_more: true,
+                    next_cursor: 200,
+                    latest_id: 220
+                )
+            }
+        )
+        vm.refreshToolCalls(preserveSelection: false)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+
+        let hosting = NSHostingView(rootView: RecordsRootView(viewModel: vm, includeMessagingSection: false))
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 680),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        win.contentView = hosting
+        win.orderBack(nil)
+        defer {
+            win.contentView = nil
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+
+        func pump(_ sec: TimeInterval) {
+            RunLoop.main.run(until: Date().addingTimeInterval(sec))
+            win.layoutIfNeeded()
+        }
+        func transcriptSV() -> NSScrollView? {
+            Self.findAllScrollViews(in: hosting).max(by: { $0.frame.width < $1.frame.width })
+        }
+
+        pump(0.4)
+        guard let sv = transcriptSV(), let doc = sv.documentView else {
+            XCTFail("Missing transcript NSScrollView")
+            return
+        }
+        let baselineDocH = doc.frame.height
+        XCTAssertEqual(vm.calls.count, page1.count)
+
+        sv.contentView.scroll(to: NSPoint(x: 0, y: 0))
+        sv.reflectScrolledClipView(sv.contentView)
+        pump(0.05)
+        NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: sv)
+        pump(0.45)
+
+        XCTAssertTrue(fetchLog.cursors.contains(200), "Expected auto-load fetch for cursor 200, got \(fetchLog.cursors)")
+        XCTAssertEqual(vm.calls.count, page1.count + page2.count)
+        XCTAssertGreaterThan(doc.frame.height, baselineDocH, "Document height should grow after prepending older page")
+        XCTAssertGreaterThan(sv.contentView.bounds.origin.y, 40, "Scroll position should be compensated after prepending older logs (clipY=\(sv.contentView.bounds.origin.y))")
+    }
 }

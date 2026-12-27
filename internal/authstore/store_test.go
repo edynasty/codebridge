@@ -157,3 +157,45 @@ func TestUnsupportedStateVersionRejected(t *testing.T) {
 		t.Fatal("unsupported state version accepted")
 	}
 }
+
+func TestUpdateDeviceMetaSurvivesReconnectAndReload(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, _, err := s.CreateEnrollment(time.Minute, DefaultAccount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.EnrollDevice(code, "arm-free-1", "arm-free-1"); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := s.UpdateDeviceMeta("arm-free-1", "OCI ARM", "Backend & Docker")
+	if err != nil {
+		t.Fatalf("UpdateDeviceMeta: %v", err)
+	}
+	if updated.CustomName != "OCI ARM" || updated.Note != "Backend & Docker" || updated.Name != "arm-free-1" {
+		t.Fatalf("unexpected updated device: %+v", updated)
+	}
+	// Peer reconnect updating reported hostname must not clobber CustomName or Note.
+	if err := s.UpdateDeviceName("arm-free-1", "arm-free-1-renamed"); err != nil {
+		t.Fatalf("UpdateDeviceName: %v", err)
+	}
+	s2, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev, ok := s2.GetDevice("arm-free-1")
+	if !ok || dev.Name != "arm-free-1-renamed" || dev.CustomName != "OCI ARM" || dev.Note != "Backend & Docker" {
+		t.Fatalf("reloaded device meta lost: ok=%v dev=%+v", ok, dev)
+	}
+	// Clearing resets CustomName and Note cleanly.
+	cleared, err := s2.UpdateDeviceMeta("arm-free-1", "  ", "")
+	if err != nil {
+		t.Fatalf("clear meta: %v", err)
+	}
+	if cleared.CustomName != "" || cleared.Note != "" || cleared.Name != "arm-free-1-renamed" {
+		t.Fatalf("unexpected cleared device: %+v", cleared)
+	}
+}

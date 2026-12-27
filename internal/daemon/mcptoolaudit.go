@@ -110,6 +110,7 @@ func (d *Daemon) buildToolCallAuditRecord(
 		At:              startedAt.UTC(),
 		CallerClass:     string(class),
 		PrincipalID:     d.redactor.redact(principalID),
+		HostID:          d.redactor.redact(d.localHostID()),
 		ClientName:      d.redactor.redact(clientName),
 		ToolName:        toolName,
 		TargetSummary:   d.redactor.redact(targetSummary),
@@ -125,6 +126,69 @@ func (d *Daemon) buildToolCallAuditRecord(
 		ResultBytes:     resultBytes,
 		EstArgsTokens:   estArgsTokens,
 		EstResultTokens: estResultTokens,
+	}
+}
+
+func (d *Daemon) recordRemoteHubToolCall(localHubID string, ev mcphub.RemoteCallAuditEvent) {
+	auditStore, wired := d.cfg.Store.(toolCallAuditStore)
+	if !wired {
+		return
+	}
+	toolName := strings.TrimSpace(ev.ToolName)
+	if toolName == "" || appOnlyAuditExcludedTools[toolName] {
+		return
+	}
+	rawArgs, _ := json.Marshal(ev.Arguments)
+	if len(rawArgs) == 0 {
+		rawArgs = []byte("{}")
+	}
+	targetSummary := summarizeToolTarget(toolName, ev.Arguments)
+	argsJSON, argsTruncated := sanitizeJSONForAudit(rawArgs, d.redactor.redact, 16384)
+	argsBytes, estArgsTokens := measureArgsPayload(rawArgs, argsJSON)
+	resultSummary := ""
+	resultTruncated := false
+	var resultBytes int64
+	var estResultTokens int64
+	status := runtime.ToolCallOK
+	errorCategory := ""
+	errorMessage := ""
+	if ev.Err != nil {
+		status = runtime.ToolCallError
+		errorCategory = "transport_error"
+		errorMessage = d.redactor.redact(ev.Err.Error())
+		resultSummary = errorMessage
+		resultBytes = int64(len(errorMessage))
+		estResultTokens = runtime.EstimateTextTokens(errorMessage)
+	} else if ev.Result != nil {
+		resultBytes, estResultTokens = measureCallToolResultPayload(ev.Result)
+		resultSummary, resultTruncated = summarizeCallToolResult(ev.Result, d.redactor.redact, 16384)
+		status, errorCategory, errorMessage = classifyCallToolOutcome(ev.Result, resultSummary, d.redactor.redact)
+	}
+	rec := runtime.ToolCallRecord{
+		At:              ev.StartedAt.UTC(),
+		CallerClass:     string(CallerRemoteAI),
+		PrincipalID:     d.redactor.redact("hub:embedded:" + localHubID),
+		HostID:          d.redactor.redact(ev.HostID),
+		ClientName:      d.redactor.redact(ev.ClientName),
+		ToolName:        toolName,
+		TargetSummary:   d.redactor.redact(targetSummary),
+		ArgsJSON:        argsJSON,
+		ArgsTruncated:   argsTruncated,
+		ResultSummary:   resultSummary,
+		ResultTruncated: resultTruncated,
+		Status:          status,
+		ErrorCategory:   errorCategory,
+		ErrorMessage:    errorMessage,
+		DurationMS:      ev.DurationMS,
+		ArgsBytes:       argsBytes,
+		ResultBytes:     resultBytes,
+		EstArgsTokens:   estArgsTokens,
+		EstResultTokens: estResultTokens,
+	}
+	persistCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if _, werr := auditStore.RecordMCPToolCall(persistCtx, rec); werr != nil && d.log != nil {
+		d.log.Warn("failed to record remote mcp tool call", "host_id", ev.HostID, "tool", toolName, "error", werr.Error())
 	}
 }
 

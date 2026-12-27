@@ -1,8 +1,13 @@
 package runtime
 
 import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -238,4 +243,105 @@ func computerBrokerPayload(c ComputerSession, action string) string {
 		payload = payload[:maxPayload]
 	}
 	return payload
+}
+
+func validateStandaloneSessionParams(class CallerClass, principalID, title string) (string, string, error) {
+	switch class {
+	case CallerLocalUI, CallerLocalMCP, CallerRemoteAI:
+	default:
+		return "", "", errors.New("runtime: invalid standalone session caller class")
+	}
+	principalID = strings.TrimSpace(principalID)
+	if principalID == "" || len(principalID) > 512 {
+		return "", "", errors.New("runtime: invalid standalone session principal")
+	}
+	title = strings.TrimSpace(title)
+	if title == "" {
+		title = "Desktop Session"
+	}
+	if len(title) > 128 {
+		return "", "", errors.New("runtime: standalone session title too long")
+	}
+	return principalID, title, nil
+}
+
+func newStandaloneSessionLocked(tx *Tx, class CallerClass, principalID, title string, now time.Time) (Session, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return Session{}, fmt.Errorf("runtime: generate standalone session id: %w", err)
+	}
+	ses := Session{
+		ID:          "ses_" + hex.EncodeToString(b[:]),
+		ProjectID:   "",
+		Title:       title,
+		CallerClass: class,
+		PrincipalID: principalID,
+		Status:      SessionOpen,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	if err := tx.PutSession(ses); err != nil {
+		return Session{}, err
+	}
+	if _, err := tx.AppendEvent(Event{
+		Stream:    StreamSession(ses.ID),
+		SessionID: ses.ID,
+		ProjectID: "",
+		Source:    SourceRuntime,
+		Kind:      "session.opened",
+		At:        now,
+		Payload:   `{"status":"open","standalone":true}`,
+	}); err != nil {
+		return Session{}, err
+	}
+	return ses, nil
+}
+
+// OpenStandaloneSession creates a new open principal-owned Session without a Project binding.
+func (s *Store) OpenStandaloneSession(ctx context.Context, class CallerClass, principalID, title string) (Session, error) {
+	principalID, title, err := validateStandaloneSessionParams(class, principalID, title)
+	if err != nil {
+		return Session{}, err
+	}
+	var out Session
+	err = s.UpdateContext(ctx, func(tx *Tx) error {
+		created, err := newStandaloneSessionLocked(tx, class, principalID, title, s.now().UTC())
+		if err != nil {
+			return err
+		}
+		out = created
+		return nil
+	})
+	return out, err
+}
+
+// ResolvePrincipalDesktopSession reuses the most recently updated open standalone
+// Session owned by (class, principalID), or creates one atomically if none exists.
+func (s *Store) ResolvePrincipalDesktopSession(ctx context.Context, class CallerClass, principalID, title string) (Session, error) {
+	principalID, title, err := validateStandaloneSessionParams(class, principalID, title)
+	if err != nil {
+		return Session{}, err
+	}
+	var out Session
+	err = s.UpdateContext(ctx, func(tx *Tx) error {
+		existing, err := scanSession(tx.tx.QueryRow(`SELECT id, project_id, title, caller_class, principal_id, external_conversation, status, created_at, updated_at
+			FROM sessions
+			WHERE caller_class = ? AND principal_id = ? AND status = 'open' AND (project_id IS NULL OR project_id = '')
+			ORDER BY updated_at DESC, id DESC
+			LIMIT 1`, string(class), principalID))
+		if err == nil {
+			out = *existing
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("runtime: resolve standalone desktop session: %w", err)
+		}
+		created, err := newStandaloneSessionLocked(tx, class, principalID, title, s.now().UTC())
+		if err != nil {
+			return err
+		}
+		out = created
+		return nil
+	})
+	return out, err
 }

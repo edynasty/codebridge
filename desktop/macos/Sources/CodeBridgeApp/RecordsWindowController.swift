@@ -53,6 +53,7 @@ final class RecordsWindowController: NSWindowController, NSWindowDelegate {
         showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        viewModel.setAutoRefresh(true)
         if !selectDotMessages {
             viewModel.refreshActiveTab()
         }

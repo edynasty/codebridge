@@ -15,6 +15,7 @@ import (
 
 	"github.com/edynasty/codebridge/internal/hostipc"
 	"github.com/edynasty/codebridge/internal/mcphub"
+	"github.com/edynasty/codebridge/internal/runtime"
 )
 
 // TestHubMethodTableContract verifies the 6 hub.* Host IPC methods match
@@ -40,6 +41,9 @@ func TestHubMethodTableContract(t *testing.T) {
 		hostipc.MethodHubDisconnect,
 		hostipc.MethodHubEmbeddedStatus,
 		hostipc.MethodHubEmbeddedConfigure,
+		hostipc.MethodHubEmbeddedPeerEnroll,
+		hostipc.MethodHubEmbeddedPeerRevoke,
+		hostipc.MethodHubEmbeddedHostUpdate,
 		hostipc.MethodHubTokenRotate,
 		hostipc.MethodHubCloudflareStatus,
 		hostipc.MethodHubCloudflareConfigure,
@@ -453,5 +457,217 @@ func TestEmbeddedHubCloudflareDynamicHostAndOAuth21Flow(t *testing.T) {
 	}
 	if !delRes.Deleted || len(delRes.EmbeddedStatus.OAuthClients) != 0 {
 		t.Fatalf("unexpected delete result: %+v", delRes)
+	}
+}
+
+func TestEmbeddedHubPeerEnrollListAndRevokeIPC(t *testing.T) {
+	rtStore, err := OpenRuntimeStore(filepath.Join(t.TempDir(), "runtime.db"))
+	if err != nil {
+		t.Fatalf("OpenRuntimeStore: %v", err)
+	}
+	t.Cleanup(func() { _ = rtStore.Close() })
+	pc1 := startDaemon(t, func(cfg *Config) {
+		cfg.Store = rtStore
+	})
+	pc1.verifyAppPeerForTests = func(int) error { return nil }
+	pc2 := startDaemon(t, nil)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	// 1. Diagnostics role and app without CapHub are forbidden.
+	diag, err := hostipc.Dial(ctx, hostipc.ClientOptions{
+		SocketPath:   pc1.Config().HostSocket,
+		Role:         hostipc.RoleDiagnostics,
+		Capabilities: []hostipc.Capability{hostipc.CapHost, hostipc.CapHub},
+	})
+	if err != nil {
+		t.Fatalf("dial diagnostics: %v", err)
+	}
+	defer diag.Close()
+	if herr := diag.Call(ctx, hostipc.MethodHubEmbeddedPeerEnroll, nil, nil); herr == nil || herr.Code != hostipc.CodeRoleForbidden {
+		t.Fatalf("diagnostics enroll = %v, want role_forbidden", herr)
+	}
+	if herr := diag.Call(ctx, hostipc.MethodHubEmbeddedPeerRevoke, hubEmbeddedPeerRevokeParams{HostID: "pc-2"}, nil); herr == nil || herr.Code != hostipc.CodeRoleForbidden {
+		t.Fatalf("diagnostics revoke = %v, want role_forbidden", herr)
+	}
+	if herr := diag.Call(ctx, hostipc.MethodHubEmbeddedHostUpdate, hubEmbeddedHostUpdateParams{HostID: "pc-2", Name: "X"}, nil); herr == nil || herr.Code != hostipc.CodeRoleForbidden {
+		t.Fatalf("diagnostics host update = %v, want role_forbidden", herr)
+	}
+
+	appNoCap, err := hostipc.Dial(ctx, hostipc.ClientOptions{
+		SocketPath:   pc1.Config().HostSocket,
+		Role:         hostipc.RoleApp,
+		Capabilities: []hostipc.Capability{hostipc.CapHost},
+	})
+	if err != nil {
+		t.Fatalf("dial app without CapHub: %v", err)
+	}
+	defer appNoCap.Close()
+	if herr := appNoCap.Call(ctx, hostipc.MethodHubEmbeddedPeerEnroll, nil, nil); herr == nil || herr.Code != hostipc.CodeRoleForbidden {
+		t.Fatalf("app without CapHub enroll = %v, want role_forbidden", herr)
+	}
+
+	app, err := hostipc.Dial(ctx, hostipc.ClientOptions{
+		SocketPath:   pc1.Config().HostSocket,
+		Role:         hostipc.RoleApp,
+		Capabilities: []hostipc.Capability{hostipc.CapHost, hostipc.CapHub},
+	})
+	if err != nil {
+		t.Fatalf("dial app: %v", err)
+	}
+	defer app.Close()
+
+	// 2. Enroll fails when accept_peers is disabled.
+	if herr := app.Call(ctx, hostipc.MethodHubEmbeddedPeerEnroll, nil, nil); herr == nil {
+		t.Fatal("expected enroll failure when accept_peers is false")
+	}
+
+	// 3. Enable Embedded Hub with accept_peers=true.
+	var embSt EmbeddedHubStatus
+	if herr := app.Call(ctx, hostipc.MethodHubEmbeddedConfigure, EmbeddedHubOverride{
+		Enabled:     true,
+		ListenAddr:  "127.0.0.1:0",
+		AuthMode:    "bearer",
+		AcceptPeers: true,
+	}, &embSt); herr != nil {
+		t.Fatalf("enable embedded hub with accept_peers: %v", herr)
+	}
+	if !embSt.Running || !embSt.AcceptPeers {
+		t.Fatalf("unexpected embedded status: %+v", embSt)
+	}
+
+	// 4. Mint enrollment code via Host IPC.
+	var enrollRes hubEmbeddedPeerEnrollResult
+	if herr := app.Call(ctx, hostipc.MethodHubEmbeddedPeerEnroll, hubEmbeddedPeerEnrollParams{
+		TTLSeconds: 600,
+	}, &enrollRes); herr != nil {
+		t.Fatalf("hub.embedded_peer_enroll: %v", herr)
+	}
+	if !strings.HasPrefix(enrollRes.EnrollmentCode, "enr_") || enrollRes.HubID != embSt.LocalHubID || enrollRes.HubURL != "http://"+embSt.EffectiveAddr {
+		t.Fatalf("unexpected enroll result: %+v", enrollRes)
+	}
+	if _, err := time.Parse(time.RFC3339, enrollRes.ExpiresAt); err != nil {
+		t.Fatalf("invalid expires_at %q: %v", enrollRes.ExpiresAt, err)
+	}
+
+	// 5. Pair pc2 and verify it shows online in hub.embedded_status.peers.
+	if _, err := pc2.ConfigureHubLink(ctx, HubLinkConfigureRequest{
+		HubURL:         enrollRes.HubURL,
+		EnrollmentCode: enrollRes.EnrollmentCode,
+		HostID:         "arm-peer-1",
+		HostName:       "ARM Peer",
+	}); err != nil {
+		t.Fatalf("pc2 ConfigureHubLink: %v", err)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	foundOnline := false
+	for time.Now().Before(deadline) {
+		var cur EmbeddedHubStatus
+		if herr := app.Call(ctx, hostipc.MethodHubEmbeddedStatus, nil, &cur); herr != nil {
+			t.Fatalf("hub.embedded_status: %v", herr)
+		}
+		for _, p := range cur.Peers {
+			if p.HostID == "arm-peer-1" && p.Online {
+				foundOnline = true
+				break
+			}
+		}
+		if foundOnline {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !foundOnline {
+		t.Fatal("arm-peer-1 did not appear online in hub.embedded_status.peers")
+	}
+
+	// 5b. Verify local_host is returned and update custom name + note for BOTH local host and remote peer.
+	var statusWithLocal EmbeddedHubStatus
+	if herr := app.Call(ctx, hostipc.MethodHubEmbeddedStatus, nil, &statusWithLocal); herr != nil {
+		t.Fatalf("hub.embedded_status local_host: %v", herr)
+	}
+	if statusWithLocal.LocalHost == nil || !statusWithLocal.LocalHost.IsLocal || statusWithLocal.LocalHost.HostID == "" {
+		t.Fatalf("expected local_host in embedded status, got %+v", statusWithLocal.LocalHost)
+	}
+	localID := statusWithLocal.LocalHost.HostID
+
+	var localUpdate hubEmbeddedHostUpdateResult
+	if herr := app.Call(ctx, hostipc.MethodHubEmbeddedHostUpdate, hubEmbeddedHostUpdateParams{
+		HostID: localID,
+		Name:   "主力 Mac",
+		Note:   "本地开发机",
+	}, &localUpdate); herr != nil {
+		t.Fatalf("update local host meta: %v", herr)
+	}
+	if localUpdate.Name != "主力 Mac" || localUpdate.Note != "本地开发机" || localUpdate.EmbeddedStatus.LocalHost == nil || localUpdate.EmbeddedStatus.LocalHost.Name != "主力 Mac" || localUpdate.EmbeddedStatus.LocalHost.Note != "本地开发机" {
+		t.Fatalf("unexpected local host update result: %+v", localUpdate)
+	}
+	ov, ok, err := loadEmbeddedHubOverride(pc1.Config().DataDir)
+	if err != nil || !ok || ov.LocalHostName != "主力 Mac" || ov.LocalHostNote != "本地开发机" {
+		t.Fatalf("local host meta not persisted to override: ok=%v err=%v ov=%+v", ok, err, ov)
+	}
+
+	var peerUpdate hubEmbeddedHostUpdateResult
+	if herr := app.Call(ctx, hostipc.MethodHubEmbeddedHostUpdate, hubEmbeddedHostUpdateParams{
+		HostID: "arm-peer-1",
+		Name:   "Oracle ARM 节点",
+		Note:   "后端与 Docker",
+	}, &peerUpdate); herr != nil {
+		t.Fatalf("update peer host meta: %v", herr)
+	}
+	if peerUpdate.Name != "Oracle ARM 节点" || peerUpdate.Note != "后端与 Docker" {
+		t.Fatalf("unexpected peer update result: %+v", peerUpdate)
+	}
+	if len(peerUpdate.EmbeddedStatus.Peers) != 1 || peerUpdate.EmbeddedStatus.Peers[0].Name != "Oracle ARM 节点" || peerUpdate.EmbeddedStatus.Peers[0].ReportedName != "ARM Peer" || peerUpdate.EmbeddedStatus.Peers[0].Note != "后端与 Docker" {
+		t.Fatalf("peer list missing custom meta/reported_name: %+v", peerUpdate.EmbeddedStatus.Peers)
+	}
+
+	// 5c. Remote peer audit + host_id filtering (including legacy empty host_id matching local host).
+	pc1.recordRemoteHubToolCall(embSt.LocalHubID, mcphub.RemoteCallAuditEvent{
+		StartedAt:  time.Now().UTC(),
+		DurationMS: 42,
+		ClientName: "Muse",
+		HostID:     "arm-peer-1",
+		ToolName:   "read",
+		Arguments:  map[string]any{"path": "/data/projects/demo/main.go"},
+	})
+	auditStore := pc1.Config().Store.(toolCallAuditStore)
+	if _, err := auditStore.RecordMCPToolCall(ctx, runtime.ToolCallRecord{
+		At:          time.Now().UTC(),
+		CallerClass: string(CallerLocalMCP),
+		PrincipalID: "uid:501:local_mcp",
+		HostID:      "",
+		ToolName:    "ping",
+		Status:      runtime.ToolCallOK,
+	}); err != nil {
+		t.Fatalf("record legacy local call: %v", err)
+	}
+	reader := pc1.Config().Store.(runtimeInspectorStore)
+	peerCalls, err := reader.RuntimeToolCalls(ctx, runtime.ToolCallsListArgs{HostID: "arm-peer-1"}, pc1.redactor.redact)
+	if err != nil {
+		t.Fatalf("RuntimeToolCalls arm-peer-1: %v", err)
+	}
+	if len(peerCalls.Calls) != 1 || peerCalls.Calls[0].HostID != "arm-peer-1" || peerCalls.Calls[0].ToolName != "read" {
+		t.Fatalf("unexpected peerCalls: %+v", peerCalls.Calls)
+	}
+	localCalls, err := reader.RuntimeToolCalls(ctx, runtime.ToolCallsListArgs{HostID: localID, IncludeEmptyHost: true}, pc1.redactor.redact)
+	if err != nil {
+		t.Fatalf("RuntimeToolCalls local: %v", err)
+	}
+	if len(localCalls.Calls) != 1 || localCalls.Calls[0].ToolName != "ping" {
+		t.Fatalf("expected legacy empty host_id call under local host, got %+v", localCalls.Calls)
+	}
+
+	// 6. Revoke peer via Host IPC and verify it disappears.
+	var revokeRes hubEmbeddedPeerRevokeResult
+	if herr := app.Call(ctx, hostipc.MethodHubEmbeddedPeerRevoke, hubEmbeddedPeerRevokeParams{
+		HostID: "arm-peer-1",
+	}, &revokeRes); herr != nil {
+		t.Fatalf("hub.embedded_peer_revoke: %v", herr)
+	}
+	if !revokeRes.Revoked || revokeRes.HostID != "arm-peer-1" || len(revokeRes.EmbeddedStatus.Peers) != 0 {
+		t.Fatalf("unexpected revoke result: %+v", revokeRes)
 	}
 }

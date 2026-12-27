@@ -650,7 +650,7 @@ func (s *Server) Authorize() http.HandlerFunc {
 			s.issueCode(w, r, r.Form, subj)
 			return
 		}
-		s.renderLogin(w, r.Form)
+		s.renderLogin(w, r, r.Form)
 	}
 }
 
@@ -666,7 +666,11 @@ func (s *Server) authorizePost(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	if !ok || !bcryptCompare(password, hash) {
 		time.Sleep(400 * time.Millisecond) // constant-ish delay vs. user enum
-		s.renderLogin(w, r.Form, "用户名或密码不正确")
+		errText := "Invalid username or password"
+		if preferZH(r) {
+			errText = "用户名或密码不正确"
+		}
+		s.renderLogin(w, r, r.Form, errText)
 		return
 	}
 	s.mu.Lock()

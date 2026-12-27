@@ -57,6 +57,12 @@ func main() {
 		os.Exit(runMCPStdio(args))
 	case "hub":
 		os.Exit(mcphub.RunCLI(args, version))
+	case "hub-link":
+		os.Exit(runHubLink(args))
+	case "trust":
+		os.Exit(runTrust(args))
+	case "web":
+		os.Exit(runWeb(args))
 	case "files":
 		os.Exit(runFileAccess(args))
 	case "msg", "message":
@@ -86,6 +92,9 @@ Usage:
   codebridged run [flags]                 run the daemon in the foreground (launchd authority)
   codebridged mcp-stdio [flags]           bridge MCP stdio to local daemon socket or remote Universal Hub (-hub-url)
   codebridged hub <cmd> [flags]           run or administer the Universal Multi-PC MCP Hub (serve|enroll|hosts|tokens|doctor)
+  codebridged hub-link <cmd> [flags]      pair/status/disconnect this node with a Multi-PC Hub (enroll|status|disconnect)
+  codebridged trust <cmd> [flags]         manage headless Linux Files/Shell grants (status|grant-files|grant-shell|revoke)
+  codebridged web <cmd> [flags]           manage embedded Web Management Console password (status|set-password|reset-password)
   codebridged files-only [flags]          isolated native files + health; no Host IPC, agents or browser
   codebridged smoke native-host [flags]   run the daemon's fixed harmless host checks, print the JSON report
   codebridged probe ingress [flags]       call any MCP tool on the ingress over its Unix socket (-tool/-args, bearer auth)
@@ -94,7 +103,7 @@ Usage:
   codebridged ctl probe [flags]           ask a RUNNING daemon to run a fixed harness or native probe
   codebridged ctl call -method M [flags]  ask a RUNNING daemon any Host IPC method (debugging)
   codebridged tunnel doctor [flags]       print the resolved tunnel-client configuration (no secrets)
-  codebridged files status|grant|revoke    local native-file authority; grant requires explicit confirmation
+  codebridged files status|revoke         inspect or revoke native-file grants (grant via CodeBridge.app or 'codebridged trust' on Linux)
   codebridged msg send|list|wait|subs     send/receive bidirectional messages via MCP Events (host.message)
   codebridged agent-mcp-shim              internal run-scoped browser MCP stdio bridge
   codebridged version

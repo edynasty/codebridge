@@ -316,3 +316,78 @@ func TestEmbeddedHubAcceptPeersAndLocalTokenConfinement(t *testing.T) {
 		t.Fatalf("local_mcp health on local PC1 failed: err=%v res=%+v", err, localOK)
 	}
 }
+
+func TestOfflineHubLinkEnrollStatusAndDisconnect(t *testing.T) {
+	hub, err := mcphub.StartSplitHub(mcphub.ServeConfig{
+		ListenAddr:      "127.0.0.1:0",
+		AdminListenAddr: "",
+		StateDir:        t.TempDir(),
+		HubName:         "Offline Enroll Hub",
+	})
+	if err != nil {
+		t.Fatalf("StartSplitHub: %v", err)
+	}
+	defer hub.Close(context.Background())
+
+	code, _, err := hub.Registry.AuthStore().CreateEnrollment(10*time.Minute, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dataDir := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	// Offline enroll writes hub-link.json + 0600 hub-link-cred.json without exposing secrets.
+	st, err := EnrollHubLinkOffline(ctx, dataDir, "test-headless", HubLinkConfigureRequest{
+		HubURL:         "http://" + hub.MainAddr,
+		EnrollmentCode: code,
+		HostID:         "arm-headless-1",
+		HostName:       "ARM Headless",
+	})
+	if err != nil {
+		t.Fatalf("EnrollHubLinkOffline: %v", err)
+	}
+	if !st.Configured || st.HubID != hub.HubID || st.PrincipalID != "hub:"+hub.HubID || st.HostID != "arm-headless-1" {
+		t.Fatalf("unexpected offline enroll status: %+v", st)
+	}
+	linkRaw, err := os.ReadFile(filepath.Join(dataDir, hubLinkConfigFile))
+	if err != nil {
+		t.Fatalf("read hub-link.json: %v", err)
+	}
+	if strings.Contains(string(linkRaw), "dev_") {
+		t.Fatal("hub-link.json must not contain device_credential secret")
+	}
+
+	readSt, err := ReadHubLinkOfflineStatus(dataDir)
+	if err != nil || !readSt.Configured || readSt.HubID != hub.HubID || readSt.PrincipalID != "hub:"+hub.HubID {
+		t.Fatalf("ReadHubLinkOfflineStatus = %+v, err=%v", readSt, err)
+	}
+
+	// A daemon started with that dataDir connects automatically using persisted credentials.
+	d := startDaemon(t, func(cfg *Config) {
+		cfg.DataDir = dataDir
+		cfg.RuntimeDB = filepath.Join(dataDir, "runtime.db")
+	})
+	deadline := time.Now().Add(5 * time.Second)
+	connected := false
+	for time.Now().Before(deadline) {
+		if d.HubLinkStatus().Connected {
+			connected = true
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !connected {
+		t.Fatalf("daemon did not connect using offline-enrolled credentials: %+v", d.HubLinkStatus())
+	}
+
+	// Disconnect offline clears persisted config and credential files.
+	if err := DisconnectHubLinkOffline(dataDir); err != nil {
+		t.Fatalf("DisconnectHubLinkOffline: %v", err)
+	}
+	afterSt, err := ReadHubLinkOfflineStatus(dataDir)
+	if err != nil || afterSt.Configured || afterSt.State != HubLinkNotConfigured {
+		t.Fatalf("ReadHubLinkOfflineStatus after disconnect = %+v, err=%v", afterSt, err)
+	}
+}

@@ -82,3 +82,56 @@ func TestRuntimeCommandRevalidatesLiveSignatureAndCapability(t *testing.T) {
 	noCap, noCapCtx := credentialIPCTestDial(t, d, hostipc.RoleApp)
 	credentialIPCRequireError(t, noCap.Call(noCapCtx, hostipc.MethodRuntimeCommand, runtimeCommandInput{Command: "status"}, &out), hostipc.CodeRoleForbidden, "runtime_command_app_only")
 }
+
+func TestRuntimeCommandArchiveMapsActiveWorkAndClosesSuspendedComputerSessions(t *testing.T) {
+	d := credentialIPCTestDaemon(t, func(int) error { return nil })
+	d.cfg.Tunnel.ControlPlaneTunnelID = "runtime-archive-owner"
+	app, ctx := credentialIPCTestDial(t, d, hostipc.RoleApp, hostipc.CapRuntime)
+	store := d.cfg.Store.(*runtimeStoreAdapter).store
+	root := t.TempDir()
+
+	if err := store.Update(func(tx *runtime.Tx) error {
+		if err := tx.PutProject(runtime.Project{ID: "prj_busy_rpc", Name: "Busy RPC", Status: runtime.ProjectActive, Roots: []runtime.ProjectRoot{{Path: root, Writable: true}}}); err != nil {
+			return err
+		}
+		if err := tx.PutSession(runtime.Session{ID: "ses_busy_rpc", ProjectID: "prj_busy_rpc", CallerClass: runtime.CallerRemoteAI, Status: runtime.SessionOpen}); err != nil {
+			return err
+		}
+		if err := tx.PutRun(runtime.Run{ID: "run_busy_rpc", SessionID: "ses_busy_rpc", ProjectID: "prj_busy_rpc", Kind: runtime.RunAgent, Status: runtime.RunRunning}); err != nil {
+			return err
+		}
+		if err := tx.PutProject(runtime.Project{ID: "prj_susp_rpc", Name: "Suspended RPC", Status: runtime.ProjectActive, Roots: []runtime.ProjectRoot{{Path: root, Writable: true}}}); err != nil {
+			return err
+		}
+		if err := tx.PutSession(runtime.Session{ID: "ses_susp_rpc", ProjectID: "prj_susp_rpc", CallerClass: runtime.CallerRemoteAI, Status: runtime.SessionOpen}); err != nil {
+			return err
+		}
+		return tx.PutComputerSession(runtime.ComputerSession{ID: "cmp_susp_rpc", SessionID: "ses_susp_rpc", Target: "display:1", State: runtime.ComputerSuspended, Controller: runtime.Controller{Kind: runtime.ControllerNone}, ControllerEpoch: 1, ArbiterInstance: "arb_dead", HumanHold: true})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var out runtimeCommandOutput
+	busyProjArgs, _ := json.Marshal(projectManageInput{ProjectID: "prj_busy_rpc"})
+	credentialIPCRequireError(t, app.Call(ctx, hostipc.MethodRuntimeCommand, runtimeCommandInput{Command: "project_archive", Args: busyProjArgs}, &out), hostipc.CodeInvalidParams, "project_has_active_work")
+
+	busySesArgs, _ := json.Marshal(sessionManageInput{SessionID: "ses_busy_rpc"})
+	credentialIPCRequireError(t, app.Call(ctx, hostipc.MethodRuntimeCommand, runtimeCommandInput{Command: "session_archive", Args: busySesArgs}, &out), hostipc.CodeInvalidParams, "session_has_active_work")
+
+	suspProjArgs, _ := json.Marshal(projectManageInput{ProjectID: "prj_susp_rpc"})
+	if err := app.Call(ctx, hostipc.MethodRuntimeCommand, runtimeCommandInput{Command: "project_archive", Args: suspProjArgs}, &out); err != nil {
+		t.Fatalf("archive project with suspended computer session: %v", err)
+	}
+	proj, err := store.GetProject("prj_susp_rpc")
+	if err != nil || proj.Status != runtime.ProjectArchived {
+		t.Fatalf("project status after archive: %+v %v", proj, err)
+	}
+	ses, err := store.GetSession("ses_susp_rpc")
+	if err != nil || ses.Status != runtime.SessionArchived {
+		t.Fatalf("session status after archive: %+v %v", ses, err)
+	}
+	comp, err := store.GetComputerSession("cmp_susp_rpc")
+	if err != nil || comp.State != runtime.ComputerClosed {
+		t.Fatalf("computer session after archive: %+v %v", comp, err)
+	}
+}

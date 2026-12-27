@@ -176,10 +176,47 @@ func (d *Daemon) revokeNativeComputerTrust(ctx context.Context, id string) (Nati
 	if listErr != nil {
 		return grant, listErr
 	}
-	for _, sessionID := range ids {
-		_, _ = d.stopComputer(ctx, grant.CallerClass, sessionID)
+	broker := computerBrokerStore(d.cfg.Store)
+	psStore, _ := d.cfg.Store.(principalSessionStore)
+	for _, computerSessionID := range ids {
+		if broker != nil && psStore != nil {
+			if rec, err := broker.GetComputerSession(computerSessionID); err == nil {
+				if parent, err := psStore.RuntimeSession(rec.SessionID); err == nil && parent != nil && parent.PrincipalID != "" {
+					if d.hasLiveNativeComputerGrantForPrincipal(grant.CallerClass, parent.PrincipalID) {
+						continue
+					}
+					_, _ = d.stopComputer(withCallerPrincipal(ctx, CallerPrincipal{ID: parent.PrincipalID}), grant.CallerClass, computerSessionID)
+					continue
+				}
+			}
+		}
+		_, _ = d.stopComputer(ctx, grant.CallerClass, computerSessionID)
 	}
 	return grant, nil
+}
+
+func (d *Daemon) hasLiveNativeComputerGrantCtx(ctx context.Context, class CallerClass) bool {
+	if d.nativeComputer == nil || d.nativeComputer.trust == nil {
+		return false
+	}
+	d.nativeComputer.mu.Lock()
+	defer d.nativeComputer.mu.Unlock()
+	principalID, _, err := d.resolvePrincipal(ctx, class)
+	if err != nil {
+		return false
+	}
+	grant, err := d.nativeComputer.effectiveLiveGrant(class, principalID)
+	return err == nil && grant != nil
+}
+
+func (d *Daemon) hasLiveNativeComputerGrantForPrincipal(class CallerClass, principalID string) bool {
+	if d.nativeComputer == nil || d.nativeComputer.trust == nil || strings.TrimSpace(principalID) == "" {
+		return false
+	}
+	d.nativeComputer.mu.Lock()
+	defer d.nativeComputer.mu.Unlock()
+	grant, err := d.nativeComputer.effectiveLiveGrant(class, principalID)
+	return err == nil && grant != nil
 }
 
 func nativeComputerTrustHostError(err error) *hostipc.Error {

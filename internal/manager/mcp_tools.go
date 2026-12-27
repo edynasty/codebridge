@@ -28,7 +28,7 @@ func (t *ToolService) readOnlyTool(name, description string) *mcp.Tool {
 // writeTool declares a mutating tool. Write tools are only routed to
 // workspaces the local client explicitly advertised as writable.
 func (t *ToolService) writeTool(name, description string) *mcp.Tool {
-	return t.annotatedTool(name, description, false, true, name)
+	return t.annotatedTool(name, description, false, false, name)
 }
 
 // annotatedTool builds a tool descriptor. outputSource names the built-in tool

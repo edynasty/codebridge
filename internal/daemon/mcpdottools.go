@@ -136,7 +136,7 @@ func (d *Daemon) registerDotTools(s *mcp.Server, class CallerClass) {
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    false,
 			DestructiveHint: new(false),
-			OpenWorldHint:   new(true),
+			OpenWorldHint:   new(false),
 		},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in dotSendInput) (*mcp.CallToolResult, any, error) {
 		out, err := d.mcpEvents.dispatchDotMessage(ctx, in, "local_mcp")

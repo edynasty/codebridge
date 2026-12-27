@@ -1,14 +1,15 @@
 # CodeBridge
 
-**CodeBridge V2** connects universal AI clients (**Muse, Gemini, Claude Desktop, ChatGPT, Cursor, Codex, Antigravity**, and any standard MCP client) to one or many real **macOS and Windows** machines — with explicit per-endpoint local authorization, batched low-latency code tools, async shell execution, bidirectional MCP messaging, desktop observation/control (macOS), and live session telemetry.
+**CodeBridge V2** connects universal AI clients (**Muse, Gemini, Claude Desktop, ChatGPT, Cursor, Codex, Antigravity**, and any standard MCP client) to one or many real **macOS, Linux, and Windows** machines — with explicit per-endpoint local authorization, batched low-latency code tools, async shell execution, bidirectional MCP messaging, desktop observation/control (macOS), and live session telemetry.
 
 > **V2 Native-Host + Universal MCP Architecture (Primary):**
 > - **macOS:** Per-user LaunchAgent (`codebridged`, Go) + native SwiftUI/AppKit desktop app & menu-bar host adapter (`CodeBridge.app`), distributed as a `.dmg` installer.
+> - **Linux (x86_64 & ARM64):** Static headless daemon (`codebridged`, pure Go `CGO_ENABLED=0`) + built-in password-protected **Web Management Console** (`-web-addr` / `CODEBRIDGE_WEB_ADDR`), one-click `systemd` installer ([deploy/install-linux-node.sh](deploy/install-linux-node.sh)), and optional standalone Multi-PC Hub (`codebridge-hub`).
 > - **Windows 10/11 (x64):** Local Windows daemon (`codebridged.exe`, pure Go) + native WebView2 desktop control center (`CodeBridge.exe`), distributed as a standard Windows `.exe` Setup Wizard (Inno Setup) and portable `.zip`.
 > - **Both Local & Remote MCP Channels Upgraded:** Zero-port `mcp-stdio` + optional **Embedded HTTP MCP** (`/mcp` Streamable HTTP & `/sse` Legacy SSE) inside `codebridged`, plus **Split Multi-PC Hub** (`codebridge-hub`, pure Go `CGO_ENABLED=0`) alongside full backward compatibility for OpenAI Secure MCP Tunnel.
 > - No public TCP listener by default; every HTTP endpoint is authenticated and opt-in.
 >
-> See **[Universal MCP & Multi-PC Hub Guide](docs/universal-mcp.md)** for Muse / Gemini / Claude / Cursor / Codex / Antigravity setup, or [Legacy V1 (Self-Hosted Manager + Client)](#legacy-v1-self-hosted-manager--client) and [docs/v2/README.md](docs/v2/README.md) ([中文设计索引](docs/v2/README.zh-CN.md)).
+> See **[Linux Installation & Setup](#linux-installation--setup-headless-node--web-console)** for servers & ARM boards, **[Universal MCP & Multi-PC Hub Guide](docs/universal-mcp.md)** for Muse / Gemini / Claude / Cursor / Codex / Antigravity setup, or [Legacy V1 (Self-Hosted Manager + Client)](#legacy-v1-self-hosted-manager--client) and [docs/v2/README.md](docs/v2/README.md) ([中文设计索引](docs/v2/README.zh-CN.md)).
 
 <p align="center">
   <img src="docs/images/desktop-overview.png" alt="CodeBridge macOS Desktop App — Overview and Live MCP Telemetry" width="960" />
@@ -16,12 +17,14 @@
 
 ---
 
-## Desktop Installers (macOS `.dmg` & Windows `.exe`)
+## Installers & Binaries (macOS, Windows & Linux)
 
-Download the latest installers from [GitHub Releases](https://github.com/edynasty/codebridge/releases) (see [docs/releases.md](docs/releases.md) for full asset inventory and SHA-256 verification):
+Download the latest installers and binaries from [GitHub Releases](https://github.com/edynasty/codebridge/releases) (see [docs/releases.md](docs/releases.md) for full asset inventory and SHA-256 verification):
 
-- **macOS (Apple Silicon):** `CodeBridge_vX.Y.Z_darwin_arm64.dmg` (or `_unsigned-dev.dmg` when published without a Developer ID secret — run `xattr -dr com.apple.quarantine /Applications/CodeBridge.app` after dragging to `/Applications`, or build & sign locally with a free Apple Development certificate below for full macOS TCC & LaunchAgent support).
+- **macOS (Apple Silicon):** `CodeBridge_vX.Y.Z_darwin_arm64.dmg` (note: `_unsigned-dev.dmg` published without a Developer ID secret cannot satisfy macOS signed Host IPC — build & sign locally with a free Apple Development certificate via `make deploy-macos`, or run standalone `codebridged run -disable-tunnel -web-addr 127.0.0.1:8091` with the Web Console).
+- **Linux (x86_64 & ARM64):** `codebridged_vX.Y.Z_linux_amd64.tar.gz` / `codebridged_vX.Y.Z_linux_arm64.tar.gz` — static pure-Go `codebridged` binary with built-in Web Management Console + `install-linux-node.sh` systemd installer. See [Linux Installation & Setup](#linux-installation--setup-headless-node--web-console).
 - **Windows 10/11 (x64):** `CodeBridge_vX.Y.Z_windows_amd64_setup.exe` — standard Windows Setup Wizard installing `CodeBridge.exe` (native WebView2 workspace UI), `codebridged.exe`, and CLI tools with Start Menu / Desktop shortcuts, optional autostart, optional user `PATH` registration, and Add/Remove Programs uninstaller. A portable `codebridged_vX.Y.Z_windows_amd64.zip` is also published.
+- **Standalone Multi-PC Hub (`codebridge-hub`):** Included inside the cross-platform `codebridge_vX.Y.Z_<os>_<arch>` archives for Linux, macOS, and Windows (or deploy via Docker/systemd in [deploy/hub/README.md](deploy/hub/README.md)).
 
 ### Native Desktop App
 
@@ -151,7 +154,7 @@ Guide me to grant only the capabilities I want in `CodeBridge.app`:
 | **Projects & Sessions** | `project_list`, `project_get`, `project_add`, `project_rename`, `project_remove`, `session_list`, `session_open`, `session_archive` | Scoped to authenticated principal's Native Files authorization |
 | **Desktop / Computer Use** | `computer_displays`, `computer_start`, `computer_observe`, `computer_action`, `computer_status`, `computer_stop`, `preview_view` | Persistent owner-granted Desktop Access, frame-bound actions, physical human-input preemption, emergency stop, optional WebRTC live preview |
 | **Background Browser** | `browser_start`, `browser_navigate`, `browser_observe`, `browser_act`, `browser_credentials`, `browser_auth_required`, `browser_status`, `browser_stop` | Policy-gated dedicated qualified Chromium bundle (never touches your daily Chrome profile) |
-| **Multi-PC Hub Routing** | `host_list`, optional `host` argument on routed tools, `/hosts/{host_id}/mcp` & `/hosts/{host_id}/sse` | Manage multiple macOS & Windows PCs from one AI client via Split `codebridge-hub` or Embedded Hub (`accept_peers`) |
+| **Multi-PC Hub Routing** | `host_list`, optional `host` argument on routed tools, `/hosts/{host_id}/mcp` & `/hosts/{host_id}/sse` | Manage multiple macOS, Linux & Windows machines from one AI client via Split `codebridge-hub` or Embedded Hub (`accept_peers`) |
 | **Health & Diagnostics** | `health`, `ping` | Reports daemon status, protocol version, store/tunnel health, and `computer_tcc.safe` |
 | **Local Coding Agents (Opt-in)** | `agent_start`, `agent_status`, `agent_result`, `agent_cancel`, `runs_list`, `events_wait` | **Disabled by default** for long-connection stability; opt-in via `-enable-agent-tools` or `CODEBRIDGE_ENABLE_AGENT_TOOLS=1` |
 
@@ -163,8 +166,8 @@ CodeBridge V2 supports **both Embedded ("自带") and Split ("拆分") Universal
 
 - **Local Stdio (Zero Ports):** `codebridged mcp-stdio` — ready-to-paste JSON in macOS/Windows Desktop Apps.
 - **Embedded HTTP MCP (Built into `codebridged`):** Enable in **Connections & Tunnel → Embedded HTTP MCP Server** (disabled by default) to expose an authenticated local `/mcp` + `/sse` endpoint, or enable **Accept Peer PCs** to manage additional PCs from one machine.
-- **Split Multi-PC Hub (`codebridge-hub` / `codebridged hub`):** Run `make build-hub` (or Docker [deploy/Dockerfile.hub](deploy/Dockerfile.hub) + Caddy [deploy/Caddyfile.hub](deploy/Caddyfile.hub)), enroll macOS and Windows PCs with one-time codes (`codebridge-hub enroll create`), and control them from any MCP client via `host_list` + `host` routing or `/hosts/{host_id}/mcp`.
-- **Per-Principal Authorization & Audit:** Files, Shell, and Desktop grants are isolated per endpoint (`tunnel:*`, `hub:*`, `hub:embedded:*`, `local_mcp`) in both macOS and Windows desktop UIs, with per-endpoint Activity filtering.
+- **Split Multi-PC Hub (`codebridge-hub` / `codebridged hub`):** Run `make build-hub` (or Docker [deploy/Dockerfile.hub](deploy/Dockerfile.hub) + Caddy [deploy/Caddyfile.hub](deploy/Caddyfile.hub)), enroll macOS, Linux, and Windows machines with one-time codes (`codebridge-hub enroll create`), and control them from any MCP client via `host_list` + `host` routing or `/hosts/{host_id}/mcp`.
+- **Per-Principal Authorization & Audit:** Files, Shell, and Desktop grants are isolated per endpoint (`tunnel:*`, `hub:*`, `hub:embedded:*`, `local_mcp`) in macOS, Windows, and Linux Web Console UIs, with per-endpoint and per-host Activity filtering.
 
 Full setup instructions and client JSON examples: **[docs/universal-mcp.md](docs/universal-mcp.md)**.
 
@@ -275,7 +278,8 @@ No public server or tunnel is required for local clients (Claude Desktop, Cursor
 ### 6. Grant Local Capabilities & macOS Permissions
 
 All capabilities fail closed until you explicitly grant them on your Mac:
-- **Files Access** (`Settings & Diagnostics → Advanced Permissions → Files Access…` / `设置与诊断 → 高级权限设置 → 文件权限…`, or CLI `codebridged files status|grant|revoke`)
+- **Files Access** (`Settings & Diagnostics → Advanced Permissions → Files Access…` / `设置与诊断 → 高级权限设置 → 文件权限…`; inspect/revoke via `codebridged files status|revoke`)
+- **Zero-Signing Fallback (macOS without Apple Development cert)**: run `codebridged run -disable-tunnel -web-addr 127.0.0.1:8091` and manage grants, projects, and Hub settings from the built-in Web Console (no desktop TCC tools).
 - **Shell Access** (`Shell Access…` / `Shell 权限…`)
 - **Projects** (`My Projects…` / `我的项目…`)
 - **Desktop Access** (`Desktop Access…` / `桌面访问…`) + macOS **System Settings → Privacy & Security**:
@@ -294,6 +298,149 @@ CB="$HOME/Library/Application Support/CodeBridge/bin/codebridged"
 "$CB" files status                    # inspect native file grants
 "$CB" msg list                        # list bidirectional messages (host.message)
 "$CB" msg subs                        # inspect active MCP Event webhook subscriptions
+```
+
+---
+
+## Linux Installation & Setup (Headless Node + Web Console)
+
+Linux servers, cloud VMs, home mini-PCs, and ARM boards (`x86_64` / `arm64`) run `codebridged` as a single static pure-Go binary (`CGO_ENABLED=0`) with a built-in, password-protected **Web Management Console** (`Overview`, `Activity`, `Messages`, `Projects`, `Hub Management`, `Permissions & Security`, and `Connections & Tunnel`).
+
+> **Works on a completely bare Linux machine:** No Go, Docker, Tailscale, domain, Cloudflare account, `cloudflared`, or `ripgrep` is required to install and run CodeBridge. Everything below starts with zero extra software and notes optional add-ons clearly.
+>
+> **Platform scope on Linux:** Native Files, fast batched code tools (`batch_search`, `quick_outline`, `read_batch`, `apply_edits`, `run_checks`), async Shell Execution (`bash` / `shell_wait`), Projects/Sessions, Messages, Embedded HTTP MCP, Cloudflare Tunnel, and Multi-PC Hub hosting/pairing all run natively. macOS-specific Desktop TCC (`computer_*`) and Keychain Browser Delegation remain fail-closed.
+
+### Prerequisites
+- Linux `x86_64` (`amd64`) or `ARM64` (`arm64`)
+- Standard `systemd` for background service install (or run directly in the foreground without `systemd` on WSL/Docker/minimal containers)
+- **Optional add-ons (not required to install):**
+  - `ripgrep` (`rg`) — optional; `batch_search` works without it via pure-Go fallback and automatically speeds up if `rg` is installed
+  - `cloudflared` — only needed if you want to expose MCP over Cloudflare Tunnel without a public IP / reverse proxy (can be installed automatically with `--install-cloudflared`)
+  - Tailscale — completely optional; only relevant if you already use Tailscale and prefer binding the Web Console to a Tailscale IP
+
+### 1. Install `codebridged`
+
+#### Option A — Prebuilt Release Archive (Recommended for Bare Machines, No Go Needed)
+
+Download `codebridged_vX.Y.Z_linux_amd64.tar.gz` (x86_64) or `codebridged_vX.Y.Z_linux_arm64.tar.gz` (ARM64) from [GitHub Releases](https://github.com/edynasty/codebridge/releases):
+
+```bash
+tar -xzf codebridged_vX.Y.Z_linux_amd64.tar.gz   # or linux_arm64.tar.gz
+cd codebridged_vX.Y.Z_linux_amd64
+
+# 1) Default (safest, works on every VPS with zero extra software — access via SSH tunnel):
+sudo ./install-linux-node.sh
+
+# 2) Home / office LAN direct browser access (no SSH tunnel, no Tailscale needed):
+sudo ./install-linux-node.sh --web-addr 0.0.0.0:8091 --web-allow-remote
+
+# Optional: add --install-cloudflared if you also want one-click Cloudflare Quick/Named Tunnel
+# Optional: if logged in directly as root on a fresh VPS, the script automatically creates
+#           a non-root 'codebridge' user (or pass --user <your-user> to use an existing user)
+```
+
+> `install-linux-node.sh` automatically detects `./codebridged` in the extracted directory (or pass `--binary /path/to/codebridged`).
+
+#### Option B — No `systemd` / Zero-Install Foreground Run (Containers, WSL, Quick Test)
+
+If your Linux environment has no `systemd`, run the binary directly with zero installation:
+
+```bash
+CODEBRIDGE_DISABLE_TUNNEL=1 CODEBRIDGE_WEB_ADDR=127.0.0.1:8091 ./codebridged run
+```
+
+#### Option C — Build from Source or Cross-Compile
+
+```bash
+# Build directly on Linux (requires Go 1.26.9+)
+git clone https://github.com/edynasty/codebridge.git
+cd codebridge
+sudo ./deploy/install-linux-node.sh
+```
+
+To build for a low-memory VPS or ARM board from your macOS/Linux workstation without installing Go on the target server:
+
+```bash
+make build-daemon-linux-amd64   # dist/codebridged-linux-amd64
+make build-daemon-linux-arm64   # dist/codebridged-linux-arm64
+# Copy the binary + deploy/install-linux-node.sh to the server, then run:
+sudo ./install-linux-node.sh --binary ./codebridged-linux-arm64
+```
+
+### 2. Open the Web Management Console & Sign In
+
+Pick the access method that matches your network — **no Tailscale or VPN is required**:
+
+1. **SSH Port Forwarding (Default `127.0.0.1:8091` — works on any VPS/server with zero extra software):**
+   Run from your laptop/desktop, then open `http://127.0.0.1:8091` in your browser:
+   ```bash
+   ssh -L 8091:127.0.0.1:8091 <ssh-user>@<linux-server>
+   ```
+2. **Direct Home / Office LAN Access (zero extra software, no SSH needed):**
+   If you installed with `--web-addr 0.0.0.0:8091 --web-allow-remote` (or `--web-addr <LAN_IP>:8091 --web-allow-remote`), open `http://<server-lan-ip>:8091` directly from any browser on the same LAN.
+   > Keep port `8091` firewalled to your local network; never expose plain HTTP `8091` directly to the public internet (put an HTTPS reverse proxy such as Caddy/Nginx in front if you want public web access).
+3. **Optional — Tailscale (only if you already have Tailscale installed):**
+   Install with `--web-addr tailscale:8091` and open `http://<tailscale-ip-or-magicdns>:8091`.
+
+**First-time admin password:** On first startup, `codebridged` generates a random password and writes it once to `<user-home>/.config/CodeBridge/web-admin-initial.txt` (`chmod 0600`):
+
+```bash
+cat ~/.config/CodeBridge/web-admin-initial.txt
+# (If the installer auto-created the 'codebridge' user on a root-only VPS:)
+sudo cat /var/lib/codebridge/.config/CodeBridge/web-admin-initial.txt
+```
+
+Change the password inside Web Console **Settings** or via CLI (which deletes `web-admin-initial.txt`):
+
+```bash
+codebridged web set-password
+```
+
+### 3. Grant Local Files & Shell Permissions
+
+All file and shell tools fail closed until you explicitly grant access on the Linux node:
+
+- **In the Web Console:** Open **Permissions & Security**, select **All Remote Channels (`remote:all`)** (or a specific Hub endpoint), click **Browse…** to pick allowed folders, and click **Grant Native Files** / **Grant Shell Access**.
+- **Or via CLI (`codebridged trust`):**
+  ```bash
+  codebridged trust grant-files -roots /srv/projects,/home/<user>/work
+  codebridged trust grant-shell -confirm-full-user-shell
+  codebridged trust status
+  ```
+
+### 4. Connect AI Clients & Multi-PC Pairing
+
+Choose whichever option fits your environment (from zero external services to full public HTTPS):
+
+1. **Local AI CLI on the Same Linux Machine (zero network, zero extra software):**
+   Point your MCP stdio client to `/usr/local/bin/codebridged` with `args: ["mcp-stdio"]`.
+2. **Cloud AI Clients (Gemini / Muse / Claude / Cursor) with ZERO Domain & ZERO Cloudflare Account:**
+   - Ensure `cloudflared` is installed (re-run installer with `--install-cloudflared`, or download the single binary from [Cloudflare Downloads](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/)).
+   - In Web Console → **Connections & Tunnel → Embedded HTTP**, enable **Embedded HTTP MCP Server** (turn on **Accept Peer PCs** if you also want to pair Mac/Windows/other Linux machines).
+   - In the **Cloudflare** tab, choose **Quick Tunnel** and enable it → instantly gets a free temporary `https://*.trycloudflare.com/mcp` URL (or choose **Named Tunnel** if you have your own domain on Cloudflare).
+   - Generate a **`remote_ai` Bearer Token** (or configure **OAuth 2.1**) and paste the JSON into your AI client.
+3. **Your Own VPS / Domain with Nginx or Caddy (NO Cloudflare needed):**
+   - Enable **Embedded HTTP MCP Server** on `127.0.0.1:8090`, set **Public HTTPS URL** to `https://mcp.yourdomain.com`, proxy HTTPS traffic from Nginx/Caddy to `http://127.0.0.1:8090`, and generate a `remote_ai` Bearer token or OAuth 2.1 client.
+4. **Pair This Linux Node Outbound to an Existing Hub (e.g. your Mac or another Hub server):**
+   ```bash
+   codebridged hub-link enroll -hub-url https://mcp.example.com -code enr_...
+   sudo systemctl restart codebridged.service
+   ```
+5. **Relay-Only Standalone Hub (No Local File/Shell Tools on the Server):**
+   If you only want a pure Multi-PC relay without local host tools, deploy standalone `codebridge-hub` via Docker or systemd — see [deploy/hub/README.md](deploy/hub/README.md).
+
+### 5. Logs, Atomic Upgrade & Uninstall (Linux)
+
+```bash
+# Check service status and live logs
+sudo systemctl status codebridged.service
+journalctl -u codebridged.service -f
+
+# Atomic binary upgrade (preserves ~/.config/CodeBridge, grants, tokens & systemd unit)
+sudo ./install-linux-node.sh --binary ./codebridged --upgrade-only
+
+# Uninstall service and binary (preserves user data directory)
+sudo ./install-linux-node.sh --uninstall
 ```
 
 ---
@@ -333,7 +480,7 @@ make apps-status
 
 ## Legacy V1 (Self-Hosted Manager + Client)
 
-If you need to bridge non-macOS hosts (Linux / Windows / remote servers) through your own public HTTPS endpoint with OAuth2/PKCE and gRPC:
+CodeBridge V2 now natively supports macOS, Linux, and Windows (including Universal MCP and Multi-PC Hub). Legacy V1 is kept only for older self-hosted gRPC Manager + Client deployments:
 
 - Build binaries: `make build` (`bin/codebridge-manager`, `bin/codebridge-client`, `bin/codebridge-doctor`)
 - Deployment & TLS guide: [docs/deployment.md](docs/deployment.md)

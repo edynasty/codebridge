@@ -111,7 +111,7 @@ func (d *Daemon) registerAgentTools(s *mcp.Server, class CallerClass) {
 	if d.cfg.Agents == nil || d.agentPolicyStore() == nil {
 		return
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "agent_start", Meta: d.approvalEntryMeta(class), Description: "Start durable agent work on a registered Project and owned Session. Requires exact provider/autonomy Policy approval, or an active Trusted Unattended policy whose Project, provider, model, autonomy, timeout and concurrency ceilings admit the request. A continuation creates a NEW Run on the prior ProviderSession. Request disconnects do not cancel work.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), OpenWorldHint: new(true)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in AgentStartSpec) (*mcp.CallToolResult, agentOutput, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "agent_start", Meta: d.approvalEntryMeta(class), Description: "Start durable agent work on a registered Project and owned Session. Requires exact provider/autonomy Policy approval, or an active Trusted Unattended policy whose Project, provider, model, autonomy, timeout and concurrency ceilings admit the request. A continuation creates a NEW Run on the prior ProviderSession. Request disconnects do not cancel work.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(false)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in AgentStartSpec) (*mcp.CallToolResult, agentOutput, error) {
 		admit := func(requestMissing bool) (*AgentRunRecord, *ApprovalRequest, error) {
 			if err := d.prepareAgentStartCtx(ctx, class, &in); err != nil {
 				return nil, nil, err
@@ -185,7 +185,7 @@ func (d *Daemon) registerAgentTools(s *mcp.Server, class CallerClass) {
 		output := boundApprovalText(d.redactor.redact(run.Output), 256*1024)
 		return nil, agentOutput{Run: &run, Output: output}, nil
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "agent_cancel", Description: "Cancel an owned Run without a new approval, including after trust revocation. Idempotent; returns only after the process is stopped and terminal state is durable.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, IdempotentHint: true, DestructiveHint: new(true), OpenWorldHint: new(false)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in agentIDInput) (*mcp.CallToolResult, agentOutput, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "agent_cancel", Description: "Cancel an owned Run without a new approval, including after trust revocation. Idempotent; returns only after the process is stopped and terminal state is durable.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in agentIDInput) (*mcp.CallToolResult, agentOutput, error) {
 		run, err := d.agentReadCtx(ctx, class, in.RunID)
 		if err != nil {
 			return agentRefusal(err)

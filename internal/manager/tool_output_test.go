@@ -153,8 +153,8 @@ func TestToolOutputsConformToDeclaredSchemas(t *testing.T) {
 			t.Fatalf("%s annotations = %#v, want readOnlyHint=%v", tc.name, tool.Annotations, tc.readOnly)
 		}
 	}
-	if ann := advertised["agent_start"].Annotations; ann.DestructiveHint == nil || !*ann.DestructiveHint {
-		t.Fatalf("agent_start is not advertised destructive: %#v", ann)
+	if ann := advertised["agent_start"].Annotations; ann.DestructiveHint == nil || *ann.DestructiveHint {
+		t.Fatalf("agent_start should default destructiveHint=false: %#v", ann)
 	}
 
 	// Args that satisfy each tool's input schema; forwarded tools reuse the

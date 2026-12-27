@@ -558,6 +558,7 @@ struct RecordsTelemetryDrawerView: View {
     let stats: RuntimeToolCallStats
     let selectedToolFilter: String
     let onSelectTool: (String) -> Void
+    var onClose: (() -> Void)? = nil
 
     private static let resultBarColor = CBColor.info
     private static let argsBarColor = CBColor.purple
@@ -565,39 +566,55 @@ struct RecordsTelemetryDrawerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             // Header disclaimer line
-            CBWrapLayout(spacing: CBSpacing.md, lineSpacing: CBSpacing.xs) {
-                HStack(spacing: 5) {
-                    Image(systemName: "chart.xyaxis.line")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundColor(.accentColor)
-                    Text(L10n.text("telemetry.panel.title", fallback: "MCP Payload Token Telemetry"))
-                        .font(.system(size: 12, weight: .semibold))
+            HStack(alignment: .top, spacing: CBSpacing.sm) {
+                CBWrapLayout(spacing: CBSpacing.md, lineSpacing: CBSpacing.xs) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "chart.xyaxis.line")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(.accentColor)
+                        Text(L10n.text("telemetry.panel.title", fallback: "MCP Payload Token Telemetry"))
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                    }
+
+                    Text(L10n.text("telemetry.panel.disclaimer", fallback: "Estimated from untruncated MCP payloads (not OpenAI cloud billing)"))
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
                         .lineLimit(1)
-                }
+                        .truncationMode(.tail)
 
-                Text(L10n.text("telemetry.panel.disclaimer", fallback: "Estimated from untruncated MCP payloads (not OpenAI cloud billing)"))
-                    .font(.system(size: 11))
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                if stats.truncated_result_count > 0 {
-                    Text(
-                        L10n.format(
-                            "telemetry.panel.truncated_note",
-                            fallback: "%d large outputs measured before audit truncation",
-                            stats.truncated_result_count
+                    if stats.truncated_result_count > 0 {
+                        Text(
+                            L10n.format(
+                                "telemetry.panel.truncated_note",
+                                fallback: "%d large outputs measured before audit truncation",
+                                stats.truncated_result_count
+                            )
                         )
-                    )
-                    .font(.system(size: 10.5))
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(
-                        RoundedRectangle(cornerRadius: CBRadius.xs, style: .continuous)
-                            .fill(Color.secondary.opacity(0.10))
-                    )
+                        .font(.system(size: 10.5))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            RoundedRectangle(cornerRadius: CBRadius.xs, style: .continuous)
+                                .fill(Color.secondary.opacity(0.10))
+                        )
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if let onClose {
+                    Button(action: onClose) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(.secondary)
+                            .frame(width: 22, height: 22)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.text("common.close", fallback: "Close"))
+                    .accessibilityLabel(L10n.text("common.close", fallback: "Close"))
                 }
             }
 
@@ -648,24 +665,24 @@ struct RecordsTelemetryDrawerView: View {
             }
 
             ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: CBSpacing.lg + 2) {
+                HStack(alignment: .top, spacing: CBSpacing.lg) {
                     TelemetryTrendChartView(
                         series: stats.recent_series,
-                        chartHeight: 98,
+                        chartHeight: 84,
                         showHeader: true,
                         showLatestFooter: true,
                         embedded: true
                     )
-                    .frame(minWidth: 340, maxWidth: .infinity)
+                    .frame(minWidth: 260, maxWidth: .infinity)
 
                     topToolsBreakdownBox
-                        .frame(width: 288, alignment: .topLeading)
+                        .frame(width: 248, alignment: .topLeading)
                 }
 
-                VStack(alignment: .leading, spacing: CBSpacing.lg) {
+                VStack(alignment: .leading, spacing: CBSpacing.md) {
                     TelemetryTrendChartView(
                         series: stats.recent_series,
-                        chartHeight: 92,
+                        chartHeight: 80,
                         showHeader: true,
                         showLatestFooter: true,
                         embedded: true
@@ -674,8 +691,8 @@ struct RecordsTelemetryDrawerView: View {
                 }
             }
         }
-        .padding(.horizontal, CBSpacing.xxl)
-        .padding(.vertical, CBSpacing.lg)
+        .padding(.horizontal, CBSpacing.xl)
+        .padding(.vertical, CBSpacing.md)
         .background(CBColor.surface.opacity(0.65))
     }
 

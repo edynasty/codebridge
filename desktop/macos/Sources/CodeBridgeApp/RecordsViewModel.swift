@@ -73,12 +73,59 @@ struct AppFilterOption: Identifiable, Equatable {
     }
 }
 
+struct HostFilterSeed: Equatable, Sendable {
+    let hostID: String
+    let displayName: String
+    let note: String?
+    let isLocal: Bool
+    let online: Bool
+    let os: String?
+    let arch: String?
+
+    init(
+        hostID: String,
+        displayName: String,
+        note: String? = nil,
+        isLocal: Bool = false,
+        online: Bool = true,
+        os: String? = nil,
+        arch: String? = nil
+    ) {
+        self.hostID = hostID
+        self.displayName = displayName
+        let trimmed = note?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.note = (trimmed?.isEmpty == false) ? trimmed : nil
+        self.isLocal = isLocal
+        self.online = online
+        self.os = os
+        self.arch = arch
+    }
+}
+
+struct HostFilterOption: Identifiable, Equatable, Sendable {
+    var id: String { hostID }
+    let hostID: String
+    let displayName: String
+    let note: String?
+    let isLocal: Bool
+    let online: Bool
+    let os: String?
+    let arch: String?
+    let count: Int
+
+    var displayTitleWithNote: String {
+        guard let note, !note.isEmpty else { return displayName }
+        return "\(displayName) · \(note)"
+    }
+}
+
 struct AgentSessionGroup: Identifiable, Equatable {
     let id: String
     let title: String
     let workspace: String?
     let callerClass: String
     let principalID: String?
+    let hostID: String?
     let clientName: String?
     let startedAt: String
     let endedAt: String
@@ -107,6 +154,7 @@ struct AgentTurnGroup: Identifiable, Equatable {
     let endedAt: String
     let callerClass: String
     let principalID: String?
+    let hostID: String?
     let clientName: String?
     let workspace: String?
     let calls: [RuntimeToolCallSummary]
@@ -284,10 +332,24 @@ final class RecordsViewModel: ObservableObject {
     @Published var selectedStatusFilter: String = ""
     @Published var selectedCallerFilter: String = ""
     @Published var selectedPrincipalFilter: String = ""
+    @Published var selectedHostFilter: String = "" {
+        didSet {
+            if oldValue != selectedHostFilter {
+                recomputeVisibleTranscript()
+            }
+        }
+    }
     @Published var selectedClientFilter: String = ""
     @Published var selectedAppFilterKey: String = "" {
         didSet {
             if oldValue != selectedAppFilterKey {
+                recomputeVisibleTranscript()
+            }
+        }
+    }
+    @Published var hostSeeds: [HostFilterSeed] = [] {
+        didSet {
+            if oldValue != hostSeeds && !selectedHostFilter.isEmpty {
                 recomputeVisibleTranscript()
             }
         }
@@ -357,7 +419,7 @@ final class RecordsViewModel: ObservableObject {
     private var callDetailGeneration = UUID()
     private var runsGeneration = UUID()
     private var runDetailGeneration = UUID()
-    private var callsRefreshInFlight = false
+    private(set) var callsRefreshInFlight = false
     private var runsRefreshInFlight = false
     private var autoRefreshTimer: Timer?
     private var lastObservedLatestID: Int = 0
@@ -422,6 +484,7 @@ final class RecordsViewModel: ObservableObject {
             || !selectedStatusFilter.isEmpty
             || !selectedCallerFilter.isEmpty
             || !selectedPrincipalFilter.isEmpty
+            || !selectedHostFilter.isEmpty
             || !selectedClientFilter.isEmpty
             || !selectedAppFilterKey.isEmpty
     }
@@ -432,7 +495,129 @@ final class RecordsViewModel: ObservableObject {
             || !selectedStatusFilter.isEmpty
             || !selectedCallerFilter.isEmpty
             || !selectedPrincipalFilter.isEmpty
+            || !selectedHostFilter.isEmpty
             || (!selectedClientFilter.isEmpty && selectedClientFilter != appFilterBackedByClientFilter)
+    }
+
+    private var localHostSeedID: String? {
+        hostSeeds.first(where: \.isLocal)?.hostID
+    }
+
+    func normalizedHostID(_ raw: String?) -> String {
+        let trimmed = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return localHostSeedID ?? ""
+        }
+        return trimmed
+    }
+
+    func matchesActiveHostFilter(_ rawHostID: String?) -> Bool {
+        let target = selectedHostFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return true }
+        let trimmed = (rawHostID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.caseInsensitiveCompare(target) == .orderedSame {
+            return true
+        }
+        if trimmed.isEmpty, let localID = localHostSeedID, localID.caseInsensitiveCompare(target) == .orderedSame {
+            return true
+        }
+        return false
+    }
+
+    var availableHostFilters: [HostFilterOption] {
+        var byID: [String: HostFilterSeed] = [:]
+        var counts: [String: Int] = [:]
+
+        for seed in hostSeeds {
+            byID[seed.hostID.lowercased()] = seed
+        }
+        for hid in stats.distinct_hosts {
+            let trimmed = hid.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let key = trimmed.lowercased()
+            if byID[key] == nil {
+                byID[key] = HostFilterSeed(hostID: trimmed, displayName: trimmed, isLocal: false, online: false)
+            }
+        }
+        for call in calls {
+            let norm = normalizedHostID(call.host_id)
+            guard !norm.isEmpty else { continue }
+            let key = norm.lowercased()
+            if byID[key] == nil {
+                byID[key] = HostFilterSeed(hostID: norm, displayName: norm, isLocal: false, online: false)
+            }
+            counts[key, default: 0] += 1
+        }
+        if !selectedHostFilter.isEmpty {
+            let key = selectedHostFilter.lowercased()
+            if byID[key] == nil {
+                byID[key] = HostFilterSeed(hostID: selectedHostFilter, displayName: selectedHostFilter, isLocal: false, online: false)
+            }
+        }
+
+        return byID.values.map { seed in
+            HostFilterOption(
+                hostID: seed.hostID,
+                displayName: seed.displayName,
+                note: seed.note,
+                isLocal: seed.isLocal,
+                online: seed.online,
+                os: seed.os,
+                arch: seed.arch,
+                count: counts[seed.hostID.lowercased()] ?? 0
+            )
+        }.sorted { lhs, rhs in
+            if lhs.isLocal != rhs.isLocal { return lhs.isLocal && !rhs.isLocal }
+            if lhs.online != rhs.online { return lhs.online && !rhs.online }
+            if lhs.count != rhs.count { return lhs.count > rhs.count }
+            return lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName) == .orderedAscending
+        }
+    }
+
+    func hostDisplayLabel(for rawHostID: String?) -> String? {
+        let norm = normalizedHostID(rawHostID)
+        guard !norm.isEmpty else { return nil }
+        if let seed = hostSeeds.first(where: { $0.hostID.caseInsensitiveCompare(norm) == .orderedSame }) {
+            return seed.displayName
+        }
+        return norm
+    }
+
+    func hostDisplayTitleWithNote(for rawHostID: String?) -> String? {
+        let norm = normalizedHostID(rawHostID)
+        guard !norm.isEmpty else { return nil }
+        if let seed = hostSeeds.first(where: { $0.hostID.caseInsensitiveCompare(norm) == .orderedSame }) {
+            if let note = seed.note, !note.isEmpty {
+                return "\(seed.displayName) · \(note)"
+            }
+            return seed.displayName
+        }
+        return norm
+    }
+
+    func isLocalHost(_ rawHostID: String?) -> Bool {
+        let trimmed = (rawHostID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return true }
+        if let localID = localHostSeedID {
+            return trimmed.caseInsensitiveCompare(localID) == .orderedSame
+        }
+        return false
+    }
+
+    func applyHostFilter(_ hostID: String) {
+        let trimmed = hostID.trimmingCharacters(in: .whitespacesAndNewlines)
+        dotViewModel.setPaneVisible(false)
+        activeTab = .toolCalls
+        selectedHostFilter = trimmed
+        if !trimmed.isEmpty, case .session(let sid) = sidebarSelection {
+            if let current = sessions.first(where: { $0.id == sid }),
+               !matchesActiveHostFilter(current.hostID) {
+                sidebarSelection = .allCalls
+            }
+        } else {
+            sidebarSelection = .allCalls
+        }
+        refreshToolCalls(preserveSelection: false)
     }
 
     private static func isInternalProbeClientName(_ raw: String) -> Bool {
@@ -721,15 +906,20 @@ final class RecordsViewModel: ObservableObject {
         return key == selectedAppFilterKey
     }
 
-    /// Sessions matching the active app/account filter (or all sessions when unfiltered).
+    /// Sessions matching the active app/account and host filters (or all sessions when unfiltered).
     var filteredSessions: [AgentSessionGroup] {
-        guard !selectedAppFilterKey.isEmpty else { return sessions }
         return sessions.filter { session in
-            matchesActiveAppFilter(
+            if !selectedHostFilter.isEmpty && !matchesActiveHostFilter(session.hostID) {
+                return false
+            }
+            if !selectedAppFilterKey.isEmpty && !matchesActiveAppFilter(
                 callerClass: session.callerClass,
                 clientName: session.clientName,
                 principalID: session.principalID
-            )
+            ) {
+                return false
+            }
+            return true
         }
     }
 
@@ -822,6 +1012,7 @@ final class RecordsViewModel: ObservableObject {
             status: selectedStatusFilter.isEmpty ? nil : selectedStatusFilter,
             callerClass: selectedCallerFilter.isEmpty ? nil : selectedCallerFilter,
             principalID: selectedPrincipalFilter.isEmpty ? nil : selectedPrincipalFilter,
+            hostID: selectedHostFilter.isEmpty ? nil : selectedHostFilter,
             clientName: selectedClientFilter.isEmpty ? nil : selectedClientFilter,
             query: trimmed.isEmpty ? nil : trimmed
         )
@@ -845,23 +1036,28 @@ final class RecordsViewModel: ObservableObject {
     private func recomputeVisibleTranscript() {
         let base: [RuntimeToolCallSummary]
         if let session = activeSession,
-           selectedAppFilterKey.isEmpty
+           (selectedHostFilter.isEmpty || matchesActiveHostFilter(session.hostID)),
+           (selectedAppFilterKey.isEmpty
             || matchesActiveAppFilter(
                 callerClass: session.callerClass,
                 clientName: session.clientName,
                 principalID: session.principalID
-            ) {
+            )) {
             base = session.calls
         } else {
-            let matching = selectedAppFilterKey.isEmpty
-                ? calls
-                : calls.filter { call in
-                    matchesActiveAppFilter(
-                        callerClass: call.caller_class,
-                        clientName: call.client_name,
-                        principalID: call.principal_id
-                    )
+            let matching = calls.filter { call in
+                if !selectedHostFilter.isEmpty && !matchesActiveHostFilter(call.host_id) {
+                    return false
                 }
+                if !selectedAppFilterKey.isEmpty && !matchesActiveAppFilter(
+                    callerClass: call.caller_class,
+                    clientName: call.client_name,
+                    principalID: call.principal_id
+                ) {
+                    return false
+                }
+                return true
+            }
             base = matching.sorted { lhs, rhs in
                 if lhs.id != rhs.id { return lhs.id < rhs.id }
                 return lhs.at < rhs.at
@@ -976,6 +1172,7 @@ final class RecordsViewModel: ObservableObject {
         selectedStatusFilter = ""
         selectedCallerFilter = ""
         selectedPrincipalFilter = ""
+        selectedHostFilter = ""
         selectedClientFilter = ""
         selectedAppFilterKey = ""
         appFilterBackedByClientFilter = nil
@@ -1579,7 +1776,9 @@ final class RecordsViewModel: ObservableObject {
                 ).key
                 let prevNote = extractClientAccountNote(last.client_name)?.lowercased() ?? ""
                 let nextNote = extractClientAccountNote(call.client_name)?.lowercased() ?? ""
-                if last.caller_class != call.caller_class || prevCallerKey != nextCallerKey || prevNote != nextNote {
+                let prevHost = (last.host_id ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let nextHost = (call.host_id ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if last.caller_class != call.caller_class || prevCallerKey != nextCallerKey || prevNote != nextNote || prevHost != nextHost {
                     startNew = true
                 } else if let prevDate = currentDate, let nowDate = callDate {
                     let gap = nowDate.timeIntervalSince(prevDate)
@@ -1635,6 +1834,7 @@ final class RecordsViewModel: ObservableObject {
                 workspace: ws,
                 callerClass: first.caller_class,
                 principalID: principal,
+                hostID: groupCalls.compactMap(\.host_id).first(where: { !$0.isEmpty }),
                 clientName: client,
                 startedAt: first.at,
                 endedAt: last.at,
@@ -1676,7 +1876,9 @@ final class RecordsViewModel: ObservableObject {
                     clientName: call.client_name,
                     principalID: call.principal_id
                 ).key
-                if prev.caller_class != call.caller_class || prevCallerKey != nextCallerKey {
+                let prevHost = (prev.host_id ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let nextHost = (call.host_id ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if prev.caller_class != call.caller_class || prevCallerKey != nextCallerKey || prevHost != nextHost {
                     startNew = true
                 } else if let prevDate = lastDate, let curDate = date, curDate.timeIntervalSince(prevDate) > turnGapSeconds {
                     startNew = true
@@ -1703,6 +1905,7 @@ final class RecordsViewModel: ObservableObject {
                 endedAt: last.at,
                 callerClass: first.caller_class,
                 principalID: bucket.compactMap(\.principal_id).first(where: { !$0.isEmpty }),
+                hostID: bucket.compactMap(\.host_id).first(where: { !$0.isEmpty }),
                 clientName: bucket.compactMap(\.client_name).first(where: { !$0.isEmpty }),
                 workspace: mostFrequentWorkspace(in: bucket),
                 calls: orderedCalls,
@@ -1737,7 +1940,11 @@ final class RecordsViewModel: ObservableObject {
     /// Extracts a clean repository/workspace name from an absolute path like
     /// `/Users/alice/IdeaProjects/me/LumenCortex/LumenCortex-Core/go.mod`.
     static func extractProjectFolder(from text: String) -> String? {
-        guard let slashRange = text.range(of: "/Users/") ?? text.range(of: "/Volumes/") ?? text.range(of: "/workspace/") else {
+        guard let slashRange = text.range(of: "/Users/")
+            ?? text.range(of: "/Volumes/")
+            ?? text.range(of: "/workspace/")
+            ?? text.range(of: "/data/")
+            ?? text.range(of: "/home/") else {
             return nil
         }
         let tail = text[slashRange.lowerBound...]

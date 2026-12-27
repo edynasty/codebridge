@@ -62,7 +62,7 @@ services:
       # dials Manager :8081 directly; public Caddy deployments normally use :443.
       CODEBRIDGE_MANAGER_HOST: ${CODEBRIDGE_MANAGER_HOST:-manager:8081}
       # Workspaces live in the persistent client.json (first boot seeds the
-      # directories from /Users/tangxingpeng/IdeaProjects below) so the
+      # directories from HOST_PROJECTS_DIR below) so the
       # configuration UI can edit them with hot reload.
       CODEBRIDGE_WORKSPACES: ${CODEBRIDGE_WORKSPACES:-}
       CODEBRIDGE_CONFIG: /state/client.json
@@ -91,9 +91,8 @@ services:
     # run on the host, not in this container.
     extra_hosts:
       - "host.docker.internal:host-gateway"
-      # DNS fallback for the public Manager. Keep the hostname in
-      # CODEBRIDGE_MANAGER_HOST so TLS/SNI still validates cb.edynasty.asia.
-      - "cb.edynasty.asia:45.202.240.63"
+      # Optional DNS override for a public Manager host if needed:
+      # - "mcp.example.com:203.0.113.10"
     ports:
       - "127.0.0.1:${CODEBRIDGE_UI_PORT:-8190}:8190"
     volumes:
@@ -103,21 +102,21 @@ services:
       # per-workspace "writable" opt-in, sensitive paths (.env, keys, tfstate,
       # .git internals) stay blocked, and scan tools skip bulky system trees
       # (see shouldSkipDir).
-      - ${HOST_HOME_DIR:-/Users/tangxingpeng}:/host
-      - ${HOST_PROJECTS_DIR:-/Users/tangxingpeng/IdeaProjects}:/workspaces
+      - ${HOST_HOME_DIR:-${HOME}}:/host
+      - ${HOST_PROJECTS_DIR:-${HOME}/Projects}:/workspaces
       # opencode and omp ship inside the image. Subagents run with an isolated
       # config (no user plugins/extensions): only the provider auth file is
       # mounted, so runs are deterministic and cannot hang on host-only
       # plugin infrastructure. Models/agents are chosen per call via the
       # agent tool's model/agent parameters.
-      - ${HOST_OPENCODE_AUTH:-/Users/tangxingpeng/.local/share/opencode/auth.json}:/opencode-seed/auth.json:ro
+      - ${HOST_OPENCODE_AUTH:-${HOME}/.local/share/opencode/auth.json}:/opencode-seed/auth.json:ro
       # Codex gets only the host login material; the entrypoint copies it into
       # the persistent CODEX_HOME and deliberately does not import config.toml.
-      - ${HOST_CODEX_AUTH:-/Users/tangxingpeng/.codex/auth.json}:/codex-seed/auth.json:ro
+      - ${HOST_CODEX_AUTH:-${HOME}/.codex/auth.json}:/codex-seed/auth.json:ro
       # omp's agent directory, read-only: the entrypoint copies models.yml,
       # config.yml and agent.db into PI_CODING_AGENT_DIR once and rewrites the
       # provider base URLs that point at the host loopback.
-      - ${HOST_OMP_AGENT_DIR:-/Users/tangxingpeng/.omp/agent}:/omp-seed:ro
+      - ${HOST_OMP_AGENT_DIR:-${HOME}/.omp/agent}:/omp-seed:ro
 
 volumes:
   codebridge-data:

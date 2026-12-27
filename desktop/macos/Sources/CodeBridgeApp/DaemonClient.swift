@@ -243,6 +243,24 @@ enum DaemonClient {
         var ok: Bool { error == nil }
     }
 
+    struct HubEmbeddedPeerEnrollOutcome {
+        var result: HubEmbeddedPeerEnrollResult?
+        var error: String?
+        var ok: Bool { error == nil }
+    }
+
+    struct HubEmbeddedPeerRevokeOutcome {
+        var result: HubEmbeddedPeerRevokeResult?
+        var error: String?
+        var ok: Bool { error == nil }
+    }
+
+    struct HubEmbeddedHostUpdateOutcome {
+        var result: HubEmbeddedHostUpdateResult?
+        var error: String?
+        var ok: Bool { error == nil }
+    }
+
     struct CloudflareTunnelOutcome {
         var status: CloudflareTunnelStatusResult?
         var error: String?
@@ -337,6 +355,39 @@ enum DaemonClient {
             return EmbeddedHubOutcome(status: try client.hubEmbeddedConfigure(params), error: nil)
         } catch {
             return EmbeddedHubOutcome(status: nil, error: describe(error))
+        }
+    }
+
+    static func hubEmbeddedPeerEnroll(_ params: HubEmbeddedPeerEnrollParams = HubEmbeddedPeerEnrollParams()) -> HubEmbeddedPeerEnrollOutcome {
+        let client = hubClient()
+        defer { client.close() }
+        do {
+            _ = try client.connect()
+            return HubEmbeddedPeerEnrollOutcome(result: try client.hubEmbeddedPeerEnroll(params), error: nil)
+        } catch {
+            return HubEmbeddedPeerEnrollOutcome(result: nil, error: describe(error))
+        }
+    }
+
+    static func hubEmbeddedPeerRevoke(hostID: String) -> HubEmbeddedPeerRevokeOutcome {
+        let client = hubClient()
+        defer { client.close() }
+        do {
+            _ = try client.connect()
+            return HubEmbeddedPeerRevokeOutcome(result: try client.hubEmbeddedPeerRevoke(HubEmbeddedPeerRevokeParams(hostID: hostID)), error: nil)
+        } catch {
+            return HubEmbeddedPeerRevokeOutcome(result: nil, error: describe(error))
+        }
+    }
+
+    static func hubEmbeddedHostUpdate(_ params: HubEmbeddedHostUpdateParams) -> HubEmbeddedHostUpdateOutcome {
+        let client = hubClient()
+        defer { client.close() }
+        do {
+            _ = try client.connect()
+            return HubEmbeddedHostUpdateOutcome(result: try client.hubEmbeddedHostUpdate(params), error: nil)
+        } catch {
+            return HubEmbeddedHostUpdateOutcome(result: nil, error: describe(error))
         }
     }
 

@@ -32,6 +32,8 @@ type LocalProviderConfig struct {
 	EmbeddedHubToken string // per-launch daemon token for remote_ai channel (hub:embedded:<id>)
 	HostID           string
 	HostName         string
+	CustomHostName   string
+	HostNote         string
 	AccountID        string
 	DaemonVersion    string
 	SchemaProfile    compat.SchemaProfile
@@ -57,6 +59,8 @@ type LocalProvider struct {
 	startedAt  time.Time
 
 	mu            sync.Mutex
+	customName    string
+	note          string
 	localSession  *mcp.ClientSession
 	remoteSession *mcp.ClientSession
 	localCatalog  cachedToolCatalog
@@ -116,14 +120,73 @@ func NewLocalProvider(cfg LocalProviderConfig) (*LocalProvider, error) {
 		httpClient: &http.Client{Transport: tr},
 		closeHTTP:  tr.CloseIdleConnections,
 		startedAt:  time.Now().UTC(),
+		customName: clampMetaRunes(strings.TrimSpace(cfg.CustomHostName), 80),
+		note:       clampMetaRunes(strings.TrimSpace(cfg.HostNote), 200),
 	}, nil
+}
+
+func clampMetaRunes(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max])
 }
 
 // HostID returns the local host's identifier.
 func (p *LocalProvider) HostID() string { return p.cfg.HostID }
 
-// HostName returns the local host's display name.
-func (p *LocalProvider) HostName() string { return p.cfg.HostName }
+// HostName returns the local host's effective display name (custom override when set).
+func (p *LocalProvider) HostName() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.customName != "" {
+		return p.customName
+	}
+	return p.cfg.HostName
+}
+
+// UpdateMeta updates the local host's operator-assigned display name and remark live.
+func (p *LocalProvider) UpdateMeta(customName, note string) {
+	p.mu.Lock()
+	p.customName = clampMetaRunes(strings.TrimSpace(customName), 80)
+	p.note = clampMetaRunes(strings.TrimSpace(note), 200)
+	p.mu.Unlock()
+}
+
+// HostSnapshot returns a non-blocking HostInfo view using cached tool metadata.
+func (p *LocalProvider) HostSnapshot() HostInfo {
+	p.mu.Lock()
+	name := p.cfg.HostName
+	if p.customName != "" {
+		name = p.customName
+	}
+	note := p.note
+	tools := p.remoteCatalog.tools
+	if len(tools) == 0 {
+		tools = p.localCatalog.tools
+	}
+	p.mu.Unlock()
+	now := time.Now().UTC()
+	started := p.startedAt
+	return HostInfo{
+		HostID:        p.cfg.HostID,
+		Name:          name,
+		ReportedName:  p.cfg.HostName,
+		Note:          note,
+		OS:            runtime.GOOS,
+		Arch:          runtime.GOARCH,
+		DaemonVersion: p.cfg.DaemonVersion,
+		AccountID:     p.cfg.AccountID,
+		Online:        true,
+		IsLocal:       true,
+		IsDefault:     true,
+		ConnectedAt:   &started,
+		LastSeen:      &now,
+		ToolCount:     len(tools),
+		Capabilities:  SummarizeCapabilities(tools),
+	}
+}
 
 // AccountID returns the tenant account owning the local host.
 func (p *LocalProvider) AccountID() string { return p.cfg.AccountID }
@@ -137,11 +200,20 @@ func (p *LocalProvider) ListHosts(ctx context.Context, id AuthIdentity) ([]HostI
 		return nil, nil
 	}
 	tools, _ := p.ListTools(ctx, id, p.cfg.HostID)
+	p.mu.Lock()
+	name := p.cfg.HostName
+	if p.customName != "" {
+		name = p.customName
+	}
+	note := p.note
+	p.mu.Unlock()
 	now := time.Now().UTC()
 	started := p.startedAt
 	return []HostInfo{{
 		HostID:        p.cfg.HostID,
-		Name:          p.cfg.HostName,
+		Name:          name,
+		ReportedName:  p.cfg.HostName,
+		Note:          note,
 		OS:            runtime.GOOS,
 		Arch:          runtime.GOARCH,
 		DaemonVersion: p.cfg.DaemonVersion,

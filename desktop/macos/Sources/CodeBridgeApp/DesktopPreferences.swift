@@ -9,6 +9,7 @@ enum DesktopSection: String, CaseIterable, Identifiable, Hashable {
     case activity
     case messages
     case projects
+    case hub
     case permissions
     case connections
 
@@ -24,6 +25,8 @@ enum DesktopSection: String, CaseIterable, Identifiable, Hashable {
             return L10n.text("desktop.nav.messages", fallback: "Messages")
         case .projects:
             return L10n.text("desktop.nav.projects", fallback: "Projects")
+        case .hub:
+            return L10n.text("desktop.nav.hub", fallback: "Hub")
         case .permissions:
             return L10n.text("desktop.nav.permissions", fallback: "Permissions")
         case .connections:
@@ -37,6 +40,7 @@ enum DesktopSection: String, CaseIterable, Identifiable, Hashable {
         case .activity: return "waveform.path.ecg"
         case .messages: return "bubble.left.and.bubble.right"
         case .projects: return "folder"
+        case .hub: return "point.3.connected.trianglepath.dotted"
         case .permissions: return "lock.shield"
         case .connections: return "network"
         }
@@ -48,8 +52,9 @@ enum DesktopSection: String, CaseIterable, Identifiable, Hashable {
         case .activity: return "2"
         case .messages: return "3"
         case .projects: return "4"
-        case .permissions: return "5"
-        case .connections: return "6"
+        case .hub: return "5"
+        case .permissions: return "6"
+        case .connections: return "7"
         }
     }
 
@@ -62,7 +67,7 @@ enum DesktopSection: String, CaseIterable, Identifiable, Hashable {
     }
 
     static var systemSections: [DesktopSection] {
-        [.permissions, .connections]
+        [.hub, .permissions, .connections]
     }
 }
 

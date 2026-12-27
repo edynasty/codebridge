@@ -25,8 +25,8 @@ import (
 // never authority by itself (design §2, §5).
 
 type browserStartInput struct {
-	SessionID string `json:"session_id"`
-	ProfileID string `json:"profile_id,omitempty"`
+	SessionID string `json:"session_id" jsonschema:"Open parent session_id (ses_...) owned by this caller from session_list or session_open."`
+	ProfileID string `json:"profile_id,omitempty" jsonschema:"Optional existing browser profile_id (bpr_...) to reuse; omit to mint a fresh ephemeral profile."`
 }
 
 type browserSessionOutput struct {
@@ -209,7 +209,7 @@ func (d *Daemon) browserMCPSessionOwned(ctx context.Context, class CallerClass, 
 	} else if err := browserBrokerStore(d.cfg.Store).OwnedSession(sessionID, string(class)); err == nil {
 		return nil
 	}
-	return browserErr("permission_denied", "session_not_owned", "browser operation requires a session owned by this caller")
+	return browserErr("permission_denied", "session_not_owned", "browser operation requires an open ses_... session owned by this caller; obtain one from session_list or create one with session_open")
 }
 
 func (d *Daemon) registerBrowserStart(s *mcp.Server, class CallerClass) {
@@ -222,7 +222,7 @@ func (d *Daemon) registerBrowserStart(s *mcp.Server, class CallerClass) {
 			"An active Trusted Unattended policy that lists this Project and site admits the start without a new local click; " +
 			"otherwise the call returns approval_required for the local human. " +
 			"Returns a browser_session_id for browser_navigate. Executes on the background channel: it never touches the visible desktop.",
-		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(true)},
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(false)},
 	}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in browserStartInput) (*mcp.CallToolResult, browserSessionOutput, error) {
 		sessionID := strings.TrimSpace(in.SessionID)
@@ -313,7 +313,7 @@ func (d *Daemon) registerBrowserNavigate(s *mcp.Server, class CallerClass) {
 			"redirects, popups and any other document transition are denied at the CDP pipe before the request continues; on an unsafe transition all page content is withheld and the session fails closed. " +
 			"Navigating invalidates every live observation and ref of the page. Page content is reachable ONLY through observations — no raw text or title echo. " +
 			"Cookies persist inside this managed profile only.",
-		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(true)},
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(false)},
 	}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in browserNavigateInput) (*mcp.CallToolResult, browserResultOutput, error) {
 		id := strings.TrimSpace(in.BrowserSessionID)
@@ -396,7 +396,7 @@ func (d *Daemon) registerBrowserAct(s *mcp.Server, class CallerClass) {
 			"secure_fill {credential_id, username_ref, password_ref} writes one locally stored credential into the two cited native fields of the SAME form on the credential's exact https origin: " +
 			"it requires both browse authority and a live secret.read grant (local-UI-approved only), never submits the form, at most one per batch, and never exposes the secret in any result. " +
 			"No CSS/XPath/coordinates/arbitrary JS.",
-		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(true)},
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(false)},
 	}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in browserActInput) (*mcp.CallToolResult, browserResultOutput, error) {
 		in.BrowserSessionID = strings.TrimSpace(in.BrowserSessionID)
@@ -522,7 +522,7 @@ func (d *Daemon) registerBrowserStop(s *mcp.Server, class CallerClass) {
 	tool := &mcp.Tool{
 		Name:        "browser_stop",
 		Description: "Stop the managed background browser engine and close the durable session (terminal; sessions are never resurrected). The caller's session must own the browser session; an ephemeral profile is deleted, a named profile stays.",
-		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), OpenWorldHint: new(false)},
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(false)},
 	}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in browserStopInput) (*mcp.CallToolResult, browserSessionOutput, error) {
 		if cerr := d.browserMCPSessionOwned(ctx, class, in.SessionID); cerr != nil {

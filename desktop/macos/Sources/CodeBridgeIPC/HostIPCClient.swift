@@ -32,6 +32,9 @@ public enum HostIPCMethod {
     public static let hubDisconnect = "hub.disconnect"
     public static let hubEmbeddedStatus = "hub.embedded_status"
     public static let hubEmbeddedConfigure = "hub.embedded_configure"
+    public static let hubEmbeddedPeerEnroll = "hub.embedded_peer_enroll"
+    public static let hubEmbeddedPeerRevoke = "hub.embedded_peer_revoke"
+    public static let hubEmbeddedHostUpdate = "hub.embedded_host_update"
     public static let hubTokenRotate = "hub.token_rotate"
     public static let hubCloudflareStatus = "hub.cloudflare_status"
     public static let hubCloudflareConfigure = "hub.cloudflare_configure"
@@ -548,6 +551,21 @@ public final class HostIPCClient {
     public func hubEmbeddedConfigure(_ params: EmbeddedHubConfigureParams) throws -> EmbeddedHubStatusResult {
         let value = try call(method: HostIPCMethod.hubEmbeddedConfigure, params: try JSONValue.from(params), timeout: max(configuration.timeout, 15))
         return try value.decoded(as: EmbeddedHubStatusResult.self)
+    }
+
+    public func hubEmbeddedPeerEnroll(_ params: HubEmbeddedPeerEnrollParams = HubEmbeddedPeerEnrollParams()) throws -> HubEmbeddedPeerEnrollResult {
+        let value = try call(method: HostIPCMethod.hubEmbeddedPeerEnroll, params: try JSONValue.from(params), timeout: configuration.timeout)
+        return try value.decoded(as: HubEmbeddedPeerEnrollResult.self)
+    }
+
+    public func hubEmbeddedPeerRevoke(_ params: HubEmbeddedPeerRevokeParams) throws -> HubEmbeddedPeerRevokeResult {
+        let value = try call(method: HostIPCMethod.hubEmbeddedPeerRevoke, params: try JSONValue.from(params), timeout: configuration.timeout)
+        return try value.decoded(as: HubEmbeddedPeerRevokeResult.self)
+    }
+
+    public func hubEmbeddedHostUpdate(_ params: HubEmbeddedHostUpdateParams) throws -> HubEmbeddedHostUpdateResult {
+        let value = try call(method: HostIPCMethod.hubEmbeddedHostUpdate, params: try JSONValue.from(params), timeout: configuration.timeout)
+        return try value.decoded(as: HubEmbeddedHostUpdateResult.self)
     }
 
     public func hubTokenRotate(_ params: HubTokenRotateParams = HubTokenRotateParams()) throws -> HubTokenRotateResult {

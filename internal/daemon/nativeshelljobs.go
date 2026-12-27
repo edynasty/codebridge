@@ -1036,7 +1036,7 @@ func (d *Daemon) registerNativeShellWaitTool(s *mcp.Server, class CallerClass) {
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    false,
 			DestructiveHint: new(false),
-			OpenWorldHint:   new(true),
+			OpenWorldHint:   new(false),
 		},
 	}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in shellWaitInput) (*mcp.CallToolResult, any, error) {

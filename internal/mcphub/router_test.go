@@ -212,3 +212,46 @@ func TestMultiHostRouterRoutingIsolationAndFailClosedAmbiguity(t *testing.T) {
 		t.Fatal("local_mcp identity must be forbidden from calling remote peer PCs")
 	}
 }
+
+func TestMultiHostRouterAuditsRoutingFailure(t *testing.T) {
+	dir := t.TempDir()
+	as, err := authstore.Open(filepath.Join(dir, "auth.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, err := NewHostRegistry(RegistryConfig{
+		HubName:   "Audit Hub",
+		HubIDPath: filepath.Join(dir, "hub-id"),
+		AuthStore: as,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+
+	var audited []RemoteCallAuditEvent
+	router := NewMultiHostRouter(RouterConfig{
+		Registry:      reg,
+		SchemaProfile: compat.ProfileUniversal,
+		OnRemoteCallComplete: func(_ context.Context, ev RemoteCallAuditEvent) {
+			audited = append(audited, ev)
+		},
+	})
+	id := AuthIdentity{
+		Kind:         "bearer",
+		AccountID:    "default",
+		ScopeChannel: ScopeChannelRemoteAI,
+	}
+	if _, err := router.CallTool(context.Background(), id, "", "read", map[string]any{"host": "missing-host", "path": "a.txt"}); err == nil {
+		t.Fatal("expected unknown host error")
+	}
+	if len(audited) != 1 {
+		t.Fatalf("audited events = %d, want 1", len(audited))
+	}
+	if audited[0].HostID != "missing-host" || audited[0].ToolName != "read" || audited[0].Err == nil {
+		t.Fatalf("unexpected audit event: %+v", audited[0])
+	}
+	if _, leaked := audited[0].Arguments["host"]; leaked {
+		t.Fatalf("audit event arguments leaked injected host arg: %+v", audited[0].Arguments)
+	}
+}

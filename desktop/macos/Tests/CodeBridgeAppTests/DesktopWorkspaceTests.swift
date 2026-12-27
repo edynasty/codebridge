@@ -2,6 +2,7 @@ import AppKit
 @testable import CodeBridgeApp
 import CodeBridgeIPC
 import Combine
+import SwiftUI
 import XCTest
 
 final class DesktopWorkspaceTests: XCTestCase {
@@ -104,7 +105,7 @@ final class DesktopWorkspaceTests: XCTestCase {
         )
         let controller = DesktopMainWindowController(viewModel: vm)
         XCTAssertNotNil(controller.window)
-        XCTAssertEqual(controller.window?.title, "CodeBridge")
+        XCTAssertEqual(controller.window?.title, vm.selectedSection.title)
         vm.selectSection(.permissions)
         XCTAssertEqual(vm.selectedSection, .permissions)
         vm.selectSection(.connections)
@@ -1829,7 +1830,7 @@ final class DesktopWorkspaceTests: XCTestCase {
             listenAddr: "127.0.0.1:8090",
             connectedClients: [newGeminiLive, staleRevokedGeminiLive],
             oauthEnabled: true,
-            oauthIssuer: "https://cb.edynasty.asia",
+            oauthIssuer: "https://mcp.example.com",
             oauthClients: [newGeminiOAuth],
             source: "override"
         )
@@ -1855,7 +1856,7 @@ final class DesktopWorkspaceTests: XCTestCase {
             listenAddr: "127.0.0.1:8090",
             connectedClients: [staleRevokedGeminiLive],
             oauthEnabled: true,
-            oauthIssuer: "https://cb.edynasty.asia",
+            oauthIssuer: "https://mcp.example.com",
             oauthClients: [registeredGemini],
             source: "override"
         )
@@ -2291,5 +2292,950 @@ final class DesktopWorkspaceTests: XCTestCase {
         let helpItems = app.helpMenu?.items ?? []
         XCTAssertTrue(helpItems.contains(where: { $0.action == #selector(AppDelegate.openDataDirectory(_:)) }))
         XCTAssertTrue(helpItems.contains(where: { $0.action == #selector(AppDelegate.openLogsDirectory(_:)) }))
+    }
+
+    @MainActor
+    func testActivitySectionAutoEnablesRealTimeRefreshWhenWindowVisible() throws {
+        let emptyRunsPage = try JSONDecoder().decode(
+            RuntimeRunsPage.self,
+            from: Data(#"{"runtime_view_version":1,"server_time":"2026-12-26T00:00:00Z","runs":[],"has_more":false,"next_cursor":""}"#.utf8)
+        )
+        let recordsVM = RecordsViewModel(
+            fetchToolCalls: { _, _ in
+                RuntimeToolCallsPage(server_time: "2026-12-26T00:00:00Z", calls: [], stats: RuntimeToolCallStats())
+            },
+            fetchRuns: { _, _ in emptyRunsPage }
+        )
+        let vm = DesktopWorkspaceViewModel(
+            recordsViewModel: recordsVM,
+            loadOverview: { DaemonOverviewSnapshot() }
+        )
+        defer { vm.windowDidClose() }
+
+        XCTAssertFalse(recordsVM.autoRefreshEnabled)
+
+        vm.windowDidAppear()
+        vm.selectSection(.activity)
+        XCTAssertTrue(recordsVM.autoRefreshEnabled)
+
+        vm.selectSection(.overview)
+        XCTAssertFalse(recordsVM.autoRefreshEnabled)
+
+        vm.selectSection(.activity)
+        XCTAssertTrue(recordsVM.autoRefreshEnabled)
+
+        vm.windowDidClose()
+        XCTAssertFalse(recordsVM.autoRefreshEnabled)
+    }
+
+    @MainActor
+    func testEmbeddedHubPeerEnrollAndRevokeFlow() {
+        final class Capture: @unchecked Sendable {
+            var lastTTL: Int?
+            var lastRevokedHostID: String?
+        }
+        let capture = Capture()
+        let peer = EmbeddedHubPeerHost(
+            hostID: "arm-free-1",
+            name: "OCI ARM",
+            os: "linux",
+            arch: "arm64",
+            online: true,
+            toolCount: 16
+        )
+        let withPeer = EmbeddedHubStatusResult(
+            enabled: true,
+            running: true,
+            listenAddr: "127.0.0.1:8090",
+            effectiveAddr: "127.0.0.1:8090",
+            publicURL: "https://mcp.example.com",
+            authMode: "both",
+            acceptPeers: true,
+            localHubID: "emb_test",
+            peers: [peer],
+            source: "override"
+        )
+        let emptyPeers = EmbeddedHubStatusResult(
+            enabled: true,
+            running: true,
+            listenAddr: "127.0.0.1:8090",
+            effectiveAddr: "127.0.0.1:8090",
+            publicURL: "https://mcp.example.com",
+            authMode: "both",
+            acceptPeers: true,
+            localHubID: "emb_test",
+            peers: [],
+            source: "override"
+        )
+        let vm = DesktopWorkspaceViewModel(
+            loadOverview: { DaemonOverviewSnapshot() },
+            createEmbeddedPeerEnrollmentAction: { params in
+                capture.lastTTL = params.ttl_seconds
+                return DaemonClient.HubEmbeddedPeerEnrollOutcome(
+                    result: HubEmbeddedPeerEnrollResult(
+                        enrollmentCode: "enr_once_xyz",
+                        expiresAt: "2026-12-26T02:00:00Z",
+                        hubID: "emb_test",
+                        hubURL: "https://mcp.example.com",
+                        embeddedStatus: withPeer
+                    ),
+                    error: nil
+                )
+            },
+            revokeEmbeddedPeerAction: { hostID in
+                capture.lastRevokedHostID = hostID
+                return DaemonClient.HubEmbeddedPeerRevokeOutcome(
+                    result: HubEmbeddedPeerRevokeResult(
+                        revoked: true,
+                        hostID: hostID,
+                        embeddedStatus: emptyPeers
+                    ),
+                    error: nil
+                )
+            }
+        )
+
+        vm.createEmbeddedPeerEnrollment(ttlSeconds: 600)
+        let enrollExp = expectation(description: "peer enroll completes")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { enrollExp.fulfill() }
+        wait(for: [enrollExp], timeout: 2.0)
+
+        XCTAssertEqual(capture.lastTTL, 600)
+        XCTAssertEqual(vm.latestEmbeddedPeerEnrollCode, "enr_once_xyz")
+        XCTAssertEqual(vm.latestEmbeddedPeerEnrollHubURL, "https://mcp.example.com")
+        XCTAssertEqual(vm.embeddedHubStatus?.peers.count, 1)
+        XCTAssertFalse(vm.embeddedPeerFeedbackIsError)
+
+        vm.dismissLatestEmbeddedPeerEnrollCode()
+        XCTAssertNil(vm.latestEmbeddedPeerEnrollCode)
+
+        vm.revokeEmbeddedPeer(hostID: "arm-free-1")
+        let revokeExp = expectation(description: "peer revoke completes")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { revokeExp.fulfill() }
+        wait(for: [revokeExp], timeout: 2.0)
+
+        XCTAssertEqual(capture.lastRevokedHostID, "arm-free-1")
+        XCTAssertTrue(vm.embeddedHubStatus?.peers.isEmpty ?? false)
+        XCTAssertFalse(vm.embeddedPeerFeedbackIsError)
+    }
+
+    @MainActor
+    func testHubSidebarSectionHostMetaEditAndLogHostFilter() throws {
+        XCTAssertTrue(DesktopSection.systemSections.contains(.hub))
+        let shortcuts = DesktopSection.allCases.map(\.shortcutKey)
+        XCTAssertEqual(Set(shortcuts).count, shortcuts.count)
+
+        let localHost = EmbeddedHubPeerHost(
+            hostID: "mac-studio",
+            name: "Mac Studio",
+            reportedName: "Mac-Studio.local",
+            note: "Primary dev machine",
+            os: "darwin",
+            arch: "arm64",
+            online: true,
+            isLocal: true,
+            isDefault: true,
+            toolCount: 24
+        )
+        let armHost = EmbeddedHubPeerHost(
+            hostID: "arm-free-1",
+            name: "OCI ARM",
+            reportedName: "arm-free-1",
+            note: "Backend",
+            os: "linux",
+            arch: "arm64",
+            online: true,
+            isLocal: false,
+            toolCount: 18
+        )
+        let updatedArmHost = EmbeddedHubPeerHost(
+            hostID: "arm-free-1",
+            name: "Oracle ARM 节点",
+            reportedName: "arm-free-1",
+            note: "Backend & Docker",
+            os: "linux",
+            arch: "arm64",
+            online: true,
+            isLocal: false,
+            toolCount: 18
+        )
+        final class Capture: @unchecked Sendable {
+            var updatedParams: HubEmbeddedHostUpdateParams?
+            var lastFilterHostID: String?
+        }
+        let capture = Capture()
+        let recordsVM = RecordsViewModel(
+            fetchToolCalls: { filter, _ in
+                capture.lastFilterHostID = filter.hostID
+                return RuntimeToolCallsPage(server_time: "2026-12-26T07:00:00Z", calls: [], stats: RuntimeToolCallStats())
+            }
+        )
+        let vm = DesktopWorkspaceViewModel(
+            recordsViewModel: recordsVM,
+            loadOverview: { DaemonOverviewSnapshot() },
+            updateEmbeddedHostMetaAction: { params in
+                capture.updatedParams = params
+                return DaemonClient.HubEmbeddedHostUpdateOutcome(
+                    result: HubEmbeddedHostUpdateResult(
+                        hostID: params.host_id,
+                        name: params.name,
+                        note: params.note,
+                        embeddedStatus: EmbeddedHubStatusResult(
+                            enabled: true,
+                            running: true,
+                            acceptPeers: true,
+                            localHost: localHost,
+                            peers: [updatedArmHost]
+                        )
+                    ),
+                    error: nil
+                )
+            }
+        )
+        vm.embeddedHubStatus = EmbeddedHubStatusResult(
+            enabled: true,
+            running: true,
+            acceptPeers: true,
+            localHost: localHost,
+            peers: [armHost]
+        )
+        XCTAssertEqual(vm.hubManagedHosts.map(\.host_id), ["mac-studio", "arm-free-1"])
+        XCTAssertEqual(vm.hubOnlineHostCount, 2)
+        XCTAssertEqual(recordsVM.hostSeeds.count, 2)
+
+        let editDone = expectation(description: "host meta updated")
+        vm.updateEmbeddedHostMeta(hostID: "arm-free-1", name: "Oracle ARM 节点", note: "Backend & Docker") { ok, err in
+            XCTAssertTrue(ok)
+            XCTAssertNil(err)
+            editDone.fulfill()
+        }
+        wait(for: [editDone], timeout: 2.0)
+
+        XCTAssertEqual(capture.updatedParams?.host_id, "arm-free-1")
+        XCTAssertEqual(capture.updatedParams?.name, "Oracle ARM 节点")
+        XCTAssertEqual(capture.updatedParams?.note, "Backend & Docker")
+        XCTAssertEqual(recordsVM.hostDisplayLabel(for: "arm-free-1"), "Oracle ARM 节点")
+        XCTAssertEqual(recordsVM.hostDisplayTitleWithNote(for: "arm-free-1"), "Oracle ARM 节点 · Backend & Docker")
+
+        // Verify sessions split across different hosts and filter accurately (including legacy empty host_id -> local).
+        let legacyLocalCall = RuntimeToolCallSummary(
+            id: 1, call_id: "call_local_1", at: "2026-12-26T07:00:00Z",
+            caller_class: "remote_ai", principal_id: "hub:embedded:emb_1", host_id: "",
+            client_name: "Muse", tool_name: "read", target_summary: "/Users/alice/IdeaProjects/me/app/main.swift",
+            status: "ok", duration_ms: 12
+        )
+        let remoteArmCall = RuntimeToolCallSummary(
+            id: 2, call_id: "call_arm_1", at: "2026-12-26T07:00:10Z",
+            caller_class: "remote_ai", principal_id: "hub:embedded:emb_1", host_id: "arm-free-1",
+            client_name: "Muse", tool_name: "read", target_summary: "/data/projects/svc/main.go",
+            status: "ok", duration_ms: 48
+        )
+        let grouped = RecordsViewModel.groupIntoSessions([legacyLocalCall, remoteArmCall])
+        XCTAssertEqual(grouped.count, 2)
+        let turns = RecordsViewModel.groupIntoTurns([legacyLocalCall, remoteArmCall], chronological: true)
+        XCTAssertEqual(turns.count, 2)
+
+        XCTAssertTrue(RecordsViewModel.extractProjectFolder(from: "/data/projects/svc/main.go") == "svc")
+
+        vm.openActivityFilteredByHost("arm-free-1")
+        XCTAssertEqual(vm.selectedSection, .activity)
+        XCTAssertEqual(recordsVM.selectedHostFilter, "arm-free-1")
+        XCTAssertEqual(recordsVM.currentFilter.hostID, "arm-free-1")
+        let fetchDone = expectation(description: "host filtered fetch")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { fetchDone.fulfill() }
+        wait(for: [fetchDone], timeout: 2.0)
+        XCTAssertEqual(capture.lastFilterHostID, "arm-free-1")
+        XCTAssertTrue(recordsVM.matchesActiveHostFilter("arm-free-1"))
+        XCTAssertFalse(recordsVM.matchesActiveHostFilter(""))
+        recordsVM.selectedHostFilter = "mac-studio"
+        XCTAssertTrue(recordsVM.matchesActiveHostFilter(""))
+        XCTAssertFalse(recordsVM.matchesActiveHostFilter("arm-free-1"))
+    }
+
+    @MainActor
+    func testArchiveProjectFailurePreservesLocalizedErrorBanner() throws {
+        let suiteName = "com.codebridge.tests.archiveerr.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let prefs = DesktopPreferences(defaults: defaults)
+
+        let projectJSON = Data("""
+        [
+          {"project_id":"prj_busy","name":"Busy Project","status":"active","roots":[{"path":"/tmp","writable":true,"available":true}],"updated_at":"2026-12-26T00:00:00Z"}
+        ]
+        """.utf8)
+        let projectList = try JSONDecoder().decode([ProjectRecord].self, from: projectJSON)
+
+        let refreshExp = expectation(description: "refresh after failed archive completed")
+        final class Counter: @unchecked Sendable { var loads = 0 }
+        let counter = Counter()
+        let activeWorkError = HostIPCError.rpc(code: -32602, name: "project_has_active_work", message: "active work")
+
+        let vm = DesktopWorkspaceViewModel(
+            preferences: prefs,
+            loadProjectsAction: {
+                counter.loads += 1
+                if counter.loads == 2 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { refreshExp.fulfill() }
+                }
+                return projectList
+            },
+            archiveProjectAction: { _ in
+                throw activeWorkError
+            }
+        )
+
+        vm.refreshProjects(silent: false)
+        let initialExp = expectation(description: "initial load completed")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { initialExp.fulfill() }
+        wait(for: [initialExp], timeout: 2.0)
+
+        vm.archiveProjects(["prj_busy"])
+        wait(for: [refreshExp], timeout: 3.0)
+
+        let expected = DesktopWorkspaceViewModel.formatProjectMutationError(activeWorkError)
+        XCTAssertEqual(vm.projectsError, expected)
+        XCTAssertFalse(expected.isEmpty)
+        XCTAssertFalse(expected.contains("project_has_active_work"))
+    }
+
+    @MainActor
+    func testOverviewChannelsStripFitsWithoutHorizontalOverflow() throws {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+
+        let suiteName = "com.codebridge.tests.overviewfit.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let prefs = DesktopPreferences(defaults: defaults)
+
+        let vm = DesktopWorkspaceViewModel(
+            preferences: prefs,
+            loadOverview: {
+                DaemonOverviewSnapshot(
+                    connected: true,
+                    storeWired: true,
+                    schemaVersion: 15,
+                    daemonTCCSafe: true,
+                    tunnelState: "running",
+                    tunnelConfigured: true,
+                    launchAgentPID: 10599,
+                    daemonBinaryInstalled: true
+                )
+            }
+        )
+        vm.selectedSection = .overview
+        vm.overview = DaemonOverviewSnapshot(
+            connected: true,
+            storeWired: true,
+            schemaVersion: 15,
+            daemonTCCSafe: true,
+            tunnelState: "running",
+            tunnelConfigured: true,
+            launchAgentPID: 10599,
+            daemonBinaryInstalled: true
+        )
+        vm.embeddedHubStatus = EmbeddedHubStatusResult(
+            enabled: true,
+            running: true,
+            listenAddr: "127.0.0.1:8090",
+            effectiveAddr: "127.0.0.1:8090",
+            publicURL: "https://mcp.example.com",
+            authMode: "both",
+            acceptPeers: true,
+            localHubID: "emb_test",
+            peers: [],
+            source: "override"
+        )
+        vm.hubLinkStatus = HubLinkStatusResult(
+            configured: false,
+            connected: false,
+            state: "not_configured",
+            source: "none"
+        )
+        vm.tunnelStatus = TunnelStatusResult(
+            configured: true,
+            supervised: true,
+            state: "running",
+            pid: 10625,
+            restarts: 0,
+            tunnelID: "tunnel_test_fixture_001",
+            source: "override"
+        )
+
+        let captureDest = ProcessInfo.processInfo.environment["CODEBRIDGE_CAPTURE_OVERVIEW_PNG"]
+        let shouldCapture = (captureDest?.isEmpty == false)
+
+        let hosting = NSHostingView(rootView: DesktopWorkspaceView(viewModel: vm))
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 940, height: 700),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        win.title = "CodeBridge Overview Check"
+        win.appearance = NSAppearance(named: .darkAqua)
+        win.contentView = hosting
+        if shouldCapture {
+            win.center()
+            NSApp.activate(ignoringOtherApps: true)
+            win.makeKeyAndOrderFront(nil)
+        } else {
+            win.orderBack(nil)
+        }
+        defer {
+            win.contentView = nil
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+
+        RunLoop.main.run(until: Date().addingTimeInterval(shouldCapture ? 0.8 : 0.35))
+        win.layoutIfNeeded()
+
+        func allScrollViews(in view: NSView) -> [NSScrollView] {
+            var found: [NSScrollView] = []
+            if let sv = view as? NSScrollView {
+                found.append(sv)
+            }
+            for child in view.subviews {
+                found.append(contentsOf: allScrollViews(in: child))
+            }
+            return found
+        }
+
+        guard let sv = allScrollViews(in: hosting).max(by: { $0.frame.width < $1.frame.width }),
+              let doc = sv.documentView else {
+            XCTFail("Missing overview NSScrollView")
+            return
+        }
+        XCTAssertLessThanOrEqual(
+            doc.frame.width,
+            sv.contentView.bounds.width + 1,
+            "Overview document overflowed horizontally (docW=\(doc.frame.width), clipW=\(sv.contentView.bounds.width))"
+        )
+
+        if let dest = captureDest, !dest.isEmpty {
+            win.displayIfNeeded()
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            proc.arguments = ["-x", "-l", "\(win.windowNumber)", dest]
+            try proc.run()
+            proc.waitUntilExit()
+            XCTAssertEqual(proc.terminationStatus, 0, "screencapture failed for overview png")
+            XCTAssertTrue(FileManager.default.fileExists(atPath: dest), "Missing captured file \(dest)")
+        }
+    }
+
+    @MainActor
+    func testMultiHostProjectsFilteringAndRemoteMutationRouting() throws {
+        let suiteName = "com.codebridge.tests.multihostproj.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let prefs = DesktopPreferences(defaults: defaults)
+
+        final class Recorder: @unchecked Sendable {
+            private let lock = NSLock()
+            var listHosts: [String?] = []
+            var added: [(String, String, Bool, String?)] = []
+            var renamed: [(String, String, String?)] = []
+            var archived: [(String, String?)] = []
+            var sessionLoads: [(String, String?)] = []
+            var sessionOpens: [(String, String, String?)] = []
+            var sessionArchives: [(String, String?)] = []
+            var failNextAdd = false
+            func record<T>(_ body: () -> T) -> T {
+                lock.lock(); defer { lock.unlock() }; return body()
+            }
+        }
+
+        let rec = Recorder()
+        let localProj = ProjectRecord(
+            project_id: "prj_shared",
+            name: "Mac App",
+            status: "active",
+            roots: [.init(path: "/Users/me/app", writable: true, available: true)],
+            updated_at: "2026-12-26T00:00:00Z",
+            host_id: "mac-local"
+        )
+        let remoteProj = ProjectRecord(
+            project_id: "prj_shared",
+            name: "ARM Service",
+            status: "active",
+            roots: [.init(path: "/data/projects/svc", writable: true, available: true)],
+            updated_at: "2026-12-26T00:00:00Z",
+            host_id: "arm-free-1"
+        )
+        let remoteSession = ProjectSessionRecord(
+            session_id: "ses_arm_1",
+            project_id: "prj_shared",
+            title: "Deploy",
+            caller_class: "remote_ai",
+            status: "open",
+            updated_at: "2026-12-26T00:00:00Z",
+            host_id: "arm-free-1"
+        )
+
+        let vm = DesktopWorkspaceViewModel(
+            preferences: prefs,
+            loadProjectsForHostAction: { hostID in
+                rec.record { rec.listHosts.append(hostID) }
+                if hostID == "arm-free-1" { return [remoteProj] }
+                return [localProj, remoteProj]
+            },
+            addProjectForHostAction: { root, name, writable, hostID in
+                let shouldFail = rec.record { () -> Bool in
+                    rec.added.append((root, name, writable, hostID))
+                    return rec.failNextAdd
+                }
+                if shouldFail {
+                    throw HostIPCError.rpc(code: -32602, name: "native_files_grant_required", message: "grant required")
+                }
+                return ProjectRecord(
+                    project_id: "prj_remote_new",
+                    name: name,
+                    status: "active",
+                    roots: [.init(path: root, writable: writable, available: true)],
+                    updated_at: "2026-12-26T00:00:00Z",
+                    host_id: hostID
+                )
+            },
+            renameProjectForHostAction: { id, name, hostID in
+                rec.record { rec.renamed.append((id, name, hostID)) }
+                return remoteProj
+            },
+            archiveProjectForHostAction: { id, hostID in
+                rec.record { rec.archived.append((id, hostID)) }
+                return remoteProj
+            },
+            loadProjectSessionsForHostAction: { pid, hostID in
+                rec.record { rec.sessionLoads.append((pid, hostID)) }
+                return hostID == "arm-free-1" ? [remoteSession] : []
+            },
+            openProjectSessionForHostAction: { pid, title, hostID in
+                rec.record { rec.sessionOpens.append((pid, title, hostID)) }
+                return remoteSession
+            },
+            archiveProjectSessionForHostAction: { sid, hostID in
+                rec.record { rec.sessionArchives.append((sid, hostID)) }
+                return remoteSession
+            }
+        )
+
+        let localHost = EmbeddedHubPeerHost(
+            hostID: "mac-local",
+            name: "My Mac",
+            reportedName: "mac-local",
+            os: "darwin",
+            arch: "arm64",
+            daemonVersion: "0.4.4",
+            online: true,
+            isLocal: true,
+            toolCount: 10
+        )
+        let armPeer = EmbeddedHubPeerHost(
+            hostID: "arm-free-1",
+            name: "OCI ARM",
+            reportedName: "arm-free-1",
+            note: "prod",
+            os: "linux",
+            arch: "arm64",
+            daemonVersion: "0.4.4",
+            online: true,
+            toolCount: 10
+        )
+        vm.embeddedHubStatus = EmbeddedHubStatusResult(
+            enabled: true,
+            running: true,
+            listenAddr: "127.0.0.1:8090",
+            effectiveAddr: "127.0.0.1:8090",
+            publicURL: "https://mcp.example.com",
+            authMode: "bearer",
+            acceptPeers: true,
+            localHubID: "emb_test",
+            principalID: "hub:embedded:emb_test",
+            hostID: "mac-local",
+            localHost: localHost,
+            peers: [armPeer],
+            source: "override"
+        )
+
+        XCTAssertTrue(vm.hasMultipleProjectHosts)
+        XCTAssertTrue(vm.isLocalProject(localProj))
+        XCTAssertFalse(vm.isLocalProject(remoteProj))
+
+        // Windows & POSIX paths accepted; relative paths rejected.
+        let winProj = ProjectRecord(
+            project_id: "prj_win",
+            name: "WinApp",
+            status: "active",
+            roots: [.init(path: "C:\\Projects\\app", writable: true, available: true)],
+            updated_at: "2026-12-26T00:00:00Z",
+            host_id: "win-1"
+        )
+        XCTAssertNoThrow(try winProj.validate())
+        let relProj = ProjectRecord(
+            project_id: "prj_rel",
+            name: "Rel",
+            status: "active",
+            roots: [.init(path: "relative/path", writable: true, available: true)],
+            updated_at: "2026-12-26T00:00:00Z"
+        )
+        XCTAssertThrowsError(try relProj.validate())
+
+        // Initial load requests "*" and selecting remote project routes sessions using remote host_id.
+        vm.refreshProjects(silent: false)
+        let exp1 = expectation(description: "initial multi-host load")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { exp1.fulfill() }
+        wait(for: [exp1], timeout: 2.0)
+        XCTAssertEqual(rec.listHosts.first ?? nil, "*")
+
+        vm.selectProject(remoteProj)
+        vm.archiveProjectSession(remoteSession)
+        vm.archiveProjects([(id: remoteProj.project_id, hostID: remoteProj.host_id)])
+        let exp2 = expectation(description: "remote routing")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { exp2.fulfill() }
+        wait(for: [exp2], timeout: 2.0)
+        XCTAssertEqual(vm.selectedProject?.stableKey, "arm-free-1|prj_shared")
+        XCTAssertTrue(rec.sessionLoads.contains { $0.0 == "prj_shared" && $0.1 == "arm-free-1" })
+        XCTAssertTrue(rec.sessionArchives.contains { $0.0 == "ses_arm_1" && $0.1 == "arm-free-1" })
+        XCTAssertTrue(rec.archived.contains { $0.0 == "prj_shared" && $0.1 == "arm-free-1" })
+
+        // Filter switch passes hostID.
+        vm.selectProjectHostFilter("arm-free-1")
+        let exp3 = expectation(description: "filter switch")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { exp3.fulfill() }
+        wait(for: [exp3], timeout: 2.0)
+        XCTAssertEqual(rec.listHosts.last ?? nil, "arm-free-1")
+
+        // Add Project sheet: failure keeps sheet open & preserves input; success closes sheet.
+        vm.promptAndAddProject()
+        XCTAssertTrue(vm.showAddProjectSheet)
+        XCTAssertEqual(vm.addProjectTargetHostID, "arm-free-1")
+        vm.addProjectPath = "/data/projects/new-svc"
+        vm.addProjectName = "NewSvc"
+        rec.record { rec.failNextAdd = true }
+        vm.submitAddProjectSheet()
+        let exp4 = expectation(description: "add fail")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { exp4.fulfill() }
+        wait(for: [exp4], timeout: 2.0)
+        XCTAssertTrue(vm.showAddProjectSheet)
+        XCTAssertEqual(vm.addProjectPath, "/data/projects/new-svc")
+        XCTAssertNotNil(vm.addProjectSheetError)
+
+        rec.record { rec.failNextAdd = false }
+        vm.submitAddProjectSheet()
+        let exp5 = expectation(description: "add ok")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { exp5.fulfill() }
+        wait(for: [exp5], timeout: 2.0)
+        XCTAssertFalse(vm.showAddProjectSheet)
+        XCTAssertEqual(rec.added.last?.3, "arm-free-1")
+    }
+
+    @MainActor
+    func testRemoteDirectoryBrowserLoadsAndSelectsFolder() throws {
+        let suiteName = "com.codebridge.tests.remotedirbrowser.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let prefs = DesktopPreferences(defaults: defaults)
+
+        final class BrowseRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            var calls: [(String?, String?, Bool)] = []
+            func record(_ item: (String?, String?, Bool)) {
+                lock.lock(); defer { lock.unlock() }
+                calls.append(item)
+            }
+        }
+        let rec = BrowseRecorder()
+
+        let vm = DesktopWorkspaceViewModel(
+            preferences: prefs,
+            browseDirectoriesAction: { path, hostID, showHidden in
+                rec.record((path, hostID, showHidden))
+                if path == "/data/projects" {
+                    return DirectoryBrowseResult(
+                        host_id: hostID,
+                        path: "/data/projects",
+                        parent: "/data",
+                        roots: [
+                            DirectoryBrowseRoot(label: "projects", path: "/data/projects", kind: "grant"),
+                            DirectoryBrowseRoot(label: "ubuntu", path: "/home/ubuntu", kind: "home"),
+                        ],
+                        entries: [
+                            DirectoryBrowseEntry(name: "alpha", path: "/data/projects/alpha"),
+                            DirectoryBrowseEntry(name: "beta", path: "/data/projects/beta"),
+                        ],
+                        truncated: false
+                    )
+                }
+                return DirectoryBrowseResult(
+                    host_id: hostID,
+                    path: "/data",
+                    parent: "/",
+                    roots: [
+                        DirectoryBrowseRoot(label: "projects", path: "/data/projects", kind: "grant"),
+                    ],
+                    entries: [
+                        DirectoryBrowseEntry(name: "projects", path: "/data/projects"),
+                    ],
+                    truncated: false
+                )
+            }
+        )
+
+        let armPeer = EmbeddedHubPeerHost(
+            hostID: "arm-free-1",
+            name: "OCI ARM",
+            reportedName: "arm-free-1",
+            os: "linux",
+            arch: "arm64",
+            daemonVersion: "0.4.4",
+            online: true,
+            toolCount: 10
+        )
+        vm.embeddedHubStatus = EmbeddedHubStatusResult(
+            enabled: true,
+            running: true,
+            listenAddr: "127.0.0.1:8090",
+            effectiveAddr: "127.0.0.1:8090",
+            publicURL: "https://mcp.example.com",
+            authMode: "bearer",
+            acceptPeers: true,
+            localHubID: "emb_test",
+            principalID: "hub:embedded:emb_test",
+            hostID: "mac-local",
+            peers: [armPeer],
+            source: "override"
+        )
+
+        vm.addProjectTargetHostID = "arm-free-1"
+        vm.addProjectPath = ""
+        vm.addProjectName = ""
+        vm.showAddProjectSheet = true
+
+        vm.openRemoteDirBrowser()
+        XCTAssertTrue(vm.showRemoteDirBrowser)
+        let exp1 = expectation(description: "initial browse")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { exp1.fulfill() }
+        wait(for: [exp1], timeout: 2.0)
+        XCTAssertEqual(vm.remoteDirBrowserPath, "/data")
+        XCTAssertEqual(vm.remoteDirBrowserEntries.map(\.name), ["projects"])
+
+        vm.loadRemoteDirectories(path: "/data/projects")
+        let exp2 = expectation(description: "subdir browse")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { exp2.fulfill() }
+        wait(for: [exp2], timeout: 2.0)
+        XCTAssertEqual(vm.remoteDirBrowserPath, "/data/projects")
+        XCTAssertEqual(vm.remoteDirBrowserParent, "/data")
+        XCTAssertEqual(vm.remoteDirBrowserEntries.map(\.name), ["alpha", "beta"])
+
+        vm.selectRemoteDirectory("/data/projects/alpha")
+        XCTAssertFalse(vm.showRemoteDirBrowser)
+        XCTAssertEqual(vm.addProjectPath, "/data/projects/alpha")
+        XCTAssertEqual(vm.addProjectName, "alpha")
+        XCTAssertNil(vm.addProjectSheetError)
+        XCTAssertEqual(rec.calls.first?.1, "arm-free-1")
+        XCTAssertEqual(rec.calls.last?.0, "/data/projects")
+    }
+
+    @MainActor
+    func testDesktopMainWindowControllerHasToolbarAndZoomsOnToolbarDoubleClick() throws {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+
+        let suiteName = "com.codebridge.tests.maintoolbar.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let prefs = DesktopPreferences(defaults: defaults)
+
+        let snapshot = DaemonOverviewSnapshot(
+            connected: true,
+            storeWired: true,
+            schemaVersion: 15,
+            daemonTCCSafe: true,
+            tunnelState: "running",
+            tunnelConfigured: true,
+            launchAgentPID: 10599,
+            daemonBinaryInstalled: true
+        )
+        let vm = DesktopWorkspaceViewModel(
+            preferences: prefs,
+            loadOverview: { snapshot }
+        )
+        vm.selectedSection = .overview
+        vm.overview = snapshot
+        vm.embeddedHubStatus = EmbeddedHubStatusResult(
+            enabled: true,
+            running: true,
+            listenAddr: "127.0.0.1:8090",
+            effectiveAddr: "127.0.0.1:8090",
+            publicURL: "https://mcp.example.com",
+            authMode: "both",
+            acceptPeers: true,
+            localHubID: "emb_test",
+            peers: [],
+            source: "override"
+        )
+        vm.hubLinkStatus = HubLinkStatusResult(
+            configured: false,
+            connected: false,
+            state: "not_configured",
+            source: "none"
+        )
+        vm.tunnelStatus = TunnelStatusResult(
+            configured: true,
+            supervised: true,
+            state: "running",
+            pid: 10625,
+            restarts: 0,
+            tunnelID: "tunnel_test_fixture_001",
+            source: "override"
+        )
+
+        let captureDest = ProcessInfo.processInfo.environment["CODEBRIDGE_CAPTURE_MAIN_WINDOW_PNG"]
+        let scrolledCaptureDest = ProcessInfo.processInfo.environment["CODEBRIDGE_CAPTURE_SCROLLED_MAIN_PNG"]
+        let shouldCapture = (captureDest?.isEmpty == false) || (scrolledCaptureDest?.isEmpty == false)
+
+        let controller = DesktopMainWindowController(viewModel: vm)
+        let window = try XCTUnwrap(controller.window)
+        window.setFrameAutosaveName("")
+        window.appearance = NSAppearance(named: .darkAqua)
+        XCTAssertFalse(window.titlebarAppearsTransparent, "Unified toolbar must use native scroll-edge backing")
+        let initialFrame = NSRect(x: 100, y: 100, width: 987, height: 640)
+        window.setFrame(initialFrame, display: true)
+        if shouldCapture {
+            window.center()
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            window.orderBack(nil)
+        }
+        defer {
+            controller.close()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+
+        RunLoop.main.run(until: Date().addingTimeInterval(shouldCapture ? 0.8 : 0.4))
+        window.layoutIfNeeded()
+
+        let toolbar = try XCTUnwrap(window.toolbar, "Main window must attach native NSToolbar")
+        XCTAssertGreaterThanOrEqual(toolbar.items.count, 4)
+        XCTAssertGreaterThan(
+            window.frame.height - window.contentLayoutRect.height,
+            40,
+            "Expected unified 52pt toolbar height"
+        )
+
+        func captureWindow(to path: String, label: String) throws {
+            window.displayIfNeeded()
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            proc.arguments = ["-x", "-l", "\(window.windowNumber)", path]
+            try proc.run()
+            proc.waitUntilExit()
+            XCTAssertEqual(proc.terminationStatus, 0, "screencapture failed for \(label)")
+            XCTAssertTrue(FileManager.default.fileExists(atPath: path), "Missing captured file \(path)")
+        }
+
+        if let dest = captureDest, !dest.isEmpty {
+            try captureWindow(to: dest, label: "main window png")
+        }
+
+        if let scrolledDest = scrolledCaptureDest, !scrolledDest.isEmpty {
+            func findScrollViews(in view: NSView) -> [NSScrollView] {
+                var result: [NSScrollView] = []
+                if let sv = view as? NSScrollView {
+                    result.append(sv)
+                }
+                for child in view.subviews {
+                    result.append(contentsOf: findScrollViews(in: child))
+                }
+                return result
+            }
+            if let root = window.contentView,
+               let sv = findScrollViews(in: root).max(by: { $0.frame.width < $1.frame.width }),
+               let doc = sv.documentView {
+                let targetY = min(420, max(0, doc.frame.height - sv.contentView.bounds.height))
+                sv.contentView.scroll(to: NSPoint(x: 0, y: targetY))
+                sv.reflectScrolledClipView(sv.contentView)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.45))
+                window.layoutIfNeeded()
+            }
+            try captureWindow(to: scrolledDest, label: "scrolled main window png")
+        }
+
+        func doubleClick(_ target: NSWindow, x: CGFloat, dy: CGFloat) throws {
+            let pt = NSPoint(x: x, y: target.frame.height - dy)
+            let t0 = ProcessInfo.processInfo.systemUptime
+            for (clickCount, offset) in [(1, 0.0), (2, 0.05)] {
+                let down = try XCTUnwrap(NSEvent.mouseEvent(
+                    with: .leftMouseDown,
+                    location: pt,
+                    modifierFlags: [],
+                    timestamp: t0 + offset,
+                    windowNumber: target.windowNumber,
+                    context: nil,
+                    eventNumber: clickCount * 2 - 1,
+                    clickCount: clickCount,
+                    pressure: 1
+                ))
+                let up = try XCTUnwrap(NSEvent.mouseEvent(
+                    with: .leftMouseUp,
+                    location: pt,
+                    modifierFlags: [],
+                    timestamp: t0 + offset + 0.02,
+                    windowNumber: target.windowNumber,
+                    context: nil,
+                    eventNumber: clickCount * 2,
+                    clickCount: clickCount,
+                    pressure: 0
+                ))
+                target.sendEvent(down)
+                target.sendEvent(up)
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        }
+
+        let before = window.frame
+        // 1. Detail toolbar upper area expands.
+        try doubleClick(window, x: window.frame.width * 0.55, dy: 20)
+        XCTAssertTrue(
+            window.frame.width > before.width || window.isZoomed,
+            "Double-clicking upper toolbar should expand window (before=\(before), after=\(window.frame))"
+        )
+
+        // 2. Detail toolbar lower area shrinks back cleanly.
+        try doubleClick(window, x: window.frame.width * 0.55, dy: 34)
+        XCTAssertLessThanOrEqual(abs(window.frame.width - before.width), 2, "Double-clicking lower toolbar should restore width (before=\(before), after=\(window.frame))")
+        XCTAssertLessThanOrEqual(abs(window.frame.height - before.height), 2, "Double-clicking lower toolbar should restore height (before=\(before), after=\(window.frame))")
+
+        // 3. Sidebar top bar expands and shrinks back cleanly.
+        try doubleClick(window, x: 120, dy: 20)
+        XCTAssertTrue(
+            window.frame.width > before.width || window.isZoomed,
+            "Double-clicking sidebar top bar should expand window (before=\(before), after=\(window.frame))"
+        )
+        try doubleClick(window, x: 120, dy: 20)
+        XCTAssertLessThanOrEqual(abs(window.frame.width - before.width), 2, "Second double-click on sidebar top bar should restore width (before=\(before), after=\(window.frame))")
+        XCTAssertLessThanOrEqual(abs(window.frame.height - before.height), 2, "Second double-click on sidebar top bar should restore height (before=\(before), after=\(window.frame))")
+
+        // 4. Window restored from an already-maximized autosaved frame still shrinks on double-click.
+        if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
+            let maxController = DesktopMainWindowController(viewModel: vm)
+            let maxWindow = try XCTUnwrap(maxController.window)
+            maxWindow.setFrameAutosaveName("")
+            maxWindow.setFrame(NSRect(x: visible.minX + 1, y: visible.minY, width: visible.width, height: visible.height), display: true)
+            maxWindow.orderBack(nil)
+            defer {
+                maxController.close()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+            try doubleClick(maxWindow, x: maxWindow.frame.width * 0.55, dy: 34)
+            XCTAssertLessThan(
+                maxWindow.frame.width,
+                visible.width - 50,
+                "Already-maximized restored window should shrink on toolbar double-click (visible=\(visible), after=\(maxWindow.frame))"
+            )
+        }
     }
 }

@@ -31,6 +31,17 @@ type nativeFileTrustStatus struct {
 	Grants         []NativeFileGrant `json:"grants"`
 }
 
+// CanonicalNativeFileRoots validates, symlink-resolves, deduplicates, and sorts
+// absolute directory roots for Native Files grants.
+func CanonicalNativeFileRoots(roots []string) ([]string, error) {
+	return canonicalNativeFileRoots(roots)
+}
+
+// CanonicalNativeFileActions validates, deduplicates, and sorts Native Files actions.
+func CanonicalNativeFileActions(actions []string) ([]string, error) {
+	return canonicalNativeFileActions(actions)
+}
+
 func canonicalNativeFileRoots(roots []string) ([]string, error) {
 	if len(roots) == 0 || len(roots) > 64 {
 		return nil, errors.New("native_files_roots_invalid")

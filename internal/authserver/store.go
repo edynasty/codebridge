@@ -156,27 +156,45 @@ func (s *Server) sessionSubject(r *http.Request) string {
 	return sess.Subject
 }
 
+func preferZH(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(r.Header.Get("Accept-Language")), "zh")
+}
+
 // renderLogin emits the password form, preserving the original query so the
 // POST can complete the authorization flow.
-func (s *Server) renderLogin(w http.ResponseWriter, q url.Values, errMsg ...string) {
+func (s *Server) renderLogin(w http.ResponseWriter, r *http.Request, q url.Values, errMsg ...string) {
 	msg := ""
 	if len(errMsg) > 0 {
 		msg = errMsg[0]
 	}
-	escaped := url.Values{}
-	for k, vs := range q {
-		for _, v := range vs {
-			escaped.Add(k, v)
-		}
+	zh := preferZH(r)
+	htmlLang := "en"
+	titleSuffix := "Sign In"
+	headingSuffix := "Authorize"
+	subtitle := "Sign in to allow this MCP client to access your " + htmlEscape(s.cfg.BrandName)
+	userPlaceholder := "Username"
+	passPlaceholder := "Password"
+	submitLabel := "Sign In &amp; Authorize"
+	if zh {
+		htmlLang = "zh-CN"
+		titleSuffix = "登录"
+		headingSuffix = "授权"
+		subtitle = "登录以允许该 MCP 客户端访问你的 " + htmlEscape(s.cfg.BrandName)
+		userPlaceholder = "用户名"
+		passPlaceholder = "密码"
+		submitLabel = "登录并授权"
 	}
 	brand := htmlEscape(s.cfg.BrandName)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = io.WriteString(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+	_, _ = io.WriteString(w, `<!doctype html><html lang="`+htmlLang+`"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>`+brand+` 登录</title>
+<title>`+brand+` `+titleSuffix+`</title>
 <style>
-body{margin:0;background:#f7f8f8;font-family:-apple-system,"PingFang SC",sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh}
+body{margin:0;background:#f7f8f8;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh}
 .card{background:#fff;border:1px solid rgba(16,18,27,.11);border-radius:12px;padding:32px;width:320px;box-shadow:0 1px 3px rgba(16,18,27,.08)}
 h1{font-size:15px;margin:0 0 4px}
 p{color:#6b7280;font-size:12.5px;margin:0 0 18px}
@@ -185,18 +203,18 @@ input:focus{outline:none;border-color:#4d58c4;box-shadow:0 0 0 3px rgba(77,88,19
 button{width:100%;background:#4d58c4;color:#fff;border:none;border-radius:6px;padding:10px;font-size:13px;font-weight:600;cursor:pointer}
 .err{color:#dc2626;font-size:12px;margin:-6px 0 12px}
 </style></head><body><div class="card">
-<h1>`+brand+` 授权</h1><p>登录以允许该 MCP 客户端访问你的 `+brand+`</p>
+<h1>`+brand+` `+headingSuffix+`</h1><p>`+subtitle+`</p>
 `+(func() string {
 		if msg != "" {
-			return `<div class="err">` + msg + `</div>`
+			return `<div class="err">` + htmlEscape(msg) + `</div>`
 		}
 		return ""
 	}())+`
 <form method="POST">
 `+hiddenFields(q)+`
-<input name="username" placeholder="用户名" autocomplete="username" required autofocus>
-<input name="password" type="password" placeholder="密码" autocomplete="current-password" required>
-<button type="submit">登录并授权</button>
+<input name="username" placeholder="`+userPlaceholder+`" autocomplete="username" required autofocus>
+<input name="password" type="password" placeholder="`+passPlaceholder+`" autocomplete="current-password" required>
+<button type="submit">`+submitLabel+`</button>
 </form></div></body></html>`)
 }
 

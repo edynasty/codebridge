@@ -20,11 +20,11 @@ import (
 // self-correct. Verb exposure is observe + pointer move + wait only.
 
 type computerStartInput struct {
-	SessionID      string   `json:"session_id"`
-	TargetDisplay  string   `json:"target_display_id"`
-	Input          bool     `json:"input"`
-	AppSelectors   []string `json:"app_selectors,omitempty"`
-	IdempotencyKey string   `json:"idempotency_key"`
+	SessionID      string   `json:"session_id,omitempty" jsonschema:"Optional open parent session_id (ses_...) owned by this caller from session_list or session_open. Omit to automatically reuse or create a standalone desktop session for this caller."`
+	TargetDisplay  string   `json:"target_display_id,omitempty" jsonschema:"Display ID from computer_displays, or 'main' for the primary display (defaults to 'main')."`
+	Input          bool     `json:"input,omitempty" jsonschema:"Set true to request mouse/keyboard input control, or false (default) for read-only screen observation."`
+	AppSelectors   []string `json:"app_selectors,omitempty" jsonschema:"Optional macOS bundle IDs narrowing app scope within the granted Desktop Access policy."`
+	IdempotencyKey string   `json:"idempotency_key,omitempty" jsonschema:"Optional idempotency key for this start request; generated automatically if omitted."`
 }
 
 type computerControllerOutput struct {
@@ -36,6 +36,7 @@ type computerControllerOutput struct {
 
 type computerSessionOutput struct {
 	ComputerSessionID        string                   `json:"computer_session_id"`
+	SessionID                string                   `json:"session_id,omitempty"`
 	State                    string                   `json:"state"`
 	Controller               computerControllerOutput `json:"controller"`
 	FreshObservationRequired bool                     `json:"fresh_observation_required"`
@@ -174,14 +175,14 @@ func (d *Daemon) registerComputerTools(s *mcp.Server, class CallerClass) {
 // embedded, and IsError is set so the model can self-correct.
 func toolErrorResult[Out any](err *computerError) (*mcp.CallToolResult, Out, error) {
 	var zero Out
-	msg := fmt.Sprintf("computer error %s: %s", err.Category, err.Reason)
+	wire := fmt.Sprintf("computer %s: %s", err.Category, err.Reason)
 	if err.Detail != "" {
-		msg += " (" + err.Detail + ")"
+		wire += " (" + err.Detail + ")"
 	}
 	return &mcp.CallToolResult{
-		Content: []mcp.Content{&mcp.TextContent{Text: msg}},
+		Content: []mcp.Content{&mcp.TextContent{Text: wire}},
 		IsError: true,
-	}, zero, fmt.Errorf("computer %s: %s", err.Category, err.Reason)
+	}, zero, errors.New(wire)
 }
 
 // addMultimodalTool uses the SDK's typed input path with Out=any. That keeps
@@ -288,33 +289,28 @@ func (d *Daemon) registerComputerStart(s *mcp.Server, class CallerClass) {
 	tool := &mcp.Tool{
 		Name: "computer_start",
 		Description: "Open a ComputerSession on the real display through the signed CodeBridge.app. " +
+			"session_id is optional: omit it to automatically reuse or create a standalone desktop session for this caller, or pass an owned open ses_... from session_list or session_open. target_display_id defaults to 'main'. " +
 			"One persistent Desktop Access grant is bound to the authenticated endpoint and reused until revoked; " +
 			"macOS privacy permissions, display and app scope, human takeover, and per-event safety checks remain independent. " +
 			"The session starts with controller none and requires a fresh observation before input.",
-		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), OpenWorldHint: new(false)},
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(false)},
 	}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in computerStartInput) (*mcp.CallToolResult, computerSessionOutput, error) {
 		display := strings.TrimSpace(in.TargetDisplay)
 		if display == "" {
 			display = "main"
 		}
-		sessionID := strings.TrimSpace(in.SessionID)
-		if sessionID == "" {
-			return toolErrorResult[computerSessionOutput](computerErr("invalid_state", "invalid_params", "session_id is required"))
+		idemKey := strings.TrimSpace(in.IdempotencyKey)
+		if idemKey == "" {
+			idemKey = newComputerStartIdempotencyKey()
 		}
-		// Readiness and parent ownership are checked before the durable desktop
-		// grant so an unavailable host and a foreign Session retain precise errors.
-		if cerr := d.computerPreflight(); cerr != nil {
-			return toolErrorResult[computerSessionOutput](cerr)
-		}
-		if _, err := d.ownedPrincipalSessionCtx(ctx, class, sessionID, true); err != nil {
-			return toolErrorResult[computerSessionOutput](computerErr("permission_denied", "session_not_owned", "computer_start requires an open parent session owned by this principal"))
-		}
-		result, cerr := d.startComputerSession(ctx, string(class), sessionID, display, in.Input, in.AppSelectors, strings.TrimSpace(in.IdempotencyKey))
+		result, parentSessionID, cerr := d.startComputerSessionWithParent(ctx, string(class), strings.TrimSpace(in.SessionID), display, in.Input, in.AppSelectors, idemKey)
 		if cerr != nil {
 			return toolErrorResult[computerSessionOutput](cerr)
 		}
-		return nil, sessionOutput(result, true), nil
+		out := sessionOutput(result, true)
+		out.SessionID = parentSessionID
+		return nil, out, nil
 	})
 }
 
@@ -352,7 +348,7 @@ func (d *Daemon) registerComputerAction(s *mcp.Server, class CallerClass) {
 		Name: "computer_action",
 		Description: "Execute an ordered mouse, keyboard, text, scroll, drag, wait or click batch against the cited fresh frame through CodeBridge.app. " +
 			"Every event is revalidated for frame age, controller epoch, geometry, focus, app scope, protected surfaces, TCC and human takeover before injection.",
-		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), OpenWorldHint: new(false)},
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(false)},
 	}
 	addMultimodalTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in computerActionInput) (*mcp.CallToolResult, computerActionOutput, error) {
 		if len(in.Actions) == 0 {
@@ -435,7 +431,7 @@ func (d *Daemon) registerComputerStop(s *mcp.Server, class CallerClass) {
 	tool := &mcp.Tool{
 		Name:        "computer_stop",
 		Description: "Close the ComputerSession: the App releases any held input and the durable session goes terminal (controller none).",
-		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), OpenWorldHint: new(false)},
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(false)},
 	}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in computerStopInput) (*mcp.CallToolResult, computerStopOutput, error) {
 		record, cerr := d.stopComputer(ctx, class, strings.TrimSpace(in.ComputerSessionID))
@@ -580,7 +576,7 @@ func (d *Daemon) registerPreviewTools(s *mcp.Server, class CallerClass) {
 		Name:        "preview_stop",
 		Description: "UI-only: close the live preview session and stop the Mac-side stream.",
 		Meta:        appOnly,
-		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(true), OpenWorldHint: new(false)},
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(false)},
 	}, func(_ context.Context, _ *mcp.CallToolRequest, in previewAuthInput) (*mcp.CallToolResult, previewStatusOutput, error) {
 		if _, err := d.preview.stop(in); err != nil {
 			return nil, previewStatusOutput{}, fmt.Errorf("preview stop: %s", err.Error())

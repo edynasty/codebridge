@@ -170,3 +170,11 @@ func (a *runtimeStoreAdapter) ArchiveRuntimeSession(ctx context.Context, id stri
 	session, err := a.store.ArchiveSession(ctx, id, "")
 	return sessionProjection(session), err
 }
+
+func (a *runtimeStoreAdapter) OpenStandaloneSession(ctx context.Context, class, principalID, title string) (*runtime.Session, error) {
+	ses, err := a.store.OpenStandaloneSession(ctx, runtime.CallerClass(class), principalID, title)
+	if err != nil {
+		return nil, err
+	}
+	return &ses, nil
+}

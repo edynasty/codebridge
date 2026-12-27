@@ -321,6 +321,14 @@ func (a *runtimeStoreAdapter) ResolveSession(id, callerClass string) error {
 	return err
 }
 
+func (a *runtimeStoreAdapter) ResolvePrincipalDesktopSession(ctx context.Context, class runtime.CallerClass, principalID, title string) (*runtime.Session, error) {
+	ses, err := a.store.ResolvePrincipalDesktopSession(ctx, class, principalID, title)
+	if err != nil {
+		return nil, err
+	}
+	return &ses, nil
+}
+
 // RuntimeSession and RuntimeProject expose durable ownership records to daemon
 // authorization code without requiring the concrete SQLite adapter type.
 func (a *runtimeStoreAdapter) RuntimeSession(id string) (*runtime.Session, error) {

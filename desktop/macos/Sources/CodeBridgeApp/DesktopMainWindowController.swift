@@ -2,6 +2,100 @@ import AppKit
 import CodeBridgeIPC
 import SwiftUI
 
+/// Formal macOS desktop main window with deterministic bidirectional double-click
+/// zoom across both detail and sidebar top-bar areas (including windows restored
+/// from already-maximized autosaved frames).
+private final class DesktopMainWindow: NSWindow {
+    private var preZoomUserFrame: NSRect?
+    private var zoomedDuringCurrentDoubleClick = false
+
+    private func isEffectivelyMaximized(_ candidate: NSRect) -> Bool {
+        guard let visible = (screen ?? NSScreen.main)?.visibleFrame else { return false }
+        return abs(candidate.width - visible.width) <= 4
+            && abs(candidate.height - visible.height) <= 4
+    }
+
+    override func zoom(_ sender: Any?) {
+        guard !styleMask.contains(.fullScreen) else { return }
+        zoomedDuringCurrentDoubleClick = true
+        let currentlyMax = isZoomed || isEffectivelyMaximized(frame)
+        if !currentlyMax {
+            preZoomUserFrame = frame
+            if let visible = (screen ?? NSScreen.main)?.visibleFrame {
+                setFrame(visible, display: true, animate: true)
+            } else {
+                super.zoom(sender)
+            }
+        } else {
+            if let saved = preZoomUserFrame, !isEffectivelyMaximized(saved) {
+                setFrame(saved, display: true, animate: true)
+                preZoomUserFrame = nil
+            } else if let visible = (screen ?? NSScreen.main)?.visibleFrame {
+                let w = min(1240, visible.width - 80)
+                let h = min(800, visible.height - 80)
+                let restored = NSRect(
+                    x: round(visible.midX - w / 2),
+                    y: round(visible.midY - h / 2),
+                    width: w,
+                    height: h
+                )
+                setFrame(restored, display: true, animate: true)
+            } else {
+                super.zoom(sender)
+            }
+        }
+    }
+
+    private func isInteractiveToolbarHit(_ view: NSView) -> Bool {
+        var cursor: NSView? = view
+        let boundary = contentView?.superview
+        while let v = cursor, v !== boundary {
+            if v is NSButton || v is NSSegmentedControl || v is NSSlider || v is NSSearchField || v is NSTextView {
+                return true
+            }
+            if let tf = v as? NSTextField, tf.isEditable || tf.isSelectable {
+                return true
+            }
+            let name = String(describing: type(of: v))
+            if name.contains("ToolbarItem") || name.contains("PopUp") || name.contains("Button") || name.contains("Menu") {
+                return true
+            }
+            cursor = v.superview
+        }
+        return false
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown, event.clickCount == 2 {
+            zoomedDuringCurrentDoubleClick = false
+        }
+        if event.type == .leftMouseUp,
+           event.clickCount == 2,
+           !zoomedDuringCurrentDoubleClick,
+           !styleMask.contains(.fullScreen),
+           event.modifierFlags.intersection([.command, .control, .shift]).isEmpty {
+            let titlebarHeight = max(frame.height - contentLayoutRect.height, 28)
+            if event.locationInWindow.y >= frame.height - titlebarHeight,
+               let themeFrame = contentView?.superview,
+               let hit = themeFrame.hitTest(event.locationInWindow),
+               !isInteractiveToolbarHit(hit) {
+                let pref = UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick")
+                if pref == "None" {
+                    super.sendEvent(event)
+                    return
+                } else if pref == "Minimize" {
+                    performMiniaturize(nil)
+                    return
+                } else {
+                    performZoom(nil)
+                    return
+                }
+            }
+        }
+        super.sendEvent(event)
+    }
+}
+
 /// Formal macOS desktop main window hosting the unified Apple HIG `NavigationSplitView` workspace.
 /// Closing the window hides it while keeping CodeBridge alive in the menu bar / Dock.
 final class DesktopMainWindowController: NSWindowController, NSWindowDelegate {
@@ -13,14 +107,14 @@ final class DesktopMainWindowController: NSWindowController, NSWindowDelegate {
     @MainActor
     init(viewModel: DesktopWorkspaceViewModel) {
         self.viewModel = viewModel
-        let window = NSWindow(
+        let window = DesktopMainWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1240, height: 800),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.title = "CodeBridge"
-        window.titlebarAppearsTransparent = true
+        window.titlebarAppearsTransparent = false
         window.toolbarStyle = .unified
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.minSize = NSSize(width: 860, height: 600)

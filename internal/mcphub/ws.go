@@ -2,6 +2,8 @@ package mcphub
 
 import (
 	"bufio"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"crypto/sha1" //nolint:gosec // RFC 6455 §1.3 mandates SHA-1 for Sec-WebSocket-Accept
@@ -26,6 +28,10 @@ const (
 	// DefaultWSMaxMessageBytes caps single reassembled WebSocket messages (4 MiB).
 	DefaultWSMaxMessageBytes = 4 << 20
 
+	wsCompressionHeader = "X-CodeBridge-WS-Compression"
+	wsCompressionGzip   = "gzip"
+	wsMinGzipBytes      = 512
+
 	wsOpContinuation byte = 0x0
 	wsOpText         byte = 0x1
 	wsOpBinary       byte = 0x2
@@ -43,15 +49,23 @@ type WSDialOptions struct {
 	OnPong           func([]byte)
 }
 
+var wsGzipWriterPool = sync.Pool{
+	New: func() any {
+		gw, _ := gzip.NewWriterLevel(io.Discard, gzip.DefaultCompression)
+		return gw
+	},
+}
+
 // WSConn is a minimal, bounded RFC 6455 WebSocket connection with zero external
 // dependencies. Concurrent writes are safe; ReadMessage/ReadJSON should be
 // driven by a single reader goroutine.
 type WSConn struct {
-	conn       net.Conn
-	br         *bufio.Reader
-	isClient   bool
-	maxMsgSize int
-	onPong     func([]byte)
+	conn         net.Conn
+	br           *bufio.Reader
+	isClient     bool
+	compressJSON bool
+	maxMsgSize   int
+	onPong       func([]byte)
 
 	writeMu   sync.Mutex
 	closeOnce sync.Once
@@ -83,11 +97,16 @@ func UpgradeWebSocket(w http.ResponseWriter, r *http.Request, maxMessageBytes in
 		return nil, fmt.Errorf("hijack connection: %w", err)
 	}
 
+	compressJSON := headerContainsToken(r.Header.Get(wsCompressionHeader), wsCompressionGzip)
 	accept := computeWSAccept(key)
 	resp := "HTTP/1.1 101 Switching Protocols\r\n" +
 		"Upgrade: websocket\r\n" +
 		"Connection: Upgrade\r\n" +
-		"Sec-WebSocket-Accept: " + accept + "\r\n\r\n"
+		"Sec-WebSocket-Accept: " + accept + "\r\n"
+	if compressJSON {
+		resp += wsCompressionHeader + ": " + wsCompressionGzip + "\r\n"
+	}
+	resp += "\r\n"
 	if _, err := rw.WriteString(resp); err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("write 101 response: %w", err)
@@ -101,10 +120,11 @@ func UpgradeWebSocket(w http.ResponseWriter, r *http.Request, maxMessageBytes in
 		maxMessageBytes = DefaultWSMaxMessageBytes
 	}
 	return &WSConn{
-		conn:       conn,
-		br:         rw.Reader,
-		isClient:   false,
-		maxMsgSize: maxMessageBytes,
+		conn:         conn,
+		br:           rw.Reader,
+		isClient:     false,
+		compressJSON: compressJSON,
+		maxMsgSize:   maxMessageBytes,
 	}, nil
 }
 
@@ -158,6 +178,7 @@ func DialWebSocket(ctx context.Context, rawURL string, opts WSDialOptions) (*WSC
 	reqBuf.WriteString("Connection: Upgrade\r\n")
 	fmt.Fprintf(&reqBuf, "Sec-WebSocket-Key: %s\r\n", wsKey)
 	reqBuf.WriteString("Sec-WebSocket-Version: 13\r\n")
+	fmt.Fprintf(&reqBuf, "%s: %s\r\n", wsCompressionHeader, wsCompressionGzip)
 	for k, vals := range opts.Headers {
 		for _, v := range vals {
 			fmt.Fprintf(&reqBuf, "%s: %s\r\n", k, v)
@@ -194,12 +215,14 @@ func DialWebSocket(ctx context.Context, rawURL string, opts WSDialOptions) (*WSC
 	if maxBytes <= 0 {
 		maxBytes = DefaultWSMaxMessageBytes
 	}
+	compressJSON := headerContainsToken(resp.Header.Get(wsCompressionHeader), wsCompressionGzip)
 	return &WSConn{
-		conn:       conn,
-		br:         br,
-		isClient:   true,
-		maxMsgSize: maxBytes,
-		onPong:     opts.OnPong,
+		conn:         conn,
+		br:           br,
+		isClient:     true,
+		compressJSON: compressJSON,
+		maxMsgSize:   maxBytes,
+		onPong:       opts.OnPong,
 	}, nil
 }
 
@@ -223,20 +246,53 @@ func (c *WSConn) Close() error {
 	return err
 }
 
-// WriteJSON encodes v as JSON and sends it in a single text frame.
+// WriteJSON encodes v as JSON and sends it in a text frame, or a gzip-compressed
+// binary frame when compression was negotiated and the payload is >= 512 bytes
+// and shrinks under gzip.
 func (c *WSConn) WriteJSON(v any) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
+	if c.compressJSON && len(b) >= wsMinGzipBytes {
+		var compressed bytes.Buffer
+		gw := wsGzipWriterPool.Get().(*gzip.Writer)
+		gw.Reset(&compressed)
+		_, werr := gw.Write(b)
+		cerr := gw.Close()
+		gw.Reset(io.Discard)
+		wsGzipWriterPool.Put(gw)
+		if werr == nil && cerr == nil && compressed.Len() < len(b) && compressed.Len() <= c.maxMsgSize {
+			return c.WriteMessage(wsOpBinary, compressed.Bytes())
+		}
+	}
 	return c.WriteMessage(wsOpText, b)
 }
 
-// ReadJSON reads the next text/binary message and unmarshals it into dst.
+// ReadJSON reads the next text/binary message (decompressing gzip binary
+// payloads bounded by maxMsgSize) and unmarshals it into dst.
 func (c *WSConn) ReadJSON(dst any) error {
-	_, data, err := c.ReadMessage()
+	op, data, err := c.ReadMessage()
 	if err != nil {
 		return err
+	}
+	if op == wsOpBinary && len(data) >= 2 && data[0] == 0x1f && data[1] == 0x8b {
+		gr, err := gzip.NewReader(bytes.NewReader(data))
+		if err != nil {
+			return fmt.Errorf("websocket gzip open: %w", err)
+		}
+		decompressed, rerr := io.ReadAll(io.LimitReader(gr, int64(c.maxMsgSize)+1))
+		cerr := gr.Close()
+		if rerr != nil {
+			return fmt.Errorf("websocket gzip read: %w", rerr)
+		}
+		if cerr != nil {
+			return fmt.Errorf("websocket gzip close: %w", cerr)
+		}
+		if len(decompressed) > c.maxMsgSize {
+			return fmt.Errorf("websocket decompressed message exceeds max %d", c.maxMsgSize)
+		}
+		data = decompressed
 	}
 	return json.Unmarshal(data, dst)
 }

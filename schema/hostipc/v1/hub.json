@@ -75,6 +75,8 @@
         "host_id": { "type": "string" },
         "active_sessions": { "type": "integer" },
         "connected_clients": { "type": "array", "items": { "type": "object" } },
+        "local_host": { "$ref": "#/$defs/embeddedPeerHost" },
+        "peers": { "type": "array", "items": { "$ref": "#/$defs/embeddedPeerHost" } },
         "has_local_token": { "type": "boolean" },
         "local_token_id": { "type": "string" },
         "has_remote_token": { "type": "boolean" },
@@ -102,6 +104,96 @@
         "has_secret": { "type": "boolean" },
         "authorized": { "type": "boolean" },
         "created_at": { "type": "string" }
+      }
+    },
+    "embeddedPeerHost": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["host_id", "name", "online"],
+      "properties": {
+        "host_id": { "type": "string" },
+        "name": { "type": "string" },
+        "reported_name": { "type": "string" },
+        "note": { "type": "string" },
+        "account_id": { "type": "string" },
+        "os": { "type": "string" },
+        "arch": { "type": "string" },
+        "daemon_version": { "type": "string" },
+        "online": { "type": "boolean" },
+        "is_local": { "type": "boolean" },
+        "is_default": { "type": "boolean" },
+        "connected_at": { "type": "string" },
+        "last_seen": { "type": "string" },
+        "tool_count": { "type": "integer" },
+        "capabilities": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "files": { "type": "boolean" },
+            "shell": { "type": "boolean" },
+            "browser": { "type": "boolean" },
+            "computer": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "embeddedPeerEnrollParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ttl_seconds": { "type": "integer", "minimum": 1 },
+        "account_id": { "type": "string" }
+      }
+    },
+    "embeddedPeerEnrollResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enrollment_code", "expires_at", "hub_id", "embedded_status"],
+      "properties": {
+        "enrollment_code": { "type": "string" },
+        "expires_at": { "type": "string" },
+        "hub_id": { "type": "string" },
+        "hub_url": { "type": "string" },
+        "embedded_status": { "$ref": "#/$defs/embeddedStatusResult" }
+      }
+    },
+    "embeddedPeerRevokeParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host_id"],
+      "properties": {
+        "host_id": { "type": "string", "minLength": 1 }
+      }
+    },
+    "embeddedPeerRevokeResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revoked", "host_id", "embedded_status"],
+      "properties": {
+        "revoked": { "type": "boolean" },
+        "host_id": { "type": "string" },
+        "embedded_status": { "$ref": "#/$defs/embeddedStatusResult" }
+      }
+    },
+    "embeddedHostUpdateParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host_id"],
+      "properties": {
+        "host_id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string" },
+        "note": { "type": "string" }
+      }
+    },
+    "embeddedHostUpdateResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host_id", "name", "note", "embedded_status"],
+      "properties": {
+        "host_id": { "type": "string" },
+        "name": { "type": "string" },
+        "note": { "type": "string" },
+        "embedded_status": { "$ref": "#/$defs/embeddedStatusResult" }
       }
     },
     "oauthClientCreateParams": {
