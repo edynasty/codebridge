@@ -1,0 +1,45 @@
+{
+  "manifest_version": 3,
+  "name": "CodeBridge Gemini Guardian",
+  "version": "0.1.0",
+  "description": "自动守护 Gemini 网页版中的 CodeBridge MCP 工具授权确认弹窗，智能点击允许并记录审计数。",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "CodeBridge Gemini Guardian",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "permissions": [
+    "storage",
+    "alarms",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://gemini.google.com/*"
+  ],
+  "background": {
+    "service_worker": "background/service-worker.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://gemini.google.com/*"
+      ],
+      "js": [
+        "shared/config.js",
+        "shared/matcher.js",
+        "content/guardian.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ]
+}

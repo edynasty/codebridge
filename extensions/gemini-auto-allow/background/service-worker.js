@@ -1,0 +1,206 @@
+/* global chrome, importScripts, CBGuardianConfig */
+importScripts('../shared/config.js');
+
+const { DEFAULT_SETTINGS, STORAGE_KEYS, MAX_LOG_ENTRIES, normalizeSettings } = CBGuardianConfig;
+const WATCHDOG_ALARM = 'cb-guardian-watchdog';
+
+function todayKey() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+async function getSettings() {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.SETTINGS);
+  return normalizeSettings(data[STORAGE_KEYS.SETTINGS]);
+}
+
+async function getStats() {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.STATS);
+  const raw = data[STORAGE_KEYS.STATS] || {};
+  const today = todayKey();
+  return {
+    totalApproved: Number(raw.totalApproved) || 0,
+    todayDate: raw.todayDate === today ? today : today,
+    todayApproved: raw.todayDate === today ? (Number(raw.todayApproved) || 0) : 0,
+    todayBlocked: raw.todayDate === today ? (Number(raw.todayBlocked) || 0) : 0,
+    lastApprovedAt: raw.lastApprovedAt || ''
+  };
+}
+
+async function updateBadge(settingsOverride, statsOverride) {
+  const settings = settingsOverride || (await getSettings());
+  const stats = statsOverride || (await getStats());
+
+  if (!settings.enabled) {
+    await chrome.action.setBadgeText({ text: 'OFF' });
+    await chrome.action.setBadgeBackgroundColor({ color: '#64748b' });
+    return;
+  }
+
+  const label = stats.todayApproved > 0
+    ? (stats.todayApproved > 99 ? '99+' : String(stats.todayApproved))
+    : 'ON';
+  await chrome.action.setBadgeText({ text: label });
+  await chrome.action.setBadgeBackgroundColor({ color: '#0d9488' });
+}
+
+async function syncWatchdogAlarm(settingsOverride) {
+  const settings = settingsOverride || (await getSettings());
+  if (settings.enabled && settings.backgroundWatchdog) {
+    await chrome.alarms.create(WATCHDOG_ALARM, { periodInMinutes: 0.5 });
+  } else {
+    await chrome.alarms.clear(WATCHDOG_ALARM);
+  }
+}
+
+async function pingGeminiTabs() {
+  const settings = await getSettings();
+  if (!settings.enabled) return { pinged: 0 };
+
+  const tabs = await chrome.tabs.query({ url: 'https://gemini.google.com/*' });
+  let pinged = 0;
+  for (const tab of tabs) {
+    if (!tab.id) continue;
+    try {
+      await chrome.tabs.sendMessage(tab.id, { type: 'GUARDIAN_SCAN_NOW', source: 'watchdog' });
+      pinged++;
+    } catch (_) {
+      // Tab may still be loading or discarded; ignore safely.
+    }
+  }
+  return { pinged };
+}
+
+async function recordGuardianEvent(event, sender) {
+  const stats = await getStats();
+  const data = await chrome.storage.local.get(STORAGE_KEYS.LOG);
+  const log = Array.isArray(data[STORAGE_KEYS.LOG]) ? data[STORAGE_KEYS.LOG] : [];
+
+  const entry = {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    at: new Date().toISOString(),
+    kind: event.kind === 'blocked' ? 'blocked' : 'approved',
+    appName: String(event.appName || 'CodeBridge'),
+    toolName: String(event.toolName || 'unknown'),
+    buttonLabel: String(event.buttonLabel || ''),
+    buttonKind: String(event.buttonKind || ''),
+    attempt: Number(event.attempt) || 1,
+    tabTitle: sender?.tab?.title ? String(sender.tab.title).slice(0, 80) : '',
+    tabId: sender?.tab?.id || null
+  };
+
+  if (entry.kind === 'approved') {
+    stats.totalApproved += 1;
+    stats.todayApproved += 1;
+    stats.lastApprovedAt = entry.at;
+  } else {
+    stats.todayBlocked += 1;
+  }
+
+  const nextLog = [entry, ...log].slice(0, MAX_LOG_ENTRIES);
+  await chrome.storage.local.set({
+    [STORAGE_KEYS.LOG]: nextLog,
+    [STORAGE_KEYS.STATS]: stats
+  });
+  await updateBadge(null, stats);
+  return { entry, stats };
+}
+
+// Register ALL listeners synchronously at top level (MV3 requirement).
+chrome.runtime.onInstalled.addListener(async (details) => {
+  const existing = await chrome.storage.local.get(STORAGE_KEYS.SETTINGS);
+  const settings = existing[STORAGE_KEYS.SETTINGS]
+    ? normalizeSettings(existing[STORAGE_KEYS.SETTINGS])
+    : { ...DEFAULT_SETTINGS };
+  if (details.reason === 'install' || !existing[STORAGE_KEYS.SETTINGS]) {
+    await chrome.storage.local.set({ [STORAGE_KEYS.SETTINGS]: settings });
+  }
+  await syncWatchdogAlarm(settings);
+  await updateBadge(settings);
+});
+
+chrome.runtime.onStartup.addListener(async () => {
+  const settings = await getSettings();
+  await syncWatchdogAlarm(settings);
+  await updateBadge(settings);
+});
+
+chrome.storage.onChanged.addListener(async (changes, areaName) => {
+  if (areaName !== 'local') return;
+  if (changes[STORAGE_KEYS.SETTINGS]) {
+    const next = normalizeSettings(changes[STORAGE_KEYS.SETTINGS].newValue);
+    await syncWatchdogAlarm(next);
+    await updateBadge(next);
+  }
+});
+
+chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name !== WATCHDOG_ALARM) return;
+  await updateBadge();
+  await pingGeminiTabs();
+});
+
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  if (changeInfo.status !== 'complete') return;
+  if (!tab?.url || !tab.url.startsWith('https://gemini.google.com/')) return;
+  const settings = await getSettings();
+  if (!settings.enabled) return;
+  try {
+    await chrome.tabs.sendMessage(tabId, { type: 'GUARDIAN_SCAN_NOW', source: 'tab_complete' });
+  } catch (_) {
+    // Content script not ready yet; it scans on load anyway.
+  }
+});
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  (async () => {
+    if (!message || typeof message.type !== 'string') {
+      sendResponse({ ok: false, error: 'invalid_message' });
+      return;
+    }
+
+    switch (message.type) {
+      case 'GUARDIAN_EVENT': {
+        const res = await recordGuardianEvent(message.event || {}, sender);
+        sendResponse({ ok: true, ...res });
+        return;
+      }
+      case 'GUARDIAN_GET_STATE': {
+        const [settings, stats, logWrap] = await Promise.all([
+          getSettings(),
+          getStats(),
+          chrome.storage.local.get(STORAGE_KEYS.LOG)
+        ]);
+        const log = Array.isArray(logWrap[STORAGE_KEYS.LOG]) ? logWrap[STORAGE_KEYS.LOG] : [];
+        sendResponse({ ok: true, settings, stats, log });
+        return;
+      }
+      case 'GUARDIAN_SAVE_SETTINGS': {
+        const next = normalizeSettings(message.settings);
+        await chrome.storage.local.set({ [STORAGE_KEYS.SETTINGS]: next });
+        await syncWatchdogAlarm(next);
+        await updateBadge(next);
+        sendResponse({ ok: true, settings: next });
+        return;
+      }
+      case 'GUARDIAN_CLEAR_LOG': {
+        await chrome.storage.local.set({ [STORAGE_KEYS.LOG]: [] });
+        sendResponse({ ok: true });
+        return;
+      }
+      case 'GUARDIAN_SCAN_ALL': {
+        const res = await pingGeminiTabs();
+        sendResponse({ ok: true, ...res });
+        return;
+      }
+      default:
+        sendResponse({ ok: false, error: 'unknown_type' });
+    }
+  })().catch((err) => {
+    sendResponse({ ok: false, error: String(err?.message || err) });
+  });
+  return true;
+});

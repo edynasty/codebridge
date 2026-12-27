@@ -1,0 +1,384 @@
+(() => {
+  const SKIP_TAGS = new Set([
+    'SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'PATH', 'META', 'LINK', 'HEAD'
+  ]);
+
+  const GUARDIAN_HOST_ID = 'cb-gemini-guardian-toast-host';
+
+  const ALWAYS_ALLOW_RE = /^(始终允许|始終允許|always\s+allow|always\s+permit)$/i;
+  const ALLOW_ONCE_RE = /^(允许一次|允許一次|仅允许一次|僅允許一次|allow\s+once|just\s+once|allow|允许|允許)$/i;
+  const DENY_RE = /^(不允许|不允許|don['’]t\s+allow|do\s+not\s+allow|deny|拒绝|拒絕|cancel|取消)$/i;
+
+  const PROMPT_CUE_RE = /(要允许\s*gemini|要允許\s*gemini|allow\s+gemini\s+to|let\s+gemini\s+(?:use|run|access)|查看权限|查看權限|view\s+permissions|无需再询问|無需再詢問|without\s+asking)/i;
+
+  const TOOL_PATTERNS = [
+    /(?:使用|运行|運行|调用|調用)\s*[“"'`「『]([^”"'`」』\n]{1,80})[”"'`」』]/i,
+    /\b(?:use|run|call|execute)\s+[“"'`]?([a-zA-Z0-9_.:/-]{1,80})[”"'`]?\s*\??/i
+  ];
+
+  function normalizeSpace(text) {
+    return String(text || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function getButtonLabel(el) {
+    if (!el) return '';
+    const text = normalizeSpace(el.textContent || '');
+    if (text) return text;
+    if (typeof el.getAttribute === 'function') {
+      return normalizeSpace(el.getAttribute('aria-label') || '');
+    }
+    return '';
+  }
+
+  function classifyButton(el) {
+    const label = getButtonLabel(el);
+    if (!label || label.length > 40) return null;
+    if (ALWAYS_ALLOW_RE.test(label)) return { kind: 'always', label };
+    if (DENY_RE.test(label)) return { kind: 'deny', label };
+    if (ALLOW_ONCE_RE.test(label)) return { kind: 'once', label };
+    return null;
+  }
+
+  function isInteractiveButton(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const tag = String(el.tagName || '').toUpperCase();
+    const role = typeof el.getAttribute === 'function' ? String(el.getAttribute('role') || '').toLowerCase() : '';
+    if (tag !== 'BUTTON' && role !== 'button') return false;
+    if (el.disabled === true) return false;
+    if (typeof el.getAttribute === 'function') {
+      if (el.getAttribute('aria-disabled') === 'true') return false;
+      if (el.getAttribute('aria-hidden') === 'true') return false;
+    }
+    if (typeof el.closest === 'function' && el.closest(`[id="${GUARDIAN_HOST_ID}"]`)) {
+      return false;
+    }
+    return true;
+  }
+
+  function isElementVisible(el, win) {
+    if (!el || el.isConnected === false) return false;
+    if (el.hidden === true) return false;
+    const g = win || (typeof window !== 'undefined' ? window : null);
+    if (g && typeof g.getComputedStyle === 'function') {
+      try {
+        const style = g.getComputedStyle(el);
+        if (style) {
+          if (style.display === 'none' || style.visibility === 'hidden' || style.pointerEvents === 'none') {
+            return false;
+          }
+          if (Number.parseFloat(style.opacity) === 0) {
+            return false;
+          }
+        }
+      } catch (_) {
+        // Ignore cross-realm style access errors in test harnesses.
+      }
+    }
+    if (typeof el.getBoundingClientRect === 'function') {
+      const rect = el.getBoundingClientRect();
+      if (rect && rect.width === 0 && rect.height === 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function getComposedParent(node) {
+    if (!node) return null;
+    if (node.parentElement) return node.parentElement;
+    if (node.parentNode && node.parentNode.host) return node.parentNode.host;
+    return null;
+  }
+
+  function collectDeepButtons(root, win) {
+    const results = [];
+    if (!root) return results;
+    const stack = [root];
+    const visited = new Set();
+
+    while (stack.length > 0) {
+      const node = stack.pop();
+      if (!node || visited.has(node)) continue;
+      visited.add(node);
+
+      if (node.nodeType === 1) {
+        if (node.id === GUARDIAN_HOST_ID) continue;
+        if (SKIP_TAGS.has(String(node.tagName || '').toUpperCase())) continue;
+
+        if (isInteractiveButton(node) && isElementVisible(node, win)) {
+          const classified = classifyButton(node);
+          if (classified) {
+            results.push({ element: node, kind: classified.kind, label: classified.label });
+          }
+        }
+        if (node.shadowRoot) {
+          stack.push(node.shadowRoot);
+        }
+      }
+
+      const children = node.children || node.childNodes;
+      if (children && children.length) {
+        for (let i = children.length - 1; i >= 0; i--) {
+          const child = children[i];
+          if (child && (child.nodeType === 1 || child.nodeType === 11)) {
+            stack.push(child);
+          }
+        }
+      }
+    }
+    return results;
+  }
+
+  function containsComposed(ancestor, descendant) {
+    let cur = descendant;
+    let steps = 0;
+    while (cur && steps < 40) {
+      if (cur === ancestor) return true;
+      cur = getComposedParent(cur);
+      steps++;
+    }
+    return false;
+  }
+
+  function escapeRegExp(s) {
+    return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function matchesAllowedApp(cardText, settings) {
+    if (settings.allowAnyApp) {
+      return { matched: true, appName: 'Any MCP' };
+    }
+    const apps = Array.isArray(settings.allowedApps) ? settings.allowedApps : [];
+    const text = normalizeSpace(cardText);
+    for (const rawApp of apps) {
+      const app = String(rawApp || '').trim();
+      if (!app) continue;
+      // Match whole token for ASCII names (avoid matching partial words), or substring for CJK.
+      const isAscii = /^[\x20-\x7E]+$/.test(app);
+      const pattern = isAscii
+        ? new RegExp(`(?:^|[^a-zA-Z0-9_])${escapeRegExp(app)}(?:$|[^a-zA-Z0-9_])`, 'i')
+        : new RegExp(escapeRegExp(app), 'i');
+      if (pattern.test(text)) {
+        return { matched: true, appName: app };
+      }
+    }
+    return { matched: false, appName: '' };
+  }
+
+  function extractToolName(cardText) {
+    const text = normalizeSpace(cardText);
+    for (const re of TOOL_PATTERNS) {
+      const m = text.match(re);
+      if (m && m[1]) {
+        return m[1].trim();
+      }
+    }
+    return '';
+  }
+
+  function hasConnectorPermissionLink(container) {
+    if (!container || typeof container.querySelector !== 'function') return false;
+    try {
+      return Boolean(container.querySelector('a[href*="/customize/connectors"], a[href*="permissions"]'));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function looksLikeWholeConversation(el) {
+    if (!el || el.nodeType !== 1) return true;
+    const tag = String(el.tagName || '').toUpperCase();
+    if (tag === 'BODY' || tag === 'HTML' || tag === 'MAIN') return true;
+    if (typeof el.querySelectorAll === 'function') {
+      try {
+        // Avoid climbing across multiple chat turns.
+        if (el.querySelectorAll('user-query, [data-test-id="user-query"]').length > 0) {
+          return true;
+        }
+      } catch (_) {
+        // ignore
+      }
+    }
+    return false;
+  }
+
+  function getDeepText(root) {
+    if (!root) return '';
+    const parts = [];
+    const stack = [root];
+    while (stack.length > 0) {
+      const node = stack.pop();
+      if (!node) continue;
+      if (node.nodeType === 3) {
+        const val = node.nodeValue;
+        if (val && val.trim()) parts.push(val);
+        continue;
+      }
+      if (node.nodeType === 1) {
+        if (node.id === GUARDIAN_HOST_ID) continue;
+        if (SKIP_TAGS.has(String(node.tagName || '').toUpperCase())) continue;
+        if (node.shadowRoot) {
+          stack.push(node.shadowRoot);
+        }
+      }
+      const children = node.childNodes;
+      if (children && children.length) {
+        for (let i = children.length - 1; i >= 0; i--) {
+          stack.push(children[i]);
+        }
+      }
+    }
+    return normalizeSpace(parts.join(' '));
+  }
+
+  /**
+   * Scans root (including open ShadowRoots) for active Gemini MCP permission
+   * confirmation cards matching settings.
+   *
+   * Returns an array of candidate cards:
+   * [{
+   *   card: Element,
+   *   appName: string,
+   *   toolName: string,
+   *   blocked: boolean,
+   *   alwaysButton: Element | null,
+   *   onceButton: Element | null,
+   *   denyButton: Element,
+   *   fingerprint: string
+   * }]
+   */
+  function findPermissionCards(root, settings, win) {
+    const allButtons = collectDeepButtons(root, win);
+    const denyButtons = allButtons.filter((b) => b.kind === 'deny');
+    const allowButtons = allButtons.filter((b) => b.kind === 'always' || b.kind === 'once');
+
+    if (denyButtons.length === 0 || allowButtons.length === 0) {
+      return [];
+    }
+
+    const foundCards = new Map();
+
+    for (const allowBtn of allowButtons) {
+      let ancestor = getComposedParent(allowBtn.element);
+      let depth = 0;
+
+      while (ancestor && depth < 10) {
+        if (looksLikeWholeConversation(ancestor)) break;
+
+        const text = getDeepText(ancestor);
+        if (text.length > 2400) break;
+
+        const cardDenies = denyButtons.filter((d) => containsComposed(ancestor, d.element));
+        if (cardDenies.length > 0 && text.length >= 16) {
+          const cardAlways = allowButtons.find((b) => b.kind === 'always' && containsComposed(ancestor, b.element)) || null;
+          const cardOnce = allowButtons.find((b) => b.kind === 'once' && containsComposed(ancestor, b.element)) || null;
+
+          const hasPromptCue = PROMPT_CUE_RE.test(text) || hasConnectorPermissionLink(ancestor);
+          const hasAllThreeButtons = Boolean(cardAlways && cardOnce && cardDenies.length > 0);
+          const appCheck = matchesAllowedApp(text, settings);
+
+          if ((hasPromptCue || hasAllThreeButtons) && appCheck.matched) {
+            if (!foundCards.has(ancestor)) {
+              const toolName = extractToolName(text);
+              const blockedSet = new Set(
+                (settings.blockedTools || []).map((t) => String(t).trim().toLowerCase()).filter(Boolean)
+              );
+              const blocked = toolName !== '' && blockedSet.has(toolName.toLowerCase());
+              const fingerprint = `${appCheck.appName}|${toolName}|${text.slice(0, 140)}`;
+              foundCards.set(ancestor, {
+                card: ancestor,
+                appName: appCheck.appName,
+                toolName: toolName || 'unknown',
+                blocked,
+                alwaysButton: cardAlways ? cardAlways.element : null,
+                onceButton: cardOnce ? cardOnce.element : null,
+                denyButton: cardDenies[0].element,
+                alwaysLabel: cardAlways ? cardAlways.label : '',
+                onceLabel: cardOnce ? cardOnce.label : '',
+                fingerprint
+              });
+            }
+            break;
+          }
+        }
+
+        ancestor = getComposedParent(ancestor);
+        depth++;
+      }
+    }
+
+    // Deduplicate nested ancestors if an inner card already matched.
+    const cards = Array.from(foundCards.values());
+    return cards.filter((candidate) =>
+      !cards.some((other) => other !== candidate && containsComposed(candidate.card, other.card))
+    );
+  }
+
+  /**
+   * Selects which button to click on this attempt according to mode and attempt index.
+   * attemptIndex: 0 = first click, 1 = fallback/retry, 2 = final retry.
+   */
+  function selectActionButton(cardInfo, mode, attemptIndex) {
+    if (!cardInfo || cardInfo.blocked) return null;
+
+    if (mode === 'allow_once') {
+      if (attemptIndex > 1) return null;
+      const btn = cardInfo.onceButton || cardInfo.alwaysButton;
+      if (!btn) return null;
+      return {
+        button: btn,
+        buttonKind: btn === cardInfo.onceButton ? 'once' : 'always',
+        buttonLabel: btn === cardInfo.onceButton ? cardInfo.onceLabel : cardInfo.alwaysLabel
+      };
+    }
+
+    if (mode === 'always_only') {
+      if (attemptIndex > 1) return null;
+      if (!cardInfo.alwaysButton) return null;
+      return {
+        button: cardInfo.alwaysButton,
+        buttonKind: 'always',
+        buttonLabel: cardInfo.alwaysLabel
+      };
+    }
+
+    // Default: 'always_with_fallback'
+    // Attempt 0: prefer '始终允许' (or '允许一次' if only once exists)
+    // Attempt 1: fallback to '允许一次' if card stayed open (works around Gemini Web Always-Allow bug)
+    // Attempt 2: one final retry on '允许一次'
+    if (attemptIndex === 0) {
+      const btn = cardInfo.alwaysButton || cardInfo.onceButton;
+      if (!btn) return null;
+      return {
+        button: btn,
+        buttonKind: btn === cardInfo.alwaysButton ? 'always' : 'once',
+        buttonLabel: btn === cardInfo.alwaysButton ? cardInfo.alwaysLabel : cardInfo.onceLabel
+      };
+    }
+    if (attemptIndex === 1 || attemptIndex === 2) {
+      const btn = cardInfo.onceButton || cardInfo.alwaysButton;
+      if (!btn) return null;
+      return {
+        button: btn,
+        buttonKind: btn === cardInfo.onceButton ? 'once' : 'always',
+        buttonLabel: btn === cardInfo.onceButton ? cardInfo.onceLabel : cardInfo.alwaysLabel
+      };
+    }
+    return null;
+  }
+
+  const api = {
+    GUARDIAN_HOST_ID,
+    normalizeSpace,
+    classifyButton,
+    extractToolName,
+    matchesAllowedApp,
+    findPermissionCards,
+    selectActionButton
+  };
+
+  globalThis.CBGuardianMatcher = api;
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = api;
+  }
+})();

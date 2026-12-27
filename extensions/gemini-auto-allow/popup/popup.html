@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>CodeBridge Gemini Guardian</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <img src="../icons/icon-48.png" alt="" width="26" height="26" class="brand-icon">
+        <div>
+          <h1>CodeBridge Guardian</h1>
+          <p class="subtitle">Gemini MCP 自动允许守护</p>
+        </div>
+      </div>
+      <label class="switch-wrap" title="开启或暂停自动允许守护">
+        <span class="status-pill" id="status-pill">守护中</span>
+        <input id="enabled-toggle" type="checkbox" role="switch" aria-label="开启自动允许守护" class="toggle-input">
+        <span class="toggle-track" aria-hidden="true"></span>
+      </label>
+    </header>
+
+    <section class="stats-row" aria-label="守护状态摘要">
+      <div class="stat-card">
+        <span class="stat-label">今日自动允许</span>
+        <strong class="stat-value" id="stat-today">0</strong>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">累计守护次数</span>
+        <strong class="stat-value" id="stat-total">0</strong>
+      </div>
+      <div class="stat-action">
+        <button id="scan-btn" type="button" class="btn-secondary">立即扫描</button>
+        <span class="tab-hint" id="tab-hint">检测中…</span>
+      </div>
+    </section>
+
+    <section class="panel" aria-label="守护策略设置">
+      <div class="field">
+        <label for="mode-select">点击策略</label>
+        <select id="mode-select">
+          <option value="always_with_fallback">始终允许优先（未关闭自动回退允许一次）</option>
+          <option value="allow_once">仅点击「允许一次」（更保守）</option>
+          <option value="always_only">仅点击「始终允许」</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="allowed-apps">允许自动放行的应用名</label>
+        <input id="allowed-apps" type="text" placeholder="CodeBridge" autocomplete="off" spellcheck="false">
+        <p class="hint">仅匹配含对应应用名与「不允许」按钮的确认弹窗，逗号分隔多个应用。</p>
+      </div>
+
+      <label class="check-row">
+        <input id="allow-any-app" type="checkbox">
+        <span>放行所有自定义 MCP 应用（不限应用名）</span>
+      </label>
+
+      <details class="advanced">
+        <summary>高级与安全选项</summary>
+        <div class="advanced-body">
+          <div class="field">
+            <label for="blocked-tools">拦截黑名单工具（可选，留空全部放行）</label>
+            <input id="blocked-tools" type="text" placeholder="例如：computer_click, bash" autocomplete="off" spellcheck="false">
+          </div>
+
+          <div class="field-grid">
+            <div class="field">
+              <label for="click-delay">首次延迟 (ms)</label>
+              <input id="click-delay" type="number" min="0" max="5000" step="50">
+            </div>
+            <div class="field">
+              <label for="fallback-delay">回退等待 (ms)</label>
+              <input id="fallback-delay" type="number" min="400" max="10000" step="100">
+            </div>
+          </div>
+
+          <label class="check-row">
+            <input id="watchdog-toggle" type="checkbox">
+            <span>后台标签页定时唤醒守护（每 30 秒巡检）</span>
+          </label>
+
+          <label class="check-row">
+            <input id="toast-toggle" type="checkbox">
+            <span>页面右下角显示轻量放行提示</span>
+          </label>
+        </div>
+      </details>
+
+      <div class="save-bar">
+        <span id="save-feedback" class="save-feedback" role="status" aria-live="polite"></span>
+        <button id="save-btn" type="button" class="btn-primary">保存设置</button>
+      </div>
+    </section>
+
+    <section class="panel log-panel" aria-label="最近自动放行记录">
+      <div class="panel-head">
+        <h2>最近守护记录</h2>
+        <button id="clear-log-btn" type="button" class="btn-ghost">清空</button>
+      </div>
+      <ul id="log-list" class="log-list">
+        <li class="log-empty">暂无自动放行记录</li>
+      </ul>
+    </section>
+  </main>
+
+  <script src="../shared/config.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
