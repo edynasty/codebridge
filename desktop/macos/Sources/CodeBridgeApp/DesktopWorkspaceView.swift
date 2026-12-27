@@ -154,6 +154,15 @@ struct DesktopWorkspaceView: View {
                 action: { viewModel.openConnections(tab: tab) }
             ))
         }
+        items.append(CBCommandItem(
+            id: "conn.chrome_ext",
+            title: L10n.text("desktop.export.chrome_ext.title", fallback: "Gemini Web Auto-Allow Chrome Extension"),
+            subtitle: L10n.text("desktop.connections.tab.plugins_skills", fallback: "Plugins & Skills"),
+            category: channelCategory,
+            symbolName: "shield.checkmark.fill",
+            tint: CBColor.positive,
+            action: { viewModel.openConnections(tab: .pluginsSkills) }
+        ))
 
         let hostCategory = L10n.text("desktop.nav.hub", fallback: "Hub")
         for host in viewModel.hubManagedHosts.prefix(10) {

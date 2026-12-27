@@ -25,21 +25,24 @@ import (
 	"time"
 
 	pluginv2 "github.com/edynasty/codebridge/deploy/agent-plugin-v2"
+	geminiguardian "github.com/edynasty/codebridge/extensions/gemini-auto-allow"
 )
 
 const (
-	DefaultPackageDir     = "deploy/agent-plugin"
-	DefaultV2PackageDir   = "deploy/agent-plugin-v2"
-	DefaultUnifiedName    = "codebridge-unified"
-	DefaultUnifiedAppID   = "asdk_app_6aebba6fa8c88191bcaec58a39ff7bcf"
-	DefaultUnifiedVersion = "1.0.23"
-	DefaultDeveloperName  = "tang xingpeng"
-	DefaultDeveloperEmail = "54txp1997@gmail.com"
-	DefaultWebsiteURL     = "https://cb.edynasty.asia"
+	DefaultPackageDir       = "deploy/agent-plugin"
+	DefaultV2PackageDir     = "deploy/agent-plugin-v2"
+	DefaultUnifiedName      = "codebridge-unified"
+	DefaultUnifiedAppID     = "asdk_app_6aebba6fa8c88191bcaec58a39ff7bcf"
+	DefaultUnifiedVersion   = "1.0.23"
+	DefaultChromeExtVersion = "0.1.0"
+	DefaultDeveloperName    = "tang xingpeng"
+	DefaultDeveloperEmail   = "54txp1997@gmail.com"
+	DefaultWebsiteURL       = "https://cb.edynasty.asia"
 
-	ModePlugin       = "plugin"
-	ModeUnified      = "unified"
-	ModeGeminiSkills = "gemini-skills"
+	ModePlugin          = "plugin"
+	ModeUnified         = "unified"
+	ModeGeminiSkills    = "gemini-skills"
+	ModeGeminiChromeExt = "gemini-chrome-ext"
 )
 
 // manifests are the files pluginpkg regenerates; every other file in the
@@ -86,6 +89,23 @@ func EmbeddedV2FS() fs.FS {
 	return pluginv2.FS
 }
 
+// EmbeddedChromeExtFS returns the embedded extensions/gemini-auto-allow runtime tree.
+func EmbeddedChromeExtFS() fs.FS {
+	return geminiguardian.FS
+}
+
+// EmbeddedChromeExtVersion returns the version declared in the embedded Chrome
+// extension manifest.json, falling back to DefaultChromeExtVersion.
+func EmbeddedChromeExtVersion() string {
+	doc, err := readManifest(geminiguardian.FS, "manifest.json")
+	if err == nil {
+		if v, ok := doc["version"].(string); ok && strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return DefaultChromeExtVersion
+}
+
 // BuildFiles returns the generated package as a path -> content map keyed by
 // slash-separated paths inside the archive root.
 func BuildFiles(opts Options) (map[string][]byte, error) {
@@ -96,8 +116,10 @@ func BuildFiles(opts Options) (map[string][]byte, error) {
 		return buildUnifiedPluginFiles(opts)
 	case ModeGeminiSkills:
 		return buildGeminiSkillsFiles(opts)
+	case ModeGeminiChromeExt:
+		return buildGeminiChromeExtFiles(opts)
 	default:
-		return nil, fmt.Errorf("unsupported mode %q (expected plugin, unified, or gemini-skills)", opts.Mode)
+		return nil, fmt.Errorf("unsupported mode %q (expected plugin, unified, gemini-skills, or gemini-chrome-ext)", opts.Mode)
 	}
 }
 
@@ -462,6 +484,55 @@ func buildGeminiSkillsFiles(opts Options) (map[string][]byte, error) {
 
 	files["SKILL.md"] = []byte(buildGeminiRootSkillMD(skillNames))
 	files["README.md"] = []byte(buildGeminiSkillsReadme(version, skillNames, opts.MCPURL))
+	return files, nil
+}
+
+// buildGeminiChromeExtFiles assembles the clean runtime files of the CodeBridge
+// Gemini Guardian MV3 Chrome extension (excluding tests and Go embed helpers).
+func buildGeminiChromeExtFiles(opts Options) (map[string][]byte, error) {
+	srcFS := opts.SourceFS
+	srcLabel := "embedded:extensions/gemini-auto-allow"
+	if srcFS == nil {
+		if dir := strings.TrimSpace(opts.PackageDir); dir != "" {
+			srcFS = os.DirFS(dir)
+			srcLabel = dir
+		} else {
+			srcFS = geminiguardian.FS
+		}
+	}
+
+	files := map[string][]byte{}
+	err := fs.WalkDir(srcFS, ".", func(rel string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if rel == "." {
+			return nil
+		}
+		rel = path.Clean(rel)
+		if d.IsDir() {
+			if rel == "tests" || strings.HasPrefix(rel, "tests/") || strings.HasPrefix(d.Name(), ".") {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		base := path.Base(rel)
+		if isIgnoredSourceFile(rel) || strings.HasPrefix(base, "._") || strings.HasPrefix(rel, "tests/") {
+			return nil
+		}
+		raw, err := fs.ReadFile(srcFS, rel)
+		if err != nil {
+			return err
+		}
+		files[rel] = raw
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("walk chrome extension in %s: %w", srcLabel, err)
+	}
+	if _, ok := files["manifest.json"]; !ok {
+		return nil, fmt.Errorf("chrome extension in %s is missing manifest.json", srcLabel)
+	}
 	return files, nil
 }
 

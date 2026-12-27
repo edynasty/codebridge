@@ -1832,6 +1832,9 @@ func (s *Server) handleHubExport(w http.ResponseWriter, r *http.Request) {
 	case "gemini_skills":
 		filename = "codebridge-gemini-skills.zip"
 		contentType = "application/zip"
+	case "gemini_chrome_ext":
+		filename = "codebridge-gemini-guardian.zip"
+		contentType = "application/zip"
 	case "chatgpt_unified":
 		if format == "zip" {
 			filename = "codebridge-chatgpt-unified.zip"
@@ -1844,7 +1847,7 @@ func (s *Server) handleHubExport(w http.ResponseWriter, r *http.Request) {
 		filename = "codebridge-chatgpt-plugin.zip"
 		contentType = "application/zip"
 	default:
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "kind must be gemini_skills, chatgpt_unified, or chatgpt_plugin"})
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "kind must be gemini_skills, gemini_chrome_ext, chatgpt_unified, or chatgpt_plugin"})
 		return
 	}
 	tmpDir, err := os.MkdirTemp("", "codebridge-export-*")

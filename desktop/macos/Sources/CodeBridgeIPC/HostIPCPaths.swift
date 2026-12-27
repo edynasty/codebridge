@@ -38,6 +38,12 @@ public enum HostIPCPaths {
         homeDirectory + "/Library/Application Support/CodeBridge"
     }
 
+    /// Fixed local directory for the unpacked CodeBridge Gemini Guardian Chrome extension.
+    /// Keeping a stable path lets Chrome preserve the Extension ID and user settings across upgrades.
+    public static var chromeExtensionDirectory: String {
+        applicationSupportDirectory + "/extensions/gemini-auto-allow"
+    }
+
     public static var runDirectory: String {
         applicationSupportDirectory + "/run"
     }

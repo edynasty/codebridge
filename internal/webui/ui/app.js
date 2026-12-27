@@ -163,7 +163,7 @@
       "connections.tab.apps": "已连接应用",
       "connections.tab.cloudflare": "Cloudflare 隧道",
       "connections.tab.hub": "Hub / 隧道",
-      "connections.tab.export": "导出与日志",
+      "connections.tab.export": "插件与导出",
       "connections.embedded_title": "内置 HTTP MCP 服务",
       "connections.embedded_desc": "在 codebridged 内直接提供带鉴权的 Streamable HTTP (/mcp) 与 Legacy SSE (/sse) 通用 MCP 入口，支持 Muse、Gemini、Claude、Cursor 与 Antigravity。默认关闭，绝不暴露无鉴权端口。",
       "connections.open_page": "打开页面",
@@ -257,6 +257,13 @@
       "export.unified_desc": "统一应用绑定包（不含硬编码 mcp.json）。",
       "export.plugin_desc": "完整 V2 插件包（包含绑定公网 /mcp 地址的 mcp.json 与 .mcp.json）。",
       "export.download": "生成并下载",
+      "export.chrome_ext.title": "Gemini 网页版自动允许 Chrome 扩展",
+      "export.chrome_ext.subtitle": "自动点击 Gemini 网页版中 CodeBridge MCP 的确认弹窗（优先「始终允许」，智能降级「允许一次」），支持黑名单、暂停与浮层提示。",
+      "export.chrome_ext.download_zip": "下载扩展 ZIP",
+      "export.chrome_ext.copy_chrome_url": "复制 chrome://extensions/",
+      "export.chrome_ext.cli_label": "终端一键部署（自动安装到固定目录，升级免换扩展 ID）",
+      "export.chrome_ext.copy_cmd": "复制命令",
+      "export.chrome_ext.steps": "步骤：1. 点击上方「下载扩展 ZIP」解压到固定目录，或复制终端命令一键安装；2. 在 Chrome 打开 chrome://extensions/ → 开启右上角「开发者模式」→ 点「加载已解压的扩展程序」（后续升级只需重跑并在扩展页点刷新图标）。",
       "settings.title": "设置",
       "settings.language": "界面语言",
       "settings.language_desc": "立即切换中文或英文界面。",
@@ -448,7 +455,7 @@
       "connections.tab.apps": "Connected Apps",
       "connections.tab.cloudflare": "Cloudflare",
       "connections.tab.hub": "Hub / Tunnel",
-      "connections.tab.export": "Export & Local",
+      "connections.tab.export": "Plugins & Export",
       "connections.embedded_title": "Embedded HTTP MCP Server",
       "connections.embedded_desc": "Authenticated Streamable HTTP (/mcp) & Legacy SSE (/sse) for Muse, Gemini, Claude, Cursor, and Antigravity. Disabled by default; never unauthenticated.",
       "connections.open_page": "Open Page",
@@ -542,6 +549,13 @@
       "export.unified_desc": "App-binding unified bundle without hardcoded mcp.json.",
       "export.plugin_desc": "Full V2 plugin archive with mcp.json & .mcp.json bound to your HTTPS /mcp endpoint.",
       "export.download": "Download Package",
+      "export.chrome_ext.title": "Gemini Web Auto-Allow Chrome Extension",
+      "export.chrome_ext.subtitle": "Automatically clicks CodeBridge MCP approval prompts on gemini.google.com (\"Always allow\" first, smart fallback to \"Allow once\") with tool blacklist, pause, and live toast.",
+      "export.chrome_ext.download_zip": "Download Extension ZIP",
+      "export.chrome_ext.copy_chrome_url": "Copy chrome://extensions/",
+      "export.chrome_ext.cli_label": "One-Click CLI Deploy (installs to a fixed folder, keeps Extension ID across upgrades)",
+      "export.chrome_ext.copy_cmd": "Copy Command",
+      "export.chrome_ext.steps": "Steps: 1. Download the ZIP above and unzip to a fixed folder, or run the one-click CLI command; 2. Open chrome://extensions/ in Chrome → enable Developer mode → Load unpacked (for future upgrades, re-run and click Reload).",
       "settings.title": "Settings",
       "settings.language": "Language",
       "settings.language_desc": "Switch interface language immediately.",
@@ -3628,9 +3642,9 @@
   }
 
   // Export package download helper
-  async function downloadExport(kind, extra = {}, btn) {
-    const fb = $("export-feedback");
-    fb.className = "inline-feedback hidden";
+  async function downloadExport(kind, extra = {}, btn, feedbackEl = null) {
+    const fb = feedbackEl || $("export-feedback");
+    if (fb) fb.className = "inline-feedback hidden";
     if (btn) btn.disabled = true;
     try {
       const headers = { "Content-Type": "application/json" };
@@ -3649,7 +3663,10 @@
         throw new Error(msg);
       }
       const blob = await res.blob();
-      const filename = res.headers.get("X-CodeBridge-Export-Filename") || (kind === "chatgpt_unified" ? "codebridge-chatgpt-unified.tar.gz" : `codebridge-${kind}.zip`);
+      const defaultName = kind === "chatgpt_unified"
+        ? "codebridge-chatgpt-unified.tar.gz"
+        : (kind === "gemini_chrome_ext" ? "codebridge-gemini-guardian.zip" : `codebridge-${kind}.zip`);
+      const filename = res.headers.get("X-CodeBridge-Export-Filename") || defaultName;
       const sha = res.headers.get("X-CodeBridge-Export-SHA256") || "";
       const fcount = res.headers.get("X-CodeBridge-Export-FileCount") || "";
       const url = URL.createObjectURL(blob);
@@ -3660,12 +3677,16 @@
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      fb.textContent = `${state.lang === "zh" ? "已生成并下载" : "Downloaded"}: ${filename}${fcount ? ` · ${fcount} files` : ""}${sha ? ` · SHA256 ${sha.slice(0, 12)}…` : ""}`;
-      fb.className = "inline-feedback ok";
+      if (fb) {
+        fb.textContent = `${state.lang === "zh" ? "已生成并下载" : "Downloaded"}: ${filename}${fcount ? ` · ${fcount} files` : ""}${sha ? ` · SHA256 ${sha.slice(0, 12)}…` : ""}`;
+        fb.className = "inline-feedback ok";
+      }
       showToast(`${state.lang === "zh" ? "已下载" : "Downloaded"} ${filename}`);
     } catch (e) {
-      fb.textContent = e.message;
-      fb.className = "inline-feedback";
+      if (fb) {
+        fb.textContent = e.message;
+        fb.className = "inline-feedback";
+      }
       showToast(e.message);
     } finally {
       if (btn) btn.disabled = false;
@@ -3688,6 +3709,7 @@
       { cat: t("palette.cat.channels"), title: t("connections.tab.cloudflare"), sub: t("nav.connections"), run: () => { switchConnectionsTab("cloudflare"); switchTab("connections"); } },
       { cat: t("palette.cat.channels"), title: t("connections.tab.hub"), sub: t("nav.connections"), run: () => { switchConnectionsTab("hub"); switchTab("connections"); } },
       { cat: t("palette.cat.channels"), title: t("connections.tab.export"), sub: t("nav.connections"), run: () => { switchConnectionsTab("export"); switchTab("connections"); } },
+      { cat: t("palette.cat.channels"), title: t("export.chrome_ext.title"), sub: t("connections.tab.export"), run: () => { switchConnectionsTab("export"); switchTab("connections"); } },
     ];
     for (const h of state.hostSeeds.values()) {
       items.push({ cat: t("palette.cat.hosts"), title: h.name || h.host_id, sub: h.note || h.host_id, run: () => openActivityFiltered({ hostID: h.host_id }) });
@@ -4357,7 +4379,40 @@
     } catch (err) { showToast(err.message); }
   });
 
-  // Export & Local Logs events
+  // Export, Chrome Extension & Local Logs events
+  const CHROME_EXT_DEPLOY_CMDS = {
+    unix: "curl -fsSL https://raw.githubusercontent.com/edynasty/codebridge/main/deploy/install-chrome-extension.sh | bash",
+    windows: "irm https://raw.githubusercontent.com/edynasty/codebridge/main/deploy/install-chrome-extension.ps1 | iex",
+  };
+  let chromeExtOS = /Windows/i.test(navigator.userAgent || "") ? "windows" : "unix";
+  function renderChromeExtDeployCmd() {
+    const pre = $("chrome-ext-cmd");
+    if (pre) pre.textContent = CHROME_EXT_DEPLOY_CMDS[chromeExtOS] || CHROME_EXT_DEPLOY_CMDS.unix;
+    const toggle = $("chrome-ext-os-toggle");
+    if (toggle) {
+      toggle.querySelectorAll(".seg").forEach((b) => {
+        const active = b.dataset.extOs === chromeExtOS;
+        b.classList.toggle("active", active);
+        b.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+    }
+  }
+  renderChromeExtDeployCmd();
+  if ($("chrome-ext-os-toggle")) {
+    $("chrome-ext-os-toggle").querySelectorAll(".seg").forEach((b) => b.addEventListener("click", () => {
+      chromeExtOS = b.dataset.extOs === "windows" ? "windows" : "unix";
+      renderChromeExtDeployCmd();
+    }));
+  }
+  if ($("btn-export-chrome-ext")) {
+    $("btn-export-chrome-ext").addEventListener("click", (e) => downloadExport("gemini_chrome_ext", {}, e.currentTarget, $("chrome-ext-feedback")));
+  }
+  if ($("btn-copy-chrome-ext-url")) {
+    $("btn-copy-chrome-ext-url").addEventListener("click", (e) => copyText("chrome://extensions/", e.currentTarget));
+  }
+  if ($("btn-copy-chrome-ext-cmd")) {
+    $("btn-copy-chrome-ext-cmd").addEventListener("click", (e) => copyText(CHROME_EXT_DEPLOY_CMDS[chromeExtOS], e.currentTarget));
+  }
   $("btn-export-gemini").addEventListener("click", (e) => downloadExport("gemini_skills", {}, e.currentTarget));
   $("btn-export-unified").addEventListener("click", (e) => downloadExport("chatgpt_unified", {
     format: $("export-unified-fmt").value,

@@ -2826,6 +2826,7 @@ struct DesktopConnectionsPane: View {
                         viewModel.revealInFinder(
                             exported.output_path,
                             selectFolderItself: exported.kind == ClientPackageExportKind.geminiSkillsDir.rawValue
+                                || exported.kind == ClientPackageExportKind.geminiChromeExtDir.rawValue
                         )
                     } label: {
                         Label(L10n.text("desktop.projects.reveal", fallback: "Reveal"), systemImage: "folder")
@@ -2864,6 +2865,99 @@ struct DesktopConnectionsPane: View {
                         CBCopyableChip(value: exported.sha256, maxWidth: 420)
                     }
                 }
+            }
+        }
+
+        // Card 0: Gemini Web Auto-Allow Chrome Extension (MV3 Guardian)
+        let installedExtVersion = viewModel.chromeExtensionInstalledVersion
+        CBCard(
+            title: L10n.text("desktop.export.chrome_ext.title", fallback: "Gemini Web Auto-Allow Chrome Extension"),
+            subtitle: L10n.text(
+                "desktop.export.chrome_ext.subtitle",
+                fallback: "Automatically clicks CodeBridge MCP approval prompts on gemini.google.com (\"Always allow\" first, smart fallback to \"Allow once\") with tool blacklist, pause, and live toast."
+            ),
+            icon: "shield.checkmark.fill",
+            iconTint: CBColor.positive
+        ) {
+            CBStatusBadge(
+                text: installedExtVersion.map {
+                    L10n.format("desktop.export.chrome_ext.badge_installed", fallback: "Deployed v%@", $0)
+                } ?? L10n.text("desktop.export.chrome_ext.badge_not_installed", fallback: "Not Deployed"),
+                tint: installedExtVersion != nil ? CBColor.positive : .secondary
+            )
+        } content: {
+            VStack(alignment: .leading, spacing: 10) {
+                CBKeyValueRow(L10n.text("desktop.export.chrome_ext.install_dir", fallback: "Install Folder")) {
+                    CBCopyableChip(
+                        value: abbreviateHomePath(viewModel.chromeExtensionInstallPath),
+                        copyValue: viewModel.chromeExtensionInstallPath,
+                        maxWidth: 420
+                    )
+                }
+
+                CBWrapLayout(spacing: 8, lineSpacing: 6) {
+                    Button {
+                        viewModel.deployGeminiChromeExtensionLocally(revealOnSuccess: true)
+                    } label: {
+                        if viewModel.pluginExportBusyKind == .geminiChromeExtDir {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label(
+                                installedExtVersion != nil
+                                    ? L10n.text("desktop.export.chrome_ext.update_btn", fallback: "Update Locally")
+                                    : L10n.text("desktop.export.chrome_ext.deploy_btn", fallback: "Deploy Locally"),
+                                systemImage: installedExtVersion != nil ? "arrow.triangle.2.circlepath" : "arrow.down.circle.fill"
+                            )
+                        }
+                    }
+                    .cbPrimaryButton()
+                    .disabled(viewModel.pluginExportBusyKind != nil || !viewModel.overview.connected)
+
+                    Button {
+                        viewModel.exportClientPackageWithSavePanel(kind: .geminiChromeExt)
+                    } label: {
+                        if viewModel.pluginExportBusyKind == .geminiChromeExt {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label(
+                                L10n.text("desktop.export.chrome_ext.export_zip_btn", fallback: "Export ZIP"),
+                                systemImage: "arrow.down.doc"
+                            )
+                        }
+                    }
+                    .cbSecondaryButton()
+                    .disabled(viewModel.pluginExportBusyKind != nil || !viewModel.overview.connected)
+
+                    Button {
+                        viewModel.copyChromeExtensionsURL()
+                    } label: {
+                        Label(
+                            L10n.text("desktop.export.chrome_ext.copy_url_btn", fallback: "Copy chrome://extensions/"),
+                            systemImage: "doc.on.doc"
+                        )
+                    }
+                    .cbSecondaryButton()
+
+                    if installedExtVersion != nil {
+                        Button {
+                            viewModel.revealInFinder(viewModel.chromeExtensionInstallPath, selectFolderItself: true)
+                        } label: {
+                            Label(
+                                L10n.text("desktop.projects.reveal", fallback: "Reveal"),
+                                systemImage: "folder"
+                            )
+                        }
+                        .cbSecondaryButton()
+                    }
+                }
+
+                Text(L10n.text(
+                    "desktop.export.chrome_ext.steps",
+                    fallback: "First install: click \"Deploy Locally\" (the folder path is copied automatically), open chrome://extensions/ in Chrome → turn on Developer mode → click \"Load unpacked\" → press ⌘⇧G and paste. Future upgrades only need \"Update Locally\" + clicking Reload in Chrome (your Extension ID and settings stay intact)."
+                ))
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
 

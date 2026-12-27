@@ -1046,6 +1046,20 @@
 "desktop.export.success_folder" = "已导出「%@/」文件夹（%d 个 Markdown 文件，%d KB），可直接拖入 Gemini Web「自定义 → Skill → 上传技能」。";
 "desktop.export.failed" = "导出包失败。";
 "desktop.export.error.mcp_url_required" = "生成完整 V2 插件 ZIP 前，请先填写 https://.../mcp 公网地址或开启 Cloudflare 隧道。";
+"desktop.export.chrome_ext.title" = "Gemini 网页版自动允许 Chrome 扩展";
+"desktop.export.chrome_ext.subtitle" = "自动点击 gemini.google.com 上的 CodeBridge MCP 确认弹窗（优先「始终允许」，智能降级「允许一次」），支持黑名单、暂停与浮层提示。";
+"desktop.export.chrome_ext.badge_installed" = "已部署 v%@";
+"desktop.export.chrome_ext.badge_not_installed" = "未部署";
+"desktop.export.chrome_ext.install_dir" = "固定安装目录";
+"desktop.export.chrome_ext.deploy_btn" = "一键部署到本机";
+"desktop.export.chrome_ext.update_btn" = "一键更新到本机";
+"desktop.export.chrome_ext.export_zip_btn" = "导出扩展 ZIP";
+"desktop.export.chrome_ext.copy_url_btn" = "复制 chrome://extensions/";
+"desktop.export.panel.chrome_ext_title" = "保存 Gemini 自动允许 Chrome 扩展 ZIP";
+"desktop.export.chrome_ext.copied_url" = "已复制 chrome://extensions/ — 请粘贴到 Chrome 地址栏打开，开启「开发者模式」后加载或刷新扩展目录。";
+"desktop.export.chrome_ext.success_dir" = "已一键部署 Chrome 扩展 v%@（%d 个文件，%d KB），安装路径已复制到剪贴板。请在 Chrome 打开 chrome://extensions/ → 开启「开发者模式」→ 点「加载已解压的扩展程序」按 ⌘⇧G 粘贴（已加载过直接点刷新图标）。";
+"desktop.export.chrome_ext.success_zip" = "已导出 %@（%d 个文件，%d KB）。解压到固定目录后，在 Chrome 打开 chrome://extensions/ → 加载已解压的扩展程序即可。";
+"desktop.export.chrome_ext.steps" = "首次加载：点「一键部署到本机」后（路径会自动复制到剪贴板），在 Chrome 打开 chrome://extensions/ → 开启右上角「开发者模式」→ 点「加载已解压的扩展程序」→ 按 ⌘⇧G 粘贴。后续升级只需点「一键更新到本机」并在扩展页点刷新图标，扩展 ID 与设置不会丢失。";
 
 /* 不可用项目清理、已连接应用账号备注与多账号、会话日志左侧应用切换与 Agent 历史删除 */
 "projects.archive.detail_unavailable" = "该项目的本地目录已不存在。移除后将清理这条失效记录并归档其空闲会话，不会触碰磁盘文件。";

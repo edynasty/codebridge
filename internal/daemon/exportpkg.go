@@ -15,10 +15,12 @@ import (
 )
 
 const (
-	ExportKindGeminiSkills      = "gemini_skills"
-	ExportKindGeminiSkillsDir   = "gemini_skills_dir"
-	ExportKindChatGPTUnified    = "chatgpt_unified"
-	ExportKindChatGPTFullPlugin = "chatgpt_plugin"
+	ExportKindGeminiSkills       = "gemini_skills"
+	ExportKindGeminiSkillsDir    = "gemini_skills_dir"
+	ExportKindGeminiChromeExt    = "gemini_chrome_ext"
+	ExportKindGeminiChromeExtDir = "gemini_chrome_ext_dir"
+	ExportKindChatGPTUnified     = "chatgpt_unified"
+	ExportKindChatGPTFullPlugin  = "chatgpt_plugin"
 )
 
 // ExportPackageRequest describes one client package export requested by the
@@ -27,6 +29,8 @@ type ExportPackageRequest struct {
 	// Kind selects what to generate:
 	//   - "gemini_skills": standalone Gemini/Muse skill .zip (root SKILL.md + references/*.md)
 	//   - "gemini_skills_dir": ready-to-upload folder (root SKILL.md + references/*.md) for Gemini Web
+	//   - "gemini_chrome_ext": CodeBridge Gemini Guardian Chrome MV3 extension .zip
+	//   - "gemini_chrome_ext_dir": unpacked Chrome extension folder ready for chrome://extensions Load Unpacked
 	//   - "chatgpt_unified": ChatGPT / Codex unified .tar.gz or .zip (app binding, no mcp.json)
 	//   - "chatgpt_plugin": ChatGPT / Codex full V2 .zip (includes mcp.json + .mcp.json + optional .app.json)
 	Kind string `json:"kind"`
@@ -69,7 +73,7 @@ type ExportPackageResult struct {
 func (d *Daemon) ExportClientPackage(_ context.Context, req ExportPackageRequest) (ExportPackageResult, error) {
 	kind := strings.ToLower(strings.TrimSpace(req.Kind))
 	if kind == "" {
-		return ExportPackageResult{}, errors.New("kind is required (gemini_skills, gemini_skills_dir, chatgpt_unified, or chatgpt_plugin)")
+		return ExportPackageResult{}, errors.New("kind is required (gemini_skills, gemini_skills_dir, gemini_chrome_ext, gemini_chrome_ext_dir, chatgpt_unified, or chatgpt_plugin)")
 	}
 	outPath := strings.TrimSpace(req.OutputPath)
 	if outPath == "" {
@@ -80,7 +84,7 @@ func (d *Daemon) ExportClientPackage(_ context.Context, req ExportPackageRequest
 	}
 	outPath = filepath.Clean(outPath)
 	lowerOut := strings.ToLower(outPath)
-	isDirExport := kind == ExportKindGeminiSkillsDir
+	isDirExport := kind == ExportKindGeminiSkillsDir || kind == ExportKindGeminiChromeExtDir
 	if isDirExport {
 		if outPath == string(filepath.Separator) {
 			return ExportPackageResult{}, errors.New("output_path cannot be the filesystem root")
@@ -89,7 +93,7 @@ func (d *Daemon) ExportClientPackage(_ context.Context, req ExportPackageRequest
 			return ExportPackageResult{}, errors.New("output_path cannot be the home directory itself; use a subfolder such as codebridge")
 		}
 		if strings.HasSuffix(lowerOut, ".zip") || strings.HasSuffix(lowerOut, ".tar.gz") || strings.HasSuffix(lowerOut, ".tgz") {
-			return ExportPackageResult{}, errors.New("gemini_skills_dir output_path must be a folder path, not an archive filename")
+			return ExportPackageResult{}, fmt.Errorf("%s output_path must be a folder path, not an archive filename", kind)
 		}
 		if info, err := os.Stat(outPath); err == nil && !info.IsDir() {
 			return ExportPackageResult{}, errors.New("output_path already exists as a file")
@@ -123,6 +127,7 @@ func (d *Daemon) ExportClientPackage(_ context.Context, req ExportPackageRequest
 
 	var effectiveAppID string
 	var effectiveVersion string
+	reportMCPURL := resolvedMCPURL
 	switch kind {
 	case ExportKindGeminiSkills, ExportKindGeminiSkillsDir:
 		opts.Mode = pluginpkg.ModeGeminiSkills
@@ -130,6 +135,11 @@ func (d *Daemon) ExportClientPackage(_ context.Context, req ExportPackageRequest
 			opts.Version = pluginpkg.DefaultUnifiedVersion
 		}
 		effectiveVersion = opts.Version
+	case ExportKindGeminiChromeExt, ExportKindGeminiChromeExtDir:
+		opts.Mode = pluginpkg.ModeGeminiChromeExt
+		opts.SourceFS = pluginpkg.EmbeddedChromeExtFS()
+		effectiveVersion = pluginpkg.EmbeddedChromeExtVersion()
+		reportMCPURL = ""
 	case ExportKindChatGPTUnified:
 		opts.Mode = pluginpkg.ModeUnified
 		if opts.Version == "" {
@@ -159,7 +169,7 @@ func (d *Daemon) ExportClientPackage(_ context.Context, req ExportPackageRequest
 		}
 		effectiveVersion = opts.Version
 	default:
-		return ExportPackageResult{}, fmt.Errorf("unsupported export kind %q (expected gemini_skills, gemini_skills_dir, chatgpt_unified, or chatgpt_plugin)", req.Kind)
+		return ExportPackageResult{}, fmt.Errorf("unsupported export kind %q (expected gemini_skills, gemini_skills_dir, gemini_chrome_ext, gemini_chrome_ext_dir, chatgpt_unified, or chatgpt_plugin)", req.Kind)
 	}
 
 	files, err := pluginpkg.BuildFiles(opts)
@@ -242,7 +252,7 @@ func (d *Daemon) ExportClientPackage(_ context.Context, req ExportPackageRequest
 		Skills:     skills,
 		Version:    effectiveVersion,
 		AppID:      effectiveAppID,
-		MCPURL:     resolvedMCPURL,
+		MCPURL:     reportMCPURL,
 	}, nil
 }
 

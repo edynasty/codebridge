@@ -150,6 +150,61 @@ func TestHostIPCHubExportPackage(t *testing.T) {
 		t.Fatalf("exported folder missing references/codebridge-code.md: %v", err)
 	}
 
+	// 1c. Export Gemini Chrome Guardian extension as .zip and unpacked directory.
+	extZipPath := filepath.Join(outDir, "codebridge-gemini-guardian.zip")
+	var extZipRes ExportPackageResult
+	if herr := app.Call(ctx, hostipc.MethodHubExportPackage, ExportPackageRequest{
+		Kind:       ExportKindGeminiChromeExt,
+		OutputPath: extZipPath,
+	}, &extZipRes); herr != nil {
+		t.Fatalf("hub.export_package gemini_chrome_ext: %v", herr)
+	}
+	if extZipRes.SizeBytes <= 0 || extZipRes.FileCount < 10 || len(extZipRes.SHA256) != 64 || extZipRes.Version != "0.1.0" {
+		t.Fatalf("unexpected gemini_chrome_ext result: %+v", extZipRes)
+	}
+	if extZipRes.MCPURL != "" {
+		t.Fatalf("gemini_chrome_ext should not report MCPURL, got %q", extZipRes.MCPURL)
+	}
+	ezr, err := zip.OpenReader(extZipPath)
+	if err != nil {
+		t.Fatalf("open chrome ext zip: %v", err)
+	}
+	defer ezr.Close()
+	hasManifest := false
+	hasGuardian := false
+	for _, f := range ezr.File {
+		if strings.HasPrefix(f.Name, "tests/") || strings.HasSuffix(f.Name, ".go") {
+			t.Fatalf("gemini_chrome_ext zip must not contain dev file %q", f.Name)
+		}
+		if f.Name == "manifest.json" {
+			hasManifest = true
+		}
+		if f.Name == "content/guardian.js" {
+			hasGuardian = true
+		}
+	}
+	if !hasManifest || !hasGuardian {
+		t.Fatalf("gemini_chrome_ext zip missing core files (manifest=%v guardian=%v)", hasManifest, hasGuardian)
+	}
+
+	extDir := filepath.Join(outDir, "gemini-auto-allow")
+	var extDirRes ExportPackageResult
+	if herr := app.Call(ctx, hostipc.MethodHubExportPackage, ExportPackageRequest{
+		Kind:       ExportKindGeminiChromeExtDir,
+		OutputPath: extDir,
+	}, &extDirRes); herr != nil {
+		t.Fatalf("hub.export_package gemini_chrome_ext_dir: %v", herr)
+	}
+	if extDirRes.SizeBytes <= 0 || extDirRes.FileCount < 10 || len(extDirRes.SHA256) != 64 || extDirRes.Version != "0.1.0" {
+		t.Fatalf("unexpected gemini_chrome_ext_dir result: %+v", extDirRes)
+	}
+	if _, err := os.Stat(filepath.Join(extDir, "manifest.json")); err != nil {
+		t.Fatalf("exported extension dir missing manifest.json: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(extDir, "embed.go")); !os.IsNotExist(err) {
+		t.Fatalf("exported extension dir must not include embed.go")
+	}
+
 	// 2. Export ChatGPT unified .tar.gz with custom plugin_asdk_app_ ID normalization.
 	unifiedPath := filepath.Join(outDir, "codebridge-unified.tar.gz")
 	var unifiedRes ExportPackageResult

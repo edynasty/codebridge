@@ -214,6 +214,7 @@ mkdir -p "${STAGE_DIR}"
   cd "${SRC_DIR}"
   tar -cf - \
     --exclude='tests' \
+    --exclude='*.go' \
     --exclude='.DS_Store' \
     --exclude='._*' \
     . | tar -xf - -C "${STAGE_DIR}"

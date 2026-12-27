@@ -1046,6 +1046,20 @@
 "desktop.export.success_folder" = "Exported \"%@/\" folder (%d Markdown files, %d KB). Drag it directly into Gemini Web → Customize → Skills → Upload Skill.";
 "desktop.export.failed" = "Failed to export package.";
 "desktop.export.error.mcp_url_required" = "Enter an https://.../mcp endpoint URL (or start Cloudflare Tunnel) before generating a full ChatGPT/Codex plugin ZIP.";
+"desktop.export.chrome_ext.title" = "Gemini Web Auto-Allow Chrome Extension";
+"desktop.export.chrome_ext.subtitle" = "Automatically clicks CodeBridge MCP approval prompts on gemini.google.com (\"Always allow\" first, smart fallback to \"Allow once\") with tool blacklist, pause, and live toast.";
+"desktop.export.chrome_ext.badge_installed" = "Deployed v%@";
+"desktop.export.chrome_ext.badge_not_installed" = "Not Deployed";
+"desktop.export.chrome_ext.install_dir" = "Install Folder";
+"desktop.export.chrome_ext.deploy_btn" = "Deploy Locally";
+"desktop.export.chrome_ext.update_btn" = "Update Locally";
+"desktop.export.chrome_ext.export_zip_btn" = "Export ZIP";
+"desktop.export.chrome_ext.copy_url_btn" = "Copy chrome://extensions/";
+"desktop.export.panel.chrome_ext_title" = "Save Gemini Auto-Allow Chrome Extension ZIP";
+"desktop.export.chrome_ext.copied_url" = "Copied chrome://extensions/ — paste it into Chrome's address bar, enable Developer mode, and load or reload the extension folder.";
+"desktop.export.chrome_ext.success_dir" = "Deployed Chrome extension v%@ (%d files, %d KB) and copied the path. Open chrome://extensions/ → enable Developer mode → Load unpacked (Cmd+Shift+G to paste), or click Reload if already installed.";
+"desktop.export.chrome_ext.success_zip" = "Exported %@ (%d files, %d KB). Unzip to a permanent folder and load via chrome://extensions/ → Load unpacked.";
+"desktop.export.chrome_ext.steps" = "First install: click \"Deploy Locally\" (the folder path is copied automatically), open chrome://extensions/ in Chrome → turn on Developer mode → click \"Load unpacked\" → press ⌘⇧G and paste. Future upgrades only need \"Update Locally\" + clicking Reload in Chrome (your Extension ID and settings stay intact).";
 
 /* Unavailable project cleanup, Connected Apps account notes & multi-account, Session Logs sidebar & Agent Run deletion */
 "projects.archive.detail_unavailable" = "This project's folder no longer exists on disk. Removing it cleans up the stale registration and archives its idle sessions.";

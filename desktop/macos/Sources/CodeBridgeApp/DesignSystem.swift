@@ -1376,13 +1376,15 @@ struct CBCopyableChip: View {
     @Environment(\.colorSchemeContrast) private var contrast
     let label: String?
     let value: String
+    let copyValue: String?
     var maxWidth: CGFloat? = nil
     @State private var copied = false
     @State private var isHovered = false
 
-    init(_ label: String? = nil, value: String, maxWidth: CGFloat? = nil) {
+    init(_ label: String? = nil, value: String, copyValue: String? = nil, maxWidth: CGFloat? = nil) {
         self.label = label
         self.value = value
+        self.copyValue = copyValue
         self.maxWidth = maxWidth
     }
 
@@ -1390,7 +1392,7 @@ struct CBCopyableChip: View {
         Button {
             let pb = NSPasteboard.general
             pb.clearContents()
-            pb.setString(value, forType: .string)
+            pb.setString(copyValue ?? value, forType: .string)
             copied = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
                 copied = false

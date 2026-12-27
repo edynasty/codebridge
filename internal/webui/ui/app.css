@@ -2583,8 +2583,42 @@ select.input { cursor: pointer; }
   gap: 12px;
 }
 
-#export-feedback {
+#export-feedback,
+#chrome-ext-feedback {
   margin-top: 12px;
+}
+
+.chrome-ext-cli-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 13px;
+  background: var(--inset-bg);
+  border: 1px solid var(--hairline);
+}
+
+.chrome-ext-cli-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.code-box.compact-code {
+  margin: 0;
+  padding: 10px 12px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.chrome-ext-steps {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
 }
 
 .export-tile {

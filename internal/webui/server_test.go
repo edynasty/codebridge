@@ -409,6 +409,20 @@ func TestSessionAuthSecurityAndHubRoutes(t *testing.T) {
 		t.Fatalf("export unexpected: status=%d cd=%q len=%d", expResp.StatusCode, expResp.Header.Get("Content-Disposition"), len(expData))
 	}
 
+	// Export Gemini Chrome Guardian extension ZIP.
+	extReq, _ := http.NewRequest(http.MethodPost, srv.BaseURL()+"/api/hub/export", bytes.NewBufferString(`{"kind":"gemini_chrome_ext"}`))
+	extReq.Header.Set("Content-Type", "application/json")
+	extReq.Header.Set("X-CodeBridge-CSRF", loginRes.CSRFToken)
+	extResp, err := client.Do(extReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extData, _ := io.ReadAll(extResp.Body)
+	extResp.Body.Close()
+	if extResp.StatusCode != http.StatusOK || !strings.Contains(extResp.Header.Get("Content-Disposition"), "codebridge-gemini-guardian.zip") || len(extData) == 0 {
+		t.Fatalf("chrome ext export unexpected: status=%d cd=%q len=%d", extResp.StatusCode, extResp.Header.Get("Content-Disposition"), len(extData))
+	}
+
 	// Logs source=cloudflare reads sibling cloudflare-tunnel.log.
 	resp, _ = client.Get(srv.BaseURL() + "/api/logs?source=cloudflare")
 	var logOut struct {

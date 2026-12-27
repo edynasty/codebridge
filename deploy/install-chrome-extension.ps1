@@ -145,7 +145,7 @@ try {
   $StageDir = Join-Path $StageRoot $ExtName
   New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 
-  Get-ChildItem -Path $SrcDir -Force | Where-Object { $_.Name -ne "tests" -and $_.Name -ne ".DS_Store" } | ForEach-Object {
+  Get-ChildItem -Path $SrcDir -Force | Where-Object { $_.Name -ne "tests" -and $_.Name -ne ".DS_Store" -and $_.Extension -ne ".go" } | ForEach-Object {
     Copy-Item -Path $_.FullName -Destination $StageDir -Recurse -Force
   }
 

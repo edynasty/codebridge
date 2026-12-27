@@ -94,6 +94,8 @@ struct UnifiedConnectedApp: Identifiable, Equatable {
 enum ClientPackageExportKind: String, CaseIterable, Identifiable {
     case geminiSkills = "gemini_skills"
     case geminiSkillsDir = "gemini_skills_dir"
+    case geminiChromeExt = "gemini_chrome_ext"
+    case geminiChromeExtDir = "gemini_chrome_ext_dir"
     case chatgptUnified = "chatgpt_unified"
     case chatgptPlugin = "chatgpt_plugin"
 
@@ -361,12 +363,14 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     @Published var pluginExportFeedback: String?
     @Published var pluginExportFeedbackIsError = false
     @Published var lastExportedPackage: HubExportPackageResult?
+    @Published var chromeExtensionInstalledVersion: String?
 
     // MARK: - Optional Overrides (Testing / Demo Snapshots)
 
     var appVersionOverride: String?
     var daemonBinaryPathOverride: String?
     var mcpSocketPathOverride: String?
+    var chromeExtensionInstallPathOverride: String?
     var observePrivacyOverride: (() -> MacOSPrivacyPosture)?
 
     // MARK: - External Callbacks (Menu Bar / Settings / Modals)
@@ -701,6 +705,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             self?.promptAndEditConnectedAppNote(byID: appID)
         }
         syncConnectedAppsToRecords()
+        refreshChromeExtensionInstallStatus()
     }
 
     /// Mirrors connected & paired apps (including multiple accounts with notes) into
@@ -1558,6 +1563,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             refreshHubLink(silent: hubLinkStatus != nil)
             refreshTunnel(silent: tunnelStatus != nil)
             refreshPermissions(silent: true)
+            refreshChromeExtensionInstallStatus()
         }
     }
 
@@ -2670,6 +2676,46 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         return url.appendingPathComponent("codebridge").path
     }
 
+    var chromeExtensionInstallPath: String {
+        chromeExtensionInstallPathOverride ?? HostIPCPaths.chromeExtensionDirectory
+    }
+
+    func refreshChromeExtensionInstallStatus() {
+        let manifestURL = URL(fileURLWithPath: chromeExtensionInstallPath).appendingPathComponent("manifest.json")
+        guard let data = try? Data(contentsOf: manifestURL),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else {
+            if chromeExtensionInstalledVersion != nil {
+                chromeExtensionInstalledVersion = nil
+            }
+            return
+        }
+        let version = (obj["version"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolved = (version?.isEmpty == false) ? version : "0.1.0"
+        if chromeExtensionInstalledVersion != resolved {
+            chromeExtensionInstalledVersion = resolved
+        }
+    }
+
+    func deployGeminiChromeExtensionLocally(revealOnSuccess: Bool = true) {
+        exportClientPackage(
+            kind: .geminiChromeExtDir,
+            outputPath: chromeExtensionInstallPath,
+            revealOnSuccess: revealOnSuccess
+        )
+    }
+
+    func copyChromeExtensionsURL() {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString("chrome://extensions/", forType: .string)
+        pluginExportFeedback = L10n.text(
+            "desktop.export.chrome_ext.copied_url",
+            fallback: "Copied chrome://extensions/ — paste it into Chrome's address bar, enable Developer mode, and load or reload the extension folder."
+        )
+        pluginExportFeedbackIsError = false
+    }
+
     func suggestedExportFilename(for kind: ClientPackageExportKind) -> String {
         let ver = pluginExportVersionInput.trimmingCharacters(in: .whitespacesAndNewlines)
         let suffix = ver.isEmpty ? "1.0.23" : ver
@@ -2678,6 +2724,11 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             return "codebridge-gemini-skills-\(suffix).zip"
         case .geminiSkillsDir:
             return "codebridge"
+        case .geminiChromeExt:
+            let extVer = chromeExtensionInstalledVersion ?? "0.1.0"
+            return "codebridge-gemini-guardian-\(extVer).zip"
+        case .geminiChromeExtDir:
+            return "gemini-auto-allow"
         case .chatgptUnified:
             let ext = pluginExportFormatUnifiedZip ? "zip" : "tar.gz"
             return "codebridge-unified-\(suffix).\(ext)"
@@ -2688,6 +2739,10 @@ final class DesktopWorkspaceViewModel: ObservableObject {
 
     func exportClientPackageWithSavePanel(kind: ClientPackageExportKind) {
         guard pluginExportBusyKind == nil else { return }
+        if kind == .geminiChromeExtDir {
+            deployGeminiChromeExtensionLocally(revealOnSuccess: true)
+            return
+        }
         if kind == .chatgptPlugin && resolvedExportMCPURL == nil {
             pluginExportFeedback = L10n.text(
                 "desktop.export.error.mcp_url_required",
@@ -2725,8 +2780,11 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         case .geminiSkills:
             panel.title = L10n.text("desktop.export.panel.gemini_title", fallback: "Save Gemini / Muse Skills ZIP")
             panel.prompt = L10n.text("desktop.export.panel.save_button", fallback: "Export")
-        case .geminiSkillsDir:
+        case .geminiSkillsDir, .geminiChromeExtDir:
             break
+        case .geminiChromeExt:
+            panel.title = L10n.text("desktop.export.panel.chrome_ext_title", fallback: "Save Gemini Auto-Allow Chrome Extension ZIP")
+            panel.prompt = L10n.text("desktop.export.panel.save_button", fallback: "Export")
         case .chatgptUnified:
             panel.title = L10n.text("desktop.export.panel.unified_title", fallback: "Save ChatGPT Unified Plugin")
             panel.prompt = L10n.text("desktop.export.panel.save_button", fallback: "Export")
@@ -2760,14 +2818,15 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         let nameTrimmed = pluginExportPluginNameInput.trimmingCharacters(in: .whitespacesAndNewlines)
         let versionTrimmed = pluginExportVersionInput.trimmingCharacters(in: .whitespacesAndNewlines)
         let isGeminiKind = (kind == .geminiSkills || kind == .geminiSkillsDir)
+        let isChromeExtKind = (kind == .geminiChromeExt || kind == .geminiChromeExtDir)
 
         let params = HubExportPackageParams(
             kind: kind.rawValue,
             outputPath: trimmedOut,
-            mcpURL: mcpURL,
-            appID: isGeminiKind ? nil : (appIDTrimmed.isEmpty ? nil : appIDTrimmed),
-            pluginName: isGeminiKind ? nil : (nameTrimmed.isEmpty ? nil : nameTrimmed),
-            version: versionTrimmed.isEmpty ? nil : versionTrimmed
+            mcpURL: isChromeExtKind ? nil : mcpURL,
+            appID: (isGeminiKind || isChromeExtKind) ? nil : (appIDTrimmed.isEmpty ? nil : appIDTrimmed),
+            pluginName: (isGeminiKind || isChromeExtKind) ? nil : (nameTrimmed.isEmpty ? nil : nameTrimmed),
+            version: isChromeExtKind ? nil : (versionTrimmed.isEmpty ? nil : versionTrimmed)
         )
 
         pluginExportBusyKind = kind
@@ -2783,7 +2842,29 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                     self.lastExportedPackage = res
                     let fileName = URL(fileURLWithPath: res.output_path).lastPathComponent
                     let sizeKB = max(1, Int((Double(res.size_bytes) / 1024.0).rounded()))
-                    if kind == .geminiSkillsDir {
+                    let isFolderExport = (kind == .geminiSkillsDir || kind == .geminiChromeExtDir)
+                    if kind == .geminiChromeExtDir {
+                        let pb = NSPasteboard.general
+                        pb.clearContents()
+                        pb.setString(res.output_path, forType: .string)
+                        self.chromeExtensionInstalledVersion = res.version ?? self.chromeExtensionInstalledVersion ?? "0.1.0"
+                        self.refreshChromeExtensionInstallStatus()
+                        self.pluginExportFeedback = L10n.format(
+                            "desktop.export.chrome_ext.success_dir",
+                            fallback: "Deployed Chrome extension v%@ (%d files, %d KB) and copied the path. Open chrome://extensions/ → enable Developer mode → Load unpacked (Cmd+Shift+G to paste), or click Reload if already installed.",
+                            res.version ?? "0.1.0",
+                            res.file_count,
+                            sizeKB
+                        )
+                    } else if kind == .geminiChromeExt {
+                        self.pluginExportFeedback = L10n.format(
+                            "desktop.export.chrome_ext.success_zip",
+                            fallback: "Exported %@ (%d files, %d KB). Unzip to a permanent folder and load via chrome://extensions/ → Load unpacked.",
+                            fileName,
+                            res.file_count,
+                            sizeKB
+                        )
+                    } else if kind == .geminiSkillsDir {
                         self.pluginExportFeedback = L10n.format(
                             "desktop.export.success_folder",
                             fallback: "Exported \"%@/\" folder (%d Markdown files, %d KB). Drag it directly into Gemini Web → Customize → Skills → Upload Skill.",
@@ -2802,7 +2883,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                     }
                     self.pluginExportFeedbackIsError = false
                     if revealOnSuccess {
-                        self.revealInFinder(res.output_path, selectFolderItself: kind == .geminiSkillsDir)
+                        self.revealInFinder(res.output_path, selectFolderItself: isFolderExport)
                     }
                 } else {
                     self.pluginExportFeedback = outcome.error ?? L10n.text(
