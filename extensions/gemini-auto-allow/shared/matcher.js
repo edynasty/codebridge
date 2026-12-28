@@ -9,24 +9,59 @@
   const ALLOW_ONCE_RE = /^(允许一次|允許一次|仅允许一次|僅允許一次|allow\s+once|just\s+once|allow|允许|允許)$/i;
   const DENY_RE = /^(不允许|不允許|don['’]t\s+allow|do\s+not\s+allow|deny|拒绝|拒絕|cancel|取消)$/i;
 
-  const PROMPT_CUE_RE = /(要允许\s*gemini|要允許\s*gemini|允许\s*gemini\s*(?:使用|运行|访问|调用)|允許\s*gemini\s*(?:使用|運行|訪問|調用)|让\s*gemini\s*(?:使用|运行|访问|调用)|讓\s*gemini\s*(?:使用|運行|訪問|調用)|allow\s+gemini\s+to|let\s+gemini\s+(?:use|run|access|call|execute)|查看权限|查看權限|view\s+permissions|无需再询问|無需再詢問|without\s+asking|\btool\s*:)/i;
+  const PROMPT_CUE_RE = /(要允许\s*gemini|要允許\s*gemini|要让\s*gemini|要讓\s*gemini|是否允许\s*gemini|是否允許\s*gemini|允许\s*gemini\s*(?:使用|运行|访问|调用|执行)|允許\s*gemini\s*(?:使用|運行|訪問|調用|執行)|让\s*gemini\s*(?:使用|运行|访问|调用|执行)|讓\s*gemini\s*(?:使用|運行|訪問|調用|執行)|allow\s+gemini\s+to|let\s+gemini\s+(?:use|run|access|call|execute)|查看权限|查看權限|view\s+permissions|无需再询问|無需再詢問|without\s+asking|(?:\btool|工具)\s*[:：]|使用来自|使用來自)/i;
 
+  const TOOL_TOKEN_SRC = '(?!from\\b|allow\\b|deny\\b|cancel\\b|don[\'’]t\\b)[a-zA-Z0-9_.-]+(?:[:/][a-zA-Z0-9_.-]+)*(?=(?:\\s|$|[•·,，。?？!！)）\\]】]))(?!\\s*[:：])';
   const TOOL_PATTERNS = [
-    /(?:使用|运行|運行|调用|調用)\s*[“"'`「『]([^”"'`」』\n]{1,80})[”"'`」』]/i,
+    /(?:使用|运行|運行|调用|調用|执行|執行)\s*(?:(?:来自|來自)\s*[^“"'`「『\n]{1,40}?\s*的\s*)?[“"'`「『]([^”"'`」』\n]{1,80})[”"'`」』]/i,
     /\b(?:use|run|call|execute)\s+[“"'`]([^”"'`\n]{1,80})[”"'`]/i,
-    /\btool\s*:\s*([^\n•·]{1,80})/i,
-    /\b(?:use|run|call|execute)\s+([a-zA-Z0-9_.:/-]{1,80})\s*(?:from|\?|$)/i
+    /\b(?:use|run|call|execute)\s+([a-zA-Z0-9_.:/-]+(?:\s+[a-zA-Z0-9_.:/-]+){0,4})\s+(?:from|in|on)\b/i,
+    new RegExp(`(?:\\btool|工具)\\s*[:：]\\s*(${TOOL_TOKEN_SRC}(?:\\s+${TOOL_TOKEN_SRC}){0,3})`, 'i'),
+    new RegExp(`(?:使用|运行|運行|调用|調用|执行|執行)\\s*(${TOOL_TOKEN_SRC}(?:\\s+${TOOL_TOKEN_SRC}){0,3})(?=\\s*(?:吗|嗎|\\?|来自|來自|from\\b|$))`, 'i'),
+    /\b(?:use|run|call|execute)\s+([a-zA-Z0-9_.:/-]{1,80})\s*(?:\?|$)/i
   ];
 
   const MAX_CARD_TEXT_LENGTH = 150000;
-  const MAX_ANCESTOR_DEPTH = 16;
+  const MAX_ANCESTOR_DEPTH = 24;
 
   function normalizeSpace(text) {
     return String(text || '').replace(/\s+/g, ' ').trim();
   }
 
+  function getVisibleButtonText(el) {
+    if (!el) return '';
+    const parts = [];
+    const stack = [el];
+    while (stack.length > 0) {
+      const node = stack.pop();
+      if (!node) continue;
+      if (node.nodeType === 3) {
+        const val = node.nodeValue;
+        if (val && val.trim()) parts.push(val);
+        continue;
+      }
+      if (node.nodeType === 1 && node !== el) {
+        const tag = String(node.tagName || '').toUpperCase();
+        if (SKIP_TAGS.has(tag) || tag === 'MAT-ICON' || tag === 'GOOGLE-SYMBOLS') continue;
+        if (node.hidden === true) continue;
+        if (typeof node.getAttribute === 'function' && node.getAttribute('aria-hidden') === 'true') {
+          continue;
+        }
+      }
+      const children = node.childNodes;
+      if (children && children.length) {
+        for (let i = children.length - 1; i >= 0; i--) {
+          stack.push(children[i]);
+        }
+      }
+    }
+    return normalizeSpace(parts.join(' '));
+  }
+
   function getButtonLabel(el) {
     if (!el) return '';
+    const visibleText = getVisibleButtonText(el);
+    if (visibleText) return visibleText;
     const text = normalizeSpace(el.textContent || '');
     if (text) return text;
     if (typeof el.getAttribute === 'function') {
@@ -327,8 +362,8 @@
           if (text.length >= 16) {
             // Inspect header + footer slices so huge tool payloads (e.g. bash / run_checks /
             // apply_edits with multi-kilobyte args) are matched reliably and fast.
-            const inspectText = text.length > 1600
-              ? `${text.slice(0, 900)} ${text.slice(-500)}`
+            const inspectText = text.length > 2200
+              ? `${text.slice(0, 1200)} ${text.slice(-800)}`
               : text;
             const cardAlways = allowButtons.find((b) => b.kind === 'always' && containsComposed(ancestor, b.element)) || null;
             const cardOnce = allowButtons.find((b) => b.kind === 'once' && containsComposed(ancestor, b.element)) || null;

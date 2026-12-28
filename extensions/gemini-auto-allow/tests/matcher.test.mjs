@@ -297,6 +297,72 @@ test('matches long-payload 2-button confirmation card ("Let Gemini use ... from 
   assert.equal(blocked[0].blocked, true);
 });
 
+test('extracts unquoted multi-word tool names accurately without swallowing argument keys', () => {
+  const denyBtn = FakeNode.el('button', {}, '拒绝');
+  const allowBtn = FakeNode.el('button', {}, '允许');
+
+  // Unquoted multi-word header + Tool: line followed by key:value params
+  const card = FakeNode.el('div', { class: 'tool-confirmation-card' },
+    FakeNode.el('div', { class: 'header' }, 'Let Gemini use Batch search from CodeBridge'),
+    FakeNode.el('div', { class: 'body' },
+      FakeNode.el('div', {}, 'Tool: batch search'),
+      FakeNode.el('div', {}, 'cwd: /Users/example/project'),
+      FakeNode.el('div', {}, 'queries: [{"type":"git_status"}]')
+    ),
+    FakeNode.el('div', {}, denyBtn, allowBtn)
+  );
+  const root = FakeNode.el('div', {}, card);
+
+  const cards = matcher.findPermissionCards(root, config.DEFAULT_SETTINGS, fakeWin);
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].toolName, 'Batch search');
+
+  // Tool: fallback (when header doesn't repeat tool name) must stop before argument keys and buttons.
+  const toolOnlyCard = FakeNode.el('div', { class: 'tool-confirmation-card' },
+    FakeNode.el('div', { class: 'header' }, 'CodeBridge'),
+    FakeNode.el('div', { class: 'body' }, '工具：read_batch cwd: /Users/example/repo items: []'),
+    FakeNode.el('div', {}, FakeNode.el('button', {}, '拒绝'), FakeNode.el('button', {}, '允许'))
+  );
+  const toolOnlyCards = matcher.findPermissionCards(FakeNode.el('div', {}, toolOnlyCard), config.DEFAULT_SETTINGS, fakeWin);
+  assert.equal(toolOnlyCards.length, 1);
+  assert.equal(toolOnlyCards[0].toolName, 'read_batch');
+
+  // Blocking read_batch must match the extracted tool name cleanly.
+  const blocked = matcher.findPermissionCards(
+    FakeNode.el('div', {}, toolOnlyCard),
+    config.normalizeSettings({ blockedTools: ['read_batch'] }),
+    fakeWin
+  );
+  assert.equal(blocked.length, 1);
+  assert.equal(blocked[0].blocked, true);
+});
+
+test('matches Chinese execute wording, icon-decorated Material buttons, and deeply nested cards', () => {
+  const denyIcon = FakeNode.el('mat-icon', { 'aria-hidden': 'true' }, 'close');
+  const allowIcon = FakeNode.el('mat-icon', { 'aria-hidden': 'true' }, 'check');
+  const denyBtn = FakeNode.el('button', {}, denyIcon, FakeNode.el('span', {}, '拒绝'));
+  const allowBtn = FakeNode.el('button', {}, allowIcon, FakeNode.el('span', {}, '允许'));
+
+  // Wrap buttons 18 levels deep inside Angular containers (> previous MAX_ANCESTOR_DEPTH of 16)
+  let actionWrap = FakeNode.el('div', {}, denyBtn, allowBtn);
+  for (let i = 0; i < 18; i++) {
+    actionWrap = FakeNode.el('div', { class: `lvl-${i}` }, actionWrap);
+  }
+  const card = FakeNode.el('div', { class: 'tool-confirmation-card' },
+    FakeNode.el('div', {}, '是否允许 Gemini 执行来自 CodeBridge 的 "batch_search"？'),
+    actionWrap
+  );
+  const root = FakeNode.el('div', {}, card);
+
+  const cards = matcher.findPermissionCards(root, config.DEFAULT_SETTINGS, fakeWin);
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].appName, 'CodeBridge');
+  assert.equal(cards[0].toolName, 'batch_search');
+  assert.equal(cards[0].onceButton, allowBtn);
+  assert.equal(cards[0].denyButton, denyBtn);
+  assert.equal(cards[0].onceLabel, '允许');
+});
+
 test('MV3 manifest references existing files and exact PNG icon dimensions', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(EXT_ROOT, 'manifest.json'), 'utf8'));
   assert.equal(manifest.manifest_version, 3);

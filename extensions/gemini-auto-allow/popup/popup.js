@@ -174,7 +174,7 @@
     const tab = await inspectActiveTab();
     if (tab?.id) {
       try {
-        const res = await chrome.tabs.sendMessage(tab.id, { type: 'GUARDIAN_SCAN_NOW', source: 'popup' });
+        const res = await chrome.tabs.sendMessage(tab.id, { type: 'GUARDIAN_SCAN_NOW', source: 'popup', immediate: true });
         if (res?.ok) {
           showFeedback(res.found > 0 ? `检测到 ${res.found} 个弹窗，已处理 ${res.clicked} 个` : '当前页暂无待确认弹窗');
           await refreshState();

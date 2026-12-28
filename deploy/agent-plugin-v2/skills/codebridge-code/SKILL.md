@@ -11,7 +11,7 @@ Each remote call crosses a tunnel or HTTP MCP boundary. Batch independent work; 
 
 | Intent | Tool |
 |---|---|
-| Repository discovery, multiple searches, supported read-only Git, or 2+ directory listings | `batch_search` (up to 20 queries; supports directory listings via `{"type": "ls", "path": "..."}`; when listing multiple directories, batch the `ls` queries in one call instead of issuing repeated single-directory `ls` calls; includes supported read-only `git config --local` and `git remote` within the repository) |
+| Repository discovery, multiple searches, supported read-only Git, or 2+ directory listings | `batch_search` (up to 20 queries; supports directory listings via `{"type": "ls", "path": "..."}`; read-only Git via `{"type": "git", "pattern": "status" | "log -n 20 --oneline" | "diff --stat" | "branch -a" | "worktree list" | ...}` or shorthand `git_status` / `git_log` / `git_branch` / `git_diff` / `git_worktree`; includes supported read-only `git config --local` and `git remote` within the repository) |
 | Structure of large or unfamiliar files, when useful | `quick_outline`, then targeted `read_batch` |
 | Multiple files or exact line ranges | `read_batch` (up to 40 slices; `tail_lines` or negative `start_line` for file tails) |
 | Multiple files/hunks, creations, or bounded inline verification | `apply_edits` (all-files prevalidation by default; creates missing parent directories safely within authorized roots) |

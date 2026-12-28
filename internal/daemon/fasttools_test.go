@@ -1396,3 +1396,156 @@ func TestReadBatchDeduplicatesIdenticalRangesAndCachesFileReads(t *testing.T) {
 		t.Fatalf("item 2 missing second slice from cached file: %+v", out.Items[2])
 	}
 }
+
+func TestBatchSearchGitShorthandsWorktreeListLiteralAliasAndSchema(t *testing.T) {
+	_, _, session, root := setupFastToolsTestEnv(t, true, false)
+	runGit := func(args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+
+	if err := os.WriteFile(filepath.Join(root, "guide.md"), []byte("literal [bracket]+ needle\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit("init", "-b", "main")
+	runGit("add", "guide.md")
+	runGit("commit", "-m", "first commit")
+	if err := os.WriteFile(filepath.Join(root, "guide.md"), []byte("literal [bracket]+ needle\nsecond line\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "guide.md")
+	runGit("commit", "-m", "second commit")
+	if err := os.WriteFile(filepath.Join(root, "guide.md"), []byte("literal [bracket]+ needle\nsecond line\nunstaged edit\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+
+	// Verify batch_search InputSchema exposes field-level descriptions so MCP clients
+	// (e.g. Gemini) see supported query types and read-only git pattern syntax.
+	listRes, err := session.ListTools(ctx, &mcp.ListToolsParams{})
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	var batchTool *mcp.Tool
+	for _, tool := range listRes.Tools {
+		if tool.Name == "batch_search" {
+			batchTool = tool
+			break
+		}
+	}
+	if batchTool == nil {
+		t.Fatal("batch_search tool not registered")
+	}
+	schemaBytes, err := json.Marshal(batchTool.InputSchema)
+	if err != nil {
+		t.Fatalf("marshal InputSchema: %v", err)
+	}
+	schemaStr := string(schemaBytes)
+	if !strings.Contains(schemaStr, "git_status") || !strings.Contains(schemaStr, "worktree list") {
+		t.Fatalf("batch_search InputSchema missing git guidance descriptions: %s", schemaStr)
+	}
+
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "batch_search",
+		Arguments: map[string]any{
+			"cwd": root,
+			"queries": []map[string]any{
+				// 0: bare git_status shorthand (no pattern)
+				{"type": "git_status"},
+				// 1: bare git_branch shorthand (no pattern)
+				{"type": "git_branch"},
+				// 2: bare git_log shorthand with max_results=1 (only 1 commit)
+				{"type": "git_log", "max_results": 1},
+				// 3: git_log shorthand with pattern + quoted format + max_results=1
+				{"type": "git_log", "pattern": "--format='%s'", "max_results": 1},
+				// 4: git_diff shorthand with --stat
+				{"type": "git_diff", "pattern": "--stat"},
+				// 5: git_rev_parse shorthand (underscore -> hyphen)
+				{"type": "git_rev_parse", "pattern": "--abbrev-ref HEAD"},
+				// 6: git_ls_files shorthand
+				{"type": "git_ls_files"},
+				// 7: bare git_worktree shorthand -> worktree list
+				{"type": "git_worktree"},
+				// 8: git_worktree with read-only flag -> worktree list --porcelain
+				{"type": "git_worktree", "pattern": "--porcelain"},
+				// 9: standard type="git" with worktree list
+				{"type": "git", "pattern": "worktree list"},
+				// 10: literal alias -> text (regex metacharacters matched literally)
+				{"type": "literal", "pattern": "[bracket]+"},
+				// 11..15: mutating / forbidden shorthands must all be rejected with permission_denied
+				{"type": "git_push"},
+				{"type": "git_reset", "pattern": "--hard HEAD"},
+				{"type": "git_branch", "pattern": "-D main"},
+				{"type": "git_worktree", "pattern": "add /tmp/escape"},
+				{"type": "git", "pattern": "worktree prune"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("batch_search: %v", err)
+	}
+	out := decodeStructured[batchSearchOutput](t, res)
+	if len(out.Sections) != 16 {
+		t.Fatalf("expected 16 sections, got %d", len(out.Sections))
+	}
+
+	if out.Sections[0].Error != "" || out.Sections[0].Type != "git" || !strings.Contains(out.Sections[0].Output, "guide.md") {
+		t.Fatalf("section 0 git_status failed: %+v", out.Sections[0])
+	}
+	if out.Sections[1].Error != "" || !strings.Contains(out.Sections[1].Output, "main") {
+		t.Fatalf("section 1 git_branch failed: %+v", out.Sections[1])
+	}
+	if out.Sections[2].Error != "" || !strings.Contains(out.Sections[2].Output, "second commit") || strings.Contains(out.Sections[2].Output, "first commit") {
+		t.Fatalf("section 2 git_log(max_results=1) unexpected: %+v", out.Sections[2])
+	}
+	if out.Sections[3].Error != "" || strings.TrimSpace(out.Sections[3].Output) != "second commit" {
+		t.Fatalf("section 3 git_log quoted format unexpected: %+v", out.Sections[3])
+	}
+	if out.Sections[4].Error != "" || !strings.Contains(out.Sections[4].Output, "guide.md") {
+		t.Fatalf("section 4 git_diff --stat failed: %+v", out.Sections[4])
+	}
+	if out.Sections[5].Error != "" || strings.TrimSpace(out.Sections[5].Output) != "main" {
+		t.Fatalf("section 5 git_rev_parse failed: %+v", out.Sections[5])
+	}
+	if out.Sections[6].Error != "" || !strings.Contains(out.Sections[6].Output, "guide.md") {
+		t.Fatalf("section 6 git_ls_files failed: %+v", out.Sections[6])
+	}
+	if out.Sections[7].Error != "" || !strings.Contains(out.Sections[7].Output, "[main]") {
+		t.Fatalf("section 7 git_worktree failed: %+v", out.Sections[7])
+	}
+	if out.Sections[8].Error != "" || !strings.Contains(out.Sections[8].Output, "branch refs/heads/main") {
+		t.Fatalf("section 8 git_worktree --porcelain failed: %+v", out.Sections[8])
+	}
+	if out.Sections[9].Error != "" || !strings.Contains(out.Sections[9].Output, "[main]") {
+		t.Fatalf("section 9 git worktree list failed: %+v", out.Sections[9])
+	}
+	if out.Sections[10].Error != "" || out.Sections[10].Type != "text" || !strings.Contains(out.Sections[10].Output, "[bracket]+") {
+		t.Fatalf("section 10 literal alias failed: %+v", out.Sections[10])
+	}
+	for idx := 11; idx < 16; idx++ {
+		if !strings.Contains(out.Sections[idx].Error, "permission_denied") {
+			t.Fatalf("expected mutating query %d (%q) to fail with permission_denied, got %+v", idx, out.Sections[idx].Pattern, out.Sections[idx])
+		}
+	}
+
+	// Verify audit target summary handles bare git_* shorthands without pattern/path.
+	if got := summarizeToolTarget("batch_search", map[string]any{
+		"cwd": root,
+		"queries": []any{
+			map[string]any{"type": "git_status"},
+			map[string]any{"type": "git_branch"},
+		},
+	}); !strings.Contains(got, "git_status") || !strings.Contains(got, "git_branch") {
+		t.Fatalf("summarizeToolTarget(batch_search git shorthands) = %q", got)
+	}
+}

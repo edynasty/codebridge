@@ -34,7 +34,7 @@ const (
 	DefaultUnifiedName      = "codebridge-unified"
 	DefaultUnifiedAppID     = "asdk_app_6aebba6fa8c88191bcaec58a39ff7bcf"
 	DefaultUnifiedVersion   = "1.0.23"
-	DefaultChromeExtVersion = "0.1.2"
+	DefaultChromeExtVersion = "0.1.3"
 	DefaultDeveloperName    = "tang xingpeng"
 	DefaultDeveloperEmail   = "54txp1997@gmail.com"
 	DefaultWebsiteURL       = "https://cb.edynasty.asia"

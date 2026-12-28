@@ -9,6 +9,7 @@
   let settings = { ...DEFAULT_SETTINGS };
   let pollTimer = null;
   let debounceTimer = null;
+  let fgSettleTimer = null;
   let rootObserver = null;
   let bgScanQueued = false;
   let bgChannel = null;
@@ -18,6 +19,14 @@
   const observedRoots = new WeakSet();
   const cardStates = new WeakMap();
   const recentFingerprints = new Map(); // fingerprint -> lastClickTimestamp
+
+  const OBSERVER_CONFIG = Object.freeze({
+    childList: true,
+    subtree: true,
+    characterData: true,
+    attributes: true,
+    attributeFilter: ['disabled', 'aria-disabled', 'hidden', 'inert', 'aria-hidden', 'class', 'style']
+  });
 
   function isContextValid() {
     try {
@@ -74,6 +83,10 @@
       clearTimeout(debounceTimer);
       debounceTimer = null;
     }
+    if (fgSettleTimer) {
+      clearTimeout(fgSettleTimer);
+      fgSettleTimer = null;
+    }
     if (rootObserver) {
       try { rootObserver.disconnect(); } catch (_) { /* ignore */ }
       rootObserver = null;
@@ -96,10 +109,16 @@
       return;
     }
     const clampedDelay = Math.max(250, Math.round(delayMs));
-    const targetAt = Date.now() + clampedDelay;
+    const now = Date.now();
+    const targetAt = now + clampedDelay;
     if (isTabHidden()) {
       // Deduplicate SW verify timers during rapid mutations so we never spam messages.
-      if (targetAt > pendingSwVerifyUntil + 120 || Date.now() >= pendingSwVerifyUntil) {
+      // Low-priority mutation settle checks fire at most once per window; post-click /
+      // retry checks may extend the window when needed.
+      const shouldSendSwVerify = reason === 'bg_mutation_settle'
+        ? now >= pendingSwVerifyUntil
+        : (targetAt > pendingSwVerifyUntil + 120 || now >= pendingSwVerifyUntil);
+      if (shouldSendSwVerify) {
         pendingSwVerifyUntil = targetAt;
         // Delegate follow-up verification to the MV3 Service Worker so Chrome's
         // background-tab timer clamping (up to 60s) never delays retries or fallbacks.
@@ -396,12 +415,7 @@
       if (node.shadowRoot && !observedRoots.has(node.shadowRoot)) {
         observedRoots.add(node.shadowRoot);
         try {
-          rootObserver.observe(node.shadowRoot, {
-            childList: true,
-            subtree: true,
-            attributes: true,
-            attributeFilter: ['disabled', 'aria-disabled', 'hidden', 'inert', 'aria-hidden', 'class']
-          });
+          rootObserver.observe(node.shadowRoot, OBSERVER_CONFIG);
         } catch (_) {
           // ignore
         }
@@ -482,7 +496,9 @@
       }
       // Guard against Angular replacing DOM node with identical card right after click.
       const lastFpClick = recentFingerprints.get(cardInfo.fingerprint) || 0;
-      if (now - lastFpClick < settings.fallbackDelayMs) {
+      const fpWaitMs = settings.fallbackDelayMs - (now - lastFpClick);
+      if (fpWaitMs > 0) {
+        scheduleVerifyCheck(fpWaitMs + 40, 'fp_cooldown');
         return false;
       }
     } else {
@@ -559,7 +575,13 @@
         return;
       }
       if (settings.enabled) {
-        scanNow('mutation_bg', { immediate: true });
+        const res = scanNow('mutation_bg', { immediate: true });
+        // Angular Ivy hydrates text nodes / button bindings across ticks; if a
+        // hidden-tab mutation yielded no card yet, schedule one unthrottled SW
+        // follow-up so we never stall until Chrome's 30-60s background wake-up.
+        if (res.found === 0 && isTabHidden()) {
+          scheduleVerifyCheck(450, 'bg_mutation_settle');
+        }
       }
     };
     return bgChannel;
@@ -585,7 +607,10 @@
       }
       Promise.resolve().then(() => {
         if (settings.enabled && isContextValid()) {
-          scanNow('mutation_bg', { immediate: true });
+          const res = scanNow('mutation_bg', { immediate: true });
+          if (res.found === 0 && isTabHidden()) {
+            scheduleVerifyCheck(450, 'bg_mutation_settle');
+          }
         }
       });
       return;
@@ -593,7 +618,15 @@
     if (debounceTimer) return;
     debounceTimer = setTimeout(() => {
       debounceTimer = null;
-      scanNow('mutation');
+      const res = scanNow('mutation');
+      // Catch cards whose CSS enter animation was briefly at opacity:0 during the
+      // initial mutation scan instead of waiting for the next pollIntervalMs tick.
+      if (res.found === 0 && !fgSettleTimer && settings.enabled && isContextValid() && !isTabHidden()) {
+        fgSettleTimer = setTimeout(() => {
+          fgSettleTimer = null;
+          scanNow('fg_mutation_settle');
+        }, 380);
+      }
     }, 120);
   }
 
@@ -613,12 +646,7 @@
       scheduleScan();
     });
     observedRoots.add(document.documentElement);
-    rootObserver.observe(document.documentElement, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['disabled', 'aria-disabled', 'hidden', 'inert', 'aria-hidden', 'class']
-    });
+    rootObserver.observe(document.documentElement, OBSERVER_CONFIG);
   }
 
   async function init() {

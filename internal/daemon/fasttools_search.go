@@ -22,20 +22,20 @@ import (
 )
 
 type batchSearchQuery struct {
-	Type          string `json:"type"`                     // text | regex | glob | fuzzy | ls | git (aliases: grep->regex, find->glob, list/dir->ls)
-	Pattern       string `json:"pattern,omitempty"`        // search pattern, glob, fuzzy term, read-only git args, or optional dir/filter for ls
-	Path          string `json:"path,omitempty"`           // absolute or relative to cwd
-	Glob          string `json:"glob,omitempty"`           // file glob filter for text/regex (or entry glob filter for ls)
-	CaseSensitive *bool  `json:"case_sensitive,omitempty"` // default false
-	ContextLines  int    `json:"context_lines,omitempty"`  // 0..5
-	OutputMode    string `json:"output_mode,omitempty"`    // content | files_with_matches | count
-	MaxResults    int    `json:"max_results,omitempty"`    // default 40 (200 for ls), cap 200 (500 for ls)
+	Type          string `json:"type" jsonschema:"Query type: 'text', 'regex', 'glob', 'fuzzy', 'ls', or 'git' (also accepts aliases like 'grep', 'literal', 'find', 'list', 'dir', and read-only git shorthands like 'git_status', 'git_log', 'git_diff', 'git_branch', 'git_worktree')."`
+	Pattern       string `json:"pattern,omitempty" jsonschema:"Search text/regex, glob pattern, fuzzy path term, read-only git subcommand + args (e.g. 'status', 'log -n 20 --oneline', 'diff --stat', 'branch -a', 'worktree list'), or optional filter/dir for 'ls'. Optional for 'ls' and git_* shorthands."`
+	Path          string `json:"path,omitempty" jsonschema:"Target file or directory path, absolute or relative to cwd."`
+	Glob          string `json:"glob,omitempty" jsonschema:"Optional file glob filter for text/regex (e.g. '*.go') or entry glob filter for ls."`
+	CaseSensitive *bool  `json:"case_sensitive,omitempty" jsonschema:"Case-sensitive matching for text/regex (default false)."`
+	ContextLines  int    `json:"context_lines,omitempty" jsonschema:"Context lines around text/regex matches (0..5)."`
+	OutputMode    string `json:"output_mode,omitempty" jsonschema:"For text/regex: 'content' (default), 'files_with_matches', or 'count'."`
+	MaxResults    int    `json:"max_results,omitempty" jsonschema:"Max results per query (default 40, cap 200; for ls: default 200, cap 500; also limits git log commits when pattern omits -n/--max-count)."`
 }
 
 type batchSearchInput struct {
-	Cwd      string             `json:"cwd,omitempty"`
-	Queries  []batchSearchQuery `json:"queries"`
-	MaxBytes int                `json:"max_bytes,omitempty"`
+	Cwd      string             `json:"cwd,omitempty" jsonschema:"Base directory for relative query paths (defaults to each query's absolute path)."`
+	Queries  []batchSearchQuery `json:"queries" jsonschema:"1..20 independent queries to execute concurrently."`
+	MaxBytes int                `json:"max_bytes,omitempty" jsonschema:"Shared output byte budget across all queries (default 32768, max 65536)."`
 }
 
 type batchSearchSection struct {
@@ -165,7 +165,9 @@ func (d *Daemon) callBatchSearch(ctx context.Context, class CallerClass, in batc
 
 func normalizeBatchSearchType(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "grep":
+	case "literal", "fixed", "exact", "string":
+		return "text"
+	case "grep", "regexp", "rg":
 		return "regex"
 	case "find":
 		return "glob"
@@ -176,10 +178,175 @@ func normalizeBatchSearchType(raw string) string {
 	}
 }
 
-func (d *Daemon) executeSingleSearchQuery(ctx context.Context, grant *NativeFileGrant, cwd string, idx int, q batchSearchQuery, maxBytes int) batchSearchSection {
+func trimGitShorthandType(qType string) (string, bool) {
+	for _, prefix := range []string{"git_", "git-", "git "} {
+		if rest, ok := strings.CutPrefix(qType, prefix); ok {
+			rest = strings.TrimSpace(rest)
+			if rest != "" {
+				return rest, true
+			}
+		}
+	}
+	return "", false
+}
+
+func canonicalizeGitShorthandSubcommand(rawSub string) (string, string) {
+	cleaned := strings.TrimSpace(rawSub)
+	if cleaned == "" {
+		return "", ""
+	}
+	if idx := strings.IndexAny(cleaned, " \t"); idx >= 0 {
+		sub := strings.ReplaceAll(cleaned[:idx], "_", "-")
+		return sub, strings.TrimSpace(cleaned[idx+1:])
+	}
+	dashed := strings.ReplaceAll(cleaned, "_", "-")
+	switch dashed {
+	case "stash-list":
+		return "stash", "list"
+	case "stash-show":
+		return "stash", "show"
+	case "worktree-list":
+		return "worktree", "list"
+	default:
+		return dashed, ""
+	}
+}
+
+func hasExplicitGitLogCountFlag(args []string) bool {
+	for _, arg := range args {
+		if arg == "--" {
+			return false
+		}
+		if arg == "-n" || arg == "--max-count" || strings.HasPrefix(arg, "--max-count=") {
+			return true
+		}
+		if strings.HasPrefix(arg, "-n") && len(arg) > 2 && isAllDigits(arg[2:]) {
+			return true
+		}
+		if strings.HasPrefix(arg, "-") && len(arg) > 1 && isAllDigits(arg[1:]) {
+			return true
+		}
+	}
+	return false
+}
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func applyGitLogMaxResults(rawPattern string, maxResults int, defaultWhenBare bool) string {
+	limit := maxResults
+	if limit > 200 {
+		limit = 200
+	}
+	if limit <= 0 {
+		if !defaultWhenBare {
+			return rawPattern
+		}
+		limit = 20
+	}
+	trimmed := strings.TrimSpace(rawPattern)
+	tokens, err := tokenizeGitArgs(trimmed)
+	if err != nil || len(tokens) == 0 {
+		return rawPattern
+	}
+	restStr := trimmed
+	if tokens[0] == "git" {
+		tokens = tokens[1:]
+		if len(tokens) == 0 {
+			return rawPattern
+		}
+		if afterGit, ok := strings.CutPrefix(restStr, "git"); ok {
+			restStr = strings.TrimSpace(afterGit)
+		}
+	}
+	if tokens[0] != "log" {
+		return rawPattern
+	}
+	if hasExplicitGitLogCountFlag(tokens[1:]) {
+		return rawPattern
+	}
+	afterLog, ok := strings.CutPrefix(restStr, "log")
+	if !ok {
+		return rawPattern
+	}
+	afterLog = strings.TrimSpace(afterLog)
+	if afterLog == "" {
+		return fmt.Sprintf("log -n %d", limit)
+	}
+	return fmt.Sprintf("log -n %d %s", limit, afterLog)
+}
+
+func buildGitShorthandPattern(rawSub, rawPattern string, maxResults int) string {
+	sub, subExtra := canonicalizeGitShorthandSubcommand(rawSub)
+	if sub == "" {
+		return rawPattern
+	}
+	pat := strings.TrimSpace(rawPattern)
+	if afterGit, ok := strings.CutPrefix(pat, "git "); ok {
+		pat = strings.TrimSpace(afterGit)
+	} else if pat == "git" {
+		pat = ""
+	}
+	if pat == sub {
+		pat = ""
+	} else if afterSub, ok := strings.CutPrefix(pat, sub+" "); ok {
+		pat = strings.TrimSpace(afterSub)
+	}
+	if subExtra != "" {
+		if pat == subExtra {
+			pat = ""
+		} else if afterExtra, ok := strings.CutPrefix(pat, subExtra+" "); ok {
+			pat = strings.TrimSpace(afterExtra)
+		}
+	}
+
+	var parts []string
+	parts = append(parts, sub)
+	if subExtra != "" {
+		parts = append(parts, subExtra)
+	} else if pat == "" {
+		switch sub {
+		case "stash", "worktree":
+			parts = append(parts, "list")
+		case "tag", "config":
+			parts = append(parts, "--list")
+		}
+	} else if sub == "worktree" && strings.HasPrefix(pat, "-") {
+		// e.g. type="git_worktree", pattern="--porcelain" -> "worktree list --porcelain"
+		parts = append(parts, "list")
+	}
+	if pat != "" {
+		parts = append(parts, pat)
+	}
+	combined := strings.Join(parts, " ")
+	return applyGitLogMaxResults(combined, maxResults, pat == "" && subExtra == "")
+}
+
+func normalizeBatchSearchQuery(q batchSearchQuery) (string, string) {
 	qType := normalizeBatchSearchType(q.Type)
-	sec := batchSearchSection{Index: idx + 1, Type: qType, Pattern: q.Pattern}
-	if qType != "ls" && strings.TrimSpace(q.Pattern) == "" {
+	pattern := q.Pattern
+	if suffix, ok := trimGitShorthandType(qType); ok {
+		qType = "git"
+		pattern = buildGitShorthandPattern(suffix, strings.TrimSpace(pattern), q.MaxResults)
+	} else if qType == "git" {
+		pattern = applyGitLogMaxResults(strings.TrimSpace(pattern), q.MaxResults, false)
+	}
+	return qType, pattern
+}
+
+func (d *Daemon) executeSingleSearchQuery(ctx context.Context, grant *NativeFileGrant, cwd string, idx int, q batchSearchQuery, maxBytes int) batchSearchSection {
+	qType, qPattern := normalizeBatchSearchQuery(q)
+	sec := batchSearchSection{Index: idx + 1, Type: qType, Pattern: qPattern}
+	if qType != "ls" && strings.TrimSpace(qPattern) == "" {
 		sec.Error = "invalid_input: pattern is required"
 		return sec
 	}
@@ -187,7 +354,7 @@ func (d *Daemon) executeSingleSearchQuery(ctx context.Context, grant *NativeFile
 	targetRaw := strings.TrimSpace(q.Path)
 	lsFilter := strings.TrimSpace(q.Glob)
 	if qType == "ls" {
-		patTrim := strings.TrimSpace(q.Pattern)
+		patTrim := strings.TrimSpace(qPattern)
 		if targetRaw == "" {
 			if patTrim != "" && !hasFastGlobMeta(patTrim) {
 				targetRaw = patTrim
@@ -265,7 +432,7 @@ func (d *Daemon) executeSingleSearchQuery(ctx context.Context, grant *NativeFile
 
 	switch qType {
 	case "text", "regex":
-		text, count, trunc, err := runFastTextOrRegexSearch(ctx, grant, canonical, qType == "text", q.Pattern, q.Glob, caseSensitive, ctxLines, outMode, maxResults, maxBytes)
+		text, count, trunc, err := runFastTextOrRegexSearch(ctx, grant, canonical, qType == "text", qPattern, q.Glob, caseSensitive, ctxLines, outMode, maxResults, maxBytes)
 		if err != nil {
 			sec.Error = err.Error()
 			return sec
@@ -274,7 +441,7 @@ func (d *Daemon) executeSingleSearchQuery(ctx context.Context, grant *NativeFile
 		sec.MatchCount = count
 		sec.Truncated = trunc
 	case "glob":
-		text, count, trunc, err := runFastGlobSearch(ctx, canonical, q.Pattern, maxResults)
+		text, count, trunc, err := runFastGlobSearch(ctx, canonical, qPattern, maxResults)
 		if err != nil {
 			sec.Error = err.Error()
 			return sec
@@ -283,7 +450,7 @@ func (d *Daemon) executeSingleSearchQuery(ctx context.Context, grant *NativeFile
 		sec.MatchCount = count
 		sec.Truncated = trunc
 	case "fuzzy":
-		text, count, trunc, err := runFastFuzzySearch(ctx, canonical, q.Pattern, maxResults)
+		text, count, trunc, err := runFastFuzzySearch(ctx, canonical, qPattern, maxResults)
 		if err != nil {
 			sec.Error = err.Error()
 			return sec
@@ -301,7 +468,7 @@ func (d *Daemon) executeSingleSearchQuery(ctx context.Context, grant *NativeFile
 		sec.MatchCount = count
 		sec.Truncated = trunc
 	case "git":
-		text, trunc, err := runFastReadOnlyGit(ctx, canonical, q.Pattern, maxBytes)
+		text, trunc, err := runFastReadOnlyGit(ctx, canonical, qPattern, maxBytes)
 		if err != nil {
 			sec.Error = err.Error()
 			return sec
@@ -1238,6 +1405,7 @@ var allowedReadOnlyGitSubcommands = map[string]bool{
 	"describe":  true,
 	"config":    true,
 	"remote":    true,
+	"worktree":  true,
 }
 
 func tokenizeGitArgs(raw string) ([]string, error) {
@@ -1401,6 +1569,10 @@ func validateReadOnlyGitArgs(raw string) ([]string, error) {
 		}
 	case "remote":
 		if err := validateReadOnlyGitRemote(rest); err != nil {
+			return nil, err
+		}
+	case "worktree":
+		if err := validateReadOnlyGitWorktree(rest); err != nil {
 			return nil, err
 		}
 	}
@@ -1598,6 +1770,20 @@ func validateReadOnlyGitRemote(rest []string) error {
 		return nil
 	}
 	return errors.New("git remote in batch_search only allows 'remote', 'remote -v', or 'remote get-url <name>'")
+}
+
+func validateReadOnlyGitWorktree(rest []string) error {
+	if len(rest) == 0 || rest[0] != "list" {
+		return errors.New("git worktree in batch_search only allows 'worktree list'")
+	}
+	for _, arg := range rest[1:] {
+		switch arg {
+		case "--porcelain", "-v", "--verbose", "-z":
+		default:
+			return fmt.Errorf("git worktree list flag %q is not allowed in read-only batch_search", arg)
+		}
+	}
+	return nil
 }
 
 func runFastReadOnlyGit(ctx context.Context, root, pattern string, maxBytes int) (string, bool, error) {

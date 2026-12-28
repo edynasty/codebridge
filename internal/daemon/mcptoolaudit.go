@@ -560,6 +560,8 @@ func summarizeToolTarget(toolName string, args map[string]any) string {
 						pats = append(pats, strings.TrimSpace(p))
 					} else if p, ok := m["path"].(string); ok && strings.TrimSpace(p) != "" {
 						pats = append(pats, strings.TrimSpace(p))
+					} else if qType, ok := m["type"].(string); ok && strings.TrimSpace(qType) != "" {
+						pats = append(pats, strings.TrimSpace(qType))
 					}
 				}
 			}
