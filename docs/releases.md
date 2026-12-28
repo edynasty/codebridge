@@ -29,6 +29,12 @@ GitHub Releases are built and published automatically when a version tag matchin
 | `CodeBridge_vX.Y.Z_windows_amd64_setup.exe` | Standard Windows 10/11 (x64) Setup Wizard (Inno Setup) installing `CodeBridge.exe` (native WebView2 desktop app), `codebridged.exe`, and V1 CLI tools (`codebridge-client.exe`, `codebridge-manager.exe`, `codebridge-doctor.exe`) with Start Menu / Desktop shortcuts, optional autostart, optional user `PATH` registration, and Add/Remove Programs uninstaller. Supports per-user install without admin privileges or system-wide install |
 | `codebridged_vX.Y.Z_windows_amd64.zip` | Portable Windows x64 archive containing `CodeBridge.exe` and `codebridged.exe` (no installation required) |
 
+### Gemini Web Auto-Allow Chrome Extension
+
+| Asset | Contents & Usage |
+| --- | --- |
+| `codebridge-gemini-guardian_vX.Y.Z.zip` | Manifest V3 Gemini Web auto-allow Chrome extension archive (`gemini.google.com` confirmation guardian); load unpacked after unzipping or auto-deploy via `deploy/install-chrome-extension.sh` / `.ps1` |
+
 ### Cross-Platform CLI & Standalone Hub (`codebridge-hub` + Legacy V1)
 
 Each archive contains `codebridge-hub`, `codebridge-client`, `codebridge-manager`, and `codebridge-doctor`:
@@ -76,6 +82,6 @@ When these secrets are not set, the release workflow still builds and verifies t
 After verifying `make ci` and `swift test --package-path desktop/macos` pass:
 
 ```bash
-git tag -a v0.5.2 -m "CodeBridge v0.5.2"
-git push origin v0.5.2
+git tag -a v0.5.3 -m "CodeBridge v0.5.3"
+git push origin v0.5.3
 ```

@@ -1,18 +1,23 @@
 # CodeBridge Gemini Guardian（Chrome 扩展）
 
-专门守护 `gemini.google.com` 网页版中的 **CodeBridge MCP 工具授权确认弹窗**（如 `要允许 Gemini 使用 "bash" 吗？`），自动点击「始终允许 / 允许一次」，绕过 Gemini 网页版「始终允许」偶发失效或反复弹窗的问题。
+专门守护 `gemini.google.com` 网页版中的 **CodeBridge MCP 工具授权确认弹窗**（同时兼容三按钮 `不允许 / 允许一次 / 始终允许` 与双按钮 `拒绝 / 允许` / `Deny / Allow` 确认卡），自动点击允许，绕过 Gemini 网页版「始终允许」偶发失效或反复弹窗的问题。
 
 ## 核心能力
 
-- **精准应用隔离（防误点）**：默认仅匹配卡片内同时包含目标应用名（默认 `CodeBridge`）、权限提示文案与「不允许」按钮的真实确认弹窗；不会误点用户聊天内容（哪怕消息里写了「始终允许」），也不会误点 Google Drive / Gmail 等其他应用的授权弹窗。
-- **智能回退策略（默认推荐）**：首次优先点击 **「始终允许」**；如果弹窗因 Gemini 前端状态 Bug 在 1.2 秒后未消失，自动回退点击 **「允许一次」**（也可在弹窗中切换为仅点「允许一次」或仅点「始终允许」）。
+- **精准应用隔离（防误点）**：默认仅匹配卡片内同时包含目标应用名（默认 `CodeBridge`）、权限提示文案与「不允许 / 拒绝」按钮的真实确认弹窗；不会误点用户聊天内容（哪怕消息里写了「始终允许」），也不会误点 Google Drive / Gmail 等其他应用的授权弹窗。
+- **双形态弹窗与长载荷兼容**：
+  - 同时支持三按钮（`不允许 / 允许一次 / 始终允许`）和双按钮（`拒绝 / 允许`、`Deny / Allow`）确认卡，兼容数 KB 的长参数载荷；
+  - 准确提取无引号多词工具名（如 `Batch search`、`run checks`）、中文 `执行` / `工具：` 文案，以及带 `<mat-icon>` 图标的 Material 按钮。
+- **智能回退策略（默认推荐）**：首次优先点击 **「始终允许」**；如果弹窗因 Gemini 前端状态 Bug 在 1.2 秒后未消失（或仅提供「允许 / 允许一次」），自动回退点击 **「允许一次 / 允许」**（也可在弹窗中切换为仅点「允许一次」或仅点「始终允许」）。
 - **后台标签页持续守护**：
-  - 前台使用 `MutationObserver`（支持穿透 Shadow DOM / CDK Overlay）毫秒级响应；
-  - 配合周期巡检 + 窗口焦点触发 + MV3 Service Worker `chrome.alarms` 后台定时唤醒（每 30 秒），后台标签页休眠后也能继续守护。
-- **可选黑名单与审计记录**：支持填写不自动放行的工具名（留空则全部放行），并在弹窗内查看最近 30 条自动放行记录与今日/累计统计。
-- **最小权限、零外联**：仅申请 `storage`、`alarms`、`tabs` 与 `https://gemini.google.com/*` 主机权限，不发起任何外部网络请求。
+  - 前台与 Shadow DOM 使用 `MutationObserver`（监听 `childList`、`characterData`、`style` 及禁用/显隐属性）毫秒级响应；
+  - 配合 MV3 Service Worker 无节流复检调度（`GUARDIAN_SCHEDULE_VERIFY`，绕开后台标签页 60 秒定时器限流）、Web Lock 防冻结、`autoDiscardable: false` 防休眠回收、窗口焦点触发及 `chrome.alarms` 后台定时唤醒（每 30 秒），后台标签页也能稳定守护。
+- **可选黑名单与审计记录**：支持填写不自动放行的工具名（留空则全部放行，自动归一化空格与下划线），并在弹窗内查看最近 30 条自动放行记录与今日/累计统计。
+- **最小权限、零外联**：仅申请 `storage`、`alarms`、`tabs`、`scripting` 与 `https://gemini.google.com/*` 主机权限（`scripting` 仅用于在安装或热更新后自动注入已打开的 Gemini 标签页），不发起任何外部网络请求。
 
 ## 一键部署与更新（推荐）
+
+除脚本外，也可以直接在 macOS `CodeBridge.app` 或 Hub Web 控制台内一键部署 / 下载 ZIP，或从 [GitHub Releases](https://github.com/edynasty/codebridge/releases) 下载 `codebridge-gemini-guardian_vX.Y.Z.zip`。
 
 脚本会自动跑单测校验、将纯净运行文件原子部署到**固定系统目录**（避免移动或清理代码仓库导致 Chrome 扩展丢失，重跑即可热更新并保留扩展 ID 与设置），同时自动复制安装路径到剪贴板并打开对应目录：
 

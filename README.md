@@ -25,6 +25,7 @@ Download the latest installers and binaries from [GitHub Releases](https://githu
 - **Linux (x86_64 & ARM64):** `codebridged_vX.Y.Z_linux_amd64.tar.gz` / `codebridged_vX.Y.Z_linux_arm64.tar.gz` — static pure-Go `codebridged` binary with built-in Web Management Console + `install-linux-node.sh` systemd installer. See [Linux Installation & Setup](#linux-installation--setup-headless-node--web-console).
 - **Windows 10/11 (x64):** `CodeBridge_vX.Y.Z_windows_amd64_setup.exe` — standard Windows Setup Wizard installing `CodeBridge.exe` (native WebView2 workspace UI), `codebridged.exe`, and CLI tools with Start Menu / Desktop shortcuts, optional autostart, optional user `PATH` registration, and Add/Remove Programs uninstaller. A portable `codebridged_vX.Y.Z_windows_amd64.zip` is also published.
 - **Standalone Multi-PC Hub (`codebridge-hub`):** Included inside the cross-platform `codebridge_vX.Y.Z_<os>_<arch>` archives for Linux, macOS, and Windows (or deploy via Docker/systemd in [deploy/hub/README.md](deploy/hub/README.md)).
+- **Gemini Web Auto-Allow Chrome Extension:** `codebridge-gemini-guardian_vX.Y.Z.zip` — Manifest V3 Chrome extension for `gemini.google.com` MCP confirmation prompts (also one-click deployable/downloadable directly inside macOS `CodeBridge.app` and the Hub Web Console, or via `deploy/install-chrome-extension.sh` / `.ps1`).
 
 ### Native Desktop App
 
@@ -75,8 +76,8 @@ Report your findings concisely and ask only what is not yet known:
 From the repo root:
 ```bash
 REV="$(git rev-parse --short HEAD)"
-make build-daemon VERSION="0.5.2-${REV}"
-bash desktop/macos/Building/build-app.sh --version 0.5.2 --build-number "${REV}" --daemon bin/codebridged
+make build-daemon VERSION="0.5.3-${REV}"
+bash desktop/macos/Building/build-app.sh --version 0.5.3 --build-number "${REV}" --daemon bin/codebridged
 ```
 After strict signature verification passes:
 ```bash
@@ -148,7 +149,7 @@ Guide me to grant only the capabilities I want in `CodeBridge.app`:
 
 | Category | MCP Tools | Notes |
 | --- | --- | --- |
-| **Fast Batched Code Tools** | `batch_search`, `quick_outline`, `read_batch`, `apply_edits`, `run_checks` | Multi-query search & read-only Git inspection (uses `rg` when available), symbol/skeleton outlines, budgeted multi-slice reads, prevalidated multi-file edits, concurrent build/lint/test batches |
+| **Fast Batched Code Tools** | `batch_search`, `quick_outline`, `read_batch`, `apply_edits`, `run_checks` | Multi-query text/regex/glob/fuzzy/ls search (uses `rg` when available) and read-only Git inspection (including `git_*` shorthands like `git_status`, `git_log`, `git_branch`, `git_diff`, `git_worktree`, `worktree list`, and field-level JSON Schema guidance), symbol/skeleton outlines, budgeted multi-slice reads, prevalidated multi-file edits, concurrent build/lint/test batches |
 | **Single-Op Files & Async Shell** | `read`, `write`, `edit`, `ls`, `find`, `grep`, `bash`, `shell_wait` | Secret redaction; long `bash` calls auto-background after ~30s (or `async=true`) into `bg_N` jobs awaited with `shell_wait` to avoid ~60s tunnel timeouts |
 | **Bidirectional Messaging** | Remote + Local: `message_post`, `message_get`<br>Local (`local_mcp`) only: `message_dispatch`, `message_list`, `message_wait`, `message_subscriptions` | Event-driven bidirectional channels via MCP Events (`host.message`), `CodeBridge.app` Messages window, and CLI `codebridged msg send\|list\|wait\|subs` |
 | **Projects & Sessions** | `project_list`, `project_get`, `project_add`, `project_rename`, `project_remove`, `session_list`, `session_open`, `session_archive` | Scoped to authenticated principal's Native Files authorization |
@@ -168,7 +169,7 @@ CodeBridge V2 supports **both Embedded ("自带") and Split ("拆分") Universal
 - **Embedded HTTP MCP (Built into `codebridged`):** Enable in **Connections & Tunnel → Embedded HTTP MCP Server** (disabled by default) to expose an authenticated local `/mcp` + `/sse` endpoint, or enable **Accept Peer PCs** to manage additional PCs from one machine.
 - **Split Multi-PC Hub (`codebridge-hub` / `codebridged hub`):** Run `make build-hub` (or Docker [deploy/Dockerfile.hub](deploy/Dockerfile.hub) + Caddy [deploy/Caddyfile.hub](deploy/Caddyfile.hub)), enroll macOS, Linux, and Windows machines with one-time codes (`codebridge-hub enroll create`), and control them from any MCP client via `host_list` + `host` routing or `/hosts/{host_id}/mcp`.
 - **Per-Principal Authorization & Audit:** Files, Shell, and Desktop grants are isolated per endpoint (`tunnel:*`, `hub:*`, `hub:embedded:*`, `local_mcp`) in macOS, Windows, and Linux Web Console UIs, with per-endpoint and per-host Activity filtering.
-- **Gemini Web Auto-Allow Chrome Extension (`extensions/gemini-auto-allow`):** Optional Manifest V3 guardian that auto-approves CodeBridge tool confirmation cards on `gemini.google.com` with smart `Always allow → Allow once` fallback, app allowlisting, tool blocklist, and background-tab watchdog. One-click deploy: `make deploy-chrome-ext` (or `curl -fsSL https://raw.githubusercontent.com/edynasty/codebridge/main/deploy/install-chrome-extension.sh | bash`; Windows: `deploy\install-chrome-extension.ps1`). See [extensions/gemini-auto-allow/README.md](extensions/gemini-auto-allow/README.md).
+- **Gemini Web Auto-Allow Chrome Extension (`extensions/gemini-auto-allow`, v0.1.3):** Optional Manifest V3 guardian that auto-approves CodeBridge tool confirmation cards on `gemini.google.com` — supports both 3-button (`Always allow` / `Allow once` / `Don't allow`) and 2-button (`Allow` / `Deny`, `允许` / `拒绝`) long-payload confirmation cards across foreground and background tabs (`MutationObserver` with `characterData`/`style` + unthrottled Service Worker verification + Web Lock anti-freeze + tab discard protection), with smart `Always allow → Allow once` fallback, app allowlisting, and tool blocklist. One-click deploy or ZIP download directly in macOS `CodeBridge.app` & Hub Web Console, or via `make deploy-chrome-ext` (`curl -fsSL https://raw.githubusercontent.com/edynasty/codebridge/main/deploy/install-chrome-extension.sh | bash`; Windows: `deploy\install-chrome-extension.ps1`). See [extensions/gemini-auto-allow/README.md](extensions/gemini-auto-allow/README.md).
 
 Full setup instructions and client JSON examples: **[docs/universal-mcp.md](docs/universal-mcp.md)**.
 
@@ -465,6 +466,9 @@ make secrets
 
 # Inspect / clean up stale local CodeBridge.app bundles
 make apps-status
+
+# Gemini Guardian Chrome extension syntax & matcher unit tests
+make test-chrome-ext
 ```
 
 ---
