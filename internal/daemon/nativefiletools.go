@@ -13,34 +13,40 @@ import (
 )
 
 type nativeReadInput struct {
-	Path   string `json:"path"`
-	Offset int64  `json:"offset,omitempty"`
-	Limit  int    `json:"limit,omitempty"`
+	ProjectID string `json:"project_id,omitempty" jsonschema:"Active Project ID from project_list. Identifies the target project workspace and resolves relative paths against the project root."`
+	Path      string `json:"path" jsonschema:"File path (relative to project_id or absolute)."`
+	Offset    int64  `json:"offset,omitempty"`
+	Limit     int    `json:"limit,omitempty"`
 }
 type nativeWriteInput struct {
-	Path    string `json:"path"`
-	Content string `json:"content"`
+	ProjectID string `json:"project_id,omitempty" jsonschema:"Active Project ID from project_list. Identifies the target project workspace and resolves relative paths against the project root."`
+	Path      string `json:"path" jsonschema:"File path (relative to project_id or absolute)."`
+	Content   string `json:"content"`
 }
 type nativeEditBlock struct {
 	OldText string `json:"oldText"`
 	NewText string `json:"newText"`
 }
 type nativeEditInput struct {
-	Path  string            `json:"path"`
-	Edits []nativeEditBlock `json:"edits"`
+	ProjectID string            `json:"project_id,omitempty" jsonschema:"Active Project ID from project_list. Identifies the target project workspace and resolves relative paths against the project root."`
+	Path      string            `json:"path" jsonschema:"File path (relative to project_id or absolute)."`
+	Edits     []nativeEditBlock `json:"edits"`
 }
 type nativeListInput struct {
-	Path  string `json:"path"`
-	Limit int    `json:"limit,omitempty"`
+	ProjectID string `json:"project_id,omitempty" jsonschema:"Active Project ID from project_list. Identifies the target project workspace and defaults path to the project root."`
+	Path      string `json:"path,omitempty" jsonschema:"Directory path (relative to project_id or absolute; defaults to project root when project_id is set)."`
+	Limit     int    `json:"limit,omitempty"`
 }
 type nativeFindInput struct {
-	Pattern string `json:"pattern"`
-	Path    string `json:"path"`
-	Limit   int    `json:"limit,omitempty"`
+	ProjectID string `json:"project_id,omitempty" jsonschema:"Active Project ID from project_list. Identifies the target project workspace and defaults path to the project root."`
+	Pattern   string `json:"pattern"`
+	Path      string `json:"path,omitempty" jsonschema:"Directory path (relative to project_id or absolute; defaults to project root when project_id is set)."`
+	Limit     int    `json:"limit,omitempty"`
 }
 type nativeGrepInput struct {
+	ProjectID  string `json:"project_id,omitempty" jsonschema:"Active Project ID from project_list. Identifies the target project workspace and defaults path to the project root."`
 	Pattern    string `json:"pattern"`
-	Path       string `json:"path"`
+	Path       string `json:"path,omitempty" jsonschema:"Directory or file path (relative to project_id or absolute; defaults to project root when project_id is set)."`
 	Glob       string `json:"glob,omitempty"`
 	IgnoreCase bool   `json:"ignoreCase,omitempty"`
 	Literal    bool   `json:"literal,omitempty"`
@@ -114,6 +120,18 @@ func (d *Daemon) nativeFileCall(ctx context.Context, class CallerClass, op, path
 }
 
 func (d *Daemon) nativeFileCallAs(ctx context.Context, class CallerClass, operation, action, path string, call func(*projectops.NativeFiles) (nativeFileOutput, error)) *mcp.CallToolResult {
+	return d.nativeFileCallProjectAs(ctx, class, operation, action, "", path, false, func(files *projectops.NativeFiles, _ string) (nativeFileOutput, error) {
+		return call(files)
+	})
+}
+
+func (d *Daemon) nativeFileCallProjectAs(
+	ctx context.Context,
+	class CallerClass,
+	operation, action, projectID, path string,
+	defaultRootOnEmpty bool,
+	call func(*projectops.NativeFiles, string) (nativeFileOutput, error),
+) *mcp.CallToolResult {
 	g := d.nativeFiles
 	// Hold RLock for all file operations so revocation/close (which takes Lock)
 	// still drains in-flight reads and writes, while writeMu serializes mutating
@@ -128,12 +146,17 @@ func (d *Daemon) nativeFileCallAs(ctx context.Context, class CallerClass, operat
 	failure := func(category, reason string) *mcp.CallToolResult {
 		return nativeFileResult(nativeFileOutput{Error: &nativeFileError{category, reason}})
 	}
+	pid := strings.TrimSpace(projectID)
+	auditTarget := path
+	if pid != "" {
+		auditTarget = fastBatchTargetLabel(operation, "", pid, path)
+	}
 	principalID, _, principalErr := d.resolvePrincipal(ctx, class)
-	if err := g.record(ctx, operation, "request", path, class, principalID, "", "", false); err != nil {
+	if err := g.record(ctx, operation, "request", auditTarget, class, principalID, "", "", false); err != nil {
 		return failure("unavailable", "audit_unavailable")
 	}
 	if g.closed || !nativeFileClass(class) || principalErr != nil || g.trust == nil {
-		if err := g.record(ctx, operation, "denied", path, class, principalID, "", "", false); err != nil {
+		if err := g.record(ctx, operation, "denied", auditTarget, class, principalID, "", "", false); err != nil {
 			return failure("unavailable", "audit_unavailable")
 		}
 		return failure("permission_denied", "native_files_trusted_principal_required")
@@ -146,28 +169,72 @@ func (d *Daemon) nativeFileCallAs(ctx context.Context, class CallerClass, operat
 	if grant != nil {
 		grantID = grant.ID
 	}
-	if !filepath.IsAbs(path) || len(path) > 4096 {
-		if err := g.record(ctx, operation, "failed", path, class, principalID, grantID, "", false); err != nil {
-			return failure("unavailable", "audit_unavailable")
+
+	var (
+		base         fastProjectBase
+		resolvedPath string
+	)
+	if pid == "" {
+		if !filepath.IsAbs(path) || len(path) > 4096 {
+			if err := g.record(ctx, operation, "failed", auditTarget, class, principalID, grantID, "", false); err != nil {
+				return failure("unavailable", "audit_unavailable")
+			}
+			return failure("invalid_input", "absolute_path_required")
 		}
-		return failure("invalid_input", "absolute_path_required")
-	}
-	if grant == nil {
-		if err := g.record(ctx, operation, "denied", path, class, principalID, "", "", false); err != nil {
-			return failure("unavailable", "audit_unavailable")
+		if grant == nil {
+			if err := g.record(ctx, operation, "denied", auditTarget, class, principalID, "", "", false); err != nil {
+				return failure("unavailable", "audit_unavailable")
+			}
+			return failure("permission_denied", "native_files_grant_required")
 		}
-		return failure("permission_denied", "native_files_grant_required")
-	}
-	if len(grant.Roots) == 0 || !nativeFileGrantPermits(grant, action, grant.Roots[0]) {
-		if err := g.record(ctx, operation, "denied", path, class, principalID, grantID, "", false); err != nil {
-			return failure("unavailable", "audit_unavailable")
+		if len(grant.Roots) == 0 || !nativeFileGrantPermits(grant, action, grant.Roots[0]) {
+			if err := g.record(ctx, operation, "denied", auditTarget, class, principalID, grantID, "", false); err != nil {
+				return failure("unavailable", "audit_unavailable")
+			}
+			return failure("permission_denied", "native_files_scope_denied")
 		}
-		return failure("permission_denied", "native_files_scope_denied")
+		resolvedPath = path
+	} else {
+		if grant == nil {
+			if err := g.record(ctx, operation, "denied", auditTarget, class, principalID, "", "", false); err != nil {
+				return failure("unavailable", "audit_unavailable")
+			}
+			return failure("permission_denied", "native_files_grant_required")
+		}
+		var baseErr *fastBaseError
+		base, baseErr = d.resolveFastProjectBase(grant, pid, "", []string{action})
+		if baseErr != nil {
+			phase := "failed"
+			if baseErr.category == "permission_denied" {
+				phase = "denied"
+			}
+			if err := g.record(ctx, operation, phase, auditTarget, class, principalID, grantID, "", false); err != nil {
+				return failure("unavailable", "audit_unavailable")
+			}
+			return failure(baseErr.category, baseErr.reason)
+		}
+		targetRaw := strings.TrimSpace(path)
+		if targetRaw == "" && defaultRootOnEmpty {
+			targetRaw = "."
+		}
+		var pathErr error
+		resolvedPath, pathErr = base.resolvePath(targetRaw)
+		if pathErr != nil {
+			category, reason, phase := "invalid_input", pathErr.Error(), "failed"
+			if errors.Is(pathErr, errFastPathOutsideProject) {
+				category, reason, phase = "permission_denied", "path_outside_project", "denied"
+			}
+			if err := g.record(ctx, operation, phase, auditTarget, class, principalID, grantID, "", false); err != nil {
+				return failure("unavailable", "audit_unavailable")
+			}
+			return failure(category, reason)
+		}
 	}
+
 	files := projectops.NewScopedNativeFiles(func(canonicalPath string) bool {
-		return nativeFileGrantPermits(grant, action, canonicalPath)
+		return nativeFileGrantPermits(grant, action, canonicalPath) && base.containsCanonical(canonicalPath)
 	})
-	out, err := call(files)
+	out, err := call(files, resolvedPath)
 	digest, committed := "", false
 	if out.Mutation != nil {
 		digest, committed = out.Mutation.Digest, out.Mutation.Committed
@@ -179,11 +246,28 @@ func (d *Daemon) nativeFileCallAs(ctx context.Context, class CallerClass, operat
 	if err != nil {
 		phase, out.Error = "failed", nativeFileFailure(err)
 	}
-	if auditErr := g.record(context.WithoutCancel(ctx), operation, phase, path, class, principalID, grantID, digest, committed); auditErr != nil {
+	if auditErr := g.record(context.WithoutCancel(ctx), operation, phase, resolvedPath, class, principalID, grantID, digest, committed); auditErr != nil {
 		out.Read, out.List, out.Find, out.Grep = nil, nil, nil, nil
 		out.Error = &nativeFileError{"unavailable", "audit_unavailable"}
 		if committed {
 			out.Error = &nativeFileError{"commit_uncertain", "file_committed_audit_failed"}
+		}
+	}
+	if base.projectScoped {
+		if out.Read != nil && out.Read.Path != "" {
+			out.Read.Path = base.displayPath(out.Read.Path)
+		}
+		if out.List != nil && out.List.Path != "" {
+			out.List.Path = base.displayPath(out.List.Path)
+		}
+		if out.Find != nil && out.Find.Path != "" {
+			out.Find.Path = base.displayPath(out.Find.Path)
+		}
+		if out.Grep != nil && out.Grep.Path != "" {
+			out.Grep.Path = base.displayPath(out.Grep.Path)
+		}
+		if out.Mutation != nil && out.Mutation.Path != "" {
+			out.Mutation.Path = base.displayPath(out.Mutation.Path)
 		}
 	}
 	if d.redactor != nil {
@@ -223,27 +307,27 @@ func (d *Daemon) nativeFileCallAs(ctx context.Context, class CallerClass, operat
 }
 
 const (
-	toolDescRead = `Read one known absolute native file within durable owner-approved roots, returning digest, size, and continuation offset.
+	toolDescRead = `Read one known native file within durable owner-approved roots, returning digest, size, and continuation offset. Pass project_id (from project_list) to target a registered project workspace (accepts project-relative or absolute paths within the project); also supports absolute paths directly.
 
 Prefer read_batch for multiple files or exact line ranges. Authority is bound to the authenticated ingress principal; digest and offsets describe source bytes even if known daemon secrets are redacted.`
 
-	toolDescWrite = `Create or atomically replace one entire native text file within durable owner-approved roots. Parent directories must exist.
+	toolDescWrite = `Create or atomically replace one entire native text file within durable owner-approved roots. Parent directories must exist. Pass project_id (from project_list) to target a registered project workspace (accepts project-relative or absolute paths within the project); also supports absolute paths directly.
 
 Prefer apply_edits for multi-file changes and edit for targeted replacements. Requires native write authority bound to the authenticated ingress principal.`
 
-	toolDescEdit = `Apply exact, unique, non-overlapping replacements to one absolute native text file within durable owner-approved roots, matched against its original content.
+	toolDescEdit = `Apply exact, unique, non-overlapping replacements to one native text file within durable owner-approved roots, matched against its original content. Pass project_id (from project_list) to target a registered project workspace (accepts project-relative or absolute paths within the project); also supports absolute paths directly.
 
 Prefer apply_edits for multiple files or complex hunks. Requires native edit authority bound to the authenticated ingress principal.`
 
-	toolDescList = `List one durable owner-approved absolute native directory (sorted entries, directories suffixed with '/'). Use for a simple single-directory listing.
+	toolDescList = `List one durable owner-approved native directory (sorted entries, directories suffixed with '/'). Pass project_id (from project_list) to target a registered project workspace (omitting path lists the project root; relative or absolute paths within the project are supported); also supports an absolute path. Use for a simple single-directory listing.
 
 Prefer batch_search (type='ls') when listing multiple directories, or for repository-wide discovery and searches. Requires native list authority.`
 
-	toolDescFind = `Perform one simple glob search for files and directories under an absolute owner-approved native root. Directory symlinks are not followed; .git and node_modules are skipped.
+	toolDescFind = `Perform one simple glob search for files and directories under an owner-approved native root. Pass project_id (from project_list) to target a registered project workspace (omitting path searches the project root; relative or absolute paths within the project are supported); also supports an absolute path. Directory symlinks are not followed; .git and node_modules are skipped.
 
 Prefer batch_search for multiple discovery queries. Requires native list authority.`
 
-	toolDescGrep = `Perform one UTF-8 text search (regex or literal) under an absolute owner-approved native root, with optional glob, case folding, context, and match limit. Directory symlinks are not followed; .git and node_modules are skipped.
+	toolDescGrep = `Perform one UTF-8 text search (regex or literal) under an owner-approved native root, with optional glob, case folding, context, and match limit. Pass project_id (from project_list) to target a registered project workspace (omitting path searches the project root; relative or absolute paths within the project are supported); also supports an absolute path. Directory symlinks are not followed; .git and node_modules are skipped.
 
 Prefer batch_search for multiple searches. Requires native read authority and applies secret redaction.`
 )
@@ -265,35 +349,37 @@ func (d *Daemon) registerNativeFileTools(s *mcp.Server, class CallerClass) {
 		}
 	}
 	mcp.AddTool(s, tool("read", toolDescRead, true), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeReadInput) (*mcp.CallToolResult, any, error) {
-		return d.nativeFileCall(ctx, class, "read", in.Path, func(files *projectops.NativeFiles) (nativeFileOutput, error) {
+		return d.nativeFileCallProjectAs(ctx, class, "read", "read", in.ProjectID, in.Path, false, func(files *projectops.NativeFiles, resolvedPath string) (nativeFileOutput, error) {
 			if in.Limit > projectops.MaxReadBytes {
 				in.Limit = projectops.MaxReadBytes
 			}
+			in.Path = resolvedPath
 			out, err := d.readNativeFile(ctx, files, in)
 			return nativeFileOutput{Read: &out}, err
 		}), nil, nil
 	})
 	mcp.AddTool(s, tool("write", toolDescWrite, false), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeWriteInput) (*mcp.CallToolResult, any, error) {
-		return d.nativeFileCall(ctx, class, "write", in.Path, func(files *projectops.NativeFiles) (nativeFileOutput, error) {
-			out, err := nativePiWrite(ctx, files, in.Path, in.Content)
+		return d.nativeFileCallProjectAs(ctx, class, "write", "write", in.ProjectID, in.Path, false, func(files *projectops.NativeFiles, resolvedPath string) (nativeFileOutput, error) {
+			out, err := nativePiWrite(ctx, files, resolvedPath, in.Content)
 			return nativeFileOutput{Mutation: &out}, err
 		}), nil, nil
 	})
 	mcp.AddTool(s, tool("edit", toolDescEdit, false), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeEditInput) (*mcp.CallToolResult, any, error) {
-		return d.nativeFileCall(ctx, class, "edit", in.Path, func(files *projectops.NativeFiles) (nativeFileOutput, error) {
+		return d.nativeFileCallProjectAs(ctx, class, "edit", "edit", in.ProjectID, in.Path, false, func(files *projectops.NativeFiles, resolvedPath string) (nativeFileOutput, error) {
+			in.Path = resolvedPath
 			out, err := nativePiEdit(ctx, files, in)
 			return nativeFileOutput{Mutation: &out}, err
 		}), nil, nil
 	})
 	mcp.AddTool(s, tool("ls", toolDescList, true), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeListInput) (*mcp.CallToolResult, any, error) {
-		return d.nativeFileCallAs(ctx, class, "ls", "list", in.Path, func(files *projectops.NativeFiles) (nativeFileOutput, error) {
+		return d.nativeFileCallProjectAs(ctx, class, "ls", "list", in.ProjectID, in.Path, true, func(files *projectops.NativeFiles, resolvedPath string) (nativeFileOutput, error) {
 			limit := in.Limit
 			if limit == 0 {
 				limit = 500
 			} else if limit > 1000 {
 				limit = 1000
 			}
-			out, err := files.List(ctx, in.Path, 0, limit)
+			out, err := files.List(ctx, resolvedPath, 0, limit)
 			sort.Slice(out.Entries, func(i, j int) bool {
 				return strings.ToLower(out.Entries[i].Name) < strings.ToLower(out.Entries[j].Name)
 			})
@@ -306,22 +392,22 @@ func (d *Daemon) registerNativeFileTools(s *mcp.Server, class CallerClass) {
 		}), nil, nil
 	})
 	mcp.AddTool(s, tool("find", toolDescFind, true), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeFindInput) (*mcp.CallToolResult, any, error) {
-		return d.nativeFileCallAs(ctx, class, "find", "list", in.Path, func(files *projectops.NativeFiles) (nativeFileOutput, error) {
+		return d.nativeFileCallProjectAs(ctx, class, "find", "list", in.ProjectID, in.Path, true, func(files *projectops.NativeFiles, resolvedPath string) (nativeFileOutput, error) {
 			limit := in.Limit
 			if limit > 10000 {
 				limit = 10000
 			}
-			out, err := files.Find(ctx, in.Path, in.Pattern, limit)
+			out, err := files.Find(ctx, resolvedPath, in.Pattern, limit)
 			return nativeFileOutput{Find: &out}, err
 		}), nil, nil
 	})
 	mcp.AddTool(s, tool("grep", toolDescGrep, true), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeGrepInput) (*mcp.CallToolResult, any, error) {
-		return d.nativeFileCallAs(ctx, class, "grep", "read", in.Path, func(files *projectops.NativeFiles) (nativeFileOutput, error) {
+		return d.nativeFileCallProjectAs(ctx, class, "grep", "read", in.ProjectID, in.Path, true, func(files *projectops.NativeFiles, resolvedPath string) (nativeFileOutput, error) {
 			limit := in.Limit
 			if limit > 10000 {
 				limit = 10000
 			}
-			out, err := files.Grep(ctx, in.Path, in.Pattern, in.Glob, in.IgnoreCase, in.Literal, in.Context, limit)
+			out, err := files.Grep(ctx, resolvedPath, in.Pattern, in.Glob, in.IgnoreCase, in.Literal, in.Context, limit)
 			return nativeFileOutput{Grep: &out}, err
 		}), nil, nil
 	})

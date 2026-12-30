@@ -31,8 +31,9 @@ type applyFileEdit struct {
 }
 
 type applyEditsInput struct {
-	Cwd              string          `json:"cwd,omitempty"`
-	Edits            []applyFileEdit `json:"edits"`
+	ProjectID        string          `json:"project_id,omitempty" jsonschema:"Active Project ID from project_list. Identifies the target project workspace and resolves relative edit paths against the project root."`
+	Cwd              string          `json:"cwd,omitempty" jsonschema:"Optional base directory (relative subdirectory inside project_id, or absolute directory path)."`
+	Edits            []applyFileEdit `json:"edits" jsonschema:"1..30 file edit or creation entries using paths relative to project_id/cwd or absolute paths."`
 	DryRun           bool            `json:"dry_run,omitempty"`
 	BestEffort       bool            `json:"best_effort,omitempty"`
 	Diff             bool            `json:"diff,omitempty"`
@@ -71,6 +72,7 @@ type applyEditsOutput struct {
 type plannedFileWrite struct {
 	index        int
 	resolvedPath string
+	shownPath    string
 	action       string // "write" or "edit"
 	original     string
 	origDigest   string
@@ -85,25 +87,29 @@ func (d *Daemon) callApplyEdits(ctx context.Context, class CallerClass, in apply
 		return fastErrorResult("invalid_input", fmt.Sprintf("edits must contain 1..%d file entries", fastMaxEditFiles))
 	}
 
-	targetLabel := fmt.Sprintf("apply_edits(%d files)", len(in.Edits))
-	if in.Cwd != "" {
-		targetLabel = in.Cwd
-	}
+	targetLabel := fastBatchTargetLabel("apply_edits", fmt.Sprintf("%d files", len(in.Edits)), in.ProjectID, in.Cwd)
 
 	var (
 		outcomes     []applyFileEditOutcome
 		appliedCount int
 		failedCount  int
 		verifyCwd    string
+		resolvedBase fastProjectBase
 		gateErrRes   *mcp.CallToolResult
 	)
 
 	gateRes := d.withNativeFileBatchGate(ctx, class, "apply_edits", targetLabel, func(grant *NativeFileGrant) (*mcp.CallToolResult, string, bool, bool) {
+		base, baseErr := d.resolveFastProjectBase(grant, in.ProjectID, in.Cwd, []string{"edit", "write"})
+		if baseErr != nil {
+			return fastErrorResult(baseErr.category, baseErr.reason), "", false, true
+		}
+		resolvedBase = base
+
 		editFiles := projectops.NewScopedNativeFiles(func(canonicalPath string) bool {
-			return nativeFileGrantPermits(grant, "edit", canonicalPath)
+			return nativeFileGrantPermits(grant, "edit", canonicalPath) && base.containsCanonical(canonicalPath)
 		})
 		writeFiles := projectops.NewScopedNativeFiles(func(canonicalPath string) bool {
-			return nativeFileGrantPermits(grant, "write", canonicalPath)
+			return nativeFileGrantPermits(grant, "write", canonicalPath) && base.containsCanonical(canonicalPath)
 		})
 
 		outcomes = make([]applyFileEditOutcome, len(in.Edits))
@@ -111,15 +117,20 @@ func (d *Daemon) callApplyEdits(ctx context.Context, class CallerClass, in apply
 		seenPaths := map[string]bool{}
 
 		for i, fe := range in.Edits {
-			resolved, err := resolveFastPath(in.Cwd, fe.Path)
+			resolved, err := base.resolvePath(fe.Path)
 			if err != nil {
-				outcomes[i] = applyFileEditOutcome{Path: d.redactFast(fe.Path), Action: "failed", Error: "invalid_input: " + err.Error()}
+				errMsg := "invalid_input: " + err.Error()
+				if errors.Is(err, errFastPathOutsideProject) {
+					errMsg = err.Error()
+				}
+				outcomes[i] = applyFileEditOutcome{Path: d.redactFast(fe.Path), Action: "failed", Error: errMsg}
 				failedCount++
 				continue
 			}
+			shownPath := d.redactFast(base.displayPath(resolved))
 			cleanKey := filepath.Clean(resolved)
 			if seenPaths[cleanKey] {
-				outcomes[i] = applyFileEditOutcome{Path: d.redactFast(resolved), Action: "failed", Error: "invalid_input: duplicate file path in single apply_edits call"}
+				outcomes[i] = applyFileEditOutcome{Path: shownPath, Action: "failed", Error: "invalid_input: duplicate file path in single apply_edits call"}
 				failedCount++
 				continue
 			}
@@ -128,14 +139,14 @@ func (d *Daemon) callApplyEdits(ctx context.Context, class CallerClass, in apply
 			hasCreate := fe.Create != nil
 			hasHunks := len(fe.Hunks) > 0
 			if hasCreate == hasHunks {
-				outcomes[i] = applyFileEditOutcome{Path: d.redactFast(resolved), Action: "failed", Error: "invalid_input: specify exactly one of 'hunks' or 'create' per file"}
+				outcomes[i] = applyFileEditOutcome{Path: shownPath, Action: "failed", Error: "invalid_input: specify exactly one of 'hunks' or 'create' per file"}
 				failedCount++
 				continue
 			}
 
 			if hasCreate {
 				if len(*fe.Create) > projectops.MaxFileBytes {
-					outcomes[i] = applyFileEditOutcome{Path: d.redactFast(resolved), Action: "failed", Error: "invalid_input: create content exceeds maximum file size"}
+					outcomes[i] = applyFileEditOutcome{Path: shownPath, Action: "failed", Error: "invalid_input: create content exceeds maximum file size"}
 					failedCount++
 					continue
 				}
@@ -143,7 +154,7 @@ func (d *Daemon) callApplyEdits(ctx context.Context, class CallerClass, in apply
 				existed := false
 				if existing, dgst, err := nativePiReadAll(ctx, writeFiles, resolved); err == nil {
 					if !fe.Overwrite {
-						outcomes[i] = applyFileEditOutcome{Path: d.redactFast(resolved), Action: "failed", Error: "conflict: file already exists (set overwrite=true to replace)"}
+						outcomes[i] = applyFileEditOutcome{Path: shownPath, Action: "failed", Error: "conflict: file already exists (set overwrite=true to replace)"}
 						failedCount++
 						continue
 					}
@@ -153,23 +164,24 @@ func (d *Daemon) callApplyEdits(ctx context.Context, class CallerClass, in apply
 					// (missing parent dirs inside approved roots will be created on commit).
 					if verr := writeFiles.ValidateCreateTarget(resolved); verr != nil {
 						nfe := nativeFileFailure(verr)
-						outcomes[i] = applyFileEditOutcome{Path: d.redactFast(resolved), Action: "failed", Error: nfe.Category + ": " + nfe.Reason}
+						outcomes[i] = applyFileEditOutcome{Path: shownPath, Action: "failed", Error: nfe.Category + ": " + nfe.Reason}
 						failedCount++
 						continue
 					}
 				} else {
 					nfe := nativeFileFailure(err)
-					outcomes[i] = applyFileEditOutcome{Path: d.redactFast(resolved), Action: "failed", Error: nfe.Category + ": " + nfe.Reason}
+					outcomes[i] = applyFileEditOutcome{Path: shownPath, Action: "failed", Error: nfe.Category + ": " + nfe.Reason}
 					failedCount++
 					continue
 				}
 				diffStr := ""
 				if in.Diff {
-					diffStr = d.redactFast(buildCompactLineDiff(resolved, orig, *fe.Create, 2048))
+					diffStr = d.redactFast(buildCompactLineDiff(shownPath, orig, *fe.Create, 2048))
 				}
 				planned = append(planned, plannedFileWrite{
 					index:        i,
 					resolvedPath: resolved,
+					shownPath:    shownPath,
 					action:       "write",
 					original:     orig,
 					origDigest:   digest,
@@ -184,23 +196,24 @@ func (d *Daemon) callApplyEdits(ctx context.Context, class CallerClass, in apply
 			orig, digest, err := nativePiReadAll(ctx, editFiles, resolved)
 			if err != nil {
 				nfe := nativeFileFailure(err)
-				outcomes[i] = applyFileEditOutcome{Path: d.redactFast(resolved), Action: "failed", Error: nfe.Category + ": " + nfe.Reason}
+				outcomes[i] = applyFileEditOutcome{Path: shownPath, Action: "failed", Error: nfe.Category + ": " + nfe.Reason}
 				failedCount++
 				continue
 			}
 			updated, appliedHunks, err := applyHunksToContent(orig, fe.Hunks)
 			if err != nil {
-				outcomes[i] = applyFileEditOutcome{Path: d.redactFast(resolved), Action: "failed", Error: d.redactFast(err.Error())}
+				outcomes[i] = applyFileEditOutcome{Path: shownPath, Action: "failed", Error: d.redactFast(err.Error())}
 				failedCount++
 				continue
 			}
 			diffStr := ""
 			if in.Diff {
-				diffStr = d.redactFast(buildCompactLineDiff(resolved, orig, updated, 2048))
+				diffStr = d.redactFast(buildCompactLineDiff(shownPath, orig, updated, 2048))
 			}
 			planned = append(planned, plannedFileWrite{
 				index:        i,
 				resolvedPath: resolved,
+				shownPath:    shownPath,
 				action:       "edit",
 				original:     orig,
 				origDigest:   digest,
@@ -215,7 +228,7 @@ func (d *Daemon) callApplyEdits(ctx context.Context, class CallerClass, in apply
 		if failedCount > 0 && !in.BestEffort {
 			for _, p := range planned {
 				outcomes[p.index] = applyFileEditOutcome{
-					Path:   d.redactFast(p.resolvedPath),
+					Path:   p.shownPath,
 					Action: "skipped",
 				}
 			}
@@ -230,7 +243,7 @@ func (d *Daemon) callApplyEdits(ctx context.Context, class CallerClass, in apply
 					act = "created"
 				}
 				outcomes[p.index] = applyFileEditOutcome{
-					Path:         d.redactFast(p.resolvedPath),
+					Path:         p.shownPath,
 					Action:       act,
 					HunksApplied: p.hunksApplied,
 					Diff:         p.diffText,
@@ -270,7 +283,7 @@ func (d *Daemon) callApplyEdits(ctx context.Context, class CallerClass, in apply
 				}
 				nfe := nativeFileFailure(err)
 				outcomes[p.index] = applyFileEditOutcome{
-					Path:   d.redactFast(p.resolvedPath),
+					Path:   p.shownPath,
 					Action: "failed",
 					Error:  nfe.Category + ": " + nfe.Reason,
 				}
@@ -292,14 +305,14 @@ func (d *Daemon) callApplyEdits(ctx context.Context, class CallerClass, in apply
 							}
 						}
 						outcomes[prev.plan.index] = applyFileEditOutcome{
-							Path:   d.redactFast(prev.plan.resolvedPath),
+							Path:   prev.plan.shownPath,
 							Action: "skipped",
 							Error:  "rolled_back_due_to_atomic_failure",
 						}
 					}
 					for _, rem := range planned[idx+1:] {
 						outcomes[rem.index] = applyFileEditOutcome{
-							Path:   d.redactFast(rem.resolvedPath),
+							Path:   rem.shownPath,
 							Action: "skipped",
 							Error:  "skipped_due_to_prior_commit_failure",
 						}
@@ -320,7 +333,7 @@ func (d *Daemon) callApplyEdits(ctx context.Context, class CallerClass, in apply
 				act = "created"
 			}
 			outcomes[p.index] = applyFileEditOutcome{
-				Path:         d.redactFast(p.resolvedPath),
+				Path:         p.shownPath,
 				Action:       act,
 				HunksApplied: p.hunksApplied,
 				Digest:       mut.Digest,
@@ -349,19 +362,25 @@ func (d *Daemon) callApplyEdits(ctx context.Context, class CallerClass, in apply
 	verifyCmd := strings.TrimSpace(in.Verify)
 	verifyFailed := false
 	if verifyCmd != "" && !in.DryRun && appliedCount > 0 {
-		cwd := strings.TrimSpace(in.Cwd)
-		if cwd == "" {
-			cwd = verifyCwd
-		}
 		timeout := in.VerifyTimeoutSec
 		if timeout <= 0 {
 			timeout = 120
 		}
-		bashOut := d.executeNativeBash(ctx, class, nativeBashInput{
+		verifyReq := nativeBashInput{
 			Command: verifyCmd,
-			Cwd:     cwd,
 			Timeout: timeout,
-		})
+		}
+		if resolvedBase.projectScoped {
+			verifyReq.ProjectID = in.ProjectID
+			verifyReq.Cwd = strings.TrimSpace(in.Cwd)
+		} else {
+			cwd := strings.TrimSpace(in.Cwd)
+			if cwd == "" {
+				cwd = verifyCwd
+			}
+			verifyReq.Cwd = cwd
+		}
+		bashOut := d.executeNativeBash(ctx, class, verifyReq)
 		folded, foldedTrunc := foldCompactOutput(bashOut.Output, 8192)
 		out.Verify = &applyEditsVerifyOutcome{
 			Command:         d.redactFast(verifyCmd),

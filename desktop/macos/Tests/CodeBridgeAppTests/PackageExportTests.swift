@@ -44,7 +44,7 @@ final class PackageExportTests: XCTestCase {
                     sha256: String(repeating: "a", count: 64),
                     fileCount: 9,
                     skills: ["codebridge-agent", "codebridge-browser", "codebridge-code", "codebridge-desktop", "codebridge-messaging", "codebridge-projects", "codebridge-setup"],
-                    version: params.version ?? "1.0.23",
+                    version: params.version ?? "1.0.24",
                     appID: params.app_id,
                     mcpURL: params.mcp_url
                 )
@@ -62,15 +62,15 @@ final class PackageExportTests: XCTestCase {
         )
 
         XCTAssertEqual(vm.resolvedExportMCPURL, "https://cb.edynasty.asia/mcp")
-        XCTAssertEqual(vm.suggestedExportFilename(for: .geminiSkills), "codebridge-gemini-skills-1.0.23.zip")
+        XCTAssertEqual(vm.suggestedExportFilename(for: .geminiSkills), "codebridge-gemini-skills-1.0.24.zip")
         XCTAssertEqual(vm.suggestedExportFilename(for: .geminiSkillsDir), "codebridge")
         XCTAssertEqual(DesktopWorkspaceViewModel.resolvedGeminiSkillFolderPath(selectedDir: "/tmp/Downloads"), "/tmp/Downloads/codebridge")
         XCTAssertEqual(DesktopWorkspaceViewModel.resolvedGeminiSkillFolderPath(selectedDir: "/tmp/Downloads/"), "/tmp/Downloads/codebridge")
         XCTAssertEqual(DesktopWorkspaceViewModel.resolvedGeminiSkillFolderPath(selectedDir: "/tmp/Downloads/codebridge"), "/tmp/Downloads/codebridge")
         XCTAssertEqual(DesktopWorkspaceViewModel.resolvedGeminiSkillFolderPath(selectedDir: "/tmp/Downloads/codebridge/"), "/tmp/Downloads/codebridge")
-        XCTAssertEqual(vm.suggestedExportFilename(for: .chatgptUnified), "codebridge-unified-1.0.23.tar.gz")
+        XCTAssertEqual(vm.suggestedExportFilename(for: .chatgptUnified), "codebridge-unified-1.0.24.tar.gz")
         vm.pluginExportFormatUnifiedZip = true
-        XCTAssertEqual(vm.suggestedExportFilename(for: .chatgptUnified), "codebridge-unified-1.0.23.zip")
+        XCTAssertEqual(vm.suggestedExportFilename(for: .chatgptUnified), "codebridge-unified-1.0.24.zip")
 
         // 1. Export Gemini Skills ZIP (does not send app_id).
         vm.exportClientPackage(kind: .geminiSkills, outputPath: "/tmp/skills.zip")

@@ -43,6 +43,9 @@ final class RecordsWindowController: NSWindowController, NSWindowDelegate {
 
     func present(expandTelemetry: Bool = false, selectDotMessages: Bool = false) {
         MenuBarController.installEditingMenuIfNeeded()
+        if let window, window.contentViewController == nil {
+            window.contentViewController = NSHostingController(rootView: RecordsRootView(viewModel: viewModel))
+        }
         if selectDotMessages {
             viewModel.selectSidebar(.dotMessages)
         } else if expandTelemetry {
@@ -55,13 +58,19 @@ final class RecordsWindowController: NSWindowController, NSWindowDelegate {
         window?.makeKeyAndOrderFront(nil)
         viewModel.setAutoRefresh(true)
         if !selectDotMessages {
-            viewModel.refreshActiveTab()
+            viewModel.refreshActiveTab(onlyIfChanged: !viewModel.calls.isEmpty)
         }
     }
 
     func windowWillClose(_ notification: Notification) {
         viewModel.stopAutoRefresh()
         viewModel.dotViewModel.setPaneVisible(false)
+        viewModel.trimMemoryForClosedWindow()
+        DispatchQueue.main.async { [weak self] in
+            if self?.window?.isVisible == false {
+                self?.window?.contentViewController = nil
+            }
+        }
     }
 
     private func presentBrowseGrants() {

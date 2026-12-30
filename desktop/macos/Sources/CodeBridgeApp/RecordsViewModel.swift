@@ -134,14 +134,7 @@ struct AgentSessionGroup: Identifiable, Equatable {
     let totalDurationMS: Int
     let totalArgsTokens: Int
     let totalResultTokens: Int
-
-    var callerDisplay: CallerDisplayInfo {
-        RecordsViewModel.resolveCallerDisplay(
-            callerClass: callerClass,
-            clientName: clientName,
-            principalID: principalID
-        )
-    }
+    let callerDisplay: CallerDisplayInfo
 
     var totalTokens: Int {
         totalArgsTokens + totalResultTokens
@@ -162,14 +155,7 @@ struct AgentTurnGroup: Identifiable, Equatable {
     let errorCount: Int
     let totalArgsTokens: Int
     let totalResultTokens: Int
-
-    var callerDisplay: CallerDisplayInfo {
-        RecordsViewModel.resolveCallerDisplay(
-            callerClass: callerClass,
-            clientName: clientName,
-            principalID: principalID
-        )
-    }
+    let callerDisplay: CallerDisplayInfo
 
     var totalTokens: Int {
         totalArgsTokens + totalResultTokens
@@ -311,14 +297,14 @@ final class RecordsViewModel: ObservableObject {
     @Published var activeTab: RecordsTab = .toolCalls
     @Published var sidebarSelection: RecordsSidebarSelection = .allCalls {
         didSet {
-            if oldValue != sidebarSelection {
+            if oldValue != sidebarSelection && !isBatchUpdating {
                 recomputeVisibleTranscript()
             }
         }
     }
     @Published var chronologicalOrder: Bool = true {
         didSet {
-            if oldValue != chronologicalOrder {
+            if oldValue != chronologicalOrder && !isBatchUpdating {
                 recomputeVisibleTranscript()
             }
         }
@@ -334,7 +320,8 @@ final class RecordsViewModel: ObservableObject {
     @Published var selectedPrincipalFilter: String = ""
     @Published var selectedHostFilter: String = "" {
         didSet {
-            if oldValue != selectedHostFilter {
+            if oldValue != selectedHostFilter && !isBatchUpdating {
+                recomputeFilterCaches()
                 recomputeVisibleTranscript()
             }
         }
@@ -342,22 +329,29 @@ final class RecordsViewModel: ObservableObject {
     @Published var selectedClientFilter: String = ""
     @Published var selectedAppFilterKey: String = "" {
         didSet {
-            if oldValue != selectedAppFilterKey {
+            if oldValue != selectedAppFilterKey && !isBatchUpdating {
+                recomputeFilterCaches()
                 recomputeVisibleTranscript()
             }
         }
     }
     @Published var hostSeeds: [HostFilterSeed] = [] {
         didSet {
-            if oldValue != hostSeeds && !selectedHostFilter.isEmpty {
-                recomputeVisibleTranscript()
+            if oldValue != hostSeeds && !isBatchUpdating {
+                recomputeFilterCaches()
+                if !selectedHostFilter.isEmpty {
+                    recomputeVisibleTranscript()
+                }
             }
         }
     }
     @Published var connectedAppSeeds: [ConnectedAppFilterSeed] = [] {
         didSet {
-            if oldValue != connectedAppSeeds && !selectedAppFilterKey.isEmpty {
-                recomputeVisibleTranscript()
+            if oldValue != connectedAppSeeds && !isBatchUpdating {
+                recomputeFilterCaches()
+                if !selectedAppFilterKey.isEmpty {
+                    recomputeVisibleTranscript()
+                }
             }
         }
     }
@@ -368,6 +362,19 @@ final class RecordsViewModel: ObservableObject {
     @Published private(set) var cachedVisibleTurns: [AgentTurnGroup] = []
     @Published private(set) var cachedVisibleStats = VisibleTranscriptStats()
     private(set) var cachedVisibleTranscriptCalls: [RuntimeToolCallSummary] = []
+    private var cachedAvailableHostFilters: [HostFilterOption] = []
+    private var cachedHostDisplayByLowerID: [String: (label: String, titleWithNote: String)] = [:]
+    private var cachedLocalHostSeedID: String?
+    private var cachedLocalHostSeedIDLower: String?
+    private var cachedAvailableAppFilters: [AppFilterOption] = []
+    private var cachedConnectedAppFilterOptions: [AppFilterOption] = []
+    private var cachedOtherAppFilterOptions: [AppFilterOption] = []
+    private var cachedActiveAppFilterOption: AppFilterOption?
+    private var cachedHasHistoricalHTTPMCPCalls = false
+    private var cachedSiblingNotesMap: [String: Set<String>] = [:]
+    private var cachedFilteredSessions: [AgentSessionGroup] = []
+    private var cachedFilteredCallsCount = 0
+    private var isBatchUpdating = false
     @Published private(set) var stats = RuntimeToolCallStats()
     @Published private(set) var callsLoading = false
     @Published private(set) var deletingCalls = false
@@ -448,7 +455,7 @@ final class RecordsViewModel: ObservableObject {
         dotViewModel: DotMessagesViewModel = DotMessagesViewModel(),
         isTextInputComposing: @escaping () -> Bool = RecordsViewModel.isKeyWindowComposingMarkedText,
         worker: DispatchQueue = DispatchQueue(label: "com.codebridge.records.ui", qos: .userInitiated, attributes: .concurrent),
-        maxCachedDetails: Int = 100
+        maxCachedDetails: Int = 25
     ) {
         self.dotViewModel = dotViewModel
         self.fetchToolCalls = fetchToolCalls ?? { filter, beforeID in
@@ -500,13 +507,13 @@ final class RecordsViewModel: ObservableObject {
     }
 
     private var localHostSeedID: String? {
-        hostSeeds.first(where: \.isLocal)?.hostID
+        cachedLocalHostSeedID
     }
 
     func normalizedHostID(_ raw: String?) -> String {
         let trimmed = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
-            return localHostSeedID ?? ""
+            return cachedLocalHostSeedID ?? ""
         }
         return trimmed
     }
@@ -518,44 +525,91 @@ final class RecordsViewModel: ObservableObject {
         if trimmed.caseInsensitiveCompare(target) == .orderedSame {
             return true
         }
-        if trimmed.isEmpty, let localID = localHostSeedID, localID.caseInsensitiveCompare(target) == .orderedSame {
+        if trimmed.isEmpty, let localID = cachedLocalHostSeedID, localID.caseInsensitiveCompare(target) == .orderedSame {
             return true
         }
         return false
     }
 
     var availableHostFilters: [HostFilterOption] {
-        var byID: [String: HostFilterSeed] = [:]
-        var counts: [String: Int] = [:]
+        cachedAvailableHostFilters
+    }
+
+    func hostDisplayLabel(for rawHostID: String?) -> String? {
+        let norm = normalizedHostID(rawHostID)
+        guard !norm.isEmpty else { return nil }
+        if let entry = cachedHostDisplayByLowerID[norm.lowercased()] {
+            return entry.label
+        }
+        return norm
+    }
+
+    func hostDisplayTitleWithNote(for rawHostID: String?) -> String? {
+        let norm = normalizedHostID(rawHostID)
+        guard !norm.isEmpty else { return nil }
+        if let entry = cachedHostDisplayByLowerID[norm.lowercased()] {
+            return entry.titleWithNote
+        }
+        return norm
+    }
+
+    func isLocalHost(_ rawHostID: String?) -> Bool {
+        let trimmed = (rawHostID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return true }
+        if let localLower = cachedLocalHostSeedIDLower {
+            return trimmed.lowercased() == localLower
+        }
+        return false
+    }
+
+    private func recomputeFilterCaches() {
+        // 1. Host lookup tables + counts in a single O(seeds + calls) pass.
+        cachedLocalHostSeedID = hostSeeds.first(where: \.isLocal)?.hostID
+        cachedLocalHostSeedIDLower = cachedLocalHostSeedID?.lowercased()
+
+        var displayMap: [String: (label: String, titleWithNote: String)] = [:]
+        displayMap.reserveCapacity(hostSeeds.count)
+        var hostByID: [String: HostFilterSeed] = [:]
+        hostByID.reserveCapacity(hostSeeds.count + stats.distinct_hosts.count + 2)
+        var hostCounts: [String: Int] = [:]
 
         for seed in hostSeeds {
-            byID[seed.hostID.lowercased()] = seed
+            let key = seed.hostID.lowercased()
+            hostByID[key] = seed
+            let titleWithNote: String
+            if let note = seed.note, !note.isEmpty {
+                titleWithNote = "\(seed.displayName) · \(note)"
+            } else {
+                titleWithNote = seed.displayName
+            }
+            displayMap[key] = (seed.displayName, titleWithNote)
         }
+        cachedHostDisplayByLowerID = displayMap
+
         for hid in stats.distinct_hosts {
             let trimmed = hid.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { continue }
             let key = trimmed.lowercased()
-            if byID[key] == nil {
-                byID[key] = HostFilterSeed(hostID: trimmed, displayName: trimmed, isLocal: false, online: false)
+            if hostByID[key] == nil {
+                hostByID[key] = HostFilterSeed(hostID: trimmed, displayName: trimmed, isLocal: false, online: false)
             }
         }
         for call in calls {
             let norm = normalizedHostID(call.host_id)
             guard !norm.isEmpty else { continue }
             let key = norm.lowercased()
-            if byID[key] == nil {
-                byID[key] = HostFilterSeed(hostID: norm, displayName: norm, isLocal: false, online: false)
+            if hostByID[key] == nil {
+                hostByID[key] = HostFilterSeed(hostID: norm, displayName: norm, isLocal: false, online: false)
             }
-            counts[key, default: 0] += 1
+            hostCounts[key, default: 0] += 1
         }
         if !selectedHostFilter.isEmpty {
             let key = selectedHostFilter.lowercased()
-            if byID[key] == nil {
-                byID[key] = HostFilterSeed(hostID: selectedHostFilter, displayName: selectedHostFilter, isLocal: false, online: false)
+            if hostByID[key] == nil {
+                hostByID[key] = HostFilterSeed(hostID: selectedHostFilter, displayName: selectedHostFilter, isLocal: false, online: false)
             }
         }
-
-        return byID.values.map { seed in
+        cachedAvailableHostFilters = hostByID.values.map { seed in
             HostFilterOption(
                 hostID: seed.hostID,
                 displayName: seed.displayName,
@@ -564,7 +618,7 @@ final class RecordsViewModel: ObservableObject {
                 online: seed.online,
                 os: seed.os,
                 arch: seed.arch,
-                count: counts[seed.hostID.lowercased()] ?? 0
+                count: hostCounts[seed.hostID.lowercased()] ?? 0
             )
         }.sorted { lhs, rhs in
             if lhs.isLocal != rhs.isLocal { return lhs.isLocal && !rhs.isLocal }
@@ -572,36 +626,229 @@ final class RecordsViewModel: ObservableObject {
             if lhs.count != rhs.count { return lhs.count > rhs.count }
             return lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName) == .orderedAscending
         }
-    }
 
-    func hostDisplayLabel(for rawHostID: String?) -> String? {
-        let norm = normalizedHostID(rawHostID)
-        guard !norm.isEmpty else { return nil }
-        if let seed = hostSeeds.first(where: { $0.hostID.caseInsensitiveCompare(norm) == .orderedSame }) {
-            return seed.displayName
-        }
-        return norm
-    }
-
-    func hostDisplayTitleWithNote(for rawHostID: String?) -> String? {
-        let norm = normalizedHostID(rawHostID)
-        guard !norm.isEmpty else { return nil }
-        if let seed = hostSeeds.first(where: { $0.hostID.caseInsensitiveCompare(norm) == .orderedSame }) {
-            if let note = seed.note, !note.isEmpty {
-                return "\(seed.displayName) · \(note)"
+        // 2. App filters in a single O(seeds + calls + distinct_clients) pass (was O(seeds * calls^2)).
+        var familyCounts: [String: Int] = [:]
+        var siblingNotes: [String: Set<String>] = [:]
+        var connectedFamilyKeys = Set<String>()
+        for seed in connectedAppSeeds {
+            let fKey = seed.appearance.key
+            familyCounts[fKey, default: 0] += 1
+            connectedFamilyKeys.insert(fKey)
+            if let note = seed.accountNote?.lowercased(), !note.isEmpty {
+                siblingNotes[fKey, default: []].insert(note)
             }
-            return seed.displayName
         }
-        return norm
-    }
+        cachedSiblingNotesMap = siblingNotes
 
-    func isLocalHost(_ rawHostID: String?) -> Bool {
-        let trimmed = (rawHostID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return true }
-        if let localID = localHostSeedID {
-            return trimmed.caseInsensitiveCompare(localID) == .orderedSame
+        struct SeedAccumulator {
+            let stub: AppFilterOption
+            let sibs: Set<String>
+            var matchCount: Int = 0
+            var rawClients: Set<String> = []
         }
-        return false
+
+        var accumulators: [SeedAccumulator] = []
+        accumulators.reserveCapacity(connectedAppSeeds.count)
+        var indicesByFamily: [String: [Int]] = [:]
+        var usedConnectedIDs = Set<String>()
+        for seed in connectedAppSeeds {
+            let fKey = seed.appearance.key
+            let isMulti = (familyCounts[fKey] ?? 0) > 1
+            let optionID = isMulti ? seed.id : fKey
+            if usedConnectedIDs.contains(optionID) { continue }
+            usedConnectedIDs.insert(optionID)
+            let stub = AppFilterOption(
+                id: optionID,
+                info: seed.appearance,
+                displayName: seed.displayName,
+                accountNote: seed.accountNote,
+                count: 0,
+                matchingRawClients: [],
+                isConnectedApp: true,
+                isLiveApp: seed.isLive,
+                isStandbyApp: seed.isStandby,
+                connectedAppID: seed.id,
+                isMultiAccountFamily: isMulti
+            )
+            let idx = accumulators.count
+            accumulators.append(SeedAccumulator(stub: stub, sibs: siblingNotes[fKey] ?? []))
+            indicesByFamily[fKey, default: []].append(idx)
+        }
+
+        var otherInfoByKey: [String: CallerDisplayInfo] = [:]
+        var otherCountByKey: [String: Int] = [:]
+        var otherRawClientsByKey: [String: Set<String>] = [:]
+
+        for call in calls {
+            let rawTrimmed = (call.client_name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !rawTrimmed.isEmpty && Self.isInternalProbeClientName(rawTrimmed) {
+                continue
+            }
+            let info = Self.resolveCallerDisplay(
+                callerClass: call.caller_class,
+                clientName: call.client_name,
+                principalID: call.principal_id
+            )
+            if let familyIndices = indicesByFamily[info.key] {
+                for idx in familyIndices {
+                    if Self.clientMatchesOptionResolved(
+                        info: info,
+                        rawTrimmed: rawTrimmed,
+                        option: accumulators[idx].stub,
+                        siblingNotes: accumulators[idx].sibs
+                    ) {
+                        accumulators[idx].matchCount += 1
+                        if !rawTrimmed.isEmpty {
+                            accumulators[idx].rawClients.insert(rawTrimmed)
+                        }
+                    }
+                }
+            } else if !connectedFamilyKeys.contains(info.key) {
+                if otherInfoByKey[info.key] == nil {
+                    otherInfoByKey[info.key] = info
+                }
+                otherCountByKey[info.key, default: 0] += 1
+                if !rawTrimmed.isEmpty {
+                    otherRawClientsByKey[info.key, default: []].insert(rawTrimmed)
+                }
+            }
+        }
+
+        for raw in stats.distinct_clients {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let lower = trimmed.lowercased()
+            if lower.hasPrefix("codebridge-embedded-hub")
+                || lower.hasPrefix("codebridged-hub-link")
+                || Self.isInternalProbeClientName(trimmed) {
+                continue
+            }
+            let info = Self.resolveCallerDisplay(
+                callerClass: "remote_ai",
+                clientName: trimmed,
+                principalID: nil
+            )
+            if let familyIndices = indicesByFamily[info.key] {
+                for idx in familyIndices {
+                    if Self.clientMatchesOptionResolved(
+                        info: info,
+                        rawTrimmed: trimmed,
+                        option: accumulators[idx].stub,
+                        siblingNotes: accumulators[idx].sibs
+                    ) {
+                        accumulators[idx].rawClients.insert(trimmed)
+                    }
+                }
+            } else if !connectedFamilyKeys.contains(info.key) {
+                if otherInfoByKey[info.key] == nil {
+                    otherInfoByKey[info.key] = info
+                }
+                otherRawClientsByKey[info.key, default: []].insert(trimmed)
+            }
+        }
+
+        let connectedOptions = accumulators.map { acc in
+            AppFilterOption(
+                id: acc.stub.id,
+                info: acc.stub.info,
+                displayName: acc.stub.displayName,
+                accountNote: acc.stub.accountNote,
+                count: acc.matchCount,
+                matchingRawClients: acc.rawClients.sorted(),
+                isConnectedApp: true,
+                isLiveApp: acc.stub.isLiveApp,
+                isStandbyApp: acc.stub.isStandbyApp,
+                connectedAppID: acc.stub.connectedAppID,
+                isMultiAccountFamily: acc.stub.isMultiAccountFamily
+            )
+        }
+        let otherOptions = otherInfoByKey.values.map { info in
+            AppFilterOption(
+                id: info.key,
+                info: info,
+                displayName: info.label,
+                accountNote: nil,
+                count: otherCountByKey[info.key] ?? 0,
+                matchingRawClients: Array(otherRawClientsByKey[info.key] ?? []).sorted(),
+                isConnectedApp: false,
+                isLiveApp: false,
+                isStandbyApp: false,
+                connectedAppID: nil,
+                isMultiAccountFamily: false
+            )
+        }
+
+        let allAppFilters = (connectedOptions + otherOptions).sorted { lhs, rhs in
+            if lhs.isConnectedApp != rhs.isConnectedApp {
+                return lhs.isConnectedApp && !rhs.isConnectedApp
+            }
+            if lhs.count != rhs.count { return lhs.count > rhs.count }
+            if lhs.isLiveApp != rhs.isLiveApp {
+                return lhs.isLiveApp && !rhs.isLiveApp
+            }
+            let labelOrder = lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName)
+            if labelOrder != .orderedSame { return labelOrder == .orderedAscending }
+            return (lhs.accountNote ?? "").localizedCaseInsensitiveCompare(rhs.accountNote ?? "") == .orderedAscending
+        }
+        cachedAvailableAppFilters = allAppFilters
+        cachedConnectedAppFilterOptions = allAppFilters.filter(\.isConnectedApp)
+        cachedOtherAppFilterOptions = allAppFilters.filter { !$0.isConnectedApp }
+        cachedHasHistoricalHTTPMCPCalls = allAppFilters.contains(where: { $0.info.key == "http_mcp" && $0.count > 0 })
+
+        if selectedAppFilterKey.isEmpty {
+            cachedActiveAppFilterOption = nil
+        } else {
+            cachedActiveAppFilterOption = allAppFilters.first(where: { $0.id == selectedAppFilterKey })
+                ?? allAppFilters.first(where: { $0.connectedAppID == selectedAppFilterKey })
+                ?? allAppFilters.first(where: { $0.info.key == selectedAppFilterKey })
+        }
+
+        // 3. Precompute filteredSessions and filteredCallsCount in O(sessions + calls).
+        let activeAppOpt = cachedActiveAppFilterOption
+        let activeSibs: Set<String> = activeAppOpt.flatMap { siblingNotes[$0.info.key] } ?? []
+        let hasHostFilter = !selectedHostFilter.isEmpty
+        let hasAppFilter = !selectedAppFilterKey.isEmpty
+
+        if !hasHostFilter && !hasAppFilter {
+            cachedFilteredSessions = sessions
+        } else {
+            cachedFilteredSessions = sessions.filter { session in
+                if hasHostFilter && !matchesActiveHostFilter(session.hostID) {
+                    return false
+                }
+                if hasAppFilter && !matchesAppFilter(
+                    callerClass: session.callerClass,
+                    clientName: session.clientName,
+                    principalID: session.principalID,
+                    preResolvedInfo: session.callerDisplay,
+                    option: activeAppOpt,
+                    siblingNotes: activeSibs
+                ) {
+                    return false
+                }
+                return true
+            }
+        }
+
+        if !hasAppFilter {
+            cachedFilteredCallsCount = calls.count
+        } else {
+            var count = 0
+            for call in calls {
+                if matchesAppFilter(
+                    callerClass: call.caller_class,
+                    clientName: call.client_name,
+                    principalID: call.principal_id,
+                    preResolvedInfo: nil,
+                    option: activeAppOpt,
+                    siblingNotes: activeSibs
+                ) {
+                    count += 1
+                }
+            }
+            cachedFilteredCallsCount = count
+        }
     }
 
     func applyHostFilter(_ hostID: String) {
@@ -659,10 +906,24 @@ final class RecordsViewModel: ObservableObject {
             clientName: clientName,
             principalID: principalID
         )
+        let rawTrimmed = (clientName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return clientMatchesOptionResolved(
+            info: info,
+            rawTrimmed: rawTrimmed,
+            option: option,
+            siblingNotes: siblingNotes
+        )
+    }
+
+    private static func clientMatchesOptionResolved(
+        info: CallerDisplayInfo,
+        rawTrimmed: String,
+        option: AppFilterOption,
+        siblingNotes: Set<String>
+    ) -> Bool {
         guard info.key == option.info.key else { return false }
         guard option.isMultiAccountFamily else { return true }
 
-        let rawTrimmed = (clientName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let rawLower = rawTrimmed.lowercased()
         let extracted = extractClientAccountNote(rawTrimmed)?.lowercased()
 
@@ -690,249 +951,79 @@ final class RecordsViewModel: ObservableObject {
 
     /// Distinct MCP apps & accounts observed across currently connected/paired apps,
     /// loaded calls, and server-wide `distinct_clients`.
-    /// Connected apps (including multiple accounts of the same app with distinct notes)
-    /// appear first so the Session Logs sidebar can switch directly by connected account.
+    /// Cached in O(N) whenever inputs change so SwiftUI body evaluation stays O(1).
     var availableAppFilters: [AppFilterOption] {
-        var familyCounts: [String: Int] = [:]
-        var siblingNotes: [String: Set<String>] = [:]
-        var connectedFamilyKeys = Set<String>()
-
-        for seed in connectedAppSeeds {
-            let fKey = seed.appearance.key
-            familyCounts[fKey, default: 0] += 1
-            connectedFamilyKeys.insert(fKey)
-            if let note = seed.accountNote?.lowercased(), !note.isEmpty {
-                siblingNotes[fKey, default: []].insert(note)
-            }
-        }
-
-        // 1. Build one option per connected app/account seed.
-        var connectedOptions: [AppFilterOption] = []
-        var usedConnectedIDs = Set<String>()
-        for seed in connectedAppSeeds {
-            let fKey = seed.appearance.key
-            let isMulti = (familyCounts[fKey] ?? 0) > 1
-            let optionID = isMulti ? seed.id : fKey
-            if usedConnectedIDs.contains(optionID) { continue }
-            usedConnectedIDs.insert(optionID)
-
-            let stub = AppFilterOption(
-                id: optionID,
-                info: seed.appearance,
-                displayName: seed.displayName,
-                accountNote: seed.accountNote,
-                count: 0,
-                matchingRawClients: [],
-                isConnectedApp: true,
-                isLiveApp: seed.isLive,
-                isStandbyApp: seed.isStandby,
-                connectedAppID: seed.id,
-                isMultiAccountFamily: isMulti
-            )
-            let sibs = siblingNotes[fKey] ?? []
-            var matchCount = 0
-            var rawClients = Set<String>()
-            for call in calls {
-                if let raw = call.client_name?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !raw.isEmpty,
-                   Self.isInternalProbeClientName(raw) {
-                    continue
-                }
-                if Self.clientMatchesOption(
-                    callerClass: call.caller_class,
-                    clientName: call.client_name,
-                    principalID: call.principal_id,
-                    option: stub,
-                    siblingNotes: sibs
-                ) {
-                    matchCount += 1
-                    if let raw = call.client_name?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
-                        rawClients.insert(raw)
-                    }
-                }
-            }
-            for raw in stats.distinct_clients {
-                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty else { continue }
-                let lower = trimmed.lowercased()
-                if lower.hasPrefix("codebridge-embedded-hub")
-                    || lower.hasPrefix("codebridged-hub-link")
-                    || Self.isInternalProbeClientName(trimmed) {
-                    continue
-                }
-                if Self.clientMatchesOption(
-                    callerClass: "remote_ai",
-                    clientName: trimmed,
-                    principalID: nil,
-                    option: stub,
-                    siblingNotes: sibs
-                ) {
-                    rawClients.insert(trimmed)
-                }
-            }
-            connectedOptions.append(AppFilterOption(
-                id: optionID,
-                info: seed.appearance,
-                displayName: seed.displayName,
-                accountNote: seed.accountNote,
-                count: matchCount,
-                matchingRawClients: rawClients.sorted(),
-                isConnectedApp: true,
-                isLiveApp: seed.isLive,
-                isStandbyApp: seed.isStandby,
-                connectedAppID: seed.id,
-                isMultiAccountFamily: isMulti
-            ))
-        }
-
-        // 2. Build options for observed non-connected historical sources (e.g. HTTP MCP, Codex, Claude).
-        var otherInfoByKey: [String: CallerDisplayInfo] = [:]
-        var otherCountByKey: [String: Int] = [:]
-        var otherRawClientsByKey: [String: Set<String>] = [:]
-
-        for call in calls {
-            if let raw = call.client_name?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !raw.isEmpty,
-               Self.isInternalProbeClientName(raw) {
-                continue
-            }
-            let info = Self.resolveCallerDisplay(
-                callerClass: call.caller_class,
-                clientName: call.client_name,
-                principalID: call.principal_id
-            )
-            guard !connectedFamilyKeys.contains(info.key) else { continue }
-            if otherInfoByKey[info.key] == nil {
-                otherInfoByKey[info.key] = info
-            }
-            otherCountByKey[info.key, default: 0] += 1
-            if let raw = call.client_name?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
-                otherRawClientsByKey[info.key, default: []].insert(raw)
-            }
-        }
-
-        for raw in stats.distinct_clients {
-            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { continue }
-            let lower = trimmed.lowercased()
-            if lower.hasPrefix("codebridge-embedded-hub")
-                || lower.hasPrefix("codebridged-hub-link")
-                || Self.isInternalProbeClientName(trimmed) {
-                continue
-            }
-            let info = Self.resolveCallerDisplay(
-                callerClass: "remote_ai",
-                clientName: trimmed,
-                principalID: nil
-            )
-            guard !connectedFamilyKeys.contains(info.key) else { continue }
-            if otherInfoByKey[info.key] == nil {
-                otherInfoByKey[info.key] = info
-            }
-            otherRawClientsByKey[info.key, default: []].insert(trimmed)
-        }
-
-        let otherOptions = otherInfoByKey.values.map { info in
-            AppFilterOption(
-                id: info.key,
-                info: info,
-                displayName: info.label,
-                accountNote: nil,
-                count: otherCountByKey[info.key] ?? 0,
-                matchingRawClients: Array(otherRawClientsByKey[info.key] ?? []).sorted(),
-                isConnectedApp: false,
-                isLiveApp: false,
-                isStandbyApp: false,
-                connectedAppID: nil,
-                isMultiAccountFamily: false
-            )
-        }
-
-        return (connectedOptions + otherOptions).sorted { lhs, rhs in
-            if lhs.isConnectedApp != rhs.isConnectedApp {
-                return lhs.isConnectedApp && !rhs.isConnectedApp
-            }
-            if lhs.count != rhs.count { return lhs.count > rhs.count }
-            if lhs.isLiveApp != rhs.isLiveApp {
-                return lhs.isLiveApp && !rhs.isLiveApp
-            }
-            let labelOrder = lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName)
-            if labelOrder != .orderedSame { return labelOrder == .orderedAscending }
-            return (lhs.accountNote ?? "").localizedCaseInsensitiveCompare(rhs.accountNote ?? "") == .orderedAscending
-        }
+        cachedAvailableAppFilters
     }
 
     var connectedAppFilterOptions: [AppFilterOption] {
-        availableAppFilters.filter(\.isConnectedApp)
+        cachedConnectedAppFilterOptions
     }
 
     var otherAppFilterOptions: [AppFilterOption] {
-        availableAppFilters.filter { !$0.isConnectedApp }
+        cachedOtherAppFilterOptions
     }
 
     var activeAppFilterOption: AppFilterOption? {
-        guard !selectedAppFilterKey.isEmpty else { return nil }
-        let filters = availableAppFilters
-        return filters.first(where: { $0.id == selectedAppFilterKey })
-            ?? filters.first(where: { $0.connectedAppID == selectedAppFilterKey })
-            ?? filters.first(where: { $0.info.key == selectedAppFilterKey })
+        cachedActiveAppFilterOption
     }
 
     var hasHistoricalHTTPMCPCalls: Bool {
-        availableAppFilters.contains(where: { $0.info.key == "http_mcp" && $0.count > 0 })
+        cachedHasHistoricalHTTPMCPCalls
     }
 
     var activeAppFilterInfo: CallerDisplayInfo? {
-        activeAppFilterOption?.info
+        cachedActiveAppFilterOption?.info
+    }
+
+    private func matchesAppFilter(
+        callerClass: String,
+        clientName: String?,
+        principalID: String?,
+        preResolvedInfo: CallerDisplayInfo?,
+        option: AppFilterOption?,
+        siblingNotes: Set<String>
+    ) -> Bool {
+        guard !selectedAppFilterKey.isEmpty else { return true }
+        let info = preResolvedInfo ?? Self.resolveCallerDisplay(
+            callerClass: callerClass,
+            clientName: clientName,
+            principalID: principalID
+        )
+        if let option {
+            let rawTrimmed = (clientName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return Self.clientMatchesOptionResolved(
+                info: info,
+                rawTrimmed: rawTrimmed,
+                option: option,
+                siblingNotes: siblingNotes
+            )
+        }
+        return info.key == selectedAppFilterKey
     }
 
     private func matchesActiveAppFilter(callerClass: String, clientName: String?, principalID: String?) -> Bool {
         guard !selectedAppFilterKey.isEmpty else { return true }
-        if let option = activeAppFilterOption {
-            let sibs = siblingNotesByFamily()[option.info.key] ?? []
-            return Self.clientMatchesOption(
-                callerClass: callerClass,
-                clientName: clientName,
-                principalID: principalID,
-                option: option,
-                siblingNotes: sibs
-            )
-        }
-        let key = Self.resolveCallerDisplay(
+        let option = cachedActiveAppFilterOption
+        let sibs = option.flatMap { cachedSiblingNotesMap[$0.info.key] } ?? []
+        return matchesAppFilter(
             callerClass: callerClass,
             clientName: clientName,
-            principalID: principalID
-        ).key
-        return key == selectedAppFilterKey
+            principalID: principalID,
+            preResolvedInfo: nil,
+            option: option,
+            siblingNotes: sibs
+        )
     }
 
-    /// Sessions matching the active app/account and host filters (or all sessions when unfiltered).
+    /// Sessions matching the active app/account and host filters (cached in O(1) on read).
     var filteredSessions: [AgentSessionGroup] {
-        return sessions.filter { session in
-            if !selectedHostFilter.isEmpty && !matchesActiveHostFilter(session.hostID) {
-                return false
-            }
-            if !selectedAppFilterKey.isEmpty && !matchesActiveAppFilter(
-                callerClass: session.callerClass,
-                clientName: session.clientName,
-                principalID: session.principalID
-            ) {
-                return false
-            }
-            return true
-        }
+        cachedFilteredSessions
     }
 
-    /// Loaded calls matching the active app/account filter (used for All Activity count).
+    /// Loaded calls matching the active app/account filter (cached in O(1) on read).
     var filteredCallsCount: Int {
-        guard !selectedAppFilterKey.isEmpty else { return calls.count }
-        return calls.reduce(0) { acc, call in
-            acc + (matchesActiveAppFilter(
-                callerClass: call.caller_class,
-                clientName: call.client_name,
-                principalID: call.principal_id
-            ) ? 1 : 0)
-        }
+        cachedFilteredCallsCount
     }
 
     func selectAppFilter(_ key: String) {
@@ -1034,29 +1125,45 @@ final class RecordsViewModel: ObservableObject {
     }
 
     private func recomputeVisibleTranscript() {
+        let activeAppOpt = cachedActiveAppFilterOption
+        let activeSibs: Set<String> = activeAppOpt.flatMap { cachedSiblingNotesMap[$0.info.key] } ?? []
+        let hasHostFilter = !selectedHostFilter.isEmpty
+        let hasAppFilter = !selectedAppFilterKey.isEmpty
+
         let base: [RuntimeToolCallSummary]
         if let session = activeSession,
-           (selectedHostFilter.isEmpty || matchesActiveHostFilter(session.hostID)),
-           (selectedAppFilterKey.isEmpty
-            || matchesActiveAppFilter(
+           (!hasHostFilter || matchesActiveHostFilter(session.hostID)),
+           (!hasAppFilter
+            || matchesAppFilter(
                 callerClass: session.callerClass,
                 clientName: session.clientName,
-                principalID: session.principalID
+                principalID: session.principalID,
+                preResolvedInfo: session.callerDisplay,
+                option: activeAppOpt,
+                siblingNotes: activeSibs
             )) {
             base = session.calls
         } else {
-            let matching = calls.filter { call in
-                if !selectedHostFilter.isEmpty && !matchesActiveHostFilter(call.host_id) {
-                    return false
+            let matching: [RuntimeToolCallSummary]
+            if !hasHostFilter && !hasAppFilter {
+                matching = calls
+            } else {
+                matching = calls.filter { call in
+                    if hasHostFilter && !matchesActiveHostFilter(call.host_id) {
+                        return false
+                    }
+                    if hasAppFilter && !matchesAppFilter(
+                        callerClass: call.caller_class,
+                        clientName: call.client_name,
+                        principalID: call.principal_id,
+                        preResolvedInfo: nil,
+                        option: activeAppOpt,
+                        siblingNotes: activeSibs
+                    ) {
+                        return false
+                    }
+                    return true
                 }
-                if !selectedAppFilterKey.isEmpty && !matchesActiveAppFilter(
-                    callerClass: call.caller_class,
-                    clientName: call.client_name,
-                    principalID: call.principal_id
-                ) {
-                    return false
-                }
-                return true
             }
             base = matching.sorted { lhs, rhs in
                 if lhs.id != rhs.id { return lhs.id < rhs.id }
@@ -1166,6 +1273,50 @@ final class RecordsViewModel: ObservableObject {
         autoRefreshEnabled = false
     }
 
+    /// Releases excess scrollback pages and collapsed detail payloads when the
+    /// user switches away from Session Logs so re-entering Logs stays instant
+    /// and resident memory stays bounded.
+    func trimMemoryForInactivePane(maxRetainedCalls: Int = 100) {
+        let limit = max(1, maxRetainedCalls)
+        if detailsByID.count > 12 {
+            let keepIDs = expandedCallIDs.union(selectedCallID.map { [$0] } ?? [])
+            for key in Array(detailsByID.keys) where !keepIDs.contains(key) {
+                detailsByID.removeValue(forKey: key)
+            }
+            detailCacheOrder.removeAll { detailsByID[$0] == nil }
+        }
+        guard calls.count > limit else { return }
+        isBatchUpdating = true
+        calls = Array(calls.prefix(limit))
+        callsHasMore = true
+        callsNextCursor = calls.last?.id ?? 0
+        sessions = Self.groupIntoSessions(calls)
+        if case .session(let sid) = sidebarSelection,
+           !sessions.contains(where: { $0.id == sid }) {
+            sidebarSelection = .allCalls
+        }
+        let activeIDs = Set(calls.map(\.call_id))
+        expandedCallIDs = expandedCallIDs.intersection(activeIDs)
+        for key in Array(detailsByID.keys) where !activeIDs.contains(key) && key != selectedCallID {
+            detailsByID.removeValue(forKey: key)
+        }
+        detailCacheOrder.removeAll { detailsByID[$0] == nil }
+        isBatchUpdating = false
+        recomputeFilterCaches()
+        recomputeVisibleTranscript()
+    }
+
+    /// Releases expanded drawers, cached detail payloads, and deep pagination
+    /// buffers when the main desktop window closes to the menu bar.
+    func trimMemoryForClosedWindow(maxRetainedCalls: Int = 100) {
+        expandedCallIDs.removeAll()
+        detailsByID.removeAll()
+        detailErrorsByID.removeAll()
+        detailCacheOrder.removeAll()
+        selectedCallDetail = nil
+        trimMemoryForInactivePane(maxRetainedCalls: maxRetainedCalls)
+    }
+
     func resetCallFilters() {
         searchQuery = ""
         selectedToolFilter = ""
@@ -1224,6 +1375,7 @@ final class RecordsViewModel: ObservableObject {
                 self.deletingCalls = false
                 switch result {
                 case .success:
+                    self.isBatchUpdating = true
                     if deleteAll {
                         self.calls = []
                         self.sessions = []
@@ -1262,6 +1414,8 @@ final class RecordsViewModel: ObservableObject {
                         }
                     }
                     self.lastObservedLatestID = 0
+                    self.isBatchUpdating = false
+                    self.recomputeFilterCaches()
                     self.recomputeVisibleTranscript()
                     self.refreshToolCalls(preserveSelection: true, onlyIfChanged: false)
                 case .failure(let error):
@@ -1287,15 +1441,15 @@ final class RecordsViewModel: ObservableObject {
         return principalID
     }
 
-    func refreshActiveTab() {
+    func refreshActiveTab(onlyIfChanged: Bool = false) {
         if sidebarSelection == .dotMessages {
-            dotViewModel.refresh()
+            dotViewModel.refresh(silent: onlyIfChanged && !dotViewModel.messages.isEmpty)
             if calls.isEmpty && !callsLoading {
                 refreshToolCalls(preserveSelection: true)
             }
             return
         }
-        refreshToolCalls(preserveSelection: true)
+        refreshToolCalls(preserveSelection: true, onlyIfChanged: onlyIfChanged)
         if dotViewModel.messages.isEmpty && dotViewModel.subscriptions.isEmpty && !dotViewModel.loading {
             dotViewModel.refresh(silent: true)
         }
@@ -1469,6 +1623,20 @@ final class RecordsViewModel: ObservableObject {
                         }
                         return
                     }
+                    if !append,
+                       self.calls == page.calls,
+                       self.stats == page.stats,
+                       self.callsHasMore == page.has_more,
+                       self.callsNextCursor == page.next_cursor,
+                       self.callsError == nil {
+                        self.lastLoadedFilter = baseFilter
+                        self.lastObservedLatestID = max(page.latest_id, page.calls.first?.id ?? 0)
+                        if !self.isTextInputComposing(), self.callsServerTime != page.server_time {
+                            self.callsServerTime = page.server_time
+                        }
+                        return
+                    }
+                    self.isBatchUpdating = true
                     if !append {
                         if self.stats != page.stats {
                             self.stats = page.stats
@@ -1502,9 +1670,10 @@ final class RecordsViewModel: ObservableObject {
                     if case .session(let sid) = self.sidebarSelection,
                        !self.sessions.contains(where: { $0.id == sid }) {
                         self.sidebarSelection = .allCalls
-                    } else {
-                        self.recomputeVisibleTranscript()
                     }
+                    self.isBatchUpdating = false
+                    self.recomputeFilterCaches()
+                    self.recomputeVisibleTranscript()
 
                     // Keep single-selection compatibility and auto-expand the first error or latest step on fresh load.
                     if let current = self.selectedCallID,
@@ -1758,27 +1927,25 @@ final class RecordsViewModel: ObservableObject {
         var current: [RuntimeToolCallSummary] = []
         var currentDate: Date?
         var currentWorkspace: String?
+        var prevCallerClass = ""
+        var prevCallerKey = ""
+        var prevNote = ""
+        var prevHost = ""
 
         for call in ordered {
             let callDate = ApprovalDisplay.date(call.at)
             let callWorkspace = inferWorkspaceName(from: call)
+            let nextCallerKey = resolveCallerDisplay(
+                callerClass: call.caller_class,
+                clientName: call.client_name,
+                principalID: call.principal_id
+            ).key
+            let nextNote = extractClientAccountNote(call.client_name)?.lowercased() ?? ""
+            let nextHost = (call.host_id ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
             var startNew = false
-            if let last = current.last {
-                let prevCallerKey = resolveCallerDisplay(
-                    callerClass: last.caller_class,
-                    clientName: last.client_name,
-                    principalID: last.principal_id
-                ).key
-                let nextCallerKey = resolveCallerDisplay(
-                    callerClass: call.caller_class,
-                    clientName: call.client_name,
-                    principalID: call.principal_id
-                ).key
-                let prevNote = extractClientAccountNote(last.client_name)?.lowercased() ?? ""
-                let nextNote = extractClientAccountNote(call.client_name)?.lowercased() ?? ""
-                let prevHost = (last.host_id ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                let nextHost = (call.host_id ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                if last.caller_class != call.caller_class || prevCallerKey != nextCallerKey || prevNote != nextNote || prevHost != nextHost {
+            if !current.isEmpty {
+                if prevCallerClass != call.caller_class || prevCallerKey != nextCallerKey || prevNote != nextNote || prevHost != nextHost {
                     startNew = true
                 } else if let prevDate = currentDate, let nowDate = callDate {
                     let gap = nowDate.timeIntervalSince(prevDate)
@@ -1802,6 +1969,10 @@ final class RecordsViewModel: ObservableObject {
             if let ws = callWorkspace {
                 currentWorkspace = ws
             }
+            prevCallerClass = call.caller_class
+            prevCallerKey = nextCallerKey
+            prevNote = nextNote
+            prevHost = nextHost
         }
         if !current.isEmpty {
             buckets.append(current)
@@ -1842,7 +2013,8 @@ final class RecordsViewModel: ObservableObject {
                 errorCount: errors,
                 totalDurationMS: totalMS,
                 totalArgsTokens: argsTok,
-                totalResultTokens: resultTok
+                totalResultTokens: resultTok,
+                callerDisplay: callerDisplay
             )
         }
     }
@@ -1861,24 +2033,22 @@ final class RecordsViewModel: ObservableObject {
         var buckets: [[RuntimeToolCallSummary]] = []
         var current: [RuntimeToolCallSummary] = []
         var lastDate: Date?
+        var prevCallerClass = ""
+        var prevCallerKey = ""
+        var prevHost = ""
 
         for call in asc {
             let date = ApprovalDisplay.date(call.at)
+            let nextCallerKey = resolveCallerDisplay(
+                callerClass: call.caller_class,
+                clientName: call.client_name,
+                principalID: call.principal_id
+            ).key
+            let nextHost = (call.host_id ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
             var startNew = false
-            if let prev = current.last {
-                let prevCallerKey = resolveCallerDisplay(
-                    callerClass: prev.caller_class,
-                    clientName: prev.client_name,
-                    principalID: prev.principal_id
-                ).key
-                let nextCallerKey = resolveCallerDisplay(
-                    callerClass: call.caller_class,
-                    clientName: call.client_name,
-                    principalID: call.principal_id
-                ).key
-                let prevHost = (prev.host_id ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                let nextHost = (call.host_id ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                if prev.caller_class != call.caller_class || prevCallerKey != nextCallerKey || prevHost != nextHost {
+            if !current.isEmpty {
+                if prevCallerClass != call.caller_class || prevCallerKey != nextCallerKey || prevHost != nextHost {
                     startNew = true
                 } else if let prevDate = lastDate, let curDate = date, curDate.timeIntervalSince(prevDate) > turnGapSeconds {
                     startNew = true
@@ -1890,6 +2060,9 @@ final class RecordsViewModel: ObservableObject {
             }
             current.append(call)
             lastDate = date ?? lastDate
+            prevCallerClass = call.caller_class
+            prevCallerKey = nextCallerKey
+            prevHost = nextHost
         }
         if !current.isEmpty {
             buckets.append(current)
@@ -1899,20 +2072,28 @@ final class RecordsViewModel: ObservableObject {
         return orderedBuckets.compactMap { bucket in
             guard let first = bucket.first, let last = bucket.last else { return nil }
             let orderedCalls = chronological ? bucket : Array(bucket.reversed())
+            let client = bucket.compactMap(\.client_name).first(where: { !$0.isEmpty })
+            let principal = bucket.compactMap(\.principal_id).first(where: { !$0.isEmpty })
+            let callerDisplay = resolveCallerDisplay(
+                callerClass: first.caller_class,
+                clientName: client,
+                principalID: principal
+            )
             return AgentTurnGroup(
                 id: "turn-\(first.id)",
                 startedAt: first.at,
                 endedAt: last.at,
                 callerClass: first.caller_class,
-                principalID: bucket.compactMap(\.principal_id).first(where: { !$0.isEmpty }),
+                principalID: principal,
                 hostID: bucket.compactMap(\.host_id).first(where: { !$0.isEmpty }),
-                clientName: bucket.compactMap(\.client_name).first(where: { !$0.isEmpty }),
+                clientName: client,
                 workspace: mostFrequentWorkspace(in: bucket),
                 calls: orderedCalls,
                 totalDurationMS: bucket.reduce(0) { $0 + $1.duration_ms },
                 errorCount: bucket.filter { $0.status != "ok" }.count,
                 totalArgsTokens: bucket.reduce(0) { $0 + $1.est_args_tokens },
-                totalResultTokens: bucket.reduce(0) { $0 + $1.est_result_tokens }
+                totalResultTokens: bucket.reduce(0) { $0 + $1.est_result_tokens },
+                callerDisplay: callerDisplay
             )
         }
     }
@@ -2252,7 +2433,31 @@ final class RecordsViewModel: ObservableObject {
     }
 
     private static func hasWordToken(_ lower: String, token: String) -> Bool {
-        lower.components(separatedBy: CharacterSet.alphanumerics.inverted).contains(token)
+        guard !token.isEmpty else { return false }
+        let scalars = lower.unicodeScalars
+        var i = scalars.startIndex
+        let end = scalars.endIndex
+        while i < end {
+            while i < end && !isWordScalar(scalars[i]) {
+                i = scalars.index(after: i)
+            }
+            let start = i
+            while i < end && isWordScalar(scalars[i]) {
+                i = scalars.index(after: i)
+            }
+            if start < i && String(scalars[start..<i]) == token {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func isWordScalar(_ s: UnicodeScalar) -> Bool {
+        let v = s.value
+        if v < 128 {
+            return (v >= 48 && v <= 57) || (v >= 65 && v <= 90) || (v >= 97 && v <= 122)
+        }
+        return s.properties.isAlphabetic || s.properties.numericType != nil
     }
 
     static func shortClientBadgeName(_ raw: String) -> String {

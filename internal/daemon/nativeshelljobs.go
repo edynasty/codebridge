@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -56,6 +55,7 @@ type managedShellJob struct {
 	grantGeneration uint64
 	commandPreview  string
 	cwd             string
+	projectBase     fastProjectBase
 	startedAt       time.Time
 	timeout         time.Duration
 	maxOutputBytes  int
@@ -276,13 +276,20 @@ func (d *Daemon) formatShellOutputBudget(raw string, truncated bool, budget int)
 	return redacted, truncated
 }
 
+func (j *managedShellJob) shownCwd() string {
+	if j.projectBase.projectScoped {
+		return j.projectBase.displayPath(j.cwd)
+	}
+	return j.cwd
+}
+
 func (d *Daemon) snapshotJobLocked(j *managedShellJob, includeOutput bool, outputBudget int) shellJobSnapshot {
 	status := shellJobStatusLocked(j)
 	snap := shellJobSnapshot{
 		JobID:          j.id,
 		Status:         status,
 		CommandPreview: j.commandPreview,
-		Cwd:            d.redactShellString(j.cwd),
+		Cwd:            d.redactShellString(j.shownCwd()),
 		ExitCode:       -1,
 		TimeoutSeconds: j.timeout.Seconds(),
 		Delivered:      j.delivered,
@@ -291,6 +298,7 @@ func (d *Daemon) snapshotJobLocked(j *managedShellJob, includeOutput bool, outpu
 		snap.WallTimeSeconds = time.Since(j.startedAt).Seconds()
 		if includeOutput && j.handle != nil {
 			raw, trunc := j.handle.previewSnapshot()
+			raw = j.projectBase.sanitizeText(raw)
 			previewBudget := outputBudget
 			if previewBudget <= 0 {
 				previewBudget = shellJobPreviewMaxBytes
@@ -305,13 +313,14 @@ func (d *Daemon) snapshotJobLocked(j *managedShellJob, includeOutput bool, outpu
 	snap.Cancelled = j.result.Cancelled
 	snap.Error = j.result.Error
 	if includeOutput {
-		snap.Output, snap.Truncated = d.formatShellOutputBudget(j.result.Output, j.result.Truncated, outputBudget)
+		snap.Output, snap.Truncated = d.formatShellOutputBudget(j.projectBase.sanitizeText(j.result.Output), j.result.Truncated, outputBudget)
 	}
 	return snap
 }
 
 func (d *Daemon) buildBackgroundBashOutput(j *managedShellJob, jobTimeout time.Duration, timeoutCapped bool) nativeBashOutput {
 	rawPreview, trunc := j.handle.previewSnapshot()
+	rawPreview = j.projectBase.sanitizeText(rawPreview)
 	preview, folded := d.formatShellOutputBudget(rawPreview, trunc, shellJobPreviewMaxBytes)
 	timeoutNote := fmt.Sprintf("timeout %s", jobTimeout.Round(time.Second))
 	if timeoutCapped {
@@ -329,7 +338,7 @@ func (d *Daemon) buildBackgroundBashOutput(j *managedShellJob, jobTimeout time.D
 		Truncated:       folded,
 		ExitCode:        -1,
 		WallTimeSeconds: time.Since(j.startedAt).Seconds(),
-		Cwd:             d.redactShellString(j.cwd),
+		Cwd:             d.redactShellString(j.shownCwd()),
 		Status:          "running",
 		JobID:           j.id,
 		Backgrounded:    true,
@@ -367,8 +376,9 @@ func (d *Daemon) executeNativeBashMaybeAsync(ctx context.Context, class CallerCl
 	if len(in.Command) == 0 || len(in.Command) > nativeShellMaxCommand || strings.ContainsRune(in.Command, 0) {
 		return failure("invalid_command")
 	}
-	if !filepath.IsAbs(in.Cwd) || len(in.Cwd) > 4096 || strings.ContainsRune(in.Cwd, 0) {
-		return failure("absolute_cwd_required")
+	auditCwd, argErr := validateShellProjectArgs(in.ProjectID, in.Cwd)
+	if argErr != "" {
+		return failure(argErr)
 	}
 	timeout, err := nativeShellTimeout(in.Timeout)
 	if err != nil {
@@ -385,7 +395,7 @@ func (d *Daemon) executeNativeBashMaybeAsync(ctx context.Context, class CallerCl
 		return failure("async_shell_unavailable")
 	}
 
-	gateID, runCtx, runCancel, grant, generation, reason := d.beginNativeShellCallWithParent(ctx, context.Background(), class, in.Cwd, in.Command)
+	gateID, runCtx, runCancel, grant, generation, reason := d.beginNativeShellCallWithParent(ctx, context.Background(), class, auditCwd, in.Command)
 	if reason != "" {
 		return failure(reason)
 	}
@@ -395,7 +405,7 @@ func (d *Daemon) executeNativeBashMaybeAsync(ctx context.Context, class CallerCl
 			d.nativeShell.finish(gateID)
 		})
 	}
-	recordEarlyFailure := func(auditCwd, errReason string) nativeBashOutput {
+	recordEarlyFailure := func(auditTarget, errReason string) nativeBashOutput {
 		ev := NativeShellAudit{
 			Operation:     "bash",
 			Phase:         "failed",
@@ -403,7 +413,7 @@ func (d *Daemon) executeNativeBashMaybeAsync(ctx context.Context, class CallerCl
 			PrincipalID:   grant.PrincipalID,
 			GrantID:       grant.ID,
 			Generation:    d.nativeShell.generationValue(),
-			Cwd:           auditCwd,
+			Cwd:           auditTarget,
 			CommandSHA256: nativeShellCommandDigest(in.Command),
 			ExitCode:      -1,
 		}
@@ -415,10 +425,11 @@ func (d *Daemon) executeNativeBashMaybeAsync(ctx context.Context, class CallerCl
 		return failure(errReason)
 	}
 
-	cwd, err := canonicalShellCwd(in.Cwd)
-	if err != nil {
-		return recordEarlyFailure(in.Cwd, err.Error())
+	base, resolveErr := d.resolveShellProjectBase(grant, in.ProjectID, in.Cwd)
+	if resolveErr != "" {
+		return recordEarlyFailure(auditCwd, resolveErr)
 	}
+	cwd := base.cwd
 
 	if in.Async && d.shellJobs.atCapacity() {
 		return recordEarlyFailure(cwd, "shell_jobs_at_capacity")
@@ -447,6 +458,7 @@ func (d *Daemon) executeNativeBashMaybeAsync(ctx context.Context, class CallerCl
 		grantGeneration: generation,
 		commandPreview:  compactOneLine(d.redactShellString(in.Command), 120),
 		cwd:             cwd,
+		projectBase:     base,
 		startedAt:       handle.started,
 		timeout:         jobTimeout,
 		maxOutputBytes:  in.MaxOutputBytes,
@@ -464,8 +476,15 @@ func (d *Daemon) executeNativeBashMaybeAsync(ctx context.Context, class CallerCl
 	go func() {
 		defer finishGate()
 		out := handle.wait(runCtx)
+		if base.projectScoped {
+			if out.Cwd != "" {
+				out.Cwd = base.displayPath(out.Cwd)
+			}
+			out.Output = base.sanitizeText(out.Output)
+		}
 		if d.redactor != nil {
 			out.Output = d.redactor.redact(out.Output)
+			out.Cwd = d.redactor.redact(out.Cwd)
 		}
 		phase := "completed"
 		if out.Error != "" {

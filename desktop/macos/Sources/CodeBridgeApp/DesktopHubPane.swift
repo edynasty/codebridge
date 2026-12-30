@@ -36,7 +36,7 @@ struct DesktopHubPane: View {
     var body: some View {
         ScrollView {
             CBAdaptiveCanvas(maxWidth: 1360, horizontalPadding: 28, verticalPadding: 20) {
-                VStack(alignment: .leading, spacing: 16) {
+                LazyVStack(alignment: .leading, spacing: 16) {
                     CBPaneHeader(
                         title: L10n.text("desktop.hub.manage.title", fallback: "Hub Management"),
                         subtitle: L10n.text(

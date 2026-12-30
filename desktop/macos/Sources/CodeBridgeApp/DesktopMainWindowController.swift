@@ -1,5 +1,6 @@
 import AppKit
 import CodeBridgeIPC
+import Darwin
 import SwiftUI
 
 /// Formal macOS desktop main window with deterministic bidirectional double-click
@@ -171,8 +172,15 @@ final class DesktopMainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     @MainActor
+    private func ensureContentViewInstalled() {
+        guard let window, window.contentViewController == nil else { return }
+        window.contentViewController = NSHostingController(rootView: DesktopWorkspaceView(viewModel: viewModel))
+    }
+
+    @MainActor
     func present(section: DesktopSection? = nil, expandTelemetry: Bool = false) {
         MenuBarController.installEditingMenuIfNeeded()
+        ensureContentViewInstalled()
         if let section {
             viewModel.selectSection(section)
         }
@@ -224,7 +232,16 @@ final class DesktopMainWindowController: NSWindowController, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         Task { @MainActor [weak self] in
-            self?.viewModel.windowDidClose()
+            guard let self else { return }
+            self.viewModel.windowDidClose()
+            // Tear down the SwiftUI AttributeGraph & CoreAnimation backing stores
+            // while closed to the menu bar; `present(...)` re-installs cleanly.
+            if self.window?.isVisible == false {
+                self.window?.contentViewController = nil
+                DispatchQueue.main.async {
+                    _ = malloc_zone_pressure_relief(nil, 0)
+                }
+            }
         }
     }
 

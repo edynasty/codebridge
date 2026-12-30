@@ -16,10 +16,11 @@ import (
 )
 
 type quickOutlineInput struct {
-	Cwd      string   `json:"cwd,omitempty"`
-	Paths    []string `json:"paths"`
-	Mode     string   `json:"mode,omitempty"` // "outline" (default) | "skeleton"
-	MaxBytes int      `json:"max_bytes,omitempty"`
+	ProjectID string   `json:"project_id,omitempty" jsonschema:"Active Project ID from project_list. Identifies the target project workspace and resolves relative paths against the project root."`
+	Cwd       string   `json:"cwd,omitempty" jsonschema:"Optional base directory (relative subdirectory inside project_id, or absolute directory path)."`
+	Paths     []string `json:"paths" jsonschema:"1..40 file paths relative to project_id/cwd or absolute paths."`
+	Mode      string   `json:"mode,omitempty" jsonschema:"Output mode: 'outline' (default) or 'skeleton' (body-stripped signatures)."`
+	MaxBytes  int      `json:"max_bytes,omitempty" jsonschema:"Shared output byte budget across all files (default 24576, max 65536)."`
 }
 
 type outlineSymbol struct {
@@ -58,14 +59,15 @@ func (d *Daemon) callQuickOutline(ctx context.Context, class CallerClass, in qui
 		return fastErrorResult("invalid_input", "mode must be 'outline' or 'skeleton'")
 	}
 	budget := clampFastBudget(in.MaxBytes, fastDefaultOutlineMaxBytes)
-	targetLabel := fmt.Sprintf("quick_outline(%d files)", len(in.Paths))
-	if in.Cwd != "" {
-		targetLabel = in.Cwd
-	}
+	targetLabel := fastBatchTargetLabel("quick_outline", fmt.Sprintf("%d files", len(in.Paths)), in.ProjectID, in.Cwd)
 
 	return d.withNativeFileBatchGate(ctx, class, "quick_outline", targetLabel, func(grant *NativeFileGrant) (*mcp.CallToolResult, string, bool, bool) {
+		base, baseErr := d.resolveFastProjectBase(grant, in.ProjectID, in.Cwd, []string{"read"})
+		if baseErr != nil {
+			return fastErrorResult(baseErr.category, baseErr.reason), "", false, true
+		}
 		files := projectops.NewScopedNativeFiles(func(canonicalPath string) bool {
-			return nativeFileGrantPermits(grant, "read", canonicalPath)
+			return nativeFileGrantPermits(grant, "read", canonicalPath) && base.containsCanonical(canonicalPath)
 		})
 
 		outFiles := make([]quickOutlineFileResult, 0, len(in.Paths))
@@ -75,17 +77,18 @@ func (d *Daemon) callQuickOutline(ctx context.Context, class CallerClass, in qui
 		okCount := 0
 
 		for idx, rawPath := range in.Paths {
-			resolved, err := resolveFastPath(in.Cwd, rawPath)
+			resolved, err := base.resolvePath(rawPath)
 			display := d.redactFast(rawPath)
 			if err != nil {
 				outFiles = append(outFiles, quickOutlineFileResult{Path: display, Error: err.Error()})
 				fmt.Fprintf(&textOut, "## Outline: %s\nERROR: %s\n\n", display, err.Error())
 				continue
 			}
+			shownPath := d.redactFast(base.displayPath(resolved))
 			if remaining <= 128 {
 				anyTrunc = true
-				outFiles = append(outFiles, quickOutlineFileResult{Path: d.redactFast(resolved), Truncated: true, Error: "budget_exhausted"})
-				fmt.Fprintf(&textOut, "## Outline: %s\n[omitted: max_bytes budget reached; remaining %d files]\n\n", d.redactFast(resolved), len(in.Paths)-idx)
+				outFiles = append(outFiles, quickOutlineFileResult{Path: shownPath, Truncated: true, Error: "budget_exhausted"})
+				fmt.Fprintf(&textOut, "## Outline: %s\n[omitted: max_bytes budget reached; remaining %d files]\n\n", shownPath, len(in.Paths)-idx)
 				break
 			}
 
@@ -93,12 +96,12 @@ func (d *Daemon) callQuickOutline(ctx context.Context, class CallerClass, in qui
 			if err != nil {
 				fe := nativeFileFailure(err)
 				errStr := fe.Category + ": " + fe.Reason
-				outFiles = append(outFiles, quickOutlineFileResult{Path: d.redactFast(resolved), Error: errStr})
-				fmt.Fprintf(&textOut, "## Outline: %s\nERROR: %s\n\n", d.redactFast(resolved), errStr)
+				outFiles = append(outFiles, quickOutlineFileResult{Path: shownPath, Error: errStr})
+				fmt.Fprintf(&textOut, "## Outline: %s\nERROR: %s\n\n", shownPath, errStr)
 				continue
 			}
 
-			lang, symbols, rendered := buildFileOutline(resolved, content, mode)
+			lang, symbols, rendered := buildFileOutline(shownPath, content, mode)
 			rendered = d.redactFast(rendered)
 			for i := range symbols {
 				symbols[i].Name = d.redactFast(symbols[i].Name)
@@ -121,9 +124,8 @@ func (d *Daemon) callQuickOutline(ctx context.Context, class CallerClass, in qui
 			}
 
 			totalLines := len(splitLinesPreserveEmpty(content))
-			redactedPath := d.redactFast(resolved)
 			outFiles = append(outFiles, quickOutlineFileResult{
-				Path:       redactedPath,
+				Path:       shownPath,
 				Language:   lang,
 				TotalLines: totalLines,
 				Symbols:    symbols,
@@ -136,7 +138,7 @@ func (d *Daemon) callQuickOutline(ctx context.Context, class CallerClass, in qui
 			if mode == "skeleton" {
 				headerKind = "Skeleton"
 			}
-			fmt.Fprintf(&textOut, "## %s: %s (%s, %d lines)\n", headerKind, redactedPath, lang, totalLines)
+			fmt.Fprintf(&textOut, "## %s: %s (%s, %d lines)\n", headerKind, shownPath, lang, totalLines)
 			if rendered == "" {
 				textOut.WriteString("(no top-level symbols detected)\n\n")
 			} else {

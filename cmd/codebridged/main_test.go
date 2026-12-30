@@ -458,19 +458,30 @@ func TestRunMCPStdioRemoteMultiPCHub(t *testing.T) {
 		t.Fatalf("client.Connect remote stdio: %v", err)
 	}
 
-	// Call host_list and health via remote Hub stdio bridge.
-	hl, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "host_list"})
-	if err != nil || hl.IsError {
-		t.Fatalf("host_list over remote stdio: err=%v res=%+v", err, hl)
+	// Verify tools/list has no host_list and no host/host_id properties, and call health over remote Hub stdio bridge.
+	tl, err := session.ListTools(ctx, &mcp.ListToolsParams{})
+	if err != nil {
+		t.Fatalf("ListTools over remote stdio: %v", err)
 	}
-	hlRaw, _ := json.Marshal(hl.StructuredContent)
-	if !strings.Contains(string(hlRaw), "mac-remote-1") {
-		t.Fatalf("host_list missing mac-remote-1: %s", string(hlRaw))
+	for _, tool := range tl.Tools {
+		if tool.Name == "host_list" {
+			t.Fatal("remote stdio tools/list must not expose host_list")
+		}
+		rawSchema, _ := json.Marshal(tool.InputSchema)
+		var schemaObj map[string]any
+		_ = json.Unmarshal(rawSchema, &schemaObj)
+		if props, ok := schemaObj["properties"].(map[string]any); ok {
+			if _, has := props["host"]; has {
+				t.Fatalf("tool %q exposed host property over remote stdio: %s", tool.Name, string(rawSchema))
+			}
+			if _, has := props["host_id"]; has {
+				t.Fatalf("tool %q exposed host_id property over remote stdio: %s", tool.Name, string(rawSchema))
+			}
+		}
 	}
 
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "health",
-		Arguments: map[string]any{"host": "mac-remote-1"},
+		Name: "health",
 	})
 	if err != nil || res.IsError {
 		t.Fatalf("health over remote stdio: err=%v res=%+v", err, res)

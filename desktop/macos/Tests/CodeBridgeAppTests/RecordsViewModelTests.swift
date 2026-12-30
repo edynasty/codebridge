@@ -1380,4 +1380,56 @@ final class RecordsViewModelTests: XCTestCase {
         XCTAssertEqual(vm.runs.map { $0.run_id }, ["run_active"])
         XCTAssertEqual(vm.deletableRunsCount, 0)
     }
+
+    func testTrimMemoryForInactivePaneAndClosedWindowBoundsCallsAndDetails() {
+        let items = (1...150).reversed().map { i in
+            Self.makeSummary(id: i, callID: "call-\(i)", toolName: "read")
+        }
+        let loaded = expectation(description: "calls loaded")
+        let vm = RecordsViewModel(
+            fetchToolCalls: { _, _ in
+                defer { DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { loaded.fulfill() } }
+                return RuntimeToolCallsPage(
+                    server_time: "2026-12-30T08:00:00Z",
+                    calls: items,
+                    stats: RuntimeToolCallStats(total_count: 150, ok_count: 150),
+                    has_more: false,
+                    next_cursor: 0,
+                    latest_id: 150
+                )
+            },
+            fetchToolCallDetail: { callID in
+                let match = items.first(where: { $0.call_id == callID }) ?? items[0]
+                return RuntimeToolCallDetailResponse(
+                    server_time: "2026-12-30T08:00:00Z",
+                    call: Self.makeDetail(from: match)
+                )
+            },
+            worker: DispatchQueue(label: "test.records.vm.trim")
+        )
+
+        vm.refreshToolCalls(preserveSelection: false)
+        wait(for: [loaded], timeout: 3.0)
+        XCTAssertEqual(vm.calls.count, 150)
+
+        vm.toggleCallExpanded("call-150")
+        vm.toggleCallExpanded("call-1")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+
+        // Leaving Logs trims deep pagination back to newest 100 and keeps hasMore/cursor intact.
+        vm.trimMemoryForInactivePane(maxRetainedCalls: 100)
+        XCTAssertEqual(vm.calls.count, 100)
+        XCTAssertTrue(vm.callsHasMore)
+        XCTAssertEqual(vm.callsNextCursor, 51)
+        XCTAssertTrue(vm.expandedCallIDs.contains("call-150"))
+        XCTAssertFalse(vm.expandedCallIDs.contains("call-1"))
+        XCTAssertEqual(vm.cachedVisibleStats.total, 100)
+
+        // Closing the window drops expanded drawers and detail payload cache cleanly.
+        vm.trimMemoryForClosedWindow(maxRetainedCalls: 100)
+        XCTAssertTrue(vm.expandedCallIDs.isEmpty)
+        XCTAssertTrue(vm.detailsByID.isEmpty)
+        XCTAssertNil(vm.selectedCallDetail)
+        XCTAssertEqual(vm.calls.count, 100)
+    }
 }

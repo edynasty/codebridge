@@ -1,4 +1,4 @@
-# CodeBridge V2 Plugin（v1.0.16）
+# CodeBridge V2 Plugin（v1.0.17）
 
 ChatGPT 插件与 Codex 兼容包，共用同一组 V2 Skills；V2 MCP 连接绑定到现有 `asdk_app_6acecc3b5d488191912cbdf8414eacf2`。
 
@@ -41,7 +41,7 @@ From the CodeBridge repository root (the `MCP_URL` below is a **legacy/portable 
 make plugin-v2 \
   MCP_URL=https://cb.edynasty.asia/mcp \
   APP_ID=asdk_app_6acecc3b5d488191912cbdf8414eacf2 \
-  PLUGIN_V2_OUT=dist/codebridge-plugin-v2-1.0.16.zip
+  PLUGIN_V2_OUT=dist/codebridge-plugin-v2-1.0.17.zip
 ```
 
 The app binding is optional (`required: false`) so Skills can still be available when the connector is not connected; MCP-backed actions still require a working connection and its authorization.
@@ -61,15 +61,15 @@ A previously deployed schema-11 policy is still enforced by the daemon until it 
 
 ```bash
 make verify-plugin-v2 \
-  PLUGIN_V2_OUT=dist/codebridge-plugin-v2-1.0.16.zip
+  PLUGIN_V2_OUT=dist/codebridge-plugin-v2-1.0.17.zip
 ```
 
 Live MCP verification is optional and runs only when `CODEBRIDGE_AS_ADMIN_PASSWORD` is supplied. Never put credentials in the package or documentation.
 
-## 本地 Coding Agent 禁用说明（v1.0.16）
+## 本地 Coding Agent 禁用说明（v1.0.17）
 
 为避免长连接不稳定时由 ChatGPT 主动拉起本地长耗时 Agent，daemon 默认禁用 `agent_start` / `agent_status` / `agent_result` / `agent_cancel` / `runs_list` / `events_wait`（可通过 `-enable-agent-tools` 或 `CODEBRIDGE_ENABLE_AGENT_TOOLS=1` 显式重新开启）。代码任务统一使用高效率批处理工具 `batch_search`、`quick_outline`、`read_batch`、`apply_edits`、`run_checks` 直接完成。详见 `skills/codebridge-code/SKILL.md` 与 `skills/codebridge-agent/SKILL.md`。
 
-当前目标发布版本为 1.0.16。线上版本与发布编号以 Plugin Creator 回读为准；本地全量 ZIP 与线上增量 overlay 的历史 presentation / app binding 不完全相同，二者不可盲目互相覆盖。
+当前目标发布版本为 1.0.17。线上版本与发布编号以 Plugin Creator 回读为准；本地全量 ZIP 与线上增量 overlay 的历史 presentation / app binding 不完全相同，二者不可盲目互相覆盖。
 
 ChatGPT 插件的“管理”按钮由 ChatGPT 客户端、账户权限和插件安装/所有权界面决定；`plugin.json` 不提供可强制显示的通用管理按钮开关。插件设置/连接位于 ChatGPT 设置 → Plugins（部分界面为 Apps）；个人创建的插件也可从插件目录的 Personal / Created by me 入口访问。网页版与移动端显示可能不同。

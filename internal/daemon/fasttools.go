@@ -242,19 +242,19 @@ func (d *Daemon) readFullNativeFileMasked(ctx context.Context, files *projectops
 const (
 	toolDescReadBatch = `Preferred for reading multiple files or exact line ranges.
 
-Read up to 40 native file slices with line numbers and a shared byte budget (default 32 KB, max 64 KB). Supports absolute paths or paths relative to an absolute cwd. Enforces owner-approved native file read grants and secret redaction per file. Use read for one small known file.`
+Read up to 40 native file slices with line numbers and a shared byte budget (default 32 KB, max 64 KB). Pass project_id (from project_list) to target a registered project workspace with project-relative or absolute paths within the project; also supports absolute paths or paths relative to an absolute cwd. Enforces owner-approved native file read grants and secret redaction per file. Use read for one small known file.`
 
 	toolDescQuickOutline = `Inspect the structure of large or unfamiliar files when an outline reduces full-file reads.
 
-Extract symbol outlines or body-stripped signatures (mode='skeleton') across up to 40 supported files (Go, Swift, TS/JS, Python, Rust, Java/Kotlin, C/C++, Markdown, JSON/YAML/TOML, SQL) using absolute paths or paths relative to an absolute cwd. Follow with targeted read_batch slices when needed. Enforces native file read grants and secret redaction.`
+Extract symbol outlines or body-stripped signatures (mode='skeleton') across up to 40 supported files (Go, Swift, TS/JS, Python, Rust, Java/Kotlin, C/C++, Markdown, JSON/YAML/TOML, SQL). Pass project_id (from project_list) to target a registered project workspace with project-relative or absolute paths within the project; also supports absolute paths or paths relative to an absolute cwd. Follow with targeted read_batch slices when needed. Enforces native file read grants and secret redaction.`
 
 	toolDescBatchSearch = `Preferred for repository discovery, multiple directory listings (type='ls'), multiple independent text, regex, glob, fuzzy searches, and supported read-only Git inspection (type='git' with pattern such as 'status', 'diff --stat', 'log -n 20 --oneline', 'show', 'branch -a', 'worktree list', 'rev-parse', 'ls-files', 'blame', 'grep', 'tag --list', 'stash list', 'remote -v', 'config --list'; shorthand types like 'git_status', 'git_log', 'git_branch', 'git_diff', 'git_worktree' are also accepted).
 
-Run up to 20 queries in one call within approved roots with a shared byte budget (default 32 KB, max 64 KB). Returns bounded results skipping .git, node_modules, lockfiles, minified assets, and sourcemaps. Enforces native file grants and secret redaction. Use instead of equivalent shell-based search, multiple ls calls, or read-only Git commands.`
+Run up to 20 queries in one call within approved roots with a shared byte budget (default 32 KB, max 64 KB). Pass project_id (from project_list) to target a registered project workspace (omitting path targets the project root; relative or absolute paths within the project are supported); also supports absolute paths or cwd. Returns bounded results skipping .git, node_modules, lockfiles, minified assets, and sourcemaps. Enforces native file grants and secret redaction. Use instead of equivalent shell-based search, multiple ls calls, or read-only Git commands.`
 
 	toolDescApplyEdits = `Preferred for multiple file edits, exact hunks, file creations, or bounded inline verification.
 
-Supports up to 30 files (absolute paths or paths relative to an absolute cwd). Validates all requested edits before writing by default, and supports dry_run, diff, best_effort, and inline verify. Requires native edit/write grants and separate Shell Access for inline verification.
+Supports up to 30 files. Pass project_id (from project_list) to target a registered project workspace with project-relative or absolute edit paths within the project; also supports absolute paths or paths relative to an absolute cwd. Validates all requested edits before writing by default, and supports dry_run, diff, best_effort, and inline verify. Requires native edit/write grants and separate Shell Access for inline verification.
 
 Prevalidation does not imply transactional rollback, and inline verification remains subject to the tunnel deadline.`
 
@@ -262,7 +262,7 @@ Prevalidation does not imply transactional rollback, and inline verification rem
 
 Run up to 12 non-interactive shell commands concurrently (default concurrency 4, max 8, CI=1) with compact pass summaries and head+tail folded failure logs (output_mode 'compact' or 'full'). Supports fail_fast and reuses native shell sandbox, process-group cleanup, cancellation, and secret redaction.
 
-Requires live Shell Access and an absolute existing cwd. The entire call remains subject to the tunnel deadline.`
+Requires live Shell Access. Pass project_id (from project_list) to target a registered project workspace (optional relative or absolute cwd within the project); also supports an absolute existing cwd. The entire call remains subject to the tunnel deadline.`
 )
 
 func (d *Daemon) registerFastTools(s *mcp.Server, class CallerClass) {
@@ -334,9 +334,10 @@ type readBatchItem struct {
 }
 
 type readBatchInput struct {
-	Cwd      string          `json:"cwd,omitempty"`
-	Items    []readBatchItem `json:"items"`
-	MaxBytes int             `json:"max_bytes,omitempty"`
+	ProjectID string          `json:"project_id,omitempty" jsonschema:"Active Project ID from project_list. Identifies the target project workspace and resolves relative item paths against the project root."`
+	Cwd       string          `json:"cwd,omitempty" jsonschema:"Optional base directory (relative subdirectory inside project_id, or absolute directory path)."`
+	Items     []readBatchItem `json:"items" jsonschema:"1..40 file slice requests using paths relative to project_id/cwd or absolute paths."`
+	MaxBytes  int             `json:"max_bytes,omitempty" jsonschema:"Shared output byte budget across all items (default 32768, max 65536)."`
 }
 
 type readBatchResultItem struct {
@@ -359,14 +360,15 @@ func (d *Daemon) callReadBatch(ctx context.Context, class CallerClass, in readBa
 		return fastErrorResult("invalid_input", fmt.Sprintf("items must contain 1..%d entries", fastMaxReadItems))
 	}
 	budget := clampFastBudget(in.MaxBytes, fastDefaultReadMaxBytes)
-	targetLabel := fmt.Sprintf("read_batch(%d items)", len(in.Items))
-	if in.Cwd != "" {
-		targetLabel = in.Cwd
-	}
+	targetLabel := fastBatchTargetLabel("read_batch", fmt.Sprintf("%d items", len(in.Items)), in.ProjectID, in.Cwd)
 
 	return d.withNativeFileBatchGate(ctx, class, "read_batch", targetLabel, func(grant *NativeFileGrant) (*mcp.CallToolResult, string, bool, bool) {
+		base, baseErr := d.resolveFastProjectBase(grant, in.ProjectID, in.Cwd, []string{"read"})
+		if baseErr != nil {
+			return fastErrorResult(baseErr.category, baseErr.reason), "", false, true
+		}
 		files := projectops.NewScopedNativeFiles(func(canonicalPath string) bool {
-			return nativeFileGrantPermits(grant, "read", canonicalPath)
+			return nativeFileGrantPermits(grant, "read", canonicalPath) && base.containsCanonical(canonicalPath)
 		})
 
 		type readRangeKey struct {
@@ -384,30 +386,31 @@ func (d *Daemon) callReadBatch(ctx context.Context, class CallerClass, in readBa
 		okCount := 0
 
 		for idx, item := range in.Items {
-			resolved, err := resolveFastPath(in.Cwd, item.Path)
+			resolved, err := base.resolvePath(item.Path)
 			displayPath := d.redactFast(item.Path)
 			if err != nil {
 				results = append(results, readBatchResultItem{Path: displayPath, Error: err.Error()})
 				fmt.Fprintf(&textOut, "## %s\nERROR: %s\n\n", displayPath, err.Error())
 				continue
 			}
+			shownPath := d.redactFast(base.displayPath(resolved))
 			if remaining <= 128 {
 				anyTruncated = true
-				results = append(results, readBatchResultItem{Path: d.redactFast(resolved), Truncated: true, Error: "budget_exhausted"})
-				fmt.Fprintf(&textOut, "## %s\n[omitted: max_bytes budget reached; remaining %d items]\n\n", d.redactFast(resolved), len(in.Items)-idx)
+				results = append(results, readBatchResultItem{Path: shownPath, Truncated: true, Error: "budget_exhausted"})
+				fmt.Fprintf(&textOut, "## %s\n[omitted: max_bytes budget reached; remaining %d items]\n\n", shownPath, len(in.Items)-idx)
 				break
 			}
 
 			if item.TailLines < 0 {
 				errStr := "invalid_input: tail_lines must be positive"
-				results = append(results, readBatchResultItem{Path: d.redactFast(resolved), Error: errStr})
-				fmt.Fprintf(&textOut, "## %s\nERROR: %s\n\n", d.redactFast(resolved), errStr)
+				results = append(results, readBatchResultItem{Path: shownPath, Error: errStr})
+				fmt.Fprintf(&textOut, "## %s\nERROR: %s\n\n", shownPath, errStr)
 				continue
 			}
 			if item.TailLines > 0 && (item.StartLine != 0 || item.EndLine != 0) {
 				errStr := "invalid_input: specify either tail_lines or start_line/end_line"
-				results = append(results, readBatchResultItem{Path: d.redactFast(resolved), Error: errStr})
-				fmt.Fprintf(&textOut, "## %s\nERROR: %s\n\n", d.redactFast(resolved), errStr)
+				results = append(results, readBatchResultItem{Path: shownPath, Error: errStr})
+				fmt.Fprintf(&textOut, "## %s\nERROR: %s\n\n", shownPath, errStr)
 				continue
 			}
 
@@ -417,8 +420,8 @@ func (d *Daemon) callReadBatch(ctx context.Context, class CallerClass, in readBa
 				if err != nil {
 					fe := nativeFileFailure(err)
 					errStr := fe.Category + ": " + fe.Reason
-					results = append(results, readBatchResultItem{Path: d.redactFast(resolved), Error: errStr})
-					fmt.Fprintf(&textOut, "## %s\nERROR: %s\n\n", d.redactFast(resolved), errStr)
+					results = append(results, readBatchResultItem{Path: shownPath, Error: errStr})
+					fmt.Fprintf(&textOut, "## %s\nERROR: %s\n\n", shownPath, errStr)
 					continue
 				}
 				lines = splitLinesPreserveEmpty(rawContent)
@@ -465,17 +468,16 @@ func (d *Daemon) callReadBatch(ctx context.Context, class CallerClass, in readBa
 
 			rangeKey := readRangeKey{path: resolved, start: start, end: end}
 			if prevIdx, dup := seenRanges[rangeKey]; dup {
-				redactedPath := d.redactFast(resolved)
 				note := fmt.Sprintf("[duplicate of item #%d above]", prevIdx)
 				results = append(results, readBatchResultItem{
-					Path:       redactedPath,
+					Path:       shownPath,
 					StartLine:  start,
 					EndLine:    end,
 					TotalLines: totalLines,
 					Content:    note,
 				})
 				okCount++
-				fmt.Fprintf(&textOut, "## %s (L%d-L%d of %d)\n%s\n\n", redactedPath, start, end, totalLines, note)
+				fmt.Fprintf(&textOut, "## %s (L%d-L%d of %d)\n%s\n\n", shownPath, start, end, totalLines, note)
 				continue
 			}
 
@@ -506,9 +508,8 @@ func (d *Daemon) callReadBatch(ctx context.Context, class CallerClass, in readBa
 			if remaining < 0 {
 				remaining = 0
 			}
-			redactedPath := d.redactFast(resolved)
 			results = append(results, readBatchResultItem{
-				Path:       redactedPath,
+				Path:       shownPath,
 				StartLine:  start,
 				EndLine:    actualEnd,
 				TotalLines: totalLines,
@@ -519,7 +520,7 @@ func (d *Daemon) callReadBatch(ctx context.Context, class CallerClass, in readBa
 				seenRanges[rangeKey] = idx + 1
 			}
 			okCount++
-			fmt.Fprintf(&textOut, "## %s (L%d-L%d of %d)\n", redactedPath, start, actualEnd, totalLines)
+			fmt.Fprintf(&textOut, "## %s (L%d-L%d of %d)\n", shownPath, start, actualEnd, totalLines)
 			if body != "" {
 				textOut.WriteString(body)
 				textOut.WriteString("\n")

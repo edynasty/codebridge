@@ -7,6 +7,7 @@ struct DotMessagesPane: View {
     @ObservedObject var viewModel: DotMessagesViewModel
     @State private var composerFocusToken: Int = 0
     @State private var confirmClearChannel: String?
+    @State private var visibleMessageLimit: Int = 25
 
     var body: some View {
         VStack(spacing: 0) {
@@ -308,14 +309,36 @@ struct DotMessagesPane: View {
     // MARK: - Message Stream
 
     private var messageStream: some View {
-        let items = viewModel.filteredMessages
+        let allItems = viewModel.filteredMessages
+        let hiddenCount = max(0, allItems.count - visibleMessageLimit)
+        let items: ArraySlice<DotMessageRecord> = hiddenCount > 0
+            ? allItems.suffix(visibleMessageLimit)
+            : allItems[...]
         return Group {
-            if items.isEmpty && !viewModel.loading {
+            if allItems.isEmpty && !viewModel.loading {
                 emptyState
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 14) {
+                            if hiddenCount > 0 {
+                                HStack {
+                                    Spacer()
+                                    Button {
+                                        visibleMessageLimit += 40
+                                    } label: {
+                                        Label(
+                                            L10n.format("dot.messages.load_earlier", fallback: "Show earlier messages (%d hidden)", hiddenCount),
+                                            systemImage: "arrow.up.circle"
+                                        )
+                                        .font(.system(size: 11.5, weight: .medium))
+                                    }
+                                    .cbSecondaryButton()
+                                    .controlSize(.small)
+                                    Spacer()
+                                }
+                                .padding(.bottom, 4)
+                            }
                             ForEach(items) { message in
                                 DotMessageRow(
                                     message: message,
@@ -346,16 +369,19 @@ struct DotMessagesPane: View {
                         .frame(maxWidth: .infinity, alignment: .center)
                     }
                     .id("dot-stream-\(viewModel.selectedChannelFilter)-\(viewModel.selectedDirectionFilter)-\(viewModel.selectedTaskFilter)")
-                    .onChange(of: items.last?.seq) { _ in
+                    .onChange(of: allItems.last?.seq) { _ in
                         scrollToBottom(proxy: proxy, animated: true)
                     }
                     .onChange(of: viewModel.selectedChannelFilter) { _ in
+                        visibleMessageLimit = 25
                         scrollToBottom(proxy: proxy, animated: false)
                     }
                     .onChange(of: viewModel.selectedDirectionFilter) { _ in
+                        visibleMessageLimit = 25
                         scrollToBottom(proxy: proxy, animated: false)
                     }
                     .onChange(of: viewModel.selectedTaskFilter) { _ in
+                        visibleMessageLimit = 25
                         scrollToBottom(proxy: proxy, animated: false)
                     }
                     .onAppear {
@@ -1179,20 +1205,15 @@ private struct DotMessageRow: View {
             .frame(maxWidth: 680, alignment: .leading)
             .background {
                 let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-                ZStack {
+                Group {
                     if message.isOutbound {
-                        if !reduceTransparency {
-                            shape.fill(.thinMaterial)
-                        }
-                        shape.fill(Color.accentColor.opacity(colorScheme == .dark ? 0.22 : 0.14))
+                        shape.fill(Color.accentColor.opacity(colorScheme == .dark ? 0.24 : 0.14))
                     } else if reduceTransparency {
                         shape.fill(CBColor.canvas)
                     } else {
-                        shape.fill(.regularMaterial)
-                        shape.fill(colorScheme == .dark ? Color.white.opacity(0.03) : Color.white.opacity(0.45))
+                        shape.fill(colorScheme == .dark ? Color.white.opacity(0.068) : Color.white.opacity(0.76))
                     }
                 }
-                .clipShape(shape)
                 .overlay(
                     shape.strokeBorder(
                         message.isOutbound

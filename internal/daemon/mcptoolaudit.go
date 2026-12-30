@@ -492,15 +492,15 @@ func summarizeToolTarget(toolName string, args map[string]any) string {
 	}
 	switch toolName {
 	case "read", "write", "ls":
-		return str("path")
+		return firstNonEmpty(str("path"), str("project_id"))
 	case "edit":
-		p := str("path")
+		p := firstNonEmpty(str("path"), str("project_id"))
 		if edits, ok := args["edits"].([]any); ok && len(edits) > 0 {
 			return fmt.Sprintf("%s (%d edits)", p, len(edits))
 		}
 		return p
 	case "find", "grep":
-		p := str("path")
+		p := firstNonEmpty(str("path"), str("project_id"))
 		pat := str("pattern")
 		if pat != "" && p != "" {
 			return fmt.Sprintf("%q in %s", pat, p)
@@ -508,9 +508,16 @@ func summarizeToolTarget(toolName string, args map[string]any) string {
 		return firstNonEmpty(pat, p)
 	case "bash":
 		cmd := str("command")
-		cwd := str("cwd")
-		if cwd != "" && cmd != "" {
-			return fmt.Sprintf("%s  @ %s", compactOneLine(cmd, 140), cwd)
+		loc := str("cwd")
+		if pid := str("project_id"); pid != "" {
+			if loc != "" {
+				loc = pid + "/" + loc
+			} else {
+				loc = pid
+			}
+		}
+		if loc != "" && cmd != "" {
+			return fmt.Sprintf("%s  @ %s", compactOneLine(cmd, 140), loc)
 		}
 		return compactOneLine(cmd, 180)
 	case "shell_wait":

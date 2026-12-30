@@ -159,10 +159,10 @@ func TestMCPInitializeAndToolsListRoutingContract(t *testing.T) {
 		"read":          {desc: toolDescRead, required: []string{"path"}, readOnly: true, destructive: false, idempotent: true, openWorld: false},
 		"write":         {desc: toolDescWrite, required: []string{"path", "content"}, readOnly: false, destructive: false, idempotent: false, openWorld: false},
 		"edit":          {desc: toolDescEdit, required: []string{"path", "edits"}, readOnly: false, destructive: false, idempotent: false, openWorld: false},
-		"ls":            {desc: toolDescList, required: []string{"path"}, readOnly: true, destructive: false, idempotent: true, openWorld: false},
-		"find":          {desc: toolDescFind, required: []string{"pattern", "path"}, readOnly: true, destructive: false, idempotent: true, openWorld: false},
-		"grep":          {desc: toolDescGrep, required: []string{"pattern", "path"}, readOnly: true, destructive: false, idempotent: true, openWorld: false},
-		"bash":          {desc: toolDescBash, required: []string{"command", "cwd"}, readOnly: false, destructive: false, idempotent: false, openWorld: false},
+		"ls":            {desc: toolDescList, required: []string{}, readOnly: true, destructive: false, idempotent: true, openWorld: false},
+		"find":          {desc: toolDescFind, required: []string{"pattern"}, readOnly: true, destructive: false, idempotent: true, openWorld: false},
+		"grep":          {desc: toolDescGrep, required: []string{"pattern"}, readOnly: true, destructive: false, idempotent: true, openWorld: false},
+		"bash":          {desc: toolDescBash, required: []string{"command"}, readOnly: false, destructive: false, idempotent: false, openWorld: false},
 		"shell_wait":    {desc: toolDescShellWait, required: []string{}, readOnly: false, destructive: false, idempotent: false, openWorld: false},
 	}
 
@@ -193,6 +193,22 @@ func TestMCPInitializeAndToolsListRoutingContract(t *testing.T) {
 	// declare destructiveHint=false and openWorldHint=false so strict MCP hosts
 	// (such as Gemini Connected Apps) never fall back to open-world/destructive defaults.
 	for name, tool := range tools {
+		if name == "host_list" {
+			t.Fatalf("daemon tools/list must not expose host_list")
+		}
+		if rawSchema, err := json.Marshal(tool.InputSchema); err == nil {
+			var schemaObj map[string]any
+			if json.Unmarshal(rawSchema, &schemaObj) == nil {
+				if props, ok := schemaObj["properties"].(map[string]any); ok {
+					if _, has := props["host"]; has {
+						t.Fatalf("tool %q exposed host property in MCP schema: %s", name, string(rawSchema))
+					}
+					if _, has := props["host_id"]; has {
+						t.Fatalf("tool %q exposed host_id property in MCP schema: %s", name, string(rawSchema))
+					}
+				}
+			}
+		}
 		if tool.Annotations == nil {
 			t.Fatalf("tool %q missing annotations", name)
 		}

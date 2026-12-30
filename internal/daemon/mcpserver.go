@@ -108,6 +108,13 @@ Batch independent operations to reduce tunnel round trips.
 
 Tool routing:
 
+- Project workspace operations (preferred for registered projects):
+  Call project_list to discover registered projects and their project_id,
+  then pass project_id to file, shell, and session tools (batch_search,
+  quick_outline, read_batch, apply_edits, run_checks, read, write, edit,
+  ls, find, grep, bash, session_list, session_open). Paths may be
+  project-relative or absolute within the project.
+
 - Discovery and supported read-only Git:
   Prefer batch_search for repository discovery,
   multiple directory listings (type='ls'),

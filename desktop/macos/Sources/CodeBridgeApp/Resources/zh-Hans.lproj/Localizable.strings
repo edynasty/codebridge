@@ -1022,7 +1022,7 @@
 "desktop.export.field.plugin_name" = "插件标识名称（可选）";
 "desktop.export.field.plugin_name_placeholder" = "默认：codebridge-unified";
 "desktop.export.field.version" = "版本号（可选）";
-"desktop.export.field.version_placeholder" = "默认：1.0.23";
+"desktop.export.field.version_placeholder" = "默认：1.0.24";
 "desktop.export.field.unified_format" = "Unified 打包格式";
 "desktop.export.detected_endpoint" = "当前公网 HTTPS 端点";
 "desktop.export.gemini.title" = "导出 Gemini / Muse Skill 技能包";

@@ -24,7 +24,7 @@ import (
 type batchSearchQuery struct {
 	Type          string `json:"type" jsonschema:"Query type: 'text', 'regex', 'glob', 'fuzzy', 'ls', or 'git' (also accepts aliases like 'grep', 'literal', 'find', 'list', 'dir', and read-only git shorthands like 'git_status', 'git_log', 'git_diff', 'git_branch', 'git_worktree')."`
 	Pattern       string `json:"pattern,omitempty" jsonschema:"Search text/regex, glob pattern, fuzzy path term, read-only git subcommand + args (e.g. 'status', 'log -n 20 --oneline', 'diff --stat', 'branch -a', 'worktree list'), or optional filter/dir for 'ls'. Optional for 'ls' and git_* shorthands."`
-	Path          string `json:"path,omitempty" jsonschema:"Target file or directory path, absolute or relative to cwd."`
+	Path          string `json:"path,omitempty" jsonschema:"Target file or directory path (relative to project_id/cwd or absolute; defaults to project root / cwd)."`
 	Glob          string `json:"glob,omitempty" jsonschema:"Optional file glob filter for text/regex (e.g. '*.go') or entry glob filter for ls."`
 	CaseSensitive *bool  `json:"case_sensitive,omitempty" jsonschema:"Case-sensitive matching for text/regex (default false)."`
 	ContextLines  int    `json:"context_lines,omitempty" jsonschema:"Context lines around text/regex matches (0..5)."`
@@ -33,9 +33,10 @@ type batchSearchQuery struct {
 }
 
 type batchSearchInput struct {
-	Cwd      string             `json:"cwd,omitempty" jsonschema:"Base directory for relative query paths (defaults to each query's absolute path)."`
-	Queries  []batchSearchQuery `json:"queries" jsonschema:"1..20 independent queries to execute concurrently."`
-	MaxBytes int                `json:"max_bytes,omitempty" jsonschema:"Shared output byte budget across all queries (default 32768, max 65536)."`
+	ProjectID string             `json:"project_id,omitempty" jsonschema:"Active Project ID from project_list. Identifies the target project workspace and resolves relative query paths against the project root."`
+	Cwd       string             `json:"cwd,omitempty" jsonschema:"Optional base directory (relative subdirectory inside project_id, or absolute directory path)."`
+	Queries   []batchSearchQuery `json:"queries" jsonschema:"1..20 independent queries to execute concurrently."`
+	MaxBytes  int                `json:"max_bytes,omitempty" jsonschema:"Shared output byte budget across all queries (default 32768, max 65536)."`
 }
 
 type batchSearchSection struct {
@@ -59,12 +60,14 @@ func (d *Daemon) callBatchSearch(ctx context.Context, class CallerClass, in batc
 		return fastErrorResult("invalid_input", fmt.Sprintf("queries must contain 1..%d entries", fastMaxSearchQueries))
 	}
 	budget := clampFastBudget(in.MaxBytes, fastDefaultSearchMaxBytes)
-	targetLabel := fmt.Sprintf("batch_search(%d queries)", len(in.Queries))
-	if in.Cwd != "" {
-		targetLabel = in.Cwd
-	}
+	targetLabel := fastBatchTargetLabel("batch_search", fmt.Sprintf("%d queries", len(in.Queries)), in.ProjectID, in.Cwd)
 
 	return d.withNativeFileBatchGate(ctx, class, "batch_search", targetLabel, func(grant *NativeFileGrant) (*mcp.CallToolResult, string, bool, bool) {
+		base, baseErr := d.resolveFastProjectBase(grant, in.ProjectID, in.Cwd, []string{"read", "list"})
+		if baseErr != nil {
+			return fastErrorResult(baseErr.category, baseErr.reason), "", false, true
+		}
+
 		searchCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
 
@@ -95,7 +98,7 @@ func (d *Daemon) callBatchSearch(ctx context.Context, class CallerClass, in batc
 				defer func() { <-sem }()
 				qCtx, qCancel := context.WithTimeout(searchCtx, perQueryTimeout)
 				defer qCancel()
-				sections[idx] = d.executeSingleSearchQuery(qCtx, grant, in.Cwd, idx, query, perQueryBudget)
+				sections[idx] = d.executeSingleSearchQuery(qCtx, grant, base, idx, query, perQueryBudget)
 			}(i, q)
 		}
 		wg.Wait()
@@ -110,7 +113,7 @@ func (d *Daemon) callBatchSearch(ctx context.Context, class CallerClass, in batc
 			sec.Pattern = d.redactFast(sec.Pattern)
 			sec.Path = d.redactFast(sec.Path)
 			sec.Output = d.redactFast(sec.Output)
-			sec.Error = d.redactFast(sec.Error)
+			sec.Error = d.redactFast(base.sanitizeText(sec.Error))
 			if sec.Error == "" {
 				okCount++
 			}
@@ -343,7 +346,7 @@ func normalizeBatchSearchQuery(q batchSearchQuery) (string, string) {
 	return qType, pattern
 }
 
-func (d *Daemon) executeSingleSearchQuery(ctx context.Context, grant *NativeFileGrant, cwd string, idx int, q batchSearchQuery, maxBytes int) batchSearchSection {
+func (d *Daemon) executeSingleSearchQuery(ctx context.Context, grant *NativeFileGrant, base fastProjectBase, idx int, q batchSearchQuery, maxBytes int) batchSearchSection {
 	qType, qPattern := normalizeBatchSearchQuery(q)
 	sec := batchSearchSection{Index: idx + 1, Type: qType, Pattern: qPattern}
 	if qType != "ls" && strings.TrimSpace(qPattern) == "" {
@@ -353,13 +356,18 @@ func (d *Daemon) executeSingleSearchQuery(ctx context.Context, grant *NativeFile
 
 	targetRaw := strings.TrimSpace(q.Path)
 	lsFilter := strings.TrimSpace(q.Glob)
+	lsDefaultPattern := false
 	if qType == "ls" {
 		patTrim := strings.TrimSpace(qPattern)
 		if targetRaw == "" {
 			if patTrim != "" && !hasFastGlobMeta(patTrim) {
 				targetRaw = patTrim
 			} else {
-				targetRaw = strings.TrimSpace(cwd)
+				if base.projectScoped {
+					targetRaw = "."
+				} else {
+					targetRaw = strings.TrimSpace(base.cwd)
+				}
 				if lsFilter == "" && patTrim != "" {
 					lsFilter = patTrim
 				}
@@ -369,13 +377,22 @@ func (d *Daemon) executeSingleSearchQuery(ctx context.Context, grant *NativeFile
 		}
 		if sec.Pattern == "" {
 			sec.Pattern = targetRaw
+			lsDefaultPattern = true
 		}
 	} else if targetRaw == "" {
-		targetRaw = strings.TrimSpace(cwd)
+		if base.projectScoped {
+			targetRaw = "."
+		} else {
+			targetRaw = strings.TrimSpace(base.cwd)
+		}
 	}
-	resolved, err := resolveFastPath(cwd, targetRaw)
+	resolved, err := base.resolvePath(targetRaw)
 	if err != nil {
-		sec.Error = "invalid_input: " + err.Error()
+		if errors.Is(err, errFastPathOutsideProject) {
+			sec.Error = err.Error()
+		} else {
+			sec.Error = "invalid_input: " + err.Error()
+		}
 		return sec
 	}
 	canonical, err := filepath.EvalSymlinks(resolved)
@@ -383,7 +400,14 @@ func (d *Daemon) executeSingleSearchQuery(ctx context.Context, grant *NativeFile
 		sec.Error = "not_found: target path does not exist"
 		return sec
 	}
-	sec.Path = canonical
+	if !base.containsCanonical(canonical) {
+		sec.Error = errFastPathOutsideProject.Error()
+		return sec
+	}
+	sec.Path = base.displayPath(canonical)
+	if lsDefaultPattern && base.projectScoped {
+		sec.Pattern = sec.Path
+	}
 
 	neededAction := "read"
 	if qType == "glob" || qType == "fuzzy" || qType == "ls" {
@@ -432,7 +456,7 @@ func (d *Daemon) executeSingleSearchQuery(ctx context.Context, grant *NativeFile
 
 	switch qType {
 	case "text", "regex":
-		text, count, trunc, err := runFastTextOrRegexSearch(ctx, grant, canonical, qType == "text", qPattern, q.Glob, caseSensitive, ctxLines, outMode, maxResults, maxBytes)
+		text, count, trunc, err := runFastTextOrRegexSearch(ctx, grant, base, canonical, qType == "text", qPattern, q.Glob, caseSensitive, ctxLines, outMode, maxResults, maxBytes)
 		if err != nil {
 			sec.Error = err.Error()
 			return sec
@@ -473,7 +497,7 @@ func (d *Daemon) executeSingleSearchQuery(ctx context.Context, grant *NativeFile
 			sec.Error = err.Error()
 			return sec
 		}
-		sec.Output = text
+		sec.Output = base.sanitizeText(text)
 		sec.Truncated = trunc
 	default:
 		sec.Error = "invalid_input: type must be text, regex, glob, fuzzy, ls, or git"
@@ -496,6 +520,7 @@ func findRipgrepBinary() string {
 func runFastTextOrRegexSearch(
 	ctx context.Context,
 	grant *NativeFileGrant,
+	base fastProjectBase,
 	root string,
 	literal bool,
 	pattern string,
@@ -511,7 +536,7 @@ func runFastTextOrRegexSearch(
 	}
 	// Pure-Go fallback via CodeBridge's scoped NativeFiles.
 	files := projectops.NewScopedNativeFiles(func(canonicalPath string) bool {
-		return nativeFileGrantPermits(grant, "read", canonicalPath)
+		return nativeFileGrantPermits(grant, "read", canonicalPath) && base.containsCanonical(canonicalPath)
 	})
 	if info, statErr := os.Stat(root); statErr == nil && !info.IsDir() {
 		return runPureGoSingleFileSearch(ctx, files, root, literal, pattern, caseSensitive, contextLines, outputMode, maxResults, maxBytes)

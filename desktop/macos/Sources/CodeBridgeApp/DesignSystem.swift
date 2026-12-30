@@ -149,6 +149,15 @@ enum CBColor {
         reduceTransparency ? canvas : underlay
     }
 
+    static func cardSurface(colorScheme: ColorScheme, reduceTransparency: Bool) -> Color {
+        if reduceTransparency {
+            return canvas
+        }
+        return colorScheme == .dark
+            ? Color(red: 0.145, green: 0.155, blue: 0.185).opacity(0.76)
+            : Color(nsColor: .controlBackgroundColor).opacity(0.84)
+    }
+
     static func headerBarFill(reduceTransparency: Bool) -> Color {
         reduceTransparency ? canvas : surface.opacity(0.6)
     }
@@ -362,11 +371,9 @@ private struct CBGlassEffectIDModifier<ID: Hashable & Sendable>: ViewModifier {
 extension View {
     @ViewBuilder
     func cbScrollEdgeSoft() -> some View {
-        if #available(macOS 26.0, *) {
-            self.scrollEdgeEffectStyle(.soft, for: .all)
-        } else {
-            self
-        }
+        // Native dividers and clean headers frame scrolling content without
+        // allocating per-ScrollView macOS 26+ soft-edge blur backing stores.
+        self
     }
 
     func cbGlassSurface<S: InsettableShape>(
@@ -428,6 +435,7 @@ private struct CBGlassPrimaryButtonBody<Label: View>: View {
     var body: some View {
         let accent = tint ?? CBColor.info
         let m = metrics
+        let fillAlpha: CGFloat = isEnabled ? (isPressed ? 0.96 : (isHovered ? 0.92 : 0.85)) : 0.28
         label
             .font(.system(size: m.fontSize, weight: .semibold))
             .foregroundStyle(Color.white.opacity(isEnabled ? 0.98 : 0.45))
@@ -435,11 +443,15 @@ private struct CBGlassPrimaryButtonBody<Label: View>: View {
             .padding(.vertical, m.v)
             .frame(minHeight: m.minH)
             .contentShape(Capsule())
-            .background(Capsule().fill(accent.opacity(isEnabled ? (isPressed ? 0.36 : 0.24) : 0.08)))
-            .cbGlassSurface(
-                in: Capsule(),
-                tint: accent.opacity(isEnabled ? (isPressed ? 0.88 : (isHovered ? 0.82 : 0.72)) : 0.25),
-                interactive: isEnabled
+            .background(
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: [accent.opacity(min(1.0, fillAlpha + 0.08)), accent.opacity(fillAlpha)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
             )
             .overlay(
                 Capsule()
@@ -478,8 +490,15 @@ private struct CBGlassSecondaryButtonBody<Label: View>: View {
 
     var body: some View {
         let m = metrics
-        let glassTint: Color? = tint.map { $0.opacity(isHovered ? 0.30 : 0.20) }
-            ?? (isHovered ? Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06) : nil)
+        let baseFill: Color = {
+            if let tint {
+                return tint.opacity(isPressed ? 0.30 : (isHovered ? 0.24 : 0.16))
+            }
+            if colorScheme == .dark {
+                return Color.white.opacity(isPressed ? 0.16 : (isHovered ? 0.125 : 0.085))
+            }
+            return Color.primary.opacity(isPressed ? 0.11 : (isHovered ? 0.075 : 0.045))
+        }()
         label
             .font(.system(size: m.fontSize, weight: .medium))
             .foregroundStyle(Color.primary.opacity(isEnabled ? 0.92 : 0.38))
@@ -487,7 +506,7 @@ private struct CBGlassSecondaryButtonBody<Label: View>: View {
             .padding(.vertical, m.v)
             .frame(minHeight: m.minH)
             .contentShape(Capsule())
-            .cbGlassSurface(in: Capsule(), tint: glassTint, interactive: isEnabled)
+            .background(Capsule().fill(baseFill))
             .overlay(
                 Capsule()
                     .strokeBorder(
@@ -535,10 +554,9 @@ private struct CBGlassDestructiveButtonBody<Label: View>: View {
                 .padding(.vertical, m.v)
                 .frame(minHeight: m.minH)
                 .contentShape(Capsule())
-                .cbGlassSurface(
-                    in: Capsule(),
-                    tint: CBColor.danger.opacity(isEnabled ? (isPressed ? 0.88 : 0.76) : 0.25),
-                    interactive: isEnabled
+                .background(
+                    Capsule()
+                        .fill(CBColor.danger.opacity(isEnabled ? (isPressed ? 0.95 : (isHovered ? 0.88 : 0.80)) : 0.25))
                 )
                 .overlay(
                     Capsule()
@@ -551,8 +569,8 @@ private struct CBGlassDestructiveButtonBody<Label: View>: View {
                 ? Color(red: 1.0, green: 0.46, blue: 0.44)
                 : CBColor.danger
             let tintAlpha: CGFloat = colorScheme == .dark
-                ? (isHovered ? 0.34 : 0.24)
-                : (isHovered ? 0.22 : 0.14)
+                ? (isHovered ? 0.26 : 0.18)
+                : (isHovered ? 0.18 : 0.11)
             label
                 .font(.system(size: m.fontSize, weight: .medium))
                 .foregroundStyle(fgColor.opacity(isEnabled ? 0.98 : 0.42))
@@ -560,11 +578,7 @@ private struct CBGlassDestructiveButtonBody<Label: View>: View {
                 .padding(.vertical, m.v)
                 .frame(minHeight: m.minH)
                 .contentShape(Capsule())
-                .cbGlassSurface(
-                    in: Capsule(),
-                    tint: CBColor.danger.opacity(tintAlpha),
-                    interactive: isEnabled
-                )
+                .background(Capsule().fill(CBColor.danger.opacity(tintAlpha)))
                 .overlay(
                     Capsule()
                         .strokeBorder(CBColor.danger.opacity(isEnabled ? 0.46 : 0.18), lineWidth: 0.85)
@@ -603,13 +617,15 @@ private struct CBGlassIconButtonBody<Label: View>: View {
 
     var body: some View {
         let dim = dimension
-        let glassTint: Color? = tint?.opacity(0.22)
-            ?? (isHovered ? Color.primary.opacity(0.08) : nil)
+        let fill: Color = tint?.opacity(isHovered ? 0.26 : 0.18)
+            ?? (colorScheme == .dark
+                ? Color.white.opacity(isPressed ? 0.16 : (isHovered ? 0.12 : 0.08))
+                : Color.primary.opacity(isPressed ? 0.11 : (isHovered ? 0.075 : 0.045)))
         label
             .foregroundStyle(Color.primary.opacity(isEnabled ? 0.88 : 0.36))
             .frame(width: dim, height: dim)
             .contentShape(Circle())
-            .cbGlassSurface(in: Circle(), tint: glassTint, interactive: isEnabled)
+            .background(Circle().fill(fill))
             .overlay(
                 Circle()
                     .strokeBorder(
@@ -651,7 +667,13 @@ struct CBGlassMenu<Label: View, Content: View>: View {
         self.label = label()
     }
 
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
     var body: some View {
+        let fill = active
+            ? tint.opacity(colorScheme == .dark ? 0.22 : 0.14)
+            : (colorScheme == .dark ? Color.white.opacity(0.08) : Color.primary.opacity(0.045))
         Menu {
             content
         } label: {
@@ -659,7 +681,13 @@ struct CBGlassMenu<Label: View, Content: View>: View {
                 label
                     .frame(width: compact ? 26 : 30, height: compact ? 26 : 30)
                     .contentShape(Circle())
-                    .cbGlassSurface(in: Circle(), tint: active ? tint.opacity(0.22) : nil, interactive: true)
+                    .background(Circle().fill(fill))
+                    .overlay(
+                        Circle().strokeBorder(
+                            active ? tint.opacity(0.40) : CBColor.hairline(contrast: contrast),
+                            lineWidth: 0.75
+                        )
+                    )
             } else {
                 HStack(spacing: 5) {
                     label
@@ -673,7 +701,13 @@ struct CBGlassMenu<Label: View, Content: View>: View {
                 .padding(.vertical, compact ? 4.5 : 6)
                 .frame(minHeight: compact ? 26 : 30)
                 .contentShape(Capsule())
-                .cbGlassSurface(in: Capsule(), tint: active ? tint.opacity(0.22) : nil, interactive: true)
+                .background(Capsule().fill(fill))
+                .overlay(
+                    Capsule().strokeBorder(
+                        active ? tint.opacity(0.40) : CBColor.hairline(contrast: contrast),
+                        lineWidth: 0.75
+                    )
+                )
             }
         }
         .menuStyle(.button)
@@ -688,6 +722,8 @@ struct CBGlassPickerOption<ID: Hashable>: Identifiable {
 }
 
 struct CBGlassPicker<SelectionValue: Hashable>: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
     @Binding var selection: SelectionValue
     let options: [CBGlassPickerOption<SelectionValue>]
     var icon: String? = nil
@@ -728,7 +764,14 @@ struct CBGlassPicker<SelectionValue: Hashable>: View {
             .padding(.vertical, 5)
             .frame(maxWidth: fillWidth ? .infinity : nil, minHeight: 30, alignment: .leading)
             .contentShape(Capsule())
-            .cbGlassSurface(in: Capsule(), interactive: true)
+            .background(
+                Capsule()
+                    .fill(colorScheme == .dark ? Color.white.opacity(0.08) : Color.primary.opacity(0.045))
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(CBColor.hairline(contrast: contrast), lineWidth: 0.75)
+            )
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
@@ -1164,12 +1207,7 @@ struct CBCard<HeaderTrailing: View, Content: View>: View {
         .frame(maxWidth: .infinity, maxHeight: fillHeight ? .infinity : nil, alignment: .topLeading)
         .background {
             ZStack {
-                if reduceTransparency {
-                    shape.fill(CBColor.canvas)
-                } else {
-                    shape.fill(.regularMaterial)
-                    shape.fill(colorScheme == .dark ? Color.white.opacity(0.035) : Color.white.opacity(0.45))
-                }
+                shape.fill(CBColor.cardSurface(colorScheme: colorScheme, reduceTransparency: reduceTransparency))
                 if let glow = accentGlow {
                     shape.fill(
                         LinearGradient(
@@ -1191,7 +1229,6 @@ struct CBCard<HeaderTrailing: View, Content: View>: View {
                 lineWidth: contrast == .increased ? 1.25 : 1.0
             )
         )
-        .shadow(color: CBColor.cardShadow(contrast: contrast, colorScheme: colorScheme), radius: 14, x: 0, y: 4)
     }
 
     @ViewBuilder
@@ -1268,15 +1305,22 @@ struct CBInteractiveTile<Content: View>: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-        let glassTint: Color? = isActive
-            ? accentTint.opacity(colorScheme == .dark ? 0.14 : 0.09)
-            : (isHovered ? accentTint.opacity(0.07) : nil)
+        let baseFill = CBColor.cardSurface(colorScheme: colorScheme, reduceTransparency: false)
+        let tintOverlay: Color = isActive
+            ? accentTint.opacity(colorScheme == .dark ? 0.12 : 0.07)
+            : (isHovered ? accentTint.opacity(0.06) : Color.clear)
         Button(action: action) {
             content
                 .padding(CBSpacing.lg + 2)
                 .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .contentShape(shape)
-                .cbGlassSurface(in: shape, tint: glassTint, interactive: true)
+                .background {
+                    ZStack {
+                        shape.fill(baseFill)
+                        shape.fill(tintOverlay)
+                    }
+                    .clipShape(shape)
+                }
                 .overlay(
                     shape.strokeBorder(
                         isActive || isHovered
@@ -1517,14 +1561,7 @@ struct CBSegmentedTabBar<ID: Hashable>: View {
     @Binding var selection: ID
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            tabStrip(fillWidth: true)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                tabStrip(fillWidth: false)
-            }
-            .clipShape(Capsule())
-        }
+        tabStrip(fillWidth: true)
     }
 
     private func tabStrip(fillWidth: Bool) -> some View {
@@ -1547,8 +1584,7 @@ struct CBSegmentedTabBar<ID: Hashable>: View {
         .padding(4)
         .background {
             Capsule()
-                .fill(.ultraThinMaterial)
-                .overlay(Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.05 : 0.03)))
+                .fill(CBColor.cardSurface(colorScheme: colorScheme, reduceTransparency: false))
         }
         .overlay(
             Capsule()
@@ -1678,9 +1714,7 @@ struct CBBanner: View {
         .padding(.vertical, 9)
         .background {
             ZStack {
-                if !reduceTransparency {
-                    shape.fill(.thinMaterial)
-                }
+                shape.fill(CBColor.cardSurface(colorScheme: colorScheme, reduceTransparency: reduceTransparency))
                 shape.fill(tint.opacity(contrast == .increased ? 0.16 : 0.10))
             }
             .clipShape(shape)

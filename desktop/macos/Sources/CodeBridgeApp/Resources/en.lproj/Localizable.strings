@@ -1022,7 +1022,7 @@
 "desktop.export.field.plugin_name" = "Plugin Name (Optional)";
 "desktop.export.field.plugin_name_placeholder" = "Default: codebridge-unified";
 "desktop.export.field.version" = "Version (Optional)";
-"desktop.export.field.version_placeholder" = "Default: 1.0.23";
+"desktop.export.field.version_placeholder" = "Default: 1.0.24";
 "desktop.export.field.unified_format" = "Unified Archive Format";
 "desktop.export.detected_endpoint" = "Active HTTPS Endpoint";
 "desktop.export.gemini.title" = "Gemini / Muse Skill Package";

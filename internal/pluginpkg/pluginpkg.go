@@ -33,7 +33,7 @@ const (
 	DefaultV2PackageDir     = "deploy/agent-plugin-v2"
 	DefaultUnifiedName      = "codebridge-unified"
 	DefaultUnifiedAppID     = "asdk_app_6aebba6fa8c88191bcaec58a39ff7bcf"
-	DefaultUnifiedVersion   = "1.0.23"
+	DefaultUnifiedVersion   = "1.0.24"
 	DefaultChromeExtVersion = "0.1.3"
 	DefaultDeveloperName    = "tang xingpeng"
 	DefaultDeveloperEmail   = "54txp1997@gmail.com"
@@ -595,7 +595,8 @@ Read the matching reference file under ` + "`references/`" + ` for full workflow
 
 1. **Verify before claiming**: Start connectivity checks with ` + "`health`" + ` and ` + "`project_list`" + `. Never claim success from tool discovery alone.
 2. **Permission denials**: Files, Shell, Browser, and Desktop grants are independent. If a tool returns ` + "`native_files_grant_required`" + ` or ` + "`native_shell_grant_required`" + `, guide the user to **CodeBridge.app → Permissions & Security (权限与安全)** and click **Authorize All Remote Endpoints (` + "`remote:all`" + `)** (or grant the specific Embedded HTTP MCP principal). Never bypass denials or expose secrets.
-3. **Prefer native batched tools over shell**:
+3. **Use ` + "`project_id`" + ` and prefer native batched tools over shell**:
+   - Call ` + "`project_list`" + ` to discover projects and obtain ` + "`project_id`" + `, then pass ` + "`project_id`" + ` to file, shell, and session tools (` + "`batch_search`" + `, ` + "`quick_outline`" + `, ` + "`read_batch`" + `, ` + "`apply_edits`" + `, ` + "`run_checks`" + `, ` + "`read`" + `, ` + "`write`" + `, ` + "`edit`" + `, ` + "`ls`" + `, ` + "`find`" + `, ` + "`grep`" + `, ` + "`bash`" + `, ` + "`session_list`" + `, ` + "`session_open`" + `). Paths may be project-relative or absolute within the project. On multi-machine hubs, ` + "`project_id`" + ` (and returned ` + "`session_id`" + ` / ` + "`job_id`" + `) routes automatically to the right machine with no ` + "`host`" + ` parameter.
    - Multi-query search, read-only Git, or 2+ directory listings → ` + "`batch_search`" + `
    - Large file structure → ` + "`quick_outline`" + `, then targeted ` + "`read_batch`" + `
    - Multi-file or multi-hunk edits → ` + "`apply_edits`" + `

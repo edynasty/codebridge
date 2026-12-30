@@ -9,7 +9,7 @@ CodeBridge supports both the OpenAI Secure MCP Tunnel (ChatGPT App binding) and 
 
 1. Call `health`; report daemon status, version, caller class, store, tunnel state, and socket transport. A running tunnel or HTTP server does not prove desktop availability or authorize file/shell operations.
 2. If needed, call `ping` to demonstrate daemon reachability through the current authenticated ingress. `ping` does not prove other tools have permission.
-3. Call `project_list` to show projects visible to this caller. Use `computer_displays` only for a passive display-readiness check; listing displays must not capture pixels.
+3. Call `project_list` to show projects visible to this caller (across all online machines on a multi-machine hub; pass the exact returned `project_id` on subsequent calls for automatic routing without any `host` argument). Use `computer_displays` only for a passive display-readiness check; listing displays must not capture pixels.
 4. If `project_list` or file/shell tools return `permission_denied: native_files_grant_required` or `native_shell_grant_required`:
    - Grants in CodeBridge are bound per authenticated remote principal (OpenAI Tunnel, Embedded HTTP MCP Hub, or Split Hub) OR via the owner-approved shared wildcard principal **`All Remote AI Endpoints (remote:all)`**.
    - Guide the user to open **CodeBridge.app → Permissions & Security (权限与安全)** and click **"Authorize All Remote Endpoints (一键授权全部远程端点)"** (or grant the specific Embedded HTTP MCP / Tunnel endpoint directly).

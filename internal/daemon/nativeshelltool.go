@@ -37,8 +37,9 @@ var remoteShellMaxWallClock = 105 * time.Second
 var remoteShellDefaultOutputBytes = 32 * 1024
 
 type nativeBashInput struct {
+	ProjectID      string  `json:"project_id,omitempty" jsonschema:"Active Project ID from project_list. Identifies the target project workspace and defaults working directory to the project root."`
 	Command        string  `json:"command"`
-	Cwd            string  `json:"cwd"`
+	Cwd            string  `json:"cwd,omitempty" jsonschema:"Working directory: optional relative subdirectory or absolute path inside project_id (defaults to project root), or an absolute existing directory when project_id is omitted."`
 	Timeout        float64 `json:"timeout,omitempty"`
 	MaxOutputBytes int     `json:"max_output_bytes,omitempty"`
 	Async          bool    `json:"async,omitempty"`
@@ -273,8 +274,9 @@ func (d *Daemon) executeNativeBash(ctx context.Context, class CallerClass, in na
 	if len(in.Command) == 0 || len(in.Command) > nativeShellMaxCommand || strings.ContainsRune(in.Command, 0) {
 		return failure("invalid_command")
 	}
-	if !filepath.IsAbs(in.Cwd) || len(in.Cwd) > 4096 || strings.ContainsRune(in.Cwd, 0) {
-		return failure("absolute_cwd_required")
+	auditCwd, argErr := validateShellProjectArgs(in.ProjectID, in.Cwd)
+	if argErr != "" {
+		return failure(argErr)
 	}
 	timeout, err := nativeShellTimeout(in.Timeout)
 	if err != nil {
@@ -286,20 +288,21 @@ func (d *Daemon) executeNativeBash(ctx context.Context, class CallerClass, in na
 		timeout = remoteCap
 		remoteCapApplied = true
 	}
-	id, runCtx, grant, reason := d.beginNativeShellCall(ctx, class, in.Cwd, in.Command)
+	id, runCtx, grant, reason := d.beginNativeShellCall(ctx, class, auditCwd, in.Command)
 	if reason != "" {
 		return failure(reason)
 	}
 	defer d.nativeShell.finish(id)
-	cwd, err := canonicalShellCwd(in.Cwd)
-	if err != nil {
+	base, resolveErr := d.resolveShellProjectBase(grant, in.ProjectID, in.Cwd)
+	if resolveErr != "" {
 		ev := NativeShellAudit{Operation: "bash", Phase: "failed", CallerClass: class, PrincipalID: grant.PrincipalID, GrantID: grant.ID,
-			Generation: d.nativeShell.generationValue(), Cwd: in.Cwd, CommandSHA256: nativeShellCommandDigest(in.Command), ExitCode: -1}
+			Generation: d.nativeShell.generationValue(), Cwd: auditCwd, CommandSHA256: nativeShellCommandDigest(in.Command), ExitCode: -1}
 		if auditErr := d.nativeShell.record(context.WithoutCancel(ctx), ev); auditErr != nil {
 			return failure("audit_unavailable")
 		}
-		return failure(err.Error())
+		return failure(resolveErr)
 	}
+	cwd := base.cwd
 	out := runNativeBash(runCtx, in.Command, cwd, timeout, grant)
 	if remoteCapApplied && out.TimedOut {
 		note := fmt.Sprintf("[codebridge: terminated at remote wall-clock limit (%s) to stay within tunnel deadline; split long commands into narrower steps]", remoteCap.Round(time.Millisecond))
@@ -309,8 +312,15 @@ func (d *Daemon) executeNativeBash(ctx context.Context, class CallerClass, in na
 			out.Output = note
 		}
 	}
+	if base.projectScoped {
+		if out.Cwd != "" {
+			out.Cwd = base.displayPath(out.Cwd)
+		}
+		out.Output = base.sanitizeText(out.Output)
+	}
 	if d.redactor != nil {
 		out.Output = d.redactor.redact(out.Output)
+		out.Cwd = d.redactor.redact(out.Cwd)
 	}
 	phase := "completed"
 	if out.Error != "" {
@@ -363,7 +373,7 @@ Do not use for supported file inspection, search, read-only Git, or edits. Prefe
 
 On remote MCP calls, commands that run past 30s automatically promote to a managed background job (bg_N) before the ~60s tunnel deadline so long builds or tests can finish safely; pass async=true to start in the background immediately. Use shell_wait to await completion, inspect live output, or cancel background jobs.
 
-Requires live Shell Access and an absolute existing cwd. Legacy full-user grants retain their explicit broad scope; trusted unattended grants run under a macOS sandbox limited to configured Project roots, isolated HOME/TMP, and an explicit network bit. Cancellation, timeout, disconnect (before backgrounding), shutdown, and revocation terminate the process group; macOS TCC is never bypassed and output is secret-redacted.`
+Requires live Shell Access. Pass project_id (from project_list) to target a registered project workspace (with optional relative or absolute cwd inside the project); also supports an absolute existing cwd. Legacy full-user grants retain their explicit broad scope; trusted unattended grants run under a macOS sandbox limited to configured Project roots, isolated HOME/TMP, and an explicit network bit. Cancellation, timeout, disconnect (before backgrounding), shutdown, and revocation terminate the process group; macOS TCC is never bypassed and output is secret-redacted.`
 
 func (d *Daemon) registerNativeShellTool(s *mcp.Server, class CallerClass) {
 	if d.nativeShell == nil || d.nativeShell.audit == nil || d.nativeShell.trust == nil {

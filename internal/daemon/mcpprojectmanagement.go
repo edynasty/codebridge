@@ -15,9 +15,17 @@ import (
 type projectListInput struct {
 	HostID          string `json:"host_id,omitempty"`
 	IncludeArchived bool   `json:"include_archived,omitempty"`
+	IncludePaths    *bool  `json:"include_paths,omitempty"`
+}
+type mcpProjectListInput struct {
+	IncludeArchived bool  `json:"include_archived,omitempty"`
+	IncludePaths    *bool `json:"include_paths,omitempty" jsonschema:"Include absolute filesystem root paths (default true). Pass false to omit root paths."`
 }
 type projectGetInput struct {
 	HostID    string `json:"host_id,omitempty"`
+	ProjectID string `json:"project_id"`
+}
+type mcpProjectGetInput struct {
 	ProjectID string `json:"project_id"`
 }
 type projectAddInput struct {
@@ -30,6 +38,10 @@ type sessionListInput struct {
 	ProjectID       string `json:"project_id,omitempty"`
 	IncludeArchived bool   `json:"include_archived,omitempty"`
 }
+type mcpSessionListInput struct {
+	ProjectID       string `json:"project_id,omitempty"`
+	IncludeArchived bool   `json:"include_archived,omitempty"`
+}
 type sessionOpenManagementInput struct {
 	ProjectID string `json:"project_id,omitempty" jsonschema:"Optional active Project ID from project_list. Omit to open a standalone session (usable with computer_start) when Desktop Access or Native Files is granted."`
 	Title     string `json:"title,omitempty" jsonschema:"Optional title for the session."`
@@ -39,9 +51,20 @@ type projectManageInput struct {
 	ProjectID string `json:"project_id"`
 	Name      string `json:"name,omitempty"`
 }
+type mcpProjectManageInput struct {
+	ProjectID string `json:"project_id"`
+	Name      string `json:"name,omitempty"`
+}
 type sessionManageInput struct {
 	HostID    string `json:"host_id,omitempty"`
 	SessionID string `json:"session_id"`
+}
+type mcpSessionManageInput struct {
+	SessionID string `json:"session_id"`
+}
+type mcpFSBrowseInput struct {
+	Path       string `json:"path,omitempty"`
+	ShowHidden bool   `json:"show_hidden,omitempty"`
 }
 type projectRootOutput struct {
 	Path      string `json:"path"`
@@ -53,7 +76,7 @@ type projectOutput struct {
 	ProjectID string              `json:"project_id"`
 	Name      string              `json:"name"`
 	Status    string              `json:"status"`
-	Roots     []projectRootOutput `json:"roots"`
+	Roots     []projectRootOutput `json:"roots,omitempty"`
 	UpdatedAt time.Time           `json:"updated_at"`
 }
 type projectSessionOutput struct {
@@ -393,15 +416,20 @@ func (d *Daemon) registerProjectManagementTools(server *mcp.Server, class Caller
 	if _, err := d.projectRegistry(); err != nil {
 		return
 	}
-	mcp.AddTool(server, &mcp.Tool{Name: "project_list", Description: "List registered Projects visible within this authenticated principal's Native Files scope.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in projectListInput) (*mcp.CallToolResult, projectManagementOutput, error) {
+	mcp.AddTool(server, &mcp.Tool{Name: "project_list", Description: "List registered Projects visible within this authenticated principal's Native Files scope. Pass the returned project_id to file, shell, and session tools (batch_search, quick_outline, read_batch, apply_edits, run_checks, read, write, edit, ls, find, grep, bash, session_list, session_open).", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpProjectListInput) (*mcp.CallToolResult, projectManagementOutput, error) {
 		projects, err := d.listManagedProjectsCtx(ctx, class, in.IncludeArchived)
 		if err != nil {
 			category, reason := managementReason(err)
 			return projectManagementFailure(category, reason)
 		}
+		if in.IncludePaths != nil && !*in.IncludePaths {
+			for i := range projects {
+				projects[i].Roots = nil
+			}
+		}
 		return nil, projectManagementOutput{Projects: projects}, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "project_get", Description: "Read one registered Project root and availability state. Internal IDs are for tool correlation, not user display.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in projectGetInput) (*mcp.CallToolResult, projectManagementOutput, error) {
+	mcp.AddTool(server, &mcp.Tool{Name: "project_get", Description: "Read one registered Project root and availability state. Internal IDs are for tool correlation, not user display.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpProjectGetInput) (*mcp.CallToolResult, projectManagementOutput, error) {
 		project, err := d.getManagedProjectCtx(ctx, class, in.ProjectID)
 		if err != nil {
 			category, reason := managementReason(err)
@@ -417,24 +445,24 @@ func (d *Daemon) registerProjectManagementTools(server *mcp.Server, class Caller
 		}
 		return nil, projectManagementOutput{Project: &project}, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "project_rename", Description: "Rename a registered Project without changing its roots or authority.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(false)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in projectManageInput) (*mcp.CallToolResult, projectManagementOutput, error) {
-		project, err := d.renameManagedProject(ctx, class, in)
+	mcp.AddTool(server, &mcp.Tool{Name: "project_rename", Description: "Rename a registered Project without changing its roots or authority.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(false)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpProjectManageInput) (*mcp.CallToolResult, projectManagementOutput, error) {
+		project, err := d.renameManagedProject(ctx, class, projectManageInput{ProjectID: in.ProjectID, Name: in.Name})
 		if err != nil {
 			category, reason := managementReason(err)
 			return projectManagementFailure(category, reason)
 		}
 		return nil, projectManagementOutput{Project: &project}, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "project_remove", Description: "Remove an idle Project registration without deleting files. Child Sessions are archived; active work is refused.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(false)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in projectManageInput) (*mcp.CallToolResult, projectManagementOutput, error) {
-		project, err := d.removeManagedProject(ctx, class, in)
+	mcp.AddTool(server, &mcp.Tool{Name: "project_remove", Description: "Remove an idle Project registration without deleting files. Child Sessions are archived; active work is refused.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(false)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpProjectManageInput) (*mcp.CallToolResult, projectManagementOutput, error) {
+		project, err := d.removeManagedProject(ctx, class, projectManageInput{ProjectID: in.ProjectID, Name: in.Name})
 		if err != nil {
 			category, reason := managementReason(err)
 			return projectManagementFailure(category, reason)
 		}
 		return nil, projectManagementOutput{Project: &project}, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "session_list", Description: "List this caller's Sessions, optionally within one Project. Select an open session_id for computer_start, browser_start, or agent_start; if none exist, call session_open (or omit session_id on computer_start). Other caller classes and principals are never returned.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in sessionListInput) (*mcp.CallToolResult, projectManagementOutput, error) {
-		sessions, err := d.listManagedSessionsCtx(ctx, class, in)
+	mcp.AddTool(server, &mcp.Tool{Name: "session_list", Description: "List this caller's Sessions, optionally within one Project. Select an open session_id for computer_start, browser_start, or agent_start; if none exist, call session_open (or omit session_id on computer_start). Other caller classes and principals are never returned.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpSessionListInput) (*mcp.CallToolResult, projectManagementOutput, error) {
+		sessions, err := d.listManagedSessionsCtx(ctx, class, sessionListInput{ProjectID: in.ProjectID, IncludeArchived: in.IncludeArchived})
 		if err != nil {
 			category, reason := managementReason(err)
 			return projectManagementFailure(category, reason)
@@ -449,16 +477,16 @@ func (d *Daemon) registerProjectManagementTools(server *mcp.Server, class Caller
 		}
 		return nil, projectManagementOutput{Session: &session}, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "session_archive", Description: "Archive an idle owned Session without deleting its history. Active work and foreign ownership are refused.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(false)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in sessionManageInput) (*mcp.CallToolResult, projectManagementOutput, error) {
-		session, err := d.archiveManagedSession(ctx, class, in)
+	mcp.AddTool(server, &mcp.Tool{Name: "session_archive", Description: "Archive an idle owned Session without deleting its history. Active work and foreign ownership are refused.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(false)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpSessionManageInput) (*mcp.CallToolResult, projectManagementOutput, error) {
+		session, err := d.archiveManagedSession(ctx, class, sessionManageInput{SessionID: in.SessionID})
 		if err != nil {
 			category, reason := managementReason(err)
 			return projectManagementFailure(category, reason)
 		}
 		return nil, projectManagementOutput{Session: &session}, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "fs_browse", Description: "List subdirectories inside this principal's authorized Native Files scope for interactive folder selection.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in fsBrowseInput) (*mcp.CallToolResult, fsBrowseOutput, error) {
-		out, err := d.mcpBrowseDirectories(ctx, class, in)
+	mcp.AddTool(server, &mcp.Tool{Name: "fs_browse", Description: "List subdirectories inside this principal's authorized Native Files scope for interactive folder selection.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpFSBrowseInput) (*mcp.CallToolResult, fsBrowseOutput, error) {
+		out, err := d.mcpBrowseDirectories(ctx, class, fsBrowseInput{Path: in.Path, ShowHidden: in.ShowHidden})
 		if err != nil {
 			category, reason := managementReason(err)
 			if errors.Is(err, os.ErrNotExist) || err.Error() == "path_not_found" {

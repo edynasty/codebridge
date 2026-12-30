@@ -198,9 +198,9 @@ func isJSONTextContent(items []mcp.Content) bool {
 // UniversalInstructions returns client-neutral and OS-neutral MCP server
 // instructions for universal MCP transports.
 func UniversalInstructions(multiHost bool) string {
-	base := "CodeBridge provides local and remote workspace tools (files, shell, projects, browser, agents, and optional screen observation) governed by per-machine user grants and approvals. If a tool returns approval_required, ask the user to approve the action in the CodeBridge desktop app on the target machine and retry. For desktop observation or control, call computer_start directly (session_id is optional and will be created automatically) or pass an owned ses_... from session_list or session_open."
+	base := "CodeBridge provides local and remote workspace tools (files, shell, projects, browser, agents, and optional screen observation) governed by per-machine user grants and approvals. If a tool returns approval_required, ask the user to approve the action in the CodeBridge desktop app on the target machine and retry. For registered projects, call project_list first to obtain a project_id, then pass project_id to file, shell, and session tools (batch_search, quick_outline, read_batch, apply_edits, run_checks, read, write, edit, ls, find, grep, bash, session_list, session_open). Paths may be project-relative or absolute within the project. For desktop observation or control, call computer_start directly (session_id is optional and will be created automatically) or pass an owned ses_... from session_list or session_open."
 	if !multiHost {
 		return base
 	}
-	return base + " This hub can manage multiple computers. Call host_list first to discover connected machines, their OS, status, and capabilities, then pass the optional host argument (host_id or host_name) on any tool call to target a specific computer."
+	return base + " This hub automatically manages projects across multiple connected machines: call project_list to discover all available projects and pass the returned project_id (or session_id / job_id) directly on subsequent calls — routing is automatic from the identifier with no extra machine parameter."
 }

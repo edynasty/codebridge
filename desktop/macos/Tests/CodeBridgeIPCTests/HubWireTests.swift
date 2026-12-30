@@ -31,7 +31,7 @@ final class HubWireTests: XCTestCase {
             mcpURL: "https://cb.edynasty.asia/mcp",
             appID: "asdk_app_demo123",
             pluginName: "codebridge-unified",
-            version: "1.0.23"
+            version: "1.0.24"
         )
         let encoded = try JSONEncoder().encode(params)
         let decodedParams = try JSONDecoder().decode(HubExportPackageParams.self, from: encoded)
@@ -45,7 +45,7 @@ final class HubWireTests: XCTestCase {
           "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "file_count": 9,
           "skills": ["codebridge-code", "codebridge-setup"],
-          "version": "1.0.23",
+          "version": "1.0.24",
           "mcp_url": "https://cb.edynasty.asia/mcp"
         }
         """.utf8)

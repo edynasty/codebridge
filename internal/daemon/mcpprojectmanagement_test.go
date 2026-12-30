@@ -58,8 +58,19 @@ func TestProjectManagementMCPUsesNativeAuthorityAndCallerOwnership(t *testing.T)
 		t.Fatalf("project: %+v", project)
 	}
 	listed := callNativeTool(t, context.Background(), remote, "project_list", map[string]any{})
-	if listed.IsError || len(decodeProjectManagement(t, listed).Projects) != 1 {
+	if listed.IsError || len(decodeProjectManagement(t, listed).Projects) != 1 || len(decodeProjectManagement(t, listed).Projects[0].Roots) != 1 {
 		t.Fatalf("project list: %s", nativeToolText(t, listed))
+	}
+	listedNoPaths := callNativeTool(t, context.Background(), remote, "project_list", map[string]any{"include_paths": false})
+	if listedNoPaths.IsError {
+		t.Fatalf("project list include_paths=false: %s", nativeToolText(t, listedNoPaths))
+	}
+	noPathsOut := decodeProjectManagement(t, listedNoPaths)
+	if len(noPathsOut.Projects) != 1 || noPathsOut.Projects[0].ProjectID != project.ProjectID || noPathsOut.Projects[0].Name != "Managed Project" || len(noPathsOut.Projects[0].Roots) != 0 {
+		t.Fatalf("project list include_paths=false unexpected: %+v", noPathsOut.Projects)
+	}
+	if rawNoPaths, err := json.Marshal(listedNoPaths.StructuredContent); err != nil || strings.Contains(string(rawNoPaths), project.Roots[0].Path) {
+		t.Fatalf("project list include_paths=false leaked host path: %s (err=%v)", string(rawNoPaths), err)
 	}
 	opened := callNativeTool(t, context.Background(), remote, "session_open", map[string]any{"project_id": project.ProjectID, "title": "ChatGPT work"})
 	if opened.IsError {

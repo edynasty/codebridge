@@ -266,9 +266,18 @@ func TestUniversalInstructionsNeutral(t *testing.T) {
 		if strings.Contains(lower, "chatgpt") || strings.Contains(lower, "real macos host") {
 			t.Fatalf("universal instructions must be OS/client neutral: %q", s)
 		}
+		if !strings.Contains(s, "project_list") || !strings.Contains(s, "project_id") {
+			t.Fatalf("universal instructions should guide project_id workflow: %q", s)
+		}
+		if strings.Contains(s, "include_paths=false") {
+			t.Fatalf("universal instructions must not push include_paths=false: %q", s)
+		}
+		if strings.Contains(s, "host_list") || strings.Contains(lower, "host argument") {
+			t.Fatalf("universal instructions must not expose host_list or host argument: %q", s)
+		}
 	}
-	if !strings.Contains(multi, "host_list") || !strings.Contains(multi, "host") {
-		t.Fatalf("multi-host instructions should explain host_list and host routing: %q", multi)
+	if !strings.Contains(multi, "multiple connected machines") || !strings.Contains(multi, "routing is automatic") {
+		t.Fatalf("multi-host instructions should explain automatic project_id routing: %q", multi)
 	}
 }
 

@@ -2,8 +2,8 @@ VERSION ?= dev
 LDFLAGS := -s -w -X main.version=$(VERSION)
 PLUGIN_OUT ?= dist/codebridge-plugin.zip
 PLUGIN_V1_OUT ?= dist/codebridge-plugin-v1-1.0.5.zip
-PLUGIN_V2_OUT ?= dist/codebridge-plugin-v2-1.0.16.zip
-UNIFIED_VERSION ?= 1.0.23
+PLUGIN_V2_OUT ?= dist/codebridge-plugin-v2-1.0.17.zip
+UNIFIED_VERSION ?= 1.0.24
 UNIFIED_APP_ID ?= asdk_app_6aebba6fa8c88191bcaec58a39ff7bcf
 PLUGIN_UNIFIED_OUT ?= dist/codebridge-unified-$(UNIFIED_VERSION).tar.gz
 GEMINI_SKILLS_OUT ?= dist/codebridge-gemini-skills-$(UNIFIED_VERSION).zip

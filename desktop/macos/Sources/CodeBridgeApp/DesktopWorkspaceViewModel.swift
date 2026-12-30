@@ -197,6 +197,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     @Published var overview = DaemonOverviewSnapshot() {
         didSet {
             if overview.tunnelState != oldValue.tunnelState {
+                connectedAppsRevision &+= 1
                 syncConnectedAppsToRecords()
             }
         }
@@ -259,7 +260,10 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     // MARK: - Connections & Tunnel State
 
     @Published var tunnelStatus: TunnelStatusResult? {
-        didSet { syncConnectedAppsToRecords() }
+        didSet {
+            connectedAppsRevision &+= 1
+            syncConnectedAppsToRecords()
+        }
     }
     @Published var tunnelError: String?
     @Published var tunnelLoading = false
@@ -275,6 +279,8 @@ final class DesktopWorkspaceViewModel: ObservableObject {
 
     @Published var embeddedHubStatus: EmbeddedHubStatusResult? {
         didSet {
+            connectedAppsRevision &+= 1
+            hostsRevision &+= 1
             syncConnectedAppsToRecords()
             syncHostsToRecords()
         }
@@ -455,6 +461,17 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     private var channelStatusPollInterval: TimeInterval?
     var channelDegradedPollInterval: TimeInterval = 2.5
     var channelIdlePollInterval: TimeInterval = 15.0
+    var sectionRefreshCooldown: TimeInterval = 5.0
+    private var lastSectionRefreshAt: [DesktopSection: Date] = [:]
+
+    // Revision-keyed O(1) caches for derived collections read frequently during SwiftUI body passes.
+    private var connectedAppsRevision: UInt64 = 0
+    private var cachedConnectedAppsRevision: UInt64 = .max
+    private var cachedConnectedAppsNotes: [String: String] = [:]
+    private var cachedConnectedApps: [UnifiedConnectedApp] = []
+    private var hostsRevision: UInt64 = 0
+    private var cachedHostsRevision: UInt64 = .max
+    private var cachedManagedHosts: [EmbeddedHubPeerHost] = []
 
     // Tracks transient "reconnecting / starting" feedback banners so they
     // disappear immediately as soon as a subsequent status refresh confirms recovery.
@@ -714,7 +731,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             self?.promptAndEditConnectedAppNote(byID: appID)
         }
         syncConnectedAppsToRecords()
-        refreshChromeExtensionInstallStatus()
+        refreshChromeExtensionInstallStatusAsync()
     }
 
     /// Mirrors connected & paired apps (including multiple accounts with notes) into
@@ -745,6 +762,9 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     }
 
     var hubManagedHosts: [EmbeddedHubPeerHost] {
+        if cachedHostsRevision == hostsRevision {
+            return cachedManagedHosts
+        }
         var list: [EmbeddedHubPeerHost] = []
         if let local = embeddedHubStatus?.local_host {
             list.append(local)
@@ -752,7 +772,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         if let peers = embeddedHubStatus?.peers {
             list.append(contentsOf: peers)
         }
-        return list.sorted { lhs, rhs in
+        let sorted = list.sorted { lhs, rhs in
             if lhs.is_local != rhs.is_local {
                 return lhs.is_local && !rhs.is_local
             }
@@ -763,6 +783,9 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             if cmp != .orderedSame { return cmp == .orderedAscending }
             return lhs.host_id.localizedCaseInsensitiveCompare(rhs.host_id) == .orderedAscending
         }
+        cachedManagedHosts = sorted
+        cachedHostsRevision = hostsRevision
+        return sorted
     }
 
     var hubOnlineHostCount: Int {
@@ -1191,6 +1214,18 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     /// OAuth accounts of the same app (e.g. 2 Gemini Web or 2 Muse accounts) remain
     /// separate entries distinguished by Client ID and account note.
     var unifiedConnectedApps: [UnifiedConnectedApp] {
+        let currentNotes = preferences.connectedAppNotes
+        if cachedConnectedAppsRevision == connectedAppsRevision && cachedConnectedAppsNotes == currentNotes {
+            return cachedConnectedApps
+        }
+        let computed = computeUnifiedConnectedApps(notes: currentNotes)
+        cachedConnectedApps = computed
+        cachedConnectedAppsRevision = connectedAppsRevision
+        cachedConnectedAppsNotes = currentNotes
+        return computed
+    }
+
+    private func computeUnifiedConnectedApps(notes: [String: String]) -> [UnifiedConnectedApp] {
         let liveClients = deduplicatedConnectedClients
         let oauthClients = embeddedHubStatus?.oauth_clients ?? []
         var oauthByID: [String: OAuthPublicClient] = [:]
@@ -1381,10 +1416,12 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     // MARK: - Section Lifecycle
 
     func selectSection(_ section: DesktopSection) {
-        selectedSection = section
+        if selectedSection != section {
+            selectedSection = section
+        }
         onActiveSectionChanged?(section)
         syncPaneVisibility()
-        refresh(section: section)
+        refresh(section: section, force: false)
         reconcileChannelStatusPolling()
     }
 
@@ -1416,7 +1453,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         windowVisible = true
         syncPaneVisibility()
         refreshNotificationStatus()
-        refresh(section: selectedSection)
+        refresh(section: selectedSection, force: true)
         if selectedSection != .overview {
             refreshOverview()
         }
@@ -1459,6 +1496,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         stopChannelStatusPolling()
         recordsViewModel.stopAutoRefresh()
         recordsViewModel.dotViewModel.setPaneVisible(false)
+        recordsViewModel.trimMemoryForClosedWindow()
     }
 
     private var desiredChannelStatusPollInterval: TimeInterval? {
@@ -1508,6 +1546,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         switch selectedSection {
         case .messages:
             recordsViewModel.stopAutoRefresh()
+            recordsViewModel.trimMemoryForInactivePane()
             recordsViewModel.sidebarSelection = .dotMessages
             recordsViewModel.dotViewModel.setPaneVisible(true)
             recordsViewModel.dotViewModel.refresh(silent: !recordsViewModel.dotViewModel.messages.isEmpty)
@@ -1522,14 +1561,37 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         default:
             recordsViewModel.dotViewModel.setPaneVisible(false)
             recordsViewModel.stopAutoRefresh()
+            recordsViewModel.trimMemoryForInactivePane()
         }
     }
 
     func refreshActiveSection() {
-        refresh(section: selectedSection)
+        refresh(section: selectedSection, force: true)
     }
 
-    func refresh(section: DesktopSection) {
+    func refresh(section: DesktopSection, force: Bool = true) {
+        let now = Date()
+        if !force,
+           sectionRefreshCooldown > 0,
+           let last = lastSectionRefreshAt[section],
+           now.timeIntervalSince(last) < sectionRefreshCooldown {
+            switch section {
+            case .activity:
+                if recordsViewModel.sidebarSelection == .dotMessages {
+                    recordsViewModel.sidebarSelection = .allCalls
+                }
+                syncConnectedAppsToRecords()
+                syncHostsToRecords()
+            case .messages:
+                syncHookBaseURLToMessages()
+                recordsViewModel.sidebarSelection = .dotMessages
+            default:
+                break
+            }
+            return
+        }
+        lastSectionRefreshAt[section] = now
+
         switch section {
         case .overview:
             refreshOverview(silent: overview.updatedAt != nil)
@@ -1548,23 +1610,23 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             refreshTunnel(silent: true)
             syncConnectedAppsToRecords()
             syncHostsToRecords()
-            recordsViewModel.refreshActiveTab()
+            recordsViewModel.refreshActiveTab(onlyIfChanged: !recordsViewModel.calls.isEmpty)
         case .messages:
             syncHookBaseURLToMessages()
             recordsViewModel.sidebarSelection = .dotMessages
-            recordsViewModel.dotViewModel.refresh(silent: false)
+            recordsViewModel.dotViewModel.refresh(silent: !recordsViewModel.dotViewModel.messages.isEmpty)
         case .projects:
             if embeddedHubStatus == nil {
                 refreshEmbeddedHub(silent: true)
             }
-            refreshProjects(silent: false)
+            refreshProjects(silent: !projects.isEmpty)
         case .hub:
             refreshOverview(silent: overview.updatedAt != nil)
             refreshEmbeddedHub(silent: embeddedHubStatus != nil)
             refreshHubLink(silent: hubLinkStatus != nil)
             refreshCloudflareTunnel(silent: cfTunnelStatus != nil)
         case .permissions:
-            refreshPermissions(silent: false)
+            refreshPermissions(silent: filesStatus != nil || shellStatus != nil || computerStatus != nil)
         case .connections:
             refreshOverview(silent: overview.updatedAt != nil)
             refreshEmbeddedHub(silent: embeddedHubStatus != nil)
@@ -1572,7 +1634,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             refreshHubLink(silent: hubLinkStatus != nil)
             refreshTunnel(silent: tunnelStatus != nil)
             refreshPermissions(silent: true)
-            refreshChromeExtensionInstallStatus()
+            refreshChromeExtensionInstallStatusAsync()
         }
     }
 
@@ -1869,9 +1931,21 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     }
 
     func refreshPermissions(silent: Bool = false, reloadPrincipals: Bool = true) {
-        let nextPrivacy = observePrivacyOverride?() ?? MacOSPrivacyPosture.observe()
-        if privacy != nextPrivacy {
-            privacy = nextPrivacy
+        if let override = observePrivacyOverride {
+            let nextPrivacy = override()
+            if privacy != nextPrivacy {
+                privacy = nextPrivacy
+            }
+        } else {
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let observedPrivacy = MacOSPrivacyPosture.observe()
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    if self.privacy != observedPrivacy {
+                        self.privacy = observedPrivacy
+                    }
+                }
+            }
         }
         refreshComputerSessionsFromEngine()
         guard !permissionsInFlight else { return }
@@ -2689,20 +2763,34 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         chromeExtensionInstallPathOverride ?? HostIPCPaths.chromeExtensionDirectory
     }
 
-    func refreshChromeExtensionInstallStatus() {
-        let manifestURL = URL(fileURLWithPath: chromeExtensionInstallPath).appendingPathComponent("manifest.json")
+    private static func readChromeExtensionInstalledVersion(at installPath: String) -> String? {
+        let manifestURL = URL(fileURLWithPath: installPath).appendingPathComponent("manifest.json")
         guard let data = try? Data(contentsOf: manifestURL),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else {
-            if chromeExtensionInstalledVersion != nil {
-                chromeExtensionInstalledVersion = nil
-            }
-            return
+            return nil
         }
         let version = (obj["version"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolved = (version?.isEmpty == false) ? version : "0.1.0"
+        return (version?.isEmpty == false) ? version : "0.1.0"
+    }
+
+    func refreshChromeExtensionInstallStatus() {
+        let resolved = Self.readChromeExtensionInstalledVersion(at: chromeExtensionInstallPath)
         if chromeExtensionInstalledVersion != resolved {
             chromeExtensionInstalledVersion = resolved
+        }
+    }
+
+    func refreshChromeExtensionInstallStatusAsync() {
+        let installPath = chromeExtensionInstallPath
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let resolved = Self.readChromeExtensionInstalledVersion(at: installPath)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if self.chromeExtensionInstalledVersion != resolved {
+                    self.chromeExtensionInstalledVersion = resolved
+                }
+            }
         }
     }
 
@@ -2727,7 +2815,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
 
     func suggestedExportFilename(for kind: ClientPackageExportKind) -> String {
         let ver = pluginExportVersionInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        let suffix = ver.isEmpty ? "1.0.23" : ver
+        let suffix = ver.isEmpty ? "1.0.24" : ver
         switch kind {
         case .geminiSkills:
             return "codebridge-gemini-skills-\(suffix).zip"
@@ -2742,7 +2830,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             let ext = pluginExportFormatUnifiedZip ? "zip" : "tar.gz"
             return "codebridge-unified-\(suffix).\(ext)"
         case .chatgptPlugin:
-            return "codebridge-plugin-v2-\(ver.isEmpty ? "1.0.16" : ver).zip"
+            return "codebridge-plugin-v2-\(ver.isEmpty ? "1.0.17" : ver).zip"
         }
     }
 

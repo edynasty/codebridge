@@ -29,40 +29,7 @@ struct DesktopProjectsPane: View {
             HStack(spacing: CBSpacing.md) {
                 Text(L10n.text("projects.window.title", fallback: "My Projects"))
                     .font(.system(size: 13, weight: .semibold))
-                if viewModel.hasMultipleProjectHosts {
-                HStack(spacing: CBSpacing.sm) {
-                    Image(systemName: "server.rack")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                    Picker(
-                        L10n.text("desktop.projects.host_filter", fallback: "Host"),
-                        selection: Binding(
-                            get: { viewModel.selectedProjectHostFilter },
-                            set: { viewModel.selectProjectHostFilter($0) }
-                        )
-                    ) {
-                        Text(L10n.text("records.filter.all_hosts", fallback: "All Hosts"))
-                            .tag("*")
-                        Divider()
-                        ForEach(viewModel.hubManagedHosts, id: \.host_id) { host in
-                            let label = host.name.isEmpty ? (host.reported_name ?? host.host_id) : host.name
-                            let suffix = host.is_local
-                                ? " · " + L10n.text("hub.host.local_badge", fallback: "This Mac")
-                                : (host.online ? "" : " · " + L10n.text("hub.host.offline_tag", fallback: "Offline"))
-                            Text(label + suffix)
-                                .tag(host.host_id)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .controlSize(.small)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(.horizontal, CBSpacing.lg)
-                .padding(.bottom, CBSpacing.sm)
-            }
-
-            if !viewModel.projects.isEmpty {
+                if !viewModel.projects.isEmpty {
                     Text("\(viewModel.projects.count)")
                         .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
                         .foregroundStyle(.secondary)
@@ -1124,7 +1091,7 @@ struct DesktopPermissionsPane: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: CBSpacing.xxl) {
+            LazyVStack(alignment: .leading, spacing: CBSpacing.xxl) {
                 CBPaneHeader(
                     title: L10n.text("desktop.nav.permissions", fallback: "Permissions"),
                     subtitle: L10n.text(
@@ -1778,7 +1745,8 @@ struct DesktopConnectionsPane: View {
     }
 
     private var shouldPollEmbeddedClients: Bool {
-        (viewModel.selectedConnectionsTab == .embeddedHTTP || viewModel.selectedConnectionsTab == .connectedApps)
+        viewModel.selectedSection == .connections
+            && (viewModel.selectedConnectionsTab == .embeddedHTTP || viewModel.selectedConnectionsTab == .connectedApps)
             && (viewModel.embeddedHubStatus?.running == true || viewModel.cfTunnelStatus?.enabled == true)
     }
 
@@ -1818,7 +1786,7 @@ struct DesktopConnectionsPane: View {
             // Active Channel Detail Scroll Canvas — ScrollView spans full width so scrollbar hugs right edge
             ScrollView {
                 CBAdaptiveCanvas(maxWidth: 1360, horizontalPadding: 28, verticalPadding: 20) {
-                    VStack(alignment: .leading, spacing: 18) {
+                    LazyVStack(alignment: .leading, spacing: 18) {
                         switch viewModel.selectedConnectionsTab {
                         case .embeddedHTTP:
                             embeddedHTTPTabContent
@@ -3062,7 +3030,7 @@ struct DesktopConnectionsPane: View {
 
                 CBFormRow(L10n.text("desktop.export.field.version", fallback: "Version (Optional)")) {
                     TextField(
-                        L10n.text("desktop.export.field.version_placeholder", fallback: "Default: 1.0.23"),
+                        L10n.text("desktop.export.field.version_placeholder", fallback: "Default: 1.0.24"),
                         text: $viewModel.pluginExportVersionInput
                     )
                     .textFieldStyle(.roundedBorder)

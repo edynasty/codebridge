@@ -3284,4 +3284,82 @@ final class DesktopWorkspaceTests: XCTestCase {
             )
         }
     }
+
+    @MainActor
+    func testSectionSwitchCooldownAndDerivedCachesStayCoherent() throws {
+        let suiteName = "com.codebridge.tests.cooldown.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let prefs = DesktopPreferences(defaults: defaults)
+
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            var overviewCalls = 0
+            var projectsCalls = 0
+            func incOverview() { lock.lock(); overviewCalls += 1; lock.unlock() }
+            func incProjects() { lock.lock(); projectsCalls += 1; lock.unlock() }
+        }
+        let counter = Counter()
+
+        let localHost = EmbeddedHubPeerHost(
+            hostID: "mac-local",
+            name: "Mac Local",
+            os: "darwin",
+            arch: "arm64",
+            online: true,
+            isLocal: true
+        )
+        let vm = DesktopWorkspaceViewModel(
+            preferences: prefs,
+            loadOverview: {
+                counter.incOverview()
+                return DaemonOverviewSnapshot(connected: true, updatedAt: Date())
+            },
+            loadProjectsAction: {
+                counter.incProjects()
+                return []
+            }
+        )
+        vm.sectionRefreshCooldown = 60.0
+
+        // First visits refresh each section once.
+        vm.selectSection(.overview)
+        vm.selectSection(.projects)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        let afterFirstOverview = counter.overviewCalls
+        let afterFirstProjects = counter.projectsCalls
+        XCTAssertEqual(afterFirstOverview, 1)
+        XCTAssertEqual(afterFirstProjects, 1)
+
+        // Rapid round-trip within cooldown must NOT fire redundant IPC storms.
+        vm.selectSection(.overview)
+        vm.selectSection(.projects)
+        vm.selectSection(.overview)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        XCTAssertEqual(counter.overviewCalls, afterFirstOverview)
+        XCTAssertEqual(counter.projectsCalls, afterFirstProjects)
+
+        // Explicit manual refresh bypasses cooldown immediately.
+        vm.refreshActiveSection()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        XCTAssertEqual(counter.overviewCalls, afterFirstOverview + 1)
+
+        // Derived host & connected-app caches stay immediately coherent across mutations.
+        XCTAssertTrue(vm.hubManagedHosts.isEmpty)
+        XCTAssertTrue(vm.unifiedConnectedApps.isEmpty)
+        vm.embeddedHubStatus = EmbeddedHubStatusResult(
+            enabled: true,
+            running: true,
+            localHost: localHost,
+            oauthClients: [
+                OAuthPublicClient(clientID: "c1", name: "Gemini Web", kind: "dcr", authorized: true),
+            ]
+        )
+        XCTAssertEqual(vm.hubManagedHosts.map(\.host_id), ["mac-local"])
+        XCTAssertEqual(vm.unifiedConnectedApps.count, 1)
+        XCTAssertNil(vm.unifiedConnectedApps.first?.accountNote)
+
+        prefs.setConnectedAppNote("main@gmail.com", for: "oauth:c1")
+        XCTAssertEqual(vm.unifiedConnectedApps.first?.accountNote, "main@gmail.com")
+    }
 }

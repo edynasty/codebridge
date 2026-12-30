@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -14,13 +15,14 @@ import (
 type runCheckSpec struct {
 	Name       string  `json:"name,omitempty"`
 	Command    string  `json:"command"`
-	Cwd        string  `json:"cwd,omitempty"`
+	Cwd        string  `json:"cwd,omitempty" jsonschema:"Optional working directory override (relative subdirectory inside project_id/cwd, or absolute directory path)."`
 	TimeoutSec float64 `json:"timeout_sec,omitempty"`
 }
 
 type runChecksInput struct {
-	Cwd         string         `json:"cwd,omitempty"`
-	Commands    []runCheckSpec `json:"commands"`
+	ProjectID   string         `json:"project_id,omitempty" jsonschema:"Active Project ID from project_list. Identifies the target project workspace and defaults working directory to the project root."`
+	Cwd         string         `json:"cwd,omitempty" jsonschema:"Optional base directory (relative subdirectory inside project_id, or absolute existing directory)."`
+	Commands    []runCheckSpec `json:"commands" jsonschema:"1..12 non-interactive shell commands to run concurrently."`
 	Concurrency int            `json:"concurrency,omitempty"`
 	FailFast    bool           `json:"fail_fast,omitempty"`
 	OutputMode  string         `json:"output_mode,omitempty"` // "compact" (default) | "full"
@@ -73,21 +75,54 @@ func (d *Daemon) callRunChecks(ctx context.Context, class CallerClass, in runChe
 	}
 	budget := clampFastBudget(in.MaxBytes, fastDefaultChecksMaxBytes)
 
-	// Validate each command's cwd early.
+	// Validate each command's cwd syntax early (without probing project registry or filesystem before Shell Access).
+	projectID := strings.TrimSpace(in.ProjectID)
+	topCwd := strings.TrimSpace(in.Cwd)
+	if projectID != "" {
+		if _, reason := validateShellProjectArgs(projectID, topCwd); reason != "" {
+			return fastErrorResult("invalid_input", reason)
+		}
+	}
 	resolvedCwds := make([]string, len(in.Commands))
+	displayCwds := make([]string, len(in.Commands))
 	for i, spec := range in.Commands {
 		if strings.TrimSpace(spec.Command) == "" {
 			return fastErrorResult("invalid_input", fmt.Sprintf("command %d must not be empty", i+1))
 		}
 		rawCwd := strings.TrimSpace(spec.Cwd)
-		if rawCwd == "" {
-			rawCwd = strings.TrimSpace(in.Cwd)
+		if projectID != "" {
+			var cmdCwd string
+			if rawCwd != "" && filepath.IsAbs(rawCwd) {
+				cmdCwd = filepath.Clean(rawCwd)
+			} else if rawCwd != "" {
+				if topCwd != "" {
+					cmdCwd = filepath.Clean(filepath.Join(topCwd, rawCwd))
+				} else {
+					cmdCwd = filepath.Clean(rawCwd)
+				}
+			} else {
+				cmdCwd = topCwd
+			}
+			if cmdCwd != "" {
+				if _, reason := validateShellProjectArgs(projectID, cmdCwd); reason != "" {
+					return fastErrorResult("invalid_input", fmt.Sprintf("command %d invalid cwd: %s", i+1, reason))
+				}
+				displayCwds[i] = cmdCwd
+			} else {
+				displayCwds[i] = "."
+			}
+			resolvedCwds[i] = cmdCwd
+			continue
 		}
-		cwd, err := resolveFastPath(in.Cwd, rawCwd)
+		if rawCwd == "" {
+			rawCwd = topCwd
+		}
+		cwd, err := resolveFastPath(topCwd, rawCwd)
 		if err != nil {
 			return fastErrorResult("invalid_input", fmt.Sprintf("command %d requires an absolute cwd: %s", i+1, err.Error()))
 		}
 		resolvedCwds[i] = cwd
+		displayCwds[i] = cwd
 	}
 
 	var batchCtx context.Context
@@ -108,7 +143,7 @@ func (d *Daemon) callRunChecks(ctx context.Context, class CallerClass, in runChe
 
 	for i, spec := range in.Commands {
 		wg.Add(1)
-		go func(idx int, sp runCheckSpec, cwd string) {
+		go func(idx int, sp runCheckSpec, cwd, shownCwd string) {
 			defer wg.Done()
 			select {
 			case sem <- struct{}{}:
@@ -123,7 +158,7 @@ func (d *Daemon) callRunChecks(ctx context.Context, class CallerClass, in runChe
 					Index:     idx + 1,
 					Name:      checkDisplayName(sp, idx),
 					Command:   d.redactFast(sp.Command),
-					Cwd:       d.redactFast(cwd),
+					Cwd:       d.redactFast(shownCwd),
 					Passed:    false,
 					ExitCode:  -1,
 					TimedOut:  isRemoteDeadline,
@@ -145,7 +180,7 @@ func (d *Daemon) callRunChecks(ctx context.Context, class CallerClass, in runChe
 						Index:    idx + 1,
 						Name:     checkDisplayName(sp, idx),
 						Command:  d.redactFast(sp.Command),
-						Cwd:      d.redactFast(cwd),
+						Cwd:      d.redactFast(shownCwd),
 						Passed:   false,
 						ExitCode: -1,
 						TimedOut: true,
@@ -159,9 +194,10 @@ func (d *Daemon) callRunChecks(ctx context.Context, class CallerClass, in runChe
 				}
 			}
 			bashOut := d.executeNativeBash(batchCtx, class, nativeBashInput{
-				Command: sp.Command,
-				Cwd:     cwd,
-				Timeout: timeout,
+				ProjectID: projectID,
+				Command:   sp.Command,
+				Cwd:       cwd,
+				Timeout:   timeout,
 			})
 			if !remoteDeadline.IsZero() && ctx.Err() == nil && ((errors.Is(batchCtx.Err(), context.DeadlineExceeded) && (bashOut.Cancelled || bashOut.TimedOut)) || (clampedByRemoteDeadline && bashOut.TimedOut)) {
 				bashOut.TimedOut = true
@@ -176,7 +212,7 @@ func (d *Daemon) callRunChecks(ctx context.Context, class CallerClass, in runChe
 				Index:           idx + 1,
 				Name:            checkDisplayName(sp, idx),
 				Command:         d.redactFast(sp.Command),
-				Cwd:             d.redactFast(firstNonEmpty(bashOut.Cwd, cwd)),
+				Cwd:             d.redactFast(firstNonEmpty(bashOut.Cwd, shownCwd)),
 				Passed:          passed,
 				ExitCode:        bashOut.ExitCode,
 				WallTimeSeconds: bashOut.WallTimeSeconds,
@@ -186,7 +222,7 @@ func (d *Daemon) callRunChecks(ctx context.Context, class CallerClass, in runChe
 				Truncated:       bashOut.Truncated,
 				Error:           bashOut.Error,
 			}
-		}(i, spec, resolvedCwds[i])
+		}(i, spec, resolvedCwds[i], displayCwds[i])
 	}
 	wg.Wait()
 

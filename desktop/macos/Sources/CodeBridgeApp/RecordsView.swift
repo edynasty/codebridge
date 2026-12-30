@@ -5,9 +5,10 @@ struct RecordsRootView: View {
     @ObservedObject var viewModel: RecordsViewModel
     var includeMessagingSection: Bool = true
     var bindRefreshShortcut: Bool = true
+    var includeWindowBackdrop: Bool = true
 
     var body: some View {
-        HSplitView {
+        let split = HSplitView {
             RecordsSidebarView(
                 viewModel: viewModel,
                 includeMessagingSection: includeMessagingSection,
@@ -28,7 +29,11 @@ struct RecordsRootView: View {
             .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
         }
-        .background(CBWindowBackdrop())
+        if includeWindowBackdrop {
+            split.background(CBWindowBackdrop())
+        } else {
+            split
+        }
     }
 }
 
@@ -51,7 +56,7 @@ private struct RecordsSidebarView: View {
             Divider()
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                LazyVStack(alignment: .leading, spacing: 16) {
                     if includeMessagingSection {
                         MessagingSidebarSection(viewModel: viewModel, dotViewModel: viewModel.dotViewModel)
                     }
@@ -258,6 +263,7 @@ private struct RecordsSidebarView: View {
     private var connectedAppsSidebarSection: some View {
         let connectedOptions = viewModel.connectedAppFilterOptions
         let otherOptions = viewModel.otherAppFilterOptions
+        let activeAppID = viewModel.activeAppFilterOption?.id
         let isViewingAllApps = viewModel.sidebarSelection == .allCalls && viewModel.selectedAppFilterKey.isEmpty
 
         return VStack(alignment: .leading, spacing: 4) {
@@ -311,8 +317,8 @@ private struct RecordsSidebarView: View {
             }
 
             ForEach(connectedOptions) { option in
-                let isSelected = (viewModel.sidebarSelection == .allCalls || isViewingSessionForApp(option))
-                    && viewModel.activeAppFilterOption?.id == option.id
+                let isSelected = (viewModel.sidebarSelection == .allCalls || isViewingSessionForApp(option, activeAppID: activeAppID))
+                    && activeAppID == option.id
                 ConnectedAppSidebarRow(
                     option: option,
                     selected: isSelected,
@@ -341,7 +347,7 @@ private struct RecordsSidebarView: View {
 
                 ForEach(otherOptions) { option in
                     let isSelected = viewModel.sidebarSelection == .allCalls
-                        && viewModel.activeAppFilterOption?.id == option.id
+                        && activeAppID == option.id
                     ConnectedAppSidebarRow(
                         option: option,
                         selected: isSelected,
@@ -357,9 +363,9 @@ private struct RecordsSidebarView: View {
         }
     }
 
-    private func isViewingSessionForApp(_ option: AppFilterOption) -> Bool {
+    private func isViewingSessionForApp(_ option: AppFilterOption, activeAppID: String?) -> Bool {
         if case .session = viewModel.sidebarSelection {
-            return viewModel.activeAppFilterOption?.id == option.id
+            return activeAppID == option.id
         }
         return false
     }
@@ -399,19 +405,23 @@ private struct RecordsSidebarView: View {
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                 } else {
-                    ForEach(filtered) { session in
-                        let isSelected = viewModel.sidebarSelection == .session(session.id)
-                        AgentSessionSidebarRow(
-                            session: session,
-                            hostLabel: (viewModel.availableHostFilters.count > 1 || (session.hostID?.isEmpty == false && !viewModel.isLocalHost(session.hostID)))
-                                ? viewModel.hostDisplayLabel(for: session.hostID)
-                                : nil,
-                            hostIsLocal: viewModel.isLocalHost(session.hostID),
-                            selected: isSelected,
-                            disabled: viewModel.deletingCalls,
-                            onSelect: { viewModel.selectSidebar(.session(session.id)) },
-                            onRequestDelete: { pendingDeleteSession = session }
-                        )
+                    let hasMultiHosts = viewModel.availableHostFilters.count > 1
+                    LazyVStack(alignment: .leading, spacing: 4) {
+                        ForEach(filtered) { session in
+                            let isSelected = viewModel.sidebarSelection == .session(session.id)
+                            let isLocal = viewModel.isLocalHost(session.hostID)
+                            AgentSessionSidebarRow(
+                                session: session,
+                                hostLabel: (hasMultiHosts || (session.hostID?.isEmpty == false && !isLocal))
+                                    ? viewModel.hostDisplayLabel(for: session.hostID)
+                                    : nil,
+                                hostIsLocal: isLocal,
+                                selected: isSelected,
+                                disabled: viewModel.deletingCalls,
+                                onSelect: { viewModel.selectSidebar(.session(session.id)) },
+                                onRequestDelete: { pendingDeleteSession = session }
+                            )
+                        }
                     }
                 }
             }
@@ -1384,11 +1394,8 @@ private struct AgentTranscriptPane: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @ObservedObject var viewModel: RecordsViewModel
     @State private var pendingClearAction: PendingLogClearAction?
-    @State private var scrollToLatestPending = false
-    @State private var transcriptContentHeight: CGFloat = 0
     @State private var transcriptPaneWidth: CGFloat = 720
     @State private var isNearLatestEdge = true
-    @State private var scrollObserverController = TranscriptScrollController()
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -2135,1118 +2142,47 @@ private struct AgentTranscriptPane: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        // Use a deterministic non-lazy VStack so macOS NSScrollView always has
-                        // exact document height across expand/collapse, filter switches, and
-                        // scrollTo-bottom jumps (LazyVStack height estimation drifts wildly on
-                        // multi-step turns and leaves large blank voids at the bottom).
-                        VStack(alignment: .leading, spacing: 0) {
-                            Color.clear
-                                .frame(height: 1)
-                                .id("transcript-top")
-
-                            if viewModel.showTelemetryPanel {
-                                telemetryPanelSection
-                            }
-
-                            VStack(alignment: .leading, spacing: 20) {
-                                if viewModel.callsHasMore && viewModel.chronologicalOrder {
-                                    loadOlderButton
-                                }
-
-                                ForEach(turns) { turn in
-                                    AgentTurnSection(turn: turn, viewModel: viewModel, paneWidth: transcriptPaneWidth)
-                                }
-
-                                if viewModel.callsHasMore && !viewModel.chronologicalOrder {
-                                    loadOlderButton
-                                }
-                            }
-                            .padding(.vertical, 18)
-                            .frame(minWidth: 0, maxWidth: 920, alignment: .leading)
-                            .padding(.horizontal, 16)
-                            .frame(minWidth: 0, maxWidth: .infinity, alignment: .center)
-
-                            Color.clear
-                                .frame(height: 1)
-                                .id("transcript-bottom")
-                        }
-                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            GeometryReader { geo in
-                                Color.clear
-                                    .onAppear {
-                                        transcriptContentHeight = geo.size.height
-                                    }
-                                    .onChange(of: geo.size.height) { newHeight in
-                                        transcriptContentHeight = newHeight
-                                    }
-                            }
-                        )
-                        .background(
-                            TranscriptScrollObserver(
-                                controller: scrollObserverController,
-                                isChronologicalOrder: { viewModel.chronologicalOrder },
-                                currentCallCount: { viewModel.calls.count },
-                                canAutoLoadOlder: {
-                                    !scrollToLatestPending
-                                        && viewModel.callsHasMore
-                                        && viewModel.callsNextCursor > 0
-                                        && !viewModel.callsLoading
-                                        && !viewModel.callsRefreshInFlight
-                                },
-                                onNearLatestChanged: { near in
-                                    if isNearLatestEdge != near {
-                                        isNearLatestEdge = near
-                                    }
-                                },
-                                onAutoLoadOlder: {
-                                    triggerLoadMore()
-                                }
-                            )
-                        )
-                    }
-                    .onAppear {
-                        scrollToLatest(proxy: proxy, animated: false)
-                    }
-                    .onChange(of: viewModel.showTelemetryPanel) { shown in
-                        if shown {
-                            DispatchQueue.main.async {
-                                CBMotion.perform(reduceMotion: reduceMotion, CBMotion.emphasis) {
-                                    proxy.scrollTo("transcript-top", anchor: .top)
-                                }
-                            }
+                AgentTranscriptTableView(
+                    viewModel: viewModel,
+                    paneWidth: transcriptPaneWidth,
+                    reduceMotion: reduceMotion,
+                    reduceTransparency: reduceTransparency,
+                    onTriggerLoadMore: {
+                        viewModel.loadMoreToolCalls()
+                    },
+                    onNearLatestChanged: { near in
+                        if isNearLatestEdge != near {
+                            isNearLatestEdge = near
                         }
                     }
-                    .onChange(of: viewModel.sidebarSelection) { _ in
-                        scrollObserverController.clearPrependAnchor()
-                        scrollToLatest(proxy: proxy, animated: false)
-                    }
-                    .onChange(of: viewModel.selectedAppFilterKey) { _ in
-                        scrollObserverController.clearPrependAnchor()
-                        scrollToLatest(proxy: proxy, animated: false)
-                    }
-                    .onChange(of: viewModel.chronologicalOrder) { _ in
-                        scrollObserverController.clearPrependAnchor()
-                        scrollToLatest(proxy: proxy, animated: false)
-                    }
-                    .onChange(of: transcriptContentHeight) { _ in
-                        if scrollToLatestPending {
-                            let chronological = viewModel.chronologicalOrder
-                            proxy.scrollTo(chronological ? "transcript-bottom" : "transcript-top", anchor: chronological ? .bottom : .top)
-                        } else {
-                            let count = viewModel.calls.count
-                            scrollObserverController.applyPrependCompensationIfNeeded(currentCallCount: count)
-                            DispatchQueue.main.async {
-                                scrollObserverController.applyPrependCompensationIfNeeded(currentCallCount: viewModel.calls.count)
-                            }
-                        }
-                    }
-                    .onChange(of: viewModel.callsLoading) { isLoading in
-                        if !isLoading {
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                                scrollObserverController.clearPrependAnchor()
-                            }
-                        }
-                    }
-                    .onChange(of: viewModel.calls.first?.call_id) { _ in
-                        if viewModel.autoRefreshEnabled && isNearLatestEdge {
-                            scrollToLatest(proxy: proxy, animated: true)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func triggerLoadMore() {
-        guard viewModel.callsHasMore, viewModel.callsNextCursor > 0, !viewModel.callsLoading else { return }
-        if viewModel.chronologicalOrder {
-            scrollObserverController.capturePrependAnchor(currentCallCount: viewModel.calls.count)
-        }
-        scrollObserverController.markAutoLoadTriggered()
-        viewModel.loadMoreToolCalls()
-    }
-
-    private func scrollToLatest(proxy: ScrollViewProxy, animated: Bool) {
-        let chronological = viewModel.chronologicalOrder
-        let expectedFilter = viewModel.selectedAppFilterKey
-        let expectedSidebar = viewModel.sidebarSelection
-        let targetID = chronological ? "transcript-bottom" : "transcript-top"
-        let anchor: UnitPoint = chronological ? .bottom : .top
-        if !animated {
-            scrollToLatestPending = true
-        }
-        let jump = {
-            if animated {
-                CBMotion.perform(reduceMotion: reduceMotion, CBMotion.emphasis) {
-                    proxy.scrollTo(targetID, anchor: anchor)
-                }
-            } else {
-                proxy.scrollTo(targetID, anchor: anchor)
-            }
-        }
-        DispatchQueue.main.async {
-            guard viewModel.chronologicalOrder == chronological else { return }
-            jump()
-        }
-        if !animated {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
-                guard viewModel.chronologicalOrder == chronological,
-                      viewModel.selectedAppFilterKey == expectedFilter,
-                      viewModel.sidebarSelection == expectedSidebar else { return }
-                jump()
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                guard viewModel.chronologicalOrder == chronological,
-                      viewModel.selectedAppFilterKey == expectedFilter,
-                      viewModel.sidebarSelection == expectedSidebar else { return }
-                scrollToLatestPending = false
-            }
-        }
-    }
-
-    private var loadOlderButton: some View {
-        HStack {
-            Spacer()
-            Button {
-                triggerLoadMore()
-            } label: {
-                HStack(spacing: 6) {
-                    if viewModel.callsLoading {
-                        ProgressView().controlSize(.small)
-                    }
-                    Text(L10n.text("records.load_more_history", fallback: "Load Earlier Activity"))
-                        .font(.system(size: 11.5, weight: .medium))
-                }
-                .frame(minHeight: 16)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 5)
-            }
-            .cbSecondaryButton()
-            .controlSize(.small)
-            .disabled(viewModel.callsLoading)
-            Spacer()
-        }
-    }
-}
-
-// MARK: - AppKit Scroll Observer (Auto-Load Older Logs & Prepend Compensation)
-
-private final class TranscriptScrollController: NSObject {
-    weak var scrollView: NSScrollView?
-    private weak var observedDocumentView: NSView?
-    private var pendingPrependAnchor: (oldDocHeight: CGFloat, oldClipY: CGFloat, oldCallCount: Int)?
-    private var lastAutoLoadAt: Date = .distantPast
-
-    var isChronologicalOrder: (() -> Bool)?
-    var currentCallCount: (() -> Int)?
-    var canAutoLoadOlder: (() -> Bool)?
-    var onNearLatestChanged: ((Bool) -> Void)?
-    var onAutoLoadOlder: (() -> Void)?
-
-    deinit {
-        NotificationCenter.default.removeObserver(self)
-    }
-
-    func attach(scrollView candidate: NSScrollView?) {
-        let candidateDoc = candidate?.documentView
-        guard scrollView !== candidate || observedDocumentView !== candidateDoc else { return }
-        NotificationCenter.default.removeObserver(self)
-        scrollView = candidate
-        observedDocumentView = candidateDoc
-        guard let sv = candidate else { return }
-        sv.contentView.postsBoundsChangedNotifications = true
-        let nc = NotificationCenter.default
-        nc.addObserver(self, selector: #selector(handleLiveScroll(_:)), name: NSScrollView.didLiveScrollNotification, object: sv)
-        nc.addObserver(self, selector: #selector(handleLiveScroll(_:)), name: NSScrollView.didEndLiveScrollNotification, object: sv)
-        nc.addObserver(self, selector: #selector(handleBoundsDidChange(_:)), name: NSView.boundsDidChangeNotification, object: sv.contentView)
-        if let doc = candidateDoc {
-            doc.postsFrameChangedNotifications = true
-            nc.addObserver(self, selector: #selector(handleDocumentFrameDidChange(_:)), name: NSView.frameDidChangeNotification, object: doc)
-        }
-    }
-
-    func capturePrependAnchor(currentCallCount: Int) {
-        guard let sv = scrollView, let doc = sv.documentView else { return }
-        pendingPrependAnchor = (oldDocHeight: doc.frame.height, oldClipY: sv.contentView.bounds.origin.y, oldCallCount: currentCallCount)
-    }
-
-    func clearPrependAnchor() {
-        pendingPrependAnchor = nil
-    }
-
-    func markAutoLoadTriggered() {
-        lastAutoLoadAt = Date()
-    }
-
-    func applyPrependCompensationIfNeeded(currentCallCount: Int) {
-        guard let anchor = pendingPrependAnchor,
-              currentCallCount > anchor.oldCallCount,
-              let sv = scrollView,
-              let doc = sv.documentView else { return }
-        let newDocH = doc.frame.height
-        let delta = newDocH - anchor.oldDocHeight
-        guard delta > 1 else { return }
-        let clipH = sv.contentView.bounds.height
-        let maxY = max(0, newDocH - clipH)
-        let targetY = min(max(0, anchor.oldClipY + delta), maxY)
-        pendingPrependAnchor = nil
-        sv.contentView.scroll(to: NSPoint(x: 0, y: targetY))
-        sv.reflectScrolledClipView(sv.contentView)
-        DispatchQueue.main.async { [weak self, weak sv] in
-            guard let self, let sv, self.pendingPrependAnchor == nil else { return }
-            if sv.contentView.bounds.origin.y < targetY - 2 {
-                let currentMaxY = max(0, (sv.documentView?.frame.height ?? targetY) - sv.contentView.bounds.height)
-                let clampedY = min(targetY, currentMaxY)
-                sv.contentView.scroll(to: NSPoint(x: 0, y: clampedY))
-                sv.reflectScrolledClipView(sv.contentView)
-            }
-        }
-    }
-
-    @objc private func handleDocumentFrameDidChange(_ notification: Notification) {
-        applyPrependCompensationIfNeeded(currentCallCount: currentCallCount?() ?? 0)
-    }
-
-    @objc private func handleLiveScroll(_ notification: Notification) {
-        evaluateScroll(isLiveNotification: true)
-    }
-
-    @objc private func handleBoundsDidChange(_ notification: Notification) {
-        evaluateScroll(isLiveNotification: false)
-    }
-
-    private func evaluateScroll(isLiveNotification: Bool) {
-        guard let sv = scrollView, let doc = sv.documentView else { return }
-        let docH = doc.frame.height
-        let clipH = sv.contentView.bounds.height
-        let clipY = sv.contentView.bounds.origin.y
-        let chronological = isChronologicalOrder?() ?? true
-
-        let nearLatest: Bool
-        if chronological {
-            nearLatest = (docH <= clipH) || ((docH - clipH - clipY) <= 120)
-        } else {
-            nearLatest = clipY <= 120
-        }
-        onNearLatestChanged?(nearLatest)
-
-        let isUserEvent: Bool
-        if let eventType = NSApp.currentEvent?.type {
-            switch eventType {
-            case .scrollWheel, .leftMouseDown, .leftMouseDragged, .leftMouseUp, .keyDown:
-                isUserEvent = true
-            default:
-                isUserEvent = false
-            }
-        } else {
-            isUserEvent = false
-        }
-
-        guard isLiveNotification || isUserEvent else { return }
-        guard canAutoLoadOlder?() == true else { return }
-        guard Date().timeIntervalSince(lastAutoLoadAt) >= 0.45 else { return }
-
-        let nearOlderEdge: Bool
-        if chronological {
-            nearOlderEdge = docH > clipH && clipY <= 72
-        } else {
-            nearOlderEdge = docH > clipH && (docH - clipH - clipY) <= 72
-        }
-        if nearOlderEdge {
-            onAutoLoadOlder?()
-        }
-    }
-}
-
-private struct TranscriptScrollObserver: NSViewRepresentable {
-    let controller: TranscriptScrollController
-    let isChronologicalOrder: () -> Bool
-    let currentCallCount: () -> Int
-    let canAutoLoadOlder: () -> Bool
-    let onNearLatestChanged: (Bool) -> Void
-    let onAutoLoadOlder: () -> Void
-
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView(frame: .zero)
-        syncController(for: view)
-        return view
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        syncController(for: nsView)
-    }
-
-    private func syncController(for view: NSView) {
-        controller.isChronologicalOrder = isChronologicalOrder
-        controller.currentCallCount = currentCallCount
-        controller.canAutoLoadOlder = canAutoLoadOlder
-        controller.onNearLatestChanged = onNearLatestChanged
-        controller.onAutoLoadOlder = onAutoLoadOlder
-        if let sv = view.enclosingScrollView {
-            controller.attach(scrollView: sv)
-        } else {
-            DispatchQueue.main.async { [weak view, weak controller] in
-                guard let view, let controller else { return }
-                controller.attach(scrollView: view.enclosingScrollView)
-            }
-        }
-    }
-}
-
-// MARK: - Agent Turn Section & Inline Tool Step Rows
-
-private struct AgentTurnSection: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.colorScheme) private var colorScheme
-    let turn: AgentTurnGroup
-    @ObservedObject var viewModel: RecordsViewModel
-    let paneWidth: CGFloat
-
-    var body: some View {
-        let caller = turn.callerDisplay
-        let rawClient = (turn.clientName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let accountNote = RecordsViewModel.extractClientAccountNote(rawClient)
-        let showRawClient = accountNote == nil
-            && !rawClient.isEmpty
-            && rawClient.lowercased() != caller.label.lowercased()
-            && !rawClient.lowercased().hasPrefix("codebridge-embedded-hub")
-            && !rawClient.lowercased().hasPrefix("codebridged-hub-link")
-        let twoLineHeader = AgentTranscriptLayout.usesTwoLineTurnHeader(paneWidth: paneWidth)
-        let hasWorkspace = (turn.workspace?.isEmpty == false) && viewModel.activeSession == nil
-        let showHostBadge = (viewModel.availableHostFilters.count > 1) || (turn.hostID?.isEmpty == false && !viewModel.isLocalHost(turn.hostID))
-        let hostBadgeLabel = showHostBadge ? viewModel.hostDisplayLabel(for: turn.hostID) : nil
-        let hostBadgeIsLocal = viewModel.isLocalHost(turn.hostID)
-        let hasSecondaryMeta = (accountNote?.isEmpty == false) || showRawClient || hasWorkspace || (hostBadgeLabel?.isEmpty == false)
-
-        let turnStats = HStack(spacing: 6) {
-            Text(L10n.format("records.steps_count", fallback: "%d steps", turn.calls.count))
-            if turn.totalTokens > 0 {
-                Text("·")
-                Text(TokenFormat.compactTokens(turn.totalTokens))
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundColor(CBColor.info)
-            }
-            Text("·")
-            Text(RecordsViewModel.formatDuration(turn.totalDurationMS))
-                .font(.system(size: 10.5, design: .monospaced))
-            Text("·")
-            Text(RecordsViewModel.compactDateTime(turn.startedAt))
-                .font(.system(size: 10.5, design: .monospaced))
-        }
-        .font(.system(size: 10.5))
-        .foregroundColor(.secondary)
-        .monospacedDigit()
-        .lineLimit(1)
-        .fixedSize(horizontal: true, vertical: false)
-        .layoutPriority(1)
-
-        let metadataBadges = Group {
-            if let accountNote, !accountNote.isEmpty {
-                HStack(spacing: 3.5) {
-                    Image(systemName: "tag.fill")
-                        .font(.system(size: 8.5, weight: .semibold))
-                    Text(accountNote)
-                        .font(.system(size: 10, weight: .semibold))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                .foregroundColor(caller.tintColor)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 1.5)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(caller.tintColor.opacity(0.14))
                 )
-            } else if showRawClient {
-                Text(rawClient)
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-
-            if let hostBadgeLabel, !hostBadgeLabel.isEmpty {
-                HStack(spacing: 3.5) {
-                    Image(systemName: hostBadgeIsLocal ? "laptopcomputer" : "server.rack")
-                        .font(.system(size: 8.5, weight: .semibold))
-                    Text(hostBadgeLabel)
-                        .font(.system(size: 10, weight: .semibold))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                .foregroundColor(hostBadgeIsLocal ? CBColor.info : CBColor.purple)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 1.5)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill((hostBadgeIsLocal ? CBColor.info : CBColor.purple).opacity(0.14))
-                )
-            }
-
-            if let ws = turn.workspace, !ws.isEmpty, viewModel.activeSession == nil {
-                Text(ws)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1.5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(Color.secondary.opacity(0.10))
-                    )
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-
-        VStack(alignment: .leading, spacing: 0) {
-            // Turn author & timestamp header (switches to 2 lines in narrow panes so pills never collapse)
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 8) {
-                    ZStack {
-                        Circle()
-                            .fill(caller.tintColor.opacity(0.15))
-                            .frame(width: 22, height: 22)
-                        Image(systemName: caller.symbolName)
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundColor(caller.tintColor)
-                    }
-
-                    Text(caller.label)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundColor(.primary)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-
-                    if !twoLineHeader {
-                        metadataBadges
-                        Spacer(minLength: 8)
-                    } else {
-                        Spacer(minLength: 6)
-                    }
-
-                    turnStats
-                }
-
-                if twoLineHeader && hasSecondaryMeta {
-                    HStack(spacing: 6) {
-                        metadataBadges
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.leading, 30)
-                }
-            }
-            .padding(.bottom, 10)
-
-            // Vertical timeline steps connected by a hairline rail
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(turn.calls.enumerated()), id: \.element.call_id) { idx, item in
-                    AgentToolStepRow(
-                        item: item,
-                        isFirstInTurn: idx == 0,
-                        isLastInTurn: idx == turn.calls.count - 1,
-                        isExpanded: viewModel.expandedCallIDs.contains(item.call_id),
-                        detail: viewModel.detailsByID[item.call_id],
-                        isLoadingDetail: viewModel.loadingDetailIDs.contains(item.call_id),
-                        detailError: viewModel.detailErrorsByID[item.call_id],
-                        paneWidth: paneWidth,
-                        onToggle: {
-                            CBMotion.perform(reduceMotion: reduceMotion, CBMotion.standard) {
-                                viewModel.toggleCallExpanded(item.call_id)
-                            }
-                        },
-                        onRetryDetail: {
-                            viewModel.ensureDetailLoaded(item.call_id, force: true)
-                        },
-                        onDelete: {
-                            viewModel.deleteToolCall(item.call_id)
-                        }
-                    )
-                }
-            }
-            .padding(.leading, 4)
-        }
-        .padding(12)
-        .background {
-            let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-            if reduceTransparency {
-                shape.fill(CBColor.canvas)
-            } else {
-                shape.fill(colorScheme == .dark ? Color.white.opacity(0.068) : Color.white.opacity(0.76))
-            }
-        }
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(
-                    CBColor.topRimGradient(contrast: contrast, colorScheme: colorScheme),
-                    lineWidth: contrast == .increased ? 1.2 : 0.9
-                )
-        )
-        .shadow(
-            color: CBColor.cardShadow(contrast: contrast, colorScheme: colorScheme),
-            radius: 10,
-            x: 0,
-            y: 3
-        )
-    }
-}
-
-private struct AgentToolStepRow: View {
-    let item: RuntimeToolCallSummary
-    let isFirstInTurn: Bool
-    let isLastInTurn: Bool
-    let isExpanded: Bool
-    let detail: RuntimeToolCallDetail?
-    let isLoadingDetail: Bool
-    let detailError: String?
-    let paneWidth: CGFloat
-    let onToggle: () -> Void
-    let onRetryDetail: () -> Void
-    let onDelete: () -> Void
-
-    @State private var isHovering = false
-    @State private var isDeleteHovering = false
-    @State private var showArgsJSON = false
-    @State private var wrapLines = true
-    @State private var copiedKind: String?
-
-    var body: some View {
-        let statusColor = RecordsViewModel.statusColor(item.status)
-        let verb = ToolCategory.actionVerb(for: item.tool_name)
-        let targetText = displayTarget(for: item)
-        let showToolBadge = AgentTranscriptLayout.showsToolBadge(paneWidth: paneWidth)
-
-        HStack(alignment: .top, spacing: 8) {
-            // Timeline node; hairline connectors are rendered in the background so they
-            // never expand row height inside the non-lazy transcript VStack.
-            statusGlyph(status: item.status, color: statusColor)
-                .frame(width: 16, height: 16)
-                .padding(.top, 7)
-
-            // Step row + optional expanded inline transcript drawer
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .center, spacing: 6) {
-                    Button(action: onToggle) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 6) {
-                                Text(verb)
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                    .foregroundColor(item.status == "ok" ? .primary : statusColor)
-                                    .fixedSize()
-                                    .layoutPriority(2)
-
-                                if !targetText.isEmpty {
-                                    Text(targetText)
-                                        .font(.system(size: 12, design: item.tool_name == "bash" ? .monospaced : .default))
-                                        .foregroundColor(.primary.opacity(0.84))
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                                        .layoutPriority(0)
-                                } else {
-                                    Spacer(minLength: 4)
-                                }
-
-                                if showToolBadge {
-                                    Text(item.tool_name)
-                                        .font(.system(size: 10, design: .monospaced))
-                                        .foregroundColor(.secondary)
-                                        .lineLimit(1)
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, 1.5)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                                .fill(Color.secondary.opacity(0.10))
-                                        )
-                                        .fixedSize(horizontal: true, vertical: false)
-                                }
-
-                                if item.est_total_tokens > 0 {
-                                    Text(TokenFormat.compactTokens(item.est_total_tokens))
-                                        .font(.system(size: 10, design: .monospaced))
-                                        .foregroundColor(CBColor.info.opacity(0.9))
-                                        .monospacedDigit()
-                                        .lineLimit(1)
-                                        .frame(minWidth: 52, alignment: .trailing)
-                                        .fixedSize(horizontal: true, vertical: false)
-                                }
-
-                                Text(RecordsViewModel.formatDuration(item.duration_ms))
-                                    .font(.system(size: 10.5, design: .monospaced))
-                                    .foregroundColor(RecordsViewModel.latencyColor(item.duration_ms))
-                                    .monospacedDigit()
-                                    .lineLimit(1)
-                                    .frame(minWidth: 40, alignment: .trailing)
-                                    .fixedSize(horizontal: true, vertical: false)
-
-                                Text(RecordsViewModel.shortTime(item.at))
-                                    .font(.system(size: 10, design: .monospaced))
-                                    .foregroundColor(.secondary.opacity(0.75))
-                                    .monospacedDigit()
-                                    .lineLimit(1)
-                                    .frame(minWidth: 48, alignment: .trailing)
-                                    .fixedSize(horizontal: true, vertical: false)
-                            }
-                            .frame(minHeight: 20)
-
-                            // Inline error preview even when collapsed so failures stand out immediately
-                            if !isExpanded && item.status != "ok", let preview = item.result_preview, !preview.isEmpty {
-                                Text(preview)
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundColor(statusColor.opacity(0.92))
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                            }
-                        }
-                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                        .clipped()
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                    .clipped()
-
-                    // Fixed-size delete slot prevents horizontal & vertical jitter on hover
-                    Button(role: .destructive, action: onDelete) {
-                        Image(systemName: "trash")
-                            .font(.system(size: 10.5))
-                            .foregroundColor(isDeleteHovering ? CBColor.danger : .secondary)
-                            .frame(width: 20, height: 20)
-                            .background(
-                                Circle()
-                                    .fill(isDeleteHovering ? CBColor.danger.opacity(0.14) : Color.clear)
-                            )
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .fixedSize()
-                    .layoutPriority(2)
-                    .opacity(isHovering ? 1 : 0)
-                    .allowsHitTesting(isHovering)
-                    .cbHover($isDeleteHovering)
-                    .help(L10n.text("records.delete_entry.menu", fallback: "Delete Log Entry"))
-                    .accessibilityLabel(L10n.text("records.delete_entry.menu", fallback: "Delete Log Entry"))
-
-                    Button(action: onToggle) {
-                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundColor(.secondary.opacity(0.7))
-                            .frame(width: 14, height: 20)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .fixedSize()
-                    .layoutPriority(2)
-                    .accessibilityHidden(true)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(
-                            isExpanded
-                                ? CBColor.surface.opacity(0.75)
-                                : (isHovering ? CBColor.surface.opacity(0.55) : Color.clear)
-                        )
-                )
-                .contentShape(Rectangle())
-                .cbHover($isHovering)
-                .contextMenu {
-                    Button {
-                        RecordsViewModel.copyToPasteboard(item.tool_name)
-                    } label: {
-                        Label(L10n.text("records.copy_tool_name", fallback: "Copy Tool Name"), systemImage: "doc.on.doc")
-                    }
-                    Divider()
-                    Button(role: .destructive, action: onDelete) {
-                        Label(L10n.text("records.delete_entry.menu", fallback: "Delete Log Entry"), systemImage: "trash")
-                    }
-                }
-
-                if isExpanded {
-                    expandedDrawer
-                        .padding(.leading, 4)
-                        .padding(.bottom, 10)
-                        .transition(.opacity)
-                }
-            }
-            .padding(.bottom, isExpanded ? 4 : 3)
-        }
-        .background(alignment: .topLeading) {
-            ZStack(alignment: .topLeading) {
-                if !isFirstInTurn {
-                    Rectangle()
-                        .fill(Color(nsColor: .separatorColor).opacity(0.45))
-                        .frame(width: 1, height: 6)
-                        .padding(.leading, 7.5)
-                }
-                if !isLastInTurn || isExpanded {
-                    Rectangle()
-                        .fill(Color(nsColor: .separatorColor).opacity(0.45))
-                        .frame(width: 1)
-                        .padding(.leading, 7.5)
-                        .padding(.top, 24)
-                        .padding(.bottom, isLastInTurn ? 14 : 0)
-                }
-            }
-            .allowsHitTesting(false)
-        }
-    }
-
-    @ViewBuilder
-    private func statusGlyph(status: String, color: Color) -> some View {
-        switch status {
-        case "ok", "completed":
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 12))
-                .foregroundColor(color.opacity(0.85))
-        case "error", "failed":
-            Image(systemName: "xmark.circle.fill")
-                .font(.system(size: 12))
-                .foregroundColor(color)
-        case "denied", "cancelled":
-            Image(systemName: "slash.circle.fill")
-                .font(.system(size: 12))
-                .foregroundColor(color)
-        case "approval_required":
-            Image(systemName: "exclamationmark.circle.fill")
-                .font(.system(size: 12))
-                .foregroundColor(color)
-        default:
-            Circle()
-                .fill(color)
-                .frame(width: 7, height: 7)
-        }
-    }
-
-    private func displayTarget(for item: RuntimeToolCallSummary) -> String {
-        if let target = item.target_summary, !target.isEmpty {
-            return target
-        }
-        if let preview = item.args_preview, !preview.isEmpty, preview != "{}" {
-            return preview
-        }
-        return ""
-    }
-
-    @ViewBuilder
-    private var expandedDrawer: some View {
-        if isLoadingDetail && detail == nil {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text(L10n.text("common.loading", fallback: "Loading…"))
-                    .font(.system(size: 11.5))
-                    .foregroundColor(.secondary)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(drawerSurface)
-        } else if let err = detailError, detail == nil {
-            HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundColor(.red)
-                    .font(.system(size: 12))
-                Text(err)
-                    .font(.system(size: 11.5))
-                    .foregroundColor(.primary)
-                Spacer()
-                Button(L10n.text("common.refresh", fallback: "Retry"), action: onRetryDetail)
-                    .controlSize(.mini)
-            }
-            .padding(10)
-            .background(drawerSurface)
-        } else if let detail {
-            let cmdInfo = RecordsViewModel.extractPrimaryCommand(from: detail.args_json)
-            let hasOutput = !detail.result_summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            let showingArgs = showArgsJSON || !hasOutput
-
-            VStack(alignment: .leading, spacing: 0) {
-                // Terminal command header when applicable
-                if let command = cmdInfo.command, !command.isEmpty {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(alignment: .top, spacing: 6) {
-                            Text("$")
-                                .font(.system(size: 11.5, weight: .bold, design: .monospaced))
-                                .foregroundColor(.secondary)
-                            Text(command)
-                                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                                .foregroundColor(.primary)
-                                .textSelection(.enabled)
-                        }
-                        if let cwd = cmdInfo.cwd, !cwd.isEmpty {
-                            Text(cwd)
-                                .font(.system(size: 10, design: .monospaced))
-                                .foregroundColor(.secondary.opacity(0.8))
-                                .padding(.leading, 14)
-                                .textSelection(.enabled)
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(nsColor: .controlBackgroundColor).opacity(0.6))
-
-                    Divider()
-                }
-
-                // Inline error callout for non-OK calls
-                if detail.status != "ok", let errMsg = detail.error_message, !errMsg.isEmpty {
-                    let sColor = RecordsViewModel.statusColor(detail.status)
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "exclamationmark.octagon.fill")
-                            .font(.system(size: 12))
-                            .foregroundColor(sColor)
-                            .padding(.top, 1)
-                        VStack(alignment: .leading, spacing: 2) {
-                            if let cat = detail.error_category, !cat.isEmpty {
-                                Text(cat)
-                                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                    .foregroundColor(sColor)
-                            }
-                            Text(errMsg)
-                                .font(.system(size: 11.5))
-                                .foregroundColor(.primary)
-                                .textSelection(.enabled)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(sColor.opacity(0.08))
-
-                    Divider()
-                }
-
-                // Slim control strip inside drawer: Output vs Args JSON + Wrap + Copy
-                HStack(spacing: 8) {
-                    if hasOutput {
-                        drawerTabButton(
-                            title: L10n.text("records.drawer.output", fallback: "Output"),
-                            badge: detail.result_truncated ? L10n.text("records.truncated_badge", fallback: "Truncated") : nil,
-                            active: !showingArgs
-                        ) {
-                            showArgsJSON = false
-                        }
-                    }
-
-                    drawerTabButton(
-                        title: L10n.text("records.drawer.input", fallback: "Arguments"),
-                        badge: detail.args_truncated ? L10n.text("records.truncated_badge", fallback: "Truncated") : nil,
-                        active: showingArgs
-                    ) {
-                        showArgsJSON = true
-                    }
-
-                    Spacer()
-
-                    let activePayload = showingArgs
-                        ? (detail.args_json.isEmpty ? "{}" : detail.args_json)
-                        : detail.result_summary
-                    let activeBytes = showingArgs
-                        ? (detail.args_bytes > 0 ? detail.args_bytes : activePayload.utf8.count)
-                        : (detail.result_bytes > 0 ? detail.result_bytes : activePayload.utf8.count)
-                    let activeTokens = showingArgs ? detail.est_args_tokens : detail.est_result_tokens
-
-                    Text(
-                        activeTokens > 0
-                            ? "\(TokenFormat.bytes(activeBytes)) · \(TokenFormat.compactTokens(activeTokens))"
-                            : TokenFormat.bytes(activeBytes)
-                    )
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundColor(.secondary)
-                    .monospacedDigit()
-
-                    Button {
-                        wrapLines.toggle()
-                    } label: {
-                        Image(systemName: wrapLines ? "text.alignleft" : "arrow.left.and.right.text.vertical")
-                            .font(.system(size: 10.5))
-                            .foregroundColor(.secondary)
-                            .frame(width: 24, height: 24)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.borderless)
-                    .help(L10n.text("records.toggle_wrap", fallback: "Toggle line wrap"))
-                    .accessibilityLabel(L10n.text("records.toggle_wrap", fallback: "Toggle line wrap"))
-
-                    Button {
-                        RecordsViewModel.copyToPasteboard(activePayload)
-                        copiedKind = "active"
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { copiedKind = nil }
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: copiedKind == "active" ? "checkmark" : "doc.on.doc")
-                                .font(.system(size: 10))
-                            Text(
-                                copiedKind == "active"
-                                    ? L10n.text("records.copied", fallback: "Copied")
-                                    : L10n.text("records.copy", fallback: "Copy")
-                            )
-                            .font(.system(size: 10.5, weight: .medium))
-                        }
-                        .foregroundColor(.secondary)
-                    }
-                    .buttonStyle(.borderless)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(Color(nsColor: .controlBackgroundColor).opacity(0.35))
-
-                Divider()
-
-                // Code / Diff / JSON content block
-                let contentText = showingArgs
-                    ? (detail.args_json.isEmpty ? "{}" : detail.args_json)
-                    : detail.result_summary
-
-                TranscriptCodeBlock(
-                    text: contentText,
-                    wrapLines: wrapLines,
-                    highlightDiffAndStatus: !showingArgs
-                )
-
-                Divider()
-
-                // Quiet single-line metadata footer
-                HStack(spacing: 8) {
-                    Text(detail.call_id)
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundColor(.secondary)
-                        .textSelection(.enabled)
-                    Text("·")
-                        .foregroundColor(.secondary.opacity(0.6))
-                    Text(L10n.date(detail.at))
-                        .font(.system(size: 10))
-                        .foregroundColor(.secondary)
-                    if let client = detail.client_name, !client.isEmpty {
-                        Text("·")
-                            .foregroundColor(.secondary.opacity(0.6))
-                        Text(client)
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundColor(.secondary)
-                    }
-                    if detail.est_total_tokens > 0 {
-                        Text("·")
-                            .foregroundColor(.secondary.opacity(0.6))
-                        Text(
-                            L10n.format(
-                                "records.drawer.payload_breakdown",
-                                fallback: "In %@ (~%@) · Out %@ (~%@)",
-                                TokenFormat.bytes(detail.args_bytes),
-                                TokenFormat.tokens(detail.est_args_tokens),
-                                TokenFormat.bytes(detail.result_bytes),
-                                TokenFormat.tokens(detail.est_result_tokens)
-                            )
-                        )
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundColor(.secondary)
-                    }
-                    Spacer()
-                    Button {
-                        let full = """
-                        Tool: \(detail.tool_name)
-                        Call ID: \(detail.call_id)
-                        Status: \(detail.status) (\(RecordsViewModel.formatDuration(detail.duration_ms)))
-                        Time: \(detail.at)
-                        Caller: \(detail.caller_class) \(detail.principal_id.map { "[\($0)]" } ?? "") \(detail.client_name ?? "")
-                        MCP Payload (est.): args \(TokenFormat.bytes(detail.args_bytes)) (~\(detail.est_args_tokens) tok), result \(TokenFormat.bytes(detail.result_bytes)) (~\(detail.est_result_tokens) tok)
-
-                        --- Arguments ---
-                        \(detail.args_json)
-
-                        --- Output ---
-                        \(detail.result_summary)
-                        """
-                        RecordsViewModel.copyToPasteboard(full)
-                        copiedKind = "full"
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { copiedKind = nil }
-                    } label: {
-                        Text(
-                            copiedKind == "full"
-                                ? L10n.text("records.copied", fallback: "Copied")
-                                : L10n.text("records.copy_all", fallback: "Copy Record")
-                        )
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundColor(.secondary)
-                    }
-                    .buttonStyle(.borderless)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 5)
-                .background(Color(nsColor: .controlBackgroundColor).opacity(0.25))
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .background(drawerSurface)
-        }
-    }
-
-    private func drawerTabButton(title: String, badge: String?, active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Text(title)
-                    .font(.system(size: 11, weight: active ? .semibold : .regular))
-                    .foregroundColor(active ? .primary : .secondary)
-                if let badge {
-                    Text(badge)
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundColor(.orange)
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(active ? Color.secondary.opacity(0.16) : Color.clear)
-            )
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var drawerSurface: some View {
-        RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .fill(Color(nsColor: .textBackgroundColor))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.8)
-            )
     }
 }
 
 // MARK: - Syntax-Tinted Transcript Output Block
 
-private struct TranscriptCodeBlock: View {
+struct TranscriptCodeBlock: View {
     let text: String
     let wrapLines: Bool
     let highlightDiffAndStatus: Bool
 
     var body: some View {
-        let lines = text.components(separatedBy: "\n")
-        // Use fast single-Text path for very long outputs (>250 lines) to stay smooth.
-        let useLineTint = highlightDiffAndStatus && lines.count <= 250 && hasHighlightableLines(lines)
+        let renderedText: Text = {
+            if highlightDiffAndStatus && text.utf8.count <= 48_000, let tinted = buildTintedAttributedString(text) {
+                return Text(tinted)
+            }
+            return Text(text)
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundColor(.primary)
+        }()
 
         Group {
-            if useLineTint {
-                ScrollView(wrapLines ? .vertical : [.vertical, .horizontal], showsIndicators: true) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                            tintedLineView(line)
-                        }
-                    }
-                    .padding(10)
-                    .frame(maxWidth: wrapLines ? .infinity : nil, alignment: .leading)
-                }
-                .frame(maxHeight: 380)
-            } else if wrapLines {
+            if wrapLines {
                 ScrollView(.vertical, showsIndicators: true) {
-                    Text(text)
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundColor(.primary)
+                    renderedText
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
                         .padding(10)
@@ -3254,9 +2190,7 @@ private struct TranscriptCodeBlock: View {
                 .frame(maxHeight: 380)
             } else {
                 ScrollView([.vertical, .horizontal], showsIndicators: true) {
-                    Text(text)
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundColor(.primary)
+                    renderedText
                         .fixedSize(horizontal: true, vertical: false)
                         .textSelection(.enabled)
                         .padding(10)
@@ -3266,49 +2200,56 @@ private struct TranscriptCodeBlock: View {
         }
     }
 
-    private func hasHighlightableLines(_ lines: [String]) -> Bool {
+    private func buildTintedAttributedString(_ raw: String) -> AttributedString? {
+        let lines = raw.split(separator: "\n", omittingEmptySubsequences: false)
+        guard lines.count <= 400 else { return nil }
+        var hasHighlight = false
         for line in lines {
             if line.hasPrefix("+") || line.hasPrefix("-") || line.hasPrefix("@@") || line.hasPrefix("## ")
                 || line.hasPrefix("[PASS]") || line.hasPrefix("[FAIL") || line.hasPrefix("ERROR:") {
-                return true
+                hasHighlight = true
+                break
             }
         }
-        return false
-    }
+        guard hasHighlight else { return nil }
 
-    @ViewBuilder
-    private func tintedLineView(_ line: String) -> some View {
-        let (fg, bg, weight) = lineStyle(line)
-        Text(line.isEmpty ? " " : line)
-            .font(.system(size: 11.5, weight: weight, design: .monospaced))
-            .foregroundColor(fg)
-            .frame(maxWidth: wrapLines ? .infinity : nil, alignment: .leading)
-            .fixedSize(horizontal: !wrapLines, vertical: false)
-            .padding(.horizontal, bg == .clear ? 0 : 4)
-            .background(bg)
-            .textSelection(.enabled)
-    }
+        var result = AttributedString()
+        let baseFont = Font.system(size: 11.5, design: .monospaced)
+        let medFont = Font.system(size: 11.5, weight: .medium, design: .monospaced)
+        let semiFont = Font.system(size: 11.5, weight: .semibold, design: .monospaced)
 
-    private func lineStyle(_ line: String) -> (Color, Color, Font.Weight) {
-        if line.hasPrefix("[PASS]") {
-            return (CBColor.positive, CBColor.positive.opacity(0.08), .medium)
+        for (idx, sub) in lines.enumerated() {
+            var seg = AttributedString(idx + 1 < lines.count ? "\(sub)\n" : String(sub))
+            if sub.hasPrefix("[PASS]") {
+                seg.font = medFont
+                seg.foregroundColor = CBColor.positive
+                seg.backgroundColor = CBColor.positive.opacity(0.08)
+            } else if sub.hasPrefix("[FAIL") || sub.hasPrefix("[TIMEOUT]") || sub.hasPrefix("ERROR:") {
+                seg.font = medFont
+                seg.foregroundColor = CBColor.danger
+                seg.backgroundColor = CBColor.danger.opacity(0.10)
+            } else if sub.hasPrefix("@@") {
+                seg.font = medFont
+                seg.foregroundColor = Color.accentColor
+                seg.backgroundColor = Color.accentColor.opacity(0.07)
+            } else if sub.hasPrefix("## ") {
+                seg.font = semiFont
+                seg.foregroundColor = .primary
+            } else if sub.hasPrefix("+") && !sub.hasPrefix("+++") {
+                seg.font = baseFont
+                seg.foregroundColor = CBColor.positive
+                seg.backgroundColor = CBColor.positive.opacity(0.09)
+            } else if sub.hasPrefix("-") && !sub.hasPrefix("---") {
+                seg.font = baseFont
+                seg.foregroundColor = CBColor.danger
+                seg.backgroundColor = CBColor.danger.opacity(0.09)
+            } else {
+                seg.font = baseFont
+                seg.foregroundColor = .primary
+            }
+            result.append(seg)
         }
-        if line.hasPrefix("[FAIL") || line.hasPrefix("[TIMEOUT]") || line.hasPrefix("ERROR:") {
-            return (CBColor.danger, CBColor.danger.opacity(0.10), .medium)
-        }
-        if line.hasPrefix("@@") {
-            return (Color.accentColor, Color.accentColor.opacity(0.07), .medium)
-        }
-        if line.hasPrefix("## ") {
-            return (.primary, Color.clear, .semibold)
-        }
-        if line.hasPrefix("+") && !line.hasPrefix("+++") {
-            return (CBColor.positive, CBColor.positive.opacity(0.09), .regular)
-        }
-        if line.hasPrefix("-") && !line.hasPrefix("---") {
-            return (CBColor.danger, CBColor.danger.opacity(0.09), .regular)
-        }
-        return (.primary, .clear, .regular)
+        return result
     }
 }
 

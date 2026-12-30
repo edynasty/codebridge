@@ -1549,3 +1549,797 @@ func TestBatchSearchGitShorthandsWorktreeListLiteralAliasAndSchema(t *testing.T)
 		t.Fatalf("summarizeToolTarget(batch_search git shorthands) = %q", got)
 	}
 }
+
+func TestFastReadOnlyToolsProjectIDRelativePathsAndConfinement(t *testing.T) {
+	d, _, session, grantRoot := setupFastToolsTestEnv(t, true, false)
+	ctx := context.Background()
+
+	// Layout inside the granted root:
+	//   <grantRoot>/repo/pkg/main.go
+	//   <grantRoot>/repo/escape_link.txt -> ../sibling/secret.txt
+	//   <grantRoot>/sibling/secret.txt (inside NativeFileGrant, OUTSIDE project!)
+	//   <grantRoot>/archived-repo/
+	// Outside grantRoot:
+	//   <outsideDir>/ungranted-repo/
+	projRoot := filepath.Join(grantRoot, "repo")
+	pkgDir := filepath.Join(projRoot, "pkg")
+	siblingDir := filepath.Join(grantRoot, "sibling")
+	archivedRoot := filepath.Join(grantRoot, "archived-repo")
+	outsideRoot := t.TempDir()
+	if realOutside, err := filepath.EvalSymlinks(outsideRoot); err == nil {
+		outsideRoot = realOutside
+	}
+	for _, dir := range []string{pkgDir, siblingDir, archivedRoot} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	goSrc := "package pkg\n\n// ProjectNeedleToken\nfunc Hello(name string) string {\n\treturn \"hi \" + name\n}\n"
+	if err := os.WriteFile(filepath.Join(pkgDir, "main.go"), []byte(goSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(siblingDir, "secret.txt"), []byte("sibling-only-content\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(siblingDir, "secret.txt"), filepath.Join(projRoot, "escape_link.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Initialize git repo inside projRoot to verify read-only git sanitization.
+	runGit := func(args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = projRoot
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+	runGit("init", "-b", "main")
+	runGit("add", "pkg/main.go")
+	runGit("commit", "-m", "initial commit")
+
+	// Register active project via MCP project_add.
+	addRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "project_add",
+		Arguments: map[string]any{"root": projRoot, "name": "DemoRepo"},
+	})
+	if err != nil || addRes.IsError {
+		t.Fatalf("project_add active: err=%v res=%+v", err, addRes)
+	}
+	activeProjID := decodeStructured[projectManagementOutput](t, addRes).Project.ProjectID
+
+	// Register and archive a second project.
+	archAddRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "project_add",
+		Arguments: map[string]any{"root": archivedRoot, "name": "ArchivedRepo"},
+	})
+	if err != nil || archAddRes.IsError {
+		t.Fatalf("project_add archived: err=%v res=%+v", err, archAddRes)
+	}
+	archivedProjID := decodeStructured[projectManagementOutput](t, archAddRes).Project.ProjectID
+	archRemRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "project_remove",
+		Arguments: map[string]any{"project_id": archivedProjID},
+	})
+	if err != nil || archRemRes.IsError {
+		t.Fatalf("project_remove: err=%v res=%+v", err, archRemRes)
+	}
+
+	// Register an ungranted project directly in the runtime store (outside grantRoot).
+	adapter, ok := d.cfg.Store.(*runtimeStoreAdapter)
+	if !ok {
+		t.Fatal("expected runtimeStoreAdapter")
+	}
+	ungrantedMap, err := adapter.RegisterRuntimeProject(ctx, projectRegisterInput{
+		Name:  "UngrantedRepo",
+		Roots: []projectRootInput{{Path: outsideRoot, Writable: true}},
+	})
+	if err != nil {
+		t.Fatalf("register ungranted project: %v", err)
+	}
+	ungrantedProjID, _ := ungrantedMap["project_id"].(string)
+
+	assertNoHostPathLeak := func(label string, res *mcp.CallToolResult) {
+		t.Helper()
+		for _, c := range res.Content {
+			if tc, ok := c.(*mcp.TextContent); ok {
+				if strings.Contains(tc.Text, projRoot) || strings.Contains(tc.Text, grantRoot) {
+					t.Fatalf("%s leaked host path in text content: %s", label, tc.Text)
+				}
+			}
+		}
+		if res.StructuredContent != nil {
+			if raw, err := json.Marshal(res.StructuredContent); err == nil {
+				if strings.Contains(string(raw), projRoot) || strings.Contains(string(raw), grantRoot) {
+					t.Fatalf("%s leaked host path in structured content: %s", label, string(raw))
+				}
+			}
+		}
+	}
+
+	// 1. project_list(include_paths=false) returns only visible active project without host paths.
+	listRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "project_list",
+		Arguments: map[string]any{"include_paths": false},
+	})
+	if err != nil || listRes.IsError {
+		t.Fatalf("project_list include_paths=false: err=%v res=%+v", err, listRes)
+	}
+	assertNoHostPathLeak("project_list(include_paths=false)", listRes)
+	listed := decodeStructured[projectManagementOutput](t, listRes)
+	if len(listed.Projects) != 1 || listed.Projects[0].ProjectID != activeProjID || listed.Projects[0].Name != "DemoRepo" || len(listed.Projects[0].Roots) != 0 {
+		t.Fatalf("unexpected project_list(include_paths=false) result: %+v", listed.Projects)
+	}
+
+	// 2. read_batch with project_id accepts both relative and absolute paths inside the project and returns absolute paths.
+	mainPath := filepath.Join(projRoot, "pkg", "main.go")
+	rbRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "read_batch",
+		Arguments: map[string]any{
+			"project_id": activeProjID,
+			"items": []map[string]any{
+				{"path": "pkg/main.go", "start_line": 1, "end_line": 6},
+				{"path": "./pkg/main.go", "start_line": 1, "end_line": 6},
+				{"path": "../sibling/secret.txt"},
+				{"path": "escape_link.txt"},
+				{"path": mainPath, "start_line": 1, "end_line": 6},
+				{"path": filepath.Join(siblingDir, "secret.txt")},
+			},
+		},
+	})
+	if err != nil || rbRes.IsError {
+		t.Fatalf("read_batch project_id: err=%v res=%+v", err, rbRes)
+	}
+	rbOut := decodeStructured[readBatchOutput](t, rbRes)
+	if len(rbOut.Items) != 6 {
+		t.Fatalf("read_batch items = %d, want 6", len(rbOut.Items))
+	}
+	if rbOut.Items[0].Path != mainPath || rbOut.Items[0].Error != "" || !strings.Contains(rbOut.Items[0].Content, "func Hello") {
+		t.Fatalf("read_batch item 0 unexpected: %+v", rbOut.Items[0])
+	}
+	if rbOut.Items[1].Path != mainPath || !strings.Contains(rbOut.Items[1].Content, "duplicate of item #1") {
+		t.Fatalf("read_batch item 1 unexpected: %+v", rbOut.Items[1])
+	}
+	if !strings.Contains(rbOut.Items[2].Error, "path_outside_project") {
+		t.Fatalf("read_batch traversal item 2 expected path_outside_project, got %+v", rbOut.Items[2])
+	}
+	if !strings.Contains(rbOut.Items[3].Error, "permission_denied") {
+		t.Fatalf("read_batch symlink escape item 3 expected permission_denied, got %+v", rbOut.Items[3])
+	}
+	if rbOut.Items[4].Path != mainPath || rbOut.Items[4].Error != "" {
+		t.Fatalf("read_batch absolute path inside project item 4 should succeed, got %+v", rbOut.Items[4])
+	}
+	if !strings.Contains(rbOut.Items[5].Error, "path_outside_project") {
+		t.Fatalf("read_batch absolute path outside project item 5 expected path_outside_project, got %+v", rbOut.Items[5])
+	}
+
+	rbSubRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "read_batch",
+		Arguments: map[string]any{
+			"project_id": activeProjID,
+			"cwd":        "pkg",
+			"items":      []map[string]any{{"path": "main.go"}},
+		},
+	})
+	if err != nil || rbSubRes.IsError {
+		t.Fatalf("read_batch project_id + rel cwd: err=%v res=%+v", err, rbSubRes)
+	}
+	if subOut := decodeStructured[readBatchOutput](t, rbSubRes); len(subOut.Items) != 1 || subOut.Items[0].Path != mainPath {
+		t.Fatalf("read_batch rel cwd unexpected: %+v", subOut)
+	}
+
+	rbAbsCwdRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "read_batch",
+		Arguments: map[string]any{
+			"project_id": activeProjID,
+			"cwd":        pkgDir,
+			"items":      []map[string]any{{"path": "main.go"}},
+		},
+	})
+	if err != nil || rbAbsCwdRes.IsError {
+		t.Fatalf("read_batch project_id + abs cwd inside project: err=%v res=%+v", err, rbAbsCwdRes)
+	}
+	if subOut := decodeStructured[readBatchOutput](t, rbAbsCwdRes); len(subOut.Items) != 1 || subOut.Items[0].Path != mainPath {
+		t.Fatalf("read_batch abs cwd unexpected: %+v", subOut)
+	}
+
+	// 3. quick_outline with project_id returns absolute paths and enforces confinement.
+	qoRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "quick_outline",
+		Arguments: map[string]any{
+			"project_id": activeProjID,
+			"cwd":        "pkg",
+			"paths":      []string{"main.go", "../../sibling/secret.txt", "../escape_link.txt"},
+			"mode":       "skeleton",
+		},
+	})
+	if err != nil || qoRes.IsError {
+		t.Fatalf("quick_outline project_id: err=%v res=%+v", err, qoRes)
+	}
+	qoOut := decodeStructured[quickOutlineOutput](t, qoRes)
+	if len(qoOut.Files) != 3 {
+		t.Fatalf("quick_outline files = %d, want 3", len(qoOut.Files))
+	}
+	if qoOut.Files[0].Path != mainPath || qoOut.Files[0].Error != "" || !strings.Contains(qoOut.Files[0].Text, "func Hello") {
+		t.Fatalf("quick_outline file 0 unexpected: %+v", qoOut.Files[0])
+	}
+	if !strings.Contains(qoOut.Files[1].Error, "path_outside_project") {
+		t.Fatalf("quick_outline file 1 expected path_outside_project, got %+v", qoOut.Files[1])
+	}
+	if !strings.Contains(qoOut.Files[2].Error, "permission_denied") {
+		t.Fatalf("quick_outline symlink escape file 2 expected permission_denied, got %+v", qoOut.Files[2])
+	}
+
+	// 4. batch_search with project_id across text, glob, fuzzy, ls, git, and traversal guardrails.
+	bsRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "batch_search",
+		Arguments: map[string]any{
+			"project_id": activeProjID,
+			"queries": []map[string]any{
+				{"type": "text", "pattern": "ProjectNeedleToken"},
+				{"type": "glob", "pattern": "**/*.go"},
+				{"type": "fuzzy", "pattern": "main.go"},
+				{"type": "ls"},
+				{"type": "ls", "path": "pkg"},
+				{"type": "git_status"},
+				{"type": "git_worktree"},
+				{"type": "git_worktree", "pattern": "--porcelain"},
+				{"type": "git_rev_parse", "pattern": "--show-toplevel"},
+				{"type": "git", "pattern": "config --local --list --show-origin"},
+				{"type": "text", "pattern": "sibling", "path": "../sibling"},
+				{"type": "text", "pattern": "sibling", "path": "escape_link.txt"},
+			},
+		},
+	})
+	if err != nil || bsRes.IsError {
+		t.Fatalf("batch_search project_id: err=%v res=%+v", err, bsRes)
+	}
+	bsOut := decodeStructured[batchSearchOutput](t, bsRes)
+	if len(bsOut.Sections) != 12 {
+		t.Fatalf("batch_search sections = %d, want 12", len(bsOut.Sections))
+	}
+	if bsOut.Sections[0].Path != projRoot || !strings.Contains(bsOut.Sections[0].Output, "pkg/main.go") {
+		t.Fatalf("section 0 text unexpected: %+v", bsOut.Sections[0])
+	}
+	if bsOut.Sections[1].Path != projRoot || !strings.Contains(bsOut.Sections[1].Output, "pkg/main.go") {
+		t.Fatalf("section 1 glob unexpected: %+v", bsOut.Sections[1])
+	}
+	if bsOut.Sections[2].Path != projRoot || !strings.Contains(bsOut.Sections[2].Output, "pkg/main.go") {
+		t.Fatalf("section 2 fuzzy unexpected: %+v", bsOut.Sections[2])
+	}
+	if bsOut.Sections[3].Path != projRoot || bsOut.Sections[3].Pattern != projRoot || !strings.Contains(bsOut.Sections[3].Output, "pkg/") {
+		t.Fatalf("section 3 bare ls unexpected: %+v", bsOut.Sections[3])
+	}
+	if bsOut.Sections[4].Path != pkgDir || !strings.Contains(bsOut.Sections[4].Output, "main.go") {
+		t.Fatalf("section 4 subdir ls unexpected: %+v", bsOut.Sections[4])
+	}
+	if bsOut.Sections[5].Path != projRoot || bsOut.Sections[5].Error != "" {
+		t.Fatalf("section 5 git_status unexpected: %+v", bsOut.Sections[5])
+	}
+	if bsOut.Sections[6].Error != "" || !strings.Contains(bsOut.Sections[6].Output, "[main]") {
+		t.Fatalf("section 6 git_worktree unexpected: %+v", bsOut.Sections[6])
+	}
+	if bsOut.Sections[7].Error != "" || !strings.Contains(bsOut.Sections[7].Output, "worktree "+projRoot) {
+		t.Fatalf("section 7 git_worktree --porcelain unexpected: %+v", bsOut.Sections[7])
+	}
+	if bsOut.Sections[8].Error != "" || strings.TrimSpace(bsOut.Sections[8].Output) != projRoot {
+		t.Fatalf("section 8 git rev-parse --show-toplevel unexpected: %+v", bsOut.Sections[8])
+	}
+	if bsOut.Sections[9].Error != "" || !strings.Contains(bsOut.Sections[9].Output, ".git/config") {
+		t.Fatalf("section 9 git config --show-origin unexpected: %+v", bsOut.Sections[9])
+	}
+	if !strings.Contains(bsOut.Sections[10].Error, "permission_denied: path_outside_project") {
+		t.Fatalf("section 10 traversal expected permission_denied: path_outside_project, got %+v", bsOut.Sections[10])
+	}
+	if !strings.Contains(bsOut.Sections[11].Error, "permission_denied: path_outside_project") {
+		t.Fatalf("section 11 symlink escape expected permission_denied: path_outside_project, got %+v", bsOut.Sections[11])
+	}
+
+	// 5. batch_search with project_id + relative cwd ("pkg") and bare ls defaults to pkgDir.
+	bsSubRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "batch_search",
+		Arguments: map[string]any{
+			"project_id": activeProjID,
+			"cwd":        "pkg",
+			"queries":    []map[string]any{{"type": "ls"}},
+		},
+	})
+	if err != nil || bsSubRes.IsError {
+		t.Fatalf("batch_search rel cwd: err=%v res=%+v", err, bsSubRes)
+	}
+	if subOut := decodeStructured[batchSearchOutput](t, bsSubRes); len(subOut.Sections) != 1 || subOut.Sections[0].Path != pkgDir || subOut.Sections[0].Pattern != pkgDir {
+		t.Fatalf("batch_search rel cwd unexpected: %+v", subOut)
+	}
+
+	// 6. Fail-closed project_id / cwd validation errors.
+	errCases := []struct {
+		name         string
+		tool         string
+		args         map[string]any
+		wantCategory string
+		wantReason   string
+	}{
+		{
+			name:         "unknown_project",
+			tool:         "read_batch",
+			args:         map[string]any{"project_id": "prj_missing", "items": []map[string]any{{"path": "pkg/main.go"}}},
+			wantCategory: "not_found",
+			wantReason:   "project_not_found",
+		},
+		{
+			name:         "archived_project",
+			tool:         "quick_outline",
+			args:         map[string]any{"project_id": archivedProjID, "paths": []string{"main.go"}},
+			wantCategory: "conflict",
+			wantReason:   "project_archived",
+		},
+		{
+			name:         "ungranted_project",
+			tool:         "batch_search",
+			args:         map[string]any{"project_id": ungrantedProjID, "queries": []map[string]any{{"type": "ls"}}},
+			wantCategory: "permission_denied",
+			wantReason:   "native_files_scope_denied",
+		},
+		{
+			name:         "outside_absolute_cwd_with_project_id",
+			tool:         "read_batch",
+			args:         map[string]any{"project_id": activeProjID, "cwd": siblingDir, "items": []map[string]any{{"path": "secret.txt"}}},
+			wantCategory: "permission_denied",
+			wantReason:   "path_outside_project",
+		},
+		{
+			name:         "traversal_cwd_with_project_id",
+			tool:         "batch_search",
+			args:         map[string]any{"project_id": activeProjID, "cwd": "../sibling", "queries": []map[string]any{{"type": "ls"}}},
+			wantCategory: "permission_denied",
+			wantReason:   "path_outside_project",
+		},
+	}
+	for _, tc := range errCases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
+			if err != nil {
+				t.Fatalf("%s rpc error: %v", tc.name, err)
+			}
+			if !res.IsError {
+				t.Fatalf("%s expected IsError=true, got %+v", tc.name, res)
+			}
+			env := decodeStructured[fastToolErrorEnvelope](t, res)
+			if env.Error == nil || env.Error.Category != tc.wantCategory || env.Error.Reason != tc.wantReason {
+				t.Fatalf("%s got error %+v, want %s/%s", tc.name, env.Error, tc.wantCategory, tc.wantReason)
+			}
+		})
+	}
+}
+
+func TestAllFileAndShellToolsProjectIDRelativePathsAndGuardrails(t *testing.T) {
+	d, _, session, grantRoot := setupFastToolsTestEnv(t, true, true)
+	ctx := context.Background()
+
+	projRoot := filepath.Join(grantRoot, "repo")
+	pkgDir := filepath.Join(projRoot, "pkg")
+	siblingDir := filepath.Join(grantRoot, "sibling")
+	archivedRoot := filepath.Join(grantRoot, "archived-repo")
+	outsideRoot := t.TempDir()
+	if realOutside, err := filepath.EvalSymlinks(outsideRoot); err == nil {
+		outsideRoot = realOutside
+	}
+	for _, dir := range []string{pkgDir, siblingDir, archivedRoot} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(pkgDir, "main.go"), []byte("package pkg\n\nfunc Greet() string {\n\treturn \"hello\"\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(siblingDir, "secret.txt"), []byte("sibling-only\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(siblingDir, "secret.txt"), filepath.Join(projRoot, "escape_link.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(siblingDir, filepath.Join(projRoot, "escape_dir")); err != nil {
+		t.Fatal(err)
+	}
+
+	addRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "project_add",
+		Arguments: map[string]any{"root": projRoot, "name": "FullRepo"},
+	})
+	if err != nil || addRes.IsError {
+		t.Fatalf("project_add active: err=%v res=%+v", err, addRes)
+	}
+	projID := decodeStructured[projectManagementOutput](t, addRes).Project.ProjectID
+
+	archAdd, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "project_add",
+		Arguments: map[string]any{"root": archivedRoot, "name": "ArchRepo"},
+	})
+	if err != nil || archAdd.IsError {
+		t.Fatalf("project_add archived: err=%v res=%+v", err, archAdd)
+	}
+	archivedProjID := decodeStructured[projectManagementOutput](t, archAdd).Project.ProjectID
+	if rem, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "project_remove",
+		Arguments: map[string]any{"project_id": archivedProjID},
+	}); err != nil || rem.IsError {
+		t.Fatalf("project_remove: err=%v res=%+v", err, rem)
+	}
+
+	adapter := d.cfg.Store.(*runtimeStoreAdapter)
+	ungrantedMap, err := adapter.RegisterRuntimeProject(ctx, projectRegisterInput{
+		Name:  "OutsideRepo",
+		Roots: []projectRootInput{{Path: outsideRoot, Writable: true}},
+	})
+	if err != nil {
+		t.Fatalf("register outside project: %v", err)
+	}
+	ungrantedProjID, _ := ungrantedMap["project_id"].(string)
+
+	mainPath := filepath.Join(pkgDir, "main.go")
+	createdPath := filepath.Join(pkgDir, "created.txt")
+	notePath := filepath.Join(pkgDir, "note.txt")
+
+	// 1. apply_edits with project_id: edit + create + diff + inline verify returning absolute paths.
+	aeRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "apply_edits",
+		Arguments: map[string]any{
+			"project_id": projID,
+			"diff":       true,
+			"verify":     "pwd && cat pkg/created.txt",
+			"edits": []map[string]any{
+				{
+					"path": "pkg/main.go",
+					"hunks": []map[string]any{
+						{"target": `return "hello"`, "replacement": `return "hi"`},
+					},
+				},
+				{
+					"path":   "pkg/created.txt",
+					"create": "created-in-project\n",
+				},
+			},
+		},
+	})
+	if err != nil || aeRes.IsError {
+		t.Fatalf("apply_edits project_id: err=%v res=%+v", err, aeRes)
+	}
+	aeOut := decodeStructured[applyEditsOutput](t, aeRes)
+	if aeOut.Applied != 2 || aeOut.Failed != 0 || len(aeOut.Files) != 2 {
+		t.Fatalf("apply_edits output unexpected: %+v", aeOut)
+	}
+	if aeOut.Files[0].Path != mainPath || !strings.Contains(aeOut.Files[0].Diff, "--- "+mainPath) {
+		t.Fatalf("apply_edits file 0 unexpected: %+v", aeOut.Files[0])
+	}
+	if aeOut.Files[1].Path != createdPath || aeOut.Files[1].Action != "created" {
+		t.Fatalf("apply_edits file 1 unexpected: %+v", aeOut.Files[1])
+	}
+	if aeOut.Verify == nil || aeOut.Verify.ExitCode != 0 || aeOut.Verify.Cwd != projRoot || !strings.Contains(aeOut.Verify.Output, "created-in-project") {
+		t.Fatalf("apply_edits verify unexpected: %+v", aeOut.Verify)
+	}
+
+	// apply_edits confinement: traversal & symlink escape fail closed.
+	aeEsc, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "apply_edits",
+		Arguments: map[string]any{
+			"project_id":  projID,
+			"best_effort": true,
+			"edits": []map[string]any{
+				{"path": "../sibling/secret.txt", "hunks": []map[string]any{{"target": "sibling", "replacement": "x"}}},
+				{"path": "escape_link.txt", "hunks": []map[string]any{{"target": "sibling", "replacement": "x"}}},
+			},
+		},
+	})
+	if err != nil || !aeEsc.IsError {
+		t.Fatalf("apply_edits confinement expected error: err=%v res=%+v", err, aeEsc)
+	}
+	aeEscOut := decodeStructured[applyEditsOutput](t, aeEsc)
+	if !strings.Contains(aeEscOut.Files[0].Error, "path_outside_project") || !strings.Contains(aeEscOut.Files[1].Error, "permission_denied") {
+		t.Fatalf("apply_edits confinement errors unexpected: %+v", aeEscOut.Files)
+	}
+
+	// 2. run_checks with project_id (root + per-command relative and absolute cwd inside project).
+	rcRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "run_checks",
+		Arguments: map[string]any{
+			"project_id":  projID,
+			"output_mode": "full",
+			"commands": []map[string]any{
+				{"name": "root-pwd", "command": "pwd"},
+				{"name": "pkg-pwd", "cwd": "pkg", "command": "pwd && ls main.go"},
+				{"name": "abs-pkg-pwd", "cwd": pkgDir, "command": "pwd && ls main.go"},
+			},
+		},
+	})
+	if err != nil || rcRes.IsError {
+		t.Fatalf("run_checks project_id: err=%v res=%+v", err, rcRes)
+	}
+	rcOut := decodeStructured[runChecksOutput](t, rcRes)
+	if rcOut.Passed != 3 || rcOut.Failed != 0 || rcOut.Results[0].Cwd != projRoot || rcOut.Results[1].Cwd != pkgDir || rcOut.Results[2].Cwd != pkgDir {
+		t.Fatalf("run_checks output unexpected: %+v", rcOut)
+	}
+	if strings.TrimSpace(rcOut.Results[0].Output) != projRoot || !strings.Contains(rcOut.Results[1].Output, "main.go") {
+		t.Fatalf("run_checks output unexpected: %+v", rcOut.Results)
+	}
+
+	// run_checks rejects outside absolute cwd or traversal when project_id is set.
+	if outRC, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "run_checks",
+		Arguments: map[string]any{"project_id": projID, "cwd": siblingDir, "commands": []map[string]any{{"command": "pwd"}}},
+	}); err != nil || !outRC.IsError || decodeStructured[runChecksOutput](t, outRC).Results[0].Error != "path_outside_project" {
+		t.Fatalf("run_checks outside abs cwd expected path_outside_project: err=%v res=%+v", err, outRC)
+	}
+	if travRC, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "run_checks",
+		Arguments: map[string]any{"project_id": projID, "commands": []map[string]any{{"cwd": "../sibling", "command": "pwd"}}},
+	}); err != nil || !travRC.IsError || decodeStructured[runChecksOutput](t, travRC).Results[0].Error != "path_outside_project" {
+		t.Fatalf("run_checks traversal expected path_outside_project: err=%v res=%+v", err, travRC)
+	}
+
+	// 3. Single-file native tools (ls, find, grep, read, write, edit) with project_id.
+	lsRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "ls",
+		Arguments: map[string]any{"project_id": projID},
+	})
+	if err != nil || lsRes.IsError {
+		t.Fatalf("ls project_id: err=%v res=%+v", err, lsRes)
+	}
+	if lsOut := decodeStructured[nativeFileOutput](t, lsRes); lsOut.List == nil || lsOut.List.Path != projRoot {
+		t.Fatalf("ls output unexpected: %+v", lsOut)
+	}
+
+	findRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "find",
+		Arguments: map[string]any{"project_id": projID, "pattern": "*.go"},
+	})
+	if err != nil || findRes.IsError {
+		t.Fatalf("find project_id: err=%v res=%+v", err, findRes)
+	}
+	if fOut := decodeStructured[nativeFileOutput](t, findRes); fOut.Find == nil || fOut.Find.Path != projRoot || len(fOut.Find.Entries) != 1 || fOut.Find.Entries[0] != "pkg/main.go" {
+		t.Fatalf("find output unexpected: %+v", fOut)
+	}
+
+	grepRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "grep",
+		Arguments: map[string]any{"project_id": projID, "pattern": "Greet"},
+	})
+	if err != nil || grepRes.IsError {
+		t.Fatalf("grep project_id: err=%v res=%+v", err, grepRes)
+	}
+	if gOut := decodeStructured[nativeFileOutput](t, grepRes); gOut.Grep == nil || gOut.Grep.Path != projRoot || len(gOut.Grep.Matches) != 1 || gOut.Grep.Matches[0].Path != "pkg/main.go" {
+		t.Fatalf("grep output unexpected: %+v", gOut)
+	}
+
+	writeRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "write",
+		Arguments: map[string]any{"project_id": projID, "path": "pkg/note.txt", "content": "alpha\n"},
+	})
+	if err != nil || writeRes.IsError {
+		t.Fatalf("write project_id: err=%v res=%+v", err, writeRes)
+	}
+	if wOut := decodeStructured[nativeFileOutput](t, writeRes); wOut.Mutation == nil || wOut.Mutation.Path != notePath {
+		t.Fatalf("write output unexpected: %+v", wOut)
+	}
+
+	editRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "edit",
+		Arguments: map[string]any{
+			"project_id": projID,
+			"path":       "pkg/note.txt",
+			"edits":      []map[string]any{{"oldText": "alpha", "newText": "beta"}},
+		},
+	})
+	if err != nil || editRes.IsError {
+		t.Fatalf("edit project_id: err=%v res=%+v", err, editRes)
+	}
+	if eOut := decodeStructured[nativeFileOutput](t, editRes); eOut.Mutation == nil || eOut.Mutation.Path != notePath {
+		t.Fatalf("edit output unexpected: %+v", eOut)
+	}
+
+	readRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "read",
+		Arguments: map[string]any{"project_id": projID, "path": notePath},
+	})
+	if err != nil || readRes.IsError {
+		t.Fatalf("read project_id + abs path: err=%v res=%+v", err, readRes)
+	}
+	if rOut := decodeStructured[nativeFileOutput](t, readRes); rOut.Read == nil || rOut.Read.Path != notePath || rOut.Read.Content != "beta\n" {
+		t.Fatalf("read output unexpected: %+v", rOut)
+	}
+
+	// Single-file confinement & legacy backward compatibility.
+	if travRead, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "read",
+		Arguments: map[string]any{"project_id": projID, "path": "../sibling/secret.txt"},
+	}); err != nil || !travRead.IsError || decodeStructured[nativeFileOutput](t, travRead).Error.Reason != "path_outside_project" {
+		t.Fatalf("read traversal expected path_outside_project: err=%v res=%+v", err, travRead)
+	}
+	if symRead, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "read",
+		Arguments: map[string]any{"project_id": projID, "path": "escape_link.txt"},
+	}); err != nil || !symRead.IsError || decodeStructured[nativeFileOutput](t, symRead).Error.Category != "permission_denied" {
+		t.Fatalf("read symlink escape expected permission_denied: err=%v res=%+v", err, symRead)
+	}
+	if ungrLs, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "ls",
+		Arguments: map[string]any{"project_id": ungrantedProjID},
+	}); err != nil || !ungrLs.IsError || decodeStructured[nativeFileOutput](t, ungrLs).Error.Reason != "native_files_scope_denied" {
+		t.Fatalf("ls ungranted project expected native_files_scope_denied: err=%v res=%+v", err, ungrLs)
+	}
+	if emptyLs, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "ls",
+		Arguments: map[string]any{},
+	}); err != nil || !emptyLs.IsError || decodeStructured[nativeFileOutput](t, emptyLs).Error.Reason != "absolute_path_required" {
+		t.Fatalf("legacy ls without path/project_id expected absolute_path_required: err=%v res=%+v", err, emptyLs)
+	}
+
+	// 4. bash (sync + async + shell_wait) with project_id (both relative and absolute cwd inside project).
+	bashSync, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "bash",
+		Arguments: map[string]any{"project_id": projID, "cwd": "pkg", "command": "pwd && cat note.txt"},
+	})
+	if err != nil || bashSync.IsError {
+		t.Fatalf("bash sync project_id: err=%v res=%+v", err, bashSync)
+	}
+	if bOut := decodeStructured[nativeBashOutput](t, bashSync); bOut.ExitCode != 0 || bOut.Cwd != pkgDir || !strings.Contains(bOut.Output, "beta") {
+		t.Fatalf("bash sync output unexpected: %+v", bOut)
+	}
+
+	bashAbsCwd, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "bash",
+		Arguments: map[string]any{"project_id": projID, "cwd": pkgDir, "command": "pwd && cat note.txt"},
+	})
+	if err != nil || bashAbsCwd.IsError {
+		t.Fatalf("bash sync project_id + abs cwd: err=%v res=%+v", err, bashAbsCwd)
+	}
+	if bOut := decodeStructured[nativeBashOutput](t, bashAbsCwd); bOut.ExitCode != 0 || bOut.Cwd != pkgDir || !strings.Contains(bOut.Output, "beta") {
+		t.Fatalf("bash abs cwd output unexpected: %+v", bOut)
+	}
+
+	bashAsync, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "bash",
+		Arguments: map[string]any{"project_id": projID, "cwd": "pkg", "command": "pwd && echo async-ok", "async": true},
+	})
+	if err != nil || bashAsync.IsError {
+		t.Fatalf("bash async project_id: err=%v res=%+v", err, bashAsync)
+	}
+	bAsyncOut := decodeStructured[nativeBashOutput](t, bashAsync)
+	if !bAsyncOut.Backgrounded || bAsyncOut.JobID == "" || bAsyncOut.Cwd != pkgDir {
+		t.Fatalf("bash async start unexpected: %+v", bAsyncOut)
+	}
+
+	waitRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "shell_wait",
+		Arguments: map[string]any{"job_id": bAsyncOut.JobID, "max_wait_seconds": 10},
+	})
+	if err != nil || waitRes.IsError {
+		t.Fatalf("shell_wait project_id: err=%v res=%+v", err, waitRes)
+	}
+	wJobOut := decodeStructured[shellWaitOutput](t, waitRes)
+	if wJobOut.Status != "delivered" || len(wJobOut.DeliveredJobs) != 1 || wJobOut.DeliveredJobs[0].Cwd != pkgDir || !strings.Contains(wJobOut.DeliveredJobs[0].Output, "async-ok") {
+		t.Fatalf("shell_wait output unexpected: %+v", wJobOut)
+	}
+
+	// bash confinement: traversal, symlink dir escape, archived project, outside absolute cwd.
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{name: "traversal_cwd", args: map[string]any{"project_id": projID, "cwd": "../sibling", "command": "pwd"}, want: "path_outside_project"},
+		{name: "symlink_cwd", args: map[string]any{"project_id": projID, "cwd": "escape_dir", "command": "pwd"}, want: "path_outside_project"},
+		{name: "archived_project", args: map[string]any{"project_id": archivedProjID, "command": "pwd"}, want: "project_archived"},
+		{name: "outside_absolute_cwd", args: map[string]any{"project_id": projID, "cwd": siblingDir, "command": "pwd"}, want: "path_outside_project"},
+		{name: "missing_project_and_cwd", args: map[string]any{"command": "pwd"}, want: "absolute_cwd_required"},
+	} {
+		t.Run("bash_"+tc.name, func(t *testing.T) {
+			res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "bash", Arguments: tc.args})
+			if err != nil {
+				t.Fatalf("bash %s rpc: %v", tc.name, err)
+			}
+			if !res.IsError {
+				t.Fatalf("bash %s expected error", tc.name)
+			}
+			if got := decodeStructured[nativeBashOutput](t, res).Error; got != tc.want {
+				t.Fatalf("bash %s error = %q, want %q", tc.name, got, tc.want)
+			}
+		})
+	}
+
+	// Verify audit target summaries work cleanly with project_id.
+	if got := summarizeToolTarget("bash", map[string]any{"project_id": projID, "cwd": "pkg", "command": "go test ./..."}); !strings.Contains(got, projID+"/pkg") {
+		t.Fatalf("summarizeToolTarget(bash project_id) = %q", got)
+	}
+	if got := summarizeToolTarget("ls", map[string]any{"project_id": projID}); got != projID {
+		t.Fatalf("summarizeToolTarget(ls project_id) = %q, want %q", got, projID)
+	}
+}
+
+func TestNativeBashProjectIDDoesNotProbeBeforeAuthorityAndRespectsProjectSandbox(t *testing.T) {
+	d, _, session, grantRoot := setupFastToolsTestEnv(t, true, false)
+	ctx := context.Background()
+
+	// Without Shell Access, calling bash with an unknown project_id must fail with
+	// native_shell_grant_required (never probing the project registry first).
+	noGrantRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "bash",
+		Arguments: map[string]any{"project_id": "prj_missing", "command": "pwd"},
+	})
+	if err != nil || !noGrantRes.IsError {
+		t.Fatalf("expected error without shell grant: err=%v res=%+v", err, noGrantRes)
+	}
+	if got := decodeStructured[nativeBashOutput](t, noGrantRes).Error; got != "native_shell_grant_required" {
+		t.Fatalf("shell probed project before authority: error=%q", got)
+	}
+
+	// Create two projects: allowedProj inside grantRoot, deniedProj outside.
+	allowedRoot := filepath.Join(grantRoot, "allowed")
+	if err := os.MkdirAll(allowedRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outsideRoot := t.TempDir()
+	if realOut, err := filepath.EvalSymlinks(outsideRoot); err == nil {
+		outsideRoot = realOut
+	}
+	adapter := d.cfg.Store.(*runtimeStoreAdapter)
+	allowedMap, err := adapter.RegisterRuntimeProject(ctx, projectRegisterInput{
+		Name:  "AllowedProj",
+		Roots: []projectRootInput{{Path: allowedRoot, Writable: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deniedMap, err := adapter.RegisterRuntimeProject(ctx, projectRegisterInput{
+		Name:  "DeniedProj",
+		Roots: []projectRootInput{{Path: outsideRoot, Writable: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowedID, _ := allowedMap["project_id"].(string)
+	deniedID, _ := deniedMap["project_id"].(string)
+
+	// Grant project-scoped (sandboxed) Shell Access ONLY to allowedRoot.
+	principalID, principalLabel, err := d.resolvePrincipal(ctx, CallerRemoteAI)
+	if err != nil {
+		t.Fatalf("resolvePrincipal: %v", err)
+	}
+	if _, err := adapter.CreateNativeShellGrant(NativeShellGrant{
+		CallerClass:    CallerRemoteAI,
+		PrincipalID:    principalID,
+		PrincipalLabel: principalLabel,
+		Scope:          "project",
+		Roots:          []string{allowedRoot},
+	}); err != nil {
+		t.Fatalf("create project-scoped shell grant: %v", err)
+	}
+
+	// Sandboxed bash on allowedID succeeds and returns absolute cwd.
+	okRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "bash",
+		Arguments: map[string]any{"project_id": allowedID, "command": "echo sandbox-ok"},
+	})
+	if err != nil || okRes.IsError {
+		t.Fatalf("sandboxed bash on allowed project failed: err=%v res=%+v", err, okRes)
+	}
+	if out := decodeStructured[nativeBashOutput](t, okRes); out.Cwd != allowedRoot || !strings.Contains(out.Output, "sandbox-ok") {
+		t.Fatalf("sandboxed bash unexpected output: %+v", out)
+	}
+
+	// Sandboxed bash on deniedID fails closed with native_shell_scope_denied.
+	denyRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "bash",
+		Arguments: map[string]any{"project_id": deniedID, "command": "pwd"},
+	})
+	if err != nil || !denyRes.IsError {
+		t.Fatalf("sandboxed bash on denied project expected error: err=%v res=%+v", err, denyRes)
+	}
+	if got := decodeStructured[nativeBashOutput](t, denyRes).Error; got != "native_shell_scope_denied" {
+		t.Fatalf("sandboxed bash on denied project error = %q, want native_shell_scope_denied", got)
+	}
+}
