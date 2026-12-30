@@ -213,6 +213,56 @@ final class PeerTrustPolicyTests: XCTestCase {
         XCTAssertNil(PeerRequirement.make(identifier: "   ", teamIdentifier: nil))
     }
 
+    func testUnsignedDevBundlePermitsAppRoleOnlyWithoutExplicitSignedExpectation() {
+        let allowed = PeerTrustPolicy.decide(
+            role: HostIPCRole.app,
+            expectedDaemon: nil,
+            allowUnverifiedPeer: false,
+            allowUnsignedDevBundle: true
+        )
+        if case .allowUnsignedDevAppPeer = allowed {} else {
+            XCTFail("unsigned-dev bundle with nil expectation must return allowUnsignedDevAppPeer, got \(allowed)")
+        }
+
+        // An explicit expectation with empty team MUST still refuse (never downgrade).
+        let explicitEmptyTeam = PeerTrustPolicy.decide(
+            role: HostIPCRole.app,
+            expectedDaemon: ExpectedPeerSignature(signingIdentifier: "com.codebridge.daemon", teamIdentifier: ""),
+            allowUnverifiedPeer: true,
+            allowUnsignedDevBundle: true
+        )
+        XCTAssertTrue(explicitEmptyTeam.isRefusal)
+
+        // A full signed expectation MUST still require a live Apple-verified peer.
+        let expected = ExpectedPeerSignature(signingIdentifier: "com.codebridge.daemon", teamIdentifier: "TEAMID123")
+        let verified = PeerTrustPolicy.decide(
+            role: HostIPCRole.app,
+            expectedDaemon: expected,
+            allowUnverifiedPeer: true,
+            allowUnsignedDevBundle: true
+        )
+        XCTAssertEqual(verified, .requireVerifiedPeer(expected))
+    }
+
+    func testIsUnsignedDevBundleRequiresExplicitInfoPlistMarkers() {
+        XCTAssertTrue(HostIPCPaths.isUnsignedDevBundle([
+            "CodeBridgeBuildKind": "unsigned-dev",
+            "CodeBridgeUnsignedDevBuild": true,
+            HostIPCPaths.sealedTeamIdentifierInfoKey: "",
+        ]))
+        XCTAssertFalse(HostIPCPaths.isUnsignedDevBundle([:]))
+        XCTAssertFalse(HostIPCPaths.isUnsignedDevBundle([
+            "CodeBridgeBuildKind": "signed",
+            "CodeBridgeUnsignedDevBuild": false,
+            HostIPCPaths.sealedTeamIdentifierInfoKey: "TEAMID123",
+        ]))
+        XCTAssertFalse(HostIPCPaths.isUnsignedDevBundle([
+            "CodeBridgeBuildKind": "unsigned-dev",
+            "CodeBridgeUnsignedDevBuild": true,
+            HostIPCPaths.sealedTeamIdentifierInfoKey: "TEAMID123",
+        ]))
+    }
+
 }
 
 final class ProtocolNegotiationTests: XCTestCase {

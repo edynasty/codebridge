@@ -4278,11 +4278,18 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         invalidateLaunchctlCache()
         let snapshot = try DaemonLaunchctl.inspect(label: HostIPCPaths.daemonLaunchAgentLabel)
         let pidText = snapshot.pid.map { "PID \($0)" } ?? "starting"
+        if let team = installed.teamIdentifier, !team.isEmpty {
+            return L10n.format(
+                "desktop.service.installed_summary",
+                fallback: "Background service active (%@) · Team %@",
+                pidText,
+                team
+            )
+        }
         return L10n.format(
-            "desktop.service.installed_summary",
-            fallback: "Background service active (%@) · Team %@",
-            pidText,
-            installed.teamIdentifier ?? "-"
+            "desktop.service.installed_unsigned_summary",
+            fallback: "Background service active (%@) · Unsigned mode",
+            pidText
         )
     }
 
@@ -4447,7 +4454,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         switch updatePhase {
         case .available(let res):
             return res.updateAvailable && updateBannerDismissedTag != res.latestTag
-        case .downloading, .verifying, .installing, .restarting, .downloadedToFinder:
+        case .downloading, .verifying, .resigning, .installing, .restarting, .downloadedToFinder:
             return true
         default:
             return false
@@ -4463,10 +4470,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     }
 
     func checkForUpdates() {
-        if case .downloading = updatePhase { return }
-        if case .verifying = updatePhase { return }
-        if case .installing = updatePhase { return }
-        if case .restarting = updatePhase { return }
+        if updatePhase.isBusy { return }
 
         updateTask?.cancel()
         updateBannerDismissedTag = ""
@@ -4514,7 +4518,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             return
         }
 
-        if res.installMode == .directAppSwap {
+        if res.installMode.supportsDirectUpdate {
             let alert = NSAlert()
             alert.alertStyle = .informational
             alert.messageText = L10n.format(
@@ -4522,11 +4526,20 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                 fallback: "Update CodeBridge to %@?",
                 res.latestTag
             )
-            alert.informativeText = L10n.format(
-                "desktop.update.confirm_body_fmt",
-                fallback: "CodeBridge will download %@ directly from GitHub Releases, verify its SHA-256 checksum, replace the app bundle, and relaunch automatically.",
-                asset.name
-            )
+            if res.installMode == .directResignAndSwap, let teamID = res.resignIdentity?.teamID {
+                alert.informativeText = L10n.format(
+                    "desktop.update.confirm_resign_body_fmt",
+                    fallback: "CodeBridge will download %@ directly from GitHub Releases, verify its SHA-256 checksum, re-sign it locally with your Apple certificate (Team %@) to preserve TCC permissions and signed IPC, replace the app bundle, and relaunch automatically.",
+                    asset.name,
+                    teamID
+                )
+            } else {
+                alert.informativeText = L10n.format(
+                    "desktop.update.confirm_body_fmt",
+                    fallback: "CodeBridge will download %@ directly from GitHub Releases, verify its SHA-256 checksum, replace the app bundle, and relaunch automatically.",
+                    asset.name
+                )
+            }
             alert.addButton(withTitle: L10n.text("desktop.update.update_now", fallback: "Update Now"))
             alert.addButton(withTitle: L10n.text("common.cancel", fallback: "Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -4540,7 +4553,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         updateTask = Task { [weak self] in
             do {
                 let targetDir: URL
-                if res.installMode == .directAppSwap {
+                if res.installMode.supportsDirectUpdate {
                     targetDir = URL(fileURLWithPath: HostIPCPaths.applicationSupportDirectory, isDirectory: true)
                         .appendingPathComponent("updates/\(res.latestTag)", isDirectory: true)
                 } else {
@@ -4565,13 +4578,19 @@ final class DesktopWorkspaceViewModel: ObservableObject {
                     self?.updatePhase = .verifying(res)
                 }
 
-                if res.installMode == .directAppSwap {
+                if res.installMode.supportsDirectUpdate {
                     await MainActor.run {
-                        self?.updatePhase = .installing(res)
+                        self?.updatePhase = res.installMode == .directResignAndSwap ? .resigning(res) : .installing(res)
                     }
                     try updater.stageAndScheduleAppSwap(
                         verifiedArchiveURL: downloadedURL,
-                        expectSignedBundle: asset.isSignedBundle
+                        expectSignedBundle: asset.isSignedBundle,
+                        resignIdentity: res.resignIdentity,
+                        onResigning: { [weak self] in
+                            Task { @MainActor in
+                                self?.updatePhase = .resigning(res)
+                            }
+                        }
                     )
                     await MainActor.run {
                         self?.updatePhase = .restarting(res)

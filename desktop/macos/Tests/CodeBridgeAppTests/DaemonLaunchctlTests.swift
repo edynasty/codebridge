@@ -396,4 +396,17 @@ final class DaemonLaunchctlTests: XCTestCase {
             .needsUpdate(payloadCDHash: "new999", installedCDHash: nil)
         )
     }
+
+    func testUnsignedPayloadValidationAcceptsMachOAndRejectsNonMachO() throws {
+        let installer = DaemonInstaller(allowUnsignedDevMode: true)
+        let machO = try installer.verifyUnsignedPayload(at: URL(fileURLWithPath: "/usr/bin/true"))
+        XCTAssertNil(machO.teamIdentifier)
+        XCTAssertTrue(machO.cdhash?.hasPrefix("sha256:") == true)
+        XCTAssertEqual(machO.cdhash?.count, "sha256:".count + 64)
+
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("cb-not-macho-\(UUID().uuidString)")
+        try Data("not a mach-o binary".utf8).write(to: tmp)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        XCTAssertThrowsError(try installer.verifyUnsignedPayload(at: tmp))
+    }
 }

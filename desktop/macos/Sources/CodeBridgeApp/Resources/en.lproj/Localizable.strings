@@ -674,6 +674,7 @@
 "desktop.connections.uninstall_service" = "Uninstall";
 "desktop.connections.service_title" = "Background Service";
 "desktop.service.installed_summary" = "Background service active (%@) · Team %@";
+"desktop.service.installed_unsigned_summary" = "Background service active (%@) · Unsigned mode";
 "desktop.service.uninstalled_summary" = "Background service removed (runtime data preserved).";
 
 "desktop.settings.title" = "Settings";
@@ -687,6 +688,7 @@
 "desktop.settings.version" = "Version";
 "desktop.settings.signing" = "Code Signature";
 "desktop.settings.unsigned" = "Unsigned development build";
+"desktop.settings.unsigned_local_ipc" = "Unsigned mode (same-user local IPC)";
 "desktop.settings.data_dir" = "Data Directory";
 
 /* Universal MCP Hub & Multi-Principal Controls */
@@ -1258,11 +1260,14 @@
 "desktop.update.available_badge_fmt" = "Update %@";
 "desktop.update.available_title_fmt" = "CodeBridge %@ is available";
 "desktop.update.available_direct_fmt" = "Ready to download %@ directly from GitHub Releases, verify SHA-256, and update automatically.";
+"desktop.update.available_resign_fmt" = "Ready to download %@ directly from GitHub Releases, verify SHA-256, re-sign locally with your Apple certificate (Team %@), and update automatically while preserving TCC & signed IPC.";
 "desktop.update.available_signed_mismatch_fmt" = "Release %@ only publishes an unsigned-dev macOS package, while this Mac runs a signed CodeBridge.app. To preserve macOS TCC and signed Host IPC, download the verified DMG below or rebuild locally with your Apple certificate.";
 "desktop.update.available_download_only_fmt" = "Ready to download %@ directly from GitHub Releases with SHA-256 verification into Downloads.";
 "desktop.update.no_asset_fmt" = "Release %@ does not include a matching macOS package for this architecture.";
 "desktop.update.downloading_fmt" = "Downloading %@ (%@)…";
 "desktop.update.verifying_fmt" = "Verifying SHA-256 checksum of %@…";
+"desktop.update.resigning_badge" = "Signing";
+"desktop.update.resigning_fmt" = "Re-signing %@ with local Apple certificate (Team %@)…";
 "desktop.update.installing_fmt" = "Installing %@…";
 "desktop.update.restarting_fmt" = "Update %@ installed. Relaunching CodeBridge…";
 "desktop.update.downloaded_fmt" = "Verified package saved to %@.";
@@ -1270,6 +1275,7 @@
 "desktop.update.signed_rebuild_label" = "Signed local upgrade command:";
 "desktop.update.confirm_title_fmt" = "Update CodeBridge to %@?";
 "desktop.update.confirm_body_fmt" = "CodeBridge will download %@ directly from GitHub Releases, verify its SHA-256 checksum, replace the app bundle, and relaunch automatically.";
+"desktop.update.confirm_resign_body_fmt" = "CodeBridge will download %@ directly from GitHub Releases, verify its SHA-256 checksum, re-sign it locally with your Apple certificate (Team %@) to preserve TCC permissions and signed IPC, replace the app bundle, and relaunch automatically.";
 "desktop.update.overview_row" = "App Version";
 "desktop.update.check_short" = "Check";
 "desktop.update.idle_hint" = "Click Check for Updates to query the latest GitHub Release directly.";

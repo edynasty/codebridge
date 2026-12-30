@@ -24,6 +24,7 @@ type hostSigning struct {
 	AppRoleConfigured bool   `json:"app_role_configured"`
 	TeamID            string `json:"team_id,omitempty"`
 	BundleID          string `json:"bundle_id,omitempty"`
+	UnsignedDevMode   bool   `json:"unsigned_dev_mode,omitempty"`
 }
 
 // hostListeners reports the only two endpoints the daemon opens.
@@ -269,6 +270,7 @@ func (d *Daemon) hostHealthSnapshot(caller hostCaller) hostHealthResult {
 			AppRoleConfigured: appRoleConfigured(d.cfg),
 			TeamID:            d.cfg.AppTeamID,
 			BundleID:          d.cfg.AppBundleID,
+			UnsignedDevMode:   !d.cfg.AppSigningConfigured() && d.cfg.AppUnsignedDevConfigured(),
 		},
 		ProbeEnabled: d.ProbeEnabled(),
 		ComputerTCC:  d.ComputerTCCBoundaryCheck(),

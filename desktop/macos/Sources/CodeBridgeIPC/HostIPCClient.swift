@@ -204,6 +204,7 @@ public final class HostIPCClient {
         public var capabilities: [String]
         public var expectedDaemon: ExpectedPeerSignature?
         public var allowUnverifiedPeer: Bool
+        public var allowUnsignedDevBundle: Bool
         public var timeout: TimeInterval
 
         public init(
@@ -214,6 +215,7 @@ public final class HostIPCClient {
             capabilities: [String] = ["local_ui", "computer", HostIPCCapability.credentials],
             expectedDaemon: ExpectedPeerSignature? = HostIPCPaths.expectedDaemonSignature(),
             allowUnverifiedPeer: Bool = HostIPCPaths.allowsUnverifiedPeer,
+            allowUnsignedDevBundle: Bool = HostIPCPaths.isUnsignedDevBundle(),
             timeout: TimeInterval = 5
         ) {
             self.socketPath = socketPath
@@ -223,6 +225,7 @@ public final class HostIPCClient {
             self.capabilities = capabilities
             self.expectedDaemon = expectedDaemon
             self.allowUnverifiedPeer = allowUnverifiedPeer
+            self.allowUnsignedDevBundle = allowUnsignedDevBundle
             self.timeout = timeout
         }
 
@@ -293,12 +296,13 @@ public final class HostIPCClient {
             throw HostIPCError.peerUIDMismatch(expected: ownUID, actual: credentials.uid)
         }
 
-        // Peer trust policy: role=app is never allowed to skip verification, with or without the
-        // environment opt-in (which exists only for Phase 0 diagnostics/harness).
+        // Peer trust policy: signed apps never skip Apple-anchored verification;
+        // unsigned-dev bundles still enforce same-user UID + external codebridged path.
         let decision = PeerTrustPolicy.decide(
             role: configuration.role,
             expectedDaemon: configuration.expectedDaemon,
-            allowUnverifiedPeer: configuration.allowUnverifiedPeer
+            allowUnverifiedPeer: configuration.allowUnverifiedPeer,
+            allowUnsignedDevBundle: configuration.allowUnsignedDevBundle
         )
         switch decision {
         case .refuse(let reason):
@@ -308,6 +312,16 @@ public final class HostIPCClient {
             )
             close()
             throw HostIPCError.unverifiedPeer(reason)
+        case .allowUnsignedDevAppPeer(let reason):
+            let external = PeerIdentity.verifyExternalUnsignedDaemon(fileDescriptor: connection.fileDescriptor)
+            let actual = PeerIdentity.inspect(fileDescriptor: connection.fileDescriptor)
+            guard external.ok else {
+                let detail = external.reason ?? reason
+                peerVerification = .unverifiable(reason: detail, actual: actual)
+                close()
+                throw HostIPCError.unverifiedPeer(detail)
+            }
+            peerVerification = .unverifiable(reason: reason, actual: actual)
         case .allowUnverifiedDiagnosticsPeer(let reason):
             peerVerification = .unverifiable(
                 reason: reason,

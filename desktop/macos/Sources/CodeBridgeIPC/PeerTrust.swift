@@ -39,6 +39,10 @@ public enum PeerRequirement {
 public enum PeerTrustDecision: Equatable, Sendable {
     /// The peer signature must be verified with an Apple-anchored requirement before any call.
     case requireVerifiedPeer(ExpectedPeerSignature)
+    /// Unsigned-dev app bundle only: the running bundle itself explicitly declares
+    /// `CodeBridgeBuildKind == "unsigned-dev"` with no sealed Team ID. Peer UID and
+    /// external-location daemon executable checks are still strictly enforced.
+    case allowUnsignedDevAppPeer(reason: String)
     /// Phase 0 diagnostics only: the local pre-check may be skipped (peer UID is still enforced).
     /// Harness peers are only acceptable for services that carry no OS authority.
     case allowUnverifiedDiagnosticsPeer(reason: String)
@@ -54,6 +58,8 @@ public enum PeerTrustDecision: Equatable, Sendable {
         switch self {
         case .requireVerifiedPeer(let expected):
             return "verified peer required: \(PeerRequirement.describe(identifier: expected.signingIdentifier, teamIdentifier: expected.teamIdentifier))"
+        case .allowUnsignedDevAppPeer(let reason):
+            return reason
         case .allowUnverifiedDiagnosticsPeer(let reason):
             return reason
         case .refuse(let reason):
@@ -65,21 +71,31 @@ public enum PeerTrustDecision: Equatable, Sendable {
 /// Client-side peer trust policy.
 ///
 /// Frozen rules (parent integration security finding, 2026-10-02):
-/// - `role = app` **never** accepts an unverified or ad-hoc peer, with or without the environment
+/// - For **signed** bundles (and whenever an expected daemon identity is configured),
+///   `role = app` **never** accepts an unverified or ad-hoc peer, with or without the environment
 ///   opt-in; it additionally requires a configured daemon signing identifier **and** a non-empty
 ///   Team ID, so an unsigned same-user process cannot impersonate the daemon to a signed app.
+/// - For explicitly marked `unsigned-dev` app bundles (`allowUnsignedDevBundle == true` and no
+///   configured expected signed daemon), `role = app` may proceed in same-user UID + external
+///   `codebridged` path verification mode.
 /// - the unverified exception exists only for Phase 0 `diagnostics` (and `harness`, which receives
 ///   no OS services); everything else fails closed.
 public enum PeerTrustPolicy {
     public static func decide(
         role: String,
         expectedDaemon: ExpectedPeerSignature?,
-        allowUnverifiedPeer: Bool
+        allowUnverifiedPeer: Bool,
+        allowUnsignedDevBundle: Bool = false
     ) -> PeerTrustDecision {
         let identifier = expectedDaemon?.signingIdentifier ?? ""
         let team = (expectedDaemon?.teamIdentifier ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
 
         if role == HostIPCRole.app {
+            if expectedDaemon == nil && allowUnsignedDevBundle {
+                return .allowUnsignedDevAppPeer(
+                    reason: "unsigned-dev app bundle: peer UID and external codebridged path are enforced"
+                )
+            }
             guard !identifier.isEmpty else {
                 return .refuse(
                     reason: "role=app requires CODEBRIDGE_EXPECT_DAEMON_SIGNING_ID; refusing to connect to an "

@@ -674,6 +674,7 @@
 "desktop.connections.uninstall_service" = "卸载服务";
 "desktop.connections.service_title" = "后台守护服务";
 "desktop.service.installed_summary" = "后台服务已就绪（%@）· 团队 %@";
+"desktop.service.installed_unsigned_summary" = "后台服务已就绪（%@）· 未签名模式";
 "desktop.service.uninstalled_summary" = "后台服务已卸载（运行数据已保留）。";
 
 "desktop.settings.title" = "设置";
@@ -687,6 +688,7 @@
 "desktop.settings.version" = "版本";
 "desktop.settings.signing" = "代码签名";
 "desktop.settings.unsigned" = "未签名开发构建";
+"desktop.settings.unsigned_local_ipc" = "未签名模式（同用户本地 IPC）";
 "desktop.settings.data_dir" = "数据目录";
 
 /* 通用 MCP Hub 与多端点权限管理 */
@@ -1258,11 +1260,14 @@
 "desktop.update.available_badge_fmt" = "新版本 %@";
 "desktop.update.available_title_fmt" = "发现新版本 CodeBridge %@";
 "desktop.update.available_direct_fmt" = "可直接从 GitHub Release 下载 %@，校验 SHA-256 后自动替换并重启。";
+"desktop.update.available_resign_fmt" = "可直接从 GitHub Release 下载 %@，校验 SHA-256 并使用本机 Apple 证书（团队 %@）自动重签后替换重启，完整保留 TCC 权限与签名 IPC。";
 "desktop.update.available_signed_mismatch_fmt" = "Release %@ 仅提供未签名开发包（unsigned-dev），而当前 Mac 运行的是已签名版本。为避免破坏 macOS TCC 权限与签名 IPC，可下载经 SHA-256 校验的安装包，或使用下方命令本机签名升级。";
 "desktop.update.available_download_only_fmt" = "可直接从 GitHub Release 下载 %@ 并校验 SHA-256 保存到「下载」目录。";
 "desktop.update.no_asset_fmt" = "Release %@ 暂未包含当前 Mac 架构的安装包。";
 "desktop.update.downloading_fmt" = "正在下载 %@（%@）…";
 "desktop.update.verifying_fmt" = "正在校验 %@ 的 SHA-256…";
+"desktop.update.resigning_badge" = "重签中";
+"desktop.update.resigning_fmt" = "正在自动重签 %@（本机 Apple 证书 · 团队 %@）…";
 "desktop.update.installing_fmt" = "正在安装 %@…";
 "desktop.update.restarting_fmt" = "已安装 %@，正在自动重启 CodeBridge…";
 "desktop.update.downloaded_fmt" = "已完成 SHA-256 校验并保存到 %@。";
@@ -1270,6 +1275,7 @@
 "desktop.update.signed_rebuild_label" = "本机签名升级命令：";
 "desktop.update.confirm_title_fmt" = "更新 CodeBridge 至 %@？";
 "desktop.update.confirm_body_fmt" = "将直接从 GitHub Release 下载 %@ 并校验 SHA-256，替换应用包后自动重启 CodeBridge。";
+"desktop.update.confirm_resign_body_fmt" = "将直接从 GitHub Release 下载 %@ 并校验 SHA-256，使用本机 Apple 证书（团队 %@）自动重签以保留 TCC 权限与签名 IPC，随后替换应用包并自动重启 CodeBridge。";
 "desktop.update.overview_row" = "应用版本";
 "desktop.update.check_short" = "检查更新";
 "desktop.update.idle_hint" = "点击「检查更新」直接查询 GitHub Release 最新版本。";

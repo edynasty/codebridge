@@ -136,6 +136,35 @@ public enum PeerIdentity {
         return describe(code: code, pid: nil)
     }
 
+    /// Resolves the live executable path of `pid` directly from the kernel (`proc_pidpath`).
+    public static func executablePath(pid: pid_t) -> String? {
+        guard pid > 0 else { return nil }
+        var buffer = [CChar](repeating: 0, count: 4096)
+        let length = Darwin.proc_pidpath(pid, &buffer, UInt32(buffer.count))
+        guard length > 0 else { return nil }
+        return String(cString: buffer)
+    }
+
+    /// Verifies that an unsigned-dev daemon peer is a live external `codebridged` binary
+    /// located physically outside any `.app` bundle (F2 topology invariant).
+    public static func verifyExternalUnsignedDaemon(fileDescriptor: Int32) -> (ok: Bool, executablePath: String?, reason: String?) {
+        guard let credentials = credentials(fileDescriptor: fileDescriptor) else {
+            return (false, nil, "peer credentials unavailable")
+        }
+        guard let rawPath = executablePath(pid: credentials.pid) ?? inspect(fileDescriptor: fileDescriptor)?.executablePath,
+              !rawPath.isEmpty else {
+            return (false, nil, "daemon peer executable path is unknown; external-install topology cannot be verified")
+        }
+        let resolvedURL = URL(fileURLWithPath: rawPath).resolvingSymlinksInPath()
+        guard DaemonLocationPolicy.isExternal(resolvedURL) else {
+            return (false, resolvedURL.path, "daemon peer is not a physically external binary (inside an .app bundle or unresolvable): \(resolvedURL.path)")
+        }
+        guard resolvedURL.lastPathComponent == HostIPCPaths.daemonExecutableName else {
+            return (false, resolvedURL.path, "daemon peer executable \(resolvedURL.lastPathComponent) is not \(HostIPCPaths.daemonExecutableName)")
+        }
+        return (true, resolvedURL.path, nil)
+    }
+
     /// Best-effort live identity of a socket peer: audit token when available, PID otherwise.
     public static func inspect(fileDescriptor: Int32) -> SigningIdentity? {
         guard let credentials = credentials(fileDescriptor: fileDescriptor) else { return nil }

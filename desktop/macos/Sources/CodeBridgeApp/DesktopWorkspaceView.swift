@@ -1440,7 +1440,7 @@ struct DesktopOverviewPane: View {
                     HStack(spacing: CBSpacing.sm) {
                         if let res, res.updateAvailable, res.asset != nil, !viewModel.updatePhase.isBusy {
                             Button(
-                                res.installMode == .directAppSwap
+                                res.installMode.supportsDirectUpdate
                                     ? L10n.format("desktop.update.update_to_fmt", fallback: "Update to %@", res.latestTag)
                                     : L10n.format("desktop.update.download_to_fmt", fallback: "Download %@", res.latestTag)
                             ) {
@@ -1488,6 +1488,8 @@ struct DesktopOverviewPane: View {
                     }
                 } else if case .verifying = viewModel.updatePhase {
                     ProgressView().progressViewStyle(.linear)
+                } else if case .resigning = viewModel.updatePhase {
+                    ProgressView().progressViewStyle(.linear)
                 } else if case .installing = viewModel.updatePhase {
                     ProgressView().progressViewStyle(.linear)
                 }
@@ -1501,6 +1503,8 @@ struct DesktopOverviewPane: View {
             switch res.installMode {
             case .directAppSwap:
                 return L10n.format("desktop.update.available_direct_fmt", fallback: "Ready to download %@ directly from GitHub Releases, verify SHA-256, and update automatically.", res.asset?.name ?? res.latestTag)
+            case .directResignAndSwap:
+                return L10n.format("desktop.update.available_resign_fmt", fallback: "Ready to download %@ directly from GitHub Releases, verify SHA-256, re-sign locally with your Apple certificate (Team %@), and update automatically while preserving TCC & signed IPC.", res.asset?.name ?? res.latestTag, res.resignIdentity?.teamID ?? "-")
             case .signedMismatchDownloadOnly:
                 return L10n.format("desktop.update.available_signed_mismatch_fmt", fallback: "Release %@ only publishes an unsigned-dev macOS package, while this Mac runs a signed CodeBridge.app.", res.latestTag)
             case .downloadToDownloadsOnly:
@@ -1514,6 +1518,8 @@ struct DesktopOverviewPane: View {
             return L10n.format("desktop.update.downloading_fmt", fallback: "Downloading %@ (%@)…", res.asset?.name ?? res.latestTag, progressText)
         case .verifying(let res):
             return L10n.format("desktop.update.verifying_fmt", fallback: "Verifying SHA-256 checksum of %@…", res.asset?.name ?? res.latestTag)
+        case .resigning(let res):
+            return L10n.format("desktop.update.resigning_fmt", fallback: "Re-signing %@ with local Apple certificate (Team %@)…", res.latestTag, res.resignIdentity?.teamID ?? "-")
         case .installing(let res):
             return L10n.format("desktop.update.installing_fmt", fallback: "Installing %@…", res.latestTag)
         case .restarting(let res):

@@ -241,20 +241,28 @@ jobs:
             ditto desktop/macos/build/CodeBridge.app "${DMG_STAGE}/CodeBridge.app"
             ln -s /Applications "${DMG_STAGE}/Applications"
             printf '%s\n' \
-              'CodeBridge (macOS Unsigned Development Build)' \
-              '=============================================' \
+              'CodeBridge (macOS Unsigned Build)' \
+              '=================================' \
               '' \
-              'IMPORTANT: This DMG was packaged without a paid Apple Developer ID certificate.' \
-              'Because macOS CodeBridge.app verifies signed Host IPC using an Apple Team ID,' \
-              'an unsigned bundle CANNOT install or authenticate to the LaunchAgent daemon.' \
+              'Quick Start (No Xcode or Apple Developer Account Required):' \
+              '  1. Drag CodeBridge.app into your Applications folder.' \
+              '  2. On first launch, macOS Gatekeeper will warn about an unnotarized app.' \
+              '     Open System Settings -> Privacy & Security and click "Open Anyway"' \
+              '     (or run: xattr -dr com.apple.quarantine /Applications/CodeBridge.app).' \
+              '  3. Inside CodeBridge, click "Install Background Service" — works out of the box' \
+              '     using same-user local IPC.' \
+              '  4. Future updates work in one click inside CodeBridge (Settings -> Software Update)' \
+              '     with automatic SHA-256 verification and no repeat Gatekeeper prompts.' \
               '' \
-              'Option A — Recommended (full native macOS app, free Apple ID):' \
-              'Build and sign locally with a free Apple Development certificate in Xcode:' \
+              'Optional — Signed Build (Stable macOS TCC Permissions Across Updates):' \
+              'If you have Xcode and a free Apple ID (Apple Development certificate), you can' \
+              'build a signed copy once with:' \
               '  git clone https://github.com/edynasty/codebridge.git' \
-              '  cd codebridge' \
-              '  make deploy-macos' \
+              '  cd codebridge && make deploy-macos' \
+              'Afterward, in-app updates automatically re-sign new Releases locally with your' \
+              'matching Apple certificate to preserve Screen Recording / Accessibility grants.' \
               '' \
-              'Option B — Zero-signing CLI + Web Management Console (no Xcode needed):' \
+              'Headless CLI + Web Console Alternative:' \
               'Download codebridged_<version>_darwin_<arch>.tar.gz from GitHub Releases and run:' \
               '  ./codebridged run -disable-tunnel -web-addr 127.0.0.1:8091' \
               'Then open http://127.0.0.1:8091 in your browser.' \

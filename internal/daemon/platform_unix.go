@@ -79,12 +79,20 @@ func defaultPlatformPaths() (dataDir, runDir, logFile string, pingCommand []stri
 }
 
 func (d *Daemon) verifyAppPeerPlatform(pid int) error {
-	if !d.cfg.AppSigningConfigured() {
-		return &hostipc.SignatureError{PID: pid, Reason: "signing_identity_not_configured",
-			Detail: "no -app-team-id/-app-bundle-id configured"}
+	// Signed mode ALWAYS takes precedence whenever an Apple Team ID is configured.
+	if strings.TrimSpace(d.cfg.AppTeamID) != "" {
+		if !d.cfg.AppSigningConfigured() {
+			return &hostipc.SignatureError{PID: pid, Reason: "signing_identity_not_configured",
+				Detail: "app-team-id configured without app-bundle-id"}
+		}
+		requirement := hostipc.AppRequirement(d.cfg.AppTeamID, d.cfg.AppBundleID)
+		return hostipc.VerifyPeerCodeSignature(pid, requirement)
 	}
-	requirement := hostipc.AppRequirement(d.cfg.AppTeamID, d.cfg.AppBundleID)
-	return hostipc.VerifyPeerCodeSignature(pid, requirement)
+	if runtime.GOOS == "darwin" && d.cfg.AppUnsignedDevConfigured() {
+		return hostipc.VerifyUnsignedAppPeer(pid, d.cfg.AppBundleID)
+	}
+	return &hostipc.SignatureError{PID: pid, Reason: "signing_identity_not_configured",
+		Detail: "no -app-team-id/-app-bundle-id configured"}
 }
 
 func ensureRunDirPermissions(dir string) error {
@@ -123,7 +131,10 @@ func killProcessGroup(proc *os.Process) {
 }
 
 func appRoleConfigured(cfg Config) bool {
-	return cfg.AppSigningConfigured()
+	if cfg.AppSigningConfigured() {
+		return true
+	}
+	return runtime.GOOS == "darwin" && cfg.AppUnsignedDevConfigured()
 }
 
 func platformNativeHostChecks() []SmokeCheck {

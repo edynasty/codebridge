@@ -328,7 +328,10 @@ private struct DesktopSettingsView: View {
     }
 
     private static let cachedSigningSummary: String = {
-        if let id = PeerIdentity.signingIdentity(pid: getpid()) {
+        if HostIPCPaths.isUnsignedDevBundle() {
+            return L10n.text("desktop.settings.unsigned_local_ipc", fallback: "Unsigned mode (same-user local IPC)")
+        }
+        if let id = PeerIdentity.signingIdentity(pid: getpid()), !id.isAdHoc, !(id.teamIdentifier ?? "").isEmpty {
             return id.description
         }
         return L10n.text("desktop.settings.unsigned", fallback: "Unsigned development build")
@@ -562,6 +565,9 @@ private struct DesktopSettingsView: View {
                 } else if case .verifying = viewModel.updatePhase {
                     ProgressView()
                         .progressViewStyle(.linear)
+                } else if case .resigning = viewModel.updatePhase {
+                    ProgressView()
+                        .progressViewStyle(.linear)
                 } else if case .installing = viewModel.updatePhase {
                     ProgressView()
                         .progressViewStyle(.linear)
@@ -613,7 +619,7 @@ private struct DesktopSettingsView: View {
                             viewModel.startUpdateInstallOrDownload()
                         } label: {
                             Label(
-                                res.installMode == .directAppSwap
+                                res.installMode.supportsDirectUpdate
                                     ? L10n.format("desktop.update.update_to_fmt", fallback: "Update to %@", res.latestTag)
                                     : L10n.format("desktop.update.download_to_fmt", fallback: "Download %@", res.latestTag),
                                 systemImage: "arrow.down.circle.fill"
@@ -682,6 +688,8 @@ private struct DesktopSettingsView: View {
             CBStatusBadge(text: total > 0 ? "\(min(99, pct))%" : ByteCountFormatter.string(fromByteCount: downloaded, countStyle: .file), tint: CBColor.warning, compact: true)
         case .verifying:
             CBStatusBadge(text: "SHA-256", tint: CBColor.warning, compact: true)
+        case .resigning:
+            CBStatusBadge(text: L10n.text("desktop.update.resigning_badge", fallback: "Signing"), tint: CBColor.info, compact: true)
         case .installing, .restarting:
             CBStatusBadge(text: L10n.text("desktop.update.update_now", fallback: "Updating"), tint: CBColor.info, compact: true)
         case .downloadedToFinder(let res, _):
@@ -721,6 +729,13 @@ private struct DesktopSettingsView: View {
                         fallback: "Ready to download %@ directly from GitHub Releases, verify SHA-256, and update automatically.",
                         res.asset?.name ?? res.latestTag
                     )
+                case .directResignAndSwap:
+                    return L10n.format(
+                        "desktop.update.available_resign_fmt",
+                        fallback: "Ready to download %@ directly from GitHub Releases, verify SHA-256, re-sign locally with your Apple certificate (Team %@), and update automatically while preserving TCC & signed IPC.",
+                        res.asset?.name ?? res.latestTag,
+                        res.resignIdentity?.teamID ?? "-"
+                    )
                 case .signedMismatchDownloadOnly:
                     return L10n.format(
                         "desktop.update.available_signed_mismatch_fmt",
@@ -743,7 +758,7 @@ private struct DesktopSettingsView: View {
             }()
             Text(detail)
                 .font(.system(size: 12))
-                .foregroundStyle(res.installMode == .directAppSwap ? CBColor.positive : .secondary)
+                .foregroundStyle(res.installMode.supportsDirectUpdate ? CBColor.positive : .secondary)
                 .fixedSize(horizontal: false, vertical: true)
         case .downloading(let res, let downloaded, let total):
             let progressText: String = {
@@ -760,6 +775,10 @@ private struct DesktopSettingsView: View {
                 .monospacedDigit()
         case .verifying(let res):
             Text(L10n.format("desktop.update.verifying_fmt", fallback: "Verifying SHA-256 checksum of %@…", res.asset?.name ?? res.latestTag))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+        case .resigning(let res):
+            Text(L10n.format("desktop.update.resigning_fmt", fallback: "Re-signing %@ with local Apple certificate (Team %@)…", res.latestTag, res.resignIdentity?.teamID ?? "-"))
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
         case .installing(let res):

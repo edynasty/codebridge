@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import CodeBridgeIPC
 import Foundation
@@ -66,6 +67,9 @@ final class DaemonInstaller {
     let stagingDirectory: URL
     let plistURL: URL
     let label: String
+    /// True ONLY when running inside an explicitly marked `unsigned-dev` app bundle.
+    /// Signed builds always stay `false` and enforce full Apple-anchored SecStaticCode checks.
+    let allowUnsignedDevMode: Bool
 #if P27_SYSTEM_QUALIFICATION
     struct QualificationLaunch {
         let payload: URL
@@ -79,7 +83,8 @@ final class DaemonInstaller {
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("CodeBridge", isDirectory: true),
          launchAgentsDirectory: URL? = nil,
-         label: String = HostIPCPaths.daemonLaunchAgentLabel) {
+         label: String = HostIPCPaths.daemonLaunchAgentLabel,
+         allowUnsignedDevMode: Bool = HostIPCPaths.isUnsignedDevBundle()) {
         self.supportDirectory = supportDirectory
         self.binDirectory = supportDirectory.appendingPathComponent("bin", isDirectory: true)
         self.daemonURL = binDirectory.appendingPathComponent(HostIPCPaths.daemonExecutableName)
@@ -89,6 +94,7 @@ final class DaemonInstaller {
             .appendingPathComponent("Library/LaunchAgents", isDirectory: true))
             .appendingPathComponent(label + ".plist")
         self.label = label
+        self.allowUnsignedDevMode = allowUnsignedDevMode
     }
 
     /// Shared production installer (stable user-level paths).
@@ -137,16 +143,32 @@ final class DaemonInstaller {
             return .skip(reason: "not_installed")
         }
         guard fm.fileExists(atPath: payloadURL.path),
-              let payloadInfo = try? verifySignature(at: payloadURL) else {
+              let payloadInfo = try? verifyBinaryForCurrentBuild(at: payloadURL) else {
             return .skip(reason: "payload_unverified")
         }
-        let installedInfo = try? verifySignature(at: daemonURL)
-        return Self.evaluateInstalledSync(
+        let installedInfo = try? verifyBinaryForCurrentBuild(at: daemonURL)
+        let decision = Self.evaluateInstalledSync(
             daemonBinaryInstalled: binaryInstalled,
             plistInstalled: plistInstalled,
             payloadCDHash: payloadInfo.cdhash,
             installedCDHash: installedInfo?.cdhash
         )
+        if case .upToDate(let hash) = decision, !launchAgentAuthMatchesCurrentBuild() {
+            return .needsUpdate(payloadCDHash: hash, installedCDHash: installedInfo?.cdhash)
+        }
+        return decision
+    }
+
+    private func launchAgentAuthMatchesCurrentBuild() -> Bool {
+        let existingEnv = readExistingLaunchAgent().environment
+        let plistTeam = (existingEnv["CODEBRIDGE_APP_TEAM_ID"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let plistUnsigned = existingEnv["CODEBRIDGE_ALLOW_UNSIGNED_APP"] == "1"
+        if allowUnsignedDevMode {
+            return plistTeam.isEmpty && plistUnsigned
+        }
+        let expectedTeam = ((Bundle.main.object(forInfoDictionaryKey: "CodeBridgeExpectedTeamIdentifier") as? String) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return !expectedTeam.isEmpty && plistTeam == expectedTeam && !plistUnsigned
     }
 
     /// Automatically upgrades an already-installed external daemon when the App
@@ -169,6 +191,43 @@ final class DaemonInstaller {
                 "daemon realpath \(url.resolvingSymlinksInPath().path) is inside an app bundle"
             )
         }
+    }
+
+    /// Dispatches binary verification based on the running bundle's build kind:
+    /// - Signed builds strictly require Apple-anchored `SecStaticCodeCheckValidity` + Team ID.
+    /// - Explicitly marked `unsigned-dev` builds verify Mach-O integrity and compute SHA-256.
+    func verifyBinaryForCurrentBuild(at url: URL) throws -> InstalledDaemon {
+        if allowUnsignedDevMode {
+            return try verifyUnsignedPayload(at: url)
+        }
+        return try verifySignature(at: url)
+    }
+
+    /// Validates an `unsigned-dev` daemon binary (regular executable Mach-O) and returns
+    /// its SHA-256 digest so auto-reconcile detects upgrades across 1-click app updates.
+    func verifyUnsignedPayload(at url: URL) throws -> InstalledDaemon {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else {
+            throw DaemonInstallerError.payloadMissing(url.path)
+        }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        guard let magicData = try handle.read(upToCount: 4), magicData.count == 4 else {
+            throw DaemonInstallerError.signatureVerificationFailed("daemon binary at \(url.path) is empty or truncated")
+        }
+        let magic = magicData.withUnsafeBytes { $0.load(as: UInt32.self) }
+        let validMachO: Set<UInt32> = [0xfeedface, 0xcefaedfe, 0xfeedfacf, 0xcffaedfe, 0xcafebabe, 0xbebafeca]
+        guard validMachO.contains(magic) else {
+            throw DaemonInstallerError.signatureVerificationFailed("daemon binary at \(url.path) is not a valid Mach-O executable")
+        }
+        var hasher = SHA256()
+        hasher.update(data: magicData)
+        while let chunk = try handle.read(upToCount: 256 * 1024), !chunk.isEmpty {
+            hasher.update(data: chunk)
+        }
+        let digest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        return InstalledDaemon(url: url, cdhash: "sha256:\(digest)", teamIdentifier: nil)
     }
 
     // MARK: - Signature verification (Security framework, not codesign CLI parsing)
@@ -232,14 +291,14 @@ final class DaemonInstaller {
         guard fm.fileExists(atPath: payloadURL.path) else {
             throw DaemonInstallerError.payloadMissing(payloadURL.path)
         }
-        _ = try verifySignature(at: payloadURL)
+        _ = try verifyBinaryForCurrentBuild(at: payloadURL)
         try verifyExternalLocation(daemonURL)
         try fm.createDirectory(at: binDirectory, withIntermediateDirectories: true,
                                attributes: [.posixPermissions: 0o755])
         try verifyExternalLocation(daemonURL)
 
         // A fresh private stage destroys old symlinks. The staged bytes, not merely
-        // their source, are signature-verified before atomic same-filesystem rename.
+        // their source, are verified before atomic same-filesystem rename.
         if fm.fileExists(atPath: stagingDirectory.path) { try fm.removeItem(at: stagingDirectory) }
         try fm.createDirectory(at: stagingDirectory, withIntermediateDirectories: true,
                                attributes: [.posixPermissions: 0o700])
@@ -247,7 +306,7 @@ final class DaemonInstaller {
         let stagingBinary = stagingDirectory.appendingPathComponent(HostIPCPaths.daemonExecutableName)
         try fm.copyItem(at: payloadURL, to: stagingBinary)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stagingBinary.path)
-        _ = try verifySignature(at: stagingBinary)
+        _ = try verifyBinaryForCurrentBuild(at: stagingBinary)
 
         let previousBinary = stagingDirectory.appendingPathComponent("codebridged.previous")
         let hadPrevious = fm.fileExists(atPath: daemonURL.path)
@@ -265,23 +324,38 @@ final class DaemonInstaller {
             }
             try bootstrapWithRetry()
             try launchctl(["kickstart", "-k", "gui/\(getuid())/\(label)"])
-            // A launchd PID alone is not readiness: an immediately exiting signed
+            // A launchd PID alone is not readiness: an immediately exiting
             // payload can briefly have a PID and still leave a dead installed job.
             let deadline = ProcessInfo.processInfo.systemUptime + 15
             let team = Bundle.main.object(forInfoDictionaryKey: "CodeBridgeExpectedTeamIdentifier") as? String
             var healthy = false
             while ProcessInfo.processInfo.systemUptime < deadline {
                 let remaining = deadline - ProcessInfo.processInfo.systemUptime
-                let client = HostIPCClient(configuration: .init(
-                    socketPath: supportDirectory.appendingPathComponent("run/hostipc.sock").path,
-                    role: HostIPCRole.diagnostics,
-                    capabilities: ["host"],
-                    expectedDaemon: ExpectedPeerSignature(
-                        signingIdentifier: Self.daemonSigningIdentifier, teamIdentifier: team
-                    ),
-                    allowUnverifiedPeer: false,
-                    timeout: min(1, remaining / 3)
-                ))
+                let clientConfig: HostIPCClient.Configuration
+                if allowUnsignedDevMode {
+                    clientConfig = HostIPCClient.Configuration(
+                        socketPath: supportDirectory.appendingPathComponent("run/hostipc.sock").path,
+                        role: HostIPCRole.app,
+                        capabilities: ["host"],
+                        expectedDaemon: nil,
+                        allowUnverifiedPeer: false,
+                        allowUnsignedDevBundle: true,
+                        timeout: min(1, remaining / 3)
+                    )
+                } else {
+                    clientConfig = HostIPCClient.Configuration(
+                        socketPath: supportDirectory.appendingPathComponent("run/hostipc.sock").path,
+                        role: HostIPCRole.diagnostics,
+                        capabilities: ["host"],
+                        expectedDaemon: ExpectedPeerSignature(
+                            signingIdentifier: Self.daemonSigningIdentifier, teamIdentifier: team
+                        ),
+                        allowUnverifiedPeer: false,
+                        allowUnsignedDevBundle: false,
+                        timeout: min(1, remaining / 3)
+                    )
+                }
+                let client = HostIPCClient(configuration: clientConfig)
                 do {
                     let before = try DaemonLaunchctl.inspect(label: label)
                     try client.connect()
@@ -303,7 +377,7 @@ final class DaemonInstaller {
                 if delay > 0 { Thread.sleep(forTimeInterval: delay) }
             }
             guard healthy else { throw DaemonInstallerError.daemonNotRunning }
-            let verified = try verifySignature(at: daemonURL)
+            let verified = try verifyBinaryForCurrentBuild(at: daemonURL)
             // Sweep legacy ad-hoc rollback binary if present after verified upgrade.
             let legacyPrevious = binDirectory.appendingPathComponent("codebridged.previous")
             if fm.fileExists(atPath: legacyPrevious.path) {
@@ -400,11 +474,19 @@ final class DaemonInstaller {
                                 "-data-dir", supportDirectory.path,
                                 "-run-dir", supportDirectory.appendingPathComponent("run").path,
                                 "-log", supportDirectory.appendingPathComponent("logs/daemon.log").path]
-        let team = (Bundle.main.object(forInfoDictionaryKey: "CodeBridgeExpectedTeamIdentifier") as? String) ?? ""
-        guard !team.isEmpty else {
-            throw DaemonInstallerError.signatureVerificationFailed("missing sealed App Team ID")
+        var environment: [String: String]
+        if allowUnsignedDevMode {
+            environment = [
+                "CODEBRIDGE_ALLOW_UNSIGNED_APP": "1",
+                "CODEBRIDGE_APP_BUNDLE_ID": "com.codebridge.app",
+            ]
+        } else {
+            let team = (Bundle.main.object(forInfoDictionaryKey: "CodeBridgeExpectedTeamIdentifier") as? String) ?? ""
+            guard !team.isEmpty else {
+                throw DaemonInstallerError.signatureVerificationFailed("missing sealed App Team ID")
+            }
+            environment = ["CODEBRIDGE_APP_TEAM_ID": team, "CODEBRIDGE_APP_BUNDLE_ID": "com.codebridge.app"]
         }
-        var environment = ["CODEBRIDGE_APP_TEAM_ID": team, "CODEBRIDGE_APP_BUNDLE_ID": "com.codebridge.app"]
         if Bundle.main.object(forInfoDictionaryKey: "CodeBridgePhase0Debug") as? Bool == true {
             environment["CODEBRIDGE_PHASE0_DEBUG"] = "1"
             environment["CODEBRIDGE_PHASE0_PROBE"] = Bundle.main.bundlePath + "/Contents/MacOS/codebridge-probe"
@@ -743,6 +825,7 @@ enum LaunchAgentMerge {
     ]
     static let ownedEnvironmentKeys: Set<String> = [
         "CODEBRIDGE_APP_TEAM_ID", "CODEBRIDGE_APP_BUNDLE_ID",
+        "CODEBRIDGE_ALLOW_UNSIGNED_APP",
         "CODEBRIDGE_PHASE0_DEBUG", "CODEBRIDGE_PHASE0_PROBE",
     ]
 

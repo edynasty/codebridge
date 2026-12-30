@@ -42,6 +42,7 @@ public final class HostIPCSession {
         public var capabilities: [String]
         public var expectedDaemon: ExpectedPeerSignature?
         public var allowUnverifiedPeer: Bool
+        public var allowUnsignedDevBundle: Bool
         public var timeout: TimeInterval
         /// Optional daemon -> app notification sink. Invoked on the session's
         /// reader thread for every inbound notification (e.g. `notify.post`);
@@ -57,6 +58,7 @@ public final class HostIPCSession {
             capabilities: [String] = [HostIPCCapability.computerState, HostIPCCapabilityName.computer, HostIPCCapability.credentials],
             expectedDaemon: ExpectedPeerSignature? = HostIPCPaths.expectedDaemonSignature(),
             allowUnverifiedPeer: Bool = HostIPCPaths.allowsUnverifiedPeer,
+            allowUnsignedDevBundle: Bool = HostIPCPaths.isUnsignedDevBundle(),
             timeout: TimeInterval = 5,
             onNotification: ((JSONRPCNotification) -> Void)? = nil
         ) {
@@ -67,6 +69,7 @@ public final class HostIPCSession {
             self.capabilities = capabilities
             self.expectedDaemon = expectedDaemon
             self.allowUnverifiedPeer = allowUnverifiedPeer
+            self.allowUnsignedDevBundle = allowUnsignedDevBundle
             self.timeout = timeout
             self.onNotification = onNotification
         }
@@ -150,7 +153,8 @@ public final class HostIPCSession {
         let decision = PeerTrustPolicy.decide(
             role: configuration.role,
             expectedDaemon: configuration.expectedDaemon,
-            allowUnverifiedPeer: configuration.allowUnverifiedPeer
+            allowUnverifiedPeer: configuration.allowUnverifiedPeer,
+            allowUnsignedDevBundle: configuration.allowUnsignedDevBundle
         )
         switch decision {
         case .refuse(let reason):
@@ -160,6 +164,16 @@ public final class HostIPCSession {
             )
             shutdown()
             throw HostIPCError.unverifiedPeer(reason)
+        case .allowUnsignedDevAppPeer(let reason):
+            let external = PeerIdentity.verifyExternalUnsignedDaemon(fileDescriptor: connection.fileDescriptor)
+            let actual = PeerIdentity.inspect(fileDescriptor: connection.fileDescriptor)
+            guard external.ok else {
+                let detail = external.reason ?? reason
+                peerVerification = .unverifiable(reason: detail, actual: actual)
+                shutdown()
+                throw HostIPCError.unverifiedPeer(detail)
+            }
+            peerVerification = .unverifiable(reason: reason, actual: actual)
         case .allowUnverifiedDiagnosticsPeer(let reason):
             peerVerification = .unverifiable(
                 reason: reason,

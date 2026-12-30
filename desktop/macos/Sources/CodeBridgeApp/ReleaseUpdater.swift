@@ -2,6 +2,7 @@ import AppKit
 import CodeBridgeIPC
 import CryptoKit
 import Foundation
+import Security
 
 /// SemVer parser and comparator shared by the macOS direct-release updater.
 /// Mirrors `internal/updater/version.go` so macOS, Windows, and Linux agree on
@@ -110,19 +111,31 @@ enum ReleaseVersion {
     }
 }
 
-struct ReleaseAssetInfo: Equatable {
+struct ReleaseAssetInfo: Equatable, Sendable {
     let name: String
     let downloadURL: URL
     let sha256: String?
     let isSignedBundle: Bool
 }
 
-enum ReleaseInstallMode: Equatable {
+struct LocalSigningIdentity: Equatable, Sendable {
+    let sha1: String
+    let commonName: String
+    let teamID: String
+}
+
+enum ReleaseInstallMode: Equatable, Sendable {
     /// Full 1-click download, SHA-256 verification, atomic `.app` swap, and relaunch.
     case directAppSwap
+    /// Running app is genuinely Apple-signed (e.g. free Apple Development cert) and
+    /// the release ships an `unsigned-dev` package, AND this Mac's Keychain holds a
+    /// valid signing identity with the exact same Team ID. Download verified `.zip`,
+    /// patch Info.plist, sign nested-first locally, strictly verify, swap, and relaunch
+    /// while preserving macOS TCC grants and signed Host IPC.
+    case directResignAndSwap
     /// Running app is genuinely Apple-signed while the release only ships an
-    /// `unsigned-dev` bundle. Never silently downgrade a signed app (which would
-    /// break Host IPC / macOS TCC); download verified DMG to ~/Downloads + show
+    /// `unsigned-dev` bundle and no matching local certificate is available in Keychain.
+    /// Never silently downgrade a signed app; download verified DMG to ~/Downloads + show
     /// signed rebuild command.
     case signedMismatchDownloadOnly
     /// Running from a non-writable location (e.g. read-only DMG or swift run);
@@ -130,9 +143,13 @@ enum ReleaseInstallMode: Equatable {
     case downloadToDownloadsOnly
     /// Release contains no matching macOS asset for this architecture.
     case noMatchingAsset
+
+    var supportsDirectUpdate: Bool {
+        self == .directAppSwap || self == .directResignAndSwap
+    }
 }
 
-struct ReleaseCheckResult: Equatable {
+struct ReleaseCheckResult: Equatable, Sendable {
     let currentVersion: String
     let latestTag: String
     let latestVersion: String
@@ -144,16 +161,18 @@ struct ReleaseCheckResult: Equatable {
     let releaseNotes: String?
     let asset: ReleaseAssetInfo?
     let installMode: ReleaseInstallMode
+    let resignIdentity: LocalSigningIdentity?
     let checkedAt: Date
 }
 
-enum ReleaseUpdatePhase: Equatable {
+enum ReleaseUpdatePhase: Equatable, Sendable {
     case idle
     case checking
     case upToDate(ReleaseCheckResult)
     case available(ReleaseCheckResult)
     case downloading(result: ReleaseCheckResult, bytesDownloaded: Int64, totalBytes: Int64)
     case verifying(ReleaseCheckResult)
+    case resigning(ReleaseCheckResult)
     case installing(ReleaseCheckResult)
     case restarting(ReleaseCheckResult)
     case downloadedToFinder(result: ReleaseCheckResult, fileURL: URL)
@@ -161,7 +180,7 @@ enum ReleaseUpdatePhase: Equatable {
 
     var isBusy: Bool {
         switch self {
-        case .checking, .downloading, .verifying, .installing, .restarting:
+        case .checking, .downloading, .verifying, .resigning, .installing, .restarting:
             return true
         default:
             return false
@@ -170,7 +189,7 @@ enum ReleaseUpdatePhase: Equatable {
 
     var latestResult: ReleaseCheckResult? {
         switch self {
-        case .upToDate(let r), .available(let r), .verifying(let r), .installing(let r), .restarting(let r):
+        case .upToDate(let r), .available(let r), .verifying(let r), .resigning(let r), .installing(let r), .restarting(let r):
             return r
         case .downloading(let r, _, _):
             return r
@@ -264,18 +283,22 @@ final class ReleaseUpdater {
     let currentVersion: String
     let arch: String
     let isCurrentAppSigned: Bool
+    let currentAppTeamID: String?
     let currentAppBundleURL: URL
     let sessionConfiguration: URLSessionConfiguration
     let downloadsDirectory: URL
+    let signingIdentityResolver: (@Sendable (String) -> LocalSigningIdentity?)
 
     init(
         repoURLString: String? = nil,
         currentVersion: String? = nil,
         arch: String? = nil,
         isCurrentAppSigned: Bool? = nil,
+        currentAppTeamID: String? = nil,
         currentAppBundleURL: URL = Bundle.main.bundleURL,
         sessionConfiguration: URLSessionConfiguration = .ephemeral,
-        downloadsDirectory: URL? = nil
+        downloadsDirectory: URL? = nil,
+        signingIdentityResolver: (@Sendable (String) -> LocalSigningIdentity?)? = nil
     ) {
         let envRepo = ProcessInfo.processInfo.environment[Self.envRepoURLKey]?.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedRepo = repoURLString ?? ((envRepo?.isEmpty == false) ? envRepo! : Self.defaultRepoURLString)
@@ -292,17 +315,47 @@ final class ReleaseUpdater {
             self.arch = "amd64"
             #endif
         }
+
+        let info = Bundle.main.infoDictionary ?? [:]
         if let isCurrentAppSigned {
             self.isCurrentAppSigned = isCurrentAppSigned
+            if isCurrentAppSigned {
+                self.currentAppTeamID = currentAppTeamID?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            } else {
+                self.currentAppTeamID = nil
+            }
+        } else if HostIPCPaths.isUnsignedDevBundle(info) {
+            // Linker ad-hoc signatures on Apple Silicon are NOT genuine Apple Team signatures.
+            self.isCurrentAppSigned = false
+            self.currentAppTeamID = nil
+        } else if HostIPCPaths.isSignedBundle(info) {
+            self.isCurrentAppSigned = true
+            let sealedTeam = (info[HostIPCPaths.sealedTeamIdentifierInfoKey] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            let liveTeam = PeerIdentity.signingIdentity(pid: getpid()).flatMap { id in
+                id.isAdHoc ? nil : id.teamIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            }
+            self.currentAppTeamID = currentAppTeamID?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+                ?? sealedTeam
+                ?? liveTeam
+        } else if let live = PeerIdentity.signingIdentity(pid: getpid()),
+                  !live.isAdHoc,
+                  let liveTeam = live.teamIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty {
+            self.isCurrentAppSigned = true
+            self.currentAppTeamID = currentAppTeamID?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? liveTeam
         } else {
-            let buildKind = (Bundle.main.object(forInfoDictionaryKey: "CodeBridgeBuildKind") as? String) ?? ""
-            self.isCurrentAppSigned = (buildKind == "signed") || (PeerIdentity.signingIdentity(pid: getpid()) != nil)
+            self.isCurrentAppSigned = false
+            self.currentAppTeamID = nil
         }
+
         self.currentAppBundleURL = currentAppBundleURL
         self.sessionConfiguration = sessionConfiguration
         self.downloadsDirectory = downloadsDirectory
             ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true)
+        self.signingIdentityResolver = signingIdentityResolver ?? { teamID in
+            Self.findMatchingLocalSigningIdentity(forTeamID: teamID)
+        }
     }
 
     // MARK: - URL & Parsing Helpers
@@ -384,7 +437,8 @@ final class ReleaseUpdater {
         arch: String,
         isCurrentAppSigned: Bool,
         isBundleWritableApp: Bool,
-        sums: [String: String]
+        sums: [String: String],
+        hasMatchingLocalSigningIdentity: Bool = false
     ) -> (asset: ReleaseAssetInfo?, mode: ReleaseInstallMode) {
         let encodedTag = tag.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? tag
         func makeAsset(_ name: String, signed: Bool) -> ReleaseAssetInfo? {
@@ -403,13 +457,20 @@ final class ReleaseUpdater {
         }
 
         // 2. Unsigned-dev release assets:
-        //    - If the current app is ALSO unsigned-dev and writable, prefer .zip for fast atomic swap.
-        //    - If the current app is signed (e.g. Apple Development), never overwrite it automatically;
+        //    - If the current app is signed AND the local Keychain has a valid signing identity
+        //      matching the running app's exact Team ID (Option A), prefer .zip and auto-resign
+        //      before atomic swap (preserving macOS TCC & signed Host IPC).
+        //    - If the current app is signed with NO matching local cert, never downgrade silently;
         //      offer verified DMG download + signed rebuild command.
+        //    - If the current app is ALSO unsigned-dev and writable, prefer .zip for fast 1-click swap.
         let unsignedZip = "CodeBridge_\(tag)_darwin_\(arch)_unsigned-dev.zip"
         let unsignedDMG = "CodeBridge_\(tag)_darwin_\(arch)_unsigned-dev.dmg"
 
         if isCurrentAppSigned {
+            if isBundleWritableApp && hasMatchingLocalSigningIdentity,
+               let asset = makeAsset(unsignedZip, signed: false) ?? makeAsset(unsignedDMG, signed: false) {
+                return (asset, .directResignAndSwap)
+            }
             if let asset = makeAsset(unsignedDMG, signed: false) ?? makeAsset(unsignedZip, signed: false) {
                 return (asset, .signedMismatchDownloadOnly)
             }
@@ -419,6 +480,87 @@ final class ReleaseUpdater {
             }
         }
         return (nil, .noMatchingAsset)
+    }
+
+    // MARK: - Local Keychain Matching Signing Identity (Read-only, No Keychain Prompt)
+
+    static func parseCodeSigningIdentities(_ output: String) -> [(sha1: String, commonName: String)] {
+        var devIDs: [(String, String)] = []
+        var appleDevs: [(String, String)] = []
+        let pattern = #"^\s*\d+\)\s+([A-Fa-f0-9]{40})\s+"([^"]+)"(?:\s+\([^)]+\))?\s*$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        for rawLine in output.split(whereSeparator: \.isNewline) {
+            let line = String(rawLine)
+            let range = NSRange(line.startIndex..<line.endIndex, in: line)
+            guard let match = regex.firstMatch(in: line, range: range),
+                  let shaRange = Range(match.range(at: 1), in: line),
+                  let nameRange = Range(match.range(at: 2), in: line) else {
+                continue
+            }
+            let sha1 = String(line[shaRange]).uppercased()
+            let name = String(line[nameRange])
+            if name.hasPrefix("Developer ID Application:") {
+                devIDs.append((sha1, name))
+            } else if name.hasPrefix("Apple Development:") {
+                appleDevs.append((sha1, name))
+            }
+        }
+        return devIDs + appleDevs
+    }
+
+    static func findMatchingLocalSigningIdentity(forTeamID expectedTeamID: String) -> LocalSigningIdentity? {
+        let team = expectedTeamID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !team.isEmpty else { return nil }
+        guard let res = try? runProcess("/usr/bin/security", ["find-identity", "-v", "-p", "codesigning"]),
+              res.exitCode == 0 else {
+            return nil
+        }
+        let candidates = parseCodeSigningIdentities(res.stdout)
+        guard !candidates.isEmpty else { return nil }
+
+        let certTeamBySHA1 = keychainCertificateTeamsBySHA1()
+        for candidate in candidates {
+            if certTeamBySHA1[candidate.sha1] == team {
+                return LocalSigningIdentity(sha1: candidate.sha1, commonName: candidate.commonName, teamID: team)
+            }
+        }
+        return nil
+    }
+
+    private static func keychainCertificateTeamsBySHA1() -> [String: String] {
+        let query: [CFString: Any] = [
+            kSecClass: kSecClassCertificate,
+            kSecReturnRef: true,
+            kSecMatchLimit: kSecMatchLimitAll,
+        ]
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let certs = result as? [SecCertificate] else {
+            return [:]
+        }
+        var map: [String: String] = [:]
+        let subjectKey = kSecOIDX509V1SubjectName as String
+        let ouKey = kSecOIDOrganizationalUnitName as String
+        let labelKey = kSecPropertyKeyLabel as String
+        let valueKey = kSecPropertyKeyValue as String
+        for cert in certs {
+            let der = SecCertificateCopyData(cert) as Data
+            let sha1 = Insecure.SHA1.hash(data: der).map { String(format: "%02X", $0) }.joined()
+            guard let values = SecCertificateCopyValues(cert, [kSecOIDX509V1SubjectName] as CFArray, nil) as? [String: Any],
+                  let subject = values[subjectKey] as? [String: Any],
+                  let entries = subject[valueKey] as? [[String: Any]] else {
+                continue
+            }
+            for entry in entries {
+                if (entry[labelKey] as? String) == ouKey,
+                   let ou = (entry[valueKey] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !ou.isEmpty {
+                    map[sha1] = ou
+                    break
+                }
+            }
+        }
+        return map
     }
 
     static func parseAtomEntry(xmlData: Data, tag: String) -> (title: String?, publishedAt: String?, notes: String?)? {
@@ -447,13 +589,21 @@ final class ReleaseUpdater {
 
         let tag = try await resolveLatestTag(baseURL: baseURL)
         let sums = try await fetchSHA256Sums(baseURL: baseURL, tag: tag)
+        let writable = isBundleWritableApp()
+        let matchedSigningIdentity: LocalSigningIdentity?
+        if isCurrentAppSigned, writable, let teamID = currentAppTeamID, !teamID.isEmpty {
+            matchedSigningIdentity = signingIdentityResolver(teamID)
+        } else {
+            matchedSigningIdentity = nil
+        }
         let (asset, mode) = Self.selectMacAsset(
             repoURL: baseURL,
             tag: tag,
             arch: arch,
             isCurrentAppSigned: isCurrentAppSigned,
-            isBundleWritableApp: isBundleWritableApp(),
-            sums: sums
+            isBundleWritableApp: writable,
+            sums: sums,
+            hasMatchingLocalSigningIdentity: matchedSigningIdentity != nil
         )
 
         let encodedTag = tag.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? tag
@@ -473,6 +623,7 @@ final class ReleaseUpdater {
             releaseNotes: atomMeta?.notes,
             asset: asset,
             installMode: mode,
+            resignIdentity: mode == .directResignAndSwap ? matchedSigningIdentity : nil,
             checkedAt: Date()
         )
     }
@@ -687,12 +838,15 @@ final class ReleaseUpdater {
 
     // MARK: - Atomic macOS .app Replacement
 
-    /// Unpacks a verified `.dmg` or `.zip`, validates code signatures when the
-    /// asset is a signed release, stages next to the current `.app`, and
-    /// schedules an atomic swap + relaunch after the current process quits.
+    /// Unpacks a verified `.dmg` or `.zip`, validates code signatures (or locally
+    /// re-signs nested-first with the matched Apple Team certificate when upgrading
+    /// a signed app from an `unsigned-dev` archive), strips quarantine attributes,
+    /// stages next to the current `.app`, and schedules an atomic swap + relaunch.
     func stageAndScheduleAppSwap(
         verifiedArchiveURL: URL,
-        expectSignedBundle: Bool
+        expectSignedBundle: Bool,
+        resignIdentity: LocalSigningIdentity? = nil,
+        onResigning: (@Sendable () -> Void)? = nil
     ) throws {
         let fm = FileManager.default
         let targetApp = currentAppBundleURL.standardizedFileURL
@@ -740,7 +894,7 @@ final class ReleaseUpdater {
             throw ReleaseUpdaterError.extractionFailed("Unsupported macOS archive format: .\(ext)")
         }
 
-        if expectSignedBundle {
+        if expectSignedBundle && resignIdentity == nil {
             let verify = try Self.runProcess("/usr/bin/codesign", ["--verify", "--deep", "--strict", extractedApp.path])
             guard verify.exitCode == 0 else {
                 throw ReleaseUpdaterError.signatureInvalid(verify.stderr.isEmpty ? "codesign exit \(verify.exitCode)" : verify.stderr)
@@ -758,12 +912,27 @@ final class ReleaseUpdater {
             try? fm.removeItem(at: stagedApp)
             throw ReleaseUpdaterError.installFailed(copyRes.stderr.isEmpty ? "ditto staging failed" : copyRes.stderr)
         }
-        if expectSignedBundle {
-            let verifyStaged = try Self.runProcess("/usr/bin/codesign", ["--verify", "--deep", "--strict", stagedApp.path])
-            guard verifyStaged.exitCode == 0 else {
-                try? fm.removeItem(at: stagedApp)
-                throw ReleaseUpdaterError.signatureInvalid(verifyStaged.stderr)
+
+        do {
+            if let resignIdentity {
+                // Strip all detritus/quarantine xattrs before resigning so codesign never fails.
+                _ = try? Self.runProcess("/usr/bin/xattr", ["-cr", stagedApp.path])
+                onResigning?()
+                try Self.resignStagedBundle(at: stagedApp, identity: resignIdentity)
+            } else if expectSignedBundle {
+                _ = try? Self.runProcess("/usr/bin/xattr", ["-dr", "com.apple.quarantine", stagedApp.path])
+                let verifyStaged = try Self.runProcess("/usr/bin/codesign", ["--verify", "--deep", "--strict", stagedApp.path])
+                guard verifyStaged.exitCode == 0 else {
+                    throw ReleaseUpdaterError.signatureInvalid(verifyStaged.stderr)
+                }
+            } else {
+                // Unsigned-dev direct swap: verify bundle layout & strip quarantine so relaunch never re-triggers Gatekeeper.
+                try Self.validateUnsignedStagedBundle(at: stagedApp)
+                _ = try? Self.runProcess("/usr/bin/xattr", ["-dr", "com.apple.quarantine", stagedApp.path])
             }
+        } catch {
+            try? fm.removeItem(at: stagedApp)
+            throw error
         }
 
         // Detached atomic swap helper with strict positional argv (no string interpolation).
@@ -790,6 +959,7 @@ if [ -d "$TARGET_APP" ]; then
 fi
 
 if mv "$STAGED_APP" "$TARGET_APP"; then
+  /usr/bin/xattr -dr com.apple.quarantine "$TARGET_APP" >/dev/null 2>&1 || true
   if [ -x "$LSREG" ]; then
     "$LSREG" -u "$STAGED_APP" >/dev/null 2>&1 || true
     "$LSREG" -u "$ROLLBACK_APP" >/dev/null 2>&1 || true
@@ -813,6 +983,110 @@ fi
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = FileHandle.nullDevice
         try proc.run()
+    }
+
+    /// Converts a verified `unsigned-dev` bundle into a genuinely Apple-signed bundle
+    /// matching `identity.teamID` (mirroring `desktop/macos/Building/build-app.sh`).
+    static func resignStagedBundle(at appURL: URL, identity: LocalSigningIdentity) throws {
+        let fm = FileManager.default
+        let infoPlistURL = appURL.appendingPathComponent("Contents/Info.plist")
+        guard fm.fileExists(atPath: infoPlistURL.path) else {
+            throw ReleaseUpdaterError.installFailed("Staged bundle is missing Contents/Info.plist.")
+        }
+
+        let unsignedMarker = appURL.appendingPathComponent("Contents/Resources/UNSIGNED-DEV-BUILD.txt")
+        if fm.fileExists(atPath: unsignedMarker.path) {
+            try fm.removeItem(at: unsignedMarker)
+        }
+
+        // Seal signed metadata into Info.plist while preserving CFBundleShortVersionString/CFBundleVersion.
+        let plistData = try Data(contentsOf: infoPlistURL)
+        guard var plist = try PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] else {
+            throw ReleaseUpdaterError.installFailed("Could not parse staged Info.plist.")
+        }
+        plist["CodeBridgeBuildKind"] = "signed"
+        plist["CodeBridgeUnsignedDevBuild"] = false
+        plist[HostIPCPaths.sealedDaemonSigningIdentifierInfoKey] = "com.codebridge.daemon"
+        plist[HostIPCPaths.sealedTeamIdentifierInfoKey] = identity.teamID
+        let updatedData = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        try updatedData.write(to: infoPlistURL, options: .atomic)
+
+        let lint = try runProcess("/usr/bin/plutil", ["-lint", infoPlistURL.path])
+        guard lint.exitCode == 0 else {
+            throw ReleaseUpdaterError.installFailed("Patched Info.plist failed plutil -lint: \(lint.stderr)")
+        }
+
+        // Nested-first codesign (matching desktop/macos/Building/build-app.sh).
+        let probeURL = appURL.appendingPathComponent("Contents/MacOS/\(HostIPCPaths.defaultProbeExecutableName)")
+        if fm.fileExists(atPath: probeURL.path) {
+            try signAndVerifyBinary(
+                at: probeURL,
+                identifier: "com.codebridge.probe",
+                identity: identity,
+                deep: false
+            )
+        }
+        let daemonURL = appURL.appendingPathComponent("Contents/Resources/DaemonPayload/\(HostIPCPaths.daemonExecutableName)")
+        if fm.fileExists(atPath: daemonURL.path) {
+            try signAndVerifyBinary(
+                at: daemonURL,
+                identifier: "com.codebridge.daemon",
+                identity: identity,
+                deep: false
+            )
+        }
+        try signAndVerifyBinary(
+            at: appURL,
+            identifier: "com.codebridge.app",
+            identity: identity,
+            deep: true
+        )
+    }
+
+    private static func signAndVerifyBinary(
+        at url: URL,
+        identifier: String,
+        identity: LocalSigningIdentity,
+        deep: Bool
+    ) throws {
+        let signRes = try runProcess("/usr/bin/codesign", [
+            "--force", "--options", "runtime", "--timestamp",
+            "--sign", identity.sha1,
+            "--identifier", identifier,
+            url.path,
+        ])
+        guard signRes.exitCode == 0 else {
+            let detail = signRes.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw ReleaseUpdaterError.signatureInvalid("codesign \(identifier) failed: \(detail.isEmpty ? "exit \(signRes.exitCode)" : detail)")
+        }
+
+        let requirement = "=anchor apple generic and identifier \"\(identifier)\" and certificate leaf[subject.OU] = \"\(identity.teamID)\""
+        var verifyArgs = ["--verify"]
+        if deep { verifyArgs.append("--deep") }
+        verifyArgs.append(contentsOf: ["--strict", "--test-requirement", requirement, url.path])
+        let verifyRes = try runProcess("/usr/bin/codesign", verifyArgs)
+        guard verifyRes.exitCode == 0 else {
+            let detail = verifyRes.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw ReleaseUpdaterError.signatureInvalid("codesign verify \(identifier) failed: \(detail.isEmpty ? "exit \(verifyRes.exitCode)" : detail)")
+        }
+    }
+
+    private static func validateUnsignedStagedBundle(at appURL: URL) throws {
+        let fm = FileManager.default
+        let executableURL = appURL.appendingPathComponent("Contents/MacOS/\(HostIPCPaths.appExecutableName)")
+        guard fm.isExecutableFile(atPath: executableURL.path) else {
+            throw ReleaseUpdaterError.installFailed("Staged unsigned bundle is missing executable \(HostIPCPaths.appExecutableName).")
+        }
+        let infoPlistURL = appURL.appendingPathComponent("Contents/Info.plist")
+        let lint = try runProcess("/usr/bin/plutil", ["-lint", infoPlistURL.path])
+        guard lint.exitCode == 0 else {
+            throw ReleaseUpdaterError.installFailed("Staged Info.plist failed plutil -lint: \(lint.stderr)")
+        }
+        let data = try Data(contentsOf: infoPlistURL)
+        guard let plist = try PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
+              (plist["CFBundleIdentifier"] as? String) == "com.codebridge.app" else {
+            throw ReleaseUpdaterError.installFailed("Staged bundle CFBundleIdentifier is not com.codebridge.app.")
+        }
     }
 
     private func mountDMG(_ dmgURL: URL) throws -> URL {

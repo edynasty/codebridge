@@ -29,16 +29,17 @@ const Version = "0.1.0-phase0"
 
 // Env var names. Values are never logged.
 const (
-	EnvRunDir          = "CODEBRIDGE_RUN_DIR"
-	EnvDataDir         = "CODEBRIDGE_DATA_DIR"
-	EnvMCPSocket       = "CODEBRIDGE_MCP_SOCKET"
-	EnvHostSocket      = "CODEBRIDGE_HOSTIPC_SOCKET"
-	EnvLogFile         = "CODEBRIDGE_LOG"
-	EnvAppTeamID       = "CODEBRIDGE_APP_TEAM_ID"
-	EnvAppBundleID     = "CODEBRIDGE_APP_BUNDLE_ID"
-	EnvTunnelBinary    = "CODEBRIDGE_TUNNEL_BINARY"
-	EnvTunnelTokenEnv  = "CODEBRIDGE_TUNNEL_TOKEN_ENV"
-	EnvTunnelTokenFile = "CODEBRIDGE_TUNNEL_TOKEN_FILE"
+	EnvRunDir           = "CODEBRIDGE_RUN_DIR"
+	EnvDataDir          = "CODEBRIDGE_DATA_DIR"
+	EnvMCPSocket        = "CODEBRIDGE_MCP_SOCKET"
+	EnvHostSocket       = "CODEBRIDGE_HOSTIPC_SOCKET"
+	EnvLogFile          = "CODEBRIDGE_LOG"
+	EnvAppTeamID        = "CODEBRIDGE_APP_TEAM_ID"
+	EnvAppBundleID      = "CODEBRIDGE_APP_BUNDLE_ID"
+	EnvAllowUnsignedApp = "CODEBRIDGE_ALLOW_UNSIGNED_APP"
+	EnvTunnelBinary     = "CODEBRIDGE_TUNNEL_BINARY"
+	EnvTunnelTokenEnv   = "CODEBRIDGE_TUNNEL_TOKEN_ENV"
+	EnvTunnelTokenFile  = "CODEBRIDGE_TUNNEL_TOKEN_FILE"
 	// EnvTunnelControlPlaneTunnelID carries the non-secret tunnel identifier;
 	// EnvTunnelControlPlaneAPIKeyFile carries a path reference to the 0600 file
 	// holding the control-plane API key (never the key value itself).
@@ -121,9 +122,11 @@ type Config struct {
 	NativeFilesOnly bool
 
 	// AppTeamID/AppBundleID configure the code requirement an "app" peer must
-	// satisfy. When either is empty the app role is refused (fail closed).
-	AppTeamID   string
-	AppBundleID string
+	// satisfy. When either is empty the app role is refused (fail closed) unless
+	// AllowUnsignedApp is explicitly set on macOS with an empty AppTeamID.
+	AppTeamID        string
+	AppBundleID      string
+	AllowUnsignedApp bool
 
 	// Tunnel configures supervision of the [OI] tunnel-client child.
 	Tunnel TunnelConfig
@@ -335,6 +338,7 @@ func (c *Config) RegisterFlags(fs *flag.FlagSet) {
 	fs.StringVar(&c.BrowserOSCryptMode, "browser-oscrypt-mode", c.BrowserOSCryptMode, "OSCrypt key mode of the managed profiles (login_keychain | mock_keychain; mock is a documented non-production fallback)")
 	fs.StringVar(&c.AppTeamID, "app-team-id", c.AppTeamID, "Apple Team ID required of an app-role peer (empty refuses the app role)")
 	fs.StringVar(&c.AppBundleID, "app-bundle-id", c.AppBundleID, "bundle identifier required of an app-role peer (empty refuses the app role)")
+	fs.BoolVar(&c.AllowUnsignedApp, "allow-unsigned-app", c.AllowUnsignedApp, "explicit macOS opt-in allowing an unsigned-dev CodeBridge.app peer under the same user UID when -app-team-id is empty (ignored whenever -app-team-id is configured)")
 	fs.BoolVar(&c.Tunnel.Enabled, "tunnel", c.Tunnel.Enabled, "supervise tunnel-client")
 	fs.StringVar(&c.Tunnel.Subcommand, "tunnel-subcommand", c.Tunnel.Subcommand, "tunnel-client subcommand that owns the mcp/health flags")
 	fs.StringVar(&c.Tunnel.Binary, "tunnel-binary", c.Tunnel.Binary, "absolute path to the tunnel-client binary")
@@ -395,6 +399,9 @@ func (c *Config) ApplyEnv() {
 	setIf(&c.LogFile, EnvLogFile)
 	setIf(&c.AppTeamID, EnvAppTeamID)
 	setIf(&c.AppBundleID, EnvAppBundleID)
+	if v := os.Getenv(EnvAllowUnsignedApp); v == "1" || strings.EqualFold(v, "true") {
+		c.AllowUnsignedApp = true
+	}
 	setIf(&c.Tunnel.Binary, EnvTunnelBinary)
 	setIf(&c.Tunnel.TokenEnv, EnvTunnelTokenEnv)
 	setIf(&c.Tunnel.TokenFile, EnvTunnelTokenFile)
@@ -700,9 +707,18 @@ func validateWebUIListenAddr(addr string, allowRemote bool) error {
 	return fmt.Errorf("refusing public -web-addr %q without -web-allow-remote", addr)
 }
 
-// AppSigningConfigured reports whether an app-role peer can ever be verified.
+// AppSigningConfigured reports whether an Apple-signed app-role peer can be verified.
 func (c *Config) AppSigningConfigured() bool {
 	return strings.TrimSpace(c.AppTeamID) != "" && strings.TrimSpace(c.AppBundleID) != ""
+}
+
+// AppUnsignedDevConfigured reports whether an explicitly opted-in unsigned-dev
+// macOS CodeBridge.app peer is allowed. Whenever AppTeamID is set, signed mode
+// ALWAYS takes precedence and this returns false.
+func (c *Config) AppUnsignedDevConfigured() bool {
+	return strings.TrimSpace(c.AppTeamID) == "" &&
+		c.AllowUnsignedApp &&
+		strings.TrimSpace(c.AppBundleID) != ""
 }
 
 // ControlPlaneKeyFileStatus reports the presence and mode posture of the

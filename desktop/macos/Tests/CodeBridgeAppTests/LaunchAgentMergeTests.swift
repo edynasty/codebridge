@@ -63,4 +63,30 @@ final class LaunchAgentMergeTests: XCTestCase {
         // A plist without a `run` argument (foreign content) never leaks into ours.
         XCTAssertEqual(LaunchAgentMerge.arguments(generated: generated, existing: ["/bin/sh", "-c", "echo"]), generated)
     }
+
+    func testSwitchingBetweenSignedAndUnsignedPurgesStaleAuthKeys() {
+        // Signed install must purge any stale CODEBRIDGE_ALLOW_UNSIGNED_APP while preserving operator tunnel vars.
+        let toSigned = LaunchAgentMerge.environment(
+            generated: ["CODEBRIDGE_APP_TEAM_ID": "HXAV5ALQQG", "CODEBRIDGE_APP_BUNDLE_ID": "com.codebridge.app"],
+            existing: [
+                "CODEBRIDGE_ALLOW_UNSIGNED_APP": "1",
+                "CODEBRIDGE_TUNNEL_BINARY": "/opt/tunnel-client",
+            ]
+        )
+        XCTAssertEqual(toSigned["CODEBRIDGE_APP_TEAM_ID"], "HXAV5ALQQG")
+        XCTAssertNil(toSigned["CODEBRIDGE_ALLOW_UNSIGNED_APP"])
+        XCTAssertEqual(toSigned["CODEBRIDGE_TUNNEL_BINARY"], "/opt/tunnel-client")
+
+        // Unsigned-dev install must purge any stale CODEBRIDGE_APP_TEAM_ID while preserving operator tunnel vars.
+        let toUnsigned = LaunchAgentMerge.environment(
+            generated: ["CODEBRIDGE_ALLOW_UNSIGNED_APP": "1", "CODEBRIDGE_APP_BUNDLE_ID": "com.codebridge.app"],
+            existing: [
+                "CODEBRIDGE_APP_TEAM_ID": "HXAV5ALQQG",
+                "CODEBRIDGE_TUNNEL_BINARY": "/opt/tunnel-client",
+            ]
+        )
+        XCTAssertEqual(toUnsigned["CODEBRIDGE_ALLOW_UNSIGNED_APP"], "1")
+        XCTAssertNil(toUnsigned["CODEBRIDGE_APP_TEAM_ID"])
+        XCTAssertEqual(toUnsigned["CODEBRIDGE_TUNNEL_BINARY"], "/opt/tunnel-client")
+    }
 }

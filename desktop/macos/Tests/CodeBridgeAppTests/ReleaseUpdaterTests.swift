@@ -66,7 +66,7 @@ final class ReleaseUpdaterTests: XCTestCase {
         XCTAssertEqual(signedRes.asset?.name, "CodeBridge_v0.6.0_darwin_arm64.dmg")
         XCTAssertEqual(signedRes.asset?.isSignedBundle, true)
 
-        // 2) Only unsigned-dev published + current app is SIGNED -> never silently overwrite signed app!
+        // 2) Only unsigned-dev published + current app is SIGNED without matching local cert -> never silently overwrite!
         let mismatchRes = ReleaseUpdater.selectMacAsset(
             repoURL: repo,
             tag: "v0.6.0",
@@ -76,11 +76,30 @@ final class ReleaseUpdaterTests: XCTestCase {
             sums: [
                 "CodeBridge_v0.6.0_darwin_arm64_unsigned-dev.dmg": h2,
                 "CodeBridge_v0.6.0_darwin_arm64_unsigned-dev.zip": h3,
-            ]
+            ],
+            hasMatchingLocalSigningIdentity: false
         )
         XCTAssertEqual(mismatchRes.mode, .signedMismatchDownloadOnly)
         XCTAssertEqual(mismatchRes.asset?.name, "CodeBridge_v0.6.0_darwin_arm64_unsigned-dev.dmg")
         XCTAssertEqual(mismatchRes.asset?.isSignedBundle, false)
+        XCTAssertFalse(mismatchRes.mode.supportsDirectUpdate)
+
+        // 2b) Only unsigned-dev published + current app is SIGNED WITH matching local Apple cert (Option A) -> direct auto-resign via .zip!
+        let resignRes = ReleaseUpdater.selectMacAsset(
+            repoURL: repo,
+            tag: "v0.6.0",
+            arch: "arm64",
+            isCurrentAppSigned: true,
+            isBundleWritableApp: true,
+            sums: [
+                "CodeBridge_v0.6.0_darwin_arm64_unsigned-dev.dmg": h2,
+                "CodeBridge_v0.6.0_darwin_arm64_unsigned-dev.zip": h3,
+            ],
+            hasMatchingLocalSigningIdentity: true
+        )
+        XCTAssertEqual(resignRes.mode, .directResignAndSwap)
+        XCTAssertEqual(resignRes.asset?.name, "CodeBridge_v0.6.0_darwin_arm64_unsigned-dev.zip")
+        XCTAssertTrue(resignRes.mode.supportsDirectUpdate)
 
         // 3) Unsigned-dev published + current app is ALSO unsigned-dev -> direct swap via .zip.
         let unsignedSwapRes = ReleaseUpdater.selectMacAsset(
@@ -96,6 +115,78 @@ final class ReleaseUpdaterTests: XCTestCase {
         )
         XCTAssertEqual(unsignedSwapRes.mode, .directAppSwap)
         XCTAssertEqual(unsignedSwapRes.asset?.name, "CodeBridge_v0.6.0_darwin_arm64_unsigned-dev.zip")
+        XCTAssertTrue(unsignedSwapRes.mode.supportsDirectUpdate)
+    }
+
+    func testParseCodeSigningIdentitiesPrioritizesDeveloperIDAndAppleDevelopment() {
+        let sample = """
+          1) AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA "Apple Development: dev@example.com (ABC1234567)"
+          2) BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB "Developer ID Application: Example Corp (TEAM999999)"
+          3) CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC "Self Signed Cert"
+             3 valid identities found
+        """
+        let parsed = ReleaseUpdater.parseCodeSigningIdentities(sample)
+        XCTAssertEqual(parsed.count, 2)
+        XCTAssertEqual(parsed[0].sha1, "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB")
+        XCTAssertEqual(parsed[1].sha1, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+    }
+
+    func testCheckLatestReleaseSelectsAutoResignWhenMatchingLocalIdentityExists() async throws {
+        let hZip = String(repeating: "c", count: 64)
+        let zipName = "CodeBridge_v0.8.0_darwin_arm64_unsigned-dev.zip"
+
+        MockReleaseURLProtocol.reset()
+        MockReleaseURLProtocol.handler = { req in
+            guard let url = req.url else { throw URLError(.badURL) }
+            switch url.path {
+            case "/edynasty/codebridge/releases/latest":
+                let resp = HTTPURLResponse(
+                    url: url,
+                    statusCode: 302,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: ["Location": "https://github.com/edynasty/codebridge/releases/tag/v0.8.0"]
+                )!
+                return (resp, Data())
+            case "/edynasty/codebridge/releases/download/v0.8.0/SHA256SUMS":
+                let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+                return (resp, Data("\(hZip)  \(zipName)\n".utf8))
+            default:
+                let resp = HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: nil)!
+                return (resp, Data())
+            }
+        }
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [MockReleaseURLProtocol.self]
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("cb-resign-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let fakeApp = tmpDir.appendingPathComponent("CodeBridge.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: fakeApp, withIntermediateDirectories: true)
+
+        let expectedIdentity = LocalSigningIdentity(
+            sha1: "B1DB75FAC36735E9BE6B1D0FA7A96BB60FD79649",
+            commonName: "Apple Development: test@example.com (QC2AU8UDY6)",
+            teamID: "HXAV5ALQQG"
+        )
+        let updater = ReleaseUpdater(
+            repoURLString: "https://github.com/edynasty/codebridge",
+            currentVersion: "0.5.4",
+            arch: "arm64",
+            isCurrentAppSigned: true,
+            currentAppTeamID: "HXAV5ALQQG",
+            currentAppBundleURL: fakeApp,
+            sessionConfiguration: cfg,
+            downloadsDirectory: tmpDir,
+            signingIdentityResolver: { team in
+                team == "HXAV5ALQQG" ? expectedIdentity : nil
+            }
+        )
+
+        let check = try await updater.checkLatestRelease()
+        XCTAssertEqual(check.installMode, .directResignAndSwap)
+        XCTAssertEqual(check.resignIdentity, expectedIdentity)
+        XCTAssertEqual(check.asset?.name, zipName)
     }
 
     func testCheckAndDownloadDirectlyWithoutGitHubAPI() async throws {

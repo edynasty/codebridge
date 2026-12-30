@@ -32,6 +32,16 @@ func VerifyPeerCodeSignature(pid int, requirement string) error {
 	}
 }
 
+// VerifyUnsignedAppPeer is macOS-only and fails closed on non-Darwin or
+// non-cgo builds.
+func VerifyUnsignedAppPeer(pid int, expectedBundleID string) error {
+	return &SignatureError{
+		PID:    pid,
+		Reason: "app_signature_unavailable",
+		Detail: "unsigned-dev app verification requires darwin + cgo",
+	}
+}
+
 // PeerSignatureInfo is unavailable without the Security framework.
 func PeerSignatureInfo(pid int) (string, error) {
 	return "", &SignatureError{PID: pid, Reason: "app_signature_unavailable", Detail: "no Security framework in this build"}

@@ -134,9 +134,21 @@ public enum HostIPCPaths {
                                      teamIdentifier: resolvedTeam?.isEmpty == false ? resolvedTeam : nil)
     }
 
-    private static func isSignedBundle(_ info: [String: Any]) -> Bool {
+    public static func isSignedBundle(_ info: [String: Any] = Bundle.main.infoDictionary ?? [:]) -> Bool {
         info["CodeBridgeBuildKind"] as? String == "signed"
             && info["CodeBridgeUnsignedDevBuild"] as? Bool == false
+    }
+
+    /// True ONLY when the running app bundle explicitly declares itself an
+    /// `unsigned-dev` bundle with no sealed Apple Team ID.
+    /// Never controlled by environment variables, and always false for signed
+    /// bundles or bare test harnesses.
+    public static func isUnsignedDevBundle(_ info: [String: Any] = Bundle.main.infoDictionary ?? [:]) -> Bool {
+        let buildKind = info["CodeBridgeBuildKind"] as? String
+        let unsignedFlag = info["CodeBridgeUnsignedDevBuild"] as? Bool
+        let sealedTeam = (info[sealedTeamIdentifierInfoKey] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return buildKind == "unsigned-dev" && unsignedFlag == true && sealedTeam.isEmpty
     }
 
     public static func expectedProbePath() -> String? {

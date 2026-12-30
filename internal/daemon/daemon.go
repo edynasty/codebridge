@@ -345,6 +345,10 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 
 	// Host IPC listener (CodeBridge.app side).
+	appRequirement := hostipc.AppRequirement(d.cfg.AppTeamID, d.cfg.AppBundleID)
+	if !d.cfg.AppSigningConfigured() && d.cfg.AppUnsignedDevConfigured() {
+		appRequirement = fmt.Sprintf("unsigned-dev-same-user-bundle(%q)", d.cfg.AppBundleID)
+	}
 	hostSrv := hostipc.NewServer(hostipc.ServerOptions{
 		SocketPath:     d.cfg.HostSocket,
 		Version:        d.cfg.Version,
@@ -352,7 +356,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		Capabilities:   d.hostCapabilities(),
 		Logger:         d.log,
 		VerifyAppPeer:  d.verifyAppPeer,
-		AppRequirement: hostipc.AppRequirement(d.cfg.AppTeamID, d.cfg.AppBundleID),
+		AppRequirement: appRequirement,
 		HelloTimeout:   10 * time.Second,
 		// A reporting connection that disappears suspends durable Computer
 		// authority immediately; the hook runs after the socket is closed.
@@ -423,11 +427,15 @@ func (d *Daemon) Run(ctx context.Context) error {
 		"tcp_listeners", tcpListeners,
 		"store_wired", d.cfg.Store != nil,
 		"app_signing_configured", appRoleConfigured(d.cfg),
+		"app_unsigned_dev_mode", !d.cfg.AppSigningConfigured() && d.cfg.AppUnsignedDevConfigured(),
 		"probe_enabled", d.ProbeEnabled(),
 	)
 	if !appRoleConfigured(d.cfg) {
 		d.log.Warn("app role refused: no signing identity configured; pass -app-team-id and -app-bundle-id",
 			"reason", "signing_identity_not_configured", "bypass", "none")
+	} else if !d.cfg.AppSigningConfigured() && d.cfg.AppUnsignedDevConfigured() {
+		d.log.Info("app role configured in unsigned-dev mode (same-user UID + bundle verification)",
+			"bundle_id", d.cfg.AppBundleID)
 	}
 
 	select {

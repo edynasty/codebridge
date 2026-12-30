@@ -95,6 +95,15 @@ func VerifyPeerCodeSignature(pid int, _ string) error {
 	}
 }
 
+// VerifyUnsignedAppPeer is macOS-only; Windows always uses VerifyPeerCodeSignature.
+func VerifyUnsignedAppPeer(pid int, _ string) error {
+	return &SignatureError{
+		PID:    pid,
+		Reason: "app_signature_unavailable",
+		Detail: "unsigned-dev macOS bundle verification is unavailable on Windows",
+	}
+}
+
 // PeerSignatureInfo reports the resolved Windows executable path for pid.
 func PeerSignatureInfo(pid int) (string, error) {
 	if err := verifyWindowsSameUser(pid); err != nil {
