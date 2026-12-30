@@ -226,6 +226,18 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         tunnelWindow?.present()
     }
 
+    @objc func checkForAppUpdates() {
+        if let desktopWindow {
+            MainActor.assumeIsolated {
+                desktopWindow.presentSettings(tab: .about, autoCheckUpdates: true)
+            }
+            return
+        }
+        if let url = URL(string: "\(ReleaseUpdater.defaultRepoURLString)/releases/latest") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     @objc func showDesktopAccess() {
         guard mode.hasComputerHost, let engine else { return }
         if let desktopWindow {
@@ -310,6 +322,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let appMenu = NSMenu(title: "CodeBridge")
         appMenu.addItem(withTitle: L10n.text("menu.app.about", fallback: "About CodeBridge"),
                         action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: L10n.text("menu.app.check_updates", fallback: "Check for Updates…"),
+                        action: #selector(AppDelegate.checkForUpdates(_:)), keyEquivalent: "")
         appMenu.addItem(NSMenuItem.separator())
         appMenu.addItem(withTitle: L10n.text("menu.app.settings", fallback: "Settings…"),
                         action: #selector(AppDelegate.showDesktopSettings(_:)), keyEquivalent: ",")
@@ -524,6 +538,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             let daemonUpdate = NSMenuItem(title: L10n.text("menu.daemon_update", fallback: "Background Service: Install / Update…"), action: #selector(installExternalDaemon), keyEquivalent: "")
             daemonUpdate.identifier = NSUserInterfaceItemIdentifier("daemon.install"); daemonUpdate.target = self
             settingsMenu.addItem(daemonUpdate)
+            let checkAppUpdates = NSMenuItem(title: L10n.text("menu.app.check_updates", fallback: "Check for Updates…"), action: #selector(checkForAppUpdates), keyEquivalent: "")
+            checkAppUpdates.identifier = NSUserInterfaceItemIdentifier("app.checkUpdates"); checkAppUpdates.target = self
+            settingsMenu.addItem(checkAppUpdates)
         }
         if mode.hasComputerHost {
             let credentialsItem = NSMenuItem(title: L10n.text("menu.credentials", fallback: "Credentials"), action: nil, keyEquivalent: "")

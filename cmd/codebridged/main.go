@@ -63,6 +63,8 @@ func main() {
 		os.Exit(runTrust(args))
 	case "web":
 		os.Exit(runWeb(args))
+	case "update":
+		os.Exit(runUpdate(args))
 	case "files":
 		os.Exit(runFileAccess(args))
 	case "msg", "message":
@@ -95,6 +97,7 @@ Usage:
   codebridged hub-link <cmd> [flags]      pair/status/disconnect this node with a Multi-PC Hub (enroll|status|disconnect)
   codebridged trust <cmd> [flags]         manage headless Linux Files/Shell grants (status|grant-files|grant-shell|revoke)
   codebridged web <cmd> [flags]           manage embedded Web Management Console password (status|set-password|reset-password)
+  codebridged update [check|apply]        check for or install updates directly from GitHub Releases (no GitHub API)
   codebridged files-only [flags]          isolated native files + health; no Host IPC, agents or browser
   codebridged smoke native-host [flags]   run the daemon's fixed harmless host checks, print the JSON report
   codebridged probe ingress [flags]       call any MCP tool on the ingress over its Unix socket (-tool/-args, bearer auth)

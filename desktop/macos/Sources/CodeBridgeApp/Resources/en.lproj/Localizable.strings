@@ -1240,3 +1240,36 @@
 "desktop.projects.dir_browser.empty" = "No subfolders in this directory.";
 "desktop.projects.dir_browser.truncated" = "Showing first 300 folders. Use a deeper root or filter to narrow results.";
 "desktop.projects.dir_browser.use_folder" = "Use This Folder";
+
+/* Direct GitHub Release Updater (No GitHub API) */
+"menu.app.check_updates" = "Check for Updates…";
+"desktop.update.section" = "Software Update";
+"desktop.update.direct_note" = "Checks and updates directly from GitHub Releases with SHA-256 verification (no GitHub API).";
+"desktop.update.check_btn" = "Check for Updates";
+"desktop.update.checking" = "Checking GitHub Releases…";
+"desktop.update.update_now" = "Update Now";
+"desktop.update.update_to_fmt" = "Update to %@";
+"desktop.update.download_pkg" = "Download Installer";
+"desktop.update.download_to_fmt" = "Download %@";
+"desktop.update.release_notes" = "Release Notes";
+"desktop.update.up_to_date" = "Up to Date";
+"desktop.update.up_to_date_detail_fmt" = "CodeBridge %@ is the latest published release.";
+"desktop.update.ahead_detail_fmt" = "Running %@ (ahead of latest published release %@).";
+"desktop.update.available_badge_fmt" = "Update %@";
+"desktop.update.available_title_fmt" = "CodeBridge %@ is available";
+"desktop.update.available_direct_fmt" = "Ready to download %@ directly from GitHub Releases, verify SHA-256, and update automatically.";
+"desktop.update.available_signed_mismatch_fmt" = "Release %@ only publishes an unsigned-dev macOS package, while this Mac runs a signed CodeBridge.app. To preserve macOS TCC and signed Host IPC, download the verified DMG below or rebuild locally with your Apple certificate.";
+"desktop.update.available_download_only_fmt" = "Ready to download %@ directly from GitHub Releases with SHA-256 verification into Downloads.";
+"desktop.update.no_asset_fmt" = "Release %@ does not include a matching macOS package for this architecture.";
+"desktop.update.downloading_fmt" = "Downloading %@ (%@)…";
+"desktop.update.verifying_fmt" = "Verifying SHA-256 checksum of %@…";
+"desktop.update.installing_fmt" = "Installing %@…";
+"desktop.update.restarting_fmt" = "Update %@ installed. Relaunching CodeBridge…";
+"desktop.update.downloaded_fmt" = "Verified package saved to %@.";
+"desktop.update.show_in_finder" = "Show in Finder";
+"desktop.update.signed_rebuild_label" = "Signed local upgrade command:";
+"desktop.update.confirm_title_fmt" = "Update CodeBridge to %@?";
+"desktop.update.confirm_body_fmt" = "CodeBridge will download %@ directly from GitHub Releases, verify its SHA-256 checksum, replace the app bundle, and relaunch automatically.";
+"desktop.update.overview_row" = "App Version";
+"desktop.update.check_short" = "Check";
+"desktop.update.idle_hint" = "Click Check for Updates to query the latest GitHub Release directly.";

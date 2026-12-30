@@ -155,6 +155,9 @@ final class DesktopMainWindowController: NSWindowController, NSWindowDelegate {
         viewModel.onOpenSettings = { [weak self] in
             self?.presentSettings()
         }
+        viewModel.onOpenUpdateSettings = { [weak self] in
+            self?.presentSettings(tab: .about, autoCheckUpdates: true)
+        }
 
         let host = NSHostingController(rootView: DesktopWorkspaceView(viewModel: viewModel))
         window.contentViewController = host
@@ -186,11 +189,17 @@ final class DesktopMainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     @MainActor
-    func presentSettings() {
+    func presentSettings(tab: SettingsTab? = nil, autoCheckUpdates: Bool = false) {
+        if let tab {
+            viewModel.requestedSettingsTab = tab
+        }
         if settingsController == nil {
             settingsController = DesktopSettingsWindowController(viewModel: viewModel)
         }
         settingsController?.present()
+        if autoCheckUpdates {
+            viewModel.checkForUpdates()
+        }
     }
 
     @MainActor
@@ -236,7 +245,7 @@ final class DesktopMainWindowController: NSWindowController, NSWindowDelegate {
 
 // MARK: - Native macOS Settings Window (⌘,)
 
-private enum SettingsTab: String, CaseIterable, Identifiable {
+enum SettingsTab: String, CaseIterable, Identifiable {
     case general
     case notifications
     case about
@@ -267,13 +276,13 @@ final class DesktopSettingsWindowController: NSWindowController {
     init(viewModel: DesktopWorkspaceViewModel) {
         self.viewModel = viewModel
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 560, height: 470),
+            contentRect: NSRect(x: 0, y: 0, width: 580, height: 520),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false
         )
         window.title = L10n.text("desktop.settings.title", fallback: "Settings")
-        window.minSize = NSSize(width: 520, height: 420)
+        window.minSize = NSSize(width: 520, height: 460)
         window.isReleasedWhenClosed = false
         window.setAccessibilityIdentifier("codebridge.desktop.settingsWindow")
         super.init(window: window)
@@ -356,7 +365,7 @@ private struct DesktopSettingsView: View {
             .formStyle(.grouped)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(minWidth: 520, idealWidth: 560, minHeight: 420, idealHeight: 470)
+        .frame(minWidth: 520, idealWidth: 580, minHeight: 460, idealHeight: 520)
         .background {
             Button("") { onClose() }
                 .keyboardShortcut(.cancelAction)
@@ -366,6 +375,16 @@ private struct DesktopSettingsView: View {
         }
         .onAppear {
             viewModel.refreshNotificationStatus()
+            if let requested = viewModel.requestedSettingsTab {
+                selectedTab = requested
+                viewModel.requestedSettingsTab = nil
+            }
+        }
+        .onChange(of: viewModel.requestedSettingsTab) { next in
+            if let next {
+                selectedTab = next
+                viewModel.requestedSettingsTab = nil
+            }
         }
     }
 
@@ -478,35 +497,289 @@ private struct DesktopSettingsView: View {
     }
 
     private var aboutSection: some View {
-        Section(L10n.text("desktop.settings.about", fallback: "About & Diagnostics")) {
-            LabeledContent(L10n.text("desktop.settings.version", fallback: "Version")) {
-                Text(appVersion)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-            }
-            LabeledContent(L10n.text("desktop.settings.signing", fallback: "Code Signature")) {
-                Text(signingSummary)
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.trailing)
-                    .textSelection(.enabled)
-            }
-            LabeledContent(L10n.text("desktop.settings.data_dir", fallback: "Data Directory")) {
-                Button(L10n.text("desktop.projects.reveal", fallback: "Reveal")) {
-                    viewModel.revealInFinder(HostIPCPaths.applicationSupportDirectory)
+        Group {
+            softwareUpdateSection
+
+            Section(L10n.text("desktop.settings.about", fallback: "About & Diagnostics")) {
+                LabeledContent(L10n.text("desktop.settings.version", fallback: "Version")) {
+                    Text(appVersion)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
                 }
-                .cbSecondaryButton()
-                .controlSize(.small)
-            }
-            LabeledContent(L10n.text("desktop.connections.open_logs", fallback: "Open Logs Folder")) {
-                Button(L10n.text("desktop.projects.reveal", fallback: "Reveal")) {
-                    viewModel.revealInFinder(HostIPCPaths.applicationSupportDirectory + "/logs")
+                LabeledContent(L10n.text("desktop.settings.signing", fallback: "Code Signature")) {
+                    Text(signingSummary)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.trailing)
+                        .textSelection(.enabled)
                 }
-                .cbSecondaryButton()
-                .controlSize(.small)
+                LabeledContent(L10n.text("desktop.settings.data_dir", fallback: "Data Directory")) {
+                    Button(L10n.text("desktop.projects.reveal", fallback: "Reveal")) {
+                        viewModel.revealInFinder(HostIPCPaths.applicationSupportDirectory)
+                    }
+                    .cbSecondaryButton()
+                    .controlSize(.small)
+                }
+                LabeledContent(L10n.text("desktop.connections.open_logs", fallback: "Open Logs Folder")) {
+                    Button(L10n.text("desktop.projects.reveal", fallback: "Reveal")) {
+                        viewModel.revealInFinder(HostIPCPaths.applicationSupportDirectory + "/logs")
+                    }
+                    .cbSecondaryButton()
+                    .controlSize(.small)
+                }
             }
+        }
+    }
+
+    private var softwareUpdateSection: some View {
+        Section(L10n.text("desktop.update.section", fallback: "Software Update")) {
+            VStack(alignment: .leading, spacing: CBSpacing.md) {
+                HStack(alignment: .center, spacing: CBSpacing.md) {
+                    Text(L10n.text("desktop.update.direct_note", fallback: "Checks and updates directly from GitHub Releases with SHA-256 verification (no GitHub API)."))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+
+                    updateStatusBadge
+                }
+
+                updateStatusDetailView
+
+                if case .downloading(_, let downloaded, let total) = viewModel.updatePhase {
+                    if total > 0 {
+                        ProgressView(value: Double(downloaded), total: Double(total))
+                            .progressViewStyle(.linear)
+                    } else {
+                        ProgressView()
+                            .progressViewStyle(.linear)
+                    }
+                } else if case .checking = viewModel.updatePhase {
+                    ProgressView()
+                        .progressViewStyle(.linear)
+                } else if case .verifying = viewModel.updatePhase {
+                    ProgressView()
+                        .progressViewStyle(.linear)
+                } else if case .installing = viewModel.updatePhase {
+                    ProgressView()
+                        .progressViewStyle(.linear)
+                }
+
+                if let res = viewModel.updatePhase.latestResult,
+                   res.updateAvailable,
+                   res.installMode == .signedMismatchDownloadOnly {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(L10n.text("desktop.update.signed_rebuild_label", fallback: "Signed local upgrade command:"))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        CBCopyableChip(value: "git pull && make deploy-macos")
+                    }
+                }
+
+                if let notes = viewModel.updatePhase.latestResult?.releaseNotes, !notes.isEmpty {
+                    Text(notes)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(4)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Color.primary.opacity(0.04))
+                        )
+                }
+
+                CBWrapLayout(spacing: CBSpacing.md, lineSpacing: CBSpacing.sm) {
+                    Button {
+                        viewModel.checkForUpdates()
+                    } label: {
+                        Label(
+                            L10n.text("desktop.update.check_btn", fallback: "Check for Updates"),
+                            systemImage: "arrow.triangle.2.circlepath"
+                        )
+                    }
+                    .cbSecondaryButton()
+                    .controlSize(.small)
+                    .disabled(viewModel.updatePhase.isBusy)
+
+                    if let res = viewModel.updatePhase.latestResult,
+                       res.updateAvailable,
+                       res.asset != nil,
+                       !viewModel.updatePhase.isBusy {
+                        Button {
+                            viewModel.startUpdateInstallOrDownload()
+                        } label: {
+                            Label(
+                                res.installMode == .directAppSwap
+                                    ? L10n.format("desktop.update.update_to_fmt", fallback: "Update to %@", res.latestTag)
+                                    : L10n.format("desktop.update.download_to_fmt", fallback: "Download %@", res.latestTag),
+                                systemImage: "arrow.down.circle.fill"
+                            )
+                        }
+                        .cbPrimaryButton()
+                        .controlSize(.small)
+                    }
+
+                    if case .downloading = viewModel.updatePhase {
+                        Button(L10n.text("common.cancel", fallback: "Cancel")) {
+                            viewModel.cancelUpdateOperation()
+                        }
+                        .cbSecondaryButton()
+                        .controlSize(.small)
+                    }
+
+                    if case .downloadedToFinder(_, let fileURL) = viewModel.updatePhase {
+                        Button {
+                            viewModel.revealDownloadedUpdate(fileURL)
+                        } label: {
+                            Label(
+                                L10n.text("desktop.update.show_in_finder", fallback: "Show in Finder"),
+                                systemImage: "folder"
+                            )
+                        }
+                        .cbSecondaryButton()
+                        .controlSize(.small)
+                    }
+
+                    if viewModel.updatePhase.latestResult != nil {
+                        Button {
+                            viewModel.openLatestReleasePage()
+                        } label: {
+                            Label(
+                                L10n.text("desktop.update.release_notes", fallback: "Release Notes"),
+                                systemImage: "arrow.up.right.square"
+                            )
+                        }
+                        .cbSecondaryButton()
+                        .controlSize(.small)
+                    }
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    @ViewBuilder
+    private var updateStatusBadge: some View {
+        switch viewModel.updatePhase {
+        case .idle:
+            CBStatusBadge(text: "v\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0")", tint: CBColor.neutral, compact: true)
+        case .checking:
+            CBStatusBadge(text: L10n.text("desktop.update.checking", fallback: "Checking…"), tint: CBColor.info, compact: true)
+        case .upToDate:
+            CBStatusBadge(text: L10n.text("desktop.update.up_to_date", fallback: "Up to Date"), tint: CBColor.positive, compact: true)
+        case .available(let res):
+            CBStatusBadge(
+                text: L10n.format("desktop.update.available_badge_fmt", fallback: "Update %@", res.latestTag),
+                tint: CBColor.positive,
+                compact: true
+            )
+        case .downloading(_, let downloaded, let total):
+            let pct = total > 0 ? Int((Double(downloaded) / Double(total)) * 100.0) : 0
+            CBStatusBadge(text: total > 0 ? "\(min(99, pct))%" : ByteCountFormatter.string(fromByteCount: downloaded, countStyle: .file), tint: CBColor.warning, compact: true)
+        case .verifying:
+            CBStatusBadge(text: "SHA-256", tint: CBColor.warning, compact: true)
+        case .installing, .restarting:
+            CBStatusBadge(text: L10n.text("desktop.update.update_now", fallback: "Updating"), tint: CBColor.info, compact: true)
+        case .downloadedToFinder(let res, _):
+            CBStatusBadge(text: res.latestTag, tint: CBColor.positive, compact: true)
+        case .failed:
+            CBStatusBadge(text: L10n.text("common.partial", fallback: "Error"), tint: CBColor.danger, compact: true)
+        }
+    }
+
+    @ViewBuilder
+    private var updateStatusDetailView: some View {
+        switch viewModel.updatePhase {
+        case .idle:
+            Text(L10n.text("desktop.update.idle_hint", fallback: "Click Check for Updates to query the latest GitHub Release directly."))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        case .checking:
+            Text(L10n.text("desktop.update.checking", fallback: "Checking GitHub Releases…"))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+        case .upToDate(let res):
+            Text(
+                res.aheadOfLatest
+                    ? L10n.format("desktop.update.ahead_detail_fmt", fallback: "Running %@ (ahead of latest published release %@).", res.currentVersion, res.latestTag)
+                    : L10n.format("desktop.update.up_to_date_detail_fmt", fallback: "CodeBridge %@ is the latest published release.", res.latestTag)
+            )
+            .font(.system(size: 12))
+            .foregroundStyle(CBColor.positive)
+            .fixedSize(horizontal: false, vertical: true)
+        case .available(let res):
+            let detail: String = {
+                switch res.installMode {
+                case .directAppSwap:
+                    return L10n.format(
+                        "desktop.update.available_direct_fmt",
+                        fallback: "Ready to download %@ directly from GitHub Releases, verify SHA-256, and update automatically.",
+                        res.asset?.name ?? res.latestTag
+                    )
+                case .signedMismatchDownloadOnly:
+                    return L10n.format(
+                        "desktop.update.available_signed_mismatch_fmt",
+                        fallback: "Release %@ only publishes an unsigned-dev macOS package, while this Mac runs a signed CodeBridge.app. To preserve macOS TCC and signed Host IPC, download the verified DMG below or rebuild locally with your Apple certificate.",
+                        res.latestTag
+                    )
+                case .downloadToDownloadsOnly:
+                    return L10n.format(
+                        "desktop.update.available_download_only_fmt",
+                        fallback: "Ready to download %@ directly from GitHub Releases with SHA-256 verification into Downloads.",
+                        res.asset?.name ?? res.latestTag
+                    )
+                case .noMatchingAsset:
+                    return L10n.format(
+                        "desktop.update.no_asset_fmt",
+                        fallback: "Release %@ does not include a matching macOS package for this architecture.",
+                        res.latestTag
+                    )
+                }
+            }()
+            Text(detail)
+                .font(.system(size: 12))
+                .foregroundStyle(res.installMode == .directAppSwap ? CBColor.positive : .secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        case .downloading(let res, let downloaded, let total):
+            let progressText: String = {
+                let dl = ByteCountFormatter.string(fromByteCount: downloaded, countStyle: .file)
+                if total > 0 {
+                    let tot = ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
+                    return "\(dl) / \(tot)"
+                }
+                return dl
+            }()
+            Text(L10n.format("desktop.update.downloading_fmt", fallback: "Downloading %@ (%@)…", res.asset?.name ?? res.latestTag, progressText))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+        case .verifying(let res):
+            Text(L10n.format("desktop.update.verifying_fmt", fallback: "Verifying SHA-256 checksum of %@…", res.asset?.name ?? res.latestTag))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+        case .installing(let res):
+            Text(L10n.format("desktop.update.installing_fmt", fallback: "Installing %@…", res.latestTag))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+        case .restarting(let res):
+            Text(L10n.format("desktop.update.restarting_fmt", fallback: "Update %@ installed. Relaunching CodeBridge…", res.latestTag))
+                .font(.system(size: 12))
+                .foregroundStyle(CBColor.positive)
+        case .downloadedToFinder(_, let fileURL):
+            Text(L10n.format("desktop.update.downloaded_fmt", fallback: "Verified package saved to %@.", fileURL.path))
+                .font(.system(size: 12))
+                .foregroundStyle(CBColor.positive)
+                .fixedSize(horizontal: false, vertical: true)
+        case .failed(let message, _):
+            Text(message)
+                .font(.system(size: 12))
+                .foregroundStyle(CBColor.danger)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

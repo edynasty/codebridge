@@ -365,6 +365,14 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     @Published var lastExportedPackage: HubExportPackageResult?
     @Published var chromeExtensionInstalledVersion: String?
 
+    // MARK: - Direct GitHub Release Updater State (No GitHub API)
+
+    @Published var updatePhase: ReleaseUpdatePhase = .idle
+    @Published var updateBannerDismissedTag: String = ""
+    @Published var requestedSettingsTab: SettingsTab?
+    private var updateTask: Task<Void, Never>?
+    var releaseUpdaterOverride: ReleaseUpdater?
+
     // MARK: - Optional Overrides (Testing / Demo Snapshots)
 
     var appVersionOverride: String?
@@ -376,6 +384,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
     // MARK: - External Callbacks (Menu Bar / Settings / Modals)
 
     var onOpenSettings: (() -> Void)?
+    var onOpenUpdateSettings: (() -> Void)?
     var onOpenCompletionInbox: (() -> Void)?
     var onOpenBrowseGrants: (() -> Void)?
     var onEnableNotifications: (() -> Void)?
@@ -4421,5 +4430,184 @@ final class DesktopWorkspaceViewModel: ObservableObject {
         return alert.runModal() == .alertFirstButtonReturn
             ? field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             : nil
+    }
+
+    // MARK: - Direct GitHub Release Update Actions
+
+    private var activeReleaseUpdater: ReleaseUpdater {
+        releaseUpdaterOverride ?? ReleaseUpdater()
+    }
+
+    var availableUpdateResult: ReleaseCheckResult? {
+        guard let res = updatePhase.latestResult, res.updateAvailable else { return nil }
+        return res
+    }
+
+    var shouldShowUpdateBanner: Bool {
+        switch updatePhase {
+        case .available(let res):
+            return res.updateAvailable && updateBannerDismissedTag != res.latestTag
+        case .downloading, .verifying, .installing, .restarting, .downloadedToFinder:
+            return true
+        default:
+            return false
+        }
+    }
+
+    func dismissUpdateBanner() {
+        if let tag = updatePhase.latestResult?.latestTag {
+            updateBannerDismissedTag = tag
+        } else {
+            updateBannerDismissedTag = "_"
+        }
+    }
+
+    func checkForUpdates() {
+        if case .downloading = updatePhase { return }
+        if case .verifying = updatePhase { return }
+        if case .installing = updatePhase { return }
+        if case .restarting = updatePhase { return }
+
+        updateTask?.cancel()
+        updateBannerDismissedTag = ""
+        updatePhase = .checking
+        let updater = activeReleaseUpdater
+
+        updateTask = Task { [weak self] in
+            do {
+                let res = try await updater.checkLatestRelease()
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    guard let self else { return }
+                    if res.updateAvailable {
+                        self.updatePhase = .available(res)
+                    } else {
+                        self.updatePhase = .upToDate(res)
+                    }
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    guard let self else { return }
+                    self.updatePhase = .failed(message: error.localizedDescription, lastResult: self.updatePhase.latestResult)
+                }
+            }
+        }
+    }
+
+    func cancelUpdateOperation() {
+        updateTask?.cancel()
+        updateTask = nil
+        if let res = updatePhase.latestResult {
+            updatePhase = res.updateAvailable ? .available(res) : .upToDate(res)
+        } else {
+            updatePhase = .idle
+        }
+    }
+
+    func startUpdateInstallOrDownload() {
+        guard !updatePhase.isBusy,
+              let res = updatePhase.latestResult,
+              res.updateAvailable,
+              let asset = res.asset else {
+            checkForUpdates()
+            return
+        }
+
+        if res.installMode == .directAppSwap {
+            let alert = NSAlert()
+            alert.alertStyle = .informational
+            alert.messageText = L10n.format(
+                "desktop.update.confirm_title_fmt",
+                fallback: "Update CodeBridge to %@?",
+                res.latestTag
+            )
+            alert.informativeText = L10n.format(
+                "desktop.update.confirm_body_fmt",
+                fallback: "CodeBridge will download %@ directly from GitHub Releases, verify its SHA-256 checksum, replace the app bundle, and relaunch automatically.",
+                asset.name
+            )
+            alert.addButton(withTitle: L10n.text("desktop.update.update_now", fallback: "Update Now"))
+            alert.addButton(withTitle: L10n.text("common.cancel", fallback: "Cancel"))
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+
+        updateTask?.cancel()
+        updateBannerDismissedTag = ""
+        updatePhase = .downloading(result: res, bytesDownloaded: 0, totalBytes: 0)
+        let updater = activeReleaseUpdater
+
+        updateTask = Task { [weak self] in
+            do {
+                let targetDir: URL
+                if res.installMode == .directAppSwap {
+                    targetDir = URL(fileURLWithPath: HostIPCPaths.applicationSupportDirectory, isDirectory: true)
+                        .appendingPathComponent("updates/\(res.latestTag)", isDirectory: true)
+                } else {
+                    targetDir = updater.downloadsDirectory
+                }
+
+                let downloadedURL = try await updater.downloadAndVerify(
+                    asset: asset,
+                    destinationDirectory: targetDir,
+                    onProgress: { [weak self] downloaded, total in
+                        Task { @MainActor in
+                            guard let self else { return }
+                            if case .downloading(let cur, _, _) = self.updatePhase {
+                                self.updatePhase = .downloading(result: cur, bytesDownloaded: downloaded, totalBytes: total)
+                            }
+                        }
+                    }
+                )
+                try Task.checkCancellation()
+
+                await MainActor.run {
+                    self?.updatePhase = .verifying(res)
+                }
+
+                if res.installMode == .directAppSwap {
+                    await MainActor.run {
+                        self?.updatePhase = .installing(res)
+                    }
+                    try updater.stageAndScheduleAppSwap(
+                        verifiedArchiveURL: downloadedURL,
+                        expectSignedBundle: asset.isSignedBundle
+                    )
+                    await MainActor.run {
+                        self?.updatePhase = .restarting(res)
+                    }
+                    try? await Task.sleep(nanoseconds: 450_000_000)
+                    await MainActor.run {
+                        NSApp?.terminate(nil)
+                    }
+                } else {
+                    await MainActor.run {
+                        guard let self else { return }
+                        self.updatePhase = .downloadedToFinder(result: res, fileURL: downloadedURL)
+                        NSWorkspace.shared.activateFileViewerSelecting([downloadedURL])
+                    }
+                }
+            } catch is CancellationError {
+                await MainActor.run {
+                    self?.updatePhase = .available(res)
+                }
+            } catch {
+                await MainActor.run {
+                    self?.updatePhase = .failed(message: error.localizedDescription, lastResult: res)
+                }
+            }
+        }
+    }
+
+    func openLatestReleasePage() {
+        let url = updatePhase.latestResult?.releaseURL
+            ?? URL(string: "\(ReleaseUpdater.defaultRepoURLString)/releases/latest")
+        if let url {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func revealDownloadedUpdate(_ fileURL: URL) {
+        NSWorkspace.shared.activateFileViewerSelecting([fileURL])
     }
 }

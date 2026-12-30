@@ -186,6 +186,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @MainActor
+    @objc func checkForUpdates(_ sender: Any?) {
+        desktopWindowController?.presentSettings(tab: .about, autoCheckUpdates: true)
+    }
+
+    @MainActor
     @objc func selectDesktopSectionFromMenu(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String,
               let section = DesktopSection(rawValue: raw) else { return }

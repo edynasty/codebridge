@@ -65,7 +65,7 @@
         <img class="brand-icon" src="/assets/app-icon.png" alt="CodeBridge" />
         <div class="brand-meta">
           <div class="brand-name">CodeBridge</div>
-          <div class="brand-version" id="brand-version">__CODEBRIDGE_VERSION__</div>
+          <button type="button" class="brand-version" id="brand-version" title="Check for Updates">__CODEBRIDGE_VERSION__</button>
         </div>
         <button type="button" class="icon-btn sidebar-toggle" id="btn-toggle-sidebar" title="Toggle Sidebar" aria-label="Toggle Sidebar" aria-expanded="true" aria-controls="sidebar">
           <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><line x1="6" y1="2.5" x2="6" y2="13.5"/></svg>
@@ -165,11 +165,33 @@
           </div>
           <div class="header-actions">
             <span class="live-channel-pill" id="ov-channels-pill"><span class="status-dot" aria-hidden="true"></span><span>—</span></span>
+            <button type="button" class="btn secondary" id="btn-ov-check-update" data-i18n="update.check_btn">Check Updates</button>
             <button type="button" class="btn secondary" id="btn-ov-refresh" data-i18n="common.refresh">Refresh</button>
             <button type="button" class="btn primary" id="btn-ov-restart" data-i18n="daemon.restart">Restart Daemon</button>
           </div>
         </header>
         <div class="view-scroll">
+          <div class="update-banner glass-surface hidden" id="ov-update-banner" role="region" aria-labelledby="ov-update-title">
+            <div class="update-banner-main">
+              <div class="update-banner-copy">
+                <div class="update-banner-head">
+                  <span class="pill ok" id="ov-update-pill">v0.0.0</span>
+                  <strong id="ov-update-title">Update available</strong>
+                </div>
+                <p class="muted update-banner-desc" id="ov-update-desc" role="status" aria-live="polite"></p>
+              </div>
+              <div class="update-banner-actions">
+                <a class="btn secondary sm hidden" id="ov-update-release-link" href="#" target="_blank" rel="noopener noreferrer" data-i18n="update.release_notes">Release Notes</a>
+                <button type="button" class="btn primary sm hidden" id="btn-ov-apply-update" data-i18n="update.apply_btn">Update Now</button>
+                <button type="button" class="icon-btn" id="btn-ov-dismiss-update" aria-label="Dismiss update notice">✕</button>
+              </div>
+            </div>
+            <progress class="cb-progress hidden" id="ov-update-progress" max="100" aria-labelledby="ov-update-title"></progress>
+            <div class="update-manual-box hidden" id="ov-update-manual">
+              <code class="update-manual-cmd" id="ov-update-manual-cmd"></code>
+              <button type="button" class="btn secondary sm" id="btn-ov-copy-manual" data-i18n="common.copy">Copy</button>
+            </div>
+          </div>
           <div class="metric-strip glass-surface" id="overview-kpis"></div>
           <div class="channel-strip" id="ov-channels-strip" aria-label="Connection channels"></div>
           <div class="two-col">
@@ -1383,6 +1405,31 @@
           <input type="checkbox" role="switch" id="set-autostart" />
           <span class="cb-switch-track"></span>
         </label>
+      </div>
+      <div class="cb-update-card" id="setting-update-section">
+        <div class="cb-update-head">
+          <div class="cb-setting-info">
+            <div class="cb-update-title-row">
+              <span class="setting-title" data-i18n="update.section_title">Software Update</span>
+              <span class="pill" id="set-update-pill">__CODEBRIDGE_VERSION__</span>
+            </div>
+            <div class="muted" data-i18n="update.section_desc">Checks and updates directly from GitHub Releases with SHA-256 verification (no GitHub API).</div>
+          </div>
+        </div>
+        <div class="cb-update-status-row">
+          <p class="cb-update-status muted" id="set-update-status-text" role="status" aria-live="polite"></p>
+          <a class="link-btn hidden" id="set-update-release-link" href="#" target="_blank" rel="noopener noreferrer" data-i18n="update.release_notes">Release Notes</a>
+        </div>
+        <p class="cb-update-notes muted hidden" id="set-update-notes"></p>
+        <progress class="cb-progress hidden" id="set-update-progress" max="100" aria-labelledby="set-update-status-text"></progress>
+        <div class="update-manual-box hidden" id="set-update-manual">
+          <code class="update-manual-cmd" id="set-update-manual-cmd"></code>
+          <button type="button" class="btn secondary sm" id="btn-set-copy-manual" data-i18n="common.copy">Copy</button>
+        </div>
+        <div class="cb-update-actions">
+          <button type="button" class="btn secondary sm" id="btn-set-check-update" data-i18n="update.check_btn">Check Updates</button>
+          <button type="button" class="btn primary sm hidden" id="btn-set-apply-update" data-i18n="update.apply_btn">Update Now</button>
+        </div>
       </div>
       <div class="hidden" id="setting-password-section">
         <div class="divider"></div>

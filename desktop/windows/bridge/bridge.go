@@ -30,6 +30,9 @@ type Options struct {
 	LogFile    string
 	Platform   string
 	Actions    HostActions
+	// OnRequestRestart is called after an in-place update finishes staging so
+	// the Windows desktop shell can stop codebridged.exe and exit cleanly.
+	OnRequestRestart func()
 	// DialIPC overrides the default Host IPC Unix-socket dialer (used in tests).
 	DialIPC func(ctx context.Context) (IPCClient, error)
 }
@@ -59,7 +62,8 @@ func New(opt Options) (*Server, error) {
 			OpenFolder:    true,
 			SessionAuth:   false,
 		},
-		Actions: opt.Actions,
-		DialIPC: opt.DialIPC,
+		Actions:          opt.Actions,
+		OnRequestRestart: opt.OnRequestRestart,
+		DialIPC:          opt.DialIPC,
 	})
 }

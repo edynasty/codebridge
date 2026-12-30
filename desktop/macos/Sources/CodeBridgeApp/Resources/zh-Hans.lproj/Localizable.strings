@@ -1240,3 +1240,36 @@
 "desktop.projects.dir_browser.empty" = "此目录下没有子文件夹。";
 "desktop.projects.dir_browser.truncated" = "仅显示前 300 个目录，请进入更深目录或输入关键字筛选。";
 "desktop.projects.dir_browser.use_folder" = "使用此目录";
+
+/* 直接从 GitHub Release 检测与更新（不使用 GitHub API） */
+"menu.app.check_updates" = "检查更新…";
+"desktop.update.section" = "软件更新";
+"desktop.update.direct_note" = "直接从 GitHub Releases 检查并校验 SHA-256 更新，不消耗 GitHub API 限额。";
+"desktop.update.check_btn" = "检查更新";
+"desktop.update.checking" = "正在直连 GitHub Release 检查…";
+"desktop.update.update_now" = "立即更新";
+"desktop.update.update_to_fmt" = "更新至 %@";
+"desktop.update.download_pkg" = "下载安装包";
+"desktop.update.download_to_fmt" = "下载 %@";
+"desktop.update.release_notes" = "发布说明";
+"desktop.update.up_to_date" = "已是最新";
+"desktop.update.up_to_date_detail_fmt" = "当前版本 %@ 已是最新发布的 Release。";
+"desktop.update.ahead_detail_fmt" = "当前运行 %@（领先于最新公开 Release %@）。";
+"desktop.update.available_badge_fmt" = "新版本 %@";
+"desktop.update.available_title_fmt" = "发现新版本 CodeBridge %@";
+"desktop.update.available_direct_fmt" = "可直接从 GitHub Release 下载 %@，校验 SHA-256 后自动替换并重启。";
+"desktop.update.available_signed_mismatch_fmt" = "Release %@ 仅提供未签名开发包（unsigned-dev），而当前 Mac 运行的是已签名版本。为避免破坏 macOS TCC 权限与签名 IPC，可下载经 SHA-256 校验的安装包，或使用下方命令本机签名升级。";
+"desktop.update.available_download_only_fmt" = "可直接从 GitHub Release 下载 %@ 并校验 SHA-256 保存到「下载」目录。";
+"desktop.update.no_asset_fmt" = "Release %@ 暂未包含当前 Mac 架构的安装包。";
+"desktop.update.downloading_fmt" = "正在下载 %@（%@）…";
+"desktop.update.verifying_fmt" = "正在校验 %@ 的 SHA-256…";
+"desktop.update.installing_fmt" = "正在安装 %@…";
+"desktop.update.restarting_fmt" = "已安装 %@，正在自动重启 CodeBridge…";
+"desktop.update.downloaded_fmt" = "已完成 SHA-256 校验并保存到 %@。";
+"desktop.update.show_in_finder" = "在访达中显示";
+"desktop.update.signed_rebuild_label" = "本机签名升级命令：";
+"desktop.update.confirm_title_fmt" = "更新 CodeBridge 至 %@？";
+"desktop.update.confirm_body_fmt" = "将直接从 GitHub Release 下载 %@ 并校验 SHA-256，替换应用包后自动重启 CodeBridge。";
+"desktop.update.overview_row" = "应用版本";
+"desktop.update.check_short" = "检查更新";
+"desktop.update.idle_hint" = "点击「检查更新」直接查询 GitHub Release 最新版本。";

@@ -140,8 +140,13 @@ download_from_github() {
   command -v curl >/dev/null 2>&1 || die "缺少 curl，无法从 GitHub 下载扩展"
   local tag="${REQUESTED_VERSION}"
   if [[ -z "${tag}" || "${tag}" == "latest" ]]; then
-    tag="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null \
-      | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 || true)"
+    local latest_loc
+    latest_loc="$(curl -fsSI "https://github.com/${REPO}/releases/latest" 2>/dev/null \
+      | awk 'tolower($1)=="location:"{print $2}' | tr -d '\r\n' | head -n 1 || true)"
+    if [[ "${latest_loc}" == *"/releases/tag/"* ]]; then
+      tag="${latest_loc##*/releases/tag/}"
+      tag="${tag%%[?#]*}"
+    fi
   fi
 
   # 1) Try pre-packaged release zip first
@@ -230,6 +235,7 @@ if [[ "${PACK_MODE}" -eq 1 ]]; then
     PACK_OUT="${PWD}/dist/codebridge-gemini-guardian_${EXT_VERSION}.zip"
   fi
   mkdir -p "$(dirname "${PACK_OUT}")"
+  PACK_OUT="$(cd "$(dirname "${PACK_OUT}")" && pwd)/$(basename "${PACK_OUT}")"
   rm -f "${PACK_OUT}"
   (
     cd "${WORK_TMP}/stage"

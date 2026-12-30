@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"time"
 
 	"github.com/edynasty/codebridge/desktop/windows/bridge"
@@ -38,15 +39,31 @@ func main() {
 	_ = actions.StartDaemon(startCtx)
 	cancelStart()
 
+	var webviewRef atomic.Pointer[webview2.WebView]
+	onRequestRestart := func() {
+		stopCtx, cancelStop := context.WithTimeout(context.Background(), 3*time.Second)
+		_ = actions.StopDaemon(stopCtx)
+		cancelStop()
+		if ptr := webviewRef.Load(); ptr != nil && *ptr != nil {
+			(*ptr).Dispatch(func() {
+				(*ptr).Terminate()
+			})
+			time.AfterFunc(2*time.Second, func() { os.Exit(0) })
+			return
+		}
+		os.Exit(0)
+	}
+
 	srv, err := bridge.New(bridge.Options{
-		Version:    version,
-		DataDir:    cfg.DataDir,
-		RunDir:     cfg.RunDir,
-		HostSocket: cfg.HostSocket,
-		MCPSocket:  cfg.MCPSocket,
-		LogFile:    cfg.LogFile,
-		Platform:   "windows",
-		Actions:    actions,
+		Version:          version,
+		DataDir:          cfg.DataDir,
+		RunDir:           cfg.RunDir,
+		HostSocket:       cfg.HostSocket,
+		MCPSocket:        cfg.MCPSocket,
+		LogFile:          cfg.LogFile,
+		Platform:         "windows",
+		Actions:          actions,
+		OnRequestRestart: onRequestRestart,
 	})
 	if err != nil {
 		showInfoMessageBox("CodeBridge", fmt.Sprintf("Failed to start local desktop bridge:\n%v", err))
@@ -84,6 +101,7 @@ func main() {
 		return
 	}
 
+	webviewRef.Store(&w)
 	enableDarkTitleBar(w.Window())
 	w.SetSize(920, 620, webview2.HintMin)
 	w.Navigate(srv.URL())

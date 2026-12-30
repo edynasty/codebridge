@@ -250,6 +250,15 @@ struct DesktopWorkspaceView: View {
             action: { viewModel.requestSidebarToggle() }
         ))
         items.append(CBCommandItem(
+            id: "act.check_updates",
+            title: L10n.text("desktop.update.check_btn", fallback: "Check for Updates"),
+            subtitle: "GitHub Release",
+            category: actionCategory,
+            symbolName: "arrow.down.circle",
+            tint: CBColor.positive,
+            action: { viewModel.onOpenUpdateSettings?() }
+        ))
+        items.append(CBCommandItem(
             id: "act.settings",
             title: L10n.text("desktop.settings.title", fallback: "Settings"),
             subtitle: nil,
@@ -342,13 +351,30 @@ private struct DesktopSidebarView: View {
                         .font(.system(size: 14.5, weight: .bold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                    Text(appVersionText)
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                    Button {
+                        viewModel.onOpenUpdateSettings?()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(appVersionText)
+                                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                .foregroundStyle(viewModel.availableUpdateResult != nil ? CBColor.positive : .secondary)
+                                .lineLimit(1)
+                            if viewModel.availableUpdateResult != nil {
+                                Circle()
+                                    .fill(CBColor.positive)
+                                    .frame(width: 5, height: 5)
+                            }
+                        }
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
                         .background(Capsule().fill(Color.primary.opacity(0.065)))
-                        .lineLimit(1)
+                    }
+                    .buttonStyle(.plain)
+                    .help(
+                        viewModel.availableUpdateResult.map {
+                            L10n.format("desktop.update.available_title_fmt", fallback: "CodeBridge %@ is available", $0.latestTag)
+                        } ?? L10n.text("desktop.update.check_btn", fallback: "Check for Updates")
+                    )
                 }
                 Spacer(minLength: 4)
             }
@@ -553,6 +579,10 @@ struct DesktopOverviewPane: View {
         ScrollView {
             VStack(alignment: .leading, spacing: CBSpacing.xl) {
                 heroCommandDeck
+
+                if viewModel.shouldShowUpdateBanner {
+                    updateAvailableBanner
+                }
 
                 if let degraded = viewModel.degradedRemoteChannelSummary {
                     remoteChannelDegradedBanner(message: degraded)
@@ -1292,6 +1322,8 @@ struct DesktopOverviewPane: View {
                     value: "\(viewModel.projects.count)",
                     tint: .primary
                 )
+                Divider().opacity(0.55)
+                appUpdatePostureRow
 
                 Divider().opacity(0.55).padding(.bottom, 10)
 
@@ -1314,6 +1346,182 @@ struct DesktopOverviewPane: View {
                     .fixedSize()
                 }
             }
+        }
+    }
+
+    private var appUpdatePostureRow: some View {
+        let currentShort = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
+        return HStack(spacing: 9) {
+            Image(systemName: "arrow.down.circle")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .frame(width: 16)
+            Text(L10n.text("desktop.update.overview_row", fallback: "App Version"))
+                .font(.system(size: 12.5))
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            if let avail = viewModel.availableUpdateResult {
+                Text("v\(currentShort) → \(avail.latestTag)")
+                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(CBColor.positive)
+                    .monospacedDigit()
+                Button(
+                    avail.installMode == .directAppSwap
+                        ? L10n.text("desktop.update.update_now", fallback: "Update Now")
+                        : L10n.text("desktop.update.download_pkg", fallback: "Download Installer")
+                ) {
+                    viewModel.startUpdateInstallOrDownload()
+                }
+                .cbPrimaryButton()
+                .controlSize(.mini)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(viewModel.updatePhase.isBusy)
+            } else {
+                Text("v\(currentShort)")
+                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.primary)
+                    .monospacedDigit()
+                Button {
+                    viewModel.onOpenUpdateSettings?()
+                } label: {
+                    if case .checking = viewModel.updatePhase {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Text(L10n.text("desktop.update.check_short", fallback: "Check"))
+                    }
+                }
+                .cbSecondaryButton()
+                .controlSize(.mini)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(viewModel.updatePhase.isBusy)
+            }
+        }
+        .padding(.vertical, 8)
+    }
+
+    @ViewBuilder
+    private var updateAvailableBanner: some View {
+        let res = viewModel.updatePhase.latestResult
+        CBCard(accentGlow: CBColor.positive, padding: CBSpacing.lg) {
+            VStack(alignment: .leading, spacing: CBSpacing.md) {
+                CBAdaptiveSplitRow(
+                    minLeadingWidth: 260,
+                    spacing: CBSpacing.md,
+                    verticalSpacing: CBSpacing.sm,
+                    verticalAlignment: .center
+                ) {
+                    HStack(alignment: .center, spacing: CBSpacing.md) {
+                        CBIconBadge(
+                            systemName: "arrow.down.circle.fill",
+                            tint: CBColor.positive,
+                            size: 30,
+                            symbolSize: 14,
+                            style: .solid
+                        )
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(
+                                L10n.format(
+                                    "desktop.update.available_title_fmt",
+                                    fallback: "CodeBridge %@ is available",
+                                    res?.latestTag ?? ""
+                                )
+                            )
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(.primary)
+
+                            Text(updateBannerSubtitle)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    }
+
+                    HStack(spacing: CBSpacing.sm) {
+                        if let res, res.updateAvailable, res.asset != nil, !viewModel.updatePhase.isBusy {
+                            Button(
+                                res.installMode == .directAppSwap
+                                    ? L10n.format("desktop.update.update_to_fmt", fallback: "Update to %@", res.latestTag)
+                                    : L10n.format("desktop.update.download_to_fmt", fallback: "Download %@", res.latestTag)
+                            ) {
+                                viewModel.startUpdateInstallOrDownload()
+                            }
+                            .cbPrimaryButton()
+                            .controlSize(.small)
+                            .fixedSize(horizontal: true, vertical: false)
+                        } else if case .downloadedToFinder(_, let fileURL) = viewModel.updatePhase {
+                            Button(L10n.text("desktop.update.show_in_finder", fallback: "Show in Finder")) {
+                                viewModel.revealDownloadedUpdate(fileURL)
+                            }
+                            .cbPrimaryButton()
+                            .controlSize(.small)
+                            .fixedSize(horizontal: true, vertical: false)
+                        }
+
+                        Button(L10n.text("common.details", fallback: "Details")) {
+                            viewModel.onOpenUpdateSettings?()
+                        }
+                        .cbSecondaryButton()
+                        .controlSize(.small)
+                        .fixedSize(horizontal: true, vertical: false)
+
+                        if !viewModel.updatePhase.isBusy {
+                            Button {
+                                viewModel.dismissUpdateBanner()
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel(L10n.text("common.close", fallback: "Close"))
+                        }
+                    }
+                }
+
+                if case .downloading(_, let downloaded, let total) = viewModel.updatePhase {
+                    if total > 0 {
+                        ProgressView(value: Double(downloaded), total: Double(total))
+                            .progressViewStyle(.linear)
+                    } else {
+                        ProgressView().progressViewStyle(.linear)
+                    }
+                } else if case .verifying = viewModel.updatePhase {
+                    ProgressView().progressViewStyle(.linear)
+                } else if case .installing = viewModel.updatePhase {
+                    ProgressView().progressViewStyle(.linear)
+                }
+            }
+        }
+    }
+
+    private var updateBannerSubtitle: String {
+        switch viewModel.updatePhase {
+        case .available(let res):
+            switch res.installMode {
+            case .directAppSwap:
+                return L10n.format("desktop.update.available_direct_fmt", fallback: "Ready to download %@ directly from GitHub Releases, verify SHA-256, and update automatically.", res.asset?.name ?? res.latestTag)
+            case .signedMismatchDownloadOnly:
+                return L10n.format("desktop.update.available_signed_mismatch_fmt", fallback: "Release %@ only publishes an unsigned-dev macOS package, while this Mac runs a signed CodeBridge.app.", res.latestTag)
+            case .downloadToDownloadsOnly:
+                return L10n.format("desktop.update.available_download_only_fmt", fallback: "Ready to download %@ directly from GitHub Releases with SHA-256 verification into Downloads.", res.asset?.name ?? res.latestTag)
+            case .noMatchingAsset:
+                return L10n.format("desktop.update.no_asset_fmt", fallback: "Release %@ does not include a matching macOS package for this architecture.", res.latestTag)
+            }
+        case .downloading(let res, let downloaded, let total):
+            let dl = ByteCountFormatter.string(fromByteCount: downloaded, countStyle: .file)
+            let progressText = total > 0 ? "\(dl) / \(ByteCountFormatter.string(fromByteCount: total, countStyle: .file))" : dl
+            return L10n.format("desktop.update.downloading_fmt", fallback: "Downloading %@ (%@)…", res.asset?.name ?? res.latestTag, progressText)
+        case .verifying(let res):
+            return L10n.format("desktop.update.verifying_fmt", fallback: "Verifying SHA-256 checksum of %@…", res.asset?.name ?? res.latestTag)
+        case .installing(let res):
+            return L10n.format("desktop.update.installing_fmt", fallback: "Installing %@…", res.latestTag)
+        case .restarting(let res):
+            return L10n.format("desktop.update.restarting_fmt", fallback: "Update %@ installed. Relaunching CodeBridge…", res.latestTag)
+        case .downloadedToFinder(_, let fileURL):
+            return L10n.format("desktop.update.downloaded_fmt", fallback: "Verified package saved to %@.", fileURL.lastPathComponent)
+        default:
+            return L10n.text("desktop.update.direct_note", fallback: "Checks and updates directly from GitHub Releases with SHA-256 verification (no GitHub API).")
         }
     }
 

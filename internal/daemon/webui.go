@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/edynasty/codebridge/internal/hostipc"
+	"github.com/edynasty/codebridge/internal/updater"
 	"github.com/edynasty/codebridge/internal/webui"
 )
 
@@ -54,7 +55,8 @@ func (d *Daemon) startWebUI() error {
 			OpenFolder:    false,
 			SessionAuth:   true,
 		},
-		Actions: daemonWebActions{d: d},
+		Actions:          daemonWebActions{d: d},
+		OnRequestRestart: updater.DefaultSelfRestart,
 		DialIPC: func(context.Context) (webui.IPCClient, error) {
 			return &daemonWebIPC{d: d}, nil
 		},

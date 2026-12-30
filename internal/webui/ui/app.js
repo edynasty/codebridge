@@ -297,6 +297,25 @@
       "palette.action.sidebar": "折叠或展开侧边栏",
       "palette.action.theme": "切换深浅外观",
       "palette.action.restart": "重启后台服务",
+      "palette.action.check_update": "检查版本更新",
+      "update.section_title": "软件更新",
+      "update.section_desc": "直接从 GitHub Releases 检查并验证 SHA-256 更新，不消耗 GitHub API 限额。",
+      "update.check_btn": "检查更新",
+      "update.checking_btn": "检查中…",
+      "update.apply_btn": "立即更新",
+      "update.updating_btn": "更新中…",
+      "update.release_notes": "发布说明 ↗",
+      "update.status_idle": "点击「检查更新」直接查询 GitHub Release 最新版本。",
+      "update.status_checking": "正在直连 GitHub Release 检查最新版本…",
+      "update.status_up_to_date": "当前已是最新版本",
+      "update.status_ahead": "当前版本领先于最新 Release",
+      "update.status_available": "发现新版本",
+      "update.status_downloading": "正在从 GitHub Release 下载",
+      "update.status_verifying": "正在校验 SHA-256 完整性…",
+      "update.status_installing": "正在安装新版本…",
+      "update.status_restarting": "更新完成，正在重启服务并重新连接…",
+      "update.status_manual": "已下载并校验 SHA-256，当前二进制目录需要 root 权限，请执行下方命令完成升级。",
+      "update.no_asset": "该 Release 暂未包含当前系统架构的安装包。",
       "channel.running": "运行中",
       "channel.connected": "已连接",
       "channel.stopped": "已停止",
@@ -589,6 +608,25 @@
       "palette.action.sidebar": "Toggle sidebar",
       "palette.action.theme": "Cycle theme appearance",
       "palette.action.restart": "Restart daemon",
+      "palette.action.check_update": "Check for Updates",
+      "update.section_title": "Software Update",
+      "update.section_desc": "Checks and updates directly from GitHub Releases with SHA-256 verification (no GitHub API).",
+      "update.check_btn": "Check Updates",
+      "update.checking_btn": "Checking…",
+      "update.apply_btn": "Update Now",
+      "update.updating_btn": "Updating…",
+      "update.release_notes": "Release Notes ↗",
+      "update.status_idle": "Click Check Updates to query the latest GitHub Release directly.",
+      "update.status_checking": "Checking latest GitHub Release directly…",
+      "update.status_up_to_date": "Already up to date",
+      "update.status_ahead": "Current build is ahead of latest release",
+      "update.status_available": "New version available",
+      "update.status_downloading": "Downloading directly from GitHub Release",
+      "update.status_verifying": "Verifying SHA-256 checksum…",
+      "update.status_installing": "Installing update…",
+      "update.status_restarting": "Update installed. Restarting and reconnecting…",
+      "update.status_manual": "Verified binary staged. Replacing the installed binary requires root — run the command below.",
+      "update.no_asset": "This release has no matching asset for this platform/architecture.",
       "channel.running": "Running",
       "channel.connected": "Connected",
       "channel.stopped": "Stopped",
@@ -618,6 +656,10 @@
     },
     pollTimer: null,
     pollTick: 0,
+    updateStatus: null,
+    updatePollTimer: null,
+    updateReconnectTimer: null,
+    updateBannerDismissedTag: "",
     inFlight: {},
     etags: {},
     overview: null,
@@ -1205,6 +1247,7 @@
     $("app-shell").classList.remove("hidden");
     applyPlatformCapabilities();
     refreshCurrentTab(true);
+    refreshUpdateStatus();
     startPolling();
   }
 
@@ -1212,6 +1255,14 @@
     if (state.pollTimer) {
       clearInterval(state.pollTimer);
       state.pollTimer = null;
+    }
+    if (state.updatePollTimer) {
+      clearInterval(state.updatePollTimer);
+      state.updatePollTimer = null;
+    }
+    if (state.updateReconnectTimer) {
+      clearInterval(state.updateReconnectTimer);
+      state.updateReconnectTimer = null;
     }
   }
 
@@ -1307,6 +1358,7 @@
     applyPlatformCapabilities(state.capabilities);
     if (appVersion) $("brand-version").textContent = appVersion;
     setSidebarCollapsed(state.sidebarCollapsed);
+    renderUpdateUI();
   }
 
   function switchTab(tab) {
@@ -3719,6 +3771,7 @@
     }
     items.push(
       { cat: t("palette.cat.actions"), title: t("palette.action.refresh"), sub: `${modLabel}R`, run: () => refreshCurrentTab(true) },
+      { cat: t("palette.cat.actions"), title: t("palette.action.check_update"), sub: "GitHub Release", run: () => { if (!$("settings-modal").open) $("settings-modal").showModal(); checkForUpdates(true); } },
       { cat: t("palette.cat.actions"), title: t("palette.action.settings"), sub: `${modLabel},`, run: () => { if (!$("settings-modal").open) $("settings-modal").showModal(); } },
       { cat: t("palette.cat.actions"), title: t("palette.action.sidebar"), sub: "", run: () => setSidebarCollapsed(!state.sidebarCollapsed) },
       {
@@ -3788,6 +3841,351 @@
   $("btn-apps-refresh").addEventListener("click", refreshConnections);
 
   $("btn-ov-refresh").addEventListener("click", refreshOverview);
+  $("btn-ov-check-update").addEventListener("click", () => {
+    const snap = state.updateStatus;
+    if (snap?.result?.update_available && snap?.result?.asset?.download_url && !isUpdateBusyState(snap.state)) {
+      applyAvailableUpdate();
+      return;
+    }
+    checkForUpdates(true);
+  });
+  $("brand-version").addEventListener("click", () => {
+    if (!settingsDialog.open) settingsDialog.showModal();
+    checkForUpdates(true);
+  });
+  $("btn-set-check-update").addEventListener("click", () => checkForUpdates(true));
+  $("btn-set-apply-update").addEventListener("click", applyAvailableUpdate);
+  $("btn-ov-apply-update").addEventListener("click", applyAvailableUpdate);
+  $("btn-ov-dismiss-update").addEventListener("click", () => {
+    const tag = state.updateStatus?.result?.latest_tag || "_";
+    state.updateBannerDismissedTag = tag;
+    renderUpdateUI();
+  });
+  $("btn-ov-copy-manual").addEventListener("click", (e) => {
+    const cmd = state.updateStatus?.manual_command || "";
+    if (cmd) copyText(cmd, e.currentTarget);
+  });
+  $("btn-set-copy-manual").addEventListener("click", (e) => {
+    const cmd = state.updateStatus?.manual_command || "";
+    if (cmd) copyText(cmd, e.currentTarget);
+  });
+
+  function formatBytesShort(n) {
+    if (!Number.isFinite(n) || n <= 0) return "0 B";
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function isUpdateBusyState(st) {
+    return st === "checking" || st === "downloading" || st === "verifying" || st === "installing";
+  }
+
+  function setProgressState(el, show, determinate, pct) {
+    if (!el) return;
+    el.classList.toggle("hidden", !show);
+    if (!show) return;
+    if (determinate) {
+      el.max = 100;
+      el.value = Math.max(0, Math.min(100, Number(pct) || 0));
+    } else {
+      el.removeAttribute("value");
+    }
+  }
+
+  function renderUpdateUI() {
+    const snap = state.updateStatus;
+    const st = snap?.state || "idle";
+    const res = snap?.result || null;
+    const currentVer = snap?.current_version || appVersion || "dev";
+    const latestTag = res?.latest_tag || "";
+    const hasUpdate = Boolean(res?.update_available) && (st === "available" || isUpdateBusyState(st) || st === "manual_required" || st === "restarting");
+    const busy = isUpdateBusyState(st);
+    const canApply = Boolean(res?.update_available && res?.asset?.download_url) && !busy && st !== "restarting";
+
+    const versionBtn = $("brand-version");
+    if (versionBtn) {
+      versionBtn.classList.toggle("has-update", Boolean(res?.update_available));
+      versionBtn.title = res?.update_available
+        ? `${t("update.status_available")}: ${latestTag}`
+        : t("update.check_btn");
+    }
+
+    const setPill = $("set-update-pill");
+    const setText = $("set-update-status-text");
+    const setNotes = $("set-update-notes");
+    const setLink = $("set-update-release-link");
+    const setProg = $("set-update-progress");
+    const setManual = $("set-update-manual");
+    const setManualCmd = $("set-update-manual-cmd");
+    const btnSetCheck = $("btn-set-check-update");
+    const btnSetApply = $("btn-set-apply-update");
+    const btnOvCheck = $("btn-ov-check-update");
+
+    let pillText = currentVer;
+    let pillCls = "pill";
+    let statusText = t("update.status_idle");
+    let statusCls = "cb-update-status muted";
+    let showProgress = false;
+    let determinate = false;
+    let pct = Number(snap?.percent || 0);
+
+    switch (st) {
+      case "checking":
+        pillText = t("update.checking_btn");
+        statusText = t("update.status_checking");
+        showProgress = true;
+        break;
+      case "available":
+        pillText = `${currentVer} → ${latestTag}`;
+        pillCls = "pill ok";
+        statusText = res?.asset
+          ? `${t("update.status_available")}: ${latestTag} (${res.asset.name})`
+          : `${t("update.status_available")}: ${latestTag} — ${t("update.no_asset")}`;
+        statusCls = "cb-update-status ok";
+        break;
+      case "up_to_date":
+        pillText = latestTag || currentVer;
+        pillCls = "pill ok";
+        statusText = res?.ahead_of_latest
+          ? `${t("update.status_ahead")} (${currentVer} > ${latestTag})`
+          : `${t("update.status_up_to_date")} (${latestTag || currentVer})`;
+        statusCls = "cb-update-status ok";
+        break;
+      case "downloading":
+        pillText = `${pct}%`;
+        pillCls = "pill warn";
+        statusText = snap.bytes_total > 0
+          ? `${t("update.status_downloading")} ${res?.asset?.name || latestTag} (${formatBytesShort(snap.bytes_downloaded)} / ${formatBytesShort(snap.bytes_total)}, ${pct}%)`
+          : `${t("update.status_downloading")} ${res?.asset?.name || latestTag} (${formatBytesShort(snap.bytes_downloaded)})`;
+        showProgress = true;
+        determinate = snap.bytes_total > 0;
+        break;
+      case "verifying":
+        pillText = "SHA-256";
+        pillCls = "pill warn";
+        statusText = t("update.status_verifying");
+        showProgress = true;
+        determinate = true;
+        pct = 100;
+        break;
+      case "installing":
+        pillText = t("update.updating_btn");
+        pillCls = "pill warn";
+        statusText = t("update.status_installing");
+        showProgress = true;
+        break;
+      case "restarting":
+        pillText = latestTag || t("update.updating_btn");
+        pillCls = "pill ok";
+        statusText = t("update.status_restarting");
+        statusCls = "cb-update-status ok";
+        showProgress = true;
+        break;
+      case "manual_required":
+        pillText = latestTag || "sudo";
+        pillCls = "pill warn";
+        statusText = t("update.status_manual");
+        break;
+      case "error":
+        pillText = t("channel.error");
+        pillCls = "pill err";
+        statusText = snap?.error || (state.lang === "zh" ? "检查更新失败" : "Update failed");
+        statusCls = "cb-update-status err";
+        break;
+      default:
+        break;
+    }
+
+    if (setPill) { setPill.textContent = pillText; setPill.className = pillCls; }
+    if (setText) { setText.textContent = statusText; setText.className = statusCls; }
+    if (setNotes) {
+      const notes = (res?.release_notes || "").trim();
+      setNotes.textContent = notes;
+      setNotes.classList.toggle("hidden", !notes);
+    }
+    if (setLink) {
+      if (res?.release_url) {
+        setLink.href = res.release_url;
+        setLink.classList.remove("hidden");
+      } else {
+        setLink.classList.add("hidden");
+      }
+    }
+    setProgressState(setProg, showProgress, determinate, pct);
+    if (setManual && setManualCmd) {
+      const cmd = snap?.manual_command || "";
+      setManualCmd.textContent = cmd;
+      setManual.classList.toggle("hidden", !cmd);
+    }
+    if (btnSetCheck) {
+      btnSetCheck.disabled = busy || st === "restarting";
+      btnSetCheck.textContent = st === "checking" ? t("update.checking_btn") : t("update.check_btn");
+    }
+    if (btnOvCheck) {
+      btnOvCheck.disabled = busy || st === "restarting";
+      btnOvCheck.textContent = st === "checking"
+        ? t("update.checking_btn")
+        : (res?.update_available ? `${t("update.apply_btn")} (${latestTag})` : t("update.check_btn"));
+      btnOvCheck.classList.toggle("primary", Boolean(res?.update_available && !busy));
+      btnOvCheck.classList.toggle("secondary", !res?.update_available || busy);
+    }
+    if (btnSetApply) {
+      btnSetApply.classList.toggle("hidden", !res?.update_available && st !== "downloading" && st !== "verifying" && st !== "installing");
+      btnSetApply.disabled = !canApply;
+      btnSetApply.textContent = (st === "downloading" || st === "verifying" || st === "installing")
+        ? t("update.updating_btn")
+        : (latestTag ? `${t("update.apply_btn")} (${latestTag})` : t("update.apply_btn"));
+    }
+
+    // Overview update banner
+    const banner = $("ov-update-banner");
+    const showBanner = Boolean(
+      snap && (hasUpdate || st === "downloading" || st === "verifying" || st === "installing" || st === "restarting" || st === "manual_required")
+      && (busy || st === "restarting" || st === "manual_required" || state.updateBannerDismissedTag !== latestTag)
+    );
+    if (banner) {
+      banner.classList.toggle("hidden", !showBanner);
+      if (showBanner) {
+        $("ov-update-pill").textContent = pillText;
+        $("ov-update-pill").className = pillCls;
+        $("ov-update-title").textContent = latestTag
+          ? `${t("update.status_available")}: ${latestTag}`
+          : t("update.section_title");
+        $("ov-update-desc").textContent = statusText;
+        const ovLink = $("ov-update-release-link");
+        if (res?.release_url) {
+          ovLink.href = res.release_url;
+          ovLink.classList.remove("hidden");
+        } else {
+          ovLink.classList.add("hidden");
+        }
+        const ovApply = $("btn-ov-apply-update");
+        ovApply.classList.toggle("hidden", !canApply);
+        ovApply.disabled = !canApply;
+        ovApply.textContent = latestTag ? `${t("update.apply_btn")} (${latestTag})` : t("update.apply_btn");
+        $("btn-ov-dismiss-update").classList.toggle("hidden", busy || st === "restarting");
+        setProgressState($("ov-update-progress"), showProgress, determinate, pct);
+        const ovManual = $("ov-update-manual");
+        const cmd = snap?.manual_command || "";
+        $("ov-update-manual-cmd").textContent = cmd;
+        ovManual.classList.toggle("hidden", !cmd);
+      }
+    }
+  }
+
+  function startUpdateProgressPolling() {
+    if (state.updatePollTimer) return;
+    state.updatePollTimer = setInterval(async () => {
+      if (!state.authenticated) return;
+      try {
+        const snap = await api("/api/update/status");
+        state.updateStatus = snap;
+        renderUpdateUI();
+        if (snap.state === "restarting") {
+          clearInterval(state.updatePollTimer);
+          state.updatePollTimer = null;
+          startReconnectAfterUpdate();
+        } else if (!isUpdateBusyState(snap.state)) {
+          clearInterval(state.updatePollTimer);
+          state.updatePollTimer = null;
+          if (snap.state === "error") showToast(snap.error || "Update failed");
+          else if (snap.state === "manual_required") showToast(t("update.status_manual"));
+        }
+      } catch {
+        // Server may already be restarting cleanly.
+        if (state.updateStatus && (state.updateStatus.state === "installing" || state.updateStatus.state === "restarting")) {
+          clearInterval(state.updatePollTimer);
+          state.updatePollTimer = null;
+          state.updateStatus = Object.assign({}, state.updateStatus, { state: "restarting" });
+          renderUpdateUI();
+          startReconnectAfterUpdate();
+        }
+      }
+    }, 500);
+  }
+
+  function startReconnectAfterUpdate() {
+    if (state.updateReconnectTimer) return;
+    let attempts = 0;
+    state.updateReconnectTimer = setInterval(async () => {
+      attempts += 1;
+      if (attempts > 60) {
+        clearInterval(state.updateReconnectTimer);
+        state.updateReconnectTimer = null;
+        return;
+      }
+      try {
+        const probe = await fetch(isSessionAuth ? "/api/auth/me" : "/api/update/status", {
+          headers: (!isSessionAuth && token) ? { "X-CodeBridge-Token": token } : {},
+          credentials: isSessionAuth ? "same-origin" : "omit",
+          cache: "no-store",
+        });
+        if (probe.ok) {
+          clearInterval(state.updateReconnectTimer);
+          state.updateReconnectTimer = null;
+          window.location.reload();
+        }
+      } catch {}
+    }, 1500);
+  }
+
+  async function refreshUpdateStatus() {
+    try {
+      const snap = await api("/api/update/status");
+      state.updateStatus = snap;
+      renderUpdateUI();
+      if (isUpdateBusyState(snap.state)) startUpdateProgressPolling();
+    } catch {}
+  }
+
+  async function checkForUpdates(notify = false) {
+    if (state.updateStatus?.result?.update_available && !settingsDialog.open && !isUpdateBusyState(state.updateStatus.state)) {
+      // If Overview button already shows "Update Now (vX.Y.Z)", open settings or confirm update
+    }
+    state.updateStatus = Object.assign({}, state.updateStatus || {}, { state: "checking", error: "" });
+    state.updateBannerDismissedTag = "";
+    renderUpdateUI();
+    try {
+      const snap = await api("/api/update/check", { method: "POST", body: {} });
+      state.updateStatus = snap;
+      renderUpdateUI();
+      if (notify) {
+        if (snap.state === "available" && snap.result?.latest_tag) {
+          showToast(`${t("update.status_available")}: ${snap.result.latest_tag}`);
+        } else if (snap.state === "up_to_date") {
+          showToast(`${t("update.status_up_to_date")} (${snap.result?.latest_tag || snap.current_version})`);
+        }
+      }
+    } catch (err) {
+      state.updateStatus = Object.assign({}, state.updateStatus || {}, { state: "error", error: err.message });
+      renderUpdateUI();
+      if (notify) showToast(err.message);
+    }
+  }
+
+  async function applyAvailableUpdate() {
+    const tag = state.updateStatus?.result?.latest_tag || "";
+    const assetName = state.updateStatus?.result?.asset?.name || "";
+    const ok = await confirmAction(
+      state.lang === "zh" ? `更新至 ${tag || "最新版本"}` : `Update to ${tag || "latest version"}`,
+      state.lang === "zh"
+        ? `将直接从 GitHub Release 下载 ${assetName || tag} 并校验 SHA-256，安装完成后自动重启服务。确认继续？`
+        : `Download ${assetName || tag} directly from GitHub Releases, verify SHA-256, and restart CodeBridge. Continue?`
+    );
+    if (!ok) return;
+    try {
+      const snap = await api("/api/update/apply", { method: "POST", body: {} });
+      state.updateStatus = snap;
+      state.updateBannerDismissedTag = "";
+      renderUpdateUI();
+      startUpdateProgressPolling();
+    } catch (err) {
+      state.updateStatus = Object.assign({}, state.updateStatus || {}, { state: "error", error: err.message });
+      renderUpdateUI();
+      showToast(err.message);
+    }
+  }
   $("btn-ov-restart").addEventListener("click", async () => {
     try { await api("/api/daemon/restart", { method: "POST" }); showToast("Daemon restarted"); setTimeout(refreshOverview, 900); }
     catch (e) { showToast(e.message); }

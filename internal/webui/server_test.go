@@ -8,12 +8,15 @@ import (
 	"io"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/edynasty/codebridge/internal/hostipc"
+	"github.com/edynasty/codebridge/internal/updater"
 )
 
 type fakeIPC struct {
@@ -650,5 +653,96 @@ func TestWebUIGzipETagConditionalAndActivityPolling(t *testing.T) {
 	b, _ := json.Marshal(stripVolatileETagFields(map[string]any{"health": map[string]any{"status": "ok", "uptime_ms": 999}, "activity_summary": map[string]any{"server_time": "t2", "calls": []any{}}}))
 	if string(a) != string(b) {
 		t.Fatalf("volatile fields leaked into ETag normalization: %s vs %s", a, b)
+	}
+}
+
+func TestUpdateEndpointsUseDirectReleaseWithoutGitHubAPI(t *testing.T) {
+	assetName := "codebridged_v0.9.0_" + runtime.GOOS + "_" + runtime.GOARCH + ".tar.gz"
+	if runtime.GOOS == "windows" {
+		assetName = "codebridged_v0.9.0_windows_" + runtime.GOARCH + ".zip"
+	}
+	releaseSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/edynasty/codebridge/releases/latest":
+			w.Header().Set("Location", "/edynasty/codebridge/releases/tag/v0.9.0")
+			w.WriteHeader(http.StatusFound)
+		case "/edynasty/codebridge/releases/download/v0.9.0/SHA256SUMS":
+			_, _ = w.Write([]byte("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  " + assetName + "\n"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer releaseSrv.Close()
+
+	dir := t.TempDir()
+	mgr := updater.NewManager(updater.ManagerOptions{
+		CurrentVersion: "0.5.3",
+		DataDir:        dir,
+		RepoURL:        releaseSrv.URL + "/edynasty/codebridge",
+		HTTPClient:     releaseSrv.Client(),
+	})
+	srv, err := New(Options{
+		Version:    "0.5.3",
+		DataDir:    dir,
+		ListenAddr: "127.0.0.1:0",
+		AuthMode:   AuthModeDesktopToken,
+		Updater:    mgr,
+		DialIPC:    func(context.Context) (IPCClient, error) { return &fakeIPC{}, nil },
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer srv.Close()
+
+	// Unauthenticated check must fail.
+	unauthResp, err := http.Post(srv.BaseURL()+"/api/update/check", "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 unauthenticated, got %d", unauthResp.StatusCode)
+	}
+
+	// Authenticated POST /api/update/check resolves v0.9.0 directly from release redirect.
+	req, _ := http.NewRequest(http.MethodPost, srv.BaseURL()+"/api/update/check", strings.NewReader("{}"))
+	req.Header.Set("X-CodeBridge-Token", srv.Token())
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/update/check = %d", resp.StatusCode)
+	}
+	var snap updater.StatusSnapshot
+	if err := json.NewDecoder(resp.Body).Decode(&snap); err != nil {
+		t.Fatal(err)
+	}
+	if snap.State != updater.StateAvailable || snap.Result == nil || snap.Result.LatestTag != "v0.9.0" || snap.Result.Source != "github_release_direct" {
+		t.Fatalf("unexpected update check snapshot: %+v", snap)
+	}
+	if snap.Result.Asset == nil || snap.Result.Asset.Name != assetName {
+		t.Fatalf("unexpected matched asset: %+v", snap.Result.Asset)
+	}
+
+	// GET /api/update/status returns the cached check result.
+	stReq, _ := http.NewRequest(http.MethodGet, srv.BaseURL()+"/api/update/status", nil)
+	stReq.Header.Set("X-CodeBridge-Token", srv.Token())
+	stResp, err := http.DefaultClient.Do(stReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stResp.Body.Close()
+	if stResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/update/status = %d", stResp.StatusCode)
+	}
+	var cached updater.StatusSnapshot
+	if err := json.NewDecoder(stResp.Body).Decode(&cached); err != nil {
+		t.Fatal(err)
+	}
+	if cached.State != updater.StateAvailable || cached.Result == nil || cached.Result.LatestTag != "v0.9.0" {
+		t.Fatalf("unexpected cached status: %+v", cached)
 	}
 }

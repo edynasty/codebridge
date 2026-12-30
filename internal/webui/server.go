@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/edynasty/codebridge/internal/hostipc"
+	"github.com/edynasty/codebridge/internal/updater"
 )
 
 //go:embed ui/*
@@ -85,6 +86,13 @@ type Options struct {
 	TrustProxyHeaders bool
 	Capabilities      *Capabilities
 	Actions           HostActions
+	// Updater overrides the default GitHub-Release direct updater (used in tests).
+	Updater *updater.Manager
+	// ReleaseRepoURL overrides the default GitHub release repository URL.
+	ReleaseRepoURL string
+	// OnRequestRestart is called asynchronously after an in-place self-update
+	// succeeds so the host shell or daemon can cleanly exit/restart.
+	OnRequestRestart func()
 	// DialIPC overrides the default Host IPC Unix-socket dialer (used by
 	// in-process daemon hosting and unit tests).
 	DialIPC func(ctx context.Context) (IPCClient, error)
@@ -104,6 +112,8 @@ type Server struct {
 
 	ipcMu  sync.Mutex
 	client IPCClient
+
+	updater *updater.Manager
 
 	etagMu     sync.RWMutex
 	assetETags map[string]string
@@ -149,11 +159,26 @@ func New(opt Options) (*Server, error) {
 		}
 	}
 
+	upd := opt.Updater
+	if upd == nil {
+		onRestart := opt.OnRequestRestart
+		if onRestart == nil {
+			onRestart = updater.DefaultSelfRestart
+		}
+		upd = updater.NewManager(updater.ManagerOptions{
+			CurrentVersion:  opt.Version,
+			DataDir:         opt.DataDir,
+			RepoURL:         opt.ReleaseRepoURL,
+			OnBeforeRestart: onRestart,
+		})
+	}
+
 	s := &Server{
 		opt:      opt,
 		caps:     caps,
 		sessions: newSessionManager(),
 		limiter:  newLoginLimiter(),
+		updater:  upd,
 	}
 
 	if opt.AuthMode == AuthModeDesktopToken {
@@ -233,6 +258,9 @@ func New(opt Options) (*Server, error) {
 	mux.HandleFunc("/api/daemon/restart", s.withAuth(s.handleDaemonRestart))
 	mux.HandleFunc("/api/settings/autostart", s.withAuth(s.handleAutostart))
 	mux.HandleFunc("/api/settings/open-folder", s.withAuth(s.handleOpenFolder))
+	mux.HandleFunc("/api/update/status", s.withAuth(s.handleUpdateStatus))
+	mux.HandleFunc("/api/update/check", s.withAuth(s.handleUpdateCheck))
+	mux.HandleFunc("/api/update/apply", s.withAuth(s.handleUpdateApply))
 	mux.HandleFunc("/api/logs", s.withAuth(s.handleLogs))
 
 	s.http = &http.Server{
@@ -2193,4 +2221,52 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 		"path":   logPath,
 		"text":   string(data),
 	})
+}
+
+func (s *Server) handleUpdateStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+		return
+	}
+	if s.updater == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]any{"error": "updater unavailable"})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.updater.Status())
+}
+
+func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+		return
+	}
+	if s.updater == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]any{"error": "updater unavailable"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+	snap, err := s.updater.Check(ctx)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, snap)
+		return
+	}
+	writeJSON(w, http.StatusOK, snap)
+}
+
+func (s *Server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+		return
+	}
+	if s.updater == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]any{"error": "updater unavailable"})
+		return
+	}
+	snap, err := s.updater.StartApply()
+	if err != nil {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "status": snap})
+		return
+	}
+	writeJSON(w, http.StatusAccepted, snap)
 }

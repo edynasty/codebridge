@@ -72,8 +72,16 @@ try {
     $Tag = $Version
     if (-not $Tag -or $Tag -eq "latest") {
       try {
-        $Rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ "User-Agent" = "codebridge-installer" }
-        $Tag = $Rel.tag_name
+        $Req = [System.Net.HttpWebRequest]::Create("https://github.com/$Repo/releases/latest")
+        $Req.Method = "HEAD"
+        $Req.AllowAutoRedirect = $false
+        $Req.UserAgent = "codebridge-installer"
+        $Resp = $Req.GetResponse()
+        $Loc = $Resp.Headers["Location"]
+        $Resp.Close()
+        if ($Loc -match '/releases/tag/([^/?#]+)$') {
+          $Tag = $Matches[1]
+        }
       } catch {
         $Tag = ""
       }
