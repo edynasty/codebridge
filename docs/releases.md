@@ -14,6 +14,7 @@ GitHub Releases are built and published automatically when a version tag matchin
 | `codebridged_vX.Y.Z_darwin_arm64.tar.gz` | Native CGO `codebridged` daemon binary for macOS Apple Silicon (for standalone/local `mcp-stdio` usage) |
 | `codebridged_vX.Y.Z_darwin_amd64.tar.gz` | Native CGO `codebridged` daemon binary for macOS Intel |
 | `codebridge-plugin-v2-source_vX.Y.Z.zip` | Checked-in V2 ChatGPT / Codex plugin skills and templates (bundle with `go run ./tools/pluginpack`) |
+| `codebridge-gemini-skills_vX.Y.Z.zip` | Ready-to-upload Gemini Skills archive (`SKILL.md` + `references/*.md`) matching the release |
 
 ### CodeBridge V2 (Linux Headless Node & Web Management Console)
 
@@ -82,6 +83,6 @@ When these secrets are not set, the release workflow still builds and verifies t
 After verifying `make ci` and `swift test --package-path desktop/macos` pass:
 
 ```bash
-git tag -a v0.5.4 -m "CodeBridge v0.5.4"
-git push origin v0.5.4
+git tag -a v0.5.5 -m "CodeBridge v0.5.5"
+git push origin v0.5.5
 ```

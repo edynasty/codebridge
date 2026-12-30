@@ -184,7 +184,7 @@ else
   fi
   VERSION="dev"
   if command -v git >/dev/null 2>&1 && git -C "${REPO_ROOT}" rev-parse --short HEAD >/dev/null 2>&1; then
-    VERSION="0.5.4-$(git -C "${REPO_ROOT}" rev-parse --short HEAD)"
+    VERSION="0.5.5-$(git -C "${REPO_ROOT}" rev-parse --short HEAD)"
   fi
   echo "==> Building static Linux codebridged (${VERSION})..."
   (

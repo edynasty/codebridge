@@ -273,7 +273,7 @@ jobs:
               "dist/CodeBridge_${VERSION}_darwin_${ARCH_TAG}_unsigned-dev.dmg"
           fi
 
-      - name: Package V2 plugin template
+      - name: Package V2 plugin template and Gemini skills
         shell: bash
         run: |
           set -euo pipefail
@@ -282,6 +282,7 @@ jobs:
             cd deploy
             zip -q -r "../dist/codebridge-plugin-v2-source_${VERSION}.zip" agent-plugin-v2
           )
+          go run ./tools/pluginpack --mode gemini-skills --package-dir deploy/agent-plugin-v2 --out "dist/codebridge-gemini-skills_${VERSION}.zip"
 
       - name: Upload macOS V2 release assets
         uses: actions/upload-artifact@v4
