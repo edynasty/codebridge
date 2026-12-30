@@ -76,8 +76,8 @@ Report your findings concisely and ask only what is not yet known:
 From the repo root:
 ```bash
 REV="$(git rev-parse --short HEAD)"
-make build-daemon VERSION="0.5.3-${REV}"
-bash desktop/macos/Building/build-app.sh --version 0.5.3 --build-number "${REV}" --daemon bin/codebridged
+make build-daemon VERSION="0.5.4-${REV}"
+bash desktop/macos/Building/build-app.sh --version 0.5.4 --build-number "${REV}" --daemon bin/codebridged
 ```
 After strict signature verification passes:
 ```bash
@@ -295,6 +295,8 @@ All capabilities fail closed until you explicitly grant them on your Mac:
 ```bash
 CB="$HOME/Library/Application Support/CodeBridge/bin/codebridged"
 "$CB" version                         # installed daemon version
+"$CB" update check                    # check latest GitHub Release directly (no GitHub API)
+"$CB" update apply                    # download, SHA-256 verify, and apply latest release
 "$CB" ctl health                      # daemon, store, tunnel, and TCC safety status
 "$CB" tunnel doctor                   # resolved tunnel-client config (redacted; never prints keys)
 "$CB" files status                    # inspect native file grants
