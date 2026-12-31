@@ -393,6 +393,16 @@ func TestMultiHostRouterProjectIDRoutingNoHostExposureAndIsolation(t *testing.T)
 	if osWinMap["machine"] != "win-pc" {
 		t.Fatalf("OS path hint routed to %v, want win-pc", osWinMap["machine"])
 	}
+	// Batch "files" array OS path hint also disambiguates across distinct OS machines.
+	osMacBatchRes, err := router.CallTool(context.Background(), id, "", "read", map[string]any{
+		"files": []any{map[string]any{"path": "/Users/dev/MacRepo/a.txt"}},
+	})
+	if err != nil || osMacBatchRes.IsError {
+		t.Fatalf("OS path hint darwin via files[] failed: err=%v res=%+v", err, osMacBatchRes)
+	}
+	if m, _ := extractJSONMapFromResult(osMacBatchRes); m["machine"] != "macbook" {
+		t.Fatalf("OS path hint via files[] routed to %v, want macbook", m["machine"])
+	}
 
 	// health auto-resolves deterministically even with 2 online machines.
 	if hRes, err := router.CallTool(context.Background(), id, "", "health", map[string]any{}); err != nil || hRes.IsError {

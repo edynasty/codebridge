@@ -3030,7 +3030,7 @@ struct DesktopConnectionsPane: View {
 
                 CBFormRow(L10n.text("desktop.export.field.version", fallback: "Version (Optional)")) {
                     TextField(
-                        L10n.text("desktop.export.field.version_placeholder", fallback: "Default: 1.0.24"),
+                        L10n.text("desktop.export.field.version_placeholder", fallback: "Default: 1.0.25"),
                         text: $viewModel.pluginExportVersionInput
                     )
                     .textFieldStyle(.roundedBorder)

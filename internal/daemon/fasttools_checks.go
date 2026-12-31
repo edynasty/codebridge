@@ -302,7 +302,7 @@ func (d *Daemon) callRunChecks(ctx context.Context, class CallerClass, in runChe
 
 	rendered, outerTrunc := truncateFastUTF8(strings.TrimSpace(textOut.String()), budget)
 	if outerTrunc {
-		rendered += "\n... [run_checks output capped at max_bytes]"
+		rendered += "\n... [bash commands output capped at max_bytes]"
 		anyTrunc = true
 	}
 

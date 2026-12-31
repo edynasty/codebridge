@@ -93,25 +93,30 @@ func TestFastToolsRegisteredAndRequireGrants(t *testing.T) {
 	for _, n := range names {
 		nameSet[n] = true
 	}
-	for _, want := range []string{"read_batch", "quick_outline", "batch_search", "apply_edits", "run_checks"} {
+	for _, want := range []string{"read", "search", "edit", "bash", "shell_wait"} {
 		if !nameSet[want] {
-			t.Fatalf("expected fast tool %q in tools/list, got %v", want, names)
+			t.Fatalf("expected unified tool %q in tools/list, got %v", want, names)
+		}
+	}
+	for _, legacy := range []string{"read_batch", "quick_outline", "batch_search", "apply_edits", "run_checks", "ls", "find", "grep", "write"} {
+		if nameSet[legacy] {
+			t.Fatalf("legacy split tool %q must not be exposed separately", legacy)
 		}
 	}
 
-	// Without grants, all file and shell batch tools fail closed.
+	// Without grants, all file and shell tools fail closed.
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "read_batch",
+		Name: "read",
 		Arguments: map[string]any{
 			"cwd":   root,
-			"items": []map[string]any{{"path": "a.txt"}},
+			"files": []map[string]any{{"path": "a.txt"}},
 		},
 	})
 	if err != nil {
-		t.Fatalf("read_batch rpc error: %v", err)
+		t.Fatalf("read rpc error: %v", err)
 	}
 	if !res.IsError {
-		t.Fatalf("expected read_batch without grant to return error")
+		t.Fatalf("expected read without grant to return error")
 	}
 	env := decodeStructured[fastToolErrorEnvelope](t, res)
 	if env.Error == nil || env.Error.Reason != "native_files_grant_required" {
@@ -119,17 +124,17 @@ func TestFastToolsRegisteredAndRequireGrants(t *testing.T) {
 	}
 
 	checksRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "run_checks",
+		Name: "bash",
 		Arguments: map[string]any{
 			"cwd":      root,
 			"commands": []map[string]any{{"name": "echo", "command": "echo hi"}},
 		},
 	})
 	if err != nil {
-		t.Fatalf("run_checks rpc error: %v", err)
+		t.Fatalf("bash(commands) rpc error: %v", err)
 	}
 	if !checksRes.IsError {
-		t.Fatalf("expected run_checks without shell grant to fail")
+		t.Fatalf("expected bash(commands) without shell grant to fail")
 	}
 	chkOut := decodeStructured[runChecksOutput](t, checksRes)
 	if chkOut.Failed != 1 || chkOut.Results[0].Error != "native_shell_grant_required" {
@@ -151,10 +156,10 @@ func TestReadBatchSlicesScopeAndRedaction(t *testing.T) {
 
 	ctx := context.Background()
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "read_batch",
+		Name: "read",
 		Arguments: map[string]any{
 			"cwd": root,
-			"items": []map[string]any{
+			"files": []map[string]any{
 				{"path": "alpha.txt", "start_line": 2, "end_line": 4},
 				{"path": "missing.txt"},
 				{"path": outside},
@@ -162,7 +167,7 @@ func TestReadBatchSlicesScopeAndRedaction(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("read_batch: %v", err)
+		t.Fatalf("read batch: %v", err)
 	}
 	if res.IsError {
 		t.Fatalf("expected partial success not IsError, got %+v", res.Content)
@@ -175,7 +180,7 @@ func TestReadBatchSlicesScopeAndRedaction(t *testing.T) {
 		t.Fatalf("unexpected first item: %+v", out.Items[0])
 	}
 	if strings.Contains(out.Items[0].Content, "SUPER_SECRET_TOKEN_XYZ") {
-		t.Fatalf("secret leaked in read_batch output: %q", out.Items[0].Content)
+		t.Fatalf("secret leaked in read output: %q", out.Items[0].Content)
 	}
 	if !strings.Contains(out.Items[0].Content, "2: line2") || !strings.Contains(out.Items[0].Content, "4: line4") {
 		t.Fatalf("missing expected line-numbered content: %q", out.Items[0].Content)
@@ -192,12 +197,12 @@ func TestReadBatchSlicesScopeAndRedaction(t *testing.T) {
 	if !ok {
 		t.Fatalf("store does not implement runtimeInspectorStore")
 	}
-	page, err := reader.RuntimeToolCalls(ctx, runtime.ToolCallsListArgs{ToolName: "read_batch"}, d.redactor.redact)
+	page, err := reader.RuntimeToolCalls(ctx, runtime.ToolCallsListArgs{ToolName: "read"}, d.redactor.redact)
 	if err != nil {
 		t.Fatalf("ListToolCalls: %v", err)
 	}
 	if len(page.Calls) != 1 || !strings.Contains(page.Calls[0].TargetSummary, "3 files") {
-		t.Fatalf("unexpected audited read_batch record: %+v", page.Calls)
+		t.Fatalf("unexpected audited read record: %+v", page.Calls)
 	}
 }
 
@@ -248,22 +253,27 @@ def standalone():
 
 	ctx := context.Background()
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "quick_outline",
+		Name: "read",
 		Arguments: map[string]any{
-			"cwd":   root,
-			"paths": []string{"demo.go", "model.swift", "runner.py", "README.md"},
-			"mode":  "skeleton",
+			"cwd": root,
+			"files": []map[string]any{
+				{"path": "demo.go"},
+				{"path": "model.swift"},
+				{"path": "runner.py"},
+				{"path": "README.md"},
+			},
+			"mode": "skeleton",
 		},
 	})
 	if err != nil {
-		t.Fatalf("quick_outline: %v", err)
+		t.Fatalf("read(skeleton): %v", err)
 	}
 	if res.IsError {
 		t.Fatalf("unexpected error: %+v", res.Content)
 	}
 	out := decodeStructured[quickOutlineOutput](t, res)
 	if out.Mode != "skeleton" || len(out.Files) != 4 {
-		t.Fatalf("unexpected quick_outline output: %+v", out)
+		t.Fatalf("unexpected read(skeleton) output: %+v", out)
 	}
 	if !strings.Contains(out.Files[0].Text, "func (w *Widget) Label(prefix string) string { ... }") {
 		t.Fatalf("expected Go skeleton signature, got: %s", out.Files[0].Text)
@@ -311,7 +321,7 @@ func TestBatchSearchParallelAndReadOnlyGitGuardrails(t *testing.T) {
 
 	ctx := context.Background()
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "batch_search",
+		Name: "search",
 		Arguments: map[string]any{
 			"cwd": root,
 			"queries": []map[string]any{
@@ -328,7 +338,7 @@ func TestBatchSearchParallelAndReadOnlyGitGuardrails(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("batch_search: %v", err)
+		t.Fatalf("search: %v", err)
 	}
 	out := decodeStructured[batchSearchOutput](t, res)
 	if len(out.Sections) != 9 {
@@ -377,17 +387,17 @@ func TestApplyEditsAtomicBestEffortDryRunAndVerify(t *testing.T) {
 
 	// 1. Atomic preflight failure leaves fileA untouched!
 	badRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "apply_edits",
+		Name: "edit",
 		Arguments: map[string]any{
 			"cwd": root,
-			"edits": []map[string]any{
+			"files": []map[string]any{
 				{"path": "a.txt", "hunks": []map[string]any{{"target": "hello world", "replacement": "SHOULD NOT COMMIT"}}},
 				{"path": "b.txt", "hunks": []map[string]any{{"target": "nonexistent", "replacement": "x"}}},
 			},
 		},
 	})
 	if err != nil {
-		t.Fatalf("apply_edits atomic failure rpc: %v", err)
+		t.Fatalf("edit atomic failure rpc: %v", err)
 	}
 	if !badRes.IsError {
 		t.Fatalf("expected atomic failure IsError")
@@ -399,18 +409,18 @@ func TestApplyEditsAtomicBestEffortDryRunAndVerify(t *testing.T) {
 
 	// 2. Dry-run with diff does not mutate disk.
 	dryRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "apply_edits",
+		Name: "edit",
 		Arguments: map[string]any{
 			"cwd":     root,
 			"dry_run": true,
 			"diff":    true,
-			"edits": []map[string]any{
+			"files": []map[string]any{
 				{"path": "a.txt", "hunks": []map[string]any{{"old_text": "hello world", "new_text": "hi earth"}}},
 			},
 		},
 	})
 	if err != nil {
-		t.Fatalf("apply_edits dry_run: %v", err)
+		t.Fatalf("edit dry_run: %v", err)
 	}
 	dryOut := decodeStructured[applyEditsOutput](t, dryRes)
 	if !dryOut.DryRun || dryOut.Applied != 1 || !strings.Contains(dryOut.Files[0].Diff, "+hi earth") {
@@ -423,12 +433,12 @@ func TestApplyEditsAtomicBestEffortDryRunAndVerify(t *testing.T) {
 
 	// 3. Multi-file commit (edit with line bounds + create new file + inline verify).
 	okRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "apply_edits",
+		Name: "edit",
 		Arguments: map[string]any{
 			"cwd":    root,
 			"diff":   true,
 			"verify": "cat a.txt && cat c.txt",
-			"edits": []map[string]any{
+			"files": []map[string]any{
 				{"path": "a.txt", "hunks": []map[string]any{{"target": "hello world", "replacement": "hello fast"}}},
 				{"path": "b.txt", "hunks": []map[string]any{{"target": "foo", "replacement": "baz", "start_line": 3, "end_line": 3}}},
 				{"path": "c.txt", "create": "created ok\n"},
@@ -436,14 +446,14 @@ func TestApplyEditsAtomicBestEffortDryRunAndVerify(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("apply_edits commit+verify: %v", err)
+		t.Fatalf("edit commit+verify: %v", err)
 	}
 	if okRes.IsError {
-		t.Fatalf("expected apply_edits+verify success, got %+v", okRes.Content)
+		t.Fatalf("expected edit+verify success, got %+v", okRes.Content)
 	}
 	okOut := decodeStructured[applyEditsOutput](t, okRes)
 	if okOut.Applied != 3 || okOut.Failed != 0 || okOut.Verify == nil || okOut.Verify.ExitCode != 0 {
-		t.Fatalf("unexpected apply_edits commit+verify output: %+v", okOut)
+		t.Fatalf("unexpected edit commit+verify output: %+v", okOut)
 	}
 	if !strings.Contains(okOut.Verify.Output, "hello fast") || !strings.Contains(okOut.Verify.Output, "created ok") {
 		t.Fatalf("unexpected verify output: %q", okOut.Verify.Output)
@@ -459,7 +469,7 @@ func TestRunChecksConcurrentCompactAndFailFast(t *testing.T) {
 	ctx := context.Background()
 
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "run_checks",
+		Name: "bash",
 		Arguments: map[string]any{
 			"cwd":         root,
 			"concurrency": 3,
@@ -471,7 +481,7 @@ func TestRunChecksConcurrentCompactAndFailFast(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("run_checks: %v", err)
+		t.Fatalf("bash(commands): %v", err)
 	}
 	if !res.IsError {
 		t.Fatalf("expected IsError=true when one check fails")
@@ -490,7 +500,7 @@ func TestRunChecksConcurrentCompactAndFailFast(t *testing.T) {
 	// Verify fail_fast cancels a slow sibling command promptly.
 	start := time.Now()
 	ffRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "run_checks",
+		Name: "bash",
 		Arguments: map[string]any{
 			"cwd":         root,
 			"concurrency": 2,
@@ -502,7 +512,7 @@ func TestRunChecksConcurrentCompactAndFailFast(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("run_checks fail_fast: %v", err)
+		t.Fatalf("bash(commands fail_fast): %v", err)
 	}
 	if time.Since(start) > 6*time.Second {
 		t.Fatalf("fail_fast did not cancel slow sibling promptly (%v)", time.Since(start))
@@ -523,18 +533,18 @@ func TestApplyEditsBestEffortAndReadOnlyGrantDenied(t *testing.T) {
 
 	// best_effort=true commits valid file even when another file fails.
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "apply_edits",
+		Name: "edit",
 		Arguments: map[string]any{
 			"cwd":         root,
 			"best_effort": true,
-			"edits": []map[string]any{
+			"files": []map[string]any{
 				{"path": "keep.txt", "hunks": []map[string]any{{"target": "alpha", "replacement": "ALPHA"}}},
 				{"path": "missing.txt", "hunks": []map[string]any{{"target": "x", "replacement": "y"}}},
 			},
 		},
 	})
 	if err != nil {
-		t.Fatalf("apply_edits best_effort: %v", err)
+		t.Fatalf("edit best_effort: %v", err)
 	}
 	out := decodeStructured[applyEditsOutput](t, res)
 	if out.Applied != 1 || out.Failed != 1 {
@@ -545,7 +555,7 @@ func TestApplyEditsBestEffortAndReadOnlyGrantDenied(t *testing.T) {
 		t.Fatalf("expected keep.txt updated under best_effort, got %q", string(got))
 	}
 
-	// Read-only grant rejects apply_edits cleanly.
+	// Read-only grant rejects edit cleanly.
 	d2, _, sess2, root2 := setupFastToolsTestEnv(t, false, false)
 	if _, err := d2.createNativeFileTrust(nativeFileTrustGrantInput{
 		CallerClass: CallerRemoteAI,
@@ -558,19 +568,19 @@ func TestApplyEditsBestEffortAndReadOnlyGrantDenied(t *testing.T) {
 		t.Fatal(err)
 	}
 	roRes, err := sess2.CallTool(ctx, &mcp.CallToolParams{
-		Name: "apply_edits",
+		Name: "edit",
 		Arguments: map[string]any{
 			"cwd": root2,
-			"edits": []map[string]any{
+			"files": []map[string]any{
 				{"path": "ro.txt", "hunks": []map[string]any{{"target": "immutable", "replacement": "mutated"}}},
 			},
 		},
 	})
 	if err != nil {
-		t.Fatalf("apply_edits ro: %v", err)
+		t.Fatalf("edit ro: %v", err)
 	}
 	if !roRes.IsError {
-		t.Fatalf("expected read-only grant to reject apply_edits")
+		t.Fatalf("expected read-only grant to reject edit")
 	}
 	roOut := decodeStructured[applyEditsOutput](t, roRes)
 	if roOut.Applied != 0 || roOut.Failed != 1 || !strings.Contains(roOut.Files[0].Error, "permission_denied") {
@@ -600,15 +610,15 @@ func TestNativeFileReadToolsRunConcurrentlyUnderRace(t *testing.T) {
 			switch i % 3 {
 			case 0:
 				res, err = session.CallTool(ctx, &mcp.CallToolParams{
-					Name: "read_batch",
+					Name: "read",
 					Arguments: map[string]any{
 						"cwd":   root,
-						"items": []map[string]any{{"path": fmt.Sprintf("f%d.txt", i%6)}},
+						"files": []map[string]any{{"path": fmt.Sprintf("f%d.txt", i%6)}},
 					},
 				})
 			case 1:
 				res, err = session.CallTool(ctx, &mcp.CallToolParams{
-					Name: "batch_search",
+					Name: "search",
 					Arguments: map[string]any{
 						"cwd": root,
 						"queries": []map[string]any{
@@ -619,8 +629,8 @@ func TestNativeFileReadToolsRunConcurrentlyUnderRace(t *testing.T) {
 				})
 			default:
 				res, err = session.CallTool(ctx, &mcp.CallToolParams{
-					Name:      "ls",
-					Arguments: map[string]any{"path": root},
+					Name:      "search",
+					Arguments: map[string]any{"type": "ls", "path": root},
 				})
 			}
 			if err != nil {
@@ -678,7 +688,7 @@ func TestBatchSearchGlobAndFuzzyGitignoreFallbackAndCap(t *testing.T) {
 
 	ctx := context.Background()
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "batch_search",
+		Name: "search",
 		Arguments: map[string]any{
 			"cwd": root,
 			"queries": []map[string]any{
@@ -689,7 +699,7 @@ func TestBatchSearchGlobAndFuzzyGitignoreFallbackAndCap(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("batch_search: %v", err)
+		t.Fatalf("search: %v", err)
 	}
 	out := decodeStructured[batchSearchOutput](t, res)
 	if len(out.Sections) != 3 {
@@ -742,7 +752,7 @@ func TestBatchSearchSingleFileAndGitDiffAndGrepAlternation(t *testing.T) {
 
 	ctx := context.Background()
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "batch_search",
+		Name: "search",
 		Arguments: map[string]any{
 			"cwd": root,
 			"queries": []map[string]any{
@@ -759,7 +769,7 @@ func TestBatchSearchSingleFileAndGitDiffAndGrepAlternation(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("batch_search: %v", err)
+		t.Fatalf("search: %v", err)
 	}
 	out := decodeStructured[batchSearchOutput](t, res)
 	if len(out.Sections) != 9 {
@@ -809,11 +819,11 @@ func TestRemoteShellWallClockCapKillsRunChecksAndBash(t *testing.T) {
 	d, _, session, root := setupFastToolsTestEnv(t, true, true)
 	ctx := context.Background()
 
-	// 1. Remote run_checks with a long timeout_sec must stop at remoteShellMaxWallClock,
+	// 1. Remote bash(commands) with a long timeout_sec must stop at remoteShellMaxWallClock,
 	// preserving completed check output and marking timed-out checks explicitly.
 	start := time.Now()
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "run_checks",
+		Name: "bash",
 		Arguments: map[string]any{
 			"cwd":         root,
 			"concurrency": 2,
@@ -825,10 +835,10 @@ func TestRemoteShellWallClockCapKillsRunChecksAndBash(t *testing.T) {
 	})
 	elapsed := time.Since(start)
 	if err != nil {
-		t.Fatalf("run_checks transport error: %v", err)
+		t.Fatalf("bash(commands) transport error: %v", err)
 	}
 	if elapsed > 4*time.Second {
-		t.Fatalf("remote run_checks ignored wall-clock cap; elapsed=%v", elapsed)
+		t.Fatalf("remote bash(commands) ignored wall-clock cap; elapsed=%v", elapsed)
 	}
 	checksOut := decodeStructured[runChecksOutput](t, res)
 	if !res.IsError || checksOut.Passed != 1 || checksOut.Failed != 1 || len(checksOut.Results) != 2 {
@@ -889,11 +899,11 @@ func TestNativeMCPToolsClampExcessLimits(t *testing.T) {
 	ctx := context.Background()
 
 	lsRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "ls",
-		Arguments: map[string]any{"path": root, "limit": 5000},
+		Name:      "search",
+		Arguments: map[string]any{"type": "ls", "path": root, "max_results": 5000},
 	})
 	if err != nil || lsRes.IsError {
-		t.Fatalf("ls with limit > 1000 should clamp and succeed: err=%v res=%+v", err, lsRes)
+		t.Fatalf("search(ls) with max_results > 500 should clamp and succeed: err=%v res=%+v", err, lsRes)
 	}
 	readRes, err := session.CallTool(ctx, &mcp.CallToolParams{
 		Name:      "read",
@@ -902,12 +912,12 @@ func TestNativeMCPToolsClampExcessLimits(t *testing.T) {
 	if err != nil || readRes.IsError {
 		t.Fatalf("read with limit > MaxReadBytes should clamp and succeed: err=%v res=%+v", err, readRes)
 	}
-	badLS, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "ls",
-		Arguments: map[string]any{"path": root, "limit": -1},
+	badRead, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "read",
+		Arguments: map[string]any{"path": sample, "limit": -1},
 	})
-	if err != nil || !badLS.IsError {
-		t.Fatalf("ls with negative limit must still fail: err=%v res=%+v", err, badLS)
+	if err != nil || !badRead.IsError {
+		t.Fatalf("read with negative limit must still fail: err=%v res=%+v", err, badRead)
 	}
 }
 
@@ -917,17 +927,17 @@ func TestApplyEditsCreatesMissingParentsAndReportsSkippedCommitFailures(t *testi
 
 	// 1. Creating multiple files under nested missing parent dirs succeeds in one call.
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "apply_edits",
+		Name: "edit",
 		Arguments: map[string]any{
 			"cwd": root,
-			"edits": []map[string]any{
+			"files": []map[string]any{
 				{"path": "docs/reviews/2026/audit.json", "create": `{"status":"ok"}`},
 				{"path": "docs/reviews/2026/README.md", "create": "# Audit\n"},
 			},
 		},
 	})
 	if err != nil || res.IsError {
-		t.Fatalf("apply_edits nested create failed: err=%v res=%+v", err, res)
+		t.Fatalf("edit nested create failed: err=%v res=%+v", err, res)
 	}
 	out := decodeStructured[applyEditsOutput](t, res)
 	if out.Applied != 2 || out.Failed != 0 {
@@ -940,11 +950,11 @@ func TestApplyEditsCreatesMissingParentsAndReportsSkippedCommitFailures(t *testi
 	// 2. Dry-run preflight rejects out-of-root create paths before commit.
 	outside := filepath.Join(t.TempDir(), "nested", "blocked.txt")
 	deniedRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "apply_edits",
+		Name: "edit",
 		Arguments: map[string]any{
 			"cwd":     root,
 			"dry_run": true,
-			"edits": []map[string]any{
+			"files": []map[string]any{
 				{"path": outside, "create": "nope"},
 			},
 		},
@@ -972,10 +982,10 @@ func TestApplyEditsCreatesMissingParentsAndReportsSkippedCommitFailures(t *testi
 	t.Cleanup(func() { _ = os.Chmod(roDir, 0o700) })
 
 	abortRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "apply_edits",
+		Name: "edit",
 		Arguments: map[string]any{
 			"cwd": root,
-			"edits": []map[string]any{
+			"files": []map[string]any{
 				{"path": "newsub/first.txt", "create": "first"},
 				{"path": "readonly-dir/sub/second.txt", "create": "second"},
 				{"path": "newsub/third.txt", "create": "third"},
@@ -1018,10 +1028,10 @@ func TestReadBatchTailLinesAndNegativeStartLine(t *testing.T) {
 	ctx := context.Background()
 
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "read_batch",
+		Name: "read",
 		Arguments: map[string]any{
 			"cwd": root,
-			"items": []map[string]any{
+			"files": []map[string]any{
 				{"path": "log.txt", "tail_lines": 3},
 				{"path": "log.txt", "start_line": -2},
 				{"path": "log.txt", "tail_lines": 3, "start_line": 1},
@@ -1029,7 +1039,7 @@ func TestReadBatchTailLinesAndNegativeStartLine(t *testing.T) {
 		},
 	})
 	if err != nil || res.IsError {
-		t.Fatalf("read_batch tail_lines: err=%v res=%+v", err, res)
+		t.Fatalf("read tail_lines: err=%v res=%+v", err, res)
 	}
 	out := decodeStructured[readBatchOutput](t, res)
 	if len(out.Items) != 3 {
@@ -1061,7 +1071,7 @@ func TestBatchSearchReadOnlyGitConfigAndRemote(t *testing.T) {
 
 	ctx := context.Background()
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "batch_search",
+		Name: "search",
 		Arguments: map[string]any{
 			"cwd": root,
 			"queries": []map[string]any{
@@ -1080,7 +1090,7 @@ func TestBatchSearchReadOnlyGitConfigAndRemote(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("batch_search git config/remote: %v", err)
+		t.Fatalf("search git config/remote: %v", err)
 	}
 	out := decodeStructured[batchSearchOutput](t, res)
 	if len(out.Sections) != 10 {
@@ -1191,7 +1201,7 @@ func TestBatchSearchGlobPrefixPruningAliasesAndDirList(t *testing.T) {
 
 	ctx := context.Background()
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "batch_search",
+		Name: "search",
 		Arguments: map[string]any{
 			"cwd": root,
 			"queries": []map[string]any{
@@ -1219,7 +1229,7 @@ func TestBatchSearchGlobPrefixPruningAliasesAndDirList(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("batch_search: %v", err)
+		t.Fatalf("search: %v", err)
 	}
 	out := decodeStructured[batchSearchOutput](t, res)
 	if len(out.Sections) != 10 {
@@ -1267,14 +1277,14 @@ func TestBatchSearchGlobPrefixPruningAliasesAndDirList(t *testing.T) {
 	}
 
 	// Verify audit target summary handles ls queries without pattern.
-	if got := summarizeToolTarget("batch_search", map[string]any{
+	if got := summarizeToolTarget("search", map[string]any{
 		"cwd": root,
 		"queries": []any{
 			map[string]any{"type": "ls", "path": "docs/reviews/run1"},
 			map[string]any{"type": "ls", "path": "bench/evidence/run1"},
 		},
 	}); !strings.Contains(got, "docs/reviews/run1") || !strings.Contains(got, "bench/evidence/run1") {
-		t.Fatalf("summarizeToolTarget(batch_search ls) = %q", got)
+		t.Fatalf("summarizeToolTarget(search ls) = %q", got)
 	}
 }
 
@@ -1305,7 +1315,7 @@ func TestBatchSearchReadOnlyGitBranchListPatternsAndGuardrails(t *testing.T) {
 
 	ctx := context.Background()
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "batch_search",
+		Name: "search",
 		Arguments: map[string]any{
 			"cwd": root,
 			"queries": []map[string]any{
@@ -1327,7 +1337,7 @@ func TestBatchSearchReadOnlyGitBranchListPatternsAndGuardrails(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("batch_search git branch: %v", err)
+		t.Fatalf("search git branch: %v", err)
 	}
 	out := decodeStructured[batchSearchOutput](t, res)
 	if len(out.Sections) != 12 {
@@ -1369,10 +1379,10 @@ func TestReadBatchDeduplicatesIdenticalRangesAndCachesFileReads(t *testing.T) {
 	}
 
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "read_batch",
+		Name: "read",
 		Arguments: map[string]any{
 			"cwd": root,
-			"items": []map[string]any{
+			"files": []map[string]any{
 				{"path": "sample.txt", "start_line": 1, "end_line": 5},
 				{"path": "sample.txt", "start_line": 1, "end_line": 5},
 				{"path": "sample.txt", "start_line": 10, "end_line": 12},
@@ -1380,7 +1390,7 @@ func TestReadBatchDeduplicatesIdenticalRangesAndCachesFileReads(t *testing.T) {
 		},
 	})
 	if err != nil || res.IsError {
-		t.Fatalf("read_batch: err=%v res=%+v", err, res)
+		t.Fatalf("read dedup: err=%v res=%+v", err, res)
 	}
 	out := decodeStructured[readBatchOutput](t, res)
 	if len(out.Items) != 3 {
@@ -1430,33 +1440,33 @@ func TestBatchSearchGitShorthandsWorktreeListLiteralAliasAndSchema(t *testing.T)
 
 	ctx := context.Background()
 
-	// Verify batch_search InputSchema exposes field-level descriptions so MCP clients
+	// Verify search InputSchema exposes field-level descriptions so MCP clients
 	// (e.g. Gemini) see supported query types and read-only git pattern syntax.
 	listRes, err := session.ListTools(ctx, &mcp.ListToolsParams{})
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}
-	var batchTool *mcp.Tool
+	var searchTool *mcp.Tool
 	for _, tool := range listRes.Tools {
-		if tool.Name == "batch_search" {
-			batchTool = tool
+		if tool.Name == "search" {
+			searchTool = tool
 			break
 		}
 	}
-	if batchTool == nil {
-		t.Fatal("batch_search tool not registered")
+	if searchTool == nil {
+		t.Fatal("search tool not registered")
 	}
-	schemaBytes, err := json.Marshal(batchTool.InputSchema)
+	schemaBytes, err := json.Marshal(searchTool.InputSchema)
 	if err != nil {
 		t.Fatalf("marshal InputSchema: %v", err)
 	}
 	schemaStr := string(schemaBytes)
 	if !strings.Contains(schemaStr, "git_status") || !strings.Contains(schemaStr, "worktree list") {
-		t.Fatalf("batch_search InputSchema missing git guidance descriptions: %s", schemaStr)
+		t.Fatalf("search InputSchema missing git guidance descriptions: %s", schemaStr)
 	}
 
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "batch_search",
+		Name: "search",
 		Arguments: map[string]any{
 			"cwd": root,
 			"queries": []map[string]any{
@@ -1492,7 +1502,7 @@ func TestBatchSearchGitShorthandsWorktreeListLiteralAliasAndSchema(t *testing.T)
 		},
 	})
 	if err != nil {
-		t.Fatalf("batch_search: %v", err)
+		t.Fatalf("search: %v", err)
 	}
 	out := decodeStructured[batchSearchOutput](t, res)
 	if len(out.Sections) != 16 {
@@ -1539,14 +1549,14 @@ func TestBatchSearchGitShorthandsWorktreeListLiteralAliasAndSchema(t *testing.T)
 	}
 
 	// Verify audit target summary handles bare git_* shorthands without pattern/path.
-	if got := summarizeToolTarget("batch_search", map[string]any{
+	if got := summarizeToolTarget("search", map[string]any{
 		"cwd": root,
 		"queries": []any{
 			map[string]any{"type": "git_status"},
 			map[string]any{"type": "git_branch"},
 		},
 	}); !strings.Contains(got, "git_status") || !strings.Contains(got, "git_branch") {
-		t.Fatalf("summarizeToolTarget(batch_search git shorthands) = %q", got)
+		t.Fatalf("summarizeToolTarget(search git shorthands) = %q", got)
 	}
 }
 
@@ -1676,13 +1686,13 @@ func TestFastReadOnlyToolsProjectIDRelativePathsAndConfinement(t *testing.T) {
 		t.Fatalf("unexpected project_list(include_paths=false) result: %+v", listed.Projects)
 	}
 
-	// 2. read_batch with project_id accepts both relative and absolute paths inside the project and returns absolute paths.
+	// 2. read with project_id accepts both relative and absolute paths inside the project and returns absolute paths.
 	mainPath := filepath.Join(projRoot, "pkg", "main.go")
 	rbRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "read_batch",
+		Name: "read",
 		Arguments: map[string]any{
 			"project_id": activeProjID,
-			"items": []map[string]any{
+			"files": []map[string]any{
 				{"path": "pkg/main.go", "start_line": 1, "end_line": 6},
 				{"path": "./pkg/main.go", "start_line": 1, "end_line": 6},
 				{"path": "../sibling/secret.txt"},
@@ -1693,91 +1703,95 @@ func TestFastReadOnlyToolsProjectIDRelativePathsAndConfinement(t *testing.T) {
 		},
 	})
 	if err != nil || rbRes.IsError {
-		t.Fatalf("read_batch project_id: err=%v res=%+v", err, rbRes)
+		t.Fatalf("read project_id: err=%v res=%+v", err, rbRes)
 	}
 	rbOut := decodeStructured[readBatchOutput](t, rbRes)
 	if len(rbOut.Items) != 6 {
-		t.Fatalf("read_batch items = %d, want 6", len(rbOut.Items))
+		t.Fatalf("read items = %d, want 6", len(rbOut.Items))
 	}
 	if rbOut.Items[0].Path != mainPath || rbOut.Items[0].Error != "" || !strings.Contains(rbOut.Items[0].Content, "func Hello") {
-		t.Fatalf("read_batch item 0 unexpected: %+v", rbOut.Items[0])
+		t.Fatalf("read item 0 unexpected: %+v", rbOut.Items[0])
 	}
 	if rbOut.Items[1].Path != mainPath || !strings.Contains(rbOut.Items[1].Content, "duplicate of item #1") {
-		t.Fatalf("read_batch item 1 unexpected: %+v", rbOut.Items[1])
+		t.Fatalf("read item 1 unexpected: %+v", rbOut.Items[1])
 	}
 	if !strings.Contains(rbOut.Items[2].Error, "path_outside_project") {
-		t.Fatalf("read_batch traversal item 2 expected path_outside_project, got %+v", rbOut.Items[2])
+		t.Fatalf("read traversal item 2 expected path_outside_project, got %+v", rbOut.Items[2])
 	}
 	if !strings.Contains(rbOut.Items[3].Error, "permission_denied") {
-		t.Fatalf("read_batch symlink escape item 3 expected permission_denied, got %+v", rbOut.Items[3])
+		t.Fatalf("read symlink escape item 3 expected permission_denied, got %+v", rbOut.Items[3])
 	}
 	if rbOut.Items[4].Path != mainPath || rbOut.Items[4].Error != "" {
-		t.Fatalf("read_batch absolute path inside project item 4 should succeed, got %+v", rbOut.Items[4])
+		t.Fatalf("read absolute path inside project item 4 should succeed, got %+v", rbOut.Items[4])
 	}
 	if !strings.Contains(rbOut.Items[5].Error, "path_outside_project") {
-		t.Fatalf("read_batch absolute path outside project item 5 expected path_outside_project, got %+v", rbOut.Items[5])
+		t.Fatalf("read absolute path outside project item 5 expected path_outside_project, got %+v", rbOut.Items[5])
 	}
 
 	rbSubRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "read_batch",
+		Name: "read",
 		Arguments: map[string]any{
 			"project_id": activeProjID,
 			"cwd":        "pkg",
-			"items":      []map[string]any{{"path": "main.go"}},
+			"files":      []map[string]any{{"path": "main.go"}},
 		},
 	})
 	if err != nil || rbSubRes.IsError {
-		t.Fatalf("read_batch project_id + rel cwd: err=%v res=%+v", err, rbSubRes)
+		t.Fatalf("read project_id + rel cwd: err=%v res=%+v", err, rbSubRes)
 	}
 	if subOut := decodeStructured[readBatchOutput](t, rbSubRes); len(subOut.Items) != 1 || subOut.Items[0].Path != mainPath {
-		t.Fatalf("read_batch rel cwd unexpected: %+v", subOut)
+		t.Fatalf("read rel cwd unexpected: %+v", subOut)
 	}
 
 	rbAbsCwdRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "read_batch",
+		Name: "read",
 		Arguments: map[string]any{
 			"project_id": activeProjID,
 			"cwd":        pkgDir,
-			"items":      []map[string]any{{"path": "main.go"}},
+			"files":      []map[string]any{{"path": "main.go"}},
 		},
 	})
 	if err != nil || rbAbsCwdRes.IsError {
-		t.Fatalf("read_batch project_id + abs cwd inside project: err=%v res=%+v", err, rbAbsCwdRes)
+		t.Fatalf("read project_id + abs cwd inside project: err=%v res=%+v", err, rbAbsCwdRes)
 	}
 	if subOut := decodeStructured[readBatchOutput](t, rbAbsCwdRes); len(subOut.Items) != 1 || subOut.Items[0].Path != mainPath {
-		t.Fatalf("read_batch abs cwd unexpected: %+v", subOut)
+		t.Fatalf("read abs cwd unexpected: %+v", subOut)
 	}
 
-	// 3. quick_outline with project_id returns absolute paths and enforces confinement.
+	// 3. read(mode='skeleton') with project_id returns absolute paths and enforces confinement.
 	qoRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "quick_outline",
+		Name: "read",
 		Arguments: map[string]any{
 			"project_id": activeProjID,
 			"cwd":        "pkg",
-			"paths":      []string{"main.go", "../../sibling/secret.txt", "../escape_link.txt"},
-			"mode":       "skeleton",
+			"files": []map[string]any{
+				{"path": "main.go"},
+				{"path": "../../sibling/secret.txt"},
+				{"path": "../escape_link.txt"},
+			},
+			"mode": "skeleton",
 		},
 	})
 	if err != nil || qoRes.IsError {
-		t.Fatalf("quick_outline project_id: err=%v res=%+v", err, qoRes)
+		t.Fatalf("read(skeleton) project_id: err=%v res=%+v", err, qoRes)
 	}
 	qoOut := decodeStructured[quickOutlineOutput](t, qoRes)
 	if len(qoOut.Files) != 3 {
-		t.Fatalf("quick_outline files = %d, want 3", len(qoOut.Files))
+		t.Fatalf("read(skeleton) files = %d, want 3", len(qoOut.Files))
 	}
 	if qoOut.Files[0].Path != mainPath || qoOut.Files[0].Error != "" || !strings.Contains(qoOut.Files[0].Text, "func Hello") {
-		t.Fatalf("quick_outline file 0 unexpected: %+v", qoOut.Files[0])
+		t.Fatalf("read(skeleton) file 0 unexpected: %+v", qoOut.Files[0])
 	}
 	if !strings.Contains(qoOut.Files[1].Error, "path_outside_project") {
-		t.Fatalf("quick_outline file 1 expected path_outside_project, got %+v", qoOut.Files[1])
+		t.Fatalf("read(skeleton) file 1 expected path_outside_project, got %+v", qoOut.Files[1])
 	}
 	if !strings.Contains(qoOut.Files[2].Error, "permission_denied") {
-		t.Fatalf("quick_outline symlink escape file 2 expected permission_denied, got %+v", qoOut.Files[2])
+		t.Fatalf("read(skeleton) symlink escape file 2 expected permission_denied, got %+v", qoOut.Files[2])
 	}
 
-	// 4. batch_search with project_id across text, glob, fuzzy, ls, git, and traversal guardrails.
+	// 4. search with project_id across text, glob, fuzzy, ls, git, and traversal guardrails.
 	bsRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "batch_search",
+		Name: "search",
 		Arguments: map[string]any{
 			"project_id": activeProjID,
 			"queries": []map[string]any{
@@ -1797,11 +1811,11 @@ func TestFastReadOnlyToolsProjectIDRelativePathsAndConfinement(t *testing.T) {
 		},
 	})
 	if err != nil || bsRes.IsError {
-		t.Fatalf("batch_search project_id: err=%v res=%+v", err, bsRes)
+		t.Fatalf("search project_id: err=%v res=%+v", err, bsRes)
 	}
 	bsOut := decodeStructured[batchSearchOutput](t, bsRes)
 	if len(bsOut.Sections) != 12 {
-		t.Fatalf("batch_search sections = %d, want 12", len(bsOut.Sections))
+		t.Fatalf("search sections = %d, want 12", len(bsOut.Sections))
 	}
 	if bsOut.Sections[0].Path != projRoot || !strings.Contains(bsOut.Sections[0].Output, "pkg/main.go") {
 		t.Fatalf("section 0 text unexpected: %+v", bsOut.Sections[0])
@@ -1840,9 +1854,9 @@ func TestFastReadOnlyToolsProjectIDRelativePathsAndConfinement(t *testing.T) {
 		t.Fatalf("section 11 symlink escape expected permission_denied: path_outside_project, got %+v", bsOut.Sections[11])
 	}
 
-	// 5. batch_search with project_id + relative cwd ("pkg") and bare ls defaults to pkgDir.
+	// 5. search with project_id + relative cwd ("pkg") and bare ls defaults to pkgDir.
 	bsSubRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "batch_search",
+		Name: "search",
 		Arguments: map[string]any{
 			"project_id": activeProjID,
 			"cwd":        "pkg",
@@ -1850,10 +1864,10 @@ func TestFastReadOnlyToolsProjectIDRelativePathsAndConfinement(t *testing.T) {
 		},
 	})
 	if err != nil || bsSubRes.IsError {
-		t.Fatalf("batch_search rel cwd: err=%v res=%+v", err, bsSubRes)
+		t.Fatalf("search rel cwd: err=%v res=%+v", err, bsSubRes)
 	}
 	if subOut := decodeStructured[batchSearchOutput](t, bsSubRes); len(subOut.Sections) != 1 || subOut.Sections[0].Path != pkgDir || subOut.Sections[0].Pattern != pkgDir {
-		t.Fatalf("batch_search rel cwd unexpected: %+v", subOut)
+		t.Fatalf("search rel cwd unexpected: %+v", subOut)
 	}
 
 	// 6. Fail-closed project_id / cwd validation errors.
@@ -1866,35 +1880,35 @@ func TestFastReadOnlyToolsProjectIDRelativePathsAndConfinement(t *testing.T) {
 	}{
 		{
 			name:         "unknown_project",
-			tool:         "read_batch",
-			args:         map[string]any{"project_id": "prj_missing", "items": []map[string]any{{"path": "pkg/main.go"}}},
+			tool:         "read",
+			args:         map[string]any{"project_id": "prj_missing", "files": []map[string]any{{"path": "pkg/main.go"}}},
 			wantCategory: "not_found",
 			wantReason:   "project_not_found",
 		},
 		{
 			name:         "archived_project",
-			tool:         "quick_outline",
-			args:         map[string]any{"project_id": archivedProjID, "paths": []string{"main.go"}},
+			tool:         "read",
+			args:         map[string]any{"project_id": archivedProjID, "path": "main.go", "mode": "outline"},
 			wantCategory: "conflict",
 			wantReason:   "project_archived",
 		},
 		{
 			name:         "ungranted_project",
-			tool:         "batch_search",
+			tool:         "search",
 			args:         map[string]any{"project_id": ungrantedProjID, "queries": []map[string]any{{"type": "ls"}}},
 			wantCategory: "permission_denied",
 			wantReason:   "native_files_scope_denied",
 		},
 		{
 			name:         "outside_absolute_cwd_with_project_id",
-			tool:         "read_batch",
-			args:         map[string]any{"project_id": activeProjID, "cwd": siblingDir, "items": []map[string]any{{"path": "secret.txt"}}},
+			tool:         "read",
+			args:         map[string]any{"project_id": activeProjID, "cwd": siblingDir, "files": []map[string]any{{"path": "secret.txt"}}},
 			wantCategory: "permission_denied",
 			wantReason:   "path_outside_project",
 		},
 		{
 			name:         "traversal_cwd_with_project_id",
-			tool:         "batch_search",
+			tool:         "search",
 			args:         map[string]any{"project_id": activeProjID, "cwd": "../sibling", "queries": []map[string]any{{"type": "ls"}}},
 			wantCategory: "permission_denied",
 			wantReason:   "path_outside_project",
@@ -1985,14 +1999,14 @@ func TestAllFileAndShellToolsProjectIDRelativePathsAndGuardrails(t *testing.T) {
 	createdPath := filepath.Join(pkgDir, "created.txt")
 	notePath := filepath.Join(pkgDir, "note.txt")
 
-	// 1. apply_edits with project_id: edit + create + diff + inline verify returning absolute paths.
+	// 1. edit(files) with project_id: edit + create + diff + inline verify returning absolute paths.
 	aeRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "apply_edits",
+		Name: "edit",
 		Arguments: map[string]any{
 			"project_id": projID,
 			"diff":       true,
 			"verify":     "pwd && cat pkg/created.txt",
-			"edits": []map[string]any{
+			"files": []map[string]any{
 				{
 					"path": "pkg/main.go",
 					"hunks": []map[string]any{
@@ -2007,45 +2021,45 @@ func TestAllFileAndShellToolsProjectIDRelativePathsAndGuardrails(t *testing.T) {
 		},
 	})
 	if err != nil || aeRes.IsError {
-		t.Fatalf("apply_edits project_id: err=%v res=%+v", err, aeRes)
+		t.Fatalf("edit(files) project_id: err=%v res=%+v", err, aeRes)
 	}
 	aeOut := decodeStructured[applyEditsOutput](t, aeRes)
 	if aeOut.Applied != 2 || aeOut.Failed != 0 || len(aeOut.Files) != 2 {
-		t.Fatalf("apply_edits output unexpected: %+v", aeOut)
+		t.Fatalf("edit(files) output unexpected: %+v", aeOut)
 	}
 	if aeOut.Files[0].Path != mainPath || !strings.Contains(aeOut.Files[0].Diff, "--- "+mainPath) {
-		t.Fatalf("apply_edits file 0 unexpected: %+v", aeOut.Files[0])
+		t.Fatalf("edit(files) file 0 unexpected: %+v", aeOut.Files[0])
 	}
 	if aeOut.Files[1].Path != createdPath || aeOut.Files[1].Action != "created" {
-		t.Fatalf("apply_edits file 1 unexpected: %+v", aeOut.Files[1])
+		t.Fatalf("edit(files) file 1 unexpected: %+v", aeOut.Files[1])
 	}
 	if aeOut.Verify == nil || aeOut.Verify.ExitCode != 0 || aeOut.Verify.Cwd != projRoot || !strings.Contains(aeOut.Verify.Output, "created-in-project") {
-		t.Fatalf("apply_edits verify unexpected: %+v", aeOut.Verify)
+		t.Fatalf("edit(files) verify unexpected: %+v", aeOut.Verify)
 	}
 
-	// apply_edits confinement: traversal & symlink escape fail closed.
+	// edit confinement: traversal & symlink escape fail closed.
 	aeEsc, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "apply_edits",
+		Name: "edit",
 		Arguments: map[string]any{
 			"project_id":  projID,
 			"best_effort": true,
-			"edits": []map[string]any{
+			"files": []map[string]any{
 				{"path": "../sibling/secret.txt", "hunks": []map[string]any{{"target": "sibling", "replacement": "x"}}},
 				{"path": "escape_link.txt", "hunks": []map[string]any{{"target": "sibling", "replacement": "x"}}},
 			},
 		},
 	})
 	if err != nil || !aeEsc.IsError {
-		t.Fatalf("apply_edits confinement expected error: err=%v res=%+v", err, aeEsc)
+		t.Fatalf("edit confinement expected error: err=%v res=%+v", err, aeEsc)
 	}
 	aeEscOut := decodeStructured[applyEditsOutput](t, aeEsc)
 	if !strings.Contains(aeEscOut.Files[0].Error, "path_outside_project") || !strings.Contains(aeEscOut.Files[1].Error, "permission_denied") {
-		t.Fatalf("apply_edits confinement errors unexpected: %+v", aeEscOut.Files)
+		t.Fatalf("edit confinement errors unexpected: %+v", aeEscOut.Files)
 	}
 
-	// 2. run_checks with project_id (root + per-command relative and absolute cwd inside project).
+	// 2. bash(commands) with project_id (root + per-command relative and absolute cwd inside project).
 	rcRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "run_checks",
+		Name: "bash",
 		Arguments: map[string]any{
 			"project_id":  projID,
 			"output_mode": "full",
@@ -2057,73 +2071,73 @@ func TestAllFileAndShellToolsProjectIDRelativePathsAndGuardrails(t *testing.T) {
 		},
 	})
 	if err != nil || rcRes.IsError {
-		t.Fatalf("run_checks project_id: err=%v res=%+v", err, rcRes)
+		t.Fatalf("bash(commands) project_id: err=%v res=%+v", err, rcRes)
 	}
 	rcOut := decodeStructured[runChecksOutput](t, rcRes)
 	if rcOut.Passed != 3 || rcOut.Failed != 0 || rcOut.Results[0].Cwd != projRoot || rcOut.Results[1].Cwd != pkgDir || rcOut.Results[2].Cwd != pkgDir {
-		t.Fatalf("run_checks output unexpected: %+v", rcOut)
+		t.Fatalf("bash(commands) output unexpected: %+v", rcOut)
 	}
 	if strings.TrimSpace(rcOut.Results[0].Output) != projRoot || !strings.Contains(rcOut.Results[1].Output, "main.go") {
-		t.Fatalf("run_checks output unexpected: %+v", rcOut.Results)
+		t.Fatalf("bash(commands) output unexpected: %+v", rcOut.Results)
 	}
 
-	// run_checks rejects outside absolute cwd or traversal when project_id is set.
+	// bash(commands) rejects outside absolute cwd or traversal when project_id is set.
 	if outRC, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "run_checks",
+		Name:      "bash",
 		Arguments: map[string]any{"project_id": projID, "cwd": siblingDir, "commands": []map[string]any{{"command": "pwd"}}},
 	}); err != nil || !outRC.IsError || decodeStructured[runChecksOutput](t, outRC).Results[0].Error != "path_outside_project" {
-		t.Fatalf("run_checks outside abs cwd expected path_outside_project: err=%v res=%+v", err, outRC)
+		t.Fatalf("bash(commands) outside abs cwd expected path_outside_project: err=%v res=%+v", err, outRC)
 	}
 	if travRC, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "run_checks",
+		Name:      "bash",
 		Arguments: map[string]any{"project_id": projID, "commands": []map[string]any{{"cwd": "../sibling", "command": "pwd"}}},
 	}); err != nil || !travRC.IsError || decodeStructured[runChecksOutput](t, travRC).Results[0].Error != "path_outside_project" {
-		t.Fatalf("run_checks traversal expected path_outside_project: err=%v res=%+v", err, travRC)
+		t.Fatalf("bash(commands) traversal expected path_outside_project: err=%v res=%+v", err, travRC)
 	}
 
-	// 3. Single-file native tools (ls, find, grep, read, write, edit) with project_id.
+	// 3. Single-target unified tools (search ls/glob/regex, edit create/hunks, read) with project_id.
 	lsRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "ls",
-		Arguments: map[string]any{"project_id": projID},
+		Name:      "search",
+		Arguments: map[string]any{"project_id": projID, "type": "ls"},
 	})
 	if err != nil || lsRes.IsError {
-		t.Fatalf("ls project_id: err=%v res=%+v", err, lsRes)
+		t.Fatalf("search(ls) project_id: err=%v res=%+v", err, lsRes)
 	}
-	if lsOut := decodeStructured[nativeFileOutput](t, lsRes); lsOut.List == nil || lsOut.List.Path != projRoot {
-		t.Fatalf("ls output unexpected: %+v", lsOut)
+	if lsOut := decodeStructured[batchSearchOutput](t, lsRes); len(lsOut.Sections) != 1 || lsOut.Sections[0].Path != projRoot || !strings.Contains(lsOut.Sections[0].Output, "pkg/") {
+		t.Fatalf("search(ls) output unexpected: %+v", lsOut)
 	}
 
 	findRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "find",
-		Arguments: map[string]any{"project_id": projID, "pattern": "*.go"},
+		Name:      "search",
+		Arguments: map[string]any{"project_id": projID, "type": "glob", "pattern": "**/*.go"},
 	})
 	if err != nil || findRes.IsError {
-		t.Fatalf("find project_id: err=%v res=%+v", err, findRes)
+		t.Fatalf("search(glob) project_id: err=%v res=%+v", err, findRes)
 	}
-	if fOut := decodeStructured[nativeFileOutput](t, findRes); fOut.Find == nil || fOut.Find.Path != projRoot || len(fOut.Find.Entries) != 1 || fOut.Find.Entries[0] != "pkg/main.go" {
-		t.Fatalf("find output unexpected: %+v", fOut)
+	if fOut := decodeStructured[batchSearchOutput](t, findRes); len(fOut.Sections) != 1 || fOut.Sections[0].Path != projRoot || !strings.Contains(fOut.Sections[0].Output, "pkg/main.go") {
+		t.Fatalf("search(glob) output unexpected: %+v", fOut)
 	}
 
 	grepRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "grep",
+		Name:      "search",
 		Arguments: map[string]any{"project_id": projID, "pattern": "Greet"},
 	})
 	if err != nil || grepRes.IsError {
-		t.Fatalf("grep project_id: err=%v res=%+v", err, grepRes)
+		t.Fatalf("search(default regex) project_id: err=%v res=%+v", err, grepRes)
 	}
-	if gOut := decodeStructured[nativeFileOutput](t, grepRes); gOut.Grep == nil || gOut.Grep.Path != projRoot || len(gOut.Grep.Matches) != 1 || gOut.Grep.Matches[0].Path != "pkg/main.go" {
-		t.Fatalf("grep output unexpected: %+v", gOut)
+	if gOut := decodeStructured[batchSearchOutput](t, grepRes); len(gOut.Sections) != 1 || gOut.Sections[0].Type != "regex" || !strings.Contains(gOut.Sections[0].Output, "pkg/main.go") {
+		t.Fatalf("search(default regex) output unexpected: %+v", gOut)
 	}
 
 	writeRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "write",
-		Arguments: map[string]any{"project_id": projID, "path": "pkg/note.txt", "content": "alpha\n"},
+		Name:      "edit",
+		Arguments: map[string]any{"project_id": projID, "path": "pkg/note.txt", "create": "alpha\n"},
 	})
 	if err != nil || writeRes.IsError {
-		t.Fatalf("write project_id: err=%v res=%+v", err, writeRes)
+		t.Fatalf("edit(create) project_id: err=%v res=%+v", err, writeRes)
 	}
-	if wOut := decodeStructured[nativeFileOutput](t, writeRes); wOut.Mutation == nil || wOut.Mutation.Path != notePath {
-		t.Fatalf("write output unexpected: %+v", wOut)
+	if wOut := decodeStructured[applyEditsOutput](t, writeRes); wOut.Applied != 1 || len(wOut.Files) != 1 || wOut.Files[0].Path != notePath {
+		t.Fatalf("edit(create) output unexpected: %+v", wOut)
 	}
 
 	editRes, err := session.CallTool(ctx, &mcp.CallToolParams{
@@ -2131,14 +2145,14 @@ func TestAllFileAndShellToolsProjectIDRelativePathsAndGuardrails(t *testing.T) {
 		Arguments: map[string]any{
 			"project_id": projID,
 			"path":       "pkg/note.txt",
-			"edits":      []map[string]any{{"oldText": "alpha", "newText": "beta"}},
+			"hunks":      []map[string]any{{"target": "alpha", "replacement": "beta"}},
 		},
 	})
 	if err != nil || editRes.IsError {
-		t.Fatalf("edit project_id: err=%v res=%+v", err, editRes)
+		t.Fatalf("edit(hunks) project_id: err=%v res=%+v", err, editRes)
 	}
-	if eOut := decodeStructured[nativeFileOutput](t, editRes); eOut.Mutation == nil || eOut.Mutation.Path != notePath {
-		t.Fatalf("edit output unexpected: %+v", eOut)
+	if eOut := decodeStructured[applyEditsOutput](t, editRes); eOut.Applied != 1 || len(eOut.Files) != 1 || eOut.Files[0].Path != notePath {
+		t.Fatalf("edit(hunks) output unexpected: %+v", eOut)
 	}
 
 	readRes, err := session.CallTool(ctx, &mcp.CallToolParams{
@@ -2148,34 +2162,46 @@ func TestAllFileAndShellToolsProjectIDRelativePathsAndGuardrails(t *testing.T) {
 	if err != nil || readRes.IsError {
 		t.Fatalf("read project_id + abs path: err=%v res=%+v", err, readRes)
 	}
-	if rOut := decodeStructured[nativeFileOutput](t, readRes); rOut.Read == nil || rOut.Read.Path != notePath || rOut.Read.Content != "beta\n" {
+	if rOut := decodeStructured[readBatchOutput](t, readRes); len(rOut.Items) != 1 || rOut.Items[0].Path != notePath || !strings.Contains(rOut.Items[0].Content, "beta") {
 		t.Fatalf("read output unexpected: %+v", rOut)
 	}
 
-	// Single-file confinement & legacy backward compatibility.
+	// Legacy byte-offset read still works through unified read when offset/limit is set.
+	readByteRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "read",
+		Arguments: map[string]any{"project_id": projID, "path": "pkg/note.txt", "offset": 0, "limit": 100},
+	})
+	if err != nil || readByteRes.IsError {
+		t.Fatalf("read byte pagination: err=%v res=%+v", err, readByteRes)
+	}
+	if rOut := decodeStructured[nativeFileOutput](t, readByteRes); rOut.Read == nil || rOut.Read.Path != notePath || rOut.Read.Content != "beta\n" {
+		t.Fatalf("read byte pagination output unexpected: %+v", rOut)
+	}
+
+	// Single-file confinement & validation.
 	if travRead, err := session.CallTool(ctx, &mcp.CallToolParams{
 		Name:      "read",
 		Arguments: map[string]any{"project_id": projID, "path": "../sibling/secret.txt"},
-	}); err != nil || !travRead.IsError || decodeStructured[nativeFileOutput](t, travRead).Error.Reason != "path_outside_project" {
+	}); err != nil || !travRead.IsError || !strings.Contains(decodeStructured[readBatchOutput](t, travRead).Items[0].Error, "path_outside_project") {
 		t.Fatalf("read traversal expected path_outside_project: err=%v res=%+v", err, travRead)
 	}
 	if symRead, err := session.CallTool(ctx, &mcp.CallToolParams{
 		Name:      "read",
 		Arguments: map[string]any{"project_id": projID, "path": "escape_link.txt"},
-	}); err != nil || !symRead.IsError || decodeStructured[nativeFileOutput](t, symRead).Error.Category != "permission_denied" {
+	}); err != nil || !symRead.IsError || !strings.Contains(decodeStructured[readBatchOutput](t, symRead).Items[0].Error, "permission_denied") {
 		t.Fatalf("read symlink escape expected permission_denied: err=%v res=%+v", err, symRead)
 	}
 	if ungrLs, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "ls",
-		Arguments: map[string]any{"project_id": ungrantedProjID},
-	}); err != nil || !ungrLs.IsError || decodeStructured[nativeFileOutput](t, ungrLs).Error.Reason != "native_files_scope_denied" {
-		t.Fatalf("ls ungranted project expected native_files_scope_denied: err=%v res=%+v", err, ungrLs)
+		Name:      "search",
+		Arguments: map[string]any{"project_id": ungrantedProjID, "type": "ls"},
+	}); err != nil || !ungrLs.IsError || decodeStructured[fastToolErrorEnvelope](t, ungrLs).Error.Reason != "native_files_scope_denied" {
+		t.Fatalf("search(ls) ungranted project expected native_files_scope_denied: err=%v res=%+v", err, ungrLs)
 	}
-	if emptyLs, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "ls",
+	if emptySearch, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "search",
 		Arguments: map[string]any{},
-	}); err != nil || !emptyLs.IsError || decodeStructured[nativeFileOutput](t, emptyLs).Error.Reason != "absolute_path_required" {
-		t.Fatalf("legacy ls without path/project_id expected absolute_path_required: err=%v res=%+v", err, emptyLs)
+	}); err != nil || !emptySearch.IsError || decodeStructured[fastToolErrorEnvelope](t, emptySearch).Error.Category != "invalid_input" {
+		t.Fatalf("empty search without query params expected invalid_input: err=%v res=%+v", err, emptySearch)
 	}
 
 	// 4. bash (sync + async + shell_wait) with project_id (both relative and absolute cwd inside project).
@@ -2255,8 +2281,78 @@ func TestAllFileAndShellToolsProjectIDRelativePathsAndGuardrails(t *testing.T) {
 	if got := summarizeToolTarget("bash", map[string]any{"project_id": projID, "cwd": "pkg", "command": "go test ./..."}); !strings.Contains(got, projID+"/pkg") {
 		t.Fatalf("summarizeToolTarget(bash project_id) = %q", got)
 	}
-	if got := summarizeToolTarget("ls", map[string]any{"project_id": projID}); got != projID {
-		t.Fatalf("summarizeToolTarget(ls project_id) = %q, want %q", got, projID)
+	if got := summarizeToolTarget("search", map[string]any{"project_id": projID, "type": "ls"}); !strings.Contains(got, projID) {
+		t.Fatalf("summarizeToolTarget(search ls project_id) = %q", got)
+	}
+}
+
+func TestUnifiedToolsSingleBatchAndMutualExclusion(t *testing.T) {
+	_, _, session, root := setupFastToolsTestEnv(t, true, true)
+	ctx := context.Background()
+
+	if err := os.WriteFile(filepath.Join(root, "alpha.go"), []byte("package demo\n\nfunc Alpha() int {\n\treturn 1\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Single-file read outline mode works with flat top-level path.
+	outlineRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "read",
+		Arguments: map[string]any{"cwd": root, "path": "alpha.go", "mode": "outline"},
+	})
+	if err != nil || outlineRes.IsError {
+		t.Fatalf("read single outline: err=%v res=%+v", err, outlineRes)
+	}
+	if out := decodeStructured[quickOutlineOutput](t, outlineRes); out.Mode != "outline" || len(out.Files) != 1 || !strings.Contains(out.Files[0].Text, "Alpha") {
+		t.Fatalf("read single outline unexpected: %+v", out)
+	}
+
+	// Single-file search on one file with cwd succeeds (eliminating legacy grep/cwd mismatch).
+	singleSearchRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "search",
+		Arguments: map[string]any{"cwd": root, "path": "alpha.go", "pattern": `func\s+Alpha`},
+	})
+	if err != nil || singleSearchRes.IsError {
+		t.Fatalf("search single file with cwd: err=%v res=%+v", err, singleSearchRes)
+	}
+	if sOut := decodeStructured[batchSearchOutput](t, singleSearchRes); len(sOut.Sections) != 1 || !strings.Contains(sOut.Sections[0].Output, "func Alpha") {
+		t.Fatalf("search single file unexpected: %+v", sOut)
+	}
+
+	// Mutual exclusion guards across all 4 unified tools.
+	invalidCases := []struct {
+		name string
+		tool string
+		args map[string]any
+	}{
+		{"read_empty", "read", map[string]any{"cwd": root}},
+		{"read_path_and_files", "read", map[string]any{"cwd": root, "path": "alpha.go", "files": []map[string]any{{"path": "alpha.go"}}}},
+		{"read_files_with_top_start_line", "read", map[string]any{"cwd": root, "start_line": 1, "files": []map[string]any{{"path": "alpha.go"}}}},
+		{"read_outline_with_start_line", "read", map[string]any{"cwd": root, "path": "alpha.go", "mode": "outline", "start_line": 1}},
+		{"read_outline_file_item_range", "read", map[string]any{"cwd": root, "mode": "outline", "files": []map[string]any{{"path": "alpha.go", "start_line": 1}}}},
+		{"read_offset_and_start_line", "read", map[string]any{"cwd": root, "path": "alpha.go", "offset": 0, "limit": 10, "start_line": 1}},
+		{"search_single_and_queries", "search", map[string]any{"cwd": root, "pattern": "Alpha", "queries": []map[string]any{{"type": "text", "pattern": "Alpha"}}}},
+		{"edit_empty", "edit", map[string]any{"cwd": root}},
+		{"edit_path_and_files", "edit", map[string]any{"cwd": root, "path": "alpha.go", "files": []map[string]any{{"path": "alpha.go", "hunks": []map[string]any{{"target": "1", "replacement": "2"}}}}}},
+		{"edit_files_with_top_hunks", "edit", map[string]any{"cwd": root, "hunks": []map[string]any{{"target": "1", "replacement": "2"}}, "files": []map[string]any{{"path": "alpha.go", "hunks": []map[string]any{{"target": "1", "replacement": "2"}}}}}},
+		{"bash_empty", "bash", map[string]any{"cwd": root}},
+		{"bash_command_and_commands", "bash", map[string]any{"cwd": root, "command": "echo hi", "commands": []map[string]any{{"command": "echo hi"}}}},
+		{"bash_commands_with_async", "bash", map[string]any{"cwd": root, "async": true, "commands": []map[string]any{{"command": "echo hi"}}}},
+		{"bash_command_with_fail_fast", "bash", map[string]any{"cwd": root, "command": "echo hi", "fail_fast": true}},
+	}
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
+			if err != nil {
+				t.Fatalf("%s rpc error: %v", tc.name, err)
+			}
+			if !res.IsError {
+				t.Fatalf("%s expected IsError=true, got %+v", tc.name, res)
+			}
+			env := decodeStructured[fastToolErrorEnvelope](t, res)
+			if env.Error == nil || env.Error.Category != "invalid_input" {
+				t.Fatalf("%s expected invalid_input, got %+v", tc.name, env.Error)
+			}
+		})
 	}
 }
 

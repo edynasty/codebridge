@@ -53,6 +53,7 @@ final class RecordsViewModelTests: XCTestCase {
         XCTAssertEqual(ToolCategory.classify("read"), .read)
         XCTAssertEqual(ToolCategory.classify("read_batch"), .read)
         XCTAssertEqual(ToolCategory.classify("quick_outline"), .read)
+        XCTAssertEqual(ToolCategory.classify("search"), .search)
         XCTAssertEqual(ToolCategory.classify("batch_search"), .search)
         XCTAssertEqual(ToolCategory.classify("grep"), .search)
         XCTAssertEqual(ToolCategory.classify("apply_edits"), .edit)

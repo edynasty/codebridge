@@ -153,17 +153,15 @@ required = {
     "computer_status": ["computer_session_id"],
     "computer_stop": ["computer_session_id", "idempotency_key"],
     "preview_view": ["computer_session_id"],
-    "ls": [], "find": ["pattern"], "grep": ["pattern"],
-    "read": ["path"], "write": ["path", "content"], "edit": ["path", "edits"],
-    "bash": ["command"],
-    "read_batch": ["items"], "quick_outline": ["paths"], "batch_search": ["queries"],
-    "apply_edits": ["edits"], "run_checks": ["commands"],
+    "read": [], "search": [], "edit": [], "bash": [], "shell_wait": [],
     "message_post": ["summary"], "message_get": [],
 }
 for name, want in required.items():
     assert name in tools, f"missing tool {name}"
     got = tools[name].get("inputSchema", {}).get("required", [])
     assert got == want, f"{name} required={got}, want {want}"
+for merged_removed in ("ls", "find", "grep", "write", "read_batch", "quick_outline", "batch_search", "apply_edits", "run_checks"):
+    assert merged_removed not in tools, f"legacy split tool {merged_removed} should be merged into read/search/edit/bash"
 for disabled in ("agent_start", "agent_status", "agent_result", "agent_cancel", "runs_list", "events_wait"):
     assert disabled not in tools, f"local agent tool {disabled} should be disabled by default"
 for local_only in ("message_dispatch", "message_list", "message_wait", "message_subscriptions"):

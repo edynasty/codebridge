@@ -140,12 +140,12 @@ func TestProjectManagementToolCatalogHidesRedundantProjectIO(t *testing.T) {
 	go func() { done <- d.Run(ctx) }()
 	waitForPath(t, d.Config().MCPSocket)
 	names := listMCPTools(t, context.Background(), d.Config().MCPSocket, d.Token())
-	for _, name := range []string{"project_list", "project_get", "project_add", "project_rename", "project_remove", "session_list", "session_open", "session_archive", "read", "write", "edit", "bash", "grep", "find", "ls"} {
+	for _, name := range []string{"project_list", "project_get", "project_add", "project_rename", "project_remove", "session_list", "session_open", "session_archive", "read", "search", "edit", "bash", "shell_wait"} {
 		if !names[name] {
 			t.Errorf("missing %s", name)
 		}
 	}
-	for _, name := range []string{"project_read", "project_write", "apply_patch", "rollback_patch", "project_checkpoint"} {
+	for _, name := range []string{"project_read", "project_write", "apply_patch", "rollback_patch", "project_checkpoint", "write", "grep", "find", "ls", "read_batch", "quick_outline", "batch_search", "apply_edits", "run_checks"} {
 		if names[name] {
 			t.Errorf("redundant public tool %s", name)
 		}

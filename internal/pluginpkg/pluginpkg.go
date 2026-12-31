@@ -33,7 +33,7 @@ const (
 	DefaultV2PackageDir     = "deploy/agent-plugin-v2"
 	DefaultUnifiedName      = "codebridge-unified"
 	DefaultUnifiedAppID     = "asdk_app_6aebba6fa8c88191bcaec58a39ff7bcf"
-	DefaultUnifiedVersion   = "1.0.24"
+	DefaultUnifiedVersion   = "1.0.25"
 	DefaultChromeExtVersion = "0.1.3"
 	DefaultDeveloperName    = "tang xingpeng"
 	DefaultDeveloperEmail   = "54txp1997@gmail.com"

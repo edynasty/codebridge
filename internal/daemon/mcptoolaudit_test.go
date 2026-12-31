@@ -230,8 +230,8 @@ func TestBuildToolCallAuditRecordMeasuresUntruncatedTextAndImages(t *testing.T) 
 	hugeText := strings.Repeat("func example() { return 42 }\n", 1200) // ~34.8 KB > 16 KB audit cap
 	req := &mcp.CallToolRequest{
 		Params: &mcp.CallToolParamsRaw{
-			Name:      "read_batch",
-			Arguments: json.RawMessage(`{"items":[{"path":"a.go"}]}`),
+			Name:      "read",
+			Arguments: json.RawMessage(`{"files":[{"path":"a.go"}]}`),
 		},
 	}
 	res := &mcp.CallToolResult{

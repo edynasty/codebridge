@@ -386,7 +386,7 @@ func inferOSHintFromArgs(args map[string]any) string {
 			}
 		}
 	}
-	for _, listKey := range []string{"items", "queries", "edits", "commands"} {
+	for _, listKey := range []string{"files", "items", "queries", "edits", "commands"} {
 		entries, ok := args[listKey].([]any)
 		if !ok {
 			continue

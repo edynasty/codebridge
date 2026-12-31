@@ -141,7 +141,7 @@ Guide me to grant only the capabilities I want in `CodeBridge.app`:
 - **Single local authority (`codebridged`)**: Installed *outside* `CodeBridge.app` from the signed payload `Contents/Resources/DaemonPayload/codebridged` so macOS never attributes desktop/input TCC permissions to the background daemon (`computer_tcc.safe = true`).
 - **Signed Host IPC**: `codebridged` (built with `CGO_ENABLED=1`) verifies the live `CodeBridge.app` peer against its sealed Team ID and Bundle ID (`com.codebridge.app`) using Apple's Security framework.
 - **No model-visible privilege escalation**: Files, Shell, Desktop, and Browser permissions are explicit, principal-bound local decisions owned by the Mac user.
-- **Native-first MCP routing**: The MCP server ships structured `Instructions` and routing-first tool descriptions so models prefer batched native tools (`batch_search`, `quick_outline`, `read_batch`, `apply_edits`, `run_checks`) over unnecessary shell calls.
+- **Native-first MCP routing**: The MCP server ships structured `Instructions` and unified dual-mode native tools (`read`, `search`, `edit`, `bash`, `shell_wait`) supporting both single-target and batch operations so models stay concise and avoid unnecessary shell calls.
 
 ---
 
@@ -149,8 +149,7 @@ Guide me to grant only the capabilities I want in `CodeBridge.app`:
 
 | Category | MCP Tools | Notes |
 | --- | --- | --- |
-| **Fast Batched Code Tools** | `batch_search`, `quick_outline`, `read_batch`, `apply_edits`, `run_checks` | Multi-query text/regex/glob/fuzzy/ls search (uses `rg` when available) and read-only Git inspection (including `git_*` shorthands like `git_status`, `git_log`, `git_branch`, `git_diff`, `git_worktree`, `worktree list`, and field-level JSON Schema guidance), symbol/skeleton outlines, budgeted multi-slice reads, prevalidated multi-file edits, concurrent build/lint/test batches |
-| **Single-Op Files & Async Shell** | `read`, `write`, `edit`, `ls`, `find`, `grep`, `bash`, `shell_wait` | Secret redaction; long `bash` calls auto-background after ~30s (or `async=true`) into `bg_N` jobs awaited with `shell_wait` to avoid ~60s tunnel timeouts |
+| **Unified Files, Search & Async Shell** | `read`, `search`, `edit`, `bash`, `shell_wait` | Single-target or batch in one tool: `read` (content slices, symbol `outline`/`skeleton`, up to 40 files), `search` (text/regex/glob/fuzzy/ls + read-only Git with `rg` when available, up to 20 queries), `edit` (hunks, creations, `dry_run`, `diff`, inline `verify`, up to 30 files), `bash` (single command with ~30s auto-background to `bg_N` + `shell_wait`, or up to 12 concurrent checks with compact output); secret redaction across all tools |
 | **Bidirectional Messaging** | Remote + Local: `message_post`, `message_get`<br>Local (`local_mcp`) only: `message_dispatch`, `message_list`, `message_wait`, `message_subscriptions` | Event-driven bidirectional channels via MCP Events (`host.message`), `CodeBridge.app` Messages window, and CLI `codebridged msg send\|list\|wait\|subs` |
 | **Projects & Sessions** | `project_list`, `project_get`, `project_add`, `project_rename`, `project_remove`, `session_list`, `session_open`, `session_archive` | Scoped to authenticated principal's Native Files authorization |
 | **Desktop / Computer Use** | `computer_displays`, `computer_start`, `computer_observe`, `computer_action`, `computer_status`, `computer_stop`, `preview_view` | Persistent owner-granted Desktop Access, frame-bound actions, physical human-input preemption, emergency stop, optional WebRTC live preview |
@@ -181,7 +180,7 @@ Full setup instructions and client JSON examples: **[docs/universal-mcp.md](docs
 - **macOS 13+** (Apple Silicon or Intel)
 - **Go 1.26.9+** with CGO enabled and **Xcode Command Line Tools** (`xcode-select --install`, Swift 5.9+)
 - A genuine macOS code-signing identity (`Apple Development` from a free Apple ID / Xcode Personal Team, or `Developer ID Application`)
-- Optional: `ripgrep` (`brew install ripgrep`) and `git` for fast `batch_search`
+- Optional: `ripgrep` (`brew install ripgrep`) and `git` for fast `search`
 - Optional (for remote ChatGPT access): OpenAI Secure MCP `tunnel-client` binary
 
 ### 1. Clone and Check Signing Identity
@@ -312,13 +311,13 @@ Linux servers, cloud VMs, home mini-PCs, and ARM boards (`x86_64` / `arm64`) run
 
 > **Works on a completely bare Linux machine:** No Go, Docker, Tailscale, domain, Cloudflare account, `cloudflared`, or `ripgrep` is required to install and run CodeBridge. Everything below starts with zero extra software and notes optional add-ons clearly.
 >
-> **Platform scope on Linux:** Native Files, fast batched code tools (`batch_search`, `quick_outline`, `read_batch`, `apply_edits`, `run_checks`), async Shell Execution (`bash` / `shell_wait`), Projects/Sessions, Messages, Embedded HTTP MCP, Cloudflare Tunnel, and Multi-PC Hub hosting/pairing all run natively. macOS-specific Desktop TCC (`computer_*`) and Keychain Browser Delegation remain fail-closed.
+> **Platform scope on Linux:** Unified Native Files & Search (`read`, `search`, `edit`), async & batched Shell Execution (`bash` / `shell_wait`), Projects/Sessions, Messages, Embedded HTTP MCP, Cloudflare Tunnel, and Multi-PC Hub hosting/pairing all run natively. macOS-specific Desktop TCC (`computer_*`) and Keychain Browser Delegation remain fail-closed.
 
 ### Prerequisites
 - Linux `x86_64` (`amd64`) or `ARM64` (`arm64`)
 - Standard `systemd` for background service install (or run directly in the foreground without `systemd` on WSL/Docker/minimal containers)
 - **Optional add-ons (not required to install):**
-  - `ripgrep` (`rg`) — optional; `batch_search` works without it via pure-Go fallback and automatically speeds up if `rg` is installed
+  - `ripgrep` (`rg`) — optional; `search` works without it via pure-Go fallback and automatically speeds up if `rg` is installed
   - `cloudflared` — only needed if you want to expose MCP over Cloudflare Tunnel without a public IP / reverse proxy (can be installed automatically with `--install-cloudflared`)
   - Tailscale — completely optional; only relevant if you already use Tailscale and prefer binding the Web Console to a Tailscale IP
 

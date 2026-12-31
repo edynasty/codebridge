@@ -151,19 +151,17 @@ func TestMCPInitializeAndToolsListRoutingContract(t *testing.T) {
 		openWorld   bool
 	}
 	wantTools := map[string]toolExpectation{
-		"batch_search":  {desc: toolDescBatchSearch, required: []string{"queries"}, readOnly: true, destructive: false, idempotent: true, openWorld: false},
-		"quick_outline": {desc: toolDescQuickOutline, required: []string{"paths"}, readOnly: true, destructive: false, idempotent: true, openWorld: false},
-		"read_batch":    {desc: toolDescReadBatch, required: []string{"items"}, readOnly: true, destructive: false, idempotent: true, openWorld: false},
-		"apply_edits":   {desc: toolDescApplyEdits, required: []string{"edits"}, readOnly: false, destructive: false, idempotent: false, openWorld: false},
-		"run_checks":    {desc: toolDescRunChecks, required: []string{"commands"}, readOnly: false, destructive: false, idempotent: false, openWorld: false},
-		"read":          {desc: toolDescRead, required: []string{"path"}, readOnly: true, destructive: false, idempotent: true, openWorld: false},
-		"write":         {desc: toolDescWrite, required: []string{"path", "content"}, readOnly: false, destructive: false, idempotent: false, openWorld: false},
-		"edit":          {desc: toolDescEdit, required: []string{"path", "edits"}, readOnly: false, destructive: false, idempotent: false, openWorld: false},
-		"ls":            {desc: toolDescList, required: []string{}, readOnly: true, destructive: false, idempotent: true, openWorld: false},
-		"find":          {desc: toolDescFind, required: []string{"pattern"}, readOnly: true, destructive: false, idempotent: true, openWorld: false},
-		"grep":          {desc: toolDescGrep, required: []string{"pattern"}, readOnly: true, destructive: false, idempotent: true, openWorld: false},
-		"bash":          {desc: toolDescBash, required: []string{"command"}, readOnly: false, destructive: false, idempotent: false, openWorld: false},
-		"shell_wait":    {desc: toolDescShellWait, required: []string{}, readOnly: false, destructive: false, idempotent: false, openWorld: false},
+		"read":       {desc: toolDescRead, required: []string{}, readOnly: true, destructive: false, idempotent: true, openWorld: false},
+		"search":     {desc: toolDescSearch, required: []string{}, readOnly: true, destructive: false, idempotent: true, openWorld: false},
+		"edit":       {desc: toolDescEdit, required: []string{}, readOnly: false, destructive: false, idempotent: false, openWorld: false},
+		"bash":       {desc: toolDescBash, required: []string{}, readOnly: false, destructive: false, idempotent: false, openWorld: false},
+		"shell_wait": {desc: toolDescShellWait, required: []string{}, readOnly: false, destructive: false, idempotent: false, openWorld: false},
+	}
+
+	for _, removed := range []string{"ls", "find", "grep", "write", "read_batch", "quick_outline", "batch_search", "apply_edits", "run_checks"} {
+		if _, exists := tools[removed]; exists {
+			t.Fatalf("legacy split tool %q must be merged into unified read/search/edit/bash", removed)
+		}
 	}
 
 	for name, want := range wantTools {
@@ -272,19 +270,19 @@ func TestMCPRoutingAuthorizationBoundariesNoCrossCapabilityFallback(t *testing.T
 		}
 
 		readRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-			Name:      "read_batch",
-			Arguments: map[string]any{"cwd": root, "items": []map[string]any{{"path": "sample.txt"}}},
+			Name:      "read",
+			Arguments: map[string]any{"cwd": root, "files": []map[string]any{{"path": "sample.txt"}}},
 		})
 		if err != nil || readRes.IsError {
-			t.Fatalf("read_batch unexpectedly failed: %v %+v", err, readRes)
+			t.Fatalf("read batch unexpectedly failed: %v %+v", err, readRes)
 		}
 
 		searchRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-			Name:      "batch_search",
+			Name:      "search",
 			Arguments: map[string]any{"cwd": root, "queries": []map[string]any{{"type": "text", "pattern": "hello"}}},
 		})
 		if err != nil || searchRes.IsError {
-			t.Fatalf("batch_search unexpectedly failed: %v %+v", err, searchRes)
+			t.Fatalf("search batch unexpectedly failed: %v %+v", err, searchRes)
 		}
 
 		bashRes, err := session.CallTool(ctx, &mcp.CallToolParams{
@@ -304,18 +302,18 @@ func TestMCPRoutingAuthorizationBoundariesNoCrossCapabilityFallback(t *testing.T
 		}
 
 		checksRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-			Name:      "run_checks",
+			Name:      "bash",
 			Arguments: map[string]any{"cwd": root, "commands": []map[string]any{{"command": "echo should_be_denied"}}},
 		})
 		if err != nil || !checksRes.IsError || !strings.Contains(contentText(checksRes.Content), "native_shell_grant_required") {
-			t.Fatalf("run_checks should fail closed with native_shell_grant_required: err=%v res=%+v", err, checksRes)
+			t.Fatalf("bash(commands) should fail closed with native_shell_grant_required: err=%v res=%+v", err, checksRes)
 		}
 
 		editsRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-			Name: "apply_edits",
+			Name: "edit",
 			Arguments: map[string]any{
 				"cwd": root,
-				"edits": []map[string]any{{
+				"files": []map[string]any{{
 					"path":  "sample.txt",
 					"hunks": []map[string]any{{"target": "hello", "replacement": "hi"}},
 				}},
@@ -323,7 +321,7 @@ func TestMCPRoutingAuthorizationBoundariesNoCrossCapabilityFallback(t *testing.T
 			},
 		})
 		if err != nil || !editsRes.IsError || !strings.Contains(contentText(editsRes.Content), "native_shell_grant_required") {
-			t.Fatalf("apply_edits.verify should fail closed with native_shell_grant_required: err=%v res=%+v", err, editsRes)
+			t.Fatalf("edit.verify should fail closed with native_shell_grant_required: err=%v res=%+v", err, editsRes)
 		}
 	})
 
@@ -347,15 +345,15 @@ func TestMCPRoutingAuthorizationBoundariesNoCrossCapabilityFallback(t *testing.T
 			args map[string]any
 		}{
 			{"read", map[string]any{"path": sample}},
-			{"write", map[string]any{"path": sample, "content": "replaced"}},
-			{"edit", map[string]any{"path": sample, "edits": []map[string]any{{"oldText": "line one", "newText": "line two"}}}},
-			{"ls", map[string]any{"path": root}},
-			{"find", map[string]any{"pattern": "*.txt", "path": root}},
-			{"grep", map[string]any{"pattern": "line", "path": root}},
-			{"read_batch", map[string]any{"cwd": root, "items": []map[string]any{{"path": "file.txt"}}}},
-			{"quick_outline", map[string]any{"cwd": root, "paths": []string{"file.txt"}}},
-			{"batch_search", map[string]any{"cwd": root, "queries": []map[string]any{{"type": "text", "pattern": "line"}}}},
-			{"apply_edits", map[string]any{"cwd": root, "edits": []map[string]any{{"path": "file.txt", "hunks": []map[string]any{{"target": "line one", "replacement": "line two"}}}}}},
+			{"read", map[string]any{"cwd": root, "files": []map[string]any{{"path": "file.txt"}}}},
+			{"read", map[string]any{"cwd": root, "path": "file.txt", "mode": "outline"}},
+			{"search", map[string]any{"type": "ls", "path": root}},
+			{"search", map[string]any{"type": "glob", "pattern": "*.txt", "path": root}},
+			{"search", map[string]any{"type": "text", "pattern": "line", "path": root}},
+			{"search", map[string]any{"cwd": root, "queries": []map[string]any{{"type": "text", "pattern": "line"}}}},
+			{"edit", map[string]any{"path": sample, "create": "replaced", "overwrite": true}},
+			{"edit", map[string]any{"path": sample, "hunks": []map[string]any{{"target": "line one", "replacement": "line two"}}}},
+			{"edit", map[string]any{"cwd": root, "files": []map[string]any{{"path": "file.txt", "hunks": []map[string]any{{"target": "line one", "replacement": "line two"}}}}}},
 		}
 		for _, tc := range deniedCalls {
 			res, callErr := session.CallTool(ctx, &mcp.CallToolParams{Name: tc.name, Arguments: tc.args})
@@ -386,9 +384,10 @@ func TestMCPRoutingAuthorizationBoundariesNoCrossCapabilityFallback(t *testing.T
 			name string
 			args map[string]any
 		}{
-			{"read_batch", map[string]any{"cwd": root, "items": []map[string]any{{"path": "ro.txt"}}}},
-			{"batch_search", map[string]any{"cwd": root, "queries": []map[string]any{{"type": "text", "pattern": "immutable"}}}},
-			{"ls", map[string]any{"path": root}},
+			{"read", map[string]any{"cwd": root, "files": []map[string]any{{"path": "ro.txt"}}}},
+			{"read", map[string]any{"path": target}},
+			{"search", map[string]any{"cwd": root, "queries": []map[string]any{{"type": "text", "pattern": "immutable"}}}},
+			{"search", map[string]any{"type": "ls", "path": root}},
 		} {
 			res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: okCall.name, Arguments: okCall.args})
 			if err != nil || res.IsError {
@@ -400,9 +399,9 @@ func TestMCPRoutingAuthorizationBoundariesNoCrossCapabilityFallback(t *testing.T
 			name string
 			args map[string]any
 		}{
-			{"write", map[string]any{"path": target, "content": "mutated"}},
-			{"edit", map[string]any{"path": target, "edits": []map[string]any{{"oldText": "immutable", "newText": "mutated"}}}},
-			{"apply_edits", map[string]any{"cwd": root, "edits": []map[string]any{{"path": "ro.txt", "hunks": []map[string]any{{"target": "immutable", "replacement": "mutated"}}}}}},
+			{"edit", map[string]any{"path": target, "create": "mutated", "overwrite": true}},
+			{"edit", map[string]any{"path": target, "hunks": []map[string]any{{"target": "immutable", "replacement": "mutated"}}}},
+			{"edit", map[string]any{"cwd": root, "files": []map[string]any{{"path": "ro.txt", "hunks": []map[string]any{{"target": "immutable", "replacement": "mutated"}}}}}},
 		} {
 			res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: deniedCall.name, Arguments: deniedCall.args})
 			if err != nil || !res.IsError || !strings.Contains(contentText(res.Content), "permission_denied") {
@@ -485,7 +484,7 @@ func TestMCPRoutingUncertainOutcomesAndTimeoutsDoNotAutoReplay(t *testing.T) {
 
 		checksMarker := filepath.Join(root, "checks_hits.txt")
 		checksRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-			Name: "run_checks",
+			Name: "bash",
 			Arguments: map[string]any{
 				"cwd": root,
 				"commands": []map[string]any{{
@@ -496,11 +495,11 @@ func TestMCPRoutingUncertainOutcomesAndTimeoutsDoNotAutoReplay(t *testing.T) {
 			},
 		})
 		if err != nil {
-			t.Fatalf("run_checks call failed at transport level: %v", err)
+			t.Fatalf("bash(commands) call failed at transport level: %v", err)
 		}
 		checksOut := decodeStructured[runChecksOutput](t, checksRes)
 		if !checksRes.IsError || checksOut.Failed != 1 || len(checksOut.Results) != 1 || !checksOut.Results[0].TimedOut || checksOut.Results[0].Error != "command_timed_out" || checksOut.Results[0].ExitCode == 0 {
-			t.Fatalf("expected timed-out run_checks failure, got isError=%v out=%+v", checksRes.IsError, checksOut)
+			t.Fatalf("expected timed-out bash(commands) failure, got isError=%v out=%+v", checksRes.IsError, checksOut)
 		}
 		checksData, err := os.ReadFile(checksMarker)
 		if err != nil {

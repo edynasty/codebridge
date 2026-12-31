@@ -147,9 +147,9 @@ func SanitizeResult(res *mcp.CallToolResult) *mcp.CallToolResult {
 			}
 		} else if textBytes >= redundantTextContentMinBytes && !isJSONTextContent(cp.Content) {
 			// Universal MCP tools strip OutputSchema; when a tool already returns
-			// substantial non-JSON formatted TextContent (e.g. read_batch,
-			// batch_search, quick_outline, run_checks), drop large redundant
-			// StructuredContent copies to avoid 2x HTTP payload & double token ingestion.
+			// substantial non-JSON formatted TextContent (e.g. read, search, edit,
+			// bash batch checks), drop large redundant StructuredContent copies to
+			// avoid 2x HTTP payload & double token ingestion.
 			// Pure-JSON structured tools (e.g. health, host_list) keep StructuredContent intact.
 			if encoded, err := json.Marshal(cp.StructuredContent); err == nil && len(encoded) >= redundantStructuredMinBytes {
 				cp.StructuredContent = nil
@@ -198,7 +198,7 @@ func isJSONTextContent(items []mcp.Content) bool {
 // UniversalInstructions returns client-neutral and OS-neutral MCP server
 // instructions for universal MCP transports.
 func UniversalInstructions(multiHost bool) string {
-	base := "CodeBridge provides local and remote workspace tools (files, shell, projects, browser, agents, and optional screen observation) governed by per-machine user grants and approvals. If a tool returns approval_required, ask the user to approve the action in the CodeBridge desktop app on the target machine and retry. For registered projects, call project_list first to obtain a project_id, then pass project_id to file, shell, and session tools (batch_search, quick_outline, read_batch, apply_edits, run_checks, read, write, edit, ls, find, grep, bash, session_list, session_open). Paths may be project-relative or absolute within the project. For desktop observation or control, call computer_start directly (session_id is optional and will be created automatically) or pass an owned ses_... from session_list or session_open."
+	base := "CodeBridge provides local and remote workspace tools (files, shell, projects, browser, agents, and optional screen observation) governed by per-machine user grants and approvals. If a tool returns approval_required, ask the user to approve the action in the CodeBridge desktop app on the target machine and retry. For registered projects, call project_list first to obtain a project_id, then pass project_id to file, shell, and session tools (read, search, edit, bash, session_list, session_open). Paths may be project-relative or absolute within the project. For desktop observation or control, call computer_start directly (session_id is optional and will be created automatically) or pass an owned ses_... from session_list or session_open."
 	if !multiHost {
 		return base
 	}

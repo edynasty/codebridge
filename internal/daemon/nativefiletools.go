@@ -307,29 +307,23 @@ func (d *Daemon) nativeFileCallProjectAs(
 }
 
 const (
-	toolDescRead = `Read one known native file within durable owner-approved roots, returning digest, size, and continuation offset. Pass project_id (from project_list) to target a registered project workspace (accepts project-relative or absolute paths within the project); also supports absolute paths directly.
+	toolDescRead = `Read one or multiple native files (content slices, symbol outlines, or body-stripped skeletons) within durable owner-approved roots.
 
-Prefer read_batch for multiple files or exact line ranges. Authority is bound to the authenticated ingress principal; digest and offsets describe source bytes even if known daemon secrets are redacted.`
+Single-file mode: pass path (with optional start_line, end_line, tail_lines, or negative start_line; legacy byte offset/limit also supported when line ranges are omitted). Batch mode: pass files (1..40 slice entries, mutually exclusive with path) with a shared byte budget (default 32 KB, max 64 KB). Set mode='outline' or mode='skeleton' to inspect structure across 1..40 supported files before reading full slices.
 
-	toolDescWrite = `Create or atomically replace one entire native text file within durable owner-approved roots. Parent directories must exist. Pass project_id (from project_list) to target a registered project workspace (accepts project-relative or absolute paths within the project); also supports absolute paths directly.
+Pass project_id (from project_list) to target a registered project workspace (accepts project-relative or absolute paths within the project, plus optional cwd); also supports absolute paths or paths relative to an absolute cwd. Enforces owner-approved native file read grants and secret redaction.`
 
-Prefer apply_edits for multi-file changes and edit for targeted replacements. Requires native write authority bound to the authenticated ingress principal.`
+	toolDescSearch = `Search files, list directories, or run supported read-only Git queries within durable owner-approved roots.
 
-	toolDescEdit = `Apply exact, unique, non-overlapping replacements to one native text file within durable owner-approved roots, matched against its original content. Pass project_id (from project_list) to target a registered project workspace (accepts project-relative or absolute paths within the project); also supports absolute paths directly.
+Single-query mode: pass top-level type ('text', 'regex' [default when pattern is set], 'glob', 'fuzzy', 'ls' [default when listing], or 'git' with read-only subcommands like 'status', 'diff --stat', 'log -n 20 --oneline', 'show', 'branch -a', 'worktree list', 'rev-parse', 'ls-files', 'blame', 'grep', 'tag --list', 'stash list', 'remote -v', 'config --list', plus shorthands like 'git_status', 'git_log', 'git_branch', 'git_diff', 'git_worktree'), pattern, and optional path/glob/case_sensitive/context_lines/output_mode/max_results. Batch mode: pass queries (1..20 independent queries executed concurrently, mutually exclusive with top-level query fields) with a shared byte budget (default 32 KB, max 64 KB).
 
-Prefer apply_edits for multiple files or complex hunks. Requires native edit authority bound to the authenticated ingress principal.`
+Pass project_id (from project_list) to target a registered project workspace (omitting path targets the project root; relative or absolute paths within the project and optional cwd are supported); also supports absolute paths or cwd. Skips .git, node_modules, lockfiles, minified assets, and sourcemaps. Enforces native file grants and secret redaction. Use instead of equivalent shell-based search, ls, or read-only Git commands.`
 
-	toolDescList = `List one durable owner-approved native directory (sorted entries, directories suffixed with '/'). Pass project_id (from project_list) to target a registered project workspace (omitting path lists the project root; relative or absolute paths within the project are supported); also supports an absolute path. Use for a simple single-directory listing.
+	toolDescEdit = `Edit existing native text files with exact replacement hunks or create/replace files within durable owner-approved roots.
 
-Prefer batch_search (type='ls') when listing multiple directories, or for repository-wide discovery and searches. Requires native list authority.`
+Single-file mode: pass path with either hunks (exact unique replacements, optional start_line/end_line/replace_all) or create (full content; set overwrite=true to replace an existing file). Batch mode: pass files (1..30 file entries, mutually exclusive with top-level path/hunks/create/overwrite). Validates all requested edits before writing by default, creates missing parent directories safely for new files within authorized roots, and supports dry_run, diff, best_effort, and bounded inline verify.
 
-	toolDescFind = `Perform one simple glob search for files and directories under an owner-approved native root. Pass project_id (from project_list) to target a registered project workspace (omitting path searches the project root; relative or absolute paths within the project are supported); also supports an absolute path. Directory symlinks are not followed; .git and node_modules are skipped.
-
-Prefer batch_search for multiple discovery queries. Requires native list authority.`
-
-	toolDescGrep = `Perform one UTF-8 text search (regex or literal) under an owner-approved native root, with optional glob, case folding, context, and match limit. Pass project_id (from project_list) to target a registered project workspace (omitting path searches the project root; relative or absolute paths within the project are supported); also supports an absolute path. Directory symlinks are not followed; .git and node_modules are skipped.
-
-Prefer batch_search for multiple searches. Requires native read authority and applies secret redaction.`
+Pass project_id (from project_list) to target a registered project workspace (project-relative or absolute paths within the project, plus optional cwd); also supports absolute paths or paths relative to an absolute cwd. Requires native edit/write grants and separate Shell Access for inline verification. Prevalidation does not imply transactional rollback, and inline verification remains subject to the tunnel deadline.`
 )
 
 func (d *Daemon) registerNativeFileTools(s *mcp.Server, class CallerClass) {
@@ -348,68 +342,14 @@ func (d *Daemon) registerNativeFileTools(s *mcp.Server, class CallerClass) {
 			},
 		}
 	}
-	mcp.AddTool(s, tool("read", toolDescRead, true), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeReadInput) (*mcp.CallToolResult, any, error) {
-		return d.nativeFileCallProjectAs(ctx, class, "read", "read", in.ProjectID, in.Path, false, func(files *projectops.NativeFiles, resolvedPath string) (nativeFileOutput, error) {
-			if in.Limit > projectops.MaxReadBytes {
-				in.Limit = projectops.MaxReadBytes
-			}
-			in.Path = resolvedPath
-			out, err := d.readNativeFile(ctx, files, in)
-			return nativeFileOutput{Read: &out}, err
-		}), nil, nil
+	mcp.AddTool(s, tool("read", toolDescRead, true), func(ctx context.Context, _ *mcp.CallToolRequest, in unifiedReadInput) (*mcp.CallToolResult, any, error) {
+		return d.callUnifiedRead(ctx, class, in), nil, nil
 	})
-	mcp.AddTool(s, tool("write", toolDescWrite, false), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeWriteInput) (*mcp.CallToolResult, any, error) {
-		return d.nativeFileCallProjectAs(ctx, class, "write", "write", in.ProjectID, in.Path, false, func(files *projectops.NativeFiles, resolvedPath string) (nativeFileOutput, error) {
-			out, err := nativePiWrite(ctx, files, resolvedPath, in.Content)
-			return nativeFileOutput{Mutation: &out}, err
-		}), nil, nil
+	mcp.AddTool(s, tool("search", toolDescSearch, true), func(ctx context.Context, _ *mcp.CallToolRequest, in unifiedSearchInput) (*mcp.CallToolResult, any, error) {
+		return d.callUnifiedSearch(ctx, class, in), nil, nil
 	})
-	mcp.AddTool(s, tool("edit", toolDescEdit, false), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeEditInput) (*mcp.CallToolResult, any, error) {
-		return d.nativeFileCallProjectAs(ctx, class, "edit", "edit", in.ProjectID, in.Path, false, func(files *projectops.NativeFiles, resolvedPath string) (nativeFileOutput, error) {
-			in.Path = resolvedPath
-			out, err := nativePiEdit(ctx, files, in)
-			return nativeFileOutput{Mutation: &out}, err
-		}), nil, nil
-	})
-	mcp.AddTool(s, tool("ls", toolDescList, true), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeListInput) (*mcp.CallToolResult, any, error) {
-		return d.nativeFileCallProjectAs(ctx, class, "ls", "list", in.ProjectID, in.Path, true, func(files *projectops.NativeFiles, resolvedPath string) (nativeFileOutput, error) {
-			limit := in.Limit
-			if limit == 0 {
-				limit = 500
-			} else if limit > 1000 {
-				limit = 1000
-			}
-			out, err := files.List(ctx, resolvedPath, 0, limit)
-			sort.Slice(out.Entries, func(i, j int) bool {
-				return strings.ToLower(out.Entries[i].Name) < strings.ToLower(out.Entries[j].Name)
-			})
-			for i := range out.Entries {
-				if out.Entries[i].Kind == "directory" {
-					out.Entries[i].Name += "/"
-				}
-			}
-			return nativeFileOutput{List: &out}, err
-		}), nil, nil
-	})
-	mcp.AddTool(s, tool("find", toolDescFind, true), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeFindInput) (*mcp.CallToolResult, any, error) {
-		return d.nativeFileCallProjectAs(ctx, class, "find", "list", in.ProjectID, in.Path, true, func(files *projectops.NativeFiles, resolvedPath string) (nativeFileOutput, error) {
-			limit := in.Limit
-			if limit > 10000 {
-				limit = 10000
-			}
-			out, err := files.Find(ctx, resolvedPath, in.Pattern, limit)
-			return nativeFileOutput{Find: &out}, err
-		}), nil, nil
-	})
-	mcp.AddTool(s, tool("grep", toolDescGrep, true), func(ctx context.Context, _ *mcp.CallToolRequest, in nativeGrepInput) (*mcp.CallToolResult, any, error) {
-		return d.nativeFileCallProjectAs(ctx, class, "grep", "read", in.ProjectID, in.Path, true, func(files *projectops.NativeFiles, resolvedPath string) (nativeFileOutput, error) {
-			limit := in.Limit
-			if limit > 10000 {
-				limit = 10000
-			}
-			out, err := files.Grep(ctx, resolvedPath, in.Pattern, in.Glob, in.IgnoreCase, in.Literal, in.Context, limit)
-			return nativeFileOutput{Grep: &out}, err
-		}), nil, nil
+	mcp.AddTool(s, tool("edit", toolDescEdit, false), func(ctx context.Context, _ *mcp.CallToolRequest, in unifiedEditInput) (*mcp.CallToolResult, any, error) {
+		return d.callUnifiedEdit(ctx, class, in), nil, nil
 	})
 }
 

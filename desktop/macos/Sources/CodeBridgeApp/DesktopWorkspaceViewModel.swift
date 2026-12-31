@@ -2815,7 +2815,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
 
     func suggestedExportFilename(for kind: ClientPackageExportKind) -> String {
         let ver = pluginExportVersionInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        let suffix = ver.isEmpty ? "1.0.24" : ver
+        let suffix = ver.isEmpty ? "1.0.25" : ver
         switch kind {
         case .geminiSkills:
             return "codebridge-gemini-skills-\(suffix).zip"
@@ -2830,7 +2830,7 @@ final class DesktopWorkspaceViewModel: ObservableObject {
             let ext = pluginExportFormatUnifiedZip ? "zip" : "tar.gz"
             return "codebridge-unified-\(suffix).\(ext)"
         case .chatgptPlugin:
-            return "codebridge-plugin-v2-\(ver.isEmpty ? "1.0.17" : ver).zip"
+            return "codebridge-plugin-v2-\(ver.isEmpty ? "1.0.18" : ver).zip"
         }
     }
 

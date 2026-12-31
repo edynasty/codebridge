@@ -367,11 +367,63 @@ func (d *Daemon) resolveNativeShellOutputBudget(class CallerClass, requested int
 	return 0
 }
 
-const toolDescBash = `Fallback for necessary non-interactive macOS host commands not covered by native tools.
+type unifiedBashInput struct {
+	ProjectID      string         `json:"project_id,omitempty" jsonschema:"Active Project ID from project_list. Identifies the target project workspace and defaults working directory to the project root."`
+	Cwd            string         `json:"cwd,omitempty" jsonschema:"Working directory: optional relative subdirectory or absolute path inside project_id (defaults to project root), or an absolute existing directory when project_id is omitted."`
+	Command        string         `json:"command,omitempty" jsonschema:"Single-command mode: non-interactive shell command. Mutually exclusive with commands."`
+	Timeout        float64        `json:"timeout,omitempty" jsonschema:"Single-command mode: optional timeout in seconds."`
+	MaxOutputBytes int            `json:"max_output_bytes,omitempty" jsonschema:"Single-command mode: optional output byte cap."`
+	Async          bool           `json:"async,omitempty" jsonschema:"Single-command mode: start immediately as a managed background job (bg_N) and return job_id."`
+	Commands       []runCheckSpec `json:"commands,omitempty" jsonschema:"Batch mode: 1..12 independent non-interactive build/lint/test commands to run concurrently with compact pass summaries and folded failure logs. Mutually exclusive with command."`
+	Concurrency    int            `json:"concurrency,omitempty" jsonschema:"Batch mode: max concurrent commands (default 4, max 8)."`
+	FailFast       bool           `json:"fail_fast,omitempty" jsonschema:"Batch mode: cancel remaining commands after the first failure."`
+	OutputMode     string         `json:"output_mode,omitempty" jsonschema:"Batch mode: 'compact' (default) or 'full'."`
+	MaxBytes       int            `json:"max_bytes,omitempty" jsonschema:"Batch mode: shared output byte budget (default 24576, max 65536)."`
+}
 
-Do not use for supported file inspection, search, read-only Git, or edits. Prefer run_checks for independent build/test batches.
+func (d *Daemon) callUnifiedBash(ctx context.Context, class CallerClass, in unifiedBashInput) *mcp.CallToolResult {
+	hasCmd := strings.TrimSpace(in.Command) != ""
+	hasSingleOnly := in.Timeout != 0 || in.MaxOutputBytes != 0 || in.Async
+	hasCommands := len(in.Commands) > 0
+	hasBatchOnly := in.Concurrency != 0 || in.FailFast || strings.TrimSpace(in.OutputMode) != "" || in.MaxBytes != 0
 
-On remote MCP calls, commands that run past 30s automatically promote to a managed background job (bg_N) before the ~60s tunnel deadline so long builds or tests can finish safely; pass async=true to start in the background immediately. Use shell_wait to await completion, inspect live output, or cancel background jobs.
+	if hasCmd && (hasCommands || hasBatchOnly) {
+		return fastErrorResult("invalid_input", "specify either 'command' or 'commands', not both")
+	}
+	if hasCommands && (hasCmd || hasSingleOnly) {
+		return fastErrorResult("invalid_input", "single-command options (timeout/max_output_bytes/async) cannot be combined with 'commands'")
+	}
+	if !hasCmd && !hasCommands {
+		return fastErrorResult("invalid_input", "specify either 'command' or 'commands'")
+	}
+	if hasCommands {
+		return d.callRunChecks(ctx, class, runChecksInput{
+			ProjectID:   in.ProjectID,
+			Cwd:         in.Cwd,
+			Commands:    in.Commands,
+			Concurrency: in.Concurrency,
+			FailFast:    in.FailFast,
+			OutputMode:  in.OutputMode,
+			MaxBytes:    in.MaxBytes,
+		})
+	}
+	return d.callNativeBash(ctx, class, nativeBashInput{
+		ProjectID:      in.ProjectID,
+		Command:        in.Command,
+		Cwd:            in.Cwd,
+		Timeout:        in.Timeout,
+		MaxOutputBytes: in.MaxOutputBytes,
+		Async:          in.Async,
+	})
+}
+
+const toolDescBash = `Run one non-interactive macOS host shell command or a concurrent batch of build, lint, and test commands.
+
+Do not use for supported file inspection, search, read-only Git, or edits (use read, search, and edit).
+
+Single-command mode: pass command. On remote MCP calls, commands that run past 30s automatically promote to a managed background job (bg_N) before the ~60s tunnel deadline so long builds or tests can finish safely; pass async=true to start in the background immediately. Use shell_wait to await completion, inspect live output, or cancel background jobs.
+
+Batch mode: pass commands (1..12 independent commands, mutually exclusive with command) to run concurrently (default concurrency 4, max 8) with compact pass summaries and head+tail folded failure logs (output_mode 'compact' or 'full', optional fail_fast). Batch mode remains synchronous and subject to the tunnel deadline.
 
 Requires live Shell Access. Pass project_id (from project_list) to target a registered project workspace (with optional relative or absolute cwd inside the project); also supports an absolute existing cwd. Legacy full-user grants retain their explicit broad scope; trusted unattended grants run under a macOS sandbox limited to configured Project roots, isolated HOME/TMP, and an explicit network bit. Cancellation, timeout, disconnect (before backgrounding), shutdown, and revocation terminate the process group; macOS TCC is never bypassed and output is secret-redacted.`
 
@@ -380,8 +432,8 @@ func (d *Daemon) registerNativeShellTool(s *mcp.Server, class CallerClass) {
 		return
 	}
 	tool := &mcp.Tool{Name: "bash", Description: toolDescBash, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false), OpenWorldHint: new(false)}}
-	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in nativeBashInput) (*mcp.CallToolResult, any, error) {
-		return d.callNativeBash(ctx, class, in), nil, nil
+	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in unifiedBashInput) (*mcp.CallToolResult, any, error) {
+		return d.callUnifiedBash(ctx, class, in), nil, nil
 	})
 	d.registerNativeShellWaitTool(s, class)
 }

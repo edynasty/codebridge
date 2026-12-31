@@ -40,7 +40,7 @@ func main() {
 	flag.StringVar(&opts.DeveloperName, "developer-name", pluginpkg.DefaultDeveloperName, "developer name for mode=unified manifests")
 	flag.StringVar(&opts.DeveloperEmail, "developer-email", pluginpkg.DefaultDeveloperEmail, "developer email for mode=unified manifests")
 	flag.StringVar(&opts.Out, "out", "dist/codebridge-plugin", "output directory, .zip, or .tar.gz file")
-	flag.StringVar(&opts.Version, "version", "", "plugin/skills package version; defaults to checked-in version (or 1.0.24 for unified/gemini-skills)")
+	flag.StringVar(&opts.Version, "version", "", "plugin/skills package version; defaults to checked-in version (or 1.0.25 for unified/gemini-skills)")
 	flag.StringVar(&opts.PackageDir, "package-dir", "", "checked-in plugin package directory to build from")
 	flag.Parse()
 

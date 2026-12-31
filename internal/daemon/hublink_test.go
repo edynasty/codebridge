@@ -255,7 +255,7 @@ func TestHubLinkEnrollRouteTwoPCsPrincipalIsolationAndDisconnect(t *testing.T) {
 	}
 
 	// 3. Omitting project_id on file tools when 2 same-OS PCs are online fails closed.
-	ambig, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: "ls", Arguments: map[string]any{"path": "/tmp"}})
+	ambig, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: "search", Arguments: map[string]any{"type": "ls", "path": "/tmp"}})
 	if err == nil && !ambig.IsError {
 		t.Fatalf("expected ambiguity error when omitting project_id with 2 online same-OS PCs, got %+v", ambig)
 	}

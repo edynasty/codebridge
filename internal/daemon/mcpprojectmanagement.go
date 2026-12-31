@@ -416,7 +416,7 @@ func (d *Daemon) registerProjectManagementTools(server *mcp.Server, class Caller
 	if _, err := d.projectRegistry(); err != nil {
 		return
 	}
-	mcp.AddTool(server, &mcp.Tool{Name: "project_list", Description: "List registered Projects visible within this authenticated principal's Native Files scope. Pass the returned project_id to file, shell, and session tools (batch_search, quick_outline, read_batch, apply_edits, run_checks, read, write, edit, ls, find, grep, bash, session_list, session_open).", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpProjectListInput) (*mcp.CallToolResult, projectManagementOutput, error) {
+	mcp.AddTool(server, &mcp.Tool{Name: "project_list", Description: "List registered Projects visible within this authenticated principal's Native Files scope. Pass the returned project_id to file, shell, and session tools (read, search, edit, bash, session_list, session_open).", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpProjectListInput) (*mcp.CallToolResult, projectManagementOutput, error) {
 		projects, err := d.listManagedProjectsCtx(ctx, class, in.IncludeArchived)
 		if err != nil {
 			category, reason := managementReason(err)

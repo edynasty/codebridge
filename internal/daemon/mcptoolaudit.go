@@ -491,14 +491,84 @@ func summarizeToolTarget(toolName string, args map[string]any) string {
 		return ""
 	}
 	switch toolName {
-	case "read", "write", "ls":
+	case "read":
+		modeSuffix := ""
+		if m := strings.ToLower(str("mode")); m == "outline" || m == "skeleton" {
+			modeSuffix = " [" + m + "]"
+		}
+		if files, ok := args["files"].([]any); ok && len(files) > 0 {
+			var paths []string
+			for _, it := range files {
+				if m, ok := it.(map[string]any); ok {
+					if p, ok := m["path"].(string); ok && strings.TrimSpace(p) != "" {
+						paths = append(paths, strings.TrimSpace(p))
+					}
+				}
+			}
+			return summarizeList(len(files), "files", paths) + modeSuffix
+		}
+		return firstNonEmpty(str("path"), str("project_id")) + modeSuffix
+	case "search":
+		if queries, ok := args["queries"].([]any); ok && len(queries) > 0 {
+			var pats []string
+			for _, it := range queries {
+				if m, ok := it.(map[string]any); ok {
+					if p, ok := m["pattern"].(string); ok && strings.TrimSpace(p) != "" {
+						pats = append(pats, strings.TrimSpace(p))
+					} else if p, ok := m["path"].(string); ok && strings.TrimSpace(p) != "" {
+						pats = append(pats, strings.TrimSpace(p))
+					} else if qType, ok := m["type"].(string); ok && strings.TrimSpace(qType) != "" {
+						pats = append(pats, strings.TrimSpace(qType))
+					}
+				}
+			}
+			return summarizeList(len(queries), "queries", pats)
+		}
+		p := firstNonEmpty(str("path"), str("cwd"), str("project_id"))
+		pat := str("pattern")
+		qType := str("type")
+		if qType != "" && pat != "" && p != "" {
+			return fmt.Sprintf("[%s] %q in %s", qType, pat, p)
+		}
+		if qType != "" && pat != "" {
+			return fmt.Sprintf("[%s] %q", qType, pat)
+		}
+		if pat != "" && p != "" {
+			return fmt.Sprintf("%q in %s", pat, p)
+		}
+		if qType != "" && p != "" {
+			return fmt.Sprintf("[%s] %s", qType, p)
+		}
+		return firstNonEmpty(pat, p, qType)
+	case "write", "ls":
 		return firstNonEmpty(str("path"), str("project_id"))
 	case "edit":
-		p := firstNonEmpty(str("path"), str("project_id"))
-		if edits, ok := args["edits"].([]any); ok && len(edits) > 0 {
-			return fmt.Sprintf("%s (%d edits)", p, len(edits))
+		suffix := ""
+		if str("verify") != "" {
+			suffix = " +verify"
 		}
-		return p
+		if files, ok := args["files"].([]any); ok && len(files) > 0 {
+			var paths []string
+			for _, it := range files {
+				if m, ok := it.(map[string]any); ok {
+					if p, ok := m["path"].(string); ok && strings.TrimSpace(p) != "" {
+						paths = append(paths, strings.TrimSpace(p))
+					}
+				}
+			}
+			return summarizeList(len(files), "files", paths) + suffix
+		}
+		p := firstNonEmpty(str("path"), str("project_id"))
+		if hunks, ok := args["hunks"].([]any); ok && len(hunks) > 0 {
+			return fmt.Sprintf("%s (%d hunks)%s", p, len(hunks), suffix)
+		}
+		if edits, ok := args["edits"].([]any); ok && len(edits) > 0 {
+			return fmt.Sprintf("%s (%d edits)%s", p, len(edits), suffix)
+		}
+		if _, hasCreate := args["create"]; hasCreate && p != "" {
+			return fmt.Sprintf("%s (create)%s", p, suffix)
+		}
+		return p + suffix
 	case "find", "grep":
 		p := firstNonEmpty(str("path"), str("project_id"))
 		pat := str("pattern")
@@ -507,6 +577,20 @@ func summarizeToolTarget(toolName string, args map[string]any) string {
 		}
 		return firstNonEmpty(pat, p)
 	case "bash":
+		if cmds, ok := args["commands"].([]any); ok && len(cmds) > 0 {
+			var names []string
+			for _, it := range cmds {
+				if m, ok := it.(map[string]any); ok {
+					n, _ := m["name"].(string)
+					c, _ := m["command"].(string)
+					label := firstNonEmpty(strings.TrimSpace(n), compactOneLine(c, 40))
+					if label != "" {
+						names = append(names, label)
+					}
+				}
+			}
+			return summarizeList(len(cmds), "checks", names)
+		}
 		cmd := str("command")
 		loc := str("cwd")
 		if pid := str("project_id"); pid != "" {

@@ -185,7 +185,7 @@ enum ToolCategory: String, Sendable {
         switch toolName {
         case "read", "read_batch", "ls", "quick_outline":
             return .read
-        case "find", "grep", "batch_search":
+        case "search", "find", "grep", "batch_search":
             return .search
         case "write", "edit", "apply_edits":
             return .edit
@@ -256,7 +256,7 @@ enum ToolCategory: String, Sendable {
             return L10n.text("records.verb.quick_outline", fallback: "Outlined")
         case "ls":
             return L10n.text("records.verb.ls", fallback: "Listed")
-        case "find", "grep", "batch_search":
+        case "search", "find", "grep", "batch_search":
             return L10n.text("records.verb.search", fallback: "Searched")
         case "edit", "apply_edits":
             return L10n.text("records.verb.edit", fallback: "Edited")

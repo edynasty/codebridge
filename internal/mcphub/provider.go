@@ -66,7 +66,7 @@ func SummarizeCapabilities(tools []*mcp.Tool) HostCapabilities {
 		}
 		name := t.Name
 		switch {
-		case name == "read" || name == "write" || name == "edit" || name == "apply_edits" || name == "batch_search" || name == "read_batch" || name == "quick_outline" || name == "project_read":
+		case name == "read" || name == "search" || name == "write" || name == "edit" || name == "apply_edits" || name == "batch_search" || name == "read_batch" || name == "quick_outline" || name == "project_read":
 			caps.Files = true
 		case name == "bash" || name == "run_checks" || name == "shell_wait" || name == "shell_status" || name == "shell_cancel":
 			caps.Shell = true

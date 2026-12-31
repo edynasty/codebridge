@@ -60,9 +60,9 @@ func (d *Daemon) callBatchSearch(ctx context.Context, class CallerClass, in batc
 		return fastErrorResult("invalid_input", fmt.Sprintf("queries must contain 1..%d entries", fastMaxSearchQueries))
 	}
 	budget := clampFastBudget(in.MaxBytes, fastDefaultSearchMaxBytes)
-	targetLabel := fastBatchTargetLabel("batch_search", fmt.Sprintf("%d queries", len(in.Queries)), in.ProjectID, in.Cwd)
+	targetLabel := fastBatchTargetLabel("search", fmt.Sprintf("%d queries", len(in.Queries)), in.ProjectID, in.Cwd)
 
-	return d.withNativeFileBatchGate(ctx, class, "batch_search", targetLabel, func(grant *NativeFileGrant) (*mcp.CallToolResult, string, bool, bool) {
+	return d.withNativeFileBatchGate(ctx, class, "search", targetLabel, func(grant *NativeFileGrant) (*mcp.CallToolResult, string, bool, bool) {
 		base, baseErr := d.resolveFastProjectBase(grant, in.ProjectID, in.Cwd, []string{"read", "list"})
 		if baseErr != nil {
 			return fastErrorResult(baseErr.category, baseErr.reason), "", false, true
@@ -1545,7 +1545,7 @@ func validateReadOnlyGitArgs(raw string) ([]string, error) {
 		return nil, errors.New("top-level git flags are not allowed; start with a read-only subcommand (e.g. status, diff, log)")
 	}
 	if !allowedReadOnlyGitSubcommands[sub] {
-		return nil, fmt.Errorf("git subcommand %q is not allowed in read-only batch_search", sub)
+		return nil, fmt.Errorf("git subcommand %q is not allowed in read-only search", sub)
 	}
 
 	rest := tokens[1:]
@@ -1582,11 +1582,11 @@ func validateReadOnlyGitArgs(raw string) ([]string, error) {
 		if len(rest) == 0 {
 			rest = []string{"--list"}
 		} else if !strings.HasPrefix(rest[0], "-") {
-			return nil, errors.New("git tag in batch_search requires --list / -l")
+			return nil, errors.New("git tag in search requires --list / -l")
 		}
 	case "stash":
 		if len(rest) == 0 || (rest[0] != "list" && rest[0] != "show") {
-			return nil, errors.New("git stash in batch_search only allows 'stash list' or 'stash show'")
+			return nil, errors.New("git stash in search only allows 'stash list' or 'stash show'")
 		}
 	case "config":
 		if err := validateReadOnlyGitConfig(rest); err != nil {
@@ -1690,7 +1690,7 @@ func validateReadOnlyGitBranch(rest []string) error {
 		arg := rest[i]
 		if afterDoubleDash {
 			if !hasListMode {
-				return errors.New("git branch in batch_search only supports read-only listing flags (e.g. --show-current, -a, -v, --list <pattern>)")
+				return errors.New("git branch in search only supports read-only listing flags (e.g. --show-current, -a, -v, --list <pattern>)")
 			}
 			continue
 		}
@@ -1716,7 +1716,7 @@ func validateReadOnlyGitBranch(rest []string) error {
 			continue
 		}
 		if !hasListMode {
-			return errors.New("git branch in batch_search only supports read-only listing flags (e.g. --show-current, -a, -v, --list <pattern>)")
+			return errors.New("git branch in search only supports read-only listing flags (e.g. --show-current, -a, -v, --list <pattern>)")
 		}
 	}
 	return nil
@@ -1724,7 +1724,7 @@ func validateReadOnlyGitBranch(rest []string) error {
 
 func validateReadOnlyGitConfig(rest []string) error {
 	if len(rest) == 0 {
-		return errors.New("git config in batch_search requires a read-only flag (--get, --get-all, --get-regexp, or --list)")
+		return errors.New("git config in search requires a read-only flag (--get, --get-all, --get-regexp, or --list)")
 	}
 	queryMode := ""
 	positional := 0
@@ -1733,7 +1733,7 @@ func validateReadOnlyGitConfig(rest []string) error {
 		switch arg {
 		case "--get", "--get-all", "--get-regexp", "--list", "-l":
 			if queryMode != "" {
-				return errors.New("git config in batch_search accepts only one read-only query flag")
+				return errors.New("git config in search accepts only one read-only query flag")
 			}
 			queryMode = arg
 		case "--local", "--show-origin", "--show-scope", "--name-only", "--null", "-z",
@@ -1749,13 +1749,13 @@ func validateReadOnlyGitConfig(rest []string) error {
 				continue
 			}
 			if strings.HasPrefix(arg, "-") {
-				return fmt.Errorf("git config flag %q is not allowed in read-only repo-scoped batch_search", arg)
+				return fmt.Errorf("git config flag %q is not allowed in read-only repo-scoped search", arg)
 			}
 			positional++
 		}
 	}
 	if queryMode == "" {
-		return errors.New("git config in batch_search requires a read-only flag (--get, --get-all, --get-regexp, or --list)")
+		return errors.New("git config in search requires a read-only flag (--get, --get-all, --get-regexp, or --list)")
 	}
 	switch queryMode {
 	case "--list", "-l":
@@ -1794,18 +1794,18 @@ func validateReadOnlyGitRemote(rest []string) error {
 		}
 		return nil
 	}
-	return errors.New("git remote in batch_search only allows 'remote', 'remote -v', or 'remote get-url <name>'")
+	return errors.New("git remote in search only allows 'remote', 'remote -v', or 'remote get-url <name>'")
 }
 
 func validateReadOnlyGitWorktree(rest []string) error {
 	if len(rest) == 0 || rest[0] != "list" {
-		return errors.New("git worktree in batch_search only allows 'worktree list'")
+		return errors.New("git worktree in search only allows 'worktree list'")
 	}
 	for _, arg := range rest[1:] {
 		switch arg {
 		case "--porcelain", "-v", "--verbose", "-z":
 		default:
-			return fmt.Errorf("git worktree list flag %q is not allowed in read-only batch_search", arg)
+			return fmt.Errorf("git worktree list flag %q is not allowed in read-only search", arg)
 		}
 	}
 	return nil

@@ -286,7 +286,7 @@ func TestUnifiedTarGzMatchesExpectedLayoutAndPassesVerifyScript(t *testing.T) {
 	opts := options{
 		Mode:       modeUnified,
 		PackageDir: "../../deploy/agent-plugin-v2",
-		Version:    "1.0.24",
+		Version:    "1.0.25",
 	}
 	files, err := buildFiles(opts)
 	if err != nil {
@@ -316,7 +316,7 @@ func TestUnifiedTarGzMatchesExpectedLayoutAndPassesVerifyScript(t *testing.T) {
 
 	// Write deterministic .tar.gz and verify all entries can be extracted.
 	tmp := t.TempDir()
-	tgzPath := filepath.Join(tmp, "codebridge-unified-1.0.24.tar.gz")
+	tgzPath := filepath.Join(tmp, "codebridge-unified-1.0.25.tar.gz")
 	if err := writeFiles(tgzPath, files); err != nil {
 		t.Fatalf("writeFiles tar.gz: %v", err)
 	}
@@ -371,7 +371,7 @@ func TestGeminiSkillsZipContainsCleanSkillsWithoutOpenAIMetadata(t *testing.T) {
 	opts := options{
 		Mode:       modeGeminiSkills,
 		PackageDir: "../../deploy/agent-plugin-v2",
-		Version:    "1.0.24",
+		Version:    "1.0.25",
 	}
 	files, err := buildFiles(opts)
 	if err != nil {
@@ -408,7 +408,7 @@ func TestGeminiSkillsZipContainsCleanSkillsWithoutOpenAIMetadata(t *testing.T) {
 		}
 	}
 
-	zipPath := filepath.Join(t.TempDir(), "codebridge-gemini-skills-1.0.24.zip")
+	zipPath := filepath.Join(t.TempDir(), "codebridge-gemini-skills-1.0.25.zip")
 	if err := writeFiles(zipPath, files); err != nil {
 		t.Fatalf("writeFiles gemini zip: %v", err)
 	}

@@ -104,43 +104,41 @@ func (d *Daemon) buildMCPServers() {
 
 const mcpServerInstructions = `CodeBridge operates on the connected real macOS host.
 Prefer the narrowest native tool that satisfies the task.
-Batch independent operations to reduce tunnel round trips.
+Batch independent operations within a single call when helpful to reduce tunnel round trips.
 
 Tool routing:
 
 - Project workspace operations (preferred for registered projects):
   Call project_list to discover registered projects and their project_id,
-  then pass project_id to file, shell, and session tools (batch_search,
-  quick_outline, read_batch, apply_edits, run_checks, read, write, edit,
-  ls, find, grep, bash, session_list, session_open). Paths may be
-  project-relative or absolute within the project.
+  then pass project_id to file, shell, and session tools (read, search,
+  edit, bash, session_list, session_open). Paths may be project-relative
+  or absolute within the project.
 
 - Discovery and supported read-only Git:
-  Prefer batch_search for repository discovery,
-  multiple directory listings (type='ls'),
-  multiple searches, or Git inspection.
-  Use ls, find, or grep for one simple operation.
+  Use search with top-level type/pattern/path for a single search,
+  directory listing (type='ls'), glob/fuzzy lookup, or read-only Git
+  query (type='git'), or pass queries=[...] (up to 20) to run multiple
+  independent queries in one call.
 
 - Inspection:
-  Use quick_outline when file structure helps,
-  then read_batch for targeted slices.
-  Use read for one small known file.
+  Use read with path (and optional start_line/end_line/tail_lines) for
+  one file, or files=[...] (up to 40) for multiple slices.
+  Set mode='outline' or mode='skeleton' when file structure helps before
+  reading full slices.
 
 - Changes:
-  Prefer apply_edits for multiple files, hunks,
-  creations, or bounded inline verification.
-  Use edit for one small exact change.
-  Use write for whole-file creation or replacement.
+  Use edit with path + hunks/create for one file, or files=[...] (up to
+  30) for multi-file edits, creations, dry_run, diff, or bounded inline
+  verify.
 
-- Verification:
-  Prefer run_checks for independent or noisy build,
-  lint, and test commands.
-  Reserve bash for necessary commands not covered
-  by native tools.
-  Long-running bash commands auto-background after 30s
-  (or immediately with async=true) as bg_N; use
-  shell_wait to await completion, inspect progress,
-  or cancel.
+- Verification and shell commands:
+  Use bash with command for a single shell command, or commands=[...]
+  (up to 12) for independent short or noisy build, lint, and test
+  checks with compact summaries.
+  Reserve bash for necessary commands not covered by read, search, or edit.
+  Single long-running bash commands auto-background after 30s (or
+  immediately with async=true) as bg_N; use shell_wait to await
+  completion, inspect progress, or cancel.
 
 Do not use shell commands or scripts to duplicate
 supported native reads, searches, read-only Git,
@@ -149,7 +147,7 @@ or edits.
 The observed tunnel response limit is about 60 seconds.
 Aim for total call time below 45 seconds,
 including all command waves.
-run_checks and inline verification do not bypass
+bash(commands=...) and edit(verify=...) do not bypass
 this deadline; for single slow commands, let bash
 auto-background (or pass async=true) and collect
 results with shell_wait (bounded to <=25s per wait).
@@ -215,10 +213,10 @@ func (d *Daemon) newMCPServer(class CallerClass, widgetSpike bool) *mcp.Server {
 	}
 	d.registerProjectManagementTools(s, class)
 	// Project file/patch/checkpoint implementations remain available to
-	// internal Runtime code, but Pi's native file and Bash tools own public IO.
+	// internal Runtime code, while unified native file (read/search/edit) and
+	// shell (bash/shell_wait) tools own public IO.
 	d.registerNativeFileTools(s, class)
 	d.registerNativeShellTool(s, class)
-	d.registerFastTools(s, class)
 	d.registerDotTools(s, class)
 	// UI-only approval tools (approval_decide, approvals_pending): remote_ai
 	// only, because they are driven by the approval widget on the remote path.

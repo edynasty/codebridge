@@ -87,7 +87,7 @@ func (d *Daemon) callApplyEdits(ctx context.Context, class CallerClass, in apply
 		return fastErrorResult("invalid_input", fmt.Sprintf("edits must contain 1..%d file entries", fastMaxEditFiles))
 	}
 
-	targetLabel := fastBatchTargetLabel("apply_edits", fmt.Sprintf("%d files", len(in.Edits)), in.ProjectID, in.Cwd)
+	targetLabel := fastBatchTargetLabel("edit", fmt.Sprintf("%d files", len(in.Edits)), in.ProjectID, in.Cwd)
 
 	var (
 		outcomes     []applyFileEditOutcome
@@ -98,7 +98,7 @@ func (d *Daemon) callApplyEdits(ctx context.Context, class CallerClass, in apply
 		gateErrRes   *mcp.CallToolResult
 	)
 
-	gateRes := d.withNativeFileBatchGate(ctx, class, "apply_edits", targetLabel, func(grant *NativeFileGrant) (*mcp.CallToolResult, string, bool, bool) {
+	gateRes := d.withNativeFileBatchGate(ctx, class, "edit", targetLabel, func(grant *NativeFileGrant) (*mcp.CallToolResult, string, bool, bool) {
 		base, baseErr := d.resolveFastProjectBase(grant, in.ProjectID, in.Cwd, []string{"edit", "write"})
 		if baseErr != nil {
 			return fastErrorResult(baseErr.category, baseErr.reason), "", false, true
@@ -130,7 +130,7 @@ func (d *Daemon) callApplyEdits(ctx context.Context, class CallerClass, in apply
 			shownPath := d.redactFast(base.displayPath(resolved))
 			cleanKey := filepath.Clean(resolved)
 			if seenPaths[cleanKey] {
-				outcomes[i] = applyFileEditOutcome{Path: shownPath, Action: "failed", Error: "invalid_input: duplicate file path in single apply_edits call"}
+				outcomes[i] = applyFileEditOutcome{Path: shownPath, Action: "failed", Error: "invalid_input: duplicate file path in single edit call"}
 				failedCount++
 				continue
 			}

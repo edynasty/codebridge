@@ -61,13 +61,15 @@ func TestNativeMCPRegistersPiSevenWithoutLegacyListAlias(t *testing.T) {
 	go func() { done <- d.Run(ctx) }()
 	waitForPath(t, d.Config().MCPSocket)
 	names := listMCPTools(t, context.Background(), d.Config().MCPSocket, d.Token())
-	for _, name := range []string{"read", "write", "edit", "bash", "grep", "find", "ls"} {
+	for _, name := range []string{"read", "search", "edit", "bash", "shell_wait"} {
 		if !names[name] {
-			t.Errorf("missing native Pi tool %s", name)
+			t.Errorf("missing unified native tool %s", name)
 		}
 	}
-	if names["list"] {
-		t.Error("legacy list alias creates an eighth Pi-like tool")
+	for _, legacy := range []string{"list", "ls", "find", "grep", "write", "read_batch", "quick_outline", "batch_search", "apply_edits", "run_checks"} {
+		if names[legacy] {
+			t.Errorf("legacy split tool %q should not be registered separately", legacy)
+		}
 	}
 	cancel()
 	select {
@@ -135,7 +137,7 @@ func TestNativePiSevenToolsOverRealUnixMCPRestartAndRevoke(t *testing.T) {
 	defer stop()
 	session := connectTestMCP(t, ctx, d.Config().MCPSocket, d.Token())
 	testFile := filepath.Join(root, "pi-native-acceptance.txt")
-	write := callNativeTool(t, ctx, session, "write", map[string]any{"path": testFile, "content": "alpha native needle\n"})
+	write := callNativeTool(t, ctx, session, "edit", map[string]any{"path": testFile, "create": "alpha native needle\n"})
 	if write.IsError {
 		t.Fatal(nativeToolText(t, write))
 	}
@@ -143,7 +145,7 @@ func TestNativePiSevenToolsOverRealUnixMCPRestartAndRevoke(t *testing.T) {
 	if read.IsError || !strings.Contains(nativeToolText(t, read), "alpha native needle") {
 		t.Fatalf("read: %s", nativeToolText(t, read))
 	}
-	edit := callNativeTool(t, ctx, session, "edit", map[string]any{"path": testFile, "edits": []any{map[string]any{"oldText": "alpha", "newText": "beta"}}})
+	edit := callNativeTool(t, ctx, session, "edit", map[string]any{"path": testFile, "hunks": []any{map[string]any{"target": "alpha", "replacement": "beta"}}})
 	if edit.IsError {
 		t.Fatal(nativeToolText(t, edit))
 	}
@@ -151,14 +153,14 @@ func TestNativePiSevenToolsOverRealUnixMCPRestartAndRevoke(t *testing.T) {
 	if read.IsError || !strings.Contains(nativeToolText(t, read), "beta native needle") {
 		t.Fatalf("edited read: %s", nativeToolText(t, read))
 	}
-	for name, args := range map[string]map[string]any{
-		"ls":   {"path": root},
-		"find": {"path": root, "pattern": "*.txt"},
-		"grep": {"path": root, "pattern": "native needle", "literal": true},
+	for label, args := range map[string]map[string]any{
+		"ls":   {"type": "ls", "path": root},
+		"find": {"type": "glob", "path": root, "pattern": "*.txt"},
+		"grep": {"type": "text", "path": root, "pattern": "native needle"},
 	} {
-		result := callNativeTool(t, ctx, session, name, args)
+		result := callNativeTool(t, ctx, session, "search", args)
 		if result.IsError || !strings.Contains(nativeToolText(t, result), "pi-native-acceptance.txt") {
-			t.Fatalf("%s: %s", name, nativeToolText(t, result))
+			t.Fatalf("search(%s): %s", label, nativeToolText(t, result))
 		}
 	}
 	bash := callNativeTool(t, ctx, session, "bash", map[string]any{"command": "uname -s; pwd; cat pi-native-acceptance.txt", "cwd": root, "timeout": 20})

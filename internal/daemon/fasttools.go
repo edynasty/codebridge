@@ -175,7 +175,7 @@ func (d *Daemon) withNativeFileBatchGate(
 	g := d.nativeFiles
 	g.mu.RLock()
 	defer g.mu.RUnlock()
-	if operation != "read_batch" && operation != "quick_outline" && operation != "batch_search" {
+	if operation != "read" && operation != "search" && operation != "read_batch" && operation != "quick_outline" && operation != "batch_search" {
 		g.writeMu.Lock()
 		defer g.writeMu.Unlock()
 	}
@@ -239,92 +239,223 @@ func (d *Daemon) readFullNativeFileMasked(ctx context.Context, files *projectops
 	}
 }
 
-const (
-	toolDescReadBatch = `Preferred for reading multiple files or exact line ranges.
+// MARK: - Unified read / search / edit inputs and dispatch
 
-Read up to 40 native file slices with line numbers and a shared byte budget (default 32 KB, max 64 KB). Pass project_id (from project_list) to target a registered project workspace with project-relative or absolute paths within the project; also supports absolute paths or paths relative to an absolute cwd. Enforces owner-approved native file read grants and secret redaction per file. Use read for one small known file.`
-
-	toolDescQuickOutline = `Inspect the structure of large or unfamiliar files when an outline reduces full-file reads.
-
-Extract symbol outlines or body-stripped signatures (mode='skeleton') across up to 40 supported files (Go, Swift, TS/JS, Python, Rust, Java/Kotlin, C/C++, Markdown, JSON/YAML/TOML, SQL). Pass project_id (from project_list) to target a registered project workspace with project-relative or absolute paths within the project; also supports absolute paths or paths relative to an absolute cwd. Follow with targeted read_batch slices when needed. Enforces native file read grants and secret redaction.`
-
-	toolDescBatchSearch = `Preferred for repository discovery, multiple directory listings (type='ls'), multiple independent text, regex, glob, fuzzy searches, and supported read-only Git inspection (type='git' with pattern such as 'status', 'diff --stat', 'log -n 20 --oneline', 'show', 'branch -a', 'worktree list', 'rev-parse', 'ls-files', 'blame', 'grep', 'tag --list', 'stash list', 'remote -v', 'config --list'; shorthand types like 'git_status', 'git_log', 'git_branch', 'git_diff', 'git_worktree' are also accepted).
-
-Run up to 20 queries in one call within approved roots with a shared byte budget (default 32 KB, max 64 KB). Pass project_id (from project_list) to target a registered project workspace (omitting path targets the project root; relative or absolute paths within the project are supported); also supports absolute paths or cwd. Returns bounded results skipping .git, node_modules, lockfiles, minified assets, and sourcemaps. Enforces native file grants and secret redaction. Use instead of equivalent shell-based search, multiple ls calls, or read-only Git commands.`
-
-	toolDescApplyEdits = `Preferred for multiple file edits, exact hunks, file creations, or bounded inline verification.
-
-Supports up to 30 files. Pass project_id (from project_list) to target a registered project workspace with project-relative or absolute edit paths within the project; also supports absolute paths or paths relative to an absolute cwd. Validates all requested edits before writing by default, and supports dry_run, diff, best_effort, and inline verify. Requires native edit/write grants and separate Shell Access for inline verification.
-
-Prevalidation does not imply transactional rollback, and inline verification remains subject to the tunnel deadline.`
-
-	toolDescRunChecks = `Preferred for independent or noisy build, lint, and test commands.
-
-Run up to 12 non-interactive shell commands concurrently (default concurrency 4, max 8, CI=1) with compact pass summaries and head+tail folded failure logs (output_mode 'compact' or 'full'). Supports fail_fast and reuses native shell sandbox, process-group cleanup, cancellation, and secret redaction.
-
-Requires live Shell Access. Pass project_id (from project_list) to target a registered project workspace (optional relative or absolute cwd within the project); also supports an absolute existing cwd. The entire call remains subject to the tunnel deadline.`
-)
-
-func (d *Daemon) registerFastTools(s *mcp.Server, class CallerClass) {
-	makeTool := func(name, description string, readOnly bool) *mcp.Tool {
-		return &mcp.Tool{
-			Name:        name,
-			Description: description,
-			Annotations: &mcp.ToolAnnotations{
-				ReadOnlyHint:    readOnly,
-				DestructiveHint: new(false),
-				IdempotentHint:  readOnly,
-				OpenWorldHint:   new(false),
-			},
-		}
-	}
-
-	if d.nativeFiles != nil && d.nativeFiles.audit != nil && d.nativeFiles.trust != nil {
-		mcp.AddTool(s, makeTool(
-			"read_batch",
-			toolDescReadBatch,
-			true,
-		), func(ctx context.Context, _ *mcp.CallToolRequest, in readBatchInput) (*mcp.CallToolResult, any, error) {
-			return d.callReadBatch(ctx, class, in), nil, nil
-		})
-
-		mcp.AddTool(s, makeTool(
-			"quick_outline",
-			toolDescQuickOutline,
-			true,
-		), func(ctx context.Context, _ *mcp.CallToolRequest, in quickOutlineInput) (*mcp.CallToolResult, any, error) {
-			return d.callQuickOutline(ctx, class, in), nil, nil
-		})
-
-		mcp.AddTool(s, makeTool(
-			"batch_search",
-			toolDescBatchSearch,
-			true,
-		), func(ctx context.Context, _ *mcp.CallToolRequest, in batchSearchInput) (*mcp.CallToolResult, any, error) {
-			return d.callBatchSearch(ctx, class, in), nil, nil
-		})
-
-		mcp.AddTool(s, makeTool(
-			"apply_edits",
-			toolDescApplyEdits,
-			false,
-		), func(ctx context.Context, _ *mcp.CallToolRequest, in applyEditsInput) (*mcp.CallToolResult, any, error) {
-			return d.callApplyEdits(ctx, class, in), nil, nil
-		})
-	}
-
-	if d.nativeShell != nil && d.nativeShell.audit != nil && d.nativeShell.trust != nil {
-		mcp.AddTool(s, makeTool(
-			"run_checks",
-			toolDescRunChecks,
-			false,
-		), func(ctx context.Context, _ *mcp.CallToolRequest, in runChecksInput) (*mcp.CallToolResult, any, error) {
-			return d.callRunChecks(ctx, class, in), nil, nil
-		})
-	}
+type unifiedReadInput struct {
+	ProjectID string          `json:"project_id,omitempty" jsonschema:"Active Project ID from project_list. Identifies the target project workspace and resolves relative paths against the project root."`
+	Cwd       string          `json:"cwd,omitempty" jsonschema:"Optional base directory (relative subdirectory inside project_id, or absolute directory path)."`
+	Path      string          `json:"path,omitempty" jsonschema:"Single-file mode: file path (relative to project_id/cwd or absolute). Mutually exclusive with files."`
+	StartLine int             `json:"start_line,omitempty" jsonschema:"Single-file mode: 1-based start line (negative values read from end of file)."`
+	EndLine   int             `json:"end_line,omitempty" jsonschema:"Single-file mode: 1-based inclusive end line."`
+	TailLines int             `json:"tail_lines,omitempty" jsonschema:"Single-file mode: read the last N lines (mutually exclusive with start_line/end_line)."`
+	Offset    int64           `json:"offset,omitempty" jsonschema:"Single-file mode: raw byte offset (only when mode='content' and line-range fields are omitted)."`
+	Limit     int             `json:"limit,omitempty" jsonschema:"Single-file mode: raw byte limit (only when mode='content' and line-range fields are omitted)."`
+	Files     []readBatchItem `json:"files,omitempty" jsonschema:"Batch mode: 1..40 file slice requests. Mutually exclusive with path."`
+	Mode      string          `json:"mode,omitempty" jsonschema:"Output mode: 'content' (default, line-numbered slices), 'outline' (symbol outline), or 'skeleton' (body-stripped signatures)."`
+	MaxBytes  int             `json:"max_bytes,omitempty" jsonschema:"Shared output byte budget (default 32768 for content, 24576 for outline/skeleton; max 65536)."`
 }
 
-// MARK: - read_batch
+type unifiedSearchInput struct {
+	ProjectID     string             `json:"project_id,omitempty" jsonschema:"Active Project ID from project_list. Identifies the target project workspace and resolves relative paths against the project root."`
+	Cwd           string             `json:"cwd,omitempty" jsonschema:"Optional base directory (relative subdirectory inside project_id, or absolute directory path)."`
+	Type          string             `json:"type,omitempty" jsonschema:"Single-query mode: 'text', 'regex' (default when pattern is set), 'glob', 'fuzzy', 'ls' (default when listing), or 'git' (also accepts 'grep', 'literal', 'find', 'list', 'dir', and read-only git shorthands like 'git_status', 'git_log', 'git_diff', 'git_branch', 'git_worktree'). Mutually exclusive with queries."`
+	Pattern       string             `json:"pattern,omitempty" jsonschema:"Single-query mode: search text/regex, glob pattern, fuzzy path term, read-only git subcommand + args (e.g. 'status', 'log -n 20 --oneline', 'diff --stat', 'branch -a', 'worktree list'), or optional filter for 'ls'."`
+	Path          string             `json:"path,omitempty" jsonschema:"Single-query mode: target file or directory path (relative to project_id/cwd or absolute; defaults to project root / cwd)."`
+	Glob          string             `json:"glob,omitempty" jsonschema:"Single-query mode: optional file glob filter for text/regex (e.g. '*.go') or entry glob filter for ls."`
+	CaseSensitive *bool              `json:"case_sensitive,omitempty" jsonschema:"Single-query mode: case-sensitive matching for text/regex (default false)."`
+	ContextLines  int                `json:"context_lines,omitempty" jsonschema:"Single-query mode: context lines around text/regex matches (0..5)."`
+	OutputMode    string             `json:"output_mode,omitempty" jsonschema:"Single-query mode for text/regex: 'content' (default), 'files_with_matches', or 'count'."`
+	MaxResults    int                `json:"max_results,omitempty" jsonschema:"Single-query mode: max results (default 40, cap 200; for ls: default 200, cap 500; also limits git log commits when pattern omits -n/--max-count)."`
+	Queries       []batchSearchQuery `json:"queries,omitempty" jsonschema:"Batch mode: 1..20 independent queries to execute concurrently. Mutually exclusive with top-level query fields."`
+	MaxBytes      int                `json:"max_bytes,omitempty" jsonschema:"Shared output byte budget (default 32768, max 65536)."`
+}
+
+type unifiedEditInput struct {
+	ProjectID        string          `json:"project_id,omitempty" jsonschema:"Active Project ID from project_list. Identifies the target project workspace and resolves relative edit paths against the project root."`
+	Cwd              string          `json:"cwd,omitempty" jsonschema:"Optional base directory (relative subdirectory inside project_id, or absolute directory path)."`
+	Path             string          `json:"path,omitempty" jsonschema:"Single-file mode: file path to edit or create (relative to project_id/cwd or absolute). Mutually exclusive with files."`
+	Hunks            []applyEditHunk `json:"hunks,omitempty" jsonschema:"Single-file mode: 1..100 exact replacement hunks for path. Mutually exclusive with create and files."`
+	Create           *string         `json:"create,omitempty" jsonschema:"Single-file mode: full content to create (or replace with overwrite=true) at path. Mutually exclusive with hunks and files."`
+	Overwrite        bool            `json:"overwrite,omitempty" jsonschema:"Single-file mode: allow create to atomically replace an existing file."`
+	Files            []applyFileEdit `json:"files,omitempty" jsonschema:"Batch mode: 1..30 file edit or creation entries. Mutually exclusive with path/hunks/create/overwrite."`
+	DryRun           bool            `json:"dry_run,omitempty" jsonschema:"Validate and preview edits without writing to disk."`
+	BestEffort       bool            `json:"best_effort,omitempty" jsonschema:"Continue applying valid file edits even if another file fails validation."`
+	Diff             bool            `json:"diff,omitempty" jsonschema:"Include compact unified diffs in the response."`
+	Verify           string          `json:"verify,omitempty" jsonschema:"Optional bounded shell verification command to run after edits succeed (requires live Shell Access)."`
+	VerifyTimeoutSec float64         `json:"verify_timeout_sec,omitempty" jsonschema:"Optional timeout in seconds for inline verify."`
+}
+
+func (d *Daemon) callUnifiedRead(ctx context.Context, class CallerClass, in unifiedReadInput) *mcp.CallToolResult {
+	mode := strings.ToLower(strings.TrimSpace(in.Mode))
+	if mode == "" {
+		mode = "content"
+	}
+	if mode != "content" && mode != "outline" && mode != "skeleton" {
+		return fastErrorResult("invalid_input", "mode must be 'content', 'outline', or 'skeleton'")
+	}
+
+	hasPath := strings.TrimSpace(in.Path) != ""
+	hasFiles := len(in.Files) > 0
+	if hasPath == hasFiles {
+		return fastErrorResult("invalid_input", "specify either 'path' or 'files', not both")
+	}
+
+	hasTopRange := in.StartLine != 0 || in.EndLine != 0 || in.TailLines != 0
+	hasTopBytes := in.Offset != 0 || in.Limit != 0
+	if hasFiles && (hasTopRange || hasTopBytes) {
+		return fastErrorResult("invalid_input", "top-level line/byte range fields cannot be combined with 'files'")
+	}
+
+	if mode == "outline" || mode == "skeleton" {
+		if hasTopRange || hasTopBytes {
+			return fastErrorResult("invalid_input", "line/byte range fields are not supported with mode='outline' or 'skeleton'")
+		}
+		var paths []string
+		if hasPath {
+			paths = []string{in.Path}
+		} else {
+			paths = make([]string, 0, len(in.Files))
+			for _, f := range in.Files {
+				if f.StartLine != 0 || f.EndLine != 0 || f.TailLines != 0 {
+					return fastErrorResult("invalid_input", "line range fields inside 'files' are not supported with mode='outline' or 'skeleton'")
+				}
+				paths = append(paths, f.Path)
+			}
+		}
+		return d.callQuickOutline(ctx, class, quickOutlineInput{
+			ProjectID: in.ProjectID,
+			Cwd:       in.Cwd,
+			Paths:     paths,
+			Mode:      mode,
+			MaxBytes:  in.MaxBytes,
+		})
+	}
+
+	if in.Offset < 0 || in.Limit < 0 {
+		return fastErrorResult("invalid_input", "offset and limit must be non-negative")
+	}
+	if hasPath && hasTopBytes {
+		if hasTopRange {
+			return fastErrorResult("invalid_input", "specify either byte offset/limit or line range fields, not both")
+		}
+		rawPath := strings.TrimSpace(in.Path)
+		if cwd := strings.TrimSpace(in.Cwd); cwd != "" && !filepath.IsAbs(rawPath) {
+			rawPath = filepath.Join(cwd, rawPath)
+		}
+		return d.nativeFileCallProjectAs(ctx, class, "read", "read", in.ProjectID, rawPath, false, func(files *projectops.NativeFiles, resolvedPath string) (nativeFileOutput, error) {
+			limit := in.Limit
+			if limit > projectops.MaxReadBytes {
+				limit = projectops.MaxReadBytes
+			}
+			out, err := d.readNativeFile(ctx, files, nativeReadInput{
+				ProjectID: in.ProjectID,
+				Path:      resolvedPath,
+				Offset:    in.Offset,
+				Limit:     limit,
+			})
+			return nativeFileOutput{Read: &out}, err
+		})
+	}
+
+	items := in.Files
+	if hasPath {
+		items = []readBatchItem{{
+			Path:      in.Path,
+			StartLine: in.StartLine,
+			EndLine:   in.EndLine,
+			TailLines: in.TailLines,
+		}}
+	}
+	return d.callReadBatch(ctx, class, readBatchInput{
+		ProjectID: in.ProjectID,
+		Cwd:       in.Cwd,
+		Items:     items,
+		MaxBytes:  in.MaxBytes,
+	})
+}
+
+func (d *Daemon) callUnifiedSearch(ctx context.Context, class CallerClass, in unifiedSearchInput) *mcp.CallToolResult {
+	hasSingle := strings.TrimSpace(in.Type) != "" ||
+		strings.TrimSpace(in.Pattern) != "" ||
+		strings.TrimSpace(in.Path) != "" ||
+		strings.TrimSpace(in.Glob) != "" ||
+		in.CaseSensitive != nil ||
+		in.ContextLines != 0 ||
+		strings.TrimSpace(in.OutputMode) != "" ||
+		in.MaxResults != 0
+	hasQueries := len(in.Queries) > 0
+
+	if hasQueries && hasSingle {
+		return fastErrorResult("invalid_input", "specify either top-level query fields or 'queries', not both")
+	}
+
+	queries := in.Queries
+	if !hasQueries {
+		qType := strings.TrimSpace(in.Type)
+		if qType == "" {
+			if strings.TrimSpace(in.Pattern) != "" {
+				qType = "regex"
+			} else if strings.TrimSpace(in.ProjectID) != "" || strings.TrimSpace(in.Cwd) != "" || strings.TrimSpace(in.Path) != "" || strings.TrimSpace(in.Glob) != "" {
+				qType = "ls"
+			} else {
+				return fastErrorResult("invalid_input", "specify query parameters (e.g. type/pattern/path) or 'queries'")
+			}
+		}
+		queries = []batchSearchQuery{{
+			Type:          qType,
+			Pattern:       in.Pattern,
+			Path:          in.Path,
+			Glob:          in.Glob,
+			CaseSensitive: in.CaseSensitive,
+			ContextLines:  in.ContextLines,
+			OutputMode:    in.OutputMode,
+			MaxResults:    in.MaxResults,
+		}}
+	}
+
+	return d.callBatchSearch(ctx, class, batchSearchInput{
+		ProjectID: in.ProjectID,
+		Cwd:       in.Cwd,
+		Queries:   queries,
+		MaxBytes:  in.MaxBytes,
+	})
+}
+
+func (d *Daemon) callUnifiedEdit(ctx context.Context, class CallerClass, in unifiedEditInput) *mcp.CallToolResult {
+	hasPath := strings.TrimSpace(in.Path) != ""
+	hasSingleFields := len(in.Hunks) > 0 || in.Create != nil || in.Overwrite
+	hasFiles := len(in.Files) > 0
+
+	if hasFiles && (hasPath || hasSingleFields) {
+		return fastErrorResult("invalid_input", "specify either single-file fields ('path' + 'hunks'/'create') or 'files', not both")
+	}
+	if !hasFiles && !hasPath {
+		return fastErrorResult("invalid_input", "specify either 'path' or 'files'")
+	}
+
+	edits := in.Files
+	if hasPath {
+		edits = []applyFileEdit{{
+			Path:      in.Path,
+			Hunks:     in.Hunks,
+			Create:    in.Create,
+			Overwrite: in.Overwrite,
+		}}
+	}
+
+	return d.callApplyEdits(ctx, class, applyEditsInput{
+		ProjectID:        in.ProjectID,
+		Cwd:              in.Cwd,
+		Edits:            edits,
+		DryRun:           in.DryRun,
+		BestEffort:       in.BestEffort,
+		Diff:             in.Diff,
+		Verify:           in.Verify,
+		VerifyTimeoutSec: in.VerifyTimeoutSec,
+	})
+}
+
+// MARK: - read_batch core
 
 type readBatchItem struct {
 	Path      string `json:"path"`
@@ -360,9 +491,9 @@ func (d *Daemon) callReadBatch(ctx context.Context, class CallerClass, in readBa
 		return fastErrorResult("invalid_input", fmt.Sprintf("items must contain 1..%d entries", fastMaxReadItems))
 	}
 	budget := clampFastBudget(in.MaxBytes, fastDefaultReadMaxBytes)
-	targetLabel := fastBatchTargetLabel("read_batch", fmt.Sprintf("%d items", len(in.Items)), in.ProjectID, in.Cwd)
+	targetLabel := fastBatchTargetLabel("read", fmt.Sprintf("%d items", len(in.Items)), in.ProjectID, in.Cwd)
 
-	return d.withNativeFileBatchGate(ctx, class, "read_batch", targetLabel, func(grant *NativeFileGrant) (*mcp.CallToolResult, string, bool, bool) {
+	return d.withNativeFileBatchGate(ctx, class, "read", targetLabel, func(grant *NativeFileGrant) (*mcp.CallToolResult, string, bool, bool) {
 		base, baseErr := d.resolveFastProjectBase(grant, in.ProjectID, in.Cwd, []string{"read"})
 		if baseErr != nil {
 			return fastErrorResult(baseErr.category, baseErr.reason), "", false, true

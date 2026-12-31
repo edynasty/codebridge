@@ -59,9 +59,9 @@ func (d *Daemon) callQuickOutline(ctx context.Context, class CallerClass, in qui
 		return fastErrorResult("invalid_input", "mode must be 'outline' or 'skeleton'")
 	}
 	budget := clampFastBudget(in.MaxBytes, fastDefaultOutlineMaxBytes)
-	targetLabel := fastBatchTargetLabel("quick_outline", fmt.Sprintf("%d files", len(in.Paths)), in.ProjectID, in.Cwd)
+	targetLabel := fastBatchTargetLabel("read", fmt.Sprintf("%d files (%s)", len(in.Paths), mode), in.ProjectID, in.Cwd)
 
-	return d.withNativeFileBatchGate(ctx, class, "quick_outline", targetLabel, func(grant *NativeFileGrant) (*mcp.CallToolResult, string, bool, bool) {
+	return d.withNativeFileBatchGate(ctx, class, "read", targetLabel, func(grant *NativeFileGrant) (*mcp.CallToolResult, string, bool, bool) {
 		base, baseErr := d.resolveFastProjectBase(grant, in.ProjectID, in.Cwd, []string{"read"})
 		if baseErr != nil {
 			return fastErrorResult(baseErr.category, baseErr.reason), "", false, true
